@@ -83,6 +83,16 @@ pub struct HostImplContext<'a> {
 }
 
 
+impl HostImplContext<'_> {
+    pub fn Core(&self) -> &dyn crate::runtime::host_services::CpuHostCoreServices {
+        self.services.core.as_ref()
+    }
+
+    pub fn CoreMut(&mut self) -> &mut dyn crate::runtime::host_services::CpuHostCoreServices {
+        self.services.core.as_mut()
+    }
+}
+
 /// Typed weak routing token; callbacks cannot own or recover a retained host.
 #[derive(Clone, Debug)]
 pub struct HostImplWeak {
@@ -1571,7 +1581,7 @@ pub use host_impl_tree_host::*;
 /// External environment reads and metric/trace sinks used by canonical
 /// cc/input/input_handler.cc. This facet owns no input state, task runner,
 /// clock or feature implementation. Each call reads the current environment.
-/// Now uses CpuHostServices::MonotonicTimeNow; scroll reasons and metric
+/// Now uses CpuHostCoreServices::MonotonicTimeNow; scroll reasons and metric
 /// sampling reuse HostImplBServices instead of adding duplicate capabilities.
 pub trait HostImplInputEnvironmentServices {
     fn InputFeatureEnabled(&self, feature: compositor_input::input_handler_types::InputFeature) -> bool;

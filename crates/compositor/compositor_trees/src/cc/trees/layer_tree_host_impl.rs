@@ -590,6 +590,21 @@ impl LayerTreeHostImpl {
             owner,
             alive: Arc::downgrade(&alive),
         };
+        let global_tile_state = context.Core().DefaultGlobalTileState();
+        let tile_manager = context.services.CreateTileManager(
+            &*tile_engine,
+            owner,
+            task_runner,
+            image_worker_task_runner,
+            if is_synchronous_single_threaded {
+                usize::MAX
+            } else {
+                settings.scheduled_raster_task_limit
+            },
+            !settings.single_thread_proxy_scheduler,
+            settings.ToTileManagerSettings(),
+        );
+        let core = context.CoreMut();
         let mut result = Self {
             delegate_: delegate,
             scheduling_delegate_: scheduling_delegate,
@@ -617,7 +632,7 @@ impl LayerTreeHostImpl {
             resource_pool_: None,
             pending_raster_queries_: None,
             image_decode_cache_: None,
-            global_tile_state_: context.services.DefaultGlobalTileState(),
+            global_tile_state_: global_tile_state,
             active_tree_: None,
             pending_tree_: None,
             recycle_tree_: None,
@@ -628,19 +643,7 @@ impl LayerTreeHostImpl {
             debug_state_: Default::default(),
             visible_: false,
             cached_managed_memory_policy_: settings.memory_policy,
-            tile_manager_: context.services.CreateTileManager(
-                &*tile_engine,
-                owner,
-                task_runner,
-                image_worker_task_runner,
-                if is_synchronous_single_threaded {
-                    usize::MAX
-                } else {
-                    settings.scheduled_raster_task_limit
-                },
-                !settings.single_thread_proxy_scheduler,
-                settings.ToTileManagerSettings(),
-            ),
+            tile_manager_: tile_manager,
             tree_draw_: host_engines.draw,
             tile_engine_: tile_engine,
             browser_controls_offset_manager_: host_engines.controls,
@@ -688,31 +691,27 @@ impl LayerTreeHostImpl {
             last_draw_render_frame_metadata_: None,
             target_local_surface_id_: Default::default(),
             evicted_local_surface_id_: Default::default(),
-            child_local_surface_id_allocator_: context
-                .services
-                .CreateChildLocalSurfaceIdAllocator(),
+            child_local_surface_id_allocator_: core.CreateChildLocalSurfaceIdAllocator(),
             current_local_surface_id_from_client_: Default::default(),
             last_vertical_scroll_direction_: Default::default(),
             presentation_time_callbacks_: PresentationTimeCallbackBuffer::new(
-                context.services.NewSequenceChecker(),
+                core.NewSequenceChecker(),
             ),
-            frame_sorter_: context.services.CreateFrameSorter(),
+            frame_sorter_: core.CreateFrameSorter(),
             compositor_frame_reporting_controller_: None,
-            frame_trackers_: context
-                .services
-                .CreateFrameTrackers(settings.single_thread_proxy_scheduler),
+            frame_trackers_: core.CreateFrameTrackers(settings.single_thread_proxy_scheduler),
             paint_worklet_painter_: None,
             pending_tree_fully_painted_: false,
             #[cfg(debug_assertions)]
             doing_sync_draw_: false,
             paint_worklet_tracker_: Default::default(),
-            lag_tracking_manager_: context.services.CreateAverageLagTrackingManager(),
-            events_metrics_manager_: context.services.CreateEventsMetricsManager(),
+            lag_tracking_manager_: core.CreateAverageLagTrackingManager(),
+            events_metrics_manager_: core.CreateEventsMetricsManager(),
             has_input_for_frame_interval_: false,
             has_input_resetter_:
                 crate::cc::base::delayed_unique_notifier::DelayedUniqueNotifier::new(
-                    context.services.ResolveSequencedTaskRunner(task_runner),
-                    context.services.RouteHostRepeatingClosure(HostImplTask {
+                    core.ResolveSequencedTaskRunner(task_runner),
+                    core.RouteHostRepeatingClosure(HostImplTask {
                         target: weak.clone(),
                         kind: HostImplTaskKind::ResetHasInputForFrameInterval,
                     }),
@@ -720,9 +719,7 @@ impl LayerTreeHostImpl {
                 ),
             has_non_fling_input_since_last_frame_: false,
             has_observed_first_scroll_delay_: false,
-            contains_srgb_cache_: context
-                .services
-                .CreateColorSpaceCache(kContainsSrgbCacheSize),
+            contains_srgb_cache_: core.CreateColorSpaceCache(kContainsSrgbCacheSize),
             throttle_decider_: Default::default(),
             downsample_metrics_: true,
             screenshot_destination_: Default::default(),
@@ -741,7 +738,7 @@ impl LayerTreeHostImpl {
             dump_compositor_frame_begin_: 0,
             dump_compositor_frame_end_: 0,
             unbounded_frame_sink_handler_: None,
-            unbounded_frame_sink_id_: context.services.InvalidFrameSinkId(),
+            unbounded_frame_sink_id_: core.InvalidFrameSinkId(),
             unbounded_local_surface_id_: Default::default(),
             weak_factory_: alive,
             owner_id_: owner,
@@ -751,7 +748,7 @@ impl LayerTreeHostImpl {
             assert!(!result.settings_.trees_in_viz_in_viz_process);
             engine.Attach(ImageAnimationInit {
                 owner: ImageAnimationControllerId(owner.0),
-                task_runner: context.services.CreateImageAnimationTaskRunner(task_runner),
+                task_runner: core.CreateImageAnimationTaskRunner(task_runner),
                 enable_image_animation_resync: result.settings_.enable_image_animation_resync,
             });
         }
@@ -763,30 +760,24 @@ impl LayerTreeHostImpl {
         );
         // Source: cc/trees/layer_tree_host_impl.cc:645-666.
         if settings.trees_in_viz_in_viz_process {
-            result.compositor_frame_reporting_controller_ = Some(
-                context
-                    .services
-                    .CreateStubCompositorFrameReportingController(),
-            );
+            result.compositor_frame_reporting_controller_ =
+                Some(core.CreateStubCompositorFrameReportingController());
             result.next_frame_token_from_client_ = 1;
         } else {
             let is_trees_in_viz_client = result
                 .settings_
-                .TreesInVizInClientProcess(context.services.SettingsFeatures());
+                .TreesInVizInClientProcess(core.SettingsFeatures());
             result.compositor_frame_reporting_controller_ =
-                Some(context.services.CreateCompositorFrameReportingController(
+                Some(core.CreateCompositorFrameReportingController(
                     !settings.single_thread_proxy_scheduler,
                     id,
                     is_trees_in_viz_client,
                 ));
-            if context
-                .services
-                .ShouldScrollJankV4MetricReportAndroidAppJankStats()
-            {
+            if core.ShouldScrollJankV4MetricReportAndroidAppJankStats() {
                 // Source cc:665-666: create the native weak callback identity
                 // before exclusively borrowing its reporting-controller sibling.
                 let owner = result.AsWeakPtr();
-                context.services.ReportingSetScrollJankOsReporter(
+                core.ReportingSetScrollJankOsReporter(
                     result
                         .compositor_frame_reporting_controller_
                         .as_mut()
@@ -796,9 +787,7 @@ impl LayerTreeHostImpl {
             }
         }
         // Source: cc/trees/layer_tree_host_impl.cc:668-673.
-        if context.services.SettingsFeatures().TreesInViz()
-            || context.services.SettingsFeatures().TreeAnimationsInViz()
-        {
+        if core.SettingsFeatures().TreesInViz() || core.SettingsFeatures().TreeAnimationsInViz() {
             result.dump_compositor_frame_ = ShouldDumpCompositorFrame(
                 context.services,
                 &mut result.dump_compositor_frame_begin_,
@@ -810,7 +799,8 @@ impl LayerTreeHostImpl {
             .services
             .MainThreadTaskRunner(result.task_runner_provider_);
         let impl_runner = result.GetTaskRunner(context);
-        result.resource_provider_ = Some(context.services.CreateClientResourceProvider(
+        let core = context.CoreMut();
+        result.resource_provider_ = Some(core.CreateClientResourceProvider(
             main_runner,
             impl_runner,
             HostImplTask {
@@ -818,18 +808,15 @@ impl LayerTreeHostImpl {
                 kind: HostImplTaskKind::MaybeFlushPendingWork,
             },
         ));
-        context
-            .services
-            .MutatorSetDelegate(&mut result.mutator_host_, Some(owner));
+        core.MutatorSetDelegate(&mut result.mutator_host_, Some(owner));
         if result.mutator_host_.IsBound() {
-            result.mutator_events_ = Some(
-                context.services.MutatorCreateEvents(&mut result.mutator_host_),
-            );
+            result.mutator_events_ = Some(core.MutatorCreateEvents(&mut result.mutator_host_));
         }
         // Source: cc/trees/layer_tree_host_impl.cc:684-691.
-        debug_assert!(context.services.IsImplThread(result.task_runner_provider_));
+        debug_assert!(core.IsImplThread(result.task_runner_provider_));
         DidVisibilityChange(context.services, owner.0, result.visible_);
-        let (tree_id, property_owner) = context.services.AllocateLayerTreeIdentity();
+        let core = context.CoreMut();
+        let (tree_id, property_owner) = core.AllocateLayerTreeIdentity();
         result.active_tree_ = Some(Box::new(LayerTreeImpl::new(
             tree_id,
             property_owner,
@@ -847,11 +834,11 @@ impl LayerTreeHostImpl {
             .property_trees_mut()
             .set_is_active(true);
         // Source: cc/trees/layer_tree_host_impl.cc:693-704.
-        context.services.TraceHostCreated(id);
+        core.TraceHostCreated(id);
         if let Some(controls) = result.browser_controls_offset_manager_.as_deref_mut() {
             controls.Attach(BrowserControlsInit {
                 params: result.active_tree_.as_ref().unwrap().browser_controls_params(),
-                use_snap_animation: context.services.BrowserControlsFeatureEnabled(
+                use_snap_animation: core.BrowserControlsFeatureEnabled(
                     compositor_input::browser_controls::BrowserControlsFeature::ScrollSnapAnimation,
                 ),
                 show_threshold: settings.top_controls_show_threshold,
@@ -864,25 +851,15 @@ impl LayerTreeHostImpl {
             .compositor_frame_reporting_controller_
             .as_mut()
             .unwrap();
-        context
-            .services
-            .ReportingSetFrameSorter(reporting, &mut result.frame_sorter_);
-        context
-            .services
-            .ReportingSetFrameSequenceTrackerCollection(reporting, &mut result.frame_trackers_);
+        core.ReportingSetFrameSorter(reporting, &mut result.frame_sorter_);
+        core.ReportingSetFrameSequenceTrackerCollection(reporting, &mut result.frame_trackers_);
         if settings.is_layer_tree_for_ui {
-            context
-                .services
-                .ReportingSetEventLatencyTracker(reporting, Some(owner));
+            core.ReportingSetEventLatencyTracker(reporting, Some(owner));
             #[cfg(feature = "chromeos")]
-            context
-                .services
-                .TrackersUpdateSmoothMainThreadHistory(&mut result.frame_trackers_, 1);
+            core.TrackersUpdateSmoothMainThreadHistory(&mut result.frame_trackers_, 1);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:721-726.
-        context
-            .services
-            .TrackersSetCustomResultsAddedCallback(&mut result.frame_trackers_, weak);
+        core.TrackersSetCustomResultsAddedCallback(&mut result.frame_trackers_, weak);
         if result.settings_.is_layer_tree_for_ui {
             result.total_invalidated_area_ = Some(CheckedU32::FromValue(0));
         }
@@ -897,8 +874,8 @@ impl LayerTreeHostImpl {
         mut self,
         context: &mut HostImplContext<'_>,
     ) -> HostEngines {
-        debug_assert!(context.services.IsImplThread(self.task_runner_provider_));
-        context.services.TraceHostDeleted(self.id_);
+        debug_assert!(context.Core().IsImplThread(self.task_runner_provider_));
+        context.Core().TraceHostDeleted(self.id_);
         debug_assert!(self.layer_tree_frame_sink_.is_none());
         debug_assert!(self.resource_pool_.is_none());
         debug_assert!(self.image_decode_cache_.is_none());
@@ -924,28 +901,19 @@ impl LayerTreeHostImpl {
             owner: self.owner_id_,
             deleted: &mut self.deleted_ui_resources_,
         };
-        context
-            .services
-            .ResourceProviderShutdownAndReleaseAllResources(
-                self.resource_provider_.as_mut().unwrap(),
-                &mut release_client,
-            );
-        context
-            .services
-            .MutatorClearMutators(&mut self.mutator_host_);
-        context
-            .services
-            .MutatorSetDelegate(&mut self.mutator_host_, None);
+        let core = context.CoreMut();
+        core.ResourceProviderShutdownAndReleaseAllResources(
+            self.resource_provider_.as_mut().unwrap(),
+            &mut release_client,
+        );
+        core.MutatorClearMutators(&mut self.mutator_host_);
+        core.MutatorSetDelegate(&mut self.mutator_host_, None);
         let reporting = self
             .compositor_frame_reporting_controller_
             .as_mut()
             .unwrap();
-        context
-            .services
-            .ReportingSetEventLatencyTracker(reporting, None);
-        context
-            .services
-            .ReportingClearFrameSequenceTrackerCollection(reporting);
+        core.ReportingSetEventLatencyTracker(reporting, None);
+        core.ReportingClearFrameSequenceTrackerCollection(reporting);
         // Source: cc/trees/layer_tree_host_impl.h:1179; implicit member
         // destructor after cc:728-774. Rust requires its live services before
         // the canonical TileManager allocation itself can be dropped.
@@ -1106,7 +1074,7 @@ impl LayerTreeHostImpl {
         self.render_frame_metadata_observer_ = observer;
         if let Some(observer) = self.render_frame_metadata_observer_.as_mut() {
             context
-                .services
+                .CoreMut()
                 .BindRenderFrameMetadataObserverToCurrentSequence(observer);
         }
     }
@@ -1157,7 +1125,7 @@ impl LayerTreeHostImpl {
         }
         self.debug_state_ = new_debug_state.clone();
         if self.settings_.trees_in_viz_in_viz_process {
-            context.services.SetRecordRenderingStats(
+            context.CoreMut().SetRecordRenderingStats(
                 self.rendering_stats_instrumentation_,
                 self.debug_state_.RecordRenderingStats(),
             );
@@ -1428,7 +1396,7 @@ impl LayerTreeHostImpl {
             &self.evicted_local_surface_id_,
             &self.external_viewport_,
             &self.evicted_ui_resources_,
-            context.services,
+            context.Core(),
         )
     }
     // Source: cc/trees/layer_tree_host_impl.cc:3954-3958.
@@ -1445,7 +1413,7 @@ impl LayerTreeHostImpl {
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4832-4834.
     pub fn RenewTreePriority(&mut self, context: &mut HostImplContext<'_>) {
-        context.services.DelegateRenewTreePriority(self.delegate_);
+        context.CoreMut().DelegateRenewTreePriority(self.delegate_);
     }
 }
 impl LayerTreeHostImpl {
@@ -1561,7 +1529,7 @@ impl LayerTreeHostImpl {
             return &self.current_local_surface_id_from_client_;
         }
         context
-            .services
+            .Core()
             .ChildLocalSurfaceIdAllocatorCurrent(&self.child_local_surface_id_allocator_)
     }
     // Source: cc/trees/layer_tree_host_impl.h:646-648.
@@ -1676,7 +1644,7 @@ impl LayerTreeHostImpl {
         context: &mut HostImplContext<'_>,
     ) -> compositor_tree::commit_types::ActiveFrameSequenceTrackers {
         context
-            .services
+            .CoreMut()
             .FrameSequenceTrackerActiveTypes(&mut self.frame_trackers_)
     }
     // Source: cc/trees/layer_tree_host_impl.h:841.
@@ -1715,7 +1683,7 @@ impl LayerTreeHostImpl {
         context: &mut HostImplContext<'_>,
     ) -> Vec<crate::runtime::input::EventMetrics> {
         context
-            .services
+            .CoreMut()
             .TakeSavedEventsMetrics(&mut self.events_metrics_manager_)
     }
     // Source: cc/trees/layer_tree_host_impl.h:879-881.
@@ -1792,7 +1760,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:543-546.
     pub fn SetDeferBeginMainFrame(&self, defer: bool, context: &mut HostImplContext<'_>) {
         context
-            .services
+            .CoreMut()
             .DelegateSetDeferBeginMainFrameFromImpl(self.delegate_, defer);
     }
     // Source: cc/trees/layer_tree_host_impl.cc:558-560.
@@ -1802,7 +1770,7 @@ impl LayerTreeHostImpl {
         context: &HostImplContext<'_>,
     ) -> bool {
         context
-            .services
+            .Core()
             .MutatorHasScrollLinkedAnimation(&self.mutator_host_, for_scroller)
     }
     // Source: cc/trees/layer_tree_host_impl.cc:562-564.
@@ -2823,7 +2791,7 @@ fn RequestCommitForHost(
 ) {
     if !settings.trees_in_viz_in_viz_process {
         context
-            .services
+            .CoreMut()
             .DelegateSetNeedsCommitOnImplThread(delegate, reason);
     }
 }
@@ -2836,9 +2804,9 @@ fn RequestBeginImplFrameForHost(
     context: &mut HostImplContext<'_>,
 ) -> Vec<Box<layerize_commit::swap_promise::SwapPromise>> {
     let promises = NotifyLatencyMonitorsForHost(monitors, context);
-    context.services.SaveActiveEventMetrics(events);
+    context.CoreMut().SaveActiveEventMetrics(events);
     context
-        .services
+        .CoreMut()
         .DelegateSetNeedsOneBeginImplFrameOnImplThread(delegate);
     promises
 }
@@ -2963,7 +2931,7 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:6037-6041.
     pub fn RunsOnCurrentThread(&self, context: &mut HostImplContext<'_>) -> bool {
         !context.services.HasImplThread(self.task_runner_provider_)
-            || context.services.IsImplThread(self.task_runner_provider_)
+            || context.Core().IsImplThread(self.task_runner_provider_)
     }
     // Source: cc/trees/layer_tree_host_impl.cc:6043-6057.
     pub fn SetElementBackdropFilterMutated(
@@ -3400,7 +3368,7 @@ impl LayerTreeHostImpl {
         local_id: &compositor_values::surface_id::LocalSurfaceId,
         context: &mut HostImplContext<'_>,
     ) {
-        debug_assert!(context.services.IsImplThread(self.task_runner_provider_));
+        debug_assert!(context.Core().IsImplThread(self.task_runner_provider_));
         if self.unbounded_frame_sink_handler_.is_none() {
             // Source: cc/trees/unbounded_frame_sink_handler.cc:17-21. The
             // source ctor owner query is kept at this live owner call site.
@@ -3421,11 +3389,11 @@ impl LayerTreeHostImpl {
         local_id: &compositor_values::surface_id::LocalSurfaceId,
         context: &mut HostImplContext<'_>,
     ) {
-        debug_assert!(context.services.IsImplThread(self.task_runner_provider_));
-        assert!(context.services.SettingsFeatures().TreesInViz());
+        debug_assert!(context.Core().IsImplThread(self.task_runner_provider_));
+        assert!(context.Core().SettingsFeatures().TreesInViz());
         assert!(self
             .settings_
-            .TreesInVizInClientProcess(context.services.SettingsFeatures()));
+            .TreesInVizInClientProcess(context.Core().SettingsFeatures()));
         self.unbounded_frame_sink_id_ = *frame_sink_id;
         self.unbounded_local_surface_id_ = local_id.clone();
         if let Some(layer_context) = self.layer_context_.as_mut() {
@@ -3435,14 +3403,14 @@ impl LayerTreeHostImpl {
     // Source: cc/trees/layer_tree_host_impl.cc:6465-6479.
     pub fn DismissUnboundedFrameSink(&mut self, context: &mut HostImplContext<'_>) {
         debug_assert!(
-            context.services.IsImplThread(self.task_runner_provider_)
+            context.Core().IsImplThread(self.task_runner_provider_)
                 || !context.services.HasImplThread(self.task_runner_provider_)
         );
         if self
             .settings_
-            .TreesInVizInClientProcess(context.services.SettingsFeatures())
+            .TreesInVizInClientProcess(context.Core().SettingsFeatures())
         {
-            self.unbounded_frame_sink_id_ = context.services.InvalidFrameSinkId();
+            self.unbounded_frame_sink_id_ = context.Core().InvalidFrameSinkId();
             self.unbounded_local_surface_id_ = Default::default();
             if let Some(layer_context) = self.layer_context_.as_mut() {
                 layer_context.DismissUnboundedFrameSink();
@@ -3459,10 +3427,10 @@ impl LayerTreeHostImpl {
         local_id: &compositor_values::surface_id::LocalSurfaceId,
         context: &mut HostImplContext<'_>,
     ) {
-        debug_assert!(context.services.IsImplThread(self.task_runner_provider_));
+        debug_assert!(context.Core().IsImplThread(self.task_runner_provider_));
         if self
             .settings_
-            .TreesInVizInClientProcess(context.services.SettingsFeatures())
+            .TreesInVizInClientProcess(context.Core().SettingsFeatures())
         {
             self.unbounded_local_surface_id_ = local_id.clone();
             if let Some(layer_context) = self.layer_context_.as_mut() {
@@ -3506,7 +3474,7 @@ impl LayerTreeHostImpl {
             .expect("CHECK(layer_tree_frame_sink_)");
         self.raster_caps_ = RasterCapabilities::default();
         let context_provider = context.services.FrameSinkContextProvider(sink);
-        let worker_context_provider = context.services.FrameSinkWorkerContextProvider(sink);
+        let worker_context_provider = context.Core().FrameSinkWorkerContextProvider(sink);
         assert_eq!(
             worker_context_provider.is_some(),
             context_provider.is_some()
@@ -3529,7 +3497,7 @@ impl LayerTreeHostImpl {
             self.raster_caps_.ui_rgba_format = SinglePlaneFormat::BGRA_8888;
             return;
         };
-        let scoped_lock = context.services.LockRasterContext(worker);
+        let scoped_lock = context.CoreMut().LockRasterContext(worker);
         self.raster_caps_.max_texture_size = scoped_lock.max_texture_size();
         self.raster_caps_.ui_rgba_format = scoped_lock.BestSupportedTextureFormat();
         self.raster_caps_.tile_overlay_candidate = self.settings_.use_gpu_memory_buffer_resources
@@ -3625,7 +3593,7 @@ impl LayerTreeHostImpl {
                 })
             });
             context
-                .services
+                .CoreMut()
                 .DelegateSetWaitingForScrollEvent(self.delegate_, waiting);
         }
         self.frame_max_scroll_delta_ = 0.0;
@@ -3635,7 +3603,7 @@ impl LayerTreeHostImpl {
             TimeDelta::default()
         };
         self.impl_thread_phase_ = ImplThreadPhase::INSIDE_IMPL_FRAME;
-        let now = context.services.MonotonicTimeNow();
+        let now = context.Core().MonotonicTimeNow();
         self.current_begin_frame_tracker_
             .Start(args, now, context.services.BeginFrameTrace());
         context
@@ -3680,7 +3648,7 @@ impl LayerTreeHostImpl {
         if !self.settings_.trees_in_viz_in_viz_process
             || self
                 .settings_
-                .TreeAnimationsInVizInVizProcess(context.services.SettingsFeatures())
+                .TreeAnimationsInVizInVizProcess(context.Core().SettingsFeatures())
         {
             self.Animate(context);
         }
@@ -3723,7 +3691,7 @@ impl LayerTreeHostImpl {
             args,
         );
         self.impl_thread_phase_ = ImplThreadPhase::IDLE;
-        let now = context.services.MonotonicTimeNow();
+        let now = context.Core().MonotonicTimeNow();
         self.current_begin_frame_tracker_
             .Finish(now, context.services.BeginFrameTrace());
         if let Some(input) = self.input_delegate_.as_mut() {
@@ -4001,7 +3969,7 @@ impl compositor_layers::cc::trees::image_animation_controller::image_animation::
     for HostImplImageAnimationClient<'_, '_>
 {
     fn MonotonicTimeNow(&self) -> TimeTicks {
-        self.context.services.MonotonicTimeNow()
+        self.context.Core().MonotonicTimeNow()
     }
     fn RequestBeginFrameForAnimatedImages(&mut self) {
         let promises = RequestBeginFrameForAnimatedImagesForHost(
@@ -4022,14 +3990,14 @@ impl compositor_layers::cc::trees::image_animation_controller::image_animation::
         );
     }
     fn TraceEnabled(&self, event: &'static str) -> bool {
-        self.context.services.ImageAnimationTraceEnabled(event)
+        self.context.Core().ImageAnimationTraceEnabled(event)
     }
     fn Trace(
         &mut self,
         event: &'static str,
         value: compositor_layers::cc::trees::image_animation_controller::image_animation::ImageAnimationTraceValue<'_>,
     ) {
-        self.context.services.ImageAnimationTrace(event, value);
+        self.context.CoreMut().ImageAnimationTrace(event, value);
     }
 }
 impl LayerTreeHostImpl {
@@ -5125,7 +5093,7 @@ impl crate::tree_sync::activation::ActivationSteps
             && self
                 .host
                 .settings_
-                .TreesInVizInClientProcess(self.context.services.SettingsFeatures())
+                .TreesInVizInClientProcess(self.context.Core().SettingsFeatures())
     }
 
     fn flush_display_tree(&mut self) {
@@ -5325,7 +5293,7 @@ impl LayerTreeHostImpl {
     }
     // Source: cc/trees/layer_tree_host_impl.cc:4206-4266.
     pub fn SetVisible(&mut self, visible: bool, context: &mut HostImplContext<'_>) {
-        debug_assert!(context.services.IsImplThread(self.task_runner_provider_));
+        debug_assert!(context.Core().IsImplThread(self.task_runner_provider_));
         if self.visible_ == visible {
             return;
         }
@@ -5342,7 +5310,7 @@ impl LayerTreeHostImpl {
                     .TakeRasterEventsMetrics(),
             );
             context
-                .services
+                .CoreMut()
                 .TakeSavedEventsMetrics(&mut self.events_metrics_manager_);
             if let Some(pending) = self.pending_tree_.as_mut() {
                 drop(pending.TakeEventsMetrics());
@@ -5374,7 +5342,7 @@ impl LayerTreeHostImpl {
         if self.layer_context_.is_some() {
             if self
                 .settings_
-                .TreesInVizInClientProcess(context.services.SettingsFeatures())
+                .TreesInVizInClientProcess(context.Core().SettingsFeatures())
                 && !visible
             {
                 self.FlushDisplayTree(context);
@@ -5437,7 +5405,7 @@ impl LayerTreeHostImpl {
         debug_assert!(!self.settings_.trees_in_viz_in_viz_process);
         let sink = self.layer_tree_frame_sink_.unwrap();
         if self.tile_manager_.images().is_some() {
-            let worker = context.services.FrameSinkWorkerContextProvider(sink);
+            let worker = context.Core().FrameSinkWorkerContextProvider(sink);
             self.image_decode_cache_ = Some(context.services.CreateImageDecodeCache(
                 &self.raster_caps_,
                 worker,
@@ -5509,7 +5477,7 @@ impl LayerTreeHostImpl {
     }
     // Source: cc/trees/layer_tree_host_impl.cc:847-875.
     fn AnimateInternal(&mut self, context: &mut HostImplContext<'_>) {
-        debug_assert!(context.services.IsImplThread(self.task_runner_provider_));
+        debug_assert!(context.Core().IsImplThread(self.task_runner_provider_));
         let monotonic_time = self.CurrentBeginFrameArgs().frame_time;
         let mut did_animate = false;
         // TODO(bokan): This should return did_animate, see the source TODO in
@@ -5860,10 +5828,10 @@ impl compositor_input::browser_controls::BrowserControlsReadEnvironment
         &self,
         feature: compositor_input::browser_controls::BrowserControlsFeature,
     ) -> bool {
-        self.context.services.BrowserControlsFeatureEnabled(feature)
+        self.context.Core().BrowserControlsFeatureEnabled(feature)
     }
     fn MonotonicTimeNow(&self) -> TimeTicks {
-        self.context.services.MonotonicTimeNow()
+        self.context.Core().MonotonicTimeNow()
     }
 }
 impl compositor_input::browser_controls::BrowserControlsEnvironment
@@ -5880,7 +5848,7 @@ impl compositor_input::browser_controls::BrowserControlsEnvironment
 pub struct HostImplBrowserControlsReadClient<'a> {
     pub active_tree: &'a LayerTreeImpl,
     pub frame_tracker: &'a BeginFrameTracker,
-    pub services: &'a crate::runtime::host_services::CpuHostServices,
+    pub services: &'a dyn crate::runtime::host_services::CpuHostCoreServices,
 }
 impl compositor_input::browser_controls::BrowserControlsReadEnvironment
     for HostImplBrowserControlsReadClient<'_>
@@ -5940,7 +5908,7 @@ impl HostImplBrowserControlsClient<'_, '_> {
         HostImplBrowserControlsReadClient {
             active_tree: self.active_tree_.as_ref().unwrap(),
             frame_tracker: self.core.current_begin_frame_tracker_,
-            services: &*self.context.services,
+            services: self.context.Core(),
         }
     }
 }
@@ -6027,7 +5995,7 @@ impl LayerTreeHostImpl {
         Some(controls.Frame(&HostImplBrowserControlsReadClient {
             active_tree: self.active_tree_.as_deref()?,
             frame_tracker: &self.current_begin_frame_tracker_,
-            services: context.services,
+            services: context.Core(),
         }))
     }
 
@@ -6438,7 +6406,7 @@ fn StartPageScaleAnimationForHost(
     let promises = RequestBeginImplFrameForHost(delegate, monitors, events, context);
     QueuePinnedLatencyPromisesOnActiveTree(active, promises);
     RequestCommitForHost(settings, delegate, (|| crate::runtime::input::BeginMainFrameReason::kOther)(), context);
-    context.services.DelegateRenewTreePriority(delegate);
+    context.CoreMut().DelegateRenewTreePriority(delegate);
 }
 
 use crate::cc::input::browser_controls_offset_manager_client::{
@@ -6510,7 +6478,7 @@ impl<'a> HostImplUIResourceState<'a> {
             self.evicted_local_surface_id_,
             self.external_viewport_,
             self.evicted_ui_resources_,
-            context.services,
+            context.Core(),
         )
     }
 
@@ -6690,7 +6658,7 @@ impl<'a> HostImplUIResourceState<'a> {
         self.MarkUIResourceNotEvicted(uid, context);
         if self
             .settings_
-            .TreesInVizInClientProcess(context.services.SettingsFeatures())
+            .TreesInVizInClientProcess(context.Core().SettingsFeatures())
         {
             self.ui_resource_changes_
                 .entry(uid)
@@ -6722,7 +6690,7 @@ impl<'a> HostImplUIResourceState<'a> {
                 .RemoveImportedResource(id, &mut client);
             if self
                 .settings_
-                .TreesInVizInClientProcess(context.services.SettingsFeatures())
+                .TreesInVizInClientProcess(context.Core().SettingsFeatures())
             {
                 let change = self.ui_resource_changes_.entry(uid).or_default();
                 if change.resource_created {
@@ -6762,7 +6730,7 @@ fn CanDrawForHost(
     evicted_surface: &compositor_values::surface_id::LocalSurfaceId,
     external: &Rect,
     evicted_ui: &BTreeSet<crate::cc::trees::layer_tree_impl::services::UIResourceId>,
-    services: &crate::runtime::host_services::CpuHostServices,
+    services: &dyn crate::runtime::host_services::CpuHostCoreServices,
 ) -> bool {
     if sink.is_none() {
         services.TraceCanDrawReason("LayerTreeHostImpl::CanDraw no LayerTreeFrameSink");
@@ -6923,7 +6891,7 @@ fn DidModifyTilePrioritiesForHost(
         crate::runtime::host_types::ResidentTilePrioritiesModified(manager);
     }
     context
-        .services
+        .CoreMut()
         .DelegateSetNeedsPrepareTilesOnImplThread(delegate);
 }
 // Source: cc/trees/layer_tree_host_impl.cc:1587-1590.
@@ -6934,7 +6902,7 @@ fn DidAnimateScrollOffsetForHost(
 ) {
     let reason = context.services.BeginMainFrameReasonScroll();
     RequestCommitForHost(settings, delegate, reason, context);
-    context.services.DelegateRenewTreePriority(delegate);
+    context.CoreMut().DelegateRenewTreePriority(delegate);
 }
 // Source: cc/trees/layer_tree_host_impl.cc:4520-4532.
 fn ClearCachesForHost(
@@ -7076,7 +7044,7 @@ impl HostImplTreeHostFacade<'_, '_> {
 
     // Source: cc/trees/layer_tree_impl.cc:2308,2345; injected tick clock.
     pub fn MonotonicTimeNow(&self) -> TimeTicks {
-        self.context.services.MonotonicTimeNow()
+        self.context.Core().MonotonicTimeNow()
     }
     // Source: cc/trees/layer_tree_impl.h:860,910; native nonowning owner identity.
     pub fn identity(&self) -> crate::cc::trees::layer_tree_impl::services::LayerTreeHostId {
@@ -7278,12 +7246,12 @@ impl HostImplTreeHostFacade<'_, '_> {
     pub fn TreesInVizInClientProcess(&self) -> bool {
         self.core
             .settings_
-            .TreesInVizInClientProcess(self.context.services.SettingsFeatures())
+            .TreesInVizInClientProcess(self.context.Core().SettingsFeatures())
     }
     pub fn TreeAnimationsInVizInVizProcess(&self) -> bool {
         self.core
             .settings_
-            .TreeAnimationsInVizInVizProcess(self.context.services.SettingsFeatures())
+            .TreeAnimationsInVizInVizProcess(self.context.Core().SettingsFeatures())
     }
     // Source: cc/trees/layer_tree_host_impl.h:567-569.
     pub fn HasLayerTreeFrameSink(&self) -> bool {
@@ -7702,7 +7670,7 @@ impl HostImplTreeHostFacade<'_, '_> {
             self.core.evicted_local_surface_id_,
             self.core.external_viewport_,
             self.core.evicted_ui_resources_,
-            self.context.services,
+            self.context.Core(),
         );
         self.context
             .services
@@ -9093,10 +9061,10 @@ impl crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRedrawServ
     for HostFullPictureRedraw<'_>
 {
     fn SettingsFeatures(&self) -> &dyn compositor_scheduler::settings::LayerTreeSettingsFeatures {
-        self.0.SettingsFeatures()
+        self.0.core.SettingsFeatures()
     }
     fn DelegateIsInsideDraw(&self, d: HostImplDelegateId) -> bool {
-        self.0.DelegateIsInsideDraw(d)
+        self.0.core.DelegateIsInsideDraw(d)
     }
     fn NotifyLatencyInfoSwapPromiseMonitor(
         &mut self,
@@ -9105,10 +9073,10 @@ impl crate::cc::trees::layer_tree_host_impl::host_picture::HostPictureRedrawServ
         self.0.NotifyLatencyInfoSwapPromiseMonitor(id)
     }
     fn SaveActiveEventMetrics(&mut self, events: &mut crate::runtime::host_owners::EventsMetricsManager) {
-        self.0.SaveActiveEventMetrics(events)
+        self.0.core.SaveActiveEventMetrics(events)
     }
     fn DelegateSetNeedsRedrawOnImplThread(&mut self, d: HostImplDelegateId) {
-        self.0.DelegateSetNeedsRedrawOnImplThread(d)
+        self.0.core.DelegateSetNeedsRedrawOnImplThread(d)
     }
 }
 
@@ -9779,22 +9747,24 @@ fn SetContextVisibilityForLiveParts(
     let Some(sink) = sink else {
         return;
     };
-    if let Some(provider) = services.FrameSinkContextProvider(sink) {
+    let provider = services.FrameSinkContextProvider(sink);
+    let core = services.core.as_mut();
+    if let Some(provider) = provider {
         if is_visible != compositor_visibility.is_some() {
             if is_visible {
-                *compositor_visibility = Some(services.ClientBecameVisible(provider));
+                *compositor_visibility = Some(core.ClientBecameVisible(provider));
             } else {
-                services.ClientBecameNotVisible(provider, compositor_visibility.take());
+                core.ClientBecameNotVisible(provider, compositor_visibility.take());
             }
         }
     }
-    if let Some(provider) = services.FrameSinkWorkerContextProvider(sink) {
+    if let Some(provider) = core.FrameSinkWorkerContextProvider(sink) {
         if is_visible != worker_visibility.is_some() {
-            let mut hold = services.LockRasterContext(provider);
+            let mut hold = core.LockRasterContext(provider);
             if is_visible {
-                *worker_visibility = Some(services.WorkerClientBecameVisible(&mut hold));
+                *worker_visibility = Some(core.WorkerClientBecameVisible(&mut hold));
             } else {
-                services.WorkerClientBecameNotVisible(&mut hold, worker_visibility.take());
+                core.WorkerClientBecameNotVisible(&mut hold, worker_visibility.take());
             }
         }
     }

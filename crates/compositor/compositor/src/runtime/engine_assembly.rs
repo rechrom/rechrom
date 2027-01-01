@@ -93,19 +93,12 @@ impl EngineAssembly {
         debug_assert_eq!(scheduler.visible(), core.host.as_ref().unwrap().Base().visible());
         // Source: cc/trees/proxy_impl.cc:61-63,131-135. This notifier owns
         // only its runner and command payload, never the Engine/Host receiver.
-        let runner = core
-            .host
-            .as_ref()
-            .unwrap()
-            .Base()
-            .GetTaskRunner(&HostImplContext {
-                services: &mut core.services,
-            });
-        let task_runner =
-            compositor_trees::runtime::host_services::CpuHostServices::ResolveSequencedTaskRunner(
-                &core.services,
-                runner,
-            );
+        let context = HostImplContext {
+            services: &mut core.services,
+        };
+        let host = core.host.as_ref().unwrap().Base();
+        let runner = host.GetTaskRunner(&context);
+        let task_runner = context.Core().ResolveSequencedTaskRunner(runner);
         let delivery = commands.clone();
         let smoothness_priority_expiration_notifier =
             DelayedUniqueNotifier::new(
@@ -297,9 +290,8 @@ impl EngineAssembly {
             };
             let precise = host.BaseMutable().GetActivelyScrollingType(&mut context)
                 == ActivelyScrollingType::kPrecise;
-            let checkerboarded_scroll =
-                context.services.NewContentForCheckerboardedScrollsEnabled()
-                    && host.Base().PrioritizeNewContentDueToCheckerboarding();
+            let checkerboarded_scroll = context.Core().NewContentForCheckerboardedScrollsEnabled()
+                && host.Base().PrioritizeNewContentDueToCheckerboarding();
             let avoid = checkerboarded_scroll
                 || (precise
                     && host

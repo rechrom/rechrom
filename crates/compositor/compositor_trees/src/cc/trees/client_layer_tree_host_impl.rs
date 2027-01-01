@@ -119,7 +119,7 @@ impl ClientLayerTreeHostImpl {
         if host.recycle_tree_.is_some() {
             std::mem::swap(&mut host.recycle_tree_, &mut host.pending_tree_);
         } else {
-            let (tree_id, property_owner) = context.services.AllocateLayerTreeIdentity();
+            let (tree_id, property_owner) = context.Base().CoreMut().AllocateLayerTreeIdentity();
             let active = host.active_tree_.as_deref().expect("source active tree");
             host.pending_tree_ = Some(Box::new(LayerTreeImpl::new(
                 tree_id,
@@ -211,7 +211,7 @@ impl ClientLayerTreeHostImpl {
             if let Some(pending) = self.base.pending_tree_.as_mut() {
                 pending.AppendSwapPromises(swap_promises);
             } else {
-                let timestamp = context.services.MonotonicTimeNow();
+                let timestamp = context.Base().Core().MonotonicTimeNow();
                 for mut promise in swap_promises {
                     let action = promise.DidNotSwap(DidNotSwapReason::COMMIT_NO_UPDATE, timestamp);
                     debug_assert_eq!(action, DidNotSwapAction::BREAK_PROMISE);
@@ -491,7 +491,8 @@ impl ClientLayerTreeHostImpl {
                 .ClientScrollingThreadIsRaster(&self.base.frame_trackers_)
             {
                 let events = context
-                    .services
+                    .Base()
+                    .CoreMut()
                     .TakeSavedEventsMetrics(&mut self.base.events_metrics_manager_);
                 self.base
                     .pending_tree_

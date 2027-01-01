@@ -212,8 +212,7 @@
             QueuePinnedLatencyPromisesOnActiveTree(self.InputActiveTreeMut(), promises);
         }
         fn RenewTreePriority(&mut self) {
-            self.context
-                .services
+            self.context.CoreMut()
                 .DelegateRenewTreePriority(*self.core.delegate_)
         }
         fn SetNeedsRedraw(&mut self, animation_only: bool, skip: bool) {
@@ -475,8 +474,7 @@
                     }
                 });
             }
-            self.context
-                .services
+            self.context.CoreMut()
                 .SaveActiveEventMetrics(self.core.events_metrics_manager_);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:4864-4970.
@@ -511,13 +509,11 @@
                 .IsCurrentlyScrollingForTree(self.InputActiveTree().property_trees().scroll_tree());
             if is_currently_scrolling {
                 if !self.core.settings_.single_thread_proxy_scheduler {
-                    self.context
-                        .services
+                    self.context.CoreMut()
                         .DelegateSetWaitingForScrollEvent(*self.core.delegate_, false);
                 }
                 if self
-                    .context
-                    .services
+                    .context.Core()
                     .NewContentForCheckerboardedScrollsEnabled()
                     && self
                         .context
@@ -944,7 +940,7 @@
             let client = HostImplBrowserControlsReadClient {
                 active_tree: self.InputActiveTree(),
                 frame_tracker: self.core.current_begin_frame_tracker_,
-                services: self.context.services,
+                services: self.context.Core(),
             };
             self.browser_controls_offset_manager_
                 .as_ref()
@@ -955,7 +951,7 @@
             let client = HostImplBrowserControlsReadClient {
                 active_tree: self.InputActiveTree(),
                 frame_tracker: self.core.current_begin_frame_tracker_,
-                services: self.context.services,
+                services: self.context.Core(),
             };
             self.browser_controls_offset_manager_
                 .as_ref()
@@ -1114,8 +1110,7 @@
         }
         // Source: cc/trees/layer_tree_host_impl.cc:959-961.
         pub fn DidScrollForMetrics(&mut self) {
-            self.context
-                .services
+            self.context.CoreMut()
                 .SetDidScrollForMetrics(self.core.events_metrics_manager_, true);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:963-967.
@@ -1166,8 +1161,7 @@
         }
         // Source: cc/trees/layer_tree_host_impl.cc:543-546.
         pub fn SetDeferBeginMainFrame(&mut self, defer: bool) {
-            self.context
-                .services
+            self.context.CoreMut()
                 .DelegateSetDeferBeginMainFrameFromImpl(*self.core.delegate_, defer);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:472-482.
@@ -1176,15 +1170,13 @@
                 self.core.latency_info_swap_promise_monitor_,
                 &mut self.context,
             );
-            self.context
-                .services
+            self.context.CoreMut()
                 .SaveActiveEventMetrics(self.core.events_metrics_manager_);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:484-487.
         pub fn DidStartPinchZoom(&mut self) {
             self.RenewTreePriority();
-            self.context
-                .services
+            self.context.CoreMut()
                 .TrackersStartPinchZoom(self.core.frame_trackers_);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:498-501.
@@ -1199,15 +1191,13 @@
                 .unwrap()
                 .set_needs_update_draw_properties();
             self.SetNeedsRedraw(false, false);
-            self.context
-                .services
+            self.context.CoreMut()
                 .TrackersStopPinchZoom(self.core.frame_trackers_);
         }
         // Source: cc/trees/layer_tree_host_impl.cc:503-508.
         pub fn DidStartScroll(&mut self) {
             if !self.core.settings_.single_thread_proxy_scheduler {
-                self.context
-                    .services
+                self.context.CoreMut()
                     .DelegateSetHasActiveThreadedScroll(*self.core.delegate_, true);
             }
             self.RenewTreePriority();
@@ -1215,30 +1205,25 @@
         // Source: cc/trees/layer_tree_host_impl.cc:510-528.
         pub fn DidEndScroll(&mut self) {
             if self
-                .context
-                .services
+                .context.Core()
                 .NewContentForCheckerboardedScrollsEnabled()
                 && self
-                    .context
-                    .services
+                    .context.Core()
                     .NewContentForCheckerboardedScrollsPerScroll()
             {
                 *self.core.prioritize_new_content_due_to_checkerboarding_ = false;
             }
             if !self.core.settings_.single_thread_proxy_scheduler {
-                self.context
-                    .services
+                self.context.CoreMut()
                     .DelegateSetHasActiveThreadedScroll(*self.core.delegate_, false);
-                self.context
-                    .services
+                self.context.CoreMut()
                     .DelegateSetWaitingForScrollEvent(*self.core.delegate_, false);
             }
             if self.core.settings_.browser_controls == compositor_values::compositor_config::BrowserControlsMode::Top {
                 return;
             }
             if let Some(observer) = self.core.render_frame_metadata_observer_.as_mut() {
-                self.context
-                    .services
+                self.context.CoreMut()
                     .RenderFrameMetadataObserverDidEndScroll(observer);
             }
         }
@@ -1260,8 +1245,7 @@
         }
         // Source: cc/trees/layer_tree_host_impl.cc:558-560.
         pub fn HasScrollLinkedAnimation(&self, for_scroller: ElementId) -> bool {
-            self.context
-                .services
+            self.context.Core()
                 .MutatorHasScrollLinkedAnimation(&*self.core.mutator_host_, for_scroller)
         }
         // Source: cc/trees/layer_tree_host_impl.cc:548-556.
@@ -1309,7 +1293,7 @@
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
         pub fn Now(&self) -> TimeTicks {
-            self.context.services.MonotonicTimeNow()
+            self.context.Core().MonotonicTimeNow()
         }
         // Source callback: cc/input/compositor_input_interfaces.h:135-202.
         pub fn feature(&self, feature: InputFeature) -> bool {

@@ -595,6 +595,13 @@ enum StartTagDisposition {
 // in for DOMNode* fields, with None preserving null formatting markers.
 struct DocumentTreeBuilder<'a> {
     site_: HTMLConstructionSite<'a>,
+    state_: DocumentTreeBuilderState,
+}
+
+// The construction site borrows the DOM and host for one turn. Everything
+// else moves intact between turns, including partially parsed script tags.
+#[derive(Default)]
+struct DocumentTreeBuilderState {
     html_: Option<usize>,
     head_: Option<usize>,
     body_: Option<usize>,
@@ -617,45 +624,98 @@ struct DocumentTreeBuilder<'a> {
     include_shadow_roots_: bool,
 }
 
+struct SuspendedTreeBuilder {
+    document: dom::Node,
+    open_elements: Vec<usize>,
+    content_policy: ParserContentPolicy,
+    state: DocumentTreeBuilderState,
+}
+
+impl SuspendedTreeBuilder {
+    fn Resume<'a>(
+        self,
+        document: &'a mut PersistentDocument,
+        host: &'a mut dyn HTMLParserHost,
+    ) -> DocumentTreeBuilder<'a> {
+        DocumentTreeBuilder {
+            site_: HTMLConstructionSite::Resume(
+                document,
+                host,
+                self.open_elements,
+                self.content_policy,
+            ),
+            state_: self.state,
+        }
+    }
+
+    fn Detach(&mut self) {
+        self.open_elements.clear();
+        self.state.active_formatting_elements_.clear();
+        self.state.pending_script_ = None;
+    }
+}
+
 impl<'a> DocumentTreeBuilder<'a> {
     // cpp: html/html_parser.cc:151-156
     fn new(
         document: &'a mut PersistentDocument,
         host: &'a mut dyn HTMLParserHost,
         fragment_context: Option<usize>,
+        document_node: Option<usize>,
+        include_shadow_roots: bool,
     ) -> Self {
         let mut site = HTMLConstructionSite::new(document, Some(host));
         if let Some(context) = fragment_context {
             site.PushAlreadyParsed(context);
         }
+        if let Some(node) = document_node {
+            site.SetDocumentNode(node);
+        }
         Self {
             site_: site,
-            html_: None,
-            head_: None,
-            body_: None,
-            active_formatting_elements_: Vec::new(),
-            head_closed_: false,
-            scripting_flag_: false,
-            frameset_document_: false,
-            last_start_tag_was_html_: true,
-            current_script_start_: None,
-            pending_script_: None,
-            fragment_context_: fragment_context,
-            in_initial_insertion_mode_: fragment_context.is_none(),
-            include_shadow_roots_: false,
+            state_: DocumentTreeBuilderState {
+                last_start_tag_was_html_: true,
+                fragment_context_: fragment_context,
+                in_initial_insertion_mode_: fragment_context.is_none(),
+                include_shadow_roots_: include_shadow_roots,
+                ..Default::default()
+            },
         }
+    }
+
+    fn Suspend(self) -> SuspendedTreeBuilder {
+        let document = self.site_.OwnerDocument().RootHandle();
+        let (open_elements, content_policy) = self.site_.IntoOpenElements();
+        SuspendedTreeBuilder {
+            document,
+            open_elements,
+            content_policy,
+            state: self.state_,
+        }
+    }
+
+    fn HasBody(&self) -> bool {
+        self.state_.body_.is_some()
+    }
+
+    fn SetFragmentContentPolicy(&mut self, policy: ParserContentPolicy, scripting_flag: bool) {
+        assert!(self.state_.fragment_context_.is_some());
+        self.site_.SetParserContentPolicy(policy);
+        self.state_.scripting_flag_ = scripting_flag;
     }
 
     // html_tree_builder.cc:1300–1307. Fragment root is the actual
     // DocumentFragment; only adjusted-current-node queries use the context.
     fn AdjustedCurrentElement(&self) -> Option<usize> {
-        self.site_.CurrentElement().or(self.fragment_context_)
+        self.site_
+            .CurrentElement()
+            .or(self.state_.fragment_context_)
     }
 
     // cpp: html/html_parser.cc:158-210
     fn Process(&mut self, token: &HTMLToken, token_position: HTMLSourcePosition) {
-        if self.fragment_context_.is_none() {
-            if self.in_initial_insertion_mode_ {
+        if self.state_.fragment_context_.is_none() {
+            if self.state_.in_initial_insertion_mode_ {
                 match token.GetType() {
                     TokenType::kComment => {}
                     TokenType::kCharacter
@@ -668,11 +728,11 @@ impl<'a> DocumentTreeBuilder<'a> {
                         return;
                     }
                     TokenType::DOCTYPE => {
-                        self.in_initial_insertion_mode_ = false;
+                        self.state_.in_initial_insertion_mode_ = false;
                     }
                     _ => {
                         self.SetQuirksMode();
-                        self.in_initial_insertion_mode_ = false;
+                        self.state_.in_initial_insertion_mode_ = false;
                     }
                 }
             } else if token.GetType() == TokenType::DOCTYPE {
@@ -685,7 +745,7 @@ impl<'a> DocumentTreeBuilder<'a> {
                 self.ProcessDoctype(token);
             }
             TokenType::kStartTag => {
-                self.last_start_tag_was_html_ = true;
+                self.state_.last_start_tag_was_html_ = true;
                 let previous_current = self.site_.CurrentElement();
                 let name = BufferToUtf8(token.GetName());
                 self.ProcessStartTag(token);
@@ -701,7 +761,7 @@ impl<'a> DocumentTreeBuilder<'a> {
                             .to_owned(),
                     ) == "script"
                 {
-                    self.current_script_start_ = Some(token_position);
+                    self.state_.current_script_start_ = Some(token_position);
                 }
             }
             TokenType::kEndTag => {
@@ -718,11 +778,11 @@ impl<'a> DocumentTreeBuilder<'a> {
                         .GetParserContentPolicy()
                         .ScriptingContentIsAllowed()
                 }) {
-                    self.pending_script_ = Some(ParserScript {
+                    self.state_.pending_script_ = Some(ParserScript {
                         node_id: self.site_.OwnerDocument().Node(script).Id(),
-                        start_position: self.current_script_start_.unwrap_or(token_position),
+                        start_position: self.state_.current_script_start_.unwrap_or(token_position),
                     });
-                    self.current_script_start_ = None;
+                    self.state_.current_script_start_ = None;
                 }
             }
             TokenType::kComment => {
@@ -747,13 +807,13 @@ impl<'a> DocumentTreeBuilder<'a> {
 
     // cpp: html/html_parser.cc:212
     fn LastStartTagWasHTML(&self) -> bool {
-        self.last_start_tag_was_html_
+        self.state_.last_start_tag_was_html_
     }
 
     // cpp: html/html_parser.cc:214-218
     fn TakePendingScript(&mut self) -> Option<ParserScript> {
-        let result = self.pending_script_;
-        self.pending_script_ = None;
+        let result = self.state_.pending_script_;
+        self.state_.pending_script_ = None;
         result
     }
 
@@ -764,13 +824,16 @@ impl<'a> DocumentTreeBuilder<'a> {
         // runs each mode's default action, which inserts the implied
         // <html>, <head> and <body>; a Document never ends without a body
         // unless it is a frameset Document. Fragments have their context.
-        if self.fragment_context_.is_none() && !self.frameset_document_ && self.body_.is_none() {
+        if self.state_.fragment_context_.is_none()
+            && !self.state_.frameset_document_
+            && self.state_.body_.is_none()
+        {
             self.EnsureBody();
         }
         while self.site_.CurrentElement().is_some() {
             self.site_.Pop();
         }
-        if self.fragment_context_.is_none() {
+        if self.state_.fragment_context_.is_none() {
             self.site_
                 .OwnerDocument()
                 .ClearPendingParsingRenderBlockingElements();
@@ -792,7 +855,8 @@ impl<'a> DocumentTreeBuilder<'a> {
 
     // cpp: html/html_parser.cc:260-262
     fn FormattingIterator(&self, node: usize) -> Option<usize> {
-        self.active_formatting_elements_
+        self.state_
+            .active_formatting_elements_
             .iter()
             .position(|&entry| entry == Some(node))
     }
@@ -801,14 +865,14 @@ impl<'a> DocumentTreeBuilder<'a> {
     fn AddActiveFormattingElement(&mut self, element: usize) {
         let mut identical = Vec::new();
         let mut scope_begin = 0;
-        for index in (1..=self.active_formatting_elements_.len()).rev() {
-            if self.active_formatting_elements_[index - 1].is_none() {
+        for index in (1..=self.state_.active_formatting_elements_.len()).rev() {
+            if self.state_.active_formatting_elements_[index - 1].is_none() {
                 scope_begin = index;
                 break;
             }
         }
-        for index in scope_begin..self.active_formatting_elements_.len() {
-            let other = self.active_formatting_elements_[index]
+        for index in scope_begin..self.state_.active_formatting_elements_.len() {
+            let other = self.state_.active_formatting_elements_[index]
                 .expect("formatting marker cannot occur after last marker");
             let document = self.site_.OwnerDocument();
             if Self::SameFormattingElement(document.Node(other), document.Node(element)) {
@@ -816,38 +880,43 @@ impl<'a> DocumentTreeBuilder<'a> {
             }
         }
         if identical.len() >= 3 {
-            self.active_formatting_elements_.remove(identical[0]);
+            self.state_.active_formatting_elements_.remove(identical[0]);
         }
-        self.active_formatting_elements_.push(Some(element));
+        self.state_.active_formatting_elements_.push(Some(element));
     }
 
     // cpp: html/html_parser.cc:285-306
     fn ReconstructActiveFormattingElements(&mut self, foster_parent: bool) -> bool {
-        if self.active_formatting_elements_.is_empty() {
+        if self.state_.active_formatting_elements_.is_empty() {
             return false;
         }
-        let last = self.active_formatting_elements_.last().copied().flatten();
+        let last = self
+            .state_
+            .active_formatting_elements_
+            .last()
+            .copied()
+            .flatten();
         if last.is_none_or(|node| self.site_.HasNodeInOpenElements(node)) {
             return false;
         }
-        let mut index = self.active_formatting_elements_.len() - 1;
+        let mut index = self.state_.active_formatting_elements_.len() - 1;
         while index > 0 {
-            let previous = self.active_formatting_elements_[index - 1];
+            let previous = self.state_.active_formatting_elements_[index - 1];
             if previous.is_none_or(|node| self.site_.HasNodeInOpenElements(node)) {
                 break;
             }
             index -= 1;
         }
         let mut reconstructed = false;
-        while index < self.active_formatting_elements_.len() {
-            let old = self.active_formatting_elements_[index]
+        while index < self.state_.active_formatting_elements_.len() {
+            let old = self.state_.active_formatting_elements_[index]
                 .expect("active formatting entry must follow the last marker");
             let foster_this = foster_parent && self.CurrentCausesFosterParenting();
             let replacement = self.site_.InsertReconstructedFormattingElement(old);
             if foster_this {
                 self.site_.InsertAtFosterParent(replacement);
             }
-            self.active_formatting_elements_[index] = Some(replacement);
+            self.state_.active_formatting_elements_[index] = Some(replacement);
             reconstructed = true;
             index += 1;
         }
@@ -858,8 +927,8 @@ impl<'a> DocumentTreeBuilder<'a> {
     fn CallTheAdoptionAgency(&mut self, subject: &str) {
         for _outer in 0..8 {
             let mut formatting = None;
-            for index in (0..self.active_formatting_elements_.len()).rev() {
-                let Some(node) = self.active_formatting_elements_[index] else {
+            for index in (0..self.state_.active_formatting_elements_.len()).rev() {
+                let Some(node) = self.state_.active_formatting_elements_[index] else {
                     break;
                 };
                 if self.site_.OwnerDocument().Node(node).IsHTMLElement(subject) {
@@ -873,10 +942,12 @@ impl<'a> DocumentTreeBuilder<'a> {
                 }
                 return;
             };
-            let formatting_element = self.active_formatting_elements_[formatting_index]
+            let formatting_element = self.state_.active_formatting_elements_[formatting_index]
                 .expect("formatting entry must contain a node");
             if !self.site_.HasNodeInOpenElements(formatting_element) {
-                self.active_formatting_elements_.remove(formatting_index);
+                self.state_
+                    .active_formatting_elements_
+                    .remove(formatting_index);
                 return;
             }
             // html_tree_builder.cc CallTheAdoptionAgency: a formatting
@@ -900,7 +971,9 @@ impl<'a> DocumentTreeBuilder<'a> {
             }
             let Some(furthest_block) = furthest_block else {
                 self.site_.PopUntil(subject);
-                self.active_formatting_elements_.remove(formatting_index);
+                self.state_
+                    .active_formatting_elements_
+                    .remove(formatting_index);
                 return;
             };
             let Some(common_ancestor) = self.site_.OpenElementBefore(formatting_element) else {
@@ -920,7 +993,7 @@ impl<'a> DocumentTreeBuilder<'a> {
                 let mut active = self.FormattingIterator(node);
                 if inner > 3 {
                     if let Some(index) = active {
-                        self.active_formatting_elements_.remove(index);
+                        self.state_.active_formatting_elements_.remove(index);
                         active = None;
                     }
                 }
@@ -929,7 +1002,7 @@ impl<'a> DocumentTreeBuilder<'a> {
                     continue;
                 };
                 let replacement = self.CloneElement(node);
-                self.active_formatting_elements_[active_index] = Some(replacement);
+                self.state_.active_formatting_elements_[active_index] = Some(replacement);
                 self.site_.ReplaceInOpenElements(node, replacement);
                 if last_node == furthest_block {
                     bookmark = active_index + 1;
@@ -961,10 +1034,11 @@ impl<'a> DocumentTreeBuilder<'a> {
                 .OwnerDocumentMut()
                 .AppendChild(furthest_block, replacement);
             if let Some(index) = self.FormattingIterator(formatting_element) {
-                self.active_formatting_elements_.remove(index);
+                self.state_.active_formatting_elements_.remove(index);
             }
-            bookmark = bookmark.min(self.active_formatting_elements_.len());
-            self.active_formatting_elements_
+            bookmark = bookmark.min(self.state_.active_formatting_elements_.len());
+            self.state_
+                .active_formatting_elements_
                 .insert(bookmark, Some(replacement));
             self.site_.RemoveFromOpenElements(formatting_element);
             self.site_
@@ -981,7 +1055,7 @@ impl<'a> DocumentTreeBuilder<'a> {
         // so its <tr>, <td>, <col>... take the template's table modes even
         // though the template itself is not an open element.
         self.site_.HasInOpenElements("template")
-            || self.fragment_context_.is_some_and(|context| {
+            || self.state_.fragment_context_.is_some_and(|context| {
                 self.site_
                     .OwnerDocument()
                     .Node(context)
@@ -995,7 +1069,7 @@ impl<'a> DocumentTreeBuilder<'a> {
             let entry = if self.site_.OwnerDocument().Node(entry).Type()
                 == DOMNodeType::kDocumentFragment
             {
-                self.fragment_context_.unwrap_or(entry)
+                self.state_.fragment_context_.unwrap_or(entry)
             } else {
                 entry
             };
@@ -1070,7 +1144,7 @@ impl<'a> DocumentTreeBuilder<'a> {
     fn InsertCell(&mut self, token: &HTMLToken) {
         self.site_
             .InsertElementFromToken(token, DOMNamespace::kHTML);
-        self.active_formatting_elements_.push(None);
+        self.state_.active_formatting_elements_.push(None);
     }
 
     // html_construction_site.cc:114-121,1678-1690.
@@ -1101,7 +1175,7 @@ impl<'a> DocumentTreeBuilder<'a> {
             self.site_.PopUntil("button");
         }
         if name == "select" {
-            if self.fragment_context_.is_some_and(|node| {
+            if self.state_.fragment_context_.is_some_and(|node| {
                 self.site_
                     .OwnerDocument()
                     .Node(node)
@@ -1270,7 +1344,7 @@ impl<'a> DocumentTreeBuilder<'a> {
                         self.ClearStackBackTo(&["table", "template", "html"]);
                         self.site_
                             .InsertElementFromToken(token, DOMNamespace::kHTML);
-                        self.active_formatting_elements_.push(None);
+                        self.state_.active_formatting_elements_.push(None);
                         return StartTagDisposition::kHandled;
                     }
                     if name == "colgroup" {
@@ -1581,7 +1655,7 @@ impl<'a> DocumentTreeBuilder<'a> {
     // html_formatting_element_list.cc:56-68 ClosestElementInScopeWithName:
     // the last entry with `name` after the last marker.
     fn ClosestActiveFormattingElementWithName(&self, name: &str) -> Option<usize> {
-        for entry in self.active_formatting_elements_.iter().rev() {
+        for entry in self.state_.active_formatting_elements_.iter().rev() {
             let node = (*entry)?;
             if self.site_.OwnerDocument().Node(node).IsHTMLElement(name) {
                 return Some(node);
@@ -1610,8 +1684,9 @@ impl<'a> DocumentTreeBuilder<'a> {
 
     // cpp: html/html_parser.cc:758-764
     fn ClearActiveFormattingThroughLastMarker(&mut self) {
-        while !self.active_formatting_elements_.is_empty() {
+        while !self.state_.active_formatting_elements_.is_empty() {
             let entry = self
+                .state_
                 .active_formatting_elements_
                 .pop()
                 .expect("nonempty formatting list");
@@ -1623,8 +1698,8 @@ impl<'a> DocumentTreeBuilder<'a> {
 
     // cpp: html/html_parser.cc:775-786
     fn InsertTemplate(&mut self, token: &HTMLToken) {
-        if !self.InsideTemplate() && self.fragment_context_.is_none() {
-            if !self.head_closed_ {
+        if !self.InsideTemplate() && self.state_.fragment_context_.is_none() {
+            if !self.state_.head_closed_ {
                 self.EnsureHead();
             } else {
                 self.EnsureBody();
@@ -1634,7 +1709,7 @@ impl<'a> DocumentTreeBuilder<'a> {
         let declarative_shadow_root_mode = self.DeclarativeShadowRootModeFromToken(token);
         self.site_
             .InsertHTMLTemplateElement(token, declarative_shadow_root_mode);
-        self.active_formatting_elements_.push(None);
+        self.state_.active_formatting_elements_.push(None);
     }
 
     // cpp: html_tree_builder.cc:1216-1242 DeclarativeShadowRootModeFromToken:
@@ -1647,34 +1722,34 @@ impl<'a> DocumentTreeBuilder<'a> {
             .find(|attribute| attribute.GetName().Utf8() == "shadowrootmode")?
             .Value()
             .Utf8();
-        self.include_shadow_roots_.then_some(mode)
+        self.state_.include_shadow_roots_.then_some(mode)
     }
 
     // cpp: html/html_parser.cc:788-793
     fn EnsureHtml(&mut self) -> usize {
-        if let Some(html) = self.html_ {
+        if let Some(html) = self.state_.html_ {
             return html;
         }
         let html = self
             .site_
             .InsertElement("html".to_owned(), Vec::new(), DOMNamespace::kHTML);
-        self.html_ = Some(html);
+        self.state_.html_ = Some(html);
         html
     }
 
     // cpp: html/html_parser.cc:795-803
     fn EnsureHead(&mut self) -> usize {
         self.EnsureHtml();
-        if let Some(head) = self.head_ {
+        if let Some(head) = self.state_.head_ {
             return head;
         }
-        while self.site_.CurrentElement() != self.html_ {
+        while self.site_.CurrentElement() != self.state_.html_ {
             self.site_.Pop();
         }
         let head = self
             .site_
             .InsertElement("head".to_owned(), Vec::new(), DOMNamespace::kHTML);
-        self.head_ = Some(head);
+        self.state_.head_ = Some(head);
         head
     }
 
@@ -1683,7 +1758,10 @@ impl<'a> DocumentTreeBuilder<'a> {
     // first inserts an implied head element; the "in head" default then
     // pops it again. Fragment parsing never creates one.
     fn EnsureImpliedHead(&mut self) {
-        if self.fragment_context_.is_none() && self.head_.is_none() && self.body_.is_none() {
+        if self.state_.fragment_context_.is_none()
+            && self.state_.head_.is_none()
+            && self.state_.body_.is_none()
+        {
             self.EnsureHead();
         }
     }
@@ -1695,27 +1773,27 @@ impl<'a> DocumentTreeBuilder<'a> {
         if self.site_.HasInOpenElements("head") {
             self.site_.PopUntil("head");
         }
-        self.head_closed_ = true;
-        if self.body_.is_none() {
-            while self.site_.CurrentElement() != self.html_ {
+        self.state_.head_closed_ = true;
+        if self.state_.body_.is_none() {
+            while self.site_.CurrentElement() != self.state_.html_ {
                 self.site_.Pop();
             }
-            if self.fragment_context_.is_none() && !self.site_.BuildsDetachedDocument() {
+            if self.state_.fragment_context_.is_none() && !self.site_.BuildsDetachedDocument() {
                 self.site_.OwnerDocument().WillInsertBody();
             }
-            self.body_ = Some(self.site_.InsertElement(
+            self.state_.body_ = Some(self.site_.InsertElement(
                 "body".to_owned(),
                 Vec::new(),
                 DOMNamespace::kHTML,
             ));
         } else if !self.site_.HasInOpenElements("body") {
-            while self.site_.CurrentElement() != self.html_ {
+            while self.site_.CurrentElement() != self.state_.html_ {
                 self.site_.Pop();
             }
             self.site_
-                .PushAlreadyParsed(self.body_.expect("body node exists"));
+                .PushAlreadyParsed(self.state_.body_.expect("body node exists"));
         }
-        self.body_.expect("body node exists")
+        self.state_.body_.expect("body node exists")
     }
 
     // cpp: html/html_parser.cc:822-830
@@ -1743,7 +1821,7 @@ impl<'a> DocumentTreeBuilder<'a> {
 
     // cpp: html/html_parser.cc:832-843
     fn ProcessDoctype(&mut self, token: &HTMLToken) {
-        if self.fragment_context_.is_some() {
+        if self.state_.fragment_context_.is_some() {
             return;
         }
         let root = self.site_.DocumentNode();
@@ -1830,35 +1908,35 @@ impl<'a> DocumentTreeBuilder<'a> {
             }
             return;
         }
-        if self.fragment_context_.is_some() && IsOneOf(&name, &["html", "head", "body"]) {
+        if self.state_.fragment_context_.is_some() && IsOneOf(&name, &["html", "head", "body"]) {
             return;
         }
-        if self.fragment_context_.is_none() && name == "html" {
-            if self.html_.is_none() {
-                self.html_ = Some(
+        if self.state_.fragment_context_.is_none() && name == "html" {
+            if self.state_.html_.is_none() {
+                self.state_.html_ = Some(
                     self.site_
                         .InsertElementFromToken(token, DOMNamespace::kHTML),
                 );
             } else {
-                self.MergeAttributes(self.html_.expect("html element exists"), token);
+                self.MergeAttributes(self.state_.html_.expect("html element exists"), token);
             }
             return;
         }
-        if self.fragment_context_.is_none() && name == "head" {
+        if self.state_.fragment_context_.is_none() && name == "head" {
             self.EnsureHtml();
-            if self.head_.is_none() {
-                while self.site_.CurrentElement() != self.html_ {
+            if self.state_.head_.is_none() {
+                while self.site_.CurrentElement() != self.state_.html_ {
                     self.site_.Pop();
                 }
-                self.head_ = Some(
+                self.state_.head_ = Some(
                     self.site_
                         .InsertElementFromToken(token, DOMNamespace::kHTML),
                 );
             }
             return;
         }
-        if self.fragment_context_.is_none()
-            && !self.head_closed_
+        if self.state_.fragment_context_.is_none()
+            && !self.state_.head_closed_
             && IsOneOf(
                 &name,
                 &[
@@ -1875,14 +1953,14 @@ impl<'a> DocumentTreeBuilder<'a> {
             }
             return;
         }
-        if self.fragment_context_.is_none() && name == "body" {
+        if self.state_.fragment_context_.is_none() && name == "body" {
             self.EnsureHtml();
             self.EnsureImpliedHead();
-            if self.body_.is_none() {
+            if self.state_.body_.is_none() {
                 if self.site_.HasInOpenElements("head") {
                     self.site_.PopUntil("head");
                 }
-                while self.site_.CurrentElement() != self.html_ {
+                while self.site_.CurrentElement() != self.state_.html_ {
                     self.site_.Pop();
                 }
                 // The render-blocking body notice is the frame Document's
@@ -1890,34 +1968,37 @@ impl<'a> DocumentTreeBuilder<'a> {
                 if !self.site_.BuildsDetachedDocument() {
                     self.site_.OwnerDocument().WillInsertBody();
                 }
-                self.body_ = Some(
+                self.state_.body_ = Some(
                     self.site_
                         .InsertElementFromToken(token, DOMNamespace::kHTML),
                 );
             } else {
-                self.MergeAttributes(self.body_.expect("body element exists"), token);
+                self.MergeAttributes(self.state_.body_.expect("body element exists"), token);
             }
-            self.head_closed_ = true;
+            self.state_.head_closed_ = true;
             return;
         }
-        if self.fragment_context_.is_none() && name == "frameset" && self.body_.is_none() {
+        if self.state_.fragment_context_.is_none()
+            && name == "frameset"
+            && self.state_.body_.is_none()
+        {
             self.EnsureHtml();
             self.EnsureImpliedHead();
             if self.site_.HasInOpenElements("head") {
                 self.site_.PopUntil("head");
             }
-            while self.site_.CurrentElement() != self.html_ {
+            while self.site_.CurrentElement() != self.state_.html_ {
                 self.site_.Pop();
             }
-            self.head_closed_ = true;
+            self.state_.head_closed_ = true;
             self.site_
                 .InsertElementFromToken(token, DOMNamespace::kHTML);
-            self.frameset_document_ = true;
+            self.state_.frameset_document_ = true;
             return;
         }
 
         if !in_template
-            && self.fragment_context_.is_none()
+            && self.state_.fragment_context_.is_none()
             && !self.site_.HasInOpenElements("frameset")
         {
             self.EnsureBody();
@@ -1939,7 +2020,7 @@ impl<'a> DocumentTreeBuilder<'a> {
                     self.site_.Pop();
                 }
             } else {
-                self.last_start_tag_was_html_ = false;
+                self.state_.last_start_tag_was_html_ = false;
                 let namespace = self
                     .site_
                     .OwnerDocument()
@@ -1980,7 +2061,7 @@ impl<'a> DocumentTreeBuilder<'a> {
                 self.ReconstructActiveFormattingElements(true);
             }
             let foster_insert = foster_parent && self.CurrentCausesFosterParenting();
-            self.last_start_tag_was_html_ = false;
+            self.state_.last_start_tag_was_html_ = false;
             let inserted = self.site_.InsertElementFromToken(
                 token,
                 if name == "svg" {
@@ -2011,7 +2092,7 @@ impl<'a> DocumentTreeBuilder<'a> {
             if let Some(active_a_tag) = self.ClosestActiveFormattingElementWithName("a") {
                 self.CallTheAdoptionAgency("a");
                 if let Some(index) = self.FormattingIterator(active_a_tag) {
-                    self.active_formatting_elements_.remove(index);
+                    self.state_.active_formatting_elements_.remove(index);
                 }
                 if self.site_.HasNodeInOpenElements(active_a_tag) {
                     self.site_.RemoveFromOpenElements(active_a_tag);
@@ -2160,7 +2241,7 @@ impl<'a> DocumentTreeBuilder<'a> {
             return;
         }
         if name == "head" {
-            self.head_closed_ = true;
+            self.state_.head_closed_ = true;
         }
         // html_tree_builder.cc:2282-2300: </li> closes only within list-item
         // scope; </li>, </dd> and </dt> generate implied end tags except
@@ -2186,21 +2267,21 @@ impl<'a> DocumentTreeBuilder<'a> {
 
     // cpp: html/html_parser.cc:1062-1105
     fn ProcessCharacters(&mut self, data: &[u16]) {
-        if self.fragment_context_.is_none()
+        if self.state_.fragment_context_.is_none()
             && self.site_.CurrentElement().is_none()
             && data.iter().all(|c| matches!(*c, 9 | 10 | 12 | 13 | 32))
         {
             return;
         }
-        if self.fragment_context_.is_none()
-            && self.html_.is_none()
+        if self.state_.fragment_context_.is_none()
+            && self.state_.html_.is_none()
             && data.iter().all(|c| matches!(*c, 9 | 10 | 12 | 13 | 32))
         {
             return;
         }
-        if self.fragment_context_.is_none()
-            && !self.head_closed_
-            && self.head_.is_none()
+        if self.state_.fragment_context_.is_none()
+            && !self.state_.head_closed_
+            && self.state_.head_.is_none()
             && data.iter().all(|c| matches!(*c, 9 | 10 | 12 | 13 | 32))
         {
             return;
@@ -2209,7 +2290,7 @@ impl<'a> DocumentTreeBuilder<'a> {
             IsOneOf(
                 self.site_.OwnerDocument().Node(current).Name(),
                 &["title", "style", "script", "noframes"],
-            ) || (self.scripting_flag_
+            ) || (self.state_.scripting_flag_
                 && self
                     .site_
                     .OwnerDocument()
@@ -2222,8 +2303,8 @@ impl<'a> DocumentTreeBuilder<'a> {
         // "In head" whitespace stays in the head insertion mode. In
         // particular, a newline following </script> must not synthesize the
         // body before later metadata and stylesheet links are parsed.
-        if self.fragment_context_.is_none()
-            && !self.head_closed_
+        if self.state_.fragment_context_.is_none()
+            && !self.state_.head_closed_
             && data.iter().all(|c| matches!(*c, 9 | 10 | 12 | 13 | 32))
             && self.site_.CurrentElement().is_some_and(|current| {
                 self.site_
@@ -2235,18 +2316,20 @@ impl<'a> DocumentTreeBuilder<'a> {
             self.site_.InsertTextUTF16(data);
             return;
         }
-        if self.frameset_document_ && data.iter().all(|c| matches!(*c, 9 | 10 | 12 | 13 | 32)) {
+        if self.state_.frameset_document_
+            && data.iter().all(|c| matches!(*c, 9 | 10 | 12 | 13 | 32))
+        {
             return;
         }
-        if self.fragment_context_.is_none()
-            && self.body_.is_none()
-            && self.site_.CurrentElement() == self.html_
+        if self.state_.fragment_context_.is_none()
+            && self.state_.body_.is_none()
+            && self.site_.CurrentElement() == self.state_.html_
             && data.iter().all(|c| matches!(*c, 9 | 10 | 12 | 13 | 32))
         {
             self.site_.InsertTextUTF16(data);
             return;
         }
-        if !self.InsideTemplate() && self.fragment_context_.is_none() {
+        if !self.InsideTemplate() && self.state_.fragment_context_.is_none() {
             self.EnsureBody();
         }
         let current = self.AdjustedCurrentElement();
@@ -2293,7 +2376,7 @@ impl HTMLParserHost for InertHTMLParserHost {
 /// Rendering readiness and script/resource scheduling belong to the caller.
 pub struct HTMLDocumentParserState {
     decoder_: Option<parser_contracts::text_decoder::TextDecoder>,
-    storage_: Option<HTMLDocumentParserContinuation>,
+    continuation_: Option<HTMLDocumentParserContinuation>,
 }
 // cpp: html_document_parser.cc:97-99. The token budget for the first
 // kNumYieldsWithDefaultBudget yields; afterwards the pump is unbounded by
@@ -2318,34 +2401,10 @@ struct HTMLDocumentParserTaskState {
 }
 
 struct HTMLDocumentParserContinuation {
-    lifecycle: Rc<dom::document_parser_lifecycle::DocumentParserLifecycle>,
-    document: dom::Node,
-    tree: DocumentTreeBuilderState,
-    input: SegmentedString,
-    tokenizer: Pin<Box<HTMLTokenizer>>,
-    input_finished: bool,
-    finished: bool,
-    current_script: Option<ParserScript>,
-    preload_scanning: Option<ParserPreloadScanning>,
-    synchronization_policy: ParserSynchronizationPolicy,
-    task_runner_state: HTMLDocumentParserTaskState,
+    storage: Box<HTMLDocumentParserStorage>,
+    tree: SuspendedTreeBuilder,
 }
-struct DocumentTreeBuilderState {
-    open_elements: (Vec<usize>, ParserContentPolicy),
-    html_: Option<usize>,
-    head_: Option<usize>,
-    body_: Option<usize>,
-    active_formatting_elements_: Vec<Option<usize>>,
-    head_closed_: bool,
-    scripting_flag_: bool,
-    frameset_document_: bool,
-    last_start_tag_was_html_: bool,
-    current_script_start_: Option<HTMLSourcePosition>,
-    pending_script_: Option<ParserScript>,
-    fragment_context_: Option<usize>,
-    in_initial_insertion_mode_: bool,
-    include_shadow_roots_: bool,
-}
+
 /// Scoped adapter for existing script tasks. Drop restores the continuation
 /// even when a host callback unwinds, without extending any Rust lifetime.
 struct ParserBorrow<'state, 'document> {
@@ -2354,12 +2413,8 @@ struct ParserBorrow<'state, 'document> {
 }
 impl Drop for ParserBorrow<'_, '_> {
     fn drop(&mut self) {
-        self.state.storage_ = self
-            .parser
-            .take()
-            .expect("borrowed parser exists")
-            .Suspend()
-            .storage_;
+        let parser = self.parser.take().expect("borrowed parser exists");
+        self.state.continuation_ = Some(parser.Suspend());
         // Script reentry has already detached the shared source base. Release
         // the original tokenizer/scanners/tree-builder references as the
         // exclusive suspended parser borrow returns, before any next pump.
@@ -2368,23 +2423,39 @@ impl Drop for ParserBorrow<'_, '_> {
 }
 
 impl HTMLDocumentParserState {
+    fn FromParser(parser: HTMLDocumentParser<'_>) -> Self {
+        Self {
+            decoder_: None,
+            continuation_: Some(parser.Suspend()),
+        }
+    }
+
+    fn Continuation(&self) -> &HTMLDocumentParserContinuation {
+        self.continuation_
+            .as_ref()
+            .expect("parser continuation exists")
+    }
+
+    fn ContinuationMut(&mut self) -> &mut HTMLDocumentParserContinuation {
+        self.continuation_
+            .as_mut()
+            .expect("parser continuation exists")
+    }
+
     /// Create a resident parser for this document. Append receives decoded text;
     /// AppendBytes uses the incremental decoder at the parser input boundary.
     pub fn new(document: &mut PersistentDocument, host: &mut dyn HTMLParserHost) -> Self {
-        HTMLDocumentParser::new(document, host).Suspend()
+        Self::FromParser(HTMLDocumentParser::new(document, host))
     }
     pub fn new_fragment(
         document: &mut PersistentDocument,
         host: &mut dyn HTMLParserHost,
         context: usize,
     ) -> Self {
-        HTMLDocumentParser::new_fragment(document, host, context).Suspend()
+        Self::FromParser(HTMLDocumentParser::new_fragment(document, host, context))
     }
     pub fn SetSynchronizationPolicy(&mut self, policy: ParserSynchronizationPolicy) {
-        let storage = self
-            .storage_
-            .as_mut()
-            .expect("resident parser continuation");
+        let storage = &mut self.ContinuationMut().storage;
         assert!(
             storage.input.IsEmpty() && !storage.input_finished && storage.current_script.is_none(),
             "select synchronization policy before parser input"
@@ -2404,10 +2475,7 @@ impl HTMLDocumentParserState {
     /// decoder selection to its Document; it is not the HTTP encoding label.
     pub fn CommitDecodedEncodingData(&self, document: &mut PersistentDocument) {
         assert_eq!(
-            self.storage_
-                .as_ref()
-                .expect("parser continuation exists")
-                .document,
+            self.Continuation().tree.document,
             document.RootHandle(),
             "decoder metadata belongs to original Document"
         );
@@ -2432,34 +2500,17 @@ impl HTMLDocumentParserState {
         Ok(())
     }
     pub fn Append(&mut self, text: &str) {
-        if self.ObserveStoppedState() {
-            return;
-        }
-        let storage = self.storage_.as_mut().expect("parser continuation exists");
-        let decoded = BlinkString::FromUtf8(text.as_bytes());
-        AppendDecodedParserInput(&mut storage.input, storage.input_finished, &decoded);
-        if let Some(scanning) = &mut storage.preload_scanning {
-            if !scanning.stopped_for_csp {
-                scanning.main.AppendDecoded(&decoded);
-            }
+        if !self.ObserveStoppedState() {
+            self.ContinuationMut().storage.AppendBytes(text.as_bytes());
         }
     }
     pub fn FinishInput(&mut self) {
-        if self.ObserveStoppedState() {
-            return;
-        }
-        let storage = self.storage_.as_mut().expect("parser continuation exists");
-        FinishParserInput(&mut storage.input, &mut storage.input_finished);
-        if let Some(scanning) = &mut storage.preload_scanning {
-            scanning.main.FinishInput();
+        if !self.ObserveStoppedState() {
+            self.ContinuationMut().storage.FinishInput();
         }
     }
     pub fn Lifecycle(&self) -> Rc<dom::document_parser_lifecycle::DocumentParserLifecycle> {
-        self.storage_
-            .as_ref()
-            .expect("parser continuation exists")
-            .lifecycle
-            .clone()
+        self.Continuation().storage.lifecycle.clone()
     }
     pub fn Detach(&mut self) {
         self.Lifecycle().Detach();
@@ -2470,16 +2521,14 @@ impl HTMLDocumentParserState {
         self.ObserveStoppedState();
     }
     fn ObserveStoppedState(&mut self) -> bool {
-        let storage = self.storage_.as_mut().expect("parser continuation exists");
+        let HTMLDocumentParserContinuation { storage, tree } = self.ContinuationMut();
         if !storage.lifecycle.IsStopped() {
             return false;
         }
         if storage.lifecycle.IsDetached() {
             storage.preload_scanning = None;
             storage.tokenizer.as_mut().Reset();
-            storage.tree.open_elements.0.clear();
-            storage.tree.active_formatting_elements_.clear();
-            storage.tree.pending_script_ = None;
+            tree.Detach();
         }
         storage.lifecycle.SetWaitingForScripts(false);
         storage.current_script = None;
@@ -2518,20 +2567,17 @@ impl HTMLDocumentParserState {
         task: impl FnOnce(&mut HTMLDocumentParser<'_>) -> R,
     ) -> R {
         assert_eq!(
-            self.storage_
-                .as_ref()
-                .expect("parser continuation exists")
-                .document,
+            self.Continuation().tree.document,
             document.RootHandle(),
             "cannot resume HTML parsing in a different document"
         );
         // DecodedDataDocumentParser::AppendDecodedData commits the decoder's
         // actual selection before tokenizer/tree-builder work and script entry.
         self.CommitDecodedEncodingData(document);
-        let continuation = HTMLDocumentParserState {
-            decoder_: None,
-            storage_: self.storage_.take(),
-        };
+        let continuation = self
+            .continuation_
+            .take()
+            .expect("parser continuation exists");
         let parser = HTMLDocumentParser::Resume(document, host, continuation);
         let mut scope = ParserBorrow {
             state: self,
@@ -2540,43 +2586,22 @@ impl HTMLDocumentParserState {
         task(scope.parser.as_mut().unwrap())
     }
     pub fn ResumeAfterScript(&mut self) {
-        if self.ObserveStoppedState() {
-            return;
-        }
-        let storage = self.storage_.as_mut().expect("parser continuation exists");
-        if !storage.lifecycle.IsWaitingForScripts() {
-            logic_error("HTML parser is not waiting for a script");
-        }
-        storage.lifecycle.SetWaitingForScripts(false);
-        storage.current_script = None;
-        // PumpTokenizer's kHaveTokensAfterScript (html_document_parser.cc:
-        // 748-756): the next pump runs with the default budgets.
-        storage.task_runner_state.resumed_after_script = true;
-        if let Some(scanning) = &mut storage.preload_scanning {
-            scanning.EndInsertion();
+        if !self.ObserveStoppedState() {
+            self.ContinuationMut().storage.ResumeAfterScript();
         }
     }
     pub fn InsertFromScript(&mut self, text: &str) {
-        if self.ObserveStoppedState() {
-            return;
-        }
-        let storage = self.storage_.as_mut().expect("parser continuation exists");
-        InsertParserInput(
-            &mut storage.input,
-            storage.lifecycle.IsWaitingForScripts(),
-            text,
-        );
-        if let Some(scanning) = &mut storage.preload_scanning {
-            scanning.Insert(&BlinkString::FromUtf8(text.as_bytes()));
+        if !self.ObserveStoppedState() {
+            self.ContinuationMut().storage.InsertFromScript(text);
         }
     }
     /// Configure before the first network input. Fragment parsers cannot
     /// speculate document resources. The native parser and scanner use the same
     /// scripting option, including the conditional noscript tokenizer state.
     pub fn EnablePreloadScanning(&mut self, scripting: bool) {
-        let storage = self.storage_.as_mut().expect("parser continuation exists");
+        let HTMLDocumentParserContinuation { storage, tree } = self.ContinuationMut();
         assert!(
-            storage.tree.fragment_context_.is_none(),
+            tree.state.fragment_context_.is_none(),
             "fragment preload scanning is unsupported"
         );
         assert!(
@@ -2585,7 +2610,7 @@ impl HTMLDocumentParserState {
                 && !storage.input_finished,
             "enable scanning before first parser input"
         );
-        storage.tree.scripting_flag_ = scripting;
+        tree.state.scripting_flag_ = scripting;
         let owner = storage.tokenizer.allocator().clone();
         storage.tokenizer = HTMLTokenizer::new_in(HTMLParserOptions {
             scripting_flag: scripting,
@@ -2600,9 +2625,8 @@ impl HTMLDocumentParserState {
                 ..Default::default()
             };
         }
-        self.storage_
-            .as_mut()
-            .expect("parser continuation exists")
+        self.ContinuationMut()
+            .storage
             .preload_scanning
             .as_mut()
             .map_or_else(PreloadScanResult::default, |scanning| {
@@ -2610,78 +2634,26 @@ impl HTMLDocumentParserState {
             })
     }
     pub fn DisablePreloadScanning(&mut self) {
-        self.storage_
-            .as_mut()
-            .expect("parser continuation exists")
-            .preload_scanning = None;
+        self.ContinuationMut().storage.preload_scanning = None;
     }
     /// Read-only input extent, used to invalidate diagnostic-only observations
     /// when a scoped script adapter inserts input at the parser insertion point.
     pub fn BufferedInputCharacters(&self) -> usize {
-        self.storage_
-            .as_ref()
-            .expect("parser continuation exists")
-            .input
-            .length() as usize
+        self.Continuation().storage.input.length() as usize
     }
     pub fn IsPaused(&self) -> bool {
-        !self.Lifecycle().IsStopped()
-            && self
-                .storage_
-                .as_ref()
-                .expect("parser continuation exists")
-                .lifecycle
-                .IsWaitingForScripts()
+        let storage = &self.Continuation().storage;
+        !storage.lifecycle.IsStopped() && storage.lifecycle.IsWaitingForScripts()
     }
     pub fn IsFinished(&self) -> bool {
-        self.Lifecycle().IsStopped()
-            || self
-                .storage_
-                .as_ref()
-                .expect("parser continuation exists")
-                .finished
-    }
-}
-
-fn AppendParserInput(input: &mut SegmentedString, finished: bool, html: &[u8]) {
-    if finished {
-        logic_error("cannot append HTML after FinishInput");
-    }
-    AppendDecodedParserInput(input, finished, &BlinkString::FromUtf8(html));
-}
-fn AppendDecodedParserInput(input: &mut SegmentedString, finished: bool, html: &BlinkString) {
-    if finished {
-        logic_error("cannot append HTML after FinishInput");
-    }
-    if !html.empty() {
-        input.Append(&SegmentedString::from_string(html));
-    }
-}
-fn FinishParserInput(input: &mut SegmentedString, finished: &mut bool) {
-    if *finished {
-        logic_error("FinishInput may only be called once");
-    }
-    input.Append(&SegmentedString::from_string(&BlinkString::from_utf16(&[
-        0,
-    ])));
-    input.Close();
-    *finished = true;
-}
-fn InsertParserInput(input: &mut SegmentedString, waiting_for_script: bool, html: &str) {
-    if !waiting_for_script {
-        logic_error("script insertion requires a paused HTML parser");
-    }
-    if !html.is_empty() {
-        let mut inserted = SegmentedString::from_string(&BlinkString::FromUtf8(html.as_bytes()));
-        inserted.SetExcludeLineNumbers();
-        input.Prepend(&inserted, PrependType::kNewInput);
+        let storage = &self.Continuation().storage;
+        storage.lifecycle.IsStopped() || storage.finished
     }
 }
 
 // cpp: html/html_parser.cc:1129-1141
-struct HTMLDocumentParserStorage<'a> {
+struct HTMLDocumentParserStorage {
     lifecycle: Rc<dom::document_parser_lifecycle::DocumentParserLifecycle>,
-    tree_builder: DocumentTreeBuilder<'a>,
     input: SegmentedString,
     tokenizer: Pin<Box<HTMLTokenizer>>,
     input_finished: bool,
@@ -2692,16 +2664,79 @@ struct HTMLDocumentParserStorage<'a> {
     task_runner_state: HTMLDocumentParserTaskState,
 }
 
-impl<'a> HTMLDocumentParserStorage<'a> {
-    // cpp: html/html_parser.cc:1130-1132
-    fn new(
-        document: &'a mut PersistentDocument,
-        host: &'a mut dyn HTMLParserHost,
-        fragment_context: Option<usize>,
-    ) -> Self {
-        Self::WithDocumentNode(document, host, fragment_context, None)
+// The resident parser and a scoped script borrow share the same input,
+// scanner insertion point and post-script token budget.
+impl HTMLDocumentParserStorage {
+    fn AppendDecoded(&mut self, html: &BlinkString) {
+        if self.input_finished {
+            logic_error("cannot append HTML after FinishInput");
+        }
+        if !html.empty() {
+            self.input.Append(&SegmentedString::from_string(html));
+        }
     }
 
+    fn AppendBytes(&mut self, html: &[u8]) {
+        let decoded = BlinkString::FromUtf8(html);
+        self.AppendDecoded(&decoded);
+        if let Some(scanning) = &mut self.preload_scanning {
+            if !scanning.stopped_for_csp {
+                scanning.main.AppendDecoded(&decoded);
+            }
+        }
+    }
+
+    fn FinishInput(&mut self) {
+        if self.input_finished {
+            logic_error("FinishInput may only be called once");
+        }
+        self.input
+            .Append(&SegmentedString::from_string(&BlinkString::from_utf16(&[0])));
+        self.input.Close();
+        self.input_finished = true;
+        if let Some(scanning) = &mut self.preload_scanning {
+            scanning.main.FinishInput();
+        }
+    }
+
+    fn InsertFromScript(&mut self, text: &str) {
+        if !self.lifecycle.IsWaitingForScripts() {
+            logic_error("script insertion requires a paused HTML parser");
+        }
+        let decoded = BlinkString::FromUtf8(text.as_bytes());
+        if !text.is_empty() {
+            let mut inserted = SegmentedString::from_string(&decoded);
+            inserted.SetExcludeLineNumbers();
+            self.input.Prepend(&inserted, PrependType::kNewInput);
+        }
+        if let Some(scanning) = &mut self.preload_scanning {
+            scanning.Insert(&decoded);
+        }
+    }
+
+    fn ResumeAfterScript(&mut self) {
+        if !self.lifecycle.IsWaitingForScripts() {
+            logic_error("HTML parser is not waiting for a script");
+        }
+        self.lifecycle.SetWaitingForScripts(false);
+        self.current_script = None;
+        // PumpTokenizer's kHaveTokensAfterScript (html_document_parser.cc:
+        // 748-756): the next pump runs with the default budgets.
+        self.task_runner_state.resumed_after_script = true;
+        if let Some(scanning) = &mut self.preload_scanning {
+            scanning.EndInsertion();
+        }
+    }
+}
+
+// cpp: html/html_parser.h:48-70
+// cpp: html/html_parser.cc:1143-1158
+pub struct HTMLDocumentParser<'a> {
+    storage_: Box<HTMLDocumentParserStorage>,
+    tree_builder_: DocumentTreeBuilder<'a>,
+}
+
+impl<'a> HTMLDocumentParser<'a> {
     /// The parser of the Document node `document_node` when it is not the
     /// arena's frame Document (a DOMParser Document): its lifecycle names
     /// that Document and is not installed as the frame Document's parser.
@@ -2740,185 +2775,51 @@ impl<'a> HTMLDocumentParserStorage<'a> {
         let tokenizer = HTMLTokenizer::new_in(
             HTMLParserOptions::default(), document.HTMLParserAllocator().clone(),
         );
-        let mut tree_builder = DocumentTreeBuilder::new(document, host, fragment_context);
-        tree_builder.include_shadow_roots_ = include_shadow_roots;
-        if let Some(node) = document_node {
-            tree_builder.site_.SetDocumentNode(node);
-        }
-        Self {
-            lifecycle,
-            tree_builder,
-            input,
-            tokenizer,
-            input_finished: false,
-            finished: false,
-            current_script: None,
-            preload_scanning: None,
-            synchronization_policy: ParserSynchronizationPolicy::AllowDeferredParsing,
-            task_runner_state: HTMLDocumentParserTaskState::default(),
-        }
-    }
-}
-
-// cpp: html/html_parser.h:48-70
-// cpp: html/html_parser.cc:1143-1158
-pub struct HTMLDocumentParser<'a> {
-    storage_: Box<HTMLDocumentParserStorage<'a>>,
-}
-
-impl<'a> HTMLDocumentParser<'a> {
-    /// Release the DOM and host borrows while retaining the exact parser state.
-    fn Suspend(self) -> HTMLDocumentParserState {
-        let document = self
-            .storage_
-            .tree_builder
-            .site_
-            .OwnerDocument()
-            .RootHandle();
-        let HTMLDocumentParserStorage {
-            lifecycle,
-            tree_builder,
-            input,
-            tokenizer,
-            input_finished,
-            finished,
-            current_script,
-            preload_scanning,
-            synchronization_policy,
-            task_runner_state,
-        } = *self.storage_;
-        let DocumentTreeBuilder {
-            site_,
-            html_,
-            head_,
-            body_,
-            active_formatting_elements_,
-            head_closed_,
-            scripting_flag_,
-            frameset_document_,
-            last_start_tag_was_html_,
-            current_script_start_,
-            pending_script_,
-            fragment_context_,
-            in_initial_insertion_mode_,
-            include_shadow_roots_,
-        } = tree_builder;
-        HTMLDocumentParserState {
-            decoder_: None,
-            storage_: Some(HTMLDocumentParserContinuation {
-                lifecycle,
-                document,
-                tree: DocumentTreeBuilderState {
-                    open_elements: site_.IntoOpenElements(),
-                    html_,
-                    head_,
-                    body_,
-                    active_formatting_elements_,
-                    head_closed_,
-                    scripting_flag_,
-                    frameset_document_,
-                    last_start_tag_was_html_,
-                    current_script_start_,
-                    pending_script_,
-                    fragment_context_,
-                    in_initial_insertion_mode_,
-                    include_shadow_roots_,
-                },
-                input,
-                tokenizer,
-                input_finished,
-                finished,
-                current_script,
-                preload_scanning,
-                synchronization_policy,
-                task_runner_state,
-            }),
-        }
-    }
-    /// Reattach exclusively to the same document; parser node indices must
-    /// never be interpreted in a different arena.
-    fn Resume(
-        document: &'a mut PersistentDocument,
-        host: &'a mut dyn HTMLParserHost,
-        mut state: HTMLDocumentParserState,
-    ) -> Self {
-        let state = state.storage_.take().expect("parser continuation exists");
-        assert_eq!(
-            state.document,
-            document.RootHandle(),
-            "cannot resume HTML parsing in a different document"
-        );
-        let HTMLDocumentParserContinuation {
-            lifecycle,
-            document: _,
-            tree,
-            input,
-            tokenizer,
-            input_finished,
-            finished,
-            current_script,
-            preload_scanning,
-            synchronization_policy,
-            task_runner_state,
-        } = state;
-        let DocumentTreeBuilderState {
-            open_elements,
-            html_,
-            head_,
-            body_,
-            active_formatting_elements_,
-            head_closed_,
-            scripting_flag_,
-            frameset_document_,
-            last_start_tag_was_html_,
-            current_script_start_,
-            pending_script_,
-            fragment_context_,
-            in_initial_insertion_mode_,
-            include_shadow_roots_,
-        } = tree;
         Self {
             storage_: Box::new(HTMLDocumentParserStorage {
                 lifecycle,
-                tree_builder: DocumentTreeBuilder {
-                    site_: HTMLConstructionSite::Resume(
-                        document,
-                        host,
-                        open_elements.0,
-                        open_elements.1,
-                    ),
-                    html_,
-                    head_,
-                    body_,
-                    active_formatting_elements_,
-                    head_closed_,
-                    scripting_flag_,
-                    frameset_document_,
-                    last_start_tag_was_html_,
-                    current_script_start_,
-                    pending_script_,
-                    fragment_context_,
-                    in_initial_insertion_mode_,
-                    include_shadow_roots_,
-                },
                 input,
                 tokenizer,
-                input_finished,
-                finished,
-                current_script,
-                preload_scanning,
-                synchronization_policy,
-                task_runner_state,
+                input_finished: false,
+                finished: false,
+                current_script: None,
+                preload_scanning: None,
+                synchronization_policy: ParserSynchronizationPolicy::AllowDeferredParsing,
+                task_runner_state: HTMLDocumentParserTaskState::default(),
             }),
+            tree_builder_: DocumentTreeBuilder::new(
+                document,
+                host,
+                fragment_context,
+                document_node,
+                include_shadow_roots,
+            ),
+        }
+    }
+
+    fn Suspend(self) -> HTMLDocumentParserContinuation {
+        HTMLDocumentParserContinuation {
+            storage: self.storage_,
+            tree: self.tree_builder_.Suspend(),
+        }
+    }
+
+    // WithParser checks the document identity before taking the continuation.
+    fn Resume(
+        document: &'a mut PersistentDocument,
+        host: &'a mut dyn HTMLParserHost,
+        continuation: HTMLDocumentParserContinuation,
+    ) -> Self {
+        Self {
+            storage_: continuation.storage,
+            tree_builder_: continuation.tree.Resume(document, host),
         }
     }
 
     // cpp: html/html_parser.cc:1143-1148
     pub fn new(document: &'a mut PersistentDocument, host: &'a mut dyn HTMLParserHost) -> Self {
         foundation::InitStringStatics();
-        Self {
-            storage_: Box::new(HTMLDocumentParserStorage::new(document, host, None)),
-        }
+        Self::WithDocumentNode(document, host, None, None)
     }
 
     // cpp: html/html_parser.cc:1150-1155
@@ -2928,13 +2829,7 @@ impl<'a> HTMLDocumentParser<'a> {
         fragment_context: usize,
     ) -> Self {
         foundation::InitStringStatics();
-        Self {
-            storage_: Box::new(HTMLDocumentParserStorage::new(
-                document,
-                host,
-                Some(fragment_context),
-            )),
-        }
+        Self::WithDocumentNode(document, host, Some(fragment_context), None)
     }
 
     pub fn new_fragment_with_root(
@@ -2947,17 +2842,11 @@ impl<'a> HTMLDocumentParser<'a> {
     ) -> Self {
         let mut parser = Self::new_fragment(document, host, context);
         parser
-            .storage_
-            .tree_builder
+            .tree_builder_
             .site_
             .open_elements_for_fragment(fragment_root);
         parser.SetFragmentContentPolicy(policy, scripting_flag);
-        let context = parser
-            .storage_
-            .tree_builder
-            .site_
-            .OwnerDocument()
-            .Node(context);
+        let context = parser.tree_builder_.site_.OwnerDocument().Node(context);
         if context.Namespace() == DOMNamespace::kHTML {
             let tag = LookupHtmlTag(context.NameUTF16());
             parser.storage_.tokenizer.as_mut().UpdateStateForTag(tag);
@@ -2966,12 +2855,8 @@ impl<'a> HTMLDocumentParser<'a> {
     }
 
     pub fn SetFragmentContentPolicy(&mut self, policy: ParserContentPolicy, scripting_flag: bool) {
-        assert!(self.storage_.tree_builder.fragment_context_.is_some());
-        self.storage_
-            .tree_builder
-            .site_
-            .SetParserContentPolicy(policy);
-        self.storage_.tree_builder.scripting_flag_ = scripting_flag;
+        self.tree_builder_
+            .SetFragmentContentPolicy(policy, scripting_flag);
         // Fragment parsing has no preload scanner or script execution host.
         assert!(self.storage_.input.IsEmpty());
         let owner = self.storage_.tokenizer.allocator().clone();
@@ -2981,14 +2866,9 @@ impl<'a> HTMLDocumentParser<'a> {
         }, owner);
     }
     pub fn AppendUTF16(&mut self, html: &[u16]) {
-        if self.storage_.lifecycle.IsStopped() {
-            return;
+        if !self.storage_.lifecycle.IsStopped() {
+            self.storage_.AppendDecoded(&BlinkString::from_utf16(html));
         }
-        AppendDecodedParserInput(
-            &mut self.storage_.input,
-            self.storage_.input_finished,
-            &BlinkString::from_utf16(html),
-        );
     }
 
     // cpp: html/html_parser.h:55-56
@@ -3000,31 +2880,16 @@ impl<'a> HTMLDocumentParser<'a> {
     // std::string_view in the source can contain malformed UTF-8; BlinkString
     // performs the conversion from bytes after the parser receives the input.
     pub fn AppendBytes(&mut self, html: &[u8]) {
-        if self.storage_.lifecycle.IsStopped() {
-            return;
-        }
-        let decoded = BlinkString::FromUtf8(html);
-        AppendDecodedParserInput(
-            &mut self.storage_.input,
-            self.storage_.input_finished,
-            &decoded,
-        );
-        if let Some(scanning) = &mut self.storage_.preload_scanning {
-            if !scanning.stopped_for_csp {
-                scanning.main.AppendDecoded(&decoded);
-            }
+        if !self.storage_.lifecycle.IsStopped() {
+            self.storage_.AppendBytes(html);
         }
     }
 
     // cpp: html/html_parser.h:56
     // cpp: html/html_parser.cc:1169-1177
     pub fn FinishInput(&mut self) {
-        if self.storage_.lifecycle.IsStopped() {
-            return;
-        }
-        FinishParserInput(&mut self.storage_.input, &mut self.storage_.input_finished);
-        if let Some(scanning) = &mut self.storage_.preload_scanning {
-            scanning.main.FinishInput();
+        if !self.storage_.lifecycle.IsStopped() {
+            self.storage_.FinishInput();
         }
     }
 
@@ -3100,7 +2965,7 @@ impl<'a> HTMLDocumentParser<'a> {
             let storage = &self.storage_;
             browser_tracing::timeline::json!({
                 "beginData":{"frame":browser_tracing::timeline::frame().id.to_string(),
-                    "url":storage.tree_builder.site_.OwnerDocument().DocumentURL(), "startLine":start_line},
+                    "url":self.tree_builder_.site_.OwnerDocument().DocumentURL(), "startLine":start_line},
                 "endData":{"endLine":storage.input.CurrentLine().OneBasedInt() - 1}
             })
         });
@@ -3122,7 +2987,7 @@ impl<'a> HTMLDocumentParser<'a> {
             Some(default_budget) => {
                 let resumed_after_script =
                     std::mem::take(&mut storage.task_runner_state.resumed_after_script)
-                        && storage.tree_builder.body_.is_some();
+                        && self.tree_builder_.HasBody();
                 let times_yielded = storage.task_runner_state.times_yielded;
                 let token_budget =
                     if resumed_after_script || times_yielded <= kNumYieldsWithDefaultBudget {
@@ -3155,7 +3020,7 @@ impl<'a> HTMLDocumentParser<'a> {
             };
 
             let eof = token.GetType() == TokenType::kEndOfFile;
-            storage.tree_builder.Process(token, token_position);
+            self.tree_builder_.Process(token, token_position);
             if storage.lifecycle.IsStopped() {
                 storage.lifecycle.SetWaitingForScripts(false);
                 storage.current_script = None;
@@ -3165,7 +3030,7 @@ impl<'a> HTMLDocumentParser<'a> {
                 };
             }
             let speculative_tag = if token.GetType() == TokenType::kStartTag
-                && storage.tree_builder.LastStartTagWasHTML()
+                && self.tree_builder_.LastStartTagWasHTML()
                 && !token.GetName().IsEmpty()
             {
                 Some(LookupHtmlTag(token.GetName().as_slice()))
@@ -3178,7 +3043,7 @@ impl<'a> HTMLDocumentParser<'a> {
             storage.tokenizer.as_mut().ClearToken();
             processed += 1;
 
-            if let Some(script) = storage.tree_builder.TakePendingScript() {
+            if let Some(script) = self.tree_builder_.TakePendingScript() {
                 storage.lifecycle.SetWaitingForScripts(true);
                 storage.current_script = Some(script);
                 return HTMLParserResult {
@@ -3187,7 +3052,7 @@ impl<'a> HTMLDocumentParser<'a> {
                 };
             }
             if eof {
-                storage.tree_builder.Finish();
+                self.tree_builder_.Finish();
                 storage.finished = true;
                 if storage.lifecycle.IsParsing() {
                     storage.lifecycle.PrepareToStopParsing();
@@ -3202,7 +3067,7 @@ impl<'a> HTMLDocumentParser<'a> {
             // not delayed. Once a body exists, a visual update may paint the
             // DOM accumulated by this parser task while its continuation is
             // queued independently.
-            if storage.tree_builder.body_.is_some()
+            if self.tree_builder_.HasBody()
                 && time_budget.is_some_and(|budget| started.elapsed() >= budget)
             {
                 // HTMLDocumentParserState::MarkYield (cc:847-849).
@@ -3229,18 +3094,8 @@ impl<'a> HTMLDocumentParser<'a> {
     // cpp: html/html_parser.h:58
     // cpp: html/html_parser.cc:1225-1230
     pub fn ResumeAfterScript(&mut self) {
-        if self.storage_.lifecycle.IsStopped() {
-            return;
-        }
-        if !self.storage_.lifecycle.IsWaitingForScripts() {
-            logic_error("HTML parser is not waiting for a script");
-        }
-        self.storage_.lifecycle.SetWaitingForScripts(false);
-        self.storage_.current_script = None;
-        // PumpTokenizer's kHaveTokensAfterScript (cc:748-756).
-        self.storage_.task_runner_state.resumed_after_script = true;
-        if let Some(scanning) = &mut self.storage_.preload_scanning {
-            scanning.EndInsertion();
+        if !self.storage_.lifecycle.IsStopped() {
+            self.storage_.ResumeAfterScript();
         }
     }
 
@@ -3260,22 +3115,14 @@ impl<'a> HTMLDocumentParser<'a> {
     // parser needs more input. An exclusive reborrow permits that source access
     // without retaining aliases to the arena during tokenizer/tree work.
     pub fn WithDocument<R>(&mut self, task: impl FnOnce(&mut PersistentDocument) -> R) -> R {
-        task(self.storage_.tree_builder.site_.OwnerDocumentMut())
+        task(self.tree_builder_.site_.OwnerDocumentMut())
     }
 
     // cpp: html/html_parser.h:59
     // cpp: html/html_parser.cc:1232-1241
     pub fn InsertFromScript(&mut self, html: &str) {
-        if self.storage_.lifecycle.IsStopped() {
-            return;
-        }
-        InsertParserInput(
-            &mut self.storage_.input,
-            self.storage_.lifecycle.IsWaitingForScripts(),
-            html,
-        );
-        if let Some(scanning) = &mut self.storage_.preload_scanning {
-            scanning.Insert(&BlinkString::FromUtf8(html.as_bytes()));
+        if !self.storage_.lifecycle.IsStopped() {
+            self.storage_.InsertFromScript(html);
         }
     }
 
@@ -3344,14 +3191,8 @@ impl parser_contracts::IHTMLDocumentParserEngine for HTMLDocumentParserEngine {
             })?;
         foundation::InitStringStatics();
         let mut host = InertHTMLParserHost;
-        let mut parser = HTMLDocumentParser {
-            storage_: Box::new(HTMLDocumentParserStorage::WithDocumentNode(
-                document,
-                &mut host,
-                None,
-                Some(target),
-            )),
-        };
+        let mut parser =
+            HTMLDocumentParser::WithDocumentNode(document, &mut host, None, Some(target));
         parser.AppendUTF16(html);
         parser.FinishInput();
         while !parser.IsFinished() {

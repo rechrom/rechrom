@@ -33,6 +33,7 @@ impl TileResources {
         if self.use_gpu {
             let worker = runtime
                 .services
+                .core
                 .FrameSinkWorkerContextProvider(runtime.sink.unwrap())
                 .unwrap();
             *runtime.raster_queries = Some(runtime.services.CreateRasterQueryQueue(worker));
@@ -85,7 +86,7 @@ impl TileResources {
                 interface, RasterBufferMode::Software,
             );
         };
-        let worker = runtime.services.FrameSinkWorkerContextProvider(sink);
+        let worker = runtime.services.core.FrameSinkWorkerContextProvider(sink);
         if self.use_gpu {
             debug_assert!(worker.is_some());
             let worker = worker.unwrap();

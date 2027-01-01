@@ -99,8 +99,7 @@
                 return None;
             }
             let mut events = Some(
-                context
-                    .services
+                context.CoreMut()
                     .MutatorCreateEvents(&mut self.mutator_host_),
             );
             std::mem::swap(&mut events, &mut self.mutator_events_);
@@ -119,7 +118,7 @@
                 self.ui_resource_changes_.clear();
                 if self
                     .settings_
-                    .TreesInVizInClientProcess(context.services.SettingsFeatures())
+                    .TreesInVizInClientProcess(context.Core().SettingsFeatures())
                 {
                     for (&uid, _) in self.ui_resource_map_.iter() {
                         self.ui_resource_changes_
@@ -168,8 +167,8 @@
             self.pending_raster_queries_ = None;
             self.resource_pool_.as_deref_mut().unwrap().InvalidateResources();
             if let Some(sink) = self.layer_tree_frame_sink_ {
-                if let Some(worker) = context.services.FrameSinkWorkerContextProvider(sink) {
-                    let mut hold = context.services.LockRasterContext(worker);
+                if let Some(worker) = context.Core().FrameSinkWorkerContextProvider(sink) {
+                    let mut hold = context.CoreMut().LockRasterContext(worker);
                     context.services.RasterContextOrderingBarrier(&mut hold);
                 }
                 if let Some(compositor) = context.services.FrameSinkContextProvider(sink) {
@@ -249,7 +248,7 @@
             self.has_valid_layer_tree_frame_sink_ = true;
             if self
                 .settings_
-                .TreesInVizInClientProcess(context.services.SettingsFeatures())
+                .TreesInVizInClientProcess(context.Core().SettingsFeatures())
             {
                 let draw_mode = self.GetDrawMode(context);
                 self.layer_context_ = Some(context.services.FrameSinkCreateLayerContext(

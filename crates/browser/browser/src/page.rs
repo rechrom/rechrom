@@ -1872,15 +1872,13 @@ impl Page {
             self.state.NativeThemeChanged();
             self.state.MainFrame().InvalidateStyle();
         }
-        if self.state.visual_viewport.constraints.borrow().widget.is_some() {
-            self.state.visual_viewport.constraints.borrow_mut().Resize(layout::values::Size { width, height });
-        }
+        let size = layout::values::Size { width, height };
+        self.state.visual_viewport.Resize(size);
         if let Some(window) = self.state.MainFrame().DomWindow() {
             window.ResizeViewport(width, height, device_scale);
         }
-        self.state.ResizeLayoutViewport(document::ViewportMutation {
-            size: layout::values::Size { width, height },
-        });
+        self.state
+            .ResizeLayoutViewport(document::ViewportMutation { size });
         self.FinishInputTask()
     }
     /// Page::MainFrame()->GetDocument(): the host doors' one read of the

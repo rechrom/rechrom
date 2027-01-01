@@ -173,7 +173,7 @@
         fn TreesInVizInClientProcess(&self) -> bool {
             self.core
                 .settings_
-                .TreesInVizInClientProcess(self.context.services.SettingsFeatures())
+                .TreesInVizInClientProcess(self.context.Core().SettingsFeatures())
         }
         fn IsActiveTree(&self, id: LayerTreeId) -> bool {
             self.active_tree_.identity() == Some(id)
@@ -210,8 +210,7 @@
                 reason,
                 self.context,
             );
-            self.context
-                .services
+            self.context.CoreMut()
                 .DelegateRenewTreePriority(*self.core.delegate_);
         }
     }

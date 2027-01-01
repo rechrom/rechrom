@@ -260,7 +260,8 @@ impl PageState {
         gfx::Size::new(frame.width(), self.widget.ViewportInsets().visible_height(frame.height()))
     }
     pub(super) fn WidgetSize(&self) -> layout::values::Size {
-        self.visual_viewport.constraints.borrow().widget
+        self.visual_viewport
+            .WidgetSize()
             .unwrap_or_else(|| self.MainFrame().View().layout_size.get())
     }
 

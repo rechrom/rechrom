@@ -494,9 +494,7 @@ impl InputDispatch<'_> {
                 let route = self
                     .proxy
                     .input_client
-                    .RouteUpdate(data, event_timestamp, || {
-                        context.services.MonotonicTimeNow()
-                    });
+                    .RouteUpdate(data, event_timestamp, || context.Core().MonotonicTimeNow());
                 if !matches!(
                     route,
                     crate::runtime::input_client::ScrollUpdateRoute::Dispatch(_)

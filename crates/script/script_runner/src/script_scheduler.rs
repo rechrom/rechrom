@@ -1884,6 +1884,52 @@ impl ScriptScheduler {
     pub fn DidBeginRendering(&self) {
         self.resources.borrow_mut().rendering_has_begun = true;
     }
+    fn RequestParsingContinuation(&self) {
+        // Release the parser resources borrow before calling the embedding.
+        let fetcher = self.resources.borrow().resources.clone();
+        fetcher.Context().RequestWake();
+    }
+
+    // Only the transition dispatches readystatechange and consumes a turn
+    // when the parser yields between tasks.
+    fn MarkInteractive(
+        &mut self,
+        runtime: &mut dyn JavaScriptRuntime,
+        realm: &JavaScriptRealm,
+        client: &mut dyn ScriptLoadClient,
+    ) -> bool {
+        if self.parsing_finished {
+            return false;
+        }
+        self.parsing_finished = true;
+        self.bindings
+            .borrow_mut()
+            .SetReadyState("interactive".into());
+        self.DispatchLifecycleEvent(
+            LifecycleEventType::kReadyStateChange,
+            runtime,
+            realm,
+            client,
+        );
+        true
+    }
+
+    fn RunNextDeferredScript(
+        &mut self,
+        runtime: &mut dyn JavaScriptRuntime,
+        realm: &JavaScriptRealm,
+        client: &mut dyn ScriptLoadClient,
+    ) -> io::Result<bool> {
+        let script = self.deferred_scripts[0];
+        let descriptor = self.descriptor(None, script)?;
+        if !self.prepared_script_ready(script, &descriptor, runtime, realm) {
+            return Ok(false);
+        }
+        self.deferred_scripts.remove(0);
+        self.run_script(None, script, false, false, runtime, realm, client)?;
+        Ok(true)
+    }
+
     /// Page invokes this after the parser is done; it never waits on a deferred
     /// or asynchronous script. DOMContentLoaded precedes image/font completion.
     pub fn PollParsingCompletion(
@@ -1917,17 +1963,10 @@ impl ScriptScheduler {
         if self.remaining_script_tasks.is_none() {
             self.PumpModules(runtime, realm, 16);
         }
-        if !self.parsing_finished {
-            self.parsing_finished = true;
-            self.bindings
-                .borrow_mut()
-                .SetReadyState("interactive".into());
-            self.DispatchLifecycleEvent(LifecycleEventType::kReadyStateChange, runtime, realm, client);
-            if self.remaining_script_tasks.is_some() {
-                self.ConsumeTaskBudget();
-                self.resources.borrow().resources.Context().RequestWake();
-                return Ok(false);
-            }
+        if self.MarkInteractive(runtime, realm, client) && self.remaining_script_tasks.is_some() {
+            self.ConsumeTaskBudget();
+            self.RequestParsingContinuation();
+            return Ok(false);
         }
         self.run_async(None, runtime, realm, client)?;
         if !self.HasTaskBudget() {
@@ -1945,7 +1984,7 @@ impl ScriptScheduler {
             // script into a blank first paint even though all render-blocking
             // CSS is ready.
             self.ConsumeTaskBudget();
-            self.resources.borrow().resources.Context().RequestWake();
+            self.RequestParsingContinuation();
             return Ok(false);
         }
         // HTMLParserScriptRunner::ExecuteScriptsWaitingForParsing
@@ -1955,23 +1994,13 @@ impl ScriptScheduler {
         let mut remaining = 16;
         let mut ran_deferred = false;
         while !self.deferred_scripts.is_empty() && remaining > 0 && self.HasTaskBudget() {
-            let script = self.deferred_scripts[0];
-            let descriptor = self.descriptor(None, script)?;
-            if !self.prepared_script_ready(script, &descriptor, runtime, realm) {
+            if !self.RunNextDeferredScript(runtime, realm, client)? {
                 return Ok(false);
             }
-            self.deferred_scripts.remove(0);
-            self.run_script(None, script, false, false, runtime, realm, client)?;
             ran_deferred = true;
             remaining -= 1;
         }
-        if !self.deferred_scripts.is_empty() {
-            if ran_deferred {
-                self.resources.borrow().resources.Context().RequestWake();
-            }
-            return Ok(false);
-        }
-        if !self.HasTaskBudget() {
+        if !self.deferred_scripts.is_empty() || !self.HasTaskBudget() {
             // SeparateDeferModuleScriptTasks runs the final deferred/module
             // script in its own task, then lets the parser continue toward
             // DOMContentLoaded. Our one-script task allowance is consumed by
@@ -1980,7 +2009,7 @@ impl ScriptScheduler {
             // worker/network wake can drain at the last script and leave an
             // otherwise complete document permanently loading.
             if ran_deferred {
-                self.resources.borrow().resources.Context().RequestWake();
+                self.RequestParsingContinuation();
             }
             return Ok(false);
         }
@@ -1990,7 +2019,7 @@ impl ScriptScheduler {
             // HTMLParserScriptRunner's stable deferred-task mode returns to
             // the event loop; document load is checked on a later Page turn.
             if self.remaining_script_tasks.is_some() {
-                self.resources.borrow().resources.Context().RequestWake();
+                self.RequestParsingContinuation();
                 return Ok(false);
             }
         }
@@ -2009,34 +2038,24 @@ impl ScriptScheduler {
         if self.remaining_script_tasks.is_none() {
             self.PumpModules(runtime, realm, 16);
         }
-        if !self.parsing_finished {
-            self.parsing_finished = true;
-            self.bindings
-                .borrow_mut()
-                .SetReadyState("interactive".into());
-            self.DispatchLifecycleEvent(LifecycleEventType::kReadyStateChange, runtime, realm, client);
-        }
+        self.MarkInteractive(runtime, realm, client);
         if !PollParserStyleSheets(&self.resources, &self.document, None, client)? {
             return Ok(false);
         }
         while !self.deferred_scripts.is_empty() {
-            let script = self.deferred_scripts[0];
-            let descriptor = self.descriptor(None, script)?;
-            if !self.prepared_script_ready(script, &descriptor, runtime, realm) {
+            if !self.RunNextDeferredScript(runtime, realm, client)? {
                 return Ok(false);
             }
-            self.deferred_scripts.remove(0);
-            self.run_script(None, script, false, false, runtime, realm, client)?;
             if foundation::RuntimeEnabledFeatures::SeparateDeferModuleScriptTasksEnabled()
                 && !self.deferred_scripts.is_empty()
             {
-                self.resources.borrow().resources.Context().RequestWake();
+                self.RequestParsingContinuation();
                 return Ok(false);
             }
         }
         self.FinishParsingAndDispatchDOMContentLoaded(runtime, realm, client);
         if !self.async_scripts.is_empty() {
-            self.resources.borrow().resources.Context().RequestWake();
+            self.RequestParsingContinuation();
         }
         Ok(self.async_scripts.is_empty() && !self.HasPendingStyleSheets())
     }
@@ -2691,7 +2710,17 @@ mod tests {
             .unwrap();
         assert_eq!(client.errors.len(), 1, "{:?}", client.errors);
         assert!(client.errors[0].message.contains("listener error"));
-        let result=runtime.Evaluate(&realm,"check(JSON.stringify(log)===JSON.stringify(['state-window-capture','interactive','window-capture','document-capture','document-bubble','window-bubble','microtask']),'parse lifecycle order');check(seen.currentTarget===null && seen.eventPhase===0,'end of dispatch')","verify");
+        // V8RunMicrotasksScope drains the capture listener's jobs when that
+        // outermost callback returns, before the next listener is invoked.
+        let result = runtime.Evaluate(
+            &realm,
+            r#"check(JSON.stringify(log) === JSON.stringify([
+                'state-window-capture', 'interactive', 'window-capture',
+                'document-capture', 'microtask', 'document-bubble', 'window-bubble'
+            ]), 'parse lifecycle order: ' + JSON.stringify(log));
+            check(seen.currentTarget === null && seen.eventPhase === 0, 'end of dispatch')"#,
+            "verify",
+        );
         assert!(result.Succeeded(), "{:?}", result.exception);
         scheduler.DispatchLifecycleEvent(LifecycleEventType::kLoad, &mut runtime, &realm, &mut client);
         let result = runtime.Evaluate(
