@@ -2,6 +2,15 @@
 //! Element::CanvasForDrawing/SetCanvasTransformInternal cc:10572-10602,4552-4575.
 use super::*;
 
+/// One publication and one index of live canvas owners per document arena.
+/// Snapshotting visits only canvases that have acquired a paint owner.
+#[derive(Default)]
+struct CanvasDocument {
+    elements: RefCell<TrustedIdMap<u64, Rc<RefCell<canvas::HTMLCanvasElementState>>>>,
+    child_records: RefCell<Option<std::sync::Arc<canvas::CanvasChildRecordPublication>>>,
+}
+impl crate::supplementable::Supplement<crate::document_metadata::DocumentMetadata> for CanvasDocument {}
+
 /// The rendering context keeps this weak alias of its original canvas element.
 /// It resolves the live DOM identities used by the source draw call.
 pub struct DOMCanvasDrawElementGeometry {
@@ -120,7 +129,8 @@ impl PersistentDocument {
         if publication.document != self.CanvasDocumentIdentity() {
             return;
         }
-        let mut current = self.canvas_child_records.borrow_mut();
+        let state = self.RootDocumentSupplements().Ensure::<CanvasDocument>();
+        let mut current = state.child_records.borrow_mut();
         if current
             .as_ref()
             .is_some_and(|current| current.source_frame > publication.source_frame)
@@ -133,7 +143,9 @@ impl PersistentDocument {
         &self,
         element: canvas::CanvasElementIdentity,
     ) -> Option<canvas::PublishedCanvasChildRecord> {
-        self.canvas_child_records
+        self.RootDocumentSupplements()
+            .Get::<CanvasDocument>()?
+            .child_records
             .borrow()
             .as_ref()?
             .Get(element)
@@ -143,8 +155,11 @@ impl PersistentDocument {
     /// contexts, including typed non-script callers. This visits canvas owners,
     /// never the DOM tree or a WebAPI-only context registry.
     pub fn SnapshotCanvasPaintResources(&self) -> Vec<canvas::CanvasPaintResource> {
-        self.canvas_elements
-            .borrow()
+        let Some(state) = self.RootDocumentSupplements().Get::<CanvasDocument>() else {
+            return Vec::new();
+        };
+        let elements = state.elements.borrow();
+        elements
             .iter()
             .filter_map(|(&id, owner)| {
                 let mut owner = owner.borrow_mut();
@@ -178,11 +193,13 @@ impl PersistentDocument {
     /// needs one. Until then the content attributes are authoritative.
     pub fn CanvasElementState(&self, node: usize) -> Rc<RefCell<canvas::HTMLCanvasElementState>> {
         assert!(self.Node(node).IsHTMLElement("canvas"));
-        let dimensions = self.CanvasDimensions(node);
-        self.canvas_elements
+        self.RootDocumentSupplements()
+            .Ensure::<CanvasDocument>()
+            .elements
             .borrow_mut()
             .entry(self.Node(node).Id())
             .or_insert_with(|| {
+                let dimensions = self.CanvasDimensions(node);
                 Rc::new(RefCell::new(canvas::HTMLCanvasElementState::new(
                     dimensions.0,
                     dimensions.1,
@@ -194,9 +211,15 @@ impl PersistentDocument {
         &self,
         node: usize,
     ) -> Option<Rc<RefCell<canvas::HTMLCanvasElementState>>> {
-        self.canvas_elements
+        let element = self.Node(node);
+        if !matches!(element.class, DOMNodeClass::HTMLCanvasElement) {
+            return None;
+        }
+        self.RootDocumentSupplements()
+            .Get::<CanvasDocument>()?
+            .elements
             .borrow()
-            .get(&self.Node(node).Id())
+            .get(&element.Id())
             .cloned()
     }
     /// PointerEventManager::DispatchPointerEvent, pointer_event_manager.cc:

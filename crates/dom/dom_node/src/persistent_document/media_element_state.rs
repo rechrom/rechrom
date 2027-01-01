@@ -1,6 +1,7 @@
 //! HTMLMediaElement's single DOM state owner. Source h:845-950; paused/muted
 //! read/mutations cc:2915-2930,3434-3458 at the fixed Chromium revision.
 use super::*;
+use crate::{document_metadata::DocumentMetadata, supplementable::Supplement};
 use crate::media_element::*;
 use std::cell::Cell;
 
@@ -112,6 +113,8 @@ pub struct HTMLMediaElementState {
     /// not fetched with a passing CORS check.
     pub video_would_taint_origin: Cell<bool>,
 }
+impl Supplement<DOMNode> for HTMLMediaElementState {}
+
 impl HTMLMediaElementState {
     fn new(parser_muted_attribute: bool, src: bool, poster: bool) -> Self {
         Self {
@@ -257,31 +260,29 @@ impl PersistentDocument {
         }
     }
 
-    /// The existing allocation registry, not a DOM scan. Once modules admit
-    /// their UA loader, CSSDefaultStyleSheets lazily selects it for media.
+    /// CSSDefaultStyleSheets needs to know whether this arena has ever
+    /// constructed a media element, including one currently detached.
     pub fn HasMediaElementsForStyle(&self) -> bool {
-        !self.media_elements.borrow().is_empty()
+        self.has_media_elements
     }
+
     pub fn MediaElementState(&self, node: usize) -> Rc<HTMLMediaElementState> {
         assert!(self.IsMediaElement(node));
-        self.media_elements
-            .borrow()
-            .get(&self.Node(node).Id())
-            .expect("media constructor's canonical state")
-            .clone()
+        self.Node(node).supplements.Get().expect("media constructor's canonical state")
     }
-    pub(super) fn ConstructMediaElementState(&self, node: usize) {
-        // Allocate's initial attributes are parser/clone construction input;
-        // later setAttribute(muted) never changes the non-default IDL state.
-        self.media_elements.borrow_mut().insert(
-            self.Node(node).Id(),
-            Rc::new(HTMLMediaElementState::new(
-                self.Node(node).FindAttribute("muted").is_some(),
-                self.Node(node).FindAttribute("src").is_some(),
-                self.Node(node).FindAttribute("poster").is_some(),
-            )),
-        );
+
+    pub(super) fn ConstructMediaElementState(&mut self, node: usize) {
+        // The constructor consumes the initial parser or clone attributes.
+        // Later setAttribute(muted) never changes the non-default IDL state.
+        let element = self.Node(node);
+        element.supplements.Provide(Rc::new(HTMLMediaElementState::new(
+            element.FindAttribute("muted").is_some(),
+            element.FindAttribute("src").is_some(),
+            element.FindAttribute("poster").is_some(),
+        )));
+        self.has_media_elements = true;
     }
+
     pub fn SetMediaPaused(&mut self, node: usize, paused: bool) {
         let state = self.MediaElementState(node);
         if state.paused.replace(paused) == paused {
@@ -365,47 +366,15 @@ pub struct DOMPictureInPictureState {
     pub element: Cell<Option<crate::Node>>,
     pub is_document_picture_in_picture_window: Cell<bool>,
 }
+impl Supplement<DocumentMetadata> for DOMPictureInPictureState {}
+
 impl PersistentDocument {
     pub fn PictureInPictureState(&self) -> Rc<DOMPictureInPictureState> {
-        self.picture_in_picture_state
-            .get_or_init(|| Rc::new(DOMPictureInPictureState::default()))
-            .clone()
+        self.RootDocumentSupplements().Ensure()
     }
 }
 
 impl PersistentDocument {
-    /// Document.h:1659,3066; Document.cc:8856-8882. Each native Document node
-    /// owns an initially-zero counter, including secondary documents in arena.
-    pub fn LoadEventDelayCount(&self) -> u32 {
-        self.LoadEventDelayCountForDocument(self.RootHandle())
-    }
-    pub fn LoadEventDelayCounterForDocument(
-        &self,
-        document: crate::Node,
-    ) -> Rc<crate::load_event_delay_count::LoadEventDelayCounter> {
-        let index = self
-            .FindNodeById(document.Id())
-            .expect("load delay document");
-        assert_eq!(self.NodeHandle(index), document);
-        assert_eq!(self.Node(index).node_type, DOMNodeType::kDocument);
-        self.load_event_delay_counts
-            .borrow_mut()
-            .entry(document)
-            .or_default()
-            .clone()
-    }
-    pub fn LoadEventDelayCountForDocument(&self, document: crate::Node) -> u32 {
-        self.load_event_delay_counts
-            .borrow()
-            .get(&document)
-            .map_or(0, |count| count.Count())
-    }
-    pub fn IncrementLoadEventDelayCountForDocument(&self, document: crate::Node) {
-        self.LoadEventDelayCounterForDocument(document).Increment();
-    }
-    pub fn DecrementLoadEventDelayCountForDocument(&self, document: crate::Node) -> bool {
-        self.LoadEventDelayCounterForDocument(document).Decrement()
-    }
     /// HTMLMediaElement.cc:4666-4689. Some(document) is the exact deferred
     /// decrement to post to kMediaElementEvent *after* currently queued media
     /// events. It is not a deferred change to the element's source flag.
@@ -609,24 +578,38 @@ impl PersistentDocument {
     }
 }
 
+#[derive(Default)]
+struct MediaSourceRegistry {
+    attachments: RefCell<HashMap<String, Rc<dyn DOMMediaSourceAttachment>>>,
+}
+impl Supplement<DocumentMetadata> for MediaSourceRegistry {}
+
 impl PersistentDocument {
     pub fn RegisterMediaSourceAttachment(
         &self,
         url: String,
         attachment: Rc<dyn DOMMediaSourceAttachment>,
     ) {
-        self.media_source_attachments
-            .borrow_mut()
-            .insert(url, attachment);
+        let registry = self.RootDocumentSupplements().Ensure::<MediaSourceRegistry>();
+        let previous = registry.attachments.borrow_mut().insert(url, attachment);
+        drop(previous);
     }
     pub fn RevokeMediaSourceAttachment(&self, url: &str) {
-        self.media_source_attachments.borrow_mut().remove(url);
+        if let Some(registry) = self.RootDocumentSupplements().Get::<MediaSourceRegistry>() {
+            let removed = registry.attachments.borrow_mut().remove(url);
+            drop(removed);
+        }
     }
     pub fn LookupMediaSourceAttachment(
         &self,
         url: &str,
     ) -> Option<Rc<dyn DOMMediaSourceAttachment>> {
-        self.media_source_attachments.borrow().get(url).cloned()
+        self.RootDocumentSupplements()
+            .Get::<MediaSourceRegistry>()?
+            .attachments
+            .borrow()
+            .get(url)
+            .cloned()
     }
 }
 

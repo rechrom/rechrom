@@ -128,13 +128,7 @@ impl PersistentDocument {
     /// serialization.cc:494–501: generic temporary Document and null-name
     /// Element, sharing this arena/agent but owning the tagged subtree.
     pub fn CreateMarkupContextDocument(&mut self) -> (usize, usize) {
-        let document = self.Allocate(
-            DOMNodeType::kDocument,
-            DOMNamespace::kNone,
-            "#document".into(),
-            String::new(),
-            Vec::new(),
-        );
+        let document = self.AllocateDocument();
         let root = self.CreateElement(DOMNamespace::kNone, String::new(), Vec::new());
         self.AppendChild(document, root);
         (document, root)

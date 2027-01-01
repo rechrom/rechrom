@@ -101,6 +101,17 @@ pub struct XMLDeclaration {
     pub standalone: Option<bool>,
 }
 impl PersistentDocument {
+    /// Services shared across this arena belong to its root Document. A
+    /// service scoped to a secondary Document uses that node's own metadata.
+    pub(crate) fn RootDocumentSupplements(
+        &self,
+    ) -> &crate::supplementable::Supplementable<DocumentMetadata> {
+        &self.document_metadata
+            .get(&self.RootHandle().Id())
+            .expect("root Document metadata")
+            .supplements
+    }
+
     pub(crate) fn IsViewportMetaElement(&self, index: usize) -> bool {
         let node = self.Node(index);
         node.IsHTMLElement("meta")
