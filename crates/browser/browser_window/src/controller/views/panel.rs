@@ -166,7 +166,7 @@ impl BrowserView {
         let mut cards = Vec::with_capacity(ordered.len());
         let mut previews = FlatMap::new();
         for tab in ordered {
-            let status = &tab.contents.status;
+            let status = tab.status();
             let label = if status.title.is_empty() {
                 site_label(&status.location)
             } else {
@@ -174,7 +174,6 @@ impl BrowserView {
             };
             cards.push((tab.id, label));
             if let Some(image) = tab
-                .contents
                 .primary_page()
                 .and_then(|page| thumbnails.get(&page.document))
             {

@@ -360,13 +360,13 @@ fn navigation_button_feedback_tracks_the_original_press() {
             // Return to the first entry. Back must be disabled and Forward
             // enabled on the first frame, before any incremental changes.
             let mut tabs = Tabs::<()>::new();
-            let contents = &mut tabs.active.contents;
+            let contents = tabs.active.fixture();
             for url in ["https://first.test/", "https://second.test/"] {
                 let item = HistoryItemOwner::Create();
                 item.SetURL(url.into());
                 contents.commit_history(item.Snapshot(), FrameLoadType::Standard);
             }
-            let first = contents.controller.history()[0].clone();
+            let first = contents.history()[0].clone();
             contents.commit_history(first, FrameLoadType::BackForward);
             let mut page = fixture(1., &BrowserView::new(BrowserLayout::DESKTOP, &tabs).document());
             let mut controls = Controls::default();

@@ -149,13 +149,16 @@ Application
 [`BrowserContext`](browser/src/browser_context.rs) supplies profile-scoped
 services. Each window observes the same discardable memory deadline.
 The context samples platform pressure when the pool is due for maintenance.
-A [Tab](browser_window/src/controller/tabs.rs) owns its
+A [Tab](browser_window/src/controller/tab.rs) owns its
 [`WebContents`](web_contents/src/lib.rs), which can also be embedded
 without a tab strip. Each WebContents keeps the outgoing Page's state-save
 token, the request waiting for a viewport, and the status of both the primary
-and pending Pages. The window supplies the UI choices that accompany a
-navigation and updates the address bar when a visible address changes.
-The tab strip reserves auxiliary navigation targets by request ID and
+and pending Pages. The toolbar and menus ask the selected Tab which
+history directions are available. The Tab sends in-place traversals to
+its primary Page and asks the window for a new producer only for a load.
+The window supplies placement, updates the address bar and owns the
+system Back fallback when the tab has no earlier entry.
+The [tab strip](browser_window/src/controller/tabs.rs) reserves auxiliary navigation targets by request ID and
 source document. Closing either tab or replacing the source document
 retires the reservation. A delayed continuation cannot open a second tab.
 
@@ -2399,22 +2402,27 @@ let contents: WebContents<_> = WebContents::new(
 The host chooses the Page handle `P` and any auxiliary navigation metadata
 `Host` in `WebContents<P, Host>`. The window supplies
 `browser::page::NavigationHostMetadata`. A standalone host may use the
-default `()`. For Back and Forward call `contents.controller.go_to_offset`
-with `-1` or `1`. For Reload call `contents.controller.reload` with the
-visible URL. Execute the returned `HistoryNavigation` on the host sequence.
+default `()`. The controller is private to WebContents. Read committed
+snapshots through `contents.history()`. For Back and Forward call
+`contents.go_to_offset(-1)` or `contents.go_to_offset(1)`. An unavailable
+destination returns `None`. Use `contents.reload()` to reload the committed
+entry or, before the first commit, the visible address. Execute the
+returned `HistoryNavigation` on the host sequence.
 
 - `CancelPending` keeps the current Page and drops the provisional load.
 - `Traverse` delivers the entry snapshot and position to the current Page.
 - `Load` supplies the request and indicates whether to cancel a pending load.
 
-After the outgoing Page saves its state, call `controller.prepare_navigation`
-to refresh the request's entry snapshots. Bind the same session storage
+Pass saved snapshots to `contents.update_history_state`. Once the
+outgoing Page has saved its state, call `contents.prepare_request` to
+refresh the destination and neighbouring entries. Bind the same session storage
 namespace to the replacement. Keep the primary Page visible while the new
 one loads. Use the generation from `begin_navigation` to attach the pending
 handle and commit or discard it. Report main and child commits through
 `commit_history` and `commit_child_history` and send the returned entry to
-the primary Page. See `browser_window/src/controller/mod.rs` for the asynchronous
-host and `web_contents/tests/navigation.rs` for a standalone host.
+the primary Page. See [Tab](browser_window/src/controller/tab.rs) for
+an asynchronous host and the [navigation tests](web_contents/tests/navigation.rs)
+for a standalone host.
 
 ## Driving animation
 

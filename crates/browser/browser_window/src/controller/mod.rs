@@ -24,6 +24,7 @@ mod routing;
 #[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
 mod screencast;
 mod sidebar;
+mod tab;
 mod tabs;
 mod touch_selection;
 mod viewport;
@@ -67,7 +68,6 @@ use std::{
     sync::{mpsc, Arc},
     time::Instant,
 };
-use web_contents::HistoryNavigation;
 
 pub(crate) const TOOLBAR: Document = (0, 0);
 
@@ -255,7 +255,7 @@ impl Controller {
         #[cfg(feature = "cdp")]
         self.cdp.update(&self.tabs.active);
         let children = self.overlays
-            .child_views(self.tabs.active.contents.primary_page())
+            .child_views(self.tabs.active.primary_page())
             .map(|page| page.map(|p| p.document));
         let mut scene = root::compose(
             self.geometry(),
@@ -331,7 +331,7 @@ impl Controller {
         }
         for page in self.mounts.pages()
             .chain(self.toolbar.iter().map(|root| &root.page))
-            .chain(self.tabs.active.contents.primary_page())
+            .chain(self.tabs.active.primary_page())
         {
             page.send(page::Command::Active(self.active && Some(page.document) == focused));
         }
@@ -349,7 +349,7 @@ impl Controller {
         if self.tabs.active.omnibox.focused {
             self.toolbar.as_ref().map(|root| &root.page)
         } else {
-            self.tabs.active.contents.primary_page()
+            self.tabs.active.primary_page()
         }
     }
 
@@ -396,19 +396,19 @@ impl Controller {
         record: bool,
         focus_address: bool,
     ) -> io::Result<()> {
-        crate::normalize_address(&request.url)?;
         let Some(tab) = self.tabs.get_mut(tab_id) else { return Ok(()) };
-        let intent = tabs::NavigationIntent { record, focus_address };
-        let Some(request) = tab.prepare_navigation(request, intent) else { return Ok(()) };
+        let intent = tab::NavigationIntent { record, focus_address };
+        let Some(request) = tab.navigate(request, intent)? else { return Ok(()) };
         self.navigate_prepared(tab_id, request, intent)
     }
+
     fn continue_prepared_navigation(
         &mut self,
         document: Document,
         token: Option<u64>,
     ) -> io::Result<()> {
         let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
-        let Some((request, intent)) = tab.contents.resume_navigation(document.1, token) else {
+        let Some((request, intent)) = tab.resume_navigation(document.1, token) else {
             return Ok(());
         };
         self.navigate_prepared(document.0, request, intent)
@@ -417,18 +417,18 @@ impl Controller {
     fn navigate_prepared(
         &mut self,
         tab_id: u64,
-        mut request: loader::network::URLRequest,
-        mut intent: tabs::NavigationIntent,
+        request: loader::network::URLRequest,
+        mut intent: tab::NavigationIntent,
     ) -> io::Result<()> {
         let _trace = browser_tracing::span("browser", "Host.Navigate");
-        let location = crate::normalize_address(&request.url)?;
+        let viewport = self.tab_viewport();
         // Selection can change while the outgoing document saves its state.
         let active = self.tabs.active.id == tab_id;
         let Some(tab) = self.tabs.get_mut(tab_id) else { return Ok(()) };
         // A touch-first new tab should open without summoning the keyboard.
         let expandable = self.toolbar.as_ref().is_some_and(|bar| bar.view.expandable());
         intent.focus_address &= active && self.toolbar.is_some() && !expandable;
-        let document = tab.begin_navigation(&mut request, &location, intent, expandable);
+        let pending = tab.begin_navigation(request, intent, expandable, viewport)?;
 
         // Publish the pending entry before starting a potentially slow producer.
         if active {
@@ -440,16 +440,12 @@ impl Controller {
         }
         self.scene();
         if active {
-            (self.output.notify)(UserEvent::Location(location));
+            (self.output.notify)(UserEvent::Location(self.tabs.active.status().location.clone()));
         }
-        let Some(viewport) = self.tab_viewport() else {
-            // The root is already visible and can lay out an empty slot.
-            // Keep the pending navigation without inventing a first viewport.
-            return self.tabs.get_mut(tab_id).unwrap().contents
-                .defer_pending_request(document.1, request)
-                .map_err(|_| io::Error::other("navigation no longer pending"));
-        };
-        self.start_pending_page(document, viewport, request)
+        if let Some((document, viewport, request)) = pending {
+            self.start_pending_page(document, viewport, request)?;
+        }
+        Ok(())
     }
 
     fn start_pending_page(
@@ -469,7 +465,9 @@ impl Controller {
         let page = match self.pages.create(params, origin) {
             Ok(page) => page,
             Err(error) => {
-                self.cancel_pending_navigation(tab_id);
+                if tab.cancel_navigation() {
+                    self.navigation_restored(tab_id);
+                }
                 return Err(error);
             }
         };
@@ -490,14 +488,14 @@ impl Controller {
         self.sync_tab_geometry();
         self.sync_toolbar();
         self.scene();
-        (self.output.notify)(UserEvent::Location(self.tabs.active.contents.status.location.clone()));
+        (self.output.notify)(UserEvent::Location(self.tabs.active.status().location.clone()));
     }
     fn hide(&mut self) {
         #[cfg(feature = "devtools-panel")]
         self.devtools.close();
         self.mounts.focus(None);
         self.dismiss_validation_message();
-        if let Some(page) = self.tabs.active.contents.primary_page() {
+        if let Some(page) = self.tabs.active.primary_page() {
             self.input_surfaces.SurfaceHidden(page);
         }
         self.tabs.active.hide();
@@ -547,14 +545,14 @@ impl Controller {
         } else if let Some(id) = self.tabs.target(source, &request.target) {
             // Selection may have changed since the source dispatched this navigation.
             let Some(tab) = self.tabs.get_mut(id) else { return Ok(()) };
-            tab.contents.navigation_host = host;
+            tab.set_navigation_host(host);
             id
         } else {
             self.new_tab(request.request, false)?;
             if let NavigationTarget::Named(name) = request.target {
-                self.tabs.active.contents.name = name;
+                self.tabs.active.set_name(name);
             }
-            self.tabs.active.contents.navigation_host = host;
+            self.tabs.active.set_navigation_host(host);
             return Ok(());
         };
         self.navigate_tab(destination, request.request, !request.replace_history, false)
@@ -602,7 +600,7 @@ impl Controller {
             if !metadata.noopener {
                 if let NavigationTarget::Named(name) = lookup.request.target {
                     let tab = self.tabs.get_mut(id).expect("new browsing context");
-                    tab.contents.name = name;
+                    tab.set_name(name);
                 }
             }
             id
@@ -620,7 +618,7 @@ impl Controller {
             }, false)?;
         }
         if let Some(document) = self.tabs.get(id)
-            .and_then(|tab| tab.contents.primary_page())
+            .and_then(|tab| tab.primary_page())
             .map(|page| page.document)
         {
             self.input_surfaces.SurfaceRemoved(document);
@@ -638,101 +636,66 @@ impl Controller {
         Ok(())
     }
     fn history(&mut self, delta: isize) -> io::Result<()> {
-        self.history_for(self.tabs.active.id, delta)
+        self.history_for(self.tabs.active.id, delta).map(|_| ())
     }
-    fn history_for(&mut self, tab_id: u64, delta: isize) -> io::Result<()> {
-        let Some(action) = self.tabs.get(tab_id)
-            .and_then(|tab| tab.contents.controller.go_to_offset(delta))
-        else { return Ok(()) };
-        self.apply_history_navigation(tab_id, action)
+
+    /// System Back closes the tab only when no history action was available.
+    fn history_for(&mut self, tab_id: u64, delta: isize) -> io::Result<bool> {
+        let Some(effect) = self.tabs.get_mut(tab_id).and_then(|tab| tab.go_to_offset(delta)) else {
+            return Ok(false);
+        };
+        self.apply_history(tab_id, effect)?;
+        Ok(true)
     }
 
     fn reload(&mut self) -> io::Result<()> {
-        let tab = &self.tabs.active;
-        let action = tab.contents.controller.reload(&tab.contents.status.location);
-        self.apply_history_navigation(tab.id, action)
+        let effect = self.tabs.active.reload();
+        self.apply_history(self.tabs.active.id, effect)
     }
 
-    fn apply_history_navigation(&mut self, tab_id: u64, action: HistoryNavigation) -> io::Result<()> {
-        match action {
-            HistoryNavigation::CancelPending => {
-                self.cancel_pending_navigation(tab_id);
-            }
-            HistoryNavigation::Traverse(entry) => {
-                self.cancel_pending_navigation(tab_id);
-                if let Some(page) = self.tabs.get(tab_id).and_then(|tab| tab.contents.primary_page()) {
-                    page.send(page::Command::TraverseHistory(entry));
-                }
-            }
-            HistoryNavigation::Load { request, cancel_pending } => {
-                if cancel_pending {
-                    self.cancel_pending_navigation(tab_id);
-                }
-                self.navigate_tab(tab_id, *request, false, false)?;
-            }
+    fn apply_history(&mut self, tab_id: u64, effect: tab::HistoryEffect) -> io::Result<()> {
+        if effect.restored {
+            self.navigation_restored(tab_id);
+        }
+        if let Some(request) = effect.load {
+            self.navigate_tab(tab_id, *request, false, false)?;
         }
         Ok(())
     }
-    fn commit_history(
-        &mut self,
-        document: Document,
-        item: Arc<navigation_history::HistoryItemSnapshot>,
-        load_type: navigation_history::FrameLoadType,
-    ) {
+
+    fn update_tab(&mut self, document: Document, event: Event) {
+        let active = document.0 == self.tabs.active.id;
         let Some(tab) = self.tabs.get_mut(document.0) else { return };
-        let commit = tab.contents.commit_history(item, load_type);
-        let token = tab.contents.retarget_preparation(document.1);
-        self.publish_history(document.0, commit);
-        // The replacement Page must save the new entry, even if the old
-        // producer was already preparing a subsequent navigation.
-        if let Some(token) = token {
-            if let Some(page) = self.tabs.primary_page(document) {
-                page.send(page::Command::PrepareNavigation { token });
+        match tab.update(document.1, event) {
+            tab::Update::None => return,
+            tab::Update::Progress => {
+                if let Some(root) = self.toolbar.as_mut().filter(|_| active) {
+                    root.update_progress(tab.status());
+                }
+                return;
             }
-        }
-    }
-
-    fn publish_history(&mut self, tab_id: u64, commit: web_contents::HistoryCommit) {
-        if let Some(page) = self.tabs.get(tab_id).and_then(|tab| tab.contents.primary_page()) {
-            page.send(page::Command::SessionHistoryState(commit.entry));
-        }
-        self.publish_tab_status(tab_id, commit.location_changed);
-    }
-
-    fn publish_tab_status(&mut self, tab_id: u64, location_changed: bool) {
-        if location_changed {
-            let Some(tab) = self.tabs.get_mut(tab_id) else { return };
-            // A hidden tab still updates its own omnibox selection.
-            let update_address = tab.omnibox.location_changed();
-            if self.tabs.active.id == tab_id {
+            tab::Update::Location { update_address } if active => {
                 if update_address {
                     self.address();
                 }
-                (self.output.notify)(UserEvent::Location(self.tabs.active.contents.status.location.clone()));
+                (self.output.notify)(UserEvent::Location(self.tabs.active.status().location.clone()));
             }
+            _ => {}
         }
         self.refresh();
         self.scene();
     }
 
-    fn cancel_pending_navigation(&mut self, tab_id: u64) -> bool {
-        let cancelled_preparation = self.tabs.get_mut(tab_id)
-            .is_some_and(|tab| tab.contents.cancel_preparation());
-        self.discard_pending_navigation(tab_id) || cancelled_preparation
-    }
-    fn discard_pending_navigation(&mut self, tab_id: u64) -> bool {
-        if !self.tabs.get_mut(tab_id).is_some_and(tabs::Tab::discard_pending) {
-            return false;
-        }
+    fn navigation_restored(&mut self, tab_id: u64) {
         if self.tabs.active.id == tab_id {
             self.sync_toolbar();
-            (self.output.notify)(UserEvent::Location(self.tabs.active.contents.status.location.clone()));
+            (self.output.notify)(UserEvent::Location(self.tabs.active.status().location.clone()));
         } else {
             self.refresh();
         }
         self.scene();
-        true
     }
+
     fn focus_address(&mut self) {
         if self.toolbar.is_none() {
             return;
@@ -805,13 +768,10 @@ impl Controller {
         }
     }
 
-    fn stop_loading(&mut self) -> io::Result<()> {
-        if !self.cancel_pending_navigation(self.tabs.active.id) {
-            if let Some(page) = self.tabs.active.contents.primary_page() {
-                page.send(page::Command::StopLoading);
-            }
+    fn stop_loading(&mut self) {
+        if self.tabs.active.stop_loading() {
+            self.navigation_restored(self.tabs.active.id);
         }
-        Ok(())
     }
 
     fn action(&mut self, id: &str) -> io::Result<()> {
@@ -831,7 +791,10 @@ impl Controller {
                 Ok(())
             }
             "forward" => self.history(1),
-            "reload" if self.tabs.active.contents.status.loading => self.stop_loading(),
+            "reload" if self.tabs.active.status().loading => {
+                self.stop_loading();
+                Ok(())
+            }
             "reload" => self.reload(),
             "home" => self.navigate(
                 loader::network::URLRequest {
@@ -1018,7 +981,7 @@ impl Controller {
     }
 
     fn active_page_command(&self, command: page::Command) {
-        match self.tabs.active.contents.primary_page() {
+        match self.tabs.active.primary_page() {
             Some(page) => page.send(command),
             None => command.reject("No active Page".into()),
         }
@@ -1031,13 +994,7 @@ impl Controller {
         reply: mpsc::Sender<Result<protocol::CopyOutputResult, String>>,
     ) -> io::Result<()> {
         let pages: Vec<&Handle> = match target {
-            protocol::CopyOutputTarget::Page => self
-                .tabs
-                .active
-                .contents
-                .primary_page()
-                .into_iter()
-                .collect(),
+            protocol::CopyOutputTarget::Page => self.tabs.active.primary_page().into_iter().collect(),
             protocol::CopyOutputTarget::Toolbar => {
                 let Some(root) = &self.toolbar else {
                     let _ = reply.send(Err("no toolbar in this window".into()));
@@ -1050,7 +1007,7 @@ impl Controller {
                 .iter()
                 .map(|root| &root.page)
                 .chain(
-                    self.overlays.child_views(self.tabs.active.contents.primary_page())
+                    self.overlays.child_views(self.tabs.active.primary_page())
                         .into_iter().flatten(),
                 )
                 .chain(self.mounts.placed().map(|(page, _)| page))
@@ -1133,9 +1090,7 @@ impl Controller {
                     self.scene();
                 } else if self.tabs.active.omnibox.focused {
                     self.cancel_edit();
-                } else if let Some(action) = self.tabs.active.contents.controller.go_to_offset(-1) {
-                    self.apply_history_navigation(self.tabs.active.id, action)?;
-                } else {
+                } else if !self.history_for(self.tabs.active.id, -1)? {
                     self.close(self.tabs.active.id)?;
                 }
             }
@@ -1304,7 +1259,7 @@ impl Controller {
         if let Some(route) = self.overlays.route(point, self.viewport) {
             return Some(route);
         }
-        let active = self.tabs.active.contents.primary_page().map(|page| page.document);
+        let active = self.tabs.active.primary_page().map(|page| page.document);
         if let Some(root) = &self.toolbar {
             return root.hit_test(point, &self.mounts, active);
         }
@@ -1320,7 +1275,7 @@ impl Controller {
         } else if let Some(page) = self.overlays.input_page(document) {
             (page, self.viewport.overlay_origin())
         } else {
-            let page = self.tabs.active.contents.primary_page()?;
+            let page = self.tabs.active.primary_page()?;
             if page.document != document {
                 return None;
             }
@@ -1686,17 +1641,16 @@ impl Controller {
             }
             _ => {}
         }
-        if let Event::HistoryStateUpdated(item) = event {
-            if let Some(tab) = self.tabs.get_mut(document.0) {
-                tab.contents.controller.update_history_state(item);
-            }
+        // An outgoing Page may still update its saved history snapshot.
+        if matches!(event, Event::HistoryStateUpdated(_)) {
+            self.update_tab(document, event);
             return Ok(());
         }
         if self.overlays.select().is_some_and(|popup| popup.page.document == document) {
             self.select_popup_event(event);
             return Ok(());
         }
-        if self.tabs.get(document.0).and_then(|tab| tab.contents.pending_generation()) == Some(document.1) {
+        if self.tabs.is_pending(document) {
             self.pending_event(document, event);
             return Ok(());
         }
@@ -1791,7 +1745,7 @@ impl Controller {
     /// the provisional Page. The commit itself then updates joint history.
     fn pending_event(&mut self, document: Document, event: Event) {
         match event {
-            Event::HistoryCommitted { item, load_type } => {
+            Event::HistoryCommitted { ref item, .. } => {
                 let Some(commit) = self.tabs.commit_pending(document, &item.url) else { return };
                 let active = self.tabs.active.id == document.0;
                 if let Some(previous) = commit.previous {
@@ -1805,17 +1759,19 @@ impl Controller {
                 } else if let Some(page) = self.tabs.primary_page(document) {
                     page.send(page::Command::Active(false));
                 }
-                self.commit_history(document, item, load_type);
+                self.update_tab(document, event);
             }
-            Event::Error(error) => {
-                let terminal = error.terminal;
-                (self.output.notify)(UserEvent::PageError(error));
-                if terminal {
-                    self.discard_pending_navigation(document.0);
+            Event::Error(_) | Event::Status { loading: false, .. } => {
+                if let Event::Error(error) = event {
+                    let terminal = error.terminal;
+                    (self.output.notify)(UserEvent::PageError(error));
+                    if !terminal {
+                        return;
+                    }
                 }
-            }
-            Event::Status { loading: false, .. } => {
-                self.discard_pending_navigation(document.0);
+                if self.tabs.get_mut(document.0).is_some_and(tab::Tab::discard_pending) {
+                    self.navigation_restored(document.0);
+                }
             }
             _ => {}
         }
@@ -1886,44 +1842,9 @@ impl Controller {
     }
 
     fn tab_event(&mut self, document: Document, event: Event) -> io::Result<()> {
-        let active = self.tabs.active.id == document.0;
         match event {
             Event::HistoryNavigation(delta) => {
                 self.history_for(document.0, delta as isize)?;
-            }
-            Event::HistoryCommitted { item, load_type } => self.commit_history(document, item, load_type),
-            Event::ChildHistoryCommitted { item, load_type } => {
-                let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
-                if let Some(commit) = tab.contents.commit_child_history(item, load_type) {
-                    self.publish_history(document.0, commit);
-                }
-            }
-            Event::LoadProgress(progress) => {
-                let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
-                let visible = tab.contents.update_load_progress(progress);
-                if active {
-                    if let (Some(chrome), Some(status)) = (&mut self.toolbar, visible) {
-                        chrome.update_progress(status);
-                    }
-                }
-            }
-            Event::Favicon(icon) => {
-                // The Page identity check above rejects retired generations.
-                let tab = self.tabs.get_mut(document.0).expect("current tab document");
-                if tab.favicon.is_some() || icon.is_some() {
-                    tab.favicon = icon;
-                    self.refresh();
-                    self.scene();
-                }
-            }
-            Event::Status { url, title, loading } => {
-                let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
-                let changed = match tab.contents.update_primary_status(url, title, loading) {
-                    web_contents::StatusChange::Outgoing => return Ok(()),
-                    web_contents::StatusChange::Updated => false,
-                    web_contents::StatusChange::LocationChanged => true,
-                };
-                self.publish_tab_status(document.0, changed);
             }
             Event::DropNavigate(request) => {
                 if request.foreground {
@@ -1935,7 +1856,7 @@ impl Controller {
             Event::Navigate(request) => {
                 self.navigate_from_page(document, request)?;
             }
-            _ => {}
+            event => self.update_tab(document, event),
         }
         Ok(())
     }
@@ -1976,7 +1897,7 @@ impl Controller {
             Event::WebContents(owner, command) => {
                 use chrome::web_contents::Command;
                 let tab = &self.tabs.active;
-                if owner != (tab.id, tab.contents.document_generation()) {
+                if owner != tab.document() {
                     return Ok(());
                 }
                 let dismiss = self.panel_open();
@@ -1987,7 +1908,7 @@ impl Controller {
                     Command::Back => self.history(-1)?,
                     Command::Forward => self.history(1)?,
                     Command::Reload => self.reload()?,
-                    Command::Stop => self.stop_loading()?,
+                    Command::Stop => self.stop_loading(),
                     Command::Navigate(input) => self.navigate(
                         loader::network::URLRequest {
                             url: chrome::omnibox::destination_for_input(input),
@@ -2030,13 +1951,13 @@ impl Controller {
                 let Some(tab) = self.tabs.get_mut(owner.0) else {
                     return Ok(());
                 };
-                if tab.contents.document_generation() != owner.1 {
+                if tab.document() != owner {
                     return Ok(());
                 }
                 match action {
                     Action::Changed(text, selection) => {
                         let acquired = !tab.omnibox.focused;
-                        tab.omnibox.changed(&tab.contents.status.location, text, selection);
+                        tab.edit_address(text, selection);
                         if selected && acquired {
                             self.dismiss_validation_message();
                             self.active_pages();

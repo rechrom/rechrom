@@ -7,14 +7,14 @@ use super::{
 };
 use crate::layout::{AddressLayout, NavigationButton, TabStripLayout};
 use crate::controller::chrome::escape;
-use crate::controller::{page::Patch, tabs::Tab};
+use crate::controller::{page::Patch, tab::Tab};
 use std::fmt::Write;
 
 impl BrowserView {
     pub fn address<P>(tab: &Tab<P>) -> Patch {
         Patch::Omnibox(tab.omnibox.presentation(
-            (tab.id, tab.contents.document_generation()),
-            &tab.contents.status.location,
+            tab.document(),
+            &tab.status().location,
         ))
     }
 

@@ -1,7 +1,7 @@
 //! TabStripModelObserver keeps TabViews alive across title, selection and
 //! loading changes. The browser owns the icon resources and tab identities.
 use super::page::Changes;
-use crate::controller::tabs::{Tab, Tabs};
+use crate::controller::{tab::Tab, tabs::Tabs};
 
 pub(super) struct TabStrip {
     pub tabs: Vec<TabView>,
@@ -28,7 +28,7 @@ pub(super) enum TabIcon {
 
 impl TabIcon {
     fn for_tab<P>(tab: &Tab<P>) -> Self {
-        if tab.contents.status.loading {
+        if tab.status().loading {
             Self::Loading
         } else {
             tab.favicon.clone().map_or(Self::Default, Self::Site)
@@ -48,8 +48,8 @@ impl TabView {
     fn new<P>(tab: &Tab<P>, slot: usize, active: bool, before_active: bool) -> Self {
         Self {
             id: tab.id,
-            title: tab.contents.status.title.clone(),
-            location: tab.contents.status.location.clone(),
+            title: tab.status().title.clone(),
+            location: tab.status().location.clone(),
             active,
             before_active,
             icon: TabIcon::for_tab(tab),
@@ -91,7 +91,7 @@ impl TabStrip {
             }
         });
         for (index, &tab) in tabs.iter().enumerate() {
-            let status = &tab.contents.status;
+            let status = tab.status();
             let active = tab.id == model.active.id;
             let before_active = tabs
                 .get(index + 1)

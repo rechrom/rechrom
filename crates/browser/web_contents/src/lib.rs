@@ -65,7 +65,7 @@ pub struct WebContents<P, Host = (), Intent = ()> {
     pub status: PageStatus,
     pub name: String,
     pub navigation_host: Option<Host>,
-    pub controller: NavigationController,
+    controller: NavigationController,
     session_storage: Arc<SessionStorageNamespace>,
 }
 
@@ -111,6 +111,44 @@ impl<P, Host, Intent> WebContents<P, Host, Intent> {
 
     pub fn session_storage(&self) -> &Arc<SessionStorageNamespace> {
         &self.session_storage
+    }
+
+    /// The joint entries are immutable snapshots. A pending traversal can
+    /// select a different position without changing the committed entry.
+    pub fn history(&self) -> &[Arc<HistoryItemSnapshot>] {
+        self.controller.history()
+    }
+
+    pub fn history_index(&self) -> usize {
+        self.controller.history_index()
+    }
+
+    pub fn current_history_index(&self) -> usize {
+        self.controller.current_history_index()
+    }
+
+    pub fn history_index_for_offset(&self, delta: isize) -> Option<usize> {
+        self.controller.history_index_for_offset(delta)
+    }
+
+    pub fn go_to_offset(&self, delta: isize) -> Option<HistoryNavigation> {
+        self.controller.go_to_offset(delta)
+    }
+
+    /// The committed entry wins over a provisional address. The visible
+    /// URL is only needed when reloading before the first commit.
+    pub fn reload(&self) -> HistoryNavigation {
+        self.controller.reload(&self.status.location)
+    }
+
+    pub fn update_history_state(&mut self, item: Arc<HistoryItemSnapshot>) {
+        self.controller.update_history_state(item);
+    }
+
+    /// Refresh the destination and its neighbours after the outgoing Page
+    /// has saved its state, preserving any request-specific load type.
+    pub fn prepare_request(&self, request: &mut URLRequest, fallback: FrameLoadType) {
+        self.controller.prepare_navigation(request, fallback);
     }
 
     /// Updates from the outgoing Page must survive cancellation without

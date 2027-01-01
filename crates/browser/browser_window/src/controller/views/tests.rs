@@ -153,13 +153,13 @@ fn layout_controls_order_state_and_frame_without_a_product_switch() {
 fn title_change_keeps_the_loading_icon_and_address_field_mounted() {
     let mut model = Tabs::<()>::new();
     let mut view = BrowserView::new(BrowserLayout::DESKTOP, &model);
-    model.active.contents.status.loading = true;
+    model.active.fixture().status.loading = true;
     let changes = view.update(&model);
     assert!(changes.iter().any(
         |p| matches!(p, Patch::Attribute {id, name, value: Some(value)}
             if id == "favicon-1" && name == "class" && value == "favicon loading")
     ));
-    model.active.contents.status.title = "Loading <title>".into();
+    model.active.fixture().status.title = "Loading <title>".into();
     let changes = view.update(&model);
     assert!(
         matches!(&changes[..], [Patch::Text {id, value}] if id == "title-1" && value == "Loading <title>")

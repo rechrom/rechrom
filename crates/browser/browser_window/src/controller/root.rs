@@ -264,7 +264,7 @@ impl BrowserRoot {
             .retain(|doc, _| live_documents.contains(doc));
         let viewport = geometry.root;
         let dock_bottom = geometry.dock_bottom();
-        self.update_progress(&tabs.active.contents.status);
+        self.update_progress(tabs.active.status());
         // A tab change, the new frame or the deadline releases this fallback.
         // Unrelated toolbar changes must never renew the deadline.
         self.paint_holding = self.paint_holding.filter(|(target, deadline)| {
@@ -309,8 +309,8 @@ impl BrowserRoot {
                 }
                 let target = chrome::web_contents::Target {
                     page_id: tab.page_id,
-                    document: (tab.id, tab.contents.document_generation()),
-                    loading: tab.contents.status.loading,
+                    document: tab.document(),
+                    loading: tab.status().loading,
                 };
                 if self.target != Some(target) || *binding != next {
                     self.target = Some(target);
@@ -370,14 +370,9 @@ pub(super) fn compose(
     let mut live_documents = Vec::new();
     let mut background_documents = Vec::new();
     for tab in tabs.ordered() {
-        if let Some(page) = tab.contents.primary_page() {
-            live_documents.push(page.document);
-            if tab.id != tabs.active.id {
-                background_documents.push(page.document);
-            }
-        }
-        if let Some(page) = tab.contents.pending_page() {
-            live_documents.push(page.document);
+        live_documents.extend(tab.pages().map(|page| page.document));
+        if tab.id != tabs.active.id {
+            background_documents.extend(tab.primary_page().map(|page| page.document));
         }
     }
     live_documents.extend(children.iter().skip(1).flatten().copied());

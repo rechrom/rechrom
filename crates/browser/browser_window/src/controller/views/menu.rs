@@ -116,17 +116,13 @@ impl BrowserView {
                     if !nav
                         .buttons()
                         .any(|button| button == NavigationButton::Forward)
-                        && active
-                            .contents
-                            .controller
-                            .history_index_for_offset(1)
-                            .is_some()
+                        && active.can_go_forward()
                     {
                         rows.push(action("forward", "Forward", ""));
                     }
                 }
                 for tab in tabs.ordered() {
-                    let status = &tab.contents.status;
+                    let status = tab.status();
                     let label = if status.title.is_empty() {
                         &status.location
                     } else {
@@ -141,20 +137,15 @@ impl BrowserView {
                 }
                 rows
             }
-            MenuKind::Site => vec![action("info", &active.contents.status.location, "")],
+            MenuKind::Site => vec![action("info", &active.status().location, "")],
             MenuKind::Browser if nav.expandable() => {
                 let mut rows = vec![action("newtab", "New tab", "+")];
-                if active
-                    .contents
-                    .controller
-                    .history_index_for_offset(1)
-                    .is_some()
-                {
+                if active.can_go_forward() {
                     rows.push(action("forward", "Forward", ""));
                 }
                 rows.push(action(
                     "reload",
-                    if active.contents.status.loading {
+                    if active.status().loading {
                         "Stop"
                     } else {
                         "Reload"

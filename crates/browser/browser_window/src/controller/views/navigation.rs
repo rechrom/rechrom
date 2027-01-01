@@ -44,13 +44,13 @@ impl NavigationBar {
                 .then(|| ButtonView::new(NavigationButton::Reload, tabs)),
             location: layout
                 .expandable()
-                .then(|| site_label(&tabs.active.contents.status.location)),
+                .then(|| site_label(&tabs.active.status().location)),
         }
     }
 
     pub fn update<P>(&mut self, tabs: &Tabs<P>, changes: &mut Changes) {
         if let Some(location) = &mut self.location {
-            let next = site_label(&tabs.active.contents.status.location);
+            let next = site_label(&tabs.active.status().location);
             if *location != next {
                 changes.location_label(&next);
                 *location = next;
@@ -73,17 +73,11 @@ impl ButtonView {
     fn new<P>(button: NavigationButton, tabs: &Tabs<P>) -> Self {
         use ButtonContent as Content;
         use NavigationButton::*;
-        let contents = &tabs.active.contents;
+        let tab = &tabs.active;
         let (content, enabled) = match button {
-            Back => (
-                Content::Back,
-                contents.controller.history_index_for_offset(-1).is_some(),
-            ),
-            Forward => (
-                Content::Forward,
-                contents.controller.history_index_for_offset(1).is_some(),
-            ),
-            Reload if contents.status.loading => (Content::Stop, true),
+            Back => (Content::Back, tab.can_go_back()),
+            Forward => (Content::Forward, tab.can_go_forward()),
+            Reload if tab.status().loading => (Content::Stop, true),
             Reload => (Content::Reload, true),
             TabCount => (Content::TabCount(tabs.len()), true),
             NewTab => (Content::NewTab, true),
