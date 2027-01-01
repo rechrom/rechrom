@@ -742,7 +742,7 @@ impl FrameEventDispatcher {
         }
         let output = output.clone();
         let emit: InteractionDOMMutationEmitter = Rc::new(move |mutation| {
-            output(crate::InteractionOutput::DocumentMutation(mutation.clone()))
+            output(crate::InteractionOutput::DocumentMutation(mutation))
         });
         let dispatcher = Rc::new(Self {
             document: state.document.clone(),
@@ -1077,15 +1077,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             return;
         };
         self.units.state.borrow_mut().focus_visible_element = Some(element);
-        self.document
-            .borrow_mut()
-            .GetDocumentMut()
-            .StyleStateMut()
-            .impact
-            .Merge(dom::style_state::StyleUpdateImpact {
-                paint: true,
-                ..Default::default()
-            });
+        dom::FocusMutation::InvalidatePaint.Emit(&self.document);
     }
 
     pub(crate) fn CompositionDispatchEvent(
@@ -1422,11 +1414,16 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
             .expect("hover target belongs to the frame's Document");
             target.ToNode().expect("hover target retains its canonical node identity")
         });
-        let update = self
-            .document
-            .borrow_mut()
-            .GetDocumentMut()
-            .UpdateHoverActiveState(active, update_active_chain, node);
+        let mut update = None;
+        dom::UserActionMutation::HoverActive {
+            active,
+            update_chain: update_active_chain,
+            target: node,
+            result: &mut update,
+        }
+        .Emit(&self.document);
+        // The receiver may have detached or replaced the Document.
+        let Some(update) = update else { return };
         let mut state = self.units.state.borrow_mut();
         state.hover_element = update.hover_element;
         state.active_element = update.active_element;

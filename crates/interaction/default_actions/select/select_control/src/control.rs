@@ -463,13 +463,7 @@ impl PageSelectOperations<'_, '_> {
     /// HTMLSelectElement::SetIndexToSelectOnCancel (html_select_element.cc:
     /// 1687-1690).
     fn SetIndexToSelectOnCancel(&self, index: i32) {
-        {
-            let mut owner = self.c.document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            if let Some(select) = document.FindNodeById(self.node) {
-                document.SetSelectIndexToSelectOnCancel(select, index);
-            }
-        }
+        dom::control_mutation::SelectMutation::CancelIndex(index).Emit(&self.c.document, self.node);
         self.UpdateTextStyleAndContent();
     }
 }
@@ -769,11 +763,7 @@ impl crate::IMenuListSelectionOwner for PageSelectOperations<'_, '_> {
         &self,
         style: foundation::Persistent<layout_style::style::computed_style::ComputedStyle>,
     ) {
-        let mut owner = self.c.document.borrow_mut();
-        let document = owner.GetDocumentMut();
-        if let Some(select) = document.FindNodeById(self.node) {
-            document.SetSelectInnerComputedStyle(select, style);
-        }
+        dom::control_mutation::SelectMutation::InnerStyle(style).Emit(&self.c.document, self.node);
     }
     fn SetInnerTextNodeValue(&self, text: Rc<[u16]>) {
         let text_node = self.Inner().and_then(|inner| {
@@ -1123,11 +1113,7 @@ impl crate::IOptionSelectionOwner for PageSelectOperations<'_, '_> {
     }
 
     fn ClearPickerPress(&self) {
-        self.c
-            .document
-            .borrow_mut()
-            .GetDocumentMut()
-            .SetPopoverPickerPointerdown(None);
+        dom::UserActionMutation::ClearPickerPointerDown.Emit(&self.c.document);
     }
 
     fn IsInDialogMode(&self) -> bool {

@@ -123,25 +123,17 @@ pub(crate) fn ActivateScrollMarker(
     // marker in the group scroller it reaches (scroll_into_view_util.cc:
     // 356-375) before that area scrolls.
     let include_self = facts.marker_origin_id == facts.group_origin_id;
-    context
-        .document
-        .borrow_mut()
-        .GetDocumentMut()
-        .PinScrollMarkerForTargetedScroll(facts.group_id, facts.marker_origin_id);
+    dom::UserActionMutation::PinMarker {
+        group: facts.group_id,
+        target: facts.marker_origin_id,
+    }
+    .Emit(&context.document);
     if let Some(frame) = &context.frame_host {
-        let result = frame
-            .MutateLayout(|layout| {
-                layout
-                    .ScrollMut()
-                    .NativeScrollSource(facts.marker_origin_id)
-                    .map(|mut source| {
-                        source.ScrollMarkerTargetIntoView(facts.group_origin_id, include_self)
-                    })
-            })
-            .flatten();
-        if let Some(result) = result {
-            frame.DidScroll(result);
-        }
+        use interaction_hit_testing::frame::{FrameMutation, ScrollIntoView};
+        frame.Apply(FrameMutation::ScrollIntoView {
+            node: facts.marker_origin_id,
+            request: ScrollIntoView::Marker { group: facts.group_origin_id, include_self },
+        });
     }
     // element.cc:2360: ScrollIntoViewNoVisualUpdate's own
     // SetSequentialFocusNavigationStartingPoint(originating_element).
@@ -162,11 +154,14 @@ pub(crate) fn ActivateScrollMarker(
     );
     // cc:124-131: the focus events may have removed the scroller; then
     // SetSelected (MaybeSetPendingSelectedMarker).
-    let selected = context
-        .document
-        .borrow_mut()
-        .GetDocumentMut()
-        .SelectActivatedScrollMarker(facts.group_id, marker, apply_snap_alignment);
+    let mut selected = false;
+    dom::UserActionMutation::SelectMarker {
+        group: facts.group_id,
+        marker,
+        align: apply_snap_alignment,
+        selected: &mut selected,
+    }
+    .Emit(&context.document);
     if !selected {
         return;
     }

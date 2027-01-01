@@ -117,6 +117,62 @@ keeps its original queue. Outside a Page, construct the
 engine directly with `InteractionEngine::new(components)` and call
 `SetOutput` before attachment.
 
+### Synchronous output
+
+A Page installs one `Rc<dyn IInteractionOutput>` for all attached frames.
+`InteractionMutation` is input to the engine. The receiver's
+`Apply(OutputMutation<'_>)` handles changes leaving it. Existing frames use
+the latest receiver, so an embedder can wrap the installed sink to observe
+a turn and then restore it.
+
+```rust
+use interaction::output::{IInteractionOutput, OutputMutation, PageOutputSink};
+use std::rc::Rc;
+
+struct Trace(PageOutputSink);
+
+impl IInteractionOutput for Trace {
+    fn Apply(&self, change: OutputMutation<'_>) {
+        if let OutputMutation::Frame { frame, .. } = &change {
+            eprintln!("interaction frame {frame}");
+        }
+        self.0.Apply(change);
+    }
+}
+
+let original = engine.Output().unwrap();
+engine.SetOutput(Rc::new(Trace(original.clone())));
+// Run input and nested listener turns.
+engine.SetOutput(original);
+```
+
+| Output | Receiver and ownership |
+| --- | --- |
+| Frame / DocumentMutation | LocalFrame applies a borrowed tree mutation through DOMWindow and its resource clients. |
+| Frame / DocumentState | The current Document applies focus, user-action, control and popup changes. Check the original owner before writing after navigation. |
+| Frame / StateMutation | Document applies the hover, active and focus snapshot and publishes invalidation. |
+| Frame / FrameMutation | LocalFrame applies style, layout, scrolling and paint requests. The widget owns scroll animations even during frame detach. |
+| Frame / Effect | The original frame routes navigation, selection events and widget notifications. |
+| Host | The original document's clients apply navigation, downloads, drag, clipboard writes, choosers, popup menus, visual updates and compositor gesture injection. |
+| Editing | The current frame's LayoutEditingState applies selection, composition, caret and drag caret changes. |
+| Chrome, Cursor, Validation | Page delivers these to the embedder. |
+
+`InteractionEngine::Attach` wraps the frame services before calling the
+first component. A component retains the routed interface. The original
+host stays private to the adapter. A pending link target uses the receiver
+installed when navigation resumes.
+
+Forward a mutation once before returning, or consume it to suppress the
+write. A receiver may fill a borrowed reply synchronously. Consuming
+a request without a reply leaves the caller's declined result in place.
+No second call goes to the original host. A nested dispatch can
+read the new state immediately. Drop owner and receiver-slot borrows before
+forwarding. Scroll results reach the frame after the Layout lease ends.
+Outside a Page, an unbound Document applies its own state changes locally.
+Frame queries, scheduler tasks, input acknowledgements and internal state
+such as pending popup timers stay with their respective owners.
+
+
 ```rust
 let components = browser::InteractionComponents {
     gesture_detection: None,
@@ -1344,7 +1400,7 @@ Page
       WidgetInput (borrowed) ──► frame-aligned input queue
           │ dispatch
           ▼
-      Apply(frame, mutation, TurnScope) ──► synchronous InteractionOutput
+      Apply(frame, mutation, TurnScope) ──► IInteractionOutput::Apply(OutputMutation)
           └─ window listener ──► ApplyInTurn (nested frame callback)
 ```
 

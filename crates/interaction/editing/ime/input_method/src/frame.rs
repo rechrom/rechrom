@@ -313,16 +313,7 @@ impl FrameComposition<'_> {
         });
     }
     pub(super) fn InvalidateCompositionAnchor(&self) {
-        self.Selection()
-            .Document()
-            .borrow_mut()
-            .GetDocumentMut()
-            .StyleStateMut()
-            .impact
-            .Merge(dom::style_state::StyleUpdateImpact {
-                paint: true,
-                ..Default::default()
-            });
+        dom::FocusMutation::InvalidatePaint.Emit(&self.Selection().Document());
     }
 }
 

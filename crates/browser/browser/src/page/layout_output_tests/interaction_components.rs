@@ -401,8 +401,7 @@ fn interest_and_menu_policies_defer_pointer_interest_and_replay_in_order() {
                             .frame
                             .Services()?
                             .PostTask(0., PopupTask::MenuTriangleExpire { triangle });
-                        input.frame.Write(|d| {
-                            let state = d.PopupLifecycleStateMut();
+                        input.frame.UpdateState(|state| {
                             state.active_menu_triangle = Some(triangle);
                             state.next_menu_triangle_id = triangle.0;
                             state.menu_triangles.insert(
@@ -2732,7 +2731,7 @@ fn select_popup_policy_owns_native_open_reply_cancel_and_blur() {
                 });
             (d.SelectNativePopupIsVisible(i), selected)
         };
-        let open = |page: &Page, kind: &str| {
+        let dispatch = |page: &Page, kind: &str| {
             let frame = page.state.RootInteraction().unwrap();
             let clock = frame.Query().EventClock();
             let event = if kind == "mousedown" {
@@ -2768,6 +2767,9 @@ fn select_popup_policy_owns_native_open_reply_cancel_and_blur() {
                 ))
             };
             frame.DispatchNativeDOMEvent(event, node, &document);
+        };
+        let open = |page: &Page, kind: &str| {
+            dispatch(page, kind);
             client
                 .borrow_mut()
                 .request
@@ -2829,6 +2831,30 @@ fn select_popup_policy_owns_native_open_reply_cancel_and_blur() {
         );
 
         client.borrow_mut().refuse = false;
+        // A receiver that declines the popup must not reach the widget,
+        // even though the widget itself would accept the request.
+        use interaction::output::{HostMutation, IInteractionOutput, OutputMutation, PageOutputSink};
+        struct DeclineMenu(PageOutputSink, Cell<usize>);
+        impl IInteractionOutput for DeclineMenu {
+            fn Apply(&self, output: OutputMutation<'_>) {
+                if matches!(&output, OutputMutation::Host(call)
+                    if matches!(&call.mutation, HostMutation::OpenPopupMenu(..)))
+                {
+                    self.1.set(self.1.get() + 1);
+                    return;
+                }
+                self.0.Apply(output);
+            }
+        }
+        let engine = page.state.InteractionEngine().unwrap();
+        let decline = Rc::new(DeclineMenu(engine.Output().unwrap(), Cell::new(0)));
+        engine.SetOutput(decline.clone());
+        dispatch(&page, "keydown");
+        engine.SetOutput(decline.0.clone());
+        assert_eq!(decline.1.get(), 1);
+        assert!(client.borrow().request.is_none());
+        assert_eq!(state(), (false, Some(0)));
+
         let initial = open(&page, "keydown");
         let before = trace.refreshes.get();
         let result = page.Evaluate(
@@ -4317,12 +4343,12 @@ fn reduced_interaction_reuses_components_across_document_turns() {
             page.PaintInto(320, 200, 1., &mut pixels, PixelFormat::Rgba8888, 320)
                 .unwrap();
             let doc = page.MainDocument();
-            let pending = &doc.editing.selections.layout_selection;
+            let pending = &doc.editing.selections;
             calls.prepaint.set(std::ptr::null());
-            pending.borrow_mut().SetHasPendingSelection();
+            pending.SetHasPendingSelection();
             crate::page::lifecycle::UpdateLifecycleToPrePaintClean(&page.state);
             assert_eq!(calls.prepaint.get(), calls.observed.get());
-            assert!(!pending.borrow().HasPendingSelection());
+            assert!(!pending.LayoutSelection().HasPendingSelection());
             let engine = page.state.InteractionEngine().unwrap();
             let root = page.state.FrameTree().root;
             let scrolls = calls.scrolls.get();
@@ -6510,5 +6536,245 @@ fn selecting_the_same_endpoints_again_discards_the_previous_api_range() {
             frame.Query().DOMSelectionRangeSnapshot(&document),
             Some(visible)
         );
+    });
+}
+
+#[test]
+fn frame_mutations_apply_synchronously_and_ignore_detached_frames() {
+    use interaction::embedder::frame::{FrameMutation, ScrollOffsetMutation};
+    use interaction::output::InteractionOutput;
+    use layout_style::style::scroll_enums::mojom::blink::ScrollType;
+
+    crate::test_thread::run(|| {
+        let page = state(concat!(
+            "<!doctype html><div id=scroller style='width:80px;height:40px;overflow:auto'>",
+            "<div style='height:480px'></div></div>"
+        ));
+        update_style_and_layout(&page);
+        let node = id(&page, "scroller");
+        let binding = crate::page::frame_view_host::FrameViewHost::Binding(page.MainFrame()).unwrap();
+        let offset = || binding.ReadView(|view| {
+            view.layout.Scroll().ScrollOffset(node).unwrap().y
+        }).unwrap();
+        let scroll = |y| FrameMutation::ScrollOffset(ScrollOffsetMutation {
+            node_id: node,
+            offset: gfx::Vector2dF::new(0., y),
+            scroll_type: ScrollType::kProgrammatic,
+        });
+        binding.Apply(scroll(18.));
+        assert_eq!(offset(), 18.);
+        binding.host.Apply(u64::MAX, scroll(31.));
+        assert_eq!(offset(), 18.);
+        let mut activities = None;
+        binding.host.Apply(u64::MAX, FrameMutation::TakeScrollbarActivities(&mut activities));
+        assert!(activities.is_none());
+        binding.Apply(FrameMutation::TakeScrollbarActivities(&mut activities));
+        assert!(activities.is_some());
+
+        let attr = DOMMutation {
+            mutation_type: DOMMutationType::kSetAttribute,
+            target_node_id: node,
+            name: "data-test".into(),
+            value: "first".into(),
+            ..Default::default()
+        };
+        page.ApplyInteractionOutput(binding.frame, InteractionOutput::DocumentMutation(&attr));
+        let doc = main_document(&page);
+        let owner = doc.engines.document.borrow();
+        let document = owner.GetDocument();
+        let index = document.FindNodeById(node).unwrap();
+        assert_eq!(
+            document
+                .Node(index)
+                .FindAttribute("data-test")
+                .unwrap()
+                .value,
+            attr.value
+        );
+    });
+}
+
+#[test]
+fn interaction_output_reentry_and_replacement_share_one_frame_route() {
+    use interaction::output::{
+        FrameMutation, IInteractionOutput, InteractionOutput, OutputMutation, PageOutputSink,
+    };
+
+    struct Trace {
+        next: PageOutputSink,
+        calls: Rc<RefCell<Vec<(u64, &'static str)>>>,
+    }
+    impl IInteractionOutput for Trace {
+        fn Apply(&self, output: OutputMutation<'_>) {
+            if let OutputMutation::Frame { frame, mutation } = &output {
+                let kind = match mutation {
+                    InteractionOutput::DocumentState { .. } => "document",
+                    InteractionOutput::FrameMutation(_) => "frame",
+                    _ => "other",
+                };
+                self.calls.borrow_mut().push((*frame, kind));
+                if let InteractionOutput::DocumentState {
+                    owner,
+                    mutation:
+                        dom::DocumentInteractionMutation::UserAction(
+                            dom::UserActionMutation::Keyboard { .. },
+                        ),
+                } = mutation
+                {
+                    // Dispatch another change synchronously before forwarding.
+                    // Neither the Document nor the sink slot can be borrowed.
+                    assert!(owner.try_borrow_mut().is_ok());
+                    dom::FocusMutation::SequentialStart(None).Emit(owner);
+                }
+            }
+            self.next.Apply(output);
+        }
+    }
+
+    crate::test_thread::run(|| {
+        let page = state("<!doctype html><input id=target>");
+        update_style_and_layout(&page);
+        let engine = page.InteractionEngine().unwrap();
+        let original = engine.Output().unwrap();
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        engine.SetOutput(Rc::new(Trace { next: original.clone(), calls: calls.clone() }));
+        let binding = crate::page::frame_view_host::FrameViewHost::Binding(page.MainFrame()).unwrap();
+        let document = main_document(&page).engines.document.Handle();
+        let mut previous = true;
+        dom::UserActionMutation::Keyboard { previous: &mut previous }.Emit(&document);
+        assert!(!previous);
+        assert!(document.borrow().GetDocument().HadKeyboardEvent());
+        let mut activities = None;
+        binding.Apply(FrameMutation::TakeScrollbarActivities(&mut activities));
+        assert!(activities.is_some());
+        let frame = binding.frame;
+        assert_eq!(
+            &*calls.borrow(),
+            &[(frame, "document"), (frame, "document"), (frame, "frame")]
+        );
+
+        engine.SetOutput(original);
+        dom::UserActionMutation::Keyboard { previous: &mut previous }.Emit(&document);
+        assert!(previous);
+        assert_eq!(calls.borrow().len(), 3);
+    });
+}
+
+#[test]
+fn attached_clients_cannot_write_past_a_replaced_output() {
+    use interaction::embedder::frame::doors::{
+        FrameAttachment, PrimaryClipboardSnapshot, ScrollbarGesture, SystemDragRequest,
+        SystemDragSupport,
+    };
+    use interaction::input_events::web::{ScrollGranularity, Type};
+    use interaction::output::{EditingMutation, HostMutation, IInteractionOutput, OutputMutation};
+
+    // Capture exactly what an injected component receives, before replacing
+    // the output. No browser test helper should be needed to route these calls.
+    struct Capture(Rc<RefCell<Option<(u64, FrameAttachment)>>>);
+    impl crate::IFocusEngine for Capture {
+        fn Attach(&self, ctx: AttachedFrame<'_>) {
+            self.0.replace(Some((ctx.id, ctx.services.clone())));
+        }
+        fn IsActive(&self) -> bool { false }
+        fn IsFocused(&self) -> bool { false }
+        fn SetPageActive(&self, _: &Interaction<'_>, _: &InteractionDocument, _: bool) {}
+    }
+    #[derive(Default)]
+    struct Intercept(RefCell<Vec<(u64, &'static str)>>);
+    impl IInteractionOutput for Intercept {
+        fn Apply(&self, change: OutputMutation<'_>) {
+            let item = match change {
+                OutputMutation::Editing { frame, output } => (frame, match output.mutation {
+                    EditingMutation::Selection(_) => "selection",
+                    EditingMutation::EnableCaret(_, _) => "caret",
+                    _ => panic!("unexpected editing output"),
+                }),
+                OutputMutation::Host(output) => (output.frame, match output.mutation {
+                    HostMutation::NavigateDroppedURL { url, .. } => {
+                        assert_eq!(url, "https://example.org/");
+                        "navigate"
+                    }
+                    HostMutation::ScrollbarGesture(_, reply) => {
+                        *reply = Err(std::io::ErrorKind::Interrupted.into());
+                        "scroll"
+                    }
+                    HostMutation::StartDragging(_, reply) => {
+                        *reply = SystemDragSupport::Supported;
+                        "drag"
+                    }
+                    HostMutation::ClosePopupMenu { .. } => "close",
+                    HostMutation::WriteClipboard(_, reply) => {
+                        *reply = Ok(());
+                        "clipboard"
+                    }
+                    HostMutation::RequestAnimationFrame => "animation",
+                    _ => panic!("unexpected host output"),
+                }),
+                OutputMutation::Frame { frame, .. } => (frame, "frame"),
+                _ => panic!("unexpected page output"),
+            };
+            self.0.borrow_mut().push(item);
+        }
+    }
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let capture = Rc::new(RefCell::new(None));
+        let components = InteractionComponents {
+            focus: Some(Box::new(Capture(capture.clone()))),
+            ..Default::default()
+        };
+        let config = PageConfig::new(
+            &context, 320., 200.,
+            PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, Some(components.into())),
+        );
+        let mut page = Page::new(config).unwrap();
+        page.ParseDocumentSource("<!doctype html><input>").unwrap();
+        let (frame, services) = capture.take().unwrap();
+        let engine = page.state.InteractionEngine().unwrap();
+        let original = engine.Output().unwrap();
+        let intercept = Rc::new(Intercept::default());
+        engine.SetOutput(intercept.clone());
+        let selection = &services.editing.selections;
+        let before = selection.SelectionHandlesVisible();
+        selection.SetSelectionHandlesVisible(!before);
+        assert_eq!(selection.SelectionHandlesVisible(), before);
+        let mut changed = false;
+        services.editing.Emit(EditingMutation::EnableCaret(true, &mut changed));
+        assert!(!changed);
+        services.client.NavigateDroppedURL("https://example.org/", true, true);
+        let result = services.scheduler.PostInputToImpl(ScrollbarGesture {
+            scroll_element_id: foundation::CompositorElementId::new(1),
+            delta: gfx::Vector2dF::default(),
+            granularity: ScrollGranularity::kScrollByPixel,
+            gesture_type: Type::kGestureScrollBegin,
+        });
+        assert_eq!(result.unwrap_err().kind(), std::io::ErrorKind::Interrupted);
+        let drag = services.chrome.StartDragging(frame, SystemDragRequest {
+            data: std::sync::Arc::try_unwrap(text_drag_data()).ok().unwrap(),
+            source_operations: 1,
+            image: None,
+            cursor_offset: (0, 0),
+            drag_object_rect: gfx::Rect::default(),
+            pointer_id: 1,
+        });
+        assert_eq!(drag, SystemDragSupport::Supported);
+        services.chrome.ClosePopupMenu(frame, 1, 2);
+        services.chrome.WriteClipboard(&PrimaryClipboardSnapshot::default()).unwrap();
+        page.state.animation_begin_frame_requested.set(false);
+        services.scheduler.RequestAnimationFrame(frame);
+        assert!(!page.state.animation_begin_frame_requested.get());
+        let mut activities = None;
+        services.host.Apply(frame, interaction::output::FrameMutation::TakeScrollbarActivities(&mut activities));
+        assert!(activities.is_none());
+        assert_eq!(&*intercept.0.borrow(), &[
+            (frame, "selection"), (frame, "caret"), (frame, "navigate"), (frame, "scroll"),
+            (frame, "drag"), (frame, "close"), (frame, "clipboard"), (frame, "animation"), (frame, "frame"),
+        ]);
+        engine.SetOutput(original);
+        selection.SetSelectionHandlesVisible(!before);
+        assert_eq!(selection.SelectionHandlesVisible(), !before);
+        services.scheduler.RequestAnimationFrame(frame);
+        assert!(page.state.animation_begin_frame_requested.get());
     });
 }

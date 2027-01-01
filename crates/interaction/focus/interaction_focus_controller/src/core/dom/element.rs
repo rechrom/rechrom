@@ -34,12 +34,8 @@ pub fn IsRootEditableElement(dom: &DOMOwner, id: u64) -> bool {
     )
 }
 
-/// Element::SetHasFocusWithinUpToAncestor's two source traversals expressed as
-/// stable DOM identities. `editing_fact_nodes` receive the new focus-within
-/// input; `snap_container_candidates` continue past the common ancestor so an
-/// unchanged outer snap container still refreshes its descendant focus data.
+/// Ancestor snap containers that must refresh after updating :focus-within.
 pub struct FocusWithinSnapUpdate {
-    pub editing_fact_nodes: Vec<u64>,
     pub snap_container_candidates: Vec<u64>,
 }
 
@@ -51,26 +47,7 @@ pub fn StoreElementFocusedState(
     id: u64,
     focused: bool,
 ) {
-    {
-        let mut owner = document.borrow_mut();
-        let document = owner.GetDocumentMut();
-        if let Some(index) = document.FindNodeById(id) {
-            if document.IsElementFocused(index) != focused {
-                document.StoreElementFocused(index, focused);
-                document
-                    .InvalidateFocusPseudo(index, dom::style_state::UserActionPseudoState::Focus);
-                document.InvalidateFocusPseudo(
-                    index,
-                    dom::style_state::UserActionPseudoState::FocusVisible,
-                );
-            }
-            // HTMLInputElement::SetFocused updates the group's retained slot
-            // after HTMLElement has stored its focused user-action flag.
-            if focused {
-                document.UpdateRadioLastFocusedState(index);
-            }
-        }
-    }
+    dom::FocusMutation::Element { id, focused }.Emit(&document);
     if !focused {
         let mut state = state.borrow_mut();
         if state
@@ -90,33 +67,15 @@ pub fn StoreFocusWithinUpToAncestor(
     stop_id: Option<u64>,
     search_snap_containers: bool,
 ) -> FocusWithinSnapUpdate {
-    let mut owner = document.borrow_mut();
-    let document = owner.GetDocumentMut();
-    let mut current = document.FindNodeById(id);
-    let mut reached_ancestor = false;
-    let mut update = FocusWithinSnapUpdate {
-        editing_fact_nodes: Vec::new(),
-        snap_container_candidates: Vec::new(),
-    };
-    while let Some(index) = current.filter(|_| search_snap_containers || !reached_ancestor) {
-        let current_id = document.Node(index).Id();
-        if !reached_ancestor && Some(current_id) != stop_id {
-            if document.HasElementFocusWithin(index) != focused {
-                document.StoreElementFocusWithin(index, focused);
-                document.InvalidateFocusPseudo(
-                    index,
-                    dom::style_state::UserActionPseudoState::FocusWithin,
-                );
-            }
-            update.editing_fact_nodes.push(current_id);
-        }
-        if current_id != id && search_snap_containers {
-            update.snap_container_candidates.push(current_id);
-        }
-        reached_ancestor |= Some(current_id) == stop_id;
-        current = document.UserActionElementParent(index);
-    }
-    update
+    let mut snap_container_candidates = Vec::new();
+    dom::FocusMutation::Within {
+        id,
+        focused,
+        stop: stop_id,
+        search_snap_containers,
+        candidates: &mut snap_container_candidates,
+    }.Emit(&document);
+    FocusWithinSnapUpdate { snap_container_candidates }
 }
 
 // Source: element.cc:9026-9042. Element's own native arrow-key virtual over

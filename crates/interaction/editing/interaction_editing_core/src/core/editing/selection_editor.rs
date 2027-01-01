@@ -122,15 +122,12 @@ impl SelectionEditor {
     /// selection_editor.cc:172-212. During hit testing we can change the flag
     /// but must defer invalidating the block and its cached child layouts.
     fn SetContainsSelectionFocus(&self, owner: SelectionTextOverflowOwner, contains_focus: bool) {
-        let node = self
-            .host
-            .Binding()
-            .MutateLayout(|layout| {
-                layout
-                    .SelectionMut()
-                    .SetContainsSelectionFocusByIdentity(owner.0, contains_focus)
-            })
-            .flatten();
+        let mut node = None;
+        self.host.Binding().Apply(interaction_hit_testing::frame::FrameMutation::SelectionFocus {
+            owner: owner.0,
+            contains: contains_focus,
+            changed: &mut node,
+        });
         let Some(node_id) = node else { return };
         let Some(client) = self.host.Client() else {
             return;

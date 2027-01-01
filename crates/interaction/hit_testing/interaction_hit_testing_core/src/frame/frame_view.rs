@@ -198,7 +198,7 @@ pub struct FrameView<'v> {
     pub dom: &'v ::dom::DOM,
     /// LocalFrameView's LayoutView and resident LayoutObjects
     /// (`Query()`, `Pointer()`, `EventRegistry()`, `GetLayoutResult()`).
-    /// Mutation goes through `FrameHost::ApplyLayout`, never through this.
+    /// Mutation goes through `FrameMutation::Layout`, never through this.
     pub layout: &'v dyn ::layout::lifecycle::ILayoutEngine,
     /// The Page's PaintLayers and committed FragmentData (one PaintEngine for
     /// every frame of the local root).

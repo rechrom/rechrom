@@ -1243,7 +1243,14 @@ impl PageState {
         frame: interaction::embedder::frame::InteractionFrameId,
         output: interaction::output::InteractionOutput,
     ) {
-        if let Some(local) = self.FrameTree().FrameOrMain(frame) {
+        // The widget still owns the animation as a subframe detaches,
+        // including the interval when the frame has no current Document.
+        if let interaction::output::InteractionOutput::FrameMutation(
+            interaction::embedder::frame::FrameMutation::ScrollAnimation(mutation),
+        ) = output
+        {
+            self.widget.ApplyScrollAnimation(mutation);
+        } else if let Some(local) = self.FrameTree().FrameOrMain(frame) {
             local.ApplyInteractionOutput(output);
         }
     }

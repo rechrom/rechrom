@@ -140,16 +140,10 @@ impl ITemporalInputSession for Editors {
             .borrow_mut()
             .RestoreFields(history::RestoreFormControlState(state));
         let value = owner.borrow().Value();
-        {
-            let mut document = input.document.borrow_mut();
-            let d = document.GetDocumentMut();
-            let Some(i) = d.FindNodeById(node) else {
-                return true;
-            };
-            d.SetStoredControlValueUTF16(i, &value, false);
-            d.SetControlValueDirty(i, true);
-            owner.borrow_mut().DidCommitValue(d.ControlValueRevision(i));
-        }
+        let revision = dom::control_mutation::TemporalMutation::Restore(&value)
+            .Emit(&input.document, node);
+        let Some(revision) = revision else { return true };
+        owner.borrow_mut().DidCommitValue(revision);
 
         input.frame.InvalidateValidity(node);
         true
@@ -237,33 +231,15 @@ impl ITemporalInputSession for Editors {
         handled();
         let new_value = owner.borrow().Value();
         let changed = old_value.as_ref() != new_value.as_slice();
-        {
-            let mut document = input.document.borrow_mut();
-            let d = document.GetDocumentMut();
-            let Some(i) = d.FindNodeById(input.node) else {
-                return;
-            };
-            // MultipleFieldsTemporalInputTypeView::EditControlValueChanged
-            // (multiple_fields_temporal_input_type_view.cc:205-222): an
-            // empty value staying empty, or an unchanged one, only needs a
-            // validity check; a new value is HTMLInputElement::
-            // SetNonAttributeValueByUserEdit, which first records the value
-            // before the first user edit.
-            if changed {
-                d.SetValueBeforeFirstUserEditIfNotSet(i);
-                d.SetStoredControlValueUTF16(i, &new_value, true);
-            }
-            d.SetControlNeedsValidityCheck(i);
-            d.TextControlSetUserEdited(i, true);
-            owner.borrow_mut().DidCommitValue(d.ControlValueRevision(i));
-            // The edited field shows its own (possibly partial) value:
-            // DateTimeNumericFieldElement::SetValueAsInteger ->
-            // UpdateVisibleValue, after the owner's value update.
+        // MultipleFieldsTemporalInputTypeView::EditControlValueChanged
+        // (multiple_fields_temporal_input_type_view.cc:205-222). A partial
+        // edit still updates the fields and validity when the value is empty.
+        let revision = {
             let fields = owner.borrow().Fields();
             let value = |field: Option<u32>| field.map(i64::from);
-            d.SetDateTimeEditFieldValues(
-                i,
-                dom::DateTimeEditFieldValues {
+            dom::control_mutation::TemporalMutation::Edit {
+                value: changed.then_some(new_value.as_slice()),
+                fields: dom::DateTimeEditFieldValues {
                     year: value(fields.year),
                     month: value(fields.month),
                     day: value(fields.day),
@@ -274,8 +250,11 @@ impl ITemporalInputSession for Editors {
                     millisecond: value(fields.millisecond),
                     ampm: value(fields.ampm),
                 },
-            );
-        }
+            }
+            .Emit(&input.document, input.node)
+        };
+        let Some(revision) = revision else { return };
+        owner.borrow_mut().DidCommitValue(revision);
 
         input.frame.InvalidateValidity(input.node);
         if changed {

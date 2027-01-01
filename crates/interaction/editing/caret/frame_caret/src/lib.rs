@@ -50,8 +50,6 @@ impl IFrameCaretEngine for FrameCaretEngine {
         selection
             .Host()
             .EditingState()
-            .caret
-            .borrow()
             .NextBlinkDeadline()
     }
     fn Update(&self, input: FrameCaretInput<'_>) -> FrameCaretChange {
@@ -99,47 +97,31 @@ impl IFrameCaretEngine for FrameCaretEngine {
         };
 
         // FrameCaret::SetVisibleIfActive / the blink timer.
-        let (
-            changed,
-            previous_node,
-            current_node,
-            block_text_invalidations,
-            needs_pac_update,
-            visible_if_active,
-        ) = {
-            let mut caret = state.caret.borrow_mut();
-            let previous_node = caret.paint_state().map(|paint| paint.node_id);
-            let changed = caret.update(position, std::time::Instant::now(), restart_blink);
-            let current_node = caret.paint_state().map(|paint| paint.node_id);
-            (
-                changed,
-                previous_node,
-                current_node,
-                caret.TakeBlockCaretTextInvalidations(),
-                caret.TakePaintArtifactCompositorNeedsUpdate(),
-                caret.TakeVisibleIfActiveUpdate(),
-            )
-        };
-        // FrameCaret::SetVisibleIfActive (frame_caret.cc:254-279): the
-        // composited caret opacity is updated directly; otherwise the caret's
-        // display item client repaints (SetNeedsNonCompositedPaintInvalidation).
+        let mut result = layout::values::CaretUpdate::default();
+        state.Emit(layout::values::EditingMutation::UpdateCaret {
+            position,
+            now: Instant::now(),
+            restart: restart_blink,
+            result: &mut result,
+        });
+        let layout::values::CaretUpdate {
+            changed, previous_node, current_node, block_text_invalidations,
+            needs_pac_update, visible_if_active,
+        } = result;
         let directly_updated = visible_if_active.is_some_and(|visible| {
-            let direct = binding.host.SetCaretVisibleIfActive(binding.frame, visible);
+            let mut direct = false;
+            binding.Apply(interaction_hit_testing::frame::FrameMutation::CaretVisibility {
+                visible, applied: &mut direct,
+            });
             if !direct {
-                state
-                    .caret
-                    .borrow()
-                    .display_item_client()
-                    .InvalidateForCaretPaint();
+                state.Emit(layout::values::EditingMutation::InvalidateCaretPaint);
             }
             direct
         });
         if needs_pac_update {
             // CaretDisplayItemClient::UpdateStyleAndLayoutIfNeeded: "The caret
             // property tree space may have changed."
-            binding
-                .host
-                .SetPaintArtifactCompositorNeedsUpdate(binding.frame);
+            binding.Apply(interaction_hit_testing::frame::FrameMutation::PaintArtifactCompositorUpdate);
         }
         if !block_text_invalidations.is_empty() {
             binding.ApplyLayout(layout::mutation::LayoutMutation::Selection(

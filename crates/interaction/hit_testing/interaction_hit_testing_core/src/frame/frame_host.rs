@@ -17,7 +17,7 @@
 //! Document::EnqueueScrollEventForNode), core/editing/editing_style.cc,
 //! core/editing/serializers/styled_markup_serializer.cc.
 use std::{rc::Rc, sync::Arc};
-use super::AssertNoFrameViewOpen;
+use super::{AssertNoFrameViewOpen, FrameMutation, ScrollQuery};
 
 use super::frame_view::{FrameView, FrameViewError};
 use super::InteractionFrameId;
@@ -223,79 +223,13 @@ pub trait FrameHost {
         frame: InteractionFrameId,
         read: &mut dyn FnMut(&InteractionDocument, &dyn layout::lifecycle::ILayoutEngine),
     ) -> Result<(), FrameViewError>;
-    /// Layout's mutation door for `frame` (scroll offsets, pointer and
-    /// resizer state, form controls, scrollbar fades: PaintLayerScrollableArea
-    /// ::SetScrollOffset and friends), routed so the Page schedules from the
-    /// returned invalidation. Empty when the frame is gone or Layout
-    /// rejected the mutation.
-    fn ApplyLayout(
-        &self,
-        frame: InteractionFrameId,
-        mutation: layout::mutation::LayoutMutation<'_>,
-    ) -> foundation::LifecycleInvalidation;
-    /// LocalFrameView's LayoutView lent mutably for one in-place change whose
-    /// result Layout's mutation enum does not carry: a
-    /// PaintLayerScrollableArea scroll into view (ScrollRectToVisible,
-    /// ScrollFocusIntoView, a select option), the snap containers' focus
-    /// data, the scroll-anchor suppression scope and the LayoutSelection
-    /// commit (frame_selection.cc, element.cc, html_select_element.cc). The
-    /// frame's Document is leased for the call (LayoutObject::GetNode); a
-    /// scroll result goes back through [`FrameHost::DidScroll`]. False when
-    /// the frame is gone.
-    fn WithLayoutMut(
-        &self,
-        frame: InteractionFrameId,
-        write: &mut dyn FnMut(&mut dyn layout::lifecycle::ILayoutEngine),
-    ) -> bool;
-    /// StyleEngine's mutation door for `frame` (StyleEngine::Apply: the page
-    /// focus and activation state SelectorChecker reads,
-    /// frame_selection.cc FocusedOrActiveStateChanged), routed so the Page
-    /// schedules from the returned invalidation. Empty when the frame is
-    /// gone.
-    fn ApplyStyle(
-        &self,
-        frame: InteractionFrameId,
-        mutation: style::mutation::StyleMutation<'_>,
-    ) -> foundation::LifecycleInvalidation;
-    /// ScrollableArea::SetScrollOffset on `frame`'s resident
-    /// PaintLayerScrollableArea, with PaintLayerScrollableArea::
-    /// UpdateScrollOffset's Document::EnqueueScrollEventForNode on the
-    /// frame's own Document (paint_layer_scrollable_area.cc). The local
-    /// root's offset goes through the Page's retained-scroll queue; a child
-    /// frame repaints and schedules its own view. A node outside the frame's
-    /// Document is ignored (its area died with it).
-    fn SetScrollOffset(&self, frame: InteractionFrameId, mutation: ScrollOffsetMutation);
-
+    /// Deliver a typed output synchronously to the frame owner. No writable
+    /// engine or retained callback crosses the frame boundary.
+    fn Apply(&self, frame: InteractionFrameId, mutation: FrameMutation<'_>);
+    fn QueryScroll(&self, frame: InteractionFrameId, query: ScrollQuery<'_>);
     /// The local root widget's threaded scroll timeline, when the current
     /// scroll node has no main-thread repaint reasons.
     fn ScrollAnimationTimeline(&self, element: foundation::CompositorElementId) -> Option<i32>;
-    fn ApplyScrollAnimation(
-        &self,
-        mutation: scroll_animation::compositor_mutation::ScrollAnimationMutation,
-    );
-    /// A native scroll result of `frame`'s Layout (ScrollRectToVisible,
-    /// keyboard and autoscroll): its scroll events, programmatic scroll
-    /// requests and the repaint, routed by the frame's scroll owner.
-    fn DidScroll(&self, frame: InteractionFrameId, result: layout::values::NativeScrollResult);
-    /// ScrollableArea::SetScrollbarNeedsPaintInvalidation for a scrollbar of
-    /// `frame` (scrollable_area.cc): the composited scrollbar layer (cc
-    /// PaintedScrollbarLayer, pushed through the Page's Layerize) takes the
-    /// values, or the frame runs Blink's targeted scrollbar paint
-    /// invalidation.
-    fn SetScrollbarNeedsPaintInvalidation(
-        &self,
-        frame: InteractionFrameId,
-        update: ScrollbarPaintInvalidation,
-    );
-    /// LocalFrameView::SetPaintArtifactCompositorNeedsUpdate for `frame`
-    /// (local_frame_view.cc:4839-4843): the local root's
-    /// PaintArtifactCompositor runs a full update at its next update.
-    fn SetPaintArtifactCompositorNeedsUpdate(&self, frame: InteractionFrameId);
-    /// FrameCaret::SetVisibleIfActive (frame_caret.cc:254-279): the caret's
-    /// effect node takes the new opacity and the local root's
-    /// PaintArtifactCompositor updates the composited value directly.
-    /// `false` when that is not available and the caret must be repainted.
-    fn SetCaretVisibleIfActive(&self, frame: InteractionFrameId, visible: bool) -> bool;
     /// The editing-style computation over `frame`'s Document and StyleEngine,
     /// after its style and layout are updated.
     fn ComputeEditingStyle(
@@ -339,36 +273,14 @@ impl FrameHostBinding {
         AssertNoFrameViewOpen("FrameHost::ComputeEditingStyle");
         self.host.ComputeEditingStyle(self.frame, query)
     }
-    /// Layout's mutation door for the frame (LayoutObject paint
-    /// invalidations FrameSelection and the editing controls request).
-    pub fn ApplyLayout(
-        &self,
-        mutation: layout::mutation::LayoutMutation<'_>,
-    ) -> foundation::LifecycleInvalidation {
-        AssertNoFrameViewOpen("FrameHost::ApplyLayout");
-        self.host.ApplyLayout(self.frame, mutation)
+    pub fn Apply(&self, mutation: FrameMutation<'_>) {
+        self.host.Apply(self.frame, mutation);
     }
-    /// The frame's LayoutView lent mutably for one change returning a value
-    /// (scroll into view, LayoutSelection commit, scroll-anchor scope).
-    pub fn MutateLayout<T>(
-        &self,
-        write: impl FnOnce(&mut dyn layout::lifecycle::ILayoutEngine) -> T,
-    ) -> Option<T> {
-        (*self.host).MutateLayout(self.frame, write)
+    pub fn ApplyLayout(&self, mutation: layout::mutation::LayoutMutation<'_>) {
+        self.Apply(FrameMutation::Layout(mutation));
     }
-    /// A native scroll result of the frame's Layout, routed by its scroll
-    /// owner (scroll events, programmatic scrolls, repaint).
-    pub fn DidScroll(&self, result: layout::values::NativeScrollResult) {
-        AssertNoFrameViewOpen("FrameHost::DidScroll");
-        self.host.DidScroll(self.frame, result)
-    }
-    /// StyleEngine's mutation door for the frame.
-    pub fn ApplyStyle(
-        &self,
-        mutation: style::mutation::StyleMutation<'_>,
-    ) -> foundation::LifecycleInvalidation {
-        AssertNoFrameViewOpen("FrameHost::ApplyStyle");
-        self.host.ApplyStyle(self.frame, mutation)
+    pub fn ApplyStyle(&self, mutation: style::mutation::StyleMutation<'_>) {
+        self.Apply(FrameMutation::Style(mutation));
     }
 }
 
@@ -418,21 +330,17 @@ impl dyn FrameHost + '_ {
         })?;
         value.ok_or(FrameViewError::Detached)
     }
-    /// [`FrameHost::WithLayoutMut`] returning the closure's value; None when
-    /// the frame is gone.
-    pub fn MutateLayout<T>(
+    pub fn ReadAutoscroll<T>(
         &self,
         frame: InteractionFrameId,
-        write: impl FnOnce(&mut dyn layout::lifecycle::ILayoutEngine) -> T,
+        object: &layout::queries::NativeAutoscrollLayout,
+        read: impl FnOnce(&layout::queries::NativeAutoscrollSource<'_>) -> T,
     ) -> Option<T> {
-        super::AssertNoFrameViewOpen("FrameHost::WithLayoutMut");
-        let mut write = Some(write);
-        let mut value = None;
-        self.WithLayoutMut(frame, &mut |layout| {
-            if let Some(write) = write.take() {
-                value = Some(write(layout));
-            }
-        });
-        value
+        let mut read = Some(read);
+        let mut result = None;
+        self.QueryScroll(frame, ScrollQuery::Autoscroll(object, &mut |source| {
+            result = read.take().map(|read| read(source));
+        }));
+        result
     }
 }

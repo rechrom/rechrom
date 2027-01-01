@@ -81,7 +81,8 @@ impl DocumentSelection {
 #[derive(Default)]
 pub struct SelectionState {
     document_composition_markers: RefCell<Rc<[DocumentCompositionMarker]>>,
-    pub layout_selection: RefCell<crate::layout_selection::LayoutSelection>,
+    output: RefCell<Option<EditingEmitter>>,
+    pub(crate) layout_selection: RefCell<crate::layout_selection::LayoutSelection>,
     compositions: RefCell<HashMap<u64, Selection>>,
     document: Cell<Option<DocumentSelection>>,
     dom_selection: Cell<Option<DOMSelection>>,
@@ -92,8 +93,18 @@ pub struct SelectionState {
     selection_handles_visible: Cell<bool>,
     revision: Cell<u64>,
 }
+mod mutation;
+pub use mutation::{CaretUpdate, EditingEmitter, EditingMutation, EditingOutput, SelectionMutation};
+
 impl SelectionState {
+    pub fn LayoutSelection(&self) -> std::cell::Ref<'_, crate::layout_selection::LayoutSelection> {
+        self.layout_selection.borrow()
+    }
+
     pub fn SetDocumentCompositionMarkers(&self, ranges: Rc<[DocumentCompositionMarker]>) {
+        self.Emit(SelectionMutation::Markers(ranges));
+    }
+    fn ApplySetDocumentCompositionMarkers(&self, ranges: Rc<[DocumentCompositionMarker]>) {
         if *self.document_composition_markers.borrow() != ranges {
             *self.document_composition_markers.borrow_mut() = ranges;
             self.revision.set(self.revision.get().wrapping_add(1));
@@ -104,6 +115,9 @@ impl SelectionState {
         dom.TextControlCachedSelection(id)
     }
     pub fn Set(&self, dom: &Document, id: u64, selection: Selection) {
+        self.Emit(SelectionMutation::Control(dom, id, selection));
+    }
+    fn ApplySet(&self, dom: &Document, id: u64, selection: Selection) {
         if self.Get(dom, id) != Some(selection)
             || self.active_control.get() != Some(id)
             || self.dom_selection.get().is_some()
@@ -119,6 +133,9 @@ impl SelectionState {
     /// TextControlElement's cached selection survives changes to the frame's
     /// active selection. Programmatic/reset updates must not take frame focus.
     pub fn SetCachedControlSelection(&self, dom: &Document, id: u64, selection: Selection) {
+        self.Emit(SelectionMutation::CachedControl(dom, id, selection));
+    }
+    fn ApplySetCachedControlSelection(&self, dom: &Document, id: u64, selection: Selection) {
         if dom.SetTextControlCachedSelection(id, selection) {
             if self.active_control.get() == Some(id) {
                 self.layout_selection.borrow_mut().SetHasPendingSelection();
@@ -132,6 +149,9 @@ impl SelectionState {
     /// the active-control discriminator identifies the author host for Paint
     /// and the text-control WebIDL cache.
     pub fn SetActiveControlSelection(&self, dom: &Document, id: u64, selection: Selection) {
+        self.Emit(SelectionMutation::ActiveControl(dom, id, selection));
+    }
+    fn ApplySetActiveControlSelection(&self, dom: &Document, id: u64, selection: Selection) {
         if self.Get(dom, id) != Some(selection) || self.active_control.get() != Some(id) {
             self.layout_selection.borrow_mut().SetHasPendingSelection();
             dom.SetTextControlCachedSelection(id, selection);
@@ -153,6 +173,9 @@ impl SelectionState {
         })
     }
     pub fn Clear(&self) {
+        self.Emit(SelectionMutation::Clear);
+    }
+    fn ApplyClear(&self) {
         if self.active_control.take().is_some()
             || self.dom_selection.take().is_some()
             || self.document.get().is_some()
@@ -167,6 +190,9 @@ impl SelectionState {
         self.compositions.borrow().get(&id).copied()
     }
     pub fn SetComposition(&self, id: u64, range: Option<Selection>) {
+        self.Emit(SelectionMutation::Composition(id, range));
+    }
+    fn ApplySetComposition(&self, id: u64, range: Option<Selection>) {
         if self.Composition(id) == range {
             return;
         }
@@ -179,6 +205,9 @@ impl SelectionState {
         self.revision.set(self.revision.get().wrapping_add(1));
     }
     pub fn ClearCompositions(&self) {
+        self.Emit(SelectionMutation::ClearCompositions);
+    }
+    fn ApplyClearCompositions(&self) {
         let mut compositions = self.compositions.borrow_mut();
         if compositions.is_empty() {
             return;
@@ -193,6 +222,13 @@ impl SelectionState {
         self.dom_selection.get()
     }
     pub fn SetDOMSelection(
+        &self,
+        selection: Option<DOMSelection>,
+        paint: Option<DocumentSelection>,
+    ) {
+        self.Emit(SelectionMutation::Endpoints(selection, paint));
+    }
+    fn ApplySetDOMSelection(
         &self,
         selection: Option<DOMSelection>,
         paint: Option<DocumentSelection>,
@@ -214,6 +250,9 @@ impl SelectionState {
     /// and its cached offsets stay as they are; FrameSelection notifies the
     /// control when the editing command sets its final selection.
     pub fn AdjustDOMSelectionForMutation(&self, selection: DOMSelection) {
+        self.Emit(SelectionMutation::Adjust(selection));
+    }
+    fn ApplyAdjustDOMSelectionForMutation(&self, selection: DOMSelection) {
         if self.dom_selection.get() != Some(selection) {
             self.layout_selection.borrow_mut().SetHasPendingSelection();
             self.dom_selection.set(Some(selection));
@@ -248,6 +287,9 @@ impl SelectionState {
         self.selection_handles_visible.get()
     }
     pub fn SetSelectionHandlesVisible(&self, visible: bool) {
+        self.Emit(SelectionMutation::Handles(visible));
+    }
+    fn ApplySetSelectionHandlesVisible(&self, visible: bool) {
         if self.SelectionHandlesVisible() != visible {
             self.selection_handles_visible.set(visible);
             self.revision.set(self.revision.get().wrapping_add(1));
@@ -287,8 +329,8 @@ impl SelectionState {
 #[derive(Default)]
 pub struct LayoutEditingState {
     pub selections: Rc<SelectionState>,
-    pub caret: RefCell<FrameCaret>,
-    pub drag_caret: RefCell<DragCaret>,
+    pub(crate) caret: RefCell<FrameCaret>,
+    pub(crate) drag_caret: RefCell<DragCaret>,
 }
 impl LayoutEditingState {
     /// `dom` is the frame's Document, whose text controls own their cached

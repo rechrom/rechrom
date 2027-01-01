@@ -43,14 +43,7 @@ impl FormResetInput<'_> {
             Some(Control::Select) => self.frame.ResetSelect(node),
             Some(Control::Output) => self.Flag(node, DOMMutationType::kResetOutput, false),
             Some(Control::Object) | None => {
-                let mut owner = self.document.borrow_mut();
-                let d = owner.GetDocumentMut();
-                if let Some(i) = d
-                    .FindNodeById(node)
-                    .filter(|&i| d.IsFormAssociatedCustomElement(i))
-                {
-                    d.EnqueueElementInternalsFormReset(i);
-                }
+                dom::control_mutation::FormStateMutation::Reset.Emit(&self.document, node);
             }
             Some(Control::Fieldset | Control::Button) => {}
         }

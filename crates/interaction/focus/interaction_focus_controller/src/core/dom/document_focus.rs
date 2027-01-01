@@ -65,10 +65,7 @@ pub trait DocumentFocusClient {
 /// Document owner. Callers pass an identity captured before listener reentry;
 /// a detached identity is therefore rejected by the live lookup.
 pub fn SetSequentialFocusNavigationStartingPoint(document: &DOMOwner, node_id: Option<u64>) {
-    let mut owner = document.borrow_mut();
-    let document = owner.GetDocumentMut();
-    let node = node_id.and_then(|id| document.FindNodeById(id));
-    document.SetSequentialFocusNavigationStartingPoint(node);
+    dom::FocusMutation::SequentialStart(node_id).Emit(&document);
 }
 
 fn ReadElement<R>(
@@ -138,13 +135,11 @@ impl DocumentFocus {
         // (SelectorChecker::MatchesFocusVisiblePseudoClass) stops matching a
         // mouse-focused non-text control after earlier typing.
         if focus_type == FocusType::kMouse {
-            let mut owner = self.document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            if let Some(index) = element.Index(document) {
-                if document.IsElementFocused(index) != focused {
-                    document.SetHadKeyboardEvent(false);
-                }
+            dom::FocusMutation::MouseFocus {
+                element: *element,
+                focused,
             }
+            .Emit(&self.document);
         }
         // DateTimeFieldElement::SetFocused (date_time_field_element.cc) ->
         // DateTimeEditElement::FieldDidFocus / FieldDidBlur ->
@@ -200,13 +195,12 @@ impl DocumentFocus {
         element: &Element,
         scope: &FocusDispatchScope<'_>,
     ) {
-        let changed = {
-            let mut owner = self.document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            element
-                .Index(document)
-                .is_some_and(|index| document.TakeFormControlChangeSinceFirstUserEdit(index))
-        };
+        let mut changed = false;
+        dom::FocusMutation::ChangeOnBlur {
+            element: *element,
+            changed: &mut changed,
+        }
+        .Emit(&self.document);
         if changed {
             if let Some(events) = scope.focus_events {
                 events.DispatchFormControlChangeEvent(element.Id());
@@ -223,11 +217,11 @@ impl DocumentFocus {
         }
     }
     fn NotifyDisplayLockFocusChanged(&self, element: &Element, focused: bool) {
-        let mut owner = self.document.borrow_mut();
-        let document = owner.GetDocumentMut();
-        if let Some(index) = element.Index(document) {
-            document.NotifyDisplayLockFocusChanged(index, focused);
+        dom::FocusMutation::DisplayLock {
+            element: *element,
+            focused,
         }
+        .Emit(&self.document);
     }
     fn EditContext(
         &self,
@@ -447,10 +441,8 @@ impl DocumentFocus {
                     });
             }
         }
-        self.document
-            .borrow_mut()
-            .GetDocumentMut()
-            .SetFocusOptions(params.map(|params| params.options.clone()));
+        dom::FocusMutation::Options(params.map(|params| params.options.clone()))
+            .Emit(&self.document);
     }
     fn CommonAncestor(
         &self,
@@ -507,11 +499,11 @@ impl DocumentFocus {
         // GetFocusgroupOwnerOfItem rechecks Element::IsFocusable at this call
         // site, after SetFocused and display-lock notifications may reenter.
         let is_focusable = self.IsFocusable(element);
-        let mut owner = self.document.borrow_mut();
-        let document = owner.GetDocumentMut();
-        if let Some(index) = element.Index(document) {
-            document.UpdateFocusgroupLastFocused(index, is_focusable);
+        dom::FocusMutation::Focusgroup {
+            element: *element,
+            focusable: is_focusable,
         }
+        .Emit(&self.document);
     }
     fn IsPageFocused(&self) -> bool {
         self.lifecycle.IsPageFocused()
@@ -590,14 +582,14 @@ impl DocumentFocus {
     // clears and same-element early returns must not discard the live Range.
     fn DidStoreFocusedElement(&self, element: &Element, params: &FocusParams) {
         SetSequentialFocusNavigationStartingPoint(&self.document, Some(element.Id()));
-        let observers = {
-            let mut owner = self.document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            if !matches!(params.r#type, FocusType::kNone | FocusType::kScript) {
-                document.SetLastFocusType(params.r#type);
-            }
-            document.FocusedElementChangeObservers()
-        };
+        if !matches!(params.r#type, FocusType::kNone | FocusType::kScript) {
+            dom::FocusMutation::LastType(params.r#type).Emit(&self.document);
+        }
+        let observers = self
+            .document
+            .borrow()
+            .GetDocument()
+            .FocusedElementChangeObservers();
         for observer in observers {
             observer.DidChangeFocus();
         }
@@ -605,10 +597,7 @@ impl DocumentFocus {
     /// Clear selection-after-layout, update style/layout for this node, and
     /// invoke its UpdateSelectionOnFocus with the original options/behavior.
     fn UpdateSelectionOnFocus(&self, element: &Element, params: &FocusParams) {
-        self.document
-            .borrow_mut()
-            .GetDocumentMut()
-            .SetShouldUpdateSelectionAfterLayout(false);
+        dom::FocusMutation::SelectionAfterLayout(false).Emit(&self.document);
         self.lifecycle.UpdateStyleAndLayoutForNode(element.Id());
         self.client.UpdateSelectionOnFocus(element.Id(), params);
     }

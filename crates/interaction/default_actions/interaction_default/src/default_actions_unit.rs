@@ -431,13 +431,9 @@ impl InputTypeContext<'_> {
     /// (text_control_element.cc:386-394): `change` when the value differs
     /// from the value before the first user edit, which is cleared either way.
     pub fn DispatchFormControlChangeEvent(&self, target: u64) {
-        let changed = {
-            let mut owner = self.document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            document
-                .FindNodeById(target)
-                .is_some_and(|index| document.TakeFormControlChangeSinceFirstUserEdit(index))
-        };
+        let mut changed = false;
+        dom::control_mutation::ControlMutation::TakeChange(&mut changed)
+            .Emit(&self.document, target);
         if changed {
             self.DispatchChangeEvent(target);
         }

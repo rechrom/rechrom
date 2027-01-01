@@ -43,10 +43,7 @@ impl InputTypeContext<'_> {
 impl ISelectPickerHost for InputTypeContext<'_> {
     fn SetMouseFocusType(&self) {
         use crate::public::mojom::input::focus_type::FocusType;
-        self.document
-            .borrow_mut()
-            .GetDocumentMut()
-            .SetLastFocusType(FocusType::kMouse);
+        dom::FocusMutation::LastType(FocusType::kMouse).Emit(&self.document);
     }
     fn ShowPickerPopover(&self, picker: u64, select: u64) {
         self.host

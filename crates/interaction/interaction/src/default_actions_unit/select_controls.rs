@@ -20,7 +20,7 @@ use layout_style::style::computed_style::ComputedStyle;
 
 use crate::frame::FrameUnits;
 use crate::frame_host::{
-    AssertNoFrameViewOpen, FrameClients, FrameHostBinding, FrameTask, FrameTaskType,
+    AssertNoFrameViewOpen, FrameClients, FrameMutation, ScrollIntoView, FrameHostBinding, FrameTask, FrameTaskType,
     LifecycleTarget,
 };
 use crate::ownership::InteractionDocument;
@@ -85,22 +85,19 @@ impl SelectControlHost for FrameSelectControls {
         use layout::values::{ScrollIntoViewOptions, ScrollLogicalPosition};
         use layout_style::style::scroll_enums::mojom::blink::ScrollBehavior;
         let _ = self.frame.UpdateLifecycle(LifecycleTarget::StyleAndLayout);
-        let result = self.frame.MutateLayout(|layout| {
-            let mut source = layout.ScrollMut().NativeScrollSource(option)?;
-            let block = match alignment {
-                OptionScroll::IfNeeded => return Some(source.ScrollIntoViewIfNeeded(false)),
-                OptionScroll::Start => ScrollLogicalPosition::Start,
-                OptionScroll::End => ScrollLogicalPosition::End,
-            };
-            Some(source.ScrollIntoViewWithOptions(ScrollIntoViewOptions {
-                block,
+        let request = match alignment {
+            OptionScroll::IfNeeded => ScrollIntoView::IfNeeded,
+            OptionScroll::Start | OptionScroll::End => ScrollIntoView::Options(ScrollIntoViewOptions {
+                block: if matches!(alignment, OptionScroll::Start) {
+                    ScrollLogicalPosition::Start
+                } else {
+                    ScrollLogicalPosition::End
+                },
                 inline_position: ScrollLogicalPosition::Nearest,
                 behavior: ScrollBehavior::kAuto,
-            }))
-        });
-        if let Some(result) = result.flatten() {
-            self.frame.DidScroll(result);
-        }
+            }),
+        };
+        self.frame.Apply(FrameMutation::ScrollIntoView { node: option, request });
     }
 
     /// ListBoxSelectType::ScrollToOption (select_type.cc): after
@@ -133,13 +130,8 @@ impl SelectControlHost for FrameSelectControls {
                 .Node(document.SelectListboxElement(select).unwrap_or(select))
                 .Id()
         };
-        let result = (*self.frame.host).MutateLayout(self.frame.frame, |layout| {
-            layout.FormControl().ScrollSelectOptionIntoView(container, option)
-        });
-        if let Some(result) = result {
-            AssertNoFrameViewOpen("FrameHost::DidScroll");
-            self.frame.host.DidScroll(self.frame.frame, result);
-        }
+        self.frame
+            .Apply(FrameMutation::ScrollOption { container, option });
     }
     /// Element::SetNeedsStyleRecalc's out-of-recalc inner style
     /// (MenuListSelectType::UpdateTextStyleAndContent) on the inner
@@ -149,9 +141,7 @@ impl SelectControlHost for FrameSelectControls {
         if !self.IsActive() {
             return;
         }
-        AssertNoFrameViewOpen("FrameHost::ApplyLayout");
-        self.frame.host.ApplyLayout(
-            self.frame.frame,
+        self.frame.ApplyLayout(
             layout::mutation::LayoutMutation::FormControl(
                 layout::queries::form_control::FormControlMutation::SetInputModifiedStyleOutsideStyleRecalc {
                     node_id: inner,

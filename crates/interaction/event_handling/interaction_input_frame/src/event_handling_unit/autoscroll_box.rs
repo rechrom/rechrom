@@ -5,7 +5,7 @@
 //! FindAutoscrollable, CalculateAutoscrollDirection and Autoscroll
 //! (layout_box.cc). Root-frame mapping is LocalFrameView::ConvertToRootFrame
 //! / ConvertFromRootFrame of the object's frame view; a scroll result goes
-//! back through FrameHost::DidScroll.
+//! back through LocalFrame::ApplyNativeScrollResult.
 //!
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
 //! third_party/blink/renderer/core/page/autoscroll_controller.cc,
@@ -54,14 +54,9 @@ impl AutoscrollBox {
     /// only LocalFrameView::ConvertToRootFrame / ConvertFromRootFrame
     /// (layout_box.cc:1563-1584,1611-1619), done by the FrameView below.
     fn Query<T>(&self, query: impl FnOnce(&NativeAutoscrollSource<'_>) -> T) -> Option<T> {
-        let native = &self.native;
         self.binding
-            .MutateLayout(|engine| {
-                let frame = layout::values::NativeScrollFrameGeometry::default();
-                let source = engine.ScrollMut().NativeAutoscrollSource(native, frame)?;
-                Some(query(&source))
-            })
-            .flatten()
+            .host
+            .ReadAutoscroll(self.binding.frame, &self.native, query)
     }
     /// LocalFrame::DeprecatedLocalOwner's LayoutObject in the parent frame
     /// (none for the main frame).
@@ -167,12 +162,14 @@ impl AutoscrollLayout for AutoscrollBox {
         else {
             return false;
         };
-        let Some(result) = self.Query(|s| s.Autoscroll((p.x() as f64, p.y() as f64))) else {
-            return false;
-        };
-        let did_scroll = result.did_scroll;
-        self.binding.DidScroll(result);
-        did_scroll
+        let mut moved = false;
+        self.binding
+            .Apply(interaction_hit_testing::frame::FrameMutation::Autoscroll {
+                object: &self.native,
+                point: (p.x() as f64, p.y() as f64),
+                moved: &mut moved,
+            });
+        moved
     }
     fn ParentCrossingDocumentBoundary(&self) -> Option<Rc<dyn AutoscrollLayout>> {
         if let Some(parent) = self.Query(|s| s.Parent())? {

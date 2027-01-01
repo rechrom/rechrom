@@ -77,8 +77,8 @@ impl PopoverInput<'_> {
         }
     }
     pub(super) fn RestoreFocusOnHide(&self, node: u64, focus: HidePopoverFocusBehavior) {
-        let (previous, watcher) = self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        let (previous, watcher) = self.frame.UpdateState(|popup| {
+            popup
                 .popovers
                 .get_mut(&node)
                 .map_or((None, None), |data| {
@@ -115,8 +115,8 @@ impl PopoverInput<'_> {
         }
     }
     pub(super) fn RememberPreviouslyFocused(&self, node: u64, focused: Option<u64>) {
-        self.frame.Write(|d| {
-            if let Some(data) = d.PopupLifecycleStateMut().popovers.get_mut(&node) {
+        self.frame.UpdateState(|popup| {
+            if let Some(data) = popup.popovers.get_mut(&node) {
                 data.previously_focused_element = focused;
             }
         });

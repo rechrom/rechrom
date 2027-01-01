@@ -104,6 +104,7 @@ impl PageInteractionQueries for NativeInteractionEngine {
 pub trait IInteractionEngine: 'static {
     fn NeedsAppearanceUpdate(&self, frame: InteractionFrameId) -> bool;
     fn SetOutput(&self, output: PageOutputSink);
+    fn Output(&self) -> Option<PageOutputSink>;
     fn Query(&self) -> &dyn PageInteractionQueries;
     fn Bind(&self, binding: crate::mutation::PageBinding);
     fn ApplyPage(&self, mutation: crate::mutation::PageInteractionMutation<'_>);
@@ -169,6 +170,9 @@ impl IInteractionEngine for NativeInteractionEngine {
     #[inline]
     fn SetOutput(&self, output: PageOutputSink) {
         NativeInteractionEngine::SetOutput(self, output)
+    }
+    fn Output(&self) -> Option<PageOutputSink> {
+        NativeInteractionEngine::Output(self)
     }
     #[inline]
     fn Query(&self) -> &dyn PageInteractionQueries {

@@ -79,8 +79,7 @@ impl ILayoutSelectionEngine for LayoutSelectionEngine {
             let editing = tree.EditingState();
             let bounds = editing
                 .selections
-                .layout_selection
-                .borrow()
+                .LayoutSelection()
                 .AbsoluteSelectionBounds(tree);
             bounds
         })

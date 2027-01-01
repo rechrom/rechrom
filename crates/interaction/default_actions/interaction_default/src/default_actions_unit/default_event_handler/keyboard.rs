@@ -98,11 +98,8 @@ impl IKeyboardActivationFrame for KeyboardFrame<'_, '_> {
     // Element::SetActive (element.cc:13146-13193). The element's own flag
     // survives pointer hover recomputation between keydown and keyup.
     fn SetActive(&self, active: bool) {
-        let mut owner = self.context.document.borrow_mut();
-        let d = owner.GetDocumentMut();
-        if let Some(i) = d.FindNodeById(self.node) {
-            d.SetElementActive(i, active);
-        }
+        dom::control_mutation::ControlMutation::Active(active)
+            .Emit(&self.context.document, self.node);
     }
 
     fn IsActive(&self) -> bool {

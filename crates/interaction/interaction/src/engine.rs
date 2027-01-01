@@ -8,6 +8,7 @@
 //! frame's outputs leave through the Page's one sink with the frame's id.
 
 pub(crate) mod lifecycle;
+pub(crate) mod clients;
 pub(crate) mod document_events;
 use std::cell::RefCell;
 
@@ -19,7 +20,6 @@ use crate::frame_host::{FrameClients, FrameHost};
 use crate::interaction_contract::{
     InteractionDocument, InteractionOutputEmitter, InteractionResult,
 };
-use crate::mutation::InteractionBinding;
 use crate::native_interaction::InteractionError;
 
 pub use crate::mutation::{InteractionFrameId, InteractionMutation, TurnScope};
@@ -47,6 +47,23 @@ use std::rc::Rc;
 // needs a separate list, and the entries still share the same frame units.
 pub(crate) type AttachedFrames = RefCell<Rc<Vec<(InteractionFrameId, Interaction<'static>)>>>;
 
+/// Take an Rc before calling out. A listener can replace the receiver,
+/// detach the frame or start another input turn from inside Apply.
+#[derive(Default)]
+struct OutputDestination(RefCell<Option<PageOutputSink>>);
+
+impl OutputDestination {
+    fn Get(&self) -> Option<PageOutputSink> {
+        self.0.borrow().clone()
+    }
+
+    fn Emit(&self, mutation: crate::output::OutputMutation<'_>) {
+        if let Some(sink) = self.Get() {
+            sink.Apply(mutation);
+        }
+    }
+}
+
 pub struct InteractionEngine {
     pub(crate) components: Rc<InteractionComponents>,
     markup_host: RefCell<Option<Rc<dyn crate::embedder::editing::EditingMarkupHost>>>,
@@ -60,7 +77,7 @@ pub struct InteractionEngine {
     event_handling: std::cell::OnceCell<crate::event_handling_unit::EventHandlingUnit>,
     /// The Page's one InteractionOutput sink; every frame attached through
     /// [`InteractionEngine::Attach`] emits through it with its frame id.
-    page_output: std::rc::Rc<RefCell<Option<PageOutputSink>>>,
+    page_output: Rc<OutputDestination>,
     /// The upward doors each frame attached through
     /// [`InteractionEngine::Attach`] was created with.
     attachments: RefCell<Vec<(InteractionFrameId, AttachedDocument)>>,
@@ -90,7 +107,33 @@ impl InteractionEngine {
     /// Installs the Page's one output sink. Frames attached before keep
     /// emitting through it: their emitters read the sink at each output.
     pub fn SetOutput(&self, output: PageOutputSink) {
-        *self.page_output.borrow_mut() = Some(output);
+        use crate::output::OutputMutation;
+        let first = self.page_output.0.borrow_mut().replace(output).is_none();
+        if !first {
+            return;
+        }
+        // Install the component adapters once. A replacement during dispatch
+        // only swaps the destination, never the component registrations.
+        let chrome = self.page_output.clone();
+        self.output.SetChromeEffectSink(Rc::new(move |effect| {
+            chrome.Emit(OutputMutation::Chrome(effect));
+        }));
+        let cursor = self.page_output.clone();
+        self.event_handling()
+            .Page()
+            .hit_testing
+            .SetCursorSink(Rc::new(move |value| {
+                cursor.Emit(OutputMutation::Cursor(value));
+            }));
+        let validation = self.page_output.clone();
+        self.components
+            .ApplyValidation(ValidationInput::Bind(Rc::new(move |value| {
+                validation.Emit(OutputMutation::Validation(value));
+            })));
+    }
+
+    pub fn Output(&self) -> Option<PageOutputSink> {
+        self.page_output.Get()
     }
 
     // A Page binds its clock before the first input. A standalone engine
@@ -119,9 +162,6 @@ impl InteractionEngine {
                     )
                 });
             }
-            Cursor(sink) => self.event_handling().Page().hit_testing.SetCursorSink(sink),
-            Chrome(sink) => self.output.SetChromeEffectSink(sink),
-            Validation(sink) => self.components.ApplyValidation(ValidationInput::Bind(sink)),
             MarkupHost(markup_host) => *self.markup_host.borrow_mut() = Some(markup_host),
         }
     }
@@ -368,11 +408,25 @@ impl InteractionEngine {
     ) -> Interaction<'static> {
         let sink = self.page_output.clone();
         let output: InteractionOutputEmitter = std::rc::Rc::new(move |output| {
-            let sink = sink.borrow().clone();
-            if let Some(sink) = sink {
-                sink(frame, output);
-            }
+            sink.Emit(crate::output::OutputMutation::Frame { frame, mutation: output });
         });
+        let attachment = clients::RoutedClients::Bind(attachment, frame, document, &self.page_output);
+        let destination = Rc::downgrade(&self.page_output);
+        attachment.editing.BindOutput(Rc::new(move |output| {
+            if let Some(slot) = destination.upgrade() {
+                slot.Emit(crate::output::OutputMutation::Editing { frame, output });
+            }
+        }));
+        let destination = Rc::downgrade(&self.page_output);
+        document.borrow_mut().BindInteractionOutput(Rc::new(move |owner, mutation| {
+            if let Some(slot) = destination.upgrade() {
+                slot.Emit(crate::output::OutputMutation::Frame {
+                    frame,
+                    mutation: crate::output::InteractionOutput::DocumentState { owner, mutation },
+                });
+            }
+            Ok(())
+        }));
         let interaction = Interaction::from_components(
             Some(Box::new(document_events::FrameInteraction::new(
                 self.components.clone(),
@@ -399,7 +453,7 @@ impl InteractionEngine {
         };
         self.DidBindDocument(ctx);
         // The LocalFrame's identity and its tree's owner doors.
-        interaction.Bind(InteractionBinding::FrameHost(attachment.Binding(frame)));
+        interaction.SetFrameHost(attachment.Binding(frame));
         // The older ChromeClient / FrameScheduler the units still reach,
         // answered by the new doors; task bodies stay in the frame's queue.
         let clients = std::rc::Rc::new(AttachedFrameClients {
@@ -407,10 +461,10 @@ impl InteractionEngine {
             scheduler: attachment.scheduler.clone(),
             tasks: interaction.Tasks().clone(),
         });
-        interaction.Bind(InteractionBinding::FrameClients(FrameClients {
+        interaction.SetFrameClients(FrameClients {
             chrome: clients.clone(),
             scheduler: clients,
-        }));
+        });
         // LocalFrame::Client(): anchors and form submission navigate through
         // the frame's LocalFrameClient.
         interaction.SetLocalFrameClient(attachment.client.clone());

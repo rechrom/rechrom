@@ -146,7 +146,7 @@ impl DialogInput<'_> {
     }
     fn SetDialogPointerdownTarget(&self, target: Option<u64>) {
         self.frame
-            .Write(|d| d.PopupLifecycleStateMut().dialog_pointerdown_target = target);
+            .UpdateState(|popup| popup.dialog_pointerdown_target = target);
     }
     pub(super) fn DialogClosedBy(&self, node: u64) -> ClosedByState {
         self.frame.Read(|d| {

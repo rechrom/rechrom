@@ -116,8 +116,7 @@ fn Finish(
 ) -> Result<(), PointerDomError> {
     // Move both queues out in one borrow. Replay may synchronously open a
     // different submenu. No callback may clear or consume that new owner.
-    let data = e.frame.Write(|d| {
-        let state = d.PopupLifecycleStateMut();
+    let data = e.frame.UpdateState(|state| {
         assert_eq!(state.active_menu_triangle.take(), Some(id));
         state.menu_triangles.remove(&id).expect("active triangle")
     });
@@ -213,8 +212,7 @@ impl MenuTriangleInput<'_> {
         submenu_quad: gfx::QuadF,
     ) -> Result<MenuTriangleId, PointerDomError> {
         let services = self.frame.Services()?;
-        let id = self.frame.Write(|d| {
-            let s = d.PopupLifecycleStateMut();
+        let id = self.frame.UpdateState(|s| {
             s.next_menu_triangle_id = s
                 .next_menu_triangle_id
                 .checked_add(1)
@@ -235,8 +233,8 @@ impl MenuTriangleInput<'_> {
             id
         });
         let task = services.PostTask(1.0, PopupTask::MenuTriangleExpire { triangle: id });
-        self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            popup
                 .menu_triangles
                 .get_mut(&id)
                 .expect("new source triangle")
@@ -246,8 +244,8 @@ impl MenuTriangleInput<'_> {
     }
 
     fn SetMenuSafeTriangle(&self, id: MenuTriangleId) {
-        self.frame.Write(|d| {
-            let active = &mut d.PopupLifecycleStateMut().active_menu_triangle;
+        self.frame.UpdateState(|popup| {
+            let active = &mut popup.active_menu_triangle;
             assert!(
                 active.is_none(),
                 "Document already has an active menu triangle"
@@ -278,9 +276,8 @@ impl MenuTriangleInput<'_> {
         })
     }
     fn RemoveLosses(&self, id: MenuTriangleId, invoker: u64) -> bool {
-        self.frame.Write(|d| {
-            let losses = &mut d
-                .PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            let losses = &mut popup
                 .menu_triangles
                 .get_mut(&id)
                 .expect("active triangle")
@@ -291,9 +288,8 @@ impl MenuTriangleInput<'_> {
         })
     }
     fn RemoveGains(&self, id: MenuTriangleId, invoker: u64) -> bool {
-        self.frame.Write(|d| {
-            let gains = &mut d
-                .PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            let gains = &mut popup
                 .menu_triangles
                 .get_mut(&id)
                 .expect("active triangle")
@@ -304,9 +300,8 @@ impl MenuTriangleInput<'_> {
         })
     }
     fn UpdateGain(&self, id: MenuTriangleId, invoker: u64, state: InterestState) -> bool {
-        self.frame.Write(|d| {
-            let gains = &mut d
-                .PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            let gains = &mut popup
                 .menu_triangles
                 .get_mut(&id)
                 .expect("active triangle")
@@ -326,9 +321,8 @@ impl MenuTriangleInput<'_> {
         cancelable: InterestLostCancelable,
         behavior: InterestLostPopoverBehavior,
     ) -> bool {
-        self.frame.Write(|d| {
-            let losses = &mut d
-                .PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            let losses = &mut popup
                 .menu_triangles
                 .get_mut(&id)
                 .expect("active triangle")
@@ -343,8 +337,8 @@ impl MenuTriangleInput<'_> {
         })
     }
     fn PushGain(&self, id: MenuTriangleId, gain: DeferredInterestGain) {
-        self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            popup
                 .menu_triangles
                 .get_mut(&id)
                 .expect("active triangle")
@@ -353,8 +347,8 @@ impl MenuTriangleInput<'_> {
         });
     }
     fn PushLoss(&self, id: MenuTriangleId, loss: DeferredInterestLoss) {
-        self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            popup
                 .menu_triangles
                 .get_mut(&id)
                 .expect("active triangle")

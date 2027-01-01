@@ -3,6 +3,33 @@
 //! LocalFrame path every frame takes (local_frame.rs).
 use super::*;
 
+/// The only Interaction output binding installed by the Page. A receiver
+/// can wrap this one object to inspect all mutations, including reentrant ones.
+struct PageInteractionOutput(super::frame_api::WeakPage);
+
+impl interaction::output::IInteractionOutput for PageInteractionOutput {
+    fn Apply(&self, mutation: interaction::output::OutputMutation<'_>) {
+        use interaction::output::OutputMutation as M;
+        let Some(page) = self.0.upgrade() else { return };
+        match mutation {
+            M::Frame { frame, mutation } => page.ApplyInteractionOutput(frame, mutation),
+            M::Host(output) => {
+                if let Some(doc) = page.FrameTree().FrameOrMain(output.frame).and_then(|f| f.CurrentDocument()) {
+                    output.Apply(doc.engines.document.Cell());
+                }
+            }
+            M::Editing { frame, output } => {
+                if let Some(doc) = page.FrameTree().FrameOrMain(frame).and_then(|f| f.CurrentDocument()) {
+                    output.Apply(&doc.editing);
+                }
+            }
+            M::Chrome(effect) => page.ApplyChromeOutput(effect),
+            M::Cursor(cursor) => page.view_client.borrow_mut().DidChangeCursor(cursor),
+            M::Validation(output) => page.ApplyValidationMessage(output),
+        }
+    }
+}
+
 /// Page construction.
 impl Page {
     // cpp: browser/browser.cc:610-737,1834-1856
@@ -337,38 +364,7 @@ impl PageState {
         state: &Rc<Self, crate::MemoryAllocator>,
         engine: &dyn interaction::embedder::IInteractionEngine,
     ) {
-        // WebFrameWidgetImpl::SetCursor: cursor changes reach the embedder.
-        let cursor_state = Rc::downgrade(state);
-        engine.Bind(interaction::mutation::PageBinding::Cursor(Rc::new(
-            move |cursor| {
-                if let Some(state) = cursor_state.upgrade() {
-                    state.view_client.borrow_mut().DidChangeCursor(cursor);
-                }
-            },
-        )));
-        // ChromeClientImpl: the engine's ChromeClient effects reach the
-        // embedder's ChromeClient as they are emitted.
-        let chrome_state = Rc::downgrade(state);
-        engine.Bind(interaction::mutation::PageBinding::Chrome(Rc::new(
-            move |effect| {
-                if let Some(state) = chrome_state.upgrade() {
-                    state.ApplyChromeOutput(effect);
-                }
-            },
-        )));
-        // The Page's one Interaction output sink: each frame's EventHandler
-        // and Editor outputs reach the frame that produced them.
-        let output_state = Rc::downgrade(state);
-        engine.SetOutput(Rc::new(
-            move |frame: u64, output: interaction::output::InteractionOutput| {
-                if let Some(state) = output_state.upgrade() {
-                    state.ApplyInteractionOutput(frame, output);
-                }
-            },
-        ));
-        // The Page's ValidationMessageClient host and markup host,
-        // before the first frame attaches.
-        Self::InstallValidationMessageSink(state, engine);
+        engine.SetOutput(Rc::new(PageInteractionOutput(Rc::downgrade(state))));
         frame_selection_host::InstallMarkupHost(
             engine,
             state.FrameTree(),

@@ -103,8 +103,8 @@ pub(super) fn HandlePointerEventsForInterestFor(
 
 impl InterestInput<'_> {
     pub(super) fn Cancel(&self, node: u64, gained: bool) {
-        let task = self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        let task = self.frame.UpdateState(|popup| {
+            popup
                 .interest_invokers
                 .get_mut(&node)
                 .and_then(|data| {
@@ -172,9 +172,8 @@ impl InterestInput<'_> {
                 }
             },
         );
-        self.frame.Write(|d| {
-            let data = d
-                .PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            let data = popup
                 .interest_invokers
                 .entry(node)
                 .or_default();
@@ -194,8 +193,8 @@ impl InterestInput<'_> {
         })
     }
     fn TakeSuppressNextFocusInterest(&self, node: u64) -> bool {
-        self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            popup
                 .interest_invokers
                 .get_mut(&node)
                 .is_some_and(|data| std::mem::take(&mut data.suppress_next_focus_interest))

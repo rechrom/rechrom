@@ -53,7 +53,7 @@ impl IScrollControlsClient for ScrollControlsClient {
             .0
             .upgrade()
             .ok_or_else(|| io::Error::other("pointer resize: the frame has no view"))?;
-        (units.emit)(crate::interaction_contract::InteractionOutput::DocumentMutation(mutation));
+        (units.emit)(crate::interaction_contract::InteractionOutput::DocumentMutation(&mutation));
         Ok(())
     }
     /// The monotonic clock ScrollbarTheme animations read (FrameScheduler).

@@ -173,7 +173,13 @@ frame's Interaction and run back as `InteractionMutation::RunTask`, the
 form-submission task included); besides these the browser implements only
 the `EditingMarkupHost` for scoped document, layout and style reads and the `HostInputClock` /
 `EventClock` clocks. Its outputs return through one Page sink to
-the frame that produced them (`LocalFrame::ApplyInteractionOutput`).
+the frame that produced them. `InteractionEngine::Attach` routes the frame
+services before the first component attaches. Keep the raw clients private
+to that adapter. Do not expose a later frame binding that swaps them in.
+`IInteractionOutput::Apply` receives frame, host, editing and Page changes.
+A consumed output ends there, including when its synchronous reply remains
+at the declined value. Frame queries, clocks, scheduled tasks and input
+acknowledgements retain their own interfaces.
 Per-document owners are one type for the main frame and an iframe and hold
 the `FrameDocument` they serve (`Weak<FrameDocument>`, reaching the frame
 through Document::GetFrame); an `IsMainFrame()` branch exists only where
@@ -1750,8 +1756,8 @@ host. No GPU playback backend exists yet.
   return units or mutable manager owners, or add a deref to an inner frame.
   The attached document retains the EventHandler source. Frame views and
   listener scopes share frame state and hold only a weak link to that source.
-  Outputs leave synchronously through the frame's emitter as
-  `InteractionOutput`. Outside `crates/interaction` code names only
+  Outputs leave synchronously as `OutputMutation` through the current
+  Page receiver. Its `Frame` variant carries `InteractionOutput`. Outside `crates/interaction` code names only
   `Interaction`, `InteractionEngine`, the Page topics
   `interaction::{mutation, queries, output, input_events, embedder}` and the
   WebAPI topics `interaction::{events, script, clipboard, fileapi, abort,

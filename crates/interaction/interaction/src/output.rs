@@ -1,13 +1,30 @@
-//! Page topic: what leaves the Interaction doors. Every synchronous output
-//! goes through the frame's `InteractionOutputEmitter` as an
-//! [`InteractionOutput`] (a `DOMMutation`, an `InteractionStateMutation` or an
-//! [`InteractionEffect`]); `Apply` returns the input's [`InteractionResult`]
-//! or an [`InteractionError`]. Also the selected cursor, the ChromeClient
-//! outputs (crate `interaction_output`), the wheel DOM acknowledgements the
-//! compositor's input handler waits for, and the form-submission values a
-//! `SubmitForm` effect carries.
-//!
-//! Each item is listed by name; this topic never re-exports a whole crate.
+//! One synchronous mutation stream per Page. The sink is replaceable even
+//! after attachment. Delivery never holds a borrow of the sink slot. Input
+//! dispositions and wheel acknowledgements remain replies to their callers.
+
+pub use interaction_hit_testing::frame::{FrameMutation, ScrollIntoView};
+pub use crate::frame_attachment::PageOutputSink;
+pub use crate::engine::clients::{HostMutation, HostOutput};
+pub use layout::values::{EditingMutation, EditingOutput, SelectionMutation};
+
+/// A frame-scoped mutation always carries its original frame id. Chrome
+/// already carries its frame or Document identity. Cursor and validation
+/// belong to the Page's widget.
+pub enum OutputMutation<'a> {
+    Frame { frame: u64, mutation: InteractionOutput<'a> },
+    Host(HostOutput<'a>),
+    Editing { frame: u64, output: EditingOutput<'a> },
+    Chrome(ChromeEffect),
+    Cursor(Cursor),
+    Validation(crate::embedder::validation::ValidationMessageOutput),
+}
+
+/// Apply before returning: a listener may inspect the result or re-enter
+/// dispatch immediately. Borrowed mutations cannot be queued by the sink.
+// Kept: embedders implement the Page side of Blink's frame and widget outputs.
+pub trait IInteractionOutput {
+    fn Apply(&self, mutation: OutputMutation<'_>);
+}
 
 pub use crate::default_actions_unit::input_type::{
     FormDataAdmission, FormDataConstructionErrorFor, FormSubmissionToken,

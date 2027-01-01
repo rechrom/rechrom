@@ -165,8 +165,8 @@ impl IPopoverEngine for PopoverEngine {
                 new_open,
                 source,
             } => {
-                e.frame.Write(|d| {
-                    if let Some(data) = d.PopupLifecycleStateMut().popovers.get_mut(&node) {
+                e.frame.UpdateState(|popup| {
+                    if let Some(data) = popup.popovers.get_mut(&node) {
                         data.pending_toggle_event_task = None;
                     }
                 });
@@ -488,8 +488,7 @@ impl PopoverInput<'_> {
             .Read(|d| d.PopupLifecycleState().popover_hiding_nesting_count)
     }
     fn BeginHide(&self, node: u64) -> bool {
-        self.frame.Write(|d| {
-            let s = d.PopupLifecycleStateMut();
+        self.frame.UpdateState(|s| {
             let was = s.popovers.get(&node).is_some_and(|p| p.hiding_this_popover);
             if let Some(p) = s.popovers.get_mut(&node) {
                 p.hiding_this_popover = true;
@@ -499,8 +498,7 @@ impl PopoverInput<'_> {
         })
     }
     fn EndHide(&self, node: u64, was_hiding: bool) {
-        self.frame.Write(|d| {
-            let s = d.PopupLifecycleStateMut();
+        self.frame.UpdateState(|s| {
             if let Some(p) = s.popovers.get_mut(&node) {
                 p.hiding_this_popover = was_hiding;
             }
@@ -512,11 +510,11 @@ impl PopoverInput<'_> {
     }
     fn BeginShow(&self) -> bool {
         self.frame
-            .Write(|d| std::mem::replace(&mut d.PopupLifecycleStateMut().popover_showing, true))
+            .UpdateState(|popup| std::mem::replace(&mut popup.popover_showing, true))
     }
     fn EndShow(&self, was: bool) {
         self.frame
-            .Write(|d| d.PopupLifecycleStateMut().popover_showing = was);
+            .UpdateState(|popup| popup.popover_showing = was);
     }
     fn ForcedOpen(&self, node: u64) -> bool {
         self.frame.Read(|d| {
@@ -536,8 +534,8 @@ impl PopoverInput<'_> {
         source: Option<u64>,
     ) -> Result<(), PointerDomError> {
         let services = self.frame.Services()?;
-        let (old_open, pending) = self.frame.Write(|d| {
-            let Some(data) = d.PopupLifecycleStateMut().popovers.get_mut(&node) else {
+        let (old_open, pending) = self.frame.UpdateState(|popup| {
+            let Some(data) = popup.popovers.get_mut(&node) else {
                 return (!opening, None);
             };
             let pending = data.pending_toggle_event_task.take();
@@ -564,8 +562,8 @@ impl PopoverInput<'_> {
                 dialog: false,
             },
         );
-        self.frame.Write(|d| {
-            if let Some(data) = d.PopupLifecycleStateMut().popovers.get_mut(&node) {
+        self.frame.UpdateState(|popup| {
+            if let Some(data) = popup.popovers.get_mut(&node) {
                 data.pending_toggle_event_task = Some(task);
             }
         });
@@ -575,72 +573,13 @@ impl PopoverInput<'_> {
         self.frame.InvalidateNodeStyle(node);
     }
     fn SchedulePopoverForTopLayerRemoval(&self, node: u64) {
-        self.frame.Write(|d| {
-            if let Some(node) = d.FindNodeById(node) {
-                d.ScheduleForTopLayerRemoval(node, PopupTopLayerReason::Popover);
-            }
-        });
+        self.frame.Apply(popup_context::PopupMutation::ScheduleRemoval { node, reason: PopupTopLayerReason::Popover });
     }
     fn CommitHidden(&self, node: u64) {
-        self.frame.Write(|d| {
-            let Some(index) = d.FindNodeById(node) else {
-                return;
-            };
-            {
-                let s = d.PopupLifecycleStateMut();
-                s.auto_stack.retain(|&id| id != node);
-                s.hint_stack.retain(|&id| id != node);
-                if s.hint_stack.is_empty() {
-                    s.hint_stack_parent = None;
-                }
-                if let Some(data) = s.popovers.get_mut(&node) {
-                    data.visibility_state = PopoverVisibilityState::Hidden;
-                }
-            }
-            d.SetPopoverInvoker(index, None);
-            d.RemoveAllOpenPopover(index);
-            d.InvalidateNodeStyle(index);
-            if let Some(host) = d.ShadowHost(d.TreeScopeRoot(index)) {
-                d.InvalidateNodeStyle(host);
-            }
-        });
+        self.frame.Apply(popup_context::PopupMutation::Hide(node));
     }
     fn CommitShown(&self, node: u64, invoker: Option<u64>, stack_hint: Option<bool>) {
-        self.frame.Write(|d| {
-            let Some(index) = d.FindNodeById(node) else {
-                return;
-            };
-            let watcher = stack_hint.map(|_| {
-                d.PopupLifecycleStateMut()
-                    .CreateCloseWatcher(CloseWatcherOwner::Popover(node))
-            });
-            // Stack insertion follows after releasing this DOM write borrow.
-            {
-                let s = d.PopupLifecycleStateMut();
-                if let Some(hint) = stack_hint {
-                    let stack = if hint {
-                        &mut s.hint_stack
-                    } else {
-                        &mut s.auto_stack
-                    };
-                    assert!(!stack.contains(&node));
-                    stack.push(node);
-                }
-                let data = s.popovers.entry(node).or_default();
-                data.previously_focused_element = None;
-                data.visibility_state = PopoverVisibilityState::Showing;
-                data.implicit_anchor = invoker;
-                data.close_watcher = watcher;
-            }
-            d.AddToTopLayer(index);
-            let source = invoker.and_then(|id| d.FindNodeById(id));
-            d.SetPopoverInvoker(index, source);
-            d.AddAllOpenPopover(index);
-            d.InvalidateNodeStyle(index);
-            if let Some(host) = d.ShadowHost(d.TreeScopeRoot(index)) {
-                d.InvalidateNodeStyle(host);
-            }
-        });
+        self.frame.Apply(popup_context::PopupMutation::Show { node, invoker, stack_hint });
         let watcher = self.frame.Read(|d| {
             d.PopupLifecycleState()
                 .popovers
@@ -673,8 +612,8 @@ impl PopoverInput<'_> {
         })
     }
     fn SetType(&self, node: u64, kind: PopoverValueType) {
-        self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            popup
                 .popovers
                 .entry(node)
                 .or_default()
@@ -682,12 +621,7 @@ impl PopoverInput<'_> {
         });
     }
     fn RemoveData(&self, node: u64) {
-        self.frame.Write(|d| {
-            if let Some(index) = d.FindNodeById(node) {
-                d.SetPopoverInvoker(index, None);
-            }
-            d.PopupLifecycleStateMut().popovers.remove(&node);
-        });
+        self.frame.Apply(popup_context::PopupMutation::Remove(node));
     }
     fn IsMenuList(&self, node: u64) -> bool {
         self.frame.Read(|d| {

@@ -237,8 +237,7 @@ impl FrameScrollbarServices {
         let Some(host) = self.Host() else {
             return;
         };
-        host.host.ApplyLayout(
-            host.frame,
+        host.ApplyLayout(
             layout::mutation::LayoutMutation::Pointer(
                 layout::mutation::PointerMutation::ScrollbarFadeTimerFired(&timer.area),
             ),
@@ -277,8 +276,7 @@ impl FrameScrollbarServices {
             })
             .flatten();
         if let (Some(update), Some(host)) = (update, self.Host()) {
-            host.host.SetScrollbarNeedsPaintInvalidation(
-                host.frame,
+            host.Apply(interaction_hit_testing::frame::FrameMutation::ScrollbarPaint(
                 ScrollbarPaintInvalidation {
                     compositor_element_id: update.compositor_element_id,
                     target_node_id: update.target_node_id,
@@ -287,7 +285,7 @@ impl FrameScrollbarServices {
                     needs_repaint: update.needs_repaint,
                     hidden_changed: update.hidden_changed,
                 },
-            );
+            ));
         }
     }
     /// PaintLayerScrollableArea::Resize (paint_layer_scrollable_area.cc
@@ -386,8 +384,7 @@ impl FrameScrollbarServices {
     /// PaintLayerScrollableArea::SetInResizeMode, through Layout's door.
     fn SetInResizeMode(&self, area: &NativePointerResizeArea, value: bool) {
         if let Some(host) = self.Host() {
-            host.host.ApplyLayout(
-                host.frame,
+            host.ApplyLayout(
                 layout::mutation::LayoutMutation::Pointer(
                     layout::mutation::PointerMutation::SetResizeAreaInResizeMode { area, value },
                 ),

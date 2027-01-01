@@ -167,7 +167,7 @@ impl WindowInteraction {
                         // cpp: browser/browser.cc:950-981
                         // Connected-subtree discovery stays with the resource scheduler.
                         let mut owner = mutation_document.borrow_mut();
-                        crate::dom_mutation::ApplyDOMTreeMutation(&mut owner, &mutation);
+                        crate::dom_mutation::ApplyDOMTreeMutation(&mut owner, mutation);
                         mutation_styles.set(false);
                         mutation_dirty.set(true);
                     }
@@ -181,7 +181,10 @@ impl WindowInteraction {
                             mutation,
                         );
                     }
-                    InteractionOutput::Effect(_) => {
+                    InteractionOutput::DocumentState { owner, mutation } => {
+                        owner.borrow_mut().ApplyInteraction(mutation);
+                    }
+                    InteractionOutput::FrameMutation(_) | InteractionOutput::Effect(_) => {
                         // Standalone service users have no navigation host.
                         // A composed Page always supplies an output emitter.
                     }

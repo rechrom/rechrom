@@ -44,8 +44,8 @@ impl IDetailsToggleEngine for DetailsToggleEngine {
         let services = frame.Services()?;
         // A replacement task carries the first old state and the latest
         // new state, even when several writes leave the element unchanged.
-        let previous = frame.Write(|d| {
-            let data = d.PopupLifecycleStateMut().details.entry(node).or_default();
+        let previous = frame.UpdateState(|popup| {
+            let data = popup.details.entry(node).or_default();
             let old_open = data
                 .pending_toggle_event
                 .map_or(was_open, |event| event.old_open);
@@ -61,8 +61,8 @@ impl IDetailsToggleEngine for DetailsToggleEngine {
             services.CancelTask(task);
         }
         let task = services.PostTask(0.0, PopupTask::DetailsToggle { node, by_parser });
-        frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        frame.UpdateState(|popup| {
+            popup
                 .details
                 .entry(node)
                 .or_default()
@@ -74,8 +74,8 @@ impl IDetailsToggleEngine for DetailsToggleEngine {
     fn DispatchPending(&self, frame: &PopupContext<'_>, node: u64, by_parser: bool) {
         // Remove the completed entry before calling script. A toggle listener
         // can immediately enqueue a fresh event for the same element.
-        let pending = frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        let pending = frame.UpdateState(|popup| {
+            popup
                 .details
                 .remove(&node)?
                 .pending_toggle_event
@@ -84,7 +84,7 @@ impl IDetailsToggleEngine for DetailsToggleEngine {
             return;
         };
         if by_parser {
-            frame.Write(|d| d.SetDetailsToggleDuringParsing(true));
+            frame.Apply(popup_context::PopupMutation::DetailsParsing(true));
         }
         frame.Toggle(
             node,
@@ -95,7 +95,7 @@ impl IDetailsToggleEngine for DetailsToggleEngine {
             false,
         );
         if by_parser {
-            frame.Write(|d| d.SetDetailsToggleDuringParsing(false));
+            frame.Apply(popup_context::PopupMutation::DetailsParsing(false));
         }
     }
 }

@@ -70,17 +70,14 @@ impl ISpinButtonOwner for InputTypeContext<'_> {
     // HTMLInputElement::SetValue (html_input_element.cc:2019-2024) and
     // TextFieldInputType::SetValue (text_field_input_type.cc:173-238).
     fn SetNumberValue(&self, node: u64, value: String, user_edit: bool) {
-        let changed = if user_edit {
-            let mut owner = self.document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            document.FindNodeById(node).is_some_and(|index| {
-                let changed = value != document.ControlValue(index);
-                document.SetValueBeforeFirstUserEditIfNotSet(index);
-                changed
-            })
-        } else {
-            false
-        };
+        let mut changed = false;
+        if user_edit {
+            dom::control_mutation::ControlMutation::BeginNumberEdit {
+                value: &value,
+                changed: &mut changed,
+            }
+            .Emit(&self.document, node);
+        }
         let _scope = self.host.BeginEventQueueScope();
         (self.emit_mutation)(&dom::dom_mutation::DOMMutation {
             mutation_type: dom::dom_mutation::DOMMutationType::kSetControlValue,

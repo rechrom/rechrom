@@ -144,7 +144,7 @@ pub mod events {
 pub mod frame {
     pub use crate::frame_host::{
         AssertNoFrameViewOpen, ChromeClient, DragImageRequest, DragImageResult,
-        EditingStyleAnswer, EditingStyleQuery, FrameClients, FrameHost, FrameHostBinding,
+        EditingStyleAnswer, EditingStyleQuery, FrameClients, FrameHost, FrameHostBinding, FrameMutation, ScrollIntoView, ScrollQuery,
         FrameRef, FrameScheduler, FrameTask, FrameTaskHandle, FrameTaskType,
         FrameTreeChildFrames, FrameView, FrameViewError, FrameViewLifecycle,
         FrameViewProof, FrameViewScope, FrameViewState, InteractionFrameId, IsFrameViewOpen,

@@ -1256,7 +1256,7 @@ fn DOMSelectionRange(
 /// followed by DisplayLockUtilities::SelectionChanged (cc:730-780). Selected
 /// nodes are visited through the borrowed original flat-tree traversal only.
 pub fn NotifyDisplayLockForSelectionChangeForFocus(
-    document: &mut Document,
+    owner: &std::cell::RefCell<dom::DOM>,
     old: Option<DOMSelection>,
     new: Option<DOMSelection>,
 ) {
@@ -1264,10 +1264,12 @@ pub fn NotifyDisplayLockForSelectionChangeForFocus(
     use crate::core::editing::ephemeral_range::{
         EphemeralRange, ToEphemeralRangeInFlatTree,
     };
-    if document.DisplayLockCount() == 0 {
+    if owner.borrow().GetDocument().DisplayLockCount() == 0 {
         return;
     }
     let old_valid = {
+        let read = owner.borrow();
+        let document = read.GetDocument();
         let dom = EditingPositionContext {
             document,
             layout: None,
@@ -1281,9 +1283,11 @@ pub fn NotifyDisplayLockForSelectionChangeForFocus(
             && range.EndPosition().IsValidFor(&dom, identity)
     };
     if !old_valid {
-        document.DisplayLockSelectionRemoved();
+        dom::FocusMutation::SelectionRemoved.Emit(owner);
     }
     let changed = {
+        let read = owner.borrow();
+        let document = read.GetDocument();
         let dom = EditingPositionContext {
             document,
             layout: None,
@@ -1304,15 +1308,12 @@ pub fn NotifyDisplayLockForSelectionChangeForFocus(
             new_range.Nodes(&flat),
         )
     };
-    for node in changed.lost {
-        if let Some(node) = document.FindNodeById(node) {
-            document.NotifyDisplayLockSubtreeLostSelection(node);
+    if !changed.lost.is_empty() || !changed.gained.is_empty() {
+        dom::FocusMutation::SelectionChanged {
+            lost: &changed.lost,
+            gained: &changed.gained,
         }
-    }
-    for node in changed.gained {
-        if let Some(node) = document.FindNodeById(node) {
-            document.NotifyDisplayLockSubtreeGainedSelection(node);
-        }
+        .Emit(owner);
     }
 }
 

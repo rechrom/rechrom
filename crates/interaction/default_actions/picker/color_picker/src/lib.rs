@@ -114,13 +114,10 @@ fn HasOpenedPopup(input: &dyn IColorPickerInput) -> bool {
 /// GetElement().PseudoStateChanged(CSSSelector::kPseudoOpen)
 /// (color_input_type.cc:289,357) in the DOM owner.
 fn SetHasOpenedPopup(input: &dyn IColorPickerInput, open: bool) {
-    let Ok(mut owner) = input.Document().try_borrow_mut() else {
+    if input.Document().try_borrow_mut().is_err() {
         return;
-    };
-    let document = owner.GetDocumentMut();
-    if let Some(index) = document.FindNodeById(input.NodeId()) {
-        document.SetColorInputHasOpenedPopup(index, open);
     }
+    dom::control_mutation::ControlMutation::ColorPopup(open).Emit(input.Document(), input.NodeId());
 }
 
 /// ColorInputType::ValueAsColor (color_input_type.cc:216-223) /
@@ -196,13 +193,10 @@ fn DidChooseColor(input: &dyn IColorPickerInput, color: u32) {
     // SetValueFromRenderer: SetValueBeforeFirstUserEditIfNotSet, then the
     // dirty non-attribute value.
     {
-        let Ok(mut owner) = input.Document().try_borrow_mut() else {
+        if input.Document().try_borrow_mut().is_err() {
             return;
-        };
-        let document = owner.GetDocumentMut();
-        if let Some(index) = document.FindNodeById(input.NodeId()) {
-            document.SetValueBeforeFirstUserEditIfNotSet(index);
         }
+        dom::control_mutation::ControlMutation::BeginEdit.Emit(input.Document(), input.NodeId());
     }
     input.SetControlValue(value);
     // "Input event is fired by the Node::defaultEventHandler for editable
@@ -220,23 +214,11 @@ fn DidChooseColor(input: &dyn IColorPickerInput, color: u32) {
 /// then `chooser_` is cleared and `:open` ends.
 fn DidEndChooser(input: &dyn IColorPickerInput) {
     {
-        let Ok(mut owner) = input.Document().try_borrow_mut() else {
+        if input.Document().try_borrow_mut().is_err() {
             return;
-        };
-        let document = owner.GetDocumentMut();
-        if let Some(index) = document.FindNodeById(input.NodeId()) {
-            if document.InputType(index) == Some(dom::persistent_document::DOMInputType::kColor)
-                && document.TakeFormControlChangeSinceFirstUserEdit(index)
-            {
-                document.EnqueueAnimationFrameEventRecord(
-                    dom::persistent_document::AnimationFrameEvent {
-                        node_id: input.NodeId(),
-                        event_type: "change",
-                        detail: dom::persistent_document::AnimationFrameEventDetail::BubblingEvent,
-                    },
-                );
-            }
         }
+        dom::control_mutation::ControlMutation::FinishColorEdit
+            .Emit(input.Document(), input.NodeId());
     }
     SetHasOpenedPopup(input, false);
     // Gap: SetShouldDoFullPaintInvalidation for the focus ring (cc:353-356).

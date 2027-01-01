@@ -736,10 +736,7 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
             .EventTarget(&node)
             .expect("focus starting point belongs to the bound DOM owner");
         let starting_point = target.ToNode().expect("focus starting point is a Node");
-        let mut owner = self.owners.document.borrow_mut();
-        let document = owner.GetDocumentMut();
-        let node = starting_point.Index(document);
-        document.SetSequentialFocusNavigationStartingPoint(node);
+        dom::FocusMutation::SequentialNode(starting_point).Emit(&self.owners.document);
     }
     fn ShouldDiscardEventTargetingFrame(&self, event: &WebMouseEvent) -> bool {
         self.ShouldDiscard(event)
@@ -814,7 +811,7 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
             .Frame(self.owners.Host().frame)
             .and_then(|handling| handling.EditingState());
         if let Some(editing) = editing {
-            editing.caret.borrow_mut().SetCaretBlinkingSuspended(suspended);
+            editing.Emit(layout::values::EditingMutation::SuspendBlink(suspended));
         }
     }
     fn FiresTouchEvents(&self, from_touch: bool) -> InputDeviceCapabilitiesRef {

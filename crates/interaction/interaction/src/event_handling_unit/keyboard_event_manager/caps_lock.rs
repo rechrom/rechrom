@@ -32,11 +32,11 @@ impl PasswordCapsLockContext for Context<'_> {
             .is_some_and(|node| document.InputShouldDrawCapsLockIndicator(node))
     }
     fn SetShouldDrawCapsLockIndicator(&self, value: bool) {
-        let mut owner = self.host.DocumentOwner().borrow_mut();
-        let document = owner.GetDocumentMut();
-        if let Some(node) = document.FindNodeById(self.node) {
-            document.SetInputShouldDrawCapsLockIndicator(node, value);
+        dom::UserActionMutation::CapsLock {
+            input: self.node,
+            visible: value,
         }
+        .Emit(&self.host.DocumentOwner());
     }
     /// LayoutObject::SetShouldDoFullPaintInvalidation of the password
     /// control (password_input_type.cc:144), through the frame's Layout door.

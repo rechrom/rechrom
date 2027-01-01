@@ -107,11 +107,7 @@ impl ICaretEngine for CaretEngine {
             || host.Selections().Revision() != last.selection_revision
             || ctx.frame.FocusedElement() != last.focused_node
             || host
-                .EditingState()
-                .drag_caret
-                .borrow()
-                .paint_state()
-                .is_some()
+                .EditingState().HasDragCaret()
             || ctx.frame.DragCaretSelection().is_some()
     }
 
@@ -193,7 +189,7 @@ impl ICaretEngine for CaretEngine {
             // moving or hiding the caret does not make the text control need
             // layout (control value mutations invalidate geometry through
             // the DOM).
-            document.borrow_mut().InvalidatePaint();
+            dom::FocusMutation::InvalidatePaint.Emit(document);
             selection.Host().ScheduleVisualUpdate();
             return true;
         }

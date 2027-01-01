@@ -22,7 +22,6 @@ use std::{io, rc::Rc, time::Duration};
 
 use crate::frame_host::{FrameTask, FrameTaskHandle, FrameTaskType};
 use crate::frame_tasks::FrameTaskQueue;
-use crate::interaction_contract::InteractionOutput;
 use interaction_default::core::frame::local_frame_client::LocalFrameClient;
 use interaction_hit_testing::frame::{
     ChromeClient as FrameChromeClient, FrameHost, FrameHostBinding,
@@ -34,7 +33,7 @@ use interaction_input::base::time::time::TimeTicks;
 /// The Page's one output sink: every frame's `InteractionOutput` leaves
 /// through it with the frame that produced it, so the embedder applies DOM
 /// and state mutations the same way for every frame.
-pub type PageOutputSink = Rc<dyn Fn(InteractionFrameId, InteractionOutput)>;
+pub type PageOutputSink = Rc<dyn crate::output::IInteractionOutput>;
 
 /// The services one frame's Interaction is created with
 /// (`InteractionEngine::Attach`).

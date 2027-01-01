@@ -4,6 +4,7 @@
 //! survives an event callback or a layout update.
 #![allow(non_snake_case, non_upper_case_globals, non_camel_case_types)]
 use close_watcher::NativeCloseWatcher;
+pub use dom::PopupMutation;
 use dom::dom_mutation::DOMMutation;
 use dom_values::popup_types::{MenuTriangleId, PopupTaskId};
 use interaction_event_dispatch::core::dom::events::event::EventInterface;
@@ -208,9 +209,14 @@ impl PopupContext<'_> {
                 .FocusDelegates(self.navigation.as_deref()),
         )
     }
-    pub fn Write<T>(&self, write: impl FnOnce(&mut dom::Document) -> T) -> T {
+    pub fn Apply(&self, mutation: dom::PopupMutation) {
+        mutation.Emit(self.document);
+    }
+    /// Internal timers, watcher groups and pending event records only.
+    /// Document and top-layer changes go through Apply.
+    pub fn UpdateState<T>(&self, write: impl FnOnce(&mut dom::popup_state::PopupLifecycleState) -> T) -> T {
         let mut owner = self.document.borrow_mut();
-        write(owner.GetDocumentMut())
+        write(owner.GetDocumentMut().PopupLifecycleStateMut())
     }
     pub fn Services(&self) -> Result<&dyn IPopupServices, PointerDomError> {
         self.services
@@ -255,11 +261,7 @@ impl PopupContext<'_> {
     // Document::FinalizeAutofocus() of an active Document (the topmost
     // autofocus candidates are done once a dialog or popover focuses).
     pub fn FinalizeAutofocusIfActive(&self) {
-        self.Write(|d| {
-            if d.IsActive() {
-                d.FinalizeAutofocus();
-            }
-        });
+        self.Apply(dom::PopupMutation::FinalizeAutofocus);
     }
     pub fn Connected(&self, node: u64) -> bool {
         self.Read(|d| {
@@ -284,18 +286,10 @@ impl PopupContext<'_> {
         self.Read(|d| d.FindNodeById(node).is_some_and(|node| d.PopoverOpen(node)))
     }
     pub fn RemoveImmediately(&self, node: u64) {
-        self.Write(|d| {
-            if let Some(node) = d.FindNodeById(node) {
-                d.RemoveFromTopLayerImmediately(node);
-            }
-        });
+        self.Apply(dom::PopupMutation::RemoveFromTopLayer(node));
     }
     pub fn InvalidateNodeStyle(&self, node: u64) {
-        self.Write(|d| {
-            if let Some(node) = d.FindNodeById(node) {
-                d.InvalidateNodeStyle(node);
-            }
-        })
+        self.Apply(dom::PopupMutation::InvalidateStyle(node))
     }
     pub fn ParentElementOrLocalOwner(&self, node: u64) -> Option<u64> {
         self.Read(|d| {

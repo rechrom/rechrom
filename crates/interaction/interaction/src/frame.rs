@@ -88,10 +88,10 @@ pub(crate) struct FrameUnits {
     /// The frame's handle on the engine's OutputUnit, given when it attaches.
     pub(crate) output: RefCell<Option<interaction_output::OutputEmitter>>,
     /// The frame's identity and its frame tree's FrameHost
-    /// (`InteractionBinding::FrameHost`).
+    /// installed by InteractionEngine::Attach.
     pub(crate) frame_host: RefCell<Option<crate::frame_host::FrameHostBinding>>,
     /// The frame's ChromeClient, LocalFrameClient and FrameScheduler
-    /// (`InteractionBinding::FrameClients`).
+    /// installed by InteractionEngine::Attach.
     pub(crate) frame_clients: RefCell<Option<crate::frame_host::FrameClients>>,
     /// LocalFrame::Client(): the frame's LocalFrameClient
     /// (`InteractionEngine::Attach`), which takes its navigations.
@@ -296,7 +296,7 @@ impl<'a> Interaction<'a> {
         Self::new(
             Rc::new(move |output| {
                 if let InteractionOutput::DocumentMutation(mutation) = output {
-                    emit(&mutation)
+                    emit(mutation)
                 }
             }),
             listeners,
@@ -1513,7 +1513,7 @@ impl<'a> Interaction<'a> {
         // empties the candidates and sets the processed flag.
         let focused = self.units.state.borrow().focused_element.is_some();
         if focused || document.borrow().GetDocument().CssTarget().is_some() {
-            document.borrow_mut().GetDocumentMut().FinalizeAutofocus();
+            dom::FocusMutation::FinalizeAutofocus.Emit(&document);
             return;
         }
         let Some(navigation) = self.units.Navigation() else {
@@ -1536,7 +1536,7 @@ impl<'a> Interaction<'a> {
                 candidate
             };
             // 5.6.
-            document.borrow_mut().GetDocumentMut().RemoveFirstAutofocusCandidate();
+            dom::FocusMutation::RemoveFirstAutofocusCandidate.Emit(&document);
             // 10.: Document::UpdateStyleAndLayoutTree, then the focusable
             // area (the element itself when it is focusable).
             focus_document.UpdateStyleAndLayoutForFocus();
@@ -1548,7 +1548,7 @@ impl<'a> Interaction<'a> {
             // 11.: empty candidates, set the processed flag, run the
             // focusing steps for the element.
             if let Some(element) = target {
-                document.borrow_mut().GetDocumentMut().FinalizeAutofocus();
+                dom::FocusMutation::FinalizeAutofocus.Emit(&document);
                 let _emit_state = self.ExitGuard();
                 let dispatcher = self.Dispatcher(document, None);
                 let scope = interaction_focus::core::page::focus_controller::FocusDispatchScope {

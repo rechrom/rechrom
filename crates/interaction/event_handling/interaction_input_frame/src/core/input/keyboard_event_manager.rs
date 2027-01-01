@@ -104,12 +104,8 @@ impl KeyboardNode<'_> {
     }
     // Source: keyboard_event_manager.cc:354-357; node.cc:3472-3488.
     pub fn UpdateHadKeyboardEvent(&self, _event: &KeyboardEventRef) {
-        let was_keyboard = self
-            .document
-            .DocumentOwner()
-            .borrow_mut()
-            .GetDocumentMut()
-            .SetHadKeyboardEvent(true);
+        let mut was_keyboard = false;
+        dom::UserActionMutation::Keyboard { previous: &mut was_keyboard }.Emit(&self.document.DocumentOwner());
         if !was_keyboard {
             self.services.HadKeyboardEventChanged(&self.target);
         }

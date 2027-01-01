@@ -44,14 +44,12 @@ impl IDragCaretEngine for DragCaretEngine {
                 .flatten()
         });
 
-        let (previous, current) = {
-            let mut drag = frame.Host().EditingState().drag_caret.borrow_mut();
-            let previous = drag.paint_state().map(|paint| paint.node_id);
-            if !drag.update(drag_position) {
-                return false;
-            }
-            (previous, drag.paint_state().map(|paint| paint.node_id))
-        };
+        let mut changed = None;
+        frame.Host().EditingState().Emit(layout::values::EditingMutation::UpdateDragCaret {
+            position: drag_position,
+            changed: &mut changed,
+        });
+        let Some((previous, current)) = changed else { return false };
         // At most two display-item clients changed. Moving within one
         // owner invalidates it once. The borrow ends before layout runs.
         for node_id in previous

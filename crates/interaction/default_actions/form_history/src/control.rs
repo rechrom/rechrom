@@ -109,11 +109,8 @@ impl FormDocument {
         if custom {
             let (value, state) =
                 dom::Document::DecodeElementInternalsFormControlState(state, reader)?;
-            let mut owner = document.borrow_mut();
-            let d = owner.GetDocumentMut();
-            if let Some(i) = d.FindNodeById(node) {
-                d.RestoreElementInternalsFormControlState(i, value, state);
-            }
+            dom::control_mutation::FormStateMutation::Restore { value, state }
+                .Emit(&document, node);
             return Ok(());
         }
         match (class, kind) {
@@ -121,11 +118,8 @@ impl FormDocument {
             (Some(Control::Input), Some(Input::kFile)) => {
                 let reader = reader.ok_or(FormStateRestoreError::NativeFileReaderUnavailable)?;
                 if let Some(files) = files::RestoreFormControlState(state, reader)? {
-                    let mut owner = document.borrow_mut();
-                    let d = owner.GetDocumentMut();
-                    if let Some(i) = d.FindNodeById(node) {
-                        d.AssignInputFiles(i, files);
-                    }
+                    dom::control_mutation::FormStateMutation::Files(dom::dom_mutation::DOMFileListValue(files))
+                        .Emit(&document, node);
                 }
                 dom::attribute_lifecycle::DrainAttributeLifecycle(document);
             }

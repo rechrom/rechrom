@@ -234,8 +234,10 @@ fn EvaluateWith(
     id: u64,
     engine: &dyn IFormValidationEngine,
 ) -> Result<ControlValidation, ValidationRequired> {
-    let mut owner = document.borrow_mut();
-    let d = owner.GetDocumentMut();
+    use dom::control_mutation::ControlMutation;
+    ControlMutation::RefreshWillValidate.Emit(document, id);
+    let owner = document.borrow();
+    let d = owner.GetDocument();
     let Some(i) = d.FindNodeById(id) else {
         return Ok(ControlValidation {
             will_validate: false,
@@ -246,7 +248,6 @@ fn EvaluateWith(
             sub_message: Rc::from([]),
         });
     };
-    d.UpdateControlWillValidate(i);
     let will_validate = d.CachedControlWillValidate(i).unwrap_or(false);
     let result = engine.EvaluateControl(ControlValidationInput {
         document: d,
@@ -268,8 +269,13 @@ fn EvaluateWith(
             )
         },
     })?;
-    d.CommitControlValidity(i, result.validity.valid());
-    d.CommitControlRangeState(i, result.in_range, result.out_of_range);
+    drop(owner);
+    ControlMutation::Validity {
+        valid: result.validity.valid(),
+        in_range: result.in_range,
+        out_of_range: result.out_of_range,
+    }
+    .Emit(document, id);
     Ok(result)
 }
 
