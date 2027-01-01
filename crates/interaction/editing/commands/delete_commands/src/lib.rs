@@ -6,7 +6,7 @@ mod delete;
 mod yank;
 
 use interaction_editing_core::core::editing::{
-    commands::editor_command_table::{
+    commands::command::{
         EditingCommandType as Command, EditorCommandSource as Source,
     },
     editing_event_dispatch::{EditingEventDispatch, EditorCommandError},

@@ -10,7 +10,7 @@ impl interaction_editing::ICaretFrame for Interaction<'_> {
         Interaction::DragCaretSelection(self)
     }
     fn HasTextInputState(&self, document: &InteractionDocument) -> bool {
-        Interaction::HasTextInputState(self, document)
+        self.Query().HasTextInputState(document)
     }
 }
 

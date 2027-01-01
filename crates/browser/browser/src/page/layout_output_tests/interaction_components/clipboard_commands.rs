@@ -2,8 +2,8 @@
 use super::{editor_commands::with_commands, *};
 use crate::{
     ClipboardCommand as Command, ClipboardCommandContext, EditorCommandEngine,
-    EditorCommandSource as Source, IClipboardCommandEngine, ITextInputEngine, TextInputContext,
-    TextInputError,
+    EditorCommandSource as Source, IClipboardCommandEngine, ITextPasteEngine, TextInputError,
+    TextPasteContext,
 };
 use interaction::editor::{
     DocumentEditorCommandOperation as Op, DocumentEditorCommandResult as Out,
@@ -42,12 +42,15 @@ fn with_clipboard(test: impl FnOnce(&mut Page, &Trace)) {
     let commands = EditorCommandEngine::new(
         Box::new(Clipboard(trace.clone())),
         Box::new(crate::StyleCommandEngine),
+        Box::new(crate::BlockFormattingEngine),
         Box::new(crate::ListCommandEngine),
         Box::new(crate::FormatCommandEngine),
         Box::new(crate::FragmentCommandEngine),
         Box::new(crate::MoveCommandEngine),
         Box::new(crate::SelectionCommandEngine),
         Box::new(crate::DeleteCommandEngine),
+        Box::new(crate::TypingCommandEngine),
+        Box::new(crate::HistoryCommandEngine::default()),
     );
     with_commands(Box::new(commands), |page| test(page, &trace));
     assert_eq!(Rc::strong_count(&trace), 1);
@@ -193,6 +196,7 @@ fn keydown_activation_permits_document_copy_but_not_paste() {
 struct PasteHost {
     html: Option<&'static str>,
     reads: Cell<usize>,
+    written: RefCell<Option<ClipboardHtml>>,
 }
 impl WebViewClient for PasteHost {
     fn DidEventHandlerChromeEffect(&mut self, _: crate::page::EventHandlerChromeEffect) {}
@@ -204,6 +208,13 @@ impl WebLocalFrameClient for PasteHost {
             dom_paste_allowed: true,
             ..Default::default()
         }
+    }
+    fn WriteClipboard(
+        &self,
+        snapshot: &PrimaryClipboardSnapshot,
+    ) -> Result<(), ClipboardHostError> {
+        self.written.replace(snapshot.html.clone());
+        Ok(())
     }
     fn ReadClipboard(&self) -> Result<PrimaryClipboardSnapshot, ClipboardHostError> {
         self.reads.set(self.reads.get() + 1);
@@ -228,10 +239,10 @@ struct PasteEvent {
 }
 
 struct PasteInput(Rc<RefCell<Vec<PasteEvent>>>);
-impl ITextInputEngine for PasteInput {
-    fn HandleTextEvent(&self, ctx: &TextInputContext<'_>) -> Result<bool, TextInputError> {
+impl ITextPasteEngine for PasteInput {
+    fn Paste(&self, ctx: TextPasteContext<'_>) -> Result<bool, TextInputError> {
         {
-            let event = ctx.event.borrow();
+            let event = ctx.event.borrow_mut();
             let text = event.AsTextEvent().unwrap();
             assert!(text.IsPaste());
             self.0.borrow_mut().push(PasteEvent {
@@ -240,20 +251,61 @@ impl ITextInputEngine for PasteInput {
                 transfer: text.DataTransfer().is_some(),
             });
         }
-        crate::TextInputEngine.HandleTextEvent(ctx)
+        crate::TextPasteEngine.Paste(ctx)
     }
 }
 
 fn with_paste(html: Option<&'static str>, test: impl FnOnce(&mut Page, &RefCell<Vec<PasteEvent>>)) {
+    with_paste_import(html, Box::new(crate::MarkupImportEngine), test);
+}
+
+fn with_paste_import(
+    html: Option<&'static str>,
+    importer: Box<dyn crate::IMarkupImportEngine>,
+    test: impl FnOnce(&mut Page, &RefCell<Vec<PasteEvent>>),
+) {
+    with_markup(
+        html,
+        Box::new(crate::MarkupExportEngine),
+        importer,
+        |page, events, _| test(page, events),
+    );
+}
+
+fn with_markup(
+    html: Option<&'static str>,
+    exporter: Box<dyn crate::IMarkupExportEngine>,
+    importer: Box<dyn crate::IMarkupImportEngine>,
+    test: impl FnOnce(&mut Page, &RefCell<Vec<PasteEvent>>, &RefCell<PasteHost>),
+) {
     let host = Rc::new(RefCell::new(PasteHost {
         html,
         reads: Cell::new(0),
+        written: RefCell::new(None),
     }));
     let events = Rc::new(RefCell::new(Vec::new()));
     let editing = crate::EditingEngine::new(
-        Box::new(crate::InputMethodEngine),
-        Box::new(PasteInput(events.clone())),
+        Box::new(crate::EditorKeyboardEngine::default()),
+        Box::new(crate::InputMethodEngine::default()),
+        Box::new(crate::TextInputEngine::new(
+            Box::new(crate::TextEntryEngine),
+            Box::new(crate::TextNewlineEngine),
+            Box::new(PasteInput(events.clone())),
+        )),
         Box::new(EditorCommandEngine::default()),
+        Box::new(crate::DragEditEngine),
+        Box::new(crate::ControlInsertionEngine),
+        Box::new(crate::SelectionReplacementEngine::default()),
+        Box::new(crate::SelectionDeletionEngine),
+        Box::new(crate::ApplyStyleEngine),
+        exporter,
+        importer,
+        Box::new(crate::ParagraphMoveEngine),
+        Box::new(crate::WhitespaceRebalanceEngine),
+        Box::new(crate::ParagraphBreakEngine),
+        Box::new(crate::TypingEngine::default()),
+        Box::new(crate::CaretEngine::default()),
+        Box::new(crate::TextInputInfoEngine),
     );
     super::editor_commands::with_command_page(
         editing,
@@ -272,7 +324,7 @@ fn with_paste(html: Option<&'static str>, test: impl FnOnce(&mut Page, &RefCell<
                 )
                 .unwrap();
             assert!(setup.Succeeded(), "{:?}", setup.exception);
-            test(page, &events);
+            test(page, &events, &host);
             assert_eq!(host.borrow().reads.get(), 1);
         },
     );
@@ -378,6 +430,96 @@ fn canceling_beforeinput_stops_the_paste_before_text_dispatch() {
     });
 }
 
+struct Exporter(Rc<Cell<usize>>);
+impl crate::IMarkupExportEngine for Exporter {
+    fn SerializeNode(&self, ctx: &crate::MarkupNodeContext<'_>) -> Vec<u16> {
+        self.0.set(self.0.get() + 1);
+        crate::MarkupExportEngine.SerializeNode(ctx)
+    }
+
+    fn SerializeRange(&self, ctx: &crate::MarkupRangeContext<'_>) -> crate::MarkupRangeResult {
+        assert!(matches!(
+            ctx.source,
+            crate::MarkupRangeSource::Selection {
+                constraining_ancestor: None,
+                ..
+            }
+        ));
+        assert!(ctx.options.annotate_for_interchange);
+        assert!(ctx.options.skip_unselectable_content);
+        assert!(ctx.options.ignore_css_text_transforms);
+        assert!(!ctx.options.for_markup_sanitization);
+        Ok("<i>中🙂</i>".encode_utf16().collect())
+    }
+}
+
+#[test]
+fn copy_and_paste_share_the_selected_writer_and_preserve_utf16_offsets() {
+    crate::test_thread::run(|| {
+        let nodes = Rc::new(Cell::new(0));
+        with_markup(
+            Some("<b>rich🙂</b>"),
+            Box::new(Exporter(nodes.clone())),
+            Box::new(crate::MarkupImportEngine),
+            |page, _, host| {
+                super::editor_commands::eval(
+                    page,
+                    "if (!document.execCommand('paste')) throw Error('paste rejected');
+                     if (field.textContent !== 'rich🙂x') throw Error(field.innerHTML);
+                     getSelection().selectAllChildren(field);
+                     if (!document.execCommand('copy')) throw Error('copy rejected');",
+                );
+                assert!(nodes.get() >= 2, "stabilization and final serialization");
+                let html = host.borrow().written.take().expect("HTML clipboard write");
+                assert_eq!(html.markup, "<i>中🙂</i>");
+                assert_eq!(html.fragment_start, 0);
+                assert_eq!(
+                    html.fragment_end as usize,
+                    html.markup.encode_utf16().count()
+                );
+            },
+        );
+        assert_eq!(Rc::strong_count(&nodes), 1);
+    });
+}
+
+struct DeclineHtml(Rc<Cell<bool>>);
+impl crate::IMarkupImportEngine for DeclineHtml {
+    fn Import(&self, ctx: &crate::MarkupImportContext<'_>) -> crate::MarkupImportResult {
+        let crate::MarkupSource::Sanitized {
+            offsets, base_url, ..
+        } = &ctx.source
+        else {
+            panic!("expected a sanitized paste");
+        };
+        assert_eq!(offsets, &(0..ctx.markup.len()));
+        assert!(base_url.is_empty());
+        assert_eq!(String::from_utf16(ctx.markup).unwrap(), "<b>rich🙂</b>");
+        assert!(!self.0.replace(true));
+        Ok(None)
+    }
+}
+
+#[test]
+fn declined_html_uses_the_same_clipboard_snapshot_for_text() {
+    crate::test_thread::run(|| {
+        let called = Rc::new(Cell::new(false));
+        with_paste_import(
+            Some("<b>rich🙂</b>"),
+            Box::new(DeclineHtml(called.clone())),
+            |page, events| {
+                super::editor_commands::eval(page,
+                    "if (!document.execCommand('paste')) throw Error('paste rejected');
+                     if (field.textContent !== 'A你🙂x') throw Error(field.innerHTML);
+                     if (!document.execCommand('undo') || field.textContent !== 'x') throw Error('undo');");
+                assert!(called.get());
+                assert_eq!(events.borrow().len(), 1);
+                assert!(events.borrow()[0].match_style);
+            },
+        );
+    });
+}
+
 #[test]
 fn document_paste_prefers_html_and_joins_the_native_undo_stack() {
     crate::test_thread::run(|| {
@@ -398,5 +540,36 @@ fn document_paste_prefers_html_and_joins_the_native_undo_stack() {
                 }]
             );
         })
+    });
+}
+
+#[test]
+fn copy_resolves_the_ordered_start_again_after_beforecopy_moves_the_selection() {
+    use super::editor_commands::{eval, send, with_rich_commands};
+    crate::test_thread::run(|| {
+        with_rich_commands(EditorCommandEngine::default(), |page| {
+            eval(
+                page,
+                "window.targets = [];
+                window.sel = window.getSelection();
+                sel.setBaseAndExtent(field.lastChild.firstChild, 3, field.firstChild.firstChild, 1);
+                document.addEventListener('beforecopy', e => {
+                    targets.push(e.target);
+                    sel.setBaseAndExtent(field.lastChild.firstChild, 4, field.lastChild.firstChild, 1);
+                });
+                document.addEventListener('copy', e => {
+                    targets.push(e.target);
+                    e.preventDefault();
+                });",
+            );
+            send(page, "Copy");
+            eval(
+                page,
+                "check(targets.length === 2, 'event count ' + targets.length);
+                check(targets[0] === field.firstChild, 'original ordered start');
+                check(targets[1] === field.lastChild, 'new ordered start');
+                check(sel.toString() === 'orl', 'live text ' + sel.toString());",
+            );
+        });
     });
 }

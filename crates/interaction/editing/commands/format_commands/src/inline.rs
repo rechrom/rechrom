@@ -4,12 +4,11 @@
 use foundation::{AtomicString, QualifiedName};
 use interaction_editing_core::core::editing::commands::structural_editing_context::StructuralCommand;
 use interaction_editing_core::core::editing::commands::{
-    apply_style_command::{self, ApplyStyleQuery as Q, ApplyStyleResult as R},
+    apply_style_command::StyleApplication,
     composite_edit_command,
     paragraph_editing_context::{
         EditResult, EditingAborted, MovingParagraphHost, ParagraphEdit, UndoSelection,
     },
-    structural_editing_context::StructuralPositionQuery,
 };
 use interaction_editing_core::core::editing::position::Position;
 use style_values::{CSSPropertyID as P, CSSValueID as V};
@@ -69,13 +68,9 @@ fn CreateLink(
         Some(Rc::clone(url)),
     )?;
     if start != end {
-        apply_style_command::ApplyStyledElement(c, element, start, end)?;
+        c.ApplyStyle(StyleApplication::Wrap(element), start, end)?;
     } else {
-        composite_edit_command::InsertNodeAt(
-            c,
-            element,
-            &c.QueryPosition(start, StructuralPositionQuery::Visible),
-        )?;
+        composite_edit_command::InsertNodeAt(c, element, &c.VisibleDeepEquivalent(start))?;
         let text = c.CreateCommandText(url)?;
         c.Append(text, element)?;
         c.SetEndingRange(
@@ -92,7 +87,7 @@ fn Unlink(c: &StructuralCommand, start: &Position<u64>, end: &Position<u64>) -> 
         return Ok(());
     }
     let element = c.CreateElement("a")?;
-    apply_style_command::RemoveStyledElement(c, element, start, end)
+    c.ApplyStyle(StyleApplication::Unwrap(element), start, end)
 }
 // remove_format_command.cc:64-93.
 fn RemoveFormat(c: &StructuralCommand, start: &Position<u64>, end: &Position<u64>) -> EditResult {
@@ -100,15 +95,13 @@ fn RemoveFormat(c: &StructuralCommand, start: &Position<u64>, end: &Position<u64
         .ComputeContainerNode(c)
         .and_then(|node| c.RootEditable(node))
         .ok_or(EditingAborted)?;
-    let default = c.CaptureStyle(&Position::FirstPositionInNode(root), false)?;
+    let mut style = c.CaptureStyle(&Position::FirstPositionInNode(root), false)?;
     let transparent = c
         .CreateCommandStyle(vec![(
             P::kBackgroundColor,
             cssom::editing_style::EditingStylePropertyValue::Identifier(V::kTransparent),
         )])?
         .ok_or(EditingAborted)?;
-    let R::Style(style) = c.ApplyStyleQuery(Q::Merge(default, transparent))? else {
-        return Err(EditingAborted);
-    };
-    apply_style_command::RemoveFormatRange(c, style, start, end)
+    c.MergeStyleInto(&mut style, transparent)?;
+    c.ApplyStyle(StyleApplication::RemoveFormat(style), start, end)
 }

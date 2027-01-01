@@ -5,7 +5,13 @@
 mod availability;
 mod execute;
 mod query;
+mod table;
 
+use interaction_editing_core::core::editing::commands::paragraph_editing_context::ParagraphCommandContext;
+pub use block_formatting::{
+    BlockElementFormatter, BlockFormattingContext, BlockFormattingEngine, BlockFormattingResult,
+    IBlockFormattingEngine,
+};
 pub use clipboard_commands::{
     ClipboardCommand, ClipboardCommandContext, ClipboardCommandEngine, IClipboardCommandEngine,
 };
@@ -14,8 +20,12 @@ pub use format_commands::{FormatCommandContext, FormatCommandEngine, IFormatComm
 pub use fragment_commands::{
     FragmentCommandContext, FragmentCommandEngine, IFragmentCommandEngine,
 };
+pub use history_commands::{
+    HistoryCommandContext, HistoryCommandEngine, IHistoryCommandEngine,
+    HistoryDirection, HistoryReplayContext, HistoryReplayEngine, IHistoryReplayEngine,
+};
 pub use interaction_editing_core::core::editing::{
-    commands::editor_command_table::{EditingCommandType, EditingTriState, EditorCommandSource},
+    commands::command::{EditingCommandType, EditingTriState, EditorCommandSource},
     editing_event_dispatch::EditorCommandError,
 };
 use interaction_editing_core::core::editing::{
@@ -28,39 +38,52 @@ pub use selection_commands::{
     ISelectionCommandEngine, SelectionCommandContext, SelectionCommandEngine,
 };
 pub use style_commands::{IStyleCommandEngine, StyleCommandContext, StyleCommandEngine};
+pub use typing_commands::{ITypingCommandEngine, TypingCommandContext, TypingCommandEngine};
 
 pub struct EditorCommandEngine {
     clipboard: Box<dyn IClipboardCommandEngine>,
     style: Box<dyn IStyleCommandEngine>,
+    blocks: Box<dyn IBlockFormattingEngine>,
     list: Box<dyn IListCommandEngine>,
     format: Box<dyn IFormatCommandEngine>,
     fragment: Box<dyn IFragmentCommandEngine>,
     movement: Box<dyn IMoveCommandEngine>,
     selection: Box<dyn ISelectionCommandEngine>,
     deletion: Box<dyn IDeleteCommandEngine>,
+    typing: Box<dyn ITypingCommandEngine>,
+    history: Box<dyn IHistoryCommandEngine>,
 }
 
 impl EditorCommandEngine {
     pub fn new(
         clipboard: Box<dyn IClipboardCommandEngine>,
         style: Box<dyn IStyleCommandEngine>,
+        blocks: Box<dyn IBlockFormattingEngine>,
         list: Box<dyn IListCommandEngine>,
         format: Box<dyn IFormatCommandEngine>,
         fragment: Box<dyn IFragmentCommandEngine>,
         movement: Box<dyn IMoveCommandEngine>,
         selection: Box<dyn ISelectionCommandEngine>,
         deletion: Box<dyn IDeleteCommandEngine>,
+        typing: Box<dyn ITypingCommandEngine>,
+        history: Box<dyn IHistoryCommandEngine>,
     ) -> Self {
         Self {
             clipboard,
             style,
+            blocks,
             list,
             format,
             fragment,
             movement,
             selection,
             deletion,
+            typing,
+            history,
         }
+    }
+    fn Paragraph<'a>(&'a self, ctx: &'a EditorCommandContext<'_>) -> ParagraphCommandContext<'a> {
+        ParagraphCommandContext::new(ctx.dispatch, ctx.command, ctx.source, self.blocks.as_ref())
     }
 }
 
@@ -69,12 +92,15 @@ impl Default for EditorCommandEngine {
         Self::new(
             Box::new(ClipboardCommandEngine),
             Box::new(StyleCommandEngine),
+            Box::new(BlockFormattingEngine),
             Box::new(ListCommandEngine),
             Box::new(FormatCommandEngine),
             Box::new(FragmentCommandEngine),
             Box::new(MoveCommandEngine),
             Box::new(SelectionCommandEngine),
             Box::new(DeleteCommandEngine),
+            Box::new(TypingCommandEngine),
+            Box::new(HistoryCommandEngine::default()),
         )
     }
 }
@@ -101,6 +127,10 @@ impl<'a> EditorCommandContext<'a> {
             source,
             triggering_event,
         }
+    }
+
+    fn History(&self) -> HistoryCommandContext<'_> {
+        HistoryCommandContext::new(self.dispatch, self.command, self.source)
     }
 
     pub fn Document(&self) -> &InteractionDocument {

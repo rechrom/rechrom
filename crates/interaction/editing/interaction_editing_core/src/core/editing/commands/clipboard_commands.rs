@@ -21,70 +21,57 @@ pub trait ClipboardHost {
 }
 pub fn CanReadClipboard(
     policy: ClipboardAccessPolicy,
-    source: super::editor_command_table::EditorCommandSource,
+    source: super::command::EditorCommandSource,
 ) -> bool {
-    source == super::editor_command_table::EditorCommandSource::kMenuOrKeyBinding
+    source == super::command::EditorCommandSource::kMenuOrKeyBinding
         || policy.javascript_can_access_clipboard && policy.dom_paste_allowed
         || policy.allow_read
 }
 pub fn CanWriteClipboard(
     policy: ClipboardAccessPolicy,
-    source: super::editor_command_table::EditorCommandSource,
+    source: super::command::EditorCommandSource,
     transient_activation: bool,
 ) -> bool {
-    source == super::editor_command_table::EditorCommandSource::kMenuOrKeyBinding
+    source == super::command::EditorCommandSource::kMenuOrKeyBinding
         || policy.javascript_can_access_clipboard
         || transient_activation
         || policy.allow_write
 }
-impl dyn crate::core::editing::editing_event_dispatch::EditingEventDispatch + '_ {
-    /// Shared with DragController's deleteByDrag. Resolve the container on
-    /// demand since paste or beforeinput listeners may have moved selection.
-    pub fn ClipboardEventTarget(
-        &self,
-        has_focus: bool,
-    ) -> Option<interaction_event_dispatch::core::dom::events::event::EventTargetRef> {
-        use crate::core::editing::local_frame_selection::{
-            CompositionTextQuery as Query, CompositionTextResult as ResultValue,
-        };
-        let frame = self.FrameSelection();
-        let focused = self.KeyboardState().borrow().focused_element.map(dom::Element::Id);
-        let ResultValue::ClipboardEventTarget(target) =
-            frame.CompositionText(Query::ClipboardEventTarget {
-                selection: frame.Current(),
-                focused,
-                has_focus,
-            })?
-        else {
-            return None;
-        };
-        self.KeyboardTargets().ResolveTarget(target?)
-    }
+
+use super::command::EditorCommandSource;
+use crate::core::editing::editing_event_dispatch::EditingEventDispatch;
+use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
+
+enum ClipboardFocus {
+    Known(bool),
+    FromSelection,
 }
 
-/// clipboard_commands.cc:177-219, stable container-node target branch.
-pub(crate) fn FindEventTargetForClipboardEvent(
-    context: &crate::core::editing::editing_position_context::ClipboardEventTarget<'_>,
-) -> Option<u64> {
-    if context.SelectionIsHidden() {
-        if let Some(focused) = context.FocusedElement().filter(|n| !context.IsEditable(n)) {
-            return Some(focused);
-        }
-        return context.Body();
+impl dyn EditingEventDispatch + '_ {
+    /// DragController supplies its own focus policy for deleteByDrag.
+    pub fn ClipboardEventTarget(&self, has_focus: bool) -> Option<EventTargetRef> {
+        self.ResolveClipboardEventTarget(ClipboardFocus::Known(has_focus))
     }
-    let Some(container) = context.SelectionStartContainer() else {
-        return context.Body();
-    };
-    let Some(target) = (if context.IsElement(&container) {
-        Some(container)
-    } else {
-        context.ParentElement(&container)
-    }) else {
-        return context.Body();
-    };
-    if context.IsInUserAgentShadowRoot(&target) {
-        context.OwnerShadowHost(&target)
-    } else {
-        Some(target)
+
+    /// A DOM command bypasses the menu's selection focus check.
+    pub fn ClipboardEventTargetForCommand(
+        &self,
+        source: EditorCommandSource,
+    ) -> Option<EventTargetRef> {
+        self.ResolveClipboardEventTarget(match source {
+            EditorCommandSource::kDom => ClipboardFocus::Known(true),
+            EditorCommandSource::kMenuOrKeyBinding => ClipboardFocus::FromSelection,
+        })
+    }
+
+    fn ResolveClipboardEventTarget(&self, focus: ClipboardFocus) -> Option<EventTargetRef> {
+        let target = self.WithCommandSelection(|ctx, selection, focused| {
+            let has_focus = match focus {
+                ClipboardFocus::Known(value) => value,
+                ClipboardFocus::FromSelection => ctx.SelectionHasFocus(selection, focused),
+            };
+            ctx.FindEventTargetForClipboardEvent(selection, focused, has_focus)
+        })??;
+        self.KeyboardTargets().ResolveTarget(target)
     }
 }

@@ -33,16 +33,16 @@ pub trait SelectionStartNode {
     fn CanStartSelectionOverride(&self) -> dom::persistent_document::CanStartSelectionOverride;
     fn LockedAncestorPreventingPaint(&self) -> bool;
     fn IsEditable(&self) -> bool;
-    /// The node is an HTMLAnchorElementBase (<a>, <area>) whose IsLink() is
-    /// set: html_anchor_element.cc:295-299 overrides CanStartSelection.
-    fn IsLinkAnchorElement(&self) -> bool;
     fn LayoutSelectionStyle(&self) -> Option<(style_values::EUserSelect, style_values::EUserDrag)>;
-    fn FlatTreeParentForSelection(&self) -> Option<Box<dyn SelectionStartNode + '_>>;
+    /// Advance in the same borrowed tree. Only the node and layout handle change.
+    fn FlatTreeParentForSelection(&self) -> Option<Self>
+    where
+        Self: Sized;
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelectionStartNeedsLayoutTreeUpdate;
 pub fn CanStartSelection(
-    node: &dyn SelectionStartNode,
+    node: &impl SelectionStartNode,
 ) -> Result<bool, SelectionStartNeedsLayoutTreeUpdate> {
     use dom::persistent_document::CanStartSelectionOverride as O;
     match node.CanStartSelectionOverride() {
@@ -56,24 +56,37 @@ pub fn CanStartSelection(
     Ok(CanStartSelectionAfterLayoutTreeUpdate(node))
 }
 /// The caller has completed Node::CanStartSelection's synchronous locked
-/// ancestor style-tree barrier. This is also the continuation of the ordinary
-/// entry above; selection policy remains in one source implementation.
-pub fn CanStartSelectionAfterLayoutTreeUpdate(node: &dyn SelectionStartNode) -> bool {
+/// ancestor style-tree barrier. Walk up without boxing or recursing per node.
+pub fn CanStartSelectionAfterLayoutTreeUpdate(node: &impl SelectionStartNode) -> bool {
+    let mut parent = None;
+    loop {
+        let current = parent.as_ref().unwrap_or(node);
+        if let Some(answer) = SelectionDecision(current) {
+            return answer;
+        }
+        let Some(next) = current.FlatTreeParentForSelection() else {
+            return true;
+        };
+        parent = Some(next);
+    }
+}
+
+fn SelectionDecision(node: &dyn SelectionStartNode) -> Option<bool> {
     // The element overrides run first: Node::CanStartSelection's recursion
     // calls the parent's virtual CanStartSelection (node.cc:2038-2063), so a text
     // node inside a link or <button> ends at that element's override.
     use dom::persistent_document::CanStartSelectionOverride as O;
     match node.CanStartSelectionOverride() {
-        O::Never => return false,
-        O::LinkEditable => return node.IsEditable(),
+        O::Never => return Some(false),
+        O::LinkEditable => return Some(node.IsEditable()),
         O::Node => {}
     }
     if node.IsEditable() {
-        return true;
+        return Some(true);
     }
     if let Some((user_select, user_drag)) = node.LayoutSelectionStyle() {
         if user_select == style_values::EUserSelect::kNone {
-            return false;
+            return Some(false);
         }
         if user_drag != style_values::EUserDrag::kElement
             && matches!(
@@ -81,9 +94,75 @@ pub fn CanStartSelectionAfterLayoutTreeUpdate(node: &dyn SelectionStartNode) -> 
                 style_values::EUserSelect::kText | style_values::EUserSelect::kAll
             )
         {
-            return true;
+            return Some(true);
         }
     }
-    node.FlatTreeParentForSelection()
-        .is_none_or(|parent| CanStartSelectionAfterLayoutTreeUpdate(parent.as_ref()))
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dom::persistent_document::CanStartSelectionOverride as Override;
+
+    struct Node {
+        depth: usize,
+        locked: bool,
+    }
+    impl SelectionStartNode for Node {
+        fn CanStartSelectionOverride(&self) -> Override {
+            if self.depth == 0 {
+                Override::Never
+            } else {
+                Override::Node
+            }
+        }
+        fn LockedAncestorPreventingPaint(&self) -> bool {
+            self.locked
+        }
+        fn IsEditable(&self) -> bool {
+            false
+        }
+        fn LayoutSelectionStyle(
+            &self,
+        ) -> Option<(style_values::EUserSelect, style_values::EUserDrag)> {
+            None
+        }
+        fn FlatTreeParentForSelection(&self) -> Option<Self> {
+            Some(Self {
+                depth: self.depth.checked_sub(1)?,
+                locked: false,
+            })
+        }
+    }
+
+    #[test]
+    fn selection_start_walk_reaches_a_deep_ancestor_override() {
+        assert_eq!(
+            CanStartSelection(&Node {
+                depth: 65536,
+                locked: false
+            }),
+            Ok(false)
+        );
+    }
+    #[test]
+    fn selection_start_respects_override_before_the_layout_barrier() {
+        let locked = Node {
+            depth: 2,
+            locked: true,
+        };
+        assert_eq!(
+            CanStartSelection(&locked),
+            Err(SelectionStartNeedsLayoutTreeUpdate)
+        );
+        assert!(!CanStartSelectionAfterLayoutTreeUpdate(&locked));
+        assert_eq!(
+            CanStartSelection(&Node {
+                depth: 0,
+                locked: true
+            }),
+            Ok(false)
+        );
+    }
 }

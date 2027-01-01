@@ -3,13 +3,10 @@ use super::StyleCommandContext;
 use cssom::editing_style::{
     ApplyStyleOperation as Op, ApplyStyleResult as Out, EditingStylePropertyValue,
 };
-use interaction_editing_core::core::editing::{
-    commands::{
-        editor_command_table::{EditingTriState as T, StateFunction as S, ValueFunction as L},
-        local_editor_commands::editor_command_queries::CommandQuery,
-        paragraph_editing_context::{EditResult, EditingAborted},
-    },
-    local_frame_selection::{CompositionTextQuery as Q, CompositionTextResult as R},
+use interaction_editing_core::core::editing::commands::{
+    command::{EditingCommandType as C, EditingTriState as T},
+    local_editor_commands::editor_command_queries::CommandQuery,
+    paragraph_editing_context::{EditResult, EditingAborted},
 };
 use style_values::{CSSPropertyID as P, CSSValueID as V};
 
@@ -58,7 +55,11 @@ impl StyleCommandContext<'_> {
         })
     }
     fn IsBlock(&self, node: u64) -> bool {
-        matches!(self.dispatch.FrameSelection().CompositionText(Q::StructuralNode(node)), Some(R::StructuralNode(facts)) if facts.block)
+        let frame = self.dispatch.FrameSelection();
+        frame
+            .SelectionView()
+            .WithEditingPositions(frame.DocumentOwner(), |ctx| ctx.IsEnclosingBlock(&node))
+            .unwrap_or(false)
     }
     fn Present(&self, node: u64, property: P, value: V, typing: bool) -> EditResult<bool> {
         let Out::Declaration(declaration) = self.Apply(Op::Create {
@@ -208,19 +209,19 @@ fn TextDirection(
     }
     Ok((found, false))
 }
-pub(super) fn State(c: &StyleCommandContext<'_>, state: S) -> EditResult<T> {
-    let (property, value) = match state {
-        S::StyleCommands_StateBold => (P::kFontWeight, V::kBold),
-        S::StyleCommands_StateItalic => (P::kFontStyle, V::kItalic),
-        S::StyleCommands_StateSubscript => (P::kVerticalAlign, V::kSub),
-        S::StyleCommands_StateSuperscript => (P::kVerticalAlign, V::kSuper),
-        S::StyleCommands_StateUnderline => (P::kWebkitTextDecorationsInEffect, V::kUnderline),
-        S::StyleCommands_StateStrikethrough => (P::kWebkitTextDecorationsInEffect, V::kLineThrough),
-        S::StateJustifyCenter => (P::kTextAlign, V::kCenter),
-        S::StateJustifyFull => (P::kTextAlign, V::kJustify),
-        S::StateJustifyLeft => (P::kTextAlign, V::kLeft),
-        S::StateJustifyRight => (P::kTextAlign, V::kRight),
-        S::StyleCommands_StateStyleWithCss => {
+pub(super) fn State(c: &StyleCommandContext<'_>) -> EditResult<T> {
+    let (property, value) = match c.Command() {
+        C::Bold | C::ToggleBold => (P::kFontWeight, V::kBold),
+        C::Italic | C::ToggleItalic => (P::kFontStyle, V::kItalic),
+        C::Subscript => (P::kVerticalAlign, V::kSub),
+        C::Superscript => (P::kVerticalAlign, V::kSuper),
+        C::ToggleUnderline | C::Underline => (P::kWebkitTextDecorationsInEffect, V::kUnderline),
+        C::Strikethrough => (P::kWebkitTextDecorationsInEffect, V::kLineThrough),
+        C::JustifyCenter => (P::kTextAlign, V::kCenter),
+        C::JustifyFull => (P::kTextAlign, V::kJustify),
+        C::JustifyLeft => (P::kTextAlign, V::kLeft),
+        C::JustifyRight => (P::kTextAlign, V::kRight),
+        C::StyleWithCss => {
             return Ok(
                 if !CommandQuery(c.dispatch).HasActiveEditContext() && c.ShouldStyleWithCss() {
                     T::kTrue
@@ -229,16 +230,12 @@ pub(super) fn State(c: &StyleCommandContext<'_>, state: S) -> EditResult<T> {
                 },
             );
         }
-        S::StyleCommands_StateTextWritingDirectionLeftToRight
-        | S::StyleCommands_StateTextWritingDirectionNatural
-        | S::StyleCommands_StateTextWritingDirectionRightToLeft => {
-            let desired = match state {
-                S::StyleCommands_StateTextWritingDirectionLeftToRight => {
-                    Some(foundation::TextDirection::kLtr)
-                }
-                S::StyleCommands_StateTextWritingDirectionRightToLeft => {
-                    Some(foundation::TextDirection::kRtl)
-                }
+        C::MakeTextWritingDirectionLeftToRight
+        | C::MakeTextWritingDirectionNatural
+        | C::MakeTextWritingDirectionRightToLeft => {
+            let desired = match c.Command() {
+                C::MakeTextWritingDirectionLeftToRight => Some(foundation::TextDirection::kLtr),
+                C::MakeTextWritingDirectionRightToLeft => Some(foundation::TextDirection::kRtl),
                 _ => None,
             };
             return if CommandQuery(c.dispatch).HasActiveEditContext() {
@@ -258,14 +255,22 @@ pub(super) fn State(c: &StyleCommandContext<'_>, state: S) -> EditResult<T> {
     StateStyle(c, property, value)
 }
 
-pub(super) fn Value(c: &StyleCommandContext<'_>, value: L) -> EditResult<String> {
-    let property = match value {
-        L::StyleCommands_ValueBackColor => P::kBackgroundColor,
-        L::StyleCommands_ValueForeColor => P::kColor,
-        L::StyleCommands_ValueFontName => P::kFontFamily,
-        L::StyleCommands_ValueFontSize => P::kFontSize,
-        L::StyleCommands_ValueFontSizeDelta => P::kInternalFontSizeDelta,
-        L::ValueJustifyOrStateOrNull => P::kTextAlign,
+pub(super) fn Value(c: &StyleCommandContext<'_>) -> EditResult<String> {
+    let property = match c.Command() {
+        C::BackColor => P::kBackgroundColor,
+        C::ForeColor => P::kColor,
+        C::FontName => P::kFontFamily,
+        C::FontSize => P::kFontSize,
+        C::FontSizeDelta => P::kInternalFontSizeDelta,
+        C::AlignJustified
+        | C::AlignLeft
+        | C::AlignRight
+        | C::JustifyCenter
+        | C::JustifyFull
+        | C::JustifyLeft
+        | C::JustifyNone
+        | C::JustifyRight
+        | C::AlignCenter => P::kTextAlign,
         _ => return Err(EditingAborted),
     };
     if CommandQuery(c.dispatch).HasActiveEditContext() {

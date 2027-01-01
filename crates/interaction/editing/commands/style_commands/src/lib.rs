@@ -6,9 +6,7 @@ mod execute;
 mod query;
 
 use interaction_editing_core::core::editing::{
-    commands::editor_command_table::{
-        EditingCommandType, EditingTriState, EditorCommandSource, EditorInternalCommand,
-    },
+    commands::command::{EditingCommandType, EditingTriState, EditorCommandSource},
     editing_event_dispatch::{EditingEventDispatch, EditorCommandError},
     editing_owners::InteractionDocument,
 };
@@ -16,24 +14,24 @@ use interaction_editing_core::core::editing::{
 /// One resolved command. The view borrows the frame only for this call.
 pub struct StyleCommandContext<'a> {
     pub source: EditorCommandSource,
-    descriptor: &'static EditorInternalCommand,
+    command: EditingCommandType,
     dispatch: &'a dyn EditingEventDispatch,
 }
 
 impl<'a> StyleCommandContext<'a> {
     pub fn new(
         dispatch: &'a dyn EditingEventDispatch,
-        descriptor: &'static EditorInternalCommand,
+        command: EditingCommandType,
         source: EditorCommandSource,
     ) -> Self {
         Self {
             source,
-            descriptor,
+            command,
             dispatch,
         }
     }
     pub fn Command(&self) -> EditingCommandType {
-        self.descriptor.command_type
+        self.command
     }
     pub fn Document(&self) -> &InteractionDocument {
         self.dispatch.Document()
@@ -56,10 +54,10 @@ pub struct StyleCommandEngine;
 
 impl IStyleCommandEngine for StyleCommandEngine {
     fn State(&self, ctx: &StyleCommandContext<'_>) -> Result<EditingTriState, EditorCommandError> {
-        query::State(ctx, ctx.descriptor.state).map_err(EditorCommandError::Aborted)
+        query::State(ctx).map_err(EditorCommandError::Aborted)
     }
     fn Value(&self, ctx: &StyleCommandContext<'_>) -> Result<String, EditorCommandError> {
-        query::Value(ctx, ctx.descriptor.value).map_err(EditorCommandError::Aborted)
+        query::Value(ctx).map_err(EditorCommandError::Aborted)
     }
     fn Execute(
         &self,

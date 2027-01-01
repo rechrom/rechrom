@@ -15,9 +15,9 @@ use std::rc::Rc;
 use crate::core::editing::editing_owners::InteractionDocument;
 use crate::core::editing::editing_position_context::{
     BeginDisplayLockForcedSelectionForFocus, CaretBoundsForSelectionForFocus,
-    CaretSelectionForContentsHit, CompositionTextQuery, CompositionTextResult,
+    CaretSelectionForContentsHit,
     CreateVisibleDOMSelectionForFocus, CurrentDOMSelectionForFocus,
-    EndDisplayLockForcedSelectionForFocus, QueryCompositionText,
+    EndDisplayLockForcedSelectionForFocus, EditingPositionContext,
     VisibleDOMSelectionRootEditableElementForFocus,
 };
 use crate::core::editing::editing_behavior::InteractionTextSettings;
@@ -39,6 +39,7 @@ use layout::values::{DOMSelection, SelectionState};
 /// is a property of each live read, independent of the installed traversal.
 pub struct FrameSelectionView {
     pub host: FrameHostBinding,
+    pub modifier: Rc<dyn super::selection_modifier::ISelectionModifierEngine>,
     pub traversal: Option<Rc<HitTestEngines>>,
 }
 
@@ -230,12 +231,39 @@ impl FrameSelectionView {
         })
     }
 
-    /// The composition, IME and selection geometry queries over the updated
-    /// layout (input_method_controller.cc, frame_selection.cc).
-    pub fn CompositionText(&self, query: CompositionTextQuery) -> Option<CompositionTextResult> {
+    /// Lend the current document and its resident positions for one computation.
+    /// Layout can replace the document. Only the original owner may publish results.
+    pub fn WithEditingPositions<T>(
+        &self,
+        document: &InteractionDocument,
+        read: impl FnOnce(&EditingPositionContext<'_>) -> T,
+    ) -> Option<T> {
+        // Keep lifecycle preparation and the host callback shared across the
+        // different result types. The visitor runs at most once, synchronously.
+        let mut read = Some(read);
+        let mut result = None;
+        self.VisitEditingPositions(document, &mut |positions| {
+            if let Some(read) = read.take() {
+                result = Some(read(positions));
+            }
+        });
+        result
+    }
+
+    fn VisitEditingPositions(
+        &self,
+        document: &InteractionDocument,
+        visit: &mut dyn FnMut(&EditingPositionContext<'_>),
+    ) {
         self.ReadAfterLayout(|view| {
-            QueryCompositionText(view.dom.GetDocument(), view.LayoutOutput()?, query)
-        })
+            if !Rc::ptr_eq(view.document, document) {
+                return None;
+            }
+            let dom = view.dom.GetDocument();
+            let _lifecycle = dom.Lifecycle().DisallowTransition();
+            let positions = EditingPositionContext::ForLayout(dom, view.LayoutOutput()?);
+            Some(visit(&positions))
+        });
     }
 
     /// Node::GetLayoutObject() is not null.

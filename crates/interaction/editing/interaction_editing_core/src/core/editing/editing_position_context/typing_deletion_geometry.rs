@@ -1,61 +1,13 @@
-//! Read-only stages of TypingCommand deletion borrow the current resident
-//! geometry for one query. Original modifier state survives as an opaque source
-//! owner; it contains positions, never Document/Layout borrows or copied trees.
-use text_break::word_break_iterator::TextBreakLocale;
+//! Read-only geometry for one synchronous typing deletion query.
+//! Source typing_command.cc:179-193,931-1067,1124-1223.
 use super::*;
+use crate::core::editing::selection_modifier::{ISelectionModifierEngine, SelectionMove, SelectionMovement, SelectionModifyAlteration, ModifyDirection};
 use crate::core::editing::{
-    commands::{
-        typing_command::TypingSelection,
-        typing_deletion::{
-            self as source, BackwardDeletionGeometry, DeletionGeometryAction,
-        },
-    },
-    editing_behavior::EditingBehaviorType,
-    frame_selection::SelectionValue,
-    text_granularity::TextGranularity,
-    visible_selection::VisibleSelection,
+    editing_owners::ImeTypingSelection as Selection, visible_selection::VisibleSelection,
 };
 
-pub enum TypingDeletionGeometryQuery {
-    BeginBackward {
-        ending: DOMSelection,
-        directional: bool,
-        granularity: TextGranularity,
-        kill_ring: bool,
-    },
-    NeedsEmptyRoot(BackwardDeletionGeometry<u64>),
-    FinishBackward {
-        geometry: BackwardDeletionGeometry<u64>,
-        ending: DOMSelection,
-        starting: DOMSelection,
-        granularity: TextGranularity,
-    },
-    Forward {
-        ending: DOMSelection,
-        starting: DOMSelection,
-        directional: bool,
-        granularity: TextGranularity,
-        kill_ring: bool,
-    },
-}
-pub enum TypingDeletionGeometryResult {
-    Backward(BackwardDeletionGeometry<u64>),
-    NeedsEmptyRoot(bool),
-    Action(DeletionGeometryAction<DOMSelection>),
-}
-#[derive(Clone, PartialEq)]
-pub(crate) struct Selection(DOMSelection);
-impl TypingSelection for Selection {
-    fn IsCaret(&self) -> bool {
-        self.0.anchor == self.0.focus
-    }
-}
-impl SelectionValue for Selection {
-    fn IsNone(&self) -> bool {
-        self.0.anchor.node_id.is_none()
-    }
-}
-pub(crate) struct Geometry<'a> {
+pub struct Geometry<'a> {
+    modifier: &'a dyn ISelectionModifierEngine,
     flat: EditingPositionContext<'a>,
     dom: EditingPositionContext<'a>,
 }
@@ -75,16 +27,38 @@ fn Raw(selection: DOMSelection) -> VisibleSelection<u64> {
     }
 }
 impl<'a> Geometry<'a> {
-    pub(crate) fn Geometry(&self) -> &EditingPositionContext<'a> {
+    pub(crate) fn new(flat: EditingPositionContext<'a>, modifier: &'a dyn ISelectionModifierEngine) -> Self {
+        Self {
+            modifier,
+            flat,
+            dom: flat.Dom(),
+        }
+    }
+
+    pub fn Extend(
+        &self,
+        state: &mut SelectionMovement,
+        direction: ModifyDirection,
+        granularity: crate::core::editing::text_granularity::TextGranularity,
+    ) {
+        self.modifier.Modify(
+            &self.flat,
+            state,
+            SelectionModifyAlteration::Extend,
+            SelectionMove::Step { direction, granularity },
+        );
+    }
+
+    pub fn Geometry(&self) -> &EditingPositionContext<'a> {
         &self.flat
     }
-    pub(crate) fn DOMGeometry(&self) -> &EditingPositionContext<'a> {
+    pub fn DOMGeometry(&self) -> &EditingPositionContext<'a> {
         &self.dom
     }
-    pub(crate) fn RawDOMSelection(&self, selection: &Selection) -> VisibleSelection<u64> {
+    pub fn RawDOMSelection(&self, selection: &Selection) -> VisibleSelection<u64> {
         Raw(selection.0)
     }
-    pub(crate) fn ConvertRawDOMSelectionToFlat(&self, selection: &Selection) -> VisibleSelection<u64> {
+    pub fn ConvertRawDOMSelectionToFlat(&self, selection: &Selection) -> VisibleSelection<u64> {
         let (anchor, focus, affinity) = selection_geometry::FlatSelection(&self.flat, selection.0);
         VisibleSelection {
             anchor,
@@ -92,7 +66,7 @@ impl<'a> Geometry<'a> {
             affinity,
         }
     }
-    pub(crate) fn ComputeVisibleDOMSelection(&self, selection: &Selection) -> VisibleSelection<u64> {
+    pub fn ComputeVisibleDOMSelection(&self, selection: &Selection) -> VisibleSelection<u64> {
         CreateVisibleDOMSelectionForFocus(
             self.dom.document,
             self.dom.layout.expect("resident deletion geometry"),
@@ -101,19 +75,19 @@ impl<'a> Geometry<'a> {
         .map(Raw)
         .unwrap_or_default()
     }
-    pub(crate) fn BuildDOMSelection(&self, selection: &VisibleSelection<u64>) -> Selection {
+    pub fn BuildDOMSelection(&self, selection: &VisibleSelection<u64>) -> Selection {
         Selection(
             NativeDOMSelection(&selection.anchor, &selection.focus, selection.affinity)
                 .expect("nonnull source deletion selection"),
         )
     }
-    pub(crate) fn EnclosingTableCell(&self, position: &Position<u64>) -> Option<u64> {
+    pub fn EnclosingTableCell(&self, position: &Position<u64>) -> Option<u64> {
         EditingPositionContext::EnclosingTableCell(&self.dom, position)
     }
-    pub(crate) fn TableElementJustBefore(&self, position: &VisiblePosition<u64>) -> Option<u64> {
+    pub fn TableElementJustBefore(&self, position: &VisiblePosition<u64>) -> Option<u64> {
         EditingPositionContext::TableElementJustBefore(&self.dom, position)
     }
-    pub(crate) fn TableElementJustAfter(&self, position: &VisiblePosition<u64>) -> Option<u64> {
+    pub fn TableElementJustAfter(&self, position: &VisiblePosition<u64>) -> Option<u64> {
         let downstream = visible_units::MostForwardCaretPosition(
             &self.dom,
             position.DeepEquivalent(),
@@ -125,101 +99,28 @@ impl<'a> Geometry<'a> {
             && downstream.AtFirstEditingPositionForNode(&self.dom))
         .then_some(node)
     }
-    pub(crate) fn CaretMinOffset(&self, node: &u64) -> usize {
+    pub fn CaretMinOffset(&self, node: &u64) -> usize {
         self.dom
             .Layout(node)
             .and_then(|node| node.EditingTextFacts(0, false))
             .map_or(0, |facts| facts.caret_min_offset)
     }
-    pub(crate) fn AfterBlockIfBeforeAnonymousPlaceholder(
-        &self,
-        position: &Position<u64>,
-    ) -> Option<Position<u64>> {
-        source::AfterBlockIfBeforeAnonymousPlaceholder(&self.dom, position)
-    }
+}
+#[derive(Clone, Copy, Debug)]
+pub struct AnonymousPlaceholderFacts<N> {
+    pub is_br: bool,
+    pub has_layout_sibling: bool,
+    pub parent_is_anonymous: bool,
+    pub previous_parent_non_pseudo_node: Option<N>,
 }
 impl EditingPositionContext<'_> {
-    pub(crate) fn AnonymousPlaceholderFacts(
-        &self,
-        node: &u64,
-    ) -> Option<source::AnonymousPlaceholderFacts<u64>> {
+    pub fn AnonymousPlaceholderFacts(&self, node: &u64) -> Option<AnonymousPlaceholderFacts<u64>> {
         let facts = self.Layout(node)?.EditingAnonymousPlaceholderFacts();
-        Some(source::AnonymousPlaceholderFacts {
+        Some(AnonymousPlaceholderFacts {
             is_br: facts.is_br,
             has_layout_sibling: facts.has_layout_sibling,
             parent_is_anonymous: facts.parent_is_anonymous,
             previous_parent_non_pseudo_node: facts.previous_parent_non_pseudo_node,
         })
-    }
-}
-fn Action(action: DeletionGeometryAction<Selection>) -> DeletionGeometryAction<DOMSelection> {
-    match action {
-        DeletionGeometryAction::None => DeletionGeometryAction::None,
-        DeletionGeometryAction::Select(selection) => DeletionGeometryAction::Select(selection.0),
-        DeletionGeometryAction::Delete {
-            selection,
-            after_undo,
-        } => DeletionGeometryAction::Delete {
-            selection: selection.0,
-            after_undo: after_undo.0,
-        },
-    }
-}
-pub fn Query(
-    document: &Document,
-    layout: LayoutOutput<'_>,
-    locale: &TextBreakLocale,
-    behavior: EditingBehaviorType,
-    query: TypingDeletionGeometryQuery,
-) -> TypingDeletionGeometryResult {
-    let flat = EditingPositionContext::NewForSelectionModifier(document, layout, locale, behavior);
-    let ctx = Geometry {
-        flat,
-        dom: flat.Dom(),
-    };
-    match query {
-        TypingDeletionGeometryQuery::BeginBackward {
-            ending,
-            directional,
-            granularity,
-            kill_ring,
-        } => TypingDeletionGeometryResult::Backward(source::BeginBackwardDeletionGeometry(
-            &ctx,
-            &Selection(ending),
-            directional,
-            granularity,
-            kill_ring,
-        )),
-        TypingDeletionGeometryQuery::NeedsEmptyRoot(geometry) => {
-            TypingDeletionGeometryResult::NeedsEmptyRoot(source::BackwardDeletionNeedsEmptyRoot(
-                &ctx, &geometry,
-            ))
-        }
-        TypingDeletionGeometryQuery::FinishBackward {
-            geometry,
-            ending,
-            starting,
-            granularity,
-        } => TypingDeletionGeometryResult::Action(Action(source::FinishBackwardDeletionGeometry(
-            &ctx,
-            geometry,
-            &Selection(ending),
-            &Selection(starting),
-            granularity,
-        ))),
-        TypingDeletionGeometryQuery::Forward {
-            ending,
-            starting,
-            directional,
-            granularity,
-            kill_ring,
-        } => TypingDeletionGeometryResult::Action(Action(source::ForwardDeletionGeometry(
-            &ctx,
-            &Selection(ending),
-            &Selection(starting),
-            directional,
-            granularity,
-            kill_ring,
-        ))),
     }
 }

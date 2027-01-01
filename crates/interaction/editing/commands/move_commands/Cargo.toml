@@ -6,3 +6,4 @@ publish = false
 
 [dependencies]
 interaction_editing_core = { path = "../../interaction_editing_core" }
+interaction_scrolling = { path = "../../../interaction_scrolling" }

@@ -23,7 +23,7 @@ pub trait TextSegmentFinder {
 pub fn FindBoundary(
     context: &EditingPositionContext<'_>,
     position: &Position<u64>,
-    finder: &mut impl TextSegmentFinder,
+    finder: &mut dyn TextSegmentFinder,
     backward: bool,
 ) -> Position<u64> {
     assert!(!position.IsNull());

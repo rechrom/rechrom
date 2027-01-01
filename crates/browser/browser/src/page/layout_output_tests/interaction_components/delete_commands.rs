@@ -29,12 +29,15 @@ fn deletion_injection_respects_source_range_cancellation_and_refusal() {
         let commands = EditorCommandEngine::new(
             Box::new(crate::ClipboardCommandEngine),
             Box::new(crate::StyleCommandEngine),
+            Box::new(crate::BlockFormattingEngine),
             Box::new(crate::ListCommandEngine),
             Box::new(crate::FormatCommandEngine),
             Box::new(crate::FragmentCommandEngine),
             Box::new(crate::MoveCommandEngine),
             Box::new(crate::SelectionCommandEngine),
             Box::new(Deletes(trace.clone())),
+            Box::new(crate::TypingCommandEngine),
+            Box::new(crate::HistoryCommandEngine::default()),
         );
         with_rich_commands(commands, |page| {
             eval(
@@ -114,10 +117,10 @@ fn binding_deletes_at_the_live_caret_after_beforeinput() {
 }
 
 #[derive(Default)]
-struct Ring {
+pub(super) struct Ring {
     reads: Cell<usize>,
     commits: Cell<usize>,
-    appended: RefCell<Vec<String>>,
+    pub(super) appended: RefCell<Vec<String>>,
 }
 impl KillRingPlatform for Ring {
     fn Append(&self, text: &foundation::String) -> Result<(), RingError> {

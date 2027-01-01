@@ -1,6 +1,6 @@
-//! Fragment parsing belongs to the selected InsertCommands implementation.
+//! InsertCommands selects the operation. Only HTML needs the installed importer.
 use super::{
-    editor_commands::{eval, send_value, with_rich_commands},
+    editor_commands::{eval, send_value, with_rich_commands, with_rich_import},
     *,
 };
 use crate::{
@@ -28,12 +28,15 @@ fn fragment_child_receives_converted_values_and_can_decline_without_native_inser
         let commands = EditorCommandEngine::new(
             Box::new(crate::ClipboardCommandEngine),
             Box::new(crate::StyleCommandEngine),
+            Box::new(crate::BlockFormattingEngine),
             Box::new(crate::ListCommandEngine),
             Box::new(crate::FormatCommandEngine),
             Box::new(Replacement(trace.clone())),
             Box::new(crate::MoveCommandEngine),
             Box::new(crate::SelectionCommandEngine),
             Box::new(crate::DeleteCommandEngine),
+            Box::new(crate::TypingCommandEngine),
+            Box::new(crate::HistoryCommandEngine::default()),
         );
         with_rich_commands(commands, |page| {
             eval(page, "window.before = field.innerHTML;
@@ -87,5 +90,43 @@ fn input_inserts_fragment_text_without_markup() {
                 check(control.value === 'plain', 'input ' + control.value);",
             );
         });
+    });
+}
+
+struct Importer(Rc<RefCell<Vec<String>>>);
+impl crate::IMarkupImportEngine for Importer {
+    fn Import(&self, ctx: &crate::MarkupImportContext<'_>) -> crate::MarkupImportResult {
+        assert!(matches!(ctx.source, crate::MarkupSource::InsertHTML));
+        let input = String::from_utf16(ctx.markup).unwrap();
+        let decline = input == "decline";
+        self.0.borrow_mut().push(input);
+        if decline {
+            return Ok(None);
+        }
+        crate::MarkupImportEngine.Import(ctx)
+    }
+}
+
+#[test]
+fn html_uses_the_installed_importer_before_mutation_and_undo() {
+    crate::test_thread::run(|| {
+        let inputs = Rc::new(RefCell::new(Vec::new()));
+        with_rich_import(
+            EditorCommandEngine::default(),
+            Box::new(Importer(inputs.clone())),
+            |page| {
+                eval(
+                    page,
+                    "window.before = field.innerHTML;
+                    check(!document.execCommand('insertHTML', false, 'decline'), 'declined');
+                    check(field.innerHTML === before, 'no fallback');
+                    check(document.execCommand('insertHTML', false, '<b>中🙂</b>'), 'insert');
+                    check(field.querySelector('b').textContent === '中🙂', 'parsed');
+                    check(document.execCommand('undo') && field.innerHTML === before, 'undo');",
+                );
+                assert_eq!(inputs.take(), ["decline", "<b>中🙂</b>"]);
+            },
+        );
+        assert_eq!(Rc::strong_count(&inputs), 1);
     });
 }

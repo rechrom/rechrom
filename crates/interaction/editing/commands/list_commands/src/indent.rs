@@ -7,11 +7,11 @@ use super::insert::{
 use dom::DOMRangeHandle;
 use interaction_editing_core::core::editing::commands::structural_editing_context::StructuralCommand;
 use interaction_editing_core::core::editing::commands::{
-    apply_block_element_command, composite_edit_command,
-    paragraph_cloning::{self, AtEdge, Contains},
+    block_formatting::{BlockElementFormatter, BlockFormattingContext, IBlockFormattingEngine},
+    composite_edit_command,
     paragraph_editing_context::{EditResult, EditingAborted, MovingParagraphHost, ParagraphEdit},
     paragraph_iteration::EnclosingTableCell,
-    structural_editing_context::StructuralPositionQuery as Q,
+    structural_editing_context::Contains,
 };
 use interaction_editing_core::core::editing::position::Position;
 use interaction_editing_core::core::editing::position::{PositionDOM as _, PositionTree as _};
@@ -21,15 +21,16 @@ pub enum IndentType {
     Indent,
     Outdent,
 }
-pub struct IndentOutdentCommand {
+pub struct IndentOutdentCommand<'a> {
+    blocks: &'a dyn IBlockFormattingEngine,
     action: IndentType,
 }
 
 struct IndentFormatter<'a, 'b, 'c, 'd> {
-    command: &'a IndentOutdentCommand,
+    action: IndentType,
     host: &'a MovingParagraphHost<'b, 'c, 'd>,
 }
-impl apply_block_element_command::BlockElementFormatter for IndentFormatter<'_, '_, '_, '_> {
+impl BlockElementFormatter for IndentFormatter<'_, '_, '_, '_> {
     fn CreateBlockElement(&self, c: &StructuralCommand) -> EditResult<u64> {
         IndentOutdentCommand::CreateBlockElement(c)
     }
@@ -38,11 +39,12 @@ impl apply_block_element_command::BlockElementFormatter for IndentFormatter<'_, 
         c: &StructuralCommand,
         start: &Position<u64>,
         end: &Position<u64>,
+        walk: &dyn Fn() -> EditResult,
     ) -> EditResult {
-        if self.command.action == IndentType::Outdent {
+        if self.action == IndentType::Outdent {
             IndentOutdentCommand::OutdentRegion(c, self.host, start, end)
         } else {
-            apply_block_element_command::FormatSelection(c, self, start, end)
+            walk()
         }
     }
     fn FormatRange(
@@ -62,12 +64,12 @@ impl apply_block_element_command::BlockElementFormatter for IndentFormatter<'_, 
         }
     }
 }
-impl IndentOutdentCommand {
-    pub fn new(action: IndentType) -> Self {
-        Self { action }
+impl<'a> IndentOutdentCommand<'a> {
+    pub fn new(action: IndentType, blocks: &'a dyn IBlockFormattingEngine) -> Self {
+        Self { action, blocks }
     }
 }
-impl ParagraphEdit for IndentOutdentCommand {
+impl ParagraphEdit for IndentOutdentCommand<'_> {
     fn PreservesTypingStyle(&self) -> bool {
         true
     }
@@ -78,19 +80,18 @@ impl ParagraphEdit for IndentOutdentCommand {
         start: Position<u64>,
         end: Position<u64>,
     ) -> EditResult {
-        let c = host.Context();
-        apply_block_element_command::ApplyBlockElement(
-            c,
-            &IndentFormatter {
-                command: self,
+        self.blocks.Apply(BlockFormattingContext {
+            command: host.Context(),
+            formatter: &IndentFormatter {
+                action: self.action,
                 host,
             },
             start,
             end,
-        )
+        })
     }
 }
-impl IndentOutdentCommand {
+impl IndentOutdentCommand<'_> {
     /// indent_outdent_command.cc:486-575. An entire list child may move in one
     /// command, so disconnected next-paragraph anchors are recovered from the
     /// command's ending selection before advancing.
@@ -100,15 +101,15 @@ impl IndentOutdentCommand {
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> EditResult {
-        let mut current = c.QueryPosition(start, Q::ParagraphEnd);
-        let last = c.QueryPosition(end, Q::ParagraphEnd);
+        let mut current = c.EndOfParagraph(start);
+        let last = c.EndOfParagraph(end);
         if current == last {
             return Self::OutdentParagraph(c, host, start);
         }
         let original_end = c.EndingRange().1;
-        let after = c.QueryPosition(&c.QueryPosition(&last, Q::Next), Q::ParagraphEnd);
+        let after = c.EndOfParagraph(&c.NextPosition(&last));
         while !current.IsNull() && current != after {
-            let mut next = c.QueryPosition(&c.QueryPosition(&current, Q::Next), Q::ParagraphEnd);
+            let mut next = c.EndOfParagraph(&c.NextPosition(&current));
             let caret = if current == last {
                 original_end.clone()
             } else {
@@ -129,13 +130,13 @@ impl IndentOutdentCommand {
                 {
                     c.SetEndingPosition(&Position::LastPositionInNode(c, &child));
                 }
-                let ending = c.QueryPosition(&c.EndingRange().1, Q::Visible);
-                next = c.QueryPosition(&c.QueryPosition(&ending, Q::Next), Q::ParagraphEnd);
+                let ending = c.VisibleDeepEquivalent(&c.EndingRange().1);
+                next = c.EndOfParagraph(&c.NextPosition(&ending));
             }
             if current == next {
                 break;
             }
-            current = c.QueryPosition(&next, Q::Visible);
+            current = c.VisibleDeepEquivalent(&next);
         }
         Ok(())
     }
@@ -177,18 +178,18 @@ impl IndentOutdentCommand {
                 Position::AfterNode(last.ok_or(EditingAborted)?),
             )
         };
-        let from = c.QueryPosition(&from, Q::Visible);
-        let to = c.QueryPosition(&to, Q::Visible);
+        let from = c.VisibleDeepEquivalent(&from);
+        let to = c.VisibleDeepEquivalent(&to);
         if from.IsNull() || to.IsNull() {
             return Err(EditingAborted);
         }
         if !keep {
-            let next = c.QueryPosition(&c.QueryPosition(&to, Q::Next), Q::ParagraphEnd);
+            let next = c.EndOfParagraph(&c.NextPosition(&to));
             if !next.IsNull() {
                 *next_paragraph = Some(c.Track(&next)?);
             }
         }
-        paragraph_cloning::MoveParagraphWithClones(c, &from, &to, new_list, item)?;
+        c.MoveParagraphWithClones(&from, &to, new_list, item)?;
         if !keep && c.IsConnected(&item) {
             c.Remove(item)?;
         }
@@ -230,8 +231,8 @@ impl IndentOutdentCommand {
         let highest_inline =
             HighestEnclosingNodeOfType(c, end, Some(outer), |c, n| c.IsInlineElement(n));
         if let Some(inline) = highest_inline {
-            let next = c.QueryPosition(&c.QueryPosition(end, Q::Next), Q::Forward);
-            if AtEdge(c, &next, Q::ParagraphStart)
+            let next = c.MostForwardCaretPosition(&c.NextPosition(end));
+            if c.IsStartOfParagraph(&next)
                 && next.AnchorNode().is_some_and(|n| Contains(c, inline, *n))
             {
                 let highest_block =
@@ -246,7 +247,7 @@ impl IndentOutdentCommand {
             }
         }
         c.UpdateStyleAndLayout();
-        let mut from = c.QueryPosition(start, Q::Visible);
+        let mut from = c.VisibleDeepEquivalent(start);
         let quote = if let Some(quote) = *target {
             quote
         } else {
@@ -262,12 +263,12 @@ impl IndentOutdentCommand {
             }
             *target = Some(quote);
             c.UpdateStyleAndLayout();
-            from = c.QueryPosition(&Position::AfterNode(quote), Q::Visible);
+            from = c.VisibleDeepEquivalent(&Position::AfterNode(quote));
             quote
         };
-        let end = c.QueryPosition(end, Q::Visible);
+        let end = c.VisibleDeepEquivalent(end);
         if !from.IsNull() && !end.IsNull() {
-            paragraph_cloning::MoveParagraphWithClones(c, &from, &end, quote, outer)?;
+            c.MoveParagraphWithClones(&from, &end, quote, outer)?;
         }
         Ok(())
     }
@@ -278,8 +279,8 @@ impl IndentOutdentCommand {
         host: &MovingParagraphHost<'_, '_, '_>,
         position: &Position<u64>,
     ) -> EditResult {
-        let start = c.QueryPosition(position, Q::ParagraphStart);
-        let end = c.QueryPosition(&start, Q::ParagraphEnd);
+        let start = c.StartOfParagraph(position);
+        let end = c.EndOfParagraph(&start);
         let mut runner = start.AnchorNode().copied();
         let mut enclosing = None;
         while let Some(node) = runner {
@@ -307,13 +308,13 @@ impl IndentOutdentCommand {
             InsertListCommand::new(list_type).Apply(host, selection.0, selection.1)?;
             return Ok(());
         }
-        let first = c.QueryPosition(&Position::FirstPositionInNode(enclosing), Q::Visible);
+        let first = c.VisibleDeepEquivalent(&Position::FirstPositionInNode(enclosing));
         let block_start = if c.NodeFacts(enclosing).inline {
             first
         } else {
-            c.QueryPosition(&first, Q::BlockStart)
+            c.StartOfBlock(&first)
         };
-        let block_end = c.QueryPosition(&Position::LastPositionInNode(c, &enclosing), Q::BlockEnd);
+        let block_end = c.EndOfBlock(&Position::LastPositionInNode(c, &enclosing));
         let tracked_start = c.Track(&start)?;
         let tracked_end = c.Track(&end)?;
         if start == block_start && end == block_end {
@@ -341,7 +342,7 @@ impl IndentOutdentCommand {
             let from = first_child
                 .map(Position::BeforeNode)
                 .unwrap_or_else(|| c.Tracked(&tracked_start));
-            if !AtEdge(c, &from, Q::ParagraphStart) {
+            if !c.IsStartOfParagraph(&from) {
                 let br = c.CreateElement("br")?;
                 composite_edit_command::InsertNodeAt(c, br, &from)?;
             }
@@ -349,7 +350,7 @@ impl IndentOutdentCommand {
             let to = last_child
                 .map(Position::AfterNode)
                 .unwrap_or_else(|| c.Tracked(&tracked_end));
-            if !AtEdge(c, &to, Q::ParagraphEnd) || split_point.is_some_and(|n| c.Tag(n, "br")) {
+            if !c.IsEndOfParagraph(&to) || split_point.is_some_and(|n| c.Tag(n, "br")) {
                 let br = c.CreateElement("br")?;
                 composite_edit_command::InsertNodeAt(c, br, &to)?;
             }
@@ -358,7 +359,7 @@ impl IndentOutdentCommand {
         let mut split = enclosing;
         if let Some(block) = c.EnclosingBlock(&start) {
             if block != enclosing {
-                let previous = c.QueryPosition(&start, Q::PreviousCandidate);
+                let previous = c.PreviousCandidate(&start);
                 let mut previous_node = previous.AnchorNode().copied();
                 let mut previous_quote = None;
                 while let Some(node) = previous_node {
@@ -390,8 +391,8 @@ impl IndentOutdentCommand {
             }
         }
         c.UpdateStyleAndLayout();
-        let from = c.QueryPosition(&c.Tracked(&tracked_start), Q::ParagraphStart);
-        let to = c.QueryPosition(&c.Tracked(&tracked_end), Q::ParagraphEnd);
+        let from = c.StartOfParagraph(&c.Tracked(&tracked_start));
+        let to = c.EndOfParagraph(&c.Tracked(&tracked_end));
         if from.IsNull() || to.IsNull() {
             return Ok(());
         }
@@ -399,6 +400,6 @@ impl IndentOutdentCommand {
         c.InsertBefore(placeholder, split)?;
         c.UpdateStyleAndLayout();
         let destination = Position::BeforeNode(placeholder);
-        composite_edit_command::MoveParagraphs(c, host, &from, &to, &destination, true, None)
+        host.MoveParagraphs(&from, &to, &destination, true, None)
     }
 }

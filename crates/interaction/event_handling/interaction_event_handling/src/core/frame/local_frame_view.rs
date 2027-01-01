@@ -207,7 +207,7 @@ pub trait LocalFramePage {
     /// SpellCheckEnabledByDefault, MiddleClickPasteAllowed).
     fn GetMouseSelectionSettings(
         &self,
-    ) -> interaction_editing::core::editing::frame_mouse_selection::MouseSelectionSettings;
+    ) -> interaction_editing::MouseSelectionSettings;
     /// The ChromeClient effects of the Page's AutoscrollController
     /// (autoscroll_controller.cc: AutoscrollStart / AutoscrollEnd,
     /// SetCursorOverridden, the main frame's selection autoscroll

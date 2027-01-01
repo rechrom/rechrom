@@ -46,11 +46,14 @@ pointer and gesture dispatch can run without selection, editing, focus
 navigation or default actions. Button state, hover and SVG pan stay with
 the mouse manager. Focus navigation runs only when focus is bound.
 
-`ISelectionEngine::BindPointerSelection` lends an `IPointerSelection` for
-one input call. Its native implementation handles text selection, gesture
-selection, selection autoscroll and keyboard context menu placement. A
-frame without this binding still dispatches the event to its DOM target. The
-binding shares the live hit result and the current listener scope.
+`ISelectionEngine::BindPointerSelection` returns a `PointerSelectionBinding`
+for one input call. Its `IPointerSelection` client supplies live frame
+services, drag queries and keyboard context menu placement. Its
+`IPointerSelectionEngine` handles selection across mouse and gesture events.
+A frame without this binding still dispatches the event to its DOM target.
+The manager borrows that same pair when it builds the mouse context.
+Only a new operation asks the parent for another binding. A nested
+listener can therefore dispatch input without replacing the outer pair.
 
 The `event_handling/interaction_event_handling` crate assembles widget input.
 Pass each child through its own interface. The full graph uses the
@@ -110,7 +113,19 @@ two interfaces for the duration of the action.
   initiating origin. A document change invalidates the previous drop target.
 
 External drag events and file input drops work without a native selection
-or editor. Editable text needs both.
+or editor. Editable text needs a bound selection and an installed
+`IDragEditEngine`. DragController selects the drop document and caret,
+prepares the fragment and decides whether to copy or move
+(drag_controller.cc:599–767). The [editor](editing/interaction_editing/src/drag.rs)
+dispatches cancelable `beforeinput` for deletion and insertion. It checks
+the frame and target again after script, including an active EditContext
+(editor.cc:340–412). The [child](editing/drag_editing/src/lib.rs)
+groups both edits for undo and applies the accepted operations to the
+live selection. It borrows the fragment. The input event can retain the
+same transfer used by `beforeinput`. [Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/drop_editing.rs)
+enter through `TargetSystemDrag`. The move test starts a selected-text
+drag with mouse input, returns the host payload to the same document and
+checks that `deleteByDrag` and `insertFromDrop` form one undo step.
 
 Mouse, pen and touch gestures share the injected `IDragSourceEngine` in
 `event_handling/interaction_drag_source`. The mouse manager owns the press
@@ -773,18 +788,65 @@ size-sensitive embedder should name only the implementations it wants to link.
 | `IScrollingEngine` | Frame scroll owners, scroll offsets, scrollbars and animation ticks |
 | `IFocusEngine` | Host and script focus, page activation, autofocus, focus navigation and cleanup |
 | `ISelectionEngine` | Pointer and focus selection, caret positions, selection handles, autoscroll, DOM ranges and text-control selection |
+| ├ `ISelectionModifierEngine` | Move or extend the flat-tree selection for navigation, page keys, target ranges and deletion |
+| │ ├ `IWordNavigationEngine` | Step to the previous or next word using the platform space policy |
+| │ ├ `ISentenceNavigationEngine` | Step between sentences or find the current sentence's start or end |
+| │ └ `ILineNavigationEngine` | Resolve logical line edges and adjacent carets using the current flat tree and inline layout |
+| ├ `ISelectionGeometryEngine` | Hit positions, caret boundaries, selection containment and absolute bounds |
+| ├ `IDOMSelectionEngine` | Script selection endpoints, primary range, range writes and selected text |
+| ├ `ITextControlSelectionEngine` | Cached UTF-16 offsets, reset, focus restoration and range writes |
+| ├ `ISelectionFocusEngine` | Frame focus effects, editable selection and revealing a focused element or control |
+| ├ `ISelectionMutationEngine` | Adjust both endpoints for text replacement, split, merge and node removal |
+| ├ `IPointerSelectionEngine` | Mouse, gesture and context-menu selection, subframe press, autoscroll and FrameSelection feedback |
+| │ ├ `FrameMouseSelection` (shared) | Borrow the current frame's positions, selection state, settings and event services for one call |
+| │ ├ `IPointerSelectionRangeEngine` | Respect user-select boundaries, adjust hits and extend the selection by granularity |
+| │ └ `IPointerSelectionCommitEngine` | Publish placement, drag or end-typing writes and restore the original bidi anchor |
+| └ `ISelectionHandleEngine` | Resolve a widget caret, two range points or the moving extent in viewport coordinates |
 | `IEditingEngine` | Focused frame, IME acknowledgement, text state, caret and document commands |
+| ├ `ICaretEngine` | Order drag and insertion geometry, commit appearance and schedule visual updates |
+| │ ├ `IFrameCaretEngine` | Insertion position, blink deadline, visibility and direct opacity update |
+| │ ├ `IDragCaretEngine` | Place or clear the drop caret and invalidate changed owners |
+| │ └ `ISelectionPaintEngine` | Compare old and new selection coverage over borrowed fragments |
+| ├ `IEditorKeyboardEngine` | Try an interpreted command and decide when a character can follow |
+| │ ├ `IKeyBindingEngine` | Map a key to a command ID and check character eligibility under the host conventions |
+| │ └ `ICharacterInputEngine` | Recheck the live target, dispatch beforeinput and deliver text to EditContext or EventHandler |
 | ├ `IInputMethodEngine` | Widget preedit and commit, selection replacement and focus change |
-| ├ `ITextInputEngine` | TextEvent defaults for paste, line breaks and ordinary insertion |
+| │ └ `ICompositionMarkerEngine` | Composition underlines, suggestion spans and marker cleanup in the original document |
+| ├ `ITextInputEngine` | Prepare frame editing, scope queued events and route TextEvent defaults |
+| │ ├ `ITextEntryEngine` | Resolve the triggering control's selection, composition and password echo |
+| │ ├ `ITextNewlineEngine` | Choose line break or paragraph separator according to editability |
+| │ └ `ITextPasteEngine` | Replace a selection from plain UTF-16 or a retained DOM fragment |
+| ├ `ITextInputInfoEngine` | Keyboard target before focus, focused widget snapshot and caret presence check |
+| ├ `IControlInsertionEngine` | Filter user text for single-line inputs and textareas before insertion |
+| ├ `ISelectionReplacementEngine` | Prepare a detached fragment and apply it inside the caller's edit |
+| │ ├ `IFragmentPreparationEngine` | Interchange breaks, test rendering, text control filtering and fragment reconstruction |
+| │ └ `IFragmentInsertionEngine` | Insert, merge and select the replacement in the live document |
+| │   ├ `ISmartReplaceEngine` | Adjust leading and trailing space around a smart insertion |
+| │   └ `INbspNormalizationEngine` | Convert eligible non-breaking spaces inside a paste or drop |
+| ├ `ITypingEngine` | Sequence runs, newlines and directional editing in the open typing command |
+| │ ├ `ITextInsertionEngine` | Replace the target range, insert UTF-16 text and return the styled endpoints |
+| │ └ `ITypingDeletionEngine` | Resolve directional typing edits, including selection, cell edges and empty roots |
+| ├ `IParagraphBreakEngine` | Insert lines and paragraphs, split mail quotes and exit empty quotes or list items |
+| ├ `IWhitespaceRebalanceEngine` | Keep whitespace visible across typing, composition, deletion and fragment splits |
+| ├ `IMarkupExportEngine` | Serialize DOM nodes, live ranges and sanitized staging bodies |
+| ├ `IMarkupImportEngine` | Parse HTML or sanitize a selected UTF-16 range for a detached fragment |
+| ├ `IParagraphMoveEngine` | Move nodes, clone paragraph structure or transfer a fragment in the current edit |
+| ├ `IApplyStyleEngine` | Apply resolved styles, edit inline elements and restore the caret on paragraph moves |
+| ├ `ISelectionDeletionEngine` | Delete a structural range and return the caret inside the active edit |
+| ├ `IDragEditEngine` | Shared undo group for drag deletion and drop insertion |
 | └ `IEditorCommandEngine` | Command support, enablement, state, value and execution |
 | 　 ├ `IClipboardCommandEngine` | Copy, cut and paste events and edits on the frame's selection |
 | 　 ├ `IStyleCommandEngine` | CSS command state, values, formatting and paragraph alignment |
+| 　 ├ `IBlockFormattingEngine` | Prepare and restore the selection and traverse paragraphs for formatting and indentation |
 | 　 ├ `IListCommandEngine` | Ordered and unordered list state, list toggles, indent and outdent |
 | 　 ├ `IFormatCommandEngine` | Block value and formatting, create link, unlink and remove formatting |
 | 　 ├ `IFragmentCommandEngine` | HTML, image and horizontal rule insertion |
 | 　 ├ `IMoveCommandEngine` | Move the caret or extend the selection by direction, granularity or page |
 | 　 ├ `ISelectionCommandEngine` | Select all, unselect, expand, mark, swap, delete to mark and transpose |
-| 　 └ `IDeleteCommandEngine` | Delete a selection, delete by direction and granularity, yank and yank with selection |
+| 　 ├ `IDeleteCommandEngine` | Delete a selection, delete by direction and granularity, yank and yank with selection |
+| 　 ├ `ITypingCommandEngine` | Text, tab, backtab, line break and paragraph commands |
+| 　 └ `IHistoryCommandEngine` | Undo and redo availability, event targeting and dispatch |
+| 　 　 └ `IHistoryReplayEngine` | Replay order, edit events, selection restoration and registration on the opposite stack |
 | `IDefaultActionEngine` | Activation, node defaults, links, select, temporal and spin controls, popups, validation, submission, entry lists, reset and history |
 | ├ `IActivationEngine` | Target eligibility, implicit text input and activation routing |
 | │ ├ `ICheckableActivationEngine` | Checkbox and radio transitions before and after listeners |
@@ -1008,7 +1070,7 @@ Each step is one commit checked with one `cargo check`. The interaction matrix
 | **C7a** | `ScrollingUnit`, owned by `InteractionEngine`, holds each frame's ProgrammaticScrollAnimators (root and per child frame, dropped when the frame detaches); the root `PageState` and child-runtime registries go | done |
 | **C7b** | `ScrollingUnit` (crate `interaction_scrolling`): `ScrollManager`, `MouseWheelEventManager`, `EventHandlerRegistry`, wheel latch owned by the unit; delete `page_scroll_manager`, `page_main_thread_scroll`, wheel-region adapters, Page `PageScrollRuntime` and scroll sinks | in progress (`c8da4310`..`584dc145`, not yet `cargo check`ed): `interaction_scrolling` depends on `dom` and `layout`. `MouseWheelEventManager` reads the DOM for its target (`WheelNodeQueries`, `WheelDOMDispatch`, `WheelDocument::DocumentElement` gone). The frame's ScrollManager assembly (Node / LayoutBox / ScrollableArea over the live LayoutEngine, RootFrameViewport, wheel traversal, user ScrollAnimators) is the package's `core/frame/local_frame_scroll.rs`; `ScrollingUnit` assembles and keeps each frame's `LocalFrameScrollOwners`, and owns the blocking wheel-region resolver and the wheel DOM acknowledgement value. `page_scroll_manager`, `page_main_thread_scroll` and the wheel-region adapters are gone; Page's `PageLogicalScrollLayout`, `PageScrollRuntime`, `PageScrollFrameState` and user ScrollAnimator sink became one `LocalFrameScrollHost` (the LayoutEngine lent per call, plus frame facts) and synchronous `ScrollEffect` outputs (`SetOffset`, `ScrollFinished`, `ProgrammaticScroll`, `RequestAnimationFrame`, `MarkHoverStateDirty`). The C7a ProgrammaticScrollAnimators' sink is the package's `FrameProgrammaticScrollAnimatorSink`, built by `ScrollingUnit::InstallRootAnimators` / `InstallFrameAnimators`: offsets leave as `ScrollEffect::SetOffset` (now carrying its `ScrollType`, kProgrammatic here), frame requests as `ScrollEffect::RequestAnimationFrame`, and ScheduleAnimation's acceptance is the frame's `ProgrammaticScrollFrameHost::CanScheduleAnimation` query (root: BeginFrame source; child: also the animators' document still current); Page's `RootScrollSink` / `ChildScrollSink` are gone. Compositor admission stays the main-thread branch (no scroll-offset keyframe model reaches the main AnimationHost yet). Left: `FrameScrolling` (the frame's wheel routing and owners handle in `FrameUnits`) still holds clones bound by `BindNativeWheelEventHandler`; the host's mouse, keyboard, autoscroll and parent-frame bubbling reads wait for C8b; `EventHandlerRegistry` moved to `interaction_event_handling` (WebAPI R0) |
 | **C8a** | The root frame's `Interaction` is reached through the engine's frame registry (`PageState::RootInteraction`); Page's duplicate `popup_source_interaction` slot goes | done |
-| **C8b** | `EventHandlingUnit` (new crate `interaction_event_handling`): `MainThreadEventQueue`, `WebFrameWidgetImpl`, `EventHandler` with concrete managers, `DragController`, `AutoscrollController`, engine-owned timers; delete `page_event_handler_*`, `event_handler_managers`, the `Rc<dyn …Port>` members, Page `InteractionHost`, `MouseFrameGeometry`, `FrameInputClient` (f) closed as not pursued: Blink keeps ChromeClient, LocalFrameClient and LocalFrameView as long-lived members of Page / LocalFrame (page.h chrome_client_, local_frame.h client_ / view_), used by timers, autoscroll and script-started dispatch outside any input, and reads their results back synchronously within an input; the long-lived Rc host ports match that shape, so per-turn borrows would diverge from Chromium. | in progress (`ab0100e4`, `3487a68e`, `43f7a008`, `4be35078`, `0c040587`, `18b37793`, `2e9703d2`, `5ef677b7`, `c2a9a819`; `cargo check -p rechrom_app` passes). Done: (1) `event_handling_unit.rs`: `InteractionEngine` owns an `EventHandlingUnit` that keeps each attached frame's `FrameEventHandling` (registered by `AttachFrame`, dropped by `DetachFrame`; `FrameUnits::event_handling` shares the same `Rc`, as `FrameEditing` does): the manager states (`ResidentCursorOwners`: mouse, keyboard, pointer, touch, gesture, selection, drag, autoscroll), pointer binding, mouse frame geometry, widget cursor control and WebFrameWidgetImpl's `WidgetKeyboardState`. (2) `EventHandlerState` is constructed with the frame's owners. (3) Engine-owned timers: one concrete core `EventHandlerTimer` (Blink `HeapTaskRunnerTimer<EventHandler>`), constructed once per frame Document as `EventHandlerTimers` when the embedding binds, over the frame's task runner (`EventHandlerTaskRunner`). (4) `EventHandlerFactory` / `page_event_handler_factory` are gone; `EventHandler::WithState` takes `EventHandlerMembers` in Blink's member order. (5) Concrete Blink nodes and results: EventHandler, its ports, gesture targeting, the located and non-located context menus and `NativeInteraction` take `interaction_hit_testing`'s `NodeRef` (`Rc<Node>`) and `HitTestResult<'static, ()>`; the `R` generic, the `EventHandlerHitResult` and `EventHandlerNode` ports, `PageEventHandlerHitResult`, the node-wrapper registry and the files `page_event_handler_hit_test` / `page_event_handler_node` are gone (the frame's hit test and the Node↔EventTarget resolution `PageEventHandlerNodes` live in `page_event_handler_frame`; node identity compares `DOMIdentity`); the embedding's `NodeGeometry` / `AtomicMoveState` leaves and Page's `PageEventHandlerAtomicMoveState` impl go. (6) EventHandler holds the frame's concrete `ScrollManager` and its scroll slice `EventHandlerScrollRouting` (which owns `MouseWheelEventManager`); the resize-control check of `HandleMousePressEvent` is EventHandler code again; the `EventHandlerScrollPort` / `EventHandlerWheel` ports and `PageEventHandlerScroll`, `PageEventHandlerWheel` and the resize-coordinate adapters are gone. (7) EventHandler is constructed once per frame (`FrameEventHandling::EventHandler`, reused while its timers, ScrollManager, scroll routing and registry are the same) and no longer holds its LocalFrame or dispatcher-bound managers: every entry point takes the input's turn, `EventHandlerTurn<'scope>` (core trait; `BindingRegistry` implements it), which lends each frame's LocalFrame view and its selection, mouse, keyboard, pointer, gesture and gesture-targeting managers bound to that input, by frame identity; the turn is never stored (the located / non-located context menus and gesture targeting carry it in short-lived views; `NativeInteraction`, the widget keyboard, hover recompute, timers and middle-click autoscroll pass it). (8) Manager members (`0c040587`): EventHandler holds `selection_controller_`, `mouse_event_manager_`, `keyboard_event_manager_`, `pointer_event_manager_` (with its touch manager's state), `gesture_manager_` and its gesture-targeting leaves as concrete members in Blink's member order (`EventHandlerManagers`: `FrameSelectionController`, `FrameMouseEventManager`, `FrameKeyboardEventManager`, `FramePointerEventManager`, `FrameGestureManager`, `FrameGestureTargeting`, named by core through `adapter::event_handler_managers`), constructed once per frame by `FrameEventHandling::Managers` over the frame's `ResidentCursorOwners` and kept across EventHandler rebuilds. Each method takes the input's turn and binds the frame's dispatcher, geometry, scroll controls and ScrollManager for that call only (`FrameCallServices`, stack values); failures are kept per member and drained at the input's end (`EventHandlerManagersFinish`). The turn keeps only `Frame`, `Dispatcher` and `Binding` (the facade `PageEventHandlerFrameRegistry`, which gives the members the input's facade dispatcher, modifiers, current key, page activity, cursor visibility and frame domain). The ports `EventHandlerSelection`, `EventHandlerMouse`, `EventHandlerPointer`, `EventHandlerKeyboard`, `EventHandlerGesture`, `gesture::EventHandlerGestureTargeting` and the per-input views `PageEventHandlerInputManagers`, `PageEventHandlerPointer`, `PageEventHandlerKeyboard`, `PageEventHandlerGestureTargeting` (and their unread dispatch-result slots) are gone. (9) Core members (`2e9703d2`): EventHandler's members `FrameSelectionController`, `FrameMouseEventManager`, `FrameKeyboardEventManager`, `FramePointerEventManager`, `FrameGestureManager` and `FrameGestureTargeting` are core types (`core/input/event_handler_managers.rs`, `EventHandlerManagers::new` over the frame's `SelectionControllerState`, `MouseEventManagerState` and `KeyboardEventManagerState`), kept by `FrameEventHandling::Managers`; reads of the retained state (mouse pressed / drag / position, single-click-in-selection, selection over link, handling key event, resizer and rect-based hit results) are answered by the members, and every other call goes through the turn's dispatcher: `LocalFrameEventDispatch<'scope>` is `LocalFrameDOMDispatch` (DispatchEvent, DispatchScopedEvent, DispatchSimulatedClick, Clock) plus `EventHandlerManagerDispatch` (`SelectionControllerDispatch`, `MouseEventManagerDispatch`, `KeyboardEventManagerDispatch`, `PointerEventManagerDispatch`, `GestureManagerDispatch`, `GestureTargetingDispatch`, 77 operations). The facade implements them on the binding's `BoundFrameDispatch` (`page_event_handler_binding/manager_dispatch.rs`: the frame's dispatcher, the input's registry and the frame's `PageEventHandlerOperations`, kept by `FrameEventHandling::Operations` with the per-input failure sinks). `EventHandlerTurn::Binding`, core's re-export of facade member types and `adapter::event_handler_managers` are gone: core names no facade type. (10) Node default edges (`18b37793`): each frame's `DispatchTurn` is lent the input's `EventHandlerTurn` (`SetEventHandlerTurn`, a weak reference set when the binding binds the frame); Node::DefaultEventHandler calls the frame's EventHandler directly (`EventDispatcher::EventHandlerForTurn`): keydown/keypress run `EventHandler::DefaultKeyboardEventHandler` (node.cc:3406-3413) and a middle-button mousedown outside a link runs `EventHandler::StartMiddleClickAutoscroll` over the node's autoscrollable LayoutBox (node.cc:3424-3436), which reaches Page's AutoscrollController through `EventHandlerFrame::StartMiddleClickAutoscroll`. The keyboard and middle-click closures on `DispatchTurn` are gone; the KeyEvent's edit commands are the keyboard operations' pending slot (WebFrameWidgetImpl edit_commands_), consumed once by Editor::HandleKeyboardEvent; the dead `DispatchPageKeyboardEvent` path is deleted. A script or embedding turn lends no EventHandler turn, so its keyboard events run no EventHandler default. (11) Out of the adapter (`b19dcea5`): EventHandler's input binding and frame leaves (`event_handling_unit::{event_handler_binding, event_handler_frame}`, formerly `adapter::page_event_handler_{binding,frame}`), the keyboard operations (`event_handling_unit::keyboard_event_manager`), mouse focus (`event_handling_unit::mouse_focus`) and the operation bodies that ran under `adapter::page_event_dispatcher` (`event_handling_unit::operations::{pointer_input, gesture_input(+event_handler_managers), gesture_mouse_defaults, gesture_selection, mouse_selection, mouse_selection_services, mouse_drag(+editing), mouse_frame_services, event_handler_frame_services, event_handler_pointer}`) are EventHandlingUnit modules; `operations` re-exports the facade dispatcher's items, whose imports and fields are now crate-visible. (12) State operations in their members (`c7c6c383`): MouseEventManager's SetClickCount, InvalidateClick, SetLastKnownMousePosition, ClearDragHeuristicState, ReleaseMousePress, HandleMouseReleaseEventUpdateStates (with the member's SelectionController state), SetMouseDownMayStartAutoscroll and SetLastMousePositionAsUnknown, and GestureManager's Clear, GestureContextMenuDeferred and ResetLongTapContextMenuStates run on the member's retained state; their `*Dispatch` methods are gone (77 → 66 operations). They no longer stop after an earlier failure of the same input, as Blink has no such state. (13) More operations in their members (`5a83d603`, `c00bb737`): `LocalFrameDOMDispatch` gained the Node↔EventTarget resolution (`EventTargetForNode`, `NodeForEventTarget`), `HoverElement`, `HasActiveElement` and the Document's tree relations (`NodeRelations`); `EventHandlerFrame` gained the LocalFrame tree leaves (`NodeFrame`, `ParentLocalFrame`, `OwnerElement`, `ContentFrameForOwner`, `TouchAdjustmentScales`); `FramePointerEventManager` holds the pointer and touch states. Moved: MouseEventManager's SetMousePressNode, MousePressNode, SetMouseDownElement, GetElementUnderMouse, HandleMousePressEventUpdateStates, NodeWillBeRemoved, NodeChildrenWillBeRemoved, HandlePseudoElementRemoval, MarkHoverStateDirty; PointerEventManager's RemoveLastMousePosition, AppendTouchIdForCanceledPointerDown, IsActive, Set/Release/HasPointerCapture, ReleaseMousePointerCapture, ElementRemoved, GetMouseCaptureTarget, IsAnyTouchActive, CurrentTouchDownElement, IsPointerIdActiveOnFrame; GestureManager's GetHitTypeForGestureType; gesture targeting's Now, HoverElement, InnerNodeFrame, NodeFrame, ParentLocalFrame, OwnerElement, ContentFrameForOwner, AdjustmentScales (66 → 36 operations). A node of another Document now resolves to no target silently instead of failing the input (`DetachedTarget`), as Blink's Node is its own EventTarget. (14) PointerEventManager in its member: the turn's dispatcher lends the frame's pointer interfaces for one call (`LocalFrameEventDispatch::PointerFrame` → core `PointerEventManagerFrame`: `PointerEventDOMPort` + `PointerEventEnvironment` + `TouchEventEnvironment` + `PointerMouseManager`, plus the frame's mouse boundary dispatch, its scrollbar/resize-area projection release and the touch-adjustment candidate query); the facade's `PagePointerContext` serves it (failures go to the input's `pointer_errors` sink when the context drops) and `WithPointerManager` builds the same context. `FramePointerEventManager` constructs `PointerEventManager` (and `touch_event_manager_`'s `TouchEventManager`) over its retained `PointerEventManagerState` (pointer_event_factory_, captures, element-under-pointer) and that frame (`PointerEventFeatures::FromRuntimeEnabledFeatures`); `FrameGestureManager` holds the member as `pointer_event_manager_`. Moved: PointerEventManager's Clear, NodeChildrenWillBeRemoved, NodeWillBeRemoved, HandlePseudoElementRemoval, FlushEvents, HandlePointerEvent, SendMouseAndPointerBoundaryEvents, SendEffectivePanActionAtPointer, SendMousePointerEvent, DirectDispatchMousePointerEvent (with GetPointerIdForTouchGesture); MouseEventManager's SetElementUnderMouse, SetElementUnderMouseAndDispatchMouseUp, DispatchContextMenuEvent; GestureManager's GetPointerIdFromWebGestureEvent (the local root's manager for a non-root frame, gesture_manager.cc); gesture targeting's FindBestTouchAdjustmentCandidate (36 → 21 operations). `PointerEventManagerDispatch`, `PagePointerEventManagerOperations` and `operations/event_handler_pointer.rs` are gone. (15) Every member in its core type (`940dbf75`, `85e8953f`): following (14), each member builds its translated manager over its retained state and one frame interface the turn's dispatcher lends for one call (`LocalFrameEventDispatch::{KeyboardFrame, SelectionFrame, MouseFrame, GestureFrame}`): `KeyboardEventManagerFrame` (LocalFrame, ScrollManager, the input key's KeycodeConverter, Node projection, focus dispatch scope, and setting/clearing the KeyEvent's pending edit commands; `FrameKeyboardEventManager` constructs `KeyboardEventManager::WithState` with core's `KeyboardStrings`), `MouseEventManagerFrame` (view, features, the drag transaction ports, DragController::DragEnded, the focus ports and the hit's frame-view scrollbar, and the press/release/drag default interfaces `MouseDefaultFramePorts` over core's `MouseDefaultEvent` hit), `SelectionControllerFrame` (the translated SelectionController, specialized on the frame's selection positions, through `interaction_editing`'s new `SelectionControllerEntry`, plus the Rechrom text-control selection restore after PassMousePressEventToSubframe) and `GestureManagerFrame` (`GestureManagerPorts`: GestureManager's frame, ScrollManager, mouse, pointer and selection interfaces; the gesture hit is core's `FrameGestureHit` over the frame's `GestureHitFrame` resolution, `PageGestureHit` is its alias); GetTargetSubframeForActiveUnboundedElement runs in `FrameGestureTargeting` and records the missing overlay leaf through `LocalFrameEventDispatch::MissingSourceLeaf`. Moved: all 21 remaining operations (SelectionController 4, MouseEventManager 9, KeyboardEventManager 5, GestureManager 2, gesture targeting 1; 21 → 0). `EventHandlerManagerDispatch`, `SelectionControllerDispatch`, `MouseEventManagerDispatch`, `KeyboardEventManagerDispatch`, `GestureManagerDispatch`, `GestureTargetingDispatch`, their `BoundFrameDispatch` impls, `PageSelectionControllerOperations`, `PageMouseEventManagerOperations`, `PageGestureManagerOperations`, `PageKeyboardEventManagerOperations` (now `PageKeyboardEventManagerFrameOwner`, which keeps only the pending edit commands and the failure sink), `CreatePageKeyboardEventManager` and `PageGestureMouseDefaults::Drag` are gone; the facade's per-call `InputCall` implements the selection, mouse and gesture frame interfaces. `event_handling_unit::operations` is `event_handling_unit::frame_interfaces` (only frame-interface implementations remain). Calls whose frame interface fails no longer return a rejected value from an earlier failure of the same input where the member reads only retained state (HandleSvgPanIfNeeded), as in (12). (16) EventHandler's LocalFrame once per frame (`9273074e`, `2ea83e3b`): `EventHandlerFrame` / `EventHandlerHitTest` hold no input state. Their frame-returning leaves take the turn (`LocalFrameRoot`, `NodeFrame`, `ParentLocalFrame`, `OwnerElement`, `ContentFrameForOwner`, `TargetSubframe`, `SubframeForTargetNode`; core EventHandler, gesture, non-located context menu and gesture-targeting call sites pass it), `FrameForIdentity` is `EventHandlerTurn::TryFrame`, and `AnchorTrackerOnMouseMove` / `RecheckMenuSafeTriangle` are `LocalFrameEventDispatch` leaves. Document::PerformMouseEventHitTest (document.cc:5407-5443) and Document::UpdateHoverActiveState's cross-frame walk (document.cc:8957-8975, with EventHandler::NotifyElementActivated) run in core (`EventHandler::PerformMouseEventHitTest`, `UpdateDocumentHoverActiveState`) over the frame dispatcher's own-document leaf (`LocalFrameDOMDispatch::HasFrame`, `UpdateDocumentHoverActiveState`). `FrameEventHandling::LocalFrame` constructs `PageEventHandlerFrame` (with its `PageEventHandlerHitTest`) once per frame Document over `PageEventHandlerFrameOwners` (embedding, Document, targets, resident geometry, scroll controls, EventHandler, the local root's AutoscrollController state, mouse state) and keeps it until one of them changes. Deleted: `PageEventHandlerDocumentState`, `PageEventHandlerChrome`, `PageEventHandlerInput`, `PageEventHandlerFrameServices`, the `PageEventHandlerFrameChrome` / `PageEventHandlerFrameInput` / `PageEventHandlerHoverState` traits, the registry's `NodeForTarget` / `EventTarget` / `OwnerElementForFrame`, `frame_interfaces/event_handler_frame_services.rs` (the ChromeClient / cursor client traits are `event_handler_frame`'s), the dead native packet entry points `DispatchNativePointerPacket`, `DispatchNativeMousePointerPacket`, `DispatchNativeLastScrollbarMouseUp`, `DispatchNativeGesturePacket`, `MousePressFacts` and the unused mouse-frame leaves. (17) Duplicates out of the frame interfaces (`b4721c78`, `1bc58613`): SelectionController's touch / AdjustSelectionReset context menus run the frame's `EventHandler::ShowNonLocatedContextMenu` with the input's turn (`EventDispatcher::EventHandlerForTurn`, selection_controller.cc:1218-1224,1260-1263); `PageMouseSelectionServicesOwner` is only its placement source (`NonLocatedContextMenuSource` over Nodes, shared with the keyboard menu), and its own `NonLocatedEventHandler`, hover copy and `SendGestureContextMenuEvent` are gone. GestureManager's `SendContextMenuEvent` is `EventHandler::SendContextMenuEvent` (core PerformMouseEventHitTest and `UpdateDocumentHoverActiveState`); the gesture `Context`'s located-menu source, hover copy and its unused `GestureTargetQuery` / `GestureTargetingQuery` impls go, with `GestureTargetState`'s parallel deferred-tap timer state (`GestureTimerTask`, `RunGestureTimerTask`, `InteractionMutation::GestureTimer`, the Page `Gesture` task and `GestureTimerServices::{Start,Stop}ActiveInterval`; EventHandler's active-interval timer is the core one). The gesture `Context`'s `IsLocalRoot` / `LocalRootGestureManager` read the turn's LocalFrame (no longer always-root). MouseEventManager's hover recompute reads IsLocalRoot and re-enters `HandleMouseMoveEvent` through the turn (mouse_event_manager.cc:376-440); `MouseFrameViewPort::{IsLocalRoot, HandleSyntheticMouseMove}` and the registry's `FrameForIdentity` (folded into `EventHandlerTurn::TryFrame`) are gone. HandleMouseFocus's Element leaves are `DocumentFocus` queries in `interaction_focus` (`core/dom/element_mouse_focus.rs`: IsMouseFocusable, IsFocusedElementInDocument, IsShadowHostWithDelegatesFocus, flat-tree parent, IsScrollControlPseudoElement, IsDescendantOf the focused element, GetFocusableArea through the translated `focus_delegate`, split into `FocusDelegateTree` + `FocusDelegateEnvironment`) and IsNodeFullyContained is `interaction_editing`'s `editing_utilities`; `mouse_focus` keeps only EventTarget to node resolution (its layout projection, state copy and shadow-tree walk are gone). (18) Gesture hit tests, selection and focus leaves through their owners (`5ef677b7`, `c2a9a819`): the gesture `Context` hit-tests through the frame's EventHandler (`HitTestResultAtLocation` is `EventHandler::HitTestResultAtLocation` with the input's turn, gesture_manager.cc:488-489, including the root-frame retargeting; `HitTestResultInFrame` is the frame's `EventHandlerHitTest::HitTestResultInFrame`, gesture_manager.cc:278,348,437), not `PagePointerGeometry`; a gesture result's node of another Document resolves to no target silently (as `EventTargetForNode`) instead of failing the input (`LocalFrameRouting`). The missing GestureManager leaves are filled: `IsOverSharedHighlight` is AnnotationAgentImpl::IsOverAnnotation over the frame's selection geometry (`AnnotationAtHit`), `IsInsideFocusableElementOrARIAWidget` is AXObjectCache's walk as a `DocumentFocus` query (`interaction_focus` `core/accessibility/ax_object_cache.rs`, ax_object_cache.cc:66-141), and `ShowUnhandledTapUI` is the desktop no-op (the UnhandledTapNotifier is bound only under BUILDFLAG(ENABLE_UNHANDLED_TAP)); none of them faults any more. GestureManager's `selection_controller_` is the frame's SelectionController member (`FrameGestureManager` holds it; core `GestureSelectionMember`): the repeated tap-down press, long-press and two-finger-tap run the translated SelectionController through `SelectionControllerEntry::{HandleMousePressEvent, HandleGestureLongPress, HandleGestureTwoFingerTap}`, so long-press reads the controller's visible current selection and two-finger-tap ends typing, as Blink. The separate port (`SelectionPorts`, `PageGestureSelection`'s own `GestureSelectionController`, `InitializeSelectionState` and gesture entry points, `GestureManagerPorts::selection`, `PageGestureMouseDefaults::SelectionPress`) is gone; what remains of `gesture_selection` is the frame's selection position specialization, `frame_interfaces::selection_positions` (`PageSelectionPositions`, `FrameSelectionPosition`, `FrameFlatSelection`, `ContainsPoint`). The focus-delegate lookups read one Document-backed `FocusDelegateTree` (`DocumentFocus::FocusDelegates`, borrowing the Document per query); `FocusDelegateEnvironment` is no longer its supertrait and `SetFocusForDialog(Legacy)` take both, so `PopupLifecycle`'s own `FocusDelegateTree` copy is deleted. The pointer frame interface's Node relations are the dispatcher's `NodeRelations` and touch adjustment's `IsMouseFocusable` is `DocumentFocus::IsMouseFocusable` (its `FocusGeometry` projection is gone). (19) Core managers read the frame Document (`12787517`, `44bf74b7`): `LocalFrameDOMDispatch::GetDocument` lends the frame's live Document with its Nodes' EventTargets (`DomEventTargets`, which gains Blink's Node reads: `ReadNode`, `RelatedNode`, `ReadDocument`, `IsElement`, `IsTextNode`, `IsPseudoElement`, `ParentNode`, `FlatTreeParent`, `ParentOrShadowHostElement`, `IsShadowIncludingInclusiveAncestorOf`). GestureManager holds `document_` (frame_->GetDocument(), gesture_manager.cc:225-227,373,449-452,680-681): `DomTreeVersion`, `StyleVersion`, the click target's DynamicTo<Element>, `IsTextNode` and `IsContentEditable` leave `GestureFrame`. TouchEventManager reads its Node facts on the Document (touch_event_manager.cc:502-533,678-697); the six `TouchEventEnvironment` leaves (IsTextNode, FlatTreeParent, IsElement, IsPseudoElement, ParentOrShadowHostElement, IsShadowIncludingInclusiveAncestorOf) are gone. `KeyboardDocument`, `KeyboardNode` and `KeyboardAccessKeyElement` are concrete core types over the Document (access key, design mode, editability, text-control state, role, caps-lock guard, had-keyboard-event), with only `KeyboardDocumentServices` (dispatch, focus, access-key action, focus-visible effects, composition, caps lock) and `KeyboardScrollNodes` as frame ports; `PageKeyboardDocument`, `PageKeyboardNode`, `PageKeyboardAccessKeyElement`, `PageKeyboardDocumentServices`, `PageKeyboardScrollNodes` and `KeyboardEventManagerFrame::KeyboardNode` are deleted (the press node resolves through `EventTargetForNode`). MouseEventManager's SVG zoom-and-pan (IsSVGDocument && ZoomAndPanEnabled, StartPan, UpdatePan, mouse_event_manager.cc:684-748,1256-1263) reads the Document; `MouseFrameViewPort::{IsSvgDocumentWithZoomAndPan, StartSvgPan, UpdateSvgPan}`, `MousePressDefaultPort::{IsSvgDocumentWithZoomAndPan, StartSvgPan}` and their three facade copies (`mouse_view`, `gesture_mouse_defaults`, `mouse_frame_services`) are gone; the pan no longer skips when an earlier leaf of the same input failed. `PageMouseFocus` reads the Document (node ids, targets, IsTextControl, selection containment) instead of the EventTarget resolver and the facade `IsTextField`. The removal notifications' Node relations are the Document's (`MouseRemovalNodeRelations for DomEventTargets`); `LocalFrameDOMDispatch::NodeRelations`, the dispatcher's relation impl and `WithNodeRelations` are gone (a Document node now counts as a shadow-including ancestor, as Blink). (20) Frame selection, focus owners and gesture frame leaves in core (`fb78eaf6`, `54d11e59`): `LocalFrameDOMDispatch` gains `Selection` (LocalFrame::Selection(), the frame's `PageFrameSelection`) and `GetDocumentFocus` (the Document's `interaction_focus` owner). MouseEventManager::TryStartDrag reads `PageFrameSelection::IsInPasswordField` (editing_utilities.cc:1711-1716, mouse_event_manager.cc:1062-1071) through `MouseDragTransactionPorts::frame_selection`; `SelectionStartsInPasswordField` leaves `MouseDragSelectionPort` and `MouseSelectionPort`. The drag target's UA-shadow walk runs in core `EventHandlerDragState` (`DragTargetPort::{GetDocument, HitTestInnerElement}` replace `TargetAt`). The drop caret is `interaction_editing`'s concrete `DragCaret` (`core/editing/drag_caret.rs`: placement, IsConnected, IsContentRichlyEditable, the drop TextEvent target, the drop selection, NodeWillBeRemoved), held by DragController as `Rc<DragCaret>`; `DragCaretPosition`, the facade `DropCaret`, its downcasts, `DragTargetContext::SetSelectionToDragCaret` (now `DragTargetContext::Selection`) and the facade `DragCaretNodeWillBeRemoved` are gone. DragController owns CanDragImage and PrepareDataTransferForImageDrag (drag_controller.cc:975-992,1033-1050) over the `DragSourceContext::{GetDocument, Selection, ImageURLAt, CachedImage, DeclareAndWriteDragImage}` leaves (replacing `CanDragImage`, `WriteImage`), and `PageFrameSelection` owns SelectEnclosingAnchorIfContentEditable (drag_controller.cc:1175-1188) and `SelectNode`. SelectionController's text-control and URL-descendant position walks are `editing_utilities::{EnclosingTextControlInnerEditorValueIsEmpty, IsFlatTreeDescendantOf}`. `PageMouseFocus` is core `FrameMouseFocus` (`core/input/mouse_focus.rs`, with `MouseFocusScrollbarHit`) over `interaction_editing`'s editing owners; the facade `mouse_focus` module is deleted. GestureManager's frame_ is core's `GestureLocalFrame` per member call: ActiveElementExists, HasPage, IsLocalRoot, LocalRootGestureManager, HitTestResultInFrame, HitTestResultAtLocation, SendContextMenuEvent(InAllowedScope), DidDispatchMouseDown, IsInsideFocusableElementOrARIAWidget, Features and ShowUnhandledTapUI read the turn, the Document and its focus owner; the facade `Context` implements only `GestureFrameHost`. A gesture tap's DidDispatchMouseDown now reaches the frame's ChromeClient (gesture_manager.cc:334-339) instead of the never-set gesture autofill/record-replay observers (removed). (21) LocalFrameView, Page and selection geometry reachable from core (`78391e87`, `3c94e302`, `cd23f903`): `LocalFrameEventDispatch` lends `View()` (LocalFrame::View(): ConvertFromRootFrame, UpdateAllLifecyclePhasesExceptPaint, ScrollableAreas, GetTapFriendlinessChecker) and `GetPage()` (Settings, FocusController::IsActive, ChromeClient::IsCursorVisible, pointer lock, the current modifiers, VisualViewport's ViewportToRootFrame / RootFrameToViewport) as `core/frame/local_frame_view.rs` interfaces, answered by the facade's `PageLocalFrameView` / `PageLocalFramePage` over the frame's resident geometry and the embedding's `LocalFrameViewOwners` (scrollable areas, gesture Settings, TapFriendlinessChecker; `SetFrameViewScrollableAreas` replaces `SetGestureTimerServices`, `SetTapFriendlinessChecker` the unused `SetGestureObservers`). MouseEventManager's view leaves are core `FrameMouseView` and its features `RuntimeMouseFeatures`; `MouseEventManagerFrame::{View, Features}` and the facade `mouse_view` are gone. GestureManager's Settings, HasView, ConvertFromRootFrame, the root and inner-node-frame lifecycle updates (now the LocalFrameRoot's and the inner node's frame views, gesture_manager.cc:270-273,343-344,432-436, not always this frame's), ViewForNode (the node Document's domWindow, gesture_manager.cc:137-138, without the view gate), HasLayoutObject (the Node's live LayoutObject), RegisterTapEvent, ScrollableAreas, RootFrameToViewport and IsOverSharedHighlight (`SelectionControllerFrame::AnnotationAtHit`) are core `GestureLocalFrame` reads; `GestureFrameHost` keeps only the pointer-stream DispatchEvent, NotifyUserActivation, CommonAncestorForClick and ClientCoordinates, and `GestureTimerServices`, `GestureNodeObserver`, `GestureObservers`, `GestureTargetState` are gone. The frame's SelectionController specialization (`FrameSelectionPosition`, `FrameFlatSelection`, `FrameSelectionPositions`, `ContainsPoint`, `FrameMouseSelection`, `SelectionControllerServices`) is `interaction_editing`'s `frame_selection_positions` / `frame_mouse_selection`, over the frame's `EditingEventDispatch`, `DocumentFocus`, SelectionControllerState and a `SelectionFrameView` (Settings, view conversion, resident hit test; the facade's `PageSelectionFrameView`); the facade `selection_positions`, `mouse_selection`, `gesture_targeting_binding` (the gesture-targeting sink is the frame's `InputErrors`) and the empty `event_handler_frame_services` are deleted (`frame_interfaces` 5.6k → 4.1k lines). Missing view/Page owners in core fail the input through `MissingSourceLeaf`. (22) Gesture pointer-stream leaves, the frame's resident layout view and the gesture mouse defaults in core (`d2b8bc97`, `bc9ff724`, `90c91b0c`): GestureManager's frame_ `DispatchEvent` (EventTarget::DispatchEvent's trusted dispatch through the frame's dispatcher), `NotifyUserActivation` (the frame's pointer user activation, `LocalFrameEventDispatch::PointerFrame`), `CommonAncestorForClick` (the flat-tree common ancestor on the frame Document) and `ClientCoordinates` (MouseEvent client coordinates over the new `LocalFrameEventDispatch::MouseCoordinateContext`) are core `GestureLocalFrame` reads; `GestureFrameHost` and `GestureManagerPorts::frame` are gone. `LocalFrameView` gains `WithLayoutOutput` (the frame's resident LayoutView as a borrowed `layout::output::LayoutOutput` for one call, as `editing_position_context` reads it) and `ConvertToRootFrame`; `LayoutOutput` gains `MouseCoordinateLayout` and `AbsoluteBoundingBoxIncludingDescendants`. The drag source's LayoutObject reads (DraggableNode's LayoutObject chain, CanDragImage's `CachedImage`, the DHTML drag image's bounding box) are core `mouse_drag_layout` over that view, and `MouseFrameGeometry::{DragLayout, DragBoundingBox}` become `WithLayoutOutput`. DragController owns SelectTextInsteadOfDrag and IsLiveHTMLAnchor over the source Document (`DraggableNodeContext::{IsElement, SelectTextInsteadOfDrag, IsLiveHTMLAnchor}` and `DragSourceContext::IsLiveHTMLAnchor` become `DraggableNodeContext::{GetDocument, CanStartSelection}`). GestureManager's mouse_event_manager_ is core `GestureMouseMember`: the frame EventHandler's MouseEventManager member with the input's turn (SetMouseDownElement, SetClickCount, ClearDragHeuristicState, HandleMouseFocus with the window's touch capabilities, HandleMousePressEvent / HandleMouseReleaseEvent over the frame's default interfaces) and the Page FocusController's FocusDocumentView (`LocalFramePage::FocusDocumentView`); the facade's `GestureMouseFrame` keeps only the compatibility mouse dispatch with its pointer click targets and the touch drag. HandleMousePressEvent's ResetDragSource and FocusDocumentView are core `MousePressFrame` leaves (the frame's drag transaction ports and the Page FocusController), leaving `MousePressDefaultPort`. Deleted: `frame_interfaces/mouse_frame_services.rs`, `PageGestureMouseDefaults::{Press, Release}`, `EventDispatcher::HandleNativeMouseFocus` (`frame_interfaces` 4.1k → 3.8k lines). Behaviour: the gesture DOM event dispatch no longer short-circuits after an earlier failure of the same pointer context nor fails the input for a target of another Document (it dispatches nothing, as `LocalFrameDOMDispatch::DispatchEvent`); the gesture tap's compatibility press/release/focus fail through the frame's shared input failure sink (and are skipped once the input has failed) instead of the gesture pointer context; ResetDragSource now runs over the drag transaction (it needs the frame's resident geometry). (23) The Page's DragController and AutoscrollController, drag source and drop leaves in DragController (`953f34c7`, `28309017`, `50f2d875`): left (d) for those two: the EventHandlingUnit constructs them once per Page (page.h `drag_controller_`, `autoscroll_controller_`) as `event_handling_unit::PageInputControllers` (with the embedding's AutoscrollController host, `autoscroll_services`) and hands them to each frame it attaches (`FrameEventHandling::{DragController, AutoscrollServices}`, `Interaction::PageInputControllers` for the embedding); `ResidentCursorOwners::{drag, autoscroll, autoscroll_services}` are gone. Core reaches them through the turn (`LocalFramePage::{GetDragController, GetAutoscrollController}`), and MouseEventManager::DragSourceEndedAt ends the Page's drag there (`MouseEventManagerFrame::DragEnded` is gone). A core ChromeClient (`interaction_default::core::page::chrome_client`: StartDragging, DeviceScaleFactor, NodeImage, DragImageForSelection, DragImageForImage, DragImageForLink) is the Page edge for the system drag and drag images, lent by `LocalFramePage::GetChromeClient` and the facade's `page_chrome_client::PageChromeClient` over the embedding's frame owner. DragController's PopulateDragDataTransfer and StartDrag hit-test the origin once through the source frame (`DragSourceContext::HitTestResultAtLocation`) and run the source containment, link/image URLs, WriteURL and DeclareAndWriteDragImage with CreateMarkup, WriteSelection, the drag overlay and StartDragging themselves; ConcludeEditDrag's DeleteSelectionAfterDraggingWithEvents / ReplaceSelectionAfterDraggingWithEvents run in DragController over the drop frame's `EditingEventDispatch` (`DragTargetContext::EditingDispatch`) into interaction_editing's DeleteSelectionCommand / ReplaceSelectionCommand (`DeleteDraggedSelection`, `ApplyDragReplacement`, `BeginDragCommandGroup`). Deleted from the facade: `PageMouseDrag`'s SourceContainsHitAt, LinkURLAt, ImageURLAt, WriteURL, WriteSelection, DeclareAndWriteDragImage, DetermineDragOverlay, DataTransferImageOverlay, SerializeDragData, StartSystemDrag and `PageDragTarget`'s BeginDragAndDropCommandGroup, DeleteSelectionAfterDraggingWithEvents, ReplaceSelectionAfterDraggingWithEvents (`mouse_drag` 921 → 684 lines, `mouse_drag/editing` 508 → 413). Behaviour: child frames share the Page's drag state and autoscroll (a middle-click or selection autoscroll is one Page controller); DragController is destroyed only with the Document of the frame whose drag source state it holds (ExecutionContextLifecycleObserver), not with every frame's Document bind; the Page's AutoscrollController animates only in the frame of its autoscrolling layout (`PageMouseAutoscroll::NeedsAnimationInFrame`); Populate/Start hit-test the origin once instead of once per leaf; drag image and serialization failures fail the input as named source leaves; the insertFromDrop beforeinput dispatches through the frame's editing dispatch rather than the pointer context. (24) The Page's AutoscrollController stops where Blink's does: EventHandler::Clear (event_handler.cc:327-347) no longer stops it (`ClearEventHandler` keeps only the DragController's ContextDestroyed); LayoutObject::WillBeDestroyed's `StopAutoscrollIfNeeded` (layout_object.cc:4086-4091, autoscroll_controller.cc:152-173) is core `AutoscrollEngine::StopAutoscrollIfNeeded` over the stop services, and `LayoutTreeOfFrameWillBeDestroyed(frame identity)` runs it for each LayoutObject the controller holds (pressed, horizontal, vertical, autoscroll) in the frame whose Document detaches its layout tree, through `PageMouseAutoscroll::LayoutTreeOfFrameWillBeDestroyed`; the embedding calls it before the child frame's commit/removal layout detach (`LocalFrameDomain::LayoutTreeOfFrameWillBeDestroyed`, replacing the middle-click-only `StopMiddleClickAutoscrollForFrame` and `MiddleClickAutoscrollUsesFrame`) and before the root Document's (`PageState::ShutdownDocumentEngines`), with the frame identity the frame's `PageAutoscrollLayout`s report. Behaviour: an iframe binding a new Document no longer stops another frame's selection, drag or middle-click autoscroll; a middle-click autoscroll whose boxes go with a frame ends with AutoscrollEnd only (no cursor-override reset), as StopAutoscrollIfNeeded. (25) The widget's drag entries through a turn, drop and selection leaves in their owners (`68d3c797`, `9d39db12`, `e3cb746b`, `b3b815bf`, `b284b0d9`, `37829849`): WebFrameWidgetImpl's drag target actions and DragSourceEndedAt (web_frame_widget_impl.cc:650-791,1499-1525) bind one EventHandler turn over the local root (`event_handler_binding::{RunPageDragTarget, RunPageDragSourceEndedAt}`, `Interaction::{HandleTargetDrag, DragSourceEndedAt}` in `page_interaction`): core `web_frame_widget_impl::DragTarget` runs the Page's DragController over the frame's new `LocalFrameEventDispatch::DragTargetFrame` (`DragTargetFrame::WithDragTarget`), and `web_frame_widget_impl::DragSourceEndedAt` runs core `EventHandler::DragSourceEndedAt` (event_handler.cc:2477-2493: the release hit test, the target subframe's routing, GestureManager::HandleTouchDragEnd) and then DragSourceSystemDragEnded's DragController::DragEnded (moved out of the MouseEventManager member, mouse_event_manager.cc:1184-1198); the facade `TargetDrag` / `EndDrag` go. DragController owns DocumentFragmentFromDragData (drag_controller.cc:175-218), DispatchTextInputEventFor (577-597), the edit target under the drop (603-660,785-805: the file input through UA shadow hosts, IsEditable, the drag caret), its selection facts, the root editable element (669-672), UpdateDragStateAfterEditDragIfNeeded (762-767, event_handler.cc:2495-2502) and IsEditable(Document) (543) over the drop frame's `EditingEventDispatch`; `DragTargetContext` loses DocumentIsEditable, EditTarget, SelectionFacts, DispatchDropTextInput, CreateDropFragment, RootEditableElement and UpdateDragStateAfterEdit and gains only UpdateAllLifecyclePhasesExceptPaint, HitTestInnerNodeAt, SelectionContains and GetTextSettings (`mouse_drag` 684 → 616 lines, `mouse_drag/editing` 413 → 157). EventHandler::ShowNonLocatedContextMenu (event_handler.cc:2226-2382) reads its placement source in core (`FrameNonLocatedContextMenuSource`: FrameSelection facts, the focused element, `LocalFrameView::{ConvertToRootFrame, ConvertRectFromRootFrame, ConvertPointToRootFrame}`, `LocalFramePage::{ContextMenuCoordinates, GetTextSettings, GetSettings}`), so the keyboard menu and SelectionController's touch / AdjustSelectionReset menus call it directly; `NativeContextMenuFrameCoordinates` is core `core/frame/context_menu_coordinates` (re-exported as `event_handling_unit::nonlocated_context_menu_coordinates`). FrameMouseSelection owns the Document's marker owner, MarkSelectionEndpointsForRepaint (selection_controller.cc:145-160), the potential suggestion tap (selection_controller.cc:554, text_suggestion_controller.cc:215-260) and IsFocusedOrMainFrame, and `EditingEventDispatch::CreatePasteTextFragment` is a provided interaction_editing method (clipboard_commands.cc:547-553); `SelectionControllerServices` keeps Settings, ShowContextMenu and ExecutePasteGlobalSelection. Deleted: `frame_interfaces/gesture_input/event_handler_managers/context_menu.rs` (`FrameManagerState::ShowKeyboardContextMenu`), the selection services' `NonLocatedContextMenuSource` impl, menu-selection cache, node resolution and failure sink, and the facade `EventDispatcher::CreatePasteTextFragment` (`mouse_selection_services` 497 → 156 lines). Behaviour: the system drag's completion now hit-tests (kRelease) and routes to the subframe under the point, and ends a touch drag, as Blink; drag target and drag end failures fail the turn (DragSourceEndedAt returns them instead of parking them on the frame's pointer error); a non-located context menu's leaf failures fail the input at its end instead of returning from the menu call. (26) LayoutObject::WillBeDestroyed's autoscroll stop per object (6fd853ac): Layout calls `page->GetAutoscrollController().StopAutoscrollIfNeeded(this)` (layout_object.cc:4086-4091) for every LayoutObject it destroys (DOM removal detach, reattach, Document shutdown, anonymous children), through the small `layout::scroll::LayoutAutoscrollController` interface the embedding installs on each frame's LayoutEngine (`ScrollMutation::SetAutoscrollController`, bound on the LayoutView); `PageMouseAutoscroll` implements it over core `AutoscrollEngine::StopAutoscrollIfNeeded(layout_object identity)`. `LayoutTreeOfFrameWillBeDestroyed` (core, facade and the embedding's root/child calls) is deleted; the autoscroll layout's `FrameIdentity` / `IsAttachedOutermostMainFrame` read the frame owner, not Layout or the Document, since they run inside the destroying mutation. Behaviour: a removed or reattached element's box stops a selection, drag or middle-click autoscroll it drives (before: only a whole Document's teardown did); a root-frame Document shutdown notifies AutoscrollSelectionActive(false) for a held selection autoscroll. (27) The drag frame leaves in core (3344dbb7): core `mouse_drag_frame` `FrameMouseDrag` (MouseEventManager's drag transaction: the frame EventHandler's HitTestResultAtLocation, its PointerEventManager member's HandlePointerInterruption, the DragEvent dispatch, view conversions, DragController, ChromeClient) and `FrameDragTarget` (the drop target: HasDocumentAt, drop user activation, file-input drop state and files, load drops, EventHandler's drop state, which EventHandler now holds as `DragState`, and its ScrollManager for ClearDragState) replace the facade `PageMouseDrag` / `PageDragTarget`; `LocalFrameEventDispatch` gains ExecutionContextIdentity, FrameSelectionContains, CanStartSelection, HasContentLayoutObject, NotifyUserActivation, AcceptsLoadDrops, LoadDroppedURL, SetCanReceiveDroppedFiles, FileInput (the facade `default_actions_unit::file_selection::FileSelection` host with EnumerateDroppedDirectory), EditingDispatch, UpdateDragAndDropAutoscroll and StopNodeAutoscroll, and `LocalFrameView` gains FrameToViewport. MouseEventManager's HandleDrag is an argument of HandleMouseDraggedEventWithDefaultPorts instead of a `MouseDraggedDefaultPort` leaf, and GestureManager's HandleDragDropIfPossible runs the MouseEventManager member (`GestureMouseFrame::HandleDragDropIfPossible` is gone). Deleted: `frame_interfaces/mouse_drag.rs`, `frame_interfaces/mouse_drag/editing.rs`, `MouseEventManagerFrame::WithDragPorts`, `DragTargetFrame` and `LocalFrameEventDispatch::DragTargetFrame`. Behaviour: drag hit tests go through EventHandler::HitTestResultAtLocation (root-frame retargeting and lifecycle update, a node of another Document is no target); drop-target hit tests convert the event from the root frame; drag leaf failures fail the input through the frame's sink instead of the pointer context; a drag event to a detached target no longer fails the input. (28) The frame interfaces in core (`4bf72011`, `916c8a5f`): PointerEventManager's and TouchEventManager's frame_ (the facade `PagePointerContext`) is core `pointer_event_manager_frame::FramePointerFrame`, constructed by the PointerEventManager member (`FramePointerEventManager::WithFrame`, which now holds mouse_event_manager_'s state) over the turn's dispatcher, its LocalFrameView and Page; its PagePointerGeometry reads are `LocalFrameView` leaves (HitTest, HitTestAdjustmentRect, BestTouchAdjustment, HitTestNode, EffectiveTouchAction, ChildrenOrSiblingsAffectedByActiveOrHover, GetHitTestRectForAdjustment, LayoutViewportScrollOffset, LayoutZoomFactor, ScrollControls = core `FrameScrollControls`, implemented by `PagePointerScrollControlOwners`), the scale factors `LocalFramePage::{DeviceScaleFactor, PageScaleFactor}`, and the EventHandlerRegistry, listener, boundary DOM, mouse dispatch (core `MouseFrameDispatch`), popup light dismiss / interest-for and widget unbuffered/touch/pan-action effects `LocalFrameEventDispatch` leaves; `PointerAdjustmentDOMFacts` is core `touch_adjustment`'s. GestureManager's pointer_event_manager_, its compatibility mouse dispatch (`GestureMouseMember` over the pointer frame) and its HitTestResult resolution (`FrameGestureHitResolver`) are built in core; the tap's click result is the click dispatch's own (`PointerMouseManager::DispatchMouseClickIfNeeded` returns it, as GestureManager::HandleGestureTap reads DispatchMouseEvent's result). SelectionController (interaction_editing's `FrameMouseSelection`), MouseEventManager's press/release/drag default interfaces and the Page AutoscrollController's selection frame and stop services run in core `mouse_selection_frame` (`FrameSelectionView` over LocalFrameView/LocalFramePage, Settings `LocalFramePage::GetMouseSelectionSettings`, context menus the frame EventHandler's ShowNonLocatedContextMenu, middle-click paste `interaction_editing` ClipboardCommands::ExecutePasteGlobalSelection, `LocalFrameView::AutoscrollLayoutForNode`, `LocalFramePage::{GetAutoscrollHost, ScheduleAnimation}`); HandleMouseFocus reads the hit's frame-view Scrollbar in core over the `LocalFrameEventDispatch::MouseFocus` host method; the drag-and-drop autoscroll update is core's, and the Page's autoscroll animation is a turn entry (`event_handler_binding::RunPageAutoscrollAnimation`, `Interaction::AnimateSelectionAutoscroll`). Deleted: `event_handling_unit::frame_interfaces` (`pointer_input`, `gesture_input{,/event_handler_managers}`, `gesture_mouse_defaults`, `mouse_selection_services`), `LocalFrameEventDispatch::{PointerFrame, SelectionFrame, MouseFrame, GestureFrame, UpdateDragAndDropAutoscroll}`, `PointerEventManagerFrame`, `SelectionControllerFrame`, `MouseEventManagerFrame`, `GestureManagerFrame`, `GestureManagerPorts`, `GestureMouseFrame`, the facade `InputCall`, `PageGestureHitFrame`, `PageGestureMouseDefaults`, `PageMouseSelectionServicesOwner`, `PageSelectionFrameView` (the browser's geometry-only FrameSelection::Contains view is `hit_testing_unit::pointer_hit_test::PointerGeometrySelectionView`), the facade `PointerNodeEventContexts`, the dead `FrameInteraction::DispatchLocalFrameMouseBoundary` / `CompleteInput` and `pointer_input_error`; the failure sinks are `event_handling_unit::{input_errors, event_handler_operations}`. Behaviour: pointer, gesture, selection and mouse-default calls no longer short-circuit after an earlier failure of the same input (the input still fails at its end); a pointer or touch event to a target of no Node dispatches nothing instead of failing the input; a pointer call without a LocalFrameView is skipped and fails the input as a missing leaf; MouseEventManager's SetElementUnderMouse / mouseup / contextmenu dispatch no longer need the pointer frame; HandleMouseFocus' detached scrollbar owner fails as a missing leaf. Left, in order: (a) done in (28): the frame-interface leaf bodies are core's; what stays facade are the dispatcher's own leaves in `event_handler_binding::manager_dispatch` (`BoundFrameDispatch`, `PageLocalFrameView`, `PageLocalFramePage` over `PagePointerGeometry`, `MouseFrameGeometry`, the listener interest and popup lifecycle) and the `MouseFocus` host method (the facade's FocusController navigation owner); (b) done in (16): `BindingRegistry::Bind` still binds each frame's dispatcher, NativeInteraction and completion per input, and `PageEventHandlerFrameRegistry` stays as the frame interfaces' input services (dispatcher, modifiers, key, page activity, cursor visibility, frame domain); `EventHandler`'s `EventHandlerRegistry` member stays an empty identity trait over `PageDispatchState`; Blink's registry (`EventHandlerRegistryTargets`, the counted per-class target sets) is `interaction_event_handling`'s `core/frame/event_handler_registry.rs`, which `webapi`'s listener registration calls; (c) done: Node::DefaultEventHandler runs EventHandler::DefaultTextInputEventHandler -> Editor::HandleTextEvent for every TextEvent (node.cc:3432-3437; `PageEventDispatcher::TextEventDefaultHandler` opens a `PageEventHandlerTextInput` for the call, and its first failure unwinds as the turn's `InteractionError::SourceInput`); the `DispatchTurn` slot (`SetTextInputDefaultHandler`, `WithDefaultHandling`) is gone. The initiators leave insertion where Blink does: paste (`PastePlainText`, `PasteFromClipboard`) only dispatches its TextEvent (clipboard_commands.cc:486-510); Editor::InsertText and the composition cancel dispatch a keyboard / composition TextEvent at EventTargetNodeForDocument (editor.cc:486-489, input_method_controller.cc:494-499); the key-binding InsertTab / InsertBacktab / InsertNewline / InsertLineBreak return the TextEvent's handled state (insert_commands.cc:88-95,160-189,218-225; a DOM InsertLineBreak runs TypingCommand directly); a text-control composition confirm dispatches typing_command.cc:100-118's IncrementalInsertion TextEvent at the focused element instead of a composition TextEvent; drop and incremental insertion keep inserting from DragController / TypingCommand (editor.cc:145-154). A key binding passes its triggering event directly to the command. Nested Document commands start without a key. (d) done: `DragController` and `AutoscrollController` in (23); `MainThreadEventQueue` (`frame_aligned_input_queue::FrameAlignedInputQueue`) is the EventHandlingUnit's constructed per-widget object (WidgetInputHandlerManager `input_event_queue_`, widget_input_handler_manager.cc:307-312): `EventHandlingUnit::new(input_clock)` (`InteractionEngine::ForWidget`) constructs it for the widget's first Document, a committed replacement Document's unit keeps it (`ForWidgetOf`, `InteractionEngine::ForNextDocument`), and the Page routes admission, dispatch, gesture timeouts, unbuffered requests and the acknowledgement poster through `EventHandling().MainThreadEventQueue()`; `PageBeginFrame::inputs` and the domain's `document_input_queue` are gone and the queue's admission methods take `&self`; (e) done: crate `interaction_event_handling` holds core/input, core/frame and core/events (re-exported as `interaction::core`) and the unit files that name no facade type (`source_input_managers`, `mouse_autoscroll`, `keycodes`; re-exported under `interaction::event_handling_unit`); core already named no facade item (its facade edges are the frame interfaces it declares and the facade implements: `LocalFrameEventDispatch`, `LocalFrameDOMDispatch`, `LocalFrameView`, `LocalFramePage`, `VisualViewport`, `EventHandlerFrame`, `EventHandlerHitTest`, `EventHandlerTurn`, the Mouse/Pointer dispatch ports, `FrameScrollControls`, `EventHandlerScrollbar`, the Keyboard* frame traits), so no trait was added; the facade impls that became orphans moved with their types (`CursorEventHandlerState for EventHandlerCursorState`, `CursorBitmap for image_resource::ImmutableImageBitmap` into `event_handler_cursor`; `WidgetInputHandlingFlag for PointerFrameInputState` into `source_input_managers`), and the facade's blanket `CursorComputedStyle for T: NativeCursorStyleAccess` became one impl per cursor owner (`impl_cursor_computed_style!`). The facade keeps `event_handler_binding` (+ `manager_dispatch`), `event_handler_frame`, `event_handler_operations`, `event_handler_services`, `input_errors` and `keyboard_event_manager` (+ `caps_lock`, `editing_keyboard`), which name the facade dispatcher, editing and hit-test owners; later, `MouseFrameGeometry` (with `MouseFrameGeometryRef`, re-exported as `interaction::event_dispatcher::MouseFrameGeometry`) and `page_chrome_client` (DragController's ChromeClient over it) moved into `interaction_event_handling::event_handling_unit` (the crate gains the `fileapi` value root for `EnumerateDroppedDirectory`); `event_handler_binding`, `event_handler_frame` and `keyboard_event_manager` still name the facade `EventDispatcher`, `DomEventTargets`, `PagePointerGeometry` / `PagePointerScrollControlOwners` and `ownership`, so they stay until (f) and the dispatcher's frame leaves leave the facade
+| **C8b** | `EventHandlingUnit` (new crate `interaction_event_handling`): `MainThreadEventQueue`, `WebFrameWidgetImpl`, `EventHandler` with concrete managers, `DragController`, `AutoscrollController`, engine-owned timers; delete `page_event_handler_*`, `event_handler_managers`, the `Rc<dyn …Port>` members, Page `InteractionHost`, `MouseFrameGeometry`, `FrameInputClient` (f) closed as not pursued: Blink keeps ChromeClient, LocalFrameClient and LocalFrameView as long-lived members of Page / LocalFrame (page.h chrome_client_, local_frame.h client_ / view_), used by timers, autoscroll and script-started dispatch outside any input, and reads their results back synchronously within an input; the long-lived Rc host ports match that shape, so per-turn borrows would diverge from Chromium. | in progress (`ab0100e4`, `3487a68e`, `43f7a008`, `4be35078`, `0c040587`, `18b37793`, `2e9703d2`, `5ef677b7`, `c2a9a819`; `cargo check -p rechrom_app` passes). Done: (1) `event_handling_unit.rs`: `InteractionEngine` owns an `EventHandlingUnit` that keeps each attached frame's `FrameEventHandling` (registered by `AttachFrame`, dropped by `DetachFrame`; `FrameUnits::event_handling` shares the same `Rc`, as `FrameEditing` does): the manager states (`ResidentCursorOwners`: mouse, keyboard, pointer, touch, gesture, selection, drag, autoscroll), pointer binding, mouse frame geometry, widget cursor control and WebFrameWidgetImpl's `WidgetKeyboardState`. (2) `EventHandlerState` is constructed with the frame's owners. (3) Engine-owned timers: one concrete core `EventHandlerTimer` (Blink `HeapTaskRunnerTimer<EventHandler>`), constructed once per frame Document as `EventHandlerTimers` when the embedding binds, over the frame's task runner (`EventHandlerTaskRunner`). (4) `EventHandlerFactory` / `page_event_handler_factory` are gone; `EventHandler::WithState` takes `EventHandlerMembers` in Blink's member order. (5) Concrete Blink nodes and results: EventHandler, its ports, gesture targeting, the located and non-located context menus and `NativeInteraction` take `interaction_hit_testing`'s `NodeRef` (`Rc<Node>`) and `HitTestResult<'static, ()>`; the `R` generic, the `EventHandlerHitResult` and `EventHandlerNode` ports, `PageEventHandlerHitResult`, the node-wrapper registry and the files `page_event_handler_hit_test` / `page_event_handler_node` are gone (the frame's hit test and the Node↔EventTarget resolution `PageEventHandlerNodes` live in `page_event_handler_frame`; node identity compares `DOMIdentity`); the embedding's `NodeGeometry` / `AtomicMoveState` leaves and Page's `PageEventHandlerAtomicMoveState` impl go. (6) EventHandler holds the frame's concrete `ScrollManager` and its scroll slice `EventHandlerScrollRouting` (which owns `MouseWheelEventManager`); the resize-control check of `HandleMousePressEvent` is EventHandler code again; the `EventHandlerScrollPort` / `EventHandlerWheel` ports and `PageEventHandlerScroll`, `PageEventHandlerWheel` and the resize-coordinate adapters are gone. (7) EventHandler is constructed once per frame (`FrameEventHandling::EventHandler`, reused while its timers, ScrollManager, scroll routing and registry are the same) and no longer holds its LocalFrame or dispatcher-bound managers: every entry point takes the input's turn, `EventHandlerTurn<'scope>` (core trait; `BindingRegistry` implements it), which lends each frame's LocalFrame view and its selection, mouse, keyboard, pointer, gesture and gesture-targeting managers bound to that input, by frame identity; the turn is never stored (the located / non-located context menus and gesture targeting carry it in short-lived views; `NativeInteraction`, the widget keyboard, hover recompute, timers and middle-click autoscroll pass it). (8) Manager members (`0c040587`): EventHandler holds `selection_controller_`, `mouse_event_manager_`, `keyboard_event_manager_`, `pointer_event_manager_` (with its touch manager's state), `gesture_manager_` and its gesture-targeting leaves as concrete members in Blink's member order (`EventHandlerManagers`: `FrameSelectionController`, `FrameMouseEventManager`, `FrameKeyboardEventManager`, `FramePointerEventManager`, `FrameGestureManager`, `FrameGestureTargeting`, named by core through `adapter::event_handler_managers`), constructed once per frame by `FrameEventHandling::Managers` over the frame's `ResidentCursorOwners` and kept across EventHandler rebuilds. Each method takes the input's turn and binds the frame's dispatcher, geometry, scroll controls and ScrollManager for that call only (`FrameCallServices`, stack values); failures are kept per member and drained at the input's end (`EventHandlerManagersFinish`). The turn keeps only `Frame`, `Dispatcher` and `Binding` (the facade `PageEventHandlerFrameRegistry`, which gives the members the input's facade dispatcher, modifiers, current key, page activity, cursor visibility and frame domain). The ports `EventHandlerSelection`, `EventHandlerMouse`, `EventHandlerPointer`, `EventHandlerKeyboard`, `EventHandlerGesture`, `gesture::EventHandlerGestureTargeting` and the per-input views `PageEventHandlerInputManagers`, `PageEventHandlerPointer`, `PageEventHandlerKeyboard`, `PageEventHandlerGestureTargeting` (and their unread dispatch-result slots) are gone. (9) Core members (`2e9703d2`): EventHandler's members `FrameSelectionController`, `FrameMouseEventManager`, `FrameKeyboardEventManager`, `FramePointerEventManager`, `FrameGestureManager` and `FrameGestureTargeting` are core types (`core/input/event_handler_managers.rs`, `EventHandlerManagers::new` over the frame's `SelectionControllerState`, `MouseEventManagerState` and `KeyboardEventManagerState`), kept by `FrameEventHandling::Managers`; reads of the retained state (mouse pressed / drag / position, single-click-in-selection, selection over link, handling key event, resizer and rect-based hit results) are answered by the members, and every other call goes through the turn's dispatcher: `LocalFrameEventDispatch<'scope>` is `LocalFrameDOMDispatch` (DispatchEvent, DispatchScopedEvent, DispatchSimulatedClick, Clock) plus `EventHandlerManagerDispatch` (`SelectionControllerDispatch`, `MouseEventManagerDispatch`, `KeyboardEventManagerDispatch`, `PointerEventManagerDispatch`, `GestureManagerDispatch`, `GestureTargetingDispatch`, 77 operations). The facade implements them on the binding's `BoundFrameDispatch` (`page_event_handler_binding/manager_dispatch.rs`: the frame's dispatcher, the input's registry and the frame's `PageEventHandlerOperations`, kept by `FrameEventHandling::Operations` with the per-input failure sinks). `EventHandlerTurn::Binding`, core's re-export of facade member types and `adapter::event_handler_managers` are gone: core names no facade type. (10) Node default edges (`18b37793`): each frame's `DispatchTurn` is lent the input's `EventHandlerTurn` (`SetEventHandlerTurn`, a weak reference set when the binding binds the frame); Node::DefaultEventHandler calls the frame's EventHandler directly (`EventDispatcher::EventHandlerForTurn`): keydown/keypress run `EventHandler::DefaultKeyboardEventHandler` (node.cc:3406-3413) and a middle-button mousedown outside a link runs `EventHandler::StartMiddleClickAutoscroll` over the node's autoscrollable LayoutBox (node.cc:3424-3436), which reaches Page's AutoscrollController through `EventHandlerFrame::StartMiddleClickAutoscroll`. The keyboard and middle-click closures on `DispatchTurn` are gone; the KeyEvent's edit commands are the keyboard operations' pending slot (WebFrameWidgetImpl edit_commands_), consumed once by Editor::HandleKeyboardEvent; the dead `DispatchPageKeyboardEvent` path is deleted. A script or embedding turn lends no EventHandler turn, so its keyboard events run no EventHandler default. (11) Out of the adapter (`b19dcea5`): EventHandler's input binding and frame leaves (`event_handling_unit::{event_handler_binding, event_handler_frame}`, formerly `adapter::page_event_handler_{binding,frame}`), the keyboard operations (`event_handling_unit::keyboard_event_manager`), mouse focus (`event_handling_unit::mouse_focus`) and the operation bodies that ran under `adapter::page_event_dispatcher` (`event_handling_unit::operations::{pointer_input, gesture_input(+event_handler_managers), gesture_mouse_defaults, gesture_selection, mouse_selection, mouse_selection_services, mouse_drag(+editing), mouse_frame_services, event_handler_frame_services, event_handler_pointer}`) are EventHandlingUnit modules; `operations` re-exports the facade dispatcher's items, whose imports and fields are now crate-visible. (12) State operations in their members (`c7c6c383`): MouseEventManager's SetClickCount, InvalidateClick, SetLastKnownMousePosition, ClearDragHeuristicState, ReleaseMousePress, HandleMouseReleaseEventUpdateStates (with the member's SelectionController state), SetMouseDownMayStartAutoscroll and SetLastMousePositionAsUnknown, and GestureManager's Clear, GestureContextMenuDeferred and ResetLongTapContextMenuStates run on the member's retained state; their `*Dispatch` methods are gone (77 → 66 operations). They no longer stop after an earlier failure of the same input, as Blink has no such state. (13) More operations in their members (`5a83d603`, `c00bb737`): `LocalFrameDOMDispatch` gained the Node↔EventTarget resolution (`EventTargetForNode`, `NodeForEventTarget`), `HoverElement`, `HasActiveElement` and the Document's tree relations (`NodeRelations`); `EventHandlerFrame` gained the LocalFrame tree leaves (`NodeFrame`, `ParentLocalFrame`, `OwnerElement`, `ContentFrameForOwner`, `TouchAdjustmentScales`); `FramePointerEventManager` holds the pointer and touch states. Moved: MouseEventManager's SetMousePressNode, MousePressNode, SetMouseDownElement, GetElementUnderMouse, HandleMousePressEventUpdateStates, NodeWillBeRemoved, NodeChildrenWillBeRemoved, HandlePseudoElementRemoval, MarkHoverStateDirty; PointerEventManager's RemoveLastMousePosition, AppendTouchIdForCanceledPointerDown, IsActive, Set/Release/HasPointerCapture, ReleaseMousePointerCapture, ElementRemoved, GetMouseCaptureTarget, IsAnyTouchActive, CurrentTouchDownElement, IsPointerIdActiveOnFrame; GestureManager's GetHitTypeForGestureType; gesture targeting's Now, HoverElement, InnerNodeFrame, NodeFrame, ParentLocalFrame, OwnerElement, ContentFrameForOwner, AdjustmentScales (66 → 36 operations). A node of another Document now resolves to no target silently instead of failing the input (`DetachedTarget`), as Blink's Node is its own EventTarget. (14) PointerEventManager in its member: the turn's dispatcher lends the frame's pointer interfaces for one call (`LocalFrameEventDispatch::PointerFrame` → core `PointerEventManagerFrame`: `PointerEventDOMPort` + `PointerEventEnvironment` + `TouchEventEnvironment` + `PointerMouseManager`, plus the frame's mouse boundary dispatch, its scrollbar/resize-area projection release and the touch-adjustment candidate query); the facade's `PagePointerContext` serves it (failures go to the input's `pointer_errors` sink when the context drops) and `WithPointerManager` builds the same context. `FramePointerEventManager` constructs `PointerEventManager` (and `touch_event_manager_`'s `TouchEventManager`) over its retained `PointerEventManagerState` (pointer_event_factory_, captures, element-under-pointer) and that frame (`PointerEventFeatures::FromRuntimeEnabledFeatures`); `FrameGestureManager` holds the member as `pointer_event_manager_`. Moved: PointerEventManager's Clear, NodeChildrenWillBeRemoved, NodeWillBeRemoved, HandlePseudoElementRemoval, FlushEvents, HandlePointerEvent, SendMouseAndPointerBoundaryEvents, SendEffectivePanActionAtPointer, SendMousePointerEvent, DirectDispatchMousePointerEvent (with GetPointerIdForTouchGesture); MouseEventManager's SetElementUnderMouse, SetElementUnderMouseAndDispatchMouseUp, DispatchContextMenuEvent; GestureManager's GetPointerIdFromWebGestureEvent (the local root's manager for a non-root frame, gesture_manager.cc); gesture targeting's FindBestTouchAdjustmentCandidate (36 → 21 operations). `PointerEventManagerDispatch`, `PagePointerEventManagerOperations` and `operations/event_handler_pointer.rs` are gone. (15) Every member in its core type (`940dbf75`, `85e8953f`): following (14), each member builds its translated manager over its retained state and one frame interface the turn's dispatcher lends for one call (`LocalFrameEventDispatch::{KeyboardFrame, SelectionFrame, MouseFrame, GestureFrame}`): `KeyboardEventManagerFrame` (LocalFrame, ScrollManager, the input key's KeycodeConverter, Node projection, focus dispatch scope, and setting/clearing the KeyEvent's pending edit commands; `FrameKeyboardEventManager` constructs `KeyboardEventManager::WithState` with core's `KeyboardStrings`), `MouseEventManagerFrame` (view, features, the drag transaction ports, DragController::DragEnded, the focus ports and the hit's frame-view scrollbar, and the press/release/drag default interfaces `MouseDefaultFramePorts` over core's `MouseDefaultEvent` hit), `SelectionControllerFrame` (the translated SelectionController, specialized on the frame's selection positions, through `interaction_editing`'s new `SelectionControllerEntry`, plus the Rechrom text-control selection restore after PassMousePressEventToSubframe) and `GestureManagerFrame` (`GestureManagerPorts`: GestureManager's frame, ScrollManager, mouse, pointer and selection interfaces; the gesture hit is core's `FrameGestureHit` over the frame's `GestureHitFrame` resolution, `PageGestureHit` is its alias); GetTargetSubframeForActiveUnboundedElement runs in `FrameGestureTargeting` and records the missing overlay leaf through `LocalFrameEventDispatch::MissingSourceLeaf`. Moved: all 21 remaining operations (SelectionController 4, MouseEventManager 9, KeyboardEventManager 5, GestureManager 2, gesture targeting 1; 21 → 0). `EventHandlerManagerDispatch`, `SelectionControllerDispatch`, `MouseEventManagerDispatch`, `KeyboardEventManagerDispatch`, `GestureManagerDispatch`, `GestureTargetingDispatch`, their `BoundFrameDispatch` impls, `PageSelectionControllerOperations`, `PageMouseEventManagerOperations`, `PageGestureManagerOperations`, `PageKeyboardEventManagerOperations` (now `PageKeyboardEventManagerFrameOwner`, which keeps only the pending edit commands and the failure sink), `CreatePageKeyboardEventManager` and `PageGestureMouseDefaults::Drag` are gone; the facade's per-call `InputCall` implements the selection, mouse and gesture frame interfaces. `event_handling_unit::operations` is `event_handling_unit::frame_interfaces` (only frame-interface implementations remain). Calls whose frame interface fails no longer return a rejected value from an earlier failure of the same input where the member reads only retained state (HandleSvgPanIfNeeded), as in (12). (16) EventHandler's LocalFrame once per frame (`9273074e`, `2ea83e3b`): `EventHandlerFrame` / `EventHandlerHitTest` hold no input state. Their frame-returning leaves take the turn (`LocalFrameRoot`, `NodeFrame`, `ParentLocalFrame`, `OwnerElement`, `ContentFrameForOwner`, `TargetSubframe`, `SubframeForTargetNode`; core EventHandler, gesture, non-located context menu and gesture-targeting call sites pass it), `FrameForIdentity` is `EventHandlerTurn::TryFrame`, and `AnchorTrackerOnMouseMove` / `RecheckMenuSafeTriangle` are `LocalFrameEventDispatch` leaves. Document::PerformMouseEventHitTest (document.cc:5407-5443) and Document::UpdateHoverActiveState's cross-frame walk (document.cc:8957-8975, with EventHandler::NotifyElementActivated) run in core (`EventHandler::PerformMouseEventHitTest`, `UpdateDocumentHoverActiveState`) over the frame dispatcher's own-document leaf (`LocalFrameDOMDispatch::HasFrame`, `UpdateDocumentHoverActiveState`). `FrameEventHandling::LocalFrame` constructs `PageEventHandlerFrame` (with its `PageEventHandlerHitTest`) once per frame Document over `PageEventHandlerFrameOwners` (embedding, Document, targets, resident geometry, scroll controls, EventHandler, the local root's AutoscrollController state, mouse state) and keeps it until one of them changes. Deleted: `PageEventHandlerDocumentState`, `PageEventHandlerChrome`, `PageEventHandlerInput`, `PageEventHandlerFrameServices`, the `PageEventHandlerFrameChrome` / `PageEventHandlerFrameInput` / `PageEventHandlerHoverState` traits, the registry's `NodeForTarget` / `EventTarget` / `OwnerElementForFrame`, `frame_interfaces/event_handler_frame_services.rs` (the ChromeClient / cursor client traits are `event_handler_frame`'s), the dead native packet entry points `DispatchNativePointerPacket`, `DispatchNativeMousePointerPacket`, `DispatchNativeLastScrollbarMouseUp`, `DispatchNativeGesturePacket`, `MousePressFacts` and the unused mouse-frame leaves. (17) Duplicates out of the frame interfaces (`b4721c78`, `1bc58613`): SelectionController's touch / AdjustSelectionReset context menus run the frame's `EventHandler::ShowNonLocatedContextMenu` with the input's turn (`EventDispatcher::EventHandlerForTurn`, selection_controller.cc:1218-1224,1260-1263); `PageMouseSelectionServicesOwner` is only its placement source (`NonLocatedContextMenuSource` over Nodes, shared with the keyboard menu), and its own `NonLocatedEventHandler`, hover copy and `SendGestureContextMenuEvent` are gone. GestureManager's `SendContextMenuEvent` is `EventHandler::SendContextMenuEvent` (core PerformMouseEventHitTest and `UpdateDocumentHoverActiveState`); the gesture `Context`'s located-menu source, hover copy and its unused `GestureTargetQuery` / `GestureTargetingQuery` impls go, with `GestureTargetState`'s parallel deferred-tap timer state (`GestureTimerTask`, `RunGestureTimerTask`, `InteractionMutation::GestureTimer`, the Page `Gesture` task and `GestureTimerServices::{Start,Stop}ActiveInterval`; EventHandler's active-interval timer is the core one). The gesture `Context`'s `IsLocalRoot` / `LocalRootGestureManager` read the turn's LocalFrame (no longer always-root). MouseEventManager's hover recompute reads IsLocalRoot and re-enters `HandleMouseMoveEvent` through the turn (mouse_event_manager.cc:376-440); `MouseFrameViewPort::{IsLocalRoot, HandleSyntheticMouseMove}` and the registry's `FrameForIdentity` (folded into `EventHandlerTurn::TryFrame`) are gone. HandleMouseFocus's Element leaves are `DocumentFocus` queries in `interaction_focus` (`core/dom/element_mouse_focus.rs`: IsMouseFocusable, IsFocusedElementInDocument, IsShadowHostWithDelegatesFocus, flat-tree parent, IsScrollControlPseudoElement, IsDescendantOf the focused element, GetFocusableArea through the translated `focus_delegate`, split into `FocusDelegateTree` + `FocusDelegateEnvironment`) and IsNodeFullyContained is `interaction_editing`'s `editing_utilities`; `mouse_focus` keeps only EventTarget to node resolution (its layout projection, state copy and shadow-tree walk are gone). (18) Gesture hit tests, selection and focus leaves through their owners (`5ef677b7`, `c2a9a819`): the gesture `Context` hit-tests through the frame's EventHandler (`HitTestResultAtLocation` is `EventHandler::HitTestResultAtLocation` with the input's turn, gesture_manager.cc:488-489, including the root-frame retargeting; `HitTestResultInFrame` is the frame's `EventHandlerHitTest::HitTestResultInFrame`, gesture_manager.cc:278,348,437), not `PagePointerGeometry`; a gesture result's node of another Document resolves to no target silently (as `EventTargetForNode`) instead of failing the input (`LocalFrameRouting`). The missing GestureManager leaves are filled: `IsOverSharedHighlight` is AnnotationAgentImpl::IsOverAnnotation over the frame's selection geometry (`AnnotationAtHit`), `IsInsideFocusableElementOrARIAWidget` is AXObjectCache's walk as a `DocumentFocus` query (`interaction_focus` `core/accessibility/ax_object_cache.rs`, ax_object_cache.cc:66-141), and `ShowUnhandledTapUI` is the desktop no-op (the UnhandledTapNotifier is bound only under BUILDFLAG(ENABLE_UNHANDLED_TAP)); none of them faults any more. GestureManager's `selection_controller_` is the frame's SelectionController member (`FrameGestureManager` holds it; core `GestureSelectionMember`): the repeated tap-down press, long-press and two-finger-tap run the translated SelectionController through `SelectionControllerEntry::{HandleMousePressEvent, HandleGestureLongPress, HandleGestureTwoFingerTap}`, so long-press reads the controller's visible current selection and two-finger-tap ends typing, as Blink. The separate port (`SelectionPorts`, `PageGestureSelection`'s own `GestureSelectionController`, `InitializeSelectionState` and gesture entry points, `GestureManagerPorts::selection`, `PageGestureMouseDefaults::SelectionPress`) is gone; what remains of `gesture_selection` is the frame's selection position specialization, `frame_interfaces::selection_positions` (`PageSelectionPositions`, `FrameSelectionPosition`, `FrameFlatSelection`, `ContainsPoint`). The focus-delegate lookups read one Document-backed `FocusDelegateTree` (`DocumentFocus::FocusDelegates`, borrowing the Document per query); `FocusDelegateEnvironment` is no longer its supertrait and `SetFocusForDialog(Legacy)` take both, so `PopupLifecycle`'s own `FocusDelegateTree` copy is deleted. The pointer frame interface's Node relations are the dispatcher's `NodeRelations` and touch adjustment's `IsMouseFocusable` is `DocumentFocus::IsMouseFocusable` (its `FocusGeometry` projection is gone). (19) Core managers read the frame Document (`12787517`, `44bf74b7`): `LocalFrameDOMDispatch::GetDocument` lends the frame's live Document with its Nodes' EventTargets (`DomEventTargets`, which gains Blink's Node reads: `ReadNode`, `RelatedNode`, `ReadDocument`, `IsElement`, `IsTextNode`, `IsPseudoElement`, `ParentNode`, `FlatTreeParent`, `ParentOrShadowHostElement`, `IsShadowIncludingInclusiveAncestorOf`). GestureManager holds `document_` (frame_->GetDocument(), gesture_manager.cc:225-227,373,449-452,680-681): `DomTreeVersion`, `StyleVersion`, the click target's DynamicTo<Element>, `IsTextNode` and `IsContentEditable` leave `GestureFrame`. TouchEventManager reads its Node facts on the Document (touch_event_manager.cc:502-533,678-697); the six `TouchEventEnvironment` leaves (IsTextNode, FlatTreeParent, IsElement, IsPseudoElement, ParentOrShadowHostElement, IsShadowIncludingInclusiveAncestorOf) are gone. `KeyboardDocument`, `KeyboardNode` and `KeyboardAccessKeyElement` are concrete core types over the Document (access key, design mode, editability, text-control state, role, caps-lock guard, had-keyboard-event), with only `KeyboardDocumentServices` (dispatch, focus, access-key action, focus-visible effects, composition, caps lock) and `KeyboardScrollNodes` as frame ports; `PageKeyboardDocument`, `PageKeyboardNode`, `PageKeyboardAccessKeyElement`, `PageKeyboardDocumentServices`, `PageKeyboardScrollNodes` and `KeyboardEventManagerFrame::KeyboardNode` are deleted (the press node resolves through `EventTargetForNode`). MouseEventManager's SVG zoom-and-pan (IsSVGDocument && ZoomAndPanEnabled, StartPan, UpdatePan, mouse_event_manager.cc:684-748,1256-1263) reads the Document; `MouseFrameViewPort::{IsSvgDocumentWithZoomAndPan, StartSvgPan, UpdateSvgPan}`, `MousePressDefaultPort::{IsSvgDocumentWithZoomAndPan, StartSvgPan}` and their three facade copies (`mouse_view`, `gesture_mouse_defaults`, `mouse_frame_services`) are gone; the pan no longer skips when an earlier leaf of the same input failed. `PageMouseFocus` reads the Document (node ids, targets, IsTextControl, selection containment) instead of the EventTarget resolver and the facade `IsTextField`. The removal notifications' Node relations are the Document's (`MouseRemovalNodeRelations for DomEventTargets`); `LocalFrameDOMDispatch::NodeRelations`, the dispatcher's relation impl and `WithNodeRelations` are gone (a Document node now counts as a shadow-including ancestor, as Blink). (20) Frame selection, focus owners and gesture frame leaves in core (`fb78eaf6`, `54d11e59`): `LocalFrameDOMDispatch` gains `Selection` (LocalFrame::Selection(), the frame's `PageFrameSelection`) and `GetDocumentFocus` (the Document's `interaction_focus` owner). MouseEventManager::TryStartDrag reads `PageFrameSelection::IsInPasswordField` (editing_utilities.cc:1711-1716, mouse_event_manager.cc:1062-1071) through `MouseDragTransactionPorts::frame_selection`; `SelectionStartsInPasswordField` leaves `MouseDragSelectionPort` and `MouseSelectionPort`. The drag target's UA-shadow walk runs in core `EventHandlerDragState` (`DragTargetPort::{GetDocument, HitTestInnerElement}` replace `TargetAt`). The drop caret is `interaction_editing`'s concrete `DragCaret` (`core/editing/drag_caret.rs`: placement, IsConnected, IsContentRichlyEditable, the drop TextEvent target, the drop selection, NodeWillBeRemoved), held by DragController as `Rc<DragCaret>`; `DragCaretPosition`, the facade `DropCaret`, its downcasts, `DragTargetContext::SetSelectionToDragCaret` (now `DragTargetContext::Selection`) and the facade `DragCaretNodeWillBeRemoved` are gone. DragController owns CanDragImage and PrepareDataTransferForImageDrag (drag_controller.cc:975-992,1033-1050) over the `DragSourceContext::{GetDocument, Selection, ImageURLAt, CachedImage, DeclareAndWriteDragImage}` leaves (replacing `CanDragImage`, `WriteImage`), and `PageFrameSelection` owns SelectEnclosingAnchorIfContentEditable (drag_controller.cc:1175-1188) and `SelectNode`. SelectionController's text-control and URL-descendant position walks are `editing_utilities::{EnclosingTextControlInnerEditorValueIsEmpty, IsFlatTreeDescendantOf}`. `PageMouseFocus` is core `FrameMouseFocus` (`core/input/mouse_focus.rs`, with `MouseFocusScrollbarHit`) over `interaction_editing`'s editing owners; the facade `mouse_focus` module is deleted. GestureManager's frame_ is core's `GestureLocalFrame` per member call: ActiveElementExists, HasPage, IsLocalRoot, LocalRootGestureManager, HitTestResultInFrame, HitTestResultAtLocation, SendContextMenuEvent(InAllowedScope), DidDispatchMouseDown, IsInsideFocusableElementOrARIAWidget, Features and ShowUnhandledTapUI read the turn, the Document and its focus owner; the facade `Context` implements only `GestureFrameHost`. A gesture tap's DidDispatchMouseDown now reaches the frame's ChromeClient (gesture_manager.cc:334-339) instead of the never-set gesture autofill/record-replay observers (removed). (21) LocalFrameView, Page and selection geometry reachable from core (`78391e87`, `3c94e302`, `cd23f903`): `LocalFrameEventDispatch` lends `View()` (LocalFrame::View(): ConvertFromRootFrame, UpdateAllLifecyclePhasesExceptPaint, ScrollableAreas, GetTapFriendlinessChecker) and `GetPage()` (Settings, FocusController::IsActive, ChromeClient::IsCursorVisible, pointer lock, the current modifiers, VisualViewport's ViewportToRootFrame / RootFrameToViewport) as `core/frame/local_frame_view.rs` interfaces, answered by the facade's `PageLocalFrameView` / `PageLocalFramePage` over the frame's resident geometry and the embedding's `LocalFrameViewOwners` (scrollable areas, gesture Settings, TapFriendlinessChecker; `SetFrameViewScrollableAreas` replaces `SetGestureTimerServices`, `SetTapFriendlinessChecker` the unused `SetGestureObservers`). MouseEventManager's view leaves are core `FrameMouseView` and its features `RuntimeMouseFeatures`; `MouseEventManagerFrame::{View, Features}` and the facade `mouse_view` are gone. GestureManager's Settings, HasView, ConvertFromRootFrame, the root and inner-node-frame lifecycle updates (now the LocalFrameRoot's and the inner node's frame views, gesture_manager.cc:270-273,343-344,432-436, not always this frame's), ViewForNode (the node Document's domWindow, gesture_manager.cc:137-138, without the view gate), HasLayoutObject (the Node's live LayoutObject), RegisterTapEvent, ScrollableAreas, RootFrameToViewport and IsOverSharedHighlight (`SelectionControllerFrame::AnnotationAtHit`) are core `GestureLocalFrame` reads; `GestureFrameHost` keeps only the pointer-stream DispatchEvent, NotifyUserActivation, CommonAncestorForClick and ClientCoordinates, and `GestureTimerServices`, `GestureNodeObserver`, `GestureObservers`, `GestureTargetState` are gone. `interaction_editing_core` retains document-bound `FrameSelectionPosition` anchors. `selection_geometry` owns `ContainsPoint`. The shared `pointer_selection_frame` package binds `FrameFlatSelection`, `FrameSelectionPositions`, `FrameMouseSelection` and `SelectionControllerServices` over the frame's `EditingEventDispatch`, `DocumentFocus`, SelectionControllerState and a `SelectionFrameView` (Settings, view conversion, resident hit test; the facade's `PageSelectionFrameView`); the facade `selection_positions`, `mouse_selection`, `gesture_targeting_binding` (the gesture-targeting sink is the frame's `InputErrors`) and the empty `event_handler_frame_services` are deleted (`frame_interfaces` 5.6k → 4.1k lines). Missing view/Page owners in core fail the input through `MissingSourceLeaf`. (22) Gesture pointer-stream leaves, the frame's resident layout view and the gesture mouse defaults in core (`d2b8bc97`, `bc9ff724`, `90c91b0c`): GestureManager's frame_ `DispatchEvent` (EventTarget::DispatchEvent's trusted dispatch through the frame's dispatcher), `NotifyUserActivation` (the frame's pointer user activation, `LocalFrameEventDispatch::PointerFrame`), `CommonAncestorForClick` (the flat-tree common ancestor on the frame Document) and `ClientCoordinates` (MouseEvent client coordinates over the new `LocalFrameEventDispatch::MouseCoordinateContext`) are core `GestureLocalFrame` reads; `GestureFrameHost` and `GestureManagerPorts::frame` are gone. `LocalFrameView` gains `WithLayoutOutput` (the frame's resident LayoutView as a borrowed `layout::output::LayoutOutput` for one call, as `editing_position_context` reads it) and `ConvertToRootFrame`; `LayoutOutput` gains `MouseCoordinateLayout` and `AbsoluteBoundingBoxIncludingDescendants`. The drag source's LayoutObject reads (DraggableNode's LayoutObject chain, CanDragImage's `CachedImage`, the DHTML drag image's bounding box) are core `mouse_drag_layout` over that view, and `MouseFrameGeometry::{DragLayout, DragBoundingBox}` become `WithLayoutOutput`. DragController owns SelectTextInsteadOfDrag and IsLiveHTMLAnchor over the source Document (`DraggableNodeContext::{IsElement, SelectTextInsteadOfDrag, IsLiveHTMLAnchor}` and `DragSourceContext::IsLiveHTMLAnchor` become `DraggableNodeContext::{GetDocument, CanStartSelection}`). GestureManager's mouse_event_manager_ is core `GestureMouseMember`: the frame EventHandler's MouseEventManager member with the input's turn (SetMouseDownElement, SetClickCount, ClearDragHeuristicState, HandleMouseFocus with the window's touch capabilities, HandleMousePressEvent / HandleMouseReleaseEvent over the frame's default interfaces) and the Page FocusController's FocusDocumentView (`LocalFramePage::FocusDocumentView`); the facade's `GestureMouseFrame` keeps only the compatibility mouse dispatch with its pointer click targets and the touch drag. HandleMousePressEvent's ResetDragSource and FocusDocumentView are core `MousePressFrame` leaves (the frame's drag transaction ports and the Page FocusController), leaving `MousePressDefaultPort`. Deleted: `frame_interfaces/mouse_frame_services.rs`, `PageGestureMouseDefaults::{Press, Release}`, `EventDispatcher::HandleNativeMouseFocus` (`frame_interfaces` 4.1k → 3.8k lines). Behaviour: the gesture DOM event dispatch no longer short-circuits after an earlier failure of the same pointer context nor fails the input for a target of another Document (it dispatches nothing, as `LocalFrameDOMDispatch::DispatchEvent`); the gesture tap's compatibility press/release/focus fail through the frame's shared input failure sink (and are skipped once the input has failed) instead of the gesture pointer context; ResetDragSource now runs over the drag transaction (it needs the frame's resident geometry). (23) The Page's DragController and AutoscrollController, drag source and drop leaves in DragController (`953f34c7`, `28309017`, `50f2d875`): left (d) for those two: the EventHandlingUnit constructs them once per Page (page.h `drag_controller_`, `autoscroll_controller_`) as `event_handling_unit::PageInputControllers` (with the embedding's AutoscrollController host, `autoscroll_services`) and hands them to each frame it attaches (`FrameEventHandling::{DragController, AutoscrollServices}`, `Interaction::PageInputControllers` for the embedding); `ResidentCursorOwners::{drag, autoscroll, autoscroll_services}` are gone. Core reaches them through the turn (`LocalFramePage::{GetDragController, GetAutoscrollController}`), and MouseEventManager::DragSourceEndedAt ends the Page's drag there (`MouseEventManagerFrame::DragEnded` is gone). A core ChromeClient (`interaction_default::core::page::chrome_client`: StartDragging, DeviceScaleFactor, NodeImage, DragImageForSelection, DragImageForImage, DragImageForLink) is the Page edge for the system drag and drag images, lent by `LocalFramePage::GetChromeClient` and the facade's `page_chrome_client::PageChromeClient` over the embedding's frame owner. DragController's PopulateDragDataTransfer and StartDrag hit-test the origin once through the source frame (`DragSourceContext::HitTestResultAtLocation`) and run the source containment, link/image URLs, WriteURL and DeclareAndWriteDragImage with CreateMarkup, WriteSelection, the drag overlay and StartDragging themselves; ConcludeEditDrag's DeleteSelectionAfterDraggingWithEvents / ReplaceSelectionAfterDraggingWithEvents run in DragController over the drop frame's `EditingEventDispatch` (`DragTargetContext::EditingDispatch`) into interaction_editing's DeleteSelectionCommand / ReplaceSelectionCommand (`DeleteDraggedSelection`, `ApplyDragReplacement`, `BeginDragCommandGroup`). Deleted from the facade: `PageMouseDrag`'s SourceContainsHitAt, LinkURLAt, ImageURLAt, WriteURL, WriteSelection, DeclareAndWriteDragImage, DetermineDragOverlay, DataTransferImageOverlay, SerializeDragData, StartSystemDrag and `PageDragTarget`'s BeginDragAndDropCommandGroup, DeleteSelectionAfterDraggingWithEvents, ReplaceSelectionAfterDraggingWithEvents (`mouse_drag` 921 → 684 lines, `mouse_drag/editing` 508 → 413). Behaviour: child frames share the Page's drag state and autoscroll (a middle-click or selection autoscroll is one Page controller); DragController is destroyed only with the Document of the frame whose drag source state it holds (ExecutionContextLifecycleObserver), not with every frame's Document bind; the Page's AutoscrollController animates only in the frame of its autoscrolling layout (`PageMouseAutoscroll::NeedsAnimationInFrame`); Populate/Start hit-test the origin once instead of once per leaf; drag image and serialization failures fail the input as named source leaves; the insertFromDrop beforeinput dispatches through the frame's editing dispatch rather than the pointer context. (24) The Page's AutoscrollController stops where Blink's does: EventHandler::Clear (event_handler.cc:327-347) no longer stops it (`ClearEventHandler` keeps only the DragController's ContextDestroyed); LayoutObject::WillBeDestroyed's `StopAutoscrollIfNeeded` (layout_object.cc:4086-4091, autoscroll_controller.cc:152-173) is core `AutoscrollEngine::StopAutoscrollIfNeeded` over the stop services, and `LayoutTreeOfFrameWillBeDestroyed(frame identity)` runs it for each LayoutObject the controller holds (pressed, horizontal, vertical, autoscroll) in the frame whose Document detaches its layout tree, through `PageMouseAutoscroll::LayoutTreeOfFrameWillBeDestroyed`; the embedding calls it before the child frame's commit/removal layout detach (`LocalFrameDomain::LayoutTreeOfFrameWillBeDestroyed`, replacing the middle-click-only `StopMiddleClickAutoscrollForFrame` and `MiddleClickAutoscrollUsesFrame`) and before the root Document's (`PageState::ShutdownDocumentEngines`), with the frame identity the frame's `PageAutoscrollLayout`s report. Behaviour: an iframe binding a new Document no longer stops another frame's selection, drag or middle-click autoscroll; a middle-click autoscroll whose boxes go with a frame ends with AutoscrollEnd only (no cursor-override reset), as StopAutoscrollIfNeeded. (25) The widget's drag entries through a turn, drop and selection leaves in their owners (`68d3c797`, `9d39db12`, `e3cb746b`, `b3b815bf`, `b284b0d9`, `37829849`): WebFrameWidgetImpl's drag target actions and DragSourceEndedAt (web_frame_widget_impl.cc:650-791,1499-1525) bind one EventHandler turn over the local root (`event_handler_binding::{RunPageDragTarget, RunPageDragSourceEndedAt}`, `Interaction::{HandleTargetDrag, DragSourceEndedAt}` in `page_interaction`): core `web_frame_widget_impl::DragTarget` runs the Page's DragController over the frame's new `LocalFrameEventDispatch::DragTargetFrame` (`DragTargetFrame::WithDragTarget`), and `web_frame_widget_impl::DragSourceEndedAt` runs core `EventHandler::DragSourceEndedAt` (event_handler.cc:2477-2493: the release hit test, the target subframe's routing, GestureManager::HandleTouchDragEnd) and then DragSourceSystemDragEnded's DragController::DragEnded (moved out of the MouseEventManager member, mouse_event_manager.cc:1184-1198); the facade `TargetDrag` / `EndDrag` go. DragController owns DocumentFragmentFromDragData (drag_controller.cc:175-218), DispatchTextInputEventFor (577-597), the edit target under the drop (603-660,785-805: the file input through UA shadow hosts, IsEditable, the drag caret), its selection facts, the root editable element (669-672), UpdateDragStateAfterEditDragIfNeeded (762-767, event_handler.cc:2495-2502) and IsEditable(Document) (543) over the drop frame's `EditingEventDispatch`; `DragTargetContext` loses DocumentIsEditable, EditTarget, SelectionFacts, DispatchDropTextInput, CreateDropFragment, RootEditableElement and UpdateDragStateAfterEdit and gains only UpdateAllLifecyclePhasesExceptPaint, HitTestInnerNodeAt, SelectionContains and GetTextSettings (`mouse_drag` 684 → 616 lines, `mouse_drag/editing` 413 → 157). EventHandler::ShowNonLocatedContextMenu (event_handler.cc:2226-2382) reads its placement source in core (`FrameNonLocatedContextMenuSource`: FrameSelection facts, the focused element, `LocalFrameView::{ConvertToRootFrame, ConvertRectFromRootFrame, ConvertPointToRootFrame}`, `LocalFramePage::{ContextMenuCoordinates, GetTextSettings, GetSettings}`), so the keyboard menu and SelectionController's touch / AdjustSelectionReset menus call it directly; `NativeContextMenuFrameCoordinates` is core `core/frame/context_menu_coordinates` (re-exported as `event_handling_unit::nonlocated_context_menu_coordinates`). FrameMouseSelection owns the Document's marker owner, MarkSelectionEndpointsForRepaint (selection_controller.cc:145-160), the potential suggestion tap (selection_controller.cc:554, text_suggestion_controller.cc:215-260) and IsFocusedOrMainFrame, and `EditingEventDispatch::CreatePasteTextFragment` is a provided interaction_editing method (clipboard_commands.cc:547-553); `SelectionControllerServices` keeps Settings, ShowContextMenu and ExecutePasteGlobalSelection. Deleted: `frame_interfaces/gesture_input/event_handler_managers/context_menu.rs` (`FrameManagerState::ShowKeyboardContextMenu`), the selection services' `NonLocatedContextMenuSource` impl, menu-selection cache, node resolution and failure sink, and the facade `EventDispatcher::CreatePasteTextFragment` (`mouse_selection_services` 497 → 156 lines). Behaviour: the system drag's completion now hit-tests (kRelease) and routes to the subframe under the point, and ends a touch drag, as Blink; drag target and drag end failures fail the turn (DragSourceEndedAt returns them instead of parking them on the frame's pointer error); a non-located context menu's leaf failures fail the input at its end instead of returning from the menu call. (26) LayoutObject::WillBeDestroyed's autoscroll stop per object (6fd853ac): Layout calls `page->GetAutoscrollController().StopAutoscrollIfNeeded(this)` (layout_object.cc:4086-4091) for every LayoutObject it destroys (DOM removal detach, reattach, Document shutdown, anonymous children), through the small `layout::scroll::LayoutAutoscrollController` interface the embedding installs on each frame's LayoutEngine (`ScrollMutation::SetAutoscrollController`, bound on the LayoutView); `PageMouseAutoscroll` implements it over core `AutoscrollEngine::StopAutoscrollIfNeeded(layout_object identity)`. `LayoutTreeOfFrameWillBeDestroyed` (core, facade and the embedding's root/child calls) is deleted; the autoscroll layout's `FrameIdentity` / `IsAttachedOutermostMainFrame` read the frame owner, not Layout or the Document, since they run inside the destroying mutation. Behaviour: a removed or reattached element's box stops a selection, drag or middle-click autoscroll it drives (before: only a whole Document's teardown did); a root-frame Document shutdown notifies AutoscrollSelectionActive(false) for a held selection autoscroll. (27) The drag frame leaves in core (3344dbb7): core `mouse_drag_frame` `FrameMouseDrag` (MouseEventManager's drag transaction: the frame EventHandler's HitTestResultAtLocation, its PointerEventManager member's HandlePointerInterruption, the DragEvent dispatch, view conversions, DragController, ChromeClient) and `FrameDragTarget` (the drop target: HasDocumentAt, drop user activation, file-input drop state and files, load drops, EventHandler's drop state, which EventHandler now holds as `DragState`, and its ScrollManager for ClearDragState) replace the facade `PageMouseDrag` / `PageDragTarget`; `LocalFrameEventDispatch` gains ExecutionContextIdentity, FrameSelectionContains, CanStartSelection, HasContentLayoutObject, NotifyUserActivation, AcceptsLoadDrops, LoadDroppedURL, SetCanReceiveDroppedFiles, FileInput (the facade `default_actions_unit::file_selection::FileSelection` host with EnumerateDroppedDirectory), EditingDispatch, UpdateDragAndDropAutoscroll and StopNodeAutoscroll, and `LocalFrameView` gains FrameToViewport. MouseEventManager's HandleDrag is an argument of HandleMouseDraggedEventWithDefaultPorts instead of a `MouseDraggedDefaultPort` leaf, and GestureManager's HandleDragDropIfPossible runs the MouseEventManager member (`GestureMouseFrame::HandleDragDropIfPossible` is gone). Deleted: `frame_interfaces/mouse_drag.rs`, `frame_interfaces/mouse_drag/editing.rs`, `MouseEventManagerFrame::WithDragPorts`, `DragTargetFrame` and `LocalFrameEventDispatch::DragTargetFrame`. Behaviour: drag hit tests go through EventHandler::HitTestResultAtLocation (root-frame retargeting and lifecycle update, a node of another Document is no target); drop-target hit tests convert the event from the root frame; drag leaf failures fail the input through the frame's sink instead of the pointer context; a drag event to a detached target no longer fails the input. (28) The frame interfaces in core (`4bf72011`, `916c8a5f`): PointerEventManager's and TouchEventManager's frame_ (the facade `PagePointerContext`) is core `pointer_event_manager_frame::FramePointerFrame`, constructed by the PointerEventManager member (`FramePointerEventManager::WithFrame`, which now holds mouse_event_manager_'s state) over the turn's dispatcher, its LocalFrameView and Page; its PagePointerGeometry reads are `LocalFrameView` leaves (HitTest, HitTestAdjustmentRect, BestTouchAdjustment, HitTestNode, EffectiveTouchAction, ChildrenOrSiblingsAffectedByActiveOrHover, GetHitTestRectForAdjustment, LayoutViewportScrollOffset, LayoutZoomFactor, ScrollControls = core `FrameScrollControls`, implemented by `PagePointerScrollControlOwners`), the scale factors `LocalFramePage::{DeviceScaleFactor, PageScaleFactor}`, and the EventHandlerRegistry, listener, boundary DOM, mouse dispatch (core `MouseFrameDispatch`), popup light dismiss / interest-for and widget unbuffered/touch/pan-action effects `LocalFrameEventDispatch` leaves; `PointerAdjustmentDOMFacts` is core `touch_adjustment`'s. GestureManager's pointer_event_manager_, its compatibility mouse dispatch (`GestureMouseMember` over the pointer frame) and its HitTestResult resolution (`FrameGestureHitResolver`) are built in core; the tap's click result is the click dispatch's own (`PointerMouseManager::DispatchMouseClickIfNeeded` returns it, as GestureManager::HandleGestureTap reads DispatchMouseEvent's result). SelectionController (interaction_editing's `FrameMouseSelection`), MouseEventManager's press/release/drag default interfaces and the Page AutoscrollController's selection frame and stop services run in core `mouse_selection_frame` (`FrameSelectionView` over LocalFrameView/LocalFramePage, Settings `LocalFramePage::GetMouseSelectionSettings`, context menus the frame EventHandler's ShowNonLocatedContextMenu, middle-click paste `interaction_editing` ClipboardCommands::ExecutePasteGlobalSelection, `LocalFrameView::AutoscrollLayoutForNode`, `LocalFramePage::{GetAutoscrollHost, ScheduleAnimation}`); HandleMouseFocus reads the hit's frame-view Scrollbar in core over the `LocalFrameEventDispatch::MouseFocus` host method; the drag-and-drop autoscroll update is core's, and the Page's autoscroll animation is a turn entry (`event_handler_binding::RunPageAutoscrollAnimation`, `Interaction::AnimateSelectionAutoscroll`). Deleted: `event_handling_unit::frame_interfaces` (`pointer_input`, `gesture_input{,/event_handler_managers}`, `gesture_mouse_defaults`, `mouse_selection_services`), `LocalFrameEventDispatch::{PointerFrame, SelectionFrame, MouseFrame, GestureFrame, UpdateDragAndDropAutoscroll}`, `PointerEventManagerFrame`, `SelectionControllerFrame`, `MouseEventManagerFrame`, `GestureManagerFrame`, `GestureManagerPorts`, `GestureMouseFrame`, the facade `InputCall`, `PageGestureHitFrame`, `PageGestureMouseDefaults`, `PageMouseSelectionServicesOwner`, `PageSelectionFrameView` (the browser's geometry-only FrameSelection::Contains view is `hit_testing_unit::pointer_hit_test::PointerGeometrySelectionView`), the facade `PointerNodeEventContexts`, the dead `FrameInteraction::DispatchLocalFrameMouseBoundary` / `CompleteInput` and `pointer_input_error`; the failure sinks are `event_handling_unit::{input_errors, event_handler_operations}`. Behaviour: pointer, gesture, selection and mouse-default calls no longer short-circuit after an earlier failure of the same input (the input still fails at its end); a pointer or touch event to a target of no Node dispatches nothing instead of failing the input; a pointer call without a LocalFrameView is skipped and fails the input as a missing leaf; MouseEventManager's SetElementUnderMouse / mouseup / contextmenu dispatch no longer need the pointer frame; HandleMouseFocus' detached scrollbar owner fails as a missing leaf. Left, in order: (a) done in (28): the frame-interface leaf bodies are core's; what stays facade are the dispatcher's own leaves in `event_handler_binding::manager_dispatch` (`BoundFrameDispatch`, `PageLocalFrameView`, `PageLocalFramePage` over `PagePointerGeometry`, `MouseFrameGeometry`, the listener interest and popup lifecycle) and the `MouseFocus` host method (the facade's FocusController navigation owner); (b) done in (16): `BindingRegistry::Bind` still binds each frame's dispatcher, NativeInteraction and completion per input, and `PageEventHandlerFrameRegistry` stays as the frame interfaces' input services (dispatcher, modifiers, key, page activity, cursor visibility, frame domain); `EventHandler`'s `EventHandlerRegistry` member stays an empty identity trait over `PageDispatchState`; Blink's registry (`EventHandlerRegistryTargets`, the counted per-class target sets) is `interaction_event_handling`'s `core/frame/event_handler_registry.rs`, which `webapi`'s listener registration calls; (c) done: Node::DefaultEventHandler runs EventHandler::DefaultTextInputEventHandler -> Editor::HandleTextEvent for every TextEvent (node.cc:3432-3437; `PageEventDispatcher::TextEventDefaultHandler` opens a `PageEventHandlerTextInput` for the call, and its first failure unwinds as the turn's `InteractionError::SourceInput`); the `DispatchTurn` slot (`SetTextInputDefaultHandler`, `WithDefaultHandling`) is gone. The initiators leave insertion where Blink does: paste (`PastePlainText`, `PasteFromClipboard`) only dispatches its TextEvent (clipboard_commands.cc:486-510); Editor::InsertText and the composition cancel dispatch a keyboard / composition TextEvent at EventTargetNodeForDocument (editor.cc:486-489, input_method_controller.cc:494-499); the key-binding InsertTab / InsertBacktab / InsertNewline / InsertLineBreak return the TextEvent's handled state (insert_commands.cc:88-95,160-189,218-225; a DOM InsertLineBreak runs TypingCommand directly); a text-control composition confirm dispatches typing_command.cc:100-118's IncrementalInsertion TextEvent at the focused element instead of a composition TextEvent; drop and incremental insertion keep inserting from DragController / TypingCommand (editor.cc:145-154). A key binding passes its triggering event directly to the command. Nested Document commands start without a key. (d) done: `DragController` and `AutoscrollController` in (23); `MainThreadEventQueue` (`frame_aligned_input_queue::FrameAlignedInputQueue`) is the EventHandlingUnit's constructed per-widget object (WidgetInputHandlerManager `input_event_queue_`, widget_input_handler_manager.cc:307-312): `EventHandlingUnit::new(input_clock)` (`InteractionEngine::ForWidget`) constructs it for the widget's first Document, a committed replacement Document's unit keeps it (`ForWidgetOf`, `InteractionEngine::ForNextDocument`), and the Page routes admission, dispatch, gesture timeouts, unbuffered requests and the acknowledgement poster through `EventHandling().MainThreadEventQueue()`; `PageBeginFrame::inputs` and the domain's `document_input_queue` are gone and the queue's admission methods take `&self`; (e) done: crate `interaction_event_handling` holds core/input, core/frame and core/events (re-exported as `interaction::core`) and the unit files that name no facade type (`source_input_managers`, `mouse_autoscroll`, `keycodes`; re-exported under `interaction::event_handling_unit`); core already named no facade item (its facade edges are the frame interfaces it declares and the facade implements: `LocalFrameEventDispatch`, `LocalFrameDOMDispatch`, `LocalFrameView`, `LocalFramePage`, `VisualViewport`, `EventHandlerFrame`, `EventHandlerHitTest`, `EventHandlerTurn`, the Mouse/Pointer dispatch ports, `FrameScrollControls`, `EventHandlerScrollbar`, the Keyboard* frame traits), so no trait was added; the facade impls that became orphans moved with their types (`CursorEventHandlerState for EventHandlerCursorState`, `CursorBitmap for image_resource::ImmutableImageBitmap` into `event_handler_cursor`; `WidgetInputHandlingFlag for PointerFrameInputState` into `source_input_managers`), and the facade's blanket `CursorComputedStyle for T: NativeCursorStyleAccess` became one impl per cursor owner (`impl_cursor_computed_style!`). The facade keeps `event_handler_binding` (+ `manager_dispatch`), `event_handler_frame`, `event_handler_operations`, `event_handler_services`, `input_errors` and `keyboard_event_manager` (+ `caps_lock`, `editing_keyboard`), which name the facade dispatcher, editing and hit-test owners; later, `MouseFrameGeometry` (with `MouseFrameGeometryRef`, re-exported as `interaction::event_dispatcher::MouseFrameGeometry`) and `page_chrome_client` (DragController's ChromeClient over it) moved into `interaction_event_handling::event_handling_unit` (the crate gains the `fileapi` value root for `EnumerateDroppedDirectory`); `event_handler_binding`, `event_handler_frame` and `keyboard_event_manager` still name the facade `EventDispatcher`, `DomEventTargets`, `PagePointerGeometry` / `PagePointerScrollControlOwners` and `ownership`, so they stay until (f) and the dispatcher's frame leaves leave the facade
  (f) Page `InteractionHost`, `MouseFrameGeometry` (`PageMouseFrameGeometry`), `PageEventHandlerFrameInputClient` and `NativeEventHandlerEmbedding` become per-turn borrows and outputs per "Page host methods today"; not started: each is still a long-lived `Rc` (`NativeEventHandlerEmbedding` retained in `PageEventHandlerSource` by `SetEventHandlerEmbedding`, its ports cached in the per-Document `PageEventHandlerFrame`; `PageMouseFrameGeometry` stored in `FrameEventHandling::mouse_frame_geometry` at Document install), and their readers include turns the Page does not enter (script-initiated dispatch reaches `mouse_frame_geometry` through default actions and simulated clicks; EventHandler timers and autoscroll animation build an `InteractionAssembly` with `host`), so the borrow needs every `DispatchTurn` / `InteractionAssembly` entry to take the lent host, and the O methods (`SetMouseCapture`, `NotifyUserActivation`, `NotifyInput`, `StartSystemDrag`, ...) stay synchronous calls until an output keeps Blink's synchronous order (user activation and capture are read later in the same input) |
 | **D1** | `SynchronousMutationObserver` fan-out to every unit; remove Page-side reset code | in progress, not yet `cargo check`ed. (1) `InteractionEngine::DidBindDocument(frame, main_frame, document)` is the one document bind, in LocalFrame::DidAttachDocument's order (local_frame.cc:1021-1030): EditingUnit (Editor typing state, FrameSelection, InputMethodController) → EventHandling (EventHandler::Clear: capture, drag, autoscroll, pointer, gesture, activation, scrollbar controls, its three timers) → Scrolling (MouseWheelEventManager::Clear, the frame's ScrollManager; for the main frame the committed wheel regions) → Focus (document focus services and navigation) → DefaultActions (input value sanitizer) → Output (close-watcher signal) → the frame's ◇ observer registers with the Document last. The facade's `BindDocumentInputLifecycle` body is split into those per-unit steps; only the standalone `browser::interaction_services::PageInteraction::Install` (no engine) still runs them through `BindDocumentInputLifecycle`. (2) Page calls the engine once per Document right after `AttachFrame`: `InstallRootDocumentInteraction` (no-script root), the root Window's script owners (`PageWindowScriptSnapshot::Create`) and `InstallFrameInteraction` (child frames); `InstallWithRetainedOwner`'s bind, the `bound_by_frame_owner` guard and Page's `Scrolling().DidInstallNewDocument()` are gone. (3) Removal: the DOM's `DocumentNodeRemovalObserver` is one `FrameDocumentObserver` per frame (weak to the frame's units, so no cycle) fanning out in Document::NodeWillBeRemoved's order (document.cc:6459-6464): FrameSelection (no translated body yet; the DOM Range fixup moves the selection), then EventHandler::NodeWillBeRemoved (MouseEventManager, PointerEventManager); `ElementRemoved` follows EventHandler::ElementRemoved (event_handler.cc:1642-1648): PointerEventManager, then MouseWheelEventManager, which now runs for every removed element instead of only the removed subtree root. (4) `DetachFrame` unregisters the frame's observer before the units drop the frame (WillDetachDocument). (5) Focus: Document::RemoveFocusedElementOfSubtree (document.cc:5788-5822) is `interaction_focus::core::dom::document::Document::RemoveFocusedElementOfSubtree`; the DOM's `SharedTree` calls the observer's `RemoveFocusedElementOfSubtree` where ContainerNode::RemoveChild does (container_node.cc:982: before WillRemoveChild, no DOM borrow held; also for the old parent in appendChild/insertBefore and for each Range removal) and once per container, children only, for textContent/innerHTML (RemoveChildren, container_node.cc:1122), then re-checks the parent (NotFoundError when a listener moved the child). A removed focused element is blurred synchronously through Document::ClearFocusedElement (blur, focusout, DOMFocusOut; OmitBlurEventOnElementRemoval is test-only), the state change leaves through the ExitGuard; with no focused element a removed element's :focus-within is cleared (ClearFocusWithinOnSubtreeRemoval, stable); during a state-preserving move only ShouldUpdateSelectionAfterLayout is set. (6) DragCaret::NodeWillBeRemoved (drag_caret.cc:82-93) runs after EventHandler in NodeWillBeRemoved for an active Document: the frame DragController's caret clears when the removed node is a shadow-including inclusive ancestor of the caret's anchor. (7) The removal blur reaches JavaScript listeners: a mutation applied from a script turn lends that turn to the DOM for its one transaction (`dom::node_removal_observer::MutationFocusTurn`, carried by `DocumentEngine::ApplyDOMMutationInTurn` → `PageState::TryApplyDOMMutationInTurn` → `dom::tree_mutation::ApplyMutation`, never retained); for a Document observed by a frame, `SharedTree` runs the focus step through the turn instead of the observer, and the turn (`ScriptMutationFocusTurn` in the binding's scoped mutation emitter, `HostRuntimeFocusTurn` in `PageScripts::ApplyMutation`) runs the same FocusUnit `Interaction::RemoveFocusedElementOfSubtree` under `PageInteraction::WithScriptRuntime`, so blur, focusout and DOMFocusOut listeners run nested in removeChild()/remove()/textContent/innerHTML in the caller's host runtime, before the parent re-check. Left: removals applied without a script turn (Page-internal mutations, `InteractionOutput::DocumentMutation` from an input turn, the WebApiEffect route) still run the observer's step with no listener dispatcher; layout detach for a native select menu runs after layout through `ISelectPopupEngine` (MenuListSelectType::DidDetachLayoutTree, select_type.cc:991-997). Remaining observer work includes NodeChildrenWillBeRemoved (the DOM reports one subtree root per removal); `DidChangeLayout` (HitTestCache stays with LayoutView, see C2b); the per-unit steps move from the facade `Interaction` into the units as C4b-C8b land |
 | **D2** | Delete `src/adapter/` and the empty Page interaction hosts; update AGENTS.md and crate_ladder | done for `src/adapter/` (deleted; `cargo check -p rechrom_app` passes); the Page host traits in "Page host methods today" leave with their C steps, and the "Left for" items below stay with the C rows they name. (g) adapter removal, a mechanical move: `page_event_dispatcher{,/ports}` is `event_dispatch_unit/dispatcher{,/ports}.rs` (still `interaction::event_dispatcher`), `event` and `dom_event` are `event_dispatch_unit/{event,dom_event}.rs` (`interaction::event` is now the whole `event` module), `page_event` and `page_event_path` are gone (`interaction::event_path` re-exports `interaction_event_dispatch`'s `event_path`); `interaction` (`Interaction`, `FrameUnits`, the frame binding) is the crate-root `frame.rs`, `interaction_contract` and `page_interaction` are crate-root modules; `page_form_controller` and `page_input_type` are `default_actions_unit/{form_controller,input_type}.rs` (`interaction::input_type` unchanged), and `default_actions_unit` re-exports `interaction_default`'s `form_validation`, `select_control` and `temporal_input_locale` in place of the `page_*` re-export files; `page_pointer_hit_test` is `hit_testing_unit/pointer_hit_test.rs`; `page_mouse_autoscroll`, `page_nonlocated_context_menu_coordinates`, `source_input_managers` and `page_event_handler_services` are `event_handling_unit/{mouse_autoscroll,nonlocated_context_menu_coordinates,source_input_managers,event_handler_services}.rs`; `adapter::LocalFrameScrollOwners` callers name `interaction::scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners`. AGENTS.md named no adapter path and crate_ladder had no adapter allowance. (f) popup lifecycle: the adapter's `page_event_dispatcher/pointer_dom_effects.rs` is `interaction_default::default_actions_unit::popup_lifecycle` (re-exported as `interaction::popup_lifecycle`). `PopupLifecycle` (the unit's `InputTypeContext` borrow, the frame's `FrameDefaultActions`, the FocusUnit's `DocumentFocus` and `PageFocusNavigation`) implements the translated environments over the live Document: popover show/hide and light dismiss on pointerdown/pointerup (html_element.cc), HTMLDialogElement show/showModal/close/requestClose and its focusing steps, CloseWatcher and WatcherStack, HTMLDetailsElement's pending toggle task, interestfor and the menu safe triangle, with the toggle coalescing and every task posted through the Page's `PopupLifecycleServices::PostTask` as Blink posts it (no other queue). LocalFrame's history user activation moved from `PointerFrameInputState` into `FrameDefaultActions::history_activation`; `SetHadUserInteraction` / `RecordHadUserInteraction` are `PopupLifecycle` members. The dispatcher reaches it as `EventDispatcher::PopupLifecycle()` (ports.rs); `DefaultActionsHost` gained only `DispatchCloseWatcherEvent`, `ClearFocusedElement`, `LastKnownMousePositionInViewport` and the two history-activation notifications. Left for (f): the popover / dialog / watcher state stays on `dom::Document::PopupLifecycleState` (Blink keeps the WatcherStack on LocalDOMWindow; it moves with the Window owner); transient user activation (`UserActivationState`) is still `PointerFrameInputState` in EventHandling; `PopupLifecycle` is rebuilt per call from `InputTypeContext` like the other default actions. (d) host input, cursor and scroll controls, not yet `cargo check`ed: the host `InputEvent` values (`input_event`), the embedding clock (`host_event_clock`), the generated-fling wheel sidecar (`generated_fling_input`) and the widget's MainThreadEventQueue admission (`frame_aligned_input_queue`) are `event_handling_unit/*` (still `interaction::input_event` and `interaction::frame_aligned_input_queue`, now also `interaction::host_event_clock` and `interaction::generated_fling_input`); cursor selection (`page_cursor`, with `cursor_image`) is `hit_testing_unit::cursor`; the native scrollbar and resizer pointer controls (`page_pointer_scroll_controls`) are `scrolling_unit::pointer_scroll_controls`; the facade's NativeInteraction surface (`native_interaction`) is the crate-root module `interaction::native_interaction`. Page and the app name the new paths. Then, not yet `cargo check`ed: the host values carry what the browser sends Blink. `KeyEvent::edit_commands` is `Vec<interaction_input::public::mojom::input::input_handler::EditCommand>` (`blink.mojom.EditCommand` name/value), resolved to its `EditingCommandType` and executed with its value in WebFrameWidgetImpl's HandleCurrentKeyboardEvent (`editing_keyboard`); `CompositionEvent` / `TextInputEvent::spans` are `interaction_input::ui::base::ime::ime_text_span::ImeTextSpan` (`ui::ImeTextSpan`), converted by `interaction_editing`'s `ime::ime_text_span_vector_builder::Build` (`ImeTextSpan::FromUi`, ImeTextSpan(const ui::ImeTextSpan&)) on entry to SetComposition / CommitText; the app's DevTools keys and macOS selectors and the browser tests send `EditCommand`s. `input_event`, `host_event_clock` and `generated_fling_input` are `interaction_input::host::*` and `frame_aligned_input_queue` is `interaction_input::platform::widget::input::frame_aligned_input_queue` (`input_event::Offset` is `foundation::LayoutOffset`); the facade keeps `interaction::{input_event, host_event_clock, generated_fling_input, frame_aligned_input_queue}` and the `event_handling_unit::*` paths as re-exports; HostEventClock's `EventClock` impl is in `interaction_event_dispatch` (`core/dom/events/event.rs`). Left for (d): `hit_testing_unit::cursor` still names `adapter::interaction::Interaction` (its `adapter::resident_editing_positions` import is now `interaction_editing`'s, (b)), and `native_interaction` still names `adapter::event` and `adapter::interaction_contract`. (b) editing, not yet `cargo check`ed: `page_editing_visible_position{,/*}`, `resident_editing_positions`, `page_editing_context` and `page_selection_markup` moved into `interaction_editing` (C5b (5)); `page_editing_owners` is `editing_unit::editing_owners`. (e) editing, `cargo check -p rechrom_app` passes: `page_frame_selection`, `editing_unit/editing_owners` and `page_markup_sanitization` are `interaction_editing` (C5b (6)); `page_input_method_controller{,/**}` and `page_event_dispatcher/editor_commands.rs` with its siblings are `editing_unit/{input_method_controller,editor_commands}` (C5b (7)). Then, not yet `cargo check`ed: those two are `interaction_editing`'s `ime::local_input_method_controller{,/**}` and `commands::local_editor_commands{,/*}` over `EditingEventDispatch` (C5b (8)), with Editor::Command execution moved out of `dispatcher.rs`; the facade keeps glob re-exports, `event_handler_text_input` and `event_dispatch_unit/editing_dispatch.rs`. Left for (e): the C5b (8) leftovers. (a) EventHandler, `cargo check -p rechrom_app` passes: `page_event_handler_binding{,/manager_dispatch}`, `page_event_handler_frame`, `page_keyboard_event_manager{,/*}`, `page_mouse_focus` and the `page_event_dispatcher` operation files are `event_handling_unit/*` (C8b (11)); 11 state operations run in their core members (C8b (12)). Left for (a): the other 66 `*Dispatch` operations and their bodies in `event_handling_unit::operations` still run on the facade `EventDispatcher` (they move into core/input once the dispatcher services they use, which `page_event_dispatcher.rs` and its editing/focus/default-action children still own, are below the facade); `PageEventHandlerFrame` / `HitTest` / `DocumentState` / `Chrome` / `Input` are still assembled per input (C8b (b)); `page_event_dispatcher/pointer_dom_effects.rs` (popover, close watcher, user activation) stays with DefaultActions; `page_mouse_autoscroll`, `page_pointer_hit_test`, `page_event_handler_services` and `source_input_managers` remain in the adapter (c) focus, not yet `cargo check`ed: the adapter holds no focus code. `page_focus_controller` (Document's focus transaction owner `DocumentFocus`, `DocumentFocusTurn`, `DocumentFocusLifecycle`) is `interaction_focus` `core/dom/document_focus.rs`, with `DocumentFocusOwner` / `DocumentFocusElement` made concrete (the transaction takes `&DocumentFocus`); `page_element_focusability` is `core/dom/element_focusability.rs` (`ElementFocusLayout`, `ElementFocusability`); Element's `FocusableState` / `IsMouseFocusable` / native arrow-key virtuals and the HTMLElement / input / select / textarea `NativeArrowKeyAxes` moved down from `interaction_default` (which re-exports them) to `core/dom/element.rs`, `core/html/html_element.rs`, `core/html/forms/*`; `page_focus_navigation{,/focusgroup}` (`PageFocusNavigation`, its Owner / Actions / SpecialOwners, the frame ports, focusgroup trees and `QueryGridFocusgroup`) is `core/page/focus_navigation_owner{,/focusgroup}.rs`; `DocumentFocusHost` is the concrete `PageFocusNavigationOwner` and `FocusNavigationTree` a concrete struct. `interaction_focus` now also depends on `layout` (facade) and `layout_style`; `dom::DOMInputType::IsSteppable` (input_type.cc:937-966) replaces the facade's InputType lookup. The leaves above the crate are FocusUnit's (`focus_unit.rs`): `FrameFocusClient` (◇ `DocumentFocusClient`: Editor composition, select type-ahead, Element::UpdateSelectionOnFocus, FrameSelection focus/activation), `SelectionFocusActions` (FrameSelection::SetFocusedNodeIfNeeded, kept by `FrameFocus`), `FocusDocumentEventTarget` and `FrameFocusEmbedder` (the FrameSelection host and cross-Document focus event destinations; `BindFocusNavigation` takes it, Page implements it for the root and child frames), and the dispatcher's ◇ `FocusgroupKeyboardTurn`. The editing `*ForFocus` re-exports callers name `interaction_editing::core::editing::editing_position_context` directly. Left for (c): the Page focus ports (C4b); `page_mouse_focus` is now `event_handling_unit::mouse_focus` ((a), C8b) |
@@ -1380,24 +1442,69 @@ resets the IME, typing sequence and caret appearance and releases the
 previous FrameSelection. Caret updates use that selection's own Document,
 layout state and scheduler.
 
-The embedding can replace widget IME, DOM text insertion and command
-handling independently. The editor keeps these three instances across
-input turns and Document changes.
+The embedding can replace keyboard editing, widget IME, DOM text insertion,
+command handling, drag editing, text control filtering, selection replacement,
+structural range deletion, style application, markup export, markup import,
+paragraph moves, whitespace rebalancing, paragraph breaks, typing, caret
+appearance and text control queries independently. The editor keeps these instances across
+input turns and Document changes. The typing engine owns the selected
+text insertion and directional deletion engines.
 
 ```rust
 let editing = EditingEngine::new(
-    Box::new(InputMethodEngine),
-    Box::new(TextInputEngine),
+    Box::new(EditorKeyboardEngine::new(
+        Box::new(KeyBindingEngine),
+        Box::new(CharacterInputEngine),
+    )),
+    Box::new(InputMethodEngine::new(
+        Box::new(CompositionMarkerEngine),
+    )),
+    Box::new(TextInputEngine::new(
+        Box::new(TextEntryEngine),
+        Box::new(TextNewlineEngine),
+        Box::new(TextPasteEngine),
+    )),
     Box::new(EditorCommandEngine::new(
         Box::new(ClipboardCommandEngine),
         Box::new(StyleCommandEngine),
+        Box::new(BlockFormattingEngine),
         Box::new(ListCommandEngine),
         Box::new(FormatCommandEngine),
         Box::new(FragmentCommandEngine),
         Box::new(MoveCommandEngine),
         Box::new(SelectionCommandEngine),
         Box::new(DeleteCommandEngine),
+        Box::new(TypingCommandEngine),
+        Box::new(HistoryCommandEngine::new(
+            Box::new(HistoryReplayEngine),
+        )),
     )),
+    Box::new(DragEditEngine),
+    Box::new(ControlInsertionEngine),
+    Box::new(SelectionReplacementEngine::new(
+        Box::new(FragmentPreparationEngine),
+        Box::new(FragmentInsertionEngine::new(
+            Box::new(SmartReplaceEngine),
+            Box::new(NbspNormalizationEngine),
+        )),
+    )),
+    Box::new(SelectionDeletionEngine),
+    Box::new(ApplyStyleEngine),
+    Box::new(MarkupExportEngine),
+    Box::new(MarkupImportEngine),
+    Box::new(ParagraphMoveEngine),
+    Box::new(WhitespaceRebalanceEngine),
+    Box::new(ParagraphBreakEngine),
+    Box::new(TypingEngine::new(
+        Box::new(TextInsertionEngine),
+        Box::new(TypingDeletionEngine),
+    )),
+    Box::new(CaretEngine::new(
+        Box::new(FrameCaretEngine),
+        Box::new(DragCaretEngine),
+        Box::new(SelectionPaintEngine),
+    )),
+    Box::new(TextInputInfoEngine),
 );
 let components = InteractionComponents {
     editing: Some(Box::new(editing)),
@@ -1405,14 +1512,345 @@ let components = InteractionComponents {
 };
 ```
 
-`EditingEngine` resolves the focused frame and borrows one
-`InputMethodContext` per listener turn.
-The [input_method](editing/input_method/src/controller.rs) child translates
-host offsets and spans and calls the frame's retained controller for
-preedit, commit and selection-only edits (input_method_controller.cc:694–717,
-892–964, 1009–1192). Before blur the old frame visits the same child
-(focus_controller.cc:2397–2398). Checking for pending composition on a
-previously unused frame leaves its native Editor unallocated.
+One [text input information engine](editing/text_input_info/src/lib.rs)
+answers three reads. Before focus, `Target` walks from the hit through
+shadow hosts and applies automatic keyboard policy. An editor without
+this capability returns no target. After focus, `State` gives the widget
+an owned UTF-16 snapshot, including the selection, composition and IME
+sequence. During caret updates, `HasState` checks the active selection
+without copying text. A read-only field can still own a selection.
+The [widget test](../browser/browser/src/page/layout_output_tests/interaction_components/text_input.rs)
+replaces the keyboard action both before and after focus and checks that
+a caret turn skips the full snapshot.
+
+The [caret parent](editing/caret/interaction_caret/src/lib.rs) borrows the
+current frame selection and its previous appearance for one turn. It runs
+[drag placement](editing/caret/drag_caret/src/lib.rs) first because that
+step may advance layout. It then reads focus and text input state for
+[the insertion caret](editing/caret/frame_caret/src/lib.rs). The page
+scheduler and the update predicate ask this same child for the next blink.
+An absent editing engine contributes no deadline.
+
+When the selection revision or caret owner changes, the parent lends the
+current fragment cursor to [selection paint](editing/caret/selection_paint/src/lib.rs).
+It releases the view before invalidating the returned objects. A direct
+opacity change on a stationary caret can schedule a commit without repaint.
+[Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/caret.rs)
+exercise deadline replacement, a deferred commit and drag enter and leave.
+
+The page installs one [input method](editing/ime/input_method/src/lib.rs)
+and its marker policy. Each LocalFrame owns a separate `InputMethodSession`.
+The [widget entry](editing/ime/input_method/src/widget.rs) translates preedit,
+commit and selection-only packets. It binds the frame's retained state to
+the current dispatcher for one callback. The [controller](editing/ime/input_method/src/controller.rs)
+keeps the original live DOM range across updates and borrows the shared
+editor transaction for [selection changes](editing/ime/input_method/src/selection.rs)
+(input_method_controller.cc:563–598,694–717,892–964,1009–1192).
+A document replacement resets the frame slot. A listener already handling
+the old document can finish using its own retained state.
+
+Before blur the old frame visits the same input method
+(focus_controller.cc:2397–2398). Keyboard, drag, clipboard and command
+queries ask the dispatcher only for the current `EditContext`. Probing
+an unused frame leaves its native controller unallocated.
+
+The [frame binding](editing/ime/input_method/src/frame.rs) prepares layout,
+checks the document identity and lends the current positions and marker
+controller to [composition_markers](editing/ime/composition_markers/src/lib.rs).
+The child receives a slice of the [translated spans](editing/ime/composition_markers/src/spans.rs).
+After the view is released the parent publishes paint ranges and invalidates
+each affected node once. The [widget test](../browser/browser/src/page/layout_output_tests/interaction_components/selection_editing.rs)
+tracks a UTF-16 span across preedit, rejected and accepted commits, and
+marker cleanup on focus change.
+
+The [composition range](editing/ime/input_method/src/range.rs) retains
+one registered DOM range. Updating the preedit validates both endpoints
+before publishing them. Switching controls in the same document reuses
+the handle and changes the editable root. Rich text reads resolve the
+live endpoints after layout. Selection restoration validates the length
+and converts both endpoints in one borrow using the shared
+[text ranges](editing/interaction_editing_core/src/core/editing/editing_position_context/text_ranges.rs).
+The borrow ends before the editor changes the selection. Text controls
+read only the requested UTF-16 units from the inner editor, including
+line breaks and excluding the placeholder. Computing the length of the
+old preedit uses its offsets or the text iterator directly
+(input_method_controller.cc:1128–1141,1280–1292,1377–1415).
+
+The keyboard reads a text node's writing mode from
+its own layout object. Pointer selection checks suggestion markers at
+the flat-tree caret. The [keyboard menu](event_handling/interaction_event_handling/src/core/input/event_handler/nonlocated_context_menu.rs)
+caches selection facts for one placement. Dragging an editable link
+uses the same ordered endpoints and DOM link lookup without computing
+caret rectangles (event_handler.cc:2239–2382, drag_controller.cc:1175–1188).
+
+The [selection_replacement](editing/replacement/selection_replacement/src/lib.rs)
+parent receives two children. The frame lends it the detached fragment,
+the destination positions and the active structural command.
+[fragment_preparation](editing/replacement/fragment_preparation/src/prepare.rs)
+handles interchange newlines and temporary test rendering. It can rebuild
+a fragment when a text control changes its proposed text. The parent
+checks the live editing root again before handing the prepared nodes to
+[fragment_insertion](editing/replacement/insertion/fragment_insertion/src/insert.rs).
+That child owns the trivial and general insertion algorithms. Its private
+`positions.rs`, `markup.rs` and `styles.rs` modules work on the same inserted
+range. For smart insertion outside a password field, the parent lends the
+mutable range to [smart_replace](editing/replacement/insertion/smart_replace/src/lib.rs)
+before completing the replacement. Both paste and drop can then use
+[nbsp_normalization](editing/replacement/insertion/nbsp_normalization/src/lib.rs),
+even for a trivial text replacement with smart spacing disabled. The child
+reads the original UTF-16 data, collects changed strings and only then
+applies them to the same composite edit.
+
+The [structural command](editing/interaction_editing_core/src/core/editing/frame_editing/typing/structural.rs)
+checks the command's active document before and after layout. It lends
+[resident positions](editing/interaction_editing_core/src/core/editing/editing_position_context/replace_selection_geometry.rs)
+for each synchronous read. Grapheme moves and line-break tests use the
+caller's DOM positions directly. Smart replacement reads the full Unicode
+code point. Whitespace normalization reads the narrowed UTF-16 unit
+(replace_selection_command.cc:2097–2212,2411–2492).
+[Plain text fragments](editing/interaction_editing_core/src/core/editing/editing_position_context/markup_geometry.rs)
+use the ordered selection start for block cloning and newline handling.
+The [editing dispatcher](editing/interaction_editing_core/src/core/editing/editing_event_dispatch.rs)
+takes the live editor selection for paste and the
+[drop caret](default_actions/interaction_default/src/core/page/drag_controller/target.rs)
+for plain text drops (clipboard_commands.cc:547–553, drag_controller.cc:175–218).
+All layout reads finish before fragment mutation.
+
+The frame retains the caller's input type. A paragraph move during list
+editing uses the outer composite command for deletion and insertion. The
+[page tests](../browser/browser/src/page/layout_output_tests/interaction_components/selection_replacement.rs)
+trace fragment identity and check undo through the public editor assembly.
+[Frame editing](editing/interaction_editing_core/src/core/editing/frame_editing.rs)
+computes range, direction and offsets from one selection after layout.
+When a text control needs the selection length for a fragment,
+[control insertion](editing/interaction_editing_core/src/core/editing/control_insertion.rs)
+measures borrowed UTF-16 runs. A textarea counts a CRLF pair once even
+when the two units belong to different runs (html_text_area_element.cc:94–102,512–548).
+
+The [typing engine](editing/typing/interaction_typing/src/lib.rs) receives
+the frame's open command through a borrowed
+[TypingContext](editing/interaction_editing_core/src/core/editing/commands/typing.rs).
+It splits normalized UTF-16 input on line feeds. Each nonempty run uses its
+installed [insertion engine](editing/typing/text_insertion/src/lib.rs).
+Empty input can still delete a range. A bare return in quoted content takes
+the ordinary paragraph path inside a table. Paragraph breaks stay at the
+editing level because pasted fragments can split paragraphs independently.
+
+Each run resolves its target after the previous input event. The child
+removes a placeholder, inserts into a text node or creates one, then uses
+the shared whitespace and style engines. It returns both endpoints after
+styling. The frame publishes the result through the original undo owner.
+The [page tests](../browser/browser/src/page/layout_output_tests/interaction_components/text_insertion.rs)
+replace explicit Return in the parent and one UTF-16 run in its child.
+
+The [typing_deletion](editing/typing/typing_deletion/src/lib.rs) child handles
+directional edits inside the retained typing command. The command router
+chooses the direction and granularity. The open command owns coalescing,
+scroll suppression and undo. The installed child receives its borrowed
+[context](editing/interaction_editing_core/src/core/editing/commands/typing_deletion.rs)
+after cancelable input dispatch. It can keep the caret, select a table,
+delete a range or exit an empty paragraph through the installed break engine.
+Standalone menu selection deletion and yank commands stay in the router.
+
+Each [geometry read](editing/typing/typing_deletion/src/geometry.rs) borrows the
+current frame after layout. The selection modifier moves between reads.
+A mail quote exit can publish input and continue from the updated selection.
+The frame borrow ends before each effect. The
+[page tests](../browser/browser/src/page/layout_output_tests/interaction_components/typing_deletion.rs)
+exercise independent replacement, input cancellation, undo, Unicode and
+cell boundaries.
+
+The [paragraph_break](editing/paragraph_break/src/lib.rs) child borrows
+the active structural command. Typing passes the selection so a break can
+replace a range in one undo step. A quoted return outside a mail quote
+leaves the selection intact. Inside tables the typing command chooses the
+ordinary paragraph path before dispatch. Fragment insertion supplies its
+existing caret for paragraph and quote splits. Backspace asks the same
+engine to exit an empty mail quote or list item. The
+[page tests](../browser/browser/src/page/layout_output_tests/interaction_components/paragraph_break.rs)
+show how an embedder can substitute a line break for a paragraph break
+while keeping the original edit and undo history.
+
+The [whitespace_rebalance](editing/whitespace_rebalance/src/lib.rs) child
+borrows the current structural command and a `WhitespaceEdit`. Ordinary
+typing checks insertion edges. Composition checks the complete inserted
+run. Fragment insertion passes a mutable split position so the child can
+relocate it after removing invisible text. Deletion and paragraph breaks
+use the same child for local boundaries. All changes use the caller's undo
+owner. Smart spacing and normalization of a pasted fragment remain with
+the fragment insertion engine.
+
+The [range algorithm](editing/whitespace_rebalance/src/rebalance.rs)
+keeps the text node's shared UTF-16 storage across layout. It passes a
+slice to the string helper shared with serialization. Unchanged runs
+stay borrowed. The [page tests](../browser/browser/src/page/layout_output_tests/interaction_components/whitespace_rebalance.rs)
+inject a policy independently of typing, deletion and fragment insertion.
+
+The [markup_export](editing/markup_export/src/lib.rs) child writes UTF-16
+markup. `EditingEngine::new` takes the export and import instances in that
+order. Both operations use the same selected writer during an editing turn.
+The [contract](editing/interaction_editing_core/src/core/editing/serializers/markup_export.rs)
+distinguishes two kinds of borrowed input.
+
+| Entry point | Caller | What the writer borrows |
+| --- | --- | --- |
+| `SerializeNode` | Link or image drag, plain staging passes and final URL resolution | Document, node index and URL policy |
+| `SerializeRange` with `Selection` | Copy, selection drag, autoscroll probe or paragraph transfer | Live document, resident layout, style queries, selection and optional ancestor |
+| `SerializeRange` with `StagingBody` | Import with style inlining | Inert document, its own prepared view and body |
+
+The [range walk](editing/markup_export/src/geometry.rs) uses the frame's
+flat tree for a live selection and the DOM tree for an inert body. The
+frame keeps selection ownership and performs the layout update before
+lending its view. Plain text uses the shared range computation directly.
+[Clipboard tests](../browser/browser/src/page/layout_output_tests/interaction_components/clipboard_commands.rs)
+install one writer that delegates node output to the default engine and
+supplies its own range output. They check the value and UTF-16 end offset
+received by the clipboard host. XMLSerializer and the async Clipboard
+topic have no frame editing transaction and use the native algorithms
+through `interaction_editing`.
+
+The [markup_import](editing/markup_import/src/lib.rs) child supplies
+`IMarkupImportEngine` to four editing paths. The [contract](editing/interaction_editing_core/src/core/editing/serializers/markup_import.rs)
+borrows the target document and UTF-16 source for a synchronous call. The
+dispatcher checks the returned fragment's owner and document identity.
+Only the default implementation depends on `html_parser` in the editing tree.
+
+| Caller | Default import policy | When the importer returns `Ok(None)` |
+| --- | --- | --- |
+| InsertHTML | Parse with the command's scripting policy | Decline the command |
+| Paste | Sanitize selected HTML, then try generated PNG markup with scripting disabled | Try the next format in the same snapshot, ending with plain text |
+| Drop | Sanitize HTML with the drag's base URL | Continue with the URL or text |
+| Move a serialized paragraph | Sanitize the serialized range | Abort before deleting a nonempty source |
+
+The [staging loop](editing/markup_import/src/staging.rs) borrows the initial
+slice and owns the result of each serialization. The caller keeps selection,
+insertion and undo. The separate [async Clipboard topic](interaction/src/clipboard.rs)
+uses the default parser functions directly, independent of a frame editor.
+
+An embedder can supply a parser-free policy for InsertHTML with
+`Box::new(TextOnly)` in the `MarkupImportEngine` slot above. This example
+treats the entire command value as literal text. It declines other sources
+so their callers can choose the fallback described above.
+
+```rust
+use interaction::embedder::{
+    components::{IMarkupImportEngine, MarkupImportContext, MarkupImportResult, MarkupSource},
+    editing::{FragmentError, RetainedFragment},
+};
+
+pub struct TextOnly;
+
+impl IMarkupImportEngine for TextOnly {
+    fn Import(&self, ctx: &MarkupImportContext<'_>) -> MarkupImportResult {
+        if !matches!(ctx.source, MarkupSource::InsertHTML) || ctx.markup.is_empty() {
+            return Ok(None);
+        }
+        let mut owner = ctx.document.borrow_mut();
+        let doc = owner.GetDocumentMut();
+        if !doc.IsActive() {
+            return Err(FragmentError::DocumentChanged);
+        }
+        let root = doc.CreateDocumentFragment();
+        let text = doc.CreateTextUTF16(ctx.markup);
+        doc.AppendChild(root, text);
+        Ok(Some(RetainedFragment {
+            root: doc.Node(root).Id(),
+            document: ctx.document.clone(),
+            identity: doc.RootHandle().Identity(),
+        }))
+    }
+}
+```
+
+The [paragraph_move](editing/paragraph_move/src/lib.rs) child provides three
+operations within the caller's composite command. The editor selects its
+implementation once. Each caller chooses the operation whose result it needs.
+
+| Operation | Caller | Ownership and result |
+| --- | --- | --- |
+| [MoveNodes](editing/paragraph_move/src/nodes.rs) | Deletion, fragment insertion and block styling | Move the original nodes and return the inserted range for subsequent merges |
+| [MoveWithClones](editing/paragraph_move/src/cloning.rs) | Block formatting, list insertion and indentation | Clone the selected hierarchy under the new block before deleting the source |
+| [MoveWithFragment](editing/paragraph_move/src/serialized.rs) | List changes and outdent | Use the frame's serializer and fragment insertion, then recover the selection from text offsets |
+
+The latter two operations share [source cleanup](editing/paragraph_move/src/cleanup.rs).
+The frame host lends its command to the transfer and keeps its input and
+undo ownership. The [page tests](../browser/browser/src/page/layout_output_tests/interaction_components/paragraph_move.rs)
+replace the mover independently of list, formatting and deletion commands.
+
+The [apply_style](editing/apply_style/src/lib.rs) child applies styles
+inside an open edit. The caller moves a resolved declaration or passes
+the identity of the element to wrap or unwrap. `Apply` borrows the live
+command and endpoints. Its default implementation handles block properties
+before inline properties and updates the ending selection through that
+command. `ApplyAtCaret` returns the insertion position inside the restored
+wrappers after a paragraph split or move. Both operations share one engine
+instance across input turns. The command layer still handles cancellation,
+input events and undo. The
+[page tests](../browser/browser/src/page/layout_output_tests/interaction_components/apply_style.rs)
+replace the style child independently of the command handlers.
+
+[Style declaration operations](editing/interaction_editing_core/src/core/editing/frame_editing/typing/structural/style_declarations.rs)
+are typed methods on the borrowed `StructuralCommand`. Style owns the
+compiled CSS operations. The command checks their replies at the frame
+boundary. The same methods serve the style child, format removal, typing
+styles and paragraph moves. `StylePropertyCount` and `StylePresent` borrow
+the source style. `MergeStyleInto` keeps the destination's original HTML
+tags and takes the overriding style. `ExtractBlockStyle` leaves the inline
+declaration in place. The [style child](editing/apply_style/src/lib.rs)
+keeps its endpoints while it passes this declaration from block extraction
+through font adjustment to inline application. A missing frame or an
+unexpected CSSOM reply returns `EditingAborted` to the caller.
+
+For [block styles](editing/apply_style/src/block.rs) the command records
+both text indices under one layout borrow, including shadow-root contents.
+It releases the borrow before changing any paragraph. Once layout is ready,
+[style geometry](editing/interaction_editing_core/src/core/editing/editing_position_context/apply_style_geometry.rs)
+restores both endpoints in one traversal. Each index belongs to the first
+run that reaches it. If either index is missing the command leaves the
+selection alone. Styles and IME ranges share the
+[text run positions](editing/interaction_editing_core/src/core/editing/editing_position_context/text_run_positions.rs)
+for breaks, tabs and atomic inline elements. The style command stops at
+editing boundaries. Plain text range conversion may cross them
+(apply_style_command.cc:242–353, plain_text_range.cc:59–205).
+
+The [selection_deletion](editing/selection_deletion/src/delete.rs) child
+receives range endpoints, the active structural command and options for
+smart spacing, block merging and expansion around special elements.
+Typing, breaks, paragraph moves and fragment insertion borrow the same
+installed engine. The child returns the caret. The outer edit owns the
+input event and undo group. Command routing and direction remain in
+[delete_commands](editing/commands/delete_commands/src/lib.rs).
+The [page tests](../browser/browser/src/page/layout_output_tests/interaction_components/selection_deletion.rs)
+replace just deletion, check the caret used for typing and undo nested edits.
+
+The [control_insertion](editing/control_insertion/src/lib.rs) child filters
+the proposed UTF-16 text before a text field or textarea changes. Typing,
+fragment preparation and IME commits share the frame's installed instance.
+A preedit can temporarily exceed `maxlength`. Single-line fields collapse
+internal line breaks to spaces. Textareas count CRLF once and only request
+the live selection at the length limit. During fragment preparation that
+request may update layout. The caller aborts if the selection is lost.
+Unchanged input and truncated prefixes borrow their original buffer.
+The [page tests](../browser/browser/src/page/layout_output_tests/interaction_components/control_insertion.rs)
+exercise replacement through widget input and document commands.
+
+The [frame editing operations](editing/interaction_editing_core/src/core/editing/frame_editing.rs)
+bind one selection to the caller's document. The
+[IME](editing/ime/input_method/src/frame.rs)
+borrows the dispatcher and uses that selection for the whole callback.
+Its events, commands and selection live by value. The controller retains
+composition state across callbacks. Only the IME captures the widget flag
+that it clears and restores around composition selection
+(input_method_controller.cc:563–598). A [Page test](../browser/browser/src/page/layout_output_tests/interaction_components/history_commands.rs)
+commits a composition, undoes it through a widget binding and redoes it
+through Document.
+
+The [TextEvent default](editing/text_events/text_input/src/handler.rs),
+editor commands and drag operations use the same [typing and history operations](editing/interaction_editing_core/src/core/editing/frame_editing/typing.rs).
+They do not construct an input method controller. Editor commands resolve
+the keyboard target document after event dispatch. A frame edit uses the
+frame's document. Both paths keep the existing Editor and undo stack
+(editor.cc:114–201,491–559, typing_command.cc:402–537).
 
 The parent acknowledges a nonzero sequence even if the child rejects an
 edit. A listener can replace the Document, so the parent checks selection
@@ -1429,26 +1867,262 @@ leaves the default action unhandled.
 
 The default editor leaves drag and incremental insertion with their
 initiators. It routes the other events through `ITextInputEngine`. The
-[text_input](editing/text_input/src/handler.rs) child uses the frame's
-selection and command history for paste, line breaks and ordinary input
-(editor.cc:145–201). It retains the event's UTF-16 allocation across an
-edit and releases the event borrow before a command can call script.
-The [Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/text_input.rs)
-replace the whole editor and the text child separately.
+[text_input](editing/text_events/text_input/src/lib.rs) package checks
+the frame and document, prepares editing and holds one command event
+queue scope (editor.cc:145–201). It releases the event borrow before a
+child can run script. Each child borrows the same frame commands.
 
-The native `ISelectionEngine` binds through `interaction_selection`.
+* [text_entry](editing/text_events/text_entry/src/lib.rs) selects the
+  current or saved control range and borrows the event's UTF-16 data.
+* [text_newline](editing/text_events/text_newline/src/lib.rs) maps a
+  paragraph separator to a line break in a plain-text editor.
+* [text_paste](editing/text_events/text_paste/src/lib.rs) uses the retained
+  fragment and transfer or builds a fragment from plain text. Clipboard
+  permissions remain with the initiating command.
+
+The [Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/text_input.rs)
+replace the editor, the TextEvent parent and its entry and newline children.
+The [clipboard tests](../browser/browser/src/page/layout_output_tests/interaction_components/clipboard_commands.rs)
+install a paste child for both script and menu commands.
+
+The native [selection owner](editing/selection/interaction_selection/src/lib.rs)
+assembles [selection movement](editing/selection/movement/selection_modifier/src/lib.rs),
+[geometry](editing/selection/selection_geometry/src/lib.rs),
+[DOM selection](editing/selection/dom_selection/src/lib.rs),
+[text control selection](editing/selection/text_control_selection/src/lib.rs),
+[selection focus](editing/selection/selection_focus/src/lib.rs),
+[mutation adjustment](editing/selection/selection_mutation/src/lib.rs),
+[pointer selection](editing/selection/pointer/pointer_selection/src/lib.rs) and
+[selection handles](editing/selection/selection_handles/src/lib.rs).
+Queries borrow the live frame or Document. Focus effects belong to one
+frame binding and survive individual input calls.
+
+```rust
+let selection = SelectionEngine::new(
+    Box::new(SelectionModifierEngine::new(
+        Box::new(WordNavigationEngine),
+        Box::new(SentenceNavigationEngine),
+        Box::new(LineNavigationEngine),
+    )),
+    Box::new(SelectionGeometryEngine),
+    Box::new(DOMSelectionEngine),
+    Box::new(TextControlSelectionEngine),
+    Box::new(SelectionFocusEngine),
+    Box::new(SelectionMutationEngine),
+    Box::new(PointerSelectionEngine::new(
+        Box::new(PointerSelectionRangeEngine),
+        Box::new(PointerSelectionCommitEngine),
+    )),
+    Box::new(SelectionHandleEngine),
+);
+```
+
+The selection owner shares its installed `ISelectionModifierEngine` with
+each [frame view](editing/interaction_editing_core/src/core/editing/frame_selection_view.rs).
+A step or page move borrows the current layout and updates a single
+[SelectionMovement](editing/interaction_editing_core/src/core/editing/selection_modifier.rs).
+The frame owns the preferred horizontal position and bidi state across
+keys. It uses the prepared range for accessibility direction, then
+publishes the new endpoints after `selectstart` permits the change
+(frame_selection.cc:583–715, selection_modifier.cc:54–1165).
+
+The modifier resolves direction and passes the platform space policy to
+[word_navigation](editing/selection/movement/word_navigation/src/lib.rs)
+for a forward step. It chooses the focus for a sentence step and the
+platform endpoint for a sentence boundary. The same
+[sentence_navigation](editing/selection/movement/sentence_navigation/src/lib.rs)
+instance handles both. Each child borrows the live position and geometry.
+The modifier canonicalizes the result, including its affinity. A null
+result stops the move. Word selection and marker expansion still use the
+shared [text traversal](editing/interaction_editing_core/src/core/editing/text_segments.rs)
+and boundary queries independently of the installed movement engines
+(position_units_word.cc:102–281, position_units_sentence.cc:44–205).
+
+The modifier lends [line_navigation](editing/selection/movement/line_navigation/src/lib.rs)
+the live geometry, current position, preferred coordinate and direction
+for one adjacent line. It also asks this child for logical line edges,
+including directional selection extension. The modifier decides
+whether a paragraph boundary or page distance ends the walk. The same
+child handles each step. If the line is missing, the default child can
+look outside an atomic inline or search the flat tree. If a line exists
+without a usable caret, it resolves the content boundary instead
+(selection_modifier_line.cc:240–682).
+
+A deletion first predicts the range for `beforeinput`. After listeners
+run, the typing command reads the live caret and uses the same engine
+again. It can move its positions across a paragraph exit, borrowing
+fresh geometry for the next step. The
+[Page test](../browser/browser/src/page/layout_output_tests/interaction_components/selection_geometry.rs)
+reverses a character move and refuses a page move. It also cancels one
+deletion and moves the caret during the next. Other cases reject word,
+sentence and line moves, expand a word range independently and trace
+both phases of word deletion through one injected word engine.
+
+The [parent](editing/selection/interaction_selection/src/geometry.rs)
+prepares the local root before opening a frame view. It reacquires the
+binding and text settings after the update and lends the child one
+`SelectionPositionContext` for a hit or caret query. The child returns
+the original anchor identity or no position. The parent checks whether
+the visible selection is empty using the current endpoints.
+
+Containment can start a local hit test, so it runs outside the position
+read. Mouse selection and drag borrow the current frame and settings
+through `SelectionContainment`. Both preserve geometry errors for their
+input handlers. A retained hit treats inaccessible geometry as outside
+the selection.
+
+A widget query and a request to scroll the whole range into view both use
+`ISelectionEngine::AbsoluteSelectionBounds` with a borrowed `SelectionGeometry`.
+For a reveal, the weak frame client checks the source selection after the
+node's layout update. The native geometry child updates layout and checks
+the active Document before committing the range and reading its bounds.
+A replacement can decline the scroll by returning `None`. To request the
+native calculation, call `SelectionGeometryEngine.AbsoluteSelectionBounds(frame)`.
+A caret or a request to show just the extent keeps its own caret bounds.
+[Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/selection_geometry.rs)
+exercise geometry replacement across reflow, document changes and range reveal.
+
+For pointer input the parent checks that the frame has a live selection
+and lends the installed pointer child alongside its frame client.
+[Mouse and gesture dispatch](event_handling/interaction_event_handling/src/core/input/mouse_selection_frame.rs)
+binds one [FrameMouseSelection](editing/selection/pointer/pointer_selection_frame/src/lib.rs)
+for the call. The pointer parent and both children share that view. Its
+[live positions](editing/selection/pointer/pointer_selection_frame/src/positions.rs)
+check the document before resolving a target. A label click or an event
+manager can query `CanStartSelectionForTarget` without acquiring gesture state.
+The cursor and selection controller share the [node policy](hit_testing/interaction_hit_testing_core/src/core/dom/node_hit_test.rs).
+It walks flat-tree ancestors with one current node. A locked ancestor can
+request a style update. The caller releases the view first and reads the
+updated facts from the same document.
+A drag orders the endpoints in the live document. After `selectstart` the
+controller rechecks the candidate before publishing it, since a listener
+can replace the text node. The [containment hit test](editing/selection/selection_geometry/src/containment.rs)
+can run independently of pointer input. The frame services expire when
+the manager finishes.
+
+[Pointer geometry](editing/selection/pointer/pointer_selection_frame/src/geometry.rs)
+computes word and paragraph boundaries, bidi adjustments and marker hits
+through `PageFrameSelection::WithFlatPositions`. It borrows the locale and
+uses `FrameSelectionView::WithEditingPositions` to update layout and check
+the document identity before lending positions. Both endpoints of a
+candidate are validated in the same read. A missing view is reported
+separately from a valid read that yields no visible selection. A cursor keeps
+its iterator offsets between steps. Each step borrows the current layout
+again. Keyboard menu placement, dragging and mouse selection use the same
+[selection focus calculation](editing/interaction_editing_core/src/core/editing/editing_position_context/selection_focus_geometry.rs).
+[Hit geometry](editing/interaction_editing_core/src/core/editing/editing_position_context/selection_hit_geometry.rs)
+supplies the editing boundary rules shared with frame caret placement.
+
+The [controller](editing/selection/pointer/pointer_selection/src/controller.rs) and
+[gesture algorithms](editing/selection/pointer/pointer_selection/src/gesture.rs)
+borrow that frame for hit geometry and editing. The frame's retained
+`SelectionControllerState` owns click flags, extension state and the
+original bidi anchor. Calls can reenter through `selectstart` and see
+updates to those same cells. The manager collects geometry errors after
+the call and restores the focused control's offsets after mouse defaults.
+
+The [range child](editing/selection/pointer/pointer_selection_range/src/lib.rs)
+receives the current candidate by value and borrows the target and frame.
+It expands `user-select: all`, clamps paragraph selection and appends
+trailing whitespace only to ranges. Shift-click and drag adjust the hit
+before extending. Drag keeps the anchor fixed. Shift-click uses the
+platform direction policy and can move the closer endpoint instead.
+[Range geometry](editing/selection/pointer/pointer_selection_frame/src/range_geometry.rs)
+measures the two UTF-16 distances with `RangeLength` in one frame read.
+Touch selection checks the first character and scans for non-whitespace
+directly in `TextIterator`. Neither operation needs a copy of the text.
+The range child returns the proposal to the controller
+(selection_controller.cc:88–136,162–262,275–413).
+
+The pointer engine lends the same [commit child](editing/selection/pointer/pointer_selection_commit/src/lib.rs)
+to each controller. The controller dispatches `selectstart`, checks the
+live selection after listeners run and supplies a borrowed flat selection.
+The child receives `Place` for clicks and gestures or `Drag` for extension.
+Only drag adjusts endpoints at bidi boundaries. Both paths restore the
+original anchor when appropriate and skip a redundant write if the visible
+selection, handle visibility and direction already match. Release inside
+an existing range and a press over a selected subframe can request
+`EndTyping`, which publishes the collapse and ends typing directly
+(selection_controller.cc:955–1024,1222–1265,1428–1453).
+
+For a trusted `contextmenu`, the [raw target default action](default_actions/interaction_default/src/default_actions_unit.rs)
+runs after listeners and respects cancellation. The [event handler](event_handling/interaction_event_handling/src/core/input/event_handler.rs)
+reads the mouse fields and drops the event borrow before a fresh
+read-only hit test. The hit frame binds its own pointer engine. The
+controller preserves an existing selection under the pointer and consults
+the frame's editing behavior before selecting a word. This path handles
+selection only. Native menu presentation belongs to the host
+(node.cc:3426–3431, context_menu_controller.cc:231–241,463–506,
+selection_controller.cc:1373–1426).
+
+A script can change the selection between input calls.
+`FrameSelection::NotifyEventHandlerForSelectionChange` tells the
+[frame client](interaction/src/editing_unit/selection_focus.rs) which
+selection changed. The client checks that the frame still owns that
+selection after listener reentry. `ISelectionEngine::NotifySelectionController`
+then lends the controller state and the new value to the installed child's
+`NotifySelectionChanged`. The default child tracks whether the selection
+is empty, a caret or a range. This path needs no hit test.
+[Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/pointer_selection.rs)
+replace the child during page construction and observe its state through
+script changes, mouse press, drag, release, long press and two-finger tap.
+A listener that cancels `selectstart` and writes its own range keeps
+that range when the mouse handler resumes. An injected range engine can
+hold a Shift-click at the original caret or collapse a long-pressed word
+at its end. Replacing just the commit child
+lets the test suppress the final write while keeping the input handlers live.
+An autoscroll tick reuses the drag's controller. A press on an iframe
+reaches the parent controller first and the child's own controller next.
+
+Widget handle input and cursor-control gestures enter `ISelectionEngine::MoveHandle`.
+The parent skips range adjustments while handles are hidden. A caret
+gesture can show them. `ISelectionHandleEngine::Resolve` borrows the live
+frame for one call. It can keep the current selection, clear it, or return
+new endpoints. The parent checks that the original frame still owns its
+Document before committing the result with the usual typing and focus
+effects. Moving just the extent preserves the anchor even when crossing it.
+
+The [frame](editing/interaction_editing_core/src/core/editing/local_frame_selection.rs)
+updates layout before mapping viewport coordinates. Handle movement and
+drag caret placement share the same boundary-aware hit test. The drag
+caret retains its own range without going through the handle engine.
+[Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/selection_handles.rs)
+send all three edits through `PageHostInput`, substitute the resolver and
+read the actual DOM endpoints. A cursor-control scroll sequence updates
+the same caret through widget gesture dispatch.
+
 `SelectionEngine::BindDocument` pairs one Document, frame binding and
-layout editing state in `FrameSelectionHost`. An input call borrows
+layout editing state in `FrameSelectionHost`. The parent calls
+`ISelectionFocusEngine::BindFrame` with this host before it creates
+`FrameSelection`. The returned [frame effects](editing/selection/selection_focus/src/frame_selection_focus.rs)
+update the caret, focus styles, selection paint and parent frame selection.
+The parent then connects the [Document callbacks](editing/selection/interaction_selection/src/focus_actions.rs)
+before publishing the binding. An input call borrows
 `FrameSelection`. A saved anchor retains it to identify its original
-Document after navigation. The input controller and focus actions can
+Document after navigation. The frame client and focus actions can
 detach independently, so links back to them stay weak.
 
 `FrameSelection` orders typing, focus, scrolling and notifications on
 that same instance. A new selection clears the cached DOM Range. A handle
-change preserves it. When a DOM writer replaces, splits or merges text,
-`SelectionEditor` adjusts the endpoints of an explicit API Range and drops
-a range derived from visible positions (selection_editor.cc:226–247,
-429–524). Layout owns selection bounds.
+change preserves it. Layout owns selection bounds.
+
+During a synchronous DOM write, `ObservedDocument` checks the frame's
+Document identity without borrowing the owner again. If a DOM selection
+exists, `SelectionEngine::ApplyMutation` lends the writer's Document and
+both endpoints to `ISelectionMutationEngine`. The child sees the removed
+node while it still has a parent. It can leave either position unchanged.
+The parent keeps the original affinity and chooses how to commit the result.
+
+[SelectionEditor](editing/interaction_editing_core/src/core/editing/selection_editor.rs)
+moves an explicit API Range with the endpoints, invalidates a derived visible
+range and refreshes the active control's offsets. A text replacement, split
+or merge queues `selectionchange` only when the positions changed. Removal
+updates the caches silently (selection_editor.cc:226–247,360–524).
+[Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/selection_ranges.rs)
+exercise the installed child across `splitText`, `normalize` and removal,
+including a policy that keeps existing offsets after a text replacement.
+[Endpoint tests](editing/selection/selection_mutation/tests/endpoints.rs)
+cover a backward selection at a UTF-16 split and removal across a shadow root.
 
 When requested, `WillSet` closes typing or clears the typing style before
 the unchanged-selection check. `DidSet` follows the other notifications
@@ -1467,17 +2141,42 @@ resolves the value once after identifying the HTML sink and checks that
 the Document still owns the frame before applying the command. Queued
 events drain before the recursion guard is released.
 
-The [keyboard entry](editing/interaction_editing/src/keyboard.rs) moves
-the pending widget list out once and stops at the first unhandled command.
-If none succeeded, it tries the interpreted binding and then character
-insertion (editor_key_bindings.cc:46–135). Both paths use the same child
-with the menu/key source. Only an interpreted binding borrows the actual
-KeyboardEvent. The [default command engine](editing/commands/editor_commands/src/execute.rs)
+The shared [command IDs](editing/interaction_editing_core/src/core/editing/commands/command.rs)
+keep Blink's histogram numbers and case-insensitive names. Raw keydown
+uses the ID to defer text insertion until a character arrives. Only the
+default `EditorCommandEngine` reads its [dispatch table](editing/commands/editor_commands/src/table.rs)
+(editor_command.cc:1462–1985). It resolves source, availability, state,
+value and execution independently for each ID. A replacement receives
+the original ID without consulting that table. The frame host matches
+only `FrameHostCommand` operations, including the six scrolling bindings.
+
+The [keyboard entry](editing/interaction_editing/src/keyboard.rs) consumes
+the widget commands once and stops at the first refusal. If any command
+succeeded, the editor marks the key handled. Otherwise it lends the key
+and a synchronous command callback to the installed
+[editor_keyboard](editing/keyboard/editor_keyboard/src/lib.rs) engine
+(editor_key_bindings.cc:46–135). Both routes use the same command instance.
+Only an interpreted binding supplies the triggering KeyboardEvent.
+
+The keyboard engine reads the writing mode and asks
+[key_bindings](editing/keyboard/key_bindings/src/lib.rs) for an
+`EditingCommandType`. Raw keydown defers insertion. The engine releases
+the event borrow before calling `EditorKeyboardContext::Execute`. After
+a refused character binding it checks character eligibility and lends
+the key's UTF-16 text to
+[character_input](editing/keyboard/character_input/src/lib.rs). That child
+checks the active EditContext or current focus and selection, then sends
+`beforeinput`. Cancellation consumes this character. An accepted character
+goes to the EditContext or through the normal TextEvent path.
+
+The [default command engine](editing/commands/editor_commands/src/execute.rs)
 checks the descriptor and dispatches to editing algorithms on the frame's
 existing selection and undo stack (editor_command.cc:2096–2198).
 The [Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/editor_commands.rs)
 exercise a replacement across script reentry, successive key events,
-conversion failure and a native SelectAll.
+conversion failure and a native SelectAll. A separate test replaces the
+keyboard parent and both children, checking widget precedence, rebinding,
+character fallback and cancellation in the same focused control.
 
 The [command parent](editing/commands/editor_commands/src/execute.rs) keeps
 the same `IStyleCommandEngine` for Document state, value and execution and
@@ -1487,7 +2186,9 @@ reentry before calling the child (editor_command.cc:2096–2198). List state
 and `formatBlock` values use the DOM directly (editor_command.cc:1330–1457).
 
 The [style child](editing/commands/style_commands/src/lib.rs) reads live
-computed declarations and maps a command to a CSS edit. Paragraph alignment
+computed declarations and maps a command to a CSS edit. `AlignRight` and
+`JustifyRight` apply the same alignment. Only `JustifyRight` is available
+through Document and answers the alignment state query. Paragraph alignment
 uses block properties even at a caret (editor_command.cc:303–321,737–771).
 The shared [selection edit](editing/interaction_editing_core/src/core/editing/commands/style_edit.rs)
 resolves toggles, preserves the frame's typing style and applies changes
@@ -1495,6 +2196,41 @@ through the existing composite command and undo stack. CSS values move
 into the edit. No DOM subtree or selection snapshot crosses the child
 interface. [Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/style_commands.rs)
 exercise a replacement, cancellation, the default alignment path and undo.
+
+The [command parent](editing/commands/editor_commands/src/lib.rs) owns one
+[block formatting engine](editing/commands/block_formatting/src/lib.rs).
+It lends that instance to the list and format children through
+`ParagraphCommandContext`. Each edit provides a borrowed
+[range formatter](editing/interaction_editing_core/src/core/editing/commands/block_formatting.rs)
+and moves the original endpoints into the call. The default engine prepares
+the selection, records its editable scope and restores the endpoints after
+the edit. The formatter invokes the shared paragraph walk for indent and
+`formatBlock`. Outdent instead handles the entire prepared region inside
+the same transaction (apply_block_element_command.cc:61–302).
+[Text splits](editing/commands/block_formatting/src/split.rs) adjust
+positions as the walk crosses preserved line breaks (lines 304–497).
+[Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/block_formatting.rs)
+exercise one replacement through both families, cancellation and undo.
+A backward selection ending at the start of the next paragraph leaves
+that paragraph untouched.
+
+[Structural commands](editing/interaction_editing_core/src/core/editing/frame_editing/typing/structural/positions.rs)
+borrow the frame's positions for the duration of each read. Navigation
+specifies whether it can cross an editing boundary. For edge checks the
+command derives the boundary from the original DOM position, then compares
+both visible positions in the same layout. The paragraph test requires a
+visible position. The block comparison used by editing utilities accepts
+two null positions (visible_units_paragraph.cc:161–183,
+editing_commands_utilities.cc:866–879).
+
+[Block formatting](editing/commands/block_formatting/src/lib.rs) and
+[list insertion](editing/commands/list_commands/src/insert.rs) record both
+[visible indices](editing/interaction_editing_core/src/core/editing/editing_position_context/structural_geometry.rs)
+in one read before mutation. After layout the formatter resolves an ordered
+pair within the same scope. Lists can recover a detached endpoint while
+keeping the other endpoint connected. Paragraph transfers count object
+replacement characters separately. These operations use the command's
+document directly (editing_utilities.cc:1561–1587,1632–1648).
 
 The [list child](editing/commands/list_commands/src/lib.rs) handles list
 state and both list toggles, indent and outdent. The parent derives list
@@ -1520,26 +2256,44 @@ exercise a replacement, cancellation, formatting and undo.
 
 The [fragment child](editing/commands/fragment_commands/src/lib.rs) receives
 the converted command value after the parent's event and document checks.
-HTML goes through the frame's markup parser. Images and horizontal rules
-are constructed directly with an attribute. The frame inserts the resulting
-fragment through ReplaceSelection. For HTML in an input, it inserts the
-fragment's text through InsertText (insert_commands.cc:116–133).
+HTML goes through the installed `IMarkupImportEngine`. Images and horizontal
+rules are constructed directly with an attribute. The frame inserts the resulting
+fragment through ReplaceSelection. The DOM command returns the apply
+result (insert_commands.cc:65–74). A replacement aborted by the child
+returns false before the frame publishes input or registers an undo step.
+A successful replacement may have no text payload. The
+[replacement tests](../browser/browser/src/page/layout_output_tests/interaction_components/selection_replacement.rs)
+exercise an abort followed by another edit on the same instance.
+For HTML in an input, the frame inserts the fragment's text through
+InsertText (insert_commands.cc:116–133).
 [Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/fragment_commands.rs)
 cover independent substitution, rich insertion and text controls.
 
 The [movement child](editing/commands/move_commands/src/lib.rs) receives
-the original command ID from the descriptor. It maps directional, word,
+the original command ID from the parent. It maps directional, word,
 line and page bindings to FrameSelection operations. Arrow commands can
 return unhandled at a boundary to allow scrolling (move_commands.cc:113–164,
 189–661). [Widget tests](../browser/browser/src/page/layout_output_tests/interaction_components/move_commands.rs)
 cover a replacement, interpreted arrows and cancelable `selectstart`.
+[Page movement](editing/commands/move_commands/src/page.rs) computes the
+step from the focused box and viewport with `ScrollUtils` (move_commands.cc:65–112).
+The frame lends [live positions and its installed modifier](editing/interaction_editing_core/src/core/editing/local_frame_selection.rs)
+to page moves, ordinary moves, deletion and
+[beforeinput target ranges](editing/interaction_editing_core/src/core/editing/commands/local_editor_commands/editor_target_ranges.rs)
+(editor_command.cc:221–259). A layout read ends before event dispatch or
+selection publication.
 
 The [selection command child](editing/commands/selection_commands/src/lib.rs)
 receives SelectAll, Unselect, granularity expansion, mark commands and
 transpose. Both command children borrow the same frame selection used by
-pointer input and DOM Selection. The frame retains the mark and computes
-[ranges and page geometry](editing/interaction_editing_core/src/core/editing/editing_position_context/editor_selection_geometry.rs).
-Transpose checks the document and reads the range and text again after
+pointer input and DOM Selection. Availability and execution both read
+[SelectAll facts](editing/interaction_editing_core/src/core/editing/editing_position_context/selection_focus_geometry.rs)
+from the active frame (editor_command.cc:1320–1364, frame_selection.cc:1049–1130).
+The frame retains the mark. The selection child expands ranges and [combines them with the mark](editing/commands/selection_commands/src/mark.rs)
+(editor_command.cc:325–342,382–396).
+[Transpose](editing/commands/selection_commands/src/transpose.rs) reads
+exactly two UTF-16 units from the rendered range in one layout borrow.
+It checks the document and reads the range and text again after
 `beforeinput` (editor_command.cc:964–1037).
 [Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/selection_commands.rs)
 exercise child replacement, the retained mark and listener reentry.
@@ -1558,6 +2312,37 @@ range operation as menu Delete after combining the mark and selection.
 after dispatch and layout (editor_command.cc:1065–1120).
 [Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/delete_commands.rs)
 exercise replacement, cancellation, caret changes, undo and native ring reads.
+
+The [typing child](editing/commands/typing_commands/src/lib.rs) decides
+when a binding sends a cancelable TextEvent and when a DOM command edits
+the current selection directly (insert_commands.cc:88–95,160–198,218–234).
+`ITextInputEngine` still runs TextEvent defaults. When InsertHTML targets
+an input, the parent lends the fragment child a synchronous insertion
+function bound to the same typing child. It accepts the fragment's UTF-16
+slice without a round trip through UTF-8 or another command event
+(insert_commands.cc:116–133).
+[Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/typing_commands.rs)
+cover the binding, DOM and fragment paths.
+
+The [history child](editing/commands/history/history_commands/src/lib.rs) answers
+availability and supplies the pending step's editable root when enabled
+(editor_command.cc:1294–1300,2096–2135). Only the target ID crosses back
+to the parent. After listeners run, the command lends the injected
+[replay engine](editing/commands/history/history_replay/src/lib.rs) a
+[live frame context](editing/interaction_editing_core/src/core/editing/frame_editing/history.rs)
+(editor_command.cc:803–809,1041–1047). A replacement can decline before
+`WithStep` without closing typing or consuming the pending entry.
+
+The default implementation closes typing and takes the current step
+(undo_stack.cc:44–93). It visits the original commands in reverse for undo
+and in order for redo. It fixes the count at entry and retains one command
+at a time, allowing callbacks to edit without holding a borrow on either
+collection. It queues edit events, restores the selection and registers
+the same step on the opposite stack (undo_step.cc:46–136).
+[Command tests](../browser/browser/src/page/layout_output_tests/interaction_components/history_commands.rs)
+replace the parent on an empty stack.
+[Replay tests](../browser/browser/src/page/layout_output_tests/interaction_components/history_replay.rs)
+keep that parent and replace only its child.
 
 The same `EditorCommandEngine` handles middle-click paste. After mouseup,
 SelectionController checks the target, frame focus and settings before
@@ -1580,15 +2365,25 @@ the event target again after script runs. The installed `ITextInputEngine`
 performs the default insertion on the same selection and undo stack.
 
 `PageFrameSelection::CanEditRichly` only queries the visible anchor.
-DragController and ClipboardCommands share the event target lookup and
-selection deletion, each supplying its own input type. The
-[Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/clipboard_commands.rs)
+DragController and ClipboardCommands share the
+[clipboard target and text algorithms](editing/interaction_editing_core/src/core/editing/editing_position_context/clipboard_geometry.rs).
+The [command dispatcher](editing/interaction_editing_core/src/core/editing/commands/local_editor_commands.rs)
+releases keyboard state before layout. A menu command resolves selection
+focus and the ordered start container during one layout read. DOM commands
+and drag deletion supply their own focus policy (clipboard_commands.cc:177–219).
+The read ends before dispatch, so a listener that moves the selection during
+`beforecopy` can change the target of `copy`. Drag, clipboard and DOM
+Selection read rendered UTF-16 text through `PageFrameSelection::SelectedTextForClipboard`.
+Only the result outlives the borrowed positions.
+The [Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/clipboard_commands.rs)
 replace the clipboard child to verify permissions and routing. The default
 child also runs against a frame clipboard host, with a text input observer
 that forwards the original event to the native editor.
 
-`interaction_selection::DomSelection` projects the frame's raw or visible
-positions only for its own Document. For a script write, FrameSelection
+The selection parent checks Document identity before asking
+`IDOMSelectionEngine` for directional endpoints or the primary range.
+The native child validates the projected boundary points against the live
+Document. For a script write, FrameSelection
 commits the explicit Range after updating the endpoints and before running
 focus callbacks (dom_selection.cc:76–95). A nested write owns the result.
 Clearing the selection uses the same path as `removeAllRanges()`.
@@ -1598,11 +2393,12 @@ Mouse focus and positioned label clicks ask the installed
 click may start a selection, `CanStartSelection` checks the target after
 the label updates style and layout. The native implementation uses the
 prepared geometry when available and the live frame otherwise.
-[DomSelection](editing/interaction_selection/src/dom_selection.rs) reads
-the DOM endpoints or the active text control's offsets directly.
+For this check the parent compares the live endpoints in `SelectionState`.
+If they do not form a range, it asks `ITextControlSelectionEngine` for
+the active control's cached offsets.
 
 Form reset and history restoration notify `ISelectionEngine::DidResetControlValue`
-when the value changes. [TextControlElement](editing/interaction_selection/src/text_control_element.rs)
+when the value changes. `TextControlSelectionEngine`
 collapses the cached range at the new inner editor length in UTF-16 units.
 It leaves focus and the active control alone. Neither range reads nor
 reset notifications require a native Editor.
@@ -1610,12 +2406,25 @@ reset notifications require a native Editor.
 Script and spin-button actions reach the installed
 `ISelectionEngine::SetControlRange` with a borrowed `ControlSelectionContext`.
 It identifies the Document, node and caller. The native implementation
-shares `TextControlElement::SetSelectionRange` with focus restoration.
+shares `ITextControlSelectionEngine::SetSelectionRange` with focus restoration.
 It clamps UTF-16 offsets using the inner editor's text runs. An unfocused
 control updates its own cache. A focused control captures the previous
 endpoints before updating the cache and publishing through FrameSelection.
 Only the binding and restore paths enqueue `select` for a changed range
 (text_control_element.cc:485–496, 576–639, 871–875).
+
+`SelectionFocusActions` keeps a single weak link to the installed control
+and focus engines. It skips `kNone`. A control first restores or resets
+its offsets through the same child that serves script writes. The parent
+then lends `SelectionFocusTarget` to the focus engine. A text field can
+scroll its box before revealing the selection. A textarea only reveals
+the selection. Ordinary elements go straight to the
+[Element algorithm](editing/selection/selection_focus/src/element.rs).
+`preventScroll` suppresses scrolling while keeping the selection update.
+[Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/selection_ranges.rs)
+cover foreign Documents, backward selection across a surrogate pair,
+declined writes, form reset, spin-button defaults, frame identity and the
+order of control restoration and focus callbacks.
 
 The observer borrows the writer's Document to resolve the event target.
 `FrameEventTasks` coalesces pending `selectionchange` events by target and
@@ -1636,14 +2445,14 @@ No LayoutObject pointer survives the selection transaction.
 
 `interaction_editing_core` keeps the Blink classes at their `core/editing`
 paths. Other branches import them through `interaction_editing`.
-The core reads the live Document directly for DOM-only editing work (markup
-serialization, fragment creation, EditingStrategy traversal, selection focus),
+The core reads the live Document directly for DOM-only editing work (text
+and element fragments, EditingStrategy traversal, selection focus),
 and reads resident LayoutObjects through the `layout` facade
 (`core/editing/editing_position_context`), as `interaction_scrolling` does.
 For clipboard and drag markup, the browser's `EditingMarkupHost` and the
 staging document's `MarkupSanitizationLifecycle` lend their clean document,
-layout output and style queries to a synchronous `MarkupWriter`. Editing owns
-both serialization walks and the staging loop's error handling.
+layout output and style queries to a synchronous `MarkupWriter`. The selected
+exporter performs the serialization walks. The importer owns staging and cleanup.
 Element::IsFocusable, which SelectionHasFocus and FrameCaret read, comes
 from `interaction_focus` (Editing → Focus).
 
@@ -1651,8 +2460,18 @@ from `interaction_focus` (Editing → Focus).
 | --- | --- |
 | `core/editing/editor.rs` | `core/editing/editor.{h,cc}` keyboard/text default-action ranges |
 | `core/editing/frame_selection.rs` | `core/editing/frame_selection.{h,cc}` selection mutation ranges |
-| `core/editing/selection_controller.rs` | `core/editing/selection_controller.{h,cc}` pointer-selection ranges |
-| `core/editing/ime/input_method_controller.rs` | `core/editing/ime/input_method_controller.{h,cc}` composition/commit ranges |
+| `core/editing/selection_controller.rs` | `core/editing/selection_controller.h` shared state and event types |
+| `editing/selection/selection_handles/src/lib.rs` | `core/editing/frame_selection.cc` and `granularity_strategy.cc` caret placement and range extension |
+| `editing/selection/pointer/pointer_selection/src/{controller,gesture}.rs` | `core/editing/selection_controller.cc` mouse and gesture algorithms |
+| `editing/selection/selection_geometry/src/containment.rs` | `core/editing/frame_selection.cc:931-970` read-only hit and visible endpoints |
+| `editing/selection/pointer/pointer_selection_frame/src/geometry.rs` | `core/editing/selection_controller.cc` resident range reads, iteration and spelling hits |
+| `editing/selection/pointer/pointer_selection_frame/src/range_geometry.rs` | `core/editing/selection_controller.cc:372-413,749-826` text distances and touch word checks |
+| `editing/selection/pointer/pointer_selection_frame/src/positions.rs` | `core/editing/selection_controller.cc` flat selections and live node queries |
+| `editing/selection/pointer/pointer_selection_frame/src/lib.rs` | `core/editing/selection_controller.cc` call-scoped frame and service access |
+| `editing/selection/pointer/pointer_selection_range/src/lib.rs` | `core/editing/selection_controller.cc` user-select, word boundaries and range extension |
+| `editing/selection/pointer/pointer_selection_commit/src/lib.rs` | `core/editing/selection_controller.cc` pointer selection writes and bidi anchor restoration |
+| `editing/ime/input_method/src/{controller,frame,range,selection}.rs` | `core/editing/ime/input_method_controller.{h,cc}` composition and commit ranges |
+| `editing/ime/composition_markers/src/{lib,spans}.rs` | `core/editing/ime/input_method_controller.cc` marker operations and `ime_text_span.cc` |
 
 Form-control foundations and concrete types:
 

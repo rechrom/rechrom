@@ -9,8 +9,7 @@ use block::FormatBlockCommand;
 use inline::InlineEdit;
 pub use interaction_editing_core::core::editing::commands::paragraph_editing_context::ParagraphCommandContext as FormatCommandContext;
 use interaction_editing_core::core::editing::{
-    commands::editor_command_table::EditingCommandType as Command,
-    editing_event_dispatch::EditorCommandError,
+    commands::command::EditingCommandType as Command, editing_event_dispatch::EditorCommandError,
 };
 
 // Kept: an embedding can replace block value queries together with the
@@ -41,7 +40,7 @@ impl IFormatCommandEngine for FormatCommandEngine {
     ) -> Result<bool, EditorCommandError> {
         match ctx.command {
             Command::FormatBlock => {
-                let Some(block) = FormatBlockCommand::FromCommandValue(value) else {
+                let Some(block) = FormatBlockCommand::FromCommandValue(value, ctx.blocks) else {
                     return Ok(false);
                 };
                 ctx.Apply(&block)

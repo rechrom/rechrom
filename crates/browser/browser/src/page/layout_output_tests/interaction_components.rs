@@ -5679,15 +5679,34 @@ fn control_binding_and_spin_button_reach_the_installed_selection_engine() {
 }
 
 mod clipboard_commands;
+mod control_insertion;
+mod drop_editing;
 mod editor_commands;
+mod block_formatting;
 mod format_commands;
 mod fragment_commands;
 mod list_commands;
 mod move_commands;
 mod selection_commands;
 mod delete_commands;
+mod typing_commands;
+mod history_commands;
+mod history_replay;
 mod style_commands;
+mod apply_style;
+mod paragraph_move;
+mod whitespace_rebalance;
+mod paragraph_break;
+mod typing_deletion;
+mod text_insertion;
+mod selection_deletion;
 mod selection_editing;
+mod pointer_selection;
+mod selection_geometry;
+mod selection_handles;
+mod caret;
+mod selection_ranges;
+mod selection_replacement;
 mod text_input;
 mod trusted_types_exec_command;
 

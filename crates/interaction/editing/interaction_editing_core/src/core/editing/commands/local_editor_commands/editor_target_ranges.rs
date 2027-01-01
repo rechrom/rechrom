@@ -111,11 +111,12 @@ pub fn StaticRangeForInputEvent(
     }))
 }
 impl<'d> dyn EditingEventDispatch + 'd {
-    pub fn EditorCommandTargetRanges(
+    // The editor has already admitted the command before beforeinput.
+    pub(super) fn EditorCommandTargetRanges(
         &self,
-        command: crate::core::editing::commands::editor_command_table::EditingCommandType,
+        command: crate::core::editing::commands::command::EditingCommandType,
     ) -> Result<Option<Vec<StaticRangeRef>>, EditorCommandError> {
-        if command.Descriptor().is_none() || !self.FrameSelection().IsAvailable() {
+        if !self.FrameSelection().IsAvailable() {
             return Ok(None);
         }
         let Some(target) = self
@@ -134,18 +135,17 @@ impl<'d> dyn EditingEventDispatch + 'd {
         // original target is a plain text control and yields no ranges.
         self.FrameSelection().PrepareEditing();
         self.TargetRangesForEditingCommand(
-            crate::core::editing::commands::editor_command_table::EditingCommandType::InsertText,
+            crate::core::editing::commands::command::EditingCommandType::InsertText,
             target,
             true,
         )
     }
     fn TargetRangesForEditingCommand(
         &self,
-        command: crate::core::editing::commands::editor_command_table::EditingCommandType,
+        command: crate::core::editing::commands::command::EditingCommandType,
         target: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
         prepared: bool,
     ) -> Result<Option<Vec<StaticRangeRef>>, EditorCommandError> {
-        use crate::core::editing::local_frame_selection::{CompositionTextQuery, CompositionTextResult};
         use crate::core::editing::commands::editor_command_input_type::DeletionTargetGranularity;
         // EventTarget::ToNode; the editable checks still read by node id (C1).
         let Some(node) = target.ToNode().map(|node| node.Id()) else {
@@ -170,13 +170,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
             document.RootHandle().Identity()
         };
         let extend = DeletionTargetGranularity(command);
-        if extend.is_some()
-            && self
-                .InputMethodState()
-                .as_ref()
-                .and_then(|state| state.GetActiveEditContext())
-                .is_some()
-        {
+        if extend.is_some() && self.GetActiveEditContext().is_some() {
             return Ok(None);
         }
         // Update lifecycle before lending the live Document/Layout owners to
@@ -192,20 +186,29 @@ impl<'d> dyn EditingEventDispatch + 'd {
         let settings = self.FrameSelection().InteractionTextSettings().ok_or(
             EditorCommandError::RequiredPort("target range editing environment"),
         )?;
-        let result =
-            self.FrameSelection()
-                .CompositionText(CompositionTextQuery::EditorCommandTargetRange {
-                    selection: self.FrameSelection().Current(),
-                    directional: self.FrameSelection().SelectionIsDirectional(),
-                    extend,
-                    behavior: settings.editing_behavior,
-                    ui_locale: settings.ui_locale,
-                });
-        let Some(CompositionTextResult::EditorCommandTargetRange(range)) = result else {
-            return Err(EditorCommandError::RequiredPort(
-                "resident editor command target range geometry",
-            ));
-        };
+        let frame = self.FrameSelection();
+        let selection = frame.Current();
+        let directional = frame.SelectionIsDirectional();
+        // editor_command.cc:221-259, editing_utilities.cc:1750-1764.
+        let range = frame.WithSelectionModifier(&settings, |flat, engine| {
+            use crate::core::editing::commands::editor_command_target_ranges::ComputeTargetRangeSelection;
+            let selection = selection?;
+            let dom = flat.Dom();
+            let selected = if let Some((direction, granularity)) = extend {
+                ComputeTargetRangeSelection(
+                    engine, flat, &dom, flat.FlatSelectionPositions(selection),
+                    directional, direction, granularity,
+                )?
+            } else {
+                dom.VisibleDOMSelection(selection)
+            };
+            // Selection::ComputeRange orders anchor/focus before converting offsets.
+            let (start, end) = match dom.ComparePositions(&selected.anchor, &selected.focus)? {
+                std::cmp::Ordering::Greater => (&selected.focus, &selected.anchor),
+                _ => (&selected.anchor, &selected.focus),
+            };
+            dom.StaticRange(start, end)
+        }).ok_or(EditorCommandError::RequiredPort("resident editor command target range geometry"))?;
         match range {
             Some(range) => {
                 if self.Document().borrow().GetDocument().RootHandle().Identity() != identity {

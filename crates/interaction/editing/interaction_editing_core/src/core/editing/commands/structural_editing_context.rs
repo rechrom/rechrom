@@ -10,37 +10,13 @@ use super::{
         SetNodeAttributeCommand, SplitElementCommand, SplitTextNodeCommand,
     },
 };
-use crate::core::editing::position::Position;
 /// The command context of every structural editing command (one per
 /// composite: its Document and CompositeEditCommand undo owner).
-pub use crate::core::editing::ime::local_input_method_controller::StructuralCommand;
+pub use crate::core::editing::frame_editing::StructuralCommand;
+use crate::core::editing::position::{Position, PositionTree};
 use foundation::{AtomicString, QualifiedName};
 use std::{cmp::Ordering, rc::Rc};
 
-#[derive(Clone, Copy)]
-pub enum StructuralPositionQuery {
-    Visible,
-    Backward,
-    Forward,
-    Previous,
-    PreviousWithinEditable,
-    PreviousCandidate,
-    Next,
-    NextWithinEditable,
-    VisibleUpstream,
-    ParagraphStart,
-    ParagraphEnd,
-    BlockStart,
-    BlockEnd,
-}
-#[derive(Clone, Copy)]
-pub enum StructuralBooleanQuery {
-    RenderedCharacter,
-    VisuallyEquivalentCandidate,
-    RendersInDifferentPosition,
-    StartOfLine,
-    LineBreakExists,
-}
 #[derive(Clone, Copy, Default)]
 pub struct StructuralNodeFacts {
     pub has_layout: bool,
@@ -72,18 +48,18 @@ pub struct StructuralNodeFacts {
 /// Layout and selection facts stay context methods.
 /// StructuralCommand is that context (typing/structural.rs); these are its
 /// Document-backed members.
-impl StructuralCommand {
-    pub(crate) fn AttributeEquals(&self, node: u64, name: &str, value: &str) -> bool {
+impl StructuralCommand<'_> {
+    pub fn AttributeEquals(&self, node: u64, name: &str, value: &str) -> bool {
         self.GetDocument().AttributeEquals(node, name, value)
     }
     pub fn IsElement(&self, node: u64) -> bool {
         self.GetDocument().IsElement(node)
     }
-    pub(crate) fn TextCodeUnit(&self, node: u64, offset: usize) -> Option<u16> {
+    pub fn TextCodeUnit(&self, node: u64, offset: usize) -> Option<u16> {
         self.GetDocument().TextCodeUnit(node, offset)
     }
     /// CompositeEditCommand::ReplaceTextInNode.
-    pub(crate) fn ReplaceText(&self, node: u64, offset: usize, count: usize, text: &[u16]) -> EditResult {
+    pub fn ReplaceText(&self, node: u64, offset: usize, count: usize, text: &[u16]) -> EditResult {
         self.ApplyCommandToComposite(Rc::new(SetCharacterDataCommand::new(
             self.GetDocument().clone(),
             node,
@@ -106,7 +82,7 @@ impl StructuralCommand {
     pub fn Tag(&self, node: u64, tag: &str) -> bool {
         self.GetDocument().HasHTMLTag(node, tag)
     }
-    pub(crate) fn HasAttributes(&self, node: u64) -> bool {
+    pub fn HasAttributes(&self, node: u64) -> bool {
         self.GetDocument().HasAttributes(node)
     }
     /// ComparePositions over the Document's boundary points.
@@ -118,11 +94,11 @@ impl StructuralCommand {
         let node = document.CreateElement(tag);
         document.Exists(node).then_some(node).ok_or(EditingAborted)
     }
-    pub(crate) fn CloneWithoutChildren(&self, node: u64) -> EditResult<u64> {
+    pub fn CloneWithoutChildren(&self, node: u64) -> EditResult<u64> {
         Ok(self.GetDocument().CloneWithoutChildren(node))
     }
     /// CompositeEditCommand::RemoveElementAttribute(element, kIdAttr).
-    pub(crate) fn RemoveId(&self, node: u64) {
+    pub fn RemoveId(&self, node: u64) {
         let name = QualifiedName::new(
             Default::default(),
             AtomicString::from_str("id"),
@@ -157,7 +133,7 @@ impl StructuralCommand {
             false,
         )))
     }
-    pub(crate) fn SplitText(&self, right: u64, offset: usize) -> EditResult {
+    pub fn SplitText(&self, right: u64, offset: usize) -> EditResult {
         self.ApplyCommandToComposite(Rc::new(SplitTextNodeCommand::new(
             self.GetDocument().clone(),
             right,
@@ -171,7 +147,7 @@ impl StructuralCommand {
             at,
         )))
     }
-    pub(crate) fn DeleteText(&self, node: u64, offset: usize, count: usize) -> EditResult {
+    pub fn DeleteText(&self, node: u64, offset: usize, count: usize) -> EditResult {
         if count == 0 {
             return Ok(());
         }
@@ -182,7 +158,7 @@ impl StructuralCommand {
             count,
         )))
     }
-    pub(crate) fn InsertText(&self, node: u64, offset: usize, text: &[u16]) -> EditResult {
+    pub fn InsertText(&self, node: u64, offset: usize, text: &[u16]) -> EditResult {
         if text.is_empty() {
             return Ok(());
         }
@@ -194,4 +170,34 @@ impl StructuralCommand {
             PasswordEchoBehavior::kDoNotEcho,
         )))
     }
+}
+
+// Rechrom projections of the live structural command tree.
+pub fn ParentBefore<C: PositionTree<Node = u64>>(ctx: &C, node: u64) -> Position<u64> {
+    Position::BeforeNode(node).ToOffsetInAnchor(ctx)
+}
+pub fn ParentAfter<C: PositionTree<Node = u64>>(ctx: &C, node: u64) -> Position<u64> {
+    Position::AfterNode(node).ToOffsetInAnchor(ctx)
+}
+pub fn Ancestor(
+    ctx: &StructuralCommand,
+    position: &Position<u64>,
+    predicate: impl Fn(u64) -> bool,
+) -> Option<u64> {
+    let mut node = position.ComputeContainerNode(ctx);
+    while let Some(current) = node {
+        if predicate(current) {
+            return Some(current);
+        }
+        node = ctx.Parent(&current);
+    }
+    None
+}
+pub fn LineBreakAt(ctx: &StructuralCommand, p: &Position<u64>) -> bool {
+    let p = ctx.MostForwardCaretPosition(p);
+    p.AnchorNode().is_some_and(|node| ctx.NodeFacts(*node).br)
+}
+
+pub fn Contains<C: PositionTree<Node = u64>>(c: &C, parent: u64, node: u64) -> bool {
+    node == parent || crate::core::editing::text_offset_mapping::IsDescendantOf(c, &node, &parent)
 }

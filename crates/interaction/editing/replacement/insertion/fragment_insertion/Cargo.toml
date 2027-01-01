@@ -1,0 +1,13 @@
+[package]
+name = "fragment_insertion"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_editing_core = { path = "../../../interaction_editing_core" }
+interaction_event_dispatch = { path = "../../../../interaction_event_dispatch" }
+foundation = { path = "../../../../../base/foundation" }
+style = { path = "../../../../../style/style" }
+smart_replace = { path = "../smart_replace" }
+nbsp_normalization = { path = "../nbsp_normalization" }

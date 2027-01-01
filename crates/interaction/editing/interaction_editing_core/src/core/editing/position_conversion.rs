@@ -3,6 +3,9 @@
 // Source: core/editing/position.cc:553-642.
 use super::position::{Position, PositionAnchorType, PositionTree};
 
+// Kept: EditingPositionContext supplies Blink TreeScope ancestry for DOM
+// positions (position.cc:60-67, tree_scope.cc:843-863). Flat traversal
+// needs only PositionTree and must not infer shadow ancestry from its parents.
 pub trait PositionTreeScope: PositionTree {
     fn IsShadowRoot(&self, node: &Self::Node) -> bool;
     fn ShadowHost(&self, root: &Self::Node) -> Option<Self::Node>;

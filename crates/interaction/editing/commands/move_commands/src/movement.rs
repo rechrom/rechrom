@@ -3,7 +3,7 @@
 use interaction_editing_core::core::editing::{
     commands::{
         editor_command_input_type::SelectionModifyDirection as D,
-        editor_command_table::EditingCommandType as C,
+        command::EditingCommandType as C,
     },
     editing_behavior::EditingBehaviorType,
     selection_modifier::{SelectionModifyAlteration as A, SelectionModifyVerticalDirection as V},

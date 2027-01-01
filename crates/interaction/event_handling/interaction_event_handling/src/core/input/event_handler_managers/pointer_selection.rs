@@ -1,7 +1,18 @@
-use super::*;
-use interaction_editing::core::editing::{
-    frame_mouse_selection::{FrameMouseSelection, SelectionControllerServices},
+use super::super::mouse_selection_frame::{
+    ActivateFocusedTextControlSelection, WithMouseSelection,
 };
+use super::*;
+use interaction_editing::SelectionControllerServices;
+use interaction_editing::{
+    FrameMouseSelection, IPointerSelectionEngine, MouseEventWithSelectionHit,
+};
+
+/// The selection parent pairs the frame client with its own pointer engine.
+/// Both borrows expire at the end of this dispatch.
+pub struct PointerSelectionBinding<'call, 'scope> {
+    pub client: &'call dyn IPointerSelection<'scope>,
+    pub engine: &'call dyn IPointerSelectionEngine,
+}
 
 // Kept: a frame with native selection lends its SelectionController
 // and editing dispatch to one input. The generic event managers
@@ -13,7 +24,7 @@ pub trait IPointerSelection<'scope> {
         &'a self,
         state: Rc<SelectionControllerState>,
         services: &'a dyn SelectionControllerServices,
-    ) -> Rc<FrameMouseSelection<'a>>;
+    ) -> FrameMouseSelection<'a>;
     // MouseEventManager::HandleMouseFocus (mouse_event_manager.cc:541-639).
     fn IsRange(&self) -> bool;
     fn ClearSelection(&self);
@@ -44,148 +55,146 @@ pub trait IPointerSelection<'scope> {
             interaction_input::ui::base::mojom::menu_source_type::MenuSourceType::kKeyboard,
         );
     }
-    fn IsOverSharedHighlight(
+}
+
+// Each manager operation keeps the pair selected on entry. Reentrant
+// input binds its own pair, without changing the interrupted call.
+impl<'scope> PointerSelectionBinding<'_, 'scope> {
+    pub(super) fn IsOverSharedHighlight(
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
         frame: &Rc<()>,
         hit: &Hit,
     ) -> bool {
         use interaction_editing::core::editing::selection_hit_test::MarkerAnnotationType;
-        super::super::mouse_selection_frame::AnnotationAtHit(turn, frame, self.Dispatcher(), hit)
-            == Some(MarkerAnnotationType::SharedHighlight)
+        WithMouseSelection(turn, frame, self, |selection| {
+            selection.AnnotationAtHit(hit) == Some(MarkerAnnotationType::SharedHighlight)
+        })
     }
 
-    fn InitializeSelectionState(
+    pub(super) fn InitializeSelectionState(
         &self,
         member: &FrameSelectionController,
         turn: &dyn EventHandlerTurn<'scope>,
     ) {
-        member.With(turn, self.Dispatcher(), &mut |controller, _| {
-            controller.InitializeSelectionState()
+        WithMouseSelection(turn, &member.frame_, self, |frame| {
+            self.engine.InitializeSelectionState(frame)
         })
     }
 
-    fn NotifySelectionChanged(
-        &self,
-        member: &FrameSelectionController,
-        turn: &dyn EventHandlerTurn<'scope>,
-    ) {
-        member.With(turn, self.Dispatcher(), &mut |controller, _| {
-            controller.NotifySelectionChanged()
-        })
-    }
-
-    fn HasExtendedSelection(
+    pub(super) fn HasExtendedSelection(
         &self,
         member: &FrameSelectionController,
         turn: &dyn EventHandlerTurn<'scope>,
     ) -> bool {
-        let mut extended = false;
-        member.With(turn, self.Dispatcher(), &mut |controller, _| {
-            extended = controller.HasExtendedSelection()
-        });
-        extended
+        WithMouseSelection(turn, &member.frame_, self, |frame| {
+            self.engine.HasExtendedSelection(frame)
+        })
     }
 
-    fn HandleRepeatedTapDown(
+    pub(super) fn HandleRepeatedTapDown(
         &self,
         member: &FrameSelectionController,
         turn: &dyn EventHandlerTurn<'scope>,
         event: &WebMouseEvent,
         result: &Hit,
     ) -> bool {
-        let mut handled = false;
-        member.With(turn, self.Dispatcher(), &mut |controller, prepared| {
-            handled = controller
-                .HandleMousePressEvent(&MouseEventWithSelectionHit { event, hit: result }, prepared)
+        let handled = WithMouseSelection(turn, &member.frame_, self, |frame| {
+            self.engine
+                .HandleMousePressEvent(frame, &MouseEventWithSelectionHit { event, hit: result })
         });
-        super::super::mouse_selection_frame::ActivateFocusedTextControlSelection(self.Dispatcher());
+        ActivateFocusedTextControlSelection(self.client.Dispatcher());
         handled
     }
 
-    fn HandleGestureLongPress(
+    pub(super) fn UpdateSelectionForContextMenuEvent(
+        &self,
+        member: &FrameSelectionController,
+        turn: &dyn EventHandlerTurn<'scope>,
+        event: interaction_editing::SelectionContextMenuEvent,
+        hit: &Hit,
+        position: (f64, f64),
+    ) {
+        WithMouseSelection(turn, &member.frame_, self, |frame| {
+            self.engine.UpdateSelectionForContextMenuEvent(frame, event, hit, position)
+        })
+    }
+
+    pub(super) fn HandleGestureLongPress(
         &self,
         member: &FrameSelectionController,
         turn: &dyn EventHandlerTurn<'scope>,
         result: &Hit,
     ) -> bool {
-        let mut handled = false;
-        member.With(turn, self.Dispatcher(), &mut |controller, prepared| {
-            handled = controller.HandleGestureLongPress(
+        WithMouseSelection(turn, &member.frame_, self, |frame| {
+            self.engine.HandleGestureLongPress(
+                frame,
                 result,
                 foundation::RuntimeEnabledFeatures::LongPressLinkSelectTextEnabled(),
-                prepared,
             )
-        });
-        handled
+        })
     }
 
-    fn HandleGestureTwoFingerTap(
+    pub(super) fn HandleGestureTwoFingerTap(
         &self,
         member: &FrameSelectionController,
         turn: &dyn EventHandlerTurn<'scope>,
         result: &Hit,
     ) {
-        member.With(turn, self.Dispatcher(), &mut |controller, prepared| {
-            controller.HandleGestureTwoFingerTap(result, prepared)
+        WithMouseSelection(turn, &member.frame_, self, |frame| {
+            self.engine.HandleGestureTwoFingerTap(frame, result)
         })
     }
 
-    fn PassMousePressEventToSubframe(
+    pub(super) fn PassMousePressEventToSubframe(
         &self,
         member: &FrameSelectionController,
         turn: &dyn EventHandlerTurn<'scope>,
         event: &MouseEventWithHitTestResults,
     ) {
-        member.With(turn, self.Dispatcher(), &mut |controller, prepared| {
-            controller.PassMousePressEventToSubframe(
+        WithMouseSelection(turn, &member.frame_, self, |frame| {
+            self.engine.PassMousePressEventToSubframe(
+                frame,
                 &MouseEventWithSelectionHit {
                     event: &event.event,
                     hit: &event.result,
                 },
-                prepared,
             )
         });
-        super::super::mouse_selection_frame::ActivateFocusedTextControlSelection(self.Dispatcher());
+        ActivateFocusedTextControlSelection(self.client.Dispatcher());
     }
 
-    fn UpdateSelectionForMouseDrag(
+    pub(super) fn UpdateSelectionForMouseDrag(
         &self,
         member: &FrameMouseEventManager,
         turn: &dyn EventHandlerTurn<'scope>,
     ) {
-        let dispatcher = self.Dispatcher();
+        let dispatcher = self.client.Dispatcher();
         let has_view = dispatcher.View().is_some();
         let point = member.state_.LastKnownMousePositionInRootFrame();
-        super::super::mouse_selection_frame::WithMouseSelection(
-            turn,
-            &member.frame_,
-            dispatcher,
-            |selection| {
-                selection
-                    .Controller()
-                    .UpdateSelectionForMouseDragInRootFrame(
-                        (point.x() as f64, point.y() as f64),
-                        has_view,
-                        selection.as_ref(),
-                    )
-            },
-        );
+        WithMouseSelection(turn, &member.frame_, self, |frame| {
+            self.engine.UpdateSelectionForMouseDragInRootFrame(
+                frame,
+                (point.x() as f64, point.y() as f64),
+                has_view,
+            )
+        });
+        ActivateFocusedTextControlSelection(dispatcher);
     }
 
-    fn HandleMousePressEvent(
+    pub(super) fn HandleMousePressEvent(
         &self,
         member: &FrameMouseEventManager,
         turn: &dyn EventHandlerTurn<'scope>,
         event: &MouseEventWithHitTestResults,
     ) -> WebInputEventResult {
-        let dispatcher = self.Dispatcher();
+        let dispatcher = self.client.Dispatcher();
         let document = dispatcher.GetDocument();
         let frame = FrameMousePress {
             dispatcher,
             drag: member.Drag(turn, dispatcher),
         };
-        member.RunDefault(turn, event, dispatcher, |manager, ports, hit| {
+        member.RunDefault(turn, event, self, |manager, ports, hit| {
             manager.HandleMousePressEventWithDefaultPorts(&frame, &document, hit, || {
                 let swallowed = ports.HandleSelectionMousePress(hit);
                 let press = manager.MousePressNode();
@@ -198,24 +207,24 @@ pub trait IPointerSelection<'scope> {
         })
     }
 
-    fn HandleSelectionDrag(
+    pub(super) fn HandleSelectionDrag(
         &self,
         member: &FrameMouseEventManager,
         turn: &dyn EventHandlerTurn<'scope>,
         event: &MouseEventWithHitTestResults,
     ) -> WebInputEventResult {
-        member.RunDefault(turn, event, self.Dispatcher(), |manager, ports, hit| {
+        member.RunDefault(turn, event, self, |manager, ports, hit| {
             manager.HandleSelectionDrag(ports, hit)
         })
     }
 
-    fn HandleMouseReleaseEvent(
+    pub(super) fn HandleMouseReleaseEvent(
         &self,
         member: &FrameMouseEventManager,
         turn: &dyn EventHandlerTurn<'scope>,
         event: &MouseEventWithHitTestResults,
     ) -> WebInputEventResult {
-        member.RunDefault(turn, event, self.Dispatcher(), |manager, ports, hit| {
+        member.RunDefault(turn, event, self, |manager, ports, hit| {
             manager.HandleMouseReleaseEventWithDefaultPorts(ports, hit)
         })
     }

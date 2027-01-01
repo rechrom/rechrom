@@ -8,7 +8,7 @@ use super::{
     paragraph_editing_context::EditResult,
 };
 use crate::core::editing::text_offset_mapping::NextNode;
-// SimplifyMarkupCommand's leaves are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/replacement_style.rs).
+// SimplifyMarkupCommand's leaves are inherent methods of StructuralCommand (frame_editing/typing/structural/replacement_style.rs).
 pub struct SimplifyMarkupCommand;
 impl SimplifyMarkupCommand {
     pub fn Apply(c: &StructuralCommand, first: u64, past: Option<u64>) -> EditResult {

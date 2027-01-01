@@ -8,7 +8,6 @@ publish = false
 dom_values = { path = "../../../base/dom_values" }
 style_values = { path = "../../../base/style_values" }
 gfx = { path = "../../../base/gfx" }
-interaction_scrolling = { path = "../../interaction_scrolling" }
 interaction_event_dispatch = { path = "../../interaction_event_dispatch" }
 interaction_input = { path = "../../interaction_input" }
 # The clipboard and editing-behavior values the upward ChromeClient and
@@ -33,8 +32,6 @@ text_break = { path = "../../../text/text_break" }
 # through the Layout facade, as interaction_scrolling's do.
 layout = { path = "../../../layout/layout" }
 layout_style = { path = "../../../layout/layout_style" }
-# serialization.cc's CreateFragmentFromMarkup runs the HTML fragment parser.
-html_parser = { path = "../../../loader/loading/document/parser/html_parser" }
 # HitTestResult's editing positions (hit_test_result.cc:203-280).
 interaction_hit_testing = { path = "../../hit_testing/interaction_hit_testing" }
 # Element::IsFocusable, which SelectionHasFocus and FrameCaret read

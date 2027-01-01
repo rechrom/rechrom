@@ -534,13 +534,6 @@ impl crate::core::dom::node_hit_test::SelectionStartNode for SelectionStartNodeF
     fn IsEditable(&self) -> bool {
         self.context.IsEditable(self.node)
     }
-    fn IsLinkAnchorElement(&self) -> bool {
-        (self.context.IsHTMLElement(self.node, "a") || self.context.IsHTMLElement(self.node, "area"))
-            && self
-                .context
-                .Read(self.node, |document, index| document.IsLinkForEditing(index))
-                .unwrap_or(false)
-    }
     fn LayoutSelectionStyle(&self) -> Option<(style_values::EUserSelect, style_values::EUserDrag)> {
         self.context.Layout(self.layout.as_ref()).map(|layout| {
             (
@@ -549,16 +542,10 @@ impl crate::core::dom::node_hit_test::SelectionStartNode for SelectionStartNodeF
             )
         })
     }
-    fn FlatTreeParentForSelection(
-        &self,
-    ) -> Option<Box<dyn crate::core::dom::node_hit_test::SelectionStartNode + '_>> {
+    fn FlatTreeParentForSelection(&self) -> Option<Self> {
         let parent = self.context.FlatTreeParent(self.node)?;
         let layout = self.context.LayoutObjectFor(parent, self.layout.as_ref());
-        Some(Box::new(SelectionStartNodeFacts {
-            context: self.context,
-            node: parent,
-            layout,
-        }))
+        Some(Self { context: self.context, node: parent, layout })
     }
 }
 

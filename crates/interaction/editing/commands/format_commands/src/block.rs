@@ -4,14 +4,13 @@
 use dom::DOMRangeHandle;
 use interaction_editing_core::core::editing::commands::structural_editing_context::StructuralCommand;
 use interaction_editing_core::core::editing::commands::{
-    apply_block_element_command::{self, BlockElementFormatter},
+    block_formatting::{BlockElementFormatter, BlockFormattingContext, IBlockFormattingEngine},
     composite_edit_command,
     local_editor_commands::editor_command_queries::CommandQuery,
-    paragraph_cloning::{self, AtEdge, Contains},
     paragraph_editing_context::{
         EditResult, EditingAborted, MovingParagraphHost, ParagraphEdit, UndoSelection,
     },
-    structural_editing_context::StructuralPositionQuery as Q,
+    structural_editing_context::Contains,
 };
 use interaction_editing_core::core::editing::position::Position;
 use interaction_editing_core::core::editing::position::{PositionDOM as _, PositionTree as _};
@@ -70,14 +69,15 @@ pub fn FormatBlockValue(c: &CommandQuery<'_>) -> String {
     String::new()
 }
 
-pub struct FormatBlockCommand {
+pub struct FormatBlockCommand<'a> {
+    blocks: &'a dyn IBlockFormattingEngine,
     tag: &'static str,
     did_apply: Cell<bool>,
 }
-impl FormatBlockCommand {
+impl<'a> FormatBlockCommand<'a> {
     /// editor_command.cc:671-686. All accepted qualified names are the source
     /// HTML block tag set; syntactically valid unsupported names also fail.
-    pub fn FromCommandValue(value: &str) -> Option<Self> {
+    pub fn FromCommandValue(value: &str, blocks: &'a dyn IBlockFormattingEngine) -> Option<Self> {
         let value = value
             .strip_prefix('<')
             .and_then(|v| v.strip_suffix('>'))
@@ -87,12 +87,13 @@ impl FormatBlockCommand {
             .copied()
             .find(|tag| tag.eq_ignore_ascii_case(value))?;
         Some(Self {
+            blocks,
             tag,
             did_apply: Cell::new(false),
         })
     }
 }
-impl ParagraphEdit for FormatBlockCommand {
+impl ParagraphEdit for FormatBlockCommand<'_> {
     fn UndoSelection(&self) -> UndoSelection {
         UndoSelection::Dom
     }
@@ -108,8 +109,12 @@ impl ParagraphEdit for FormatBlockCommand {
         start: Position<u64>,
         end: Position<u64>,
     ) -> EditResult {
-        let c = host.Context();
-        apply_block_element_command::ApplyBlockElement(c, self, start, end)
+        self.blocks.Apply(BlockFormattingContext {
+            command: host.Context(),
+            formatter: self,
+            start,
+            end,
+        })
     }
 }
 fn IsFormatBlock(c: &StructuralCommand, node: u64) -> bool {
@@ -140,17 +145,18 @@ fn EnclosingBlockToSplitTreeTo(c: &StructuralCommand, start: u64) -> u64 {
     }
     last_block
 }
-impl BlockElementFormatter for FormatBlockCommand {
+impl BlockElementFormatter for FormatBlockCommand<'_> {
     fn CreateBlockElement(&self, c: &StructuralCommand) -> EditResult<u64> {
         c.CreateElement(self.tag)
     }
     fn FormatSelection(
         &self,
-        c: &StructuralCommand,
-        start: &Position<u64>,
-        end: &Position<u64>,
+        _: &StructuralCommand,
+        _: &Position<u64>,
+        _: &Position<u64>,
+        walk: &dyn Fn() -> EditResult,
     ) -> EditResult {
-        let result = apply_block_element_command::FormatSelection(c, self, start, end);
+        let result = walk();
         self.did_apply.set(true);
         result
     }
@@ -163,7 +169,7 @@ impl BlockElementFormatter for FormatBlockCommand {
         block: &mut Option<u64>,
         _next: &mut Option<DOMRangeHandle>,
     ) -> EditResult {
-        let visible_end = c.QueryPosition(end, Q::Visible);
+        let visible_end = c.VisibleDeepEquivalent(end);
         let mut reference = visible_end.AnchorNode().copied();
         while reference.is_some_and(|node| !c.NodeFacts(node).block_flow) {
             reference = reference.and_then(|node| c.Parent(&node));
@@ -184,9 +190,8 @@ impl BlockElementFormatter for FormatBlockCommand {
         let mut insertion = outer;
         c.UpdateStyleAndLayout();
         if IsFormatBlock(c, reference)
-            && AtEdge(c, start, Q::BlockStart)
-            && (AtEdge(c, end, Q::BlockEnd)
-                || c.ApplyVisiblyContained(reference, start, end_of_selection))
+            && c.IsStartOfBlock(start)
+            && (c.IsEndOfBlock(end) || c.ApplyVisiblyContained(reference, start, end_of_selection))
             && reference != root
             && !Contains(c, reference, root)
         {
@@ -210,13 +215,13 @@ impl BlockElementFormatter for FormatBlockCommand {
             .and_then(|offset| c.ChildAt(&target, offset))
             .map(Position::AfterNode)
             .unwrap_or_default();
-        let was_end = AtEdge(c, &last, Q::ParagraphEnd);
-        let from = c.QueryPosition(start, Q::Visible);
-        let to = c.QueryPosition(end, Q::Visible);
+        let was_end = c.IsEndOfParagraph(&last);
+        let from = c.VisibleDeepEquivalent(start);
+        let to = c.VisibleDeepEquivalent(end);
         if from.IsNull() || to.IsNull() {
             return Err(EditingAborted);
         }
-        paragraph_cloning::MoveParagraphWithClones(c, &from, &to, target, outer)?;
+        c.MoveParagraphWithClones(&from, &to, target, outer)?;
         if !last.IsValidFor(c, c.DocumentIdentity(&target)) {
             return Err(EditingAborted);
         }
@@ -224,7 +229,7 @@ impl BlockElementFormatter for FormatBlockCommand {
             c.CopyInlineStyle(insertion, target)?;
         }
         c.UpdateStyleAndLayout();
-        if was_end && !AtEdge(c, &last, Q::ParagraphEnd) && !AtEdge(c, &last, Q::ParagraphStart) {
+        if was_end && !c.IsEndOfParagraph(&last) && !c.IsStartOfParagraph(&last) {
             let br = c.CreateElement("br")?;
             composite_edit_command::InsertNodeAt(c, br, &last)?;
         }

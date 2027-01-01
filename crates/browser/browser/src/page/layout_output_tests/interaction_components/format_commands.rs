@@ -35,12 +35,15 @@ fn block_value_link_and_widget_use_the_installed_formatter_after_cancellation_ch
         let commands = EditorCommandEngine::new(
             Box::new(crate::ClipboardCommandEngine),
             Box::new(crate::StyleCommandEngine),
+            Box::new(crate::BlockFormattingEngine),
             Box::new(crate::ListCommandEngine),
             Box::new(Formats(trace.clone())),
             Box::new(crate::FragmentCommandEngine),
             Box::new(crate::MoveCommandEngine),
             Box::new(crate::SelectionCommandEngine),
             Box::new(crate::DeleteCommandEngine),
+            Box::new(crate::TypingCommandEngine),
+            Box::new(crate::HistoryCommandEngine::default()),
         );
         with_rich_commands(commands, |page| {
             eval(

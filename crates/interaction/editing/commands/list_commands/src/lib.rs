@@ -11,7 +11,7 @@ use indent::{IndentOutdentCommand, IndentType};
 use insert::{InsertListCommand, ListType};
 pub use interaction_editing_core::core::editing::commands::paragraph_editing_context::ParagraphCommandContext as ListCommandContext;
 use interaction_editing_core::core::editing::{
-    commands::editor_command_table::{EditingCommandType as Command, EditingTriState},
+    commands::command::{EditingCommandType as Command, EditingTriState},
     editing_event_dispatch::EditorCommandError,
 };
 
@@ -38,8 +38,12 @@ impl IListCommandEngine for ListCommandEngine {
         match ctx.command {
             Command::InsertOrderedList => ctx.Apply(&InsertListCommand::new(ListType::Ordered)),
             Command::InsertUnorderedList => ctx.Apply(&InsertListCommand::new(ListType::Unordered)),
-            Command::Indent => ctx.Apply(&IndentOutdentCommand::new(IndentType::Indent)),
-            Command::Outdent => ctx.Apply(&IndentOutdentCommand::new(IndentType::Outdent)),
+            Command::Indent => {
+                ctx.Apply(&IndentOutdentCommand::new(IndentType::Indent, ctx.blocks))
+            }
+            Command::Outdent => {
+                ctx.Apply(&IndentOutdentCommand::new(IndentType::Outdent, ctx.blocks))
+            }
             _ => Ok(false),
         }
     }

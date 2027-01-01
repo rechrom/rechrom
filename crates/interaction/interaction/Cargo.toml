@@ -36,8 +36,6 @@ layout_style = { path = "../../layout/layout_style" }
 image_resource = { path = "../../base/image_resource" }
 font_engine = { path = "../../text/font_engine" }
 
-html_parser = { path = "../../loader/loading/document/parser/html_parser" }
-
 navigation_history = { path = "../../base/navigation_history" }
 fileapi = { path = "../../script/webapi/fileapi" }
 

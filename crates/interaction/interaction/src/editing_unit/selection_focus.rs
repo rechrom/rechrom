@@ -10,7 +10,7 @@ use crate::ownership::InteractionDocument;
 use crate::InteractionFrameId;
 use interaction_editing::{
     core::editing::local_frame_selection::{FrameSelectionHost, PageFrameSelection},
-    ISelectionFrameClient, SelectionBinding, SelectionEngine,
+    FrameSelectionValue, ISelectionFrameClient, SelectionBinding, SelectionEngine,
 };
 use interaction_focus::core::page::focus_controller::FocusEventDispatch;
 use std::rc::Rc;
@@ -35,7 +35,6 @@ pub(crate) fn Bind(
             .clone(),
         state: units.state.clone(),
         actions: ctx.actions,
-        controller: units.event_handling.source_input.SelectionController(),
         client: Rc::downgrade(units) as std::rc::Weak<dyn ISelectionFrameClient>,
     };
     units.editing.BindSelection(engine, binding)
@@ -53,6 +52,29 @@ impl FrameUnits {
 }
 
 impl ISelectionFrameClient for FrameUnits {
+    fn AbsoluteSelectionBounds(&self, source: &PageFrameSelection) -> Option<gfx::Rect> {
+        // The lifecycle update before ComputeRectToScroll can replace the
+        // Document. Never ask the replacement for the previous range.
+        if !self.editing.IsCurrentSelection(source) {
+            return None;
+        }
+        self.QuerySelectionBounds()
+    }
+
+    fn NotifySelectionController(&self, source: &PageFrameSelection, value: &FrameSelectionValue) {
+        let Some(engine) = &self.components.selection else {
+            return;
+        };
+        // A focus listener may have replaced the Document on this frame.
+        // A stale notification must never change the new drag state.
+        if self.editing.IsCurrentSelection(source) {
+            engine.NotifySelectionController(
+                self.event_handling.source_input.SelectionController(),
+                value,
+            );
+        }
+    }
+
     fn NotifyEditor(&self, source: &PageFrameSelection, change: SelectionChange) {
         let Some(engine) = &self.components.editing else {
             return;

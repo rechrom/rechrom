@@ -8,19 +8,17 @@ mod transpose;
 
 use interaction_editing_core::core::editing::{
     commands::{
-        editor_command_table::{EditingCommandType as Command, EditorCommandSource as Source},
+        command::{EditingCommandType as Command, EditorCommandSource as Source},
         local_editor_commands::editor_command_queries::CommandQuery,
     },
     editing_event_dispatch::{EditingEventDispatch, EditorCommandError},
     editing_owners::InteractionDocument,
-    editing_position_context::{
-        EditorSelectionGeometryQuery as EQ, EditorSelectionGeometryResult as ER,
-    },
-    local_frame_selection::{
-        CompositionTextQuery as Q, CompositionTextResult as R, PageFrameSelection,
-    },
+    editing_position_context::{EditingPositionContext, NativeDOMSelection},
+    local_frame_selection::PageFrameSelection,
+    position::TextAffinity,
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
     text_granularity::TextGranularity as G,
+    visible_selection,
 };
 use layout::values::DOMSelection;
 
@@ -65,36 +63,40 @@ impl SelectionCommandContext<'_> {
         })
     }
 
-    fn Geometry(&self, query: EQ) -> Result<ER, EditorCommandError> {
-        let settings = self.FrameSelection().InteractionTextSettings().ok_or(
-            EditorCommandError::RequiredPort("editor selection environment"),
-        )?;
-        match self
-            .FrameSelection()
-            .CompositionText(Q::EditorSelectionGeometry {
-                query,
-                behavior: settings.editing_behavior,
-                ui_locale: settings.ui_locale,
-            }) {
-            Some(R::EditorSelectionGeometry(result)) => Ok(result),
-            _ => Err(EditorCommandError::RequiredPort(
+    fn Geometry<T>(
+        &self,
+        read: impl FnOnce(&EditingPositionContext<'_>) -> T,
+    ) -> Result<T, EditorCommandError> {
+        let frame = self.FrameSelection();
+        let settings = frame
+            .InteractionTextSettings()
+            .ok_or(EditorCommandError::RequiredPort(
+                "editor selection environment",
+            ))?;
+        frame
+            .SelectionView()
+            .WithEditingPositions(frame.DocumentOwner(), |positions| {
+                read(&positions.ForSelection(&settings))
+            })
+            .ok_or(EditorCommandError::RequiredPort(
                 "resident editor selection geometry",
-            )),
-        }
+            ))
     }
+
     fn Expand(&self, granularity: G) -> Result<bool, EditorCommandError> {
         let Some(selection) = self.FrameSelection().Current() else {
             return Ok(false);
         };
-        let ER::Selection(selection) = self.Geometry(EQ::Expand {
-            selection,
-            granularity,
-        })?
-        else {
-            return Err(EditorCommandError::RequiredPort(
-                "selection granularity expansion",
-            ));
-        };
+        let selection = self.Geometry(|ctx| {
+            let source = ctx.VisibleDOMSelection(selection);
+            let expanded = visible_selection::ExpandWithGranularity(ctx, &source, granularity);
+            let (a, f) =
+                visible_selection::NormalizeSelectionRange(ctx, &expanded.anchor, &expanded.focus)?;
+            if a == f {
+                return None;
+            }
+            NativeDOMSelection(&a, &f, TextAffinity::Downstream)
+        })?;
         let Some(selection) = selection else {
             return Ok(false);
         };

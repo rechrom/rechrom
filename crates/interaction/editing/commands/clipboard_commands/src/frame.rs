@@ -2,12 +2,9 @@
 //! owners. Native clipboard bytes cross the host boundary only as values.
 use interaction_editing_core::core::editing::commands::{
     clipboard_commands::{ClipboardHtml, PrimaryClipboardSnapshot},
-    editor_command_table::EditorCommandSource as Source,
+    command::EditorCommandSource as Source,
 };
 use interaction_editing_core::core::editing::editing_event_dispatch::EditingEventDispatch;
-use interaction_editing_core::core::editing::local_frame_selection::{
-    CompositionTextQuery as Q, CompositionTextResult as V,
-};
 use interaction_event_dispatch::core::dom::events::event::{
     EventInterface, EventRef, EventTargetRef,
 };
@@ -110,25 +107,9 @@ impl<'a> ClipboardCommandsOwner<'a> {
                 .Identity()
                 == self.identity
     }
-    fn Focus(&self) -> bool {
-        let frame = self.dispatcher.FrameSelection();
-        matches!(
-            frame.CompositionText(Q::SelectionFocus {
-                selection: frame.Current(),
-                focused: self
-                    .dispatcher
-                    .KeyboardState()
-                    .borrow()
-                    .focused_element
-                    .map(dom::Element::Id),
-            }),
-            Some(V::SelectionFocus(true))
-        )
-    }
     pub(super) fn Target(&self) -> Option<EventTargetRef> {
         self.dispatcher.FrameSelection().PrepareEditing();
-        self.dispatcher
-            .ClipboardEventTarget(self.source == Source::kDom || self.Focus())
+        self.dispatcher.ClipboardEventTargetForCommand(self.source)
     }
     fn Control(&self) -> Option<u64> {
         let document = self.dispatcher.Document().borrow();
@@ -234,10 +215,7 @@ impl<'a> ClipboardCommandsOwner<'a> {
         self.dispatcher.DispatchEvent(&target, EventRef::new(event)) == interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult::kNotCanceled
     }
     fn ActiveEditContext(&self) -> bool {
-        self.dispatcher
-            .InputMethodState()
-            .as_ref()
-            .is_some_and(|s| s.GetActiveEditContext().is_some())
+        self.dispatcher.GetActiveEditContext().is_some()
     }
 }
 impl ClipboardCommandsOwner<'_> {
@@ -303,7 +281,7 @@ impl ClipboardCommandsOwner<'_> {
         Ok(())
     }
     pub(crate) fn SelectionHasFocus(&self) -> bool {
-        self.Focus()
+        self.dispatcher.SelectionHasFocus().unwrap_or(false)
     }
     pub(crate) fn CanEditRichly(&self) -> bool {
         self.dispatcher.FrameSelection().CanEditRichly()
@@ -336,32 +314,27 @@ impl ClipboardCommandsOwner<'_> {
             })
     }
     pub(crate) fn SelectionIsHidden(&self) -> bool {
-        !self.Focus() && (!self.Range() || self.Control().is_some())
+        !self.SelectionHasFocus() && (!self.Range() || self.Control().is_some())
     }
     pub(crate) fn WriteSelectionToClipboard(&self) -> Result<(), &'static str> {
         let frame = self.dispatcher.FrameSelection();
         let Some(selection) = frame.Current() else {
             return Ok(());
         };
-        let Some(V::Text(text)) = frame.CompositionText(Q::SelectedTextForClipboard {
-            selection,
-            include_image_alt_text: false,
-        }) else {
-            return Err("FrameSelection selected clipboard text");
-        };
+        let text = frame
+            .SelectedTextForClipboard(selection, false)
+            .ok_or("FrameSelection selected clipboard text")?;
         let in_control = self.Control().is_some();
         let html = if in_control {
             None
-        } else {
-            let markup = String::from_utf16_lossy(
-                &frame
-                    .SelectedHtmlForClipboard()
-                    .map_err(|_| "FrameSelection selected clipboard html")?,
-            );
+        } else if let Some(exporter) = self.dispatcher.MarkupExportEngine() {
+            let units = frame
+                .SelectedHtmlForClipboard(exporter)
+                .map_err(|_| "FrameSelection selected clipboard html")?;
             Some(ClipboardHtml {
                 fragment_start: 0,
-                fragment_end: markup.encode_utf16().count() as u32,
-                markup,
+                fragment_end: units.len() as u32,
+                markup: String::from_utf16_lossy(&units),
                 source_url: self
                     .dispatcher
                     .Document()
@@ -370,6 +343,8 @@ impl ClipboardCommandsOwner<'_> {
                     .DocumentURL()
                     .to_owned(),
             })
+        } else {
+            None
         };
         let text = String::from_utf16_lossy(&text);
         // clipboard_commands.cc:338-348 WriteSelectionToClipboard returns void:

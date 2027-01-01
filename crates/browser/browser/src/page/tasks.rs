@@ -360,17 +360,10 @@ impl PageScheduler<'_> {
                 .GetDocument()
                 .NextRenderBlockingTimerDeadline()
         });
-        // Each frame's FrameCaret blink timer.
+        // The document's installed editing engine owns the blink deadline.
         let caret_deadline = frames
             .iter()
-            .filter_map(|frame| {
-                frame
-                    .CurrentDocument()?
-                    .editing
-                    .caret
-                    .borrow()
-                    .NextBlinkDeadline()
-            })
+            .filter_map(|frame| frame.CurrentDocument()?.Interaction()?.Query().NextCaretBlinkDeadline())
             .min();
         // Each frame's DocumentTimelineTiming timer (WakeAfter).
         let animation_deadline = frames

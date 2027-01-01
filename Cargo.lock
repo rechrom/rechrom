@@ -210,6 +210,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "apply_style"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "interaction_editing_core",
+ "style",
+ "style_values",
+]
+
+[[package]]
 name = "as-raw-xcb-connection"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -351,6 +361,13 @@ dependencies = [
  "layout_geometry",
  "layout_style",
  "style_values",
+]
+
+[[package]]
+name = "block_formatting"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
 ]
 
 [[package]]
@@ -793,6 +810,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "character_input"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+]
+
+[[package]]
 name = "checkable_activation"
 version = "0.0.1"
 
@@ -860,6 +887,16 @@ checksum = "cfc320937d09e6de266b31b9afb480f197d7a861be86be7cb2ea7e5d1bfffc5e"
 dependencies = [
  "bytes",
  "memchr",
+]
+
+[[package]]
+name = "composition_markers"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "interaction_editing_core",
+ "interaction_input",
 ]
 
 [[package]]
@@ -1114,6 +1151,13 @@ dependencies = [
  "style_model",
  "style_parser",
  "style_sheets",
+]
+
+[[package]]
+name = "control_insertion"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
 ]
 
 [[package]]
@@ -1760,6 +1804,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dom_selection"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "interaction_editing_core",
+ "layout",
+]
+
+[[package]]
 name = "dom_storage"
 version = "0.0.1"
 dependencies = [
@@ -1784,6 +1837,24 @@ name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+
+[[package]]
+name = "drag_caret"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "interaction_editing_core",
+ "interaction_hit_testing",
+ "layout",
+]
+
+[[package]]
+name = "drag_editing"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+]
 
 [[package]]
 name = "drag_replay"
@@ -1898,16 +1969,33 @@ dependencies = [
 name = "editor_commands"
 version = "0.0.1"
 dependencies = [
+ "block_formatting",
  "clipboard_commands",
  "delete_commands",
  "format_commands",
  "fragment_commands",
+ "history_commands",
  "interaction_editing_core",
  "interaction_event_dispatch",
  "list_commands",
  "move_commands",
  "selection_commands",
+ "style",
  "style_commands",
+ "typing_commands",
+]
+
+[[package]]
+name = "editor_keyboard"
+version = "0.0.1"
+dependencies = [
+ "character_input",
+ "dom",
+ "foundation",
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+ "interaction_input",
+ "key_bindings",
 ]
 
 [[package]]
@@ -2273,6 +2361,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "fragment_insertion"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+ "nbsp_normalization",
+ "smart_replace",
+ "style",
+]
+
+[[package]]
+name = "fragment_preparation"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+]
+
+[[package]]
 name = "frame"
 version = "0.0.1"
 dependencies = [
@@ -2288,6 +2395,16 @@ dependencies = [
  "resources",
  "url_loader",
  "weborigin",
+]
+
+[[package]]
+name = "frame_caret"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "interaction_editing_core",
+ "interaction_hit_testing",
+ "layout",
 ]
 
 [[package]]
@@ -2519,6 +2636,22 @@ name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
+
+[[package]]
+name = "history_commands"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "history_replay",
+ "interaction_editing_core",
+]
+
+[[package]]
+name = "history_replay"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+]
 
 [[package]]
 name = "hkdf"
@@ -3313,7 +3446,11 @@ dependencies = [
 name = "input_method"
 version = "0.0.1"
 dependencies = [
+ "composition_markers",
+ "dom",
+ "foundation",
  "interaction_editing_core",
+ "interaction_event_dispatch",
  "interaction_input",
 ]
 
@@ -3337,7 +3474,6 @@ dependencies = [
  "font_engine",
  "foundation",
  "gfx",
- "html_parser",
  "image_resource",
  "interaction_default",
  "interaction_editing",
@@ -3363,6 +3499,19 @@ name = "interaction_autoscroll"
 version = "0.0.1"
 dependencies = [
  "interaction_input",
+]
+
+[[package]]
+name = "interaction_caret"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "drag_caret",
+ "foundation",
+ "frame_caret",
+ "interaction_editing_core",
+ "layout",
+ "selection_paint",
 ]
 
 [[package]]
@@ -3444,18 +3593,30 @@ dependencies = [
 name = "interaction_editing"
 version = "0.0.1"
 dependencies = [
- "dom",
+ "apply_style",
+ "control_insertion",
+ "drag_editing",
  "editor_commands",
- "foundation",
+ "editor_keyboard",
  "input_method",
+ "interaction_caret",
  "interaction_editing_core",
  "interaction_event_dispatch",
  "interaction_focus",
  "interaction_hit_testing",
  "interaction_input",
  "interaction_selection",
+ "interaction_typing",
  "layout",
+ "markup_export",
+ "markup_import",
+ "paragraph_break",
+ "paragraph_move",
+ "selection_deletion",
+ "selection_replacement",
  "text_input",
+ "text_input_info",
+ "whitespace_rebalance",
 ]
 
 [[package]]
@@ -3468,13 +3629,11 @@ dependencies = [
  "font_engine",
  "foundation",
  "gfx",
- "html_parser",
  "interaction_event_dispatch",
  "interaction_focus",
  "interaction_hit_testing",
  "interaction_input",
  "interaction_output",
- "interaction_scrolling",
  "layout",
  "layout_style",
  "style",
@@ -3715,13 +3874,19 @@ name = "interaction_selection"
 version = "0.0.1"
 dependencies = [
  "dom",
- "dom_values",
+ "dom_selection",
  "foundation",
  "interaction_editing_core",
  "interaction_focus",
  "interaction_hit_testing",
  "layout",
- "style",
+ "pointer_selection",
+ "selection_focus",
+ "selection_geometry",
+ "selection_handles",
+ "selection_modifier",
+ "selection_mutation",
+ "text_control_selection",
 ]
 
 [[package]]
@@ -3742,6 +3907,15 @@ dependencies = [
  "icu",
  "interaction_input",
  "interaction_output",
+]
+
+[[package]]
+name = "interaction_typing"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+ "text_insertion",
+ "typing_deletion",
 ]
 
 [[package]]
@@ -3994,6 +4168,16 @@ dependencies = [
  "cfg-if",
  "futures-util",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "key_bindings"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+ "interaction_input",
 ]
 
 [[package]]
@@ -4327,6 +4511,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "line_navigation"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "interaction_editing_core",
+]
+
+[[package]]
 name = "link_drag"
 version = "0.0.1"
 dependencies = [
@@ -4467,6 +4659,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "markup_export"
+version = "0.0.1"
+dependencies = [
+ "cssom",
+ "dom",
+ "foundation",
+ "interaction_editing_core",
+ "layout",
+ "layout_style",
+ "style",
+]
+
+[[package]]
+name = "markup_import"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "html_parser",
+ "interaction_editing_core",
+]
+
+[[package]]
 name = "matching"
 version = "0.0.1"
 dependencies = [
@@ -4588,6 +4803,7 @@ name = "move_commands"
 version = "0.0.1"
 dependencies = [
  "interaction_editing_core",
+ "interaction_scrolling",
 ]
 
 [[package]]
@@ -4654,6 +4870,14 @@ dependencies = [
  "interaction_output",
  "navigation_history",
  "weborigin",
+]
+
+[[package]]
+name = "nbsp_normalization"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "interaction_editing_core",
 ]
 
 [[package]]
@@ -5519,6 +5743,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "paragraph_break"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+ "style",
+]
+
+[[package]]
+name = "paragraph_move"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "interaction_editing_core",
+ "style",
+]
+
+[[package]]
 name = "parking_lot"
 version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5871,6 +6112,50 @@ dependencies = [
  "fdeflate",
  "flate2",
  "miniz_oxide 0.8.9",
+]
+
+[[package]]
+name = "pointer_selection"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+ "interaction_input",
+ "pointer_selection_commit",
+ "pointer_selection_frame",
+ "pointer_selection_range",
+]
+
+[[package]]
+name = "pointer_selection_commit"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+ "pointer_selection_frame",
+]
+
+[[package]]
+name = "pointer_selection_frame"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "dom_values",
+ "foundation",
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+ "interaction_focus",
+ "interaction_hit_testing",
+ "layout",
+ "text_break",
+]
+
+[[package]]
+name = "pointer_selection_range"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+ "pointer_selection_frame",
 ]
 
 [[package]]
@@ -6873,6 +7158,84 @@ dependencies = [
 ]
 
 [[package]]
+name = "selection_deletion"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "interaction_editing_core",
+ "style",
+]
+
+[[package]]
+name = "selection_focus"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "dom_values",
+ "interaction_editing_core",
+ "interaction_focus",
+ "interaction_hit_testing",
+ "layout",
+ "style",
+]
+
+[[package]]
+name = "selection_geometry"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "gfx",
+ "interaction_editing_core",
+ "interaction_hit_testing",
+ "layout",
+]
+
+[[package]]
+name = "selection_handles"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+ "layout",
+]
+
+[[package]]
+name = "selection_modifier"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "interaction_editing_core",
+ "line_navigation",
+ "sentence_navigation",
+ "word_navigation",
+]
+
+[[package]]
+name = "selection_mutation"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "layout",
+]
+
+[[package]]
+name = "selection_paint"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout",
+]
+
+[[package]]
+name = "selection_replacement"
+version = "0.0.1"
+dependencies = [
+ "fragment_insertion",
+ "fragment_preparation",
+ "interaction_editing_core",
+]
+
+[[package]]
 name = "selector_checking"
 version = "0.0.1"
 dependencies = [
@@ -6903,6 +7266,13 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+
+[[package]]
+name = "sentence_navigation"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+]
 
 [[package]]
 name = "serde"
@@ -7069,6 +7439,14 @@ name = "smallvec"
 version = "1.16.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9395f0f0eee849a9b707b2f06bb92a6a422090e2123bb2ef8e87a0e61892a8e"
+
+[[package]]
+name = "smart_replace"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "interaction_editing_core",
+]
 
 [[package]]
 name = "smithay-client-toolkit"
@@ -7725,7 +8103,62 @@ dependencies = [
 ]
 
 [[package]]
+name = "text_control_selection"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "interaction_editing_core",
+ "layout",
+]
+
+[[package]]
+name = "text_entry"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "dom_values",
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+ "layout",
+]
+
+[[package]]
 name = "text_input"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+ "text_entry",
+ "text_newline",
+ "text_paste",
+]
+
+[[package]]
+name = "text_input_info"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "interaction_editing_core",
+]
+
+[[package]]
+name = "text_insertion"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+ "style",
+]
+
+[[package]]
+name = "text_newline"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+]
+
+[[package]]
+name = "text_paste"
 version = "0.0.1"
 dependencies = [
  "interaction_editing_core",
@@ -7995,6 +8428,21 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
+
+[[package]]
+name = "typing_commands"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+ "interaction_event_dispatch",
+]
+
+[[package]]
+name = "typing_deletion"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+]
 
 [[package]]
 name = "ui_surface"
@@ -8774,6 +9222,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a28ac98ddc8b9274cb41bb4d9d4d5c425b6020c50c46f25559911905610b4a88"
 
 [[package]]
+name = "whitespace_rebalance"
+version = "0.0.1"
+dependencies = [
+ "interaction_editing_core",
+]
+
+[[package]]
 name = "winapi-util"
 version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8933,6 +9388,14 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
+
+[[package]]
+name = "word_navigation"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "interaction_editing_core",
+]
 
 [[package]]
 name = "write16"

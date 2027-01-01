@@ -1,0 +1,16 @@
+[package]
+name = "markup_export"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_editing_core = { path = "../interaction_editing_core" }
+dom = { path = "../../../dom/dom" }
+cssom = { path = "../../../dom/cssom" }
+layout = { path = "../../../layout/layout" }
+layout_style = { path = "../../../layout/layout_style" }
+style = { path = "../../../style/style" }
+
+[dev-dependencies]
+foundation = { path = "../../../base/foundation" }

@@ -132,6 +132,9 @@ impl VisiblePosition<u64> {
     pub fn DeepEquivalent(&self) -> &Position<u64> {
         &self.position.position
     }
+    pub(crate) fn IntoDeepEquivalent(self) -> Position<u64> {
+        self.position.position
+    }
     pub fn ToPositionWithAffinity(&self) -> &PositionWithAffinity<u64> {
         &self.position
     }

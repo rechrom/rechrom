@@ -15,11 +15,12 @@
 //! frame run over the same selection. Core names no facade type.
 
 use std::rc::Rc;
+use interaction_editing::IPointerSelectionEngine;
 
 use interaction_autoscroll::{
     AutoscrollLayout, AutoscrollStopServices, SelectionAutoscrollFrame,
 };
-use interaction_editing::core::editing::frame_mouse_selection::{
+use interaction_editing::{
     FrameMouseSelection, MouseSelectionError, MouseSelectionSettings, SelectionControllerServices,
 };
 use interaction_editing::core::editing::selection_controller::{
@@ -36,7 +37,7 @@ use interaction_input::public::common::input::{
 use interaction_input::ui::base::mojom::menu_source_type::MenuSourceType;
 
 use super::event_handler::{EventHandlerTurn, HitTestResult as Hit, LocalFrameEventDispatch};
-use super::event_handler_managers::MouseDefaultEvent;
+use super::event_handler_managers::{MouseDefaultEvent, PointerSelectionBinding};
 use super::mouse_event_manager::{MouseDragLayoutRef, MouseEventManagerState};
 use crate::core::frame::local_frame_view::{LocalFramePage, LocalFrameView};
 
@@ -77,9 +78,10 @@ impl SelectionControllerServices for FrameSelectionServices<'_, '_> {
 pub fn WithMouseSelection<'scope, T>(
     turn: &dyn EventHandlerTurn<'scope>,
     frame: &Rc<()>,
-    dispatcher: &dyn LocalFrameEventDispatch<'scope>,
-    run: impl FnOnce(&Rc<FrameMouseSelection<'_>>) -> T,
+    binding: &PointerSelectionBinding<'_, 'scope>,
+    run: impl FnOnce(&FrameMouseSelection<'_>) -> T,
 ) -> T {
+    let dispatcher = binding.client.Dispatcher();
     let state = turn
         .Frame(frame)
         .Handler()
@@ -91,9 +93,7 @@ pub fn WithMouseSelection<'scope, T>(
         frame,
         dispatcher,
     };
-    let selection = dispatcher.PointerSelection()
-        .expect("bound selection transaction")
-        .BindMouseSelection(state, &services);
+    let selection = binding.client.BindMouseSelection(state, &services);
     let value = run(&selection);
     match selection.TakeError() {
         None => {}
@@ -112,19 +112,6 @@ pub fn WithMouseSelection<'scope, T>(
 pub fn ActivateFocusedTextControlSelection(dispatcher: &dyn LocalFrameEventDispatch<'_>) {
     let focused = dispatcher.FocusedNodeId();
     dispatcher.Selection().ActivateFocusedTextControlSelection(focused);
-}
-
-/// AnnotationAgentImpl::IsOverAnnotation (annotation_agent_impl.cc) over
-/// the frame's selection geometry.
-pub fn AnnotationAtHit<'scope>(
-    turn: &dyn EventHandlerTurn<'scope>,
-    frame: &Rc<()>,
-    dispatcher: &dyn LocalFrameEventDispatch<'scope>,
-    result: &Hit,
-) -> Option<interaction_editing::core::editing::selection_hit_test::MarkerAnnotationType> {
-    WithMouseSelection(turn, frame, dispatcher, |selection| {
-        selection.AnnotationAtHit(result)
-    })
 }
 
 /// Both a drag target and a selection use the Page's autoscroll controller.
@@ -160,7 +147,8 @@ pub struct FrameMouseDefaults<'a, 'scope> {
     scroll: FrameAutoscroll<'a, 'scope>,
     document: Rc<DomEventTargets>,
     view: Option<Rc<dyn LocalFrameView + 'a>>,
-    selection: &'a Rc<FrameMouseSelection<'a>>,
+    engine: &'a dyn IPointerSelectionEngine,
+    selection: &'a FrameMouseSelection<'a>,
 }
 
 /// Runs `run` over the frame's mouse default interfaces for one member
@@ -168,14 +156,16 @@ pub struct FrameMouseDefaults<'a, 'scope> {
 pub fn WithMouseDefaults<'scope, T>(
     turn: &dyn EventHandlerTurn<'scope>,
     frame: &Rc<()>,
-    dispatcher: &dyn LocalFrameEventDispatch<'scope>,
+    binding: &PointerSelectionBinding<'_, 'scope>,
     run: impl FnOnce(&FrameMouseDefaults<'_, 'scope>) -> T,
 ) -> T {
-    let value = WithMouseSelection(turn, frame, dispatcher, |selection| {
+    let dispatcher = binding.client.Dispatcher();
+    let value = WithMouseSelection(turn, frame, binding, |selection| {
         run(&FrameMouseDefaults {
             scroll: FrameAutoscroll::new(turn, frame, dispatcher),
             document: dispatcher.GetDocument(),
             view: dispatcher.View(),
+            engine: binding.engine,
             selection,
         })
     });
@@ -213,12 +203,12 @@ impl FrameMouseDefaults<'_, '_> {
         self.selection.IsUserNodeDraggable(result)
     }
     pub fn HandleSelectionMousePress(&self, h: &MouseDefaultEvent<'_>) -> bool {
-        self.selection.Controller().HandleMousePressEvent(
+        self.engine.HandleMousePressEvent(
+            self.selection,
             &MouseEventWithSelectionHit {
                 event: h.event,
                 hit: h.result,
             },
-            self.selection.as_ref(),
         )
     }
     pub fn MouseDownMayStartSelect(&self) -> bool {
@@ -238,13 +228,13 @@ impl FrameMouseDefaults<'_, '_> {
         }
     }
     pub fn HandleSelectionMouseRelease(&self, h: &MouseDefaultEvent<'_>, p: PointF) -> bool {
-        self.selection.Controller().HandleMouseReleaseEvent(
+        self.engine.HandleMouseReleaseEvent(
+            self.selection,
             &MouseEventWithSelectionHit {
                 event: h.event,
                 hit: h.result,
             },
             (p.x() as f64, p.y() as f64),
-            self.selection.as_ref(),
         )
     }
     pub fn FlatTreeParent(&self, n: &EventTargetRef) -> Option<EventTargetRef> {
@@ -269,13 +259,13 @@ impl FrameMouseDefaults<'_, '_> {
         down: PointF,
         _last: PointF,
     ) -> WebInputEventResult {
-        self.selection.Controller().HandleMouseDraggedEvent(
+        self.engine.HandleMouseDraggedEvent(
+            self.selection,
             &MouseEventWithSelectionHit {
                 event: h.event,
                 hit: h.result,
             },
             (down.x() as f64, down.y() as f64),
-            self.selection.as_ref(),
         )
     }
     pub fn MiddleClickAutoscrollInProgress(&self) -> bool {
@@ -284,7 +274,8 @@ impl FrameMouseDefaults<'_, '_> {
             .is_some_and(|engine| engine.MiddleClickAutoscrollInProgress())
     }
     pub fn SelectedHtmlForClipboardIsEmpty(&self) -> bool {
-        match self.scroll.dispatcher.Selection().SelectedHtmlForClipboard() {
+        let Some(exporter) = self.scroll.dispatcher.MarkupExporter() else { return true };
+        match self.scroll.dispatcher.Selection().SelectedHtmlForClipboard(exporter) {
             Ok(html) => html.is_empty(),
             // Chromium's FrameSelection::SelectedHtmlForClipboard returns a
             // String, and this drag/autoscroll eligibility probe treats an
@@ -292,7 +283,7 @@ impl FrameMouseDefaults<'_, '_> {
             // transiently unstyled endpoint must not escape the synchronous
             // input transaction as a terminal Page error.
             Err(
-                interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError::MissingStyle,
+                interaction_editing::core::editing::serializers::markup_export::SerializationError::MissingStyle,
             ) => true,
             Err(error) => {
                 self.scroll.dispatcher
@@ -360,9 +351,6 @@ impl SelectionAutoscrollFrame for FrameAutoscroll<'_, '_> {
     // known mouse position).
     fn UpdateSelectionForMouseDrag(&self, _: &dyn AutoscrollLayout) {
         self.turn.Frame(self.frame).Handler().UpdateSelectionForMouseDrag(self.turn);
-        if self.dispatcher.PointerSelection().is_some() {
-            ActivateFocusedTextControlSelection(self.dispatcher);
-        }
     }
     fn AssertScrollLifecyclePrepared(&self, _: &dyn AutoscrollLayout) {
         debug_assert!(self.dispatcher.HasFrame());

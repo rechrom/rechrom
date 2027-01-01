@@ -28,7 +28,7 @@ fn label_and_form_reset_use_the_installed_selection_without_an_editor() {
             }
             fn DidResetControlValue(&self, turn: &crate::DispatchContext<'_, '_, '_>, node: u64) {
                 self.0.reset.set(Some(node));
-                crate::SelectionEngine.DidResetControlValue(turn, node);
+                crate::SelectionEngine::default().DidResetControlValue(turn, node);
             }
             fn MoveHandle(&self, _: &Interaction<'_>, _: SelectionEdit) {}
         }
@@ -343,7 +343,9 @@ fn native_selection_operates_alone_and_reports_changes_to_the_installed_editor()
 #[test]
 fn installed_input_method_handles_preedit_commit_and_focus_on_the_same_frame() {
     use crate::{
-        IInputMethodEngine, ImeInputResult, InputMethodContext, InputMethodEngine, InputMethodEvent,
+        CompositionMarkerContext, CompositionMarkerEffect, CompositionMarkerEngine,
+        CompositionMarkerUpdate, ICompositionMarkerEngine, IInputMethodEngine, ImeInputResult,
+        InputMethodContext, InputMethodEngine, InputMethodEvent,
     };
     use interaction::input_events::{
         CompositionEvent, CompositionEventType, FocusEvent, TextInputEvent, TextInputRange,
@@ -354,8 +356,38 @@ fn installed_input_method_handles_preedit_commit_and_focus_on_the_same_frame() {
         struct Trace {
             calls: RefCell<Vec<(Option<u64>, u64)>>,
             focus: Cell<Option<u64>>,
+            span: Cell<Option<(u64, usize, usize, usize)>>,
+            cleared: Cell<bool>,
+            finished: Cell<bool>,
         }
-        struct Method(Rc<Trace>);
+
+        struct Markers(Rc<Trace>);
+        impl ICompositionMarkerEngine for Markers {
+            fn Update(
+                &self,
+                ctx: &CompositionMarkerContext<'_>,
+                update: CompositionMarkerUpdate<'_>,
+            ) -> Vec<CompositionMarkerEffect> {
+                match &update {
+                    CompositionMarkerUpdate::AddImeSpans { root, offset, spans } => {
+                        assert_eq!(spans.len(), 1);
+                        let span = &spans[0];
+                        self.0.span.set(Some((
+                            *root,
+                            *offset,
+                            span.StartOffset(),
+                            span.EndOffset(),
+                        )));
+                    }
+                    CompositionMarkerUpdate::ReplaceComposition(None) => self.0.cleared.set(true),
+                    CompositionMarkerUpdate::RemoveAutocorrect => self.0.finished.set(true),
+                    _ => {}
+                }
+                CompositionMarkerEngine.Update(ctx, update)
+            }
+        }
+
+        struct Method(Rc<Trace>, InputMethodEngine);
         impl IInputMethodEngine for Method {
             fn Dispatch(
                 &self,
@@ -379,12 +411,12 @@ fn installed_input_method_handles_preedit_commit_and_focus_on_the_same_frame() {
                     }
                     _ => {}
                 }
-                InputMethodEngine.Dispatch(ctx, event)
+                self.1.Dispatch(ctx, event)
             }
 
             fn WillChangeFocus(&self, ctx: &InputMethodContext<'_>) {
                 self.0.focus.set(ctx.FocusedElement());
-                InputMethodEngine.WillChangeFocus(ctx);
+                self.1.WillChangeFocus(ctx);
             }
         }
 
@@ -400,9 +432,26 @@ fn installed_input_method_handles_preedit_commit_and_focus_on_the_same_frame() {
         config.rendering.interaction = Some(
             InteractionComponents {
                 editing: Some(Box::new(crate::EditingEngine::new(
-                    Box::new(Method(trace.clone())),
-                    Box::new(crate::TextInputEngine),
+                    Box::new(crate::EditorKeyboardEngine::default()),
+                    Box::new(Method(
+                        trace.clone(),
+                        InputMethodEngine::new(Box::new(Markers(trace.clone()))),
+                    )),
+                    Box::new(crate::TextInputEngine::default()),
                     Box::new(crate::EditorCommandEngine::default()),
+                    Box::new(crate::DragEditEngine),
+                    Box::new(crate::ControlInsertionEngine),
+                    Box::new(crate::SelectionReplacementEngine::default()),
+                    Box::new(crate::SelectionDeletionEngine),
+                    Box::new(crate::ApplyStyleEngine),
+                    Box::new(crate::MarkupExportEngine),
+                    Box::new(crate::MarkupImportEngine),
+                    Box::new(crate::ParagraphMoveEngine),
+                    Box::new(crate::WhitespaceRebalanceEngine),
+                    Box::new(crate::ParagraphBreakEngine),
+                    Box::new(crate::TypingEngine::default()),
+                    Box::new(crate::CaretEngine::default()),
+                    Box::new(crate::TextInputInfoEngine),
                 ))),
                 ..Default::default()
             }
@@ -438,6 +487,11 @@ fn installed_input_method_handles_preedit_commit_and_focus_on_the_same_frame() {
             r#type: CompositionEventType::kUpdate,
             data: "你🙂".into(),
             selection: Some((1, 3)),
+            spans: vec![interaction::input_events::ImeTextSpan {
+                start_offset: 1,
+                end_offset: 3,
+                ..Default::default()
+            }],
             ..Default::default()
         }))
         .unwrap();
@@ -445,6 +499,8 @@ fn installed_input_method_handles_preedit_commit_and_focus_on_the_same_frame() {
         assert_eq!(state.composition, Some(0..3));
         assert_eq!(state.selection, 1..3);
         assert_eq!(state.ime_sequence, 11);
+        assert_eq!(trace.span.take(), Some((field, 0, 1, 3)));
+        trace.cleared.set(false);
         let commit = |page: &mut Page, ime_sequence, text: &str, range| {
             page.Dispatch(&InputEvent::TextInput(TextInputEvent {
                 ime_sequence,
@@ -460,7 +516,9 @@ fn installed_input_method_handles_preedit_commit_and_focus_on_the_same_frame() {
         let state = page.TextInputState().unwrap();
         assert_eq!(state.ime_sequence, 12);
         assert_eq!(state.composition, Some(0..3));
+        assert!(!trace.cleared.get());
         commit(&mut page, 13, "你好", None);
+        assert!(trace.cleared.get());
         let state = page.TextInputState().unwrap();
         assert_eq!(state.composition, None);
         assert_eq!(String::from_utf16(&state.text).unwrap(), "你好");
@@ -481,10 +539,49 @@ fn installed_input_method_handles_preedit_commit_and_focus_on_the_same_frame() {
             [11, 12, 13, 0, 14].map(|seq| (Some(field), seq))
         );
         trace.focus.take();
+        trace.finished.set(false);
         focus(&mut page, next);
+        assert!(trace.finished.get());
         assert_eq!(trace.focus.take(), Some(field));
         assert_eq!(page.FocusedNodeId(), Some(next));
         drop(page);
         assert_eq!(Rc::strong_count(&trace), 1);
+    });
+}
+
+#[test]
+fn textarea_inner_range_reads_visible_utf16_runs_only() {
+    use super::editor_commands::{eval, with_command_page};
+    crate::test_thread::run(|| {
+        with_command_page(
+            crate::EditingEngine::default(),
+            None,
+            "<!doctype html><textarea id='edit'></textarea>",
+            |page| {
+                eval(
+                    page,
+                    r"window.field=document.getElementById('edit');
+                    field.focus(); field.value='a中\n🙂z\n';",
+                );
+                let node = id(&page.state, "edit");
+                let owner = page.Document();
+                let document = owner.GetDocument();
+                let root = document.FindNodeById(node).unwrap();
+                let expected: Vec<_> = "a中\n🙂z\n".encode_utf16().collect();
+                assert_eq!(document.TextControlInnerEditorLength(root), expected.len());
+                for start in 0..=expected.len() {
+                    for end in start..=expected.len() {
+                        assert_eq!(
+                            document.TextControlInnerEditorRange(root, start..end),
+                            &expected[start..end],
+                            "UTF-16 range {start}..{end}"
+                        );
+                    }
+                }
+                assert!(document
+                    .TextControlInnerEditorRange(root, 1..expected.len() + 1)
+                    .is_empty());
+            },
+        );
     });
 }

@@ -1,0 +1,11 @@
+[package]
+name = "apply_style"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_editing_core = { path = "../interaction_editing_core" }
+foundation = { path = "../../../base/foundation" }
+style = { path = "../../../style/style" }
+style_values = { path = "../../../base/style_values" }

@@ -1,0 +1,11 @@
+[package]
+name = "composition_markers"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom = { path = "../../../../dom/dom" }
+foundation = { path = "../../../../base/foundation" }
+interaction_editing_core = { path = "../../interaction_editing_core" }
+interaction_input = { path = "../../../interaction_input" }

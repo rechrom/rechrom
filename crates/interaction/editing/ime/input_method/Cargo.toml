@@ -1,0 +1,13 @@
+[package]
+name = "input_method"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+composition_markers = { path = "../composition_markers" }
+dom = { path = "../../../../dom/dom" }
+foundation = { path = "../../../../base/foundation" }
+interaction_editing_core = { path = "../../interaction_editing_core" }
+interaction_event_dispatch = { path = "../../../interaction_event_dispatch" }
+interaction_input = { path = "../../../interaction_input" }

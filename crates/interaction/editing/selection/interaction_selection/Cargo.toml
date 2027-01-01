@@ -1,0 +1,21 @@
+[package]
+name = "interaction_selection"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom = { path = "../../../../dom/dom" }
+foundation = { path = "../../../../base/foundation" }
+interaction_editing_core = { path = "../../interaction_editing_core" }
+interaction_focus = { path = "../../../focus/interaction_focus" }
+interaction_hit_testing = { path = "../../../hit_testing/interaction_hit_testing" }
+layout = { path = "../../../../layout/layout" }
+dom_selection = { path = "../dom_selection" }
+pointer_selection = { path = "../pointer/pointer_selection" }
+selection_focus = { path = "../selection_focus" }
+selection_geometry = { path = "../selection_geometry" }
+selection_handles = { path = "../selection_handles" }
+selection_modifier = { path = "../movement/selection_modifier" }
+selection_mutation = { path = "../selection_mutation" }
+text_control_selection = { path = "../text_control_selection" }

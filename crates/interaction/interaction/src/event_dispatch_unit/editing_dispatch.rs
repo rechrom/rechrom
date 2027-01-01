@@ -2,17 +2,17 @@
 //! classes (`interaction_editing`'s `EditingEventDispatch`): the frame's
 //! editing owners held by its units, the canonical dispatch leaves of
 //! [`EventDispatcher`], and the few frame services above the editing crate
-//! (EventHandler scrolling, the <select> and text-control default handlers).
+//! (EventHandler scrolling, the <select> default handler).
 //! Each method lends a live owner or dispatches synchronously; nothing is
 //! copied or queued here.
 use std::{cell::RefCell, rc::Rc};
 
 use dom::UserInteractionState;
 use interaction_editing::core::editing::{
-    commands::editor_command_table::ExecuteFunction,
+    commands::command::FrameHostCommand,
     editing_event_dispatch::{EditingEventDispatch, EditorCommandError, WidgetInputHandlingFlag},
     editing_owners::{InteractionDOMMutationEmitter, InteractionDocument, PageEditingOwners},
-    ime::input_method_controller::InputMethodControllerState,
+    ime::active_edit_context::ActiveEditContext,
     local_frame_selection::PageFrameSelection,
 };
 use interaction_event_dispatch::core::{
@@ -36,6 +36,23 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
     fn BoundFrameSelection(&self) -> Option<&Rc<PageFrameSelection>> {
         self.frame_selection.as_ref()
     }
+    fn SelectionContains(
+        &self,
+        settings: &interaction_editing::core::editing::editing_behavior::InteractionTextSettings,
+        point: &foundation::PhysicalOffset,
+    ) -> interaction_editing::SelectionContainmentResult {
+        let (Some(engine), Some(frame)) = (
+            self.units.components.selection.as_deref(),
+            self.BoundFrameSelection(),
+        ) else {
+            return Ok(false);
+        };
+        engine.ContainsPointForInput(
+            &crate::engine::components::SelectionGeometry(&self.units),
+            interaction_editing::SelectionContainment { frame, settings },
+            point,
+        )
+    }
     fn EditingSelectionState(&self) -> Rc<SelectionState> {
         self.units.editing.Selections().clone()
     }
@@ -45,8 +62,8 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
     fn ExistingEditingOwners(&self) -> Option<&PageEditingOwners> {
         self.units.editing.ExistingEditor()
     }
-    fn InputMethodState(&self) -> Option<Rc<InputMethodControllerState>> {
-        Some(self.units.editing.InputMethodState())
+    fn GetActiveEditContext(&self) -> Option<Rc<dyn ActiveEditContext>> {
+        self.units.editing.GetActiveEditContext()
     }
     fn KeyboardTargets(&self) -> Rc<DomEventTargets> {
         self.targets.clone()
@@ -162,98 +179,94 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
     }
     fn ExecuteFrameHostCommand(
         &self,
-        action: ExecuteFunction,
-    ) -> Option<Result<bool, EditorCommandError>> {
+        action: FrameHostCommand,
+    ) -> Result<bool, EditorCommandError> {
         use interaction_scrolling::core::input::scroll_manager::{
             ScrollDirection as D, ScrollGranularity as G,
         };
-        use ExecuteFunction as F;
+        use FrameHostCommand as F;
         let (direction, granularity) = match action {
-            F::ExecuteScrollPageBackward => (D::kScrollBlockDirectionBackward, G::kScrollByPage),
-            F::ExecuteScrollPageForward => (D::kScrollBlockDirectionForward, G::kScrollByPage),
-            F::ExecuteScrollLineUp => (D::kScrollUpIgnoringWritingMode, G::kScrollByLine),
-            F::ExecuteScrollLineDown => (D::kScrollDownIgnoringWritingMode, G::kScrollByLine),
-            F::ExecuteScrollToBeginningOfDocument => {
+            F::ScrollPageBackward => (D::kScrollBlockDirectionBackward, G::kScrollByPage),
+            F::ScrollPageForward => (D::kScrollBlockDirectionForward, G::kScrollByPage),
+            F::ScrollLineUp => (D::kScrollUpIgnoringWritingMode, G::kScrollByLine),
+            F::ScrollLineDown => (D::kScrollDownIgnoringWritingMode, G::kScrollByLine),
+            F::ScrollToBeginningOfDocument => {
                 (D::kScrollBlockDirectionBackward, G::kScrollByDocument)
             }
-            F::ExecuteScrollToEndOfDocument => {
+            F::ScrollToEndOfDocument => {
                 (D::kScrollBlockDirectionForward, G::kScrollByDocument)
             }
-            F::ExecutePrint => {
-                return Some(Err(EditorCommandError::RequiredPort("ChromeClient::Print")))
+            F::Print => {
+                return Err(EditorCommandError::RequiredPort("ChromeClient::Print"))
             }
-            F::ExecuteIgnoreSpelling => {
-                return Some(Err(EditorCommandError::RequiredPort(
+            F::IgnoreSpelling => {
+                return Err(EditorCommandError::RequiredPort(
                     "SpellChecker::IgnoreSpelling",
-                )))
+                ))
             }
-            F::ExecuteFindString => {
-                return Some(Err(EditorCommandError::RequiredPort(
+            F::FindString => {
+                return Err(EditorCommandError::RequiredPort(
                     "Editor::FindString native FindBuffer",
-                )))
+                ))
             }
-            F::ClipboardCommands_ExecutePasteFromImageUrl => {
-                return Some(Err(EditorCommandError::RequiredPort(
+            F::PasteFromImageUrl => {
+                return Err(EditorCommandError::RequiredPort(
                     "ClipboardCommands image resource observer",
-                )))
+                ))
             }
-            _ => return None,
         };
-        Some((|| {
-            self.FrameSelection().PrepareEditing();
-            let scroll = self
-                .EditorScroll()
-                .ok_or(EditorCommandError::RequiredPort(
-                    "EventHandler retained ScrollManager",
-                ))?;
-            Ok(scroll.ScrollManager().BubblingScroll(
-                direction,
-                granularity,
-                None,
-                self.units
-                    .event_handling
-                    .source_input
-                    .mouse
-                    .MousePressNode()
-                    .and_then(|node| node.ToNode().map(|node| node.Id()))
-                    .map(|node| scroll.KeyboardScrollNode(node)),
-                false,
-            ))
-        })())
+        self.FrameSelection().PrepareEditing();
+        let scroll = self
+            .EditorScroll()
+            .ok_or(EditorCommandError::RequiredPort(
+                "EventHandler retained ScrollManager",
+            ))?;
+        Ok(scroll.ScrollManager().BubblingScroll(
+            direction,
+            granularity,
+            None,
+            self.units
+                .event_handling
+                .source_input
+                .mouse
+                .MousePressNode()
+                .and_then(|node| node.ToNode().map(|node| node.Id()))
+                .map(|node| scroll.KeyboardScrollNode(node)),
+            false,
+        ))
     }
-    fn TextAreaFilterBeforeTextInserted(
-        &self,
-        text: &mut Vec<u16>,
-        current: &[u16],
-        max: i32,
-        focused: bool,
-        selected_text: Option<&[u16]>,
-    ) -> bool {
-        interaction_default::core::html::forms::html_text_area_element::FilterBeforeTextInserted(
-            text,
-            current,
-            max,
-            focused,
-            selected_text,
-        )
+    fn TypingEngine(&self) -> Option<&dyn interaction_editing::ITypingEngine> {
+        self.units.components.editing.as_deref()?.TypingEngine()
     }
-    fn TextAreaComputeLengthForAPIValue(&self, text: &[u16]) -> usize {
-        interaction_default::core::html::forms::html_text_area_element::ComputeLengthForAPIValue(
-            text,
-        )
+    fn ParagraphBreakEngine(&self) -> Option<&dyn interaction_editing::IParagraphBreakEngine> {
+        self.units.components.editing.as_deref()?.ParagraphBreakEngine()
     }
-    fn TextFieldFilterBeforeTextInserted(
-        &self,
-        text: &mut Vec<u16>,
-        old_length: usize,
-        selection_length: usize,
-        max: i32,
-    ) -> bool {
-        interaction_default::core::html::forms::text_field_input_type::FilterBeforeTextInserted(
-            text,
-            old_length,
-            selection_length,
-            max,
-        )
+    fn WhitespaceRebalanceEngine(&self) -> Option<&dyn interaction_editing::IWhitespaceRebalanceEngine> {
+        self.units.components.editing.as_deref()?.WhitespaceRebalanceEngine()
+    }
+    fn MarkupExportEngine(&self) -> Option<&dyn interaction_editing::IMarkupExportEngine> {
+        self.units.components.editing.as_deref()?.MarkupExportEngine()
+    }
+    fn MarkupImportEngine(&self) -> Option<&dyn interaction_editing::IMarkupImportEngine> {
+        self.units.components.editing.as_deref()?.MarkupImportEngine()
+    }
+    fn ParagraphMoveEngine(&self) -> Option<&dyn interaction_editing::IParagraphMoveEngine> {
+        self.units.components.editing.as_deref()?.ParagraphMoveEngine()
+    }
+    fn ApplyStyleEngine(&self) -> Option<&dyn interaction_editing::IApplyStyleEngine> {
+        self.units.components.editing.as_deref()?.ApplyStyleEngine()
+    }
+    fn SelectionDeletionEngine(&self) -> Option<&dyn interaction_editing::ISelectionDeletionEngine> {
+        self.units
+            .components
+            .editing
+            .as_deref()?
+            .SelectionDeletionEngine()
+    }
+    fn SelectionReplacementEngine(&self) -> Option<&dyn interaction_editing::ISelectionReplacementEngine> {
+        self.units.components.editing.as_deref()?.SelectionReplacementEngine()
+    }
+    fn ControlInsertionEngine(&self) -> Option<&dyn interaction_editing::IControlInsertionEngine> {
+        self.units.components.editing.as_deref()?.ControlInsertionEngine()
     }
 }

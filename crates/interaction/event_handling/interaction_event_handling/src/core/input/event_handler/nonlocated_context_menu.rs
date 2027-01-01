@@ -4,9 +4,7 @@
 use super::{EventHandler, EventHandlerTurn, LocalFrameEventDispatch};
 use crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordinates;
 use interaction_editing::core::editing::editing_position_context::{
-    CompositionTextQuery as Q, CompositionTextResult as V, MouseSelectionGeometryQuery as MQ,
-    MouseSelectionGeometryResult as MV, NonLocatedGeometryQuery as NQ,
-    NonLocatedGeometryResult as NV,
+    EditingPositionContext, NonLocatedSelection,
 };
 use std::{cell::Cell, rc::Rc};
 use interaction_event_dispatch::{
@@ -94,29 +92,23 @@ impl<'scope> EventHandler {
 struct FrameNonLocatedContextMenuSource<'scope> {
     dispatcher: Rc<dyn LocalFrameEventDispatch<'scope> + 'scope>,
     /// FrameSelection's selection facts, read once per placement.
-    selection: Cell<
-        Option<(
-            NonLocatedSelectionFlags,
-            Option<NonLocatedCaret>,
-            Option<NonLocatedCaret>,
-            Option<u64>,
-        )>,
-    >,
+    selection: Cell<Option<NonLocatedSelection>>,
 }
 impl FrameNonLocatedContextMenuSource<'_> {
-    fn Native(&self, query: NQ) -> Option<NV> {
-        match self
-            .dispatcher
-            .Selection()
-            .CompositionText(Q::NonLocatedGeometry(query))
-        {
-            Some(V::NonLocatedGeometry(value)) => Some(value),
-            _ => {
-                self.dispatcher
-                    .MissingSourceLeaf("EventHandler native context-menu geometry");
-                None
-            }
+    fn Geometry<T>(
+        &self,
+        read: impl FnOnce(&EditingPositionContext<'_>) -> Option<T>,
+    ) -> Option<T> {
+        let frame = self.dispatcher.Selection();
+        let result = frame
+            .SelectionView()
+            .WithEditingPositions(frame.DocumentOwner(), read)
+            .flatten();
+        if result.is_none() {
+            self.dispatcher
+                .MissingSourceLeaf("EventHandler native context-menu geometry");
         }
+        result
     }
     fn Coordinates(&self) -> Option<NativeContextMenuFrameCoordinates> {
         let value = self.dispatcher.GetPage().ContextMenuCoordinates();
@@ -138,36 +130,14 @@ impl FrameNonLocatedContextMenuSource<'_> {
     fn FocusedNodeId(&self) -> Option<u64> {
         self.dispatcher.FocusedNodeId()
     }
-    fn MenuSelection(
-        &self,
-    ) -> (
-        NonLocatedSelectionFlags,
-        Option<NonLocatedCaret>,
-        Option<NonLocatedCaret>,
-        Option<u64>,
-    ) {
+    fn MenuSelection(&self) -> NonLocatedSelection {
         if let Some(value) = self.selection.get() {
             return value;
         }
         let current = self.dispatcher.Selection().Current();
-        let value = match self.Native(NQ::Selection(current)) {
-            Some(NV::Selection {
-                flags,
-                start,
-                end,
-                anchor,
-            }) => (flags, start, end, anchor),
-            _ => (
-                NonLocatedSelectionFlags {
-                    is_range: false,
-                    has_editable_root: false,
-                    is_caret: false,
-                },
-                None,
-                None,
-                None,
-            ),
-        };
+        let value = self
+            .Geometry(|ctx| ctx.NonLocatedSelection(current))
+            .unwrap_or_default();
         self.selection.set(Some(value));
         value
     }
@@ -181,7 +151,7 @@ impl FrameNonLocatedContextMenuSource<'_> {
         self.Node(self.FocusedNodeId()?)
     }
     fn SelectionFlags(&self) -> NonLocatedSelectionFlags {
-        self.MenuSelection().0
+        self.MenuSelection().flags
     }
     // frame_->Selection().SelectionHasFocus() (event_handler.cc:2247).
     fn SelectionHasFocus(&self) -> bool {
@@ -191,34 +161,24 @@ impl FrameNonLocatedContextMenuSource<'_> {
         };
         let frame = self.dispatcher.Selection();
         frame.PrepareEditing();
-        matches!(
-            frame.CompositionText(Q::MouseSelectionGeometry {
-                query: MQ::SelectionFocus {
-                    selection: frame.Current(),
-                    focused: self.FocusedNodeId(),
-                },
-                ui_locale: settings.ui_locale,
-            }),
-            Some(V::MouseSelectionGeometry(MV::Boolean(true)))
-        )
+        frame.QuerySelectionHasFocus(frame.Current(), self.FocusedNodeId(), &settings.ui_locale)
+            .unwrap_or(false)
     }
     fn SelectionStartCaret(&self) -> Option<NonLocatedCaret> {
-        self.MenuSelection().1
+        self.MenuSelection().start
     }
     fn SelectionEndCaret(&self) -> Option<NonLocatedCaret> {
-        self.MenuSelection().2
+        self.MenuSelection().end
     }
     fn EnclosingAnchorAtSelectionStart(&self) -> Option<dom::Node> {
-        self.Node(self.MenuSelection().3?)
+        self.Node(self.MenuSelection().anchor?)
     }
     fn ElementVisibleBoundsInLocalRoot(&self, element: &dom::Node) -> gfx::Rect {
         let Some(id) = self.NodeId(element) else {
             return Default::default();
         };
-        match self.Native(NQ::ElementVisibleBounds(id)) {
-            Some(NV::Rect(rect)) => rect,
-            _ => Default::default(),
-        }
+        self.Geometry(|ctx| ctx.ElementVisibleBoundsInLocalRoot(id))
+            .unwrap_or_default()
     }
     // Element::OutlineRectsInWidget (element.cc): the frame view's
     // ConvertToRootFrame, then LocalFrameView::FrameToViewport.
@@ -226,7 +186,7 @@ impl FrameNonLocatedContextMenuSource<'_> {
         let Some(id) = self.NodeId(element) else {
             return vec![];
         };
-        let Some(NV::Rects(rects)) = self.Native(NQ::ElementOutlineRectsInRootFrame(id)) else {
+        let Some(rects) = self.Geometry(|ctx| ctx.ElementOutlineRectsInRootFrame(id)) else {
             return vec![];
         };
         let Some(coordinates) = self.Coordinates() else {

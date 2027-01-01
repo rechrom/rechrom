@@ -1,23 +1,17 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium: core/editing/commands/undo_stack.cc:45-169.
 use super::undo_step::UndoStep;
-use crate::core::editing::{
-    editing_owners::ImeTypingSelection, ime::local_input_method_controller::TypingHistory,
-};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
 const MAXIMUM_UNDO_STACK_DEPTH: usize = 1000;
-// Kept: two impls, the typing Host's AppliedEditing registration and the
-// Editor's replay History (ime/local_input_method_controller/typing.rs).
-/// Registration reads only the ending root and sets its original element
-/// flag; callers need not implement unrelated history-event replay leaves.
-pub trait UndoStackRegistrationContext<S: Clone> {
-    type Node;
-    fn RootEditableElement(&self, selection: &S) -> Option<Self::Node>;
-    fn SetHasUndoStack(&self, element: &Self::Node, value: bool);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HistoryDirection {
+    Undo,
+    Redo,
 }
+
 /// The Editor's sole history owner. Stacks retain command/selection identity;
 /// no DOM inverse snapshots or replacement tree are stored here.
 pub struct UndoStack<S: Clone> {
@@ -41,11 +35,8 @@ impl Drop for RedoScope<'_> {
     }
 }
 impl<S: Clone> UndoStack<S> {
-    pub fn RegisterUndoStep<C: UndoStackRegistrationContext<S>>(
-        &self,
-        context: &C,
-        step: Rc<UndoStep<S>>,
-    ) {
+    pub fn RegisterUndoStep(&self, mark_root: &dyn Fn(&S), step: Rc<UndoStep<S>>) {
+        let ending = step.EndingSelection();
         {
             let mut undo = self.undo.borrow_mut();
             debug_assert!(undo
@@ -54,12 +45,12 @@ impl<S: Clone> UndoStack<S> {
             if undo.len() == MAXIMUM_UNDO_STACK_DEPTH {
                 undo.remove(0);
             }
-            undo.push(step.clone());
+            undo.push(step);
         }
         if !self.in_redo.get() {
             self.redo.borrow_mut().clear();
         }
-        self.DidSetEndingSelection(context, &step);
+        mark_root(&ending);
     }
     pub fn RegisterRedoStep(&self, step: Rc<UndoStep<S>>) {
         self.redo.borrow_mut().push(step);
@@ -91,15 +82,6 @@ impl<S: Clone> UndoStack<S> {
         self.undo.borrow_mut().clear();
         self.redo.borrow_mut().clear();
     }
-    pub fn DidSetEndingSelection<C: UndoStackRegistrationContext<S>>(
-        &self,
-        context: &C,
-        step: &UndoStep<S>,
-    ) {
-        if let Some(element) = context.RootEditableElement(&step.EndingSelection()) {
-            context.SetHasUndoStack(&element, true);
-        }
-    }
     /// Command-local inspection retains each existing step; callbacks must not
     /// hold a RefCell guard over history mutation or synchronous DOM reentry.
     pub fn UndoSteps(&self) -> Vec<Rc<UndoStep<S>>> {
@@ -108,25 +90,27 @@ impl<S: Clone> UndoStack<S> {
     pub fn RedoSteps(&self) -> Vec<Rc<UndoStep<S>>> {
         self.redo.borrow().clone()
     }
-}
-// undo_stack.cc Undo / Redo replay through the Editor's history frame.
-impl UndoStack<ImeTypingSelection> {
-    pub fn Undo(&self, context: &TypingHistory<'_, '_>) {
-        let step = self.undo.borrow_mut().pop();
-        if let Some(step) = step {
-            step.Unapply(context);
-        }
-    }
-    pub fn Redo(&self, context: &TypingHistory<'_, '_>) {
-        let step = self.redo.borrow_mut().pop();
-        let Some(step) = step else {
-            return;
+
+    /// undo_stack.cc:73-93. Release the stack borrow before invoking any
+    /// command. Re-registering a redone step must keep the remaining redo tail.
+    pub(crate) fn WithStep(
+        &self,
+        direction: HistoryDirection,
+        replay: impl FnOnce(Rc<UndoStep<S>>),
+    ) {
+        let pending = match direction {
+            HistoryDirection::Undo => &self.undo,
+            HistoryDirection::Redo => &self.redo,
         };
-        assert!(
-            !self.in_redo.replace(true),
-            "source undo stack forbids recursive redo"
-        );
-        let _scope = RedoScope(&self.in_redo);
-        step.Reapply(context);
+        let step = pending.borrow_mut().pop();
+        let Some(step) = step else { return };
+        let _scope = (direction == HistoryDirection::Redo).then(|| {
+            assert!(
+                !self.in_redo.replace(true),
+                "source undo stack forbids recursive redo"
+            );
+            RedoScope(&self.in_redo)
+        });
+        replay(step);
     }
 }

@@ -58,8 +58,8 @@ pub mod editing {
         BeginDisplayLockForcedSelectionForFocus, CaretBoundsForSelectionForFocus,
         CommitLayoutSelectionForFocus, CreateVisibleDOMSelectionForFocus,
         EnclosingTextControlForSelectionForFocus, EndDisplayLockForcedSelectionForFocus,
-        FrameCaretForSelection, NotifyDisplayLockForSelectionChangeForFocus, PreparedEditingGeometry,
-        QueryCompositionText, SelectionAtFirstPositionInOrBeforeNodeForFocus,
+        NotifyDisplayLockForSelectionChangeForFocus, PreparedEditingGeometry,
+        SelectionAtFirstPositionInOrBeforeNodeForFocus,
         VisibleDOMSelectionCoversDocumentForFocus, VisibleDOMSelectionRootEditableElementForFocus,
         VisibleDOMSelectionStartAnchorForFocus, resident_editing_positions,
     };
@@ -74,26 +74,28 @@ pub mod editing {
         FrameOwnerSelectionSource, FrameSelectionFeatures, RevealExtentOption,
         SelectFrameElementInParentIfFullySelected, SelectionAlignment, SelectionFocusEffects,
     };
-    pub use interaction_editing::core::editing::frame_selection_positions::ContainsPoint;
+    pub use interaction_editing::ContainsPoint;
     pub use interaction_editing::core::editing::frame_selection_view::FrameSelectionView;
     /// The editing owner of a Document no attached frame Interaction serves.
     pub use crate::editing_unit::DetachedEditingPositions;
     pub use interaction_editing::core::editing::kill_ring::{KillRingPlatform, RequiredKillRingPlatform};
-    pub use interaction_editing::core::editing::layout_selection_invalidation::SelectionPaintInvalidationNodes;
+    pub use interaction_editing::{
+        DragCaretForSelection, FrameCaretForSelection, SelectionPaintInvalidationNodes,
+    };
     pub use interaction_editing::core::editing::local_frame_selection::{
-        CompositionTextQuery, CompositionTextResult, CurrentDOMSelectionForFocus,
-        DragCaretForSelection, ISelectionFrameClient, EditingMarkupHost, FrameSelectionHost,
+        CurrentDOMSelectionForFocus,
+        ISelectionFrameClient, EditingMarkupHost, FrameSelectionHost,
         FrameSelectionSettings, FrameSelectionValue, SelectionTextOverflowOwner,
     };
-    pub use interaction_editing::core::editing::serializers::markup_formatter::ResolveUrls;
+    pub use interaction_editing::core::editing::serializers::markup_export::ResolveUrls;
     pub use interaction_editing::core::editing::serializers::markup_sanitization::{
         MarkupSanitizationHost, MarkupSanitizationLifecycle,
     };
     pub use interaction_editing::core::editing::serializers::selection_markup::{
-        FragmentError, MarkupStyleQueries, MarkupWriter,
+        FragmentError, MarkupStyleQueries, MarkupWriter, RetainedFragment,
     };
-    pub use interaction_editing::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions;
-    pub use interaction_editing::core::editing::serializers::styled_markup_serializer::SerializationError;
+    pub use interaction_editing::core::editing::serializers::markup_export::CreateMarkupOptions;
+    pub use interaction_editing::core::editing::serializers::markup_export::SerializationError;
 }
 
 /// EventHandler embedding: the LocalFrame / WebFrameWidget services the

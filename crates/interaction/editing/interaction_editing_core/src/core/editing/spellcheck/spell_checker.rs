@@ -2,7 +2,6 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source core/editing/spellcheck/spell_checker.cc:740-752.
 use crate::core::editing::editing_position_context::EditingPositionContext;
-use crate::core::editing::editing_position_context::MouseSpellCheckingContext;
 #[allow(unused_imports)]
 use crate::core::editing::{
     position::{PositionDOM as _, PositionTree as _},
@@ -11,22 +10,23 @@ use crate::core::editing::{
 use crate::core::editing::position::Position;
 
 pub fn IsSpellCheckingEnabledAt(
-    ctx: &MouseSpellCheckingContext<'_>,
+    ctx: &EditingPositionContext<'_>,
+    focused: Option<u64>,
     position: &Position<u64>,
     page_default: bool,
 ) -> bool {
     let Some(anchor) = position.AnchorNode() else {
         return false;
     };
-    if let Some(control) = ctx.EnclosingTextControl(position) {
-        if ctx.IsInput(&control) && !ctx.IsFocusedElementInDocument(&control) {
+    if let Some(control) = super::super::text_offset_mapping::EnclosingTextControl(ctx, position) {
+        if ctx.IsHTMLElement(&control, "input") && focused != Some(control) {
             return false;
         }
     }
-    let mut node = Some(anchor.clone());
+    let mut node = Some(*anchor);
     while let Some(current) = node {
-        if ctx.IsHTMLElement(&current) {
-            return ctx.IsSpellCheckingEnabled(&current, page_default) && ctx.IsEditable(&current);
+        if let Some(enabled) = ctx.SpellCheckingEnabledOnElement(&current, page_default) {
+            return enabled;
         }
         node = ctx.Parent(&current);
     }

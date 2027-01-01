@@ -10,7 +10,6 @@
 
 use crate::core::editing::{
     editing_owners::InteractionDocument,
-    editing_position_context::{CompositionTextQuery, CompositionTextResult},
     local_frame_selection::PageFrameSelection,
 };
 use layout::values::{DOMSelection, EditingPosition, EditingTextAffinity};
@@ -37,9 +36,7 @@ impl DragCaret {
         let Some(selection) = frame.CaretSelectionForViewportPoint(point) else {
             return Ok(None);
         };
-        let Some(CompositionTextResult::Range(range)) =
-            frame.CompositionText(CompositionTextQuery::SelectionRange(selection))
-        else {
+        let Some(range) = frame.SelectionRange(selection) else {
             return Err("DragCaret native boundary range");
         };
         let document = frame.DocumentOwner().clone();

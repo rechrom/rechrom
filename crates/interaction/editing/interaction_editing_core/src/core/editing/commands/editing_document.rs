@@ -39,7 +39,7 @@ pub type EditingDOMMutationEmitter = Rc<dyn Fn(&DOMMutation)>;
 /// (`Document::Markers`, document.h:1147): the frame's FrameEditingLifecycle,
 /// which the commands call where Blink does.
 type EditingDocumentLifecycle =
-    crate::core::editing::ime::local_input_method_controller::FrameEditingLifecycle;
+    crate::core::editing::frame_editing::FrameEditingLifecycle;
 
 /// An attribute value as Element stores it: the text, or for `style` the
 /// compiled inline declaration (`Element::InlineStyle`).
@@ -260,7 +260,7 @@ impl EditingDocument {
     }
     /// CharacterData::data().
     pub fn Text(&self, node: &u64) -> Rc<[u16]> {
-        self.Read(*node, |d, _, i| d.CharacterDataUTF16(i).to_vec().into())
+        self.Read(*node, |d, _, i| Rc::from(d.CharacterDataUTF16Slice(i)))
             .unwrap_or_else(|| Rc::from([]))
     }
     pub fn TextCodeUnit(&self, node: u64, offset: usize) -> Option<u16> {
@@ -420,10 +420,15 @@ impl EditingDocument {
             )
             .ok()
     }
-    /// Node::textContent().
-    pub fn TextContent(&self, node: u64) -> Vec<u16> {
-        self.Read(node, |d, _, i| d.TextContentUTF16(i).to_vec())
-            .unwrap_or_default()
+    // Node::textContent (node.cc:2388-2404). A fragment collects descendant
+    // text. A Text node already has an immutable CharacterData owner.
+    pub fn FragmentTextContent(&self, fragment: u64) -> Rc<[u16]> {
+        self.Read(fragment, |d, _, i| d.TextContentUTF16(i)).unwrap_or_default()
+    }
+    pub fn TextNodeData(&self, node: u64) -> Option<dom::persistent_document::CharacterData> {
+        self.Read(node, |d, n, i| {
+            (n.Type() == DOMNodeType::kText).then(|| d.CharacterDataUTF16(i))
+        }).flatten()
     }
     /// EnclosingTextControl(node) (text_control_element.cc): the nearest
     /// textarea or text-field input through shadow hosts, and whether it is a

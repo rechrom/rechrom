@@ -85,18 +85,19 @@ impl<N: Clone + PartialEq> TextIteratorTextState<N> {
         }
         self.text.Span16().expect("emitted UTF-16 run")[self.text_start_offset + index]
     }
-    pub fn AppendText(&self, builder: &mut Vec<u16>) {
+    /// The slice borrows the current run and expires before Advance.
+    pub(crate) fn CurrentRun(&self) -> &[u16] {
         if self.text_length == 0 {
-            return;
+            return &[];
         }
         if self.single_character != 0 {
-            builder.push(self.single_character);
-        } else {
-            builder.extend_from_slice(
-                &self.text.Span16().expect("emitted UTF-16 run")
-                    [self.text_start_offset..self.text_start_offset + self.text_length],
-            );
+            return std::slice::from_ref(&self.single_character);
         }
+        &self.text.Span16().expect("emitted UTF-16 run")
+            [self.text_start_offset..self.text_start_offset + self.text_length]
+    }
+    pub fn AppendText(&self, builder: &mut Vec<u16>) {
+        builder.extend_from_slice(self.CurrentRun());
     }
     pub fn PositionNode(&self) -> Option<&N> {
         self.position_node.as_ref()

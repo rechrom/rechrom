@@ -4,24 +4,26 @@
 //! The editing commands' abort result: a command stops when its live DOM or
 //! layout owner changed under it (CompositeEditCommand's EditingState abort).
 
-pub use crate::core::editing::ime::local_input_method_controller::MovingParagraphHost;
+pub use crate::core::editing::frame_editing::MovingParagraphHost;
 use crate::core::editing::position::Position;
 
 use super::{
+    block_formatting::IBlockFormattingEngine,
     editor_command_input_type::InputTypeFromCommandType,
-    editor_command_table::{EditingCommandType as Command, EditorCommandSource},
+    command::{EditingCommandType as Command, EditorCommandSource},
     local_editor_commands::editor_command_queries::CommandQuery,
 };
 use crate::core::editing::{
     editing_event_dispatch::{EditingEventDispatch, EditorCommandError},
     editing_owners::InteractionDocument,
-    ime::local_input_method_controller::ApplyParagraphEdit,
+    frame_editing::ApplyParagraphEdit,
 };
 use interaction_event_dispatch::core::events::input_event::InputType;
 
 pub struct ParagraphCommandContext<'a> {
     pub command: Command,
     pub source: EditorCommandSource,
+    pub blocks: &'a dyn IBlockFormattingEngine,
     dispatch: &'a dyn EditingEventDispatch,
 }
 
@@ -30,9 +32,11 @@ impl<'a> ParagraphCommandContext<'a> {
         dispatch: &'a dyn EditingEventDispatch,
         command: Command,
         source: EditorCommandSource,
+        blocks: &'a dyn IBlockFormattingEngine,
     ) -> Self {
         Self {
             source,
+            blocks,
             dispatch,
             command,
         }

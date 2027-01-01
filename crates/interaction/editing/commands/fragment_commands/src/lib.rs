@@ -1,21 +1,23 @@
-//! insert_commands.cc:80-199. Create exactly one fragment for the current
+//! insert_commands.cc:65-199. Create exactly one fragment for the current
 //! document. Text fields consume its text, rich editors use ReplaceSelection.
 #![allow(non_snake_case)]
 
 use interaction_editing_core::core::editing::{
-    commands::editor_command_table::{
-        EditingCommandType as Command, EditorCommandSource, ExecuteFunction as F,
-    },
+    commands::command::{EditingCommandType as Command, EditorCommandSource},
     editing_event_dispatch::{EditingEventDispatch, EditorCommandError},
     editing_owners::InteractionDocument,
-    ime::local_input_method_controller as editor,
-    serializers::selection_markup::{self as markup, RetainedFragment},
+    frame_editing as editor,
+    serializers::{
+        markup_import::MarkupSource,
+        selection_markup::{self as markup, RetainedFragment},
+    },
 };
 
 pub struct FragmentCommandContext<'a> {
     pub command: Command,
     pub source: EditorCommandSource,
     dispatch: &'a dyn EditingEventDispatch,
+    insert_text: &'a dyn Fn(&[u16]) -> Result<bool, EditorCommandError>,
 }
 
 impl<'a> FragmentCommandContext<'a> {
@@ -23,11 +25,13 @@ impl<'a> FragmentCommandContext<'a> {
         dispatch: &'a dyn EditingEventDispatch,
         command: Command,
         source: EditorCommandSource,
+        insert_text: &'a dyn Fn(&[u16]) -> Result<bool, EditorCommandError>,
     ) -> Self {
         Self {
             command,
             source,
             dispatch,
+            insert_text,
         }
     }
     pub fn Document(&self) -> &InteractionDocument {
@@ -61,16 +65,9 @@ impl<'a> FragmentCommandContext<'a> {
         // script/style text) with BR converted to LF through InsertText.
         if self.command == Command::InsertHTML && self.InInput() {
             let text = markup::FragmentTextContentWithBreaks(fragment);
-            return editor::ExecuteTypingEditorCommand(
-                self.dispatch,
-                F::InsertCommands_ExecuteInsertText,
-                &String::from_utf16_lossy(&text),
-                self.source,
-                None,
-            );
+            return (self.insert_text)(&text);
         }
-        editor::ApplyCommandFragment(self.dispatch, fragment)
-            .map_err(EditorCommandError::RequiredPort)
+        Ok(editor::ApplyCommandFragment(self.dispatch, fragment))
     }
 }
 
@@ -96,7 +93,16 @@ impl IFragmentCommandEngine for FragmentCommandEngine {
         let fragment = match ctx.command {
             Command::InsertHTML => {
                 let text = value.encode_utf16().collect::<Vec<_>>();
-                markup::CreateFragmentForInsertHTML(owner, &text)
+                let Some(fragment) = ctx
+                    .dispatch
+                    .ImportMarkup(owner, &text, MarkupSource::InsertHTML)
+                    .map_err(|_| {
+                        EditorCommandError::RequiredPort("InsertCommands native fragment")
+                    })?
+                else {
+                    return Ok(false);
+                };
+                return ctx.Insert(&fragment);
             }
             Command::InsertImage => markup::CreateFragmentFromElement(owner, "img", "src", value),
             Command::InsertHorizontalRule => {

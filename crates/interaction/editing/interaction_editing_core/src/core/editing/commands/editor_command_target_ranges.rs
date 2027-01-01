@@ -12,7 +12,7 @@ use crate::core::editing::{
     backspace_state_machine::PreviousBackwardDeletionOffset,
     position::{Position, PositionTree, TextAffinity},
     selection_modifier::{
-        NoXPosForVerticalArrowNavigation, SelectionModifier, SelectionModifyAlteration,
+        ISelectionModifierEngine, SelectionModifyAlteration, SelectionMove, SelectionMovement,
     },
     text_granularity::TextGranularity,
     visible_selection::VisibleSelection,
@@ -67,6 +67,7 @@ pub fn NarrowSelectionToBackwardDeletionUnit(
 /// conversion before backward-code-point narrowing. Native assembly may borrow
 /// resident geometry here without implementing mutation or event-dispatch ports.
 pub fn ComputeTargetRangeSelection(
+    engine: &dyn ISelectionModifierEngine,
     geometry: &EditingPositionContext<'_>,
     dom_geometry: &EditingPositionContext<'_>,
     flat_selection: VisibleSelection<u64>,
@@ -74,16 +75,15 @@ pub fn ComputeTargetRangeSelection(
     direction: SelectionModifyDirection,
     granularity: TextGranularity,
 ) -> Option<VisibleSelection<u64>> {
-    let mut modifier = SelectionModifier::new(flat_selection, NoXPosForVerticalArrowNavigation());
-    modifier.SetSelectionIsDirectional(directional);
+    let mut modifier = SelectionMovement::new(flat_selection, directional);
     let before = modifier.Selection(geometry);
     let extended_caret = !before.anchor.IsNull() && before.anchor == before.focus;
     if extended_caret {
-        modifier.Modify(
+        engine.Modify(
             geometry,
+            &mut modifier,
             SelectionModifyAlteration::Extend,
-            direction,
-            granularity,
+            SelectionMove::Step { direction, granularity },
         );
     }
     let mut selection = modifier.Selection(geometry);

@@ -2,7 +2,6 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: editing_utilities.cc:1344-1435.
 use crate::core::editing::editing_position_context::EditingPositionContext;
-use crate::core::editing::editing_position_context::MouseSpellCheckingContext;
 use crate::core::editing::editing_position_context::MouseSelectionHit;
 #[allow(unused_imports)]
 use crate::core::editing::{
@@ -69,7 +68,8 @@ pub fn PositionRespectingEditingBoundary(
 /// Source selection_controller.cc:1360-1370. Spellcheck's enablement sees the
 /// original DOM parent-anchored position; marker lookup then uses flat strategy.
 pub fn HitTestResultIsMisspelled(
-    dom: &MouseSpellCheckingContext<'_>,
+    dom: &EditingPositionContext<'_>,
+    focused: Option<u64>,
     flat: &EditingPositionContext<'_>,
     markers: &super::markers::document_marker_controller::DocumentMarkerController<u64>,
     position: &super::position::Position<u64>,
@@ -79,7 +79,7 @@ pub fn HitTestResultIsMisspelled(
         return false;
     }
     let position = position.ParentAnchoredEquivalent(dom);
-    if !super::spellcheck::spell_checker::IsSpellCheckingEnabledAt(dom, &position, page_default) {
+    if !super::spellcheck::spell_checker::IsSpellCheckingEnabledAt(dom, focused, &position, page_default) {
         return false;
     }
     let position = super::position_conversion::ToPositionInFlatTree(dom, flat, &position);

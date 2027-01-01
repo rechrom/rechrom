@@ -42,14 +42,7 @@ pub use interaction_event_dispatch::bindings::script_invocation::ScriptInvocatio
 /// `InteractionBinding::FrameClients`.
 pub use crate::frame_host::{FrameClients, FrameHostBinding};
 
-/// Widget selection commands carry viewport coordinates, never DOM offsets.
-/// Source: ui/touch_selection/touch_selection_controller.cc:477-505.
-#[derive(Clone, Copy, Debug)]
-pub enum SelectionEdit {
-    SelectBetween { base: (i32, i32), extent: (i32, i32) },
-    MoveExtent((i32, i32)),
-    MoveCaret((i32, i32)),
-}
+pub use interaction_editing::SelectionEdit;
 
 /// The input door: every outside input of one frame's Interaction, applied
 /// by `Interaction::Apply` in the order the Page receives it. Outputs leave

@@ -8,7 +8,7 @@
 //! of CompositionEvent, TextEvent, ClipboardEvent and selectstart,
 //! EventQueueScope). The facade's per-turn EventDispatcher implements it
 //! (`interaction::event_dispatch_unit::editing_dispatch`); the editing code
-//! below the facade (`ime::local_input_method_controller`,
+//! below the facade (`frame_editing`,
 //! `commands::local_editor_commands`) runs over it synchronously, borrowing
 //! the frame's live owners. No event or mutation is buffered behind it.
 use std::{cell::RefCell, rc::Rc};
@@ -28,14 +28,37 @@ use layout::values::SelectionState;
 
 use crate::core::editing::{
     commands::{
-        editor_command_table::ExecuteFunction, paragraph_editing_context::EditingAborted,
+        command::FrameHostCommand, paragraph_editing_context::EditingAborted,
     },
     editing_owners::{InteractionDOMMutationEmitter, InteractionDocument, PageEditingOwners},
-    ime::input_method_controller::InputMethodControllerState,
+    ime::active_edit_context::ActiveEditContext,
     kill_ring::RequiredKillRingPlatform,
     local_frame_selection::PageFrameSelection,
     serializers::selection_markup::RetainedFragment,
 };
+
+#[derive(Clone, Copy, Debug)]
+pub enum TextInputError {
+    DetachedTarget,
+    NotTextEvent,
+    Editor(&'static str),
+}
+impl std::fmt::Display for TextInputError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for TextInputError {}
+
+impl TextInputError {
+    pub fn Message(self) -> &'static str {
+        match self {
+            Self::DetachedTarget => "Editor text input detached target",
+            Self::NotTextEvent => "Editor text input event subclass",
+            Self::Editor(error) => error,
+        }
+    }
+}
 
 /// Editor::Command execution failures that leave the source algorithm: a
 /// missing platform kill ring, an aborted CompositeEditCommand, or a frame
@@ -68,6 +91,13 @@ pub trait EditingEventDispatch {
     fn Document(&self) -> &InteractionDocument;
     /// LocalFrame::Selection().
     fn BoundFrameSelection(&self) -> Option<&Rc<PageFrameSelection>>;
+    /// FrameSelection::Contains (frame_selection.cc:931-970). Use the
+    /// selection owner installed on this input's frame.
+    fn SelectionContains(
+        &self,
+        settings: &super::editing_behavior::InteractionTextSettings,
+        point: &foundation::PhysicalOffset,
+    ) -> Result<bool, super::frame_selection_positions::SelectionPositionsError>;
     fn FrameSelection(&self) -> &Rc<PageFrameSelection> {
         self.BoundFrameSelection().expect("native editing requires a bound selection")
     }
@@ -78,8 +108,9 @@ pub trait EditingEventDispatch {
     fn EditingOwners(&self) -> Rc<PageEditingOwners>;
     /// Focus probes must not initialize a previously unused Editor.
     fn ExistingEditingOwners(&self) -> Option<&PageEditingOwners>;
-    /// LocalFrame::GetInputMethodController()'s retained state.
-    fn InputMethodState(&self) -> Option<Rc<InputMethodControllerState>>;
+    /// The active EditContext, if one was installed on this frame.
+    /// Command probes leave the input method and its live Range unallocated.
+    fn GetActiveEditContext(&self) -> Option<Rc<dyn ActiveEditContext>>;
     /// The frame's Node / Window EventTargets over the live DOM owner.
     fn KeyboardTargets(&self) -> Rc<DomEventTargets>;
     /// The Document's focused element and focus-visible state.
@@ -157,7 +188,7 @@ pub trait EditingEventDispatch {
         data: &[u16],
         underlying: Option<EventRef>,
         kind: interaction_event_dispatch::core::events::text_event::TextEventInputType,
-    ) -> Result<bool, super::ime::local_input_method_controller::editor_text_event::TextInputError>;
+    ) -> Result<bool, TextInputError>;
     /// InputMethodController's EventQueueScope for its composition events.
     fn CompositionEventQueueScope(&self) -> EventQueueScope<'_>;
     /// ScopedEventQueue::ShouldQueueEvents.
@@ -170,24 +201,10 @@ pub trait EditingEventDispatch {
     /// fragment insertion) over the frame's FrameSelection, Editor and
     /// Document.
     fn CreatePasteTextFragment(&self, text: &[u16]) -> Result<RetainedFragment, &'static str> {
-        use crate::core::editing::editing_position_context::{
-            CompositionTextQuery as Q, CompositionTextResult as V,
-        };
         let frame = self.FrameSelection();
         frame.PrepareEditing();
-        let Some(selection) = frame.Current() else {
-            return Err("ClipboardCommands selected range");
-        };
-        let Some(V::FragmentFromTextContext(mut context)) =
-            frame.CompositionText(Q::FragmentFromTextContext(selection))
-        else {
-            return Err("CreateFragmentFromText context");
-        };
-        context.default_paragraph_separator = self
-            .EditingOwners()
-            .ime_typing
-            .editor
-            .DefaultParagraphSeparator();
+        let selection = frame.Current().ok_or("ClipboardCommands selected range")?;
+        let context = self.TextFragmentContext(selection).ok_or("CreateFragmentFromText context")?;
         crate::core::editing::serializers::selection_markup::CreateFragmentFromText(
             self.Document(),
             &self.EditorCommandMutationEmitter(),
@@ -196,6 +213,19 @@ pub trait EditingEventDispatch {
         )
         .map_err(|_| "CreateFragmentFromText")
     }
+    /// ClipboardCommands supplies the editor selection. DragController
+    /// supplies the drop caret instead (drag_controller.cc:175-218).
+    fn TextFragmentContext(
+        &self,
+        selection: layout::values::DOMSelection,
+    ) -> Option<crate::core::editing::serializers::serialization::TextFragmentContext<u64>> {
+        let frame = self.FrameSelection();
+        frame.SelectionView().WithEditingPositions(frame.DocumentOwner(), |positions| {
+            let separator = self.EditingOwners().ime_typing.editor.DefaultParagraphSeparator();
+            positions.FragmentFromTextContext(selection, separator)
+        })?
+    }
+
     /// HTMLSelectElement::SelectAll for the focused <select>
     /// (FrameSelection::SelectAll, frame_selection.cc).
     fn SelectAllSelectControl(&self, node: u64) -> bool;
@@ -203,33 +233,28 @@ pub trait EditingEventDispatch {
     fn ShowSelectionContextMenu(&self);
     /// The EditorCommand executions that leave the Editor for frame services
     /// (EventHandler::BubblingScroll for the scroll commands, ChromeClient
-    /// print, SpellChecker, FindBuffer, the image resource observer); None
-    /// when `action` is none of them.
+    /// print, SpellChecker, FindBuffer and the image resource observer).
     fn ExecuteFrameHostCommand(
         &self,
-        action: ExecuteFunction,
-    ) -> Option<Result<bool, EditorCommandError>>;
-    /// HTMLTextAreaElement::HandleBeforeTextInsertedEvent's filter
-    /// (html_text_area_element.cc), the textarea's BeforeTextInsertedEvent
-    /// default handler.
-    fn TextAreaFilterBeforeTextInserted(
-        &self,
-        text: &mut Vec<u16>,
-        current: &[u16],
-        max: i32,
-        focused: bool,
-        selected_text: Option<&[u16]>,
-    ) -> bool;
-    /// HTMLTextAreaElement::ComputeLengthForAPIValue.
-    fn TextAreaComputeLengthForAPIValue(&self, text: &[u16]) -> usize;
-    /// TextFieldInputType::HandleBeforeTextInsertedEvent's filter
-    /// (text_field_input_type.cc), the text field's BeforeTextInsertedEvent
-    /// default handler.
-    fn TextFieldFilterBeforeTextInserted(
-        &self,
-        text: &mut Vec<u16>,
-        old_length: usize,
-        selection_length: usize,
-        max: i32,
-    ) -> bool;
+        action: FrameHostCommand,
+    ) -> Result<bool, EditorCommandError>;
+    fn TypingEngine(&self)
+        -> Option<&dyn super::commands::typing::ITypingEngine>;
+    fn ParagraphBreakEngine(&self)
+        -> Option<&dyn super::commands::paragraph_break::IParagraphBreakEngine>;
+    fn WhitespaceRebalanceEngine(&self)
+        -> Option<&dyn super::commands::whitespace_rebalance::IWhitespaceRebalanceEngine>;
+    fn MarkupExportEngine(&self)
+        -> Option<&dyn super::serializers::markup_export::IMarkupExportEngine>;
+    fn MarkupImportEngine(&self)
+        -> Option<&dyn super::serializers::markup_import::IMarkupImportEngine>;
+    fn ParagraphMoveEngine(&self)
+        -> Option<&dyn super::commands::paragraph_move::IParagraphMoveEngine>;
+    fn ApplyStyleEngine(&self)
+        -> Option<&dyn super::commands::apply_style_command::IApplyStyleEngine>;
+    fn SelectionDeletionEngine(&self)
+        -> Option<&dyn super::commands::selection_deletion::ISelectionDeletionEngine>;
+    fn SelectionReplacementEngine(&self)
+        -> Option<&dyn super::commands::selection_replacement::ISelectionReplacementEngine>;
+    fn ControlInsertionEngine(&self) -> Option<&dyn super::control_insertion::IControlInsertionEngine>;
 }

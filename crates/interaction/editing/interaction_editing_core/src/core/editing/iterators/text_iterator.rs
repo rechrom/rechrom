@@ -891,10 +891,9 @@ pub fn PlainText(
         return Vec::new();
     }
     let mut iterator = TextIterator::new(context, start, end, behavior);
-    if iterator.AtEnd() {
-        return Vec::new();
-    }
-    let mut text = Vec::with_capacity(1 << 15);
+    // AppendText reserves for the actual UTF-16 run. Small selections should
+    // not retain a fixed 32K-unit allocation after the iterator is dropped.
+    let mut text = Vec::new();
     while !iterator.AtEnd() {
         iterator.GetTextState().AppendText(&mut text);
         iterator.Advance();
