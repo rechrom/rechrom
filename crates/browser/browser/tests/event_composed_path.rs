@@ -91,6 +91,11 @@ fn fixture() -> Page {
         smart_insert_delete_enabled: cfg!(target_os = "macos"),
     })
     .unwrap();
+    page.Apply(browser::page::PageHostInput::SystemCursorSize {
+        width_dip: 0.,
+        height_dip: 0.,
+    })
+    .unwrap();
     page.Open("https://shadow-publication.test/", 16384, 4096)
         .unwrap();
     for _ in 0..100 {
@@ -376,11 +381,6 @@ fn scroll_marker_dispatches_at_its_origin_and_activates_the_pseudo_element() {
     use interaction::input_events::{InputEvent, MouseButton, MouseEvent, MouseEventType, Offset};
     test_thread::run(|| {
         let mut page = fixture();
-        page.Apply(browser::page::PageHostInput::SystemCursorSize {
-            width_dip: 0.,
-            height_dip: 0.,
-        })
-        .unwrap();
         evaluate(
             &mut page,
             r#"
@@ -423,6 +423,18 @@ fn scroll_marker_dispatches_at_its_origin_and_activates_the_pseudo_element() {
             check(box.scrollTop === 0, 'marker activation scrolled to ' + box.scrollTop);
             "#,
         );
+
+        // A new layout of the origin can reuse the group's physical fragment.
+        // Its child marker must remain hittable after each such layout.
+        for margin in [25, 50] {
+            evaluate(&mut page, &format!("inner.style.marginLeft = '{margin}px'"));
+            page.UpdateLayout(layout::lifecycle::LayoutUpdateKind::Paint)
+                .unwrap();
+            evaluate(
+                &mut page,
+                "check(document.elementFromPoint(10,110) === inner, 'lost marker after relayout')",
+            );
+        }
     });
 }
 

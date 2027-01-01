@@ -287,6 +287,11 @@ impl MutableForCloning<'_> {
     // cpp: layoutng_fragment_tree/physical_box_fragment.cc:915-927
     pub fn ReplaceChildren(&self, new_fragment: &PhysicalBoxFragment) {
         debug_assert!(!new_fragment.HasItems() && !self.fragment_.HasItems());
+        // HandleScrollMarkerGroup can reuse the cached fragment when the
+        // scroller alone needs layout. Clearing it would also clear the source.
+        if std::ptr::eq(self.fragment_, new_fragment) {
+            return;
+        }
         let children = unsafe { &mut *self.fragment_.children_.get() };
         children.clear();
         for child in new_fragment.Children() {

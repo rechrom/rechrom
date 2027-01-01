@@ -870,7 +870,8 @@ impl BlockNode {
         }
     }
 
-    // cpp: layoutng/internal/block_node.cc:1084-1126
+    // core/layout/block_node.cc:1407-1449. The document builder already
+    // populated the group, so layout may reuse the existing group result.
     pub fn HandleScrollMarkerGroup(&self) {
         let group_node = self.GetScrollMarkerGroup();
         if group_node.GetLayoutBox().is_null() {
