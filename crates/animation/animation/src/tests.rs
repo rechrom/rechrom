@@ -178,6 +178,74 @@ fn compositor_resolves_percentage_pivot_and_rebinds_on_resize() {
 }
 
 #[test]
+fn composited_opacity_updates_document_samples_without_requesting_every_frame() {
+    use compositor_animations::{CompositorAnimationBinding, CompositorTargetProperty};
+    use scroll_animation::TimeTicks;
+    use std::time::Duration;
+
+    let mut engine = AnimationEngine::default();
+    let start = Instant::now();
+    let frame = |ms| AnimationMutation::BeginFrame {
+        source_id: 1,
+        begin_frame_sequence: ms,
+        frame_time: start + Duration::from_millis(ms),
+    };
+    let fade = CSSAnimationDefinition {
+        key: CSSAnimationKey {
+            node_id: 7,
+            list_index: 0,
+        },
+        name: "fade".into(),
+        timeline: CSSAnimationTimeline::Document,
+        timing: CSSAnimationTiming {
+            delay: 0.0,
+            duration: 1.0,
+            iterations: 1.0,
+            direction: CSSPlaybackDirection::Normal,
+            fill: CSSFillMode::Forwards,
+            play_state: CSSPlayState::Running,
+            easing: CSSTimingFunction::Linear,
+        },
+        keyframes: [0.0, 1.0]
+            .into_iter()
+            .map(|offset| CSSKeyframe {
+                offset,
+                declarations: vec![CSSDeclaration {
+                    property: "opacity".into(),
+                    value: offset.to_string(),
+                    important: false,
+                }],
+            })
+            .collect(),
+    };
+    install_effects(&mut engine, vec![fade]);
+    engine.ApplyMutation(frame(0)).unwrap();
+    let binding = CompositorAnimationBinding {
+        node_id: 7,
+        property: CompositorTargetProperty::Opacity,
+        element_id: 17,
+        reference_box: None,
+    };
+    let model = engine
+        .PlanCompositorAnimationStarts(&[binding], &|_| TimeTicks::default())
+        .pop()
+        .expect("opacity must run on the compositor");
+    engine.DidStartAnimationOnCompositor(model.key, model.property, model.installation);
+
+    for (ms, expected) in [(500, 0.5), (1100, 1.0)] {
+        let output = engine.ApplyMutation(frame(ms)).unwrap();
+        assert!(output.effects.is_empty());
+        let [DocumentMutation::ApplyStyleBatch(samples)] = output.document.as_slice() else {
+            panic!("expected updated animation style at {ms} ms")
+        };
+        let declaration = &samples[0].declarations[0];
+        assert_eq!(declaration.property, "opacity");
+        assert_eq!(declaration.value.parse::<f64>().unwrap(), expected);
+        assert_eq!(engine.NextServiceDeadline().is_some(), ms < 1000);
+    }
+}
+
+#[test]
 fn transition_playback_and_window_observe_the_same_document() {
     use script_animation::{AnimationEventKind, ScriptAnimationNotification};
     use std::time::Duration;

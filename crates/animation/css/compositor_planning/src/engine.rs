@@ -368,9 +368,8 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
         starts
     }
 
-    /// The main AnimationHost accepted a planned start: the property now runs
-    /// on the compositor and main-thread sampling keeps its handoff value
-    /// (Animation::SetCompositorPending(false) / compositor_state_).
+    /// The main AnimationHost accepted a planned start. Record the installed
+    /// model so later commits can reuse, replace or cancel it.
     fn DidStartAnimationOnCompositor(
         &mut self,
         key: CSSAnimationKey,
@@ -380,9 +379,8 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
         self.installed.insert((key, property), installation);
     }
 
-    /// After a CSS animation update (CSSAnimations::MaybeApplyPendingUpdate
-    /// cancels or restarts the cc KeyframeModel before the effect resumes
-    /// main-thread sampling): every installed property whose animation was
+    /// After a CSS animation update (CSSAnimations::MaybeApplyPendingUpdate),
+    /// every installed property whose animation was
     /// cancelled, replaced or became ambiguous is queued for removal, and an
     /// installed animation whose timing changed is queued for replacement
     /// under the same identity and element.

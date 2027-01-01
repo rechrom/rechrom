@@ -790,24 +790,14 @@ impl CSSAnimationEngine {
                 Some(local_time * 1000.0),
                 timeline_time,
             );
-            let mut sample = SampleCSSAnimation(effect, local_time, &mut output.unsupported);
-            // A compositor-owned property keeps the computed-style value from
-            // the handoff commit. Chromium stops main-thread interpolation;
-            // it does not remove the animation-origin declaration or the
-            // active-animation bit which owns the paint property node. Keep
-            // that base value stable while continuing to sample any sibling
-            // properties which remain on the document sequence.
-            for declaration in &mut sample.declarations {
-                if effect.compositor_driven.contains(&declaration.property) {
-                    if let Some(retained) = effect
-                        .last_sample
-                        .iter()
-                        .find(|retained| retained.property == declaration.property)
-                    {
-                        *declaration = retained.clone();
-                    }
-                }
-            }
+            // Blink core/animation at 6c1d401fcca5:
+            // Animation::Update (animation.cc:3269-3295) advances inherited
+            // time even for a composited effect. On a change, UpdateInheritedTime
+            // (animation_effect.cc:321-375) samples the in-effect keyframes
+            // (keyframe_effect.cc:698-755,772-781). Compositor ownership
+            // affects when to service the next frame (animation.cc:3362-3385),
+            // not the style sample for the current frame.
+            let sample = SampleCSSAnimation(effect, local_time, &mut output.unsupported);
             let has_main_thread_property = sample
                 .declarations
                 .iter()
