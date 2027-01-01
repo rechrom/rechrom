@@ -331,9 +331,10 @@ fn IsLayoutImage(object: *const LayoutObject) -> bool {
         return false;
     }
     let object = unsafe { &*object };
-    // GetNode is null for anonymous objects.
+    // ImageContentData can create a detached LayoutImage without any
+    // DOM attachment. Only the image factory can identify that subtype.
     if object.IsAnonymous() {
-        return false;
+        return object.TypeTags().Has(LayoutObjectTypeTags::kImageElement);
     }
     // A non-anonymous object the DOM holds no node for is generated content
     // (ImageContentData's LayoutImage).

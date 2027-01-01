@@ -1568,6 +1568,115 @@ fn page_with_margins(context: &crate::BrowserContext, css: &str, flow: &str) -> 
 }
 
 #[test]
+fn page_margin_images_use_the_selected_replaced_engine_and_release_their_sources() {
+    crate::test_thread::run(|| {
+        let mut context = crate::BrowserContext::default();
+        context.images = Some(Arc::new(crate::DefaultImageProvider));
+        let images = PackageProbe::observe(ReplacedLayoutEngine);
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            replaced: Some(images.clone()),
+            ..Default::default()
+        });
+        let mut rendering = PageRendering::default_in(
+            &context.memory_allocator,
+            context.options.fonts.render,
+            None,
+        );
+        rendering.initial.layout =
+            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        drop(registry);
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        let sources = |page: &Page| {
+            let doc = page.MainDocument();
+            let owner = doc.engines.document.borrow();
+            let document = owner.GetDocument();
+            document
+                .ReferencedStyleImageConsumers()
+                .into_iter()
+                .filter(|(node, _)| *node == document.Root())
+                .flat_map(|(_, urls)| urls.to_vec())
+                .collect::<Vec<_>>()
+        };
+        let first = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAA0AAAAHCAIAAABcElBNAAAAEUlEQVR4nGN4KapNDGIYYeoABGxplA9wqt4AAAAASUVORK5CYII=";
+        let second = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABcAAAAJCAIAAABWlCAcAAAAFUlEQVR4nGMQXp5MOWIYNWXUFBIQAGHc5nSNO5ewAAAAAElFTkSuQmCC";
+        for (url, width, height) in [(first, 13, 7), (second, 23, 9)] {
+            let before = images.counts();
+            page.ParseDocumentSource(&format!(
+                r#"<!doctype html><style>
+                @page {{size:192px 144px;margin:24px 16px;
+                    @top-left {{content:url("{url}") counter(page) "/" counter(pages)}}
+                }}
+                body{{margin:0;height:150px}}
+                </style>"#
+            ))
+            .unwrap();
+            assert!(sources(&page).is_empty());
+            page.SetPrintPageArea(Some(Size {
+                width: 192.,
+                height: 144.,
+            }))
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(sources(&page), [url]);
+            // Drive ordinary resource turns. No DOM edit or explicit request
+            // should be necessary for the first print-only URL to load.
+            let doc = page.MainDocument();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            let resource_id = loop {
+                let owner = doc.engines.document.borrow();
+                if let Some(image) = owner.GetDocument().ImageResourceFor(url) {
+                    break image.id;
+                }
+                drop(owner);
+                assert!(std::time::Instant::now() < deadline, "image never loaded");
+                page.RunFor(std::time::Duration::from_millis(5)).unwrap();
+            };
+            assert_ne!(resource_id, 0);
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(margin_texts(&page), ["1/2", "2/2"]);
+            {
+                let layout = doc.Layout().borrow();
+                let result = layout.GetLayoutResult().unwrap();
+                for sheet in result.PaintCursor().Children() {
+                    let mut count = 0;
+                    let mut walk = sheet.Children().skip(1).collect::<Vec<_>>();
+                    while let Some(child) = walk.pop() {
+                        let cursor = child.Cursor();
+                        if let Some(image) = unsafe { cursor.GetLayoutObject().as_ref() }
+                            .filter(|o| o.IsLayoutImage())
+                        {
+                            assert!(image.IsAnonymous());
+                            count += 1;
+                            assert_eq!(
+                                child.PaintData().DocumentStyleResources().image_resource_id,
+                                Some(resource_id)
+                            );
+                            let size = cursor.Size();
+                            assert_eq!([size.width.ToInt(), size.height.ToInt()], [width, height]);
+                        }
+                        walk.extend(child.Children());
+                    }
+                    assert_eq!(count, 1);
+                }
+            }
+            let after = images.counts();
+            assert!(
+                after[0] > before[0] && after[2] > before[2],
+                "{before:?} -> {after:?}"
+            );
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(images.counts(), after);
+            assert_eq!(sources(&page), [url]);
+            page.SetPrintPageArea(None).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert!(sources(&page).is_empty());
+        }
+        drop(page);
+        assert_eq!(Arc::strong_count(&images), 1);
+    });
+}
+
+#[test]
 fn all_page_margin_fragments_follow_clockwise_paint_order() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

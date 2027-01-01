@@ -69,6 +69,7 @@ impl DocumentStyleEngine {
             rules,
             cache,
             slots,
+            image_sources: std::cell::RefCell::default(),
             resolver: self.resolver.as_ref(),
             fonts: &self.font_selector,
             registry: &self.property_registry,
@@ -94,6 +95,7 @@ struct PrintPageStyles<'a> {
     rules: Rc<ResolverRuleSets>,
     cache: &'a Rc<ScopedRuleCollectionCache>,
     slots: Vec<PageMarginSlot>,
+    image_sources: std::cell::RefCell<Vec<String>>,
     resolver: &'a dyn IStyleResolverEngine,
     fonts: &'a crate::css_font_selector::CSSFontSelector,
     registry: &'a crate::property_registry::PropertyRegistry,
@@ -117,6 +119,10 @@ impl IPageStyleResolver for PrintPageStyles<'_> {
         self.cache.FindDocumentCounterStyle(&self.rules.author, self.document.Root(), name)
     }
 
+    fn TakePageImageSources(&mut self) -> Vec<String> {
+        std::mem::take(self.image_sources.get_mut())
+    }
+
     // Blink style_resolver.cc:2272-2336. Margin boxes inherit the
     // accepted page style. Rem and viewport lengths retain their bases.
     fn StyleForPageMargins(
@@ -127,7 +133,26 @@ impl IPageStyleResolver for PrintPageStyles<'_> {
     ) -> PageMarginsStyle {
         let mut margins = PageMarginsStyle::default();
         for &slot in &self.slots {
-            margins.Set(slot, self.Resolve(index, name, page, Some(slot)));
+            let style = self.Resolve(index, name, page, Some(slot));
+            // Blink style_resolver.cc:2333, element_style_resources.cc:429-441.
+            // Resolve only selected content. Repeated pages and the total-page
+            // pass share one request for each resolved URL.
+            let mut content = unsafe { &*style.Get() }.GetContentData();
+            while let Some(pointer) = content {
+                let item = unsafe { &*pointer };
+                content = item.Next();
+                if item.IsImage() {
+                    let image = unsafe { &*pointer.cast::<ImageContentData>() }.GetImage();
+                    if let Some(fetched) = unsafe { image.as_ref() }.and_then(FetchedImage) {
+                        let url = fetched.SourceURL();
+                        let mut sources = self.image_sources.borrow_mut();
+                        if !url.is_empty() && !sources.iter().any(|s| s == url) {
+                            sources.push(url.to_owned());
+                        }
+                    }
+                }
+            }
+            margins.Set(slot, style);
         }
         margins
     }

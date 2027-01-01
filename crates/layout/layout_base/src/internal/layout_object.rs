@@ -563,8 +563,7 @@ pub struct LayoutObjectTypeTags(u8);
 impl LayoutObjectTypeTags {
     /// HTMLBRElement::CreateLayoutObject -> LayoutBR.
     pub const kBR: u8 = 1 << 0;
-    /// HTMLImageElement, or HTMLInputElement of type image
-    /// (ImageInputType::CreateLayoutObject) -> LayoutImage.
+    /// LayoutImage from an HTML image, an image input or generated content.
     pub const kImageElement: u8 = 1 << 1;
     /// HTMLMediaElement::CreateLayoutObject -> LayoutMedia.
     pub const kMedia: u8 = 1 << 2;
@@ -1844,6 +1843,12 @@ impl LayoutObject {
             Member::from_ptr(parent as *const LayoutObject as *mut LayoutObject);
     }
 
+    // LayoutImage::CreateAnonymous has no element to supply the class tag.
+    pub(crate) fn SetIsAnonymousImage(&self) {
+        debug_assert!(self.IsAnonymous() && self.IsLayoutReplaced());
+        self.type_tags_.set(LayoutObjectTypeTags(LayoutObjectTypeTags::kImageElement));
+    }
+
     pub(crate) fn SetIsQuote(&mut self) {
         debug_assert!(self.IsAnonymous() && self.IsLayoutInline());
         self.type_tags_.set(LayoutObjectTypeTags(LayoutObjectTypeTags::kQuote));
@@ -2913,7 +2918,7 @@ impl LayoutObject {
     /// mask, paint-server and marker resources) the LayoutTreeBuilder bound
     /// with this object's ComputedStyle: Blink keeps these as client edges
     /// outside ComputedStyle (SVGResources, LayoutImageResource). None for
-    /// anonymous objects.
+    /// anonymous objects without their own generated image.
     pub fn AttachedStyleResources(&self) -> Option<&super::layout_input::StyleResourceData> {
         self.CheckIsNotDestroyed();
         self.attachment_

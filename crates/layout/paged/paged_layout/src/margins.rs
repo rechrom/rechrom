@@ -4,7 +4,7 @@
 //
 // Source: Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 // third_party/blink/renderer/core/layout/page_container_layout_algorithm.cc:
-// 58-96,311-533,781-908 and core/style/content_data.cc:102-123.
+// 58-96,311-533,781-908 and core/style/content_data.cc:84-123.
 use crate::counters::PageCounters;
 use crate::margin_sizes::EdgeSizes;
 use foundation::{DynamicTo, LayoutUnit, Length, PhysicalRect, String};
@@ -28,7 +28,7 @@ use layout_geometry::geometry::{
 };
 use layout_style::style::{
     computed_style::ComputedStyle,
-    content_data::{CounterContentData, QuoteContentData, TextContentData},
+    content_data::{CounterContentData, ImageContentData, QuoteContentData, TextContentData},
     page_style::{PageMarginSlot, PageMarginsStyle},
 };
 use std::ptr::{null, null_mut};
@@ -134,7 +134,7 @@ impl MarginBoxes<'_> {
             if item.IsAlt() || item.IsNone() {
                 continue;
             }
-            if !item.IsText() && !item.IsCounter() && !item.IsQuote() {
+            if !item.IsText() && !item.IsCounter() && !item.IsQuote() && !item.IsImage() {
                 continue;
             }
             let block = *owner.get_or_insert_with(|| {
@@ -143,10 +143,12 @@ impl MarginBoxes<'_> {
             let parent = unsafe { &*block };
             let style = parent.StyleRef();
             let objects = unsafe { &*parent.FactorySet() };
-            let inline = objects.Inline();
-            let child = if item.IsQuote() {
+            let child = if item.IsImage() {
+                let image = unsafe { &*pointer.cast::<ImageContentData>() };
+                parent.CreateAnonymousContentImage(image)
+            } else if item.IsQuote() {
                 let kind = unsafe { &*pointer.cast::<QuoteContentData>() }.Quote();
-                inline.CreateQuote(kind).cast()
+                objects.Inline().CreateQuote(kind).cast()
             } else {
                 let empty;
                 let (text, counter) = if item.IsText() {
@@ -171,12 +173,14 @@ impl MarginBoxes<'_> {
                     counter,
                     parent: block.cast(),
                 };
-                inline.Create(&creation, style)
+                objects.Inline().Create(&creation, style)
             };
             let object =
                 unsafe { child.as_mut() }.expect("generated page content requires a layout object");
-            object.SetInputOwnerForAnonymous(parent);
-            object.SetPseudoElementStyle(parent);
+            if !item.IsImage() {
+                object.SetInputOwnerForAnonymous(parent);
+                object.SetPseudoElementStyle(parent);
+            }
             if parent.IsChildAllowed(child, style) {
                 unsafe { &mut *block }.AddChild(child, null_mut());
                 if item.IsQuote() {

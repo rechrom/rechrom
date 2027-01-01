@@ -1899,6 +1899,9 @@ pub struct PersistentDocument {
     // StyleFetchedImage::AddClient/RemoveClient: only resolved CSS consumers
     // need their background/mask resource IDs refreshed on image completion.
     style_image_consumers: HashMap<String, BTreeSet<usize>>,
+    // Detached page margins belong to the document, independently of any
+    // element's style snapshot. A later print pass replaces the whole set.
+    page_image_sources: Vec<String>,
     // Blink requests a resolved style's images from that element's own
     // resolution (ElementStyleResources::LoadPendingImages,
     // core/css/resolver/element_style_resources.cc). This revision tells the
@@ -2208,6 +2211,7 @@ impl PersistentDocument {
             responsive_image_auto_sizes: Default::default(),
             lazy_loaded_auto_sized_images: BTreeSet::new(),
             style_image_consumers: HashMap::new(),
+            page_image_sources: Vec::new(),
             style_image_reference_revision: 0,
             style_state: crate::style_state::StyleState::new_in(allocator.child("StyleUpdates")),
             style_tree_scopes: Default::default(),
@@ -11706,6 +11710,13 @@ impl PersistentDocument {
         // selector matching across the entire document. Immutable style-image
         // snapshots must be refreshed only for their actual consumers;
         // replaced-image metadata is synchronized by the layout tree builder.
+        if self.page_image_sources.iter().any(|s| s == source) {
+            // Print style will re-resolve the page boxes against the new
+            // image snapshot. There is no element style to discard here.
+            if let Some(root) = self.DocumentElement() {
+                self.RecordStyleChange(crate::style_state::StyleChange::Resource(root));
+            }
+        }
         let style_consumers = self
             .style_image_consumers
             .get(source)
@@ -12694,7 +12705,18 @@ impl PersistentDocument {
     pub fn ResolvedStyleHandle(&self, node: usize) -> Option<std::sync::Arc<ResolvedNodeStyle, MemoryAllocator>> {
         self.arena[node].resolved_style.style.clone()
     }
-    /// Changes whenever some element's resolved style starts naming image
+    pub fn SetPageImageSources(&mut self, sources: Vec<String>) {
+        if self.page_image_sources == sources {
+            return;
+        }
+        if !sources.is_empty() {
+            self.style_image_reference_revision =
+                NEXT_STYLE_IMAGE_REFERENCE_REVISION.fetch_add(1, Ordering::Relaxed);
+        }
+        self.page_image_sources = sources;
+    }
+
+    /// Changes whenever a resolved style starts naming image
     /// sources the resource owner has not yet been asked to admit.
     pub fn StyleImageReferenceRevision(&self) -> u64 {
         self.style_image_reference_revision
@@ -12713,6 +12735,9 @@ impl PersistentDocument {
                 self.ResolvedStyleFor(node)
                     .map(|style| (node, style.referenced_style_image_sources.clone()))
             })
+            .chain((!self.page_image_sources.is_empty()).then(|| {
+                (self.Root(), std::sync::Arc::from(self.page_image_sources.as_slice()))
+            }))
             .collect()
     }
     /// Request a whole-document LayoutTreeBuilder transaction instead of the

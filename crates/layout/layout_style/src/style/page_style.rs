@@ -58,6 +58,12 @@ pub trait IPageStyleResolver {
         None
     }
 
+    /// Transfer the fetched image sources observed during this print pass.
+    /// The document publishes them once the layout lease has ended.
+    fn TakePageImageSources(&mut self) -> Vec<std::string::String> {
+        Vec::new()
+    }
+
     /// Resolve margin boxes only for the accepted page and inherit its style.
     fn StyleForPageMargins(
         &self,

@@ -419,21 +419,31 @@ impl PageState {
                 // change can add or remove the other axis's scrollbar once.
                 let mut custom_scrollbar_passes = 0;
                 loop {
-                    let result = {
+                    let (result, page_images) = {
                         let mut heap_scope = foundation::LayoutHeapScope::new();
                         heap_scope.DeferCollection();
                         let owner = doc.engines.document.borrow();
                         let document = owner.GetDocument();
                         let mut print_style = doc.view.print_page_area.get()
                             .map(|_| doc.Style().borrow_mut());
-                        let pages = print_style.as_mut()
+                        let printing = print_style.is_some();
+                        let mut pages = print_style.as_mut()
                             .and_then(|style| style.PrintPageStyles(document));
                         let until = match pages.as_deref() {
                             Some(styles) => Until::Paginated(purpose, styles),
                             None => Until::Settled(purpose),
                         };
-                        doc.Layout().borrow_mut().Update(document, until)
+                        let result = doc.Layout().borrow_mut().Update(document, until);
+                        // Clean updates reuse the existing page objects and
+                        // do not resolve a new set of margin styles.
+                        let images = (result.laid_out && printing).then(|| {
+                            pages.as_mut().map_or_else(Vec::new, |p| p.TakePageImageSources())
+                        });
+                        (result, images)
                     };
+                    if let Some(sources) = page_images {
+                        doc.engines.document.borrow_mut().GetDocumentMut().SetPageImageSources(sources);
+                    }
                     updated |= result.updated;
                     laid_out |= result.laid_out;
                     #[cfg(test)]

@@ -66,8 +66,8 @@ mode and total-page counters. The
 [inline tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/inline.rs)
 replace the inline, formatting and line engines separately.
 This covers page margins. Quotes across ordinary DOM pseudo-elements
-need a document containment scope. Generated page images and print
-rasterization remain open.
+need a document containment scope. [Generated page images](layout-margin-boxes.md#generated-images)
+use the selected replaced engine. Print rasterization remains open.
 
 ## Chromium references
 

@@ -294,6 +294,61 @@ impl Default for LayoutImageResource {
     }
 }
 
+impl LayoutObject {
+    // Blink core/style/content_data.cc:84-95. Detached generated content
+    // has no DOM attachment transaction. Use the owner's selected image
+    // factory and keep the resources on the anonymous object for Paint.
+    pub fn CreateAnonymousContentImage(
+        &self,
+        content: &layout_style::style::content_data::ImageContentData,
+    ) -> *mut LayoutObject {
+        use crate::internal::layout_input::{NodeKind, StyleResourceData};
+        use crate::internal::layout_object_factory_set::LayoutObjectCreation;
+        use layout_style::style::style_fetched_image::FetchedImage;
+
+        let factory = self.ObjectEngines().replaced.as_deref().unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "generated images require the replaced layout module",
+            ))
+        });
+        let creation = LayoutObjectCreation {
+            node: None,
+            kind: NodeKind::kReplaced,
+            style_generated: true,
+            text: &foundation::String::from(""),
+            first_letter: None,
+            counter: None,
+            parent: self,
+        };
+        let child = factory.Create(&creation, self.StyleRef());
+        let object = unsafe { child.as_mut() }.expect("generated content requires a LayoutImage");
+        object.SetInputOwnerForAnonymous(self);
+        let Some(image) = (unsafe { content.GetImage().as_ref() }) else {
+            // The factory supplied the empty LayoutImageResource.
+            object.SetPseudoElementStyle(self);
+            return child;
+        };
+        object.SetPseudoElementStyleWithMatchParentSize(self, image.IsGeneratedImage());
+        let mut resources = StyleResourceData::default();
+        if let Some(fetched) = FetchedImage(image) {
+            let id = fetched.ResourceId();
+            resources.image_resource_id = (id != 0).then_some(id);
+        } else {
+            resources.replaced_image_shader =
+                layout_style_paint::style_paint_values::ComputeGeneratedImageShader(
+                    self.StyleRef(),
+                    image,
+                );
+        }
+        object.AttachmentMut().style_resources = std::sync::Arc::new(resources);
+        let replaced = DynamicTo::<LayoutInputReplaced>(child);
+        unsafe { replaced.as_ref() }
+            .expect("the replaced factory must create a LayoutImage")
+            .SetStyleImage(content.GetImage(), false);
+        child
+    }
+}
+
 // cpp: core/layout/layout_image.h:47-49,183-200
 // cpp: core/layout/layout_image.cc:60-60
 // Architecture-preserving specialization used by the assembled LayoutImage.
@@ -557,6 +612,9 @@ impl LayoutInputReplaced {
     // cpp: core/layout/layout_image.h:74-90
     pub fn SetIsGeneratedContent(&self, generated: bool) {
         self.CheckIsNotDestroyed();
+        if generated && self.IsAnonymous() {
+            self.SetIsAnonymousImage();
+        }
         self.is_generated_content_.set(generated);
     }
     pub fn IsGeneratedContent(&self) -> bool {

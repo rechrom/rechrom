@@ -202,7 +202,14 @@ impl FrameDocument {
     /// load and for images not connected to the DOM.
     pub(super) fn HasPendingResources(&self) -> bool {
         self.Resources().is_some_and(|resources| {
-            resources.HasPendingStyleSheets()
+            // Page margins resolve after the frame's image discovery pass.
+            // A newly referenced style image still needs a resource turn
+            // even when no earlier request is in flight.
+            (self.engines.style.is_some()
+                && self.engines.layout.is_some()
+                && self.discovered_style_image_revision.get()
+                    != self.engines.document.borrow().GetDocument().StyleImageReferenceRevision())
+                || resources.HasPendingStyleSheets()
                 || resources.HasPendingImages()
                 || resources.HasPendingFonts()
                 || resources.HasPendingRawResources()

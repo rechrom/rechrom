@@ -112,8 +112,9 @@ a named page and pages added during positioning. The Linux dev comparison
 checks text after layout. It does not compare print pixels.
 
 [Document counters](layout-document-counters.md) have their own attachment walk.
-Inline `symbols()` in the content builder, user stylesheets, additional
-language-specific numbering systems and generated images remain open.
+Inline `symbols()` in the content builder, user stylesheets and additional
+language-specific numbering systems remain open.
+[Generated images](layout-margin-boxes.md#generated-images) can share a margin with counters.
 [Generated quotes](layout-page-quotes.md) share the same inline engine. Rechrom reads the
 resident fragments. The reference PDF comes from Chromium.
 
