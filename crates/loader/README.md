@@ -105,7 +105,7 @@ lead to the manifest and the code that uses the selected dependency.
 |---|---|---|---|
 | [`page`](page/Cargo.toml) | A page ready to attach frames and fetch resources | `frame`, `fetcher`, `decoder`, `xhr_contracts` | [BrowserLoader](page/src/browser.rs) and [page defaults](page/src/lib.rs) |
 | [`frame`](frame/Cargo.toml) | One loader per attached frame | `load_loop`, `document_loader`, `document_parser` | [FrameAttachmentEngine::attach](frame/src/attachment.rs) |
-| [`load_loop`](loading/load_loop/Cargo.toml) | Ordered document commits, script turns and resource updates | `document_state` provides `IDocumentLoaderEngine` | [LoaderEngine::new](loading/load_loop/src/lib.rs) |
+| [`load_loop`](loading/load_loop/Cargo.toml) | Ordered document commits, script turns and resource updates | `document_state` provides `IDocumentLoaderEngine` | [LoaderEngine::new](loading/load_loop/src/engine.rs) |
 | [`document_loader`](loading/document/document_loader/Cargo.toml) | A document built from a response stream | `parser_contracts` provides `IDocumentParserEngine` | [document_loader_with_parser](loading/document/document_loader/src/assembly.rs) |
 | [`document_parser`](loading/document/parser/document_parser/Cargo.toml) | A parser selected by MIME type | `html`, `xml_parser` | [DocumentParserEngine::new](loading/document/parser/document_parser/src/lib.rs) |
 | [`html_parser`](loading/document/parser/html_parser/Cargo.toml) | Context selection and checked fragment or document results | `html`, `dom_parser`, `parser_contracts`, `document_parser` | [MarkupParserEngine::new](loading/document/parser/html_parser/src/markup.rs) |
@@ -314,10 +314,10 @@ takes priority (Blink `script_controller.cc:270–301`).
 
 `IFrameLoaderEngine::CommitJavaScriptURL` sends the source node, UTF-16
 result and Window credentialless state through `LoaderMutation`. The
-[loading engine](loading/load_loop/src/commit.rs) verifies that
-source, prepares the new arena with its inherited origin, policies,
-token and fallback base URL, then replaces the document loader and
-fetch context. The selected document loader consumes the static UTF-8
+[document builder](loading/load_loop/src/document.rs) verifies the source
+and prepares the new arena with its inherited origin, policies, token and
+fallback base URL. The [loading engine](loading/load_loop/src/engine.rs)
+then replaces the document loader and fetch context. The selected document loader consumes the static UTF-8
 response without a transport operation. The old tree's authored base
 element belongs to that tree alone (`document_loader.cc:739–844,3192`).
 

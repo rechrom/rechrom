@@ -6,15 +6,13 @@
 //! The Document crosses as its shared `Rc<RefCell<DOM>>` owner (boundary 1);
 //! the host wraps that same owner in its document engine.
 use document_state::{
-    StaticDocumentWindowChoice, StaticDocumentWindowReuseFacts,
+    DocumentLoaderNavigationState, StaticDocumentCommit, StaticDocumentWindowChoice,
+    StaticDocumentWindowReuseFacts,
 };
-use loader_contracts::{ChildFrameOwner, NavigationDocument};
 use dom::persistent_document::PersistentDocument;
 use dom::DOM;
-use std::{
-    cell::RefCell,
-    rc::Rc,
-};
+use loader_contracts::{ChildFrameOwner, NavigationDocument};
+use std::{cell::RefCell, io, rc::Rc};
 
 /// HTMLIFrameElement's `credentialless` attribute (html_iframe_element.cc
 /// ParseAttribute → credentialless_), read from the parent Document when the
@@ -120,9 +118,7 @@ fn CreateChildNavigationDocument(
             old,
             next.SecurityContext().Origin(),
             Some(StaticDocumentWindowReuseFacts {
-                window_anonymous_matching: child
-                    .previous_credentialless
-                    .unwrap_or(credentialless)
+                window_anonymous_matching: child.previous_credentialless.unwrap_or(credentialless)
                     == credentialless,
                 cross_origin_isolation_keys_match: old
                     .ExecutionContextIsolation()
@@ -155,4 +151,59 @@ pub fn CreateChildFrameDocument(
         .GetDocumentMut()
         .InitializeLocalFrameNavigationDocument(parent.GetDocument(), policy, url);
     document
+}
+
+/// FrameLoader::CommitNavigation with CommitReason::kJavascriptUrl
+/// (frame_loader.cc:1206–1219,1503–1558, document_loader.cc:2743–2786,
+/// 3044–3045,3144–3192,3401–3417,3519–3523). Resolve security and Window
+/// reuse against the old document before the engine retires its loader.
+pub(super) fn CreateJavaScriptURLDocument(
+    previous: &DOM,
+    navigation: &Rc<DocumentLoaderNavigationState>,
+    source: dom::Node,
+    result: &[u16],
+    previous_credentialless: Option<bool>,
+    credentialless: bool,
+) -> io::Result<(Rc<StaticDocumentCommit>, Rc<NavigationDocument>)> {
+    let old = previous.GetDocument();
+    if old.RootHandle() != source || old.IsContextDestroyed() {
+        return Err(io::Error::other(
+            "JavaScript URL source document has left the frame",
+        ));
+    }
+    let commit = StaticDocumentCommit::ForJavaScriptURL(navigation, old, result);
+    let mut document = previous.NewNavigationDocument();
+    let next = document.GetDocumentMut();
+    next.InheritBlobURLRegistryFrom(old);
+    // Install the inherited CSP and origin before any resource client
+    // can capture them, including the Window's bindings.
+    commit.PrepareDocumentSecurity(next);
+    next.InheritNavigationBaseURLFrom(old);
+    next.SetScriptingEnabled(old.ScriptingEnabled());
+    next.SetRequiredDocumentPolicy(old.RequiredDocumentPolicy());
+    let facts = StaticDocumentWindowReuseFacts {
+        // InitializeWindow takes the old PolicyContainer unchanged.
+        window_anonymous_matching: previous_credentialless
+            .is_none_or(|current| current == credentialless),
+        cross_origin_isolation_keys_match: old
+            .ExecutionContextIsolation()
+            .CrossOriginIsolatedCapability()
+            == next
+                .ExecutionContextIsolation()
+                .CrossOriginIsolatedCapability(),
+    };
+    let window_choice = commit
+        .WindowDisposition(Some(facts))
+        .ok_or_else(|| io::Error::other("missing static Window reuse facts"))?;
+    if window_choice.Disposition()
+        == document_state::StaticDocumentWindowDisposition::ReuseInitialWindow
+    {
+        next.ReuseWindowExecutionContext(old);
+    }
+    let created = Rc::new(NavigationDocument {
+        document: Rc::new(RefCell::new(document)),
+        window_choice,
+        credentialless,
+    });
+    Ok((commit, created))
 }
