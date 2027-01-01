@@ -39,6 +39,7 @@ pub(super) struct CSSAnimations {
     /// Elements whose committed style names CSS animations (Blink's
     /// ElementAnimations::CssAnimations owners): node id -> arena index.
     animated: HashMap<u64, usize>,
+    timelines: super::timelines::NamedTimelines,
     /// Elements whose CSSAnimationData changed in recalc since the last
     /// update was computed (ElementAnimations::SetPendingUpdate).
     marked: Vec<usize>,
@@ -76,6 +77,15 @@ impl CSSAnimations {
         new: &ResolvedNodeStyle,
         custom_changed: bool,
     ) {
+        // An ensured style under display:none is only a query cache. It
+        // never registered a source or a running CSS animation (see
+        // CSSAnimations::CalculateAnimationUpdate, css_animations.cc:1852-1865).
+        let old = old.filter(|old| !old.ComputedStyle().is_some_and(|s| s.IsEnsuredInDisplayNone()));
+        self.timelines.StyleChanged(
+            index,
+            old.and_then(ResolvedNodeStyle::ComputedStyle),
+            new.ComputedStyle(),
+        );
         let animations = |style: &ResolvedNodeStyle| {
             unsafe { style.computed_style_owner.Get().as_ref() }
                 .map_or(std::ptr::null_mut(), |style| style.Animations().Get())
@@ -117,6 +127,7 @@ impl CSSAnimations {
     /// ancestor): an animated element cancels its animations
     /// (CSSAnimations::CalculateAnimationUpdate with no style).
     pub(super) fn StyleCleared(&mut self, index: usize, node_id: u64) {
+        self.timelines.StyleCleared(index);
         if self.animated.contains_key(&node_id) {
             self.marked.push(index);
         }
@@ -281,6 +292,7 @@ impl DocumentStyleEngine {
                 animations.CancelTransitions(node_id);
             }
         }
+        animations.timelines.UpdateAttachments(document, &mut animations.marked);
         if animations.animated.is_empty() && animations.marked.is_empty() {
             return;
         }
@@ -504,7 +516,9 @@ fn CalculateAnimationUpdate(
                 list_index: list_index as u32,
             },
             name,
-            timeline: AnimationTimeline(document, data, list_index, node_id),
+            timeline: engine.css_animations[0].timelines.ComputeTimeline(
+                document, index, data, list_index,
+            ),
             timing: AnimationTiming(data, list_index),
             keyframes: frames,
         });
@@ -623,43 +637,6 @@ fn KeyframesForRule(
         keyframes.rotate_right(1);
     }
     keyframes
-}
-
-// cpp: css_animations.cc:933-978,1516-1538,1903-1917. The document timeline
-// is selected only by auto. Until name lookup and view geometry are carried
-// by the animation boundary, unresolved timelines cannot run on its clock.
-fn AnimationTimeline(
-    document: &Document,
-    data: &CSSAnimationData,
-    index: usize,
-    node_id: u64,
-) -> animation::CSSAnimationTimeline {
-    use animation::{CSSAnimationTimeline, ScrollTimelineSource};
-    use layout_style::style::css_timing_data::StyleTimeline;
-    use style_values::{CSSValueID, TimelineScroller};
-    match data.GetTimeline(index) {
-        StyleTimeline::Keyword(CSSValueID::kAuto) => CSSAnimationTimeline::Document,
-        StyleTimeline::Scroll { scroller, axis } => CSSAnimationTimeline::Scroll {
-            source: ScrollTimelineSource {
-                node_id: if *scroller == TimelineScroller::kRoot {
-                    document.Node(document.Root()).Id()
-                } else {
-                    node_id
-                },
-                scroller: *scroller,
-                axis: *axis,
-            },
-            range_start: CSSTimingData::GetRepeated(data.RangeStartList(), index)
-                .as_ref()
-                .map(|value| value.offset.clone()),
-            range_end: CSSTimingData::GetRepeated(data.RangeEndList(), index)
-                .as_ref()
-                .map(|value| value.offset.clone()),
-            auto_duration: CSSTimingData::GetRepeated(data.DurationList(), index).is_none(),
-        },
-        StyleTimeline::Keyword(_) | StyleTimeline::Name(_) => CSSAnimationTimeline::Null,
-        StyleTimeline::View { .. } => CSSAnimationTimeline::Inactive,
-    }
 }
 
 /// CSSAnimationData::ConvertToTiming (css_animation_data.cc) for the

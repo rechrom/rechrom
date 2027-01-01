@@ -621,10 +621,13 @@ impl CSSAnimationEngine {
                 .sum::<usize>() as f64,
         );
         let mut flags = BTreeMap::<u64, (bool, bool)>::new();
-        let mut sources = BTreeSet::new();
+        let mut sources = BTreeMap::new();
         for effect in self.css_animations.values() {
-            if let CSSAnimationTimeline::Scroll { source, .. } = effect.definition.timeline {
-                sources.insert(source);
+            if let CSSAnimationTimeline::Scroll { source, .. } = &effect.definition.timeline {
+                let group = sources.entry(source.Key()).or_insert_with(Vec::new);
+                if !group.contains(&source) {
+                    group.push(source);
+                }
             }
             for declaration in effect
                 .definition
@@ -642,15 +645,16 @@ impl CSSAnimationEngine {
         }
         // Source registration follows attachment, not the frame clock.
         // Retain the existing snapshot when the style update keeps a source.
-        if !sources.iter().eq(self.scroll_sources.iter()) {
+        let sources = sources.into_values().flatten().cloned().collect::<Vec<_>>();
+        if sources != self.scroll_sources {
             self.scroll_snapshots = sources
                 .iter()
                 .map(|source| {
-                    let index = self.scroll_sources.binary_search(source).ok()?;
+                    let index = source.IndexIn(&self.scroll_sources)?;
                     self.scroll_snapshots[index]
                 })
                 .collect();
-            self.scroll_sources = sources.into_iter().collect();
+            self.scroll_sources = sources;
         }
         let flags = flags
             .into_iter()
@@ -727,7 +731,7 @@ impl CSSAnimationEngine {
                 // Animation::OnValidateSnapshot (animation.cc:2938-3050).
                 let old = effect.scroll.take();
                 if let CSSAnimationTimeline::Scroll { source, .. } = &effect.definition.timeline {
-                    let index = self.scroll_sources.binary_search(source).unwrap();
+                    let index = source.IndexIn(&self.scroll_sources).unwrap();
                     effect.scroll = self.scroll_snapshots[index]
                         .and_then(|snapshot| ScrollTiming::Resolve(&effect.definition, snapshot));
                 }

@@ -40,7 +40,6 @@ use super::text_decoration_inset::TextDecorationInset;
 use super::text_fit::TextFit;
 use super::text_overflow_data::TextOverflowData;
 use super::text_size_adjust::TextSizeAdjust;
-use super::timeline_inset::TimelineInset;
 use super::transform_origin::TransformOrigin;
 use super::unzoomed_length::UnzoomedLength;
 
@@ -122,7 +121,6 @@ trace_unmanaged_value!(
     TextFit,
     TextOverflowData,
     TextSizeAdjust,
-    TimelineInset,
     TransformOrigin,
     UnzoomedLength,
 );

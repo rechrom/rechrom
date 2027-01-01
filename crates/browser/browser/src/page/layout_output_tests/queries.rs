@@ -268,7 +268,7 @@ impl ILayoutScrollEngine for Probe {
         AutoscrollLayoutFor(pass: LayoutRead<'_>, id: u64) -> Option<NativeAutoscrollLayout>;
         LogicalScrollLayoutFor(pass: LayoutRead<'_>, id: u64) -> Option<NativeAutoscrollLayout>;
         LogicalScrollLayoutView(pass: LayoutRead<'_>) -> Option<NativeAutoscrollLayout>;
-        ScrollTimelineOffsets(pass: LayoutRead<'_>, id: u64, scroller: style_values::TimelineScroller, axis: style_values::TimelineAxis) -> Option<NativeScrollTimelineOffsets>;
+        ScrollTimelineOffsets(pass: LayoutRead<'_>, id: u64, scroller: style_values::TimelineScroller, axis: style_values::TimelineAxis, inset: Option<&style_values::TimelineInset>) -> Option<NativeScrollTimelineOffsets>;
         ScrollMarkerScroller(pass: LayoutRead<'_>, id: u64) -> Option<NativeScrollMarkerScroller>;
         ScrollMarkerTargetOffset(pass: LayoutRead<'_>, scroller: u64, target: u64) -> Option<Offset>;
         NativeUserScrollSource<'b>(pass: LayoutWrite<'b>, area: &'b NativeLogicalScrollArea) -> Option<NativeUserScrollSource<'b>>;

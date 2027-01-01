@@ -30,7 +30,7 @@ pub use quotes_data::QuotesData;
 pub use scoped_css_name::{
     ScopedCSSName, ScopedCSSNameList, ScopedCSSNameWrapperPtrHashTraits, TreeScope,
 };
-pub use style::{TimelineAxis, TimelineScroller};
+pub use style::{TimelineAxis, TimelineInset, TimelineNamedRange, TimelineScroller};
 pub use style_aspect_ratio::{EAspectRatioType, StyleAspectRatio};
 pub use style_constants::*;
 pub use style_flags::*;
@@ -49,6 +49,7 @@ macro_rules! impl_untraced_value {
 }
 impl_untraced_value!(
     TimelineAxis,
+    TimelineInset,
     TextDecorationThickness,
     StyleAspectRatio,
     StyleInitialLetter,

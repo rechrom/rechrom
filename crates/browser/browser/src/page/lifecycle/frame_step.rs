@@ -842,10 +842,17 @@ impl PageState {
                     source.node_id,
                     source.scroller,
                     source.axis,
+                    source.view_inset.as_ref(),
                 )?;
                 Some(animation::ScrollTimelineSnapshot {
                     current: offsets.current,
                     extent: offsets.extent,
+                    view: offsets.view.map(|view| animation::ViewTimelineOffsets {
+                        start: view.start,
+                        end: view.end,
+                        entry_crossing_distance: view.entry_crossing_distance,
+                        exit_crossing_distance: view.exit_crossing_distance,
+                    }),
                 })
             })
             .collect()

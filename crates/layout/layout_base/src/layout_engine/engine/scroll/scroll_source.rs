@@ -112,6 +112,16 @@ fn ResolveToPhysicalAlignment(
 pub struct NativeScrollTimelineOffsets {
     pub current: f64,
     pub extent: f64,
+    pub view: Option<NativeViewTimelineOffsets>,
+}
+
+/// ViewTimeline::CalculateOffsets (view_timeline.cc:303-378).
+#[derive(Clone, Copy, Debug)]
+pub struct NativeViewTimelineOffsets {
+    pub start: f64,
+    pub end: f64,
+    pub entry_crossing_distance: f64,
+    pub exit_crossing_distance: f64,
 }
 
 /// The ScrollableArea facts one ScrollMarkerChooser reads
@@ -182,6 +192,7 @@ impl LayoutEngine {
         node_id: u64,
         scroller: style_values::TimelineScroller,
         axis: style_values::TimelineAxis,
+        view_inset: Option<&style_values::TimelineInset>,
     ) -> Option<NativeScrollTimelineOffsets> {
         use layout_geometry::geometry::axis::{
             kPhysicalAxesHorizontal, kPhysicalAxesNone, kPhysicalAxesVertical, PhysicalAxis,
@@ -234,6 +245,13 @@ impl LayoutEngine {
         Some(NativeScrollTimelineOffsets {
             current: f64::from(current.abs()),
             extent: f64::from(extent),
+            view: if let Some(inset) = view_inset {
+                Some(super::view_timeline::CalculateOffsets(
+                    nearest?, source, area, physical_axis, inset,
+                )?)
+            } else {
+                None
+            },
         })
     }
 

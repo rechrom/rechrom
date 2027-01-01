@@ -62,19 +62,22 @@ still bound which services can be installed.
   place. CSS playback sends notifications through the document's selected
   Web Animations service. The Web API borrows the live objects for one
   operation through `RunScriptAnimations` or `RunCSSAnimationObjects`.
-* Anonymous CSS `scroll()` attachments register their sources with the
-  CSS animation engine. During the post-layout snapshot step the Page
+* Style resolves anonymous `scroll()` and `view()` attachments and named
+  timelines, including the nearest matching `timeline-scope`. A named
+  view uses the defining element as its subject. CSS animation registers
+  each distinct source once. During the post-layout snapshot step the Page
   reads those sources from `ScrollTimelineSources`, queries each through
   Layout's scroll view and sends `AnimationMutation::UpdateScrollTimelines`.
-  Layout resolves the scroller and physical axis. CSS normalizes the
-  timing against the extent and samples only changed scroll snapshots.
+  Layout resolves the scroller and physical axis. For a view it also
+  supplies the cover offsets and crossing distances after accounting for
+  insets, scroll padding and sticky constraints. Animation resolves named
+  ranges from this geometry, normalizes timing and samples changed snapshots.
   This step shares the lifecycle retry with scroll markers and leaves the
   document timeline's service deadline untouched. After the update,
   `ShouldScheduleScrollTimelineService` compares the live scroll times
   against the sampled times. Scroll anchoring during the retry can move
   the source again and require a new frame. These effects run on the
-  main thread. Named timeline lookup, view geometry and percentage
-  times in the script object API remain open.
+  main thread. Percentage times in the script object API remain open.
 * The Page supplies a separate selection to the SVG decoder. Each isolated
   document requests a fresh instance on its first animated style update.
   Static images allocate no per-image timeline. The resource's elapsed

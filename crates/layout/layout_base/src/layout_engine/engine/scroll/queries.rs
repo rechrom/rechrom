@@ -33,6 +33,7 @@ pub trait ILayoutScrollEngine: Send + Sync {
         node_id: u64,
         scroller: style_values::TimelineScroller,
         axis: style_values::TimelineAxis,
+        view_inset: Option<&style_values::TimelineInset>,
     ) -> Option<crate::engine::scroll::scroll_source::NativeScrollTimelineOffsets>;
     fn ScrollMarkerScroller(
         &self,
@@ -139,8 +140,9 @@ impl ILayoutScrollEngine for LayoutScrollEngine {
         node_id: u64,
         scroller: style_values::TimelineScroller,
         axis: style_values::TimelineAxis,
+        view_inset: Option<&style_values::TimelineInset>,
     ) -> Option<crate::engine::scroll::scroll_source::NativeScrollTimelineOffsets> {
-        pass.0.ScrollTimelineOffsets(node_id, scroller, axis)
+        pass.0.ScrollTimelineOffsets(node_id, scroller, axis, view_inset)
     }
     fn ScrollMarkerScroller(
         &self,

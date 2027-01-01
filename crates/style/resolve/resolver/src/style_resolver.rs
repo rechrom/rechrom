@@ -1387,18 +1387,6 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
                 .is_some_and(|element| self.ElementAnimations(element).is_some())
     }
 
-    // cpp: style_resolver.cc:268-282. CSSAnimations::HasTimelines: the
-    // sampled-animation owner retains no CSS timelines.
-    fn HasTimelines(&self, state: &StyleResolverState) -> bool {
-        if !CSS_REGISTRY.Contains(CSSModule::Animations) {
-            return false;
-        }
-        let builder = &state.builder;
-        !builder.ScrollTimelineName().is_empty()
-            || !builder.ViewTimelineName().is_empty()
-            || !builder.TimelineScope().IsNone()
-    }
-
     // cpp: style_resolver.cc:284-289. ElementAnimations::
     // IsAnimationStyleChange is never set: the document applies sampled
     // animation values in the base cascade instead of an animation-only
@@ -2196,8 +2184,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
 
     // cpp: style_resolver.cc:2572-2675; h:379-381; debug/statistics omitted.
     // CSSAnimations::CalculateTransitionUpdate: Document::TransitionStyles
-    // is the already-sampled transition bucket. CSSAnimations::
-    // CalculateTimelineUpdate has no timeline owner. The compositor
+    // is the already-sampled transition bucket. The compositor
     // animation update, keyframe snapshot and animation flags have no
     // compositor-effect owner for sampled declarations.
     fn ApplyAnimatedStyle(
@@ -2209,9 +2196,10 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         let Some(animating) = self.StateAnimatingElement(state) else {
             return false;
         };
-        if self.HasTimelines(state) {
-            self.unsupported("base:CalculateTimelineUpdate");
-        }
+        // cpp: style_resolver.cc:2588-2595. CSSAnimations tracks timeline
+        // definitions at style commit (NamedTimelines::StyleChanged) before
+        // comparing animation lists, including elements with no animations.
+        // The sampled cascade here only consumes the resulting declarations.
         if !self.HasAnimationsOrTransitions(state) {
             return false;
         }

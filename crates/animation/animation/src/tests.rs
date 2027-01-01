@@ -273,9 +273,16 @@ fn scroll_definition(node_id: u64) -> CSSAnimationDefinition {
                 node_id: 1,
                 axis: style_values::TimelineAxis::kBlock,
                 scroller: style_values::TimelineScroller::kRoot,
+                view_inset: None,
             },
-            range_start: Some(foundation::Length::Fixed(25.0)),
-            range_end: Some(foundation::Length::Percent(75.0)),
+            range_start: Some(AnimationRangeOffset {
+                name: style_values::TimelineNamedRange::kNone,
+                offset: foundation::Length::Fixed(25.0),
+            }),
+            range_end: Some(AnimationRangeOffset {
+                name: style_values::TimelineNamedRange::kNone,
+                offset: foundation::Length::Percent(75.0),
+            }),
             auto_duration: true,
         },
         timing: CSSAnimationTiming {
@@ -315,7 +322,7 @@ fn install_effects(
 fn snapshot(engine: &mut AnimationEngine, current: f64, extent: f64) -> AnimationOutput {
     let output = engine
         .ApplyMutation(AnimationMutation::UpdateScrollTimelines(vec![Some(
-            ScrollTimelineSnapshot { current, extent },
+            ScrollTimelineSnapshot { current, extent, view: None },
         )]))
         .unwrap();
     assert!(
@@ -350,6 +357,7 @@ fn shared_scroll_snapshot_reverses_resizes_and_clears_inactive_effects() {
         engine.ShouldScheduleScrollTimelineService(&[Some(ScrollTimelineSnapshot {
             current: x,
             extent,
+            view: None,
         })])
     };
     assert!(!needs_service(25.0, 100.0));

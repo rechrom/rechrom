@@ -1,5 +1,5 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! ScrollTimeline and AnimationEffect timing for anonymous CSS scroll().
+//! ScrollTimeline and AnimationEffect timing for CSS scroll() and view().
 //! Keep document-time CSS playback in seconds and normalize each attachment
 //! against the scroll source's last post-layout snapshot.
 use crate::engine::RetainedCSSAnimation;
@@ -26,8 +26,8 @@ impl ScrollTiming {
     // cpp: scroll_timeline.cc:157-166. Inactive timelines have no current
     // time. Blink represents active scroll time in whole microseconds.
     pub(crate) fn CurrentTime(snapshot: Option<ScrollTimelineSnapshot>) -> Option<f64> {
-        let snapshot = snapshot.filter(|s| s.extent > 0.0)?;
-        Some((snapshot.current * MICROSECONDS_PER_PIXEL).trunc() / 1e6)
+        let snapshot = snapshot.filter(|s| s.Range() > 0.0)?;
+        Some(((snapshot.current - snapshot.Start()) * MICROSECONDS_PER_PIXEL).trunc() / 1e6)
     }
 
     // cpp: scroll_timeline.cc:130-166, scroll_snapshot_timeline.cc:89-122,
@@ -47,7 +47,7 @@ impl ScrollTiming {
             return None;
         };
         let current_time = Self::CurrentTime(Some(snapshot))?;
-        let duration = snapshot.extent * MICROSECONDS_PER_PIXEL / 1e6;
+        let duration = snapshot.Range() * MICROSECONDS_PER_PIXEL / 1e6;
         let start = range_start
             .as_ref()
             .map_or(0.0, |v| snapshot.FractionalOffset(v));
@@ -85,7 +85,8 @@ impl ScrollTiming {
             current_time,
             start_time: duration * start,
             normalized,
-            end_aligned: end * snapshot.extent + SCROLL_BOUNDARY_TOLERANCE >= snapshot.extent,
+            end_aligned: snapshot.Start() + end * snapshot.Range() + SCROLL_BOUNDARY_TOLERANCE
+                >= snapshot.extent,
         })
     }
 

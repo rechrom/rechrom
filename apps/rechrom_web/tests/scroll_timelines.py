@@ -131,6 +131,160 @@ run();
 </script>"""
 
 
+VIEW_PAGE = """<!doctype html>
+<style>
+body { margin: 0 }
+#port { height: 200px; width: 350px; overflow: auto; scroll-padding: 15px 25px;
+        border: 4px solid; position: relative; scroll-timeline: --s }
+#content { height: 1500px }
+@keyframes move { from { margin-left: 0 } to { margin-left: 100px } }
+.subject { height: 60px; width: 30px; position: absolute; top: 300px; view-timeline: --card }
+.subject span, .item { display: block; animation: move linear both; animation-timeline: view();
+                       width: 10px; height: 60px }
+.subject span { animation-timeline: --card }
+#s { animation-timeline: --s; animation-range: 0px 400px }
+#inset { animation-timeline: view(10% 20%) }
+#none { animation-timeline: view(0px) }
+#tall { height: 300px }
+</style>
+<div id=port><div id=content></div>
+  <div class=subject><span id=named></span><span id=s></span></div>
+  <div class="subject item" id=cover></div>
+  <div class="subject item" id=inset></div>
+  <div class="subject item" id=none></div>
+  <div class="subject item" id=entry style="animation-range: entry"></div>
+  <div class="subject item" id=exit style="animation-range: exit"></div>
+  <div class="subject item" id=contain style="animation-range: contain"></div>
+  <div class="subject item" id=tall style="animation-range: entry-crossing"></div>
+  <div class="subject item" id=subset style="animation-range: entry 50% exit 50%"></div>
+</div>
+<script>
+async function run() {
+  const port = document.querySelector('#port'), result = [];
+  const frame = () => new Promise(r => requestAnimationFrame(r));
+  await frame();
+  for (const y of [0, 100, 120, 150, 175, 180, 240, 285, 310, 340, 360, 410, 0]) {
+    port.scrollTop = y;
+    await frame();
+    await frame();
+    for (const el of document.querySelectorAll('.item, span')) {
+      result.push([el.id, y, Math.round(parseFloat(getComputedStyle(el).marginLeft) * 1000)]);
+    }
+  }
+  fetch('/samples?' + encodeURIComponent(JSON.stringify(result)));
+}
+run();
+</script>"""
+
+
+SCOPE_PAGE = """<!doctype html>
+<style>
+body { margin: 0 }
+@keyframes move { from { margin-left: 0 } to { margin-left: 100px } }
+#outer { timeline-scope: --track, --photo }
+#port { height: 200px; width: 350px; overflow: auto; border: 4px solid; position: relative;
+        scroll-timeline: --track; scroll-padding: 15px 25px }
+#content { height: 1200px; width: 750px }
+#source { height: 60px; width: 30px; position: absolute; top: 300px; view-timeline: --photo }
+.item { margin-left: 9px; animation: move linear both; animation-timeline: --track;
+        width: 10px; height: 10px }
+.photo { animation-timeline: --photo }
+#other { height: 100px; overflow: auto }
+</style>
+<div id=outer>
+  <div class=item id=scoped></div><div class="item photo" id=scopedView></div>
+  <div id=port>
+    <div id=content></div>
+    <div class=item id=namedScroll style="position: absolute; top: 0"></div>
+    <div id=source><div class="item photo" id=namedView></div></div>
+  </div>
+  <div id=other><div style="height:800px"></div></div>
+</div>
+<script>
+async function run() {
+  const frame = () => new Promise(r => requestAnimationFrame(r));
+  const [outer, port, source, other] = ['outer', 'port', 'source', 'other'].map(
+    id => document.getElementById(id));
+  const result = [];
+  await frame();
+  await frame();
+  for (const [label, change] of [
+    ['start', () => { port.scrollTop = 200; port.scrollLeft = 300; other.scrollTop = 350; }],
+    ['axis', () => port.style.scrollTimelineAxis = 'inline'],
+    ['inset', () => source.style.viewTimelineInset = '10px 50px'],
+    ['conflict', () => other.style.scrollTimelineName = '--track'],
+    ['rename', () => port.style.scrollTimelineName = '--second'],
+    ['hide', () => source.style.display = 'none'],
+    ['show', () => source.style.display = 'block'],
+    ['scope', () => port.style.timelineScope = '--photo'],
+    ['back', () => port.style.timelineScope = 'none'],
+    ['remove', () => other.remove()],
+    ['restore', () => outer.appendChild(other)],
+    ['scroll', () => other.scrollTop = 210],
+  ]) {
+    change();
+    for (let n = 0; n < 4; n++) await frame();
+    for (const el of document.querySelectorAll('.item')) {
+      result.push([el.id, label, Math.round(parseFloat(getComputedStyle(el).marginLeft) * 1000)]);
+    }
+  }
+  fetch('/samples?' + encodeURIComponent(JSON.stringify(result)));
+}
+run();
+</script>"""
+
+
+STICKY_VIEW_PAGE = """<!doctype html>
+<style>
+body { margin: 0 }
+@keyframes move { from { padding-left: 0 } to { padding-left: 100px } }
+#vertical, #horizontal { position: relative; overflow: auto; width: 300px; height: 200px;
+    border: 5px solid; scroll-padding: 20px 40px 10px 30px }
+#wrapper { position: absolute; top: 300px; height: 400px; width: 200px }
+.sticky { position: sticky; top: 30px; width: 100px; height: 60px; view-timeline: --stuck }
+.item { display: block; width: 1px; height: 1px; animation: move linear both;
+        animation-timeline: --stuck }
+#nested { position: absolute; left: 500px; width: 100px; height: 80px; top: 20px;
+          view-timeline-name: --unused, --track, --track; view-timeline-axis: y, x;
+          view-timeline-inset: 0px, auto; transform: translateX(120px) }
+#x { animation-timeline: --track }
+#xexit { animation-timeline: --track; animation-range: exit-crossing }
+#xcontain { animation-timeline: --track; animation-range: contain }
+</style>
+<div id=vertical>
+ <div style="height: 1600px"></div>
+ <div id=wrapper><div class=sticky>
+  <div class=item id=cover></div>
+  <div class=item id=contain style="animation-range: contain"></div>
+  <div class=item id=exit style="animation-range: exit"></div>
+ </div></div>
+</div>
+<div id=horizontal>
+ <div style="width: 1500px; height: 20px"></div>
+ <div id=nested><div class=item id=x></div><div class=item id=xexit></div><div class=item id=xcontain></div></div>
+</div>
+<script>
+async function run() {
+  const frame = () => new Promise(r => requestAnimationFrame(r));
+  const h = document.getElementById('horizontal'), v = document.getElementById('vertical');
+  const result = [];
+  await frame();
+  await frame();
+  for (const y of [0, 110, 140, 200, 260, 300, 350, 400, 500, 550, 600, 645, 720, 0]) {
+    v.scrollTop = y;
+    h.scrollLeft = y;
+    await frame();
+    await frame();
+    for (const el of document.querySelectorAll('.item')) {
+      result.push([el.id, y, Math.round(parseFloat(getComputedStyle(el).paddingLeft) * 1000)]);
+    }
+  }
+  fetch('/samples?' + encodeURIComponent(JSON.stringify(result)));
+}
+run();
+</script>"""
+
+
 def samples(browser, fixture, host=None):
     page = browser.new_page(viewport={"width": 800, "height": 600})
     try:
@@ -179,5 +333,12 @@ if __name__ == "__main__":
         actual = samples(browser, WRITING_MODES_PAGE, host)
         assert actual == positions, [(x, y) for x, y in zip(actual, positions) if x != y]
         count = len(expected) + len(anchored) + len(positions)
+        for fixture, size in [(VIEW_PAGE, 130), (SCOPE_PAGE, 48), (STICKY_VIEW_PAGE, 84)]:
+            expected = samples(browser, fixture)
+            assert len(expected) == size and len({x[-1] for x in expected}) > 3, expected
+            actual = samples(browser, fixture, host)
+            assert len(actual) == size, len(actual)
+            assert actual == expected, [(x, y) for x, y in zip(actual, expected) if x != y]
+            count += size
         print(f"All {count} scroll timeline and anchoring samples match Chromium {browser.version}")
         browser.close()

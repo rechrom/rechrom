@@ -82,6 +82,7 @@ pub trait ScrollQueries {
         node_id: u64,
         scroller: layout_style::style::computed_style_constants::TimelineScroller,
         axis: layout_style::style::computed_style_constants::TimelineAxis,
+        view_inset: Option<&layout_style::style::timeline_inset::TimelineInset>,
     ) -> Option<layout_base::engine::scroll::scroll_source::NativeScrollTimelineOffsets>;
 
     /// The ScrollableArea inputs of ScrollMarkerChooser for `node_id`'s area.
@@ -200,9 +201,10 @@ impl ScrollQueries for LayoutEngine {
         node_id: u64,
         scroller: layout_style::style::computed_style_constants::TimelineScroller,
         axis: layout_style::style::computed_style_constants::TimelineAxis,
+        view_inset: Option<&layout_style::style::timeline_inset::TimelineInset>,
     ) -> Option<layout_base::engine::scroll::scroll_source::NativeScrollTimelineOffsets> {
         let (engine, pass) = self.engine.ScrollEngine()?;
-        engine.ScrollTimelineOffsets(pass, node_id, scroller, axis)
+        engine.ScrollTimelineOffsets(pass, node_id, scroller, axis, view_inset)
     }
     #[inline]
     fn ScrollMarkerScroller(
