@@ -82,6 +82,35 @@ fn pixels(page: &Page, width: u32, height: u32, scale: f64) -> Vec<u8> {
         scale,
     )
 }
+// An extra device pixel on the text drawing widened the partial raster
+// clip into a neighbouring stretched operator during successive edits.
+#[test]
+fn text_drawing_uses_the_fragment_ink_bounds_at_each_scale() {
+    crate::test_thread::run(|| {
+        for scale in [1.0, 2.0] {
+            let page = page(
+                "<!doctype html><style>body{margin:8px;font:24px serif}</style>12345",
+                320,
+                200,
+                scale,
+            );
+            let artifact = page.CurrentPaintArtifact().unwrap();
+            let access = paint::artifact::artifact_access();
+            let drawing = artifact
+                .GetDisplayItemList(&access)
+                .iter()
+                .find(|item| item.record_has_text)
+                .expect("text drawing");
+            let ink = drawing
+                .RecordOps(&artifact)
+                .iter()
+                .find_map(|op| op.glyph_ink_rect)
+                .expect("horizontal text ink");
+            assert_eq!(drawing.VisualRect(), ink.enclosing(), "scale {scale}");
+        }
+    });
+}
+
 #[test]
 fn viewport_geometry_reuses_shape_and_real_font_inputs_match_fresh_layout() {
     crate::test_thread::run(|| {

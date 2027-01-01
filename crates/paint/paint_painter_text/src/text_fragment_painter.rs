@@ -117,31 +117,13 @@ impl<'n, 'f, 'c, 'o> TextFragmentPainter<'n, 'f, 'c, 'o> {
         }
         // TextFragmentPainter records this text item, including its shadows,
         // symbol marker and decorations; glyph runs are paint-record ops.
-        // text_fragment_painter.cc:429-444: source SelfInkOverflowRect is
-        // moved by the physical fragment offset, then enclosed to pixels.
+        // text_fragment_painter.cc:422-439,490-496. The drawing's visual
+        // rect also bounds raster invalidation. Use the enclosed item ink
+        // without adding a device pixel around unrelated glyphs.
         let in_drawing = self.context.borrow().InDrawingRecorder();
         let drawing_type = DisplayItemIdType::PaintPhaseToDrawingType(phase);
-        // One read of the item's visual rect serves both the drawing bounds
-        // and the cull test below.
         let item_visual_rect = FragmentVisualRect(self.node, self.fragment_data);
-        let visual_rect = (!in_drawing).then(|| {
-            let mut visual_rect = item_visual_rect;
-            // SkGlyphRunPainter's analytic/LCD coverage may touch the source
-            // pixel immediately outside the geometric glyph bounds. Blink's
-            // cc raster backing does not clip that coverage at a tight content
-            // layer edge. Our retained layers can be content-tight, so carry
-            // the same one-device-pixel raster fringe into their bounds.
-            let scale = self
-                .DocumentResources()
-                .map_or(1.0, |resources| resources.ArtifactToDeviceScale())
-                .max(f64::MIN_POSITIVE);
-            let fringe = 1.0 / scale;
-            visual_rect.x -= fringe;
-            visual_rect.y -= fringe;
-            visual_rect.width += fringe * 2.0;
-            visual_rect.height += fringe * 2.0;
-            visual_rect
-        });
+        let visual_rect = (!in_drawing).then_some(item_visual_rect);
         let control_selection_state = (!text_clip)
             .then(|| self.context.borrow().text_control_selection)
             .flatten()
@@ -741,7 +723,7 @@ impl<'n, 'f, 'c, 'o> TextFragmentPainter<'n, 'f, 'c, 'o> {
                     && !is_shadow
                     && !stroke_glyphs
                 {
-                    item.glyph_ink_rect = Some(FragmentVisualRect(self.node, self.fragment_data));
+                    item.glyph_ink_rect = Some(item_visual_rect);
                 }
                 item
             };
@@ -801,7 +783,7 @@ impl<'n, 'f, 'c, 'o> TextFragmentPainter<'n, 'f, 'c, 'o> {
                 bounds.width += 2.0 * blur_outset;
                 bounds.height += 2.0 * blur_outset;
                 let cull_bounds = if svg.is_some() {
-                    FragmentVisualRect(self.node, self.fragment_data)
+                    item_visual_rect
                 } else {
                     bounds
                 };
@@ -818,7 +800,7 @@ impl<'n, 'f, 'c, 'o> TextFragmentPainter<'n, 'f, 'c, 'o> {
             // SVG glyphs are positioned by a record-local textPath transform.
             // Their unrotated baseline box is not a visibility bound.
             let cull_bounds = if svg.is_some() {
-                FragmentVisualRect(self.node, self.fragment_data)
+                item_visual_rect
             } else {
                 rect
             };
