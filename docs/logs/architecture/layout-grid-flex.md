@@ -68,6 +68,28 @@ Chromium references use
   one paired Measure and Layout implementation. An embedding never needs
   to assemble those operations separately.
 
+## Retained frames and the measure cache
+
+Blink's `layout_box.cc:2522–2560` installs a successful measurement
+in both cache slots. A layout hit can therefore put a measured fragment
+into a published frame. Later, `measure_cache.cc:63–69` invalidates
+child links while keeping the old box's measured sizes available.
+
+Rechrom also lets an embedding keep an earlier `LayoutResultHandle`.
+The [cache lookup](../../../crates/layout/layout_base/src/layout_reuse_package.rs)
+marks the original measurement on a layout hit, before adjusting any
+offsets. On invalidation the [measure cache](../../../crates/layout/layout_base/src/internal/measure_cache/layout_reuse_measure_cache.rs)
+shallow-clones just that result in its existing slot and clears the
+clone's children. The retained frame keeps its links. Measurements with
+invalidated children can still supply sizes. A full layout requires valid
+child links.
+
+The [responsive Grid regression](../../../crates/browser/browser/tests/responsive_grid_tracks.rs)
+changes a fit-content limit from 120 px to 80 px, then 50% of a 300 px
+grid and back to 120 px. It reads all three earlier frames after the
+final update. Each must preserve both the second column's start and the
+10% margin on the first column's nested child.
+
 ## Checks
 
 The [browser package test](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages.rs)

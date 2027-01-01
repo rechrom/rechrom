@@ -49,7 +49,7 @@ pub(super) fn LayoutBoxSetCachedLayoutResult(
     }
     let measure_cache = box_.measure_cache_.Get();
     if !measure_cache.is_null() {
-        unsafe { &*measure_cache }.SetFragmentChildrenInvalid(result);
+        unsafe { &mut *measure_cache }.SetFragmentChildrenInvalid(result);
     }
     box_.SetLayoutResult(result, index);
 }

@@ -251,11 +251,12 @@ fn shadow_responsive_fit_content_rule_keeps_named_spans_and_source_track_limits(
 #[test]
 fn fit_content_mutation_replaces_limits_without_mutating_published_snapshots() {
     test_thread::run(|| {
-        let mut page = fixture("width:300px;grid-template-columns:fit-content(120px) auto", "<div id=first style='min-width:0'><div style='width:200px;height:20px'></div></div><div id=second style='height:20px'></div>");
+        let mut page = fixture("width:300px;grid-template-columns:fit-content(120px) auto", "<div id=first style='min-width:0'><div id=nested style='width:200px;height:20px;margin-left:10%'></div></div><div id=second style='height:20px'></div>");
         let old_style = native(&page, "grid");
-        let old_frame = page.CurrentFrame().unwrap().fragments.clone();
         assert_eq!(item(&page, "second").0.x, 120.0);
+        let mut snapshots = Vec::new();
         for (limit, expected) in [("80px", 80.0), ("50%", 150.0), ("120px", 120.0)] {
+            snapshots.push(page.CurrentFrame().unwrap().fragments.clone());
             let script = format!("document.getElementById('grid').setAttribute('style','grid-template-columns:fit-content({limit}) auto');document.getElementById('second').getBoundingClientRect();");
             assert!(page
                 .Evaluate(&script, "test:fit-content-mutation")
@@ -274,17 +275,24 @@ fn fit_content_mutation_replaces_limits_without_mutating_published_snapshots() {
         );
         let owner = page.Document();
         let doc = owner.GetDocument();
-        let second = (0..doc.NodeCount())
-            .find(|&i| {
-                doc.Node(i)
-                    .FindAttribute("id")
-                    .is_some_and(|a| a.value == "second")
-            })
-            .unwrap();
-        let (_, old_offset) = find_fragment(&old_frame, Offset::default(), &|f| {
-            f.ViewNodeId() == doc.Node(second).Id()
-        })
-        .unwrap();
-        assert_eq!(old_offset.x, 120.0);
+        // Revisit the child inside each measured box after later layouts
+        // have replaced the measurements, including a return to 120px.
+        let node_id = |name: &str| {
+            let index = (0..doc.NodeCount())
+                .find(|&i| doc.Node(i).FindAttribute("id").is_some_and(|a| a.value == name))
+                .unwrap();
+            doc.Node(index).Id()
+        };
+        let nested = node_id("nested");
+        let second = node_id("second");
+        for (frame, width) in snapshots.iter().zip([120.0, 80.0, 150.0]) {
+            let offset = |id| {
+                find_fragment(frame, Offset::default(), &|f| f.ViewNodeId() == id)
+                    .unwrap()
+                    .1
+            };
+            assert_eq!(offset(nested).x, width / 10.0);
+            assert_eq!(offset(second).x, width);
+        }
     });
 }

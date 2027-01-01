@@ -49,8 +49,8 @@ impl EStatus {
     pub const kMarginTrimEndDidNotApply: Self = Self::kAlgorithmSpecific1;
 }
 
-// The source fields use 31 of 32 bits. Explicit positions preserve the
-// original four-byte storage and make all conditional reads auditable.
+// Blink uses 31 bits. The last bit tracks whether the measurement's
+// fragment can also be reached through a retained LayoutResultHandle.
 // cpp: layoutng_fragment_tree/layout_result.h:770-833
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
@@ -77,6 +77,7 @@ impl LayoutResultBitfields {
     pub const STATUS: u32 = 25;
     pub const IS_TRUNCATED_BY_FRAGMENTATION_LINE: u32 = 29;
     pub const HAS_ORTHOGONAL_FALLBACK_SIZE_DESCENDANT: u32 = 30;
+    const MEASURE_USED_FOR_LAYOUT: u32 = 31;
 
     pub fn get_flag(&self, offset: u32) -> bool {
         self.0 & (1 << offset) != 0
@@ -691,6 +692,8 @@ impl LayoutResult {
     // cpp: layoutng_fragment_tree/layout_result.h:84-86
     // cpp: layoutng_fragment_tree/layout_result.cc:165-183
     pub fn copy_with_fragment(other: &Self, physical_fragment: *const PhysicalFragment) -> Self {
+        let mut bits = other.bits();
+        bits.set_flag(LayoutResultBitfields::MEASURE_USED_FOR_LAYOUT, false);
         let result = Self {
             space_: UnsafeCell::new(other.GetConstraintSpaceForCaching().clone()),
             physical_fragment_: Member::from_ptr(physical_fragment as *mut _),
@@ -699,7 +702,7 @@ impl LayoutResult {
                 bfc_offset_: ManuallyDrop::new(BfcOffset::default()),
             }),
             intrinsic_block_size_: other.intrinsic_block_size_,
-            bitfields_: Cell::new(other.bits()),
+            bitfields_: Cell::new(bits),
         };
         if !result
             .bits()
@@ -1178,6 +1181,16 @@ impl LayoutResult {
     // cpp: layoutng_fragment_tree/layout_result.h:473-474
     pub fn GetConstraintSpaceForCaching(&self) -> &ConstraintSpace {
         unsafe { &*self.space_.get() }
+    }
+
+    pub(crate) fn MarkMeasureUsedForLayout(&self) {
+        let mut bits = self.bits();
+        bits.set_flag(LayoutResultBitfields::MEASURE_USED_FOR_LAYOUT, true);
+        self.bitfields_.set(bits);
+    }
+
+    pub(crate) fn MeasureUsedForLayout(&self) -> bool {
+        self.bits().get_flag(LayoutResultBitfields::MEASURE_USED_FOR_LAYOUT)
     }
 
     // The source layout_box.cc const_cast mutates this cached constraint

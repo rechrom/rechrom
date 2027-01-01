@@ -40,6 +40,10 @@ impl<T, const CAPACITY: usize> RecentEntries<T, CAPACITY> {
         self.entries.iter()
     }
 
+    pub(crate) fn iter_mut(&mut self) -> std::slice::IterMut<'_, T> {
+        self.entries.iter_mut()
+    }
+
     pub fn storage(&self) -> &Vec<T> {
         &self.entries
     }

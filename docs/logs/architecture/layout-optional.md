@@ -379,7 +379,7 @@ rectangles and all 51 RGBA frames matched across 33 pages at 320 × 200
 and DPR 1. The updates included changing templates, spans, order,
 child removal and resizing an auto-fill grid.
 
-The native Layout client exported the same 13 methods in five builds.
+At `df69f8be1` the native Layout client exported the same 13 methods in five builds.
 With Block, Inline and painting selected, adding Grid Lanes increased
 the stripped shared library by 347,120 bytes. With the default engines
 including Grid the increase was 127,872 bytes. These measurements use

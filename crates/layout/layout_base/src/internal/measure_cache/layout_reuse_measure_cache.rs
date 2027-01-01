@@ -80,14 +80,22 @@ impl MeasureCache {
 
     // cpp: layoutng/internal/measure_cache.h:49-49
     // cpp: layoutng/internal/measure_cache.cc:56-62
-    pub fn SetFragmentChildrenInvalid(&self, except: *const LayoutResult) {
-        for entry in self.cache_.iter() {
-            let result = entry.Get();
-            if result != except as *mut LayoutResult {
-                unsafe { &*result }
-                    .GetMutableForLayoutBoxCachedResults()
-                    .SetFragmentChildrenInvalid();
+    pub fn SetFragmentChildrenInvalid(&mut self, except: *const LayoutResult) {
+        for entry in self.cache_.iter_mut() {
+            if std::ptr::eq(entry.Get(), except) {
+                continue;
             }
+            // A retained frame still walks the original child links. Detach
+            // just this cache entry on the first invalidation after a layout
+            // hit. Blink's shallow clone preserves the sizing data and LRU
+            // position, and the cache drops the stale child links as usual.
+            let result = unsafe { &*entry.Get() };
+            if result.MeasureUsedForLayout() {
+                *entry = Member::from_ptr(LayoutResult::Clone(result).cast_mut());
+            }
+            unsafe { &*entry.Get() }
+                .GetMutableForLayoutBoxCachedResults()
+                .SetFragmentChildrenInvalid();
         }
     }
 

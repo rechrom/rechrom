@@ -121,7 +121,8 @@ pub fn cached_layout_result(
         return std::ptr::null();
     }
     if !physical_fragment.ChildrenValid()
-        && (size_cache_status == LayoutCacheStatus::kNeedsSimplifiedLayout
+        && (new_space.CacheSlot() == LayoutResultCacheSlot::kLayout
+            || size_cache_status == LayoutCacheStatus::kNeedsSimplifiedLayout
             || cache_status == LayoutCacheStatus::kNeedsSimplifiedLayout)
     {
         return std::ptr::null();
@@ -280,6 +281,15 @@ pub fn cached_layout_result(
     }
 
     let cached = unsafe { &*cached_layout_result };
+    // Blink layout_box.cc:2522-2560 installs a measurement in both slots.
+    // A full layout hit can publish that fragment, even if we adjust the
+    // BFC offset below. Mark the cache owner before wrapping the result.
+    if new_space.CacheSlot() == LayoutResultCacheSlot::kLayout
+        && cached.GetConstraintSpaceForCaching().CacheSlot() == LayoutResultCacheSlot::kMeasure
+        && !DisableLayoutSideEffectsScope::IsDisabled()
+    {
+        cached.MarkMeasureUsedForLayout();
+    }
     if box_.IsTableRow() {
         cached.ReplaceTableRowDataForCaching(
             new_space.CloneTableDataHandle(),
