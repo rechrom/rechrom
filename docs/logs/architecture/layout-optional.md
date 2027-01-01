@@ -82,11 +82,13 @@ normal block cache and fragment tree retain the result.
 | Space | Empty content and edges. The caller resolves CSS width. | Resolve the block size and baseline from the space style, including depth. |
 | Row | Sum in-flow contributions, margins and operator spaces. Clamp negative widths to zero. | Apply operator spaces in logical order and align children on the highest baseline. Center the display math root if space permits. |
 | Fraction | Take the larger contribution from two in-flow children. | Center numerator and denominator independently. Use fraction shifts for a visible bar and stack shifts for a zero bar. Publish the fraction flag, baseline and child results. |
+| Radical | Add the radicand, the widest possible root glyph and the degree with its kerning. | Stretch the glyph over the radicand, align the degree and publish the glyph and bar geometry. |
 
-The [selector and child constraints](../../../crates/layout/mathml_layout/src/algorithm.rs)
+The [selector](../../../crates/layout/mathml_layout/src/algorithm.rs) and
+[child constraints](../../../crates/layout/mathml_layout/src/child.rs)
 follow Blink `core/layout/block_node.cc:110-152` and
 `core/layout/mathml/math_layout_utils.cc:20-94` at the revision above.
-A fraction with a different in-flow child count follows the row path.
+A fraction or indexed root with a different in-flow child count follows the row path.
 Positioned children go to the fragment builder.
 The geometry follows `math_space_layout_algorithm.cc:18-40`,
 `math_row_layout_algorithm.cc:116-271` and
@@ -98,7 +100,38 @@ the fallback from `math_layout_utils.h:48-71`,
 `math_layout_utils.cc:161-192,268-299` and
 `math_fraction_layout_algorithm.cc:16-116`. The layout pass and the
 fraction painter use the same rule thickness and axis height.
-The radical gap and thickness query supplies paint metrics only.
+Root layout and painting share the vertical gap and rule thickness.
+
+### Square roots and indexed roots
+
+The [block dispatch](../../../crates/layout/layout_base/src/block_virtual_dispatch.rs)
+calls `IMathMLLayoutEngine::AddChild` through the parent's construction
+table. A host that uses the default method keeps ordinary block insertion.
+The [bundled engine](../../../crates/layout/mathml_layout/src/lib.rs)
+creates one anonymous `block math` row for the first child of an
+`msqrt`. Later insertions use that row and preserve the insertion point.
+The row inherits its style and factory from the parent. The DOM stays
+unchanged. See `core/mathml/mathml_radical_element.cc:15-27` and
+`core/layout/mathml/layout_mathml_block_with_anonymous_mrow.cc:15-24`.
+
+An `mroot` accepts the radicand and degree directly. Selection counts
+in-flow children in both entries. Positioned children are registered
+with the fragment builder during layout only. The
+[radical algorithm](../../../crates/layout/mathml_layout/src/radical.rs)
+uses the same child measurement, logical margins and baseline calculation
+as fractions. The degree's trailing kern can reduce its contribution to
+zero. Measure clamps the two intrinsic widths independently. Layout
+applies that limit to the actual width and positions the degree relative
+to the bottom of the radical.
+
+The stretch target includes the radicand's outer height, the vertical
+gap and the rule thickness. A tall degree may enlarge the fragment
+without stretching the symbol. When the primary font has a square root
+glyph, the fragment publishes its shape, the radicand's margins and the
+symbol offset. MathMLPainter reads the first child for the bar and draws
+the glyph while the children retain their own paint. See
+`math_layout_utils.cc:142-223`, `math_radical_layout_algorithm.cc:18-238`
+and `core/paint/mathml_painter.cc:102-161`.
 
 ### Token ownership
 
@@ -235,13 +268,70 @@ out of sync after a `displaystyle` change.
   checks compact and normal sizes with an explicit denominator font
   size, and confirms release after a clean update.
 
-Radicals, padded elements and scripts still need specialized algorithms.
+Padded elements and scripts still need specialized algorithms.
 Selecting one with this engine reports
 `UnsupportedLayout`. Under/over invalidation, Grid Lanes placement,
 its invalidation, reversed overflow and recursive subgrid operations
 remain open.
 
-### Native checks for stretchy operators
+### Native checks for radicals
+
+A Linux dev host installed a decorator through `LayoutOptions.mathml`.
+It changed only the anonymous row's intrinsic contribution by 11 px.
+Both the square root and the outer formula grew by 11 px. The two
+children kept their original widths. The host observed one anonymous
+construction and two insertions. A clean update repeated neither
+Measure nor Layout. Editing the contents called both again, and
+dropping the page released the instance.
+
+The page comparison used Chromium 156.0.8078.79, a 320 × 200 viewport
+and device scale 1. At 24 px in Latin Modern Math, the square root
+changed from a single glyph to a six-part assembly. Decreasing the
+degree width from 8 px to 2 px left the indexed root at 60.015625 px.
+Increasing it to 28 px made the root 74.671875 px wide.
+
+| Content | Matching rectangles | Matching frames from `Page::PaintInto` |
+|---|---:|---:|
+| Square roots, edits and empty rows | 105/105 | 21/21 |
+| Indexed roots and degree placement | 100/100 | 20/20 |
+| Indexed roots changing in-flow child count | 80/80 | 16/16 |
+| Nested roots, fractions and stretchy parentheses | 70/70 | 14/14 |
+| Earlier pages | 905/905 | 181/181 |
+
+The separate artifact inspection path uses default font settings and
+matched 52 of these 252 frames. The checks cover the page surface only.
+
+| Linux dev shared library | Without MathML | With MathML | Difference |
+|---|---:|---:|---:|
+| External registry | 9,910,984 | — | — |
+| Block, Inline and Paint | 14,662,424 | 14,884,808 | +222,384 |
+| Default | 17,588,040 | 17,808,808 | +220,768 |
+
+These are stripped bytes for five clients retaining the same 13 Layout
+methods. Each opted-in client grew by 9,904 bytes relative to `6e256c684`.
+
+### Drawing reuse after a math style change
+
+Changing `displaystyle` alone used to move a cached root symbol and
+its bar by two or three pixels while leaving the box geometry unchanged.
+`math-style` is inherited and has no invalidation group in Blink
+`core/css/css_properties.json5:4511-4519`. The
+[style update](../../../crates/layout/layout_base/src/internal/layout_object_core_services/layout_invalidation_layout_object_style_update.rs)
+used to request full paint invalidation for every unequal style with
+an empty field diff. It now checks the visual difference, including
+stacking context and paint worklet checks, before invalidating the
+drawing. Color changes still cause repaint. See
+`core/style/computed_style.cc:749-781` and
+`core/layout/layout_object.cc:3020,3074,3107-3118,3150-3160`.
+
+A separate 14-step comparison alternated style, color and content
+edits. All 70 rectangles matched. With Chromium's default partial
+rasterization, 10 frames matched exactly. The other four differed by
+three pixels each at x 34–36 and y 35, below the box. A second default
+run reproduced these differences. With `--disable-partial-raster` all
+14 frames matched. Both Chromium captures are in the verification data.
+
+### Earlier native checks for stretchy operators
 
 The [page regression](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/optional.rs)
 checks the published glyphs across a clean update, display style changes

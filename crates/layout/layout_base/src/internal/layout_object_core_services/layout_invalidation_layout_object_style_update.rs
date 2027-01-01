@@ -537,30 +537,29 @@ pub(super) fn LayoutObjectSetStyleWithChanges(
         // consequences of transform and opacity (PaintLayer::StyleDidChange,
         // paint_layer.cc:2464-2493) but not yet every other branch Chromium
         // spreads over LayoutBox/LayoutBoxModelObject/PaintLayer. A style
-        // change confined to those two property groups therefore follows
-        // Chromium exactly; every other difference keeps the full object
-        // invalidation, whose PrePaint visit rebuilds the remaining state.
+        // change confined to those two property groups follows Chromium.
+        // Other generated invalidation groups still require a PrePaint visit.
         const PROPERTY_ONLY_FIELDS: u64 = FieldDifference::kTransformData.bits()
             | FieldDifference::kTransformProperty.bits()
             | FieldDifference::kTransformOther.bits()
             | FieldDifference::kHasTransform.bits()
             | FieldDifference::kOpacity.bits()
             | FieldDifference::kScrollAnchor.bits();
-        let property_only = field_diff != 0 && field_diff & !PROPERTY_ONLY_FIELDS == 0;
-        if field_diff != 0 {
+        // layout_object.cc:3020,3074,3107-3118,3150-3160 and
+        // computed_style.cc:749-781. A style replacement can change inherited
+        // values without invalidating any fields (e.g. math-style). Still run
+        // the visual checks for stacking contexts and paint worklets.
+        if field_diff != 0 || old_style_ref != new_style_ref {
             visual_difference = old_style_ref.VisualInvalidationDiffWithFieldDiff(
                 new_style_ref,
                 field_diff,
                 &LayoutObjectVisualInvalidationContext,
             );
-        }
-        // A non-zero field diff already proves the styles differ; only an
-        // empty one needs the complete ComputedStyle comparison (Chromium's
-        // SetStyle classifies from the diff alone, layout_object.cc:3018).
-        if (field_diff != 0 || old_style_ref != new_style_ref)
-            && (!property_only || StyleChangeNeedsPaintInvalidation(&visual_difference))
-        {
-            difference.SetNeedsNormalPaintInvalidation();
+            if field_diff & !PROPERTY_ONLY_FIELDS != 0
+                || StyleChangeNeedsPaintInvalidation(&visual_difference)
+            {
+                difference.SetNeedsNormalPaintInvalidation();
+            }
         }
     }
     let mut context = StyleChangeContext::default();
