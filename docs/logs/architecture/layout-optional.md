@@ -357,6 +357,7 @@ positioned descendants. Simplified layout retains the same heap edge.
 | Choose and place a span | `grid_lanes_layout/src/placement.rs` maintains an open end per track. `algorithm.rs` supplies child constraints and builds the fragment. `baselines.rs` uses each child's position in the stack for the first and last baselines of a column. |
 | Reuse skipped space | `grid_lanes_layout/src/openings.rs` intersects available intervals across a span. It checks the expanded line positions from `grid_tracks/src/tracks.rs` before moving an item. |
 | Align on the stacking axis | `grid_lanes_layout/src/alignment.rs` translates the stack and applies item alignment in the space that remains after placement. |
+| Place gap rules | `grid_tracks/src/gaps.rs` computes track centers for both engines. `grid_lanes_layout/src/gaps.rs` uses the final lane occupants to locate cross gaps and block segments under spanning items. |
 | Align on a track baseline | `grid_tracks/src/baselines.rs` stores group baselines and computes offsets for both engines. Grid Lanes collects a fresh table in `algorithm.rs` once the track sizes are known. |
 | Position absolute and fixed children | `grid_lanes_layout/src/positioned.rs` selects the containing area and static edge. `grid_tracks/src/positioned.rs` resolves the lines for each participating axis. |
 
@@ -451,13 +452,41 @@ engine. Changes to positioned lines require layout of the containing
 grid. Changes to self-alignment invalidate the parent, which supplied
 the static position (`layout_box.cc:837-892`).
 
+For visible rules, `grid_lanes_layout_algorithm.cc:382-419,604-642`
+uses the final content box or the overflowing stack, whichever is
+larger. Explicit content alignment limits the rule to the aligned
+stack when there are children. The first item in forward order has
+no preceding gutter. Each later item contributes one center per
+occupied lane at its forward start minus half the stacking gap.
+Fill reversal reflects those centers before applying content alignment.
+
+In `grid_lanes_gap_accumulator.cc:19-314`, adjacent lanes can have
+different item counts. The final layout pass records placement sequence
+and start per occupied lane. Dense items use forward position order
+with placement sequence breaking ties. The fragment's segment walker
+merges both runs of centers and advances both occupants at a shared
+intersection. Equal sequence numbers on both sides identify a spanner.
+This also interrupts a rule under a transparent spanning child.
+
+Three details follow the Chromium 156.0.8078.79 comparison browser.
+Its `grid_lanes_gap_accumulator.cc:53-63,175-230,261-273` records
+which neighboring lanes are empty, including in a container with no
+children. `core/layout/gap/gap_geometry.cc:164-275` and
+`core/paint/gap_decorations_painter.cc:318-422` restart width, color
+and style lists for each lane. Automatic repetition uses that lane's
+gap count. Track reversal mirrors the main sequence and fill reversal
+mirrors the sequence inside each lane. Flex uses a single sequence
+across its lines. In `core/paint/box_fragment_painter.cc:1589-1606`,
+the rules use the scrolling contents clip even when the background
+of an `overflow: hidden` box paints in border-box space.
+
 The current scope includes definite, intrinsic and flexible tracks,
 integer repetition, auto-fill and auto-fit, order, named and negative
 lines, spans, margins, dense packing, stacking-axis alignment,
-track baseline alignment and reversed directions.
+track baseline alignment, reversed directions and gap decorations.
 The engine reports `UnsupportedLayout` for an unresolved intrinsic track
 outside an automatic repeat, inherited or recursive subgrids and block
-fragmentation. Gap decorations still need separate work.
+fragmentation.
 
 For the Linux dev comparison, a separate Python Playwright script drove
 Chromium 156.0.8078.79 with `CSSGridLanesLayout` enabled. The Rust Page
@@ -468,11 +497,34 @@ the author CSS gate closed. Both sides ran the same DOM edits and read
 The comparison checked every RGBA byte of Chromium's screenshots
 against the output of `Page.PaintInto`.
 
-All 1,306 DOM
-rectangles and 287 RGBA frames matched across 170 pages at 320 × 200
-and DPR 1. Sixteen ordinary Grid controls matched all 122 rectangles
-and all 39 frames. At `f60e2595d`, 49 of the 51 new Grid Lanes frames
-and two of the 21 new ordinary Grid frames differed in geometry.
+At `5276548cd`, all 161 rectangles across 22 gap-decoration pages
+already matched. Every one of their 30 frames differed, with 18,319
+changed pixels in total. These cases include transparent spanning
+items so a painted-through rule stays visible to the comparison.
+
+The comparison at 320 × 200 and DPR 1 distinguishes the inputs supplied
+by the host from the ordinary author CSS path.
+
+| Input | Pages | Matching rectangles | Matching RGBA frames |
+|---|---:|---:|---:|
+| Grid Lanes with experimental values supplied, ordinary rule declarations | 215 | 1,619 / 1,619 | 347 / 347 |
+| Grid Lanes with a computed auto-repeat rule supplied as well | 1 | 11 / 11 | 1 / 1 |
+| Ordinary Grid | 25 | 199 / 199 | 54 / 54 |
+| Flex including reversed lines and reversed items | 4 | 36 / 36 | 4 / 4 |
+| Same auto-repeat example with only experimental Grid Lanes values supplied | 1 | 11 / 11 | 0 / 1 |
+
+Both runs of the auto-repeat example use the same HTML.
+The first supplies the computed data for
+`row-rule: repeat(auto, 2px solid blue), 4px solid black`. The second
+leaves that declaration to the Style parser. It rejects `repeat()`
+for rule lists, as covered by the existing
+[row rule tests](../../../crates/style/style/tests/row_rule.rs).
+The earlier solid rule remains in effect and 812 pixels differ.
+Playwright is only used to drive the external reference browser.
+The Rust tests use the Page and its compositor directly.
+
+At `f60e2595d`, 49 of the 51 then-new Grid Lanes frames and two of
+the 21 then-new ordinary Grid frames differed in geometry.
 
 For example, an absolutely positioned child with zero insets spanning
 the second column of a 32 px, 48 px, 22 px grid used to fill the 164 px
@@ -493,6 +545,9 @@ bounded opening. In the row example, changing one child from 22 px to
 47 px and then to 8 px produced widths of 74 px, 106 px and 55 px.
 Baseline cases switch between the first and last lines of a child
 and move a child out of a packed span after a resize.
+Gap cases sample the painted output of transparent items. They check
+the break under a spanning item, a cross rule inside a dense opening,
+the first color in a new lane, an empty neighbor and the overflow clip.
 An independent recursive reference search also agreed with the
 iterative search on 100,000 generated intersections. For 46,700
 placements, the check verified that remaining intervals stayed ordered
@@ -508,8 +563,8 @@ and pixels using `Page.captureScreenshot`.
 
 The native Layout client exported the same 13 methods in five builds.
 With Block, Inline and painting selected, adding Grid Lanes increased
-the stripped shared library by 468,416 bytes. With the default engines
-including Grid the increase was 198,784 bytes. These measurements use
+the stripped shared library by 529,984 bytes. With the default engines
+including Grid the increase was 242,624 bytes. These measurements use
 Linux dev dependencies and cover the client library alone.
 
 ### Text drawings and partial raster

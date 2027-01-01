@@ -3,6 +3,7 @@ use grid_tracks::contributions::{
     GetSynthesizedLogicalBaseline, LayoutGridItemForMeasure, NeedsAdditionalLayoutPass,
 };
 use grid_tracks::baselines::{ComputeBaselineOffset, GridBaselineAccumulator};
+use grid_tracks::gaps::{BuildGridTrackGapData, GridTrackGapData, GridTrackGapType};
 use grid_tracks::track_style::{CalculateAutomaticRepetitions, ComputeAvailableSizes};
 use crate::gaps::GapSegmentStateAggregator;
 use crate::geometry::{GridLayoutData, GridLayoutSubtree, GridLayoutTree};

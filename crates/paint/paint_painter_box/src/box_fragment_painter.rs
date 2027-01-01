@@ -1285,7 +1285,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 let scrolls_overflow =
                     fragment.ViewHasScrollContainer() && fragment.ViewScrollsOverflow();
                 if paints_contents || scrolls_overflow {
-                    let _contents_properties =
+                    let contents_properties =
                         crate::scoped_paint_state::ScopedBoxContentsPaintState::new(
                             paint_info, self.node,
                         );
@@ -1295,14 +1295,30 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                         self.RecordScrollingContentsHitTestData(paint_info);
                     }
                     if decoration_data.ShouldPaintGapDecorations() {
-                        self.PaintGapRules(phase);
+                        self.PaintGapRules(phase, Some(contents_properties.PaintOffset()));
                     }
                     if scrolls_overflow {
                         self.PaintColumnRules(phase);
                     }
                 } else {
                     if decoration_data.ShouldPaintGapDecorations() {
-                        self.PaintGapRules(phase);
+                        // Blink box_fragment_painter.cc:1589-1606. Hidden
+                        // overflow clips the rules even when the background
+                        // needs no scrolling contents paint state.
+                        // At scroll offset zero there can be a contents
+                        // clip without a local ScrollTranslation node.
+                        let contents = fragment
+                            .GetLayoutObject()
+                            .is_some_and(|object| object.IsScrollContainer())
+                            .then(|| {
+                                crate::scoped_paint_state::ScopedBoxContentsPaintState::new(
+                                    paint_info, self.node,
+                                )
+                            });
+                        self.PaintGapRules(
+                            phase,
+                            contents.as_ref().map(|state| state.PaintOffset()),
+                        );
                     }
                     self.PaintColumnRules(phase);
                 }
@@ -1688,7 +1704,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
     // box_fragment_painter.cc:1571-1641. Layout resolves intersection pairs,
     // insets, writing mode and rule-overlap ordering; Paint owns snapping,
     // culling, dark-mode color adjustment and display-item recording.
-    fn PaintGapRules(&self, phase: PaintPhase) {
+    fn PaintGapRules(&self, phase: PaintPhase, contents_offset: Option<Offset>) {
         let fragment = self
             .node
             .Fragment()
@@ -1703,16 +1719,22 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         ) {
             return;
         }
+        let visual_rect = if contents_offset.is_some() && fragment.ViewHasScrollContainer() {
+            ScrollingBackgroundVisualRect(self.node, self.fragment_data)
+        } else {
+            DecorationVisualRectFor(self.node, self.fragment_data)
+        };
         let _drawing = DrawingRecorder::new(
             self.context,
             self.node,
             DisplayItemIdType::kColumnRules,
-            DecorationVisualRectFor(self.node, self.fragment_data),
+            visual_rect,
         );
+        let offset = contents_offset.unwrap_or_else(|| self.PaintOffset());
         for rule in &gap_rules.rules {
             let rect = self.PixelSnappedRect(&PaintRect {
-                x: self.PaintOffset().x + rule.offset.x,
-                y: self.PaintOffset().y + rule.offset.y,
+                x: offset.x + rule.offset.x,
+                y: offset.y + rule.offset.y,
                 width: rule.size.width,
                 height: rule.size.height,
             });
@@ -7786,7 +7808,7 @@ mod background_attachment_tests {
         context.borrow_mut().BindPainterRegistry(crate::TestPainters());
 
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context)
-            .PaintGapRules(PaintPhase::kSelfBlockBackgroundOnly);
+            .PaintGapRules(PaintPhase::kSelfBlockBackgroundOnly, None);
         drop(context);
 
         let rules = recording
@@ -7889,7 +7911,7 @@ mod background_attachment_tests {
         context.borrow_mut().BindPainterRegistry(crate::TestPainters());
 
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context)
-            .PaintGapRules(PaintPhase::kSelfBlockBackgroundOnly);
+            .PaintGapRules(PaintPhase::kSelfBlockBackgroundOnly, None);
         drop(context);
 
         let fills = recording
@@ -7968,7 +7990,7 @@ mod background_attachment_tests {
         context.borrow_mut().BindPainterRegistry(crate::TestPainters());
 
         BoxFragmentPainter::new(crate::paint_object::PaintObject::Fixture(&node), &context)
-            .PaintGapRules(PaintPhase::kSelfBlockBackgroundOnly);
+            .PaintGapRules(PaintPhase::kSelfBlockBackgroundOnly, None);
         drop(context);
 
         assert_eq!(recording.items.len(), 4);

@@ -82,7 +82,7 @@ pub(super) fn Apply(
     items: &GridItems,
     tracks: &GridLayoutTrackCollection,
     extent: LayoutUnit,
-) {
+) -> Option<LayoutUnit> {
     let columns = tracks.Direction() == kForColumns;
     let reverse = base.Style().IsReverseGridLanesFillDirection();
     let content = if columns {
@@ -90,7 +90,8 @@ pub(super) fn Apply(
     } else {
         base.Style().JustifyContent()
     };
-    if *content != ComputedStyleInitialValues::InitialAlignContent() {
+    // An explicit zero translation still bounds rules to the aligned stack.
+    let translation = if *content != ComputedStyleInitialValues::InitialAlignContent() {
         let delta = ContentOffset(
             content,
             extent - positions.Size(),
@@ -99,9 +100,12 @@ pub(super) fn Apply(
         );
         base.container_builder_
             .MoveChildrenInDirection(delta, columns, None);
-    }
+        Some(delta)
+    } else {
+        None
+    };
     if !items.HasStackingAxisAlignment() {
-        return;
+        return translation;
     }
     let normal =
         StyleSelfAlignmentData::new_nonlegacy(ItemPosition::kNormal, OverflowAlignment::kDefault);
@@ -165,4 +169,5 @@ pub(super) fn Apply(
             base.container_builder_.SetChildOffset(index, offset);
         }
     }
+    translation
 }

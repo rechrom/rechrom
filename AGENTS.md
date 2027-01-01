@@ -1001,6 +1001,13 @@ internal.
   item on the final tracks to collect baselines. Retain the assigned spans
   and start with fresh running positions for final placement. Only the
   final pass adds children to the container fragment.
+  Grid and Grid Lanes share the centers of gaps between non-collapsed
+  tracks in `grid_tracks`. For Grid Lanes with visible rules, record
+  final in-flow spans and forward starts only in Layout. Publish gap
+  geometry on the fragment after stacking-axis alignment. Use the
+  fragment's intersection walker to identify segments blocked by spanners.
+  Cross-gap value lists restart per lane. Flex keeps one list across
+  lines. Paint applies the scrolling contents clip to gap rules.
   Grid and Grid Lanes resolve positioned edges in `grid_tracks` against
   existing tracks only. Grid Lanes retains its final track geometry,
   repetition count and implicit start offset in the layout result.

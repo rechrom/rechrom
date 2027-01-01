@@ -1226,6 +1226,12 @@ position and for the containing block used by insets and percentages.
 Custom engines with their own track geometry implement
 `IGridLanesLayoutEngine::AdjustAnchorContainingBlock`. Its default keeps
 the supplied padding box.
+For visible gap rules, [Grid Lanes](grid_lanes_layout/src/gaps.rs) uses
+the same [track centers](grid_tracks/src/gaps.rs) as Grid. On the
+stacking axis it finds each gutter from the start of the next item
+in that lane. A child that spans neighboring lanes interrupts the rule
+between them. The fragment retains the geometry for painting. Its
+cross-gap color, style and width lists start over for each lane.
 The experimental display value still requires a computed style supplied by the host. The
 [browser tests](../browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
 exercise the selection and the default exposure guard. See the

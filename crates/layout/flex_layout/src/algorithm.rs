@@ -33,7 +33,7 @@ use layout_base::internal::fragmentation_utils::{
     IsBreakInside, IsBreakableAtStartOfResumedContainer, IsEarlyBreakTarget, IsForcedBreakValue,
     JoinFragmentainerBreakValues, SetupSpaceBuilderForFragmentationFromBuilder,
 };
-use layout_base::internal::gap::gap_geometry::FlexGapPlacementReversal;
+use layout_base::internal::gap::gap_geometry::GapPlacementReversal;
 use layout_base::internal::layout_algorithm::{
     LayoutAlgorithm, LayoutAlgorithmParams, RelayoutAlgorithm, RelayoutType,
 };
@@ -350,7 +350,7 @@ impl FlexLayoutAlgorithm {
         }
         let mut gap_accumulator = if self.Style().HasGapRule() && !flex_lines.is_empty() {
             let placement_reversal = if self.is_wrap_reverse_ || self.is_reverse_direction_ {
-                Some(FlexGapPlacementReversal::new(
+                Some(GapPlacementReversal::new(
                     self.is_wrap_reverse_,
                     self.is_reverse_direction_,
                 ))

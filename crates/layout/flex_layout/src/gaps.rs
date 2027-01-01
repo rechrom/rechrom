@@ -4,7 +4,7 @@ use foundation::{kNotFound, LayoutUnit, MakeGarbageCollected, Persistent, WtfSiz
 use layout_base::box_fragment_builder::BoxFragmentBuilder;
 use layout_base::internal::gap::cross_gap::EdgeIntersectionState;
 use layout_base::internal::gap::gap_geometry::{
-    ContainerType, FlexGapPlacementReversal, GapGeometry,
+    ContainerType, GapPlacementReversal, GapGeometry,
 };
 use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_style::style::grid_enums::GridTrackSizingDirection;
@@ -66,7 +66,7 @@ impl FlexGapAccumulator {
         is_column: bool,
         border_scrollbar_padding_block_start: LayoutUnit,
         border_scrollbar_padding_inline_start: LayoutUnit,
-        placement_reversal: Option<FlexGapPlacementReversal>,
+        placement_reversal: Option<GapPlacementReversal>,
     ) -> Self {
         let mut gap_geometry = RootedGapGeometry::new();
         gap_geometry.ReserveCrossGaps(num_flex_items);
@@ -75,7 +75,7 @@ impl FlexGapAccumulator {
         }
         gap_geometry.ResizeFlexCrossGapSizes(num_lines);
         if let Some(reversal) = placement_reversal {
-            gap_geometry.SetFlexGapPlacementReversal(reversal);
+            gap_geometry.SetGapPlacementReversal(reversal);
         }
         let row_gap_break_token_data = if is_column {
             vec![

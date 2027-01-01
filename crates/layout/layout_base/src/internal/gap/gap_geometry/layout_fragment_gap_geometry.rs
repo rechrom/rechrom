@@ -348,17 +348,17 @@ pub enum ContainerType {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FlexGapPlacementReversal {
-    pub reverse_lines: bool,
-    pub reverse_items_in_line: bool,
+pub struct GapPlacementReversal {
+    pub reverse_main_assignment_order: bool,
+    pub reverse_within_owner: bool,
 }
 
-impl FlexGapPlacementReversal {
-    pub fn new(reverse_lines: bool, reverse_items_in_line: bool) -> Self {
-        assert!(reverse_lines || reverse_items_in_line);
+impl GapPlacementReversal {
+    pub fn new(reverse_main_assignment_order: bool, reverse_within_owner: bool) -> Self {
+        assert!(reverse_main_assignment_order || reverse_within_owner);
         Self {
-            reverse_lines,
-            reverse_items_in_line,
+            reverse_main_assignment_order,
+            reverse_within_owner,
         }
     }
 }
@@ -388,7 +388,7 @@ pub struct GapGeometry {
     main_gaps_: MainGaps,
     cross_gaps_: CrossGaps,
     flex_cross_gap_sizes_: Option<Vector<LayoutUnit>>,
-    flex_gap_placement_reversal_: Option<FlexGapPlacementReversal>,
+    gap_placement_reversal_: Option<GapPlacementReversal>,
     content_inline_start_: LayoutUnit,
     content_inline_end_: LayoutUnit,
     content_block_start_: LayoutUnit,
@@ -406,7 +406,7 @@ impl GapGeometry {
             main_gaps_: MainGaps::default(),
             cross_gaps_: CrossGaps::default(),
             flex_cross_gap_sizes_: None,
-            flex_gap_placement_reversal_: None,
+            gap_placement_reversal_: None,
             content_inline_start_: LayoutUnit::default(),
             content_inline_end_: LayoutUnit::default(),
             content_block_start_: LayoutUnit::default(),
@@ -429,7 +429,7 @@ impl GapGeometry {
             main_gaps_: new_main_gaps,
             cross_gaps_: other.cross_gaps_.clone(),
             flex_cross_gap_sizes_: other.flex_cross_gap_sizes_.clone(),
-            flex_gap_placement_reversal_: other.flex_gap_placement_reversal_,
+            gap_placement_reversal_: other.gap_placement_reversal_,
             content_inline_start_: other.content_inline_start_,
             content_inline_end_: other.content_inline_end_,
             content_block_start_: new_content_block_start,
@@ -449,7 +449,7 @@ impl GapGeometry {
             && self.main_gaps_ == other.main_gaps_
             && self.cross_gaps_ == other.cross_gaps_
             && self.flex_cross_gap_sizes_ == other.flex_cross_gap_sizes_
-            && self.flex_gap_placement_reversal_ == other.flex_gap_placement_reversal_
+            && self.gap_placement_reversal_ == other.gap_placement_reversal_
             && self.content_inline_start_ == other.content_inline_start_
             && self.content_inline_end_ == other.content_inline_end_
             && self.content_block_start_ == other.content_block_start_
@@ -773,19 +773,22 @@ impl GapGeometry {
         sizes[index as usize] = size;
     }
 
-    pub fn SetFlexGapPlacementReversal(&mut self, reversal: FlexGapPlacementReversal) {
-        self.flex_gap_placement_reversal_ = Some(reversal);
+    pub fn SetGapPlacementReversal(&mut self, reversal: GapPlacementReversal) {
+        self.gap_placement_reversal_ = Some(reversal);
     }
 
-    pub fn HasNonIdentityDecorationOrder(&self, track_direction: GridTrackSizingDirection) -> bool {
-        let Some(reversal) = self.flex_gap_placement_reversal_ else {
-            return false;
-        };
-        !self.IsMainDirection(track_direction) || reversal.reverse_lines
+    // Chromium 156 core/layout/gap/gap_geometry.cc:164-275. Grid Lanes
+    // restarts its cross-gap value lists in each lane, even in forward order.
+    pub fn NeedsDecorationValueAssignmentMapping(&self, direction: GridTrackSizingDirection) -> bool {
+        if self.container_type_ == ContainerType::kGridLanes && !self.IsMainDirection(direction) {
+            return true;
+        }
+        self.gap_placement_reversal_.is_some_and(|reversal| {
+            !self.IsMainDirection(direction) || reversal.reverse_main_assignment_order
+        })
     }
 
-    fn GetFlexLineCrossGapStartAndCount(&self, owning_main_gap_index: u32) -> (u32, u32) {
-        assert!(self.flex_gap_placement_reversal_.is_some());
+    fn CrossGapRangeForOwner(&self, owning_main_gap_index: u32) -> (u32, u32) {
         if self.main_gaps_.is_empty() {
             assert_eq!(owning_main_gap_index, 0);
             assert!(!self.cross_gaps_.is_empty());
@@ -808,37 +811,36 @@ impl GapGeometry {
         )
     }
 
-    pub fn DecorationIndexForGap(
+    // Return both the assigned index and the number of slots available
+    // to auto-repeat. Flex uses a single value sequence across all lines.
+    pub fn DecorationValueAssignmentForGap(
         &self,
-        track_direction: GridTrackSizingDirection,
-        geometric_index: u32,
-        owning_main_gap_index: Option<u32>,
-        total_gap_count: u32,
-    ) -> u32 {
-        assert!(self.HasNonIdentityDecorationOrder(track_direction));
-        assert!(geometric_index < total_gap_count);
-        if self.IsMainDirection(track_direction) {
-            return total_gap_count - 1 - geometric_index;
+        direction: GridTrackSizingDirection,
+        index: u32,
+        owner: Option<u32>,
+        count: u32,
+    ) -> (u32, u32) {
+        debug_assert!(self.NeedsDecorationValueAssignmentMapping(direction));
+        assert!(index < count);
+        if self.IsMainDirection(direction) {
+            return (count - 1 - index, count);
         }
-        let owner = owning_main_gap_index.expect("cross gap has no owning main gap");
-        let (line_start, line_gap_count) = self.GetFlexLineCrossGapStartAndCount(owner);
-        assert!(geometric_index >= line_start);
-        let geometric_index_in_line = geometric_index - line_start;
-        assert!(geometric_index_in_line < line_gap_count);
-        let mut placement_index_in_line = geometric_index_in_line;
-        let reversal = self.flex_gap_placement_reversal_.unwrap();
-        if reversal.reverse_items_in_line {
-            assert!(placement_index_in_line <= line_gap_count - 1);
-            placement_index_in_line = line_gap_count - 1 - placement_index_in_line;
+        let (start, length) = self.CrossGapRangeForOwner(owner.expect("missing cross gap owner"));
+        assert!(start <= index && index - start < length && length <= count - start);
+        let mut local = index - start;
+        let reversal = self.gap_placement_reversal_;
+        if reversal.is_some_and(|r| r.reverse_within_owner) {
+            local = length - 1 - local;
         }
-        assert!(line_start <= total_gap_count);
-        assert!(line_gap_count <= total_gap_count - line_start);
-        let line_start_in_placement_order = if reversal.reverse_lines {
-            total_gap_count - line_start - line_gap_count
+        if self.container_type_ == ContainerType::kGridLanes {
+            return (local, length);
+        }
+        let offset = if reversal.is_some_and(|r| r.reverse_main_assignment_order) {
+            count - start - length
         } else {
-            line_start
+            start
         };
-        line_start_in_placement_order + placement_index_in_line
+        (offset + local, count)
     }
 
     pub fn InitPaintState(&self) {

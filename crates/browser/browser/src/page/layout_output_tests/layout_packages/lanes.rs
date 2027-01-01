@@ -308,6 +308,84 @@ fn dense_page(context: &crate::BrowserContext, source: &str) -> Page {
     page
 }
 
+fn paint_dense_lanes(context: &crate::BrowserContext, source: &str) -> Vec<u32> {
+    let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+        grid: None,
+        grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
+        ..Default::default()
+    });
+    let mut rendering = PageRendering::default_in(
+        &context.memory_allocator,
+        context.options.fonts.render,
+        None,
+    );
+    rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+    let mut page = Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap();
+    // Supply the experimental display before the first paint artifact
+    // is recorded. ParseDocumentSource would already have painted it.
+    page.ParseDocument(source, 16 * 1024, 4096).unwrap();
+    enable_grid_lanes(&mut page, |builder| {
+        builder.SetGridLanesPack(style_values::EGridLanesPack::kDense);
+    });
+    page.Lifecycle().UpdateFrameIfNeeded().unwrap();
+    let mut pixels = vec![0; 320 * 200];
+    page.PaintInto(
+        320,
+        200,
+        1.,
+        &mut pixels,
+        crate::page::PixelFormat::Rgba8888,
+        320,
+    )
+    .unwrap();
+    pixels
+}
+
+#[test]
+fn grid_lanes_gap_rules_follow_dense_items_and_stop_at_a_transparent_spanner() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let pixels = paint_dense_lanes(
+            &context,
+            r#"<!doctype html><style>body{margin:0}#lanes{background:white;
+            grid-template-columns:30px 30px;gap:4px;column-rule:4px solid red;
+            row-rule:4px solid blue}</style><div id="lanes">
+            <div style="height:48px;grid-column:1"></div>
+            <div style="height:20px;grid-column:1/3"></div>
+            <div style="height:12px"></div><div style="height:18px"></div></div>"#,
+        );
+        let pixel = |x: usize, y: usize| pixels[y * 320 + x].to_ne_bytes();
+        assert_eq!(pixel(31, 6), [255, 0, 0, 255]);
+        assert_eq!(pixel(48, 14), [0, 0, 255, 255]);
+        assert_eq!(pixel(15, 14), [255; 4]);
+        assert_eq!(pixel(15, 50), [0, 0, 255, 255]);
+        assert_eq!(pixel(31, 60), [255; 4]);
+    });
+}
+
+#[test]
+fn grid_lanes_rule_lists_restart_per_lane_and_respect_visibility_and_overflow() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let pixels = paint_dense_lanes(
+            &context,
+            r#"<!doctype html><style>body{margin:0;background:white}
+            #lanes{grid-template-columns:repeat(3,30px);gap:4px;
+            column-rule:4px solid red;column-rule-visibility-items:between;
+            row-rule:4px solid blue,4px solid black;height:26px;overflow:hidden}
+            #lanes>div{height:12px}</style><div id="lanes">
+            <div style="grid-column:1"></div><div style="grid-column:2"></div>
+            <div style="grid-column:1"></div><div style="grid-column:2"></div></div>"#,
+        );
+        let pixel = |x: usize, y: usize| pixels[y * 320 + x].to_ne_bytes();
+        assert_eq!(pixel(15, 14), [0, 0, 255, 255]);
+        assert_eq!(pixel(48, 14), [0, 0, 255, 255]);
+        assert_eq!(pixel(31, 6), [255, 0, 0, 255]);
+        assert_eq!(pixel(65, 6), [255; 4]);
+        assert_eq!(pixel(31, 27), [255; 4]);
+    });
+}
+
 #[test]
 fn grid_lanes_dense_intersects_openings_and_keeps_the_upper_remainder() {
     crate::test_thread::run(|| {

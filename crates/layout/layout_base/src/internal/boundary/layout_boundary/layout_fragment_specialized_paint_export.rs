@@ -476,20 +476,17 @@ fn ExportGapRuleDirection(
     let all_single = rule_widths.HasSingleValue()
         && rule_styles.HasSingleValue()
         && rule_colors.HasSingleValue();
-    let reversed =
-        gap_count > 1 && !all_single && geometry.HasNonIdentityDecorationOrder(direction);
-    let width_accessor =
-        reversed.then(|| GapDataListValueAccessor::new(rule_widths.GetGapDataList(), gap_count));
-    let style_accessor =
-        reversed.then(|| GapDataListValueAccessor::new(rule_styles.GetGapDataList(), gap_count));
-    let color_accessor =
-        reversed.then(|| GapDataListValueAccessor::new(rule_colors.GetGapDataList(), gap_count));
-    let mut width_iterator = (!reversed)
-        .then(|| GapDataListIterator::new(rule_widths.GetGapDataList(), total_gap_count));
-    let mut style_iterator = (!reversed)
-        .then(|| GapDataListIterator::new(rule_styles.GetGapDataList(), total_gap_count));
-    let mut color_iterator = (!reversed)
-        .then(|| GapDataListIterator::new(rule_colors.GetGapDataList(), total_gap_count));
+    let mapped =
+        gap_count > 1 && !all_single && geometry.NeedsDecorationValueAssignmentMapping(direction);
+    let mut iterators = (!mapped).then(|| {
+        (
+            GapDataListIterator::new(rule_widths.GetGapDataList(), total_gap_count),
+            GapDataListIterator::new(rule_styles.GetGapDataList(), total_gap_count),
+            GapDataListIterator::new(rule_colors.GetGapDataList(), total_gap_count),
+        )
+    });
+    let mut accessors = None;
+    let mut slots = 0;
 
     let converter = WritingModeConverter::new(style.GetWritingDirection(), box_fragment.Size());
     let physical_sides = foundation::PhysicalToLogical::new(
@@ -533,43 +530,30 @@ fn ExportGapRuleDirection(
         } else {
             gap_index
         };
-        let decoration_index = if reversed {
-            geometry.DecorationIndexForGap(direction, gap_index, owner, gap_count)
-        } else {
-            gap_index
-        };
-        let width_value = if let Some(accessor) = &width_accessor {
-            accessor.ValueAt(decoration_index)
-        } else {
+        let (width_value, style_value, color_value) = if let Some((widths, styles, colors)) =
+            &mut iterators
+        {
             if has_row_gap_fragmentation {
-                width_iterator
-                    .as_mut()
-                    .unwrap()
-                    .AdvanceUpTo(geometric_gap_index);
+                widths.AdvanceUpTo(geometric_gap_index);
+                styles.AdvanceUpTo(geometric_gap_index);
+                colors.AdvanceUpTo(geometric_gap_index);
             }
-            width_iterator.as_mut().unwrap().Next()
-        };
-        let style_value = if let Some(accessor) = &style_accessor {
-            accessor.ValueAt(decoration_index)
+            (widths.Next(), styles.Next(), colors.Next())
         } else {
-            if has_row_gap_fragmentation {
-                style_iterator
-                    .as_mut()
-                    .unwrap()
-                    .AdvanceUpTo(geometric_gap_index);
+            let (index, count) =
+                geometry.DecorationValueAssignmentForGap(direction, gap_index, owner, gap_count);
+            // Auto-repeat sizes can change between lanes. Reuse the three
+            // accessors while their slot count stays the same.
+            if count != slots {
+                slots = count;
+                accessors = Some((
+                    GapDataListValueAccessor::new(rule_widths.GetGapDataList(), count),
+                    GapDataListValueAccessor::new(rule_styles.GetGapDataList(), count),
+                    GapDataListValueAccessor::new(rule_colors.GetGapDataList(), count),
+                ));
             }
-            style_iterator.as_mut().unwrap().Next()
-        };
-        let color_value = if let Some(accessor) = &color_accessor {
-            accessor.ValueAt(decoration_index)
-        } else {
-            if has_row_gap_fragmentation {
-                color_iterator
-                    .as_mut()
-                    .unwrap()
-                    .AdvanceUpTo(geometric_gap_index);
-            }
-            color_iterator.as_mut().unwrap().Next()
+            let (widths, styles, colors) = accessors.as_ref().unwrap();
+            (widths.ValueAt(index), styles.ValueAt(index), colors.ValueAt(index))
         };
         let line_style = layout_style_paint::style_paint_values::BorderStyle(
             StyleComputedStyle::CollapsedBorderStyle(style_value),

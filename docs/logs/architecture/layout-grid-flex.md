@@ -30,9 +30,13 @@ The [single-axis algorithm](layout-optional.md#grid-lanes-track-sizing-and-place
 shares the line resolver, item and group data, intrinsic minimum rules
 and track machinery with Grid. Each sizing callback borrows the current
 track geometry to apply the limits of the candidate span. Both engines
-expand repeated sets through `GridLayoutTrackCollection`. Grid uses
-these positions for its gap geometry. Grid Lanes uses them to check
+expand repeated sets through `GridLayoutTrackCollection` and share the
+[gap centers](../../../crates/layout/grid_tracks/src/gaps.rs) between
+non-collapsed tracks. Grid Lanes also uses expanded positions to check
 the size of a candidate span during dense packing.
+Flex and Grid Lanes both map painted gap indices to placement order.
+Flex uses one sequence across all lines. Grid Lanes restarts the
+stacking-axis sequence in each lane.
 
 Both algorithms use [track baselines](../../../crates/layout/grid_tracks/src/baselines.rs)
 for the sharing group, margins, synthesized baseline fallback and final

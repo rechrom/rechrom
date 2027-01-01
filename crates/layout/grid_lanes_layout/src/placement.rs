@@ -14,7 +14,7 @@ pub(super) struct RunningPositions {
     cursor: usize,
     reverse: bool,
     tolerance: LayoutUnit,
-    gap: LayoutUnit,
+    pub(super) gap: LayoutUnit,
     openings: Option<Openings>,
 }
 
