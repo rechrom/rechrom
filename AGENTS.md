@@ -913,6 +913,10 @@ internal.
   intersection services. Published geometry and live queries consult the
   same instances. `intersection_geometry` computes observer geometry
   from the current tree and borrows the observation's rectangle cache.
+  For an implicit root in an embedded document, LocalFrame lends each
+  ancestor's LayoutOutput under its document lease. The intersection
+  engine clips through the frame owners and projects the result back
+  into the target document.
   Query services have no slot in `LayoutAlgorithmSet`.
 - Algorithm packages stay separate crates. Most register their slots
   through one function taking the mutable registry. `LayoutOptions.block`

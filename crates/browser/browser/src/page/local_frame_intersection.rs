@@ -1,7 +1,8 @@
 //! Native Document/Element bindings for the original IntersectionObserver
 //! owners. Geometry is calculated by LayoutNG's resident source translation;
 //! delivery stays after released-borrow local-root lifecycle completion.
-use super::local_frame::FrameTree;
+use super::local_frame::{FrameTree, LocalFrame};
+use layout::result::{LayoutOutput, NativeIntersectionFrames, NativeIntersectionRoot};
 use super::*;
 use dom::{frame_owner_loading::FrameOwnerLoadError};
 use intersection_observer::*;
@@ -75,6 +76,42 @@ impl IntersectionObserverEnvironment for FrameIntersectionEnvironment {
         }
     }
 }
+impl LocalFrame {
+    pub(super) fn ImplicitIntersectionRoot(&self) -> Option<NativeIntersectionRoot<'_>> {
+        (!self.IsLocalRoot()).then_some(NativeIntersectionRoot::ImplicitFrame(self))
+    }
+}
+
+impl NativeIntersectionFrames for LocalFrame {
+    fn VisitAncestors(
+        &self,
+        visit: &mut dyn FnMut(LayoutOutput<'_>, u64, bool) -> bool,
+    ) -> bool {
+        let Some(domain) = self.Tree() else {
+            return false;
+        };
+        let mut id = self.state.Identity();
+        while id != domain.root {
+            let Some(frame) = domain.Frame(id) else {
+                return false;
+            };
+            let Some(owner) = frame.state.Owner() else {
+                return false;
+            };
+            id = frame.parent;
+            let visited = domain.WithLayout(id, |layout| {
+                layout.Query().Output().is_some_and(|output| {
+                    visit(output, owner.Id(), id == domain.root)
+                })
+            });
+            if visited != Some(true) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 struct FrameIntersectionTarget {
     document: Weak<dyn document::engine::IDocumentEngine>,
     domain: Weak<FrameTree>,
@@ -139,11 +176,10 @@ impl IntersectionObserverTarget for FrameIntersectionTarget {
         let result = self.ComputeNativeGeometry(root, params, flags, root_geometry, cache);
         match result {
             // An observation's geometry over a mechanism this translation
-            // does not provide yet (cross-frame implicit roots, SVG
-            // replaced-content transforms, visibility hit tests) is an
-            // uncomputed, non-intersecting geometry for that observation,
-            // never a Page failure: Chromium's IntersectionGeometry cannot
-            // fail, for script and internal (lazy frame) observers alike.
+            // does not provide yet (SVG replaced-content transforms,
+            // visibility hit tests) yields an uncomputed, non-intersecting
+            // entry. Chromium's IntersectionGeometry cannot fail the Page
+            // for either script or internal observers.
             Err(required) => {
                 browser_tracing::instant_with_text(
                     "lifecycle",
@@ -179,22 +215,23 @@ impl FrameIntersectionTarget {
             cache.valid = false;
             return Ok(Default::default());
         }
+        let Some(frame) = domain.FrameOrMain(self.frame) else {
+            cache.valid = false;
+            return Ok(Default::default());
+        };
         let root = match root {
             None => {
-                if self.frame != domain.root {
-                    return Err(RequiredIntersectionMechanism::CrossFrameGeometry);
-                }
                 flags |= geometry_flags::ROOT_IMPLICIT;
-                None
+                frame.ImplicitIntersectionRoot()
             }
             Some(root) => {
                 if root.DocumentIdentity() != doc.RootHandle().Identity() {
                     return Err(RequiredIntersectionMechanism::CrossFrameGeometry);
                 }
                 Some(if root.IsDocumentRoot() {
-                    layout::result::NativeIntersectionRoot::Document
+                    NativeIntersectionRoot::Document
                 } else {
-                    layout::result::NativeIntersectionRoot::Element(root.NodeId())
+                    NativeIntersectionRoot::Element(root.NodeId())
                 })
             }
         };
@@ -434,6 +471,21 @@ impl FrameTree {
             }
         }
     }
+    // LocalFrameView::GetIntersectionObservationFlags, local_frame_view.cc:4850-4862.
+    // The target's origin controls implicit root bounds and observer margins.
+    fn IntersectionObservationFlags(&self, frame: u64, doc: &dom::Document) -> u32 {
+        let mut flags = compute_flags::IMPLICIT_ROOT_NEEDS_UPDATE
+            | compute_flags::EXPLICIT_ROOT_NEEDS_UPDATE;
+        if frame == self.root || self.Document(self.root).is_some_and(|root| {
+            doc.SecurityContext().Origin().CanAccess(
+                root.borrow().GetDocument().SecurityContext().Origin(),
+            )
+        }) {
+            flags |= compute_flags::REPORT_IMPLICIT_ROOT_BOUNDS;
+        }
+        flags
+    }
+
     pub(super) fn UpdateIntersections(&self) -> io::Result<()> {
         let mut frames = VecDeque::from([self.root]);
         let mut controllers = Vec::new();
@@ -455,20 +507,17 @@ impl FrameTree {
                 continue;
             }
             if let Some(controller) = doc.IntersectionController(doc.RootHandle()) {
-                controllers.push(controller);
+                controllers.push((controller, self.IntersectionObservationFlags(frame, doc)));
             }
         }
         self.intersection_deadline.set(None);
-        for controller in &controllers {
+        for (controller, flags) in &controllers {
             controller.UpdateIntersectionObserverStatus();
             let mut context =
                 ComputeIntersectionsContext::new(controller.Environment().MonotonicTime());
             controller
                 .ComputeIntersections(
-                    compute_flags::IMPLICIT_ROOT_NEEDS_UPDATE
-                        | compute_flags::EXPLICIT_ROOT_NEEDS_UPDATE
-                        | compute_flags::REPORT_IMPLICIT_ROOT_BOUNDS
-                        | compute_flags::UPDATE_TRACKING,
+                    *flags | compute_flags::UPDATE_TRACKING,
                     [0.0; 2],
                     &mut context,
                 )
@@ -476,7 +525,7 @@ impl FrameTree {
                     io::Error::other(format!("native intersection geometry required: {error:?}"))
                 })?;
         }
-        for controller in controllers {
+        for (controller, _) in controllers {
             controller.DeliverNotifications(DeliveryBehavior::PostLifecycle);
         }
         if !self.intersection_tasks.borrow().is_empty() {
@@ -548,19 +597,17 @@ impl FrameTree {
             let dom = doc.engines.document.borrow();
             let document = dom.GetDocument();
             if let Some(controller) = document.IntersectionController(document.RootHandle()) {
-                controllers.push(controller);
+                let flags = self.IntersectionObservationFlags(*frame, document);
+                controllers.push((controller, flags));
             }
         }
-        for controller in &controllers {
+        for (controller, flags) in &controllers {
             let mut context =
                 ComputeIntersectionsContext::new(controller.Environment().MonotonicTime());
             // GetIntersectionObservationFlags(0) | kPostLayoutDeliveryOnly.
             controller
                 .ComputeIntersections(
-                    compute_flags::IMPLICIT_ROOT_NEEDS_UPDATE
-                        | compute_flags::EXPLICIT_ROOT_NEEDS_UPDATE
-                        | compute_flags::REPORT_IMPLICIT_ROOT_BOUNDS
-                        | compute_flags::POST_LAYOUT_ONLY,
+                    *flags | compute_flags::POST_LAYOUT_ONLY,
                     [0.0; 2],
                     &mut context,
                 )
@@ -568,7 +615,7 @@ impl FrameTree {
                     io::Error::other(format!("native intersection geometry required: {error:?}"))
                 })?;
         }
-        for controller in &controllers {
+        for (controller, _) in &controllers {
             controller.DeliverNotifications(DeliveryBehavior::PostLayout);
         }
         let mut needs_more_lifecycle_steps = false;

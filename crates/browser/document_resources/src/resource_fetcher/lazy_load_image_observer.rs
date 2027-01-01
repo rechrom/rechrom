@@ -36,7 +36,6 @@ type ResolveTarget = dyn Fn(dom::Node) -> Option<Rc<dyn IntersectionObserverTarg
 struct ImageObserverClient {
     fetcher: Weak<DocumentResourceFetcher>,
     connection: WebEffectiveConnectionType,
-    document_root: Option<dom::Node>,
     target: Rc<ResolveTarget>,
 }
 
@@ -58,13 +57,11 @@ impl DocumentResourceFetcher {
     pub fn BindLazyImageObserver(
         self: &Rc<Self>,
         connection: WebEffectiveConnectionType,
-        document_root: Option<dom::Node>,
         target: Rc<ResolveTarget>,
     ) {
         let client = ImageObserverClient {
             fetcher: Rc::downgrade(self),
             connection,
-            document_root,
             target,
         };
         assert!(self.LazyLoadImageObserver().client.set(client).is_ok());
@@ -94,19 +91,10 @@ impl LazyLoadImageObserver {
             let Some(controller) = target.Controller() else {
                 return;
             };
-            let root = match client.document_root {
-                Some(node) => {
-                    let Some(root) = (client.target)(node) else {
-                        return;
-                    };
-                    Some(root)
-                }
-                None => None,
-            };
             let observer = IntersectionObserver::Create(
                 controller.Environment(),
                 Rc::new(LoadIfNearViewport(client.fetcher.clone())),
-                root,
+                None,
                 IntersectionParams(client.connection),
             )
             .expect("fixed lazy image observer parameters");

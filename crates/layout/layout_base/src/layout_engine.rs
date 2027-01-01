@@ -89,7 +89,7 @@ pub enum LayoutEngineError {
 mod fragmentation;
 pub use fragmentation::FragmentainerPass;
 mod queries;
-pub use queries::{ILayoutIntersectionEngine, LayoutRead, LayoutWrite, NativeIntersectionRoot};
+pub use queries::{ILayoutIntersectionEngine, LayoutRead, LayoutWrite, NativeIntersectionFrames, NativeIntersectionRoot};
 pub use engine::pointer::queries::ILayoutPointerEngine;
 pub use engine::selection::queries::ILayoutSelectionEngine;
 pub use engine::scroll::queries::{ILayoutScrollEngine, IScrollMarkerEngine, IScrollTimelineEngine};

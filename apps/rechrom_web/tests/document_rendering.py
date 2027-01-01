@@ -1,5 +1,6 @@
 """Compare HTML presentation and image loading in Chromium and the local Web build."""
 import base64
+from contextlib import ExitStack
 import json
 import os
 import sys
@@ -208,6 +209,27 @@ window.addEventListener('load', () => {
   image.src = '/preload.png';
 });
 </script>"""
+# Two frames have identical content, but only one may see the root bounds.
+FRAMES = """<!doctype html>
+<style>
+#clip { display:flex; height:24px; overflow:clip; margin-top:80px }
+iframe { width:120px; height:100px; border:4px solid }
+</style>
+<div id=clip><iframe src="/child"></iframe><iframe src="https://other.test/child"></iframe></div>
+<script>
+document.addEventListener('click', () => document.getElementById('clip').style.height = '120px');
+</script>"""
+CHILD = """<!doctype html>
+<body style="margin:0">
+<div id=target style="height:40px"></div>
+<img loading=lazy width=32 height=32 src="/child.png">
+<script>
+new IntersectionObserver(([entry]) => {
+  const root = entry.rootBounds;
+  fetch('/intersection/' + [entry.intersectionRect.height, entry.intersectionRatio,
+                            root && root.width].join('/'));
+}, {threshold:[0, 1]}).observe(document.getElementById('target'));
+</script>"""
 # Border and mask images must use the current style even when the same
 # physical fragments survive every frame. A color-only final background
 # layer keeps the preceding tiles. Exercise both sides of the sweep seam
@@ -265,6 +287,10 @@ def check(browser, host):
             route.fulfill(content_type="text/html", body=PAGE)
         elif url == ORIGIN + "/repaint":
             route.fulfill(content_type="text/html", body=REPAINT)
+        elif url == ORIGIN + "/frames":
+            route.fulfill(content_type="text/html", body=FRAMES)
+        elif url.endswith("/child"):
+            route.fulfill(content_type="text/html", body=CHILD)
         elif url.endswith(".png"):
             route.fulfill(content_type="image/png", body=base64.b64decode(BLUE))
         else:
@@ -283,6 +309,9 @@ def check(browser, host):
                         return new Response(window.html, {headers:{'Content-Type':'text/html'}});
                     if (url === 'https://render.test/repaint')
                         return new Response(window.repaint, {headers:{'Content-Type':'text/html'}});
+                    if (url.endsWith('/frames') || url.endsWith('/child'))
+                        return new Response(url.endsWith('/frames') ? window.framesPage : window.childPage,
+                                            {headers:{'Content-Type':'text/html'}});
                     if (url.endsWith('/poster.png'))
                         await new Promise(resolve => window.deliverPoster = resolve);
                     if (url.endsWith('.png'))
@@ -297,6 +326,8 @@ def check(browser, host):
             """))
             page.add_init_script(f"""
                 window.html = {json.dumps(PAGE)};
+                window.framesPage = {json.dumps(FRAMES)};
+                window.childPage = {json.dumps(CHILD)};
                 window.repaint = {json.dumps(REPAINT)};
                 window.png = Uint8Array.from(atob({json.dumps(BLUE)}), c => c.charCodeAt(0));
             """)
@@ -368,7 +399,31 @@ def check(browser, host):
         # Chromium captures both surfaces at device scale 1. Skip the Web
         # build's 86px toolbar to compare the complete painted boxes.
         clip = dict(x=24, y=24 + (86 if host else 0), width=344, height=324)
-        return metrics, page.screenshot(clip=clip)
+        boxes = page.screenshot(clip=clip)
+        # The parent initially exposes exactly half of each target and no
+        # image pixels. Removing that clip must resume both image requests.
+        other = "https://other.test"
+        half = [ORIGIN + "/intersection/20/0.5/800", other + "/intersection/20/0.5/"]
+        full = [ORIGIN + "/intersection/40/1/800", other + "/intersection/40/1/"]
+        images = [origin + "/child.png" for origin in (ORIGIN, other)]
+        if host:
+            page.evaluate("instance.navigate('https://render.test/frames')")
+            ready = "urls => urls.every(url => requests.includes(url))"
+            page.wait_for_function(ready, arg=half)
+            assert not page.evaluate("urls => urls.some(url => requests.includes(url))", images)
+            page.mouse.click(100, 105)
+            page.wait_for_function(ready, arg=full + images)
+        else:
+            with ExitStack() as stack:
+                for url in half:
+                    stack.enter_context(page.expect_request(url))
+                page.goto(ORIGIN + "/frames")
+            assert not set(images).intersection(requests)
+            with ExitStack() as stack:
+                for url in full + images:
+                    stack.enter_context(page.expect_request(url))
+                page.mouse.click(100, 30)
+        return metrics, boxes
     finally:
         page.close()
 

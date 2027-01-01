@@ -143,16 +143,9 @@ impl FrameDocument {
             self.ConnectLayoutImages(&resources);
             if let Some(tree) = frame.Tree() {
                 // LazyImageHelper::StartMonitoring (lazy_image_helper.cc:22-36).
-                // FrameIntersectionTarget cannot yet map across frame trees.
-                // Preserve the child Document's viewport as its explicit
-                // root until implicit cross-frame geometry is implemented.
-                let root = (!frame.IsLocalRoot()).then(|| {
-                    self.engines.document.borrow().GetDocument().RootHandle()
-                });
                 let owner = Rc::downgrade(self);
                 resources.BindLazyImageObserver(
                     tree.effective_connection_type.get(),
-                    root,
                     Rc::new(move |node| {
                         let doc = owner.upgrade()?;
                         let frame = doc.CurrentFrame()?;

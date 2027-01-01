@@ -282,7 +282,7 @@ pub mod result {
     pub use layout_base::layout_engine::{
         ContainerQuerySizeSnapshot, EditingTextRunCursor, FragmentCursor,
         LayoutFocusNavigationFacts, LayoutMetric, LayoutNode, LayoutOutput, LayoutPaintOutput,
-        LayoutRect, NativeIntersectionRoot,
+        LayoutRect, NativeIntersectionFrames, NativeIntersectionRoot,
         PaintFragmentCursor, PaintFragmentLease, PaintLayoutObjectIdentity, TableFocusgroupCursor,
     };
     // Fragment views and fragment-local Paint sidecars. Read by browser,
