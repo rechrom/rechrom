@@ -912,6 +912,23 @@ impl FontEngine {
             return FontCompute::Ready(metrics.clone());
         }
         trace::Add(trace::Counter::MetricsCacheMisses, 1);
+        let metrics = match self.PrimaryMetric(description, version, |data| data.GetFontMetrics().clone()) {
+            FontCompute::Ready(metrics) => metrics,
+            FontCompute::Pending(pending) => return FontCompute::Pending(pending),
+            FontCompute::Error(error) => return FontCompute::Error(error),
+        };
+        self.metrics_cache.insert(description.clone(), metrics.clone());
+        FontCompute::Ready(metrics)
+    }
+
+    // Font::PrimaryFont for style queries. Keep primary data and face handles
+    // within the cache's borrow, including when the caller needs MATH data.
+    fn PrimaryMetric<T>(
+        &mut self,
+        description: &FontDescription,
+        version: FontContextVersion,
+        read: impl FnOnce(&SimpleFontData) -> T,
+    ) -> FontCompute<T> {
         match self.Prepare(description, version) {
             Err(error) => return FontCompute::Error(error),
             Ok(pending)
@@ -929,9 +946,7 @@ impl FontEngine {
         if primary.is_null() {
             return FontCompute::Error(trace::NoUsableFont(description, None));
         }
-        let metrics = unsafe { &*primary }.GetFontMetrics().clone();
-        self.metrics_cache.insert(description.clone(), metrics.clone());
-        FontCompute::Ready(metrics)
+        FontCompute::Ready(read(unsafe { &*primary }))
     }
     pub fn Shape(&mut self, request: &FontShapeRequest<'_>) -> FontCompute<RetainedShapeResult> {
         let _scope = foundation::LayoutHeapScope::new();

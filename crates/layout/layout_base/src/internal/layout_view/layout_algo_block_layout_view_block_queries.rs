@@ -43,9 +43,7 @@ impl LayoutView {
         // Bind their computed font with the active document resolver before
         // SetPseudoElementStyle passes it to the generated text children.
         let style = if style.IsPageMarginBox() {
-            let bound = crate::internal::boundary::layout_boundary::rebind_font(
-                style, std::ptr::null(),
-            );
+            let bound = crate::internal::boundary::layout_boundary::rebind_font(style);
             unsafe { &*bound }
         } else {
             style

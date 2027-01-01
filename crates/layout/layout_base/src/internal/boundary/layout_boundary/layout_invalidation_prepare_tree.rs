@@ -8,65 +8,15 @@
 use super::*;
 
 // cpp: layoutng/internal/boundary/layout_boundary.cc:2648-2709
-pub(crate) fn rebind_font(
-    style: &StyleComputedStyle,
-    parent: *const LayoutObject,
-) -> *const StyleComputedStyle {
-    rebind_font_builder(ComputedStyleBuilder::from_style(style), parent)
+pub(crate) fn rebind_font(style: &StyleComputedStyle) -> *const StyleComputedStyle {
+    rebind_font_builder(ComputedStyleBuilder::from_style(style))
 }
 
-fn rebind_font_builder(
-    mut builder: ComputedStyleBuilder,
-    parent: *const LayoutObject,
-) -> *const StyleComputedStyle {
+fn rebind_font_builder(mut builder: ComputedStyleBuilder) -> *const StyleComputedStyle {
+    // StyleBuilderConverter::ConvertFontSize has already applied math-depth
+    // when the winning declaration was font-size: math.
     let description = builder.GetFontDescription();
-    let mut resolved_font_size = f64::from(description.ComputedSize());
-    if builder.MathDepth() > 0 && !parent.is_null() {
-        let parent_style = unsafe { &*parent }.StyleRef();
-        let parent_font = parent_style.GetFont();
-        if !parent_font.is_null() {
-            let parent_depth = parent_style.MathDepth() as i32;
-            let mut scale = 1.0;
-            let math_depth = builder.MathDepth() as i32;
-            if math_depth > parent_depth {
-                let mut script_scale = 0.71;
-                let mut script_script_scale = script_scale * script_scale;
-                let data = unsafe { &*parent_font }.PrimaryFont();
-                if !data.is_null() {
-                    let face = unsafe { &*data }.PlatformData().GetHarfBuzzFace();
-                    script_scale = OpenTypeMathSupport::MathConstant(
-                        face,
-                        MathConstants::kScriptPercentScaleDown,
-                    )
-                    .map(|value| value as f64)
-                    .unwrap_or(script_scale);
-                    if !(script_scale > 0.0) {
-                        script_scale = 0.71;
-                    }
-                    script_script_scale = OpenTypeMathSupport::MathConstant(
-                        face,
-                        MathConstants::kScriptScriptPercentScaleDown,
-                    )
-                    .map(|value| value as f64)
-                    .unwrap_or(script_script_scale);
-                    if !(script_script_scale > 0.0) {
-                        script_script_scale = script_scale * script_scale;
-                    }
-                }
-                let scale_for_depth = |depth: i32| {
-                    if depth <= 0 {
-                        1.0
-                    } else if depth == 1 {
-                        script_scale
-                    } else {
-                        script_script_scale * 0.71_f64.powi(depth - 2)
-                    }
-                };
-                scale = scale_for_depth(math_depth) / scale_for_depth(parent_depth);
-            }
-            resolved_font_size = parent_style.ComputedFontSize() as f64 * scale;
-        }
-    }
+    let resolved_font_size = f64::from(description.ComputedSize());
     let mut families = Vec::new();
     let mut family: *const font_engine::description::FontFamily = description.Family();
     while !family.is_null() && !unsafe { &*family }.FamilyName().IsNull() {
@@ -159,11 +109,11 @@ fn mark_targeted_font_dirty(object: *mut LayoutObject) -> bool {
 /// Rebind an attached element's style, and its ::first-line style, to the
 /// resolved platform Font.
 fn rebind_element_fonts(current: &mut LayoutObject) {
-    let style = rebind_font(current.StyleRef(), current.Parent());
+    let style = rebind_font(current.StyleRef());
     current.SetStyleWithChanges(style, ApplyStyleChanges::kNo);
     let first_line_style = current.AttachedFirstLineStyle();
     if !first_line_style.is_null() {
-        let rebound = rebind_font(unsafe { &*first_line_style }, current.Parent());
+        let rebound = rebind_font(unsafe { &*first_line_style });
         current.AttachmentMut().first_line_style = Member::from_ptr(rebound.cast_mut());
     }
     current.SetNeedsLayoutAndIntrinsicWidthsRecalc(&raw const kFontsChanged);
@@ -192,7 +142,7 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
         let attached = current.Attachment().is_some();
         let (previous_font, binding_clean) = bound_font(current);
         // A parent's resolved font can change even when the child's source
-        // style is unchanged (for example relative MathML font sizes).
+        // style is unchanged (for example a newly admitted web font).
         let inherited_font_changed = rebound.contains(&current.Parent());
         if only_dirty && attached && binding_clean && !inherited_font_changed {
             object = current.NextInPreOrder(root_ptr);
@@ -207,7 +157,7 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
                     // resolving the wrapper's horizontal font (style_adjuster.cc:433-452).
                     let display = current.StyleRef().Display();
                     let builder = current.AnonymousStyleBuilder(unsafe { &*parent }.StyleRef(), display);
-                    rebind_font_builder(builder, parent)
+                    rebind_font_builder(builder)
                 } else {
                     let font = unsafe { &*parent }.StyleRef().GetFont();
                     if font.is_null() || (only_dirty && current.StyleRef().GetFont() == font) {

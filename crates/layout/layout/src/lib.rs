@@ -154,6 +154,7 @@ pub mod registry {
     pub use paged_layout::{PageAreaEngine, PagedLayoutEngine};
     pub use flex_layout::{Register as RegisterFlex, FlexLayoutEngine};
     pub use grid_layout::{Register as RegisterGrid, GridLayoutEngine};
+    pub use mathml_layout::MathMLLayoutEngine;
     pub use table_layout::{Register as RegisterTable, TableLayoutEngine, TableRowEngine, TableSectionEngine};
     pub use float_placement::{
         FloatPlacementEngine, FloatShapeUpdate, IFloatPlacementEngine, IShapeOutsideEngine,
@@ -608,7 +609,8 @@ pub struct LayoutOptions {
     pub grid: Option<std::sync::Arc<dyn registry::IGridLayoutEngine>>,
     /// Host-supplied GridLanes object creation, intrinsic sizing and layout.
     pub grid_lanes: Option<std::sync::Arc<dyn registry::IGridLanesLayoutEngine>>,
-    /// Host-supplied MathML object creation, intrinsic sizing and layout.
+    /// Opt in to registry::MathMLLayoutEngine or supply another implementation.
+    /// The bundled engine supports rows, spaces and fractions.
     pub mathml: Option<std::sync::Arc<dyn registry::IMathMLLayoutEngine>>,
     /// Absolute and fixed positioning. None rejects pending positioning work.
     pub out_of_flow: Option<std::sync::Arc<dyn registry::IOutOfFlowLayoutEngine>>,

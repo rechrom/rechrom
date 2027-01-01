@@ -91,6 +91,13 @@ pub trait FontMetricsResolver {
         &self,
         description: &font_engine::description::FontDescription,
     ) -> Option<font_engine::description::FontMetrics>;
+    /// Scale factors for font-size: math on the selected parent font.
+    fn MathScriptScales(
+        &self,
+        _description: &font_engine::description::FontDescription,
+    ) -> Option<(f32, f32)> {
+        None
+    }
     /// FontCache's system font settings (font_cache.h:173-211), which
     /// LayoutThemeFontProviderWin reads for the system font keywords. The
     /// retained FontEngine shares its owner; None means no embedder settings.
@@ -2131,7 +2138,7 @@ fn ApplyResolved(
             media,
             inherit,
             initial,
-            length_context.default_font_sizes,
+            length_context,
         );
     }
     if let CSSValuePayload::kMathFunctionClass(math) = v.Payload() {

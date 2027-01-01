@@ -2,7 +2,8 @@
 
 A host can select either block family independently and have the same
 engine construct its objects, measure their intrinsic widths and lay
-them out. Both default to absent. See the
+them out. Both default to absent. The layout facade also offers an
+opt-in MathML implementation for rows, spaces and fractions. See the
 [host example](../../../crates/layout/README.md#host-supplied-grid-lanes-and-mathml)
 and the [page test](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/optional.rs).
 
@@ -33,7 +34,8 @@ the assembly change from physical package ownership.
 | Shared tree and virtual calls | `layout_base/src/block_virtual_dispatch.rs`, `src/internal/layout_object.rs`, `src/internal/layout_box.rs` | Preserve block inheritance and distinct runtime identities |
 | Private creation paths in `layout_base/src/internal` | `boundary/layout_boundary/layout_invalidation_layout_object_factory.rs`, `layout_block/layout_algo_block_layout_block.rs` | Check factory results at both entry points |
 | Private selector in `layout_base/src/internal` | `block_node/layout_algo_block_block_node.rs` | Keep one selector for the two algorithm calls |
-| Replaceable implementations | The host supplies the concrete engines. The browser fixture lives outside production Layout. | Add leaf crates when the implementations exist. No source packages moved here. |
+| MathML implementation | [mathml_layout](../../../crates/layout/mathml_layout/src/lib.rs) | The facade exposes `registry::MathMLLayoutEngine`. The leaf depends on layout_base, layout_geometry, layout_style, style_values, foundation and font_engine. |
+| Grid Lanes implementation | The host supplies the concrete engine. | The browser fixture lives outside production Layout. Add a leaf crate when the implementation exists. |
 
 `LayoutOptions.mathml` and `LayoutOptions.grid_lanes` take an optional
 `Arc` each. Manual hosts use `RegisterMathML` and `RegisterGridLanes`.
@@ -62,6 +64,57 @@ opaque subtree and item requests defined in `grid_layout/src/lanes.rs`.
 There is no process-wide callback or reverse dependency on a concrete
 host implementation.
 
+## MathML rows, spaces and fractions
+
+The host selects `LayoutOptions { mathml: Some(Arc::new(MathMLLayoutEngine)),
+..Default::default() }` or passes the instance to `RegisterMathML`. The
+stateless engine owns its named and anonymous constructors, both algorithm
+entries, and the metrics that Table and Paint read from the fragment's
+own view. The existing style resolver handles presentation attributes.
+Each call borrows that style and creates one temporary algorithm. The
+normal block cache and fragment tree retain the result.
+
+| Selection | Measure | Layout |
+|---|---|---|
+| Space | Empty content and edges. The caller resolves CSS width. | Resolve the block size and baseline from the space style, including depth. |
+| Row | Sum the in-flow contributions including margins. Clamp negative widths to zero. | Align children on the highest baseline. Center the display math root if space permits. |
+| Fraction | Take the larger contribution from two in-flow children. | Center numerator and denominator independently. Use fraction shifts for a visible bar and stack shifts for a zero bar. Publish the fraction flag, baseline and child results. |
+
+The [selector and child constraints](../../../crates/layout/mathml_layout/src/algorithm.rs)
+follow Blink `core/layout/block_node.cc:110-152` and
+`core/layout/mathml/math_layout_utils.cc:20-94` at the revision above.
+A fraction with a different in-flow child count follows the row path.
+Positioned children go to the fragment builder. A supported row contains
+no stretchy operators, so there is no stretch target to compute.
+The geometry follows `math_space_layout_algorithm.cc:18-40`,
+`math_row_layout_algorithm.cc:116-271` and
+`math_fraction_layout_algorithm.cc:120-298`.
+
+[Font metrics](../../../crates/layout/mathml_layout/src/metrics.rs)
+come from the primary font's OpenType MATH table. Missing values use
+the fallback from `math_layout_utils.h:48-71`,
+`math_layout_utils.cc:161-192,268-299` and
+`math_fraction_layout_algorithm.cc:16-116`. The layout pass and the
+fraction painter use the same rule thickness and axis height.
+The radical gap and thickness query supplies paint metrics only.
+
+### Math depth and font binding
+
+[Style](../../../crates/style/resolve/style_builder/src/style_builder/font_core_application.rs)
+resolves `font-size: math` from the parent's specified font size and the
+two math depths. The winning declaration records a glyph-relative
+dependency. The [font selector](../../../crates/style/style/src/css_font_selector.rs)
+asks the selected `IFontMetricsEngine` for the parent font's two script
+scales and queues pending queries on the same path as other font metrics.
+The default [metrics engine](../../../crates/text/font_engine/src/engine/style.rs)
+reads the primary font's OpenType MATH table. Absent scale data uses the
+CSS factor of 0.71 per level. Decreasing depth inverts the scale. See
+Blink `core/css/resolver/style_builder_converter.cc:844-898,960-975`.
+
+Layout binds the resolved description. Reapplying the parent size at this
+point used to overwrite author sizes and left computed style and geometry
+out of sync after a `displaystyle` change.
+
 ## Checks and limits
 
 * With the experimental CSS gate closed, an author declaration of
@@ -81,12 +134,56 @@ host implementation.
 * The negative tests cover a missing algorithm, two different instances
   and typed failures when requesting either uninstalled family. Ordinary
   Grid still works with both omitted.
+* The opt-in engine has a separate page regression. It changes the
+  fraction rule and the denominator width, hides and restores the
+  denominator, checks the published fraction flag and thickness,
+  checks compact and normal sizes with an explicit denominator font
+  size, and confirms release after a clean update.
 
-These checks exercise the registration and dispatch boundary. The
-repository still has no built-in MathML or Grid Lanes algorithm package.
-Specialized math layout, under/over invalidation, Grid Lanes placement
-and its invalidation, reversed overflow and recursive subgrid operations
-need separate implementation and execution checks.
+Tokens and operators, radicals, padded elements and scripts still need
+specialized algorithms. Selecting one with this engine reports
+`UnsupportedLayout`. Under/over invalidation, Grid Lanes placement,
+its invalidation, reversed overflow and recursive subgrid operations
+remain open.
+
+## Native checks for the opt-in MathML package
+
+A Linux dev host installed the standard math engine and used DejaVu Sans
+and Liberation Sans. The reference was Chromium 156.0.8078.79 at 320 × 200
+CSS pixels and device scale factor 1. The fixtures use colored spaces
+so the fraction line, margins and child positions remain visible.
+
+| Fixture | Checks | Result |
+|---|---|---|
+| Row and fraction | 19 states including zero and percentage rule thickness, a font switch, RTL and nested rows | 95 of 95 rectangles matched |
+| Changing the in-flow pair | 12 states with zero to three children, absolute positioning, a new containing block and negative margins | 60 of 60 rectangles matched |
+| Computed style | 21 states starting in normal or compact math, changing depth in both directions and switching fonts | All 84 samples matched on math style, depth, font size and height |
+
+Before moving font sizing into Style, changing `displaystyle` left the
+fraction at 23.25 px high instead of 19.75 px. There were 290 different
+pixels. After the move, rasterizing the page's paint artifact matched
+Chromium screenshots in all 31 geometry states, pixel for pixel. This
+comparison ends before Rechrom window compositing. In the style fixtures
+the number of matching samples rose from 44 to 84.
+
+The same host replaced the font metrics engine with one supplying scale
+factors of 0.5 and 0.25. Starting at 20 px, the first two levels used
+10 px and 5 px. Omitting the service yielded 14.2 px and 10.082 px.
+The author size of 11 px survived in both configurations. The host also
+checked typed refusal and release on six paths covering an absent engine,
+text, operators, scripts, radicals and padding.
+
+Five native clients linked the same dev Layout library. Each retained
+all 13 `ILayoutEngine` methods. The client taking an external registry
+was link-only. The other four constructed and dropped two engines each.
+Only the two opt-in builds retained the math implementation's metric and
+algorithm symbols. These are stripped Linux shared library sizes in bytes.
+
+| Configuration | Without MathML | With MathML | Difference |
+|---|---:|---:|---:|
+| External registry | 9,908,984 | — | — |
+| Block, Inline and Paint | 14,660,312 | 14,703,256 | +42,944 |
+| Default | 17,585,928 | 17,627,832 | +41,904 |
 
 ## Author CSS at the layout boundary
 
@@ -109,7 +206,7 @@ grid's computed display to `kInlineGridLanes`. The valid fallback must
 remain `kInlineGrid`. Both other Grid Lanes spellings must likewise
 leave their preceding block display intact.
 
-## Linked hosts
+## Earlier Wasm measurements of the host interfaces
 
 The baseline is `d57a37c4c`. The second build includes this change on
 that baseline. The comparison uses rustc 1.98.0, `wasm32-wasip1-threads`,
@@ -136,7 +233,7 @@ external engines' code is outside that measurement. Only the minimal
 and full default modules were constructed and destroyed twice in Node.
 The other selections measure linkage only.
 
-## Native control
+## Earlier native Grid and Flex control
 
 Two `iteration` builds of `rechrom_app` (baseline and this change)
 used the same HTTP fixture as headless Chromium 156.0.8078.79 at

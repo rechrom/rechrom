@@ -18,7 +18,7 @@
 use crate::resolver::style_builder::FontMetricsResolver;
 use dom::persistent_document::{DateTimeCustomStyleError, DateTimeCustomStyleTextMetrics};
 use font_engine::description::{FontDescription, FontMetrics};
-use font_engine::embedder::{ITextMeasurementEngine, StyleFontComponents};
+use font_engine::embedder::{IFontMetricsEngine, ITextMeasurementEngine, StyleFontComponents};
 use font_engine::{FontCompute, FontEngineHandle};
 use layout_style::style::computed_style::ComputedStyle;
 use std::cell::Cell;
@@ -74,10 +74,14 @@ impl CSSFontSelector {
         self.metrics_pending.replace(false)
     }
 
-    fn Lookup(&self, description: &FontDescription, consumed: bool) -> Option<FontMetrics> {
+    fn Lookup<T>(
+        &self,
+        consumed: bool,
+        query: impl FnOnce(&dyn IFontMetricsEngine, &mut font_engine::FontEngine) -> FontCompute<T>,
+    ) -> Option<T> {
         let metrics = self.components.metrics.as_deref()?;
         self.FontEngine()?
-            .with_mut(|engine| match metrics.GetMetrics(engine, description) {
+            .with_mut(|engine| match query(metrics, engine) {
                 FontCompute::Ready(metrics) => Some(metrics),
                 FontCompute::Pending(pending) => {
                     engine.QueueSystemQueries(&pending);
@@ -94,13 +98,17 @@ impl CSSFontSelector {
 impl FontMetricsResolver for CSSFontSelector {
     /// cpp: CSSFontSelector::WillUseFontData -> FontCache.
     fn WillUseFont(&self, description: &FontDescription) {
-        self.Lookup(description, false);
+        self.Lookup(false, |metrics, engine| metrics.GetMetrics(engine, description));
     }
 
     /// cpp: FontBuilder::CreateFont -> Font::PrimaryFont()->GetFontMetrics()
     /// for the ex / ch / ic / cap units (font_size_functions.cc).
     fn Metrics(&self, description: &FontDescription) -> Option<FontMetrics> {
-        self.Lookup(description, true)
+        self.Lookup(true, |metrics, engine| metrics.GetMetrics(engine, description))
+    }
+
+    fn MathScriptScales(&self, description: &FontDescription) -> Option<(f32, f32)> {
+        self.Lookup(true, |metrics, engine| metrics.MathScriptScales(engine, description)).flatten()
     }
 
     fn SystemFontSettings(

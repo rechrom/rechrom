@@ -869,7 +869,7 @@ applied by the base crate `layout_base` (attach, style binding) → invalidation
 (LayoutObject dirty bits and their container-chain walks) → cache reuse
 (LayoutBox::CachedLayoutResult) → algorithms
 (`block_layout`, `block_flow`, `inline_layout`, `inline_formatting`, `line_layout`,
-`flex_layout`, `grid_layout`,
+`flex_layout`, `grid_layout`, `mathml_layout`,
 `multicol_layout`, `column_content`,
 `replaced_layout`, `_svg`, `fieldset_layout`,
 `table_layout`, `table_row`, `table_section`) →
@@ -937,8 +937,10 @@ internal.
   `LayoutOptions.grid_lanes` and `LayoutOptions.mathml` each take one
   host engine for named and anonymous blocks, Measure and Layout.
   Their factories must return the `GridLanes` or `MathMLBlock` class
-  respectively. Both options default to `None`. Grid Lanes remains
-  independent of Grid and the CSS exposure gate stays in Style.
+  respectively. Both options default to `None`. The facade exposes the
+  opt-in `mathml_layout` engine for rows, spaces and fractions. It reads
+  the selected font and supplies the same math metrics to Paint and Table.
+  Grid Lanes remains independent of Grid. Style owns its CSS exposure gate.
   The `replaced_layout` engine in
   `LayoutOptions.replaced` owns creation, image and video updates,
   natural sizing, Measure and Layout. BlockNode passes the intrinsic
@@ -2204,6 +2206,9 @@ host. No GPU playback backend exists yet.
   same FontCache for the metrics and optional text measurement supplied
   through `font_engine::embedder::StyleFontComponents`. Carry the components
   across document replacement and keep pending state on each selector.
+  Style resolves `font-size: math` from the parent's description and
+  `IFontMetricsEngine::MathScriptScales`. Layout binds that resolved size
+  once, preserving inherited and author-specified sizes at every math depth.
   Pass one `font_engine::embedder::FontComponents` to `FontEngine::new` or
   `FromFaces`. Keep the same injected services across catalog mutations
   and include service identity in Layout environment reuse. Open a catalog

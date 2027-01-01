@@ -32,6 +32,16 @@ pub trait IFontMetricsEngine {
         cache: &mut FontEngine,
         description: &FontDescription,
     ) -> FontCompute<FontMetrics>;
+
+    /// OpenType MATH script and scriptscript scale factors for the primary
+    /// font. Description-only hosts use the CSS fallback.
+    fn MathScriptScales(
+        &self,
+        _cache: &mut FontEngine,
+        _description: &FontDescription,
+    ) -> FontCompute<Option<(f32, f32)>> {
+        FontCompute::Ready(None)
+    }
 }
 
 pub struct FontMetricsEngine;
@@ -43,6 +53,26 @@ impl IFontMetricsEngine for FontMetricsEngine {
         description: &FontDescription,
     ) -> FontCompute<FontMetrics> {
         cache.GetMetrics(description, cache.Query().ContextVersion())
+    }
+
+    // Blink core/css/resolver/style_builder_converter.cc:858-885.
+    fn MathScriptScales(
+        &self,
+        cache: &mut FontEngine,
+        description: &FontDescription,
+    ) -> FontCompute<Option<(f32, f32)>> {
+        use crate::shaping::{MathConstants, OpenTypeMathSupport};
+        cache.PrimaryMetric(description, cache.ContextVersion(), |data| {
+            let face = data.PlatformData().GetHarfBuzzFace();
+            if !OpenTypeMathSupport::HasMathData(face) {
+                return None;
+            }
+            let value = |key| OpenTypeMathSupport::MathConstant(face, key).unwrap_or_default();
+            Some((
+                value(MathConstants::kScriptPercentScaleDown),
+                value(MathConstants::kScriptScriptPercentScaleDown),
+            ))
+        })
     }
 }
 

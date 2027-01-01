@@ -25,6 +25,47 @@ pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
             | kWordSpacing
     )
 }
+// Blink core/css/resolver/style_builder_converter.cc:844-898.
+// Only font-size: math consumes math-depth. Absolute and inherited sizes
+// already have their specified values when Layout binds the selected font.
+fn MathScriptScaleFactor(
+    parent: &ComputedStyle,
+    depth: i16,
+    fonts: Option<&dyn FontMetricsResolver>,
+) -> f32 {
+    let from = i32::from(parent.MathDepth());
+    let to = i32::from(depth);
+    if from == to {
+        return 1.;
+    }
+    let (a, b) = (from.min(to), from.max(to));
+    let mut exponent = b - a;
+    const DEFAULT: f32 = 0.71;
+    let mut scale = 1.;
+    if let Some((mut script, mut scriptscript)) =
+        fonts.and_then(|f| f.MathScriptScales(parent.GetFontDescription()))
+    {
+        if script == 0. {
+            script = DEFAULT;
+        }
+        if scriptscript == 0. {
+            scriptscript = DEFAULT * DEFAULT;
+        }
+        if a <= 0 && b >= 2 {
+            scale = scriptscript;
+            exponent -= 2;
+        } else if a == 1 {
+            scale = scriptscript / script;
+            exponent -= 1;
+        } else if b == 1 {
+            scale = script;
+            exponent -= 1;
+        }
+    }
+    scale *= DEFAULT.powi(exponent);
+    if to < from { 1. / scale } else { scale }
+}
+
 fn Keyword(
     id: CSSPropertyID,
     v: &Value,
@@ -49,8 +90,9 @@ pub(super) fn Apply(
     media: &MediaValuesCachedData,
     inherit: bool,
     initial: bool,
-    default_font_sizes: Option<(f32, f32)>,
+    context: PropertyConversionContext<'_>,
 ) -> Result {
+    let default_font_sizes = context.default_font_sizes;
     let mut d = b.GetFontDescription().clone();
     let p = parent.map(ComputedStyle::GetFontDescription);
     let inherited = inherit && !initial;
@@ -99,8 +141,14 @@ pub(super) fn Apply(
                             match i.0 {
                                 kLarger => (parent_size as f64 * 1.2, 0, parent_absolute),
                                 kSmaller => (parent_size as f64 / 1.2, 0, parent_absolute),
-                                // OpenType MATH constants require the selected parent font.
-                                kMath => return Err(LonghandApplicationError::Unsupported(id)),
+                                // Blink style_builder_converter.cc:960-975.
+                                kMath => {
+                                    b.SetHasGlyphRelativeUnits();
+                                    let factor = parent.map_or(1., |parent| {
+                                        MathScriptScaleFactor(parent, b.MathDepth(), context.font_metrics)
+                                    });
+                                    (f64::from(parent_size * factor), 0, parent_absolute)
+                                }
                                 _ => return Err(LonghandApplicationError::InvalidValue(id)),
                             }
                         }

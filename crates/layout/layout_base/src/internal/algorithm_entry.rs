@@ -44,7 +44,7 @@ pub fn MeasureAlgorithm<A: LayoutAlgorithmImplementation>(
 // Both layout algorithms and object services report their owning package.
 pub(super) fn IsLayoutPerformanceOwner(package: &str) -> bool {
     package.starts_with("layout_algo_")
-        || matches!(package, "fieldset_layout" | "form_controls" | "list_markers" | "float_placement" | "shape_outside" | "out_of_flow" | "inline_layout" | "inline_formatting" | "line_layout" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "paged_layout" | "page_area" | "fragment_repeater" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section")
+        || matches!(package, "fieldset_layout" | "form_controls" | "list_markers" | "float_placement" | "shape_outside" | "out_of_flow" | "inline_layout" | "inline_formatting" | "line_layout" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "paged_layout" | "page_area" | "fragment_repeater" | "flex_layout" | "grid_layout" | "mathml_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section")
 }
 
 // cpp: layoutng/internal/algorithm_entry.h:22-27

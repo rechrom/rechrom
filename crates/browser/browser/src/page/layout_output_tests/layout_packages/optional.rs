@@ -282,3 +282,93 @@ fn omitted_block_families_fail_only_on_demand() {
         });
     });
 }
+
+fn fraction_rule(cursor: FragmentCursor<'_>) -> Option<LayoutUnit> {
+    if let Some(fragment) = cursor.PhysicalFragment().filter(|f| f.IsMathMLFraction()) {
+        let fraction = foundation::DynamicTo::<PhysicalBoxFragment>(fragment as *const _);
+        return unsafe { fraction.as_ref() }.map(PhysicalBoxFragment::MathMLFractionLineThickness);
+    }
+    cursor.Children().find_map(fraction_rule)
+}
+
+#[test]
+fn math_rows_and_fractions_remeasure_when_the_in_flow_pair_changes() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let math = Arc::new(layout::registry::MathMLLayoutEngine);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                mathml: Some(math.clone()),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}math{width:max-content;font-size:20px}#b{font-size:11px}</style>
+            <math id="root" display="block"><mspace width="5px" height="2px"/>
+            <mfrac id="frac" linethickness="3px"><mspace id="a" width="20px" height="7px" depth="2px"/>
+            <mspace id="b" width="12px" height="4px" depth="1px"/></mfrac></math>"#,
+        )
+        .unwrap();
+        let rect = |page: &Page, name| geometry(&page.state, id(&page.state, name))[0].clone();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(rect(&page, "root").width, 27.);
+        assert_eq!(rect(&page, "frac").width, 22.);
+        let a = rect(&page, "a");
+        let b = rect(&page, "b");
+        assert_eq!((a.x, a.height, b.x, b.height), (6., 9., 10., 5.));
+        assert!(b.y >= a.y + a.height + 3.);
+        with_root(&page, |root| {
+            assert_eq!(fraction_rule(root), Some(LayoutUnit::from_signed(3)))
+        });
+        let set = |page: &mut Page, target, name: &str, value: &str| {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, target),
+                name: name.into(),
+                value: value.into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        };
+        // math-depth: auto-add changes the numerator's font-size: math.
+        // A fixed author size on the denominator must survive the same change.
+        let font_size = |page: &Page, target| {
+            let handle = id(&page.state, target);
+            let owner = page.Document();
+            let doc = owner.GetDocument();
+            doc.ResolvedStyleFor(doc.FindNodeById(handle).unwrap())
+                .unwrap()
+                .ComputedStyle()
+                .unwrap()
+                .ComputedFontSize()
+        };
+        assert_eq!(font_size(&page, "a"), 20.);
+        set(&mut page, "root", "displaystyle", "false");
+        assert!(font_size(&page, "a") < 20.);
+        assert_eq!(font_size(&page, "b"), 11.);
+        assert!(rect(&page, "b").y < b.y);
+        set(&mut page, "root", "displaystyle", "true");
+        assert_eq!(font_size(&page, "a"), 20.);
+        assert_eq!(rect(&page, "b").y, b.y);
+        set(&mut page, "frac", "linethickness", "0");
+        with_root(&page, |root| {
+            assert_eq!(fraction_rule(root), Some(LayoutUnit::new()))
+        });
+        set(&mut page, "b", "width", "30px");
+        assert_eq!(rect(&page, "root").width, 37.);
+        assert_eq!(rect(&page, "a").x, 11.);
+        set(&mut page, "b", "style", "display:none");
+        with_root(&page, |root| assert_eq!(fraction_rule(root), None));
+        assert_eq!(rect(&page, "root").width, 27.);
+        set(&mut page, "b", "style", "");
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(rect(&page, "root").width, 37.);
+        with_root(&page, |root| {
+            assert_eq!(fraction_rule(root), Some(LayoutUnit::new()))
+        });
+        drop(page);
+        assert_eq!(Arc::strong_count(&math), 1);
+    });
+}

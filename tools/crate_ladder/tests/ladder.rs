@@ -221,6 +221,7 @@ const ENGINES: &[Engine] = &[
             "inline_runs",
             "flex_layout",
             "grid_layout",
+            "mathml_layout",
             "table_layout",
             "table_row",
             "table_section",
@@ -3604,7 +3605,7 @@ fn layout_three_doors() {
     );
     let layout_engine = engine_packages("Layout");
     let is_algo = |name: &str| name.starts_with("layout_algo_")
-        || matches!(name, "inline_layout" | "inline_formatting" | "line_layout" | "inline_runs" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "paged_layout" | "page_area" | "fieldset_layout" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section");
+        || matches!(name, "inline_layout" | "inline_formatting" | "line_layout" | "inline_runs" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "paged_layout" | "page_area" | "fieldset_layout" | "flex_layout" | "grid_layout" | "mathml_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section");
     let is_service = |name: &str| {
         LAYOUT_QUERIES.contains(&name) || LAYOUT_OBJECT_SERVICES.contains(&name)
             || LAYOUT_PAINT_SERVICES.contains(&name)

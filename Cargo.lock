@@ -4398,6 +4398,7 @@ dependencies = [
  "layout_style",
  "layout_style_paint",
  "list_markers",
+ "mathml_layout",
  "memory_allocator",
  "multicol_layout",
  "out_of_flow",
@@ -4784,6 +4785,18 @@ dependencies = [
  "style_model",
  "style_parser",
  "style_sheets",
+ "style_values",
+]
+
+[[package]]
+name = "mathml_layout"
+version = "0.0.1"
+dependencies = [
+ "font_engine",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
  "style_values",
 ]
 

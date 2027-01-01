@@ -443,4 +443,26 @@ fn oblique_angles_are_typed_and_invalid_ranges_are_rejected() {
     );
 }
 
+#[test]
+fn math_size_resolves_depth_changes_in_style_without_a_font_service() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        r#"<div style="font-size:20px">
+            <div id="deep" style="font-size:math;math-depth:2">
+                <div id="back" style="math-depth:0;font-size:math"></div>
+                <div id="fixed" style="math-depth:3;font-size:11px"></div>
+                <div id="same" style="math-depth:3;font-size:inherit"></div>
+            </div>
+        </div>"#,
+    );
+    update(&mut owner);
+    let deep = computed_style(&owner, "deep");
+    assert!(deep.HasGlyphRelativeUnits());
+    let size = deep.GetFontDescription().SpecifiedSize();
+    assert!((size - 20. * 0.71 * 0.71).abs() < 0.0001);
+    assert!((computed_style(&owner, "back").ComputedFontSize() - 20.).abs() < 0.0001);
+    assert_eq!(computed_style(&owner, "fixed").ComputedFontSize(), 11.);
+    assert_eq!(computed_style(&owner, "same").ComputedFontSize(), size);
+}
+
 use style::testing::StyleEngineTesting as _;

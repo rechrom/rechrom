@@ -1187,6 +1187,13 @@ leaves both absent. Layout reports `foundation::UnsupportedLayout` on a
 request for an uninstalled family. Style owns the experimental CSS gate
 for Grid Lanes.
 
+For a document containing math rows, spaces and fractions, select
+`mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine))`.
+The [MathML package](mathml_layout/src/lib.rs) uses the same registry
+entry as a host engine. It reports unsupported math tokens, scripts,
+radicals and padded elements on demand. The selected font supplies
+math constants for layout and fraction painting.
+
 ```rust
 use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
 use layout::registry::{IGridLanesLayoutEngine, IMathMLLayoutEngine};
@@ -1872,7 +1879,8 @@ The placement and contour services come from the object's registry.
   package-qualified caller instead of creating an ownerless core bucket.
   The custom package exposes no `Layout` span until an executable algorithm is
   installed, but its input-sized payload-copy support already has a custom
-  sampling frame. MathML remains type-only and emits no runtime span.
+  sampling frame. The optional MathML implementation owns
+  `mathml_layout.Measure` and `mathml_layout.Layout` when installed.
 - Lifecycle work is traced with its owning package prefix:
   `layout_invalidation.*`, `layout_reuse.*`, `layout_fragment.*`, and
   `layout_commit.*`. Invalidation adapters select a package-owned `TracePhase`
