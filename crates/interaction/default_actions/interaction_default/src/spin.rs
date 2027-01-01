@@ -12,7 +12,7 @@ impl InputTypeContext<'_> {
         SpinButtonInput {
             document: &self.document,
             state: &self.default_action_state.spin_buttons,
-            frame: self.host.as_ref(),
+            frame: self.host,
             owner: self,
             use_system_repeat_timing: self
                 .default_action_state

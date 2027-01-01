@@ -16,7 +16,7 @@ use std::sync::Arc;
 /// activation result across listeners, including nested dispatches.
 pub struct NodeActionContext<'call, 'listener, 'frame> {
     turn: DispatchContext<'call, 'listener, 'frame>,
-    native: std::cell::OnceCell<interaction_default::default_actions_unit::DefaultActions<'frame>>,
+    native: std::cell::OnceCell<interaction_default::default_actions_unit::DefaultActions<'call>>,
 }
 
 impl<'call, 'listener, 'frame> NodeActionContext<'call, 'listener, 'frame> {
@@ -38,7 +38,7 @@ impl<'call, 'listener, 'frame> NodeActionContext<'call, 'listener, 'frame> {
         }
     }
     // Only the built-in actions need the native host and its activation state.
-    fn Native(&self) -> &interaction_default::default_actions_unit::DefaultActions<'frame> {
+    fn Native(&self) -> &interaction_default::default_actions_unit::DefaultActions<'call> {
         self.native.get_or_init(|| {
             interaction_default::default_actions_unit::DefaultActions::new(self.turn.0.Context())
         })
@@ -92,7 +92,7 @@ pub trait IDefaultActionEngine: 'static {
         Err(PointerDomError::MissingLifecycleService)
     }
     fn CreateFrame(&self) -> FrameDefaultActions {
-        FrameDefaultActions::new(None)
+        FrameDefaultActions::default()
     }
     /// Called only for an installed validation client. The client retains
     /// the live control source for the lifetime of this document binding.
@@ -527,7 +527,8 @@ impl IDefaultActionEngine for DefaultActionEngine {
         match DocumentTasks::Get(document).and_then(|tasks| tasks.Take(handle)) {
             Some(DefaultActionTask::Popup(task)) => self.PopupTask(frame, document, task),
             Some(DefaultActionTask::SpinButtonRepeatingTimer { spin }) => {
-                let context = frame.Dispatcher(document, None).Context();
+                let dispatcher = frame.Dispatcher(document, None);
+                let context = dispatcher.Context();
                 self.SpinButton().RepeatingTimerFired(
                     &context.SpinInput(), spin, SpinButtonTimer(handle.0),
                 );

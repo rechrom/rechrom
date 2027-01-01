@@ -1240,7 +1240,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     /// The DefaultActionsUnit's borrow of this frame's dispatcher for the
     /// current turn: the live DOM owner, the unit state, the turn's script
     /// invocation and this dispatcher as its host.
-    pub(crate) fn Context(&self) -> InputTypeContext<'frame> {
+    pub(crate) fn Context(&self) -> InputTypeContext<'_> {
         InputTypeContext {
             anchor_navigation: self
                 .InputFrame()
@@ -1251,11 +1251,11 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             script_invocation: self.turn.script_invocation,
             clock: self.units.event_dispatch.clock.clone(),
             output: self.units.output.borrow().clone(),
-            default_action_state: self.units.FormControls().clone(),
+            default_action_state: self.units.FormControls(),
             document: self.document.clone(),
             emit_mutation: self.emit.clone(),
             interaction_state: self.units.state.clone(),
-            host: Rc::new(self.clone()),
+            host: self,
         }
     }
 

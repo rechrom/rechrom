@@ -475,7 +475,7 @@ impl IFormValidationFrame for InputTypeContext<'_> {
         .unwrap_or(false)
     }
     fn IsInvalid(&self, control: u64) -> Result<bool, ValidationRequired> {
-        let value = ControlValidity(&self.document, &self.default_action_state, control)?;
+        let value = ControlValidity(&self.document, self.default_action_state, control)?;
         Ok(value.will_validate && !value.validity.valid())
     }
     fn DocumentIdentity(&self) -> [u64; 2] {
@@ -538,7 +538,7 @@ fn ShowValidationMessage(c: &InputTypeContext<'_>, id: u64) -> Result<(), Valida
     c.FocusWithScriptTrigger(anchor);
     // Focus listeners may change constraints or detach the control. Re-read
     // the same ListedElement before showing its current message.
-    let value = ControlValidity(&c.document, &c.default_action_state, id)?;
+    let value = ControlValidity(&c.document, c.default_action_state, id)?;
     let Some(identity) = ReadNode(&c.document, id, |d, _, i| {
         d.IsConnectedToDocument(i).then(|| d.NodeHandle(i))
     })

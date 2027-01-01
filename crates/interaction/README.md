@@ -1335,8 +1335,15 @@ folded them into one per-Document owner, `page_focus_controller::DocumentFocus`
    owners onto `EditingUnit` (C5b), their host methods become direct calls
    on those units and the host keeps only the EventDispatchUnit edges, the
    turn's geometry and the C8b tails. EventDispatcher keeps the activation
-   result on the dispatch stack. The per-frame owner (`DefaultActionState`, the form navigation
-   preparation) is the unit's `FrameDefaultActions`.
+   result on the dispatch stack. `FrameUnits` owns history activation
+   so navigation and CloseWatcher borrow the same state. `FrameDefaultActions`
+   keeps Window bindings until the first control or validity query. Registered
+   actions provide the frame's control engines. Without them, an explicit
+   script validation request can still create form state on demand. Select
+   mutations only notify existing controls. Each dispatch borrows its
+   dispatcher and live control state through `InputTypeContext`. Validation
+   queries and document services that can outlive the turn retain their
+   own handles.
 3. *One InputType model.* Done for the InputTypes (C6b row (4)); the form,
    select, `<button>` and text-control value ports listed there remain.
    The facade types merge into the translated ones,

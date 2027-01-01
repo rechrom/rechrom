@@ -545,7 +545,7 @@ impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
             event_targets: &self.targets,
             emit_mutation: self.emit.as_ref(),
             interaction_state: &self.units.state,
-            history_activation: &self.units.default_actions.history_activation,
+            history_activation: &self.units.history_activation,
             focus: self.BoundFocus().map(Rc::as_ref),
             navigation: self.units.Navigation(),
             services: interaction_default::action_tasks::DocumentTasks::Get(&self.document)
