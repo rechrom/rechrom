@@ -91,7 +91,6 @@ pub(super) fn update_paint_style(
     let storage = unsafe { &mut *tree.storage_ };
     let _factory_scope = LayoutObjectFactoryScope::new(&storage.registry.objects);
     assert!(!storage.updating);
-    let style = style as *const StyleComputedStyle;
     let mut binding = None;
     for key in storage.InputKeys(id).to_vec() {
         let record = storage.managed.get_mut(&key).unwrap();
@@ -106,11 +105,23 @@ pub(super) fn update_paint_style(
         } else {
             binding = Some(current);
         }
+        // LayoutObject::SetStyle (layout_object.cc:3018-3020) compares
+        // styles with the same resolved Font when the FontBuilder inputs
+        // are unchanged (font_builder.cc:656-674). An animation sample uses
+        // the same canonical style and resident font split as a restyle.
+        let object = unsafe { &mut *record.object };
+        let previous = object.StyleRef();
+        let layout_style = match unsafe { record.effective_computed_style.as_ref() } {
+            Some(old) if FontRequestInputsEqual(old, style) => {
+                PreservePaintOnlyFontBinding(style, previous)
+            }
+            _ => style as *const StyleComputedStyle,
+        };
         record.input.computed_style = style;
         record.effective_computed_style = style;
-        let styles = [record.input.computed_style, style];
+        let styles = [record.input.computed_style, record.effective_computed_style];
         RefreshInputStyleRoots(&mut record.input_style_roots, styles);
-        unsafe { &mut *record.object }.SetStyle(style);
+        object.SetStyle(layout_style);
     }
     binding
 }

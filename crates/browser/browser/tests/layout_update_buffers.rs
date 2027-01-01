@@ -715,3 +715,67 @@ fn reattaching_a_parent_preserves_only_unchanged_child_font_requests() {
         assert_eq!(unsafe { &*changed_child }.StyleRef().ComputedFontSize(), 27.);
     });
 }
+
+#[test]
+fn animated_opacity_keeps_the_resolved_font_only_for_the_same_font_request() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let space = browser::CreatePageHostEnvironment(320, 240);
+        let mut engine = new_engine(&space);
+        let dom = dom::DOM::new();
+        let mut builder = ComputedStyleBuilder::from_style(box_style(Some(100.), Some(30.)));
+        builder.SetOpacity(0.9);
+        let initial = foundation::Persistent::from_ptr(builder.TakeStyle().cast_mut());
+        let style = unsafe { &*initial.Get() };
+        let mut child = std::ptr::null_mut();
+        engine.Apply(
+            dom.GetDocument(),
+            LayoutMutation::TreeUpdate(&mut |update| {
+                update.AttachLayoutTree(|tree| {
+                    let root = create_root(tree, box_style(Some(200.), Some(200.)));
+                    child = add_box(tree, unsafe { &mut *root }, 2, style);
+                })
+            }),
+        );
+        layout_geometry(&mut engine);
+        let bound = unsafe { &*child }.StyleRef().GetFont();
+        assert!(!bound.is_null());
+        assert_ne!(style.GetFont(), bound);
+
+        // Observe each sample before a subsequent layout can rebind the font.
+        let resources = StyleResourceData::default();
+        for (opacity, change_font) in [(0.6, false), (0.4, false), (0.5, true)] {
+            let mut builder = ComputedStyleBuilder::from_style(style);
+            builder.SetOpacity(opacity);
+            if change_font {
+                let mut description = style.GetFontDescription().clone();
+                description.SetComputedSize(27.);
+                description.SetSpecifiedSize(27.);
+                description.SetAdjustedSize(27.);
+                builder.SetFont(foundation::Member::from_ptr(
+                    foundation::MakeGarbageCollected(font_engine::description::Font::new(
+                        description,
+                    )),
+                ));
+            }
+            let sample = foundation::Persistent::from_ptr(builder.TakeStyle().cast_mut());
+            let sample = unsafe { &*sample.Get() };
+            engine.Apply(
+                dom.GetDocument(),
+                LayoutMutation::PaintStyle {
+                    node_id: 2,
+                    style: sample,
+                    resources: &StyleResourceBindings::FromData(&resources),
+                },
+            );
+            let resident = unsafe { &*child }.StyleRef();
+            assert_eq!(resident.Opacity(), opacity);
+            if change_font {
+                assert_eq!(resident.GetFont(), sample.GetFont());
+                assert_eq!(resident.ComputedFontSize(), 27.);
+            } else {
+                assert_eq!(resident.GetFont(), bound);
+            }
+        }
+    });
+}
