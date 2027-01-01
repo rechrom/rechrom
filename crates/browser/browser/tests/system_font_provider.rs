@@ -97,6 +97,7 @@ fn contextual_fallback_roundtrips_exact_ttc_faces() {
                 italic: false,
                 locale: "zh-Hant".into(),
                 presentation,
+                generic_family: font_engine::description::GenericFamilyType::kSerifFamily,
                 base_face: Some(base.id.clone()),
             }))
         else {

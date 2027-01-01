@@ -1377,6 +1377,7 @@ mod tests {
                 italic: false,
                 locale: "th".into(),
                 presentation: FontPresentation::Text,
+                generic_family: font_engine::description::GenericFamilyType::kNoFamily,
                 base_face: None,
             },
             arial.first(),

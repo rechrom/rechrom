@@ -39,6 +39,9 @@ pub enum SystemFontQuery {
         italic: bool,
         locale: String,
         presentation: FontPresentation,
+        /// CSS generic for last resort. Two descriptions can share a
+        /// primary face while requiring different fallback families.
+        generic_family: crate::description::GenericFamilyType,
         base_face: Option<SystemFontFaceId>,
     },
     OpenFace {
@@ -493,6 +496,7 @@ mod tests {
             italic: false,
             locale: "ja".into(),
             presentation: FontPresentation::Text,
+            generic_family: crate::description::GenericFamilyType::kNoFamily,
             base_face: None,
         };
         assert_eq!(collector.FallbackReadyLimit(&query, false), 0);
@@ -508,6 +512,13 @@ mod tests {
         assert!(collector.Drain().is_empty());
         collector.RegisterMatches(&query, &descriptors);
         assert_eq!(collector.Revision(), before.wrapping_add(1));
+        let mut serif = query.clone();
+        if let SystemFontQuery::Fallback { generic_family, .. } = &mut serif {
+            *generic_family = crate::description::GenericFamilyType::kSerifFamily;
+        }
+        assert_eq!(collector.MatchRank(&serif, &face), None);
+        assert_eq!(collector.FallbackReadyLimit(&serif, false), 0);
+        assert_eq!(collector.Drain(), vec![serif]);
         let mut negative = query.clone();
         if let SystemFontQuery::Fallback { locale, .. } = &mut negative {
             *locale = "zh".into();

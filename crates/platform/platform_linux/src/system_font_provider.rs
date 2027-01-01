@@ -2,11 +2,13 @@
 //! Chromium ui/gfx/font_fallback_linux.cc contextual fallback. Only platform
 //! metadata is queried here; files are opened separately by OpenFace.
 
+mod font_fallback_linux;
 mod fontconfig_matching;
 mod generic_font_family_settings;
 
 use platform::font::HostFace;
-use font_engine::{description::FontVariation, system::{FontPresentation, SystemFontQuery}};
+use font_engine::{description::FontVariation, system::SystemFontQuery};
+use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::sync::OnceLock;
 
@@ -25,6 +27,7 @@ struct Api {
     config_destroy: unsafe extern "C" fn(Config),
     pattern_new: unsafe extern "C" fn() -> Pattern,
     pattern_destroy: unsafe extern "C" fn(Pattern),
+    pattern_del: unsafe extern "C" fn(Pattern, *const c_char) -> c_int,
     add_string: unsafe extern "C" fn(Pattern, *const c_char, *const u8) -> c_int,
     add_integer: unsafe extern "C" fn(Pattern, *const c_char, c_int) -> c_int,
     add_double: unsafe extern "C" fn(Pattern, *const c_char, f64) -> c_int,
@@ -35,10 +38,6 @@ struct Api {
     get_bool: unsafe extern "C" fn(Pattern, *const c_char, c_int, *mut c_int) -> c_int,
     get_charset: unsafe extern "C" fn(Pattern, *const c_char, c_int, *mut *mut c_void) -> c_int,
     charset_has: unsafe extern "C" fn(*const c_void, u32) -> c_int,
-    charset_new: unsafe extern "C" fn() -> *mut c_void,
-    charset_destroy: unsafe extern "C" fn(*mut c_void),
-    charset_add: unsafe extern "C" fn(*mut c_void, u32) -> c_int,
-    add_charset: unsafe extern "C" fn(Pattern, *const c_char, *const c_void) -> c_int,
     substitute: unsafe extern "C" fn(Config, Pattern, c_int) -> c_int,
     defaults: unsafe extern "C" fn(Pattern),
     font_list: unsafe extern "C" fn(Config, Pattern, *mut c_void) -> *mut FontSet,
@@ -46,7 +45,6 @@ struct Api {
     font_sort:
         unsafe extern "C" fn(Config, Pattern, c_int, *mut *mut c_void, *mut c_int) -> *mut FontSet,
     font_set_destroy: unsafe extern "C" fn(*mut FontSet),
-    render_prepare: unsafe extern "C" fn(Config, Pattern, Pattern) -> Pattern,
 }
 
 impl Api {
@@ -80,6 +78,7 @@ impl Api {
             config_destroy: Symbol(handle, c"FcConfigDestroy")?,
             pattern_new: Symbol(handle, c"FcPatternCreate")?,
             pattern_destroy: Symbol(handle, c"FcPatternDestroy")?,
+            pattern_del: Symbol(handle, c"FcPatternDel")?,
             add_string: Symbol(handle, c"FcPatternAddString")?,
             add_integer: Symbol(handle, c"FcPatternAddInteger")?,
             add_double: Symbol(handle, c"FcPatternAddDouble")?,
@@ -90,17 +89,12 @@ impl Api {
             get_bool: Symbol(handle, c"FcPatternGetBool")?,
             get_charset: Symbol(handle, c"FcPatternGetCharSet")?,
             charset_has: Symbol(handle, c"FcCharSetHasChar")?,
-            charset_new: Symbol(handle, c"FcCharSetCreate")?,
-            charset_destroy: Symbol(handle, c"FcCharSetDestroy")?,
-            charset_add: Symbol(handle, c"FcCharSetAddChar")?,
-            add_charset: Symbol(handle, c"FcPatternAddCharSet")?,
             substitute: Symbol(handle, c"FcConfigSubstitute")?,
             defaults: Symbol(handle, c"FcDefaultSubstitute")?,
             font_list: Symbol(handle, c"FcFontList")?,
             font_match: Symbol(handle, c"FcFontMatch")?,
             font_sort: Symbol(handle, c"FcFontSort")?,
             font_set_destroy: Symbol(handle, c"FcFontSetDestroy")?,
-            render_prepare: Symbol(handle, c"FcFontRenderPrepare")?,
         })
     }
 
@@ -136,6 +130,20 @@ impl Api {
             return false;
         };
         (self.add_string)(pattern, object.as_ptr(), value.as_ptr().cast()) != 0
+    }
+    // FC_FONT_WRAPPER is a ranking preference. Even a family lookup
+    // requesting SFNT can select a web container after alias substitution.
+    unsafe fn HasNativeWrapper(&self, pattern: Pattern) -> bool {
+        !matches!(
+            self.String(pattern, c"fontwrapper", 0).as_deref(),
+            Some("WOFF" | "WOFF2")
+        )
+    }
+    unsafe fn HasGlyph(&self, pattern: Pattern, character: u32) -> bool {
+        let mut charset = std::ptr::null_mut();
+        (self.get_charset)(pattern, c"charset".as_ptr(), 0, &mut charset) == 0
+            && !charset.is_null()
+            && (self.charset_has)(charset, character) != 0
     }
     unsafe fn Face(&self, pattern: Pattern) -> Option<HostFace> {
         if !self.Bool(pattern, c"scalable") {
@@ -196,9 +204,11 @@ impl Drop for OwnedFontSet<'_> {
 #[derive(Default)]
 pub struct LinuxFontHost {
     config: Option<(&'static Api, Config)>,
+    font_sets: HashMap<String, OwnedFontSet<'static>>,
 }
 impl Drop for LinuxFontHost {
     fn drop(&mut self) {
+        self.font_sets.clear();
         if let Some((api, config)) = self.config {
             unsafe {
                 (api.config_destroy)(config);
@@ -213,31 +223,12 @@ impl LinuxFontHost {
         query: &SystemFontQuery,
         base: Option<&HostFace>,
     ) -> Vec<HostFace> {
-        // Blink tries the configured generic before the original CSS family.
-        // Only an acceptable family match can satisfy a preference.
-        if let SystemFontQuery::MatchGeneric { generic, locale, .. } = query {
-            for &family in generic_font_family_settings::PreferredFamilies(generic, locale) {
-                let faces = self.QueryFontconfig(query, base, Some(family));
-                if !faces.is_empty() {
-                    return faces;
-                }
-            }
-        }
-        self.QueryFontconfig(query, base, None)
-    }
-
-    fn QueryFontconfig(
-        &mut self,
-        query: &SystemFontQuery,
-        base: Option<&HostFace>,
-        preferred_family: Option<&str>,
-    ) -> Vec<HostFace> {
         let Some(api) = Api::Get() else {
             return Vec::new();
         };
-        // SAFETY: All native objects stay within this synchronous host request;
-        // Fontconfig owns returned string/charset pointers until their pattern
-        // or set drops. Returned HostFaces contain only copied Rust values.
+        // SAFETY: The host owns its config and cached font sets. Borrowed
+        // strings and charsets stay inside their pattern or set's lifetime.
+        // Returned HostFaces contain only copied Rust values.
         unsafe {
             let config = if let Some((_, config)) = self.config {
                 config
@@ -249,155 +240,34 @@ impl LinuxFontHost {
                 self.config = Some((api, config));
                 config
             };
-            if let SystemFontQuery::MatchUniqueName { name } = query {
-                return MatchUnique(api, config, name);
-            }
-            let raw = (api.pattern_new)();
-            if raw.is_null() {
-                return Vec::new();
-            }
-            let pattern = OwnedPattern { api, raw };
-            let (family, weight, italic, locale, fallback, presentation, text) = match query {
-                SystemFontQuery::MatchFamily {
-                    family,
-                    weight,
-                    italic,
-                    locale,
-                } => (
-                    family.as_str(),
-                    *weight,
-                    *italic,
-                    locale.as_str(),
-                    false,
-                    FontPresentation::Text,
-                    &[][..],
-                ),
-                SystemFontQuery::MatchGeneric {
-                    generic,
-                    weight,
-                    italic,
-                    locale,
-                } => (
-                    preferred_family.unwrap_or_else(|| Generic(generic)),
-                    *weight,
-                    *italic,
-                    locale.as_str(),
-                    false,
-                    FontPresentation::Text,
-                    &[][..],
-                ),
-                SystemFontQuery::Fallback {
-                    text,
-                    weight,
-                    italic,
-                    locale,
-                    presentation,
-                    ..
-                } => (
-                    base.map_or("", |face| face.family.as_str()),
-                    *weight,
-                    *italic,
-                    locale.as_str(),
-                    true,
-                    *presentation,
-                    text.as_slice(),
-                ),
-                _ => return Vec::new(),
+            let face = match query {
+                SystemFontQuery::MatchUniqueName { name } => return MatchUnique(api, config, name),
+                SystemFontQuery::MatchFamily { family, weight, italic, .. } => {
+                    fontconfig_matching::MatchFamily(api, config, family, *weight, *italic, None)
+                }
+                SystemFontQuery::MatchGeneric { generic, weight, italic, locale } => {
+                    let lookup = |name: &str| {
+                        let system_family;
+                        let family = if name.eq_ignore_ascii_case("system-ui") {
+                            system_family = fontconfig_matching::SystemFontFamily(api, config);
+                            system_family.as_deref().unwrap_or("sans")
+                        } else {
+                            name
+                        };
+                        fontconfig_matching::MatchFamily(api, config, family, *weight, *italic, None)
+                    };
+                    // Blink tries configured preferences before the CSS generic.
+                    generic_font_family_settings::PreferredFamilies(generic, locale)
+                        .iter()
+                        .find_map(|family| lookup(family))
+                        .or_else(|| lookup(Generic(generic)))
+                }
+                SystemFontQuery::Fallback { .. } => {
+                    return self.Fallback(api, config, query, base);
+                }
+                SystemFontQuery::OpenFace { .. } => None,
             };
-            let system_family;
-            let family = if matches!(query, SystemFontQuery::MatchGeneric { .. })
-                && family.eq_ignore_ascii_case("system-ui")
-            {
-                system_family = fontconfig_matching::SystemFontFamily(api, config);
-                system_family.as_deref().unwrap_or("sans")
-            } else {
-                family
-            };
-            if !weight.is_finite() || (!fallback && family.len() > 2048) {
-                return Vec::new();
-            }
-            if fallback && presentation == FontPresentation::Emoji {
-                api.AddString(pattern.raw, c"family", "emoji");
-                api.AddString(pattern.raw, c"lang", "und-zsye");
-            }
-            if !family.is_empty() && !api.AddString(pattern.raw, c"family", family) {
-                return Vec::new();
-            }
-            // MatchFamilyName receives family and style only. The content
-            // language affects the configured family above and glyph fallback.
-            api.AddString(pattern.raw, c"fontwrapper", "SFNT");
-            if fallback && !locale.is_empty() && !api.AddString(pattern.raw, c"lang", locale) {
-                return Vec::new();
-            }
-            (api.add_double)(pattern.raw, c"weight".as_ptr(), FontconfigWeight(weight));
-            (api.add_integer)(pattern.raw, c"slant".as_ptr(), if italic { 100 } else { 0 });
-            (api.add_bool)(pattern.raw, c"scalable".as_ptr(), 1);
-            if fallback {
-                (api.add_bool)(
-                    pattern.raw,
-                    c"color".as_ptr(),
-                    c_int::from(presentation == FontPresentation::Emoji),
-                );
-            }
-            let characters: Vec<u32> = char::decode_utf16(text.iter().copied())
-                .filter_map(Result::ok)
-                .map(u32::from)
-                .filter(|&c| !matches!(c, 0x200c..=0x200d | 0xfe00..=0xfe0f | 0xe0100..=0xe01ef))
-                .collect();
-            if fallback {
-                if characters.is_empty() {
-                    return Vec::new();
-                }
-                let charset = (api.charset_new)();
-                if charset.is_null() {
-                    return Vec::new();
-                }
-                for character in &characters {
-                    (api.charset_add)(charset, *character);
-                }
-                (api.add_charset)(pattern.raw, c"charset".as_ptr(), charset);
-                (api.charset_destroy)(charset);
-            }
-            (api.substitute)(config, pattern.raw, 0); // FcMatchPattern
-            (api.defaults)(pattern.raw);
-            if fallback {
-                let mut result = 0;
-                let raw =
-                    (api.font_sort)(config, pattern.raw, 1, std::ptr::null_mut(), &mut result);
-                if raw.is_null() {
-                    return Vec::new();
-                }
-                let set = OwnedFontSet { api, raw };
-                let mut faces = Vec::new();
-                for i in 0..(*set.raw).count.max(0) as usize {
-                    let candidate = *(*set.raw).fonts.add(i);
-                    let mut charset = std::ptr::null_mut();
-                    if (api.get_charset)(candidate, c"charset".as_ptr(), 0, &mut charset) != 0
-                        || charset.is_null()
-                        || !characters
-                            .iter()
-                            .any(|&c| (api.charset_has)(charset, c) != 0)
-                    {
-                        continue;
-                    }
-                    let prepared = (api.render_prepare)(config, pattern.raw, candidate);
-                    if prepared.is_null() {
-                        continue;
-                    }
-                    let prepared = OwnedPattern { api, raw: prepared };
-                    if let Some(mut face) = api.Face(prepared.raw) {
-                        if !locale.is_empty() {
-                            face.locales.push(locale.to_owned());
-                        }
-                        faces.push(face);
-                    }
-                }
-                faces
-            } else {
-                fontconfig_matching::MatchFamily(api, config, pattern.raw, family)
-                    .into_iter()
-                    .collect()
-            }
+            face.into_iter().collect()
         }
     }
 }
@@ -501,6 +371,7 @@ fn ParseVariations(value: &str) -> Vec<FontVariation> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use font_engine::system::FontPresentation;
 
     #[test]
     fn weight_roundtrips_and_variations_are_typed() {
@@ -591,6 +462,7 @@ mod tests {
                 italic: false,
                 locale: "zh-Hant".into(),
                 presentation: FontPresentation::Emoji,
+                generic_family: font_engine::description::GenericFamilyType::kNoFamily,
                 base_face: None,
             },
             Some(regular),

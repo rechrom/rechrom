@@ -745,6 +745,7 @@ impl ResolvedFontSource {
             } else {
                 FontPresentation::Text
             },
+            generic_family: self.description.GenericFamily(),
             base_face: self
                 .selections
                 .get(PrimaryFontPosition(&self.catalog.faces, &self.selections))
@@ -2238,7 +2239,11 @@ mod tests {
         let queries = FontQueryCollector::default();
         resolver.SetQueryCollector(Some(queries.clone()));
         let families = vec!["missing-family".to_owned(), "sans-serif".to_owned()];
-        let font = resolver.Resolve(&request(&families)).clone();
+        let mut description = FontDescription::default();
+        description.SetGenericFamily(crate::description::GenericFamilyType::kSansSerifFamily);
+        let font = resolver
+            .Resolve(&request(&families).WithBaseDescription(&description))
+            .clone();
         let family_queries = queries.Drain();
         assert_eq!(family_queries.len(), 2);
         assert!(
@@ -2262,6 +2267,7 @@ mod tests {
                 italic: false,
                 locale: "en".to_owned(),
                 presentation: FontPresentation::Emoji,
+                generic_family: crate::description::GenericFamilyType::kSansSerifFamily,
                 base_face: None,
             }]
         );

@@ -1211,7 +1211,7 @@ mod tests {
         let request = shape_request(&description, &text);
         let query = pending(engine.Shape(&request)).system_queries.remove(0);
         assert!(
-            matches!(&query.query, SystemFontQuery::Fallback { text, locale, weight, italic, presentation: FontPresentation::Text, base_face: None } if text == &[0x6f22] && locale == "ja" && *weight == 400. && !italic)
+            matches!(&query.query, SystemFontQuery::Fallback { text, locale, weight, italic, presentation: FontPresentation::Text, base_face: None, .. } if text == &[0x6f22] && locale == "ja" && *weight == 400. && !italic)
         );
         reply(
             &mut engine,
@@ -1620,6 +1620,7 @@ mod tests {
                 italic: false,
                 locale: "hi".into(),
                 presentation: FontPresentation::Text,
+                generic_family: crate::description::GenericFamilyType::kNoFamily,
                 base_face: None,
             };
             let before = engine.ResolvedFaces();
@@ -2102,9 +2103,10 @@ pub(crate) mod trace {
                 italic,
                 locale,
                 presentation,
+                generic_family,
                 base_face,
             } => format!(
-                "Fallback text={} weight={weight} italic={italic} locale={locale} presentation={presentation:?} base_face={:?}",
+                "Fallback text={} weight={weight} italic={italic} locale={locale} presentation={presentation:?} generic={generic_family:?} base_face={:?}",
                 CodePoints(text),
                 base_face.as_ref().map(|id| id.0.as_str()),
             ),

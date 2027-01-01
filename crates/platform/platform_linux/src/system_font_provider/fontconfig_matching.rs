@@ -8,7 +8,7 @@
 // 6c1d401f. src/ports/SkFontConfigInterface_direct.cpp:161-349,554-700.
 // FontServiceApp::MatchFamilyName uses this interface on Linux.
 
-use super::{Api, Config, HostFace, OwnedFontSet, OwnedPattern, Pattern};
+use super::{Api, Config, FontconfigWeight, HostFace, OwnedFontSet, OwnedPattern, Pattern};
 
 /// The first class that lists a name wins, including for CJK substitutes
 /// shared by multiple classes in Skia's table.
@@ -119,9 +119,34 @@ impl FamilyMatch<'_> {
 pub(super) unsafe fn MatchFamily(
     api: &Api,
     config: Config,
-    pattern: Pattern,
     requested: &str,
+    weight: f64,
+    italic: bool,
+    character: Option<u32>,
 ) -> Option<HostFace> {
+    if !weight.is_finite() || requested.len() > 2048 {
+        return None;
+    }
+    let raw = (api.pattern_new)();
+    if raw.is_null() {
+        return None;
+    }
+    let owned = OwnedPattern { api, raw };
+    let pattern = owned.raw;
+    if !requested.is_empty() && !api.AddString(pattern, c"family", requested) {
+        return None;
+    }
+    // MatchFamilyName uses family and style only. A fallback coverage
+    // check must not change which face the family lookup selects.
+    api.AddString(pattern, c"fontwrapper", "SFNT");
+    (api.add_double)(pattern, c"weight".as_ptr(), FontconfigWeight(weight));
+    (api.add_integer)(pattern, c"slant".as_ptr(), if italic { 100 } else { 0 });
+    (api.add_bool)(pattern, c"scalable".as_ptr(), 1);
+    (api.substitute)(config, pattern, 0);
+    (api.defaults)(pattern);
+    let usable = |candidate| {
+        api.HasNativeWrapper(candidate) && character.is_none_or(|c| api.HasGlyph(candidate, c))
+    };
     let matcher = FamilyMatch {
         requested,
         configured: api.String(pattern, c"family", 0).unwrap_or_default(),
@@ -136,7 +161,7 @@ pub(super) unsafe fn MatchFamily(
     if !raw.is_null() {
         let direct = OwnedPattern { api, raw };
         if let Some(face) = matcher.Accept(api, direct.raw) {
-            return Some(face);
+            return usable(direct.raw).then_some(face);
         }
     }
     // A direct match can hide an acceptable family later in the list.
@@ -147,8 +172,9 @@ pub(super) unsafe fn MatchFamily(
     }
     let set = OwnedFontSet { api, raw };
     for i in 0..(*set.raw).count.max(0) as usize {
-        if let Some(face) = matcher.Accept(api, *(*set.raw).fonts.add(i)) {
-            return Some(face);
+        let candidate = *(*set.raw).fonts.add(i);
+        if let Some(face) = matcher.Accept(api, candidate) {
+            return usable(candidate).then_some(face);
         }
     }
     None

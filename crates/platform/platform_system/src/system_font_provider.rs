@@ -672,6 +672,7 @@ mod tests {
             italic: false,
             locale: "zh-Hant".into(),
             presentation: font_engine::system::FontPresentation::Text,
+            generic_family: font_engine::description::GenericFamilyType::kNoFamily,
             base_face: Some(SystemFontFaceId("foreign-provider".into())),
         };
         assert_eq!(

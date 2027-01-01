@@ -226,7 +226,7 @@ retains the opened bytes, collection index and variations under the
 declared family. Only that family can select it. On a miss the fetcher
 continues with the next source.
 
-### Linux geometry after the changes
+### Linux geometry at `cc8d0b5b6`
 
 The same Linux dev executable and headless Chromium 156 compared ten
 inline layouts and 27 max-content widths at device scale 1. With the
@@ -241,9 +241,48 @@ Exact width matches increased from 7 to 23 of 27 relative to `78ac04e74`.
 Three monospace cases (ja, zh-Hans and zh-TW) are 1/64 px narrower.
 The Hindi serif sample measures 80.84375 px against 81.671875 px. The
 trace shows Noto Sans for its Latin letters where Chromium reports
-Noto Serif. Investigate fallback family selection and intrinsic width
-rounding separately. This comparison covers geometry and font requests.
+Noto Serif. This comparison covers geometry and font requests.
 Wasm sizes, release performance and pixel output were not measured.
+
+### Linux character fallback for the same primary face
+
+A CSS generic can affect the shape of a word even after the primary face
+has been selected. On this Linux host, both `serif` and an explicit
+`"Noto Serif Devanagari"` select Noto Serif Devanagari for Hindi. When
+the same font lacks Latin letters, the last resort for `serif` is the
+raw system serif. An explicit name alone uses the default family.
+[SystemFontQuery::Fallback](../../../crates/text/font_engine/src/system_fonts.rs)
+now carries `description.GenericFamily()`. Embedders constructing the query
+directly should use `GenericFamilyType::kNoFamily` when there is no generic.
+The collector keeps separate ranks for these requests even if the base
+face ID, language and UTF-16 text agree.
+
+[LinuxFontHost](../../../crates/platform/platform_linux/src/system_font_provider/font_fallback_linux.rs)
+owns the Fontconfig sets for the lifetime of the provider's font context.
+Following Chromium's `ui/gfx/font_fallback_linux.cc:441–516`, it sorts
+scalable faces by locale and looks up coverage in that order. An ordinary
+system match precedes last resort. When a WOFF2 container wins the
+character query, the host treats it as unavailable for native SFNT use.
+It then tries the original generic, sans and Arial, following Blink's
+`alternate_font_family.h:106–125` and `font_cache_skia.cc:146–174`.
+This stays within the existing metadata request. FontEngine opens the
+selected face separately. Inline and LineLayout consume the resulting
+advances through the same shaping interface.
+
+At 16 px with a 20 px line height, `ABC देवनागरी` measures 81.671875 px
+under `serif` and 80.84375 px with the explicit family alone. In an
+81 px container this produces two lines and one line respectively.
+At 80 px both wrap and at 82 px neither wraps. Adding `serif` after the
+explicit family restores the first behavior. Widths and relative tops
+of each range rectangle agree with Chromium in all nine cases.
+
+Excluding WOFF2 in a temporary Fontconfig configuration makes a regular
+Noto Sans face win the character query. In that environment both browsers
+use Noto Sans for the Latin letters even with `serif`. All 33 Hindi
+samples agree under each configuration. The initial matrix now matches
+24 of 27 max-content widths. The three 1/64 px monospace differences
+remain. These observations use a Linux dev build based on `a72946586`
+and compare geometry against Debian Chromium 156 at device scale 1.
 
 ## Historical measurements at `af06d5f3a`
 

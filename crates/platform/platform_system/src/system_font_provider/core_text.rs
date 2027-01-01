@@ -1188,6 +1188,7 @@ mod tests {
                     italic: false,
                     locale: "en".into(),
                     presentation: FontPresentation::Text,
+                    generic_family: font_engine::description::GenericFamilyType::kNoFamily,
                     base_face: Some(primary[0].id.clone()),
                 },
             )) else {
