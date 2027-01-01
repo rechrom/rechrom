@@ -22,3 +22,6 @@ culling = { path = "../culling" }
 invalidation = { path = "../invalidation/invalidation" }
 paint_properties = { path = "../paint_properties" }
 prepaint_data = { path = "../prepaint_data" }
+
+[dev-dependencies]
+font_engine = { path = "../../../text/font_engine" }

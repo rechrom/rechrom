@@ -162,7 +162,7 @@ fn svg_text_clip_and_pattern_borrow_the_same_outline_service() {
     // Restoring the built-in service must also work with a real outline.
     resources.font_outlines = defaults.outlines;
     resources.fonts[0].bytes = font_engine::embedder::SharedFontBytes::from_static(include_bytes!(
-        "../../../../assets/fonts/Roboto-Regular.ttf"
+        "../../../../../assets/fonts/Roboto-Regular.ttf"
     ));
     let native = render_pattern(&resources);
     assert!(

@@ -6383,6 +6383,7 @@ dependencies = [
  "browser_tracing",
  "culling",
  "dom_values",
+ "font_engine",
  "foundation",
  "gfx",
  "image_resource",
