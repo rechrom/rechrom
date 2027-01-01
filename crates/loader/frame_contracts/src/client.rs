@@ -38,6 +38,8 @@ pub trait LocalFrameClient {
         allowance: usize,
         drain_render_blocking: bool,
     ) -> io::Result<LoaderResourceReport>;
+    /// LocalFrameView::ProcessUrlFragment after parsing the new Document.
+    fn ProcessUrlFragment(&self, should_scroll: bool);
     /// LocalFrameClient::DispatchDidFinishLoad. A child's implementation
     /// takes the parent's load-event delay (`FrameLoader::
     /// TakeParentLoadEventDelay`) for the owner element's load event

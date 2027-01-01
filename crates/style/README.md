@@ -29,7 +29,7 @@ The [injected interface](style/src/engine/lifecycle.rs) has four methods.
 | `UpdateTree` | Attach or detach a DOM, deliver interaction and container changes, and resolve element, pseudo and editing requests synchronously. |
 | `UpdateFrame` | Deliver media, focus and font facts or borrow a resolver for one print pass. |
 | `RecalcStyle()` | Recalculate dirty styles and return the impact, pending font work and CSS animation changes. |
-| `Query()` | Borrow a read-only `StyleQueries` view. |
+| `Query()` | Borrow a read-only `StyleQueries` view, including `NeedsStyleUpdate(document)`. |
 
 The frame owns the document and style engine. The style engine keeps a
 weak reference to the matching DOM. During recalc, a parent publishes
@@ -37,6 +37,17 @@ its computed style before a child inherits it. The document retains
 changed node IDs for layout. Font retries merge animation work by node.
 Standalone callers with a stack-owned DOM can still use the concrete
 engine's borrowed-DOM operations.
+
+The frame checks `NeedsStyleUpdate` before entering style recalc and before
+reusing a clean frame. Direct calls to `RecalcStyle()` use the same check.
+Document owns the dirty roots and pending CSSOM edits. The engine also
+records changes such as new container sizes that can invalidate styles
+without a DOM mutation. A successful full pass consumes those inputs.
+A pending font request or a failed pass leaves them available for retry.
+
+Synchronous element, pseudo and editing requests can populate resolver
+caches. They go through `UpdateTree` so `Query()` stays read-only. The
+engine borrows the document for each call. It never builds a second DOM.
 
 ## Components
 
@@ -121,6 +132,11 @@ reads computed properties for CSSOM.
    CSSOM owners. The sheet base selects cached or freshly collected lists.
    The document keeps the previous rule sets for invalidation, prepares
    typed contents and calls the selected rule synchronizer.
+   The [scope index](style/src/engine/rules.rs) retains author sheet positions
+   in local cascade order. All scopes share the user-agent prefix. Scopes
+   without author sheets need no entry. A declaration edit can reuse positions
+   while replacing the sheet owners and selector dependencies. The engine
+   commits these together only after a successful pass.
 2. [Invalidation](invalidation/invalidator/src/engine.rs)
    schedules pending sets, collects DOM marks and adds subjects affected
    by changed rule sets. The document finishes the pass once. The
@@ -171,6 +187,11 @@ without either call. A scoped rule always takes the full path to obtain
 scope proximity. The full checker retains subject flags even on a miss.
 
 ## Container queries
+
+`NeedsContainerSizes()` uses the active collection's container-query flag
+and live unit dependencies. The frame lends an iterator over layout's size
+observations. Each publication covers the entire set. Missing sizes clear
+only the size observation and preserve scroll and anchor state.
 
 The document supplies one [query engine](container/container_query/src/engine.rs)
 to rule collection, resolution, and container unit conversion. The same

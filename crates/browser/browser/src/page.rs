@@ -1350,6 +1350,7 @@ mod frame_owner_loading;
 mod frame_scheduler;
 mod frame_selection_host;
 mod frame_view_host;
+mod fragment_anchor;
 pub(crate) mod local_frame;
 mod local_frame_focus;
 mod local_frame_input;

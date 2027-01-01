@@ -413,7 +413,7 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         }
                     }
                     StyleChange::AttributeValue(index) => {
-                        if Self::UnobservedPaddedMetrics(document, index, dependencies) {
+                        if Self::UnobservedAttributeChange(document, index, dependencies) {
                             continue;
                         }
                         dirty.insert(index);

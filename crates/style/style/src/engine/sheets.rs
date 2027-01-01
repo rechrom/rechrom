@@ -397,9 +397,8 @@ impl DocumentStyleEngine {
         &mut self,
         document: &Document,
         media: &MediaValuesCachedData,
-        sheets: &[(&CSSStyleSheet, CascadeOrigin)],
-        active_sheets: &Arc<Vec<(Rc<CSSStyleSheet>, CascadeOrigin)>>,
-        active_sheet_scopes: &Arc<Vec<Option<usize>>>,
+        active_sheets: &SheetList,
+        active_sheet_scopes: &ScopeList,
     ) -> Option<Rc<ResolverRuleSets>> {
         let structure = document.CollectionMembershipKey();
         if let Some(retained) = self.retained_resolver_rule_sets.as_mut() {
@@ -412,7 +411,7 @@ impl DocumentStyleEngine {
                     // after any insertion or attribute change): only the
                     // owners' implicit @scope triggers can have moved.
                     || retained.triggers.iter().all(|&(sheet_index, scope, trigger)| {
-                        sheets.get(sheet_index).is_some_and(|&(sheet, _)| {
+                        active_sheets.get(sheet_index).is_some_and(|(sheet, _)| {
                             ActiveSheetImplicitScopeTrigger(document, sheet, scope) == trigger
                         })
                     }))
@@ -431,7 +430,7 @@ impl DocumentStyleEngine {
         let rule_sets = Rc::new(self.ResolverRuleSets(
             document,
             media,
-            sheets,
+            active_sheets,
             active_sheet_scopes.as_slice(),
             &mut triggers,
         )?);
@@ -458,7 +457,7 @@ impl DocumentStyleEngine {
         &mut self,
         document: &Document,
         media: &MediaValuesCachedData,
-        sheets: &[(&CSSStyleSheet, CascadeOrigin)],
+        sheets: &[(Rc<CSSStyleSheet>, CascadeOrigin)],
         sheet_scopes: &[Option<usize>],
         triggers: &mut Vec<(usize, Option<usize>, Option<usize>)>,
     ) -> Option<ResolverRuleSets> {
@@ -475,7 +474,8 @@ impl DocumentStyleEngine {
         let mut media_controls_user_agent = None;
         let mut forced_media_controls_user_agent = None;
         let mut author = Vec::new();
-        for (sheet_index, &(sheet, origin)) in sheets.iter().enumerate() {
+        for (sheet_index, (sheet, origin)) in sheets.iter().enumerate() {
+            let (sheet, origin) = (sheet.as_ref(), *origin);
             let tree_scope_root = match origin {
                 CascadeOrigin::kUserAgent => None,
                 // ActiveStyleSheetsWithTreeScopes expands one constructed

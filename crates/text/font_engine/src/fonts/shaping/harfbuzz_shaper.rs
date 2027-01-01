@@ -6,6 +6,7 @@ use foundation::blink_geometry::geometry::TextRunLayoutUnit;
 use gfx::PointF;
 use foundation::{IsLtr, MakeGarbageCollected, String, TextDirection};
 
+use super::case_mapping_harfbuzz_buffer_filler::{CaseMappingHarfBuzzBufferFiller, Mapping, FillSlowCase};
 use super::font_features::{FontFeatureRange, FontFeatureTag};
 use super::glyph_data::{GlyphOffset, HarfBuzzRunGlyphData, SafeToBreak};
 use super::han_kerning::{HanKerning, Options as HanOptions};
@@ -18,7 +19,9 @@ use crate::fonts::canvas_rotation_in_vertical::{
     CanvasRotationInVertical, IsCanvasRotationInVerticalUpright,
 };
 use crate::fonts::font::Font;
-use crate::fonts::font_description::FontDescription;
+use crate::fonts::font_description::{FontDescription, FontVariantCaps};
+use crate::fonts::opentype::open_type_caps_support::OpenTypeCapsSupport;
+use crate::fonts::small_caps_iterator::{SmallCapsBehavior, SmallCapsIterator};
 use crate::fonts::font_fallback_iterator::FontFallbackIterator;
 use crate::fonts::font_fallback_priority::{FontFallbackPriority, HasVSFallbackPriority};
 use crate::fonts::font_orientation::{FontOrientation, IsVerticalAnyUpright};
@@ -358,6 +361,34 @@ impl HarfBuzzShaper {
     }
 
     // cpp: font_engine/fonts/shaping/harfbuzz_shaper.cc:89-109
+    // cpp: third_party/blink/renderer/platform/fonts/shaping/harfbuzz_shaper.cc:795-856.
+    // Overlay the run's caps features before explicit font-feature-settings.
+    // The vector belongs to this invocation only, so no features escape a run.
+    fn OverlayCapsFeatures(features: &mut Vec<FontFeatureRange>, caps: FontVariantCaps) {
+        use FontVariantCaps::*;
+        let mut add = |tag: &[u8; 4]| {
+            features.push(FontFeatureRange::new(
+                FontFeatureTag::new(u32::from_be_bytes(*tag)),
+                1,
+            ));
+        };
+        match caps {
+            kCapsNormal => {}
+            kSmallCaps => add(b"smcp"),
+            kAllSmallCaps => {
+                add(b"c2sc");
+                add(b"smcp");
+            }
+            kPetiteCaps => add(b"pcap"),
+            kAllPetiteCaps => {
+                add(b"c2pc");
+                add(b"pcap");
+            }
+            kUnicase => add(b"unic"),
+            kTitlingCaps => add(b"titl"),
+        }
+    }
+
     fn ShapeBuffer(
         &self,
         data: &SimpleFontData,
@@ -369,6 +400,8 @@ impl HarfBuzzShaper {
         script: Option<&str>,
         font_features: &[FontFeatureRange],
         variation_mode: VariationSelectorMode,
+        caps: FontVariantCaps,
+        mapping: Option<&Mapping>,
     ) -> Utf16Run {
         // Chromium prepends face-resolved variant features, then appends the
         // FontDescription features so explicit CSS settings retain priority.
@@ -382,12 +415,18 @@ impl HarfBuzzShaper {
                     FontFeatureRange::new(FontFeatureTag::new(feature.tag), feature.value)
                 }),
         );
+        Self::OverlayCapsFeatures(&mut features, caps);
         features.extend_from_slice(font_features);
 
         // The backend accepts scalar buffers rather than custom cmap callbacks.
         // Materialize forced/ignored selectors only when requested, preserving
         // original UTF-16 cluster indices and CSS feature ranges at the edge.
-        let transformed = variation_mode != VariationSelectorMode::Normal;
+        let units = match mapping {
+            Some(Mapping::SameLength(mapped)) => mapped.as_slice(),
+            _ => units,
+        };
+        let transformed = variation_mode != VariationSelectorMode::Normal
+            || matches!(mapping, Some(Mapping::Slow(..)));
         let mut shaping_units = Vec::new();
         let mut source_indices = Vec::new();
         let mut boundaries = Vec::new();
@@ -402,9 +441,21 @@ impl HarfBuzzShaper {
                 if variation_mode != VariationSelectorMode::Ignore
                     || !Character::IsUnicodeVariationSelector(character as i32)
                 {
-                    for offset in index..next {
-                        shaping_units.push(units[offset as usize]);
-                        source_indices.push(index);
+                    let scalar = &units[index as usize..next as usize];
+                    if let Some(Mapping::Slow(mapper, intent)) =
+                        mapping.filter(|_| (range_start..range_end).contains(&index))
+                    {
+                        FillSlowCase(
+                            mapper,
+                            *intent,
+                            scalar,
+                            index,
+                            &mut shaping_units,
+                            &mut source_indices,
+                        );
+                    } else {
+                        shaping_units.extend_from_slice(scalar);
+                        source_indices.resize(shaping_units.len(), index);
                     }
                     let explicit = (next < units.len() as u32)
                         .then(|| DecodeCodepoint(units, next, units.len() as u32).0);
@@ -582,7 +633,6 @@ impl HarfBuzzShaper {
         canvas_rotation: CanvasRotationInVertical,
         language: &str,
         script: Option<&str>,
-        mut font_features: Vec<FontFeatureRange>,
         options: ShapeOptions,
         result: *mut ShapeResult,
     ) {
@@ -603,7 +653,11 @@ impl HarfBuzzShaper {
             range_end,
             description.GetTextSpacingTrim(),
         );
+        // RangeContext (harfbuzz_shaper.cc:237-247,1014-1036) borrows the
+        // font's feature span until Han kerning needs run-specific additions.
+        let mut font_features = std::borrow::Cow::Borrowed(font.GetFontFeatures());
         let base_features = font_features.len();
+        let case_mapping = CaseMappingHarfBuzzBufferFiller::default();
         let iterator = font.CreateFontFallbackIterator(priority);
         let mode = VariationSelectorMode::FromVariant(font.GetFontDescription().VariantEmoji());
         let mut work = vec![(iterator, vec![(range_start, range_end)], mode, false)];
@@ -644,7 +698,34 @@ impl HarfBuzzShaper {
                 let data = unsafe { &*candidate };
                 let last = !iterator.HasNext();
                 let mut next_pending = Vec::new();
-                for (start, end) in pending {
+                // harfbuzz_shaper.cc:762-793,960-1016. Split only after
+                // selecting a face. Missing slices will decide again on
+                // the next face, using their original source text.
+                let caps = OpenTypeCapsSupport::new(data, description, script);
+                let ranges = pending.into_iter().flat_map(|(start, end)| {
+                    let mut cases = caps
+                        .NeedsRunCaseSplitting()
+                        .then(|| SmallCapsIterator::new(&units[start as usize..end as usize]));
+                    let mut pos = start;
+                    std::iter::from_fn(move || {
+                        if pos >= end {
+                            return None;
+                        }
+                        let (limit, case) = match &mut cases {
+                            Some(iter) => iter.next()?,
+                            None => (end - start, SmallCapsBehavior::kSmallCapsSameCase),
+                        };
+                        let first = pos;
+                        pos = start + limit;
+                        Some((first, pos, case))
+                    })
+                });
+                for (start, end, case) in ranges {
+                    let data = if caps.NeedsSyntheticFont(case) {
+                        data.SmallCapsFontData(description)
+                    } else {
+                        data
+                    };
                     let computed = if han.MayApply() {
                         han.AppendFontFeatures(
                             units,
@@ -658,7 +739,7 @@ impl HarfBuzzShaper {
                                 apply_start: options.han_kerning_start && start == range_start,
                                 apply_end: options.han_kerning_end && end == range_end,
                             },
-                            &mut font_features,
+                            font_features.to_mut(),
                         )
                     } else {
                         false
@@ -673,6 +754,8 @@ impl HarfBuzzShaper {
                         script,
                         &font_features,
                         mode,
+                        caps.FontFeatureToUse(case),
+                        case_mapping.ForRun(caps.NeedsCaseChange(case), language, units),
                     );
                     if computed {
                         han.ApplyToBuffer(
@@ -682,7 +765,7 @@ impl HarfBuzzShaper {
                             &mut buffer,
                         );
                         han.ClearUnsafeToBreakBefore();
-                        font_features.truncate(base_features);
+                        font_features.to_mut().truncate(base_features);
                     }
                     if buffer.glyphs.is_empty() {
                         traced_commits += 1;
@@ -840,7 +923,6 @@ impl HarfBuzzShaper {
         let hb_direction = HarfBuzzDirection(description, direction, canvas_rotation);
         let language = description.LocaleOrDefault().Ascii();
         let script = ScriptShortName(segment.script);
-        let font_features = font_ref.GetFontFeatures();
         self.ShapeWithFallback(
             font_ref,
             fallback_priority,
@@ -851,7 +933,6 @@ impl HarfBuzzShaper {
             canvas_rotation,
             &language,
             script,
-            font_features,
             options,
             result,
         );
@@ -1161,6 +1242,8 @@ mod tests {
             None,
             &[],
             VariationSelectorMode::Normal,
+            FontVariantCaps::kCapsNormal,
+            None,
         );
         assert_eq!(run.glyphs.len(), 3);
         assert!(PLATFORM_BATCH_CALLS.load(Ordering::Relaxed) > 0);

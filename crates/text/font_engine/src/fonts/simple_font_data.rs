@@ -6,6 +6,7 @@
 use super::canvas_rotation_in_vertical::CanvasRotationInVertical;
 use super::custom_font_data::CustomFontData;
 use super::font_baseline::FontBaseline;
+use super::font_description::FontDescription;
 use super::font_height::FontHeight;
 use super::font_metrics::FontMetrics;
 use super::font_metrics_override::FontMetricsOverride;
@@ -24,7 +25,7 @@ use foundation::{
     LayoutUnit, MakeGarbageCollected, Member, TextDirection, Traceable, Visitor,
 };
 use gfx::RectF;
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::sync::OnceLock;
 
 // cpp: font_engine/fonts/simple_font_data.h:55-68
@@ -77,7 +78,7 @@ pub struct SimpleFontData {
     space_glyph_: Glyph,
     space_width_: f32,
     zero_glyph_: Glyph,
-    small_caps_: Member<SimpleFontData>,
+    small_caps_: OnceCell<Member<SimpleFontData>>,
     emphasis_mark_: Member<SimpleFontData>,
     custom_font_data_: Member<CustomFontData>,
     // As with the eagerly cached ZeroGlyph, CSS reads an admitted face's
@@ -121,7 +122,7 @@ impl SimpleFontData {
             space_glyph_: 0,
             space_width_: 0.0,
             zero_glyph_: 0,
-            small_caps_: Member::default(),
+            small_caps_: OnceCell::new(),
             emphasis_mark_: Member::default(),
             custom_font_data_: Member::default(),
             ideographic_inline_size_: OnceLock::new(),
@@ -161,6 +162,25 @@ impl SimpleFontData {
             "SimpleFontData has no platform data"
         );
         unsafe { &*platform_data }
+    }
+
+    // cpp: third_party/blink/renderer/platform/fonts/simple_font_data.cc:67,292-300,310-318.
+    // Share the sized strike across all synthetic runs on this font, and
+    // trace it with the parent just like the other derived font data.
+    pub(crate) fn SmallCapsFontData(&self, description: &FontDescription) -> &Self {
+        let scaled = self.small_caps_.get_or_init(|| {
+            let size = (description.ComputedSize() * 0.7).round();
+            let platform = MakeGarbageCollected(self.PlatformData().with_text_size(size));
+            let data = Self::Create(platform);
+            if self.IsCustomFont() {
+                unsafe {
+                    (*data).custom_font_data_ =
+                        Member::from_ptr(MakeGarbageCollected(CustomFontData))
+                };
+            }
+            Member::from_ptr(data)
+        });
+        unsafe { &*scaled.Get() }
     }
 
     pub fn GetFontMetrics(&self) -> &FontMetrics {
@@ -671,7 +691,9 @@ impl Traceable for SimpleFontData {
     fn Trace(&self, visitor: &mut Visitor<'_>) {
         visitor.Trace(&self.platform_data_);
         visitor.Trace(&self.shape_cache_);
-        visitor.Trace(&self.small_caps_);
+        if let Some(data) = self.small_caps_.get() {
+            visitor.Trace(data);
+        }
         visitor.Trace(&self.emphasis_mark_);
         visitor.Trace(&self.custom_font_data_);
     }

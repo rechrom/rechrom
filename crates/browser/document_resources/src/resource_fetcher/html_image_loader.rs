@@ -177,6 +177,24 @@ impl DocumentResourceFetcher {
         no_resource: bool,
         completion: Option<&Rc<dyn Fn(Rc<dom::persistent_document::HTMLImageLoader>, bool)>>,
     ) {
+        // HTMLImageLoader::ImageNotifyFinished / NoImageResourceToLoad
+        // (html_image_loader.cc:80-112) update the element before dispatch
+        // of the queued event. A shared resource has one loader per element.
+        let needs_broken = {
+            let mut owner = self.document.borrow_mut();
+            let document = owner.GetDocumentMut();
+            let element = loader.Element();
+            document.FindNodeById(element.Id()).is_some_and(|node| {
+                document.NodeHandle(node) == element
+                    && document.HTMLImageLoaderCompleted(node, no_resource)
+                    && document.NeedsBrokenImageResources(node)
+            })
+        };
+        if needs_broken {
+            // Embedders may omit the bitmap decoder. A missing platform
+            // icon must not suppress the alt text or the queued event.
+            let _ = self.PrepareBrokenImageResources();
+        }
         if let Some(completion) = completion {
             completion(loader, no_resource);
         } else if let Some(ticket) = loader.EventTicket() {
@@ -332,7 +350,7 @@ impl DocumentResourceFetcher {
             owner.GetDocument().NeedsBrokenImageResources(node)
         };
         if needs_broken {
-            self.PrepareBrokenImageResources()?;
+            let _ = self.PrepareBrokenImageResources();
         }
         let Some(task) = task else {
             return Ok(());

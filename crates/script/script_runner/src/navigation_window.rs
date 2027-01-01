@@ -1637,47 +1637,8 @@ impl NavigationWindowEnvironment {
             frame.ScrollDocumentElementTo(root, offset);
         }
     }
-    /// FrameLoader::ProcessFragment → LocalFrameView::ProcessUrlFragment
-    /// (local_frame_view.cc:1506-1523): ElementFragmentAnchor::TryCreate,
-    /// then Installed, which applies the anchor's focus
-    /// (element_fragment_anchor.cc:125-141,160-209) before the anchor
-    /// scrolls into view. `focus` is None for TryCreate's should_scroll =
-    /// false probe, which keeps no anchor.
-    fn ScrollToFragment(&self, url: &str, focus: Option<&dyn ScriptInvocation>) -> bool {
-        let Some(fragment) = url::Url::parse(url)
-            .ok()
-            .and_then(|url| url.fragment().map(str::to_owned))
-        else {
-            return false;
-        };
-        let target = {
-            let document = self.Document();
-            let owner = document.borrow();
-            let document = owner.GetDocument();
-            document
-                .FindFragmentAnchor(&fragment)
-                .map(|node| (document.Node(node).Id(), node == document.Root()))
-        };
-        let Some((target, is_root)) = target else {
-            return false;
-        };
-        if is_root {
-            // The Document node: needs_focus_ is false
-            // (element_fragment_anchor.cc:88).
-            self.ScrollTo([0., 0.]);
-            return true;
-        }
-        if let Some(invocation) = focus {
-            let interaction = self.interaction.borrow().upgrade();
-            if let Some(interaction) = interaction {
-                interaction
-                    .Engine()
-                    .WithScriptInvocation(invocation)
-                    .ApplyFragmentAnchorFocus(&self.Document().Handle(), target);
-            }
-        }
-        self.Frame()
-            .is_some_and(|frame| frame.ScrollFragmentAnchorIntoView(target))
+    fn ScrollToFragment(&self, url: &str, invocation: Option<&dyn ScriptInvocation>) -> bool {
+        self.Frame().is_some_and(|frame| frame.ProcessUrlFragment(url, invocation))
     }
 }
 /// The origin LocalDOMWindow's facts FrameLoadRequest reads

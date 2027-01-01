@@ -72,9 +72,13 @@ pub trait DOMWindowFrame {
     /// LocalFrameView's layout viewport ScrollableArea::SetScrollOffset for
     /// the Document element (history scroll restoration).
     fn ScrollDocumentElementTo(&self, root: u64, offset: [f32; 2]);
-    /// FragmentAnchor::Invoke (core/page/scrolling/fragment_anchor.cc):
-    /// scroll the fragment target into view; false when it is not laid out.
-    fn ScrollFragmentAnchorIntoView(&self, target: u64) -> bool;
+    /// LocalFrameView::ProcessUrlFragment for same-document navigation.
+    /// A Navigation API probe updates :target without installing an anchor.
+    fn ProcessUrlFragment(
+        &self,
+        url: &str,
+        invocation: Option<&dyn interaction::script::ScriptInvocation>,
+    ) -> bool;
     /// AutoscrollController::StopAutoscroll for a same-document navigation.
     fn StopAutoscroll(&self);
     /// LocalFrameClient::DidUpdateDocumentURL / the frame's URL facts after

@@ -82,12 +82,8 @@ impl DocumentStyleEngine {
         let active = self.active_sheets.clone();
         let scopes = self.active_sheet_scopes.clone();
         let style = {
-            let sheets = active
-                .iter()
-                .map(|(sheet, origin)| (sheet.as_ref(), *origin))
-                .collect::<Vec<_>>();
             let rule_sets = self
-                .ActiveResolverRuleSets(document, media, &sheets, &active, &scopes)
+                .ActiveResolverRuleSets(document, media, &active, &scopes)
                 .ok_or(DocumentStyleError::Unsupported(if scrollbar_request {
                     "scrollbar-rule-set-bundle"
                 } else {

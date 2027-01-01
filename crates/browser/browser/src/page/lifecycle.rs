@@ -845,7 +845,7 @@ impl PageState {
     /// its last committed Paint.
     pub(super) fn FrameStyleAndImpactClean(&self, doc: &DocumentEngines) -> bool {
         let owner = doc.document.borrow();
-        StyleClean(owner.GetDocument())
+        StyleClean(doc, owner.GetDocument())
             && owner.GetStyleImpact().IsEmpty()
             && !owner.GetDocument().HasPendingGeometryInputs()
     }

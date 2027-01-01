@@ -195,12 +195,14 @@ pub(super) fn AttachmentChildren(
     if document.ColorSwatchElement(index).is_some() {
         return document.FlatTreeChildren(index);
     }
+    // HTMLImageFallbackHelper::CreateAltTextShadowTree builds the same
+    // UA children for an img and an image input. Attach the icon and alt
+    // span through the flat tree while the host shows fallback content.
     if !document.Node(index).IsElement("use", DOMNamespace::kSVG)
-        && !(document.InputType(index) == Some(DOMInputType::kImage)
-            && document.ImageInputHasFallbackContent(index))
         && document.ShadowRoot(index).is_some_and(|root| {
             document.ShadowRootMode(root) == Some(DOMShadowRootMode::kUserAgent)
         })
+        && !document.NeedsBrokenImageResources(index)
     {
         return std::borrow::Cow::Borrowed(document.Node(index).Children());
     }

@@ -49,6 +49,23 @@ impl PersistentDocument {
         }
         foundation::String::default()
     }
+    /// HTMLImageElement::ParseAttribute (html_image_element.cc:327-338).
+    /// Keep the existing UA shadow tree, including the icon, while the
+    /// alternative text changes. A present empty alt wins over title.
+    pub(super) fn HTMLImageAltAttributeChanged(&mut self, node: usize, name: &str, namespace: &str) {
+        if !namespace.is_empty() || !matches!(name, "alt" | "title")
+            || !self.HTMLImageUsesFallbackContent(node)
+        {
+            return;
+        }
+        let Some(root) = self.ShadowRoot(node) else { return };
+        let Some(text) = self.FindElementByIdInTreeScope(root, "alttext") else { return };
+        let alt = self.HTMLImageAltText(node);
+        let units = alt.Span16().unwrap_or_default();
+        if self.DescendantTextUTF16(text).as_ref() != units {
+            self.SetTextContentUTF16(text, units);
+        }
+    }
     fn SetHTMLImageLayoutDisposition(
         &mut self,
         node: usize,

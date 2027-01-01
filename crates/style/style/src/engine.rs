@@ -176,6 +176,9 @@ pub struct DocumentStyleEngine {
     pub(crate) cssom_document: Rc<crate::cssom_execution_context::DocumentCSSOMSource>,
     document: dom::Node,
     arena: std::rc::Weak<RefCell<DOM>>,
+    // Frame and selector inputs need not dirty a DOM node. Consume the
+    // outstanding work only when a complete document pass succeeds.
+    pending_style_update: bool,
     selectors: Rc<RefCell<SelectorDocumentState>>,
     style_sheets: Rc<dyn IStyleSheetEngine>,
     invalidation: Rc<dyn IStyleInvalidationEngine>,
@@ -189,7 +192,8 @@ pub struct DocumentStyleEngine {
     /// TreeScope owner aligned with `active_sheets`; UA entries have no
     /// author scope. Retaining the previous sequence lets stylesheet removal
     /// invalidate the old ShadowRoot even after CSSOM drops the owner.
-    active_sheet_scopes: Arc<Vec<Option<usize>>>,
+    active_sheet_scopes: ScopeList,
+    sheet_index: Rc<ScopedSheetIndex>,
     // Chromium keeps StyleSheetContents alive from parse through RuleSet
     // construction. CSSOM carries a type-erased transfer owner so this engine
     // can retain the translated typed sheet without exposing it across the
@@ -270,7 +274,7 @@ pub struct DocumentStyleEngine {
     )>,
     matches: TrustedIdentityHashMap<usize, RetainedRuleSignature>,
     custom_properties: NodeCustomPropertiesMap,
-    sheet_dependencies: Vec<SelectorDependencies>,
+    sheet_dependencies: Rc<active_sheets::SheetDependencies>,
     // RuleFeatureSet-style metadata belongs to immutable parsed contents, not
     // its position or CSSOM attachment. Weak ownership follows the text cache.
     shared_selector_dependencies: HashMap<
@@ -397,6 +401,7 @@ impl DocumentStyleEngine {
         Self {
             document: owner.GetDocument().RootHandle(),
             arena: Default::default(),
+            pending_style_update: false,
             detached: false,
             resolver_state: ::resolver::style_resolver::DocumentResolverState::new(
                 cssom_document.clone(),
@@ -413,6 +418,7 @@ impl DocumentStyleEngine {
             diagnostics: vec![],
             active_sheets: Default::default(),
             active_sheet_scopes: Default::default(),
+            sheet_index: Default::default(),
             typed_sheets: Default::default(),
             inline_sheet_contents: HashMap::new(),
             rule_set_cache: Default::default(),
@@ -437,7 +443,7 @@ impl DocumentStyleEngine {
             initial_style: None,
             matches: Default::default(),
             custom_properties: Default::default(),
-            sheet_dependencies: vec![],
+            sheet_dependencies: Default::default(),
             shared_selector_dependencies: HashMap::new(),
             style_selectors: HashMap::new(),
             rule_candidate_index: None,
@@ -474,6 +480,7 @@ impl DocumentStyleEngine {
         self.font_feature_values = Default::default();
         self.active_sheets = Arc::new(Vec::new());
         self.active_sheet_scopes = Arc::new(Vec::new());
+        self.sheet_index = Default::default();
         self.typed_sheets = Default::default();
         self.inline_sheet_contents = Default::default();
         self.rule_set_cache = Default::default();

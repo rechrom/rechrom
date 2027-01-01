@@ -20,6 +20,7 @@ impl DocumentStyleEngine {
             return LifecycleInvalidation::NONE;
         };
         let invalidation = self.Apply(&mut owner.borrow_mut(), mutation);
+        self.pending_style_update |= invalidation.style;
         invalidation
     }
 }
@@ -33,6 +34,9 @@ impl IStyleEngine for DocumentStyleEngine {
                 self.arena = Rc::downgrade(owner);
             }
             Detach => self.DidDetach(),
+            // LocalFrame publishes the current state even on a clean frame.
+            // Avoid upgrading and mutably borrowing the DOM for a no-op.
+            InteractionStateChanged(state) if self.selectors.borrow().interaction == state => {}
             InteractionStateChanged(state) => {
                 return self.ApplyAttached(StyleMutation::InteractionStateChanged(state));
             }
@@ -93,6 +97,9 @@ impl IStyleEngine for DocumentStyleEngine {
 
     fn RecalcStyle(&mut self) -> Result<StyleChangeSet, DocumentStyleError> {
         let owner = self.AttachedDocument()?;
+        if !self.NeedsStyleUpdate(owner.borrow().GetDocument()) {
+            return Ok(StyleChangeSet::default());
+        }
         let result = self.Update(&mut owner.borrow_mut());
         let font_metrics_pending = self.TakeFontMetricsPending();
         match result {

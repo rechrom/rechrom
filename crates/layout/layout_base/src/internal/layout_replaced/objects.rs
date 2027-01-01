@@ -396,7 +396,7 @@ impl LayoutInputReplaced {
         Self {
             replaced_: LayoutReplaced::new(element),
             image_resource_: RefCell::new(LayoutImageResource::new()),
-            natural_dimensions_: RefCell::new(PhysicalNaturalSizingInfo::None()),
+            natural_dimensions_: RefCell::new(PhysicalNaturalSizingInfo::default()),
             // layout_image.cc:52 `image_device_pixel_ratio_(1.0f)`; the
             // attachment sets the element's density right after construction
             // (SetImageDevicePixelRatio, as HTMLImageElement::AttachLayoutTree
@@ -464,8 +464,10 @@ impl LayoutInputReplaced {
     // cpp: core/layout/layout_image.cc:208-221
     // LayoutImage::UpdateNaturalSizeIfNeeded: the natural dimensions come
     // from the LayoutImageResource; an error retains the last successful
-    // natural_dimensions_ (layout_image.cc:218-220), and no image yet means
-    // no natural size.
+    // natural_dimensions_ (layout_image.cc:218-220). Until size is available
+    // the image represents nothing (0 x 0). The default has both dimensions
+    // (natural_sizing_info.h:46-58), while None() would select the default
+    // object size for a resource with no intrinsic dimensions.
     pub fn UpdateNaturalDimensionsFromElementInput(&self) {
         self.CheckIsNotDestroyed();
         if !self.style_image_.get().is_null() {
@@ -479,7 +481,7 @@ impl LayoutInputReplaced {
         if resource.Metadata().is_some() {
             self.UpdateNaturalDimensionsFromImageResource();
         } else {
-            *self.natural_dimensions_.borrow_mut() = PhysicalNaturalSizingInfo::None();
+            *self.natural_dimensions_.borrow_mut() = PhysicalNaturalSizingInfo::default();
         }
     }
     // Source: core/layout/layout_image.cc:208-221 and

@@ -281,6 +281,8 @@ pub enum LoaderEffect {
     DocumentInstalled,
     DocumentBound,
     DocumentStarted,
+    /// Document::FinishedParsing, after DOMContentLoaded and before CheckCompleted.
+    FinishedParsing,
     /// The host must deliver resource completions within `allowance`, then
     /// reply with `LoaderMutation::DocumentResourcesUpdated` and call
     /// `Advance` again.

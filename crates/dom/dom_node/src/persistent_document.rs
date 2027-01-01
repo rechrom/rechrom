@@ -8223,6 +8223,11 @@ impl PersistentDocument {
             &lifecycle_change.name,
             &lifecycle_change.namespace,
         );
+        self.HTMLImageAltAttributeChanged(
+            element,
+            &lifecycle_change.name,
+            &lifecycle_change.namespace,
+        );
 
         self.CanvasSlotAttributeChanged(
             element,
@@ -8687,6 +8692,11 @@ impl PersistentDocument {
             &lifecycle_change.namespace,
         );
         self.InputValueAttributeChanged(
+            element,
+            &lifecycle_change.name,
+            &lifecycle_change.namespace,
+        );
+        self.HTMLImageAltAttributeChanged(
             element,
             &lifecycle_change.name,
             &lifecycle_change.namespace,

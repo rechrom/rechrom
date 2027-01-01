@@ -4,7 +4,7 @@
 // in font_selector.rs.
 use foundation::{LayoutUnit, Member, TabSize, Traceable, Visitor};
 
-use super::font_description::FontDescription;
+use super::font_description::{FontDescription, FontVariantCaps};
 use super::font_fallback_iterator::FontFallbackIterator;
 use super::font_fallback_metadata::FontFallbackMetadata;
 use super::font_fallback_priority::FontFallbackPriority;
@@ -12,12 +12,20 @@ use super::shaping::font_features::{FontFeatureRange, FontFeatureRanges};
 use super::simple_font_data::SimpleFontData;
 use super::text_fragment_paint_info::TextFragmentPaintInfo;
 use crate::resolver::ResolvedFontSource;
+use std::cell::OnceCell;
 use std::rc::Rc;
 
 // C++ forward declarations; these uninhabited Rust types cannot be created.
 pub enum FontFallbackList {}
 pub use super::font_selector::FontSelector;
 
+
+// font_fallback_list.cc:226-262. Font owns the resolved fallback list
+// here. Features depend on its description, never on a particular run.
+struct ComputedFontFeatures {
+    ranges: FontFeatureRanges,
+    simple: bool,
+}
 
 // cpp: font_engine/fonts/font.h:67-229
 #[derive(Clone)]
@@ -29,6 +37,7 @@ pub struct Font {
     fallback_metadata_: Vec<FontFallbackMetadata>,
     font_group_length_: usize,
     can_shape_word_by_word_: std::cell::Cell<Option<bool>>,
+    font_features_: OnceCell<Rc<ComputedFontFeatures>>,
     fallback_source_: Option<Rc<ResolvedFontSource>>,
 }
 
@@ -43,6 +52,7 @@ impl Default for Font {
             fallback_metadata_: Vec::new(),
             font_group_length_: 0,
             can_shape_word_by_word_: std::cell::Cell::new(None),
+            font_features_: OnceCell::new(),
             fallback_source_: None,
         }
     }
@@ -90,6 +100,7 @@ impl Font {
             fallback_metadata_: vec![FontFallbackMetadata::default()],
             font_group_length_: 1,
             can_shape_word_by_word_: std::cell::Cell::new(None),
+            font_features_: OnceCell::new(),
             fallback_source_: None,
         }
     }
@@ -148,6 +159,7 @@ impl Font {
             fallback_metadata_: fallback_metadata.to_vec(),
             font_group_length_: font_group_length,
             can_shape_word_by_word_: std::cell::Cell::new(None),
+            font_features_: OnceCell::new(),
             fallback_source_: None,
         }
     }
@@ -180,6 +192,7 @@ impl Font {
         let mut result = self.clone();
         result.font_description_ = description;
         result.can_shape_word_by_word_.set(None);
+        result.font_features_.take();
         result
     }
 
@@ -403,16 +416,27 @@ impl Font {
         }
     }
 
-    // cpp: font_engine/fonts/font_services.cc:93
-    pub fn GetFontFeatures(&self) -> FontFeatureRanges {
-        let mut features = FontFeatureRanges::new();
-        FontFeatureRange::FromFontDescription(&self.font_description_, &mut features);
-        features
+    // cpp: third_party/blink/renderer/platform/fonts/font_fallback_list.cc:226-262.
+    // The NGShapeCache key only contains the global description features.
+    // Alternates depend on the face and caps are resolved while shaping.
+    fn ComputeFontFeatures(&self) -> &ComputedFontFeatures {
+        self.font_features_.get_or_init(|| {
+            let description = &self.font_description_;
+            let mut ranges = FontFeatureRanges::new();
+            FontFeatureRange::FromFontDescription(description, &mut ranges);
+            let simple = ranges.iter().all(|f| f.start == 0 && f.end == u32::MAX)
+                && description.FontVariantAlternatesValue().is_none()
+                && description.VariantCaps() == FontVariantCaps::kCapsNormal;
+            Rc::new(ComputedFontFeatures { ranges, simple })
+        })
     }
 
-    // cpp: font_engine/fonts/font_services.cc:95
+    pub fn GetFontFeatures(&self) -> &[FontFeatureRange] {
+        &self.ComputeFontFeatures().ranges
+    }
+
     pub fn HasSimpleFontFeatures(&self) -> bool {
-        true
+        !self.HasCustomFont() && self.ComputeFontFeatures().simple
     }
 
     // cpp: font_engine/fonts/font_services.cc:97-101

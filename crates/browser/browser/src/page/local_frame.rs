@@ -97,6 +97,7 @@ impl Drop for LocalFrame {
 /// The LocalFrame owns its view across document replacements. The widget
 /// supplies the root size and parent layout supplies each embedded size.
 pub(super) struct LocalFrameView {
+    pub(super) fragment_anchor: Cell<Option<super::fragment_anchor::ElementFragmentAnchor>>,
     pub size: Cell<gfx::Size>,
     /// LocalFrameView::layout_size_ (SetLayoutSizeInternal): the local
     /// root's is the widget size, a child's its owner's content box.
@@ -147,6 +148,7 @@ impl LocalFrameView {
 
     pub(super) fn new() -> Self {
         Self {
+            fragment_anchor: Cell::new(None),
             size: Cell::new(gfx::Size::default()),
             layout_size: Cell::new(Default::default()),
             print_params: Cell::new(None),
@@ -934,6 +936,7 @@ impl LocalFrame {
         runtime: DocumentEngines,
         reuse_window: bool,
     ) {
+        self.View().fragment_anchor.take();
         runtime.BindFrame(self);
         if !reuse_window {
             *self.window_performance_timing.borrow_mut() =

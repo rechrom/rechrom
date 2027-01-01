@@ -8,6 +8,7 @@ mod collation_search;
 mod tests;
 mod ustring;
 
+pub mod case_map;
 pub mod date_time_locale;
 pub mod idna;
 pub mod intl;

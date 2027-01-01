@@ -157,7 +157,7 @@ pub struct FontEngine {
     device_scale_factor: f32,
     faces: Vec<FontFace>,
     rules: Vec<FontRule>,
-    answers: Vec<SystemFontResponse>,
+    answers: SystemFontQueryCache<SystemFontAnswer>,
     pending: Vec<SystemFontRequest>,
     next_request: u64,
     components: FontComponents,
@@ -271,7 +271,7 @@ impl FontEngine {
             device_scale_factor: 1.0,
             faces: vec![],
             rules: vec![],
-            answers: vec![],
+            answers: SystemFontQueryCache::default(),
             pending: vec![],
             next_request: 1,
             components,
@@ -343,24 +343,18 @@ impl FontEngine {
     /// Used by LocalFontFaceSource after its unique-name provider request has
     /// completed; no family rematch or byte/index reconstruction occurs here.
     pub(crate) fn ResolvedSystemMatch(&self, query: &SystemFontQuery) -> Option<FontFace> {
-        let response = self
-            .answers
-            .iter()
-            .find(|answer| &answer.request.query == query)?;
-        let SystemFontAnswer::Faces(candidates) = &response.answer else {
+        let SystemFontAnswer::Faces(candidates) = self.answers.Get(query)? else {
             return None;
         };
         candidates.iter().find_map(|candidate| self.OpenedFace(&candidate.id).cloned())
     }
 
     fn OpenedFace(&self, requested: &SystemFontFaceId) -> Option<&FontFace> {
-        self.answers.iter().find_map(|answer| {
-            match (&answer.request.query, &answer.answer) {
-                (SystemFontQuery::OpenFace { id }, SystemFontAnswer::Face(face))
-                    if id == requested => Some(face),
-                _ => None,
-            }
-        })
+        let query = SystemFontQuery::OpenFace { id: requested.clone() };
+        match self.answers.Get(&query)? {
+            SystemFontAnswer::Face(face) => Some(face),
+            _ => None,
+        }
     }
 
     /// A CSS alias and a contextual fallback can share an open typeface
@@ -447,7 +441,7 @@ impl FontEngine {
             }
             FontMutation::EnvironmentChanged(version) => {
                 self.context_version = version;
-                self.answers.clear();
+                self.answers = SystemFontQueryCache::default();
                 self.pending.clear();
                 if let Some(collector) = &self.queries {
                     collector.Clear();
@@ -543,7 +537,7 @@ impl FontEngine {
                     }
                 }
                 self.pending.remove(index);
-                self.answers.push(response);
+                self.answers.Append(response.request.query, response.answer);
                 // ResolvedFontSource reads contextual fallback ranks from the
                 // shared collector at shaping time. A rank change for an
                 // existing descriptor only invalidates shaping. A new role
@@ -579,14 +573,7 @@ impl FontEngine {
         }
         Ok(invalidation)
     }
-    fn RequestSystemQuery(
-        &mut self,
-        query: SystemFontQuery,
-        pending: &mut FontPending,
-    ) -> Option<SystemFontAnswer> {
-        if let Some(answer) = self.answers.iter().find(|a| a.request.query == query) {
-            return Some(answer.answer.clone());
-        }
+    fn QueueSystemQuery(&mut self, query: SystemFontQuery, pending: &mut FontPending) {
         let request = if let Some(request) = self.pending.iter().find(|r| r.query == query) {
             request.clone()
         } else {
@@ -604,34 +591,30 @@ impl FontEngine {
         if !pending.system_queries.contains(&request) {
             pending.system_queries.push(request);
         }
-        None
     }
     fn OpenCandidates(&mut self, query: SystemFontQuery, pending: &mut FontPending) {
-        if let Some(SystemFontAnswer::Faces(candidates)) =
-            self.RequestSystemQuery(query.clone(), pending)
-        {
-            // Match results are ordered by the platform. Admit one exact face
-            // at a time. Another fallback query is emitted only after the real
-            // shaper still has a missing cluster with the admitted face.
-            let fallback = matches!(query, SystemFontQuery::Fallback { .. });
-            let failed_prefix = self
-                .queries
-                .as_ref()
-                .map_or(0, |collector| collector.FallbackFailedPrefix(&query));
-            for (index, candidate) in candidates.into_iter().enumerate() {
-                let open = SystemFontQuery::OpenFace { id: candidate.id };
-                match self.answers.iter().find(|a| a.request.query == open) {
-                    Some(answer)
-                        if (!fallback || index >= failed_prefix)
-                            && matches!(answer.answer, SystemFontAnswer::Face(_)) =>
-                    {
-                        break;
-                    }
-                    Some(_) => continue,
-                    None => {
-                        self.RequestSystemQuery(open, pending);
-                        break;
-                    }
+        let Some(answer) = self.answers.Get(&query) else {
+            self.QueueSystemQuery(query, pending);
+            return;
+        };
+        let SystemFontAnswer::Faces(candidates) = answer else {
+            return;
+        };
+        // Match results are ordered by the platform. Borrow the answer and
+        // admit one exact face at a time, advancing only after a shaping miss.
+        let fallback = matches!(query, SystemFontQuery::Fallback { .. });
+        let failed_prefix = self
+            .queries
+            .as_ref()
+            .map_or(0, |collector| collector.FallbackFailedPrefix(&query));
+        for (index, candidate) in candidates.iter().enumerate() {
+            let open = SystemFontQuery::OpenFace { id: candidate.id.clone() };
+            match self.answers.Get(&open) {
+                Some(SystemFontAnswer::Face(_)) if !fallback || index >= failed_prefix => return,
+                Some(_) => continue,
+                None => {
+                    self.QueueSystemQuery(open, pending);
+                    return;
                 }
             }
         }
@@ -753,19 +736,11 @@ impl FontEngine {
         {
             return true;
         }
-        self.answers.iter().any(|response| {
-            let SystemFontAnswer::Faces(descriptors) = &response.answer else {
+        self.answers.iter().any(|(_, answer)| {
+            let SystemFontAnswer::Faces(descriptors) = answer else {
                 return false;
             };
-            descriptors.iter().any(|descriptor| {
-                self.answers.iter().any(|answer| {
-                    matches!(
-                        (&answer.request.query, &answer.answer),
-                        (SystemFontQuery::OpenFace { id }, SystemFontAnswer::Face(_))
-                            if *id == descriptor.id
-                    )
-                })
-            })
+            descriptors.iter().any(|descriptor| self.OpenedFace(&descriptor.id).is_some())
         })
     }
     fn BuildAvailableFaces(&self) -> Vec<FontFace> {
@@ -775,19 +750,19 @@ impl FontEngine {
                 faces.push(face.clone());
             }
         }
-        for response in &self.answers {
+        for (query, answer) in self.answers.iter() {
             if let Some(collector) = &self.queries {
-                if let SystemFontAnswer::Unavailable = response.answer {
-                    if let SystemFontQuery::OpenFace { id } = &response.request.query {
+                if let SystemFontAnswer::Unavailable = answer {
+                    if let SystemFontQuery::OpenFace { id } = query {
                         collector.RegisterUnavailableFace(id);
                     } else {
-                        collector.RegisterMatches(&response.request.query, &[]);
+                        collector.RegisterMatches(query, &[]);
                     }
                 }
             }
-            if let SystemFontAnswer::Faces(descriptors) = &response.answer {
+            if let SystemFontAnswer::Faces(descriptors) = answer {
                 if let Some(collector) = &self.queries {
-                    collector.RegisterMatches(&response.request.query, descriptors);
+                    collector.RegisterMatches(query, descriptors);
                 }
                 for descriptor in descriptors {
                     if let Some(face) = self.ResolvedDescriptor(descriptor) {
@@ -1607,8 +1582,9 @@ mod tests {
         engine.SetQueryCollector(Some(replacement.clone()));
         let resolved = engine.ResolvedFaces();
         assert_eq!(resolved[0].family, "sans-serif");
-        assert_eq!(replacement.FaceId(&resolved[0]), Some(id));
-        assert_eq!(replacement.MatchRank(&query, &resolved[0]), Some(0));
+        let matches = replacement.Matches(Some(&query));
+        assert_eq!(matches.FaceId(&resolved[0]), Some(&id));
+        assert_eq!(matches.Rank(&id), Some(0));
     }
 
     #[test]

@@ -801,6 +801,17 @@ fn check_class_invalidation(
         assert!(after > before);
         let count = recalc.resolved.borrow().len();
         page.UpdateStyle().unwrap();
+        // A direct engine call must also leave a clean document alone,
+        // even while another reader holds the current computed styles.
+        {
+            let frame = main_document(&page.state);
+            let owner = page.Document();
+            let mut style = frame.Style().borrow_mut();
+            assert!(!style.Query().NeedsStyleUpdate(owner.GetDocument()));
+            let changes = style.RecalcStyle().unwrap();
+            assert!(changes.impact.IsEmpty() && changes.animation.IsEmpty());
+            assert!(!changes.font_pending && !changes.font_metrics_pending);
+        }
         assert_eq!(recalc.resolved.borrow().len(), count, "clean frame ran recalc");
         assert_eq!(
             invalidation.calls.get(),
@@ -1322,5 +1333,45 @@ fn style_tree_attachment_does_not_keep_the_arena_alive() {
         drop(owner);
         assert!(weak.upgrade().is_none());
         assert!(matches!(engine.RecalcStyle(), Err(DocumentStyleError::DetachedDocument)));
+    });
+}
+
+#[test]
+fn style_container_inputs_recalc_only_when_observations_change() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., styled_engines())).unwrap();
+        page.ParseDocumentSource(
+            "<!doctype html><style>#box{container-type:inline-size}#target{width:7px}
+             @container (width > 100px){#target{width:41px}}</style>
+             <div id=box><div id=target></div></div>",
+        ).unwrap();
+        page.UpdateStyle().unwrap();
+        let frame = main_document(&page.state);
+        let container = id(&page.state, "box");
+        let target = id(&page.state, "target");
+        assert!(frame.Style().borrow().Query().HasContainerQueries());
+        for (size, changed, expected) in [
+            (Some(200.), true, 41.),
+            (Some(200.), false, 41.),
+            (None, true, 7.),
+            (None, false, 7.),
+        ] {
+            let mut sizes = size.into_iter().map(|width| (container, width, 50.));
+            let invalidation = frame.Style().borrow_mut().UpdateTree(
+                StyleTreeUpdate::ContainerSizesChangedForNodes(&mut sizes),
+            );
+            assert_eq!(invalidation.style, changed);
+            assert_eq!(
+                frame.Style().borrow().Query().NeedsStyleUpdate(page.Document().GetDocument()),
+                changed,
+            );
+            page.UpdateStyle().unwrap();
+            let owner = page.Document();
+            let tree = owner.GetDocument();
+            assert!(!frame.Style().borrow().Query().NeedsStyleUpdate(tree));
+            let computed = tree.ResolvedStyleFor(tree.FindNodeById(target).unwrap()).unwrap();
+            assert_eq!(computed.ComputedStyle().unwrap().Width().Pixels(), expected);
+        }
     });
 }

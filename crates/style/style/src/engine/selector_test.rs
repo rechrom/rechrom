@@ -215,11 +215,15 @@ fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
     assert_eq!(style(&owner, target).Width().Pixels(), 9.0);
     let first_sheets = engine.active_sheets.clone();
     let first_scopes = engine.active_sheet_scopes.clone();
+    let first_index = engine.sheet_index.clone();
+    let first_dependencies = engine.sheet_dependencies.clone();
 
     attribute(&mut owner, root, "class", "inactive");
     update(&mut engine, &mut owner);
     assert!(Arc::ptr_eq(&first_sheets, &engine.active_sheets));
     assert!(Arc::ptr_eq(&first_scopes, &engine.active_sheet_scopes));
+    assert!(Rc::ptr_eq(&first_index, &engine.sheet_index));
+    assert!(Rc::ptr_eq(&first_dependencies, &engine.sheet_dependencies));
     assert_eq!(style(&owner, target).Width().Pixels(), 1.0);
     attribute(&mut owner, root, "class", "active");
     update(&mut engine, &mut owner);
@@ -260,6 +264,9 @@ fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
     assert!(Rc::ptr_eq(&first_sheets[0].0, &engine.active_sheets[0].0));
     let committed = engine.active_sheets.clone();
     let scopes = engine.active_sheet_scopes.clone();
+    let scoped_index = engine.sheet_index.clone();
+    let scoped_dependencies = engine.sheet_dependencies.clone();
+    assert!(!Rc::ptr_eq(&first_index, &scoped_index));
     let revision = engine.sheet_revision;
     let old_shadow_sheet = &committed[1].0;
     let old_rules = Rc::downgrade(engine.rule_set_cache.ActiveRules().RuleSetForSheet(old_shadow_sheet).unwrap());
@@ -275,6 +282,8 @@ fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
     ));
     assert!(Arc::ptr_eq(&committed, &engine.active_sheets));
     assert!(Arc::ptr_eq(&scopes, &engine.active_sheet_scopes));
+    assert!(Rc::ptr_eq(&scoped_index, &engine.sheet_index));
+    assert!(Rc::ptr_eq(&scoped_dependencies, &engine.sheet_dependencies));
     assert_eq!(engine.sheet_revision, revision);
     assert!(Rc::ptr_eq(
         &old_rules.upgrade().unwrap(),
@@ -283,6 +292,10 @@ fn shared_selector_sessions_refresh_scope_and_shadow_tree_state() {
     assert_eq!(style(&owner, target).Width().Pixels(), 27.0);
     update(&mut engine, &mut owner);
     assert!(!Arc::ptr_eq(&committed, &engine.active_sheets));
+    // A CSSOM edit changes the rule owners, but the same positions still
+    // select the document and shadow stylesheets.
+    assert!(Rc::ptr_eq(&scoped_index, &engine.sheet_index));
+    assert!(!Rc::ptr_eq(&scoped_dependencies, &engine.sheet_dependencies));
     assert!(Rc::ptr_eq(&committed[0].0, &engine.active_sheets[0].0));
     assert!(!Rc::ptr_eq(&committed[1].0, &engine.active_sheets[1].0));
     assert_eq!(style(&owner, target).Width().Pixels(), 31.0);

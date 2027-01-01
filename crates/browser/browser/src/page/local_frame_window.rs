@@ -515,29 +515,12 @@ impl DOMWindowFrame for LocalFrame {
             );
         }
     }
-    /// FragmentAnchor::Invoke -> Element::ScrollIntoViewNoVisualUpdate,
-    /// after Document::UpdateStyleAndLayoutForNode, in the frame's own
-    /// Document.
-    fn ScrollFragmentAnchorIntoView(&self, target: u64) -> bool {
-        let Some(document) = self.CurrentDocument() else {
-            return false;
-        };
-        let Some(frame) = self.FindFrame(self.state.Identity()) else {
-            return false;
-        };
-        // The update borrows the Document mutably: no Document borrow is held.
-        let lifecycle = document.document.borrow().GetDocument().Lifecycle().clone();
-        lifecycle.UpdateStyleAndLayoutForNode(target);
-        use layout::mutation::{ScrollUpdate, ScrollIntoView};
-        let mut result = None;
-        document.Layout().borrow_mut().UpdateScroll(
-            ScrollUpdate::IntoView(target, ScrollIntoView::Anchor, &mut result),
-        );
-        let Some(result) = result else {
-            return false;
-        };
-        frame.ApplyNativeScrollResult(&document, result);
-        true
+    fn ProcessUrlFragment(
+        &self,
+        url: &str,
+        invocation: Option<&dyn interaction::script::ScriptInvocation>,
+    ) -> bool {
+        self.InstallFragmentAnchor(Some(url), invocation.is_some(), invocation)
     }
     /// DocumentLoader::CommitSameDocumentNavigationInternal
     /// (document_loader.cc:1902-1911): a hashchange stops the Page's

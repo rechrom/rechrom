@@ -233,3 +233,19 @@ fn OnReleaseMemoryDropsEntries() {
     assert_eq!(shaper.calls.get(), 2);
     assert_eq!(cache.PrimaryFont(), roboto);
 }
+
+// font_fallback_list.cc:226-262. The cache key omits settings that
+// only become known after picking a face and splitting by case.
+#[test]
+fn RunDependentFeaturesBypassTheSimpleShapeCache() {
+    use crate::fonts::font_description::FontVariantCaps;
+    let _heap = LayoutHeapScope::new();
+    let normal = FontWith(&[Roboto()]);
+    assert!(normal.HasSimpleFontFeatures());
+    let mut caps = normal.GetFontDescription().clone();
+    caps.SetVariantCaps(FontVariantCaps::kSmallCaps);
+    let variant = normal.CloneWithDescription(caps);
+    assert_eq!(normal.GetFontFeatures(), variant.GetFontFeatures());
+    assert!(!variant.HasSimpleFontFeatures());
+    assert!(variant.CloneWithDescription(FontDescription::default()).HasSimpleFontFeatures());
+}

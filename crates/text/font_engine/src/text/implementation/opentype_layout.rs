@@ -57,6 +57,54 @@ pub(crate) fn HasLayoutData(table: &[u8]) -> bool {
     Data(table).u16(0) == Some(1)
 }
 
+// third_party/blink/renderer/platform/fonts/opentype/open_type_caps_support_mpl.cc:15-50. Use HarfRust's script tags and
+// read-fonts' HarfBuzz script selection, including its default script order.
+// Features present only in other scripts or non-default languages do not count.
+pub(crate) fn SupportsOpenTypeFeature(table: &[u8], script: Option<&str>, tag: &[u8; 4]) -> bool {
+    use read_fonts::{tables::gsub::Gsub, types::Tag, FontRead};
+    let Ok(gsub) = Gsub::read(table.into()) else {
+        return false;
+    };
+    let (Ok(scripts), Ok(features)) = (gsub.script_list(), gsub.feature_list()) else {
+        return false;
+    };
+    let (tags, _) = harfrust::Script::tags_for_language(script.and_then(|s| s.parse().ok()), None);
+    let tags = tags.as_slice();
+    let Some(selected) = scripts.select(&tags[..tags.len().min(2)]) else {
+        return false;
+    };
+    let Ok(script) = scripts.get(selected.index) else {
+        return false;
+    };
+    let Some(Ok(lang)) = script.default_lang_sys() else {
+        return false;
+    };
+    lang.feature_index_for_tag(&features, Tag::new(tag))
+        .is_some()
+}
+
+// third_party/blink/renderer/platform/fonts/opentype/open_type_caps_support.cc:16-39,175-235. HarfBuzz hb-aat-layout.h
+// lower/upper case selectors and the deprecated letter-case selector.
+pub(crate) fn SupportsAatFeature(table: &[u8], tag: &[u8; 4]) -> bool {
+    use read_fonts::{tables::feat::Feat, FontRead};
+    let Ok(feat) = Feat::read(table.into()) else {
+        return false;
+    };
+    let has = |feature, selector| {
+        feat.names().iter().any(|name| {
+            name.feature() == feature
+                && name.setting_table(table.into()).is_ok_and(|settings| {
+                    settings.settings().iter().any(|s| s.setting() == selector)
+                })
+        })
+    };
+    match tag {
+        b"smcp" => has(37, 1) || has(3, 3),
+        b"c2sc" => has(38, 1),
+        _ => false,
+    }
+}
+
 /// `hb_ot_layout_table_get_feature_tags` for the whole FeatureList.
 pub(crate) fn FeatureTags(table: &[u8]) -> Vec<u32> {
     let table = Data(table);

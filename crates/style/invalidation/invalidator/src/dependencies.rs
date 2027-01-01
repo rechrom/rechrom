@@ -15,6 +15,8 @@ pub struct SelectorDependencies {
     pub(super) inline_selector: bool,
     pub(super) height_selector: bool,
     pub(super) depth_selector: bool,
+    pub(super) alt_selector: bool,
+    pub(super) title_selector: bool,
     pub(super) part: bool,
 }
 
@@ -29,6 +31,8 @@ impl SelectorDependencies {
         self.inline_selector |= other.inline_selector;
         self.height_selector |= other.height_selector;
         self.depth_selector |= other.depth_selector;
+        self.alt_selector |= other.alt_selector;
+        self.title_selector |= other.title_selector;
         self.part |= other.part;
     }
 
@@ -108,6 +112,8 @@ impl SelectorDependencies {
             self.inline_selector |= name.eq_ignore_ascii_case("style");
             self.height_selector |= name.eq_ignore_ascii_case("height");
             self.depth_selector |= name.eq_ignore_ascii_case("depth");
+            self.alt_selector |= name.eq_ignore_ascii_case("alt");
+            self.title_selector |= name.eq_ignore_ascii_case("title");
         }
         if selector.GetPseudoType() == PseudoType::kPseudoParent {
             if let Some(parent) = selector.ParentRule() {
