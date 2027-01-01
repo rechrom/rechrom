@@ -395,6 +395,11 @@ fn visible_lazy_image_uses_high_but_not_render_blocking_priority() {
         .unwrap();
     let sources = std::collections::HashSet::from(["visible-lazy.jpg".to_owned()]);
     assert_eq!(fetcher.StartVisibleImageSources(&sources).unwrap(), (1, 0));
+    // A subsequent pass, leaving the viewport and returning must neither
+    // lower the in-flight request nor issue a second High notification.
+    assert_eq!(fetcher.StartVisibleImageSources(&sources).unwrap(), (0, 0));
+    assert_eq!(fetcher.StartVisibleImageSources(&Default::default()).unwrap(), (0, 0));
+    assert_eq!(fetcher.StartVisibleImageSources(&sources).unwrap(), (0, 0));
     assert_eq!(
         priorities.borrow().as_slice(),
         [loader::network::ResourceLoadPriority::High]

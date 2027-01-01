@@ -12637,6 +12637,16 @@ impl PersistentDocument {
     pub fn StyleImageReferenceRevision(&self) -> u64 {
         self.style_image_reference_revision
     }
+    /// The live ComputedStyle clients of a single image request. An
+    /// invalidated snapshot can stay in the reverse index until restyle.
+    pub fn StyleImageConsumersFor(&self, source: &str) -> impl Iterator<Item = usize> + '_ {
+        self.style_image_consumers
+            .get(source)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&node| self.ResolvedStyleFor(node).is_some())
+    }
     /// Resolved-style owners with pending image dependencies. The source list
     /// preserves source ComputedStyle field order; callers may place owners in
     /// shadow-including document order without scanning unrelated DOM nodes.

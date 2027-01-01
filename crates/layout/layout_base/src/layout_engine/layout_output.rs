@@ -2967,6 +2967,28 @@ impl<'a> LayoutNode<'a> {
     pub fn ClientRects(&self) -> Vec<LayoutRect> {
         layout_fragment_fragment_client_rect_queries::client_rects(self)
     }
+
+    /// LayoutBox::ComputeResourcePriority (layout_box.cc:2158-2188).
+    /// The layout viewport and untransformed content box decide priority.
+    /// Only LayoutImage caches the result. Non-box observers inherit the
+    /// default kNotVisible (image_resource_observer.h:84-88).
+    pub fn IsVisibleForResourcePriority(&self) -> bool {
+        use crate::internal::{
+            layout_replaced::LayoutInputReplaced,
+            loader::fetch::resource_priority::VisibilityStatus,
+        };
+        let _scope = self.output.engine.NativeScrollPassScope();
+        let object = self.object as *const LayoutObject;
+        let priority = if let Some(image) = unsafe { DynamicTo::<LayoutInputReplaced>(object).as_ref() } {
+            image.ComputeResourcePriority()
+        } else if let Some(box_) = unsafe { DynamicTo::<LayoutBox>(object).as_ref() } {
+            box_.ComputeResourcePriority()
+        } else {
+            return false;
+        };
+        priority.visibility == VisibilityStatus::kVisible
+    }
+
     pub fn ScrollRange(&self) -> LayoutScrollRange {
         layout_fragment_layout_metrics::scroll_range(self)
     }

@@ -328,14 +328,8 @@ fn ImagesChangedOnLayout(main: &FrameDocument, resources: &DocumentResourceFetch
 }
 
 impl super::lifecycle::PageLifecycle<'_> {
-    /// Admit or prioritize image requests from current client geometry.
-    /// ClientRects is evaluated after pending scroll offsets reach Layout, so
-    /// this covers both programmatic and compositor-owned viewport scrolling
-    /// without asking script to rediscover the same DOM state. CSS images are
-    /// included with replaced images: a late mask/background in a long page
-    /// must not remain behind earlier offscreen image transfers once its owner
-    /// becomes visible. Each local frame's Document runs its own pass
-    /// (LazyLoadImageObserver is per Document), in its frame's viewport.
+    /// After scroll offsets reach Layout, each local frame uses its own
+    /// viewport for lazy-load intersections.
     pub(super) fn StartVisibleDeferredImages(&self) -> io::Result<usize> {
         let mut admitted = 0;
         for frame in self.state.FrameTree().FramesInTreeOrder() {
@@ -356,10 +350,13 @@ impl local_frame::LocalFrame {
             return Ok(0);
         };
         let size = doc.view.layout_size.get();
-        resources.UpdateLazyLoadIntersections(
-            doc.Layout(),
-            (size.width, size.height),
-            matches!(self.Loader().Query().Status(), LoaderStatus::Finished),
-        )
+        let mut started = resources.UpdateLazyLoadIntersections(doc.Layout(), (size.width, size.height));
+        if resources.HasViewportImageWork()
+            && doc.discovered_style_image_revision.get()
+                != doc.engines.document.borrow().GetDocument().StyleImageReferenceRevision()
+        {
+            started += resources.StartUndiscoveredStyleImages(doc.Layout())?;
+        }
+        Ok(started)
     }
 }
