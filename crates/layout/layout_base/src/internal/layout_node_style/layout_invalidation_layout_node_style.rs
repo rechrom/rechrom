@@ -119,7 +119,15 @@ impl LayoutBox {
     // cpp: layoutng/internal/layout_node_style.cc:137-142
     pub fn ShouldBeHandledAsFloating(&self, style: &ComputedStyle) -> bool {
         self.CheckIsNotDestroyed();
+        // LayoutSVGModelObject derives from LayoutObject, so Blink never
+        // calls LayoutBox::UpdateFromStyle on these objects. We share box
+        // storage for their fragments. Keep them out of the CSS float phase
+        // (layout_svg_model_object.h:44, layout_svg_container.h:36,
+        // layout_svg_shape.h:52, layout_svg_image.h:35, layout_box.cc:939-951).
         style.IsFloating()
+            && !(self.IsSVGShape()
+                || self.IsSVGImage()
+                || (self.IsSVGContainer() && !self.IsSVGForeignObject()))
             && self.ToPositionedState(style.GetPosition())
                 != PositionedState::kIsOutOfFlowPositioned
             && !style.IsInsideDisplayIgnoringFloatingChildren()

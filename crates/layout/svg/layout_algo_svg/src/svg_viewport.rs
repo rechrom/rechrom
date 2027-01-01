@@ -136,7 +136,19 @@ pub(crate) fn LocalTransform(object: &LayoutObject) -> AffineTransform {
     if !style.HasTransform() {
         return AffineTransform::default();
     }
-    let reference = ComputeReferenceBox(object);
+    ComputeTransform(
+        object,
+        ComputeReferenceBox(object),
+        ApplyTransformOrigin::kIncludeTransformOrigin,
+    )
+}
+
+pub(crate) fn ComputeTransform(
+    object: &LayoutObject,
+    reference: gfx::RectF,
+    origin: ApplyTransformOrigin,
+) -> AffineTransform {
+    let style = object.StyleRef();
     let zoom = style.EffectiveZoom();
     let mut transform = gfx::Transform::default();
     style.ApplyTransformRectF::<LayoutBox>(
@@ -144,7 +156,7 @@ pub(crate) fn LocalTransform(object: &LayoutObject) -> AffineTransform {
         None,
         &reference,
         ApplyTransformOperations::kIncludeTransformOperations,
-        ApplyTransformOrigin::kIncludeTransformOrigin,
+        origin,
         ApplyMotionPath::kIncludeMotionPath,
         ApplyIndependentTransformProperties::kIncludeIndependentTransformProperties,
     );

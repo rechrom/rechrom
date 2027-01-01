@@ -2688,7 +2688,7 @@ fn NextCompositorUpdateGeneration() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 macro_rules! update_slot {
-    ($name:ident, $node:ty, $map:ident, $update:expr, $desired_above:expr, $direct_scroll:expr) => {
+    ($name:ident, $node:ty, $map:ident $( [ $arg:ident: $ty:ty ] )?, $update:expr, $desired_above:expr, $direct_scroll:expr) => {
         /// Source: object_paint_properties.h:528-551 `Update<NodeType>`.
         /// Creates the slot's node (kNodeAddedOrRemoved) or updates the
         /// resident node in place (`Node::Update`) and returns it. `node` is
@@ -2700,6 +2700,7 @@ macro_rules! update_slot {
             writer: &mut PropertyWriter,
             key: Option<PaintPropertyKey>,
             node: $node,
+            $($arg: $ty,)?
         ) -> (Arc<$node>, PaintPropertyChangeType) {
             let added = PaintPropertyChangeType::NodeAddedOrRemoved;
             let desired_above: fn(PaintPropertyKey) -> Option<PaintPropertyChangeType> =
@@ -2711,11 +2712,11 @@ macro_rules! update_slot {
                 return (Arc::new(node), added);
             };
             if let Some(slot) = self.$map.get(&key).filter(|slot| slot.id == node.id).cloned() {
-                let update: fn(&$node, &mut PropertyWriter, $node) -> PaintPropertyChangeType =
+                let update: fn(&$node, &mut PropertyWriter, $node $(, $ty)?) -> PaintPropertyChangeType =
                     $update;
                 let direct_scroll: fn(PaintPropertyKey, &$node, &PropertyAccess) -> bool =
                     $direct_scroll;
-                let change = update(&slot, writer, node);
+                let change = update(&slot, writer, node $(, $arg)?);
                 self.record_change(change, desired_above(key));
                 self.NoteCompositorChange(
                     change,
@@ -2856,21 +2857,30 @@ impl PaintPropertyNodeStore {
         self.compositor_update_cause
     }
 
+    pub fn UpdateTransform(
+        &mut self,
+        writer: &mut PropertyWriter,
+        key: Option<PaintPropertyKey>,
+        node: TransformPaintPropertyNode,
+    ) -> (Arc<TransformPaintPropertyNode>, PaintPropertyChangeType) {
+        self.UpdateTransformWithAnimationState(writer, key, node, None)
+    }
+
     update_slot!(
-        UpdateTransform,
+        UpdateTransformWithAnimationState,
         TransformPaintPropertyNode,
-        transforms,
-        |slot, writer, node| {
+        transforms [animation_state: Option<TransformAnimationState>],
+        |slot, writer, node, animation_state| {
             let state = node.state.into_inner();
-            // Chromium's deferred transform path classifies a sampled matrix
-            // as a composited-value change once the resident node is already
-            // an active transform-animation node (see transform_state_change).
-            let animation_state = TransformAnimationState {
+            // Keep the existing inference for deferred CSS updates. An explicit
+            // AnimationState from the builder takes precedence (in particular
+            // for SVG, which never uses the deferred CSS transform path).
+            let animation_state = animation_state.unwrap_or_else(|| TransformAnimationState {
                 is_running_animation_on_compositor: slot
                     .state(writer)
                     .HasActiveTransformAnimation()
                     && state.HasActiveTransformAnimation(),
-            };
+            });
             slot.Update(writer, state, animation_state)
         },
         |key| {

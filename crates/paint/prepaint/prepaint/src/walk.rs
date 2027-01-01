@@ -272,6 +272,7 @@ pub struct CompositedAnimationPropertyBinding {
     pub property: CompositedAnimationProperty,
     pub element_id: foundation::CompositorElementId,
     pub reference_box: Option<Size>,
+    pub is_for_svg_child: bool,
 }
 
 impl CompositedAnimationPropertyBinding {
@@ -283,17 +284,36 @@ impl CompositedAnimationPropertyBinding {
         node_id: u64,
         element_id: foundation::CompositorElementId,
         cursor: PaintFragmentCursor<'_>,
-    ) -> Self {
+    ) -> Option<Self> {
         let fragment = cursor.PaintData();
-        let reference_box = fragment.Style()
-            .filter(|_| !IsSvgLayoutChild(fragment.paint.SourceKind()))
-            .map(|style| ResolveTransformReferenceRect(
-                TransformReferenceBoxForStyle(style),
-                fragment.ViewSize(),
-                fragment.Borders(),
-                fragment.Padding(),
-            ).size);
-        Self { node_id, property: CompositedAnimationProperty::Transform, element_id, reference_box }
+        let is_for_svg_child = IsSvgLayoutChild(fragment.paint.SourceKind());
+        let reference_box = if is_for_svg_child {
+            // A missing SVG binding prevents cc from replacing a matrix
+            // containing a viewport or <use> transform, even for px curves.
+            let reference = paint_properties::SvgTransformAnimationReferenceBox(
+                fragment.GetLayoutObject()?,
+            )?;
+            Some(Size {
+                width: f64::from(reference.width()),
+                height: f64::from(reference.height()),
+            })
+        } else {
+            fragment.Style().map(|style| {
+                ResolveTransformReferenceRect(
+                    TransformReferenceBoxForStyle(style),
+                    fragment.ViewSize(),
+                    fragment.Borders(),
+                    fragment.Padding(),
+                ).size
+            })
+        };
+        Some(Self {
+            node_id,
+            property: CompositedAnimationProperty::Transform,
+            element_id,
+            reference_box,
+            is_for_svg_child,
+        })
     }
 }
 
@@ -4946,6 +4966,7 @@ impl PrePaintTreeWalk {
                     property: CompositedAnimationProperty::Transform,
                     element_id,
                     reference_box: Some(size),
+                    is_for_svg_child: false,
                 });
             }
         }
@@ -4965,6 +4986,7 @@ impl PrePaintTreeWalk {
                     property: CompositedAnimationProperty::Opacity,
                     element_id,
                     reference_box: None,
+                    is_for_svg_child: false,
                 });
             }
         }
@@ -5030,7 +5052,7 @@ impl PrePaintTreeWalk {
                     && foundation::CompositorElementId::IsValidInternalValue(internal)
                     && seen.insert(internal)
                 {
-                    output.push(CompositedAnimationPropertyBinding::Transform(
+                    output.extend(CompositedAnimationPropertyBinding::Transform(
                         node_id, element_id, cursor,
                     ));
                 }
@@ -5059,6 +5081,7 @@ impl PrePaintTreeWalk {
                         property: CompositedAnimationProperty::Opacity,
                         element_id,
                         reference_box: None,
+                        is_for_svg_child: false,
                     });
                 }
                 node = current.Parent(access);

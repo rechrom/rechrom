@@ -376,6 +376,7 @@ impl PageState {
                 composited: self.widget.LayerTree()
                     .is_some_and(|tree| tree.HasComposited(binding.element_id)),
                 reference_box: binding.reference_box,
+                is_for_svg_child: binding.is_for_svg_child,
             })
             .collect::<Vec<_>>();
         let executor = self.compositor_executor.clone();

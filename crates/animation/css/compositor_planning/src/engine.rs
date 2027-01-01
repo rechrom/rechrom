@@ -84,6 +84,9 @@ pub struct CompositorAnimationBinding {
     pub property: CompositorTargetProperty,
     pub element_id: u64,
     pub reference_box: Option<LayoutSize>,
+    /// TransformPaintPropertyNode::State::is_for_svg_child. An SVG child
+    /// has a transform reference box but does not get LayoutBox size updates.
+    pub is_for_svg_child: bool,
     /// PaintArtifactCompositor::HasComposited for this artifact.
     pub composited: bool,
 }
@@ -391,7 +394,13 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
                     current.identity == identity
                         && current.generation == candidate.generation
                         && current.element_id == binding.element_id
-                        && current.box_size == box_size
+                        // paint_property_tree_builder.cc:1260-1305,1412-1430,
+                        // 1530-1536. Only the LayoutBox path calls
+                        // UpdateBoxSizeAndCheckActiveAnimationAxisAlignment.
+                        // For SVG children resolve percentages at curve start
+                        // (compositor_animations.cc:1015-1021), not on a
+                        // descendant's bounding-box change.
+                        && (binding.is_for_svg_child || current.box_size == box_size)
                 })
             {
                 already_installed += 1;

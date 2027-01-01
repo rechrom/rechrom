@@ -136,6 +136,7 @@ fn compositor_resolves_percentage_pivot_and_rebinds_on_resize() {
         property: CompositorTargetProperty::Transform,
         element_id: 17,
         reference_box: None,
+        is_for_svg_child: false,
         composited: true,
     };
     let clock = |_| TimeTicks::default();
@@ -177,6 +178,19 @@ fn compositor_resolves_percentage_pivot_and_rebinds_on_resize() {
     }
     engine.CancelAllCompositorAnimations();
     assert!(!engine.HasCompositorAnimation(binding.node_id, binding.property));
+
+    // UpdateTransformForSVGChild does not restart the model on a change
+    // to the fill box. Replacing the target still resolves a new curve.
+    binding.is_for_svg_child = true;
+    let start = engine.PlanCompositorAnimationStarts(&[binding], &clock).pop().unwrap();
+    engine.DidStartAnimationOnCompositor(start.key, start.property, start.installation);
+    binding.reference_box = Some(LayoutSize { width: 180., height: 90. });
+    assert!(engine
+        .PlanCompositorAnimationStarts(&[binding], &clock)
+        .is_empty());
+    binding.element_id += 1;
+    let replacement = engine.PlanCompositorAnimationStarts(&[binding], &clock).pop().unwrap();
+    assert_eq!(replacement.installation.box_size, binding.reference_box.unwrap());
 }
 
 fn fade_definition() -> CSSAnimationDefinition {
@@ -320,6 +334,7 @@ fn composited_opacity_updates_document_samples_without_requesting_every_frame() 
         property: CompositorTargetProperty::Opacity,
         element_id: 17,
         reference_box: None,
+        is_for_svg_child: false,
         composited: true,
     };
     let model = engine
@@ -529,6 +544,7 @@ fn transition_shares_property_flags_and_releases_its_model_at_end() {
         property: CompositorTargetProperty::Transform,
         element_id: 17,
         reference_box: None,
+        is_for_svg_child: false,
         composited: true,
     };
     let model = engine
@@ -603,6 +619,7 @@ fn transition_script_changes_replace_the_model_and_conflicts_return_to_main() {
         property: CompositorTargetProperty::Opacity,
         element_id: 17,
         reference_box: None,
+        is_for_svg_child: false,
         composited: true,
     };
     let clock = |_: Instant| TimeTicks::default();
@@ -664,6 +681,7 @@ fn hidden_transition_keeps_event_deadline_and_rebinds_when_painted() {
         property: CompositorTargetProperty::Opacity,
         element_id: 17,
         reference_box: None,
+        is_for_svg_child: false,
         composited: false,
     };
     let clock = |_: Instant| TimeTicks::default();

@@ -27,9 +27,9 @@
 //!   builder's `OnUpdate*` / `OnClear*` work
 //!   (paint_property_tree_builder.cc `OnUpdateTransform` etc.), driven by the
 //!   value `Update*` returns and the bool `Clear*` returns. The transform
-//!   animation state the store derives from the resident node
-//!   (`HasActiveTransformAnimation` on old and new state) becomes the
-//!   caller's `animation_state` argument, as in Chromium.
+//!   animation state is supplied by the caller for SVG. For deferred CSS
+//!   updates the store still derives it from the resident node
+//!   (`HasActiveTransformAnimation` on old and new state).
 //!   `PaintPropertyOwner::Viewport` entries are not ObjectPaintProperties
 //!   (see the role table on [`ObjectPaintPropertySlot::FromRole`]) and stay
 //!   in the store.
