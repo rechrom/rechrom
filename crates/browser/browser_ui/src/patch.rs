@@ -1,12 +1,7 @@
 //! Apply embedder updates on the owning Page's document sequence.
-use super::{
-    browser_ui::{controls::Controls, omnibox, web_contents},
-    page::{Command, EventSink},
-    views::Panel,
-};
+use crate::{contents, host::MountedHost, omnibox, Controls, Panel};
 use window_compositor::{Document, SurfaceId};
 use browser::page::{Page, PageHostInput};
-use browser_renderer::TaskRunner;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use interaction::input_events::{FocusEvent, InputEvent};
 use std::{
@@ -24,7 +19,7 @@ pub fn find_id(page: &Page, name: &str) -> Option<u64> {
 }
 
 /// Button and input activation for mounted pages and select popups.
-pub(crate) fn control_id(page: &Page, target: u64) -> Option<String> {
+pub fn control_id(page: &Page, target: u64) -> Option<String> {
     page.Query().FindAncestor(target, true, |node| {
         let id = node.Attribute("id")?;
         (node.IsHTMLElement("button") || node.IsHTMLElement("input")).then(|| id.to_owned())
@@ -32,18 +27,18 @@ pub(crate) fn control_id(page: &Page, target: u64) -> Option<String> {
 }
 
 #[derive(Clone)]
-pub(crate) enum Patch {
+pub enum Patch {
     /// The preceding patches retired a subtree in a long-lived document.
     SubtreeRetired,
-    InstallHost(crate::mount::Action),
+    InstallHost(Arc<dyn Fn(&str) + Send + Sync>),
     Panel(Arc<Panel>),
     WebContents {
-        target: web_contents::Target,
+        target: contents::Target,
         binding: Option<(Document, SurfaceId)>,
     },
     MountedSurface {
         element: &'static str,
-        page_id: crate::PageId,
+        page_id: u64,
         surface: Option<SurfaceId>,
     },
     Embed {
@@ -85,7 +80,7 @@ pub(crate) enum Patch {
 /// The parser may expose later targets first. Only a contiguous prefix of
 /// completed updates can be acknowledged by a browser root frame.
 #[derive(Default)]
-pub(super) struct Patches {
+pub struct Patches {
     pending: VecDeque<(Option<u64>, Patch)>,
     completed: BTreeSet<u64>,
     ready: u64,
@@ -104,14 +99,16 @@ impl Patches {
         &mut self,
         page: &mut Page,
         mut controls: Option<&mut Controls>,
-        events: &EventSink,
-        mount: Option<&TaskRunner<Command>>,
+        mount: Option<&MountedHost>,
     ) -> io::Result<bool> {
+        if let Some(controls) = controls.as_deref_mut() {
+            controls.install(page)?;
+        }
         let previous = self.ready;
         let mut visual = false;
         for _ in 0..self.pending.len() {
             let (revision, patch) = self.pending.pop_front().unwrap();
-            if !patch.apply(page, controls.as_deref_mut(), events, mount)? {
+            if !patch.apply(page, controls.as_deref_mut(), mount)? {
                 self.pending.push_back((revision, patch));
                 continue;
             }
@@ -155,8 +152,7 @@ impl Patch {
         &self,
         page: &mut Page,
         mut controls: Option<&mut Controls>,
-        events: &EventSink,
-        mount: Option<&TaskRunner<Command>>,
+        mount: Option<&MountedHost>,
     ) -> io::Result<bool> {
         let mutation = |mutation_type, target_node_id, value: &str| DOMMutation {
             mutation_type,
@@ -168,33 +164,12 @@ impl Patch {
             Self::SubtreeRetired => return Ok(true),
             Self::InstallHost(host) => {
                 // Only the mounting request supplies this capability.
-                let wake = mount.ok_or_else(|| io::Error::other("mounted host requires scripting"))?;
-                // Never register against the initial empty document.
-                if !page.HasCommittedDocument() {
-                    return Ok(false);
-                }
-                let host = host.clone();
-                let wake = wake.clone();
-                let document = page.Query().DocumentVersion().0;
-                page.Apply(PageHostInput::RegisterNativeScript("rechrom-host", move |window| {
-                    let port = window
-                        .document()
-                        .get_element_by_id("rechrom-message")
-                        .ok_or_else(|| io::Error::other("missing mounted page message port"))?;
-                    let input = port.clone();
-                    port.add_event_listener("rechrom-message", move |_| {
-                        if let Some(message) = input.value() {
-                            host(&message);
-                        }
-                    })?;
-                    wake.send(Command::MountedHostReady(document))
-                        .map_err(|_| io::Error::other("mounted document stopped"))
-                }))?;
-                return Ok(true);
+                let host_page = mount.ok_or_else(|| io::Error::other("mounted host requires scripting"))?;
+                return host_page.install(page, host.clone());
             }
             Self::WebContents { target, binding } => {
                 let controls = controls.ok_or(io::ErrorKind::PermissionDenied)?;
-                return controls.bind(page, *target, *binding, events);
+                return controls.bind(page, *target, *binding);
             }
             Self::Panel(model) => {
                 let Some(changes) = controls.as_ref().and_then(|c| c.panel_changed(model.clone())) else {
@@ -202,7 +177,7 @@ impl Patch {
                 };
                 // Panel changes belong to this one root revision.
                 for change in changes {
-                    if !change.apply(page, controls.as_deref_mut(), events, mount)? {
+                    if !change.apply(page, controls.as_deref_mut(), mount)? {
                         return Err(io::Error::other("missing browser panel element"));
                     }
                 }
@@ -211,7 +186,7 @@ impl Patch {
             Self::MountedSurface { element, page_id, surface } => {
                 // Ignore a late publication after the trusted root rebound the slot.
                 if let Some(node) = controls.and_then(|_| find_web_contents(page, element)) {
-                    if web_contents::WebContentsElement::page_id(page, node) == Some(*page_id) {
+                    if contents::WebContentsElement::page_id(page, node) == Some(*page_id) {
                         page.Apply(PageHostInput::EmbeddedSurface(node, *surface))?;
                     }
                 }

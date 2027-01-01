@@ -1,11 +1,10 @@
 //! Content-owned form UI. These widgets also work in windows without a browser Page.
+use browser_ui::{SelectPopupLayout, EMBEDDED_VIEWS};
 use super::{
-    browser_ui::{self, SelectPopupLayout},
     page::{Command, Handle, Host, Patch},
     routing::{InputSurfaceRouting, SurfaceRoute},
     tabs::Tabs,
     viewport::{Viewport, WindowGeometry},
-    views::EMBEDDED_VIEWS,
 };
 use window_compositor::Document;
 use browser::page::{ValidationMessageRect, ValidationMessageUpdate};
@@ -33,7 +32,7 @@ pub(super) struct Overlays {
 }
 
 impl Overlays {
-    /// BrowserView paint order, also used for copy fences. A content popup
+    /// BrowserUI paint order, also used for copy fences. A content popup
     /// can only be embedded alongside the document that requested it.
     pub fn child_views<'a>(
         &'a self,

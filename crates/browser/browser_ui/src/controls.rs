@@ -1,16 +1,10 @@
 //! Document-side state of the browser controls, their bindings and layout.
-use super::{
-    browser_host, omnibox, script::ControlsScript,
-    web_contents::{self, Geometry, MountLayout, WebContentsElement},
+use crate::{
+    contents::{Geometry, MountLayout, Target, WebContentsElement},
+    host, omnibox, patch::find_web_contents, script::ControlsScript,
+    MenuKind, Navigation, Panel, Patch,
 };
-use window_compositor::{Document, SurfaceId};
-use crate::controller::{
-    routing::SurfaceRoute,
-    page::{Event, EventSink, Patch},
-    page_dom::find_web_contents,
-    viewport::{ResizeRequest, Viewport},
-    views::{MenuKind, Panel},
-};
+use window_compositor::{Document, SurfaceId, SurfaceRoute, Viewport};
 use browser::page::{Page, PageHostInput};
 use interaction::input_events::Offset;
 use std::{io, rc::Rc, sync::Arc};
@@ -18,7 +12,7 @@ use std::{io, rc::Rc, sync::Arc};
 /// The trusted browser document declares rectangular input planes. Publish
 /// them with its layout, never by calling into the document from a hit test.
 #[derive(Clone, Default)]
-pub(crate) struct InputRegions {
+pub struct InputRegions {
     pub drag: Vec<super::DragRegion>,
     content: Option<(gfx::RectF, Document)>,
     overlays: Vec<gfx::RectF>,
@@ -85,7 +79,10 @@ pub(crate) fn input_regions(
 
 #[derive(Clone)]
 pub enum Action {
-    WebContents(Document, web_contents::Command),
+    WebContents(Document, Navigation),
+    Message(host::BrowserMessage),
+    #[cfg(feature = "devtools-panel")]
+    DevToolsReply { request: u64, ready: bool },
     Omnibox(Document, omnibox::Action),
     Menu(MenuKind),
     Dismiss,
@@ -97,54 +94,82 @@ pub enum Action {
     CloseTab(u64),
 }
 
-#[derive(Default)]
+pub(crate) type EventSink = Arc<dyn Fn(Action) + Send + Sync>;
+
+/// Only BrowserUI::render issues the installer for the trusted document.
+pub struct NativeScript(Target);
+
+impl NativeScript {
+    pub(crate) fn new(target: Target) -> Self { Self(target) }
+
+    pub fn mount(self, emit: impl Fn(Action) + Send + Sync + 'static) -> Controls {
+        Controls {
+            target: self.0,
+            events: Arc::new(emit),
+            script: None,
+            messages: Vec::new(),
+            content: None,
+            mounts: Vec::new(),
+        }
+    }
+}
+
+pub struct Layout {
+    pub viewport: Viewport,
+    pub content: Option<Geometry>,
+    pub mounts: Vec<MountLayout>,
+    pub regions: InputRegions,
+}
+
 pub struct Controls {
+    target: Target,
+    events: EventSink,
     script: Option<Rc<ControlsScript>>,
-    messages: Vec<browser_host::Input>,
-    resize: Option<ResizeRequest>,
+    messages: Vec<host::Input>,
     content: Option<Geometry>,
     mounts: Vec<MountLayout>,
 }
 
 impl Controls {
-    pub fn bind(
-        &mut self,
-        page: &mut Page,
-        target: web_contents::Target,
-        binding: Option<(Document, SurfaceId)>,
-        events: &EventSink,
-    ) -> io::Result<bool> {
-        let script = match &self.script {
-            Some(script) => script,
-            None => {
-                let Some(node) = find_web_contents(page, "content") else { return Ok(false) };
-                let contents = WebContentsElement::new(node, target, events.clone());
-                let script = Rc::new(ControlsScript::new(contents, events.clone()));
-                let entry = script.clone();
-                page.Apply(PageHostInput::RegisterNativeScript("controls", move |window| {
-                    entry.install(window)
-                }))?;
-                self.script.insert(script)
-            }
-        };
-        // The parser can yield between the content element and the script.
-        if script.host.borrow().is_none() {
-            return Ok(false);
+    /// The parser may yield after the content element and before the script
+    /// tag. Register once on this document and let the tag run the installer.
+    pub(crate) fn install(&mut self, page: &mut Page) -> io::Result<()> {
+        if self.script.is_none() {
+            let Some(node) = find_web_contents(page, "content") else { return Ok(()) };
+            let contents = WebContentsElement::new(node, self.target, self.events.clone());
+            let script = Rc::new(ControlsScript::new(contents, self.events.clone()));
+            let entry = script.clone();
+            page.Apply(PageHostInput::RegisterNativeScript(crate::script::ID, move |window| {
+                entry.install(window)
+            }))?;
+            self.script = Some(script);
         }
+        Ok(())
+    }
+
+    pub(crate) fn bind(
+        &self,
+        page: &mut Page,
+        target: Target,
+        binding: Option<(Document, SurfaceId)>,
+    ) -> io::Result<bool> {
+        let Some(script) = self.script.as_ref().filter(|s| s.host.borrow().is_some()) else {
+            return Ok(false);
+        };
         script.contents.update(page, target, binding)
     }
 
-    pub fn panel_changed(&self, model: Arc<Panel>) -> Option<Vec<Patch>> {
+    pub(crate) fn panel_changed(&self, model: Arc<Panel>) -> Option<Vec<Patch>> {
         Some(self.script.as_ref()?.panel.borrow_mut().update(model))
     }
 
     // The host can post before parsing reaches the script. Deliver in order
     // after binding, without forcing a layout or paint.
-    pub fn post(&mut self, input: browser_host::Input) {
+    pub fn post(&mut self, input: host::Input) {
         self.messages.push(input);
     }
 
-    pub fn dispatch_pending(&mut self) {
+    pub(crate) fn dispatch_pending(&mut self) {
         let Some(script) = &self.script else { return };
         if let Some(host) = script.host.borrow_mut().as_mut() {
             for message in self.messages.drain(..) {
@@ -153,31 +178,26 @@ impl Controls {
         }
     }
 
-    pub fn resized(&mut self, request: ResizeRequest) {
-        self.resize = Some(request);
-    }
-
     /// Layout can produce the first embedding box without a compositor commit.
     /// A new root revision also needs a matching scene even if no boxes moved.
-    pub fn layout(&mut self, page: &Page, viewport: Viewport, publish: bool) -> Option<Event> {
+    pub fn layout(&mut self, page: &Page, viewport: Viewport, publish: bool) -> Option<Layout> {
         let content = WebContentsElement::geometry(page, viewport.scale);
         let mounts = WebContentsElement::mounts(page, viewport.scale);
-        if !publish && self.resize.is_none() && self.content == content && self.mounts == mounts {
+        if !publish && self.content == content && self.mounts == mounts {
             return None;
         }
         self.content = content;
         self.mounts.clone_from(&mounts);
         let binding = self.script.as_ref().and_then(|s| s.contents.input_binding());
-        Some(Event::BrowserLayout {
+        Some(Layout {
             viewport,
             content,
             mounts,
             regions: input_regions(page, viewport.scale, binding),
-            resize: self.resize.take(),
         })
     }
 
-    pub fn update_address(&self, page: &mut Page, update: &omnibox::Update) -> io::Result<bool> {
+    pub(crate) fn update_address(&self, page: &mut Page, update: &omnibox::Update) -> io::Result<bool> {
         let Some(script) = &self.script else { return Ok(false) };
         script.omnibox.update(page, update)
     }

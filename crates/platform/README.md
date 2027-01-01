@@ -55,12 +55,12 @@ HTTP helpers also take explicit options.
 ## Choosing the window controls
 
 `browser_app::layout::BrowserLayout` describes the window in logical units.
-`browser_app` provides [layout presets](../browser/browser_window/src/layout.rs).
+`browser_app` provides [layout presets](../browser/browser_ui/src/layout.rs).
 `BrowserLayout::DESKTOP` includes a tab strip. Android and iOS use
 `BrowserLayout::MOBILE` for the floating bottom controls and tab previews.
 `BrowserLayout::MOBILE_TOP` reserves a compact top row for hosts such as
 Scroll Probe. All presets use the same
-[BrowserView](../browser/browser_window/src/controller/views/mod.rs) and the same
+[BrowserUI](../browser/browser_ui/src/lib.rs) and the same
 navigation, editing, tab and menu components.
 
 A host can change the order and size of the controls when constructing its
@@ -80,7 +80,7 @@ let options = browser_app::Options {
 
 Each button has one owner. When a tab strip is present it already provides
 the tab picker and new-tab button. `Application::new` rejects duplicate
-controls. The layout stays fixed for the window lifetime. `BrowserView` computes
+controls. The layout stays fixed for the window lifetime. `BrowserUI` computes
 the content origin, input offsets and surface bounds from the same row
 heights at the current display scale.
 

@@ -2,7 +2,7 @@
 //! uses only the Page's candidate and image download ports. BrowserWindow routes
 //! the resulting bitmap with the same (tab, generation) envelope as the title.
 use foundation::StableSort;
-use crate::controller::viewport::Viewport;
+use window_compositor::Viewport;
 use browser::page::{IconURL, ImageDownload, Page};
 use image_resource::ImmutableImageBitmap;
 

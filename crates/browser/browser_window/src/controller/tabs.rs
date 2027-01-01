@@ -190,6 +190,17 @@ impl<P> Tabs<P> {
     }
 }
 
+impl browser_ui::Tabs for Tabs<Handle> {
+    fn active(&self) -> browser_ui::Tab<'_> { self.active.ui() }
+    fn count(&self) -> usize { self.len() }
+
+    fn ordered(&self) -> Vec<browser_ui::Tab<'_>> {
+        let mut tabs: Vec<_> = self.background.iter().chain([&self.active]).map(Tab::ui).collect();
+        tabs.stable_sort_by_key(|tab| tab.document.0);
+        tabs
+    }
+}
+
 impl Tabs<Handle> {
     pub fn waiting_for_layout(&self) -> Vec<u64> {
         std::iter::once(&self.active)

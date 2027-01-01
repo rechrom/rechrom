@@ -1,16 +1,12 @@
-use super::*;
-use super::tab_strip::TabIcon;
-use crate::controller::{
-    browser_ui::{
-        data_url,
-        controls::{input_regions, Action, Controls},
-        omnibox::{OmniboxState, Update},
-        web_contents::Target,
-    },
-    viewport::Viewport,
-    favicon::FaviconHandler,
-    page_dom::find_id,
+use crate::{
+    controls::input_regions,
+    omnibox::{OmniboxState, Update},
+    tabs::TabIcon,
+    tests::Model,
+    Action, BrowserLayout, BrowserUI, Controls, FaviconHandler, MenuKind, NativeScript, Target,
+    data_url, find_id,
 };
+use window_compositor::Viewport;
 use browser::page::Page;
 use interaction::input_events::*;
 use std::{cell::RefCell, rc::Rc};
@@ -22,16 +18,10 @@ struct Toolbar {
 
 impl Toolbar {
     fn bind(page: &mut Page) -> Self {
-        use crate::controller::page::{Event, EventSink};
-        let mut controls = Controls::default();
         let (sender, actions) = std::sync::mpsc::channel();
-        let events: EventSink = std::sync::Arc::new(move |event| {
-            if let Event::BrowserUI(action) = event {
-                sender.send(action).unwrap();
-            }
-        });
-        let target = Target { page_id: crate::PageId::new(), document: (2, 1), loading: false };
-        assert!(controls.bind(page, target, None, &events).unwrap());
+        let target = Target { page_id: 2, document: (2, 1), loading: false };
+        let mut controls = NativeScript::new(target).mount(move |action| sender.send(action).unwrap());
+        crate::Patches::default().flush(page, Some(&mut controls), None).unwrap();
         Self { controls, actions }
     }
 
@@ -49,9 +39,10 @@ impl Toolbar {
 }
 
 fn toolbar(scale: f64) -> Page {
-    let mut tabs = Tabs::<()>::new();
-    tabs.add();
-    fixture(scale, &BrowserView::new(BrowserLayout::DESKTOP, &tabs).document())
+    let mut tabs = Model::new();
+    tabs.add_background();
+    tabs.selected = 2;
+    fixture(scale, &BrowserUI::new(BrowserLayout::DESKTOP, &tabs).document())
 }
 
 fn fixture(scale: f64, html: &str) -> Page {
@@ -89,7 +80,7 @@ fn fixture_at(width: u32, height: u32, scale: f64, html: &str) -> Page {
     })
     .unwrap();
     page.Open(&data_url(html), 16384, 4096).unwrap();
-    // BrowserView can activate a new-tab toolbar before the first
+    // BrowserUI can activate a new-tab toolbar before the first
     // navigation commits. The new frame must dispatch focus on attach.
     page.Apply(browser::page::PageHostInput::Active(true))
         .unwrap();
@@ -105,7 +96,7 @@ fn fixture_at(width: u32, height: u32, scale: f64, html: &str) -> Page {
 
 #[test]
 fn embedded_viewport_uses_the_untransformed_layout_box_before_any_surface() {
-    use crate::controller::browser_ui::web_contents::WebContentsElement;
+    use crate::contents::WebContentsElement;
 
     std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
@@ -147,7 +138,7 @@ fn native_input_regions_follow_the_bound_box_and_foreground_controls() {
             for scale in [1., 1.25, 2.] {
                 let mut page = fixture(scale, html);
                 let id = find_id(&page, "content").unwrap();
-                let route = crate::controller::routing::SurfaceRoute {
+                let route = window_compositor::SurfaceRoute {
                     document: (7, 2),
                     origin: Offset { x: 10., y: 4. },
                 };
@@ -175,7 +166,7 @@ fn long_menus_scroll_inside_the_controls_document() {
     std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
-            let mut tabs = Tabs::<()>::new();
+            let mut tabs = Model::new();
             for _ in 0..8 {
                 tabs.add_background();
             }
@@ -183,7 +174,7 @@ fn long_menus_scroll_inside_the_controls_document() {
                 (BrowserLayout::MOBILE_TOP, MenuKind::Tabs),
                 (BrowserLayout::MOBILE, MenuKind::Browser),
             ] {
-                let view = BrowserView::new(layout, &tabs);
+                let view = BrowserUI::new(layout, &tabs);
                 let menu = view.menu(kind, &tabs).html();
                 let html = view.document().replace(
                     r#"<div id="panel"></div>"#,
@@ -381,8 +372,8 @@ fn navigation_button_feedback_tracks_the_original_press() {
 
             // Return to the first entry. Back must be disabled and Forward
             // enabled on the first frame, before any incremental changes.
-            let mut tabs = Tabs::<()>::new();
-            let contents = tabs.active.fixture();
+            let mut tabs = Model::new();
+            let contents = &mut tabs.contents;
             for url in ["https://first.test/", "https://second.test/"] {
                 let item = HistoryItemOwner::Create();
                 item.SetURL(url.into());
@@ -390,12 +381,9 @@ fn navigation_button_feedback_tracks_the_original_press() {
             }
             let first = contents.history()[0].clone();
             contents.commit_history(first, FrameLoadType::BackForward);
-            let mut page = fixture(1., &BrowserView::new(BrowserLayout::DESKTOP, &tabs).document());
+            let mut page = fixture(1., &BrowserUI::new(BrowserLayout::DESKTOP, &tabs).document());
             let controls = Toolbar::bind(&mut page);
-            let state = tabs
-                .active
-                .omnibox
-                .presentation((tabs.active.id, 1), "https://first.test/");
+            let state = tabs.omnibox.presentation((tabs.selected, 1), "https://first.test/");
             controls.address(&mut page, Update::Show(state));
             let mut sample = |kind, x, buttons| {
                 let input = InputEvent::Mouse(MouseEvent {
@@ -572,7 +560,7 @@ fn tab_hits_and_address_mouse_selection_use_the_toolbar_page() {
 
 #[test]
 fn address_script_preserves_document_and_ime_ownership() {
-    use crate::controller::browser_ui::{omnibox::Action as Edit, web_contents::Command};
+    use crate::{omnibox::Action as Edit, Navigation as Command};
     std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
@@ -603,7 +591,7 @@ fn address_script_preserves_document_and_ime_ownership() {
             assert!(matches!(
                 controls.dispatch(&mut page, &key("Enter", 13)).unwrap(),
                 Some(Action::WebContents((2, 1), Command::Navigate(url)))
-                    if url == crate::controller::browser_ui::omnibox::destination_for_input("a🙂b".into())
+                    if url == crate::omnibox::destination_for_input("a🙂b".into())
             ));
             controls.address(&mut page, Update::Show(model.presentation((3, 7), "https://b.test/")));
             assert!(matches!(

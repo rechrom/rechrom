@@ -1,7 +1,6 @@
 //! One tab drives its WebContents on the browser sequence. It keeps the
 //! address edit, favicon and Page handles across changes in selection.
 use super::{
-    browser_ui,
     page::{Command, Event, Handle, Host, Params, TabServices},
     viewport::{ResizeRequest, Viewport, WindowGeometry},
 };
@@ -28,7 +27,7 @@ pub struct Tab<P> {
     pub inspector: std::sync::Arc<crate::inspection::Inspector>,
     pub id: u64,
     contents: WebContents<P, NavigationHostMetadata, NavigationIntent>,
-    pub omnibox: crate::controller::browser_ui::omnibox::OmniboxState,
+    pub omnibox: browser_ui::omnibox::OmniboxState,
     pub favicon: Option<image_resource::ImmutableImageBitmap>,
     /// Last widget size synchronized to this tab, retained while hidden.
     pub viewport: Option<Viewport>,
@@ -143,6 +142,27 @@ pub(super) enum Update {
 }
 
 impl Tab<Handle> {
+    pub(super) fn ui(&self) -> browser_ui::Tab<'_> {
+        browser_ui::Tab {
+            document: self.document(),
+            primary: self.primary_page().map(|page| page.document),
+            status: self.status(),
+            favicon: self.favicon.as_ref(),
+            omnibox: &self.omnibox,
+            can_go_back: self.can_go_back(),
+            can_go_forward: self.can_go_forward(),
+        }
+    }
+
+    pub(super) fn target(&self) -> browser_ui::Target {
+        browser_ui::Target {
+            page_id: self.page_id.value(),
+            document: self.document(),
+            loading: self.status().loading,
+        }
+    }
+
+
     /// Keep the current Page until its UpdateState reply. A tab without a
     /// functioning producer can begin the navigation synchronously.
     pub fn navigate(
@@ -212,14 +232,15 @@ impl Tab<Handle> {
         &mut self,
         pages: &Host,
         geometry: &WindowGeometry,
-        content: browser_ui::web_contents::Geometry,
+        content: browser_ui::Geometry,
         active: bool,
     ) -> io::Result<()> {
         let Some((generation, request)) = self.contents.take_pending_request() else {
             return Ok(());
         };
-        let browser_ui::web_contents::Geometry { viewport, origin } = content;
+        let browser_ui::Geometry { viewport, origin } = content;
         let params = Params {
+            controls: None,
             tab: Some(TabServices {
                 session_storage: self.contents.session_storage().clone(),
                 #[cfg(feature = "cdp")]
@@ -523,5 +544,44 @@ mod tests {
         assert!(tab.contents.discard_pending_navigation(next));
         assert_eq!(tab.contents.status.title, "Page error");
         assert!(!tab.contents.status.loading);
+    }
+
+    #[test]
+    fn tab_activation_restores_the_edit_and_direction_without_leaking_to_new_tab() {
+        use interaction::queries::TextControlSelectionSnapshot as Selection;
+        let mut tabs = crate::controller::tabs::Tabs::<()>::new();
+        let original = tabs.active.id;
+        let tab = &mut tabs.active;
+        tab.fixture().status.location = "https://example.test".into();
+        let selection = Selection {
+            start: 1,
+            end: 3,
+            backward: true,
+        };
+        tab.edit_address("a🙂b".into(), selection);
+        assert!(!tab.omnibox.location_changed());
+        let second = tabs.add();
+        tabs.active.omnibox.reset(true);
+        let new_tab = tabs
+            .active
+            .omnibox
+            .presentation((second, 1), &tabs.active.status().location);
+        assert_eq!(new_tab.value, "");
+        assert_eq!(new_tab.selection, Some(Selection { start: 0, end: 0, backward: true }));
+        assert!(tabs.activate(original));
+        let tab = &mut tabs.active;
+        tab.omnibox.restore();
+        let state = tab
+            .omnibox
+            .presentation((original, 1), &tab.status().location);
+        assert_eq!(state.value, "a🙂b");
+        assert_eq!(state.selection, Some(selection));
+        tab.omnibox.focus_all();
+        assert_eq!(
+            tab.omnibox
+                .presentation((original, 1), &tab.status().location)
+                .selection,
+            Some(Selection { start: 0, end: 4, backward: true })
+        );
     }
 }

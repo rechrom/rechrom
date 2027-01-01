@@ -1,16 +1,13 @@
 //! Native script for the browser Page. The embedder supplies one
 //! HTMLWebContentsElement capability, scoped to this Document.
 use super::{
-    browser_host::{BrowserHost, Window},
+    host::{BrowserHost, Window},
     controls::Action,
     idl::HTMLWebContentsElementImpl,
     omnibox::{self, Action as Edit, OmniboxView},
-    web_contents::WebContentsElement,
+    contents::WebContentsElement,
 };
-use crate::controller::{
-    page::{Event as PageEvent, EventSink},
-    views::{MenuKind, PanelView},
-};
+use crate::{controls::EventSink, MenuKind, PanelView};
 use browser::native::{Element, Event};
 use std::{
     cell::{Cell, RefCell},
@@ -18,6 +15,8 @@ use std::{
     rc::Rc,
 };
 use webapi_bindings::idl::{DOMString, IDLResult};
+
+pub(super) const ID: &str = "controls";
 
 pub(super) struct ControlsScript {
     pub contents: WebContentsElement,
@@ -51,7 +50,7 @@ impl ControlsScript {
     }
 
     fn activate(&self, action: Action) {
-        (self.events)(PageEvent::BrowserUI(action));
+        (self.events)(action);
     }
 
     fn edit(&self, action: Edit) {
@@ -81,7 +80,7 @@ impl ControlsScript {
             window.browser_host.on_message(move |message| {
                 let ready = match message.kind.as_str() {
                     "devtools.toggle" => {
-                        events(PageEvent::BrowserUI(Action::ToggleDevTools));
+                        events(Action::ToggleDevTools);
                         return;
                     }
                     "devtools.ready" => true,
@@ -89,7 +88,7 @@ impl ControlsScript {
                     _ => return,
                 };
                 if let Ok(request) = message.payload.parse::<u64>() {
-                    events(PageEvent::DevToolsReply { request, ready });
+                    events(Action::DevToolsReply { request, ready });
                 }
             });
         }

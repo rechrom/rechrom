@@ -3,13 +3,9 @@
 //! keeps the original WebContents frame or its delegated children alive.
 use base_containers::FlatMap;
 use window_compositor::{Document, Thumbnail};
-use super::{menu::Menu, navigation::site_label, BrowserView, MenuKind};
-use crate::controller::{
-    browser_ui::escape,
-    viewport::Viewport,
-    page::{Handle, Patch},
-    tabs::Tabs,
-};
+use super::{menu::Menu, navigation::site_label, BrowserUI, MenuKind};
+use crate::{escape, Patch, Tabs};
+use window_compositor::Viewport;
 use std::{fmt::Write, sync::Arc};
 
 // The selected tab is the first card. Thumbnail delivery must not replace
@@ -23,7 +19,7 @@ enum Contents {
 }
 
 #[derive(Default, PartialEq)]
-pub(crate) struct Panel {
+pub struct Panel {
     contents: Contents,
     previews: FlatMap<u64, Thumbnail>,
     device_scale: f64,
@@ -142,11 +138,11 @@ impl Panel {
     }
 }
 
-impl BrowserView {
+impl BrowserUI {
     pub fn panel(
         &self,
         kind: MenuKind,
-        tabs: &Tabs<Handle>,
+        tabs: &impl Tabs,
         viewport: Viewport,
         thumbnails: &FlatMap<Document, Thumbnail>,
     ) -> Panel {
@@ -160,24 +156,22 @@ impl BrowserView {
         // Start with the selected tab, retaining strip order around it.
         let selected = ordered
             .iter()
-            .position(|tab| tab.id == tabs.active.id)
+            .position(|tab| tab.id() == tabs.active().id())
             .unwrap();
         ordered.rotate_left(selected);
         let mut cards = Vec::with_capacity(ordered.len());
         let mut previews = FlatMap::new();
         for tab in ordered {
-            let status = tab.status();
+            let status = tab.status;
             let label = if status.title.is_empty() {
                 site_label(&status.location)
             } else {
                 status.title.clone()
             };
-            cards.push((tab.id, label));
-            if let Some(image) = tab
-                .primary_page()
-                .and_then(|page| thumbnails.get(&page.document))
+            cards.push((tab.id(), label));
+            if let Some(image) = tab.primary.and_then(|document| thumbnails.get(&document))
             {
-                previews.insert(tab.id, *image);
+                previews.insert(tab.id(), *image);
             }
         }
         Panel {

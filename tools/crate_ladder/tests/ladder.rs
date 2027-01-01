@@ -679,6 +679,7 @@ const ASSEMBLY: &[&str] = &[
     "browser_app",
     "browser_profile",
     "browser_window",
+    "browser_ui",
     "window_compositor",
     "browser_renderer",
     "web_contents",
@@ -957,7 +958,7 @@ fn window_page_paths_do_not_reselect_engines() {
     assert!(!window.contains("viz") && !window.contains("renderer"),
         "the window submits through WindowCompositor");
     let mut paths = Vec::new();
-    for package in ["browser_window", "window_compositor"] {
+    for package in ["browser_window", "browser_ui", "window_compositor"] {
         let dir = root().join("crates/browser").join(package);
         assert!(!parse_manifest(&dir).deps.iter().any(|dep| {
             dep.ends_with("software_renderer")
@@ -995,10 +996,14 @@ fn window_page_paths_do_not_reselect_engines() {
 /// Controls and the inspector work through Page inputs and scoped views.
 #[test]
 fn window_controls_use_page_input_and_queries() {
-    let dir = root().join("crates/browser/browser_window/src/controller");
-    for name in ["document.rs", "page_dom.rs", "browser_ui/controls.rs", "browser_ui/omnibox.rs",
-        "browser_ui/script.rs", "browser_ui/web_contents.rs",
-        "devtools_host.rs", "devtools_host/document.rs", "devtools_host/web/document.rs"] {
+    let dir = root().join("crates/browser");
+    for name in [
+        "browser_ui/src/patch.rs", "browser_ui/src/controls.rs", "browser_ui/src/omnibox.rs",
+        "browser_ui/src/script.rs", "browser_ui/src/contents.rs", "browser_ui/src/host.rs",
+        "browser_window/src/controller/document.rs", "browser_window/src/controller/devtools_host.rs",
+        "browser_window/src/controller/devtools_host/document.rs",
+        "browser_window/src/controller/devtools_host/web/document.rs",
+    ] {
         let source = std::fs::read_to_string(dir.join(name)).unwrap();
         let code: String = source.lines()
             .map(strip_rust_line_comment)
@@ -1058,7 +1063,7 @@ fn runtime_consumers_use_injected_platform_services() {
     let mut consumers = Vec::new();
     for dir in [
         "crates/interaction", "crates/browser/browser/src", "crates/browser/browser_app/src",
-        "crates/browser/browser_window/src", "crates/browser/browser_renderer/src",
+        "crates/browser/browser_window/src", "crates/browser/browser_ui/src", "crates/browser/browser_renderer/src",
         "crates/browser/window_compositor/src",
         "crates/browser/web_contents/src", "crates/browser/browser_profile/src",
         "crates/browser/document_engines/src",
@@ -1174,6 +1179,7 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
         "crates/browser/browser_app".to_owned(),
         "crates/browser/browser_profile".to_owned(),
         "crates/browser/browser_window".to_owned(),
+        "crates/browser/browser_ui".to_owned(),
         "crates/browser/window_compositor".to_owned(),
         "crates/browser/browser_renderer".to_owned(),
         "crates/browser/web_contents".to_owned(),
@@ -1185,7 +1191,7 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
     ];
     for library in ["platform", "platform_system", "platform_desktop"].into_iter().chain(providers) {
         let deps = &graph[library];
-        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_app") && !deps.contains("browser_profile") && !deps.contains("browser_renderer") && !deps.contains("browser_window") && !deps.contains("window_compositor") && !deps.contains("web_contents") && !deps.contains("rechrom_ios") && !deps.contains("rechrom_android") && !deps.contains("rechrom_web"),
+        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_app") && !deps.contains("browser_profile") && !deps.contains("browser_renderer") && !deps.contains("browser_window") && !deps.contains("browser_ui") && !deps.contains("window_compositor") && !deps.contains("web_contents") && !deps.contains("rechrom_ios") && !deps.contains("rechrom_android") && !deps.contains("rechrom_web"),
             "{library} calls back into the browser or application");
         if library != "platform_desktop" {
             assert!(!deps.contains("platform_desktop"), "{library} owns a desktop backend");

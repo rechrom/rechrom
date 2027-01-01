@@ -79,7 +79,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `drag/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
-| `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop`, `task_queue` |
+| `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_ui`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop`, `task_queue` |
 
 Engine owners write probes at the source through `browser_tracing`. The
 browser URLLoader shares a request ID with its optional resource observer.
@@ -215,16 +215,18 @@ devices inside the window. Forward application effects via `WindowAction`.
 controller and session storage namespace. The window chooses the Page
 handle and navigation metadata types. Neither Page nor WebContents depends
 on the other's package. The UI loop owns the BrowserWindow until shutdown.
-BrowserView
-owns the shared Rust components, control updates, menus and frame layout.
-In a window with browser chrome its full-window Page embeds the active
-WebContents and popup Surfaces in layout boxes. BrowserWindow binds Surface
-identities through typed patches. Viz aggregates from this one Page root
-and can reuse its frame when a child alone updates. Content-only windows
-place their own roots directly.
-Keep the controls Page adapter and the `BrowserLayout::DESKTOP` and
-`BrowserLayout::MOBILE` presets in `browser_window`. The application
-re-exports the layout API.
+`browser_ui::BrowserUI` owns the HTML controls, CSS, layout presets,
+private WebIDL, native script registration and event handlers. Keep the
+template and its Rust behavior in this component. The window supplies
+read-only tab data, mounts the rendered HTML with its installer, and
+receives typed actions. Only the trusted root gets the controls installer.
+A mounted tool can opt into its own message port. Keep this capability
+separate from the toolbar's browser host.
+BrowserWindow binds Surface identities through typed patches. The root Page
+embeds the active WebContents and popup Surfaces in layout boxes. Viz
+can reuse the root frame when a child alone updates. Content-only windows
+place their own roots directly. The window and application re-export
+`browser_ui::layout`.
 Concrete applications under `apps/` select a layout and inject platform
 services. `apps/rechrom_desktop` (package `rechrom_app`) passes a live
 `BrowserSession` and `BrowserRenderer` to `BrowserApp::new` before selecting
@@ -242,7 +244,7 @@ The Android font matcher lives alongside CoreText in `platform_system`.
 Canvas, Fetch, Workers, WASI and animation frame requests in `platform_web`.
 `examples/browser-in-browser` consumes the packaged ES module.
 Keep standalone Page construction independent of `browser_app`,
-`browser_profile`, `browser_window`, `web_contents` and `browser_renderer`.
+`browser_profile`, `browser_window`, `browser_ui`, `web_contents` and `browser_renderer`.
 
 The host injects the memory allocator through `Options::memory_allocator`.
 `BrowserContext` provides each Page with a named child. Pass a child handle
@@ -2582,8 +2584,8 @@ host. No GPU playback backend exists yet.
   providers. Select these crates with target-specific Cargo dependencies.
   Keep platform packages independent of the browser assembly packages and concrete apps.
   Concrete apps select native providers and install media services.
-  `browser_window` owns shared chrome, accelerators, navigation, input routing
-  and hit testing.
+  `browser_ui` owns the shared browser controls. `browser_window` owns
+  accelerators, navigation, input routing and hit testing.
 - The UI sequence consumes ordered `WindowEvent` values and issues commands
   through a borrowed `PlatformWindow`. A host with its own event pump uses
   `Application::handle_event` directly. Attach the surface once. Suspension

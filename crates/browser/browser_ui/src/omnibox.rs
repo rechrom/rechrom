@@ -1,6 +1,6 @@
 //! The browser keeps the edit model with each tab. The toolbar's one Page
 //! supplies the text field, hit testing, caret, word selection and IME.
-use crate::controller::page_dom::find_id;
+use crate::patch::find_id;
 use window_compositor::Document;
 use browser::{
     native::Element,
@@ -144,8 +144,8 @@ impl OmniboxState {
 #[derive(Clone)]
 pub struct Presentation {
     document: Document,
-    value: String,
-    selection: Option<Selection>,
+    pub value: String,
+    pub selection: Option<Selection>,
 }
 
 #[derive(Clone)]
@@ -168,7 +168,7 @@ pub enum Action {
 /// One HTML input is reused across tab changes. Its listeners report
 /// edits against the last presentation, even while another tab is loading.
 #[derive(Default)]
-pub struct OmniboxView {
+pub(crate) struct OmniboxView {
     document: Cell<Option<Document>>,
     select_on_release: Cell<Option<(i16, f64, f64)>>,
 }
@@ -327,44 +327,6 @@ mod tests {
         ] {
             assert_eq!(destination_for_input(address.into()), address);
         }
-    }
-
-    #[test]
-    fn tab_activation_restores_the_edit_and_direction_without_leaking_to_new_tab() {
-        let mut tabs = crate::controller::tabs::Tabs::<()>::new();
-        let original = tabs.active.id;
-        let tab = &mut tabs.active;
-        tab.fixture().status.location = "https://example.test".into();
-        let selection = Selection {
-            start: 1,
-            end: 3,
-            backward: true,
-        };
-        tab.edit_address("a🙂b".into(), selection);
-        assert!(!tab.omnibox.location_changed());
-        let second = tabs.add();
-        tabs.active.omnibox.reset(true);
-        let new_tab = tabs
-            .active
-            .omnibox
-            .presentation((second, 1), &tabs.active.status().location);
-        assert_eq!(new_tab.value, "");
-        assert_eq!(new_tab.selection, Some(select_all(0)));
-        assert!(tabs.activate(original));
-        let tab = &mut tabs.active;
-        tab.omnibox.restore();
-        let state = tab
-            .omnibox
-            .presentation((original, 1), &tab.status().location);
-        assert_eq!(state.value, "a🙂b");
-        assert_eq!(state.selection, Some(selection));
-        tab.omnibox.focus_all();
-        assert_eq!(
-            tab.omnibox
-                .presentation((original, 1), &tab.status().location)
-                .selection,
-            Some(select_all(4))
-        );
     }
 
     #[test]

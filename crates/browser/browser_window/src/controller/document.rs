@@ -4,11 +4,10 @@ use super::{
     page::{Endpoint, Event, Params, Patch, TabServices},
     widget::ImplCommand,
 };
-use crate::controller::browser_ui::controls;
 #[cfg(feature = "cdp")]
 use super::devtools_host::{document::DocumentTools, Inspection};
 use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport};
-use crate::controller::page_dom::{control_id, find_id, Patches};
+use browser_ui::{control_id, find_id, MountedHost, Patches};
 use window_compositor::{BeginFrame, ContentFrameProvenance, ResizeProvenance};
 use ::web_contents::{HistoryEntry, PageStatus};
 use browser::page::{
@@ -84,8 +83,7 @@ pub(crate) enum Command {
     ResizeTask,
     Active(bool),
     Patch(Vec<(Option<u64>, Patch)>),
-    BrowserHost(crate::controller::browser_ui::browser_host::Input),
-    MountedHostReady(u128),
+    BrowserHost(browser_ui::Input),
     #[cfg(any(feature = "devtools-panel", feature = "memory-panel"))]
     HostMessage(String),
     StopLoading,
@@ -670,7 +668,7 @@ pub(super) fn run(
     // response only commits in a later task turn of this loop.
     page.NavigateRequest(&params.request)?;
     // LocalFrameView::BaseBackgroundColor is an embedding choice independent
-    // of CSS. BrowserView paints the toolbar backdrop in its root Viz frame;
+    // of CSS. BrowserUI paints the toolbar backdrop in its root Viz frame;
     // ordinary WebContents keep Page's default opaque white base.
     page.Apply(PageHostInput::ShouldPaintBaseBackgroundColor(!params.transparent))
         .expect("page host input");
@@ -720,7 +718,8 @@ pub(super) fn run(
     // LayerTreeHost's first commit request.
     page.Apply(PageHostInput::NeedsCompositorAnimate)?;
     let mut patches = Patches::default();
-    let mounted = params.document.0 == crate::mount::MOUNTED && scripting;
+    let mounted = (params.document.0 == crate::mount::MOUNTED && scripting)
+        .then(|| MountedHost::new(endpoint.main.register(MountedHost::ready)));
     let mut validation_bubble_size = None;
     // ProxyMain::BeginMainFrame count, the main-frame identity of
     // ContentFrameProvenance (Display waits for a fresh main frame).
@@ -730,11 +729,15 @@ pub(super) fn run(
     // (Document identity, DOM tree version) of the last reported title.
     let mut status_title_key: Option<(u128, u64)> = None;
     // Only tab WebContents install ContentFaviconDriver.
-    let mut favicon = params.tab.as_ref().map(|_| crate::controller::favicon::FaviconHandler::default());
+    let mut favicon = params.tab.as_ref().map(|_| browser_ui::FaviconHandler::default());
     let mut caret_feedback = None;
     let mut text_input_feedback = None;
     let mut last_memory_report: Option<Instant> = None;
-    let mut toolbar = (params.document == crate::controller::TOOLBAR).then(controls::Controls::default);
+    let mut toolbar = params.controls.map(|script| {
+        let events = endpoint.events.clone();
+        script.mount(move |action| events(Event::BrowserUI(action)))
+    });
+    let mut toolbar_resize = None;
     let mut press_discarded = false;
     let mut pending_resize_provenance: Option<ResizeProvenance> = None;
     let mut copy_output_fence_pending = false;
@@ -755,7 +758,6 @@ pub(super) fn run(
     Ok(sequence.bind(page, Page::NextTaskDeadline, sources, move |page, command, turn| {
         // Keep the input subscription until this sequence is dropped.
         let _subscription = &cursor_metrics_subscription;
-        let params = &params;
         // Blink controller/blink_initializer.cc:104-110, WillProcessTask.
         browser::document_animation::NotifyAnimationTaskStart();
         // A drag DevTools intercepted during the previous turn starts once
@@ -901,8 +903,9 @@ pub(super) fn run(
                         .map_err(|_| io::Error::other("Page compositor executor stopped"))?;
                     copy_output_fence_pending = false;
                     if let Some(controls) = &mut toolbar {
-                        if let Some(layout) = controls.layout(page, viewport, committed || embedder_revision_changed) {
-                            endpoint.emit(layout);
+                        let publish = committed || embedder_revision_changed || toolbar_resize.is_some();
+                        if let Some(layout) = controls.layout(page, viewport, publish) {
+                            endpoint.emit(Event::BrowserLayout(layout, toolbar_resize.take()));
                         }
                     }
                 }
@@ -1007,8 +1010,8 @@ pub(super) fn run(
                 }
                 insets = resize.insets;
                 if resized {
-                    if let Some(controls) = &mut toolbar {
-                        controls.resized(resize);
+                    if toolbar.is_some() {
+                        toolbar_resize = Some(resize);
                     }
                     browser_tracing::interval(
                         "resize",
@@ -1062,13 +1065,6 @@ pub(super) fn run(
                 }
             }
             Command::Patch(batch) => patches.extend(batch),
-            Command::MountedHostReady(document) => {
-                // An intervening navigation must not expose the previous host.
-                if page.Query().DocumentVersion().0 == document {
-                    let owner = page.memory_allocator().id().map(|id| id.to_string()).unwrap_or_default();
-                    page.Evaluate(&format!("globalThis.RechromHost.ready({owner})"), "browser:host-ready")?;
-                }
-            }
             Command::BrowserHost(input) => {
                 if let Some(controls) = &mut toolbar {
                     controls.post(input);
@@ -1076,13 +1072,8 @@ pub(super) fn run(
             }
             #[cfg(any(feature = "devtools-panel", feature = "memory-panel"))]
             Command::HostMessage(message) => {
-                if mounted {
-                    // Pass a string literal, never evaluate protocol data as code.
-                    let encoded = serde_json::to_string(&message)?;
-                    page.Evaluate(
-                        &format!("globalThis.RechromHost.receive({encoded})"),
-                        "browser:host-message",
-                    )?;
+                if let Some(host) = &mounted {
+                    host.receive(page, &message)?;
                 }
             }
             Command::StopLoading => page.StopLoading(),
@@ -1116,7 +1107,7 @@ pub(super) fn run(
         if let Some(tab) = &params.tab {
             agents.after_task(page, &tab.inspector);
         }
-        if patches.flush(page, toolbar.as_mut(), &endpoint.events, mounted.then_some(&endpoint.main))? {
+        if patches.flush(page, toolbar.as_mut(), mounted.as_ref())? {
             endpoint.sink.request_begin_frame();
         }
         for event in page.TakeDispatchedFrameInputs() {
