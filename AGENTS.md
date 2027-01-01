@@ -98,9 +98,12 @@ owner connects `LocalDrag` to the Page's drag source and target. Keep surface
 assembly inside `window_compositor`. Check the tab before posting and
 again at dequeue. Keep engine handles on the owner thread. Native and
 standalone WASI backends implement the same `Target` contract through
-local calls and the Web provider respectively. Share the resource observer,
-script result projection and performance entry extraction in
-`browser_devtools`. Native agents borrow response buffers and metric sources
+local calls and the Web provider respectively. Bind one `DocumentTools` to
+each inspected Page on its owner thread. The main frame client lends it as
+a `DocumentObserver`. Keep frame IDs, document handle retirement, permission
+overrides and chooser interception in `browser_devtools`. Both backends
+share its resource observer, script result projection and performance
+entry extraction. Native agents borrow response buffers and metric sources
 directly. The Web provider owns bounded copies and binds VM handles to
 session-local IDs. Keep the result types in `browser_inspection` and the
 CDP encoding in `devtools_backend`.
@@ -1701,9 +1704,11 @@ host. No GPU playback backend exists yet.
 - **`event_loop`**: input is opaque `EventLoopMutation<Task, BeginFrame>` plus
   an injected `EventLoopExecutor`; output is `EventLoopEffect` and
   `WakeRequest`. The renderer binds one `IEventLoopEngine` per Page on its
-  owner thread. Its `NextTurn` admits at most one task or rendering opportunity,
-  incorporates the owner's deadline, discrete input response and registered
-  task requests, and returns the next wake. Suspend and resume affect that
+  owner thread. The Page registers its own layout and JavaScript collection
+  tasks through `Page::TaskSources`. Construct thread-affine `PageHostInput`
+  values on that owner. The loop's `NextTurn` admits at most one task or
+  rendering opportunity, incorporates the owner's deadline, discrete input
+  response and registered task requests, and returns the next wake. Suspend and resume affect that
   loop only. The loop takes an `ITaskQueueEngine` from `task_queue` for ready
   and delayed tasks, priority, cancellation and context teardown. The renderer
   supplies time and waits. Both engines stay independent of Page, DOM, script

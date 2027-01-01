@@ -2,7 +2,7 @@
 use crate::inspection::{
     css,
     dom::{self as access, DomTree, Mutation, Node},
-    performance, Inspector,
+    performance,
 };
 use browser::Page;
 use crate::DocumentTools;
@@ -22,15 +22,15 @@ impl DocumentTools {
     pub(crate) fn dispatch_cdp_document(
         &self,
         page: &mut Page,
-        inspector: &std::sync::Arc<Inspector>,
         command: crate::inspection::DocumentCommand,
     ) -> Result<serde_json::Value, String> {
         self.agents
             .get_or_init(Default::default)
-            .dispatch(&mut Engines(page), inspector, command)
+            .dispatch(&mut Engines(page), &self.inspector, command)
     }
 
-    pub fn document_updated(&self, inspector: &Inspector) {
+    pub(crate) fn document_updated(&self) {
+        let inspector = &self.inspector;
         if self.agents.get().is_some() || inspector.enabled(crate::inspection::Domain::Dom) {
             self.agents
                 .get_or_init(Default::default)
@@ -40,11 +40,8 @@ impl DocumentTools {
         }
     }
 
-    pub fn after_task(
-        &self,
-        page: &mut Page,
-        inspector: &std::sync::Arc<Inspector>,
-    ) {
+    pub fn after_task(&self, page: &mut Page) {
+        let inspector = &self.inspector;
         if self.agents.get().is_none() && !inspector.observing_metrics() {
             return;
         }
@@ -157,7 +154,6 @@ impl performance::Access for Engines<'_> {
 
 pub(crate) fn mutation(
     tools: &DocumentTools,
-    inspector: &Inspector,
     doc: InspectorTree<'_>,
     index: usize,
     event: InspectorChange<'_>,
@@ -173,5 +169,5 @@ pub(crate) fn mutation(
         InspectorChange::Text(text) => Mutation::CharacterData(text),
         InspectorChange::Count(count) => Mutation::ChildCount(count),
     };
-    agent.mutation(inspector, &Tree(doc), index, event);
+    agent.mutation(&tools.inspector, &Tree(doc), index, event);
 }

@@ -347,10 +347,12 @@ window supplies the merge rules for viewport and toolbar updates.
 task or takes a pending rendering opportunity. The executor reports the
 completion time, the earliest Page deadline and any discrete input awaiting
 a frame. Each registered `TaskSource` can request one outstanding task.
-The Page's incremental layout sweep runs at normal priority and JavaScript
-collection at background priority. Independent resource completions retain
-their own turns. The event loop incorporates this feedback before returning
-its wake. The renderer continues, waits or retires the sequence accordingly.
+[`Page::TaskSources`](browser/src/page/tasks.rs) registers the incremental
+layout sweep at normal priority and JavaScript collection at background
+priority. The Page starts the animation clock for a task, records input
+dispatch timing and returns the presentation request IDs to the window.
+Independent resource completions retain their own turns. The event loop
+incorporates this feedback before returning its wake. The renderer continues, waits or retires the sequence accordingly.
 Suspending a loop retains its queued work. Resuming it recomputes the wake
 against current time.
 
@@ -358,8 +360,11 @@ A producer can register a typed handler on its
 [TaskRunner](browser_renderer/src/sequence.rs). For example, the
 [file chooser](browser_window/src/controller/file_chooser.rs) sends the
 completion to the owning Page and calls `Page::Apply` during its turn.
-Only the payload and handler cross threads. Input and frame commands retain
-their own ordering and acknowledgements.
+Only the payload and handler cross threads. The window's
+[Page handle](browser_window/src/controller/page.rs) uses the same queue
+for host updates. It constructs the `PageHostInput`
+on the document thread. Input and frame commands retain their own ordering
+and acknowledgements.
 [CompositorQueue](browser_renderer/src/compositor.rs) selects compositor
 work and handles delayed tasks and raster wakeups.
 The [widget input router](../interaction/interaction_input/src/host/frame.rs)
@@ -381,8 +386,13 @@ and [requests readback](browser_devtools/src/capture.rs). The compositor's
 presentation. When OS drag support is absent, the document owner binds
 [LocalDrag](browser/src/page/native_drag.rs) to the Page. It starts the target
 after the initiating turn and drops at the last dragover position. Both the sender
-and window check the tab ID. The [document owner](browser_devtools/src/page.rs)
-serves inspection requests on the existing Page queue. Web builds use the
+and window check the tab ID. The window binds [`DocumentTools`](browser_devtools/src/page.rs)
+once per inspected Page. The main frame client exposes it through the Page's
+[`DocumentObserver`](browser/src/page/inspector.rs) interface. Frame installation
+and removal cover the entire frame tree. Replacing the main document retires
+its handles before the new execution context is published. Same-document
+navigation preserves those handles. Inspection requests use the existing
+Page queue. Web builds use the
 [injected provider](browser_devtools/src/web.rs) with the inspection contract.
 
 Both paths use the same [resource observer](browser_devtools/src/network.rs),

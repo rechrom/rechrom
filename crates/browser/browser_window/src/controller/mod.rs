@@ -831,7 +831,7 @@ impl Controller {
         // Screen characteristics are global. Local viewport geometry
         // follows the active slot, including the provisional Page.
         for page in self.window_pages() {
-            page.send(page::Command::ScreenInfo(next.screen));
+            page.apply(move || browser::page::PageHostInput::ScreenInfo(next.screen));
         }
         if insets_changed {
             let resize = ResizeRequest::new(self.viewport, Instant::now());

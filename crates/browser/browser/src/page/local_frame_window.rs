@@ -396,9 +396,11 @@ impl DOMWindowFrame for LocalFrame {
         {
             // Only the embedding client installs a DOM inspector probe.
             let client = self.WebClient();
-            if let Ok(probe) = client.try_borrow() {
-                let owner = doc.engines.document.borrow();
-                probe.DidChangeDOM(super::inspector::InspectorTree(owner.GetDocument()), mutation);
+            if let Ok(client) = client.try_borrow() {
+                if let Some(observer) = client.DocumentObserver() {
+                    let owner = doc.engines.document.borrow();
+                    observer.mutation(super::inspector::InspectorTree(owner.GetDocument()), mutation);
+                }
             };
         }
         dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.engines.document.Handle());
@@ -568,7 +570,12 @@ impl DOMWindowFrame for LocalFrame {
     /// RenderFrameImpl::DidCommitNavigation's notice of a same-document
     /// commit, through the frame's web client.
     fn DidCommitSameDocumentURL(&self, url: &str) {
-        self.WebClient().borrow_mut().DidCommitSameDocument(url);
+        let client = self.WebClient();
+        client.borrow_mut().DidCommitSameDocument(url);
+        #[cfg(feature = "inspector")]
+        if let Some(observer) = client.borrow().DocumentObserver() {
+            observer.within_document(url);
+        };
     }
     /// LocalFrameClient's console report of an uncaught exception.
     fn ReportScriptError(&self, error: &JavaScriptException) {

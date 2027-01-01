@@ -1,6 +1,6 @@
 //! Execute a single inspection task on the live document sequence. No DOM,
 //! script object or reference to an engine ever leaves its owner thread.
-use super::{observations::Feed, DocumentCommand, Domain, Inspector};
+use super::{observations::Feed, DocumentCommand, Domain};
 use crate::{page::declaration, runtime, DocumentTools};
 use browser::page::inspector::{InspectorChange, InspectorTree};
 use browser::Page;
@@ -29,12 +29,13 @@ pub(crate) struct Agents {
     observing: Cell<bool>,
 }
 impl DocumentTools {
-    pub fn document_updated(&self, i: &Inspector) {
+    pub(crate) fn document_updated(&self) {
         self.agents.values.borrow_mut().clear();
         self.agents.observing.set(false);
-        i.push(Probe::Commit);
+        self.inspector.push(Probe::Commit);
     }
-    pub fn after_task(&self, page: &mut Page, i: &Arc<Inspector>) {
+    pub fn after_task(&self, page: &mut Page) {
+        let i = &self.inspector;
         self.agents.values.borrow_mut().retain(|_, (owner, _)| owner.strong_count() > 0);
         let active = i.enabled(Domain::Metrics);
         if active == self.agents.observing.get() {
@@ -155,8 +156,7 @@ fn node(tree: InspectorTree<'_>, index: usize) -> Node {
 }
 
 pub(crate) fn mutation(
-    _tools: &DocumentTools,
-    i: &Inspector,
+    tools: &DocumentTools,
     tree: InspectorTree<'_>,
     idx: usize,
     event: InspectorChange<'_>,
@@ -171,5 +171,5 @@ pub(crate) fn mutation(
         InspectorChange::Text(text) => Change::Text(text.into()),
         InspectorChange::Count(count) => Change::Count(count),
     };
-    i.push(Probe::Mutation(handle(tree.handle(idx)), change))
+    tools.inspector.push(Probe::Mutation(handle(tree.handle(idx)), change))
 }

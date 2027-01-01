@@ -692,7 +692,9 @@ impl FrameTree {
     }
     fn Remove(&self, frame: &LocalFrame) {
         #[cfg(feature = "inspector")]
-        self.main_frame.Client().WebClient().borrow_mut().DidRemoveFrame(frame.state.Identity());
+        if let Some(observer) = self.main_frame.Client().WebClient().borrow().DocumentObserver() {
+            observer.frame_removed(frame.state.Identity());
+        }
         use browser_tracing::timeline as tl;
         tl::instant(tl::DETAIL, "FrameDeletedInBrowser", &|| {
             tl::json!({"data":{"frame":frame.state.Identity().to_string()}})

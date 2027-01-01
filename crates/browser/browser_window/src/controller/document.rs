@@ -1,7 +1,7 @@
 //! The window's document client. Commands and callbacks are executed
 //! on the owning Page's document sequence.
 use super::{
-    page::{Endpoint, Event, Params, Patch, TabServices},
+    page::{Endpoint, Event, Params, Patch},
     widget::ImplCommand,
 };
 #[cfg(feature = "cdp")]
@@ -13,7 +13,7 @@ use ::web_contents::{HistoryEntry, PageStatus};
 use browser::page::{
     CompositorMessage, Page, PageHostInput, WebLocalFrameClient, WebViewClient,
 };
-use browser_renderer::{DocumentCommand, DocumentSequence, DocumentTask, Next, OwnerTask, TaskRunner, TaskSource};
+use browser_renderer::{DocumentCommand, DocumentSequence, DocumentTask, Next, OwnerTask, TaskRunner};
 use foundation::begin_frame::BeginFrameSource;
 use interaction::input_events::*;
 use std::cell::RefCell;
@@ -34,7 +34,6 @@ pub(super) struct Window {
 }
 
 pub(crate) enum Command {
-    SelectionHandle(interaction::mutation::SelectionEdit),
     PrepareNavigation {
         token: u64,
     },
@@ -43,14 +42,6 @@ pub(crate) enum Command {
         accepted: bool,
     },
     PageTask(OwnerTask<Page>),
-    /// The host's select popup Page closed (WebPagePopupImpl's
-    /// PagePopupClient: InternalPopupMenu::SetValueAndClosePopup or
-    /// CancelPopup).
-    PopupMenuDidClose {
-        document: u128,
-        select: u64,
-        close: interaction::embedder::popup::PopupMenuClose,
-    },
     SystemDragTarget {
         target: platform::host::drag::Target,
         action: interaction::mutation::DragTargetAction,
@@ -58,10 +49,6 @@ pub(crate) enum Command {
     SystemDragEnded(platform::host::drag::Completion),
     Compositor(CompositorMessage),
     RestoreEvictedSurface,
-    Visibility {
-        visible: bool,
-        changed_at: Instant,
-    },
     Input {
         input: InputEvent,
         queued_at: Instant,
@@ -77,8 +64,6 @@ pub(crate) enum Command {
     /// A ProxyImpl -> ProxyMain task other than BeginMainFrame.
     ProxyMain(compositor::ImplToMainTask),
     Resize(ResizeRequest),
-    ScreenInfo(platform::display::ScreenInfo),
-    ContextMenuWidgetGeometry(interaction::embedder::event_handler::NativeContextMenuWidgetGeometry),
     InteractionTextSettings(platform::host::InteractionTextSettings),
     ResizeTask,
     Active(bool),
@@ -88,7 +73,6 @@ pub(crate) enum Command {
     HostMessage(String),
     StopLoading,
     TraverseHistory(HistoryEntry),
-    SessionHistoryState(HistoryEntry),
     #[cfg(feature = "cdp")]
     Inspect(Inspection),
     /// Document-sequence half of an offscreen CopyOutput ordering fence. The
@@ -176,11 +160,11 @@ impl DocumentCommand for Command {
 
 struct Client {
     #[cfg(feature = "cdp")]
-    agents: Rc<DocumentTools>,
+    tools: Option<Rc<DocumentTools>>,
     #[cfg(feature = "cdp")]
     drag: Option<Rc<browser::page::LocalDrag>>,
     endpoint: Arc<Endpoint>,
-    tab: Option<TabServices>,
+    is_tab: bool,
     services: Arc<platform::host::WindowServices>,
 }
 
@@ -203,7 +187,7 @@ impl WebViewClient for Client {
     }
     fn DidDispatchClick(&mut self, source_document: u128, target_node_id: u64) {
         // The browser Page handles its own clicks in the controls script.
-        if self.tab.is_none() && self.endpoint.document() != super::TOOLBAR {
+        if !self.is_tab && self.endpoint.document() != super::TOOLBAR {
             let _ = self.endpoint.main.send(Command::ClickActivated { source_document, target_node_id });
         }
     }
@@ -226,7 +210,7 @@ impl WebViewClient for Client {
     /// the popup widget for the content Page's InternalPopupMenu. Browser UI
     /// Pages (controls) own no select popups.
     fn OpenPopupMenu(&mut self, request: &interaction::embedder::popup::PopupMenuRequest) -> bool {
-        if self.tab.is_none() {
+        if !self.is_tab {
             return false;
         }
         self.endpoint.emit(Event::OpenPopupMenu(Arc::new(request.clone())));
@@ -246,52 +230,23 @@ impl WebViewClient for Client {
         }));
         true
     }
-    /// InspectorPageAgent::FileChooserOpened (inspector_page_agent.cc:
-    /// 1902-1916): while DevTools intercepts the chooser,
-    /// Page.fileChooserOpened is reported and the dialog suppressed (and
-    /// cancelled when asked). Browser UI Pages are not inspected.
     #[cfg(feature = "cdp")]
-    fn FileChooserOpened(
-        &self,
-        probe: browser::page::FileChooserOpenedProbe,
-    ) -> interaction::embedder::file_chooser::FileChooserProbe {
-        let Some(tab) = &self.tab else { return Default::default() };
-        // IdentifiersFactory::FrameId: "1" is the main frame, the frame
-        // token names a child frame (Page.navigate's frameId).
-        let frame_id = if probe.is_main_frame { "1".to_owned() } else { probe.frame.to_string() };
-        let interception =
-            tab.inspector.report_file_chooser_opened(&frame_id, probe.multiple, Some(probe.input));
-        interaction::embedder::file_chooser::FileChooserProbe {
-            suppressed: interception.enabled,
-            canceled: interception.cancel,
-        }
+    fn FileChooserOpened(&self, probe: browser::page::FileChooserOpenedProbe)
+        -> interaction::embedder::file_chooser::FileChooserProbe
+    {
+        self.tools.as_ref().map(|tools| tools.file_chooser(probe)).unwrap_or_default()
     }
-    /// InspectorPageAgent::DidClearDocumentOfWindowObject
-    /// (inspector_page_agent.cc): the Page.addScriptToEvaluateOnNewDocument
-    /// scripts, for the main frame and child frames alike. Browser UI Pages
-    /// are not inspected.
+
     #[cfg(feature = "cdp")]
-    fn ScriptsToEvaluateOnNewDocument(
-        &self,
-        _frame: u64,
-        _is_main_frame: bool,
-    ) -> Vec<browser::page::ScriptToEvaluateOnNewDocument> {
-        let Some(tab) = &self.tab else { return Vec::new() };
-        tab.inspector
-            .scripts_to_evaluate_on_new_document()
-            .into_iter()
-            .map(|script| browser::page::ScriptToEvaluateOnNewDocument {
-                identifier: script.identifier,
-                source: script.source,
-                world_name: script.world_name,
-            })
-            .collect()
+    fn ScriptsToEvaluateOnNewDocument(&self, _: u64, _: bool) -> Vec<browser::page::ScriptToEvaluateOnNewDocument> {
+        self.tools.as_ref().map(|tools| tools.scripts()).unwrap_or_default()
     }
+
     /// WebContentsDelegate::RunFileChooser → FileSelectHelper: the platform
     /// dialog runs off the document sequence (`crate::controller::file_chooser`).
     /// Browser UI Pages own no file inputs that open choosers.
     fn RunFileChooser(&self, request: browser::page::RunFileChooserRequest) -> bool {
-        if self.tab.is_none() {
+        if !self.is_tab {
             return false;
         }
         crate::controller::file_chooser::run(request, &self.services, self.endpoint.main.clone());
@@ -301,13 +256,13 @@ impl WebViewClient for Client {
     /// off the document sequence (`crate::controller::color_chooser`), or DevTools
     /// holds it. Browser UI Pages own no color inputs that open choosers.
     fn RunColorChooser(&self, request: browser::page::RunColorChooserRequest) -> bool {
-        let Some(_tab) = &self.tab else { return false };
+        if !self.is_tab { return false; }
         crate::controller::color_chooser::run(
             request,
             &self.services,
             self.endpoint.main.clone(),
             #[cfg(feature = "cdp")]
-            &_tab.inspector,
+            self.tools.as_deref(),
         );
         true
     }
@@ -353,7 +308,7 @@ impl WebViewClient for Client {
         self.endpoint.emit(Event::CursorChanged(cursor));
     }
     fn AcceptsLoadDrops(&self) -> bool {
-        self.tab.is_some() && self.services.drag_support.is_some()
+        self.is_tab && self.services.drag_support.is_some()
     }
     fn DidRequestAuxiliaryNavigationTarget(
         &mut self,
@@ -376,21 +331,16 @@ impl WebViewClient for Client {
     }
 }
 impl WebLocalFrameClient for Client {
-    /// PermissionControllerImpl: a DevTools permission override for the
-    /// origin decides; otherwise ClipboardPermissionContext grants a
-    /// sanitized write made with a user gesture.
     #[cfg(feature = "cdp")]
-    fn ClipboardPermissionGranted(&self, origin: &str, write: bool, has_user_gesture: bool) -> bool {
-        let Some(tab) = &self.tab else { return write && has_user_gesture };
-        let read_write = tab.inspector.permission_override(origin, "clipboardReadWrite");
-        if !write {
-            return read_write == Some(true);
-        }
-        match tab.inspector.permission_override(origin, "clipboardSanitizedWrite") {
-            Some(granted) => granted || read_write == Some(true),
-            None => read_write == Some(true) || has_user_gesture,
-        }
+    fn DocumentObserver(&self) -> Option<&dyn browser::page::inspector::DocumentObserver> {
+        self.tools.as_deref().map(|tools| tools as _)
     }
+
+    #[cfg(feature = "cdp")]
+    fn ClipboardPermissionGranted(&self, origin: &str, write: bool, gesture: bool) -> bool {
+        self.tools.as_ref().map_or(write && gesture, |tools| tools.clipboard_permission(origin, write, gesture))
+    }
+
     fn CaptureMouseEventsToWidget(&mut self, capture: bool) {
         self.endpoint.emit(Event::CaptureMouseEventsToWidget(capture));
     }
@@ -428,54 +378,8 @@ impl WebLocalFrameClient for Client {
     fn DidCommit(&mut self, url: &str) {
         self.endpoint.commit_url(url);
     }
-    #[cfg(feature = "cdp")]
-    fn DidInstallFrame(
-        &mut self,
-        id: u64,
-        parent: Option<u64>,
-        url: &str,
-        name: &[u16],
-        mime: String,
-        navigation: Option<std::time::Instant>,
-    ) {
-        // DidCreateNewDocument also runs for a JavaScript URL replacement
-        // (render_frame_impl.cc:4201–4219). Retire the old document's node
-        // and Runtime handles before publishing the new execution context.
-        let Some(tab) = &self.tab else { return };
-        if parent.is_none() {
-            self.agents.document_updated(&tab.inspector);
-        }
-        tab.inspector.frame_committed(crate::inspection::FrameInfo {
-            id,
-            parent,
-            url: url.into(),
-            name: String::from_utf16_lossy(name),
-            mime,
-            loader: navigation.map(|at| browser_tracing::timeline::navigation_id(id, at)).unwrap_or_default(),
-            origin: url::Url::parse(url).map(|u| u.origin().ascii_serialization()).unwrap_or_default(),
-        });
-    }
-    #[cfg(feature = "cdp")]
-    fn DidRemoveFrame(&mut self, id: u64) {
-        if let Some(tab) = &self.tab {
-            tab.inspector.frame_removed(id);
-        }
-    }
-    #[cfg(feature = "cdp")]
-    fn DidDOMContentLoaded(&mut self) {
-        if let Some(tab) = &self.tab {
-            tab.inspector.dom_content_loaded();
-        }
-    }
     fn DocumentGeneration(&self) -> Option<u64> {
         Some(self.endpoint.document().1)
-    }
-    fn DidCommitSameDocument(&mut self, url: &str) {
-        self.endpoint.commit_url(url);
-        #[cfg(feature = "cdp")]
-        if let Some(tab) = &self.tab {
-            tab.inspector.within_document(url);
-        }
     }
     fn DidCommitHistory(
         &mut self,
@@ -493,12 +397,6 @@ impl WebLocalFrameClient for Client {
         load_type: navigation_history::FrameLoadType,
     ) {
         self.endpoint.emit(Event::ChildHistoryCommitted { item, load_type });
-    }
-    fn DidFinishLoad(&mut self) {
-        #[cfg(feature = "cdp")]
-        if let Some(tab) = &self.tab {
-            tab.inspector.load_event_fired();
-        }
     }
     fn DidFail(&mut self, message: &str) {
         // A script interrupted during document loading can unwind here too.
@@ -526,23 +424,18 @@ impl WebLocalFrameClient for Client {
             format!("Failed to load resource: {message}")
         };
         #[cfg(feature = "cdp")]
-        if let Some(tab) = &self.tab {
-            tab.inspector.report_log("network", &text, url);
+        if let Some(tools) = &self.tools {
+            tools.network_error(url, &text);
         }
         self.endpoint.console_message("network", "error", text, Some(url.into()));
     }
     #[cfg(feature = "cdp")]
-    fn DidChangeDOM(&self, document: browser::page::inspector::InspectorTree<'_>, mutation: &dom::dom_mutation::DOMMutation) {
-        let Some(tab) = &self.tab else { return };
-        self.agents.mutation(&tab.inspector, document, mutation);
-    }
-    #[cfg(feature = "cdp")]
     fn ResourceObserver(&self) -> Option<Rc<dyn browser::browser_context::ResourceObserver>> {
-        Some(browser_devtools::resource_observer(&self.tab.as_ref()?.inspector))
+        self.tools.as_deref().map(DocumentTools::resource_observer)
     }
     #[cfg(feature = "cdp")]
     fn ConsoleSink(&self) -> Option<javascript::javascript_runtime::ConsoleSink> {
-        Some(browser_devtools::console(&self.tab.as_ref()?.inspector))
+        self.tools.as_deref().map(DocumentTools::console)
     }
     fn DidReportScriptError(&mut self, error: &javascript::javascript_runtime::JavaScriptException) {
         // An interrupt while unwinding a closed Page is not a script error
@@ -551,14 +444,8 @@ impl WebLocalFrameClient for Client {
             return;
         }
         #[cfg(feature = "cdp")]
-        if let Some(tab) = &self.tab {
-            tab.inspector.report_exception(
-                &error.message,
-                &error.source_name,
-                error.line.saturating_sub(1),
-                error.column.saturating_sub(1),
-                &error.stack,
-            );
+        if let Some(tools) = &self.tools {
+            tools.exception(error);
         }
         let mut event = self.endpoint.error(
             "script",
@@ -593,16 +480,17 @@ pub(super) fn run(
         })),
         page_services.cursor_size,
     );
+    let is_tab = params.tab.is_some();
     #[cfg(feature = "cdp")]
-    let agents = Rc::new(DocumentTools::default());
+    let tools = params.tab.as_ref().map(|tab| Rc::new(DocumentTools::new(tab.inspector.clone())));
     #[cfg(feature = "cdp")]
     let local_drag = window.services.drag_support.is_none().then(Rc::default);
     let client = Rc::new(RefCell::new(Client {
         endpoint: endpoint.clone(),
-        tab: params.tab.clone(),
+        is_tab,
         services: window.services.clone(),
         #[cfg(feature = "cdp")]
-        agents: agents.clone(),
+        tools: tools.clone(),
         #[cfg(feature = "cdp")]
         drag: local_drag.clone(),
     }));
@@ -628,7 +516,7 @@ pub(super) fn run(
         preferences: params.preferences,
         scripts,
         client: Some(client),
-        session_storage: params.tab.as_ref().map(|tab| tab.session_storage.clone()),
+        session_storage: params.tab.map(|tab| tab.session_storage),
         wake: Some(document_wake),
     };
     let mut page = Page::new(config)?;
@@ -713,7 +601,7 @@ pub(super) fn run(
     // (Document identity, DOM tree version) of the last reported title.
     let mut status_title_key: Option<(u128, u64)> = None;
     // Only tab WebContents install ContentFaviconDriver.
-    let mut favicon = params.tab.as_ref().map(|_| browser_ui::FaviconHandler::default());
+    let mut favicon = is_tab.then(browser_ui::FaviconHandler::default);
     let mut caret_feedback = None;
     let mut text_input_feedback = None;
     let mut last_memory_report: Option<Instant> = None;
@@ -725,32 +613,9 @@ pub(super) fn run(
     let mut press_discarded = false;
     let mut pending_resize_provenance: Option<ResizeProvenance> = None;
     let mut copy_output_fence_pending = false;
-    let sources = [
-        TaskSource::foreground(Page::LayoutGarbageCollectionRequested, || {
-            Command::PageTask(Box::new(|page| {
-                page.CollectLayoutGarbage();
-                Ok(())
-            }))
-        }),
-        TaskSource::background(Page::JavaScriptGarbageCollectionRequested, || {
-            Command::PageTask(Box::new(|page| {
-                page.CollectJavaScriptGarbage();
-                Ok(())
-            }))
-        }),
-    ];
-    Ok(sequence.bind(page, Page::NextTaskDeadline, sources, move |page, command, turn| {
+    Ok(sequence.bind(page, Page::NextTaskDeadline, Page::TaskSources(), move |page, command, turn| {
         // Keep the input subscription until this sequence is dropped.
         let _subscription = &cursor_metrics_subscription;
-        // Blink controller/blink_initializer.cc:104-110, WillProcessTask.
-        browser::document_animation::NotifyAnimationTaskStart();
-        // A drag DevTools intercepted during the previous turn starts once
-        // that turn has returned (the StartDragging message arrives after the
-        // renderer's input turn), before any later protocol input.
-        #[cfg(feature = "cdp")]
-        if let Some(drag) = &local_drag {
-            drag.begin(page)?;
-        }
         let processing_main_frame = matches!(&command, Command::BeginMainFrame { .. });
         let frame_context = match &command {
             Command::BeginMainFrame { frame, .. } => browser_tracing::Context {
@@ -766,8 +631,14 @@ pub(super) fn run(
         };
         let _scope = browser_tracing::scope(frame_context);
         let mut committed = false;
-        let _frame = page.TraceFrameScope();
-        let _run_task = browser_tracing::timeline::task();
+        let (_frame, _run_task) = page.BeginDocumentTask();
+        // A drag DevTools intercepted during the previous turn starts once
+        // that turn has returned (the StartDragging message arrives after the
+        // renderer's input turn), before any later protocol input.
+        #[cfg(feature = "cdp")]
+        if let Some(drag) = &local_drag {
+            drag.begin(page)?;
+        }
         match command {
             Command::Stop => unreachable!("stop is handled before dispatch"),
             Command::PrepareNavigation { token } => {
@@ -780,16 +651,7 @@ pub(super) fn run(
             Command::TraverseHistory(entry) => {
                 page.TraverseSessionHistory(entry.item, entry.state);
             }
-            Command::SessionHistoryState(entry) => {
-                page.Apply(PageHostInput::SessionHistoryState {
-                    acknowledged: entry.item,
-                    state: entry.state,
-                })?;
-            }
             Command::PageTask(task) => task(page)?,
-            Command::PopupMenuDidClose { document, select, close } => {
-                page.Apply(PageHostInput::PopupMenuDidClose(document, select, close))?;
-            }
             Command::SystemDragTarget { target, action } => {
                 let result = page.TargetSystemDrag(
                     action,
@@ -911,9 +773,6 @@ pub(super) fn run(
             }
             Command::Compositor(message) => page.Apply(PageHostInput::Compositor(message))?,
             Command::RestoreEvictedSurface => page.RestoreEvictedSurface()?,
-            Command::Visibility { visible, changed_at } => {
-                page.Apply(PageHostInput::Visibility(visible, changed_at))?;
-            }
             Command::ClickActivated { source_document, target_node_id } => {
                 if page.Query().DocumentVersion().0 == source_document {
                     if let Some(id) = control_id(page, target_node_id) {
@@ -928,37 +787,22 @@ pub(super) fn run(
                         return Ok(());
                     }
                 }
-                // WidgetInputHandlerManager::HandleInputEvent
-                // (widget_input_handler_manager.cc:686-695) suppresses input
-                // only while the widget defers its main frame / commits, i.e.
-                // before the Document's first frame. CurrentFrame() is also
-                // None while a DOM or style change has invalidated the
-                // resident layout result; dropping input then lost the
-                // keypress following a keydown (contenteditable Enter) and the
-                // keyup following an edit. Page::Dispatch completes the
-                // lifecycle before hit testing, as Blink's EventHandler runs
-                // UpdateStyleAndLayout on demand.
-                if !page.HasPresentedFrame() {
-                    if matches!(&input,InputEvent::Mouse(e) if e.r#type==MouseEventType::kDown) {
-                        press_discarded = true;
-                    }
+                // WidgetInputHandlerManager::HandleInputEvent (widget_input_handler_manager.cc:686-695).
+                // Only suppress before the first frame. Edits can invalidate the resident layout.
+                let ready = page.HasPresentedFrame();
+                let mouse = match &input {
+                    InputEvent::Mouse(event) => Some(event.r#type),
+                    _ => None,
+                };
+                if mouse == Some(MouseEventType::kDown) {
+                    press_discarded = !ready;
+                }
+                // Keep a discarded press paired through the platform context-menu notification.
+                if !ready || (press_discarded && matches!(mouse, Some(MouseEventType::kUp | MouseEventType::kContextMenu))) {
                     return Ok(());
                 }
-                if press_discarded
-                    && matches!(&input,InputEvent::Mouse(e) if matches!(e.r#type,MouseEventType::kUp|MouseEventType::kContextMenu))
-                {
-                    // Retain the discarded sequence through any platform
-                    // context-menu notification; the next down starts a new one.
-                    return Ok(());
-                }
-                if matches!(&input,InputEvent::Mouse(e) if e.r#type==MouseEventType::kDown) {
-                    press_discarded = false;
-                }
-                // WebInputEvent::IsWebInteractionEvent: the discrete events
-                // whose response frame the scheduler waits for.
                 let discrete_input = matches!(&input, InputEvent::Key(_))
-                    || matches!(&input, InputEvent::Mouse(e)
-                        if matches!(e.r#type, MouseEventType::kDown | MouseEventType::kUp));
+                    || matches!(mouse, Some(MouseEventType::kDown | MouseEventType::kUp));
                 page.Apply(PageHostInput::FrameInput(input, queued_at, 1))?;
                 // MainThreadSchedulerImpl::DidHandleInputEventOnMainThread
                 // (is_frame_expected) and OnTaskCompleted for the input task:
@@ -1026,16 +870,7 @@ pub(super) fn run(
                     page.Apply(PageHostInput::TextPreferences(settings))?;
                 }
             }
-            Command::ContextMenuWidgetGeometry(geometry) => {
-                page.Apply(PageHostInput::ContextMenuWidgetGeometry(geometry))?;
-            }
-            Command::ScreenInfo(screen) => {
-                page.Apply(PageHostInput::ScreenInfo(screen))?;
-            }
             Command::ResizeTask => unreachable!("the viewport batch resolves resize tasks"),
-            Command::SelectionHandle(edit) => {
-                page.Apply(PageHostInput::SelectionHandle(edit))?;
-            }
             Command::Active(active) => {
                 page.Apply(PageHostInput::Active(active))?;
                 // TextInputManager switches its active widget even if the new
@@ -1060,38 +895,16 @@ pub(super) fn run(
             #[cfg(feature = "cdp")]
             Command::Inspect(request) => request.run(
                 page,
-                &agents,
-                params.tab.as_ref().map(|tab| &tab.inspector),
+                tools.as_deref(),
                 |page, files| super::file_chooser::set_file_input_files(&window.services, page, files, &endpoint.main),
             ),
         }
         #[cfg(feature = "cdp")]
-        if let Some(tab) = &params.tab {
-            agents.after_task(page, &tab.inspector);
+        if let Some(tools) = &tools {
+            tools.after_task(page);
         }
         if patches.flush(page, toolbar.as_mut(), mounted.as_ref())? {
             endpoint.sink.request_begin_frame();
-        }
-        for event in page.TakeDispatchedFrameInputs() {
-            let _scope = browser_tracing::scope(browser_tracing::Context {
-                input_id: browser_tracing::instant_id(event.queued_at),
-                ..Default::default()
-            });
-            let (kind, compositor_owned, compositor_nonblocking) = match &event.input {
-                InputEvent::Wheel(wheel) => {
-                    (1.0, wheel.compositor_owned as u8 as f64, wheel.compositor_nonblocking as u8 as f64)
-                }
-                _ => (0.0, 0.0, 0.0),
-            };
-            let args = [
-                ("samples", event.samples as f64),
-                ("frame_aligned", 1.0),
-                ("kind", kind),
-                ("compositor_owned", compositor_owned),
-                ("compositor_nonblocking", compositor_nonblocking),
-            ];
-            browser_tracing::interval("input", "InputQueue", event.queued_at, event.dispatch_started, &args);
-            browser_tracing::interval("input", "InputDispatch", event.dispatch_started, event.dispatch_finished, &args);
         }
         if params.document.0 == super::overlays::VALIDATION {
             // Browser UI reads only its own resident Layout result. The
@@ -1107,18 +920,21 @@ pub(super) fn run(
                 }
             }
         }
-        // Drain every document turn, including input that makes no paint
-        // changes. Requests precede the matching artifact on the impl queue.
-        // Every independent Page uses its own route; root and embedded Page
-        // domains never borrow another Page's mutable timing state.
-        // A request from an ordinary task asks for its own main frame
-        // (ProxyMain::SetNeedsAnimate); a rendering turn already answered one.
-        send_event_timing_requests(page, &endpoint.compositor, !processing_main_frame)?;
+        // Request a frame even for input without paint changes. A rendering
+        // turn is already servicing the compositor's request.
+        let requests = page.FinishDocumentTask();
+        if !requests.is_empty() {
+            endpoint.compositor.send(ImplCommand::EventTimingRequests { requests })
+                .map_err(|_| io::Error::other("Page compositor executor stopped"))?;
+            if !processing_main_frame {
+                page.Apply(PageHostInput::NeedsCompositorAnimate)?;
+            }
+        }
         // ProgressTracker::ProgressCompleted (progress_tracker.cc:100-108)
         // reports the stop on the loading turn, even if the widget has never
         // committed a frame. Include the current title and URL on that edge.
         let loading = page.IsLoading();
-        if params.tab.is_some() && status.load_progress < 90 && loading {
+        if is_tab && status.load_progress < 90 && loading {
             let progress = page.EstimatedLoadProgress();
             if progress >= status.load_progress + 2 || progress == 90 {
                 status.load_progress = progress;
@@ -1138,7 +954,7 @@ pub(super) fn run(
                 if title != status.title {
                     // Publish the Page's own title on the document sequence.
                     // Trusted controls keep their embedder-supplied names.
-                    if params.tab.is_some() {
+                    if is_tab {
                         let label = if title.is_empty() { &params.initial_title } else { &title };
                         page.memory_allocator().set_title(label);
                     }
@@ -1202,22 +1018,6 @@ pub(super) fn run(
         Ok(())
     }))
 }
-fn send_event_timing_requests(
-    page: &mut Page,
-    sender: &TaskRunner<ImplCommand>,
-    request_main_frame: bool,
-) -> io::Result<()> {
-    let requests = page.TakeEventTimingPresentationRequests();
-    if !requests.is_empty() {
-        sender
-            .send(ImplCommand::EventTimingRequests { requests })
-            .map_err(|_| io::Error::other("Page compositor executor stopped"))?;
-        if request_main_frame {
-            page.Apply(PageHostInput::NeedsCompositorAnimate)?;
-        }
-    }
-    Ok(())
-}
 fn title(page: &Page) -> String {
     // The browser UI shows at most 100 characters of the Page's title.
     page.Title().chars().take(100).collect()
@@ -1225,6 +1025,7 @@ fn title(page: &Page) -> String {
 #[cfg(test)]
 mod queue_tests {
     use super::*;
+    use browser_renderer::TaskSource;
 
     fn channel(gc: bool) -> (TaskRunner<Command>, impl FnMut() -> Result<Command, Next>) {
         let (runner, sequence) = DocumentSequence::test_channel();

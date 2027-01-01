@@ -7,8 +7,11 @@ use crate::inspection::NetworkAgent;
 #[cfg(target_arch = "wasm32")]
 use browser_inspection::wire::{Probe, Resource};
 use std::{sync::Arc, time::Instant};
-pub fn resource_observer(inspector: &Arc<Inspector>) -> std::rc::Rc<dyn ResourceObserver> {
-    std::rc::Rc::new(Observer(inspector.clone()))
+
+impl crate::DocumentTools {
+    pub fn resource_observer(&self) -> std::rc::Rc<dyn ResourceObserver> {
+        std::rc::Rc::new(Observer(self.inspector.clone()))
+    }
 }
 
 struct Observer(Arc<Inspector>);

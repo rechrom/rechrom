@@ -1,6 +1,6 @@
 //! Read script results once on the Page sequence. The caller decides whether
 //! to retain each handle locally or bind it to a Web session.
-use crate::inspection::{runtime::{Evaluation, Promise, Properties, Property}, Inspector};
+use crate::inspection::runtime::{Evaluation, Promise, Properties, Property};
 use browser::Page;
 use javascript::javascript_runtime::{
     ConsoleArgument as Arg, ConsoleSink, HostValue, InspectorPromise, JavaScriptValue,
@@ -104,14 +104,16 @@ fn argument(arg: Arg) -> Argument {
     value
 }
 
-pub fn console(inspector: &Arc<Inspector>) -> ConsoleSink {
-    let target = Arc::downgrade(inspector);
-    Arc::new(move |method, args, source| {
-        let Some(inspector) = target.upgrade() else { return };
-        #[cfg(not(target_arch = "wasm32"))]
-        inspector.console(method, args, source.as_ref().map(|s| (s.source_name.as_str(), s.line, s.column)), argument);
-        #[cfg(target_arch = "wasm32")]
-        inspector.push(Probe::Console(method.into(), args.into_iter().map(argument).collect(),
-            source.map(|s| (s.source_name, s.line, s.column))));
-    })
+impl crate::DocumentTools {
+    pub fn console(&self) -> ConsoleSink {
+        let target = Arc::downgrade(&self.inspector);
+        Arc::new(move |method, args, source| {
+            let Some(inspector) = target.upgrade() else { return };
+            #[cfg(not(target_arch = "wasm32"))]
+            inspector.console(method, args, source.as_ref().map(|s| (s.source_name.as_str(), s.line, s.column)), argument);
+            #[cfg(target_arch = "wasm32")]
+            inspector.push(Probe::Console(method.into(), args.into_iter().map(argument).collect(),
+                source.map(|s| (s.source_name, s.line, s.column))));
+        })
+    }
 }
