@@ -72,7 +72,7 @@ pub struct ScriptRegexp {
 impl Drop for ScriptRegexp {
     fn drop(&mut self) {
         if let Some(code) = self.code {
-            // SAFETY: lre_compile transfers the buffer allocated by our host.
+            // SAFETY: lre_compile_for_browser transfers the buffer allocated by our host.
             unsafe {
                 cutils::dbuf_default_realloc(ptr::null_mut(), code.as_ptr().cast(), 0);
             }
@@ -104,7 +104,7 @@ impl ScriptRegexp {
         // SAFETY: the input has a trailing NUL outside the counted bytes.
         // Both output buffers and the host live through the synchronous call.
         let code = with_host(|host| unsafe {
-            lre_compile(
+            lre_compile_for_browser(
                 &mut len,
                 error.as_mut_ptr(),
                 error.len() as i32,
@@ -171,6 +171,31 @@ impl ScriptRegexp {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn validation_preserves_wide_capture_references_and_limits() {
+        let compile = |s: &str| {
+            ScriptRegexp::Compile(
+                &s.encode_utf16().collect::<Vec<_>>(),
+                RegexpCaseSensitivity::Sensitive,
+                false,
+                RegexpUnicodeMode::UnicodeSets,
+            )
+        };
+        let prefix = "()".repeat(255);
+        let pattern = compile(&format!(r"^{prefix}(a)\256(?<word>b)\k<word>$"));
+        assert!(pattern.IsValid(), "{}", pattern.ExceptionMessage());
+        assert_eq!(
+            pattern.Match(&"aabb".encode_utf16().collect::<Vec<_>>(), 0),
+            (0, 4)
+        );
+        assert_eq!(
+            pattern.Match(&"aab".encode_utf16().collect::<Vec<_>>(), 0),
+            (-1, 0)
+        );
+        assert!(compile(&"()".repeat(32_767)).IsValid());
+        assert!(!compile(&"()".repeat(32_768)).IsValid());
+    }
+
     #[test]
     fn validation_uses_unicode_sets_and_utf16_offsets_without_a_realm() {
         let compile = |s: &str| {
