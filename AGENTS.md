@@ -1495,8 +1495,11 @@ including `NotifyReadyToCommit` and `BeginMainFrameAborted`);
 for every other outside input (`Input`, `DidReceiveCompositorFrameAck`,
 `DidPresentCompositorFrame`, `ReclaimResources`, `SetNeedsRedraw`); and
 `Poll()` (one owner turn of the work cc posted to its task runner). Outside
-`crates/compositor` only `browser` and `browser_window` depend on the facade,
-and they name only the engine and its construction values
+`crates/compositor` only `browser` and `browser_window` own a
+`CompositorEngine`. The separate window presentation package
+`window_compositor` uses only `compositor::frame` and `compositor::slim`
+to embed existing Surfaces in the display tree. The two engine owners
+name only the engine and its construction values
 (`CompositorEngine`, `CompositorConfig`, `CompositorServices`,
 `CompositorExecutor`, `CompositorRasterProvider`,
 `CompositorViewportState`, `ProxyImplInit`, `MainToImplTask`,

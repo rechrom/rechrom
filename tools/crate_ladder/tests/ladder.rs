@@ -2799,10 +2799,10 @@ const COMPOSITOR_DOORS: &[&str] = &[
 /// BeginFrame values, and the transferable / returned resources.
 const COMPOSITOR_TOPICS: &[&str] = &["mutation", "input", "output", "frame", "resources", "slim"];
 
-/// The only crates outside `crates/compositor` that depend on the facade:
-/// the Page assembly (its synchronous presenter and compositor input owner)
-/// and the embedding that owns the impl runner (AGENTS.md 1.5).
-const COMPOSITOR_FACADE_USERS: &[&str] = &["browser", "browser_window"];
+/// The Page assembly and impl runner own the engine (AGENTS.md 1.5).
+/// The window display owns the slim tree that embeds their Surfaces.
+const COMPOSITOR_ENGINE_USERS: &[&str] = &["browser", "browser_window"];
+const WINDOW_PRESENTATION_TOPICS: &[&str] = &["frame", "slim"];
 
 /// The cc shared roots under `crates/compositor`
 /// (crates/compositor/README.md): any crate may name them; they name no
@@ -2901,8 +2901,9 @@ fn compositor_item_allowed(segment: &str, in_test: bool) -> bool {
 ///
 /// (a) outside `crates/compositor/**`, Rust source names the `compositor`
 ///     facade only through `COMPOSITOR_DOORS` and `COMPOSITOR_TOPICS` (the
-///     rules of `paint_three_doors`); only `COMPOSITOR_FACADE_USERS` depend
-///     on the facade, and no outside manifest (any dependency section)
+///     rules of `paint_three_doors`). Only `COMPOSITOR_ENGINE_USERS` and
+///     the window presenter (frame and slim only) depend on the facade.
+///     No outside manifest (any dependency section)
 ///     depends on an impl package (`COMPOSITOR_ORDER` without the facade,
 ///     `COMPOSITOR_LEAVES`);
 /// (b) the compositor family has no adapter layer: no `*Backend`,
@@ -2988,10 +2989,10 @@ fn compositor_three_doors() {
         for to in deps.iter().filter_map(|dep| family.get(dep)) {
             if to == COMPOSITOR_FACADE {
                 names_facade = true;
-                if !COMPOSITOR_FACADE_USERS.contains(&from.as_str()) {
+                if from != "window_compositor" && !COMPOSITOR_ENGINE_USERS.contains(&from.as_str()) {
                     violations.push(format!(
-                        "{from} -> compositor: only {} hold a CompositorEngine",
-                        COMPOSITOR_FACADE_USERS.join(", ")
+                        "{from} -> compositor: only {} own the engine and window_compositor owns presentation",
+                        COMPOSITOR_ENGINE_USERS.join(", ")
                     ));
                 }
             } else if is_impl(to) {
@@ -3007,7 +3008,16 @@ fn compositor_three_doors() {
         let mut files = Vec::new();
         crate_rust_files(&dir, &mut files);
         for file in files {
-            check_facade_names(&file, COMPOSITOR_FACADE, &compositor_item_allowed, &mut found);
+            if from == "window_compositor" {
+                let mut forbidden = Vec::new();
+                check_facade_names(&file, COMPOSITOR_FACADE,
+                    &|name, _| WINDOW_PRESENTATION_TOPICS.contains(&name), &mut forbidden);
+                violations.extend(forbidden.into_iter().map(|item| {
+                    format!("window_compositor may only use compositor::frame and compositor::slim: {item}")
+                }));
+            } else {
+                check_facade_names(&file, COMPOSITOR_FACADE, &compositor_item_allowed, &mut found);
+            }
         }
     }
     if !found.is_empty() {
