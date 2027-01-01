@@ -175,8 +175,13 @@ pub trait DefaultActionsHost: crate::ISpinButtonFrame + crate::select::IListBoxA
     /// Element::DispatchSimulatedClick(nullptr): a simulated click the user
     /// agent creates with no underlying event.
     fn DispatchSimulatedClickWithoutEvent(&self, target: u64);
-    /// Node::DispatchDOMActivateEvent through the frame's scoped event queue.
-    fn DispatchDOMActivate(&self, target: u64, underlying: &EventRef) -> DispatchEventResult;
+    /// Continue at the Document's registered Node defaults.
+    fn DocumentDefaultEventHandler(&self, target: u64, event: &EventRef);
+    /// Resume this listener turn after validation or entry-list preparation.
+    fn ContinueFormSubmission(
+        &self,
+        result: Result<Option<input_types::PrepareFormEntryListResult>, input_types::FormDataAdmission>,
+    );
     /// FormDataEvent dispatch retaining the mutable FormData owner.
     fn DispatchFormData(&self, target: u64, data: Rc<FormDataObject>);
     /// EventQueueScope over the frame's ScopedEventQueue.
@@ -231,6 +236,8 @@ pub trait DefaultActionsHost: crate::ISpinButtonFrame + crate::select::IListBoxA
     // EditingUnit.
     /// FrameSelection::ComputeVisibleSelectionInDOMTree().IsRange().
     fn DocumentSelectionIsRange(&self) -> bool;
+    /// HTMLLabelElement asks for this live fact only during click handling.
+    fn MouseDownWasSingleClickInSelection(&self) -> bool;
     /// TextControlElement's selection update after a value reset.
     fn DidResetControlValue(&self, node: u64);
 
@@ -280,20 +287,8 @@ pub struct InputTypeContext<'a> {
     pub script_invocation: Option<&'a dyn ScriptInvocation>,
     pub document: InteractionDocument,
     pub default_action_state: Rc<DefaultActionState>,
-    pub selection_controller_state:
-        Rc<interaction_editing::core::editing::selection_controller::SelectionControllerState>,
     pub emit_mutation: InteractionDOMMutationEmitter,
     pub interaction_state: Rc<RefCell<UserInteractionState>>,
-    pub submit_form: Option<
-        Rc<
-            dyn Fn(
-                    Result<
-                        Option<input_types::PrepareFormEntryListResult>,
-                        input_types::FormDataAdmission,
-                    >,
-                ) + 'a,
-        >,
-    >,
     /// The frame's EventDispatchUnit clock: an Event takes its timestamp from
     /// it, as Blink's Event constructor reads base::TimeTicks::Now().
     pub clock: Rc<dyn EventClock>,

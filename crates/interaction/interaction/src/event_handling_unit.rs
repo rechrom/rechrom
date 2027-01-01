@@ -262,7 +262,7 @@ impl PageInputControllers {
         if let Some(activities) = (*host.host).MutateLayout(root, |layout| {
             layout.ScrollMut().TakeNativeScrollbarActivities()
         }) {
-            if let Some(scroll) = &frame.units.components.scrolling {
+            if let Some(scroll) = frame.units.ScrollingEngine() {
                 if let Err(error) = scroll.Activities(frame, activities) {
                     std::panic::panic_any(error);
                 }
@@ -297,7 +297,7 @@ impl PageInputControllers {
         if self.CursorOverridden() {
             return CursorUpdate::Overridden;
         }
-        let mouse = &source.interaction.units.event_handling.source_input.mouse;
+        let mouse = &source.Input().source_input.mouse;
         // WebFrameWidgetImpl's cursor over a widget the mouse left is the
         // default pointer.
         if mouse.IsMousePositionUnknown() {
@@ -645,7 +645,7 @@ pub(crate) fn AttachEventHandler(
     attachment: &crate::frame_attachment::FrameAttachment,
     handler: Option<Box<dyn IFrameEventHandler>>,
 ) -> Rc<event_handler_binding::PageEventHandlerSource> {
-    let handling = &interaction.units.event_handling;
+    let handling = interaction.units.AttachedInput();
     if let Some(handler) = handler {
         assert!(handling.handler.set(handler).is_ok(), "duplicate LocalFrame input handler");
     }

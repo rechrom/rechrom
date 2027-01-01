@@ -226,8 +226,8 @@ impl PageState {
         let engines = rendering.initial;
         let timing_allocator = memory_allocator.child("EventTiming");
         // LocalFrame::LocalFrame creates one EventHandlerRegistry per
-        // interactive local root. All child frames consult that root.
-        let registry = interaction.as_ref().map(|_| Rc::new(
+        // local root with listeners. All child frames consult that root.
+        let registry = (interaction.is_some() || window_agent.is_some()).then(|| Rc::new(
             interaction::events::EventHandlerRegistryTargets::default(),
         ));
         let state = Rc::new_cyclic_in(|page: &frame_api::WeakPage| Self {
@@ -237,6 +237,7 @@ impl PageState {
             // frame's Document.
             local_frames: local_frame::FrameTree::new(page.clone(), registry),
             window_agent,
+            document_events: rendering.document_events.map(Into::into).unwrap_or_default(),
             code_cache_host,
             widget: widget::WebFrameWidget::new(
                 compositor_executor.clone(),

@@ -279,9 +279,7 @@ impl IFormSubmissionFrame for SubmissionFrame<'_, '_> {
         match super::form_validation::CheckValidity(self.c, ValidationTarget::Form(self.form), true) {
             Ok(valid) => valid,
             Err(error) => {
-                if let Some(callback) = &self.c.submit_form {
-                    callback(Err(FormDataAdmission::NeedsValidation(error)));
-                }
+                self.c.host.ContinueFormSubmission(Err(FormDataAdmission::NeedsValidation(error)));
                 false
             }
         }
@@ -321,26 +319,24 @@ impl IFormSubmissionFrame for SubmissionFrame<'_, '_> {
         if self.IsSandboxed() { return; }
         // The typed entry-list continuation carries source ownership through
         // lifecycle preparation; FrameLoader performs target scheduling only once.
-        if let Some(callback) = &c.submit_form {
-            let encoding = ReadNode(&c.document, form, |document, node, _| {
-                interaction_event_dispatch::core::fileapi::form_data::FormData::EncodingFromAcceptCharset(
-                    node.FindAttribute("accept-charset")
-                        .map_or("", |attribute| attribute.value.as_str()),
-                    document.EncodingName(),
-                )
-            })
-            .unwrap_or("UTF-8");
-            let mut prepared = PrepareFormEntryList(c, form, submitter, encoding);
-            if let Ok(Some(prepared)) = &mut prepared {
-                let token = match prepared {
-                    PrepareFormEntryListResult::Ready(pending) => &mut pending.token,
-                    PrepareFormEntryListResult::NeedsLifecycle(token) => token,
-                };
-                token.submission_scope = Some(submit_scope.clone());
-                token.task_token = Some(task_token);
-            }
-            callback(prepared);
+        let encoding = ReadNode(&c.document, form, |document, node, _| {
+            interaction_event_dispatch::core::fileapi::form_data::FormData::EncodingFromAcceptCharset(
+                node.FindAttribute("accept-charset")
+                    .map_or("", |attribute| attribute.value.as_str()),
+                document.EncodingName(),
+            )
+        })
+        .unwrap_or("UTF-8");
+        let mut prepared = PrepareFormEntryList(c, form, submitter, encoding);
+        if let Ok(Some(prepared)) = &mut prepared {
+            let token = match prepared {
+                PrepareFormEntryListResult::Ready(pending) => &mut pending.token,
+                PrepareFormEntryListResult::NeedsLifecycle(token) => token,
+            };
+            token.submission_scope = Some(submit_scope.clone());
+            token.task_token = Some(task_token);
         }
+        c.host.ContinueFormSubmission(prepared);
     }
 }
 

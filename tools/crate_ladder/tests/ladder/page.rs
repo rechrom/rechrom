@@ -102,6 +102,7 @@ fn page_engine_slots_keep_supplied_instances() {
             "Option<Rc<dyn PagePaint>>",
             "Option<Box<dyn ICompositorEngine>>",
             "Option<InteractionModule>",
+            "Option<crate::DocumentEventEngine>",
         ],
     );
     check_slots(
@@ -298,7 +299,9 @@ fn page_engine_modules_follow_the_assembly_tree() {
         ("├─ IPageLoaderEngine", "BrowserLoader"),
         ("├─ IPaintEngine", "PaintEngine"),
         ("├─ ICompositorEngine", "MainCompositor"),
-        ("└─ IInteractionEngine", "InteractionEngine"),
+        ("├─ IInteractionEngine", "InteractionEngine"),
+        ("└─ DocumentEventEngine", "DocumentEventEngine"),
+        ("   └─ IEventDispatchEngine", "EventDispatchEngine"),
     ] {
         let row = rows.next().expect("missing Page engine");
         let cells: Vec<_> = row.split('`').skip(1).step_by(2).collect();

@@ -41,6 +41,10 @@ pub(crate) struct BoundFrameDispatch<'scope> {
 }
 
 impl BoundFrameDispatch<'_> {
+    fn Input(&self) -> &crate::event_handling_unit::FrameEventHandling {
+        self.dispatcher.units.AttachedInput()
+    }
+
     fn PointerPopupInput(&self, input: PopupInput<'_>) {
         if let Err(error) = self.dispatcher.HandlePopupInput(input) {
             self.operations.pointer_errors.Fault(PointerInputError::DOM(error));
@@ -128,7 +132,7 @@ impl<'scope> IPointerSelection<'scope> for BoundFrameDispatch<'scope> {
     ) -> FrameMouseSelection<'a> {
         FrameMouseSelection::new(
             &self.dispatcher,
-            self.dispatcher.focus_services.clone().expect("native selection requires a bound focus owner"),
+            self.dispatcher.BoundFocus().cloned().expect("native selection requires a bound focus owner"),
             state,
             services,
         )
@@ -140,7 +144,7 @@ impl<'scope> IPointerSelection<'scope> for BoundFrameDispatch<'scope> {
         self.dispatcher.FrameSelection().ClearSelection();
     }
     fn IsNodeFullyContainedInSelection(&self, element: &EventTargetRef) -> bool {
-        let Some(selection) = self.dispatcher.units.editing.Selections().DOMSelection() else {
+        let Some(selection) = self.dispatcher.units.selections.DOMSelection() else {
             return false;
         };
         self.dispatcher.targets
@@ -173,7 +177,7 @@ impl<'scope> IPointerSelection<'scope> for BoundFrameDispatch<'scope> {
         }
     }
     fn CanStartSelection(&self, node: &EventTargetRef) -> bool {
-        let Some(focus) = &self.dispatcher.focus_services else { return false };
+        let Some(focus) = self.dispatcher.BoundFocus() else { return false };
         interaction_editing::CanStartSelectionForTarget(
             &self.dispatcher,
             focus,
@@ -190,16 +194,16 @@ impl<'scope> IPointerSelection<'scope> for BoundFrameDispatch<'scope> {
 
 impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn DragSourceEngine(&self) -> Option<&dyn interaction_event_handling::IDragSourceEngine> {
-        self.dispatcher.units.components.handling.as_ref()?.DragSourceEngine()
+        self.dispatcher.units.EventHandlingEngine()?.DragSourceEngine()
     }
     fn DragEditor(&self) -> Option<interaction_editing::DragEditor<'_>> {
-        let engine = self.dispatcher.units.components.editing.as_deref()?.DragEditEngine()?;
+        let engine = self.dispatcher.units.EditingEngine()?.DragEditEngine()?;
         let frame = self.PointerSelection()?.EditingDispatch();
         Some(interaction_editing::DragEditor::new(frame, engine))
     }
     fn ExecutePasteGlobalSelection(&self) -> Result<bool, &'static str> {
         use interaction_editing::{EditingCommandType, EditorCommandContext, EditorCommandSource};
-        let Some(editor) = self.dispatcher.units.components.editing.as_deref() else {
+        let Some(editor) = self.dispatcher.units.EditingEngine() else {
             return Ok(false);
         };
         editor.ExecutePasteGlobalSelection(&EditorCommandContext::new(
@@ -210,24 +214,18 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         ))
     }
     fn ContextMenuSelection(&self) -> Option<interaction_editing::NonLocatedSelection> {
-        self.dispatcher.units.components.selection.as_ref()?
+        self.dispatcher.units.SelectionEngine()?
             .ContextMenuSelection(&self.Selection())
     }
     fn BindPointerSelection(&self) -> Option<PointerSelectionBinding<'_, 'scope>> {
-        self.dispatcher.units.components.selection.as_ref()?
+        self.dispatcher.units.SelectionEngine()?
             .BindPointerSelection(crate::engine::components::PointerSelectionContext(self))
     }
     fn KeyboardFrame(&self) -> Rc<dyn KeyboardEventManagerFrame<'scope> + '_> {
         Rc::new(self.operations.keyboard_event_manager.Call(&*self.registry))
     }
     fn View(&self) -> Option<Rc<dyn LocalFrameView + '_>> {
-        let frame = self
-            .dispatcher
-            .units
-            .event_handling
-            .mouse_frame_geometry
-            .borrow()
-            .clone()?;
+        let frame = self.FrameGeometry()?;
         frame
             .HasFrameView()
             .then(|| Rc::new(PageLocalFrameView { bound: self, frame }) as Rc<dyn LocalFrameView + '_>)
@@ -252,7 +250,7 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         self.dispatcher.InputFocus()
     }
     fn HasMousePage(&self) -> bool {
-        self.dispatcher.units.event_handling.mouse_frame_geometry.borrow().is_some()
+        self.Input().mouse_frame_geometry.borrow().is_some()
     }
     fn AnchorTrackerOnMouseMove(
         &self,
@@ -267,13 +265,13 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         }
     }
     fn ExecutionContextIdentity(&self) -> usize {
-        self.dispatcher.units.event_handling.ExecutionContextKey()
+        self.Input().ExecutionContextKey()
     }
     fn HasContentLayoutObject(&self) -> bool {
         self.FrameGeometry().is_some_and(|frame| frame.HasContentLayout())
     }
     fn NotifyUserActivation(&self) {
-        let event_handling = &self.dispatcher.units.event_handling;
+        let event_handling = self.Input();
         event_handling.source_input.pointer_frame.activation.borrow_mut().Activate(
             interaction_input::public::common::frame::user_activation_state::UserActivationNotificationType::kInteraction,
             self.dispatcher.units.event_dispatch.clock.Now(),
@@ -287,15 +285,7 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         let Some(frame) = self.FrameGeometry() else {
             return;
         };
-        let active = self
-            .dispatcher
-            .units
-            .event_handling
-            .source_input
-            .pointer_frame
-            .activation
-            .borrow()
-            .IsActive(self.dispatcher.units.event_dispatch.clock.Now());
+        let active = self.dispatcher.units.HasTransientUserActivation();
         frame.LoadDroppedURL(url, foreground, active);
     }
     fn SetCanReceiveDroppedFiles(&self, target: &EventTargetRef, value: bool) {
@@ -323,13 +313,13 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         let Some(node) = crate::event_dispatch_unit::dom_event::HostTargetId(target) else {
             return Ok(false);
         };
-        let Some(actions) = &self.dispatcher.units.components.default_actions else {
+        let Some(actions) = self.dispatcher.units.DefaultActionsEngine() else {
             return Ok(false);
         };
         actions.ReceiveDroppedFiles(&DispatchContext(&self.dispatcher), node, files)
     }
     fn StopNodeAutoscroll(&self, node: u64) {
-        if let Some(actions) = &self.dispatcher.units.components.default_actions {
+        if let Some(actions) = self.dispatcher.units.DefaultActionsEngine() {
             actions.StopSelectAutoscroll(&DispatchContext(&self.dispatcher), node);
         }
     }
@@ -402,9 +392,7 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         self.PointerPopupInput(PopupInput::Interest(target, event_type));
     }
     fn RequestUnbufferedInputEvents(&self) {
-        self.dispatcher
-            .units
-            .event_handling
+        self.Input()
             .source_input
             .pointer_frame
             .unbuffered_requested
@@ -415,29 +403,19 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     // manager (EventHandler::HandlePointerEvent).
     fn SetTouchAction(&self, action: PointerTouchAction) {
         match self.LocalRootSource() {
-            Some(root) => root
-                .interaction
-                .units
-                .event_handling
-                .source_input
-                .pointer_frame
+            Some(root) => root.Input().source_input.pointer_frame
                 .touch_action
                 .set(action),
-            None => self.dispatcher.units.event_handling.source_input.pointer_frame.touch_action.set(action),
+            None => self.Input().source_input.pointer_frame.touch_action.set(action),
         }
     }
     // frame_->GetWidgetForLocalRoot()->SetPanAction.
     fn SetPanAction(&self, action: PointerPanAction) {
         match self.LocalRootSource() {
-            Some(root) => root
-                .interaction
-                .units
-                .event_handling
-                .source_input
-                .pointer_frame
+            Some(root) => root.Input().source_input.pointer_frame
                 .pan_action
                 .set(action),
-            None => self.dispatcher.units.event_handling.source_input.pointer_frame.pan_action.set(action),
+            None => self.Input().source_input.pointer_frame.pan_action.set(action),
         }
     }
 }
@@ -452,7 +430,7 @@ struct PageLocalFrameView<'b, 'scope> {
 }
 impl BoundFrameDispatch<'_> {
     fn FrameViewOwners(&self) -> &Rc<LocalFrameViewOwners> {
-        &self.dispatcher.units.event_handling.source_input.frame_view
+        &self.Input().source_input.frame_view
     }
     fn Fault(&self, error: PointerInputError) {
         self.operations.frame.errors.Fault(error);
@@ -473,12 +451,7 @@ impl BoundFrameDispatch<'_> {
     }
     /// The embedding's LocalFrame geometry owner.
     fn FrameGeometry(&self) -> Option<MouseFrameGeometryRef> {
-        self.dispatcher
-            .units
-            .event_handling
-            .mouse_frame_geometry
-            .borrow()
-            .clone()
+        self.dispatcher.units.MouseFrameGeometry()
     }
 }
 impl LocalFrameView for PageLocalFrameView<'_, '_> {
@@ -615,13 +588,7 @@ struct PageLocalFramePage<'b, 'scope> {
 }
 impl PageLocalFramePage<'_, '_> {
     fn Frame(&self) -> Option<MouseFrameGeometryRef> {
-        self.bound
-            .dispatcher
-            .units
-            .event_handling
-            .mouse_frame_geometry
-            .borrow()
-            .clone()
+        self.bound.FrameGeometry()
     }
     fn Identity(&self) -> &Rc<()> {
         &self.bound.operations.frame.identity
@@ -665,10 +632,10 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
     fn GetDragController(
         &self,
     ) -> Rc<interaction_default::core::page::drag_controller::DragController> {
-        self.bound.dispatcher.units.event_handling.DragController()
+        self.bound.Input().DragController()
     }
     fn GetAutoscrollController(&self) -> Option<Rc<dyn interaction_event_handling::IAutoscrollEngine>> {
-        Some(self.bound.dispatcher.units.event_handling.AutoscrollServices()?.Engine())
+        Some(self.bound.Input().AutoscrollServices()?.Engine())
     }
     fn GetChromeClient(
         &self,
@@ -695,7 +662,7 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
     ) -> interaction_editing::MouseSelectionSettings {
         // Settings.json5:431,979,1260. A Page keeps its preferences across
         // LocalFrame and Document replacements.
-        let page = self.bound.dispatcher.units.event_handling.Page();
+        let page = self.bound.Input().Page();
         interaction_editing::MouseSelectionSettings {
             select_trailing_whitespace: page.preferences.select_trailing_whitespace,
             left_click_to_handle_suggestion: page.preferences.left_click_to_handle_suggestion,
@@ -707,7 +674,7 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
         &self,
     ) -> Option<Rc<dyn interaction_event_handling::autoscroll::AutoscrollStopServices + '_>>
     {
-        Some(self.bound.dispatcher.units.event_handling.AutoscrollServices()?.StopHost())
+        Some(self.bound.Input().AutoscrollServices()?.StopHost())
     }
     fn ScheduleAnimation(&self) {
         if let Some(frame) = self.Frame() {

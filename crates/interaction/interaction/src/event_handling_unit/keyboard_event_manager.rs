@@ -97,12 +97,12 @@ impl KeyboardDocumentServices for PageKeyboardDocumentServicesForDispatch<'_, '_
     }
 
     fn FrameHasComposition(&self) -> Option<bool> {
-        self.dispatcher.units.components.editing.as_ref()
+        self.dispatcher.units.EditingEngine()
             .and_then(|engine| engine.FrameHasComposition(&DispatchContext(&self.dispatcher)))
     }
 
     fn InputCapsLockStateMayHaveChanged(&self, element: &EventTargetRef) {
-        let Some(selection) = &self.dispatcher.units.components.selection else { return };
+        let Some(selection) = self.dispatcher.units.SelectionEngine() else { return };
         if let Err(error) = selection.CapsLockStateMayHaveChanged(&DispatchContext(&self.dispatcher), element) {
             self.error.borrow_mut().get_or_insert(error);
         }
@@ -135,7 +135,7 @@ impl KeyboardEditContext<'_, '_> {
             Vec<crate::input_events::web::EditCommand>,
         ) -> Result<(), &'static str>,
     ) {
-        if self.error.borrow().is_some() || self.dispatcher.frame_selection.is_none() {
+        if self.error.borrow().is_some() || self.dispatcher.BoundSelection().is_none() {
             return;
         }
         if let Err(error) = execute(self.dispatcher.Editing(), self.TakeEditCommands()) {
@@ -146,7 +146,7 @@ impl KeyboardEditContext<'_, '_> {
 
 impl<'listener: 'frame, 'frame> KeyboardEditor for KeyboardEditContext<'listener, 'frame> {
     fn HandleKeyboardEvent(&self, event: &KeyboardEventRef) {
-        if let Some(engine) = &self.dispatcher.units.components.editing {
+        if let Some(engine) = self.dispatcher.units.EditingEngine() {
             engine.HandleKeyboardEvent(self, event);
         }
     }
@@ -335,7 +335,7 @@ impl<'scope> KeyboardEventManagerFrame<'scope> for KeyboardCall<'_, 'scope> {
         )
     }
     fn SetEditCommandsForCurrentKey(&self) {
-        if self.dispatcher.units.components.editing.is_none() {
+        if self.dispatcher.units.EditingEngine().is_none() {
             return;
         }
         *self.edit_commands.borrow_mut() = self

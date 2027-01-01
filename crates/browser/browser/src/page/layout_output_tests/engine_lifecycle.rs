@@ -1059,6 +1059,7 @@ fn injected_engines_drive_updates_after_navigation() {
             Some(paint.clone()),
             Some(Box::new(TestOutput(draws.clone()))),
             None,
+            None,
         );
         let mut page = Page::new(PageConfig::new(&context, 96., 64., rendering)).unwrap();
         for (color, expected) in [("red", 0xff0000ff), ("blue", 0xffff0000)] {

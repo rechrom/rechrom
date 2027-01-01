@@ -475,6 +475,15 @@ impl LocalFrameEditing {
         }
     }
 
+    /// Dispatchers can be created before the frame binds a selection.
+    pub fn MatchesSelection(&self, bound: Option<&Rc<PageFrameSelection>>) -> bool {
+        match (self.selection.borrow().as_ref(), bound) {
+            (Some(current), Some(owner)) => Rc::ptr_eq(current, owner),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     pub fn FrameSelection(&self) -> Option<Rc<PageFrameSelection>> {
         self.selection.borrow().clone()
     }

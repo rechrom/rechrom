@@ -24,7 +24,7 @@ pub fn SelectEventHandlerCursor(
     screen: CursorScreenInfo,
     image_failures: &mut Vec<ResidentCursorImageFailure>,
 ) -> Result<Option<crate::cursor::Cursor>, ResidentCursorError> {
-    let Some(handling) = interaction.units.components.handling.as_deref() else {
+    let Some(handling) = interaction.units.EventHandlingEngine() else {
         return Ok(None);
     };
     let manager = interaction

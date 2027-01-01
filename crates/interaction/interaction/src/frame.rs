@@ -13,6 +13,7 @@ use crate::{
     ownership::{InteractionDOMMutationEmitter, InteractionDocument, ReadNode},
 };
 use crate::engine::components::{DispatchContext, PopupInput};
+use crate::event_handling_unit::FrameEventHandling;
 use dom::InteractionStateMutation;
 use std::{cell::RefCell, rc::Rc};
 
@@ -45,19 +46,37 @@ pub struct Interaction<'a> {
     pub(crate) listeners: Rc<RefCell<Option<EventListenerDispatcher<'a>>>>,
 }
 
-/// The frame's persistent interaction state, by unit.
+// Kept: FrameInteraction supplies LocalFrame's EventHandler, timer tasks
+// and SynchronousMutationObserver. Documents without a widget omit the
+// entire owner, including its input-specific destruction and timer code.
+pub(crate) trait IFrameInteraction {
+    fn Engines(&self) -> &crate::engine::components::InteractionComponents;
+    fn Input(&self) -> &Rc<FrameEventHandling>;
+    fn Focus(&self) -> &crate::focus_unit::FrameFocus;
+    fn Editing(&self) -> &interaction_editing::LocalFrameEditing;
+    fn MatchesDispatch(&self, bound: Option<&dyn crate::event_dispatcher::IDocumentInteraction>) -> bool;
+    fn BindDispatch(&self) -> Option<Box<dyn crate::event_dispatcher::IDocumentInteraction>>;
+    fn TakeTimerTask(
+        &self,
+        handle: crate::frame_host::FrameTaskHandle,
+    ) -> Option<crate::core::input::event_handler::EventHandlerTimerTask>;
+    fn DocumentObserver(
+        &self,
+        units: &Rc<FrameUnits>,
+        targets: Rc<crate::event_dispatcher::DomEventTargets>,
+    ) -> Rc<dyn dom::node_removal_observer::DocumentNodeRemovalObserver>;
+}
+
+/// Persistent frame state shared by all event turns.
 pub(crate) struct FrameUnits {
-    /// Installed once with the units, shared by every listener scope.
-    pub(crate) components: Rc<crate::engine::components::InteractionComponents>,
-    pub(crate) operations: &'static crate::page_interaction::FrameOperations,
+    pub(crate) interaction: Option<Box<dyn IFrameInteraction>>,
     /// FrameScheduler task bodies are shared by all listener scopes.
     pub(crate) tasks: Rc<crate::frame_tasks::FrameTaskQueue>,
     pub(crate) emit: InteractionOutputEmitter,
     pub(crate) state: Rc<RefCell<InteractionState>>,
-    pub(crate) event_handling: Rc<crate::event_handling_unit::FrameEventHandling>,
     pub(crate) event_dispatch: crate::event_dispatch_unit::FrameEventDispatch,
-    pub(crate) focus: crate::focus_unit::FrameFocus,
-    pub(crate) editing: interaction_editing::LocalFrameEditing,
+    /// Layout and script share the live selection even without an input frame.
+    pub(crate) selections: Rc<layout::values::SelectionState>,
     /// Lazily shared by hit nodes. The handle points weakly back to this frame.
     pub(crate) editing_positions:
         std::cell::OnceCell<Rc<crate::editing_unit::frame_editing_positions::FrameEditingPositions>>,
@@ -91,11 +110,80 @@ pub(crate) struct FrameUnits {
 use interaction_default::default_actions_unit::FrameDefaultActions;
 
 impl FrameUnits {
+    pub(crate) fn FocusEngine(&self) -> Option<&dyn crate::engine::components::IFocusEngine> {
+        self.interaction.as_ref()?.Engines().focus.as_deref()
+    }
+
+    pub(crate) fn SelectionEngine(&self) -> Option<&dyn crate::engine::components::ISelectionEngine> {
+        self.interaction.as_ref()?.Engines().selection.as_deref()
+    }
+
+    pub(crate) fn EditingEngine(&self) -> Option<&dyn crate::engine::components::IEditingEngine> {
+        self.interaction.as_ref()?.Engines().editing.as_deref()
+    }
+
+    pub(crate) fn ScrollingEngine(&self) -> Option<&dyn crate::engine::components::IScrollingEngine> {
+        self.interaction.as_ref()?.Engines().scrolling.as_deref()
+    }
+
+    pub(crate) fn EventHandlingEngine(&self) -> Option<&dyn crate::engine::components::IEventHandlingEngine> {
+        self.interaction.as_ref()?.Engines().handling.as_deref()
+    }
+
+    pub(crate) fn HitTestingEngine(&self) -> Option<&dyn crate::engine::components::IHitTestingEngine> {
+        self.interaction.as_ref()?.Engines().hit_testing.as_deref()
+    }
+
+    pub(crate) fn DefaultActionsEngine(&self) -> Option<&dyn crate::engine::components::IDefaultActionEngine> {
+        self.event_dispatch.InteractionActions()
+    }
+
+    pub(crate) fn Focus(&self) -> Option<&crate::focus_unit::FrameFocus> {
+        Some(self.interaction.as_deref()?.Focus())
+    }
+
+    pub(crate) fn Navigation(&self) -> Option<Rc<interaction_focus::core::page::focus_navigation_owner::PageFocusNavigation>> {
+        self.Focus()?.Navigation()
+    }
+
+    pub(crate) fn Editing(&self) -> Option<&interaction_editing::LocalFrameEditing> {
+        Some(self.interaction.as_deref()?.Editing())
+    }
+
+    /// Only installed editing and selection engines use this accessor.
+    pub(crate) fn AttachedEditing(&self) -> &interaction_editing::LocalFrameEditing {
+        self.Editing().expect("editing engine requires an attached interaction frame")
+    }
+
+    pub(crate) fn Input(&self) -> Option<&FrameEventHandling> {
+        Some(self.interaction.as_ref()?.Input().as_ref())
+    }
+
+    /// Only the widget registration and its managers have this invariant.
+    /// Shared Document and Window code must use the optional input above.
+    pub(crate) fn AttachedInput(&self) -> &Rc<FrameEventHandling> {
+        self.interaction.as_ref().expect("registered widget frame has input owners").Input()
+    }
+
+    pub(crate) fn InputPreferences(&self) -> crate::embedder::InputPreferences {
+        self.Input().map(|input| input.Page().preferences).unwrap_or_default()
+    }
+
+    pub(crate) fn MouseFrameGeometry(&self) -> Option<crate::event_dispatcher::MouseFrameGeometryRef> {
+        self.Input()?.mouse_frame_geometry.borrow().clone()
+    }
+
+    pub(crate) fn HasTransientUserActivation(&self) -> bool {
+        self.Input().is_some_and(|input| {
+            input.source_input.pointer_frame.activation.borrow().IsActive(self.event_dispatch.clock.Now())
+        })
+    }
+
     /// The widget is attached before LocalFrame::DidAttachDocument installs
     /// the sanitizer. A standalone frame reads its own Page's preferences.
     pub(crate) fn FormControls(&self) -> &Rc<crate::input_type::DefaultActionState> {
         self.default_actions.Controls().unwrap_or_else(|| {
-            self.default_actions.BindControls(self.event_handling.Page().preferences)
+            self.default_actions.BindControls(self.InputPreferences())
         })
     }
 }
@@ -146,40 +234,46 @@ impl<'a> Interaction<'a> {
         selections: Rc<layout::values::SelectionState>,
         clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
     ) -> Self {
+        let components = Rc::new(crate::engine::components::InteractionComponents::default());
+        // This standalone frame has no Page or IDocumentEngine.
+        use dom::default_actions::{DocumentDefaultActionRegistry, NodeDefaultActionEngine};
+        let events = crate::embedder::DocumentEventEngine::default().RegisterDefaultActions(|registry| {
+            registry.RegisterDocumentActions(Rc::new(NodeDefaultActionEngine));
+            components.RegisterDefaultActions(registry);
+        });
         Self::from_components(
-            Rc::new(Default::default()),
-            Rc::new(Default::default()),
+            Some(Box::new(crate::engine::document_events::FrameInteraction::new(
+                components,
+                Rc::new(FrameEventHandling::new(Default::default())),
+                &selections,
+            ))),
             emit,
             listeners,
             selections,
-            clock,
+            events.Bind(clock),
         )
     }
 
     pub(crate) fn from_components(
-        components: Rc<crate::engine::components::InteractionComponents>,
-        page: Rc<crate::event_handling_unit::PageInputControllers>,
+        interaction: Option<Box<dyn IFrameInteraction>>,
         emit: InteractionOutputEmitter,
         listeners: Option<EventListenerDispatcher<'a>>,
         selections: Rc<layout::values::SelectionState>,
-        clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
+        event_dispatch: crate::event_dispatch_unit::FrameEventDispatch,
     ) -> Self {
         Self {
             units: Rc::new(FrameUnits {
-                operations: &crate::page_interaction::FrameOperations::CORE,
                 tasks: Default::default(),
                 emit,
                 state: Rc::new(RefCell::new(InteractionState::default())),
-                event_handling: Rc::new(crate::event_handling_unit::FrameEventHandling::new(page)),
-                event_dispatch: crate::event_dispatch_unit::FrameEventDispatch::new(clock),
-                focus: crate::focus_unit::FrameFocus::default(),
-                editing: interaction_editing::LocalFrameEditing::new(selections),
+                interaction,
+                selections,
                 editing_positions: Default::default(),
-                default_actions: components.default_actions.as_deref().map_or_else(
+                default_actions: event_dispatch.InteractionActions().map_or_else(
                     || FrameDefaultActions::new(None),
                     |actions| actions.CreateFrame(),
                 ),
-                components,
+                event_dispatch,
                 scrolling: FrameScrolling::default(),
                 output: RefCell::new(None),
                 frame_host: RefCell::new(None),
@@ -221,11 +315,8 @@ impl<'a> Interaction<'a> {
                 units: Rc::downgrade(&self.units),
                 client,
             });
-        *self
-            .units.event_handling.source_input
-            .pointer_frame
-            .anchor_navigation
-            .borrow_mut() = Some(anchor);
+        let input = self.units.AttachedInput();
+        *input.source_input.pointer_frame.anchor_navigation.borrow_mut() = Some(anchor);
     }
     /// CurrentInputEvent::Get()'s TimeStamp (frame_load_request.cc:129-131):
     /// the start time of the input the widget is dispatching, if any.
@@ -281,9 +372,9 @@ impl<'a> Interaction<'a> {
     /// realm exists. Scoped listener adapters retain this same Window identity.
     pub(crate) fn BindWindowPerformance(
         &self,
-        performance: Rc<interaction_default::core::timing::window_performance::WindowPerformance>,
+        performance: Rc<dyn crate::performance::IEventTimingEngine>,
     ) {
-        *self.units.event_dispatch.event_timing.borrow_mut() = Some(performance);
+        self.units.event_dispatch.BindWindowPerformance(performance);
     }
     /// Installs the original EventTarget listener-map owner. This is distinct
     /// from the call-scoped listener dispatcher: boundary dispatch re-queries
@@ -292,18 +383,18 @@ impl<'a> Interaction<'a> {
         *self.units.event_dispatch.listener_interest.borrow_mut() = interest;
     }
     pub fn TakeUnbufferedInputRequest(&self) -> bool {
-        self.units.event_handling.source_input
-            .pointer_frame
-            .unbuffered_requested
-            .replace(false)
+        self.units.Input().is_some_and(|input| {
+            input.source_input.pointer_frame.unbuffered_requested.replace(false)
+        })
     }
     pub(crate) fn CurrentTouchActionForGesture(
         &self,
     ) -> interaction_input::ui::events::gesture_detection::filtered_gesture_provider::TouchAction
     {
-        interaction_input::ui::events::gesture_detection::filtered_gesture_provider::TouchAction(
-            self.units.event_handling.source_input.pointer_frame.touch_action.get().0 as u8,
-        )
+        use interaction_input::ui::events::gesture_detection::filtered_gesture_provider::TouchAction;
+        self.units.Input().map_or(TouchAction::kAuto, |input| {
+            TouchAction(input.source_input.pointer_frame.touch_action.get().0 as u8)
+        })
     }
     pub(crate) fn RunScrollbarTimerTask(
         &self,
@@ -330,18 +421,12 @@ impl<'a> Interaction<'a> {
         controls.HandleNativeActivities(activities)
     }
     pub(crate) fn HasTransientUserActivation(&self) -> bool {
-        self.units.event_handling.source_input
-            .pointer_frame
-            .activation
-            .borrow()
-            .IsActive(self.units.event_dispatch.clock.Now())
+        self.units.HasTransientUserActivation()
     }
     pub(crate) fn HasStickyUserActivation(&self) -> bool {
-        self.units.event_handling.source_input
-            .pointer_frame
-            .activation
-            .borrow()
-            .HasBeenActive()
+        self.units.Input().is_some_and(|input| {
+            input.source_input.pointer_frame.activation.borrow().HasBeenActive()
+        })
     }
     pub(crate) fn IsHistoryUserActivationActive(&self) -> bool {
         self.units.default_actions.history_activation
@@ -353,7 +438,7 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         now: interaction_input::base::time::time::TimeTicks,
     ) {
-        if let Some(actions) = &self.units.components.default_actions {
+        if let Some(actions) = self.units.DefaultActionsEngine() {
             actions.RecordUserInteraction(self, document, now);
         }
     }
@@ -370,13 +455,12 @@ impl<'a> Interaction<'a> {
         ));
     }
     pub(crate) fn CaptureMouseEventsToWidget(&self, capture: bool) {
-        self.units.event_handling.source_input
-            .event_handler
-            .CaptureMouseEventsToWidget(capture, |capture| {
-                (self.units.emit)(InteractionOutput::Effect(
-                    InteractionEffect::CaptureMouseEventsToWidget(capture),
-                ));
-            });
+        let Some(input) = self.units.Input() else { return };
+        input.source_input.event_handler.CaptureMouseEventsToWidget(capture, |capture| {
+            (self.units.emit)(InteractionOutput::Effect(
+                InteractionEffect::CaptureMouseEventsToWidget(capture),
+            ));
+        });
     }
     pub(crate) fn HasRetainedWheelTarget(&self) -> bool {
         self.units
@@ -464,14 +548,15 @@ impl<'a> Interaction<'a> {
     /// (local_frame.cc:1029). A press, drag, capture or gesture of the
     /// previous Document stops before the new one receives input.
     pub(crate) fn ClearEventHandlerState(&self) {
+        let Some(input) = self.units.Input() else { return };
         self.CaptureMouseEventsToWidget(false);
         // LocalFrame navigation clears PointerEventManager/Factory capture and
         // target state before the replacement Document starts receiving input.
         // The Page's DragController observes the previous Document when this
         // frame's drag transaction last ran over it: its destruction runs
         // DragController::ContextDestroyed (drag_controller.cc).
-        let drag = self.units.event_handling.DragController();
-        if drag.ObservesExecutionContext(self.units.event_handling.ExecutionContextKey()) {
+        let drag = input.DragController();
+        if drag.ObservesExecutionContext(input.ExecutionContextKey()) {
             if let Some(transfer) = drag.GetDragState().drag_data_transfer.borrow().clone() {
                 transfer.ClearDragImage();
                 transfer.SetAccessPolicyNumb();
@@ -483,22 +568,22 @@ impl<'a> Interaction<'a> {
         // (LayoutObject::WillBeDestroyed, layout_object.cc:4086-4091), which
         // Layout runs for each LayoutObject it destroys through the Page's
         // controller (`PageMouseAutoscroll` as `LayoutAutoscrollController`).
-        self.units.event_handling.source_input.EventHandlerState().ClearRetainedState();
-        self.units.event_handling.ClearPointerAndGestureState();
-        self.units.event_handling.source_input
+        input.source_input.EventHandlerState().ClearRetainedState();
+        input.ClearPointerAndGestureState();
+        input.source_input
             .pointer_frame
             .activation
             .borrow_mut()
             .Clear();
-        self.units.event_handling.source_input
+        input.source_input
             .pointer_frame
             .unbuffered_requested
             .set(false);
         if let Some(scrollbars) = self.units.scrolling.Scrollbars() {
             scrollbars.Clear();
         }
-        self.units.event_handling.source_input.event_handler.ClearMouseCapture();
-        self.units.event_handling.source_input
+        input.source_input.event_handler.ClearMouseCapture();
+        input.source_input
             .event_handler
             .ClearLastScrollbarUnderMouse();
     }
@@ -507,7 +592,9 @@ impl<'a> Interaction<'a> {
     /// owner and navigation go; `BindFocusNavigation` installs the new
     /// Document's.
     pub(crate) fn DidBindDocumentFocus(&self) {
-        self.units.focus.DidBindDocument();
+        if let Some(focus) = self.units.Focus() {
+            focus.DidBindDocument();
+        }
     }
 
     /// ◇ SynchronousMutationObserver registration for the frame's Document
@@ -517,7 +604,8 @@ impl<'a> Interaction<'a> {
     /// (`page_event_dispatcher::FrameDocumentObserver`), in Chromium's order.
     pub(crate) fn ObserveDocument(&self, document: &InteractionDocument) {
         let dispatch_state = self.units.event_dispatch.DispatchState(document);
-        let observer = dispatch_state.DocumentObserver(self.units.clone());
+        let Some(client) = &self.units.interaction else { return };
+        let observer = client.DocumentObserver(&self.units, dispatch_state.Targets());
         document
             .borrow_mut()
             .GetDocumentMut()
@@ -559,7 +647,7 @@ impl<'a> Interaction<'a> {
         node: u64,
         among_children_only: bool,
     ) {
-        let navigation = self.units.focus.Navigation();
+        let navigation = self.units.Navigation();
         let Some(navigation) = navigation else {
             return;
         };
@@ -587,17 +675,17 @@ impl<'a> Interaction<'a> {
         }))
     }
     pub(crate) fn DocumentActiveElementNode(&self) -> Option<u64> {
-        self.units.components.focus.as_ref()?.ActiveElement(self)
+        self.units.FocusEngine()?.ActiveElement(self)
     }
     pub(crate) fn DocumentHasFocus(&self, page_active: bool, page_focused: bool) -> bool {
-        self.units.components.focus.as_ref()
+        self.units.FocusEngine()
             .is_some_and(|focus| focus.DocumentHasFocus(self, page_active, page_focused))
     }
     /// Widget-level cursor control precedes ordinary gesture dispatch.
     pub fn WillHandleCursorControlGesture(&self, event: &WebGestureEvent) -> bool {
-        let Some(selection) = &self.units.components.selection else { return false };
-        if !self
-            .units.event_handling.widget_cursor_control
+        let Some(selection) = self.units.SelectionEngine() else { return false };
+        let Some(input) = self.units.Input() else { return false };
+        if !input.widget_cursor_control
             .borrow_mut()
             .WillHandleGestureEvent(event)
         {
@@ -612,7 +700,7 @@ impl<'a> Interaction<'a> {
     pub(crate) fn FrameSelectionOwner(
         &self,
     ) -> Option<Rc<crate::editing_unit::frame_selection::PageFrameSelection>> {
-        self.units.editing.FrameSelection()
+        self.units.Editing()?.FrameSelection()
     }
     /// InteractionEngine::AttachFrame hands the frame its OutputUnit handle.
     pub(crate) fn SetOutput(&self, output: interaction_output::OutputEmitter) {
@@ -621,10 +709,7 @@ impl<'a> Interaction<'a> {
     /// The installed engine publishes a script Range through the same
     /// FrameSelection that handles focus and input.
     pub fn SetDOMSelectionFromRange(&self, range: Option<dom::DOMStaticRange>) -> bool {
-        self.units
-            .components
-            .selection
-            .as_ref()
+        self.units.SelectionEngine()
             .is_some_and(|engine| engine.SetRange(self, range))
     }
 
@@ -649,7 +734,7 @@ impl<'a> Interaction<'a> {
         )
     }
     pub(crate) fn SourceInputOwners(&self) -> &crate::event_handling_unit::source_input_managers::ResidentCursorOwners {
-        &self.units.event_handling.source_input
+        &self.units.AttachedInput().source_input
     }
 
     fn ResolvePointerCaptureElement(
@@ -701,7 +786,7 @@ impl<'a> Interaction<'a> {
         &self,
         id: crate::pointer::PointerId,
     ) -> Option<&crate::core::input::pointer_event_manager::PointerEventManagerState> {
-        self.units.event_handling.PointerState().filter(|state| state.IsActive(id))
+        self.units.Input()?.PointerState().filter(|state| state.IsActive(id))
     }
 
     // Source: element.cc:10091-10109; event_handler.cc:1599-1612
@@ -751,61 +836,65 @@ impl<'a> Interaction<'a> {
     pub(crate) fn State(&self) -> InteractionState {
         *self.units.state.borrow()
     }
+    /// HTMLFormElement::ScheduleFormSubmission returns here in the same
+    /// listener scope. Only a pending lifecycle update outlives this call.
+    pub(crate) fn ContinueFormSubmission(
+        &self,
+        document: &InteractionDocument,
+        result: Result<Option<crate::input_type::PrepareFormEntryListResult>, crate::input_type::FormDataAdmission>,
+    ) {
+        use crate::input_type::PrepareFormEntryListResult;
+        let prepared = match result {
+            Ok(Some(prepared)) => prepared,
+            Ok(None) => return,
+            Err(error) => {
+                self.EmitFormSubmissionError(error);
+                return;
+            }
+        };
+        let token = match &prepared {
+            PrepareFormEntryListResult::Ready(pending) => pending.Token(),
+            PrepareFormEntryListResult::NeedsLifecycle(token) => token,
+        };
+        let Some(mut parameters) = FormSubmissionParametersFor(
+            document,
+            token.Form(),
+            token.Submitter(),
+            self.HasTransientUserActivation(),
+        ) else {
+            return;
+        };
+        parameters.scheduling = token.Scheduling();
+        match prepared {
+            PrepareFormEntryListResult::Ready(pending) => {
+                // Append consumed the call-scoped geometry. Finish uses a
+                // new dispatcher with no Layout borrow through script.
+                self.FinishFormSubmission(document, pending, parameters);
+            }
+            PrepareFormEntryListResult::NeedsLifecycle(token) => {
+                // The entry list needs Document::UpdateStyleAndLayout,
+                // which cannot run inside this dispatch: the turn
+                // completes it (`CompleteFormSubmissions`).
+                self.units.pending_form_submissions.borrow_mut().push_back(
+                    crate::interaction_contract::PreparedFormSubmission {
+                        token,
+                        parameters,
+                    },
+                );
+            }
+        }
+    }
+
     pub(crate) fn Dispatcher<'frame>(
         &self,
         document: &InteractionDocument,
         editing_geometry: Option<interaction_editing::core::editing::editing_position_context::PreparedEditingGeometry<'frame>>,
     ) -> EventDispatcher<'a, 'frame> {
-        let submit_engine = self.clone();
-        let submit_document = document.clone();
-        let submit_form = Rc::new(move |result| {
-            use crate::input_type::PrepareFormEntryListResult;
-            let prepared = match result {
-                Ok(Some(prepared)) => prepared,
-                Ok(None) => return,
-                Err(error) => {
-                    submit_engine.EmitFormSubmissionError(error);
-                    return;
-                }
-            };
-            let token = match &prepared {
-                PrepareFormEntryListResult::Ready(pending) => pending.Token(),
-                PrepareFormEntryListResult::NeedsLifecycle(token) => token,
-            };
-            let Some(mut parameters) = FormSubmissionParametersFor(
-                &submit_document,
-                token.Form(),
-                token.Submitter(),
-                submit_engine.HasTransientUserActivation(),
-            ) else {
-                return;
-            };
-            parameters.scheduling = token.Scheduling();
-            match prepared {
-                PrepareFormEntryListResult::Ready(pending) => {
-                    // Append consumed the call-scoped geometry. Finish uses a
-                    // new dispatcher with no Layout borrow through script.
-                    submit_engine.FinishFormSubmission(&submit_document, pending, parameters);
-                }
-                PrepareFormEntryListResult::NeedsLifecycle(token) => {
-                    // The entry list needs Document::UpdateStyleAndLayout,
-                    // which cannot run inside this dispatch: the turn
-                    // completes it (`CompleteFormSubmissions`).
-                    submit_engine.units.pending_form_submissions.borrow_mut().push_back(
-                        crate::interaction_contract::PreparedFormSubmission {
-                            token,
-                            parameters,
-                        },
-                    );
-                }
-            }
-        });
         let editing_geometry_revision =
             editing_geometry.map(|_| document.borrow().GetMeasurementGeometryRevision());
         let turn = Rc::new(crate::event_dispatch_unit::dispatcher::DispatchTurn::new(
             self.script_invocation,
             self.listeners.clone(),
-            Some(submit_form),
             editing_geometry,
             editing_geometry_revision,
         ));
@@ -841,8 +930,7 @@ impl<'a> Interaction<'a> {
         self.units.event_dispatch.Dispatcher(
             document,
             &self.units.emit,
-            self.units.focus.DocumentFocus(),
-            self.units.editing.FrameSelection(),
+            self.units.interaction.as_deref(),
         )
     }
 
@@ -851,7 +939,7 @@ impl<'a> Interaction<'a> {
     /// controller synchronously dispatches Window/Element focus events here;
     /// the embedding must not invoke that controller without this scope.
     pub(crate) fn SetPageActive(&self, document: &InteractionDocument, active: bool) {
-        let Some(navigation) = self.units.focus.Navigation() else {
+        let Some(navigation) = self.units.Navigation() else {
             return;
         };
         let dispatcher = self.Dispatcher(document, None);
@@ -879,7 +967,9 @@ impl<'a> Interaction<'a> {
         &self,
         settings: crate::core::input::gesture_manager::GestureSettings,
     ) {
-        self.units.event_handling.source_input.frame_view.settings.set(settings);
+        if let Some(input) = self.units.Input() {
+            input.source_input.frame_view.settings.set(settings);
+        }
     }
     /// The frame's identity and FrameHost (LocalFrame / LocalFrameView).
     pub(crate) fn SetFrameHost(&self, host: crate::frame_host::FrameHostBinding) {
@@ -908,13 +998,13 @@ impl<'a> Interaction<'a> {
         let _emit_state = self.ExitGuard();
         let dispatcher = self.Dispatcher(document, None);
         dispatcher.ConsumeTransientUserActivation();
-        if let Some(actions) = &self.units.components.default_actions {
+        if let Some(actions) = self.units.DefaultActionsEngine() {
             actions.ShowPicker(&DispatchContext(&dispatcher), input);
         }
     }
     pub(crate) fn DragCaretSelection(&self) -> Option<layout::values::DOMSelection> {
         // DragController's drag caret, while it is connected (drag_caret.cc).
-        let caret = self.units.event_handling.DragController().DragCaret()?;
+        let caret = self.units.Input()?.DragController().DragCaret()?;
         if !caret.IsConnected() {
             return None;
         }
@@ -930,7 +1020,7 @@ impl<'a> Interaction<'a> {
         Rc<interaction_default::popup::NativeCloseWatcher>,
         interaction_default::popup::PointerDomError,
     > {
-        let actions = self.units.components.default_actions.as_deref()
+        let actions = self.units.DefaultActionsEngine()
             .ok_or(interaction_default::popup::PointerDomError::MissingLifecycleService)?;
         actions.CreateScriptCloseWatcher(
             &DispatchContext(&self.Dispatcher(document, None)),
@@ -945,7 +1035,7 @@ impl<'a> Interaction<'a> {
         watcher: dom_values::popup_types::CloseWatcherId,
         request: bool,
     ) -> Result<(), interaction_default::popup::PointerDomError> {
-        let actions = self.units.components.default_actions.as_deref()
+        let actions = self.units.DefaultActionsEngine()
             .ok_or(interaction_default::popup::PointerDomError::MissingLifecycleService)?;
         actions.HandlePopupInput(
             &DispatchContext(&self.Dispatcher(document, None)),
@@ -957,7 +1047,7 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         watcher: dom_values::popup_types::CloseWatcherId,
     ) {
-        if let Some(actions) = self.units.components.default_actions.as_deref() {
+        if let Some(actions) = self.units.DefaultActionsEngine() {
             actions.HandlePopupInput(
                 &DispatchContext(&self.Dispatcher(document, None)),
                 PopupInput::DestroyScriptCloseWatcher(watcher),
@@ -970,21 +1060,21 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         mutation: &dom::dom_mutation::DOMMutation,
     ) -> Result<bool, interaction_default::popup::PointerDomError> {
-        self.units.components.default_actions.as_ref().map_or(Ok(false), |actions| actions.ApplyPopup(self, document, mutation))
+        self.units.DefaultActionsEngine().map_or(Ok(false), |actions| actions.ApplyPopup(self, document, mutation))
     }
 
     pub fn DrainPopupLifecycle(
         &self,
         document: &InteractionDocument,
     ) -> Result<(), interaction_default::popup::PointerDomError> {
-        self.units.components.default_actions.as_ref().map_or(Ok(()), |actions| actions.DrainPopups(self, document))
+        self.units.DefaultActionsEngine().map_or(Ok(()), |actions| actions.DrainPopups(self, document))
     }
 
     /// The default-action engine owns form history. A document without that
     /// service has no controller to register with the DOM.
     pub fn InstallFormController(&self, document: &InteractionDocument) -> Option<Rc<dyn crate::embedder::forms::IFormHistoryController>>
     where 'a: 'static {
-        self.units.components.default_actions.as_ref()?.InstallFormController(self, document)
+        self.units.DefaultActionsEngine()?.InstallFormController(self, document)
     }
 
     pub fn DocumentAutofocusDelegate(&self, document: &InteractionDocument) -> Option<u64> {
@@ -1058,7 +1148,7 @@ impl<'a> Interaction<'a> {
     /// navigation, in this scope's listener turn.
     pub fn CompleteFormSubmissions(&self, document: &InteractionDocument) {
         if self.HasPendingFormSubmissions() {
-            if let Some(actions) = &self.units.components.default_actions { actions.CompleteForms(self,document); }
+            if let Some(actions) = self.units.DefaultActionsEngine() { actions.CompleteForms(self,document); }
         }
     }
 
@@ -1191,7 +1281,7 @@ impl<'a> Interaction<'a> {
         pending: crate::input_type::PendingFormEntryList,
         parameters: crate::interaction_contract::FormSubmissionParameters,
     ) {
-        if let Some(actions) = &self.units.components.default_actions { actions.FinishForm(self,document,pending,parameters); }
+        if let Some(actions) = self.units.DefaultActionsEngine() { actions.FinishForm(self,document,pending,parameters); }
     }
 
     pub(crate) fn SubmitEntryList(
@@ -1322,7 +1412,7 @@ impl<'a> Interaction<'a> {
         if matches!(input, InputEvent::Focus(_)) {
             return Ok(());
         }
-        self.units.components.handling.as_ref().map_or(Ok(()), |handler| handler.ValidateInput(self, input))
+        self.units.EventHandlingEngine().map_or(Ok(()), |handler| handler.ValidateInput(self, input))
     }
     /// Script-triggered focus uses the same canonical FocusController entry as
     /// native focus input. It needs no hit-test snapshot and retains no former
@@ -1336,7 +1426,7 @@ impl<'a> Interaction<'a> {
             panic!("only explicit focus events use DispatchTargeted")
         };
         assert!(ExplicitTarget(input).is_some());
-        self.units.components.focus.as_ref().map_or_else(InteractionResult::default, |focus| {
+        self.units.FocusEngine().map_or_else(InteractionResult::default, |focus| {
             focus.Targeted(self, document, event)
         })
     }
@@ -1386,7 +1476,7 @@ impl<'a> Interaction<'a> {
     /// fragment target. The caller passes no anchor for the Document node
     /// (needs_focus_ is !anchor_node.IsDocumentNode()).
     pub fn ApplyFragmentAnchorFocus(&self, document: &InteractionDocument, anchor: u64) {
-        if let Some(focus) = &self.units.components.focus {
+        if let Some(focus) = self.units.FocusEngine() {
             focus.FocusFragment(self, document, anchor);
         }
     }
@@ -1394,7 +1484,7 @@ impl<'a> Interaction<'a> {
     pub(crate) fn FocusFragment(&self, document: &InteractionDocument, anchor: u64) {
         use interaction_focus::core::dom::focus_params::FocusParams;
         use interaction_focus::core::page::focus_navigation::FocusNavigationNode;
-        let Some(navigation) = self.units.focus.Navigation() else {
+        let Some(navigation) = self.units.Navigation() else {
             return;
         };
         let focus_document = navigation.Document();
@@ -1442,7 +1532,7 @@ impl<'a> Interaction<'a> {
             document.borrow_mut().GetDocumentMut().FinalizeAutofocus();
             return;
         }
-        let Some(navigation) = self.units.focus.Navigation() else {
+        let Some(navigation) = self.units.Navigation() else {
             return;
         };
         let focus_document = navigation.Document();
@@ -1532,19 +1622,25 @@ impl<'a> Interaction<'a> {
     }
 }
 
+impl<'listener> EventDispatcher<'listener, '_> {
+    /// Reuse the current Document, listeners and script invocation. A DOM
+    /// event needs this handle only when it issues work back to the frame.
+    pub(crate) fn FrameForTurn(&self) -> Interaction<'listener> {
+        Interaction {
+            units: self.units.clone(),
+            script_invocation: self.turn.script_invocation,
+            listeners: self.turn.listeners.clone(),
+        }
+    }
+}
+
 impl crate::engine::components::DispatchContext<'_, '_, '_> {
     /// Reenter the same frame using the current script and listener scope.
-    /// The engine only needs a frame handle when it issues a nested mutation.
     pub fn Apply(
         &self,
         mutation: crate::mutation::InteractionMutation<'_>,
     ) -> Result<InteractionResult, crate::output::InteractionError> {
-        let frame = Interaction {
-            units: self.0.units.clone(),
-            script_invocation: self.0.turn.script_invocation,
-            listeners: self.0.turn.listeners.clone(),
-        };
-        frame.Apply(mutation, crate::mutation::TurnScope::Document(self.Document()))
+        self.0.FrameForTurn().Apply(mutation, crate::mutation::TurnScope::Document(self.Document()))
     }
 }
 
@@ -1611,15 +1707,7 @@ impl interaction_default::core::loader::frame_load_request::FrameLoadRequestEnvi
     }
     /// LocalFrame::HasTransientUserActivation.
     fn HasTransientUserActivation(&self) -> bool {
-        self.units.upgrade().is_some_and(|units| {
-            units
-                .event_handling
-                .source_input
-                .pointer_frame
-                .activation
-                .borrow()
-                .IsActive(units.event_dispatch.clock.Now())
-        })
+        self.units.upgrade().is_some_and(|units| units.HasTransientUserActivation())
     }
     fn ReportPartitioningBlobURLIssue(&self, url: &str) {
         self.client.ReportPartitioningBlobURLIssue(url)
@@ -1662,10 +1750,7 @@ impl interaction_default::core::html::html_anchor_element::AnchorFrame for Frame
         ) else {
             return;
         };
-        units
-            .event_handling
-            .source_input
-            .EventHandlerState()
+        units.AttachedInput().source_input.EventHandlerState()
             .SetDelayedNavigationTaskHandle(Rc::new(DelayedNavigationTaskHandle {
                 scheduler,
                 frame,

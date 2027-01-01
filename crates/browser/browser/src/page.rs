@@ -949,6 +949,9 @@ struct PageState {
     /// The Agent every Window of the Page runs in (WindowAgent with the
     /// Agent's ScriptController); None for a scriptless Page.
     window_agent: Option<Scripted<Rc<script_runner::window_agent::WindowAgent>>>,
+    /// Only a scripted preview installs this owner. An interactive Page
+    /// dispatches both native and script events through its existing engine.
+    document_events: std::cell::OnceCell<crate::DocumentEventEngine>,
     /// The Page's CodeCacheHost over the process's script code cache,
     /// partitioned by the main frame's site; None for a scriptless Page.
     code_cache_host: Option<Arc<code_cache_host::PageCodeCacheHost>>,
@@ -2000,6 +2003,9 @@ impl Drop for Page {
         // Document shuts down (Document::Shutdown), as a detached child's.
         self.state.MainFrameLoader().StopAllLoaders();
         if let Some(main) = self.state.MainFrame().CurrentDocument() {
+            if let Some(engine) = self.state.InteractionEngine() {
+                engine.DetachFrame(&self.state.FrameTree().root);
+            }
             main.Shutdown();
             main.engines.document
                 .borrow()

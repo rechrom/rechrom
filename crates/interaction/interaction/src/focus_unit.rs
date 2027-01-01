@@ -48,7 +48,7 @@ impl IFocusAttachment for AttachedFrame<'_> {
         let dispatch = units.event_dispatch.dispatch_state.borrow().clone()?;
         let targets = dispatch.Targets();
         Some(FocusDocumentBinding {
-            owners: &units.focus.owners,
+            owners: &units.Focus()?.owners,
             state: units.state.clone(),
             client: Rc::new(FrameFocusLeaves {
                 frame: self.id,
@@ -65,10 +65,7 @@ impl IFocusAttachment for AttachedFrame<'_> {
         actions: &Rc<PageFocusNavigationActions>,
     ) -> Option<Rc<dyn ISelectionFocus>> {
         self.frame
-            .units
-            .components
-            .selection
-            .as_ref()?
+            .units.SelectionEngine()?
             .BindFocus(SelectionFocusContext {
                 attached: *self,
                 actions,
@@ -106,7 +103,7 @@ impl FrameFocusLeaves {
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        if let Some(scroll) = &units.components.scrolling {
+        if let Some(scroll) = units.ScrollingEngine() {
             scroll.StopAutoscroll(&self.Context(&units), release);
         }
     }
@@ -157,7 +154,7 @@ impl LocalFrameFocusClient for FrameFocusLeaves {
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        let Some(handle) = units.focus.clear_focused_element_timer.take() else {
+        let Some(handle) = units.Focus().and_then(|focus| focus.clear_focused_element_timer.take()) else {
             return;
         };
         let clients = units.frame_clients.borrow().clone();
@@ -176,9 +173,11 @@ impl LocalFrameFocusClient for FrameFocusLeaves {
     ) {
         let units = self.units.upgrade();
         if let Some(units) = &units {
-            units.components.ApplyValidation(
-                crate::engine::components::ValidationInput::Focus(self.frame, new_node_id),
-            );
+            if let Some(actions) = units.DefaultActionsEngine() {
+                actions.ApplyValidation(
+                    crate::engine::components::ValidationInput::Focus(self.frame, new_node_id),
+                );
+            }
         }
         self.scheduler.ScheduleVisualUpdate(self.frame);
         if let Some(units) = units {
@@ -198,7 +197,7 @@ impl IFocusFrameClient for FrameFocusLeaves {
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        if let Some(actions) = &units.components.default_actions {
+        if let Some(actions) = units.DefaultActionsEngine() {
             actions.ResetSelectTypeAheadForBlur(&self.Context(&units), element);
         }
     }
@@ -206,7 +205,7 @@ impl IFocusFrameClient for FrameFocusLeaves {
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        if let Some(editing) = &units.components.editing {
+        if let Some(editing) = units.EditingEngine() {
             editing.FinishComposition(&self.Context(&units), element);
         }
     }
@@ -300,6 +299,10 @@ impl FrameFocus {
     /// The current Document's focus owner.
     pub(crate) fn DocumentFocus(&self) -> Option<Rc<DocumentFocus>> {
         self.owners.DocumentFocus()
+    }
+
+    pub(crate) fn MatchesDispatch(&self, bound: Option<&Rc<DocumentFocus>>) -> bool {
+        self.owners.MatchesFocus(bound)
     }
 
     /// The current Document's focus navigation.

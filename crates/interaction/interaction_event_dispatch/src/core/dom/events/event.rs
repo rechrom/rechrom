@@ -200,7 +200,7 @@ impl EventClock for interaction_input::host::host_event_clock::HostEventClock {
 // Source: event.cc:376-394
 /// Performance supplies its existing origin/clamping conversion. The optional
 /// window and worker results retain the source branch ordering.
-// Kept: upward facet; WindowPerformance lives in interaction_default and is
+// Kept: upward facet; WindowPerformance lives in interaction_event_timing and is
 // bound per window by WebAPI.
 pub trait EventTimeStampContext {
     fn WindowTimeStamp(&self, timestamp: TimeTicks) -> Option<f64>;

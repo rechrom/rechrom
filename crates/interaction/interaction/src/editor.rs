@@ -18,7 +18,7 @@ impl crate::Interaction<'_> {
         name: &str,
         value: impl Into<DocumentEditorCommandValue<'v>>,
     ) -> Result<DocumentEditorCommandResult, EditorCommandError> {
-        let Some(engine) = &self.units.components.editing else {
+        let Some(engine) = self.units.EditingEngine() else {
             return Ok(operation.Unavailable());
         };
         engine.Command(self, document, operation, name, value.into())

@@ -72,7 +72,7 @@ impl<'listener, 'frame> EventHandlerTextInput for PageEventHandlerTextInput<'_, 
         if self.error.get().is_some() {
             return false;
         }
-        let Some(editor) = &self.dispatcher.units.components.editing else {
+        let Some(editor) = self.dispatcher.units.EditingEngine() else {
             return false;
         };
         let ctx = TextInputContext::new(self.dispatcher.Editing(), event);

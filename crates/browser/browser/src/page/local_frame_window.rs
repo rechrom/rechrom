@@ -31,6 +31,13 @@ mod image_drag_tests;
 /// WindowProxy may ask for a Window before or after a navigation commit.
 /// Neither the scriptless loader nor a passive frame constructs DOM bindings.
 pub(crate) struct WindowBindings {
+    pub(super) attach_events: fn(
+        &Rc<LocalFrame>,
+        &Rc<FrameDocument>,
+        &crate::DocumentEventEngine,
+        Rc<dyn interaction::events::EventClock>,
+    ),
+    pub(super) default_events: fn() -> crate::DocumentEventEngine,
     initialize: fn(
         &Rc<LocalFrame>,
         &Rc<WindowAgent>,
@@ -52,6 +59,8 @@ pub(crate) struct WindowBindings {
 
 impl WindowBindings {
     pub(crate) const SCRIPTED: Self = Self {
+        attach_events: LocalFrame::AttachDocumentEvents,
+        default_events: || crate::DocumentEventEngine::new(Box::new(crate::EventDispatchEngine)),
         initialize: |frame, agent, doc, previous, disposition| {
             agent.InitializeWindow(
                 Rc::downgrade(frame) as Weak<dyn DOMWindowFrame>,
@@ -79,6 +88,35 @@ impl WindowBindings {
 }
 
 impl LocalFrame {
+    /// LocalFrame::DidAttachDocument (local_frame.cc:1021-1030). The
+    /// preview installs only the Window's DOM event lifecycle. Do not bind a
+    /// widget queue, register an EventHandler or allocate a form controller.
+    fn AttachDocumentEvents(
+        self: &Rc<Self>,
+        doc: &Rc<FrameDocument>,
+        engine: &crate::DocumentEventEngine,
+        clock: Rc<dyn interaction::events::EventClock>,
+    ) {
+        let owner = Rc::downgrade(doc);
+        let events = doc.RegisterEvents(engine, None).Attach(
+            self.state.Identity(),
+            &doc.engines.document.Handle(),
+            Rc::new(move |output| {
+                let Some(doc) = owner.upgrade() else { return };
+                let Some(frame) = doc.Frame() else { return };
+                if frame.CurrentDocument().is_some_and(|live| Rc::ptr_eq(&live, &doc)) {
+                    frame.ApplyInteractionOutput(output);
+                }
+            }),
+            doc.editing.selections.clone(),
+            clock,
+        );
+        events.Frame().Bind(interaction::mutation::InteractionBinding::WindowPerformance(
+            self.window_performance_timing.borrow().EventTimingSource(),
+        ));
+        doc.document_events.replace(Some(events));
+    }
+
     /// DocumentLoader::InitializeWindow (document_loader.cc:2784-2868) for
     /// the frame's committed Document `doc`: the Agent creates the Window, or
     /// reuses `previous` (the initial empty Document's Window) when the
@@ -257,7 +295,7 @@ impl LocalFrame {
             clock: page.InteractionEventClock(),
             interaction_state: doc.interaction_state.clone(),
             engine: doc
-                .Interaction()
+                .EventFrame()
                 .expect("LocalFrame::DidAttachDocument precedes the Window"),
             form_controller: doc.form_controller.get().cloned(),
             connected: doc.connected_resources.clone(),

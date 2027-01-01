@@ -154,6 +154,7 @@ fn preview_paints_without_installing_input_on_document_replacement() {
             Some(default_page_paint(&context.memory_allocator, components)),
             Some(Box::new(default_page_compositor(&context.memory_allocator, context.options.fonts.render))),
             None,
+            None,
         );
         let mut preview = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         assert!(preview.state.InteractionEngine().is_none());
@@ -253,6 +254,7 @@ fn navigation_engines() -> PageRendering {
         ),
         Box::new(BrowserLoader::default()),
         None, None, None,
+        None,
     )
 }
 
@@ -412,6 +414,7 @@ fn initial_engines_are_the_supplied_instances_and_commits_replace_them() {
             DocumentEngines::new(document.clone(), Some(style.clone()), Some(layout.clone()), animation),
             Box::new(BrowserLoader::default()),
             None, None, None,
+            None,
         );
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         let first = page.MainDocument();

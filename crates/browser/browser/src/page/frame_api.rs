@@ -161,6 +161,15 @@ pub(super) struct FrameStyleEnvironment {
 
 #[allow(non_snake_case)]
 impl PageState {
+    /// One dispatcher for the Page. Only a scripted Window or native
+    /// input attachment brings in the default implementation.
+    pub(super) fn DocumentEvents(
+        &self,
+        default: fn() -> crate::DocumentEventEngine,
+    ) -> &crate::DocumentEventEngine {
+        self.document_events.get_or_init(default)
+    }
+
     pub(super) fn InteractionEngine(
         &self,
     ) -> Option<&dyn interaction::embedder::IInteractionEngine> {

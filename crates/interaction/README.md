@@ -1,7 +1,8 @@
 # `interaction`: InteractionEngine
 
 `interaction` is the Page-facing interaction engine. Each interactive
-Page owns one `IInteractionEngine`. Leave `PageRendering::interaction` empty for a preview.
+Page owns one `IInteractionEngine`. Both scripted and static previews
+can leave `PageRendering::interaction` empty.
 The Document still installs its frame lifecycle host and compositor work
 runs independently of input dispatch. The Page supplies shared services through
 `Bind(PageBinding)`, sends page-wide changes through `ApplyPage` and reads
@@ -12,6 +13,97 @@ The queue borrows mouse, pointer, touch, gesture and wheel values to check
 admission. It constructs a packet only when the host has not supplied one.
 Keyboard conversion stays on the immediate dispatch path. The touch router
 borrows the caller's contact through conversion and generation checks.
+
+## Preview with and without script
+
+A scripted Window needs a frame dispatcher even when the host never sends
+input. For example, a DOMContentLoaded listener can dispatch a bubbling
+event whose listener changes the visible text.
+
+| Page | Window | DOM listener owner | Widget input queue |
+| --- | --- | --- | --- |
+| Static preview | No | None | No |
+| Scripted preview | Yes | DocumentEventEngine | No |
+| Interactive | Optional | DocumentEventEngine | Yes |
+
+For a scripted preview use a profile with a script provider and a composited
+Page. Both scripted and interactive Pages accept a replacement. Pass
+the instance before creating the Page.
+
+```rust,ignore
+let context = browser::BrowserContext::default();
+let rendering = browser::PageRendering::default_in(
+    &context.memory_allocator, context.options.fonts.render, None,
+);
+let mut config = browser::PageConfig::new(&context, 800., 600., rendering);
+config.scripts = browser::ScriptConfig::Enabled;
+config.rendering.document_events = Some(browser::DocumentEventEngine::new(
+    Box::new(browser::EventDispatchEngine),
+));
+let page = browser::Page::new(config)?;
+```
+
+The Page keeps the supplied `DocumentEventEngine` across navigations.
+The first scripted Window or input attachment installs the default if the
+embedder omitted it. The engine owns one `IEventDispatchEngine`. Each
+Document gets fresh event targets, listeners and scoped dispatch state.
+
+```text
+Page
+├─ DocumentEventEngine → IEventDispatchEngine
+│  └─ DocumentEventRegistration per Document
+│     ├─ IDocumentDefaultActionEngine ← IDocumentEngine
+│     └─ IDefaultActionEngine ← IInteractionEngine (optional)
+└─ IInteractionEngine (optional)
+   ├─ IEventHandlingEngine → native input
+   └─ IFrameInteraction per attached frame
+      ├─ FrameFocus and LocalFrameEditing
+      └─ IDocumentInteraction → bound focus and selection, when present
+```
+
+`FrameDocument::RegisterEvents` opens one registration scope on the Page's
+`DocumentEventEngine` before each attachment. Both owners register with
+the event engine. The returned registration has no mutation API.
+
+```rust,ignore
+let registration = events.RegisterDefaultActions(|registry| {
+    document.RegisterDefaultActions(registry);
+    if let Some(input) = interaction {
+        input.RegisterDefaultActions(registry);
+    }
+});
+```
+
+Each owner can omit its slot. The standard document provider selects
+`DOMActivate` for an eligible click and forwards inner-editor scroll events
+to the text control. The interaction provider shares its `Rc<dyn IDefaultActionEngine>`
+with each registration. Its element overrides can consume the action or call
+the document base. The dispatcher checks cancellation before running defaults
+and releases event and DOM borrows before nested delivery. Registering these
+actions as listeners would run them too early.
+
+A scripted preview attaches the registration directly. Interactive frames
+also install `IFrameInteraction` for input, focus, editing, timers and the
+document removal observer. Each event turn borrows the installed engines.
+Both paths use `FrameDocument::EventFrame` for native and JS delivery.
+Custom dispatchers
+receive the frame id and borrowed `InteractionDocument` in `Attach`. Each
+registration ends with `Detach` at replacement or shutdown.
+
+The dispatcher keeps an `IDocumentInteraction` binding only when the frame
+has a `DocumentFocus` or `PageFrameSelection`. It compares the two owners
+by identity before reusing a dispatcher. If a listener replaces either
+owner, nested delivery picks up the replacement. The outer call keeps its
+original references until it returns. No borrow of an owner slot crosses
+a listener call.
+
+The browser test `scripted_page_without_user_input_still_dispatches_dom_events`
+covers propagation, activation, cancellation, replacement and rendered output.
+Scripts that need focus, editing, scrolling or form control activation may
+need the corresponding interaction components. The preview shares the live
+`SelectionState` used by layout. It omits the native focus and editing
+owners, input controllers and widget queue. Linking a full graph elsewhere
+may retain code.
 
 ## Assembling the interaction engine
 
@@ -27,7 +119,6 @@ engine directly with `InteractionEngine::new(components)` and call
 
 ```rust
 let components = browser::InteractionComponents {
-    events: Box::new(browser::EventDispatchEngine),
     gesture_detection: None,
     handling: Some(Box::new(browser::WheelEventHandlingEngine::new(
         Box::new(browser::WheelInputEngine),
@@ -94,6 +185,20 @@ sanitizer. A frame without that engine can still answer an explicit Window
 validity query. The first such request uses the same frame-owned control state
 as dispatch. An earlier pattern or locale binding alone does not initialize
 the number parser or temporal editor. History activation stays on the frame.
+
+`InteractionEngine::EnsureScrollOwners` owns frame traversal. It lets the
+installed handler bind its shared controller through `BindAutoscroll` and
+passes each live document to `IScrollingEngine::EnsureFrameScroll`. A
+`ScrollFrame` borrows that document and the optional layout callback.
+The traversal pins frame membership for the turn and skips a document if
+a preceding callback detached or replaced it. A replacement joins the next
+turn. No registry borrow survives a callback.
+
+During a cursor lifecycle update the parent prepares these owners first.
+`IEventHandlingEngine::UpdateCursor` receives one `CursorUpdateRequest`.
+The full handler calls `Refresh()` with the original root, force flag and
+image failure buffer. The wheel-only handler calls `FlushScrollbarActivities()`
+and reports a coalesced update. The cursor timer retains its separate path.
 
 The native widget binding uses the frame's scroll owners.
 `IScrollingEngine::Attach` returns an optional `Rc<dyn IFrameScrollInput>`
@@ -289,7 +394,7 @@ Document owners together before requesting a dispatcher. If a Window
 focus listener navigates synchronously, the previous attachment cannot
 notify the new Document's selection.
 
-For programmatic focus, supply `EventDispatchEngine` and `FocusEngine` alone.
+For programmatic focus, supply `FocusEngine` and use the Page dispatcher.
 Host focus and blur use the same `IFocusEngine::Targeted` transaction as
 script focus. A blur with no explicit target uses the focused element.
 The transaction needs no widget input packet or fragment view. Without
@@ -394,7 +499,7 @@ let actions = browser::DefaultActionEngine::new(
     Box::new(browser::ValidationMessageEngine::default()),
 );
 config.rendering.interaction = Some(browser::InteractionComponents {
-    default_actions: Some(Box::new(actions)),
+    default_actions: Some(std::rc::Rc::new(actions)),
     ..Default::default()
 }.into());
 ```
@@ -453,6 +558,12 @@ submitter for one call. The engine checks textarea layout, then appends
 successful controls in order. It gets layout values and image click
 coordinates from the current frame. It can return a layout request
 without publishing a partial list.
+
+Validation errors and prepared entries return through
+`host.ContinueFormSubmission(result)`. The host reuses the current script
+invocation and listener scope. Only submissions that need updated geometry
+leave a token and navigation parameters on the frame. Ordinary DOM events
+do not allocate a submission callback or capture the Document for it.
 
 The parent shares one form guard with submission. It releases the Document
 and layout borrows before dispatching `formdata`, with the guard still
@@ -869,12 +980,11 @@ commit. An absent selection engine yields an empty range, clearing any
 pending highlight. Frames allocate native editor and IME state on first use.
 
 Use the full graph for forms, native text input and scripted editing.
-`InteractionComponents::default()` constructs all nine engines. A
+`InteractionComponents::default()` constructs all eight interaction engines. A
 size-sensitive embedder should name only the implementations it wants to link.
 
 | Interface | Responsibility |
 | --- | --- |
-| `IEventDispatchEngine` | Node and Window delivery for bindings, native input, scoped events and simulated clicks |
 | `IGestureDetectionEngine` | Widget touch recognition, acknowledgement order, fling cancellation and gesture deadlines |
 | `IEventHandlingEngine` | Widget packets, hover, cursor, timers and drag |
 | └ `IFrameEventHandler` | Bind the LocalFrame, preserve input managers and clear retained targets |
@@ -997,6 +1107,14 @@ when a listener reenters. A `NodeActionContext` belongs to one event. Its native
 state is created on first use and survives nested dispatch until completion.
 The default-action engine can install a form controller for the document.
 Without one, both Page and Window leave form history unregistered.
+
+For native input, `BindingRegistry` owns a `BoundFrame` per frame in that
+input. The binding keeps its original handler and scroll input together.
+The dispatcher holds a weak `IInputDispatchTurn` reference to the binding.
+A nested listener can switch viewports without changing the outer turn's
+scroll target. Registry cleanup releases the binding on return or unwind.
+An expired binding cannot fall back to a later viewport. A standalone
+editor command with no input binding can still use the current frame.
 
 During DOM mutation, `ObservedDocument` lends the document the DOM already
 has open. Use that reference directly. These callbacks cannot run script.

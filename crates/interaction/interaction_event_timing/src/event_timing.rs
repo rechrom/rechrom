@@ -5,7 +5,10 @@ use super::{
     window_performance::WindowPerformance,
 };
 use interaction_event_dispatch::core::dom::events::event::EventRef;
+use interaction_event_dispatch::timing::IEventTimingEngine;
+use interaction_input::base::time::time::TimeTicks;
 use std::rc::Rc;
+
 /// Stack scope retains its original WindowPerformance even if dispatch removes
 /// the frame or installs another Document/Window.
 pub struct EventTiming {
@@ -15,15 +18,7 @@ pub struct EventTiming {
 }
 impl EventTiming {
     pub fn new(performance: Rc<WindowPerformance>, event: EventRef) -> Option<Self> {
-        let e = performance.Environment();
-        if !e.HasFrame()
-            || e.IsContextDestroyed()
-            || e.IsContextPaused()
-            || performance.GetCurrentEventTimingEvent() == Some(event.Identity())
-        {
-            return None;
-        }
-        let entry = performance.EventTimingProcessingStart(&event);
+        let entry = performance.BeginEventTiming(&event)?;
         // event_timing.cc: SoftNavigationHeuristics::MaybeCreateTaskScopeForEvent.
         // The soft-navigation heuristics are not connected (no heuristics owner
         // exists), so no task scope is created.
@@ -72,17 +67,23 @@ impl NavigationEventTiming {
         self.timing.as_ref()?.GetInteractionIdInfo()
     }
 }
-pub struct UIEventTiming {
-    timing: Option<EventTiming>,
-}
-impl UIEventTiming {
-    /// Source EventTiming.cc:113-115: a dispatcher without a LocalFrame does
-    /// not obtain a WindowPerformance or register an entry.
-    pub fn ForAbsentFrame() -> Self {
-        Self { timing: None }
-    }
 
-    pub fn new(performance: Rc<WindowPerformance>, event: EventRef) -> Self {
+impl WindowPerformance {
+    fn BeginEventTiming(&self, event: &EventRef) -> Option<Rc<PerformanceEventTiming>> {
+        let e = self.Environment();
+        if !e.HasFrame()
+            || e.IsContextDestroyed()
+            || e.IsContextPaused()
+            || self.GetCurrentEventTimingEvent() == Some(event.Identity())
+        {
+            return None;
+        }
+        Some(self.EventTimingProcessingStart(event))
+    }
+}
+
+impl IEventTimingEngine for WindowPerformance {
+    fn BeginUIEventTiming(&self, event: &EventRef) -> Option<Rc<PerformanceEventTiming>> {
         let measured = {
             let e = event.borrow();
             let name = e.BaseEvent().r#type();
@@ -106,15 +107,23 @@ impl UIEventTiming {
                         || e.IsCompositionEvent()
                         || e.IsDragEvent()))
         };
-        Self {
-            timing: if measured {
-                EventTiming::new(performance, event)
-            } else {
-                None
-            },
+        if !measured {
+            return None;
         }
+        self.BeginEventTiming(event)
     }
-    pub fn GetInteractionIdInfo(&self) -> Option<PerformanceTimelineEntryIdInfo> {
-        self.timing.as_ref()?.GetInteractionIdInfo()
+
+    fn EndUIEventTiming(&self, entry: &Rc<PerformanceEventTiming>, event: &EventRef) {
+        self.EventTimingProcessingEnd(entry, event);
+    }
+
+    fn SetCurrentInteractionEventQueuedTimestamp(&self, time: TimeTicks) {
+        self.ResponsivenessMetrics()
+            .borrow_mut()
+            .SetCurrentInteractionEventQueuedTimestamp(time);
+    }
+
+    fn ResetAutoscroll(&self) {
+        self.ResetAutoscroll();
     }
 }

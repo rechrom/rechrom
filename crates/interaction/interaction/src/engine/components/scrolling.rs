@@ -7,6 +7,14 @@ pub use interaction_scrolling::core::frame::local_frame_scroll::{
     FrameScrollInput, IFrameScrollInput,
 };
 
+/// The document selected for this pass. Match its identity as well as its
+/// frame id when callbacks may have replaced a document at the same id.
+pub struct ScrollFrame<'a> {
+    pub id: InteractionFrameId,
+    pub frame: &'a Interaction<'static>,
+    pub autoscroll: Option<&'a Rc<dyn layout::queries::LayoutAutoscrollController>>,
+}
+
 // Kept: the embedder can install independent scroll owners and animation ticks.
 pub trait IScrollingEngine: 'static {
     fn StopAutoscroll(&self, _ctx: &FocusContext<'_>, _release: &dyn Fn(u64)) {}
@@ -17,7 +25,7 @@ pub trait IScrollingEngine: 'static {
         None
     }
     fn Detach(&self, _id: InteractionFrameId) {}
-    fn EnsureScrollOwners(&self, _page: &crate::InteractionEngine) {}
+    fn EnsureFrameScroll(&self, _frame: ScrollFrame<'_>) {}
     fn SetProgrammaticScrollOffset(
         &self,
         frame: InteractionFrameId,
@@ -55,7 +63,7 @@ pub trait IScrollingEngine: 'static {
 pub struct ScrollingEngine(crate::scrolling_unit::ScrollingUnit);
 impl IScrollingEngine for ScrollingEngine {
     fn StopAutoscroll(&self, ctx: &FocusContext<'_>, release: &dyn Fn(u64)) {
-        if let Some(owner) = ctx.units.event_handling.AutoscrollServices() {
+        if let Some(owner) = ctx.units.Input().and_then(|input| input.AutoscrollServices()) {
             owner.StopAutoscrollWithNodeRelease(release);
         }
     }
@@ -79,14 +87,8 @@ impl IScrollingEngine for ScrollingEngine {
     fn Detach(&self, id: InteractionFrameId) {
         self.0.DetachFrame(id);
     }
-    fn EnsureScrollOwners(&self, page: &crate::InteractionEngine) {
-        // Wheel-only widgets still own their viewport and scroll animators.
-        let autoscroll = page.EnsureAutoscrollController();
-        // The callback can detach the frame. Do not keep the frame tree borrowed.
-        let frames = Rc::clone(&page.frames.borrow());
-        for (id, frame) in frames.iter() {
-            self.0.EnsureFrameScroll(*id, frame, autoscroll.as_ref());
-        }
+    fn EnsureFrameScroll(&self, frame: ScrollFrame<'_>) {
+        self.0.EnsureFrameScroll(frame.id, frame.frame, frame.autoscroll);
     }
     fn SetProgrammaticScrollOffset(
         &self,

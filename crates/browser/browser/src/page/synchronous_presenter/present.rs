@@ -1789,6 +1789,7 @@ mod injection_tests {
                     layerize.clone(), raster.clone(),
                 ))),
                 None,
+                None,
             ).with_synchronous_engines(presentation);
             let mut page = Page::new(PageConfig::new(&context, 96., 64., rendering)).unwrap();
             // Selecting an external window must leave the supplied engines available.

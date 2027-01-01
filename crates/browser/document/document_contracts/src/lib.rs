@@ -94,6 +94,11 @@ pub enum DocumentUpdate<'a> {
 /// A new frame or commit adopts the exact arena created for that document.
 // Kept: embedders supply their document owner through DocumentEngines.
 pub trait IDocumentEngine: 'static {
+    /// Attach Node defaults to this Document's event turn. A custom
+    /// document can supply a different policy or leave the slot empty.
+    fn RegisterDefaultActions(&self, registry: &mut dyn dom::default_actions::DocumentDefaultActionRegistry) {
+        registry.RegisterDocumentActions(Rc::new(dom::default_actions::NodeDefaultActionEngine));
+    }
     fn for_document(&self, dom: Rc<RefCell<DOM>>) -> Rc<dyn IDocumentEngine>;
     fn arena(&self) -> &Rc<RefCell<DOM>>;
     fn Apply(&self, input: DocumentInput<'_>);

@@ -1111,9 +1111,13 @@ impl LocalFrame {
             registered.Attach(self, runtime);
         } else {
             Self::InstallDocumentLifecycle(runtime);
+            if let Some((_, bindings)) = &page.window_agent {
+                (bindings.attach_events)(
+                    self, runtime, page.DocumentEvents(bindings.default_events), page.InteractionEventClock(),
+                );
+            }
         }
-        // WindowInit needs the attached Interaction and FormController for
-        // both navigation commits and lazy access to the initial Document.
+        // Install before both navigation commits and lazy Window access.
         if let Some((_, bindings)) = &page.window_agent {
             runtime.window_bindings.get_or_init(|| *bindings);
         }
@@ -1146,6 +1150,9 @@ impl LocalFrame {
         let engine = interaction.Attach(
             token,
             &document,
+            runtime.RegisterEvents(
+                page.DocumentEvents(crate::DocumentEventEngine::default), Some(interaction),
+            ),
             interaction::embedder::frame::doors::FrameAttachment {
                 host: super::frame_view_host::FrameViewHost::For(&tree),
                 // Page::GetChromeClient.

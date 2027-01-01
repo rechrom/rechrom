@@ -111,7 +111,8 @@ impl FrameScrolling {
         }
         // GestureManager::HandleGestureTapDown cancels animations in this
         // LocalFrameView, including when the target is a child frame.
-        let view = &units.event_handling.source_input.frame_view;
+        let Some(input) = units.Input() else { return };
+        let view = &input.source_input.frame_view;
         *view.scrollable_areas.borrow_mut() = Some(Rc::new(FrameViewScrollableAreas {
             units: Rc::downgrade(units),
         }));
@@ -251,7 +252,7 @@ impl ScrollingUnit {
         &self,
         frame: InteractionFrameId,
         interaction: &crate::Interaction<'_>,
-        autoscroll: Option<&Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>>,
+        autoscroll: Option<&Rc<dyn layout::queries::LayoutAutoscrollController>>,
     ) {
         let Some(state) = self.State(frame) else {
             return;
@@ -314,14 +315,10 @@ impl ScrollingUnit {
         {
             return;
         }
-        let mouse = FrameMouseScrollState::new(
-            owners.clone(),
-            interaction.units.event_handling.source_input.mouse.clone(),
-        );
+        let Some(handling) = interaction.units.Input() else { return };
+        let mouse = FrameMouseScrollState::new(owners.clone(), handling.source_input.mouse.clone());
         let features = MouseWheelFeatures {
-            fade_in_scrollbar_when_mouse_wheel_may_begin: interaction
-                .units
-                .event_handling
+            fade_in_scrollbar_when_mouse_wheel_may_begin: handling
                 .Page()
                 .preferences
                 .fade_scrollbar_on_wheel_may_begin,
@@ -456,14 +453,14 @@ impl LocalFrameScrollFrame for FrameScrollFrame {
         // EventHandler::MousePressed: the frame's MouseEventManager.
         self.units
             .upgrade()
-            .is_some_and(|units| units.event_handling.source_input.mouse.MousePressed())
+            .is_some_and(|units| units.Input().is_some_and(|input| input.source_input.mouse.MousePressed()))
     }
 
     fn AutoscrollController(&self) -> Option<Rc<dyn ScrollAutoscrollController>> {
         // Page::GetAutoscrollController (middle click included), the same
         // owner for every frame of the Page.
         let units = self.units.upgrade()?;
-        let page = units.event_handling.Page();
+        let page = units.Input()?.Page();
         let owner = page.autoscroll_services.borrow().clone()?;
         Some(owner as Rc<dyn ScrollAutoscrollController>)
     }
@@ -472,7 +469,7 @@ impl LocalFrameScrollFrame for FrameScrollFrame {
         // EventHandler's KeyboardEventManager of the frame.
         let units = self.units.upgrade()?;
         let keyboard: Rc<dyn ScrollKeyboardEventManager> =
-            units.event_handling.source_input.keyboard.clone();
+            units.Input()?.source_input.keyboard.clone();
         Some(keyboard)
     }
 
@@ -488,7 +485,7 @@ impl LocalFrameScrollFrame for FrameScrollFrame {
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        let Some(handling) = units.event_handling.Page().Frame(root) else {
+        let Some(handling) = units.Input().and_then(|input| input.Page().Frame(root)) else {
             return;
         };
         handling.source_input.mouse.MarkHoverStateDirty();

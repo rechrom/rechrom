@@ -93,9 +93,8 @@ impl FrameScrollbarServices {
         let Some(units) = self.units.upgrade() else {
             return false;
         };
-        let point = units
-            .event_handling
-            .source_input
+        let Some(input) = units.Input() else { return false };
+        let point = input.source_input
             .mouse
             .LastKnownMousePositionInRootFrame();
         let point = gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32);
@@ -529,7 +528,7 @@ impl NativePointerScrollbar {
             )
         {
             let preferences = self.frame.units.upgrade()
-                .map(|units| units.event_handling.Page().preferences.scroll)
+                .map(|units| units.InputPreferences().scroll)
                 .unwrap_or_default();
             scrollbar_theme::MouseTheme::Aura(preferences)
         } else {

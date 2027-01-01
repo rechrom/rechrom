@@ -180,7 +180,7 @@ impl PageEventHandlerFrameDomain {
     fn FocusFrameIdentity(&self, main_frame_fallback: bool) -> Option<Rc<()>> {
         let root = self.Root();
         let source = self.page.Source(root)?;
-        let focused = match &source.interaction.units.components.focus {
+        let focused = match source.interaction.units.FocusEngine() {
             Some(engine) => engine.FocusedFrame(root, main_frame_fallback)?,
             None => main_frame_fallback.then_some(root)?,
         };
@@ -372,7 +372,7 @@ impl AutoscrollStopServices for MiddleClickAutoscrollFrame {
                 return;
             };
             let performance = page.Source(root).and_then(|source| {
-                source.interaction.units.event_dispatch.event_timing.borrow().clone()
+                source.interaction.units.event_dispatch.EventTimingEngine()
             });
             if let Some(performance) = performance {
                 performance.ResetAutoscroll();
@@ -586,7 +586,7 @@ impl PageEventHandlerFrame {
         let id = node.Id();
         let frame = self.owners.page.FrameOfNode(node)?;
         let source = self.owners.page.Source(frame)?;
-        source.interaction.units.components.default_actions.as_ref()?
+        source.interaction.units.DefaultActionsEngine()?
             .ControlToolTip(&source.interaction, &source.document, id)
     }
     /// EventHandler::SelectCursor then WebFrameWidgetImpl::SetCursor for the

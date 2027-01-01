@@ -319,7 +319,11 @@ impl<'a> EventDispatcher<'a> {
         if self.path_.borrow().IsEmpty() {
             return DispatchEventResult::kNotCanceled;
         }
-        let _event_timing = self.context_.local_events.BeginUIEventTiming(&self.event_);
+        let _event_timing = self
+            .context_
+            .local_events
+            .EventTimingEngine()
+            .and_then(|engine| crate::timing::UIEventTiming::new(engine, &self.event_));
         // TODO: cc:200-203 trusted-change layout-shift tracking.
         self.path_.borrow().EnsureWindowEventContext();
         let is_click = {

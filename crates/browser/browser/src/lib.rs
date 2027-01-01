@@ -32,11 +32,11 @@ pub use loader::{
     FrameAttachmentEngine, IFrameAttachmentEngine, IFrameLoaderEngine, ILoaderEngine,
     PageLoadServices, PageLoading,
 };
-pub use interaction::{embedder::{IInteractionEngine, PageInteractionQueries}, InteractionEngine};
+pub use interaction::{embedder::{DocumentEventEngine, IInteractionEngine, PageInteractionQueries}, InteractionEngine};
 pub use interaction::embedder::validation;
 pub use interaction::embedder::components::{
     InteractionComponents, IEventDispatchEngine, EventDispatchEngine, EventDispatch, EventDispatchMode, DispatchContext,
-    IEventHandlingEngine, EventHandlingEngine, WheelEventHandlingEngine, IHitTestingEngine, HitTestingEngine,
+    AutoscrollBinding, CursorUpdateRequest, IEventHandlingEngine, EventHandlingEngine, WheelEventHandlingEngine, IHitTestingEngine, HitTestingEngine,
     GestureDetectionEngine, IGestureDetectionEngine, GestureTouchInput,
     GestureInputEngine, IGestureInputEngine, IGestureInputTarget,
     autoscroll, AutoscrollEngine, IAutoscrollEngine,
@@ -53,7 +53,7 @@ pub use interaction::embedder::components::{
     IHitTestTraversalEngine, HitTestTraversalEngine, HitTestTraversal, HitTestEngines,
     IFragmentHitTestEngine, FragmentHitTestEngine, FragmentHitTest, FragmentEntry,
     ITouchAdjustmentEngine, TouchAdjustmentEngine, TouchAdjustmentQuery,
-    FrameScrollInput, IFrameScrollInput, IScrollingEngine, ScrollingEngine,
+    FrameScrollInput, IFrameScrollInput, IScrollingEngine, ScrollFrame, ScrollingEngine,
     IFocusEngine, FocusEngine, IInputFocus, FocusContext, FocusParams,
     ISelectionFocus, SelectionFocusContext, IPointerSelection, PointerSelectionBinding, PointerSelectionContext,
     ControlSelectionContext, ControlSelectionSource,

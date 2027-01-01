@@ -3514,6 +3514,7 @@ dependencies = [
  "interaction_editing",
  "interaction_event_dispatch",
  "interaction_event_handling",
+ "interaction_event_timing",
  "interaction_focus",
  "interaction_gesture_detection",
  "interaction_hit_testing",
@@ -3721,6 +3722,15 @@ dependencies = [
  "interaction_wheel_input",
  "layout",
  "style_values",
+]
+
+[[package]]
+name = "interaction_event_timing"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "interaction_event_dispatch",
+ "interaction_input",
 ]
 
 [[package]]

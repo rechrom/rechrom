@@ -1571,6 +1571,7 @@ host. No GPU playback backend exists yet.
   frame-aligned coalescing) → `interaction_hit_testing` (read-only target,
   cursor, caret, text-position queries over the borrowed fragment cursor) →
   `interaction_event_dispatch` (DOM Event values, paths, listener propagation) →
+  `interaction_event_timing` (per-Window event timing and presentation feedback) →
   `focus/interaction_focus_controller` (FocusController and navigation) →
   `focus/interaction_focus` (Page and Document focus assembly) →
   `editing/interaction_editing_core` (Blink editing algorithms) →

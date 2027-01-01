@@ -187,9 +187,9 @@ impl Interaction<'_> {
     fn TextInputInfoContext<'a>(&'a self, document: &'a InteractionDocument) -> TextInputInfoContext<'a> {
         TextInputInfoContext {
             document,
-            selections: self.units.editing.Selections(),
+            selections: &self.units.selections,
             focused: self.units.state.borrow().focused_element.map(dom::Element::Id),
-            ime_sequence: self.units.editing.ImeSequence(),
+            ime_sequence: self.units.AttachedEditing().ImeSequence(),
         }
     }
 }
@@ -261,13 +261,13 @@ impl IEditingEngine for EditingEngine {
     }
     fn FrameHasComposition(&self, turn: &DispatchContext<'_, '_, '_>) -> Option<bool> {
         let focused = turn.0.units.state.borrow().focused_element?.Id();
-        Some(turn.0.units.editing.Selections().Composition(focused).is_some())
+        Some(turn.0.units.selections.Composition(focused).is_some())
     }
     fn HasActiveEditContext(&self, turn: &DispatchContext<'_, '_, '_>) -> bool {
-        turn.0.units.editing.GetActiveEditContext().is_some()
+        turn.0.units.AttachedEditing().GetActiveEditContext().is_some()
     }
     fn FinishComposition(&self, ctx: &FocusContext<'_>, element: u64) {
-        ctx.units.editing.Selections().SetComposition(element, None);
+        ctx.units.selections.SetComposition(element, None);
     }
     fn SetKillRing(
         &self,
@@ -278,13 +278,14 @@ impl IEditingEngine for EditingEngine {
     }
 
     fn DragCaretNodeWillBeRemoved(&self, ctx: &ObservedDocument<'_>, node: usize) {
-        ctx.units
-            .event_handling
-            .DragController()
-            .DragCaretNodeWillBeRemoved(&ctx.targets.DocumentOwner(), ctx.document, node);
+        if let Some(input) = ctx.units.Input() {
+            input.DragController().DragCaretNodeWillBeRemoved(
+                &ctx.targets.DocumentOwner(), ctx.document, node,
+            );
+        }
     }
     fn WillChangeInputMethodFocus(&self, turn: &DispatchContext<'_, '_, '_>) {
-        self.WillChangeFocus(&turn.0.units.editing, turn.0.Editing(), &|_| {
+        self.WillChangeFocus(turn.0.units.AttachedEditing(), turn.0.Editing(), &|_| {
             if let Some(geometry) = turn.0.turn.editing_geometry {
                 geometry.AssertPrepared();
             }
@@ -303,7 +304,7 @@ impl IEditingEngine for EditingEngine {
     }
 
     fn Attach(&self, ctx: AttachedFrame<'_>) {
-        ctx.frame.units.editing.DidBindEditorDocument();
+        ctx.frame.units.AttachedEditing().DidBindEditorDocument();
     }
     fn Input(
         &self,
@@ -311,7 +312,7 @@ impl IEditingEngine for EditingEngine {
         document: &InteractionDocument,
         input: &InputEvent,
     ) -> InputResult {
-        let Some(source) = frame.units.event_handling.Source() else {
+        let Some(source) = frame.units.Input().and_then(|input| input.Source()) else {
             return Ok(InteractionResult::default());
         };
         if !Rc::ptr_eq(document, &source.document) {
@@ -340,7 +341,7 @@ impl IEditingEngine for EditingEngine {
             frame.ScriptInvocation(),
             &|dispatch| {
                 let result = self.DispatchInputMethod(
-                    &dispatch.units.editing,
+                    dispatch.units.AttachedEditing(),
                     dispatch.Editing(),
                     &|_| {
                         if let Some(geometry) = dispatch.turn.editing_geometry {
@@ -371,13 +372,13 @@ impl IEditingEngine for EditingEngine {
         self.TextInputInfo().HasState(&frame.TextInputInfoContext(document))
     }
     fn NextCaretBlinkDeadline(&self, frame: &Interaction<'_>) -> Option<std::time::Instant> {
-        self.NextCaretBlinkDeadline(&frame.units.editing)
+        self.NextCaretBlinkDeadline(frame.units.AttachedEditing())
     }
     fn NeedsAppearanceUpdate(&self, frame: &Interaction<'_>) -> bool {
-        self.NeedsCaretUpdate(&frame.units.editing, frame)
+        self.NeedsCaretUpdate(frame.units.AttachedEditing(), frame)
     }
     fn UpdateAppearance(&self, frame: &Interaction<'_>, restart: bool) -> bool {
-        self.UpdateCaret(&frame.units.editing, frame, restart)
+        self.UpdateCaret(frame.units.AttachedEditing(), frame, restart)
     }
 }
 
@@ -437,7 +438,7 @@ impl ControlSelectionContext<'_> {
 
 impl crate::frame::FrameUnits {
     pub(crate) fn QuerySelectionBounds(&self) -> Option<gfx::Rect> {
-        self.components.selection.as_ref()?
+        self.SelectionEngine()?
             .AbsoluteSelectionBounds(&SelectionGeometry(self))
     }
 
@@ -457,7 +458,7 @@ impl crate::frame::FrameUnits {
         {
             return false;
         }
-        self.components.selection.as_ref().is_some_and(|engine| {
+        self.SelectionEngine().is_some_and(|engine| {
             engine.SetControlRange(
                 &ControlSelectionContext {
                     document,
@@ -478,7 +479,7 @@ pub struct PointerSelectionContext<'call, 'scope>(
 
 impl DispatchContext<'_, '_, '_> {
     pub(crate) fn SelectionIsRange(&self) -> bool {
-        self.0.units.components.selection.as_ref()
+        self.0.units.SelectionEngine()
             .is_some_and(|selection| selection.IsRange(self))
     }
 }
@@ -664,7 +665,7 @@ impl ObservedDocument<'_> {
     fn FrameSelection(
         &self,
     ) -> Option<Rc<crate::editing_unit::frame_selection::PageFrameSelection>> {
-        let selection = self.units.editing.FrameSelection()?;
+        let selection = self.units.AttachedEditing().FrameSelection()?;
         Rc::ptr_eq(selection.DocumentOwner(), &self.targets.DocumentOwner()).then_some(selection)
     }
 }
@@ -679,11 +680,11 @@ impl ISelectionEngine for SelectionEngine {
     }
 
     fn Attach(&self, ctx: AttachedFrame<'_>) {
-        ctx.frame.units.editing.DidBindSelectionDocument();
+        ctx.frame.units.AttachedEditing().DidBindSelectionDocument();
     }
 
     fn IsRange(&self, turn: &DispatchContext<'_, '_, '_>) -> bool {
-        self.HasRange(turn.Document(), turn.0.units.editing.Selections())
+        self.HasRange(turn.Document(), &turn.0.units.selections)
     }
     fn CanStartSelection(&self, turn: &DispatchContext<'_, '_, '_>, node: u64) -> bool {
         let dispatcher = turn.0;
@@ -699,7 +700,7 @@ impl ISelectionEngine for SelectionEngine {
         let Some(target) = dispatcher.targets.ResolveTarget(node) else {
             return false;
         };
-        let (Some(selection), Some(focus)) = (&dispatcher.frame_selection, &dispatcher.focus_services) else {
+        let (Some(selection), Some(focus)) = (dispatcher.BoundSelection(), dispatcher.BoundFocus()) else {
             return false;
         };
         interaction_editing::CanStartSelectionForTarget(
@@ -713,14 +714,14 @@ impl ISelectionEngine for SelectionEngine {
         self.Controls().DidResetControlValue(
             turn.Document(),
             node,
-            turn.0.units.editing.Selections(),
+            &turn.0.units.selections,
         );
     }
     fn BindPointerSelection<'call, 'scope>(
         &'call self,
         ctx: PointerSelectionContext<'call, 'scope>,
     ) -> Option<PointerSelectionBinding<'call, 'scope>> {
-        ctx.0.dispatcher.frame_selection.as_ref()?;
+        ctx.0.dispatcher.BoundSelection()?;
         Some(PointerSelectionBinding {
             client: ctx.0,
             engine: self.Pointer(),
@@ -731,7 +732,7 @@ impl ISelectionEngine for SelectionEngine {
         turn: &DispatchContext<'_, '_, '_>,
         element: &crate::events::EventTargetRef,
     ) -> Result<(), &'static str> {
-        if turn.0.frame_selection.is_none() {
+        if turn.0.BoundSelection().is_none() {
             return Ok(());
         }
         crate::event_handling_unit::keyboard_event_manager::caps_lock::CapsLockStateMayHaveChanged(
@@ -764,7 +765,7 @@ impl ISelectionEngine for SelectionEngine {
     ) -> Option<layout::values::DOMSelection> {
         crate::embedder::editing::CurrentDOMSelectionForFocus(
             document,
-            frame.units.editing.Selections(),
+            &frame.units.selections,
         )
     }
     fn WithLayoutSelection(
@@ -874,7 +875,7 @@ impl ISelectionEngine for SelectionEngine {
         ctx: &ControlSelectionContext<'_>,
         range: TextControlSelectionSnapshot,
     ) -> bool {
-        let selection = ctx.units.editing.FrameSelection();
+        let selection = ctx.units.AttachedEditing().FrameSelection();
         let focused_selection = selection.as_deref().filter(|selection| {
             ctx.IsFocused() && Rc::ptr_eq(selection.DocumentOwner(), ctx.document)
         });
@@ -882,7 +883,7 @@ impl ISelectionEngine for SelectionEngine {
             &TextControlSelectionContext {
                 document: ctx.document,
                 id: ctx.node,
-                selections: ctx.units.editing.Selections(),
+                selections: &ctx.units.selections,
                 focused_selection,
                 client: ctx.units,
             },

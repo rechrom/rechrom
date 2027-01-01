@@ -74,7 +74,7 @@ impl IFocusEngine for FocusEngine {
         &'call self,
         turn: DispatchContext<'call, '_, '_>,
     ) -> Option<&'call dyn IInputFocus> {
-        turn.0.focus_services.as_ref()?;
+        turn.0.BoundFocus()?;
         Some(turn.0)
     }
     fn FocusedFrame(
@@ -85,12 +85,11 @@ impl IFocusEngine for FocusEngine {
         self.FocusedFrameInWidget(root, main_frame_fallback)
     }
     fn ActiveElement(&self, frame: &Interaction<'_>) -> Option<u64> {
-        frame.units.focus.Navigation()?.ActiveElementNode()
+        frame.units.Navigation()?.ActiveElementNode()
     }
     fn DocumentHasFocus(&self, frame: &Interaction<'_>, active: bool, focused: bool) -> bool {
         frame
             .units
-            .focus
             .Navigation()
             .is_some_and(|owner| owner.DocumentHasFocus(active, focused))
     }

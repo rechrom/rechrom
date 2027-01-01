@@ -9,25 +9,6 @@ use crate::mutation::{InteractionBinding, InteractionMutation, TurnScope};
 use crate::native_interaction::InteractionError;
 use std::rc::Rc;
 
-/// Shared Document, Window and lifecycle code reaches the installed units
-/// through these entries. Keep one immutable table for all frames. The
-/// frame and listener turn are borrowed at the call, never stored here.
-pub(crate) struct FrameOperations {
-    bind: fn(&Interaction<'_>, InteractionBinding) -> bool,
-    pub(crate) apply: fn(
-        &Interaction<'_>,
-        InteractionMutation<'_>,
-        TurnScope<'_>,
-    ) -> Result<InteractionResult, InteractionError>,
-}
-
-impl FrameOperations {
-    pub(crate) const CORE: Self = Self {
-        bind: |frame, binding| frame.BindService(binding),
-        apply: |frame, mutation, turn| frame.DispatchMutation(mutation, turn),
-    };
-}
-
 impl<'listener> Interaction<'listener> {
     /// HTMLFormElement submissions this frame prepared that wait for the
     /// lifecycle (`InteractionEngine::CompleteFormSubmissions`).
@@ -67,7 +48,7 @@ impl<'listener> Interaction<'listener> {
     /// the Document's one-shot clear_focused_element_timer_ on its
     /// kInternalUserInteraction task runner, unless it is already active.
     pub(crate) fn ClearFocusedElementIfNeeded(&self) {
-        let focus = &self.units.focus;
+        let Some(focus) = self.units.Focus() else { return };
         if focus.clear_focused_element_timer.get().is_some() {
             return;
         }
@@ -94,7 +75,7 @@ impl<'listener> Interaction<'listener> {
     /// focused element is still not focusable (Element::blur, the same entry
     /// as script's blur(), in this task's ScriptState).
     pub(crate) fn ClearFocusedElementTimerFired(&self, document: &InteractionDocument) {
-        let focus = &self.units.focus;
+        let Some(focus) = self.units.Focus() else { return };
         focus.clear_focused_element_timer.set(None);
         let Some(document_focus) = focus.DocumentFocus() else {
             return;
@@ -117,8 +98,10 @@ impl<'listener> Interaction<'listener> {
     /// `InteractionEngine::DidBindDocument`. A Page frame never calls this;
     /// its engine fans the bind out.
     pub fn BindDocumentInputLifecycle(&self, document: &InteractionDocument) {
-        self.units.editing.DidBindEditorDocument();
-        self.units.editing.DidBindSelectionDocument();
+        if let Some(editing) = self.units.Editing() {
+            editing.DidBindEditorDocument();
+            editing.DidBindSelectionDocument();
+        }
         self.ClearEventHandler();
         self.ClearRetainedWheelTarget();
         self.DidBindDocumentFocus();
@@ -132,7 +115,9 @@ impl<'listener> Interaction<'listener> {
     /// active-interval timers (event_handler.cc:328-330).
     pub(crate) fn ClearEventHandler(&self) {
         self.ClearEventHandlerState();
-        self.units.event_handling.StopTimers();
+        if let Some(input) = self.units.Input() {
+            input.StopTimers();
+        }
     }
 
     /// The input door: one outside input of this frame (see
@@ -140,55 +125,45 @@ impl<'listener> Interaction<'listener> {
     /// synchronously in this scope's listener turn. Outputs leave through the
     /// frame's emitter before this returns; the result is the input's
     /// dispatch result (default for a state change).
-    #[inline]
     pub fn Apply(
         &self,
         mutation: InteractionMutation<'_>,
         turn: TurnScope<'_>,
     ) -> Result<InteractionResult, InteractionError> {
-        (self.units.operations.apply)(self, mutation, turn)
-    }
-
-    pub(crate) fn DispatchMutation<'frame>(
-        &self,
-        mutation: InteractionMutation<'_>,
-        turn: TurnScope<'frame>,
-    ) -> Result<InteractionResult, InteractionError> {
-        // Dispatch never starts inside a borrowed FrameView (Blink's
-        // EventDispatchForbiddenScope around view reads).
+        // EventDispatchForbiddenScope covers FrameView reads. Enter the
+        // caller's script scope once, including for tasks fired in this turn.
         crate::frame_host::AssertNoFrameViewOpen("Interaction::Apply");
         let TurnScope {
             document,
             fragments,
             script,
         } = turn;
-        // A turn lending a script runtime runs its listeners in it (the
-        // frame's Window listeners enter each listener's own ScriptState).
-        if let Some(script) = script {
-            let scoped = self.WithScriptInvocation(script);
-            return scoped.DispatchMutation(
-                mutation,
-                TurnScope {
-                    document,
-                    fragments,
-                    script: None,
-                },
-            );
+        match script {
+            Some(invocation) => self
+                .WithScriptInvocation(invocation)
+                .DispatchMutation(mutation, document, fragments),
+            None => self.DispatchMutation(mutation, document, fragments),
         }
-        let done = |()| InteractionResult::default();
-        let engines = &self.units.components;
+    }
+
+    fn DispatchMutation(
+        &self,
+        mutation: InteractionMutation<'_>,
+        document: &InteractionDocument,
+        fragments: Option<layout::result::PaintFragmentCursor<'_>>,
+    ) -> Result<InteractionResult, InteractionError> {
+        let engines = &self.units;
         match mutation {
             InteractionMutation::SignalCloseWatchers => {
-                if let Some(actions) = &engines.default_actions {
+                if let Some(actions) = engines.DefaultActionsEngine() {
                     actions.CloseWatchers(self, document);
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::Input { input, packet } => {
                 // Host focus is a Document transaction, independent of the
                 // widget's input packet, hit test and EventHandler binding.
                 if let InputEvent::Focus(event) = input {
-                    return Ok(engines.focus.as_ref().map_or_else(
+                    return Ok(engines.FocusEngine().map_or_else(
                         InteractionResult::default,
                         |focus| focus.Targeted(self, document, event),
                     ));
@@ -196,62 +171,49 @@ impl<'listener> Interaction<'listener> {
                 fragments.ok_or_else(|| {
                     InteractionError::SourceInput("input needs the frame's fragments".into())
                 })?;
-                match input {
-                    InputEvent::Composition(_) | InputEvent::TextInput(_) => match &engines.editing
-                    {
-                        Some(editor) => editor.Input(self, document, input),
-                        None => Ok(InteractionResult::default()),
-                    },
-                    _ => match &engines.handling {
+                return match input {
+                    InputEvent::Composition(_) | InputEvent::TextInput(_) => {
+                        match engines.EditingEngine() {
+                            Some(editor) => editor.Input(self, document, input),
+                            None => Ok(InteractionResult::default()),
+                        }
+                    }
+                    _ => match engines.EventHandlingEngine() {
                         Some(handler) => handler.Input(self, document, input, packet),
                         None => Ok(InteractionResult::default()),
                     },
-                }
+                };
             }
             InteractionMutation::RecomputeMouseHoverState => {
-                let Some(handling) = &engines.handling else {
+                let Some(handling) = engines.EventHandlingEngine() else {
                     return Ok(InteractionResult::default());
                 };
                 fragments.ok_or_else(|| {
                     InteractionError::SourceInput("hover needs the frame's fragments".into())
                 })?;
-                handling.Hover(self, document).map(done)
+                handling.Hover(self, document)?;
             }
-            InteractionMutation::EventHandlerTimer(task) => {
-                if let Some(handler) = &engines.handling {
-                    handler.Timer(self, task)?;
-                }
-                Ok(InteractionResult::default())
-            }
-            InteractionMutation::ScrollbarTimer(task) => {
-                if let Some(scroll) = &engines.scrolling {
-                    scroll.Timer(self, task)?;
-                }
-                Ok(InteractionResult::default())
-            }
+            InteractionMutation::EventHandlerTimer(task) => self.FireEventHandlerTimer(task)?,
+            InteractionMutation::ScrollbarTimer(task) => self.FireScrollbarTimer(task)?,
             InteractionMutation::PopupTask(task) => {
-                if let Some(actions) = &engines.default_actions {
+                if let Some(actions) = engines.DefaultActionsEngine() {
                     actions.PopupTask(self, document, task)?;
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::SelectionHandle(edit) => {
-                if let Some(selection) = &engines.selection {
+                if let Some(selection) = engines.SelectionEngine() {
                     selection.MoveHandle(self, edit);
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::SelectionAutoscroll(now) => {
-                if let Some(selection) = &engines.selection {
+                if let Some(selection) = engines.SelectionEngine() {
                     selection.AnimateAutoscroll(self, document, now)?;
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::DirectoryFilesChosen { node, files } => {
-                if let Some(engine) = &engines.default_actions {
+                if let Some(engine) = engines.DefaultActionsEngine() {
                     engine.DirectoryFilesChosen(self, document, node, files);
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::FilesChosen {
                 input,
@@ -259,7 +221,7 @@ impl<'listener> Interaction<'listener> {
                 reader,
                 connected_chooser,
             } => {
-                if let Some(engine) = &engines.default_actions {
+                if let Some(engine) = engines.DefaultActionsEngine() {
                     engine.FilesChosen(
                         self,
                         document,
@@ -269,163 +231,155 @@ impl<'listener> Interaction<'listener> {
                         connected_chooser,
                     );
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::ColorChooserReply { input, reply } => {
-                if let Some(engine) = &engines.default_actions {
+                if let Some(engine) = engines.DefaultActionsEngine() {
                     engine.ColorChooserReply(self, document, input, reply);
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::DragTarget {
                 event,
                 action,
                 result,
             } => {
-                if let Some(handling) = &engines.handling {
+                if let Some(handling) = engines.EventHandlingEngine() {
                     result.set(handling.DragTarget(self, document, event, action)?);
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::DragSourceEnded { event, operation } => {
-                if let Some(handling) = &engines.handling {
+                if let Some(handling) = engines.EventHandlingEngine() {
                     handling.DragSourceEnded(self, document, event, operation)?;
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::SetPageActive(active) => {
-                if let Some(engine) = &engines.focus {
+                if let Some(engine) = engines.FocusEngine() {
                     engine.SetPageActive(self, document, active);
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::NotifyHistoryUserActivation(now) => {
                 self.NotifyHistoryUserActivationForFrame(document, now);
-                Ok(InteractionResult::default())
             }
             InteractionMutation::ConsumeHistoryUserActivation => {
                 self.ConsumeHistoryUserActivation();
-                Ok(InteractionResult::default())
             }
             InteractionMutation::ConsumeHistoryUserActivationForFrame => {
                 self.ConsumeHistoryUserActivationForFrame();
-                Ok(InteractionResult::default())
             }
             InteractionMutation::CaptureMouseEventsToWidget(capture) => {
-                if let Some(handling) = &engines.handling {
+                if let Some(handling) = engines.EventHandlingEngine() {
                     handling.CaptureMouse(self, capture);
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::RemoveFocusedElementOfSubtree {
                 node,
                 among_children_only,
             } => {
-                if let Some(engine) = &engines.focus {
+                if let Some(engine) = engines.FocusEngine() {
                     engine.RemoveSubtree(self, document, node, among_children_only);
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::FlushAutofocusCandidates => {
-                if let Some(engine) = &engines.focus {
+                if let Some(engine) = engines.FocusEngine() {
                     engine.FlushAutofocus(self, document);
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::RefreshSelectTextStyleAndContent(select) => {
-                if let Some(engine) = &engines.default_actions {
+                if let Some(engine) = engines.DefaultActionsEngine() {
                     engine.RefreshSelect(self, document, select);
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::SelectFinishedParsingChildren(select) => {
-                if let Some(engine) = &engines.default_actions {
+                if let Some(engine) = engines.DefaultActionsEngine() {
                     engine.FinishSelect(self, document, select);
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::UpdateSelectPopup { previous, result } => {
-                if let Some(engine) = &engines.default_actions {
+                if let Some(engine) = engines.DefaultActionsEngine() {
                     result.set(engine.UpdateSelectPopup(self, document, previous));
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::PopupMenuDidClose { select, close } => {
-                if let Some(engine) = &engines.default_actions {
+                if let Some(engine) = engines.DefaultActionsEngine() {
                     engine.CloseMenu(self, document, select, close);
                 }
-                Ok(InteractionResult::default())
             }
             InteractionMutation::NativeScrollbarActivities(activities) => {
-                if let Some(scroll) = &engines.scrolling {
+                if let Some(scroll) = engines.ScrollingEngine() {
                     scroll.Activities(self, activities)?;
                 }
-                Ok(InteractionResult::default())
             }
-            InteractionMutation::RunTask(handle) => {
-                // The task runner fired a cancellable task: run its body
-                // once; a cancelled or already-run handle runs nothing
-                // (post_cancellable_task.h TaskHandle).
-                let Some(task) = self.units.tasks.Take(handle) else {
-                    // A TaskRunnerTimer of the frame's EventHandler (hover,
-                    // cursor update, active interval) or its
-                    // LayoutShiftTracker posted the task.
-                    if let Some(task) = self.units.event_handling.TakeTimerTask(handle) {
-                        return self.DispatchMutation(
-                            InteractionMutation::EventHandlerTimer(&task),
-                            TurnScope::Document(document),
-                        );
+            InteractionMutation::RunTask(handle) => self.RunFrameTask(document, handle)?,
+        }
+        Ok(InteractionResult::default())
+    }
+
+    fn FireEventHandlerTimer(
+        &self,
+        task: &crate::mutation::EventHandlerTimerTask,
+    ) -> Result<(), InteractionError> {
+        if let Some(handler) = self.units.EventHandlingEngine() {
+            handler.Timer(self, task)?;
+        }
+        Ok(())
+    }
+
+    fn FireScrollbarTimer(
+        &self,
+        task: crate::mutation::ScrollbarTimerTask,
+    ) -> Result<(), InteractionError> {
+        if let Some(scroll) = self.units.ScrollingEngine() {
+            scroll.Timer(self, task)?;
+        }
+        Ok(())
+    }
+
+    fn RunFrameTask(
+        &self,
+        document: &InteractionDocument,
+        handle: crate::frame_host::FrameTaskHandle,
+    ) -> Result<(), InteractionError> {
+        use crate::frame_host::FrameTask;
+
+        // Take the body before calling out. Reentry cannot run the same
+        // cancellable task twice (post_cancellable_task.h TaskHandle).
+        match self.units.tasks.Take(handle) {
+            Some(FrameTask::EventHandlerTimer(task)) => self.FireEventHandlerTimer(&task)?,
+            Some(FrameTask::ScrollbarTimer(task)) => self.FireScrollbarTimer(task)?,
+            Some(FrameTask::ClearFocusedElementTimer) => {
+                if let Some(focus) = self.units.FocusEngine() {
+                    focus.ClearTimer(self, document);
+                }
+            }
+            Some(FrameTask::Search { document: owner, target }) => {
+                if owner.ptr_eq(&Rc::downgrade(document)) {
+                    if let Some(actions) = self.units.DefaultActionsEngine() {
+                        actions.Search(self, document, target);
                     }
-                    // Default actions share a document scheduler for popup
-                    // events and UA spin timers. The owner consumes the handle.
-                    if let Some(actions) = &engines.default_actions {
-                        actions.RunScheduledAction(self, document, handle)?;
-                    }
-                    return Ok(InteractionResult::default());
-                };
-                match task {
-                    crate::frame_host::FrameTask::EventHandlerTimer(task) => self.DispatchMutation(
-                        InteractionMutation::EventHandlerTimer(&task),
-                        TurnScope::Document(document),
-                    ),
-                    crate::frame_host::FrameTask::ScrollbarTimer(task) => self.DispatchMutation(
-                        InteractionMutation::ScrollbarTimer(task),
-                        TurnScope::Document(document),
-                    ),
-                    crate::frame_host::FrameTask::ClearFocusedElementTimer => {
-                        if let Some(engine) = &engines.focus {
-                            engine.ClearTimer(self, document);
-                        }
-                        Ok(InteractionResult::default())
-                    }
-                    crate::frame_host::FrameTask::Search {
-                        document: owner,
-                        target,
-                    } => {
-                        if owner.ptr_eq(&Rc::downgrade(document)) {
-                            if let Some(actions) = &engines.default_actions {
-                                actions.Search(self, document, target);
-                            }
-                        }
-                        Ok(InteractionResult::default())
-                    }
-                    crate::frame_host::FrameTask::Closure(task) => {
-                        task();
-                        Ok(InteractionResult::default())
-                    }
+                }
+            }
+            Some(FrameTask::Closure(task)) => task(),
+            None => {
+                // EventHandler and the document's popup and spin timers
+                // retain their own bodies under the same scheduler's handles.
+                let task = self
+                    .units
+                    .interaction
+                    .as_ref()
+                    .and_then(|input| input.TakeTimerTask(handle));
+                if let Some(task) = task {
+                    self.FireEventHandlerTimer(&task)?;
+                } else if let Some(actions) = self.units.DefaultActionsEngine() {
+                    actions.RunScheduledAction(self, document, handle)?;
                 }
             }
         }
+        Ok(())
     }
 
     /// The construction door: one service the Page's LocalFrame,
     /// LocalFrameView or LocalDOMWindow hands this frame when it is created
     /// (see [`InteractionBinding`]). Answers whether the binding took.
     pub fn Bind(&self, binding: InteractionBinding) -> bool {
-        (self.units.operations.bind)(self, binding)
-    }
-
-    fn BindService(&self, binding: InteractionBinding) -> bool {
         match binding {
             InteractionBinding::ValidationPatternEngine(patterns) => {
                 self.units.default_actions.SetValidationPatternEngine(patterns)
@@ -445,7 +399,7 @@ impl<'listener> Interaction<'listener> {
             }
             InteractionBinding::WindowListeners(listeners) => self.SetWindowListeners(listeners),
             InteractionBinding::KillRing(ring) => {
-                if let Some(editor) = &self.units.components.editing {
+                if let Some(editor) = self.units.EditingEngine() {
                     editor.SetKillRing(self, ring);
                 }
             }
@@ -464,12 +418,7 @@ impl<'listener> Interaction<'listener> {
         document: &InteractionDocument,
         packet: Option<BorrowedInputPacket<'_>>,
     ) -> Result<InteractionResult, InteractionError> {
-        let source = self.units.event_handling.Source().ok_or_else(|| {
-            InteractionError::SourceInput("EventHandler frame embedding is not bound".into())
-        })?;
-        if !Rc::ptr_eq(document, &source.document) {
-            return Err(InteractionError::DetachedFrame);
-        }
+        let source = self.WidgetSource(document)?;
         let immediate;
         let packet = match packet {
             Some(packet) => packet,
@@ -479,12 +428,8 @@ impl<'listener> Interaction<'listener> {
                 immediate.Borrow()
             }
         };
-        let _handling = self
-            .units
-            .event_handling
-            .source_input
-            .pointer_frame
-            .EnterHandlingInputEvent();
+        let _handling = source.Input()
+            .source_input.pointer_frame.EnterHandlingInputEvent();
         let listeners = self.listeners.borrow().clone();
         crate::event_handling_unit::event_handler_binding::DispatchPageInput(
             engine,
@@ -500,12 +445,7 @@ impl<'listener> Interaction<'listener> {
         document: &InteractionDocument,
         hover: &dyn interaction_event_handling::IHoverEngine,
     ) -> Result<(), InteractionError> {
-        let source = self.units.event_handling.Source().ok_or_else(|| {
-            InteractionError::SourceInput("EventHandler frame embedding is not bound".into())
-        })?;
-        if !Rc::ptr_eq(document, &source.document) {
-            return Err(InteractionError::DetachedFrame);
-        }
+        let source = self.WidgetSource(document)?;
         crate::event_handling_unit::event_handler_binding::RecomputePageMouseHoverState(
             source,
             hover,
@@ -521,7 +461,9 @@ impl<'listener> Interaction<'listener> {
         document: &InteractionDocument,
         now: interaction_input::base::time::time::TimeTicks,
     ) -> Result<(), String> {
-        if !self.units.event_handling.AutoscrollServices().is_some_and(|owner| owner.NeedsAnimation()) {
+        if !self.units.Input()
+            .and_then(|input| input.AutoscrollServices())
+            .is_some_and(|owner| owner.NeedsAnimation()) {
             return Ok(());
         }
         let source = self
@@ -540,7 +482,7 @@ impl<'listener> Interaction<'listener> {
         task: &crate::core::input::event_handler::EventHandlerTimerTask,
         hover: &dyn interaction_event_handling::IHoverEngine,
     ) -> Result<(), InteractionError> {
-        let source = self.units.event_handling.Source().ok_or_else(|| {
+        let source = self.units.Input().and_then(|input| input.Source()).ok_or_else(|| {
             InteractionError::SourceInput("EventHandler frame embedding is not bound".into())
         })?;
         let listeners = self.listeners.borrow().clone();
@@ -552,7 +494,7 @@ impl<'listener> Interaction<'listener> {
         &self,
         document: &InteractionDocument,
     ) -> Result<Rc<PageEventHandlerSource>, InteractionError> {
-        let source = self.units.event_handling.Source().ok_or_else(|| {
+        let source = self.units.Input().and_then(|input| input.Source()).ok_or_else(|| {
             InteractionError::SourceInput("EventHandler frame embedding is not bound".into())
         })?;
         if !Rc::ptr_eq(document, &source.document) {

@@ -310,11 +310,11 @@ pub mod timing {
         PageScaleSettings, ViewportFacts, WebViewZoom,
     };
     pub use interaction_default::core::layout::layout_shift_tracker::LayoutShiftInputTracker;
-    pub use interaction_default::core::timing::event_timing::NavigationEventTiming;
-    pub use interaction_default::core::timing::widget_presentation_timing::{
+    pub use interaction_event_timing::event_timing::NavigationEventTiming;
+    pub use interaction_event_timing::widget_presentation_timing::{
         PresentationTimeCallback, WidgetPresentationTiming,
     };
-    pub use interaction_default::core::timing::window_performance::{
+    pub use interaction_event_timing::window_performance::{
         PresentationTimeRequest, PresentationTimingDetails,
     };
 }
@@ -324,3 +324,4 @@ pub use interaction_scrolling::core::frame::local_frame_scroll::TimeTicks as Int
 
 /// Per-Page interaction engines and their borrowed frame context.
 pub use crate::engine::components;
+pub use crate::event_dispatch_unit::{DocumentDefaultActions, DocumentEventEngine, DocumentEventRegistration, DocumentEvents};

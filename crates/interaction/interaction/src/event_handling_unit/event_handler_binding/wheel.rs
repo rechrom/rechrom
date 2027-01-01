@@ -35,10 +35,8 @@ pub(crate) fn DispatchWheel(
     if let Some(target) = wheel.target_node_id {
         return Err(InteractionError::TargetedRawInput(target));
     }
-    let source = frame
-        .units
-        .event_handling
-        .Source()
+    let source = frame.units.Input()
+        .and_then(|input| input.Source())
         .ok_or(InteractionError::DetachedFrame)?;
     if !Rc::ptr_eq(&source.document, document) {
         return Err(InteractionError::DetachedFrame);
@@ -53,12 +51,7 @@ pub(crate) fn DispatchWheel(
             .ok_or(InteractionError::DetachedFrame)?
     };
     let widget = WidgetInputView::new(frame.FrameHost().ok_or(InteractionError::DetachedFrame)?);
-    let _handling = frame
-        .units
-        .event_handling
-        .source_input
-        .pointer_frame
-        .EnterHandlingInputEvent();
+    let _handling = source.Input().source_input.pointer_frame.EnterHandlingInputEvent();
     // Queued input keeps the canonical widget event. An immediate wheel
     // already has the right host type and needs no temporary packet.
     let mut event = match packet {
@@ -76,9 +69,7 @@ pub(crate) fn DispatchWheel(
     event.event_action = WebMouseWheelEvent::GetPlatformSpecificDefaultEventAction(
         &event,
         widget_source
-            .interaction
-            .units
-            .event_handling
+            .Input()
             .Page()
             .preferences
             .scroll
@@ -138,12 +129,7 @@ impl WheelTurn<'_, '_> {
         let stage = source
             .interaction
             .WithOptionalScopedListeners(self.frame.listeners.borrow().clone());
-        let _handling = stage
-            .units
-            .event_handling
-            .source_input
-            .pointer_frame
-            .EnterHandlingInputEvent();
+        let _handling = source.Input().source_input.pointer_frame.EnterHandlingInputEvent();
         let _state = stage.ExitGuard();
         let dispatcher = stage.DispatcherForInput(
             &source.document,

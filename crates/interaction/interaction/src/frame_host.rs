@@ -71,10 +71,10 @@ pub trait ChromeClient {
 /// and `InteractionMutation::RunTask` runs it.
 pub enum FrameTask {
     /// EventHandler::HoverTimerFired / CursorUpdateTimerFired /
-    /// ActiveIntervalTimerFired (back as `InteractionMutation::EventHandlerTimer`).
+    /// ActiveIntervalTimerFired on the installed EventHandler.
     EventHandlerTimer(crate::event_handling_unit::event_handler_services::EventHandlerTimerTask),
-    /// Scrollbar autoscroll, Mac animation and overlay-fade timers (back as
-    /// `InteractionMutation::ScrollbarTimer`).
+    /// Scrollbar autoscroll, Mac animation and overlay-fade timers on the
+    /// frame's scrolling engine.
     ScrollbarTimer(crate::mutation::ScrollbarTimerTask),
     /// Document::ClearFocusedElementTimerFired (document.cc:3216-3221), the
     /// one-shot clear_focused_element_timer_ Document::

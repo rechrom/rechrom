@@ -250,7 +250,7 @@ pub enum InteractionBinding {
 
     /// LocalDOMWindow::performance_ (local_dom_window.h), the event-timing
     /// owner EventTiming reports to (core/timing/event_timing.cc).
-    WindowPerformance(Rc<interaction_default::core::timing::window_performance::WindowPerformance>),
+    WindowPerformance(Rc<dyn crate::performance::IEventTimingEngine>),
     /// The EventTarget listener-map owner (EventTarget::GetEventListeners,
     /// event_target.cc) boundary dispatch re-queries after listener changes.
     EventListenerInterest(Option<EventListenerInterestRef>),

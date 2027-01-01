@@ -267,6 +267,7 @@ members = [
     "crates/interaction/interaction_input",
     "crates/interaction/interaction_gesture_detection",
     "crates/interaction/interaction_event_dispatch",
+    "crates/interaction/interaction_event_timing",
     "crates/interaction/editing/commands/clipboard_commands",
     "crates/interaction/editing/commands/editor_commands",
     "crates/interaction/editing/commands/block_formatting",

@@ -25,8 +25,7 @@ pub use frame_editing_positions::DetachedEditingPositions;
 
 impl crate::frame::FrameUnits {
     pub(crate) fn Editor(&self) -> &Rc<PageEditingOwners> {
-        self.editing
-            .Editor(|| self.event_handling.Page().preferences)
+        self.AttachedEditing().Editor(|| self.InputPreferences())
     }
 }
 
@@ -38,10 +37,7 @@ impl<'a> crate::frame::Interaction<'a> {
         &self,
     ) -> Rc<dyn interaction_hit_testing::resident::editing_positions::ResidentEditingPositionQueries>
     {
-        self.units
-            .components
-            .hit_testing
-            .as_ref()
+        self.units.HitTestingEngine()
             .and_then(|hit| hit.EditingPositions(self))
             .unwrap_or_else(|| Rc::new(frame_editing_positions::DetachedEditingPositions))
     }

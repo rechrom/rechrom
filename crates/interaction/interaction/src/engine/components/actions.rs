@@ -31,6 +31,12 @@ impl<'call, 'listener, 'frame> NodeActionContext<'call, 'listener, 'frame> {
     pub fn Document(&self) -> &InteractionDocument {
         self.turn.Document()
     }
+    /// An element-specific override can explicitly delegate to Node.
+    pub fn DocumentDefaultEventHandler(&self, node: &EventTargetRef, event: &EventRef) {
+        if let Some(id) = crate::event_dispatch_unit::dom_event::HostTargetId(node) {
+            self.turn.0.RunDocumentDefault(id, event);
+        }
+    }
     // Only the built-in actions need the native host and its activation state.
     fn Native(&self) -> &interaction_default::default_actions_unit::DefaultActions<'frame> {
         self.native.get_or_init(|| {
@@ -143,11 +149,12 @@ pub trait IDefaultActionEngine: 'static {
     }
     fn DefaultEventHandler(
         &self,
-        _ctx: &NodeActionContext<'_, '_, '_>,
-        _node: &EventTargetRef,
-        _event: &EventRef,
+        ctx: &NodeActionContext<'_, '_, '_>,
+        node: &EventTargetRef,
+        event: &EventRef,
         _invocation: Option<&dyn ScriptInvocation>,
     ) {
+        ctx.DocumentDefaultEventHandler(node, event);
     }
     fn DispatchInputFocusIn(
         &self,

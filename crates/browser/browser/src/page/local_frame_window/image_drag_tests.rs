@@ -67,6 +67,7 @@ fn resource_drag_uses_the_live_image_without_retaining_page_raster() {
                 engine,
             ))),
             Some(crate::InteractionModule::default()),
+            None,
         );
         let mut config = PageConfig::new(&context, 64., 64., rendering);
         config.allocator = Some(allocator);

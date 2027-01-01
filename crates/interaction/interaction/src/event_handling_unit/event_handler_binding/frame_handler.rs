@@ -58,7 +58,7 @@ impl IFrameEventHandler for FrameEventHandler {
     ) -> Result<FrameHandlerBinding, RequiredEventHandlerPort> {
         let source = input.source;
         let units = &source.interaction.units;
-        let handling = &units.event_handling;
+        let handling = source.Input();
         let owners = &handling.source_input;
         let identity = &owners.pointer_frame.identity;
         let managers = self.managers.get_or_init(|| {
