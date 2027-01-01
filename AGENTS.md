@@ -970,8 +970,15 @@ internal.
   engine prepares the next column and lends its layout inputs to the
   positioning pass. The optional `LayoutOptions.paged` owns Measure,
   Layout and extra page creation through one `IPagedLayoutEngine`.
-  There is no built-in print root. Table sections can repeat in columns
-  without one. Both Table and positioning borrow the document's
+  The default registry assembled from `LayoutOptions::default()` installs
+  `PagedLayoutEngine` with a `PageAreaEngine`. A bare registry omits it.
+  LayoutEngine's `FragmentainerPass` holds the input break for one page
+  or column sequence. Only `Advance` accepts the candidate continuation.
+  Paged layout chooses when to retry a page name. Multicol chooses when
+  to retry a line for balancing. The first accepted page area sizes the
+  initial containing block for positioning.
+  Table sections can repeat in columns without pagination.
+  Both Table and positioning borrow the document's
   `LayoutOptions.repeater` through BlockNode. The default service in
   `fragment_repeater` uses ordinary layout for the first occurrence,
   then owns repeated copies and their break tokens. An omitted service

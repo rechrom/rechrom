@@ -1468,6 +1468,13 @@ updates fragment sequences once the count is known.
 Omitting the service leaves ordinary tables available. Repetition then
 reports `UnsupportedLayout`.
 
+LayoutEngine supplies [`FragmentainerPass`](layout_base/src/layout_engine/fragmentation.rs)
+to both page and column parents through `layout::registry`. It borrows
+the selected content algorithm for one sequence. Calling `Layout` again
+reuses the incoming break and replaces the trial result. `Advance`
+accepts its continuation and returns whether more content remains.
+Each nested context and each trial column line starts its own pass.
+
 The host selects an `IPagedLayoutEngine` through `LayoutOptions.paged`.
 The default `PagedLayoutEngine::new(Box::new(PageAreaEngine))` owns its
 page area algorithm. Both implement `Measure` and `Layout`. A printed
@@ -1497,7 +1504,10 @@ pixels independently of the screen scale. The
 uses the page name, index and root direction. When the content selects a
 different name, the root can repeat the page from its incoming break token.
 The [first page area](../../docs/logs/architecture/layout-print-viewport.md)
-determines the document's viewport units and root client dimensions.
+determines the document's viewport units, root client dimensions and
+positioning containing block. Its size is the accepted area's physical
+size, even when a custom child adjusts it. In-flow page containers
+have physical origin (0, 0) in every writing direction.
 The default sheet determines media features and viewport lengths in page styles.
 [Page margin boxes](../../docs/logs/architecture/layout-margin-boxes.md)
 can add generated text along all sixteen physical edges and corners.
@@ -1549,6 +1559,10 @@ line with positioned descendants. It reports additional columns, space
 shortage and break quality through `ColumnBalancing`. With `None`, it
 processes actual fragmented descendants before a spanner. The final
 `Run` takes place after sizing, before scroll-marker handling.
+After ordinary candidates, the positioning service visits top-layer
+children in order. `BoxFragmentBuilder::NextTopLayerCandidate` reads
+the next sibling after layout of the current child. The missing-service
+check uses the same traversal.
 
 An omitted service allows
 in-flow layout and reports `UnsupportedLayout` on pending positioning work.

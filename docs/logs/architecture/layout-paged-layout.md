@@ -29,6 +29,7 @@ when that call returns.
 |---|---|---|
 | Host selection | layout/src/lib.rs | LayoutOptions.paged supplies one IPagedLayoutEngine shared through the registry. The default host installs PagedLayoutEngine. A bare registry omits it. |
 | Shared contracts | layout_base/src/internal/layout_algorithm_set.rs | BlockLayoutParams and BlockMeasureParams are borrowed for one call. EmptyPageParams lends the positioning algorithm and receives page-count requests. |
+| Breaks and retries | layout_base/src/layout_engine/fragmentation.rs | FragmentainerPass borrows one child for a sequence and keeps each trial separate from its incoming break. Multicol uses the same mechanism. |
 | Root dispatch | layout_base/src/internal/block_node/layout_algo_block_block_node.rs | Selects the registered root and attributes root tracing. An absent paged algorithm reports UnsupportedLayout on paginated layout. |
 | Parent package | paged/paged_layout/src/lib.rs and algorithm.rs | Owns one boxed page area algorithm. Coordinates the sequence, the two wrappers per page, continuation tokens and positioning. |
 | Child package | paged/page_area/src/lib.rs | Measures anonymous block content and uses block_flow to lay out one page area. |
@@ -43,6 +44,34 @@ block caches the result of its single page box. Content resumes from the
 area's own break token. Positions within a printed page start at the page
 container. Offsets of additional containers created by positioning are
 used for the stitched document.
+
+## Fragmentation and positioning
+
+The document LayoutEngine owns the algorithm set. A
+[FragmentainerPass](../../../crates/layout/layout_base/src/layout_engine/fragmentation.rs)
+lives on the stack for one sequence. It borrows the selected child, supplies
+its incoming block break token and validates the status and box type before
+recording the next break. A second call to `Layout` replaces that candidate.
+Only `Advance` moves to the next fragmentainer. A column can break before a
+spanner without consuming height. The page progress check applies only to
+accepted pages.
+
+`PagedLayoutEngine` implements `Measure`, `Layout` and `EmptyPage`. The parent
+matches page styles and gives the child an anonymous page constraint space
+in the document's writing direction. The child lays out one page area.
+A changed page name permits one retry at the same break. Counters advance
+after that decision. An extra page takes its template and token from the
+preceding area and borrows positioning's simplified algorithm for the call.
+The count pass reuses completed border boxes and skips the area algorithm.
+
+The root uses the first accepted area's physical size for the initial
+containing block. It converts the physical origin (0, 0) of each in-flow
+sheet into the corresponding logical offset using that size. The default
+sheet stays available to page style resolution. This distinction matters
+for right and bottom insets, percentages, backdrops and reversed axes.
+The positioning service drains ordinary candidates first. The builder
+finds each top-layer child after its predecessor has completed layout.
+When positioning is omitted the same traversal detects pending work.
 
 ## Scope
 
@@ -66,7 +95,49 @@ Revision `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` under
 - `layout/block_node.cc:1241-1250` and `layout/pagination_state.cc:22-40` store and own detached page boxes.
 - `layout/paginated_root_layout_algorithm.cc:29-162,165-190,200-292` describes the sequence and extra pages. Its header at lines 120-122 marks intrinsic sizing unreachable.
 - `layout/page_container_layout_algorithm.cc:279-308` and `layout/page_border_box_layout_algorithm.cc:24-103` build the wrappers and page area.
-- `layout/out_of_flow_layout_part.cc:2867-2920` creates and places extra fragmentainers.
+- `layout/pagination_utils.cc:208-243` and `layout/layout_view.cc:874-909` describe the initial containing block.
+- `layout/out_of_flow_layout_part.cc:531-576,615-687,2867-2920` uses the containing block, visits top-layer children and can create additional fragmentainers.
+- `layout/column_layout_algorithm.cc:913-968,995-1067,1622-1697` passes separate tokens for each balancing attempt and its continuation.
+
+## Fragmentainer execution checks
+
+The page tests exercise the public Page entry. The selected page-area
+algorithm reduces a proposed width of 100 CSS pixels to 93. In page
+coordinates the fixed cover spans (10, 5, 93, 50) and the bottom-right
+badge occupies (91, 47, 8, 5). The decoration test checks both the sheet
+origin and the page-area origin in RTL and vertical-rl.
+
+An external Page host observed the incoming and outgoing token identities
+on a document flowing from Cover to chapter. It saw the following attempts
+in the final layout. The numbers label identities within that pass.
+
+| Page | Area width × height | Input | Candidate | Consumed CSS px | Decision |
+|---|---|---|---|---:|---|
+| 1 | 120 × 60 | start | A | 60 | retry as Cover |
+| 1 | 80 × 40 | start | B | 40 | accept |
+| 2 | 80 × 40 | B | C | 80 | accept |
+| 3 | 80 × 40 | C | D | 120 | retry as chapter |
+| 3 | 114 × 50 | C | E | 130 | accept |
+| 4 | 102 × 60 | E | end | — | finish |
+
+The print viewport change caused two layout passes of six attempts each.
+A subsequent clean update called no content algorithm. The host used
+the page counter in a margin and released the injected child on teardown.
+
+A separate Linux dev host compared page-local rectangles from the resident
+Paint cursor with filled drawings in Chromium 156.0.8078.79 print output.
+Coordinates are rounded to CSS pixels. The top-layer comparison tracks
+both backdrops in drawing order and skips the unpainted flow container.
+The second host replaced both the page-area and column-content children
+and recorded 19 page continuations and 73 column continuations.
+
+| Scenario | States | Matching pages | Matching visible rectangles |
+|---|---:|---:|---:|
+| Fixed and absolute positioning, modal and popover, mixed sheets, RTL and both vertical directions | 24 | 73/73 | 293/293 |
+| Columns in paginated flow, balancing, spanner, named page and live changes | 10 | 24/24 | 71/71 |
+
+These checks cover layout and ordering. They do not exercise a Rechrom
+printer driver or PDF writer.
 
 ## Execution checks
 
