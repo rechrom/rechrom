@@ -640,6 +640,12 @@ fn ResolvePatternReferenceFilters(
             index += 1;
             continue;
         };
+        // A live SVG client already supplied its local ObjectBoundingBox.
+        // Command bounds are only needed for unresolved pattern records.
+        if filter.reference.is_some() {
+            index += 1;
+            continue;
+        }
         let mut depth = 1usize;
         let mut end = index + 1;
         while end < commands.len() {
