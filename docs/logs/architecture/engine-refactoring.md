@@ -330,17 +330,28 @@ hierarchy visible in the package directories. If a package grows, look
 for independently owned children to extract. Keep tightly coupled code
 together and use judgment about the file count.
 
-**Prefer one main type and a few supporting types per implementation file.**
-Think of a well-designed JavaScript module with one central class. In Rust,
-keep the main `struct` and its `impl` blocks together with the supporting
-structs, enums and helper functions that explain how it works. Supporting
-types can have their own methods and trait implementations.
+### Prefer cohesive objects and useful interfaces
 
-When reviewing a file, name the main type and explain what each supporting
-type does for it. Give that relationship more weight than the filename or
-the number of declarations.
+**A Rust file can provide several cohesive objects, just as a well-designed
+JavaScript module can export several classes.** One main type with a few
+helpers is a common shape. Peer types are equally welcome when they give
+the module a clear purpose. Keep each type's behavior close to the state
+and rules it owns. A stateless engine can own an algorithm or a policy.
 
-For example, [`fetcher/src/engine.rs`](../../../crates/loader/fetch/fetcher/src/engine.rs)
+Review the design from the caller's side. Pick a real operation and follow
+it through the public API. What can the caller accomplish? Which object
+makes the decisions, keeps its state valid and coordinates its collaborators?
+Can the caller use it without reaching into its fields or repeating a
+sequence of internal steps? Apply the same questions to each peer.
+
+For example, [`scheduler.rs`](../../../crates/browser/browser_renderer/src/scheduler.rs)
+provides `MainScheduler` and `CompositorScheduler`. The first chooses a
+document's thread according to policy. The second creates queues on the
+renderer's compositor thread. [`BrowserRenderer::queues`](../../../crates/browser/browser_renderer/src/lib.rs)
+asks each for a queue. The two objects serve one purpose, and neither
+needs to know how the other manages its threads.
+
+[`fetcher/src/engine.rs`](../../../crates/loader/fetch/fetcher/src/engine.rs)
 centers on `ResourceFetcher`. Its private `ResourceRequestKey` implements
 `From<&URLRequest>` to build keys for the fetcher's load map. Keeping
 them together lets a reader see how the fetcher identifies a request.
@@ -357,10 +368,12 @@ In [`direct_renderer/src/engine.rs`](../../../crates/renderer/direct/direct_rend
 helper all serve the same rendering operation. A reader can see how root
 and child passes differ without opening a separate file for the enum.
 
-Use this as a preference. A small leaf can fit in `lib.rs`, and a contract
-can keep related traits and enums together. Split a file when its parts
-have independent responsibilities. A second type or another helper alone
-is no reason to create another file or crate.
+Use this as a preference. A small leaf can fit in `lib.rs`, a contract can
+group related traits and enums, and a pure operation can stay a function.
+When callers repeatedly enforce the same rule, consider moving that rule
+behind the responsible object's interface. Split a file only when doing so
+clarifies ownership or makes a change easier to follow. Counts of types,
+exports, methods and lines alone cannot tell you whether a design works.
 
 ### Follow one constructor at a time
 
