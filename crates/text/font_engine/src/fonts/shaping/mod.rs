@@ -21,5 +21,6 @@ pub mod shape_result_spacing_apply;
 pub mod shape_result_types;
 pub mod shape_result_view;
 pub mod shaping_line_breaker;
+pub mod stretchy_operator_shaper;
 pub mod text_spacing_trim;
 pub mod text_width;

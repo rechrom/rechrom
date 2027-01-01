@@ -942,8 +942,12 @@ internal.
   document's Inline engine for text-only content and Block for empty
   or mixed content. This includes ordinary operators. The enclosing
   math row applies spacing around the outermost embellished operator
-  in both Measure and Layout. The selected font supplies token ink
-  bounds and shared math metrics for Layout, Paint and Table.
+  in both Measure and Layout. For stretchy and display-size operators,
+  the row supplies stretch targets through ConstraintSpace. MathML
+  owns sizing and alignment. FontEngine selects or assembles glyphs
+  from the primary font. Paint consumes the fragment's MathMLPaintInfo.
+  The selected font supplies token ink bounds and shared math metrics
+  for Layout, Paint and Table.
   Grid Lanes remains independent of Grid. Style owns its CSS exposure gate.
   The `replaced_layout` engine in
   `LayoutOptions.replaced` owns creation, image and video updates,

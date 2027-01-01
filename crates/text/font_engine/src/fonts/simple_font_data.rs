@@ -374,7 +374,26 @@ impl SimpleFontData {
             .map_or(0, |glyph| glyph as Glyph)
     }
 
-    pub fn GlyphForMathCharacter(&self, character: u32, _direction: TextDirection) -> Glyph {
+    // Blink platform/fonts/simple_font_data.cc:264-285. Ask the selected
+    // shaper for a mirrored glyph on this face, including its rtlm feature.
+    pub fn GlyphForMathCharacter(&self, character: u32, direction: TextDirection) -> Glyph {
+        if let (TextDirection::kRtl, Some(c)) = (direction, char::from_u32(character)) {
+            const USCRIPT_MATHEMATICAL_NOTATION: i32 = 128;
+            let mut units = [0; 2];
+            let text = foundation::String::from_utf16(c.encode_utf16(&mut units));
+            let mut glyphs = Vec::new();
+            super::shaping::harfbuzz_shaper::HarfBuzzShaper::new(text).GetGlyphData(
+                self,
+                unsafe { &*LayoutLocale::GetDefault() },
+                USCRIPT_MATHEMATICAL_NOTATION,
+                true,
+                direction,
+                &mut glyphs,
+            );
+            if let Some(first) = glyphs.first() {
+                return first.glyph;
+            }
+        }
         self.GlyphForCharacter(character)
     }
 

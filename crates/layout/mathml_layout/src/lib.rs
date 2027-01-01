@@ -5,6 +5,7 @@ mod algorithm;
 mod dictionary;
 mod metrics;
 mod operator;
+mod stretch;
 mod token;
 
 use algorithm::MathLayoutAlgorithm;
@@ -26,8 +27,8 @@ use layout_base::layout_result::LayoutResult;
 use layout_style::style::computed_style::ComputedStyle;
 use metrics::MathMetrics;
 
-/// Supports rows, spaces, fractions and ordinary tokens. Content that
-/// needs another algorithm reports UnsupportedLayout when selected.
+/// Supports rows, spaces, fractions, text and operators. Other specialized
+/// content reports UnsupportedLayout when selected.
 #[derive(Default)]
 pub struct MathMLLayoutEngine;
 

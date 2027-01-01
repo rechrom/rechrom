@@ -62,6 +62,9 @@ pub use crate::fonts::text_fragment_paint_info::TextFragmentPaintInfo;
 /// Emphasis mark height (font_services.cc). Layout's inline box state and
 /// ink overflow call it.
 pub use crate::fonts::font_services::FontEmphasisMarkHeight;
+/// OpenType math operator sizing and glyph construction.
+pub use crate::fonts::opentype::open_type_math_stretch_data::StretchAxis;
+pub use crate::fonts::shaping::stretchy_operator_shaper::{StretchMetrics, StretchyOperatorShaper};
 /// OpenType MATH table queries. Layout's MathML algorithms read them.
 pub use crate::fonts::opentype::open_type_math_support::{MathConstants, OpenTypeMathSupport};
 /// Fallback priority of a shaped run (font_fallback_priority.h). Layout

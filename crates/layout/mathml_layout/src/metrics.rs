@@ -20,7 +20,7 @@ impl<'a> MathMetrics<'a> {
         Self { style, font }
     }
 
-    fn Constant(&self, key: MathConstants) -> Option<f32> {
+    pub(super) fn Constant(&self, key: MathConstants) -> Option<f32> {
         OpenTypeMathSupport::MathConstant(self.font?.PlatformData().GetHarfBuzzFace(), key)
     }
 

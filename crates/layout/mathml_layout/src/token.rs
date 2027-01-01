@@ -1,7 +1,11 @@
 //! Blink core/layout/mathml/math_token_layout_algorithm.cc:18-109.
 //! A text-only token contains a single inline line. Its own baseline and
 //! height come from the ink of the original character data.
-use crate::algorithm::{Base, Finish};
+use crate::{
+    algorithm::{Base, Finish},
+    operator::Operator,
+    stretch,
+};
 use foundation::{LayoutUnit, To, UnsupportedLayout};
 use layout_base::{
     box_fragment_builder::BoxFragmentBuilder,
@@ -109,14 +113,19 @@ fn InkMetrics(node: &BlockNode) -> (LayoutUnit, LayoutUnit) {
     )
 }
 
-pub(super) fn Layout(base: &mut Base) -> *const LayoutResult {
+pub(super) fn Layout(base: &mut Base, operator: Option<Operator>) -> *const LayoutResult {
     let child = InlineNode::from(base.Node().FirstChild());
-    let (ascent, descent) = InkMetrics(base.Node());
+    let (ascent, descent) = if operator.is_some() {
+        Default::default()
+    } else {
+        InkMetrics(base.Node())
+    };
     LayoutPassScope::WithAlgorithms(|set| {
         let inline = set.RequireInline();
         inline.PrepareLayoutIfNeeded(&child);
         let edges = base.BorderScrollbarPadding();
         let mut token = TokenLine {
+            operator,
             ascent: ascent + edges.block_start,
             descent: descent + edges.block_end,
             child: &child,
@@ -130,6 +139,7 @@ pub(super) fn Layout(base: &mut Base) -> *const LayoutResult {
 // The inline engine owns the context and its stack-backed items builder
 // until the token has copied the completed line into its fragment.
 struct TokenLine<'a> {
+    operator: Option<Operator>,
     base: &'a mut Base,
     child: &'a InlineNode,
     inline: &'a dyn IInlineLayoutEngine,
@@ -151,6 +161,13 @@ impl IInlineContainer for TokenLine<'_> {
             context,
         });
         let result = unsafe { result.as_ref() }.expect("inline math token line");
+        // math_operator_layout_algorithm.cc:43-51. Keep the original
+        // line for text positions. MathMLPainter draws the shaped operator.
+        if let Some(operator) = self.operator {
+            self.Builder()
+                .AddResult(result, LogicalOffset::default(), None, None, null());
+            return stretch::Layout(self.base, operator);
+        }
         let line = unsafe { &*To::<PhysicalLineBoxFragment>(result.GetPhysicalFragment()) };
         let offset = LogicalOffset::new(
             self.base.BorderScrollbarPadding().inline_start,

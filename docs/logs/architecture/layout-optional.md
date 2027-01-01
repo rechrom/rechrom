@@ -76,7 +76,8 @@ normal block cache and fragment tree retain the result.
 
 | Selection | Measure | Layout |
 |---|---|---|
-| Text-only token | Use the selected Inline engine's intrinsic contributions, plus inline edges. | Place one line with its baseline at the ink ascent. Use ink ascent, descent and edges for the intrinsic height. |
+| Ordinary text-only token | Use the selected Inline engine's intrinsic contributions, plus inline edges. | Place one line with its baseline at the ink ascent. Use ink ascent, descent and edges for the intrinsic height. |
+| Stretchy or display-size operator | Reserve the widest variant or part for vertical stretch. Use the shaped advance for other operators. | Keep one Inline line at the origin. Align the chosen glyphs and publish their metrics and shape for Paint. |
 | Empty or mixed token | Use the selected Block engine and original float input. | Delegate the same node, geometry and constraints to Block. |
 | Space | Empty content and edges. The caller resolves CSS width. | Resolve the block size and baseline from the space style, including depth. |
 | Row | Sum in-flow contributions, margins and operator spaces. Clamp negative widths to zero. | Apply operator spaces in logical order and align children on the highest baseline. Center the display math root if space permits. |
@@ -86,8 +87,7 @@ The [selector and child constraints](../../../crates/layout/mathml_layout/src/al
 follow Blink `core/layout/block_node.cc:110-152` and
 `core/layout/mathml/math_layout_utils.cc:20-94` at the revision above.
 A fraction with a different in-flow child count follows the row path.
-Positioned children go to the fragment builder. Operators requiring
-a stretch target still report `UnsupportedLayout`.
+Positioned children go to the fragment builder.
 The geometry follows `math_space_layout_algorithm.cc:18-40`,
 `math_row_layout_algorithm.cc:116-271` and
 `math_fraction_layout_algorithm.cc:120-298`.
@@ -118,7 +118,7 @@ entries fall back to the document's Block engine for an empty token
 or an element child. The MathML package depends only on the algorithm
 interfaces for this choice.
 
-For a text-only token, `math_token_layout_algorithm.cc:23-109` measures
+For an ordinary text-only token, `math_token_layout_algorithm.cc:23-109` measures
 the actual inline items and queries the ink of the original text.
 These can differ when `math-auto` transforms an identifier.
 [PlainTextPainter](../../../crates/text/font_engine/src/plain_text_painter.rs)
@@ -147,7 +147,7 @@ inherit its numerator's operator. The outermost embellished operator
 receives the space once. The math root always applies child spacing.
 Both entries use the core operator's font size in units of 1/18 em and
 resolve `lspace` and `rspace` against the dictionary values, clamping
-negative results to zero. The token's own width remains the selected
+negative results to zero. An ordinary token's own width remains the selected
 Inline engine's result. See `core/layout/mathml/math_layout_utils.cc:301-425`
 and `math_row_layout_algorithm.cc:31-54,149-181,233-271`.
 
@@ -157,6 +157,41 @@ stretchy or if it is a large operator in display style. The dictionary
 supplies both flags and explicit Boolean attributes can override them.
 Other text-only operators use the same token algorithm as identifiers.
 The engine retains no extra dictionary state between layout passes.
+
+### Stretch targets and operator glyphs
+
+The row passes an inherited block or inline target to children with
+the corresponding stretch direction. Without a target, a row containing
+vertical stretch measures its other in-flow children in the measure cache
+slot. Their greatest ascent and descent exclude margins. If every child
+stretches vertically, the row measures them with a zero target. The
+final pass uses the layout slot. See `math_row_layout_algorithm.cc:49-183`.
+
+The [operator algorithm](../../../crates/layout/mathml_layout/src/stretch.rs)
+follows `math_operator_layout_algorithm.cc:24-247` and
+`math_layout_utils.cc:194-223`. Vertical stretch reserves enough width
+for every candidate before the row knows its height. Layout applies
+symmetry around the math axis and resolves percentage limits against
+the base glyph's ink. A large operator in display style uses the font's
+minimum display height. The fragment carries the adjusted baseline,
+italic correction and `MathMLPaintInfo`. Paint skips the ordinary line
+when it draws the operator, as in `core/paint/box_fragment_painter.cc:1014-1018`.
+
+The [FontEngine shaper](../../../crates/text/font_engine/src/fonts/shaping/stretchy_operator_shaper.rs)
+uses the primary font's directional glyph, then tries MATH variants in
+order of the font's records. If none reaches the target it can assemble
+parts, repeating each extender equally and respecting connector overlap.
+If assembly is unavailable it keeps the last variant. See
+`platform/fonts/simple_font_data.cc:264-285`,
+`platform/fonts/opentype/open_type_math_support.cc:30,137-255` and
+`platform/fonts/shaping/stretchy_operator_shaper.cc:24-208`.
+
+The first stretch direction belongs to the DOM element. Editing its text
+changes the dictionary properties but preserves that direction, even
+across layout tree reconstruction. A clone computes its own direction.
+`ElementRareData` stores the result and the MathML package classifies
+the character. See `core/mathml/mathml_operator_element.cc:76-82,227-233`
+and `platform/text/character.cc:365-386`.
 
 ### Math depth and font binding
 
@@ -200,13 +235,47 @@ out of sync after a `displaystyle` change.
   checks compact and normal sizes with an explicit denominator font
   size, and confirms release after a clean update.
 
-Stretchy and display-size operator glyphs, radicals, padded elements
-and scripts still need specialized algorithms. Selecting one with this engine reports
+Radicals, padded elements and scripts still need specialized algorithms.
+Selecting one with this engine reports
 `UnsupportedLayout`. Under/over invalidation, Grid Lanes placement,
 its invalidation, reversed overflow and recursive subgrid operations
 remain open.
 
-### Native checks for operators
+### Native checks for stretchy operators
+
+The [page regression](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/optional.rs)
+checks the published glyphs across a clean update, display style changes
+and edits to `largeop` and `stretchy`. Changing only `displaystyle` can
+reuse an existing operator fragment. The next change to the operator
+uses the current style. The page releases the selected instance.
+
+At 24 px in Latin Modern Math, increasing the row height changed the
+parentheses from single variants to three-part and seven-part assemblies.
+A separate FontEngine probe compared 40 shapes with the font's MATH
+tables at five target sizes. It checked 26 single glyphs and 14 assemblies,
+including horizontal arrows and overbraces, mirrored parentheses,
+extender order and italic corrections. This check exercises horizontal
+shaping directly. Layout of under- and overscripts remains open.
+
+The Linux dev host repeated the earlier Chromium comparison with 61
+additional states, including nested rows, edits and cloned elements.
+All 181 frames from `Page::PaintInto` and all 905 rectangles matched.
+The 830 spacing pairs still matched. The separate artifact inspection
+path uses default font settings. Only 34 of its 181 frames matched.
+These checks cover page rendering in a 320 × 200 viewport at device
+scale 1. They do not cover desktop window presentation.
+
+| Linux dev shared library | Without MathML | With MathML | Difference |
+|---|---:|---:|---:|
+| External registry | 9,910,232 | — | — |
+| Block, Inline and Paint | 14,661,560 | 14,874,904 | +213,344 |
+| Default | 17,587,112 | 17,798,904 | +211,792 |
+
+These stripped byte counts cover the same five clients as the earlier
+checks. Each retained 13 Layout methods. Both opt-in clients retained
+the MathML metrics and algorithms. The three others omitted them.
+
+### Earlier native checks for operator spacing
 
 The [page tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/optional.rs)
 change the form of a plus sign, replace it with a comma, set percentage

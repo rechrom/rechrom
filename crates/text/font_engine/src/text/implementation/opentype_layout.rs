@@ -425,3 +425,104 @@ pub(crate) fn MathConstant(table: &[u8], index: u32) -> Option<(i32, bool)> {
 pub(crate) fn HasMathData(table: &[u8]) -> bool {
     Data(table).u16(0) == Some(1)
 }
+
+// OpenType Layout common table formats, Coverage formats 1 and 2.
+// MATH needs the actual index in the parallel record array.
+impl<'a> Data<'a> {
+    fn records<const N: usize>(self, start: usize, count: usize) -> Option<&'a [[u8; N]]> {
+        let end = start.checked_add(count.checked_mul(N)?)?;
+        Some(self.0.get(start..end)?.as_chunks::<N>().0)
+    }
+
+    fn coverage_index(self, glyph: u16) -> Option<usize> {
+        let count = usize::from(self.u16(2)?);
+        match self.u16(0)? {
+            1 => self
+                .records::<2>(4, count)?
+                .binary_search(&glyph.to_be_bytes())
+                .ok(),
+            2 => {
+                let ranges = self.records::<6>(4, count)?;
+                let index = ranges.partition_point(|r| u16::from_be_bytes([r[2], r[3]]) < glyph);
+                let record = Data(ranges.get(index)?);
+                let delta = glyph.checked_sub(record.u16(0)?)?;
+                Some(usize::from(record.u16(4)?.checked_add(delta)?))
+            }
+            _ => None,
+        }
+    }
+}
+
+// hb-ot-math-table.hh: MathGlyphInfo::get_italics_correction. Each
+// MathValueRecord has a signed value followed by a device table offset.
+pub(crate) fn MathItalicCorrection(table: &[u8], glyph: u16) -> Option<i16> {
+    let corrections = Data(table).sub16(6)?.sub16(0)?;
+    let index = corrections.sub16(0)?.coverage_index(glyph)?;
+    let records = corrections.records::<4>(4, usize::from(corrections.u16(2)?))?;
+    Data(records.get(index)?).i16(0)
+}
+
+// MathVariants stores the vertical construction offsets first. The
+// horizontal coverage index is relative to the second array.
+pub(crate) struct MathConstruction<'a> {
+    construction: Data<'a>,
+    pub(crate) min_overlap: u16,
+}
+
+pub(crate) fn MathGlyphConstruction(
+    table: &[u8],
+    glyph: u16,
+    vertical: bool,
+) -> Option<MathConstruction<'_>> {
+    let variants = Data(table).sub16(8)?;
+    let index = variants
+        .sub16(if vertical { 2 } else { 4 })?
+        .coverage_index(glyph)?;
+    let vertical_count = usize::from(variants.u16(6)?);
+    let horizontal_count = usize::from(variants.u16(8)?);
+    let slot = if vertical && index < vertical_count {
+        index
+    } else if !vertical && index < horizontal_count {
+        vertical_count + index
+    } else {
+        return None;
+    };
+    variants.records::<2>(10, vertical_count + horizontal_count)?;
+    Some(MathConstruction {
+        construction: variants.sub16(10 + 2 * slot)?,
+        min_overlap: variants.u16(0)?,
+    })
+}
+
+pub(crate) struct MathPart {
+    pub(crate) glyph: u16,
+    pub(crate) start: u16,
+    pub(crate) end: u16,
+    pub(crate) advance: u16,
+    pub(crate) extender: bool,
+}
+
+impl<'a> MathConstruction<'a> {
+    pub(crate) fn variants(&self) -> Option<impl Iterator<Item = u16> + 'a> {
+        let count = usize::from(self.construction.u16(2)?);
+        let records = self.construction.records::<4>(4, count)?;
+        Some(records.iter().map(|r| u16::from_be_bytes([r[0], r[1]])))
+    }
+
+    pub(crate) fn assembly(&self) -> Option<(i16, impl Iterator<Item = MathPart> + 'a)> {
+        let assembly = self.construction.sub16(0)?;
+        let count = usize::from(assembly.u16(4)?);
+        let records = assembly.records::<10>(6, count)?;
+        let parts = records.iter().map(|r| {
+            let fields = r.as_chunks::<2>().0;
+            MathPart {
+                glyph: u16::from_be_bytes(fields[0]),
+                start: u16::from_be_bytes(fields[1]),
+                end: u16::from_be_bytes(fields[2]),
+                advance: u16::from_be_bytes(fields[3]),
+                extender: u16::from_be_bytes(fields[4]) & 1 != 0,
+            }
+        });
+        Some((assembly.i16(0)?, parts))
+    }
+}

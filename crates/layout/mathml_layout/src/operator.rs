@@ -6,6 +6,7 @@ use crate::{
     metrics::MathMetrics,
     token,
 };
+use font_engine::shaping::StretchAxis;
 use foundation::{LayoutUnit, ValueForLength};
 use layout_base::internal::block_node::BlockNode;
 
@@ -51,20 +52,18 @@ fn Lookup(node: &BlockNode, text: &[u16]) -> Category {
     Category::Default
 }
 
-// Called only for text-only tokens. Blink selects the ordinary token path
-// for a multi-character operator or a glyph absent in the primary font.
-pub(super) fn NeedsSpecialShaping(node: &BlockNode) -> bool {
-    let Some(element) = node.GetDOMNode().filter(|e| e.LocalName() == "mo") else {
-        return false;
-    };
-    token::WithCharacters(node, |text| {
-        let Some(Ok(c)) = char::decode_utf16(text.iter().copied()).next() else {
-            return false;
-        };
-        if c.len_utf16() != text.len() || c == '\u{FFFF}' {
-            return false;
-        }
-        let category = Lookup(node, text);
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Operator {
+    pub character: char,
+    pub axis: StretchAxis,
+    pub stretchy: bool,
+    pub symmetric: bool,
+    pub large: bool,
+}
+
+impl Operator {
+    fn Resolve(node: &BlockNode) -> Self {
+        let element = node.GetDOMNode().expect("operator element");
         let property = |name, default| match element
             .Data()
             .FindAttribute(name)
@@ -74,11 +73,51 @@ pub(super) fn NeedsSpecialShaping(node: &BlockNode) -> bool {
             Some(v) if v.eq_ignore_ascii_case("false") => false,
             _ => default,
         };
+        let (character, category) = token::WithCharacters(node, |text| {
+            let character = char::decode_utf16(text.iter().copied())
+                .next()
+                .and_then(Result::ok)
+                .filter(|c| c.len_utf16() == text.len())
+                .unwrap_or('\u{FFFF}');
+            (character, Lookup(node, text))
+        });
+        Self {
+            character,
+            axis: if element
+                .EnsureElementRareData()
+                .IsVerticalMathOperator(|| dictionary::IsVertical(character))
+            {
+                StretchAxis::Vertical
+            } else {
+                StretchAxis::Horizontal
+            },
+            stretchy: property("stretchy", category.Stretchy()),
+            symmetric: property("symmetric", category.Symmetric()),
+            large: property("largeop", category.LargeOp()),
+        }
+    }
+
+    // Multi-character operators and glyphs absent from the primary face
+    // keep the ordinary token algorithm.
+    pub(super) fn SpecialShaping(node: &BlockNode) -> Option<Self> {
+        node.GetDOMNode().filter(|e| e.LocalName() == "mo")?;
+        let op = Self::Resolve(node);
         let metrics = MathMetrics::new(node.Style());
-        (property("stretchy", category.Stretchy())
-            || (property("largeop", category.LargeOp()) && metrics.DisplayStyle()))
-            && metrics.HasGlyph(c)
-    })
+        (op.character != '\u{FFFF}'
+            && (op.stretchy || (op.large && metrics.DisplayStyle()))
+            && metrics.HasGlyph(op.character))
+        .then_some(op)
+    }
+}
+
+// math_layout_utils.cc:427-431. A group can inherit its core's stretch
+// direction even when the operator uses the ordinary token algorithm.
+pub(super) fn StretchDirection(node: &BlockNode) -> Option<StretchAxis> {
+    let Role::Operator(core) = Classify(node) else {
+        return None;
+    };
+    let op = Operator::Resolve(&core);
+    op.stretchy.then_some(op.axis)
 }
 
 // Classify a subtree in one walk. A space-like sibling does not prevent

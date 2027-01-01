@@ -77,6 +77,9 @@ pub struct ElementRareData {
     // PaintLayerScrollableArea::Dispose and consumed by its constructor
     // (paint_layer_scrollable_area.cc:170-176, 218-220).
     saved_layer_scroll_offset: Cell<ScrollOffset>,
+    // MathMLOperatorElement::is_vertical_ lives with the element. Only
+    // the selected math package knows the character classification.
+    math_operator_is_vertical: std::cell::OnceCell<bool>,
     // image_element_base.h: last_painted_image_id_, updated by ImagePainter.
     last_painted_image_id: Cell<::image_resource::PaintImageId>,
     // element_rare_data_vector.h: Member<OutOfFlowData> (core/css).
@@ -92,6 +95,7 @@ impl Default for ElementRareData {
             last_remembered_inline_size: Cell::new(None),
             last_remembered_block_size: Cell::new(None),
             saved_layer_scroll_offset: Cell::new(ScrollOffset::default()),
+            math_operator_is_vertical: std::cell::OnceCell::new(),
             last_painted_image_id: Cell::new(::image_resource::PaintImageId::INVALID),
             out_of_flow_data: ElementRareDataLayoutSlot::default(),
             anchor_position_scroll_data: ElementRareDataLayoutSlot::default(),
@@ -108,6 +112,13 @@ impl Clone for ElementRareData {
 }
 
 impl ElementRareData {
+    // Blink core/mathml/mathml_operator_element.cc:76-82,227-233.
+    // Changing the token discards the dictionary flags but preserves
+    // the first axis. A newly cloned element starts without one.
+    pub fn IsVerticalMathOperator(&self, classify: impl FnOnce() -> bool) -> bool {
+        *self.math_operator_is_vertical.get_or_init(classify)
+    }
+
     // element.h: Element::LastRememberedInlineSize / LastRememberedBlockSize.
     pub fn LastRememberedInlineSize(&self) -> Option<LayoutUnit> {
         self.last_remembered_inline_size.get()

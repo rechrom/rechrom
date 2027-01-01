@@ -458,3 +458,69 @@ fn math_rows_and_fractions_remeasure_when_the_in_flow_pair_changes() {
         assert_eq!(Arc::strong_count(&math), 1);
     });
 }
+
+// These two paths used to report UnsupportedLayout before the inline
+// line could publish its operator glyphs. Attribute-only changes must
+// also withdraw that paint payload when ordinary text becomes sufficient.
+#[test]
+fn math_operator_paint_tracks_stretch_and_display_style() {
+    fn operators(cursor: FragmentCursor<'_>, found: &mut Vec<u16>) {
+        if let Some(fragment) = cursor.PhysicalFragment().filter(|f| f.IsMathMLOperator()) {
+            let ptr =
+                foundation::DynamicTo::<layout::result::PhysicalBoxFragment>(fragment as *const _);
+            let operator = unsafe { ptr.as_ref() }.expect("operator box fragment");
+            let info = operator.GetMathMLPaintInfo();
+            let view = unsafe { info.operator_shape_result_view.Get().as_ref() }.unwrap();
+            assert!(view.NumGlyphs() > 0);
+            assert!(!info.IsRadicalOperator());
+            found.push(info.operator_character);
+        }
+        for child in cursor.Children() {
+            operators(child, found);
+        }
+    }
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let math = Arc::new(layout::registry::MathMLLayoutEngine);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                mathml: Some(math.clone()),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><math id="row" display="block" style="font:20px sans-serif;width:max-content">
+            <mo id="left">(</mo><mspace height="40px" width="8px" depth="4px"/>
+            <mo id="plus" largeop="true">+</mo></math>"#,
+        ).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let check = |page: &Page, expected: &str| {
+            let mut found = Vec::new();
+            with_root(page, |root| operators(root, &mut found));
+            assert_eq!(String::from_utf16(&found).unwrap(), expected);
+        };
+        check(&page, "(+");
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        check(&page, "(+");
+        // A displaystyle-only change can keep the published fragment.
+        // The next operator change selects using the current math style.
+        set(&mut page, "row", "displaystyle", "false");
+        check(&page, "(+");
+        set(&mut page, "plus", "largeop", "false");
+        check(&page, "(");
+        set(&mut page, "plus", "largeop", "true");
+        check(&page, "(");
+        set(&mut page, "left", "stretchy", "false");
+        check(&page, "");
+        set(&mut page, "row", "displaystyle", "true");
+        check(&page, "");
+        set(&mut page, "plus", "largeop", "false");
+        set(&mut page, "plus", "largeop", "true");
+        check(&page, "+");
+        set(&mut page, "left", "stretchy", "true");
+        check(&page, "(+");
+        drop(page);
+        assert_eq!(Arc::strong_count(&math), 1);
+    });
+}

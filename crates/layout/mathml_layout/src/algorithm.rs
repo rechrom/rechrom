@@ -1,7 +1,12 @@
 //! Blink core/layout/block_node.cc:110-152 and core/layout/mathml/.
 //! One selection for intrinsic widths and layout. The row and fraction
 //! algorithms share the child constraints and fragment finalization.
-use crate::{metrics::MathMetrics, operator};
+use crate::{
+    metrics::MathMetrics,
+    operator::{self, Operator},
+    stretch,
+};
+use font_engine::shaping::StretchAxis;
 use foundation::{kIndefiniteSize, LayoutUnit, To, UnsupportedLayout, ValueForLength};
 use layout_base::{
     block_break_token::BlockBreakToken,
@@ -9,7 +14,7 @@ use layout_base::{
     internal::{
         algorithm_entry::LayoutAlgorithmImplementation,
         block_node::BlockNode,
-        constraint_space::LayoutResultCacheSlot,
+        constraint_space::{LayoutResultCacheSlot, MathTargetStretchBlockSizes},
         constraint_space_builder::ConstraintSpaceBuilder,
         constraint_space_builder_style::MinMaxConstraintSpaceBuilder,
         layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams},
@@ -39,6 +44,7 @@ enum Kind {
     Space,
     Fraction,
     Token,
+    Operator(Operator),
 }
 
 pub(super) fn Children(node: &BlockNode) -> impl Iterator<Item = BlockNode> {
@@ -56,12 +62,7 @@ pub(super) fn Children(node: &BlockNode) -> impl Iterator<Item = BlockNode> {
 // Unsupported specialized content must not silently lose its text or glyphs.
 fn Select(node: &BlockNode) -> Kind {
     if node.IsBlockFlow() {
-        if operator::NeedsSpecialShaping(node) {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "mathml stretchy and display-size operators require special shaping",
-            ));
-        }
-        return Kind::Token;
+        return Operator::SpecialShaping(node).map_or(Kind::Token, Kind::Operator);
     }
     let Some(element) = node.GetDOMNode().filter(|e| e.IsMathMLElement()) else {
         return Kind::Row;
@@ -99,7 +100,7 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
         let mut base = Base::from_params(params);
         if kind == Kind::Fraction {
             base.container_builder_.SetIsMathMLFraction();
-        } else if kind == Kind::Token {
+        } else if matches!(kind, Kind::Token | Kind::Operator(_)) {
             base.container_builder_.SetIsInlineFormattingContext(true);
         }
         Self { base, kind }
@@ -109,6 +110,9 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
     // math_fraction_layout_algorithm.cc:274-298 and math_layout_utils.cc:47-66.
     fn compute_min_max_sizes(&mut self, _: &MinMaxSizesFloatInput) -> MinMaxSizesResult {
         let base = &self.base;
+        if let Kind::Operator(op) = self.kind {
+            return stretch::Measure(base, op);
+        }
         if self.kind == Kind::Token {
             return crate::token::Measure(base);
         }
@@ -161,7 +165,8 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
                     edges.BlockSum(),
                 )
             }
-            Kind::Token => return crate::token::Layout(base),
+            Kind::Token => return crate::token::Layout(base, None),
+            Kind::Operator(op) => return crate::token::Layout(base, Some(op)),
             Kind::Row => LayoutRow(base),
             Kind::Fraction => LayoutFraction(base),
         };
@@ -206,14 +211,19 @@ struct Child {
 
 impl Child {
     // math_layout_utils.cc:20-45, math_fraction_layout_algorithm.cc:161-194.
-    fn Layout(base: &Base, node: &BlockNode) -> Self {
+    fn Layout(base: &Base, node: &BlockNode, slot: LayoutResultCacheSlot, target: Target) -> Self {
         let parent = base.GetConstraintSpace();
         let mut builder =
             ConstraintSpaceBuilder::new(parent, node.Style().GetWritingDirection(), true);
         SetOrthogonalFallbackInlineSizeIfNeeded(base.Style(), node.base.clone(), &mut builder);
         builder.SetAvailableSize(*base.ChildAvailableSize());
         builder.SetPercentageResolutionSize(*base.ChildAvailableSize());
-        builder.SetCacheSlot(LayoutResultCacheSlot::kLayout);
+        builder.SetCacheSlot(slot);
+        match target {
+            Target::Block(sizes) => builder.SetTargetStretchBlockSizes(sizes),
+            Target::Inline(size) => builder.SetTargetStretchInlineSize(size),
+            Target::None => {}
+        }
         let space = builder.ToConstraintSpace();
         let result = node.Layout(&space, null(), null(), null());
         let margins = ComputeMarginsFor(&space, node.Style(), parent);
@@ -247,9 +257,74 @@ fn AddPositioned(base: &mut Base, node: &BlockNode) {
         .AddOutOfFlowChildCandidateDefault(node, &position);
 }
 
+#[derive(Clone, Copy)]
+enum Target {
+    None,
+    Block(MathTargetStretchBlockSizes),
+    Inline(LayoutUnit),
+}
+
+impl Target {
+    fn ForChild(self, node: &BlockNode) -> Self {
+        let axis = match self {
+            Self::Block(_) => StretchAxis::Vertical,
+            Self::Inline(_) => StretchAxis::Horizontal,
+            Self::None => return Self::None,
+        };
+        if operator::StretchDirection(node) == Some(axis) {
+            self
+        } else {
+            Self::None
+        }
+    }
+}
+
+// math_row_layout_algorithm.cc:55-115. Measure the non-stretching
+// siblings without their margins. If every child stretches vertically,
+// use the children themselves with a zero target. Inherited constraints
+// already describe the outer row's target.
+fn RowTarget(base: &Base) -> Target {
+    let parent = base.GetConstraintSpace();
+    if let Some(sizes) = parent.TargetStretchBlockSizes() {
+        return Target::Block(sizes);
+    }
+    if parent.HasTargetStretchInlineSize() {
+        return Target::Inline(parent.TargetStretchInlineSize());
+    }
+    let children = || Children(base.Node()).filter(|c| !c.IsOutOfFlowPositioned());
+    let stretches =
+        |node: &BlockNode| operator::StretchDirection(node) == Some(StretchAxis::Vertical);
+    if !children().any(|node| stretches(&node)) {
+        return Target::None;
+    }
+    let zero = MathTargetStretchBlockSizes {
+        ascent: LayoutUnit::new(),
+        descent: LayoutUnit::new(),
+    };
+    let mut sizes = zero;
+    let mut update = |node: &BlockNode, target| {
+        let measured = Child::Layout(base, node, LayoutResultCacheSlot::kMeasure, target);
+        let ascent = measured.ascent - measured.margins.block_start;
+        sizes.ascent = sizes.ascent.max(ascent);
+        sizes.descent = sizes.descent.max(measured.height - ascent);
+    };
+    let mut measured_sibling = false;
+    for node in children().filter(|node| !stretches(node)) {
+        update(&node, Target::None);
+        measured_sibling = true;
+    }
+    if !measured_sibling {
+        for node in children() {
+            update(&node, Target::Block(zero));
+        }
+    }
+    Target::Block(sizes)
+}
+
 // math_row_layout_algorithm.cc:20-54,116-230.
 fn LayoutRow(base: &mut Base) -> (LayoutUnit, LayoutUnit) {
     let add_space = operator::ShouldAddSpace(base.Node());
+    let target = RowTarget(base);
     let mut items = Vec::new();
     let mut baseline = LayoutUnit::new();
     let mut ascent = LayoutUnit::new();
@@ -261,7 +336,12 @@ fn LayoutRow(base: &mut Base) -> (LayoutUnit, LayoutUnit) {
             AddPositioned(base, &node);
             continue;
         }
-        let child = Child::Layout(base, &node);
+        let child = Child::Layout(
+            base,
+            &node,
+            LayoutResultCacheSlot::kLayout,
+            target.ForChild(&node),
+        );
         let (leading, trailing) = if add_space {
             operator::Spacing(&node)
         } else {
@@ -306,8 +386,8 @@ fn LayoutFraction(base: &mut Base) -> (LayoutUnit, LayoutUnit) {
             *slots.next().unwrap() = node;
         }
     }
-    let numerator = Child::Layout(base, &pair[0]);
-    let denominator = Child::Layout(base, &pair[1]);
+    let numerator = Child::Layout(base, &pair[0], LayoutResultCacheSlot::kLayout, Target::None);
+    let denominator = Child::Layout(base, &pair[1], LayoutResultCacheSlot::kLayout, Target::None);
     let upper_descent = numerator.height + numerator.margins.BlockSum() - numerator.ascent;
     let lower_descent = denominator.height + denominator.margins.BlockSum() - denominator.ascent;
     let (up, down) =
