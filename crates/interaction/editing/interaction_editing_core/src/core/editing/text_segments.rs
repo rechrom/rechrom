@@ -11,15 +11,7 @@ use super::{
     position::Position,
     text_offset_mapping::{InlineContentsIterator, TextOffsetMapping},
 };
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextSegmentPosition {
-    None,
-    Before(usize),
-    After(usize),
-}
-pub trait TextSegmentFinder {
-    fn Find(&mut self, text: &[u16], offset: usize) -> TextSegmentPosition;
-}
+pub use interaction_query::movement::{TextSegmentPosition, TextSegmentFinder};
 pub fn FindBoundary(
     context: &EditingPositionContext<'_>,
     position: &Position<u64>,

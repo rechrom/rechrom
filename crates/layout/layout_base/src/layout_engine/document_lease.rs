@@ -19,7 +19,7 @@
 //! - `PaintEngine::Update` leases the Documents its input names (the root
 //!   LayoutView's and every painted child LocalFrameView's) for the call.
 //! - Synchronous readers outside a door (the Page's reads over
-//!   `LayoutEngine::Query` / `GetLayoutResult`, a document image's paint)
+//!   `LayoutEngine::Query` / `Fragments`, a document image's paint)
 //!   open a [`DocumentLease`] over the Document they borrow, or a
 //!   [`HeldDocumentLease`] that keeps the `RefCell<DOM>` guard itself.
 //!

@@ -1,4 +1,5 @@
 //! Responsive image sizes and document-image containers.
+use layout::lifecycle::PaintInputScope as _;
 use super::*;
 
 /// Responsive auto sizes and document-image containers.
@@ -35,19 +36,19 @@ impl super::local_frame::LocalFrame {
         let mut trace = browser_tracing::span("lifecycle", "Page.ReconcileResponsiveAutoSizes");
         fn collect(
             document: &Document,
-            node: PaintFragmentCursor<'_>,
+            node: layout::result::PaintFragmentView<'_>,
             output: &mut Vec<(usize, f64)>,
         ) {
-            if node.ViewKind() == FragmentKind::kBox && node.ViewReplacedContent().is_some() {
-                if let Some(index) = document.FindNodeById(node.ViewNodeId()) {
+            if node.Kind() == FragmentKind::kBox && node.ReplacedSize().is_some() {
+                if let Some(index) = document.FindNodeById(node.NodeId()) {
                     if document.AllowsResponsiveImageAutoSizes(index) {
-                        let zoom = node.paint.EffectiveZoom().max(f32::MIN_POSITIVE);
-                        let width = (node.ViewContentSize().width as f32 / zoom).round() as f64;
+                        let zoom = node.EffectiveZoom().max(f32::MIN_POSITIVE);
+                        let width = (node.ContentWidth() as f32 / zoom).round() as f64;
                         output.push((index, width));
                     }
                 }
             }
-            for child in node.Children() {
+            for child in node.GetChildren() {
                 collect(document, child, output);
             }
         }
@@ -65,11 +66,11 @@ impl super::local_frame::LocalFrame {
                 let owner = doc.engines.document.borrow();
                 let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
                 let layout = doc.Layout().borrow();
-                let Some(output) = layout.GetLayoutResult() else {
+                let Some(output) = layout.Fragments() else {
                     break;
                 };
                 let mut widths = Vec::new();
-                collect(owner.GetDocument(), output.PaintCursor(), &mut widths);
+                collect(owner.GetDocument(), output.Root().expect("committed paint inputs"), &mut widths);
                 widths
             };
             responsive_images = responsive_images.max(widths.len());
@@ -122,7 +123,7 @@ impl super::lifecycle::PageLifecycle<'_> {
     /// the resource-wide last-use-wins behavior.
     pub(super) fn ConfigureDocumentImageContainers(&mut self) -> io::Result<bool> {
         fn collect(
-            node: PaintFragmentCursor<'_>,
+            node: layout::result::PaintFragmentView<'_>,
             images: &[layout::values::PaintImage],
             device_pixel_ratio: f64,
             preferred_color_scheme: u8,
@@ -132,36 +133,29 @@ impl super::lifecycle::PageLifecycle<'_> {
             // are passed over without reading (and so creating) their
             // paint sidecars.
             if !node.IsLayoutReplaced() {
-                for child in node.Children() {
+                for child in node.GetChildren() {
                     collect(child, images, device_pixel_ratio, preferred_color_scheme, output);
                 }
                 return;
             }
             if let (Some(id), Some(replaced)) = (
-                node.DocumentStyleResources().image_resource_id,
-                node.ViewReplacedContent().as_ref(),
+                node.ImageResourceId(),
+                node.ReplacedSize(),
             ) {
                 if let Some(image) = images
                     .iter()
                     .find(|image| image.id == id)
                     .filter(|image| image.IsDocumentImage())
                 {
-                    let zoom = f64::from(node.paint.EffectiveZoom()).max(f64::MIN_POSITIVE);
-                    let width = (replaced.size.width / zoom).round().max(1.0) as u32;
-                    let height = (replaced.size.height / zoom).round().max(1.0) as u32;
+                    let zoom = f64::from(node.EffectiveZoom()).max(f64::MIN_POSITIVE);
+                    let width = (replaced.0 / zoom).round().max(1.0) as u32;
+                    let height = (replaced.1 / zoom).round().max(1.0) as u32;
                     let mut key =
                         image_resource::ContainerKey::new(width, height, zoom, device_pixel_ratio);
                     // StyleEngine::ResolveColorSchemeForEmbedding reads the
                     // embedding element's computed color-scheme.
-                    let style = node.Style();
-                    key.preferred_color_scheme = if style.ColorSchemeFlagsIsNormal() {
-                        preferred_color_scheme
-                    } else {
-                        u8::from(matches!(
-                            style.UsedColorScheme(),
-                            layout_style::style::color_scheme::mojom::blink::ColorScheme::kDark
-                        ))
-                    };
+                    key.preferred_color_scheme =
+                        node.EmbeddingColorScheme().unwrap_or(preferred_color_scheme);
                     key.preferred_color_scheme_is_explicit = true;
                     if let Some(current) = &image.document_container_key {
                         key.view_specification = current.view_specification.clone();
@@ -172,7 +166,7 @@ impl super::lifecycle::PageLifecycle<'_> {
                     }
                 }
             }
-            for child in node.Children() {
+            for child in node.GetChildren() {
                 collect(
                     child,
                     images,
@@ -199,10 +193,10 @@ impl super::lifecycle::PageLifecycle<'_> {
                 let _document_lease = LeaseLayoutDocument(&main.engines.document);
                 let layout = main.Layout().borrow();
                 let output = layout
-                    .GetLayoutResult()
+                    .Fragments()
                     .expect("document image containers need the resident layout result");
                 collect(
-                    output.PaintCursor(),
+                    output.Root().expect("committed paint inputs"),
                     &images,
                     self.state.FrameEnvironment().device_pixel_ratio,
                     preferred_color_scheme,
@@ -303,22 +297,18 @@ fn ImagesChangedOnLayout(main: &FrameDocument, resources: &DocumentResourceFetch
     let images = resources.Images();
     let (previous, next) = {
         let layout = main.Layout().borrow();
-        let Some(output) = layout.GetLayoutResult() else {
-            return false;
-        };
-        let Some(previous) = output.DocumentResources().cloned() else {
-            return false;
-        };
-        if Arc::ptr_eq(&previous.images, &images) {
-            return false;
-        }
-        let mut next = PaintResources::clone(&previous);
-        next.images = images;
-        let next = Arc::new(next);
-        if !output.SetDocumentResources(next.clone()) {
-            return false;
-        }
-        (previous, next)
+        let updated = layout.WithPaintInput(|output| {
+            let previous = output.DocumentResources()?.clone();
+            if Arc::ptr_eq(&previous.images, &images) {
+                return None;
+            }
+            let mut next = PaintResources::clone(&previous);
+            next.images = images;
+            let next = Arc::new(next);
+            output.SetDocumentResources(next.clone()).then_some((previous, next))
+        });
+        let Some(pair) = updated.flatten() else { return false };
+        pair
     };
     main.Layout()
         .borrow_mut()

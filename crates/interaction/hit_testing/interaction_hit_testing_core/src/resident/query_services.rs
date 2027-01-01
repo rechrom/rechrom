@@ -209,17 +209,14 @@ impl ResidentQueryServices<'_> {
     }
     pub fn ResolveNode(&self, id: u64) -> Option<HitTestNode> {
         let node = self.nodes.ResolveNode(id)?;
-        Some(HitTestNode::ForNode(self.nodes.Context(), node, None))
+        Some(HitTestNode::ForNode(self.nodes.Context(), node))
     }
     /// LayoutObject::GetNode() of `object` as a hit node
     /// (layout_object.cc:4590-4600): the node is `object`'s own `node_`, so
     /// `object` is also the LayoutObject the hit came through.
     pub fn ResolveLayoutObject(&self, object: &LayoutObject) -> Option<HitTestNode> {
         let node = self.nodes.ResolveLayoutObject(object)?;
-        let owner = foundation::Persistent::from_ptr(
-            object as *const LayoutObject as *mut LayoutObject,
-        );
-        Some(HitTestNode::ForNode(self.nodes.Context(), node, Some(&owner)))
+        Some(HitTestNode::ForNode(self.nodes.Context(), node))
     }
     /// LayoutObject::NodeForHitTest() of `object` as a hit node
     /// (layout_object.cc:4547-4600).
@@ -231,11 +228,11 @@ impl ResidentQueryServices<'_> {
     /// attached for it (Node::GetLayoutObject).
     pub fn ResolveDOMNode(&self, node: dom::Node) -> Option<HitTestNode> {
         self.nodes.Context().Read(node, |_, _| ())?;
-        Some(HitTestNode::ForNode(self.nodes.Context(), node, None))
+        Some(HitTestNode::ForNode(self.nodes.Context(), node))
     }
     pub fn DocumentElement(&self) -> Option<HitTestNode> {
         let node = self.nodes.DocumentElement()?;
-        Some(HitTestNode::ForNode(self.nodes.Context(), node, None))
+        Some(HitTestNode::ForNode(self.nodes.Context(), node))
     }
     /// The node LayoutView::HitTestNoLifecycleUpdate names for a scrollbar
     /// hit (layout_view.cc:160-231): Scrollbar::GetScrollableArea()->

@@ -39,8 +39,7 @@ pub trait SelectionStartNode {
     where
         Self: Sized;
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SelectionStartNeedsLayoutTreeUpdate;
+pub use interaction_query::flat_tree::SelectionStartNeedsLayoutTreeUpdate;
 pub fn CanStartSelection(
     node: &impl SelectionStartNode,
 ) -> Result<bool, SelectionStartNeedsLayoutTreeUpdate> {

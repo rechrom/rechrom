@@ -10,10 +10,9 @@
 //   FrameSelection, the image-map path backend and the diagnostics of the
 //   query. Its methods are the Node / Element / Document members
 //   HitTestResult calls, taking the node.
-// - The LayoutObject a node was hit through (`LayoutObjectOwner`) travels
-//   as its own value: generated content names its DOM PseudoElement while
-//   the LayoutObject is the anonymous box the traversal reached
-//   (LayoutObject::NodeForHitTest, layout_object.cc:4547-4600).
+// - LayoutObject reads re-resolve the node's current slot. Generated
+//   content retains the PseudoElement selected by NodeForHitTest
+//   (layout_object.cc:4547-4600), even across a cached result.
 //
 // `LayoutObjectRef` and `PseudoElementRef` are the static types Blink's
 // GetLayoutObject() and DynamicTo<PseudoElement> return; they borrow the
@@ -187,34 +186,12 @@ impl NodeContext {
         self.Read(node, |_, _| ())?;
         Some(node)
     }
-    /// Node::GetLayoutObject() (node.h): the LayoutObject the
-    /// LayoutTreeBuilder attached for `node`. The LayoutObject the query
-    /// reached (`near`) and its ancestors answer first; otherwise Node's
-    /// `layout_object_` slot, accepted only while it is a managed object
-    /// whose `node_` is still `node` (layout_object_dom_node.rs
-    /// LayoutObjectFromNode).
-    pub fn LayoutObjectFor(
-        &self,
-        node: dom::Node,
-        near: Option<&LayoutObjectOwner>,
-    ) -> Option<LayoutObjectOwner> {
-        let slot = self.Read(node, |document, index| {
-            document.LiveNodeAt(index).LayoutObjectSlot().Get()
-        })?;
-        let mut object = near.and_then(|near| unsafe { near.Get().as_ref() });
-        while let Some(current) = object {
-            if current.DOMNodeHandle() == Some(node) {
-                return Some(Persistent::from_ptr(
-                    current as *const LayoutObject as *mut LayoutObject,
-                ));
-            }
-            object = unsafe { current.Parent().as_ref() };
-        }
-        let object = slot.cast::<LayoutObject>();
-        if object.is_null() || !foundation::IsManagedLayoutAddress(object) {
-            return None;
-        }
-        (unsafe { &*object }.DOMNodeHandle() == Some(node)).then(|| Persistent::from_ptr(object))
+    /// Only Layout resolves the untraced DOM slot. A hit never pins a box
+    /// over script dispatch or a subsequent tree update.
+    pub(crate) fn LayoutObjectFor(&self, node: dom::Node) -> Option<LayoutObjectOwner> {
+        self.Read(node, |document, index| {
+            ::layout::queries::hit_test::HitTestLayoutObject(document.LiveNodeAt(index))
+        })?
     }
     /// The LayoutObject view of an owner.
     pub fn Layout<'a>(&'a self, native: Option<&'a LayoutObjectOwner>) -> Option<LayoutObjectRef<'a>> {
@@ -222,7 +199,6 @@ impl NodeContext {
         let object = unsafe { native.Get().as_ref() }?;
         Some(LayoutObjectRef {
             context: self,
-            native,
             object,
         })
     }
@@ -522,7 +498,6 @@ pub struct InvalidationDisallowedScope;
 pub struct SelectionStartNodeFacts<'a> {
     pub context: &'a NodeContext,
     pub node: dom::Node,
-    pub layout: Option<LayoutObjectOwner>,
 }
 impl crate::core::dom::node_hit_test::SelectionStartNode for SelectionStartNodeFacts<'_> {
     fn CanStartSelectionOverride(&self) -> dom::persistent_document::CanStartSelectionOverride {
@@ -535,7 +510,8 @@ impl crate::core::dom::node_hit_test::SelectionStartNode for SelectionStartNodeF
         self.context.IsEditable(self.node)
     }
     fn LayoutSelectionStyle(&self) -> Option<(style_values::EUserSelect, style_values::EUserDrag)> {
-        self.context.Layout(self.layout.as_ref()).map(|layout| {
+        let owner = self.context.LayoutObjectFor(self.node);
+        self.context.Layout(owner.as_ref()).map(|layout| {
             (
                 layout.object.StyleRef().UsedUserSelect(),
                 layout.object.StyleRef().UserDrag(),
@@ -544,8 +520,7 @@ impl crate::core::dom::node_hit_test::SelectionStartNode for SelectionStartNodeF
     }
     fn FlatTreeParentForSelection(&self) -> Option<Self> {
         let parent = self.context.FlatTreeParent(self.node)?;
-        let layout = self.context.LayoutObjectFor(parent, self.layout.as_ref());
-        Some(Self { context: self.context, node: parent, layout })
+        Some(Self { context: self.context, node: parent })
     }
 }
 
@@ -581,15 +556,11 @@ impl PseudoElementRef {
 #[derive(Clone, Copy)]
 pub struct LayoutObjectRef<'a> {
     context: &'a NodeContext,
-    native: &'a LayoutObjectOwner,
     object: &'a LayoutObject,
 }
 impl<'a> LayoutObjectRef<'a> {
     pub fn Object(self) -> &'a LayoutObject {
         self.object
-    }
-    pub fn Owner(self) -> &'a LayoutObjectOwner {
-        self.native
     }
     pub fn IsImage(self) -> bool {
         self.object.IsImage()
@@ -624,7 +595,7 @@ impl<'a> LayoutObjectRef<'a> {
                 .Set(Some(ResidentCursorCapability::EditingPositionOwner));
             return None;
         };
-        queries.PositionForPoint(self.native, point)
+        queries.PositionForPoint(node, point)
     }
     pub fn Direction(self) -> TextDirection {
         self.object.StyleRef().Direction()

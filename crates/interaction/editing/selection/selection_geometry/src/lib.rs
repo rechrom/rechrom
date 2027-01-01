@@ -9,52 +9,63 @@
 mod containment;
 pub use containment::ContainsPoint;
 
-use foundation::{Persistent, PhysicalOffset};
+use foundation::PhysicalOffset;
+use interaction_editing_core::core::editing::{
+    editing_behavior::InteractionTextSettings, editing_position_context::WithLayoutSelection,
+    frame_selection::RevealExtentOption, frame_selection_positions::SelectionPositionsError,
+};
 pub use interaction_editing_core::core::editing::{
     editing_position_context::{NonLocatedCaret, NonLocatedSelection, NonLocatedSelectionFlags},
     local_frame_selection::{CaretBoundsQuery, PageFrameSelection},
 };
-use interaction_editing_core::core::editing::{
-    editing_behavior::InteractionTextSettings,
-    editing_position_context::resident_editing_positions::{
-        QueryCaretPosition, QueryPositionForPoint,
-    },
-    editing_position_context::WithLayoutSelection,
-    frame_selection::RevealExtentOption,
-    frame_selection_positions::SelectionPositionsError,
-};
 use interaction_hit_testing::core::layout::hit_test_result::{
     CaretPositionQuery, HitTestPositionData,
 };
-use layout::{queries::hit_test::LayoutObject, result::LayoutOutput};
+use interaction_hit_testing::frame::{
+    FrameHostBinding, HitPositionSource, QueryRequest, SelectionQuery,
+};
 use std::rc::Rc;
 
-/// One hit in the object's local coordinates. A selection implementation
-/// can read the live node identity without retaining a layout owner.
-pub struct SelectionHit<'a> {
-    object: &'a Persistent<LayoutObject>,
-    pub point: &'a PhysicalOffset,
-}
-
-impl<'a> SelectionHit<'a> {
-    pub fn new(object: &'a Persistent<LayoutObject>, point: &'a PhysicalOffset) -> Self {
-        Self { object, point }
-    }
-
-    fn Object(&self) -> Option<&LayoutObject> {
-        // The hit result roots this object for the entire synchronous call.
-        unsafe { self.object.Get().as_ref() }
-    }
-
-    pub fn Node(&self) -> Option<dom::Node> {
-        self.Object()?.DOMNodeHandle()
-    }
+/// Local physical coordinates and the DOM arena + node number. This
+/// value never keeps a layout box or document alive.
+#[derive(Clone, Copy)]
+pub struct SelectionHit {
+    pub node: dom::Node,
+    pub point: PhysicalOffset,
 }
 
 pub struct SelectionPositionContext<'a> {
-    pub document: &'a dom::Document,
-    pub layout: LayoutOutput<'a>,
-    pub settings: &'a InteractionTextSettings,
+    pub document: dom::Node,
+    binding: &'a FrameHostBinding,
+    settings: &'a InteractionTextSettings,
+}
+
+impl<'a> SelectionPositionContext<'a> {
+    pub fn new(
+        document: dom::Node,
+        binding: &'a FrameHostBinding,
+        settings: &'a InteractionTextSettings,
+    ) -> Self {
+        Self {
+            document,
+            binding,
+            settings,
+        }
+    }
+
+    pub fn Query(&self, node: dom::Node, source: HitPositionSource) -> Option<HitTestPositionData> {
+        let mut result = None;
+        self.binding.Query(QueryRequest::Selection {
+            document: self.document,
+            query: SelectionQuery::HitPosition {
+                node,
+                source,
+                locale: &self.settings.ui_locale,
+                result: &mut result,
+            },
+        });
+        result
+    }
 }
 
 pub struct SelectionContainment<'a> {
@@ -70,7 +81,7 @@ pub trait ISelectionGeometryEngine {
     fn PositionForPoint(
         &self,
         ctx: SelectionPositionContext<'_>,
-        hit: SelectionHit<'_>,
+        hit: SelectionHit,
     ) -> Option<HitTestPositionData>;
     fn CaretPosition(
         &self,
@@ -104,22 +115,17 @@ impl ISelectionGeometryEngine for SelectionGeometryEngine {
     fn PositionForPoint(
         &self,
         ctx: SelectionPositionContext<'_>,
-        hit: SelectionHit<'_>,
+        hit: SelectionHit,
     ) -> Option<HitTestPositionData> {
-        let options = layout::values::EditingPositionOptions {
-            move_caret_to_horizontal_boundary_when_past_top_or_bottom: ctx
-                .settings
-                .editing_behavior
-                .ShouldMoveCaretToHorizontalBoundaryWhenPastTopOrBottom(),
-            ..Default::default()
-        };
-        QueryPositionForPoint(
-            ctx.document,
-            ctx.layout,
-            hit.Object()?,
-            hit.point,
-            options,
-            &ctx.settings.ui_locale,
+        ctx.Query(
+            hit.node,
+            HitPositionSource::Point {
+                point: hit.point,
+                move_to_horizontal_boundary: ctx
+                    .settings
+                    .editing_behavior
+                    .ShouldMoveCaretToHorizontalBoundaryWhenPastTopOrBottom(),
+            },
         )
     }
     fn CaretPosition(
@@ -128,13 +134,7 @@ impl ISelectionGeometryEngine for SelectionGeometryEngine {
         node: dom::Node,
         query: CaretPositionQuery,
     ) -> Option<HitTestPositionData> {
-        QueryCaretPosition(
-            ctx.document,
-            ctx.layout,
-            node,
-            query,
-            &ctx.settings.ui_locale,
-        )
+        ctx.Query(node, HitPositionSource::Caret(query))
     }
     fn ContainsPoint(
         &self,
@@ -150,7 +150,9 @@ impl ISelectionGeometryEngine for SelectionGeometryEngine {
     ) -> Option<gfx::Rect> {
         let (selection, extent) = match query {
             CaretBoundsQuery::Current => (frame.Current(), RevealExtentOption::kDoNotRevealExtent),
-            CaretBoundsQuery::VisibleFocus(visible) => (visible.0, RevealExtentOption::kRevealExtent),
+            CaretBoundsQuery::VisibleFocus(visible) => {
+                (visible.0, RevealExtentOption::kRevealExtent)
+            }
         };
         frame.SelectionView().CaretBounds(selection, extent)
     }
@@ -158,7 +160,9 @@ impl ISelectionGeometryEngine for SelectionGeometryEngine {
         let current = frame.Current();
         frame
             .SelectionView()
-            .WithEditingPositions(frame.DocumentOwner(), |ctx| ctx.NonLocatedSelection(current))
+            .WithEditingPositions(frame.DocumentOwner(), |ctx| {
+                ctx.NonLocatedSelection(current)
+            })
             .flatten()
     }
     fn AbsoluteSelectionBounds(&self, frame: &PageFrameSelection) -> Option<gfx::Rect> {
@@ -181,8 +185,6 @@ impl ISelectionGeometryEngine for SelectionGeometryEngine {
             ));
         });
         drop(owner);
-        binding.host.ReadLayout(binding.frame, |_, layout| {
-            layout.Query().AbsoluteLayoutSelectionBounds()
-        }).ok()
+        frame.SelectionView().CommittedSelectionBounds()
     }
 }

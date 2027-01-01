@@ -2,22 +2,17 @@
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 //! third_party/blink/renderer/core/editing/commands/typing_command.cc:179-193,931-1067,1124-1223.
 use interaction_editing_core::core::editing::{
+    commands::typing_deletion::{IDeletionQuery, TypingDeletionGeometry},
     commands::{
         editor_command_input_type::SelectionModifyDirection as D,
         editor_command_target_ranges::NarrowSelectionToBackwardDeletionUnit,
     },
     editing_owners::ImeTypingSelection as TypingDeletionSelection,
-    editing_position_context::{
-        typing_deletion_geometry::Geometry as TypingDeletionGeometry, EditingPositionContext,
-    },
-    position::{Position, PositionDOM, PositionWithAffinity, TextAffinity},
+    position::{Position, PositionWithAffinity, TextAffinity},
     selection_modifier::SelectionMovement,
     text_granularity::TextGranularity as G,
-    visible_navigation,
     visible_position::VisiblePosition,
     visible_selection::VisibleSelection,
-    visible_units::EditingBoundaryCrossingRule as Rule,
-    visible_units_commands,
 };
 
 /// Native positions and the modifier move between reads. Layout, the
@@ -37,21 +32,21 @@ pub(super) enum Action {
         after_undo: Option<TypingDeletionSelection>,
     },
 }
-fn start(ctx: &EditingPositionContext<'_>, s: &VisibleSelection<u64>) -> Position<u64> {
+fn start(ctx: &dyn IDeletionQuery, s: &VisibleSelection<u64>) -> Position<u64> {
     if ctx.ComparePositions(&s.anchor, &s.focus) == Some(std::cmp::Ordering::Greater) {
         s.focus.clone()
     } else {
         s.anchor.clone()
     }
 }
-fn end(ctx: &EditingPositionContext<'_>, s: &VisibleSelection<u64>) -> Position<u64> {
+fn end(ctx: &dyn IDeletionQuery, s: &VisibleSelection<u64>) -> Position<u64> {
     if ctx.ComparePositions(&s.anchor, &s.focus) == Some(std::cmp::Ordering::Greater) {
         s.anchor.clone()
     } else {
         s.focus.clone()
     }
 }
-fn visible(ctx: &EditingPositionContext<'_>, p: Position<u64>) -> VisiblePosition<u64> {
+fn visible(ctx: &dyn IDeletionQuery, p: Position<u64>) -> VisiblePosition<u64> {
     VisiblePosition::Create(
         ctx,
         PositionWithAffinity {
@@ -60,10 +55,7 @@ fn visible(ctx: &EditingPositionContext<'_>, p: Position<u64>) -> VisiblePositio
         },
     )
 }
-fn visible_start(
-    ctx: &EditingPositionContext<'_>,
-    s: &VisibleSelection<u64>,
-) -> VisiblePosition<u64> {
+fn visible_start(ctx: &dyn IDeletionQuery, s: &VisibleSelection<u64>) -> VisiblePosition<u64> {
     VisiblePosition::Create(
         ctx,
         PositionWithAffinity {
@@ -77,7 +69,7 @@ fn visible_start(
     )
 }
 fn selection_visible_end(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn IDeletionQuery,
     s: &VisibleSelection<u64>,
 ) -> VisiblePosition<u64> {
     VisiblePosition::Create(
@@ -101,7 +93,7 @@ fn caret(s: &VisibleSelection<u64>) -> bool {
 /// Source typing_command.cc:179-193. Layout returns only actual resident facts;
 /// this source owner decides whether the special placeholder case applies.
 fn AfterBlockIfBeforeAnonymousPlaceholder(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn IDeletionQuery,
     position: &Position<u64>,
 ) -> Option<Position<u64>> {
     if !position.IsBeforeAnchor() {
@@ -140,6 +132,7 @@ pub(super) fn BeginBackwardDeletionGeometry(
     granularity: G,
     kill_ring: bool,
 ) -> BackwardDeletionGeometry {
+    let dom = ctx.DOMGeometry();
     let modifier = ModifierForDeletion(
         ctx,
         ending_selection,
@@ -149,15 +142,11 @@ pub(super) fn BeginBackwardDeletionGeometry(
         false,
     );
     let ending = ctx.ComputeVisibleDOMSelection(ending_selection);
-    let visible_start = visible_start(ctx.DOMGeometry(), &ending);
-    let previous = visible_navigation::PreviousPositionOf(
-        ctx.DOMGeometry(),
-        visible_start.DeepEquivalent(),
-        Rule::CannotCross,
-    );
-    let cell = ctx.EnclosingTableCell(visible_start.DeepEquivalent());
+    let visible_start = visible_start(dom, &ending);
+    let previous = dom.PreviousPosition(visible_start.DeepEquivalent());
+    let cell = dom.EnclosingTableCell(visible_start.DeepEquivalent());
     let needs_list_breakout =
-        previous.IsNull() || cell != ctx.EnclosingTableCell(previous.DeepEquivalent());
+        previous.IsNull() || cell != dom.EnclosingTableCell(previous.DeepEquivalent());
     BackwardDeletionGeometry {
         modifier,
         visible_start,
@@ -170,13 +159,11 @@ pub(super) fn BackwardDeletionNeedsEmptyRoot(
     ctx: &TypingDeletionGeometry<'_>,
     geometry: &BackwardDeletionGeometry,
 ) -> bool {
+    let dom = ctx.DOMGeometry();
     geometry.previous.IsNull()
-        && visible_navigation::NextPositionOf(
-            ctx.DOMGeometry(),
-            &geometry.visible_start.ToPositionWithAffinity(),
-            Rule::CannotCross,
-        )
-        .IsNull()
+        && dom
+            .NextPosition(geometry.visible_start.ToPositionWithAffinity())
+            .IsNull()
 }
 pub(super) fn FinishBackwardDeletionGeometry(
     ctx: &TypingDeletionGeometry<'_>,
@@ -185,6 +172,7 @@ pub(super) fn FinishBackwardDeletionGeometry(
     starting_selection: &TypingDeletionSelection,
     granularity: G,
 ) -> Action {
+    let dom = ctx.DOMGeometry();
     let BackwardDeletionGeometry {
         mut modifier,
         visible_start,
@@ -194,11 +182,7 @@ pub(super) fn FinishBackwardDeletionGeometry(
     } = geometry;
     if cell.as_ref().is_some_and(|cell| {
         visible_start.DeepEquivalent()
-            == visible(
-                ctx.DOMGeometry(),
-                Position::FirstPositionInNode(cell.clone()),
-            )
-            .DeepEquivalent()
+            == visible(dom, Position::FirstPositionInNode(cell.clone())).DeepEquivalent()
     }) {
         return Action::None;
     }
@@ -206,17 +190,17 @@ pub(super) fn FinishBackwardDeletionGeometry(
         .Geometry()
         .Behavior()
         .ShouldMergeContentWithTablesOnBackspace()
-        && visible_units_commands::IsStartOfParagraph(ctx.DOMGeometry(), &visible_start)
-        && ctx.TableElementJustBefore(&previous).is_some()
+        && dom.IsStartOfParagraph(&visible_start)
+        && dom.TableElementJustBefore(&previous).is_some()
     {
-        if ctx.TableElementJustAfter(&visible_start).is_some() {
+        if dom.TableElementJustAfter(&visible_start).is_some() {
             return Action::None;
         }
         ctx.Extend(&mut modifier, D::Backward, granularity);
-    } else if let Some(table) = ctx.TableElementJustBefore(&visible_start) {
+    } else if let Some(table) = dom.TableElementJustBefore(&visible_start) {
         let result = ctx.BuildDOMSelection(&VisibleSelection {
             anchor: Position::BeforeNode(table),
-            focus: start(ctx.DOMGeometry(), &ctx.RawDOMSelection(ending_selection)),
+            focus: start(dom, &ctx.RawDOMSelection(ending_selection)),
             affinity: TextAffinity::Downstream,
         });
         return Action::Select(result);
@@ -224,28 +208,24 @@ pub(super) fn FinishBackwardDeletionGeometry(
     let mut selection = modifier.Selection(ctx.Geometry());
     if granularity == G::kCharacter {
         if caret(&selection) {
-            if let Some(after) =
-                AfterBlockIfBeforeAnonymousPlaceholder(ctx.DOMGeometry(), &selection.anchor)
-            {
+            if let Some(after) = AfterBlockIfBeforeAnonymousPlaceholder(dom, &selection.anchor) {
                 selection.focus = after;
             }
         } else {
-            selection = NarrowSelectionToBackwardDeletionUnit(ctx.DOMGeometry(), &selection);
+            selection = NarrowSelectionToBackwardDeletionUnit(dom, &selection);
         }
     }
     let to_delete = ctx.BuildDOMSelection(&selection);
     let starting = ctx.RawDOMSelection(starting_selection);
-    if !range(&starting) || selection.anchor != start(ctx.DOMGeometry(), &starting) {
+    if !range(&starting) || selection.anchor != start(dom, &starting) {
         return Action::Delete {
             selection: to_delete,
             after_undo: None,
         };
     }
     let after_undo = ctx.BuildDOMSelection(&VisibleSelection {
-        anchor: end(ctx.DOMGeometry(), &starting),
-        focus: visible(ctx.DOMGeometry(), selection.focus)
-            .DeepEquivalent()
-            .clone(),
+        anchor: end(dom, &starting),
+        focus: visible(dom, selection.focus).DeepEquivalent().clone(),
         affinity: TextAffinity::Downstream,
     });
     Action::Delete {
@@ -262,6 +242,7 @@ pub(super) fn ForwardDeletionGeometry(
     granularity: G,
     kill_ring: bool,
 ) -> Action {
+    let dom = ctx.DOMGeometry();
     let raw = ctx.RawDOMSelection(ending_selection);
     let mut modifier = ModifierForDeletion(
         ctx,
@@ -272,44 +253,28 @@ pub(super) fn ForwardDeletionGeometry(
         true,
     );
     let ending = ctx.ComputeVisibleDOMSelection(ending_selection);
-    let mut downstream_end = EditingPositionContext::MostForwardCaretPosition(
-        ctx.DOMGeometry(),
-        &end(ctx.DOMGeometry(), &raw),
-    );
-    let visible_end = selection_visible_end(ctx.DOMGeometry(), &ending);
-    if ctx
+    let mut downstream_end = dom.MostForwardCaretPosition(&end(dom, &raw));
+    let visible_end = selection_visible_end(dom, &ending);
+    if dom
         .EnclosingTableCell(visible_end.DeepEquivalent())
         .is_some_and(|cell| {
             visible_end.DeepEquivalent()
-                == visible(
-                    ctx.DOMGeometry(),
-                    Position::LastPositionInNode(ctx.DOMGeometry(), &cell),
-                )
-                .DeepEquivalent()
+                == visible(dom, Position::LastPositionInNode(dom, &cell)).DeepEquivalent()
         })
     {
         return Action::None;
     }
-    if visible_end.DeepEquivalent()
-        == visible_units_commands::EndOfParagraph(ctx.DOMGeometry(), &visible_end).DeepEquivalent()
-    {
-        let next = visible_navigation::NextPositionOf(
-            ctx.DOMGeometry(),
-            &visible_end.ToPositionWithAffinity(),
-            Rule::CannotCross,
-        );
-        downstream_end = EditingPositionContext::MostForwardCaretPosition(
-            ctx.DOMGeometry(),
-            next.DeepEquivalent(),
-        );
+    if visible_end.DeepEquivalent() == dom.EndOfParagraph(&visible_end).DeepEquivalent() {
+        let next = dom.NextPosition(visible_end.ToPositionWithAffinity());
+        downstream_end = dom.MostForwardCaretPosition(next.DeepEquivalent());
     }
-    if let Some(container) = downstream_end.ComputeContainerNode(ctx.DOMGeometry()) {
-        if ctx.DOMGeometry().IsDisplayInsideTable(&container)
-            && downstream_end.ComputeOffsetInContainerNode(ctx.DOMGeometry())
-                <= ctx.CaretMinOffset(&container)
+    if let Some(container) = downstream_end.ComputeContainerNode(dom) {
+        if dom.IsDisplayInsideTable(&container)
+            && downstream_end.ComputeOffsetInContainerNode(dom)
+                <= dom.TableCaretMinOffset(&container)
         {
             let result = ctx.BuildDOMSelection(&VisibleSelection {
-                anchor: end(ctx.DOMGeometry(), &raw),
+                anchor: end(dom, &raw),
                 focus: Position::AfterNode(container),
                 affinity: TextAffinity::Downstream,
             });
@@ -319,10 +284,7 @@ pub(super) fn ForwardDeletionGeometry(
     let modified = modifier.Selection(ctx.Geometry());
     if granularity == G::kParagraphBoundary
         && caret(&modified)
-        && visible_units_commands::IsEndOfParagraph(
-            ctx.DOMGeometry(),
-            &selection_visible_end(ctx.DOMGeometry(), &modified),
-        )
+        && dom.IsEndOfParagraph(&selection_visible_end(dom, &modified))
     {
         ctx.Extend(&mut modifier, D::Forward, G::kCharacter);
     }
@@ -330,39 +292,35 @@ pub(super) fn ForwardDeletionGeometry(
     let to_delete = ctx.BuildDOMSelection(&selection);
     let starting = ctx.RawDOMSelection(starting_selection);
     if !range(&starting)
-        || EditingPositionContext::MostBackwardCaretPosition(ctx.DOMGeometry(), &selection.anchor)
-            != start(ctx.DOMGeometry(), &starting)
+        || dom.MostBackwardCaretPosition(&selection.anchor) != start(dom, &starting)
     {
         return Action::Delete {
             selection: to_delete,
             after_undo: None,
         };
     }
-    let extent = end(ctx.DOMGeometry(), &starting);
-    let selected_end = end(ctx.DOMGeometry(), &selection);
-    let focus = if extent.ComputeContainerNode(ctx.DOMGeometry())
-        != selected_end.ComputeContainerNode(ctx.DOMGeometry())
-    {
+    let extent = end(dom, &starting);
+    let selected_end = end(dom, &selection);
+    let focus = if extent.ComputeContainerNode(dom) != selected_end.ComputeContainerNode(dom) {
         selection.focus.clone()
     } else {
-        let selected_start = start(ctx.DOMGeometry(), &selection);
-        let extra = if selected_start.ComputeContainerNode(ctx.DOMGeometry())
-            == selected_end.ComputeContainerNode(ctx.DOMGeometry())
-        {
-            selected_end.ComputeOffsetInContainerNode(ctx.DOMGeometry())
-                - selected_start.ComputeOffsetInContainerNode(ctx.DOMGeometry())
-        } else {
-            selected_end.ComputeOffsetInContainerNode(ctx.DOMGeometry())
-        };
+        let selected_start = start(dom, &selection);
+        let extra =
+            if selected_start.ComputeContainerNode(dom) == selected_end.ComputeContainerNode(dom) {
+                selected_end.ComputeOffsetInContainerNode(dom)
+                    - selected_start.ComputeOffsetInContainerNode(dom)
+            } else {
+                selected_end.ComputeOffsetInContainerNode(dom)
+            };
         Position::new(
             extent
-                .ComputeContainerNode(ctx.DOMGeometry())
+                .ComputeContainerNode(dom)
                 .expect("nonnull source undo extent"),
-            extent.ComputeOffsetInContainerNode(ctx.DOMGeometry()) + extra,
+            extent.ComputeOffsetInContainerNode(dom) + extra,
         )
     };
     let after_undo = ctx.BuildDOMSelection(&VisibleSelection {
-        anchor: start(ctx.DOMGeometry(), &starting),
+        anchor: start(dom, &starting),
         focus,
         affinity: TextAffinity::Downstream,
     });

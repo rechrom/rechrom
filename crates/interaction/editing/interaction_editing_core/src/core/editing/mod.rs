@@ -12,7 +12,7 @@ pub mod gesture_selection;
 pub mod ime;
 pub mod inline_box_position;
 pub mod plain_text_range;
-pub mod position;
+pub use interaction_query::position;
 pub mod position_conversion;
 pub mod position_iterator;
 pub mod position_units_paragraph;

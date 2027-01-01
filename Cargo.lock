@@ -3768,6 +3768,7 @@ dependencies = [
  "interaction_hit_testing",
  "interaction_input",
  "interaction_output",
+ "interaction_query",
  "layout",
  "layout_style",
  "style",
@@ -3936,6 +3937,7 @@ dependencies = [
  "image_resource",
  "interaction_input",
  "interaction_output",
+ "interaction_query",
  "layout",
  "layout_geometry",
  "layout_style",
@@ -4030,6 +4032,18 @@ dependencies = [
  "interaction_hit_testing",
  "interaction_input",
  "interaction_input_frame",
+]
+
+[[package]]
+name = "interaction_query"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "gfx",
+ "interaction_output",
+ "layout",
+ "text_break",
 ]
 
 [[package]]
@@ -7575,6 +7589,7 @@ name = "selection_paint"
 version = "0.0.1"
 dependencies = [
  "foundation",
+ "interaction_query",
  "layout",
 ]
 

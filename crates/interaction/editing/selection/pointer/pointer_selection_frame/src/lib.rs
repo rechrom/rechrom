@@ -10,7 +10,7 @@
 mod geometry;
 mod positions;
 mod range_geometry;
-pub use geometry::MousePositionIterator;
+pub use layout::values::EditingPositionWithAffinity as Caret;
 use interaction_editing_core::core::editing::editing_event_dispatch::EditingEventDispatch;
 use interaction_editing_core::core::editing::frame_selection_positions::{
     FrameSelectionPosition as P, PointerHitResult as H, SelectionPositionsError,
@@ -141,9 +141,7 @@ impl<'a> FrameMouseSelection<'a> {
         let found = frame
             .SelectionView()
             .WithEditingPositions(dispatch.Document(), |ctx| {
-                let flat = ctx.Flat();
-                let caret = flat.SourceCaretPosition(position);
-                HasPotentialSuggestionTap(&flat, owner.SourceController(), &caret.position)
+                HasPotentialSuggestionTap(ctx, owner.SourceController(), position)
             })
             .ok_or("TextSuggestionController marker geometry")?;
         // A found marker calls text_suggestion_host_->

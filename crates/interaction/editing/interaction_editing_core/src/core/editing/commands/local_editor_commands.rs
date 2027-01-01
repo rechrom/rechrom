@@ -7,7 +7,7 @@ pub mod editor_command_queries;
 pub mod editor_target_ranges;
 use crate::core::editing::commands::command::EditingCommandType;
 use crate::core::editing::{
-    editing_position_context::EditingPositionContext,
+    editing_position_context::IEditingPositionQuery,
     frame_selection_select_all::SelectAllFacts,
     local_frame_selection::FrameSelectionValue as S,
 };
@@ -167,7 +167,7 @@ impl<'d> dyn EditingEventDispatch + 'd {
     /// again after layout and ends the position borrow before event dispatch.
     pub(crate) fn WithCommandSelection<T>(
         &self,
-        read: impl FnOnce(&EditingPositionContext<'_>, Option<DOMSelection>, Option<u64>) -> T,
+        read: impl FnOnce(&dyn IEditingPositionQuery, Option<DOMSelection>, Option<u64>) -> T,
     ) -> Option<T> {
         let frame = self.FrameSelection();
         let selection = frame.Current();

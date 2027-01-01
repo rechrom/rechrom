@@ -34,11 +34,10 @@
 #![allow(non_snake_case)]
 
 use interaction_editing_core::core::editing::{
-    editing_boundaries,
-    editing_position_context::EditingPositionContext,
     editing_utilities::IsWhitespace,
     position::{Position, PositionWithAffinity, TextAffinity},
-    text_segments::{FindBoundary, TextSegmentFinder, TextSegmentPosition},
+    selection_modifier::IWordNavigationQuery,
+    text_segments::{TextSegmentFinder, TextSegmentPosition},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,7 +51,7 @@ pub enum WordNavigation {
 pub trait IWordNavigationEngine {
     fn WordPosition(
         &self,
-        geometry: &EditingPositionContext<'_>,
+        geometry: &dyn IWordNavigationQuery,
         start: &PositionWithAffinity<u64>,
         movement: WordNavigation,
     ) -> PositionWithAffinity<u64>;
@@ -63,7 +62,7 @@ pub struct WordNavigationEngine;
 impl IWordNavigationEngine for WordNavigationEngine {
     fn WordPosition(
         &self,
-        geometry: &EditingPositionContext<'_>,
+        geometry: &dyn IWordNavigationQuery,
         start: &PositionWithAffinity<u64>,
         movement: WordNavigation,
     ) -> PositionWithAffinity<u64> {
@@ -88,7 +87,7 @@ fn IsWordBoundary(ch: u16) -> bool {
         || (0xd800..=0xdfff).contains(&ch)
 }
 struct PreviousWordFinder<'a> {
-    context: &'a EditingPositionContext<'a>,
+    context: &'a dyn IWordNavigationQuery,
     first: bool,
 }
 impl TextSegmentFinder for PreviousWordFinder<'_> {
@@ -123,14 +122,13 @@ impl TextSegmentFinder for PreviousWordFinder<'_> {
     }
 }
 fn PreviousWordPosition(
-    context: &EditingPositionContext<'_>,
+    context: &dyn IWordNavigationQuery,
     start: &Position<u64>,
 ) -> PositionWithAffinity<u64> {
     if start.IsNull() {
         return Default::default();
     }
-    let previous = FindBoundary(
-        context,
+    let previous = context.FindBoundary(
         start,
         &mut PreviousWordFinder {
             context,
@@ -138,19 +136,19 @@ fn PreviousWordPosition(
         },
         true,
     );
-    editing_boundaries::AdjustBackwardPositionToAvoidCrossingEditingBoundaries(
-        context,
+    context.AdjustForEditingBoundary(
         PositionWithAffinity {
             position: previous,
             affinity: TextAffinity::Downstream,
         },
         start,
+        false,
     )
 }
 
 // position_units_word.cc:102-225,349-363.
 struct NextWordFinder<'a> {
-    context: &'a EditingPositionContext<'a>,
+    context: &'a dyn IWordNavigationQuery,
     first: bool,
     skip_spaces: bool,
 }
@@ -233,15 +231,14 @@ impl TextSegmentFinder for NextWordFinder<'_> {
     }
 }
 fn NextWordPosition(
-    context: &EditingPositionContext<'_>,
+    context: &dyn IWordNavigationQuery,
     start: &Position<u64>,
     skip_spaces: bool,
 ) -> PositionWithAffinity<u64> {
     if start.IsNull() {
         return Default::default();
     }
-    let next = FindBoundary(
-        context,
+    let next = context.FindBoundary(
         start,
         &mut NextWordFinder {
             context,
@@ -250,14 +247,85 @@ fn NextWordPosition(
         },
         false,
     );
-    let adjusted = editing_boundaries::AdjustForwardPositionToAvoidCrossingEditingBoundaries(
-        context,
+    let adjusted = context.AdjustForEditingBoundary(
         PositionWithAffinity {
             position: next,
             affinity: TextAffinity::Downstream,
         },
         start,
+        true,
     );
     debug_assert!(adjusted.affinity == TextAffinity::Downstream);
     adjusted
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use interaction_editing_core::core::editing::selection_modifier::{
+        IEditingBoundaryQuery, ITextNavigationQuery,
+    };
+
+    struct Run<'a>(&'a [u16]);
+
+    impl IEditingBoundaryQuery for Run<'_> {
+        fn AdjustForEditingBoundary(
+            &self,
+            candidate: PositionWithAffinity<u64>,
+            start: &Position<u64>,
+            forward: bool,
+        ) -> PositionWithAffinity<u64> {
+            assert_eq!(candidate.position.AnchorNode(), start.AnchorNode());
+            assert_eq!(
+                candidate.position.OffsetInAnchor() > start.OffsetInAnchor(),
+                forward
+            );
+            candidate
+        }
+    }
+
+    impl ITextNavigationQuery for Run<'_> {
+        fn FindBoundary(
+            &self,
+            start: &Position<u64>,
+            finder: &mut dyn TextSegmentFinder,
+            _: bool,
+        ) -> Position<u64> {
+            let TextSegmentPosition::Before(offset) = finder.Find(self.0, start.OffsetInAnchor())
+            else {
+                panic!("expected a word boundary")
+            };
+            Position::new(*start.AnchorNode().unwrap(), offset)
+        }
+    }
+
+    impl IWordNavigationQuery for Run<'_> {
+        fn PrecedingWordBoundary(&self, _: &[u16], offset: usize) -> Option<usize> {
+            [4, 3, 0].into_iter().find(|&edge| edge < offset)
+        }
+        fn FollowingWordBoundary(&self, _: &[u16], offset: usize) -> Option<usize> {
+            [3, 4, 7].into_iter().find(|&edge| edge > offset)
+        }
+    }
+
+    #[test]
+    fn word_navigation_uses_borrowed_run_without_a_document_or_layout() {
+        let text = "one two".encode_utf16().collect::<Vec<_>>();
+        let run = Run(&text);
+        let step = |offset, movement| {
+            WordNavigationEngine
+                .WordPosition(
+                    &run,
+                    &PositionWithAffinity {
+                        position: Position::new(42, offset),
+                        affinity: TextAffinity::Downstream,
+                    },
+                    movement,
+                )
+                .position
+                .OffsetInAnchor()
+        };
+        assert_eq!(step(0, WordNavigation::Next { skip_spaces: true }), 4);
+        assert_eq!(step(7, WordNavigation::Previous), 4);
+    }
 }

@@ -10,7 +10,7 @@ pub use interaction_editing_core::core::editing::frame_selection_positions::Fram
 use interaction_editing_core::core::editing::text_granularity::TextGranularity;
 pub use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use pointer_selection_frame::{FrameFlatSelection, FrameMouseSelection};
-use std::rc::Rc;
+use std::cmp::Ordering;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerSelectionExpansion {
@@ -137,22 +137,6 @@ fn ExpandSelectionToRespectUserSelectAll(
     }
     selection
 }
-// Source: selection_controller.cc:162-185.
-fn IsNonSelectable(frame: &FrameMouseSelection<'_>, node: Option<&EventTargetRef>) -> bool {
-    node.is_some_and(|node| frame.HasLayoutObject(node) && !frame.IsSelectable(node))
-}
-fn ShouldIgnoreNodeForCheckSelectable(
-    frame: &FrameMouseSelection<'_>,
-    block: Option<&EventTargetRef>,
-    node: Option<&EventTargetRef>,
-) -> bool {
-    match (block, node) {
-        (Some(block), Some(node)) if Rc::ptr_eq(block, node) => true,
-        (None, None) => true,
-        (_, Some(node)) => frame.NodeIsText(node),
-        _ => false,
-    }
-}
 // Source: selection_controller.cc:189-207.
 fn AdjustSelectionWithTrailingWhitespace(
     frame: &FrameMouseSelection<'_>,
@@ -188,49 +172,37 @@ fn AdjustSelectionByUserSelect(
         return frame.Empty();
     }
     let expanded = ExpandSelectionToRespectUserSelectAll(frame, node, selection);
-    let block = frame.EnclosingBlock(node);
-    let (Some(anchor), Some(focus)) = (expanded.Anchor(), expanded.Focus()) else {
-        return frame.Empty();
-    };
-    let mut start = frame.FirstPositionInNode(node);
-    {
-        let mut iter = frame.PositionIterator(&start);
-        while !iter.AtStart() {
-            let current = iter.Position();
-            if current <= anchor {
-                start = anchor;
-                break;
-            }
-            let current_node = iter.Node();
-            if !ShouldIgnoreNodeForCheckSelectable(frame, block.as_ref(), current_node.as_ref())
-                && IsNonSelectable(frame, current_node.as_ref())
-            {
-                start = current;
-                break;
-            }
-            iter.Decrement();
-        }
-    }
-    let mut end = frame.LastPositionInNode(node);
-    {
-        let mut iter = frame.PositionIterator(&end);
-        while !iter.AtEnd() {
-            let current = iter.Position();
-            if current >= focus {
-                end = focus;
-                break;
-            }
-            let current_node = iter.Node();
-            if !ShouldIgnoreNodeForCheckSelectable(frame, block.as_ref(), current_node.as_ref())
-                && IsNonSelectable(frame, current_node.as_ref())
-            {
-                end = current;
-                break;
-            }
-            iter.Increment();
-        }
-    }
-    frame.Build(&start, &end)
+    frame.QueryRange(node, &expanded, |tree, node, anchor, focus| {
+        let block = tree.EnclosingBlock(node);
+        // selection_controller.cc:162-185,209-262. Stop at the first
+        // non-selectable layout element other than the enclosing block.
+        // Both walks and comparisons share the same prepared flat tree.
+        let boundary = |from, limit: pointer_selection_frame::Caret, forward| {
+            let mut result = from;
+            tree.VisitPositions(from, forward, &mut |current, id| {
+                let order = tree.Compare(current.position, limit.position);
+                let reached = if forward {
+                    matches!(order, Some(Ordering::Equal | Ordering::Greater))
+                } else {
+                    matches!(order, Some(Ordering::Equal | Ordering::Less))
+                };
+                if reached {
+                    result = limit;
+                    return false;
+                }
+                if id != block && id.is_some_and(|id| tree.IsNonSelectableLayoutElement(id)) {
+                    result = current;
+                    return false;
+                }
+                true
+            });
+            result
+        };
+        Some((
+            boundary(tree.FirstPositionInNode(node)?, anchor, false),
+            boundary(tree.LastPositionInNode(node)?, focus, true),
+        ))
+    })
 }
 // Source: selection_controller.cc:304-369.
 fn ExtendSelectionAsDirectional(

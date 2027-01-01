@@ -3,112 +3,46 @@
 //! visible_units_paragraph.cc:161-183, editing_commands_utilities.cc:866-879,
 //! composite_edit_command.cc:486-495,666-708,868-943,1102-1118.
 use super::StructuralCommand;
-use crate::core::editing::{
-    commands::structural_editing_context::StructuralNodeFacts,
-    editing_position_context::{EditingPositionContext, NativeDOMSelection},
-    position::{Position, PositionWithAffinity, TextAffinity},
-    position_units_paragraph, visible_navigation,
-    visible_position::VisiblePosition,
-    visible_selection,
-    visible_units::{self, EditingBoundaryCrossingRule as Rule, SnapToClient},
-    visible_units_commands,
+use interaction_query::{
+    position::{EditingBoundaryCrossingRule as Rule, Position, TextAffinity},
+    structural::{IStructuralPositionQuery, StructuralEdge, StructuralNodeFacts},
 };
 use layout::values::DOMSelection;
-
-fn Visible(
-    ctx: &EditingPositionContext<'_>,
-    p: &Position<u64>,
-    affinity: TextAffinity,
-) -> VisiblePosition<u64> {
-    VisiblePosition::Create(
-        ctx,
-        PositionWithAffinity {
-            position: p.clone(),
-            affinity,
-        },
-    )
-}
-
-fn StartOfParagraph(ctx: &EditingPositionContext<'_>, p: &Position<u64>) -> Position<u64> {
-    position_units_paragraph::StartOfParagraph(ctx, p, Rule::CannotCross)
-}
-fn EndOfParagraph(ctx: &EditingPositionContext<'_>, p: &Position<u64>) -> Position<u64> {
-    position_units_paragraph::EndOfParagraph(ctx, p, Rule::CannotCross)
-}
-fn StartOfBlock(ctx: &EditingPositionContext<'_>, p: &Position<u64>) -> Position<u64> {
-    ctx.EnclosingBlock(p, Rule::CannotCross)
-        .map(Position::FirstPositionInNode)
-        .unwrap_or_default()
-}
-fn EndOfBlock(ctx: &EditingPositionContext<'_>, p: &Position<u64>) -> Position<u64> {
-    ctx.EnclosingBlock(p, Rule::CannotCross)
-        .map(|block| Position::LastPositionInNode(ctx, &block))
-        .unwrap_or_default()
-}
 
 impl StructuralCommand<'_> {
     fn ReadPosition<T: Default>(
         &self,
         p: &Position<u64>,
-        read: impl FnOnce(&EditingPositionContext<'_>, &Position<u64>) -> T,
+        read: impl FnOnce(&dyn IStructuralPositionQuery, &Position<u64>) -> T,
     ) -> T {
         if p.IsNull() {
             return T::default();
         }
         self.dom
-            .WithPositions(|ctx| read(ctx, p))
+            .WithPositions(|ctx| read(ctx.StructuralPositions(), p))
             .unwrap_or_default()
     }
 
     pub fn VisibleDeepEquivalent(&self, p: &Position<u64>) -> Position<u64> {
-        self.ReadPosition(p, |ctx, p| {
-            Visible(ctx, p, TextAffinity::Downstream).IntoDeepEquivalent()
-        })
+        self.ReadPosition(p, |ctx, p| ctx.DeepEquivalent(p, TextAffinity::Downstream))
     }
     pub fn UpstreamDeepEquivalent(&self, p: &Position<u64>) -> Position<u64> {
-        self.ReadPosition(p, |ctx, p| {
-            Visible(ctx, p, TextAffinity::Upstream).IntoDeepEquivalent()
-        })
+        self.ReadPosition(p, |ctx, p| ctx.DeepEquivalent(p, TextAffinity::Upstream))
     }
-
     pub fn MostBackwardCaretPosition(&self, p: &Position<u64>) -> Position<u64> {
-        self.ReadPosition(p, |ctx, p| {
-            visible_units::MostBackwardCaretPosition(
-                ctx,
-                p,
-                Rule::CannotCross,
-                SnapToClient::Editing,
-            )
-        })
+        self.ReadPosition(p, |ctx, p| ctx.MostBackwardCaretPosition(p))
     }
     pub fn MostForwardCaretPosition(&self, p: &Position<u64>) -> Position<u64> {
-        self.ReadPosition(p, |ctx, p| {
-            visible_units::MostForwardCaretPosition(
-                ctx,
-                p,
-                Rule::CannotCross,
-                SnapToClient::Editing,
-            )
-        })
+        self.ReadPosition(p, |ctx, p| ctx.MostForwardCaretPosition(p))
     }
-
     pub fn PreviousCandidate(&self, p: &Position<u64>) -> Position<u64> {
-        self.ReadPosition(p, visible_units::PreviousCandidate)
+        self.ReadPosition(p, |ctx, p| ctx.PreviousCandidate(p))
     }
-
     fn Previous(&self, p: &Position<u64>, rule: Rule) -> Position<u64> {
-        self.ReadPosition(p, |ctx, p| {
-            let visible = Visible(ctx, p, TextAffinity::Downstream);
-            visible_navigation::PreviousPositionOf(ctx, visible.DeepEquivalent(), rule)
-                .IntoDeepEquivalent()
-        })
+        self.ReadPosition(p, |ctx, p| ctx.PreviousPosition(p, rule))
     }
     fn Next(&self, p: &Position<u64>, rule: Rule) -> Position<u64> {
-        self.ReadPosition(p, |ctx, p| {
-            let visible = Visible(ctx, p, TextAffinity::Downstream);
-            visible_navigation::NextPositionOf(ctx, visible.ToPositionWithAffinity(), rule)
-                .IntoDeepEquivalent()
-        })
+        self.ReadPosition(p, |ctx, p| ctx.NextPosition(p, rule))
     }
     pub fn PreviousPosition(&self, p: &Position<u64>) -> Position<u64> {
         self.Previous(p, Rule::CanCross)
@@ -124,98 +58,89 @@ impl StructuralCommand<'_> {
     }
 
     pub fn StartOfParagraph(&self, p: &Position<u64>) -> Position<u64> {
-        self.ReadPosition(p, StartOfParagraph)
+        self.ReadPosition(p, |ctx, p| ctx.Edge(p, StructuralEdge::ParagraphStart))
     }
     pub fn EndOfParagraph(&self, p: &Position<u64>) -> Position<u64> {
-        self.ReadPosition(p, EndOfParagraph)
+        self.ReadPosition(p, |ctx, p| ctx.Edge(p, StructuralEdge::ParagraphEnd))
     }
     pub fn StartOfBlock(&self, p: &Position<u64>) -> Position<u64> {
-        self.ReadPosition(p, StartOfBlock)
+        self.ReadPosition(p, |ctx, p| ctx.Edge(p, StructuralEdge::BlockStart))
     }
     pub fn EndOfBlock(&self, p: &Position<u64>) -> Position<u64> {
-        self.ReadPosition(p, EndOfBlock)
+        self.ReadPosition(p, |ctx, p| ctx.Edge(p, StructuralEdge::BlockEnd))
     }
 
     // Derive the boundary from the original position. Compare both deep
     // equivalents in one layout. Only IsBlockEdge accepts two null positions.
-    fn MatchesEdge(
-        &self,
-        p: &Position<u64>,
-        edge: fn(&EditingPositionContext<'_>, &Position<u64>) -> Position<u64>,
-        allow_null: bool,
-    ) -> bool {
+    fn MatchesEdge(&self, p: &Position<u64>, edge: StructuralEdge, allow_null: bool) -> bool {
         if p.IsNull() {
             return allow_null;
         }
         self.dom
             .WithPositions(|ctx| {
-                let visible = Visible(ctx, p, TextAffinity::Downstream);
+                let positions = ctx.StructuralPositions();
+                let visible = positions.DeepEquivalent(p, TextAffinity::Downstream);
                 if !allow_null && visible.IsNull() {
                     return false;
                 }
-                let boundary = edge(ctx, p);
+                let boundary = positions.Edge(p, edge);
                 if boundary.IsNull() {
                     return visible.IsNull();
                 }
-                let other = VisiblePosition::Create(
-                    ctx,
-                    PositionWithAffinity {
-                        position: boundary,
-                        affinity: TextAffinity::Downstream,
-                    },
-                );
-                visible.DeepEquivalent() == other.DeepEquivalent()
+                visible == positions.DeepEquivalent(&boundary, TextAffinity::Downstream)
             })
             .unwrap_or(allow_null)
     }
 
     pub fn IsStartOfParagraph(&self, p: &Position<u64>) -> bool {
-        self.MatchesEdge(p, StartOfParagraph, false)
+        self.MatchesEdge(p, StructuralEdge::ParagraphStart, false)
     }
     pub fn IsEndOfParagraph(&self, p: &Position<u64>) -> bool {
-        self.MatchesEdge(p, EndOfParagraph, false)
+        self.MatchesEdge(p, StructuralEdge::ParagraphEnd, false)
     }
     pub fn IsStartOfBlock(&self, p: &Position<u64>) -> bool {
-        self.MatchesEdge(p, StartOfBlock, false)
+        self.MatchesEdge(p, StructuralEdge::BlockStart, false)
     }
     pub fn IsEndOfBlock(&self, p: &Position<u64>) -> bool {
-        self.MatchesEdge(p, EndOfBlock, false)
+        self.MatchesEdge(p, StructuralEdge::BlockEnd, false)
     }
     pub(crate) fn MatchesBlockEdge(&self, p: &Position<u64>, start: bool) -> bool {
-        self.MatchesEdge(p, if start { StartOfBlock } else { EndOfBlock }, true)
+        self.MatchesEdge(
+            p,
+            if start {
+                StructuralEdge::BlockStart
+            } else {
+                StructuralEdge::BlockEnd
+            },
+            true,
+        )
     }
 
     pub fn IsRenderedCharacter(&self, p: &Position<u64>) -> bool {
-        self.ReadPosition(p, visible_units_commands::IsRenderedCharacter)
+        self.ReadPosition(p, |ctx, p| ctx.IsRenderedCharacter(p))
     }
     pub fn IsVisuallyEquivalentCandidate(&self, p: &Position<u64>) -> bool {
-        self.ReadPosition(p, visible_units::IsVisuallyEquivalentCandidate)
+        self.ReadPosition(p, |ctx, p| ctx.IsVisuallyEquivalentCandidate(p))
     }
     pub fn RendersInDifferentPosition(&self, a: &Position<u64>, b: &Position<u64>) -> bool {
-        !b.IsNull()
-            && self.ReadPosition(a, |ctx, a| {
-                visible_units_commands::RendersInDifferentPosition(ctx, a, b)
-            })
+        !b.IsNull() && self.ReadPosition(a, |ctx, a| ctx.RendersInDifferentPosition(a, b))
     }
     pub fn IsStartOfLine(&self, p: &Position<u64>) -> bool {
-        self.ReadPosition(p, |ctx, p| {
-            let visible = Visible(ctx, p, TextAffinity::Downstream);
-            visible_units_commands::IsStartOfLine(ctx, &visible)
-        })
+        self.ReadPosition(p, |ctx, p| ctx.IsStartOfLine(p))
     }
     pub fn LineBreakExistsAtVisiblePosition(&self, p: &Position<u64>) -> bool {
         self.ReadPosition(p, |ctx, p| {
-            let visible = Visible(ctx, p, TextAffinity::Downstream);
-            visible_units_commands::LineBreakExistsAtPosition(ctx, visible.DeepEquivalent())
+            let visible = ctx.DeepEquivalent(p, TextAffinity::Downstream);
+            ctx.LineBreakExistsAtPosition(&visible)
         })
     }
     pub fn NodeFacts(&self, node: u64) -> StructuralNodeFacts {
         self.dom
-            .WithPositions(|ctx| ctx.StructuralNodeFacts(node))
+            .WithPositions(|ctx| ctx.StructuralPositions().StructuralNodeFacts(node))
             .unwrap_or_default()
     }
     pub fn EnclosingBlock(&self, p: &Position<u64>) -> Option<u64> {
-        self.ReadPosition(p, |ctx, p| ctx.EnclosingBlock(p, Rule::CannotCross))
+        self.ReadPosition(p, |ctx, p| ctx.EnclosingBlock(p))
     }
 
     pub(super) fn CanonicalSelection(
@@ -226,16 +151,7 @@ impl StructuralCommand<'_> {
         if anchor.IsNull() || focus.IsNull() {
             return None;
         }
-        self.dom.WithPositions(|ctx| {
-            let base = Visible(ctx, anchor, TextAffinity::Downstream);
-            let extent = Visible(ctx, focus, TextAffinity::Downstream);
-            let visible = visible_selection::CreateVisibleSelection(
-                ctx,
-                base.DeepEquivalent(),
-                extent.DeepEquivalent(),
-                base.ToPositionWithAffinity().affinity,
-            );
-            NativeDOMSelection(&visible.anchor, &visible.focus, visible.affinity)
-        })?
+        self.dom
+            .WithPositions(|ctx| ctx.StructuralPositions().CanonicalSelection(anchor, focus))?
     }
 }

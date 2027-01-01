@@ -20,7 +20,7 @@ use prepaint::{PaintFragmentSource, ScrollTranslationInputs};
 use crate::registry::IPrePaintEngine;
 
 use crate::PaintArtifact;
-use layout::result::{FragmentPaintData, PaintFragmentCursor, StickyPositionPaintData};
+use layout::result::{FragmentPaintData, PaintFragmentCursor, PaintFragmentView, StickyPositionPaintData};
 use paint_input_types::layout_input::{Offset, Size, TransformMatrix};
 use layout_style::style::computed_style_constants::EFillAttachment;
 use std::{
@@ -88,32 +88,22 @@ pub struct RetainedScrollPaintState {
     recording_revision: u64,
 }
 
-fn fragment_identity(f: &FragmentPaintData) -> (u64, u64, u64, u32) {
-    (
-        f.ViewNodeId(),
-        f.ViewFragmentInstanceId(),
-        f.paint.DisplayItemClientId(),
-        f.ViewDisplayItemFragment(),
-    )
-}
-
 /// Physical preorder ranges over Layout's own fragment tree, the traversal
 /// `collect_current_fragments` validates against: the children PrePaint
 /// visits (pre_paint_tree_walk.cc:1543-1582 WalkChildren), with
 /// LayoutSVGHiddenContainer subtrees excluded as PrePaint creates no owners
 /// beneath them. No retained PrePaint child storage is read.
 fn collect_source_physical_ranges(
-    source: PaintFragmentSource<'_>,
+    source: PaintFragmentView<'_>,
     ranges: &mut HashMap<(u64, u64, u64, u32), (usize, usize)>,
     next: &mut usize,
 ) -> bool {
-    let f = source.PaintData();
-    let key = fragment_identity(f);
+    let key = source.Identity();
     let start = *next;
     *next += 1;
-    let hidden = f.paint.IsSVGHiddenContainer();
-    for child in source.Children() {
-        if hidden || child.paint.IsSVGHiddenContainer() {
+    let hidden = source.IsSVGHiddenContainer();
+    for child in source.GetChildren() {
+        if hidden || child.IsSVGHiddenContainer() {
             continue;
         }
         if !collect_source_physical_ranges(child, ranges, next) {
@@ -555,7 +545,7 @@ impl RetainedScrollPaintState {
                     0.0,
                 )
             });
-            let identity = fragment_identity(f);
+            let identity = f.PaintIdentity();
             if fragment_indices.insert(identity, fragments.len()).is_some() {
                 return None;
             }
@@ -670,7 +660,7 @@ impl RetainedScrollPaintState {
         let mut physical_ranges = HashMap::with_capacity(fragments.len());
         let mut physical_count = 0;
         let physical_unique =
-            collect_source_physical_ranges(source, &mut physical_ranges, &mut physical_count);
+            collect_source_physical_ranges(source.Cursor().AsView(), &mut physical_ranges, &mut physical_count);
         if !physical_unique || physical_count != fragments.len() {
             if browser_tracing::profile_input() {
                 eprintln!(
@@ -713,7 +703,7 @@ fn collect_current_fragments<'a>(
 ) -> bool {
     let f = source.PaintData();
     let link_offset = source.Cursor().ViewOffsetInContainer();
-    let key = fragment_identity(f);
+    let key = f.PaintIdentity();
     let Some(&index) = retained.fragment_indices.get(&key) else {
         if browser_tracing::profile_input() {
             eprintln!(

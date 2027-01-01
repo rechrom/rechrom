@@ -294,8 +294,8 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 |---|---|---|---|
 | 1 | Loader → DOM | `transport` request/response bytes feed `loader`'s `HTMLDocumentParser` (`html_parser`); edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`, with the installed pipeline implementing `loader::ScriptHost` for parser-blocking script. | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
 | 2 | DOM → Style | Doors on `style::StyleEngine`: `Apply(&mut DOM, StyleMutation) -> LifecycleInvalidation` for every outside input (media values, font metrics, theme, interaction and page-focus state, ...; Blink `StyleEngine::MediaQueryAffectingValueChanged` and friends), each sent once by the writer of its fact (the frame's media facts as a typed value, never a copied constraint snapshot), and `Update(&mut DOM) -> Result<StyleUpdateResult, DocumentStyleError>` for the lifecycle (Blink `Document::UpdateStyleAndLayoutTree`); `UpdateForElement` resolves one script-queried element (`Element::EnsureComputedStyle`); `StyleForScrollbarPart` / `StyleForScrollCorner` resolve one uncached custom scrollbar part for the requests Layout lists (`LayoutQuery::PendingCustomScrollbarStyleRequests`, answered with `LayoutMutation::CustomScrollbarStyles`; Blink CustomScrollbar::GetScrollbarPseudoElementStyle); `Query()` is the borrowed read view. | Style reads the live DOM, its sheets and the media values `Apply` stored, and stores each `ComputedStyle` owner on its element. |
-| 3 | Style → Layout | Doors on `layout::LayoutEngine`: `Apply(LayoutMutation<'_>) -> LifecycleInvalidation` for every outside input (each variant cites its Blink call; the frame environment arrives as typed mutations from each fact's writer, `SetLayoutSize` from LocalFrameView::SetLayoutSizeInternal and `SetFrameEnvironment` for device scale, zoom, theme and settings; Layout keeps them in its own `FrameLayoutState`, which no other engine names, never as a whole-space snapshot diffed on each layout; `ConstraintSpace` is the LayoutNG algorithm input only, named nowhere outside `crates/layout`, which `tools/crate_ladder` (`constraint_space_is_layout_internal`) enforces), `Update(Until) -> LayoutUpdateResult` for the layout lifecycle (Blink `LocalFrameView::UpdateLayout`; `Until` names the provisional, layout-clean, pre-paint, paint-input and retained-scroll targets), `GetLayoutResult()`, which lends the resident root fragment as a borrowed `LayoutPaintOutput<'_>` (boundary 4), and `Query()`, the borrowed `layout::queries::LayoutQuery` read view; `LayoutEngine::new` takes the registry `CreateLayoutRegistry` builds; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::queries` views; the facade topics are `layout::{registry, mutation, lifecycle, result, queries, values, object}`. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
-| 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, dom, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `Update` leases `dom` (and each child frame's `dom`) as Layout's `DocumentLease` for the call, so LayoutObjects read their nodes (Blink `LayoutObject::GetNode`); synchronous readers over `Query()` / `GetLayoutResult()` hold a `layout::lifecycle::DocumentLease` / `HeldDocumentLease` over the Document they borrow. `layout` is the borrowed root fragment `LayoutEngine::GetLayoutResult()` lends (`LayoutPaintOutput<'_>`, Blink `LayoutView::GetPhysicalFragment(0)`), walked with `PaintFragmentCursor`; nothing is taken out of Layout and returned. Paint writes FragmentData through that shared borrow (sequence-confined sidecar cells) and validates the painted clients in its own commit. | Paint walks the resident fragments and their attached Paint sidecars in place. |
+| 3 | Style → Layout | Doors on `layout::LayoutEngine`: `Apply(LayoutMutation<'_>) -> LifecycleInvalidation` for every outside input (each variant cites its Blink call; the frame environment arrives as typed mutations from each fact's writer, `SetLayoutSize` from LocalFrameView::SetLayoutSizeInternal and `SetFrameEnvironment` for device scale, zoom, theme and settings; Layout keeps them in its own `FrameLayoutState`, which no other engine names, never as a whole-space snapshot diffed on each layout; `ConstraintSpace` is the LayoutNG algorithm input only, named nowhere outside `crates/layout`, which `tools/crate_ladder` (`constraint_space_is_layout_internal`) enforces), `Update(Until) -> LayoutUpdateResult` for the layout lifecycle (Blink `LocalFrameView::UpdateLayout`; `Until` names the provisional, layout-clean, pre-paint, paint-input and retained-scroll targets), `Fragments()`, which lends a read-only `FragmentTree<'_>` (boundary 4), and `Query()`, the borrowed `layout::queries::LayoutQuery` read view; `LayoutEngine::new` takes the registry `CreateLayoutRegistry` builds; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::queries` views; the facade topics are `layout::{registry, mutation, lifecycle, result, queries, values, object}`. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
+| 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, dom, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `Update` leases `dom` (and each child frame's `dom`) as Layout's `DocumentLease` for the call, so LayoutObjects read their nodes (Blink `LayoutObject::GetNode`); synchronous readers over `Query()` / `Fragments()` hold a `layout::lifecycle::DocumentLease` / `HeldDocumentLease` over the Document they borrow. `layout` is the borrowed root fragment `PaintInputScope::WithPaintInput` lends (`LayoutPaintOutput<'_>`, Blink `LayoutView::GetPhysicalFragment(0)`), walked with `PaintFragmentCursor`; nothing is taken out of Layout and returned. Paint writes FragmentData through that shared borrow (sequence-confined sidecar cells) and validates the painted clients in its own commit. | Paint walks the resident fragments and their attached Paint sidecars in place. |
 | 5 | Paint → Layerize | Doors on `layerize::LayerizeEngine`: `Apply(LayerizeMutation) -> LifecycleInvalidation` for every outside input and `Update(LayerizeUpdateInput { artifact }) -> Result<LayerizeUpdateResult, LayerizeError>`, which runs Blink's `PaintArtifactCompositor::Update` over the `PaintArtifact`, viewport and scroll translations (Blink `LocalFrameView::PushPaintArtifactToCompositor`); cc's `UpdateLayers` / `WillCommit` run inside `ProxyMain::BeginMainFrame`; `Query()` is the borrowed read view. The Page names only `layerize::{LayerizeEngine, mutation, queries, host, commit}`. | Borrowed artifact on the document sequence. |
 | 6 | Layerize → Compositor | `layerize::commit` (the ProxyMain side is `layerize::host`; commit deferral is `ProxyMain::Start/StopDeferringCommits`): impl → main `BeginMainFrame` with impl deltas as values; main → impl `ReadyToCommit(CommitState)` or `BeginMainFrameAborted`; impl `FinishCommit` pushes dirty main-layer and animation properties through the push-target traits. The impl side takes the ProxyMain → ProxyImpl tasks through one door, `compositor::CompositorEngine::RunMainThreadTask(MainToImplTask)` (`NotifyReadyToCommit`, `BeginMainFrameAborted`, ...), and posts `ImplToMainTask`s on the `to_main` queue it was built with. | `CommitState` moved (cc property trees as a value inside it); main layers stay on main and are borrowed through `ThreadUnsafeCommitState` while main is parked (`ProtectedCommitLease`, `CompletionEvent`); display lists and paint records share their existing `Arc`. `compositor` may use only `layerize_commit` (re-exported to the Page as `layerize::commit`); no Layerize package depends on `compositor`. |
 | 7 | Compositor → Viz | `CompositorEngine::BeginFrame(BeginFrameArgs)` and `Poll()` return a `CompositorOutput` that may carry the moved `compositor::frame::CompositorFrameSubmission` (a `CompositorFrame { metadata, render_pass_list, resource_list }` with its `LocalSurfaceId`), plus frame-scoped raster read leases; Viz returns `FrameSubmission` with returned resources, and the frame's owner feeds acknowledgement, presentation feedback and returned resources back through `Apply(CompositorMutation::{DidReceiveCompositorFrameAck, DidPresentCompositorFrame, ReclaimResources})`. | Frame moved. |
@@ -891,8 +891,8 @@ may depend on (besides the shared roots below). `LayoutEngine` wraps the core
 engine and has these doors: `new(&LayoutRegistry)` (the registry
 `CreateLayoutRegistry(LayoutOptions)` builds), `Apply(LayoutMutation)
 -> LifecycleInvalidation` for every outside input, `Update(Until) ->
-LayoutUpdateResult` for the lifecycle, `GetLayoutResult()`, which lends the
-resident root fragment as a borrowed `LayoutPaintOutput`, and `Query()`, a
+LayoutUpdateResult` for the lifecycle, `Fragments()` for a borrowed read-only
+`FragmentTree`, and `Query()` for a
 `layout::queries::LayoutQuery` view. Boundary types are re-exported
 explicitly by topic, never as whole packages or `internal` modules. Outside
 `crates/layout` code names only those root items and the
@@ -1146,6 +1146,28 @@ internal.
   and preserve them across document replacement. Layout passes neutral
   paths and borrowed A8 rows through these interfaces and owns CSS units,
   motion distance and exclusion policy.
+- Keep target selection in Interaction's installed hit-testing engines.
+  Layout supplies geometry and the borrowed fragment result. Paint supplies
+  the committed layer order. Never route a point-to-target request through
+  `LayoutQueryRequest` or make Layout choose a hit policy.
+- Read published occurrences through `Fragments()`. Use `Root()?.GetChildren()`
+  for immediate children and `Iter()` for depth-first preorder. Preserve physical
+  order and inline occurrences without a parallel fragment index. A view
+  must not expose an engine, native cursor, LayoutObject, lease or writer.
+- Fragment reads and writes share the same publication-scoped `FragmentId`.
+  For a single query use `LayoutQueryRequest::Fragment`. In a loop borrow
+  the tree once, use `tree.Query(id)` and read the fields needed. Keep
+  pre-publication focus and reading-flow queries keyed by DOM node.
+- Use `WriteFragmentPaintData(id, edit)` for changes to a single published
+  occurrence. Obtain a scoped `FragmentId` from `Id()`, `ChildIds()` or `Ids()`.
+  A DOM ID cannot distinguish line breaks or repeated fragments. Reject stale
+  or foreign publications before editing. Never retain a mutable reference in
+  a Paint tree node or cast its read-only payload to a writable pointer.
+- Use `PaintInputScope::WithPaintInput` for independent paint work and
+  `WithChildPaintInputs` for the prepared child frames of one local root.
+  No prior iteration is required. The native hit-test adapter opens
+  `WithNativeFragments` internally. Keep this cursor out of public frame
+  traversal and keep the full engine out of `FrameView` consumers.
 - Where Chromium code outside `core/layout` reads a LayoutObject or PaintLayer
   directly (hit testing, cursor selection, LayoutTreeBuilder), the facade
   re-exports that type under a named topic with a citation; tests use the
@@ -1771,6 +1793,25 @@ host. No GPU playback backend exists yet.
   the pair it latched. Do not cache separate scroll owners in the facade
   or resolve a completion against a replacement document by frame id.
   `interaction_output` provides chrome and frame client outputs.
+  `interaction_query` declares the read-only frame, focus and selection interfaces.
+  Use `FrameHostBinding::Query(QueryRequest)`. The binding supplies the
+  frame ID to the single `IFrameQueryProvider::Query(frame, request)` method.
+  Add top-level requests as typed enum variants. Initialize scalar replies
+  to false or None. An unavailable provider leaves them untouched.
+  Bind the document root at attachment. Only `ActiveDocument` looks up the
+  root without an existing identity. Verify the original root before answering
+  other requests. Use `FocusQuery` and `SelectionQuery` for ID-based reads.
+  Pass document-local IDs under the bound root. Return values into caller
+  storage. Prepare traversal once and keep sorting and navigation in Focus.
+  Populate reading-order keys in one document query per nonempty candidate
+  list. Keep the keys local to this traversal. Never query from a comparator.
+  A selection command can request both visible endpoints and collapsed
+  caret editability in the same call. Only walks use scoped visitors.
+  Selection paint receives `ISelectionTextQuery` for node IDs and logical order.
+  `SelectionQuery::Positions` lends `IEditingPositionQuery` for one
+  read. Text range and context menu consumers can borrow the narrower
+  `ITextRangeQuery` and `IContextMenuQuery` interfaces. Keep lifecycle
+  preparation before the read and mutation delivery after it.
   `interaction` is the Page-facing facade and synchronous transaction owner.
   It holds the per-frame binding
   (`frame`) and one module per unit (`event_handling_unit`,
@@ -1807,7 +1848,7 @@ host. No GPU playback backend exists yet.
   navigation, forms, close_watcher, editor, pointer, performance}`, and
   depends on no internal Interaction package; the unit modules, `core` and
   `frame` are crate-private. Inside, packages depend one way in layers
-  (`interaction_input`, `interaction_output` → `_hit_testing_core` →
+  (`interaction_input`, `interaction_output` → `interaction_query` → `_hit_testing_core` →
   `_hit_test_traversal`, `_fragment_hit_testing`, `_touch_adjustment` →
   `_hit_testing` →
   `_event_dispatch` → `_focus_controller`, `_scrolling` → `_focus` →
@@ -1863,8 +1904,10 @@ host. No GPU playback backend exists yet.
   the editable changes. Resolve rich text endpoints after layout through
   `WithEditingPositions`. Restore direction and offsets together. Controls
   count UTF-16 in the inner editor and exclude placeholder breaks. Borrow
-  translated spans and current positions for the marker operation. Release
-  Layout before invalidating paint. Other editing clients ask only for the
+  translated spans and `ICompositionMarkerQuery` for marker operations.
+  Add one marker per rendered DOM text run under a shared group. Check
+  spelling overlaps in the flat tree and finish suggestions in DOM order.
+  Release Layout before publishing ranges or invalidating paint. Other editing clients ask only for the
   active EditContext through `EditingEventDispatch`.
   Send keyboard targeting, widget snapshots
   and the caret's presence check through the same `ITextInputInfoEngine`.
@@ -1880,6 +1923,13 @@ host. No GPU playback backend exists yet.
   range expansion independent of cursor movement. Use the same
   `ILineNavigationEngine` for logical edges, adjacent lines, paragraph walks
   and page keys.
+  Use `IEditingPositionQuery::WithMovement` to lend one flat-tree
+  `ISelectionMovementQuery` and one DOM `IDeletionQuery` from the same
+  layout and borrowed text settings. Share `ITargetRangeQuery` and the
+  installed modifier between beforeinput prediction and typing deletion.
+  Lend only the flat query to the modifier. Narrow it
+  to `IWordNavigationQuery`, `ISentenceNavigationQuery` or `ILineNavigationQuery`
+  at each child. Keep UTF-16 runs borrowed and tree traversal synchronous.
   Keep the preferred coordinate, paragraph boundary and page distance in
   the modifier. The child borrows the position and geometry for one step.
   Preserve the distinction between a missing line and a line without
@@ -1906,13 +1956,16 @@ host. No GPU playback backend exists yet.
   per-call positions, flat selections and effects out of `interaction_editing_core`.
   Share document-bound anchors, selection focus and caret boundary reads
   there. Use `PageFrameSelection::WithFlatPositions` for pointer geometry.
-  It borrows the locale and checks the document after updating layout via
-  `FrameSelectionView::WithEditingPositions`. Measure both distances for
-  Shift-click in one read and validate both endpoints together after
-  selectstart. Keep a missing view distinct from an empty range. Release
-  the view before calling any event listener. A cursor may
-  retain its iterator offsets across reads. Keep pointer-specific geometry
-  in pointer selection. Keep the live containment hit test
+  After `FrameSelectionView::WithEditingPositions` prepares layout and validates
+  the document, `IEditingPositionQuery::WithFlatTree` borrows the locale and
+  lends `IFlatTreeQuery`. Measure both Shift-click distances in one read.
+  Traverse both sides of a user-select range in one read through
+  `IFlatRangeQuery::VisitPositions`. Keep the iterator inside the provider
+  and the stopping policy in the range child. Use `IMarkerGeometryQuery`
+  for text spans and DOM order. Keep marker membership in the editor.
+  Validate both endpoints together after selectstart. Keep a missing view
+  distinct from an empty range. Release the view before calling any event
+  listener. Keep pointer-specific geometry in pointer selection. Keep the live containment hit test
   in `selection_geometry`. For a node's eligibility
   alone, borrow the frame and focus through `CanStartSelectionForTarget`
   without binding controller state. Use the same `SelectionStartNode`
@@ -1954,6 +2007,9 @@ host. No GPU playback backend exists yet.
   `SelectionGeometry` context. The weak frame client verifies the source
   selection before querying. Missing bounds skip the scroll. Only the
   native geometry child commits the pending range for its bounds read.
+  Query `SelectionQuery::AbsoluteBounds` after releasing the commit
+  borrow. Do not refresh layout between the commit and the read. An empty
+  rectangle is valid and distinct from unavailable geometry.
   Mouse selection and drag must forward containment errors to the input owner.
   Keep the hit anchored to its original frame.
   Only `interaction_editing` assembles `interaction_caret`. Only
@@ -2053,8 +2109,13 @@ host. No GPU playback backend exists yet.
   live selection. The frame lends resident positions, retains the installed
   selection modifier and dispatches selectstart. Let move_commands compute
   page steps and selection_commands compute expansion, mark and transpose
-  ranges. End each layout borrow before dispatch. Recompute transpose text
-  and range after cancelable beforeinput.
+  ranges. Lend `ISelectionCommandQuery` through
+  `SelectionQuery::CommandPositions` with the page's current text
+  settings. Compare normalized marks in DOM order. The command walks
+  `IVisibleCaretQuery` and supplies the two-unit UTF-16 buffer. Keep the
+  cursor inside the read. End each layout borrow before dispatch. Recheck
+  the bound document and recompute transpose text and range after
+  cancelable beforeinput.
   Use `IDeleteCommandEngine` for directional deletion, Delete and both Yank
   commands. Preserve DOM caret deletion and the menu's range requirement.
   Keep the typed `beforeinput` payload for Yank in the child. Only
@@ -2076,7 +2137,13 @@ host. No GPU playback backend exists yet.
   context. It prepares and restores the selection and supplies the paragraph
   walk. Keep the per-range edit and whole-region outdent with their callers.
   Queries and rejected block names must skip the walk.
-  Borrow structural positions through the command. Compute a paragraph
+  Borrow structural positions through the command. Use the frame's
+  `IEditingPositionQuery` to lend `IStructuralPositionQuery` for caret
+  and edge reads, `IParagraphQuery` for paragraph transfer and visible
+  indices, `IReplacementQuery` for fragment and placeholder facts and
+  `IStyleRangeQuery` for style ranges. Share `interaction_query::position`
+  with the command. Keep the document, elementary edits and undo state
+  in their existing owners. Compute a paragraph
   or block edge from the original DOM position and compare both visible
   positions in one layout. Save both visible indices before mutation and
   resolve them against the updated layout. List edits can recover one
@@ -2259,13 +2326,24 @@ host. No GPU playback backend exists yet.
   Document, updated on listener add/remove as
   EventTarget::AddedEventListener does and dropped per Document by
   `DocumentDetached`.
-  Each frame reaches Interaction as one borrowed, read-only
-  `interaction::embedder::frame::FrameView` (its Document and the Style,
-  Layout and Paint query views, taken per query inside a closure and never
-  held across event dispatch), plus the frame's `FrameHost` for the one
-  lifecycle door (Blink `Document::UpdateStyleAndLayout`) and the few
-  upward calls; Interaction computes hit tests, caret, selection and scroll
-  geometry itself, as Blink core/input and core/editing do. These packages
+  Caret placement, visible selection, text overflow and selection paint
+  use the frame query provider. The browser implementation runs the
+  core/editing algorithms over resident Document and Layout values.
+  For hit positions pass the arena-qualified node and local point or caret
+  policy via `SelectionQuery::HitPosition`. Resolve the current attachment
+  after the lifecycle barrier. Never pin the traversed box in a cached hit.
+  Selection movement, deletion, input target ranges and IME markers
+  use the same bound position query. If the provider declines a read,
+  never retry through a direct layout read.
+  Starting scroll-anchor suppression changes a counter. Route it through
+  `FrameMutation::SuppressScrollAnchoring` with the original document root.
+  Only a new typing deletion holds this guard. Drop it on every exit without
+  looking up a scroller again or retaining a document or layout borrow.
+  Hit testing and scrolling still use a borrowed
+  `interaction::embedder::frame::FrameView` with the Document, Style,
+  Layout and Paint queries. No read may cross dispatch.
+  `FrameHost` owns the lifecycle door (Blink
+  `Document::UpdateStyleAndLayout`). Interaction packages
   read those query views but never run a Style, Layout, Paint, Compositor
   or Renderer update, never retain a copied interaction tree, never buffer synchronous DOM effects past listener
   reentry, and never depend back on the facade.

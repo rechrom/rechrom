@@ -3,6 +3,8 @@
 // Source: core/editing/position.cc:177-308,362-387,465-551;
 // core/editing/position_with_affinity.h; core/editing/text_affinity.h.
 
+use layout::values::{EditingPosition, EditingPositionAnchorType};
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PositionAnchorType {
     #[default]
@@ -34,6 +36,37 @@ impl<N> Default for Position<N> {
         }
     }
 }
+// FrameSelection and structural edits use the same anchor representation.
+// No parent or offset lookup is needed to cross the frame boundary.
+impl Position<u64> {
+    pub fn ToEditingPosition(&self) -> Option<EditingPosition> {
+        Some(EditingPosition::WithAnchor(
+            *self.AnchorNode()?,
+            self.OffsetInAnchor(),
+            match self.AnchorType() {
+                PositionAnchorType::OffsetInAnchor => EditingPositionAnchorType::OffsetInAnchor,
+                PositionAnchorType::BeforeAnchor => EditingPositionAnchorType::BeforeAnchor,
+                PositionAnchorType::AfterAnchor => EditingPositionAnchorType::AfterAnchor,
+                PositionAnchorType::AfterChildren => EditingPositionAnchorType::AfterChildren,
+            },
+        ))
+    }
+}
+
+impl From<EditingPosition> for Position<u64> {
+    fn from(position: EditingPosition) -> Self {
+        let Some(node) = position.node_id else {
+            return Self::default();
+        };
+        match position.anchor {
+            EditingPositionAnchorType::OffsetInAnchor => Self::new(node, position.offset),
+            EditingPositionAnchorType::BeforeAnchor => Self::BeforeNode(node),
+            EditingPositionAnchorType::AfterAnchor => Self::AfterNode(node),
+            EditingPositionAnchorType::AfterChildren => Self::AfterChildren(node),
+        }
+    }
+}
+
 /// Typed leaves on the live DOM. The Position implementation owns conversions;
 /// implementations neither cache nodes nor reconstruct editing positions.
 pub trait PositionTree {
@@ -92,7 +125,7 @@ impl<N: Clone + PartialEq> Position<N> {
     pub fn PreviousCodeUnitPosition<D: PositionDOM<Node = N>>(&self, dom: &D) -> Self {
         self.PreviousWithOffset(dom, |_, offset| offset - 1)
     }
-    pub(crate) fn PreviousWithOffset<D: PositionDOM<Node = N>>(
+    pub fn PreviousWithOffset<D: PositionDOM<Node = N>>(
         &self,
         dom: &D,
         previous: impl Fn(&N, usize) -> usize,
@@ -121,7 +154,11 @@ impl<N: Clone + PartialEq> Position<N> {
     }
     // Source: position.cc:71-91. Editing positions use neighbor anchors for
     // nodes whose contents cannot contain a Range endpoint.
-    pub fn EditingPositionOf<D: PositionDOM<Node = N>>(dom: &D, node: N, offset: usize) -> Self {
+    pub fn EditingPositionOf<D: PositionDOM<Node = N> + ?Sized>(
+        dom: &D,
+        node: N,
+        offset: usize,
+    ) -> Self {
         if dom.IsText(&node) || !dom.EditingIgnoresContent(&node) {
             return Self::new(node, offset);
         }
@@ -162,7 +199,7 @@ impl<N: Clone + PartialEq> Position<N> {
             PositionAnchorType::AfterAnchor | PositionAnchorType::AfterChildren
         )
     }
-    pub fn ComputeContainerNode<D: PositionTree<Node = N>>(&self, dom: &D) -> Option<N> {
+    pub fn ComputeContainerNode<D: PositionTree<Node = N> + ?Sized>(&self, dom: &D) -> Option<N> {
         let anchor = self.anchor.as_ref()?;
         match self.kind {
             PositionAnchorType::OffsetInAnchor | PositionAnchorType::AfterChildren => {
@@ -173,11 +210,14 @@ impl<N: Clone + PartialEq> Position<N> {
             }
         }
     }
-    pub fn LastOffsetInNode<D: PositionTree<Node = N>>(dom: &D, node: &N) -> usize {
+    pub fn LastOffsetInNode<D: PositionTree<Node = N> + ?Sized>(dom: &D, node: &N) -> usize {
         dom.CharacterDataLength(node)
             .unwrap_or_else(|| dom.ChildCount(node))
     }
-    pub fn ComputeOffsetInContainerNode<D: PositionTree<Node = N>>(&self, dom: &D) -> usize {
+    pub fn ComputeOffsetInContainerNode<D: PositionTree<Node = N> + ?Sized>(
+        &self,
+        dom: &D,
+    ) -> usize {
         let Some(anchor) = self.anchor.as_ref() else {
             return 0;
         };
@@ -190,7 +230,7 @@ impl<N: Clone + PartialEq> Position<N> {
             PositionAnchorType::AfterAnchor => dom.NodeIndex(anchor) + 1,
         }
     }
-    pub fn ComputeEditingOffset<D: PositionDOM<Node = N>>(&self, dom: &D) -> usize {
+    pub fn ComputeEditingOffset<D: PositionDOM<Node = N> + ?Sized>(&self, dom: &D) -> usize {
         if self.IsAfterAnchorOrAfterChildren() {
             self.anchor
                 .as_ref()
@@ -249,7 +289,7 @@ impl<N: Clone + PartialEq> Position<N> {
                 return Some(child);
             }
         }
-        super::text_offset_mapping::NextSkippingChildren(dom, node, None)
+        NextSkippingChildren(dom, node, None)
     }
     pub fn ComputeNodeAfterPosition<D: PositionTree<Node = N>>(&self, dom: &D) -> Option<N> {
         let anchor = self.anchor.as_ref()?;
@@ -329,7 +369,7 @@ impl<N: Clone + PartialEq> Position<N> {
     pub fn FirstPositionInNode(node: N) -> Self {
         Self::new(node, 0)
     }
-    pub fn LastPositionInNode<D: PositionTree<Node = N>>(dom: &D, node: &N) -> Self {
+    pub fn LastPositionInNode<D: PositionTree<Node = N> + ?Sized>(dom: &D, node: &N) -> Self {
         if dom.IsText(node) {
             Self::new(node.clone(), Self::LastOffsetInNode(dom, node))
         } else {
@@ -340,7 +380,10 @@ impl<N: Clone + PartialEq> Position<N> {
             }
         }
     }
-    pub fn FirstPositionInOrBeforeNode<D: PositionDOM<Node = N>>(dom: &D, node: &N) -> Self {
+    pub fn FirstPositionInOrBeforeNode<D: PositionDOM<Node = N> + ?Sized>(
+        dom: &D,
+        node: &N,
+    ) -> Self {
         if dom.EditingIgnoresContent(node) {
             Self::BeforeNode(node.clone())
         } else {
@@ -375,5 +418,31 @@ impl<N> Default for PositionWithAffinity<N> {
             position: Position::default(),
             affinity: TextAffinity::Downstream,
         }
+    }
+}
+
+// visible_units.cc:515-1149. Commands choose which editing boundaries to cross.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EditingBoundaryCrossingRule {
+    CannotCross,
+    CanCross,
+    CanSkipOver,
+}
+
+// text_offset_mapping.cc:97-106 and position.cc:311-345.
+pub fn NextSkippingChildren<C: PositionTree>(
+    ctx: &C,
+    node: &C::Node,
+    stay_within: Option<&C::Node>,
+) -> Option<C::Node> {
+    let mut node = node.clone();
+    loop {
+        if Some(&node) == stay_within {
+            return None;
+        }
+        if let Some(next) = ctx.NextSibling(&node) {
+            return Some(next);
+        }
+        node = ctx.Parent(&node)?;
     }
 }

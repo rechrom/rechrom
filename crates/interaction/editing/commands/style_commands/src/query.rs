@@ -58,7 +58,7 @@ impl StyleCommandContext<'_> {
         let frame = self.dispatch.FrameSelection();
         frame
             .SelectionView()
-            .WithEditingPositions(frame.DocumentOwner(), |ctx| ctx.IsEnclosingBlock(&node))
+            .WithEditingPositions(frame.DocumentOwner(), |ctx| ctx.IsEnclosingBlock(node))
             .unwrap_or(false)
     }
     fn Present(&self, node: u64, property: P, value: V, typing: bool) -> EditResult<bool> {

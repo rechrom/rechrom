@@ -240,22 +240,7 @@ impl<'a> TextOffsetMapping<'a> {
             .unwrap_or(self.text.len())
     }
 }
-pub fn NextSkippingChildren<C: PositionTree>(
-    ctx: &C,
-    node: &C::Node,
-    stay_within: Option<&C::Node>,
-) -> Option<C::Node> {
-    let mut node = node.clone();
-    loop {
-        if Some(&node) == stay_within {
-            return None;
-        }
-        if let Some(next) = ctx.NextSibling(&node) {
-            return Some(next);
-        }
-        node = ctx.Parent(&node)?;
-    }
-}
+pub use super::position::NextSkippingChildren;
 pub fn NextNode<C: PositionTree>(
     ctx: &C,
     node: &C::Node,

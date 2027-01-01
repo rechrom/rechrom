@@ -38,9 +38,8 @@ use crate::core::editing::{
             SimpleEditCommand,
         },
     },
-    position::{Position, PositionAnchorType, PositionDOM, PositionTree},
+    position::{Position, PositionDOM, PositionTree},
 };
-use layout::values::EditingPositionAnchorType;
 pub(super) use replacement::ApplyReplacement;
 pub(super) use style_commands::ExecuteStyle;
 
@@ -89,7 +88,7 @@ impl CommandDOM {
     /// Lend positions only while this command's original document is active.
     fn WithPositions<T>(
         &self,
-        read: impl FnOnce(&crate::core::editing::editing_position_context::EditingPositionContext<'_>) -> T,
+        read: impl FnOnce(&dyn interaction_query::IEditingPositionQuery) -> T,
     ) -> Option<T> {
         if !self.Alive() {
             return None;
@@ -105,29 +104,6 @@ impl CommandDOM {
         read: impl FnOnce(&dom::Document, &dom::persistent_document::DOMNode, usize) -> T,
     ) -> Option<T> {
         self.editing.Read(node, read)
-    }
-    fn Native(position: &Position<u64>) -> Option<EditingPosition> {
-        Some(EditingPosition::WithAnchor(
-            *position.AnchorNode()?,
-            position.OffsetInAnchor(),
-            match position.AnchorType() {
-                PositionAnchorType::OffsetInAnchor => EditingPositionAnchorType::OffsetInAnchor,
-                PositionAnchorType::BeforeAnchor => EditingPositionAnchorType::BeforeAnchor,
-                PositionAnchorType::AfterAnchor => EditingPositionAnchorType::AfterAnchor,
-                PositionAnchorType::AfterChildren => EditingPositionAnchorType::AfterChildren,
-            },
-        ))
-    }
-    fn Source(position: EditingPosition) -> Position<u64> {
-        let Some(node) = position.node_id else {
-            return Position::default();
-        };
-        match position.anchor {
-            EditingPositionAnchorType::OffsetInAnchor => Position::new(node, position.offset),
-            EditingPositionAnchorType::BeforeAnchor => Position::BeforeNode(node),
-            EditingPositionAnchorType::AfterAnchor => Position::AfterNode(node),
-            EditingPositionAnchorType::AfterChildren => Position::AfterChildren(node),
-        }
     }
     fn CreateQualified(&self, tag: &QualifiedName) -> u64 {
         self.editing.CreateQualified(tag)
@@ -301,7 +277,7 @@ impl StructuralCommand<'_> {
 
     pub fn EndingPositions(&self) -> (Position<u64>, Position<u64>) {
         let selection = self.composite.EndingSelection().0;
-        (CommandDOM::Source(selection.anchor), CommandDOM::Source(selection.focus))
+        (Position::from(selection.anchor), Position::from(selection.focus))
     }
 
     pub fn MergeTypingStyle(&self, mut style: NativeEditingStyle) -> EditResult<NativeEditingStyle> {
@@ -415,26 +391,23 @@ impl StructuralCommand<'_> {
     ) -> EditResult<Vec<u16>> {
         let start = start.ToOffsetInAnchor(self);
         let end = end.ToOffsetInAnchor(self);
-        use crate::core::editing::iterators::{
-            text_iterator, text_iterator_behavior::TextIteratorBehavior,
-        };
-        if start.IsNull() || end.IsNull() {
-            return Err(EditingAborted);
-        }
-        self.dom
-            .WithPositions(|ctx| {
-                let mut behavior = TextIteratorBehavior::default();
-                behavior.SetEmitsOriginalText(true);
-                text_iterator::PlainText(ctx, &start, &end, behavior)
+        let point = |p: &Position<u64>| -> EditResult<DOMBoundaryPoint> {
+            Ok(DOMBoundaryPoint {
+                node_id: *p.AnchorNode().ok_or(EditingAborted)?,
+                offset: p.OffsetInAnchor(),
             })
+        };
+        let range = dom::DOMStaticRange { start: point(&start)?, end: point(&end)? };
+        self.dom
+            .WithPositions(|ctx| ctx.OriginalText(range))
             .ok_or(EditingAborted)
     }
     pub fn SetStartingSelection(&self, start: &Position<u64>, end: &Position<u64>) {
         let selection = self.composite.StartingSelection().0;
         let forward = self
             .Compare(
-                &CommandDOM::Source(selection.anchor),
-                &CommandDOM::Source(selection.focus),
+                &Position::from(selection.anchor),
+                &Position::from(selection.focus),
             )
             .is_none_or(|order| order != std::cmp::Ordering::Greater);
         let (anchor, focus) = if forward { (start, end) } else { (end, start) };
@@ -473,7 +446,7 @@ impl StructuralCommand<'_> {
         )
     }
     pub fn SetEndingPosition(&self, p: &Position<u64>) {
-        if let Some(position) = CommandDOM::Native(p) {
+        if let Some(position) = p.ToEditingPosition() {
             let selection = ImeTypingSelection(DOMSelection {
                 anchor: position,
                 focus: position,
@@ -516,8 +489,8 @@ fn Context<'a>(
     }
 }
 fn End(ctx: &StructuralCommand, p: Position<u64>) -> Option<ImeTypingSelection> {
-    let p = CommandDOM::Native(&p)?;
-    ctx.SetEndingPosition(&CommandDOM::Source(p));
+    let p = p.ToEditingPosition()?;
+    ctx.SetEndingPosition(&Position::from(p));
     Some(ImeTypingSelection(DOMSelection {
         anchor: p,
         focus: p,
@@ -546,8 +519,8 @@ pub(super) fn InsertRun(
         incremental: run.incremental,
         echo: run.echo,
     }).ok()?;
-    let start = CommandDOM::Native(&start)?;
-    let end = CommandDOM::Native(&end)?;
+    let start = start.ToEditingPosition()?;
+    let end = end.ToEditingPosition()?;
     *host.commands.ending.borrow_mut() = Some((
         DOMBoundaryPoint {
             node_id: start.node_id?,
@@ -583,8 +556,8 @@ pub(super) fn DeleteWithExpansion(
     let ending = context
         .DeleteSelection(
             (
-                CommandDOM::Source(selection.0.anchor),
-                CommandDOM::Source(selection.0.focus),
+                Position::from(selection.0.anchor),
+                Position::from(selection.0.focus),
             ),
             SelectionDeletionOptions {
                 smart_delete: smart,
@@ -602,8 +575,8 @@ pub(super) fn Paragraph(
     line_break: bool,
 ) -> Option<ImeTypingSelection> {
     let ctx = Context(host, command);
-    let anchor = CommandDOM::Source(selection.0.anchor);
-    let focus = CommandDOM::Source(selection.0.focus);
+    let anchor = Position::from(selection.0.anchor);
+    let focus = Position::from(selection.0.focus);
     let request = if line_break {
         ParagraphBreak::Line(anchor, focus)
     } else {
@@ -619,8 +592,8 @@ pub(super) fn QuotedParagraph(
     let ctx = Context(host, command);
     let position = ctx.paragraph_break?.InsertInQuote(
         &ctx,
-        CommandDOM::Source(selection.0.anchor),
-        CommandDOM::Source(selection.0.focus),
+        Position::from(selection.0.anchor),
+        Position::from(selection.0.focus),
     ).ok()?;
     match position {
         Some(position) => End(&ctx, position),
@@ -635,8 +608,8 @@ pub(super) fn SelectionStartsInTableStructure(
     let ctx = Context(host, command);
     // typing_command.cc:837-852. Choose the ordinary typing path before
     // dispatching the newline if the selection starts in a table.
-    let anchor = CommandDOM::Source(selection.0.anchor);
-    let focus = CommandDOM::Source(selection.0.focus);
+    let anchor = Position::from(selection.0.anchor);
+    let focus = Position::from(selection.0.focus);
     let start = if ctx.Compare(&anchor, &focus) == Some(std::cmp::Ordering::Greater) {
         focus
     } else {
@@ -662,7 +635,7 @@ impl StructuralCommand<'_> {
     }
 
     pub fn SetFrameSelectionBeforeRootRemoval(&self, position: &Position<u64>) {
-        if let Some(position) = CommandDOM::Native(position) {
+        if let Some(position) = position.ToEditingPosition() {
             if let Some(frame) = self.dom.frame.upgrade() {
                 frame.SetSelection(Some(DOMSelection {anchor:position, focus:position, affinity:EditingTextAffinity::Downstream}), SetSelectionOptions {is_directional:self.composite.SelectionIsDirectional(), ..Default::default()});
             }
@@ -674,8 +647,8 @@ pub(super) fn RawDeletionSelection(
     selection: &ImeTypingSelection,
 ) -> crate::core::editing::visible_selection::VisibleSelection<u64> {
     crate::core::editing::visible_selection::VisibleSelection {
-        anchor: CommandDOM::Source(selection.0.anchor),
-        focus: CommandDOM::Source(selection.0.focus),
+        anchor: Position::from(selection.0.anchor),
+        focus: Position::from(selection.0.focus),
         affinity: if selection.0.affinity == EditingTextAffinity::Upstream {
             crate::core::editing::position::TextAffinity::Upstream
         } else {
@@ -693,6 +666,6 @@ pub(super) fn DeletionAtCaret(
     if ending.0.anchor != ending.0.focus {
         return Ok(false);
     }
-    let position = CommandDOM::Source(ending.0.anchor);
+    let position = Position::from(ending.0.anchor);
     edit(&context, &position)
 }

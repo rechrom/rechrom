@@ -83,7 +83,8 @@ fn VisitMutablePaintInputs(
         visitor: &mut impl FnMut(&mut FragmentPaintData),
     ) {
         let children = cursor.Children();
-        visitor(unsafe { cursor.PaintDataMut() });
+        unsafe { cursor.WriteFragmentPaintData(cursor.FragmentId(), &mut *visitor) }
+            .expect("current retained fragment");
         for child in children {
             unsafe { visit(child, visitor) };
         }

@@ -198,37 +198,194 @@ fn drag_child_observes_the_current_editable_drop_target_and_exit() {
 
 #[test]
 fn frame_queries_use_resident_geometry_without_borrowing_paint() {
-    use interaction::embedder::frame::{CaretQuery, LifecycleTarget};
+    use interaction::embedder::frame::{
+        CaretQuery, FocusNavigationNode, FocusQuery, LifecycleTarget, QueryRequest,
+        ReadingFlowItem, SelectionQuery,
+    };
     crate::test_thread::run(|| {
         with_caret(|page, _| {
             eval(
                 page,
                 "const field = document.getElementById('edit');
+                 field.firstChild.data = 'a😀b';
                  field.focus();
                  getSelection().collapse(field.firstChild, 1);",
             );
-            let binding = crate::page::frame_view_host::FrameViewHost::Binding(page.state.MainFrame())
+            let binding =
+                crate::page::frame_view_host::FrameViewHost::Binding(page.state.MainFrame())
+                    .unwrap();
+            binding
+                .UpdateLifecycle(LifecycleTarget::PrePaintClean)
                 .unwrap();
-            binding.UpdateLifecycle(LifecycleTarget::StyleAndLayout).unwrap();
             let node = super::id(&page.state, "edit");
             let doc = page.MainDocument();
-            let focused = {
+            let (focused, text_id) = {
                 let owner = doc.engines.document.borrow();
                 let native = owner.GetDocument();
-                native.NodeHandle(native.FindNodeById(node).unwrap()).AsElement(native).unwrap()
+                let index = native.FindNodeById(node).unwrap();
+                let text = native.Node(index).Children()[0];
+                (
+                    native.NodeHandle(index).AsElement(native).unwrap(),
+                    native.NodeHandle(text).Id(),
+                )
             };
-            let frame = binding.frame;
-            let query = binding.Query().unwrap();
-            let root = query.ActiveDocument(frame).unwrap();
-            let insertion = || CaretQuery::Insertion { focused: Some(focused) };
+            let mut active = None;
+            binding.Query(QueryRequest::ActiveDocument {
+                result: &mut active,
+            });
+            let root = active.unwrap();
+            let insertion = || CaretQuery::Insertion {
+                focused: Some(focused),
+            };
             let _paint = page.state.PaintEngine().borrow_mut();
-            assert!(query.HasLayoutView(frame));
-            assert!(query.HasLayoutObject(frame, node));
-            let caret = query.Caret(frame, root, insertion()).unwrap();
+            let mut has_view = false;
+            binding.Query(QueryRequest::HasLayoutView {
+                document: root,
+                result: &mut has_view,
+            });
+            assert!(has_view);
+            let mut has_object = false;
+            binding.Query(QueryRequest::HasLayoutObject {
+                document: root,
+                node,
+                result: &mut has_object,
+            });
+            assert!(has_object);
+            let mut facts = None;
+            binding.Query(QueryRequest::Focus {
+                document: root,
+                query: FocusQuery::Facts {
+                    node: FocusNavigationNode(node),
+                    result: &mut facts,
+                },
+            });
+            assert!(facts.is_some());
+            let mut items =
+                [node, text_id, u64::MAX].map(|id| ReadingFlowItem::new(FocusNavigationNode(id)));
+            binding.Query(QueryRequest::Focus {
+                document: root,
+                query: FocusQuery::ReadingOrder { items: &mut items },
+            });
+            assert_eq!(items.map(|item| item.order), [Some(0), None, None]);
+
+            let mut caret = None;
+            binding.Query(QueryRequest::Selection {
+                document: root,
+                query: SelectionQuery::Caret {
+                    query: &insertion(),
+                    result: &mut caret,
+                },
+            });
+            let caret = caret.unwrap();
             assert_eq!(caret.utf16_offset, 1);
             assert!(caret.native.is_some());
-            assert!(query.Caret(frame, focused.AsNode(), insertion()).is_none());
-            assert!(query.ActiveDocument(u64::MAX).is_none());
+            let mut text = Vec::new();
+            binding.Query(QueryRequest::Selection {
+                document: root,
+                query: SelectionQuery::Text {
+                    read: &mut |selection| {
+                        assert!(selection.VisitText(&mut |id, order| text.push((id, order))));
+                    },
+                },
+            });
+            assert!(text.iter().any(|&(id, _)| id == text_id));
+            let mut visits = 0;
+            binding.Query(QueryRequest::Selection {
+                document: root,
+                query: SelectionQuery::Positions {
+                    read: &mut |positions| {
+                        use layout::values::{EditingPosition, EditingTextAffinity};
+                        visits += 1;
+                        let backwards = DOMSelection {
+                            anchor: EditingPosition::new(text_id, 3),
+                            focus: EditingPosition::new(text_id, 1),
+                            affinity: EditingTextAffinity::Downstream,
+                        };
+                        let mut flat_reads = 0;
+                        positions.WithFlatTree(&Default::default(), &mut |flat| {
+                            flat_reads += 1;
+                            assert_eq!(
+                                flat.Compare(backwards.anchor, backwards.focus),
+                                Some(std::cmp::Ordering::Greater),
+                            );
+                            assert!(flat.VisibleFlatSelection(backwards).is_some());
+                            assert_eq!(flat.RangeLength(backwards), 2);
+                            assert!(flat.HasSelectableWord(backwards));
+                            let from = layout::values::EditingPositionWithAffinity {
+                                position: backwards.focus,
+                                affinity: backwards.affinity,
+                            };
+                            for forward in [false, true] {
+                                let mut count = 0;
+                                flat.VisitPositions(from, forward, &mut |current, id| {
+                                    assert_eq!(id, Some(text_id));
+                                    assert!(current.position == from.position);
+                                    count += 1;
+                                    false
+                                });
+                                assert_eq!(count, 1);
+                            }
+                            let mut spans = Vec::new();
+                            use interaction::embedder::editing::marker_geometry::MarkerProbe;
+                            flat.VisitMarkerText(from, MarkerProbe::Suggestion, &mut |range| {
+                                spans.push((range.node, range.start, range.end));
+                                true
+                            });
+                            assert_eq!(spans, [(text_id, 0, 2)]);
+                        });
+                        assert_eq!(flat_reads, 1);
+                        let (offsets, forward) = positions
+                            .SelectionOffsetsWithDirection(node, backwards)
+                            .unwrap();
+                        assert!(!forward);
+                        assert_eq!((offsets.start, offsets.end), (1, 3));
+                        let range = positions.RangeForOffsets(node, offsets).unwrap();
+                        let emoji = "😀".encode_utf16().collect::<Vec<_>>();
+                        assert_eq!(positions.OriginalTextLength(range), emoji.len());
+                        assert_eq!(positions.OriginalText(range), emoji);
+                        assert_eq!(positions.SelectedTextForClipboard(backwards, false), emoji);
+                    },
+                },
+            });
+            assert_eq!(visits, 1);
+            binding.Query(QueryRequest::Selection {
+                document: focused.AsNode(),
+                query: SelectionQuery::Positions {
+                    read: &mut |_| panic!("stale document"),
+                },
+            });
+            // A stale root must not resolve the same node ID on this frame.
+            let mut stale_object = false;
+            binding.Query(QueryRequest::HasLayoutObject {
+                document: focused.AsNode(),
+                node,
+                result: &mut stale_object,
+            });
+            assert!(!stale_object);
+            let mut stale_items = [ReadingFlowItem::new(FocusNavigationNode(node))];
+            binding.Query(QueryRequest::Focus {
+                document: focused.AsNode(),
+                query: FocusQuery::ReadingOrder {
+                    items: &mut stale_items,
+                },
+            });
+            assert_eq!(stale_items[0].order, None);
+            let mut stale_facts = None;
+            binding.Query(QueryRequest::Focus {
+                document: focused.AsNode(),
+                query: FocusQuery::Facts {
+                    node: FocusNavigationNode(node),
+                    result: &mut stale_facts,
+                },
+            });
+            assert!(stale_facts.is_none());
+            let mut detached = binding;
+            detached.frame = u64::MAX;
+            let mut missing = None;
+            detached.Query(QueryRequest::ActiveDocument {
+                result: &mut missing,
+            });
+            assert!(missing.is_none());
         });
     });
 }

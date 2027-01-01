@@ -1,6 +1,7 @@
 //! Frozen independent source Browser::Open evidence. The URL loader is a
 //! deterministic test transport; parser, CSS, decoding, fonts, layout and paint
 //! are the production Rust implementations.
+use layout::lifecycle::PaintInputScope as _;
 use document_resources::{
     DocumentResourceFetcher, DocumentResourceFetcherClient, DocumentResourceHost,
 };
@@ -256,25 +257,24 @@ fn body() {
     // the laid-out document.
     let mut paint_engine = paint::PaintEngine::default();
     let items = {
-        let layout_output = layout_engine
-            .GetLayoutResult()
-            .expect("successful layout has fragments");
-        let owner = document.borrow();
-        paint_engine
-            .Update(
-                paint::PaintUpdateInput {
-                    layout: &layout_output,
-                    dom: owner.GetDocument(),
-                    frames: None,
-                    editing: Default::default(),
-                    lifecycle: None,
-                    document: None,
-                },
-                paint::Until::Paint,
-            )
-            .output
-            .expect("Until::Paint commits")
-            .IntoArtifact()
+        layout_engine.WithPaintInput(|layout_output| {
+            let owner = document.borrow();
+            paint_engine
+                .Update(
+                    paint::PaintUpdateInput {
+                        layout: layout_output,
+                        dom: owner.GetDocument(),
+                        frames: None,
+                        editing: Default::default(),
+                        lifecycle: None,
+                        document: None,
+                    },
+                    paint::Until::Paint,
+                )
+                .output
+                .expect("Until::Paint commits")
+                .IntoArtifact()
+        }).expect("successful layout has fragments")
     };
     trace.borrow_mut().push(format!("url\t{current_url}"));
     for source in [

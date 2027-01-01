@@ -1,9 +1,8 @@
 //! FrameSelection's reach into its LocalFrame, LocalFrameView and Document
 //! (frame_selection.cc, selection_editor.cc, editing_utilities.cc,
 //! visible_units.cc): the lifecycle door first (Document::
-//! UpdateStyleAndLayout), outside any view, then one borrowed `FrameView`
-//! per read. Every read here was a round trip through the embedder; the
-//! computation is core/editing's, over the frame's own resident owners.
+//! UpdateStyleAndLayout), then a borrowed selection query. Native position
+//! walks borrow the layout alone. Hit testing still takes a FrameView.
 //!
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
 //! core/editing/frame_selection.cc:253-465,1390-1442;
@@ -14,11 +13,9 @@ use std::rc::Rc;
 
 use crate::core::editing::editing_owners::InteractionDocument;
 use crate::core::editing::editing_position_context::{
-    BeginDisplayLockForcedSelectionForFocus, CaretBoundsForSelectionForFocus,
-    CaretSelectionForContentsHit,
-    CreateVisibleDOMSelectionForFocus, CurrentDOMSelectionForFocus,
-    EndDisplayLockForcedSelectionForFocus, EditingPositionContext,
-    VisibleDOMSelectionRootEditableElementForFocus,
+    BeginDisplayLockForcedSelectionForFocus, CaretSelectionForContentsHit,
+    CurrentDOMSelectionForFocus,
+    EndDisplayLockForcedSelectionForFocus,
 };
 use crate::core::editing::editing_behavior::InteractionTextSettings;
 use crate::core::editing::frame_selection::RevealExtentOption;
@@ -31,7 +28,7 @@ use cssom::editing_style::EditingStyleError;
 use interaction_hit_testing::core::layout::{
     hit_test_location::HitTestLocation, hit_test_request::RequestType,
 };
-use interaction_hit_testing::frame::{FrameHostBinding, FrameView, LifecycleTarget};
+use interaction_hit_testing::frame::{FrameHostBinding, LifecycleTarget, QueryRequest, SelectionQuery};
 use layout::values::{DOMSelection, SelectionState};
 
 /// FrameSelection reads its own LayoutView, even at the local root.
@@ -47,15 +44,35 @@ pub struct FrameSelectionView {
 }
 
 impl FrameSelectionView {
-    /// Document::UpdateStyleAndLayout, then one view read. The read runs
-    /// whatever the update reported, as the callers' EnsureLayoutOutput did.
-    fn ReadAfterLayout<T>(&self, read: impl FnOnce(&FrameView<'_>) -> Option<T>) -> Option<T> {
+    /// The caller selects the lifecycle barrier. Paint invalidation reads
+    /// the last committed tree without forcing a fresh layout.
+    pub(super) fn QuerySelection(&self, query: SelectionQuery<'_>) {
+        self.host.Query(QueryRequest::Selection {
+            document: self.document_root,
+            query,
+        });
+    }
+
+    /// LayoutSelection::AbsoluteSelectionBounds reads the range committed
+    /// by the caller. Do not run a second lifecycle pass after that commit.
+    pub fn CommittedSelectionBounds(&self) -> Option<gfx::Rect> {
+        let mut result = None;
+        self.QuerySelection(SelectionQuery::AbsoluteBounds { result: &mut result });
+        result
+    }
+
+    fn QueryAfterLayout(&self, query: SelectionQuery<'_>) {
         let _ = self.host.UpdateLifecycle(LifecycleTarget::StyleAndLayout);
-        self.host.ReadView(read).ok().flatten()
+        self.QuerySelection(query);
     }
 
     pub fn HasLayoutView(&self) -> bool {
-        self.host.Query().is_some_and(|query| query.HasLayoutView(self.host.frame))
+        let mut result = false;
+        self.host.Query(QueryRequest::HasLayoutView {
+            document: self.document_root,
+            result: &mut result,
+        });
+        result
     }
 
     pub fn ConvertFromRootFrame(&self, p: (f64, f64)) -> Option<(f64, f64)> {
@@ -91,8 +108,9 @@ impl FrameSelectionView {
     /// LocalFrame::GetDocument() is attached and active
     /// (FrameSelection::IsAvailable).
     pub fn HasFrame(&self) -> bool {
-        self.host.Query().and_then(|query| query.ActiveDocument(self.host.frame))
-            == Some(self.document_root)
+        let mut active = None;
+        self.host.Query(QueryRequest::ActiveDocument { result: &mut active });
+        active == Some(self.document_root)
     }
 
     /// LocalFrameView::ViewportToFrame for the WebLocalFrame entry points:
@@ -188,17 +206,11 @@ impl FrameSelectionView {
             let owner = document.borrow();
             CurrentDOMSelectionForFocus(owner.GetDocument(), selections)
         };
-        let result = self
-            .host
-            .ReadView(|view| {
-                VisibleDOMSelectionRootEditableElementForFocus(
-                    view.dom.GetDocument(),
-                    view.LayoutOutput()?,
-                    current,
-                )
-            })
-            .ok()
-            .flatten();
+        let mut result = None;
+        self.QuerySelection(SelectionQuery::RootEditableElement {
+            selection: current.as_ref(),
+            result: &mut result,
+        });
         let mut owner = document.borrow_mut();
         EndDisplayLockForcedSelectionForFocus(owner.GetDocumentMut(), forced);
         result
@@ -206,13 +218,30 @@ impl FrameSelectionView {
 
     /// CreateVisibleSelection over the updated layout (visible_selection.cc).
     pub fn CreateVisibleSelection(&self, selection: Option<DOMSelection>) -> Option<DOMSelection> {
-        self.ReadAfterLayout(|view| {
-            CreateVisibleDOMSelectionForFocus(
-                view.dom.GetDocument(),
-                view.LayoutOutput()?,
-                selection,
-            )
-        })
+        let mut result = None;
+        self.QueryAfterLayout(SelectionQuery::Visible {
+            selection: selection.as_ref(),
+            result: &mut result,
+            editable_caret: None,
+        });
+        result
+    }
+
+    /// EditorCommand reads editability only for a visible caret. Normalize
+    /// and resolve that caret against the same document and layout.
+    pub fn VisibleSelectionForCommand(
+        &self,
+        document: &InteractionDocument,
+        selection: Option<DOMSelection>,
+    ) -> Option<(DOMSelection, bool)> {
+        let mut result = None;
+        let mut editable_caret = false;
+        self.QueryForDocument(document, SelectionQuery::Visible {
+            selection: selection.as_ref(),
+            result: &mut result,
+            editable_caret: Some(&mut editable_caret),
+        });
+        Some((result?, editable_caret))
     }
 
     /// VisibleSelection::RootEditableElement over the updated layout.
@@ -220,65 +249,86 @@ impl FrameSelectionView {
         &self,
         selection: Option<DOMSelection>,
     ) -> Option<u64> {
-        self.ReadAfterLayout(|view| {
-            VisibleDOMSelectionRootEditableElementForFocus(
-                view.dom.GetDocument(),
-                view.LayoutOutput()?,
-                selection,
-            )
-        })
-    }
-
-    /// Lend the current document and its resident positions for one computation.
-    /// Layout can replace the document. Only the original owner may publish results.
-    pub fn WithEditingPositions<T>(
-        &self,
-        document: &InteractionDocument,
-        read: impl FnOnce(&EditingPositionContext<'_>) -> T,
-    ) -> Option<T> {
-        // Keep lifecycle preparation and the host callback shared across the
-        // different result types. The visitor runs at most once, synchronously.
-        let mut read = Some(read);
         let mut result = None;
-        self.VisitEditingPositions(document, &mut |positions| {
-            if let Some(read) = read.take() {
-                result = Some(read(positions));
-            }
+        self.QueryAfterLayout(SelectionQuery::RootEditableElement {
+            selection: selection.as_ref(),
+            result: &mut result,
         });
         result
     }
 
-    fn VisitEditingPositions(
+    /// Prepare once, then resolve all related facts against the same layout.
+    /// An external range may refer to a document that navigation replaced.
+    pub fn WithEditingPositions<T>(
         &self,
         document: &InteractionDocument,
-        visit: &mut dyn FnMut(&EditingPositionContext<'_>),
-    ) {
-        self.ReadAfterLayout(|view| {
-            if !Rc::ptr_eq(view.document, document) {
-                return None;
-            }
-            let dom = view.dom.GetDocument();
-            let _lifecycle = dom.Lifecycle().DisallowTransition();
-            let positions = EditingPositionContext::ForLayout(dom, view.LayoutOutput()?);
-            Some(visit(&positions))
+        read: impl FnOnce(&dyn interaction_query::IEditingPositionQuery) -> T,
+    ) -> Option<T> {
+        let mut read = Some(read);
+        let mut result = None;
+        self.QueryForDocument(document, SelectionQuery::Positions {
+            read: &mut |positions| {
+                if let Some(read) = read.take() {
+                    result = Some(read(positions));
+                }
+            },
         });
+        result
+    }
+
+    /// The view is permanently bound to one arena-qualified document root,
+    /// including across synchronous script reentry.
+    pub fn IsBoundDocument(&self, document: &InteractionDocument) -> bool {
+        document.try_borrow().is_ok_and(|owner| {
+            owner.GetDocument().RootHandle() == self.document_root
+        })
+    }
+
+    fn QueryForDocument(&self, document: &InteractionDocument, query: SelectionQuery<'_>) {
+        let _ = self.host.UpdateLifecycle(LifecycleTarget::StyleAndLayout);
+        if self.IsBoundDocument(document) {
+            self.QuerySelection(query);
+        }
+    }
+
+    pub fn WithCommandPositions<T>(
+        &self,
+        document: &InteractionDocument,
+        read: impl FnOnce(&dyn interaction_query::commands::ISelectionCommandQuery) -> T,
+    ) -> Result<T, interaction_query::commands::CommandQueryError> {
+        use interaction_query::commands::CommandQueryError::MissingLayout;
+        let mut read = Some(read);
+        let mut result = None;
+        let mut status = Err(MissingLayout);
+        self.QueryForDocument(document, SelectionQuery::CommandPositions {
+            status: &mut status,
+            read: &mut |positions| {
+                if let Some(read) = read.take() {
+                    result = Some(read(positions));
+                }
+            },
+        });
+        status.and(result.ok_or(MissingLayout))
     }
 
     /// Node::GetLayoutObject() is not null.
     pub fn HasLayoutObject(&self, node: u64) -> bool {
-        self.host.Query().is_some_and(|query| query.HasLayoutObject(self.host.frame, node))
+        let mut result = false;
+        self.host.Query(QueryRequest::HasLayoutObject {
+            document: self.document_root,
+            node,
+            result: &mut result,
+        });
+        result
     }
 
     /// SelectionEditor's text-overflow containing block of `node`
     /// (LayoutObject::ContainingBlockForTextOverflow) after the layout
     /// update.
     pub fn ContainingBlockForTextOverflow(&self, node: u64) -> Option<SelectionTextOverflowOwner> {
-        let provider = self.host.Query()?;
-        let _ = self.host.UpdateLifecycle(LifecycleTarget::StyleAndLayout);
-        if provider.ActiveDocument(self.host.frame) != Some(self.document_root) {
-            return None;
-        }
-        provider.TextOverflowOwner(self.host.frame, node).map(SelectionTextOverflowOwner)
+        let mut result = None;
+        self.QueryAfterLayout(SelectionQuery::TextOverflowOwner { node, result: &mut result });
+        result.map(SelectionTextOverflowOwner)
     }
 
     /// FrameSelection::AbsoluteCaretBounds / ComputeRectToScroll's caret
@@ -289,17 +339,13 @@ impl FrameSelectionView {
         selection: Option<DOMSelection>,
         extent: RevealExtentOption,
     ) -> Option<gfx::Rect> {
-        self.ReadAfterLayout(|view| {
-            let output = view.LayoutOutput()?;
-            let device_pixel_ratio = view.layout.Query().DevicePixelRatio();
-            Some(CaretBoundsForSelectionForFocus(
-                view.dom.GetDocument(),
-                output,
-                selection,
-                extent,
-                foundation::LayoutUnit::from_f64(device_pixel_ratio.max(1.0)).ToDouble(),
-            ))
-        })
+        let mut result = None;
+        self.QueryAfterLayout(SelectionQuery::CaretBounds {
+            selection: selection.as_ref(),
+            extent,
+            result: &mut result,
+        });
+        result
     }
 
     /// HTMLElementEquivalent / IsStyledSpan over the frame's computed style

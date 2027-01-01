@@ -947,7 +947,7 @@ state for each commit or child frame. Paint receives `ResetForDocument`
 on the existing instance.
 
 Changes enter through `Apply`. The lifecycle calls `Update`, then consumes
-borrowed views through `Query`, layout fragments through `GetLayoutResult`,
+borrowed views through `Query`, layout fragments through `Fragments`,
 and the current painting through `Artifact`. The three read interfaces are
 `style::queries::StyleQueries`, `layout::queries::LayoutQueries` and
 `paint::queries::PaintQueries`. Each `Query()` returns a shared reference.
@@ -1708,7 +1708,7 @@ assert!(engine.Query().Output().is_some());
 
 Pass
 `LayoutUpdateKind::Paint` to `UpdateLayout` to publish fragments for
-`GetLayoutResult()`. Both targets stop before PrePaint. Keep the document
+`Fragments()`. Both targets stop before PrePaint. Keep the document
 lease alive during reads and release the borrows before the next update.
 
 Supply a PaintEngine in the `paint` field to read

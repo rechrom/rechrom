@@ -230,20 +230,6 @@ impl std::ops::Deref for ResidentFragment {
     }
 }
 
-impl std::ops::DerefMut for ResidentFragment {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        match self {
-            Self::Borrowed(pointer) => {
-                // FragmentPaintData lives in the owner FragmentData's
-                // sidecar UnsafeCell; PrePaint is the single
-                // lifecycle writer while this lease is active.
-                unsafe { &mut *(*pointer as *mut FragmentPaintData) }
-            }
-            Self::Fixture(fragment) => fragment,
-        }
-    }
-}
-
 pub struct PaintTreeNode<'a> {
     // This cursor borrows the exact source retained by PaintFragmentLease.
     source_cursor: Option<PaintFragmentCursor<'static>>,
@@ -471,6 +457,14 @@ impl PaintTreeNode<'_> {
     }
     pub fn SetFragment(&mut self, source: &FragmentPaintData) {
         self.fragment = Some(ResidentFragment::FromSource(source));
+    }
+
+    #[doc(hidden)]
+    pub fn FixtureFragmentMut(&mut self) -> &mut FragmentPaintData {
+        match self.fragment.as_mut() {
+            Some(ResidentFragment::Fixture(data)) => data,
+            _ => panic!("expected an owned paint fixture"),
+        }
     }
 
     #[doc(hidden)]

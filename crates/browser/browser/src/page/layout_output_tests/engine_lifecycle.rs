@@ -1,5 +1,6 @@
 //! Exercise each public interface from outside its implementation crate.
 //! Record calls in the backend, including the replacement created at commit.
+use layout::lifecycle::PaintInputScope as _;
 use super::*;
 use crate::{ILayoutEngine, IPaintEngine, IStyleEngine, IStyleInvalidationEngine};
 use foundation::{LifecycleInvalidation, Persistent};
@@ -12,7 +13,7 @@ use layout::queries::{
     resource::ResourceQueries,
     LayoutQuery, ScrollView, ScrollViewMut, SelectionView, SelectionViewMut,
 };
-use layout::result::LayoutPaintOutput;
+use layout::result::FragmentTree;
 use layout_style::style::computed_style::{ComputedStyle, FirstLineStyleRequest};
 use paint::artifact::{drag_image::DragImageRecording, PaintArtifact};
 use paint::{
@@ -170,8 +171,8 @@ impl ILayoutEngine for Traced<layout::LayoutEngine> {
         self.1.updated.set(self.1.updated.get() + 1);
         self.0.Update(document, until)
     }
-    fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>> {
-        self.0.GetLayoutResult()
+    fn Fragments(&self) -> Option<FragmentTree<'_>> {
+        self.0.Fragments()
     }
     fn TakeDetachedElements(&mut self) -> Vec<u64> {
         self.0.TakeDetachedElements()
@@ -1117,13 +1118,14 @@ fn injected_engines_drive_updates_after_navigation() {
                 assert!(engine.EventRegistry().EventRegistryLayout(None).is_none());
                 assert_eq!(geometry.event_reads.get(), before + 1);
                 // Paint saw the very handle Layout lends to other readers.
-                let result = engine.GetLayoutResult().unwrap();
-                assert_eq!(
-                    recording.paint_layout_handle.get(),
-                    Some(std::ptr::from_ref(result.Handle()).addr())
-                );
-                let artifact = page.CurrentPaintArtifact().unwrap();
-                assert!(Arc::ptr_eq(&artifact, paint.borrow().0.Artifact().unwrap()));
+                engine.WithPaintInput(|result| {
+                    assert_eq!(
+                        recording.paint_layout_handle.get(),
+                        Some(std::ptr::from_ref(result.Handle()).addr())
+                    );
+                    let artifact = page.CurrentPaintArtifact().unwrap();
+                    assert!(Arc::ptr_eq(&artifact, paint.borrow().0.Artifact().unwrap()));
+                }).unwrap();
             }
             recording.hide_artifact.set(true);
             assert!(page.CurrentPaintArtifact().is_none());

@@ -1,3 +1,4 @@
+use layout::lifecycle::PaintInputScope as _;
 use super::*;
 mod document_assembly;
 mod document_branches;
@@ -801,7 +802,7 @@ fn layout_publishes_measurements_and_fragments_without_paint() {
                     output.Node(target).unwrap().ClientRects()[0].width,
                     width as f64
                 );
-                assert!(engine.GetLayoutResult().is_none());
+                assert!(engine.Fragments().is_none());
             }
             let count = page.FullLayoutLifecycleCount();
             page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
@@ -809,7 +810,7 @@ fn layout_publishes_measurements_and_fragments_without_paint() {
             assert!(page
                 .TryGetLayoutEngine()
                 .unwrap()
-                .GetLayoutResult()
+                .Fragments()
                 .is_some());
             assert!(page.CurrentPaintArtifact().is_none());
             assert!(page.CurrentFrame().is_none());
@@ -1373,7 +1374,7 @@ fn snapshot_keeps_selected_layout_and_painters_across_documents() {
             // Special paint uses the same updater without expansion. On return
             // both layer rects must match the committed document again.
             let _lease = page.LeaseLayoutDocument().unwrap();
-            let root_culls = || cull_pair(doc.Layout().borrow().GetLayoutResult().unwrap().PaintCursor());
+            let root_culls = || doc.Layout().borrow().WithPaintInput(|input| cull_pair(input.PaintCursor())).unwrap();
             let original = root_culls();
             assert_ne!(original.0, CullRect::FromRect(DRAG_RECT));
             let editing = doc.editing.PaintState(doc.engines.document.borrow().GetDocument());

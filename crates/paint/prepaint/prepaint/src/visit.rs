@@ -316,18 +316,6 @@ impl<'a> FragmentPaintPropertyTreeBuilder<'a> {
         // Chromium's PaintOffset is LOCAL to the local border box transform
         // node: the builder's own accumulation (ResolveFragmentGeometry).
         let local_paint_offset = geometry.paint_offset;
-        // cpp: FragmentPaintPropertyTreeBuilder::UpdateForObjectLocation
-        // (paint_property_tree_builder.cc:4143-4168). An ancestor can move
-        // this object without dirtying its local Layout geometry: a LOCAL
-        // FragmentData::PaintOffset() change admits paint invalidation before
-        // the invalidator decides whether to reuse its drawing.
-        if old_paint_offset.is_some_and(|old| old != node.LocalPaintOffset()) {
-            node.fragment
-                .as_mut()
-                .expect("property builder must retain its fragment")
-                .pre_paint_invalidation
-                .should_check_for_paint_invalidation = true;
-        }
         self.WriteFragmentData(local_paint_offset, &node.properties.nodes);
         // The slots this object's build registered, and the maximum change
         // their in-place updates reported.

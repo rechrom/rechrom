@@ -2,7 +2,6 @@
 //! compiled CSS declaration and CompositeEditCommand undo owners.
 use super::*;
 use crate::core::editing::commands::simple_edit_commands::MergeIdenticalElementsCommand;
-use crate::core::editing::editing_boundaries;
 impl StructuralCommand<'_> {
     pub fn SetApplyInlineStyle(&self, node: u64, style: &NativeEditingStyle) -> EditResult {
         self.SetInlineStyle(node, &style.declaration)
@@ -89,7 +88,7 @@ impl StructuralCommand<'_> {
             return Err(EditingAborted);
         }
         self.dom
-            .WithPositions(|ctx| ctx.StyleTextIndices(root, &start, &end))
+            .WithPositions(|ctx| ctx.StyleRanges().StyleTextIndices(root, &start, &end))
             .ok_or(EditingAborted)
     }
     pub fn StylePositionsAtIndices(
@@ -98,7 +97,7 @@ impl StructuralCommand<'_> {
         indices: [usize; 2],
     ) -> EditResult<Option<(Position<u64>, Position<u64>)>> {
         self.dom
-            .WithPositions(|ctx| ctx.StylePositionsAtIndices(root, indices))
+            .WithPositions(|ctx| ctx.StyleRanges().StylePositionsAtIndices(root, indices))
             .ok_or(EditingAborted)
     }
     pub fn ApplyVisiblyContained(
@@ -111,7 +110,7 @@ impl StructuralCommand<'_> {
             && !end.IsNull()
             && self
                 .dom
-                .WithPositions(|ctx| ctx.StyleVisiblyContained(node, start, end))
+                .WithPositions(|ctx| ctx.StyleRanges().StyleVisiblyContained(node, start, end))
                 .unwrap_or(false)
     }
     pub fn ApplyDistinctCandidate(&self, p: &Position<u64>, forward: bool) -> Position<u64> {
@@ -119,13 +118,7 @@ impl StructuralCommand<'_> {
             return Position::default();
         }
         self.dom
-            .WithPositions(|ctx| {
-                if forward {
-                    editing_boundaries::NextVisuallyDistinctCandidate(ctx, p)
-                } else {
-                    editing_boundaries::PreviousVisuallyDistinctCandidate(ctx, p)
-                }
-            })
+            .WithPositions(|ctx| ctx.StyleRanges().DistinctCandidate(p, forward))
             .unwrap_or_default()
     }
     pub fn ApplyTextData(&self, node: u64) -> Vec<u16> {
@@ -133,7 +126,7 @@ impl StructuralCommand<'_> {
     }
     pub fn ApplyHasRenderedDescendants(&self, node: u64) -> bool {
         self.dom
-            .WithPositions(|ctx| ctx.HasRenderedDescendants(node))
+            .WithPositions(|ctx| ctx.StyleRanges().HasRenderedDescendants(node))
             .unwrap_or(false)
     }
     pub fn CreateApplyDefaultParagraph(&self) -> EditResult<u64> {

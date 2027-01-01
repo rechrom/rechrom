@@ -88,22 +88,18 @@ mod tests {
         let paint_info = PaintInfo::new(&context, PaintPhase::kForeground);
         assert!(SVGRootPainter::ShouldPaintSubtree(crate::paint_object::PaintObject::Fixture(&node), &paint_info));
 
-        node.fragment.as_mut().unwrap().paint.svg_view_box_is_empty = true;
+        node.FixtureFragmentMut().paint.svg_view_box_is_empty = true;
         assert!(!SVGRootPainter::ShouldPaintSubtree(crate::paint_object::PaintObject::Fixture(&node), &paint_info));
-        node.fragment.as_mut().unwrap().paint.svg_view_box_is_empty = false;
+        node.FixtureFragmentMut().paint.svg_view_box_is_empty = false;
 
-        node.fragment
-            .as_mut()
-            .unwrap()
+        node.FixtureFragmentMut()
             .paint
             .svg_viewport
             .as_mut()
             .unwrap()
             .disabled = true;
         assert!(!SVGRootPainter::ShouldPaintSubtree(crate::paint_object::PaintObject::Fixture(&node), &paint_info));
-        node.fragment
-            .as_mut()
-            .unwrap()
+        node.FixtureFragmentMut()
             .paint
             .svg_viewport
             .as_mut()

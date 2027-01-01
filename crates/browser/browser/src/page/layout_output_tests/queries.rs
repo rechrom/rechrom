@@ -1,4 +1,5 @@
 //! A published result and the live frame must consult the same services.
+use layout::lifecycle::PaintInputScope as _;
 use super::*;
 use foundation::{CompositorElementId, PhysicalOffset};
 use intersection_observer::{
@@ -164,6 +165,64 @@ fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
         let query = layout.Query();
         let output = query.Output().unwrap();
         assert!(output.Node(target).is_some());
+
+        // A borrowed view preserves occurrence order, including nested walks.
+        use layout::result::{PaintFragmentCursor, PaintFragmentView};
+        fn check_walk(view: PaintFragmentView<'_>, cursor: PaintFragmentCursor<'_>) {
+            let data = cursor.PaintData();
+            assert_eq!(view.Identity(), (
+                data.ViewNodeId(),
+                data.ViewFragmentInstanceId(),
+                data.paint.DisplayItemClientId(),
+                data.ViewDisplayItemFragment(),
+            ));
+            let mut children = view.GetChildren();
+            for expected in cursor.Children() {
+                check_walk(children.next().unwrap(), expected);
+            }
+            assert!(children.next().is_none());
+        }
+        let tree = layout.Fragments().unwrap();
+        let root = tree.Root().unwrap();
+        let first = root.ChildIds().next().unwrap();
+        assert!(root.GetChildren().next().unwrap().Id() == first);
+        assert!(root.Id() != first);
+        assert!(tree.Ids().unwrap().zip(tree.Iter().unwrap()).all(|(id, view)| {
+            let facts = tree.Query(id).unwrap();
+            facts.Identity() == view.Identity()
+                && facts.NodeId() == view.NodeId()
+                && facts.Kind() == view.Kind()
+                && facts.Size().width == view.Size().width.ToDouble()
+        }));
+        let mut observed = None;
+        query.Query(layout::queries::LayoutQueryRequest::Fragment {
+            id: first,
+            read: &mut |facts| observed = Some(facts.Identity()),
+        });
+        assert_eq!(observed, Some(tree.Query(first).unwrap().Identity()));
+        // No iterator is live. The writer resolves this one occurrence.
+        let identity = unsafe {
+            layout.WriteFragmentPaintData(first, |data| data.PaintIdentity())
+        };
+        assert_eq!(identity, Some(root.GetChildren().next().unwrap().Identity()));
+        layout.WithPaintInput(|input| check_walk(root, input.PaintCursor())).unwrap();
+        let mut walk = tree.Iter().unwrap();
+        assert_eq!(walk.next().unwrap().Identity(), root.Identity());
+        assert_eq!(walk.Depth(), 0);
+        assert!(walk.map(|v| v.Identity()).eq(root.Descendants().map(|v| v.Identity())));
+        let mut pruned = root.Iter();
+        pruned.next().unwrap();
+        pruned.SkipChildren();
+        assert!(pruned.next().is_none());
+        let mut siblings = root.GetChildren();
+        let mut walk = root.Descendants();
+        while let Some(child) = walk.next() {
+            assert_eq!(walk.Depth(), 1);
+            assert_eq!(child.Identity(), siblings.next().unwrap().Identity());
+            walk.SkipChildren();
+        }
+        assert!(siblings.next().is_none());
+
         assert!(layout.Pointer().MouseCoordinateLayout(target).is_none());
         assert!(output.MouseCoordinateLayout(target).is_none());
         assert_eq!(

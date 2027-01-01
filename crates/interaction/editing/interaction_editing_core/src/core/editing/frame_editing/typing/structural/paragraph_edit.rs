@@ -39,8 +39,8 @@ impl MovingParagraphHost<'_, '_, '_> {
         constraining_ancestor: Option<u64>,
     ) -> EditResult<u64> {
         let selection = DOMSelection {
-            anchor: CommandDOM::Native(start).ok_or(EditingAborted)?,
-            focus: CommandDOM::Native(end).ok_or(EditingAborted)?,
+            anchor: start.ToEditingPosition().ok_or(EditingAborted)?,
+            focus: end.ToEditingPosition().ok_or(EditingAborted)?,
             affinity: EditingTextAffinity::Downstream,
         };
         let exporter = self.host.commands.dispatcher.MarkupExportEngine().ok_or(EditingAborted)?;
@@ -94,21 +94,15 @@ impl MovingParagraphHost<'_, '_, '_> {
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> EditResult<usize> {
-        use crate::core::editing::iterators::{
-            text_iterator, text_iterator_behavior::TextIteratorBehavior,
-        };
         if start.IsNull() || end.IsNull() {
             return Err(EditingAborted);
         }
-        self.context.dom.WithPositions(|ctx| {
-            text_iterator::RangeLength(
-                ctx, start, end,
-                TextIteratorBehavior::AllVisiblePositionsIncludingShadowRootRangeLengthBehavior(),
-            )
-        }).ok_or(EditingAborted)
+        self.context.dom
+            .WithPositions(|ctx| ctx.Paragraphs().MovingParagraphLength(start, end))
+            .ok_or(EditingAborted)
     }
     pub fn PositionForIndex(&self, index: usize) -> Position<u64> {
-        self.context.dom.WithPositions(|ctx| ctx.MovingParagraphPositionForIndex(index))
+        self.context.dom.WithPositions(|ctx| ctx.Paragraphs().MovingParagraphPositionForIndex(index))
             .flatten().unwrap_or_default()
     }
     pub fn DocumentElement(&self) -> Option<u64> {
@@ -157,8 +151,8 @@ impl StructuralCommand<'_> {
     }
     pub fn EndingDomRange(&self) -> (Position<u64>, Position<u64>) {
         let selection = self.composite.EndingDomSelection().0;
-        let first = CommandDOM::Source(selection.anchor);
-        let second = CommandDOM::Source(selection.focus);
+        let first = Position::from(selection.anchor);
+        let second = Position::from(selection.focus);
         if self.Compare(&first, &second) == Some(std::cmp::Ordering::Greater) {
             (second, first)
         } else {
@@ -177,6 +171,7 @@ impl StructuralCommand<'_> {
     ) -> [Option<(u64, usize)>; 2] {
         self.dom
             .WithPositions(|ctx| {
+                let ctx = ctx.Paragraphs();
                 [start, end].map(|position| {
                     position.AnchorNode()?;
                     ctx.IndexForVisiblePosition(position)
@@ -186,7 +181,7 @@ impl StructuralCommand<'_> {
     }
     pub fn VisiblePositionForIndex(&self, scope: u64, index: usize) -> Position<u64> {
         self.dom
-            .WithPositions(|ctx| ctx.VisiblePositionForIndex(scope, index))
+            .WithPositions(|ctx| ctx.Paragraphs().VisiblePositionForIndex(scope, index))
             .flatten()
             .unwrap_or_default()
     }
@@ -197,6 +192,7 @@ impl StructuralCommand<'_> {
         end: usize,
     ) -> Option<(Position<u64>, Position<u64>)> {
         self.dom.WithPositions(|ctx| {
+            let ctx = ctx.Paragraphs();
             let start = ctx.VisiblePositionForIndex(scope, start)?;
             let end = ctx.VisiblePositionForIndex(scope, end)?;
             (!start.IsNull() && !end.IsNull()).then_some((start, end))

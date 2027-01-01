@@ -190,13 +190,12 @@ impl<'d> dyn EditingEventDispatch + 'd {
         let selection = frame.Current();
         let directional = frame.SelectionIsDirectional();
         // editor_command.cc:221-259, editing_utilities.cc:1750-1764.
-        let range = frame.WithSelectionModifier(&settings, |flat, engine| {
+        let range = frame.WithMovementQueries(&settings, |flat, dom, engine| {
             use crate::core::editing::commands::editor_command_target_ranges::ComputeTargetRangeSelection;
             let selection = selection?;
-            let dom = flat.Dom();
             let selected = if let Some((direction, granularity)) = extend {
                 ComputeTargetRangeSelection(
-                    engine, flat, &dom, flat.FlatSelectionPositions(selection),
+                    engine, flat, dom, flat.FlatSelectionPositions(selection),
                     directional, direction, granularity,
                 )?
             } else {

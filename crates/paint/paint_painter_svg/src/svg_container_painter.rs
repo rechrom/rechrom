@@ -137,7 +137,7 @@ mod tests {
     fn container_identity_does_not_capture_shapes() {
         let mut node = container();
         assert!(SVGContainerPainter::IsContainer(crate::paint_object::PaintObject::Fixture(&node)));
-        node.fragment.as_mut().unwrap().paint.source_kind = NodeKind::kSvgShape;
+        node.FixtureFragmentMut().paint.source_kind = NodeKind::kSvgShape;
         assert!(!SVGContainerPainter::IsContainer(crate::paint_object::PaintObject::Fixture(&node)));
     }
 
@@ -145,7 +145,7 @@ mod tests {
     #[ignore = "TODO(LC2): needs a fixture with a live ComputedStyle (DOM builder)"]
     fn container_outline_requires_a_child() {
         let mut node = container();
-        let fragment = node.fragment.as_mut().unwrap();
+        let fragment = node.FixtureFragmentMut();
         node.outline_rects.push(PaintRect {
             width: 10.0,
             height: 10.0,
@@ -184,14 +184,14 @@ mod tests {
         let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
         let filtered = unsafe { &*crate::reference_filter_style() };
         let mut node = container();
-        node.fragment.as_mut().unwrap().paint.svg_view_box_is_empty = true;
+        node.FixtureFragmentMut().paint.svg_view_box_is_empty = true;
         node.children.push(Box::new(PaintTreeNode::default()));
         assert!(!SVGContainerPainter::ShouldPaintSubtreeForStyle(
             PaintObject::Fixture(&node),
             initial
         ));
 
-        node.fragment.as_mut().unwrap().paint.svg_view_box_is_empty = false;
+        node.FixtureFragmentMut().paint.svg_view_box_is_empty = false;
         node.children.clear();
         assert!(!SVGContainerPainter::ShouldPaintSubtreeForStyle(
             PaintObject::Fixture(&node),
@@ -218,7 +218,7 @@ mod tests {
             width: 20.0,
             height: 20.0,
         });
-        node.fragment.as_mut().unwrap().paint.ink_overflow = Some(FragmentPaintRect {
+        node.FixtureFragmentMut().paint.ink_overflow = Some(FragmentPaintRect {
             offset: Offset::default(),
             size: Size {
                 width: 10.0,
@@ -227,9 +227,7 @@ mod tests {
         });
         assert!(!SVGContainerPainter::ShouldPaintSubtree(crate::paint_object::PaintObject::Fixture(&node)));
 
-        node.fragment
-            .as_mut()
-            .unwrap()
+        node.FixtureFragmentMut()
             .paint
             .svg_descendant_may_have_transform_related_operations = true;
         assert!(SVGContainerPainter::ShouldPaintSubtree(crate::paint_object::PaintObject::Fixture(&node)));

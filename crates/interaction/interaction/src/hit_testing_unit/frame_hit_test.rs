@@ -105,12 +105,7 @@ impl FramePointerGeometry {
         node: u64,
         absolute: gfx::PointF,
     ) -> Result<Option<(gfx::Point, PhysicalSize)>, PointerGeometryError> {
-        self.Query(|query| {
-            query
-                .layout
-                .Node(node)
-                .and_then(|node| node.LayoutBoxLocalPointAndStitchedSize(absolute))
-        })
+        self.Query(|query| query.LayoutBoxLocalPointAndStitchedSize(node, absolute))
     }
     pub fn InteractionTextSettings(&self) -> Option<InteractionTextSettings> {
         self.text_settings.clone()

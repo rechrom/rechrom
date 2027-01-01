@@ -33,9 +33,9 @@ impl SelectionEngine {
     pub fn QueryPositionForPoint(
         &self,
         geometry: &dyn ISelectionGeometry,
-        hit: SelectionHit<'_>,
+        hit: SelectionHit,
     ) -> Option<HitTestPositionData> {
-        geometry.WithPosition(|ctx| self.geometry.PositionForPoint(ctx, hit))
+        geometry.WithPosition(hit.node, |ctx| self.geometry.PositionForPoint(ctx, hit))
     }
 
     pub fn QueryCaretPosition(
@@ -44,7 +44,7 @@ impl SelectionEngine {
         node: dom::Node,
         query: CaretPositionQuery,
     ) -> Option<HitTestPositionData> {
-        geometry.WithPosition(|ctx| self.geometry.CaretPosition(ctx, node, query))
+        geometry.WithPosition(node, |ctx| self.geometry.CaretPosition(ctx, node, query))
     }
 
     /// Resident queries treat unavailable geometry as outside the selection.
@@ -81,19 +81,21 @@ impl SelectionEngine {
 impl dyn ISelectionGeometry + '_ {
     fn WithPosition(
         &self,
+        node: dom::Node,
         read: impl FnOnce(SelectionPositionContext<'_>) -> Option<HitTestPositionData>,
     ) -> Option<HitTestPositionData> {
         self.PrepareLocalRootQuery();
         let settings = self.TextSettings()?;
-        self.FrameHost()?
-            .ReadView(|view| {
-                read(SelectionPositionContext {
-                    document: view.dom.GetDocument(),
-                    layout: view.LayoutOutput()?,
-                    settings: &settings,
-                })
-            })
-            .ok()?
+        let frame = self.FrameSelection()?;
+        let view = frame.SelectionView();
+        if view.document_root.ArenaId() != node.ArenaId() {
+            return None;
+        }
+        read(SelectionPositionContext::new(
+            view.document_root,
+            &view.host,
+            &settings,
+        ))
     }
 
     /// LayoutView::HitTest's barrier before a resident position query of the

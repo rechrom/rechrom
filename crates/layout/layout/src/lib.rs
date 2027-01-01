@@ -29,6 +29,7 @@
 //! | `testing` | hidden: Layout internals for `#[cfg(test)]` code and integration tests only |
 
 mod engine_lifecycle;
+mod fragment_tree;
 mod engine;
 // The `Query()` door's borrowed view, published as `queries::LayoutQuery`.
 mod query;
@@ -228,6 +229,7 @@ pub mod mutation {
 /// Lifecycle results and errors.
 pub mod lifecycle {
     pub use crate::engine_lifecycle::ILayoutEngine;
+    pub use crate::fragment_tree::{PaintInputScope, WithChildPaintInputs, WithNativeFragments};
     // The `Update` door: its target and result. Read by browser, dom,
     // document_image and tests.
     pub use crate::engine::{LayoutUpdateResult, Until};
@@ -239,7 +241,7 @@ pub mod lifecycle {
         ScrollLayoutUpdate,
     };
     // The Document the doors take, and the lease Paint's Update and the
-    // synchronous readers over `Query` / `GetLayoutResult` open so
+    // synchronous readers over `Query` / `Fragments` open so
     // LayoutObject::GetNode reads the live node (Blink's GetNode on the
     // document's sequence). Read by paint, browser and document_image.
     pub use layout_base::layout_engine::{
@@ -256,6 +258,8 @@ pub mod lifecycle {
 /// and the borrowed cursors that walk it, and the fragment-local Paint
 /// sidecars those cursors lend out. Nothing here copies the tree.
 pub mod result {
+    pub use crate::fragment_tree::FragmentTree;
+    pub use layout_base::layout_engine::{FragmentFacts, FragmentId, FragmentPaintAccess, FragmentWalk, PaintFragmentChildren};
     pub use layout_base::internal::layout_algorithm_set::LayoutAlgorithmSet;
     pub use layout_base::internal::layout_object_factory_set::LayoutObjectFactorySet;
     pub use layout_base::internal::layout_object_builder::LayoutObjectTree;
@@ -285,7 +289,8 @@ pub mod result {
         ContainerQuerySizeSnapshot, EditingTextRunCursor, FragmentCursor,
         LayoutFocusNavigationFacts, LayoutMetric, LayoutNode, LayoutOutput, LayoutPaintOutput,
         LayoutRect, NativeIntersectionFrames, NativeIntersectionRoot,
-        PaintFragmentCursor, PaintFragmentLease, PaintLayoutObjectIdentity, TableFocusgroupCursor,
+        PaintFragmentCursor, PaintFragmentLease, PaintFragmentView, PaintLayoutObjectIdentity,
+        TableFocusgroupCursor,
     };
     // Fragment views and fragment-local Paint sidecars. Read by browser,
     // paint, paint_walk, prepaint, the painter families and rechrom_app.
@@ -354,7 +359,7 @@ pub mod result {
 /// LayoutObject-backed handles and sources they lend.
 pub mod queries {
     // The `Query()` door view. Read by browser, interaction and webapi.
-    pub use crate::query::{LayoutQueries, LayoutQuery};
+    pub use crate::query::{LayoutQueries, LayoutQuery, LayoutQueryRequest};
     pub use layout_base::engine::scroll::page_scale_geometry::NativePageScaleGeometry;
     pub use layout_base::engine::scroll::scroll_source::NativeCompositorScrollArea;
     pub use layout_base::engine::scroll::wheel_scrollable_traversal::NativeWheelScrollableAreaTraversal;

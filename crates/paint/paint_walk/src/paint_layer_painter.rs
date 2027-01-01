@@ -1659,9 +1659,7 @@ mod tests {
             &context,
             PaintFlag::kNoFlag
         ));
-        node.fragment
-            .as_mut()
-            .unwrap()
+        node.FixtureFragmentMut()
             .paint
             .paint_layer_first_fragment_visual_rect
             .as_mut()

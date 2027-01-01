@@ -3,6 +3,7 @@
 //! Source paint display-list ABI. The entry point and private painters are
 //! connected after their owning source files have been translated.
 
+use layout::lifecycle::PaintInputScope as _;
 use std::sync::Arc;
 pub(crate) mod engine_lifecycle;
 pub mod drag_image;
@@ -1384,7 +1385,7 @@ pub enum Until {
 /// Paint walks the resident fragments and the child frames' owners in place.
 pub struct PaintUpdateInput<'a, 'f> {
     /// The root LayoutView's borrowed root fragment
-    /// (`LayoutEngine::GetLayoutResult`).
+    /// (`PaintInputScope::WithPaintInput`).
     pub layout: &'a layout::result::LayoutPaintOutput<'a>,
     /// The root LayoutView's Document. Update leases it, and the Document of
     /// every child view in `frames`, for the call: PrePaint and Paint run on
@@ -1459,28 +1460,29 @@ impl PaintEngine {
     ) -> Option<ScrollCullRectAdmission> {
         let mut trace = browser_tracing::span("prepaint", "CullRectUpdater.ScrollAdmission");
         let _document_lease = layout::lifecycle::DocumentLease::new(document);
-        let result = layout.GetLayoutResult()?;
-        let scroll = layout.Scroll();
-        let refresh_cull_rect = scrollers.iter().any(|update| {
-            let id = update.node_id;
-            let (Some(scroller), Some(offset)) =
-                (result.ScrollerPaintCursor(id), scroll.ScrollOffset(id))
-            else {
-                return false;
-            };
-            self.pre_paint.HasScrolledEnough(
-                &scroller,
-                scroller.DocumentResources().map(|resources| &**resources),
-                offset,
-            )
-        });
-        let all_resident = scrollers.iter().all(|update| result.HasLayoutObjectForNode(update.node_id));
-        trace.set("scrollers", scrollers.len() as f64);
-        trace.set("changed_enough", refresh_cull_rect as u8 as f64);
-        trace.set("all_resident", all_resident as u8 as f64);
-        Some(ScrollCullRectAdmission {
-            refresh_cull_rect,
-            all_resident,
+        layout.WithPaintInput(|result| {
+            let scroll = layout.Scroll();
+            let refresh_cull_rect = scrollers.iter().any(|update| {
+                let id = update.node_id;
+                let (Some(scroller), Some(offset)) =
+                    (result.ScrollerPaintCursor(id), scroll.ScrollOffset(id))
+                else {
+                    return false;
+                };
+                self.pre_paint.HasScrolledEnough(
+                    &scroller,
+                    scroller.DocumentResources().map(|resources| &**resources),
+                    offset,
+                )
+            });
+            let all_resident = scrollers.iter().all(|update| result.HasLayoutObjectForNode(update.node_id));
+            trace.set("scrollers", scrollers.len() as f64);
+            trace.set("changed_enough", refresh_cull_rect as u8 as f64);
+            trace.set("all_resident", all_resident as u8 as f64);
+            ScrollCullRectAdmission {
+                refresh_cull_rect,
+                all_resident,
+            }
         })
     }
 

@@ -19,7 +19,7 @@ use crate::core::editing::{
     editing_boundaries,
     inline_box_position::InlineAdjustmentFacts,
     position::{
-        Position, PositionAnchorType, PositionDOM, PositionTree, PositionWithAffinity, TextAffinity,
+        Position, PositionDOM, PositionTree, PositionWithAffinity, TextAffinity,
     },
     position_conversion::{self, PositionTreeScope},
     selection_modifier::VisualCaretMoveResult,
@@ -34,10 +34,25 @@ use crate::core::editing::{
     },
     visible_units_line,
 };
-use layout::values::{DOMSelection, EditingInlineContentsBlockIdentity, EditingPosition, EditingPositionAnchorType, EditingPositionWithAffinity, EditingTextAffinity};
+use layout::values::{DOMSelection, EditingInlineContentsBlockIdentity, EditingPosition, EditingPositionWithAffinity, EditingTextAffinity};
 use layout::result::{LayoutNode, LayoutOutput};
 use std::cmp::Ordering;
 
+mod flat_tree_query;
+mod flat_range_query;
+pub(crate) mod marker_query;
+pub use interaction_query::markers as marker_geometry;
+pub use interaction_query::flat_tree;
+pub use interaction_query::IFlatTreeQuery;
+mod command_query;
+pub use command_query::WithSelectionCommandQuery;
+pub use interaction_query::commands::{CommandQueryError, ISelectionCommandQuery, IVisibleCaretQuery};
+mod position_query;
+pub use position_query::WithEditingPositionQuery;
+pub use interaction_query::positions as position_values;
+pub use interaction_query::structural as structural_queries;
+pub use interaction_query::{movement, deletion};
+pub use interaction_query::{IContextMenuQuery, IEditingPositionQuery, ITextRangeQuery};
 mod nonlocated_context_menu_geometry;
 pub use nonlocated_context_menu_geometry::{
     NonLocatedCaret, NonLocatedSelection, NonLocatedSelectionFlags,
@@ -115,7 +130,7 @@ mod replace_selection_geometry;
 mod structural_geometry;
 mod text_run_positions;
 mod selection_geometry;
-pub mod typing_deletion_geometry;
+mod typing_deletion_geometry;
 mod text_ranges;
 pub use composition_text::CompositionMarkerOwner;
 pub use text_ranges::{CompositionSelectionOffsets, RangeForOffsets, RangeOffsets, RangePositions};
@@ -296,16 +311,7 @@ fn NativePosition(
     affinity: TextAffinity,
 ) -> Option<EditingPositionWithAffinity> {
     Some(EditingPositionWithAffinity {
-        position: EditingPosition::WithAnchor(
-            *p.AnchorNode()?,
-            p.OffsetInAnchor(),
-            match p.AnchorType() {
-                PositionAnchorType::OffsetInAnchor => EditingPositionAnchorType::OffsetInAnchor,
-                PositionAnchorType::BeforeAnchor => EditingPositionAnchorType::BeforeAnchor,
-                PositionAnchorType::AfterAnchor => EditingPositionAnchorType::AfterAnchor,
-                PositionAnchorType::AfterChildren => EditingPositionAnchorType::AfterChildren,
-            },
-        ),
+        position: p.ToEditingPosition()?,
         affinity: match affinity {
             TextAffinity::Downstream => EditingTextAffinity::Downstream,
             TextAffinity::Upstream => EditingTextAffinity::Upstream,
@@ -313,15 +319,10 @@ fn NativePosition(
     })
 }
 fn SourcePosition(p: EditingPositionWithAffinity) -> PositionWithAffinity<u64> {
-    let Some(node) = p.position.node_id else {
+    let position = Position::from(p.position);
+    if position.IsNull() {
         return PositionWithAffinity::default();
-    };
-    let position = match p.position.anchor {
-        EditingPositionAnchorType::OffsetInAnchor => Position::new(node, p.position.offset),
-        EditingPositionAnchorType::BeforeAnchor => Position::BeforeNode(node),
-        EditingPositionAnchorType::AfterAnchor => Position::AfterNode(node),
-        EditingPositionAnchorType::AfterChildren => Position::AfterChildren(node),
-    };
+    }
     PositionWithAffinity {
         position,
         affinity: match p.affinity {
@@ -1697,90 +1698,8 @@ impl EditingPositionContext<'_> {
         self.document.CharacterDataUTF16(self.Index(node).expect("live CharacterData deletion node"))
     }
 }
-// LogicalLineContext
+pub use interaction_query::movement::LinePositionResult;
 impl EditingPositionContext<'_> {
-    pub fn IsLayoutBlockFlowNode(&self, node: &u64) -> bool {
-        self.Layout(node)
-            .is_some_and(|node| node.EditingIsBlockFlow())
-    }
-    pub fn NativeLogicalStartOfLine(
-        &self,
-        position: &PositionWithAffinity<u64>,
-    ) -> PositionWithAffinity<u64> {
-        self.NativeCaretPosition(position)
-            .and_then(|native| {
-                self.Layout(&native.position.node_id?)?
-                    .LogicalStartOfLine(&native, Default::default())
-            })
-            .map(|native| self.SourceCaretPosition(native))
-            .unwrap_or_default()
-    }
-    pub fn NativeLogicalEndOfLine(
-        &self,
-        position: &PositionWithAffinity<u64>,
-    ) -> PositionWithAffinity<u64> {
-        self.NativeCaretPosition(position)
-            .and_then(|native| {
-                self.Layout(&native.position.node_id?)?
-                    .LogicalEndOfLine(&native, Default::default())
-            })
-            .map(|native| self.SourceCaretPosition(native))
-            .unwrap_or_default()
-    }
-}
-/// Distinguish a missing line (which searches the DOM for another line) from
-/// an existing line with no usable caret (which uses the content boundary).
-pub enum LinePositionResult {
-    NoLine,
-    Line(Option<PositionWithAffinity<u64>>),
-}
-
-impl EditingPositionContext<'_> {
-    pub fn NativePositionOnLine(
-        &self,
-        position: &PositionWithAffinity<u64>,
-        coordinate: LayoutUnit,
-        adjacent: Option<bool>,
-        only_editable: bool,
-    ) -> LinePositionResult {
-        use layout::values::EditingLinePositionResult as NativeResult;
-        // AbstractLineBox::CreateFor normalizes in flat strategy, then resolves
-        // the original DOM position on the resident LayoutObject.
-        let adjusted =
-            crate::core::editing::inline_box_position::ComputeInlineAdjustedPosition(
-                self,
-                position.clone(),
-                Rule::CanCross,
-            );
-        let Some(native) = self.NativeCaretPosition(&adjusted) else {
-            return LinePositionResult::NoLine;
-        };
-        let Some(node) = native.position.node_id.and_then(|node| self.Layout(&node)) else {
-            return LinePositionResult::NoLine;
-        };
-        let result = if let Some(next) = adjacent {
-            node.EditingPositionOnAdjacentLine(
-                &native,
-                Default::default(),
-                coordinate,
-                next,
-                only_editable,
-            )
-        } else {
-            node.EditingPositionOnLine(&native, Default::default(), coordinate, only_editable)
-        };
-        match result {
-            NativeResult::NoLine => LinePositionResult::NoLine,
-            NativeResult::Line(position) => {
-                LinePositionResult::Line(position.map(|p| self.SourceCaretPosition(p)))
-            }
-        }
-    }
-    pub fn AtomicInlineFormattingContextNode(&self, position: &Position<u64>) -> Option<u64> {
-        let native = NativePosition(&self.DomPosition(position), TextAffinity::Downstream)?;
-        self.Layout(&native.position.node_id?)?
-            .EditingAtomicInlineFormattingContextNode(&native.position)
-    }
     pub fn CaretMinOffset(&self, node: &u64) -> usize {
         self.Layout(node)
             .and_then(|node| node.EditingTextFacts(0, false))
@@ -1788,19 +1707,7 @@ impl EditingPositionContext<'_> {
                 facts.start_offset as usize + facts.caret_min_offset
             })
     }
-}
-// SelectionModifierContext
-impl EditingPositionContext<'_> {
-    pub fn BidiVisualOrderCaretMovementEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::BidiVisualOrderCaretMovementEnabled()
-    }
-    pub fn SelectionFocusAffinityEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::SelectionFocusAffinityEnabled()
-    }
-    pub fn ModifyParagraphCrossEditingBoundaryEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::ModifyParagraphCrossEditingoundaryEnabled()
-    }
-    pub fn AssertLayoutPrepared(&self) {
+    fn AssertLayoutPrepared(&self) {
         use dom::document_lifecycle::LifecycleState;
         assert!(
             self.layout
@@ -1813,119 +1720,10 @@ impl EditingPositionContext<'_> {
             "selection modification requires the editing lifecycle barrier"
         );
     }
-    pub fn UpdateAllLifecyclePhasesExceptPaint(&self) {
-        // The embedding completes the synchronous barrier before lending Layout.
-        // No rendering engine is called through this call-scoped read adapter.
-        self.AssertLayoutPrepared();
-    }
-    pub fn DisallowLifecycleTransitions(&self) -> dom::document_lifecycle::DisallowTransitionScope {
-        self.document.Lifecycle().DisallowTransition()
-    }
     pub fn Behavior(&self) -> EditingBehaviorType {
         self.behavior
             .expect("selection modifier requires current Page editing behavior")
     }
-    pub fn IsSpatialNavigationEnabled(&self) -> bool {
-        // Rechrom's Settings do not enable spatial navigation.
-        false
-    }
-    pub fn CreateVisibleSelectionInFlatTree(
-        &self,
-        selection: &VisibleSelection<u64>,
-    ) -> VisibleSelection<u64> {
-        visible_selection::CreateVisibleCharacterSelectionInFlatTree(
-            &self.Flat(),
-            &selection.anchor,
-            &selection.focus,
-            selection.affinity,
-        )
-    }
-    pub fn CreateVisibleSelectionInDOMTree(
-        &self,
-        selection: &VisibleSelection<u64>,
-    ) -> VisibleSelection<u64> {
-        let anchor =
-            position_conversion::ToPositionInDOMTree(&self.Dom(), &self.Flat(), &selection.anchor);
-        let focus =
-            position_conversion::ToPositionInDOMTree(&self.Dom(), &self.Flat(), &selection.focus);
-        visible_selection::CreateVisibleSelection(&self.Dom(), &anchor, &focus, selection.affinity)
-    }
-    pub fn LayoutTextDirection(&self, node: &u64) -> Option<TextDirection> {
-        self.Layout(node)?;
-        let mut index = self.Index(node)?;
-        loop {
-            if let Some(style) = self
-                .document
-                .ResolvedStyleFor(index)
-                .and_then(|style| style.ComputedStyle())
-            {
-                return Some(style.Direction());
-            }
-            index = self.document.FlatTreeParent(index)?;
-        }
-    }
-    pub fn NativeCaretDirections(
-        &self,
-        adjusted: &PositionWithAffinity<u64>,
-    ) -> Option<(TextDirection, TextDirection)> {
-        let native = self.NativeCaretPosition(adjusted)?;
-        let directions = self
-            .Layout(&native.position.node_id?)?
-            .EditingCaretDirections(&native, Default::default())?;
-        Some((
-            directions.resolved_direction,
-            directions.line_base_direction,
-        ))
-    }
-    pub fn NativeMoveCaretVisually(
-        &self,
-        position: &PositionWithAffinity<u64>,
-        level: Option<u8>,
-        entered: bool,
-        right: bool,
-    ) -> VisualCaretMoveResult<u64> {
-        use layout::values::VisualCaretMoveDirection;
-        let native = self.NativeCaretPosition(position).and_then(|native| {
-            Some(self.Layout(&native.position.node_id?)?.MoveCaretVisually(
-                &native,
-                level,
-                entered,
-                if right {
-                    VisualCaretMoveDirection::Right
-                } else {
-                    VisualCaretMoveDirection::Left
-                },
-            ))
-        });
-        native.map_or_else(
-            || VisualCaretMoveResult {
-                position: Default::default(),
-                bidi_level: None,
-                entered_bidi_run: false,
-            },
-            |result| VisualCaretMoveResult {
-                position: self.SourceCaretPosition(result.position),
-                bidi_level: result.bidi_level,
-                entered_bidi_run: result.entered_bidi_run,
-            },
-        )
-    }
-    pub fn CaretLineDirectionCoordinateIgnoringTransforms(
-        &self,
-        position: &PositionWithAffinity<u64>,
-    ) -> Option<LayoutUnit> {
-        let native = self.NativeCaretPosition(position)?;
-        let node = self.Layout(&native.position.node_id?)?;
-        node.EditingCaretLineDirectionCoordinateIgnoringTransforms(
-            &native,
-            Default::default(),
-            node.CaretBarWidth(),
-        )
-    }
-    pub fn AbsoluteCaretBounds(&self, position: &PositionWithAffinity<u64>) -> gfx::Rect {
-        let dom = self.Dom();
-        EditingPositionContext::AbsoluteCaretBoundsOf(
-            &dom, &PositionWithAffinity { position: self.DomPosition(&position.position), affinity: position.affinity },
-        )
-    }
 }
+
+mod navigation_query;

@@ -178,7 +178,7 @@ impl StructuralCommand<'_> {
 }
 impl StructuralCommand<'_> {
     pub(crate) fn InlineAlwaysCreateLineBoxes(&self, node: u64) -> Option<bool> {
-        self.dom.WithPositions(|ctx| ctx.InlineAlwaysCreateLineBoxes(node))?
+        self.dom.WithPositions(|ctx| ctx.Replacement().InlineAlwaysCreateLineBoxes(node))?
     }
     pub(crate) fn ComputedStylesDiffer(&self, a: u64, b: u64) -> EditResult<Option<bool>> {
         match self.ReplacementStyleQuery(Op::VisualDifference {

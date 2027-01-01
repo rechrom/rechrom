@@ -29,8 +29,11 @@
 pub mod chrome_client;
 pub mod conversions;
 pub mod frame_host;
-mod frame_query;
-pub use frame_query::{CaretQuery, IFrameQueryProvider};
+pub use interaction_query::{
+    focus, CaretQuery, FocusNavigationNode, FocusQuery, HitPositionSource, IFrameQueryProvider, ISelectionTextQuery,
+    QueryRequest, ReadingFlowItem, SelectionQuery, InteractionFrameId,
+    RevealExtentOption,
+};
 mod frame_mutation;
 pub use frame_mutation::{FrameMutation, ScrollIntoView, ScrollQuery};
 pub mod frame_scheduler;
@@ -72,9 +75,6 @@ pub use frame_view::{
 };
 
 use std::cell::Cell;
-
-/// Identity of one LocalFrame: the Page frame tree's frame token.
-pub type InteractionFrameId = u64;
 
 thread_local! {
     /// How many [`FrameView`]s are open on this sequence (nested child-frame

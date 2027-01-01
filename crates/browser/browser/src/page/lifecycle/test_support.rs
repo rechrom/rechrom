@@ -4,6 +4,7 @@
 //! resident result. They drive the same doors the Page's lifecycle
 //! (`frame_step`) drives.
 #![allow(non_snake_case)]
+use layout::lifecycle::PaintInputScope as _;
 use dom::{DOMLayoutMutations, UserInteractionState, DOM};
 use layout::lifecycle::{ScrollLayoutFallback, ScrollLayoutResult, Until};
 use layout::result::{LayoutResultHandle, PaintFragmentCursor};
@@ -106,10 +107,7 @@ pub(crate) fn LayoutPersistentDocument(
 ) -> LayoutResultHandle {
     LayoutDocumentWithEngine(engine, owner, interaction, constraints);
     engine
-        .GetLayoutResult()
-        .expect("successful layout has fragments")
-        .Handle()
-        .clone()
+        .WithPaintInput(|input| input.Handle().clone()).unwrap()
 }
 
 pub(crate) fn LayoutDocumentWithEngine(
@@ -175,7 +173,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     let updater = CullRectUpdater;
     let admission = {
         let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-        engine.GetLayoutResult().map(|result| {
+        engine.WithPaintInput(|result| {
             let refresh_cull_rect = scrollers.iter().any(|&id| {
                 let (Some(scroller), Some(offset)) =
                     (result.ScrollerPaintCursor(id), engine.Scroll().ScrollOffset(id))
@@ -382,26 +380,25 @@ pub(crate) fn PaintCurrentLayout(
     engine: &LayoutEngine,
     document: &layout::lifecycle::LayoutDocument,
 ) -> Arc<paint::artifact::PaintArtifact> {
-    let layout = engine
-        .GetLayoutResult()
-        .expect("Paint borrows the resident LayoutView result");
-    let _svg_resources = engine.Pointer().SVGResourceQueryScope();
-    let mut paint_engine = paint::PaintEngine::default();
-    paint_engine
-        .Update(
-            paint::PaintUpdateInput {
-                layout: &layout,
-                dom: document,
-                frames: None,
-                editing: Default::default(),
-                lifecycle: None,
-                document: None,
-            },
-            paint::Until::Paint,
-        )
-        .output
-        .expect("Until::Paint commits")
-        .IntoArtifact()
+    engine.WithPaintInput(|layout| {
+        let _svg_resources = engine.Pointer().SVGResourceQueryScope();
+        let mut paint_engine = paint::PaintEngine::default();
+        paint_engine
+            .Update(
+                paint::PaintUpdateInput {
+                    layout,
+                    dom: document,
+                    frames: None,
+                    editing: Default::default(),
+                    lifecycle: None,
+                    document: None,
+                },
+                paint::Until::Paint,
+            )
+            .output
+            .expect("Until::Paint commits")
+            .IntoArtifact()
+    }).expect("Paint requires a published LayoutView")
 }
 
 /// Paint the resident result and rasterize it onto a transparent target.
@@ -425,12 +422,11 @@ pub(crate) fn ClientRects(
     node_id: u64,
 ) -> Vec<paint::artifact::PaintRect> {
     let _lease = layout::lifecycle::DocumentLease::new(document);
-    let layout = engine
-        .GetLayoutResult()
-        .expect("client rects read the resident LayoutView result");
-    paint::testing::FragmentClientRectsByNode(layout.PaintCursor())
-        .remove(&node_id)
-        .unwrap_or_default()
+    engine.WithPaintInput(|layout| {
+        paint::testing::FragmentClientRectsByNode(layout.PaintCursor())
+            .remove(&node_id)
+            .unwrap_or_default()
+    }).expect("client rects require a published LayoutView")
 }
 
 /// The first fragment in paint-tree pre-order whose LayoutObject's node
@@ -656,7 +652,7 @@ mod layout_tests {
                 root.cast_const()
             );
             engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
-            assert_eq!(engine.GetLayoutResult().unwrap().PaintCursor().ViewSize().width, 320.0);
+            assert_eq!(engine.Fragments().unwrap().Root().unwrap().Size().width.ToDouble(), 320.0);
             assert!(!engine
                 .Pointer().ResidentLayoutTree()
                 .unwrap()
@@ -688,7 +684,7 @@ mod layout_tests {
             // Repeating it must preserve the fragment used by the later upgrade.
             let mut heap = foundation::LayoutHeapScope::new();
             heap.DeferCollection();
-            assert!(engine.GetLayoutResult().is_none());
+            assert!(engine.Fragments().is_none());
             let root = {
                 let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
                 let query = engine.Query();
@@ -696,11 +692,11 @@ mod layout_tests {
                 std::ptr::from_ref(output.FragmentRoot().unwrap().PhysicalFragment().unwrap())
             };
             assert!(!engine.Update(owner.GetDocument(), Until::LayoutClean).updated);
-            assert!(engine.GetLayoutResult().is_none());
+            assert!(engine.Fragments().is_none());
             assert!(engine.Update(owner.GetDocument(), Until::PrePaint).updated);
-            assert!(std::ptr::eq(root, engine.GetLayoutResult().unwrap().FragmentRoot()));
+            assert!(engine.WithPaintInput(|input| std::ptr::eq(root, input.FragmentRoot())).unwrap());
             drop(heap);
-            let first = engine.GetLayoutResult().unwrap().Handle().clone();
+            let first = engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
             owner.GetDocumentMut().StyleStateMut().impact = Default::default();
 
             assert!(!LayoutDocumentWithEngineAtStage(
@@ -710,7 +706,7 @@ mod layout_tests {
                 &constraints,
                 layout::lifecycle::LayoutUpdateKind::Paint,
             ));
-            let second = engine.GetLayoutResult().unwrap().Handle().clone();
+            let second = engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
             assert!(
                 first.PtrEq(&second),
                 "layout-clean lifecycle must retain the published native result"
@@ -1149,10 +1145,9 @@ mod layout_tests {
                 foundation::LayoutHeapAllocationCountForTesting(),
                 "no-op pass must not grow the native heap"
             );
-            let snapshot = engine
-                .GetLayoutResult()
-                .expect("successful layout has fragments");
-            assert_eq!(fragment(&snapshot, a_id).ViewSize().width, 80.0);
+            engine.WithPaintInput(|input| {
+                assert_eq!(fragment(input.Handle(), a_id).ViewSize().width, 80.0);
+            }).unwrap();
         });
     }
     #[test]
@@ -1208,10 +1203,9 @@ mod layout_tests {
             assert_eq!(b, native(again, b_id));
             assert_eq!(text_object, native(again, text_id));
             engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
-            let snapshot = engine
-                .GetLayoutResult()
-                .expect("successful layout has fragments");
-            assert_eq!(fragment(&snapshot, a_id).ViewSize().width, 120.0);
+            engine.WithPaintInput(|input| {
+                assert_eq!(fragment(input.Handle(), a_id).ViewSize().width, 120.0);
+            }).unwrap();
             assert_eq!(
                 unsafe { &*text_object }
                     .DOMNodeHandle()
@@ -1242,10 +1236,9 @@ mod layout_tests {
             let b = native(again, b_id);
             assert!(!b.is_null());
             engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
-            let snapshot = engine
-                .GetLayoutResult()
-                .expect("successful layout has fragments");
-            assert!(fragment(&snapshot, b_id).ViewOffsetInContainer().y < fragment(&snapshot, a_id).ViewOffsetInContainer().y);
+            engine.WithPaintInput(|input| {
+                assert!(fragment(input.Handle(), b_id).ViewOffsetInContainer().y < fragment(input.Handle(), a_id).ViewOffsetInContainer().y);
+            }).unwrap();
             let removed = foundation::WeakPersistent::from_ptr(native(again, c_id));
             owner.GetDocumentMut().Remove(c);
             owner.GetDocumentMut().SetAttribute(
@@ -1272,10 +1265,9 @@ mod layout_tests {
                 removed.Get().is_null(),
                 "detached object must be collectible while the engine remains alive"
             );
-            let snapshot = engine
-                .GetLayoutResult()
-                .expect("successful layout has fragments");
-            assert_eq!(fragment(&snapshot, a_id).ViewSize().width, 120.0);
+            engine.WithPaintInput(|input| {
+                assert_eq!(fragment(input.Handle(), a_id).ViewSize().width, 120.0);
+            }).unwrap();
         });
     }
     #[test]

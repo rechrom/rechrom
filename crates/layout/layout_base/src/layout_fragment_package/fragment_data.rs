@@ -127,8 +127,8 @@ impl FragmentPaintSidecar {
     }
 
     /// The canonical sidecar value. Callers uphold the PrePaint/Paint
-    /// single-writer discipline of PaintFragmentCursor::PaintDataMut.
-    pub fn Data(&self) -> *mut crate::fragment_tree::FragmentPaintData {
+    /// single-writer discipline of PaintFragmentCursor::WriteFragmentPaintData.
+    pub(crate) fn Data(&self) -> *mut crate::fragment_tree::FragmentPaintData {
         self.data.get()
     }
 
