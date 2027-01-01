@@ -105,11 +105,15 @@ impl interaction::embedder::frame::doors::FrameScheduler for LocalFrameScheduler
             )
         })
     }
-    /// LocalFrameView::ScheduleAnimation → PageAnimator::
-    /// ScheduleVisualUpdate: the Page schedules its next frame.
+    /// LocalFrameView::ScheduleAnimation and PageAnimator::ScheduleVisualUpdate
+    /// (local_frame_view.cc:3906-3914, page_animator.cc:427-434). An input
+    /// can invalidate paint without a DOM change, e.g. a scrollbar release
+    /// (scrollbar.cc:566-591,858-871, local_frame_view.cc:2228-2240).
+    /// Keep the requesting frame in the lifecycle update. Requesting only
+    /// the widget tick lets AllFramesPaintClean reuse the previous artifact.
     fn ScheduleVisualUpdate(&self, _frame: InteractionFrameId) {
-        if let Some(page) = self.frame.upgrade().and_then(|frame| frame.Page()) {
-            page.ScheduleFrame();
+        if let Some(frame) = self.frame.upgrade() {
+            frame.ScheduleAnimation();
         }
     }
     /// ChromeClient::ScheduleAnimation for an animation the frame ticks

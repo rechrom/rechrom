@@ -198,12 +198,18 @@ body { margin:0 }
 div { position:absolute; top:24px; box-sizing:border-box; width:160px; height:100px }
 #box { left:24px; border:12px solid red }
 #mask { left:208px; background:blue }
+#scroll { left:400px; overflow-y:scroll }
+#scroll::-webkit-scrollbar { width:20px }
+#scroll::-webkit-scrollbar-thumb { background:blue }
+#scroll::-webkit-scrollbar-thumb:hover { background:red }
+#scroll::-webkit-scrollbar-thumb:active { background:lime }
 .a #box { border-image:linear-gradient(red, red) 8; background:red }
 .b #box { border-image:linear-gradient(lime, lime) 8; background:blue }
 .a #mask { -webkit-mask-box-image:linear-gradient(90deg, black 50%, transparent 50%) 0 fill }
 .b #mask { -webkit-mask-box-image:linear-gradient(90deg, transparent 50%, black 50%) 0 fill }
 </style>
 <body class=a><div id=box></div><div id=mask></div>
+<div id=scroll><section style="height:300px"></section></div>
 <script>
 let frame = 0;
 function repaint() {
@@ -305,6 +311,20 @@ def check(browser, host):
             # The new fill confirms the guest has presented the final frame.
             page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
                 .getImageData(50, 136, 1, 1).data.slice(0, 3).join() === '0,0,255'""")
+            # After the last animation frame, releasing a stationary thumb
+            # must repaint :active back to :hover without another mouse move.
+            def thumb(rgb):
+                page.wait_for_function("""rgb => document.querySelector('canvas').getContext('2d')
+                    .getImageData(550, 120, 1, 1).data.slice(0, 3).join() === rgb""",
+                    arg=rgb, timeout=5000)
+
+            thumb("0,0,255")
+            page.mouse.move(550, 120)
+            thumb("255,0,0")
+            page.mouse.down()
+            thumb("0,255,0")
+            page.mouse.up()
+            thumb("255,0,0")
         else:
             with page.expect_request("**/repainted"):
                 page.goto(ORIGIN + "/repaint")
