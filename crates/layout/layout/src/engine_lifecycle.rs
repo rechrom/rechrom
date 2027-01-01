@@ -13,7 +13,7 @@ use crate::{
     lifecycle::{LayoutDocument, LayoutUpdateResult, Until},
     mutation::LayoutMutation,
     queries::LayoutQuery,
-    result::LayoutPaintOutput,
+    result::FragmentTree,
     LayoutEngine as NativeLayoutEngine,
 };
 use foundation::LifecycleInvalidation;
@@ -36,7 +36,7 @@ pub trait ILayoutEngine: 'static {
         mutation: LayoutMutation<'_>,
     ) -> LifecycleInvalidation;
     fn Update(&mut self, document: &LayoutDocument, until: Until) -> LayoutUpdateResult;
-    fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>>;
+    fn Fragments(&self) -> Option<FragmentTree<'_>>;
     fn TakeDetachedElements(&mut self) -> Vec<u64>;
     fn Query(&self) -> LayoutQuery<'_>;
     fn Scroll(&self) -> ScrollView<'_>;
@@ -66,8 +66,8 @@ impl ILayoutEngine for NativeLayoutEngine {
         NativeLayoutEngine::Update(self, document, until)
     }
     #[inline]
-    fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>> {
-        NativeLayoutEngine::GetLayoutResult(self)
+    fn Fragments(&self) -> Option<FragmentTree<'_>> {
+        NativeLayoutEngine::Fragments(self)
     }
     #[inline]
     fn TakeDetachedElements(&mut self) -> Vec<u64> {

@@ -7,6 +7,7 @@ pub mod platform;
 pub mod ui;
 
 pub mod resident;
+pub mod prepared;
 
 /// The borrowed per-query FrameView, the frame tree and the FrameHost doors.
 pub mod frame;

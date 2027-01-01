@@ -4,7 +4,7 @@
 use super::{EventHandler, EventHandlerTurn, LocalFrameEventDispatch};
 use crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordinates;
 use interaction_editing::core::editing::editing_position_context::{
-    EditingPositionContext, NonLocatedSelection,
+    IContextMenuQuery, NonLocatedSelection,
 };
 use std::{cell::Cell, rc::Rc};
 use interaction_event_dispatch::{
@@ -97,12 +97,12 @@ struct FrameNonLocatedContextMenuSource<'scope> {
 impl FrameNonLocatedContextMenuSource<'_> {
     fn Geometry<T>(
         &self,
-        read: impl FnOnce(&EditingPositionContext<'_>) -> Option<T>,
+        read: impl FnOnce(&dyn IContextMenuQuery) -> Option<T>,
     ) -> Option<T> {
         let frame = self.dispatcher.Selection();
         let result = frame
             .SelectionView()
-            .WithEditingPositions(frame.DocumentOwner(), read)
+            .WithEditingPositions(frame.DocumentOwner(), |ctx| read(ctx))
             .flatten();
         if result.is_none() {
             self.dispatcher

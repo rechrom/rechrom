@@ -7,8 +7,7 @@
 //! call borrows the frame's current LayoutOutput and returns only the DOM
 //! position value, so nodes retain no Layout loan.
 use crate::core::layout::hit_test_result::{CaretPositionQuery, HitTestPositionData};
-use ::layout::queries::hit_test::LayoutObject;
-use foundation::{Persistent, PhysicalOffset};
+use foundation::PhysicalOffset;
 
 // Kept: upward facet (Node::GetDocument().GetFrame()'s editing owners sit
 // above hit testing); implemented by the Interaction facade's EditingUnit
@@ -34,7 +33,7 @@ pub trait ResidentEditingPositionQueries {
     ) -> gfx::RectF;
     fn PositionForPoint(
         &self,
-        object: &Persistent<LayoutObject>,
+        node: dom::Node,
         point: &PhysicalOffset,
     ) -> Option<HitTestPositionData>;
     fn CaretPosition(&self, node: dom::Node, query: CaretPositionQuery) -> Option<HitTestPositionData>;

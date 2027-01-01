@@ -4,30 +4,9 @@
 //! VisibleSelection and the original LayoutNode queries own canonicalization.
 use super::*;
 
-/// The selection facts EventHandler::ShowNonLocatedContextMenu
-/// (event_handler.cc:2239-2382) reads from FrameSelection; EventHandler
-/// (`core/input/event_handler/nonlocated_context_menu.rs`) re-exports them.
-#[derive(Clone, Copy, Default)]
-pub struct NonLocatedSelectionFlags {
-    pub is_range: bool,
-    pub has_editable_root: bool,
-    pub is_caret: bool,
-}
-/// A selection endpoint's absolute caret rect and writing direction
-/// (event_handler.cc:153-165 MiddleSelectionCaret).
-#[derive(Clone, Copy)]
-pub struct NonLocatedCaret {
-    pub absolute_rect: gfx::Rect,
-    pub horizontal: bool,
-}
-
-#[derive(Clone, Copy, Default)]
-pub struct NonLocatedSelection {
-    pub flags: NonLocatedSelectionFlags,
-    pub start: Option<NonLocatedCaret>,
-    pub end: Option<NonLocatedCaret>,
-    pub anchor: Option<u64>,
-}
+pub use interaction_query::positions::{
+    NonLocatedCaret, NonLocatedSelection, NonLocatedSelectionFlags,
+};
 
 impl EditingPositionContext<'_> {
     fn MenuLayout(&self) -> Option<LayoutOutput<'_>> {

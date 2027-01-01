@@ -25,7 +25,7 @@ impl LayoutPaintPass<'_> {
     }
 
     pub fn Current(&self) -> Option<LayoutPaintOutput<'_>> {
-        self.0.GetLayoutResult()
+        LayoutPaintOutput::from_engine(self.0)
     }
 }
 
@@ -103,9 +103,12 @@ impl PaintFragmentCursor<'_> {
     /// The caller must hold the exclusive paint-data update for this cursor.
     pub unsafe fn RefreshSelectionInvalidation(self) {
         let source = self.Cursor().GetLayoutObject();
-        let data = unsafe { self.PaintDataMut() };
-        data.pre_paint_invalidation =
-            crate::internal::boundary::layout_boundary::ExportSelectionPrePaintInvalidation(source);
+        unsafe {
+            self.WriteFragmentPaintData(self.FragmentId(), |data| {
+                data.pre_paint_invalidation =
+                    crate::internal::boundary::layout_boundary::ExportSelectionPrePaintInvalidation(source);
+            }).expect("current selection fragment");
+        }
     }
 }
 

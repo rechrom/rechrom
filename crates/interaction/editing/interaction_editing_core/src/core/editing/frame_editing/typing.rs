@@ -159,19 +159,15 @@ impl Host<'_, '_> {
         }
         let frame = self.Frame();
         frame.SelectionView().WithEditingPositions(frame.DocumentOwner(), |ctx| {
-            crate::core::editing::editing_position_context::CompositionSelectionOffsets(
-                ctx, self.root, selection.0,
-            ).map(|range| range.start as usize)
+            ctx.SelectionOffsetsWithDirection(self.root, selection.0)
+                .map(|(range, _)| range.start as usize)
         })?
     }
     pub(crate) fn SelectInsertedRange(&self, start: usize, end: &ImeTypingSelection) -> ImeTypingSelection {
-        use crate::core::editing::editing_position_context::{
-            CompositionSelectionOffsets, RangeForOffsets,
-        };
         let frame = self.Frame();
         let range = frame.SelectionView().WithEditingPositions(frame.DocumentOwner(), |ctx| {
-            let offsets = CompositionSelectionOffsets(ctx, self.root, end.0)?;
-            RangeForOffsets(ctx, self.root, PlainTextRange {
+            let (offsets, _) = ctx.SelectionOffsetsWithDirection(self.root, end.0)?;
+            ctx.RangeForOffsets(self.root, PlainTextRange {
                 start: start as i32,
                 end: offsets.end,
             })

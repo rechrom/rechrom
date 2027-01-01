@@ -18,21 +18,7 @@ use super::{
 
 use std::cmp::Ordering;
 
-#[derive(Clone, Debug)]
-pub struct VisibleSelection<N> {
-    pub anchor: Position<N>,
-    pub focus: Position<N>,
-    pub affinity: TextAffinity,
-}
-impl<N> Default for VisibleSelection<N> {
-    fn default() -> Self {
-        Self {
-            anchor: Position::default(),
-            focus: Position::default(),
-            affinity: TextAffinity::Downstream,
-        }
-    }
-}
+pub use interaction_query::movement::VisibleSelection;
 /// The DOM overload used by Editor. Flat selection granularity/boundary
 /// specialization is owned separately and is never replaced by this routine.
 pub fn CreateVisibleSelection(

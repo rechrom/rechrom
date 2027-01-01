@@ -106,7 +106,7 @@ mod layout_object_dom_node;
 pub use layout_object_dom_node::{
     GetAnchorPositionScrollData as GetElementAnchorPositionScrollData,
     GetOutOfFlowData as GetElementOutOfFlowData, ImplicitAnchorElement, LayoutObjectForNode,
-    LayoutObjectFromNode,
+    HitTestLayoutObject, LayoutObjectFromNode,
     SetAnchorPositionScrollData as SetElementAnchorPositionScrollData,
     SetOutOfFlowData as SetElementOutOfFlowData,
 };

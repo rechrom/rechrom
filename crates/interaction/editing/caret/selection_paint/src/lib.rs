@@ -9,7 +9,7 @@
 #![allow(non_snake_case)]
 
 use foundation::StableSort;
-use layout::result::{FragmentKind, PaintFragmentCursor};
+use interaction_query::ISelectionTextQuery;
 use layout::values::DocumentSelection;
 use std::collections::HashMap;
 
@@ -22,48 +22,26 @@ enum SelectionMembership {
     Inside,
 }
 
-/// Each selected text fragment's SelectionState, derived from immutable
-/// logical tree order.
-fn CollectSelectionMembership(
-    fragment: PaintFragmentCursor<'_>,
-    selection: DocumentSelection,
-    output: &mut HashMap<u64, SelectionMembership>,
-) {
-    let (start, end) = selection.Ordered();
-    let order = fragment.paint.LogicalTreeOrder();
-    if matches!(
-        fragment.ViewKind(),
-        FragmentKind::kText | FragmentKind::kGeneratedText
-    ) && order >= start.tree_order
-        && order <= end.tree_order
-        && fragment.ViewNodeId() != 0
-    {
-        let state = if order == start.tree_order && order == end.tree_order {
-            SelectionMembership::StartAndEnd
-        } else if order == start.tree_order {
-            SelectionMembership::Start
-        } else if order == end.tree_order {
-            SelectionMembership::End
-        } else {
-            SelectionMembership::Inside
-        };
-        output.insert(fragment.ViewNodeId(), state);
+fn membership(order: u64, start: u64, end: u64) -> Option<SelectionMembership> {
+    if order < start || order > end {
+        return None;
     }
-    for child in fragment.Children() {
-        CollectSelectionMembership(child, selection, output);
-    }
+    Some(match (order == start, order == end) {
+        (true, true) => SelectionMembership::StartAndEnd,
+        (true, false) => SelectionMembership::Start,
+        (false, true) => SelectionMembership::End,
+        (false, false) => SelectionMembership::Inside,
+    })
 }
 
 /// LayoutSelection::Commit's invalidation set (layout_selection.cc:287-337):
 /// the objects whose selection state changed, a stable endpoint object whose
 /// text offset alone moved, and the previous and current caret clients.
 ///
-/// `fragments` is `None` while the published fragment root has no committed
-/// Paint input (a synchronous edit invalidated Layout after publication);
-/// Chromium defers the membership walk to the next lifecycle then, and the
-/// caret endpoint owners alone are invalidated now. Sorted and deduplicated.
+/// If the paint input was invalidated after publication, only the caret
+/// owners are invalidated until the next lifecycle.
 pub fn SelectionPaintInvalidationNodes(
-    fragments: Option<PaintFragmentCursor<'_>>,
+    text: &dyn ISelectionTextQuery,
     previous_selection: Option<DocumentSelection>,
     current_selection: Option<DocumentSelection>,
     previous_caret_node: Option<u64>,
@@ -74,28 +52,36 @@ pub fn SelectionPaintInvalidationNodes(
         .flatten()
         .filter(|node_id| *node_id != 0)
         .collect();
-    if let Some(fragments) = fragments {
-        let mut old_membership = HashMap::new();
-        let mut new_membership = HashMap::new();
-        if let Some(selection) = previous_selection {
-            CollectSelectionMembership(fragments, selection, &mut old_membership);
-        }
-        if let Some(selection) = current_selection {
-            CollectSelectionMembership(fragments, selection, &mut new_membership);
-        }
-        for node_id in old_membership.keys().chain(new_membership.keys()) {
-            if old_membership.get(node_id) != new_membership.get(node_id) {
-                affected.push(*node_id);
+    let old = previous_selection.map(|selection| selection.Ordered());
+    let new = current_selection.map(|selection| selection.Ordered());
+    if old.is_some() || new.is_some() {
+        // Collect both states in one traversal. Split fragments can share
+        // an owner. Only the last matching fragment for each range counts.
+        let mut states = HashMap::new();
+        let committed = text.VisitText(&mut |node, order| {
+            let before = old.and_then(|(a, b)| membership(order, a.tree_order, b.tree_order));
+            let after = new.and_then(|(a, b)| membership(order, a.tree_order, b.tree_order));
+            if before.is_some() || after.is_some() {
+                let (previous, current) = states.entry(node).or_insert((None, None));
+                if before.is_some() {
+                    *previous = before;
+                }
+                if after.is_some() {
+                    *current = after;
+                }
             }
-        }
-        if let (Some(old), Some(new)) = (previous_selection, current_selection) {
-            let (old_start, old_end) = old.Ordered();
-            let (new_start, new_end) = new.Ordered();
-            for (old_endpoint, new_endpoint) in [(old_start, new_start), (old_end, new_end)] {
-                if old_endpoint.node_id == new_endpoint.node_id
-                    && old_endpoint.offset != new_endpoint.offset
-                {
-                    affected.push(new_endpoint.node_id);
+        });
+        if committed {
+            for (node, (previous, current)) in states {
+                if previous != current {
+                    affected.push(node);
+                }
+            }
+            if let (Some((a, b)), Some((c, d))) = (old, new) {
+                for (from, to) in [(a, c), (b, d)] {
+                    if from.node_id == to.node_id && from.offset != to.offset {
+                        affected.push(to.node_id);
+                    }
                 }
             }
         }
@@ -106,7 +92,7 @@ pub fn SelectionPaintInvalidationNodes(
 }
 
 pub struct SelectionPaintChange<'a> {
-    pub fragments: Option<PaintFragmentCursor<'a>>,
+    pub text: &'a dyn ISelectionTextQuery,
     pub previous_selection: Option<DocumentSelection>,
     pub current_selection: Option<DocumentSelection>,
     pub previous_caret_node: Option<u64>,
@@ -124,11 +110,81 @@ pub struct SelectionPaintEngine;
 impl ISelectionPaintEngine for SelectionPaintEngine {
     fn InvalidationNodes(&self, change: SelectionPaintChange<'_>) -> Vec<u64> {
         SelectionPaintInvalidationNodes(
-            change.fragments,
+            change.text,
             change.previous_selection,
             change.current_selection,
             change.previous_caret_node,
             change.current_caret_node,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use layout::values::DocumentSelectionPosition;
+    use std::cell::Cell;
+
+    struct Text<'a>(Option<&'a [(u64, u64)]>, Cell<usize>);
+
+    impl ISelectionTextQuery for Text<'_> {
+        fn VisitText(&self, visit: &mut dyn FnMut(u64, u64)) -> bool {
+            self.1.set(self.1.get() + 1);
+            let Some(entries) = self.0 else { return false };
+            for &(node, order) in entries {
+                visit(node, order);
+            }
+            true
+        }
+    }
+
+    fn range(start: u64, end: u64, offset: u32) -> DocumentSelection {
+        let point = |node_id, offset| DocumentSelectionPosition {
+            node_id,
+            tree_order: node_id,
+            offset,
+        };
+        DocumentSelection {
+            anchor: point(start, 0),
+            focus: point(end, offset),
+        }
+    }
+
+    #[test]
+    fn one_walk_handles_split_text_reversed_ranges_and_caret_owners() {
+        let text = Text(
+            Some(&[(1, 1), (2, 2), (2, 2), (3, 3), (4, 4), (5, 5)]),
+            Cell::new(0),
+        );
+        let nodes = SelectionPaintInvalidationNodes(
+            &text,
+            Some(range(1, 4, 1)),
+            Some(range(5, 2, 1)),
+            Some(5),
+            Some(8),
+        );
+        assert_eq!(nodes, [1, 2, 4, 5, 8]);
+        assert_eq!(text.1.get(), 1);
+    }
+
+    #[test]
+    fn offset_only_damage_waits_for_commit_but_caret_damage_does_not() {
+        for (entries, expected) in [(None, vec![7]), (Some(&[][..]), vec![2, 7])] {
+            let text = Text(entries, Cell::new(0));
+            let nodes = SelectionPaintInvalidationNodes(
+                &text,
+                Some(range(2, 2, 1)),
+                Some(range(2, 2, 2)),
+                Some(7),
+                Some(7),
+            );
+            assert_eq!(nodes, expected);
+        }
+        let text = Text(None, Cell::new(0));
+        assert_eq!(
+            SelectionPaintInvalidationNodes(&text, None, None, Some(7), Some(0)),
+            [7]
+        );
+        assert_eq!(text.1.get(), 0);
     }
 }

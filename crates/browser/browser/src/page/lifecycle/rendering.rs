@@ -99,7 +99,7 @@ impl Page {
     }
 
     /// Stop at LayoutClean. Layout publishes geometry for Query().Output().
-    /// Paint also publishes fragments for GetLayoutResult(), without running PaintEngine.
+    /// Paint also publishes fragments for Fragments(), without running PaintEngine.
     pub fn UpdateLayout(&mut self, purpose: LayoutUpdateKind) -> io::Result<()> {
         if !self.HasLayout() {
             return Err(io::Error::new(

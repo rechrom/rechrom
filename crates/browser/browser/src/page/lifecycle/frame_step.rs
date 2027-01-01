@@ -23,8 +23,8 @@ pub(super) fn StyleClean(document: &Document) -> bool {
 pub(super) fn HasPaintReadyLayoutResult(doc: &FrameDocument) -> bool {
     doc.Layout()
         .borrow()
-        .GetLayoutResult()
-        .is_some_and(|result| PaintFragmentCursor::TryFromHandle(result.Handle()).is_some())
+        .Fragments()
+        .is_some_and(|tree| tree.Root().is_some())
 }
 
 impl PageState {
@@ -817,7 +817,7 @@ impl PageState {
             let layout = doc.Layout().borrow();
             match purpose {
                 LayoutUpdateKind::Layout => layout.Query().Output().is_some(),
-                LayoutUpdateKind::Paint => layout.GetLayoutResult().is_some(),
+                LayoutUpdateKind::Paint => layout.Fragments().is_some(),
             }
         };
         if !ready {
@@ -982,7 +982,7 @@ impl PageState {
             if !frame.IsLocalRoot() && doc.view.ShouldSkipLifecycle(&doc) {
                 continue;
             }
-            if doc.Layout().borrow().GetLayoutResult().is_none() {
+            if doc.Layout().borrow().Fragments().is_none() {
                 continue;
             }
             let snapshots = Self::ScrollTimelineSnapshots(&doc);

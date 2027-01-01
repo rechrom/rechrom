@@ -26,6 +26,8 @@
 // document_marker,spell_check_marker_list_impl,sorted_document_marker_list_editor,
 // overlapping_document_marker_list_editor}.{cc,h}. Context-menu marker subset.
 use crate::core::editing::editing_position_context::EditingPositionContext;
+use interaction_query::markers::{ICompositionMarkerQuery, IMarkerGeometryQuery, MarkerProbe, MarkerRangeTree, MarkerTextRange};
+use layout::values::EditingPositionWithAffinity as Caret;
 #[allow(unused_imports)]
 use crate::core::editing::{
     position::{PositionDOM as _, PositionTree as _},
@@ -38,14 +40,8 @@ use super::styleable_marker::{
 
 use crate::core::editing::{
     compare_positions::CompareDOMPositions,
-    iterators::{
-        text_iterator::TextIterator,
-        text_iterator_behavior::TextIteratorBehavior,
-    },
     position::{Position, PositionDOM},
     position_conversion::PositionTreeScope,
-    position_units_word,
-    selection_adjuster::WordSide,
     text_offset_mapping,
 };
 use std::{
@@ -331,6 +327,12 @@ impl<N: Clone + Eq> DocumentMarkerGroup<N> {
         &self,
         ctx: &C,
     ) -> Option<(Position<N>, Position<N>)> {
+        self.BoundsBy(|a, b| CompareDOMPositions(ctx, a, b))
+    }
+    pub(crate) fn BoundsBy(
+        &self,
+        compare: impl Fn(&Position<N>, &Position<N>) -> Option<std::cmp::Ordering>,
+    ) -> Option<(Position<N>, Position<N>)> {
         let mut start = None;
         let mut end = None;
         for (marker, node) in self.members.borrow().values() {
@@ -341,12 +343,12 @@ impl<N: Clone + Eq> DocumentMarkerGroup<N> {
             let b = Position::new(node.clone(), marker.EndOffset());
             if start
                 .as_ref()
-                .is_none_or(|s| CompareDOMPositions(ctx, &a, s) == Some(std::cmp::Ordering::Less))
+                .is_none_or(|s| compare(&a, s) == Some(std::cmp::Ordering::Less))
             {
                 start = Some(a)
             }
             if end.as_ref().is_none_or(|e| {
-                CompareDOMPositions(ctx, &b, e) == Some(std::cmp::Ordering::Greater)
+                compare(&b, e) == Some(std::cmp::Ordering::Greater)
             }) {
                 end = Some(b)
             }
@@ -449,7 +451,7 @@ impl DocumentMarkerController<u64> {
     /// marker per rendered Text run and one shared cross-node group.
     pub fn AddMarkerInternal(
         &self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ICompositionMarkerQuery,
         start: &Position<u64>,
         end: &Position<u64>,
         kind: MarkerType,
@@ -460,7 +462,7 @@ impl DocumentMarkerController<u64> {
     }
     fn AddMarkerWithPayload(
         &self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ICompositionMarkerQuery,
         start: &Position<u64>,
         end: &Position<u64>,
         kind: MarkerType,
@@ -468,30 +470,16 @@ impl DocumentMarkerController<u64> {
         hide: bool,
         mut payload: impl FnMut() -> (Option<StyleableMarker>, Option<SuggestionMarker>),
     ) -> Vec<MarkerEffect<u64>> {
-        assert!(
-            !ctx.IsFlatTreeStrategy(),
-            "DocumentMarkerController adds markers through source DOM TextIterator"
-        );
         if let Some(node) = start.AnchorNode() {
-            self.Check(ctx, node)
+            assert_eq!(ctx.DocumentIdentity(node), self.document, "marker belongs to its original Document");
         }
         let group = Rc::new(DocumentMarkerGroup::new());
         let mut effects = Vec::new();
-        let mut it = TextIterator::new(ctx, start, end, TextIteratorBehavior::default());
-        while !it.AtEnd() {
-            let (a, b) = (
-                it.StartOffsetInCurrentContainer(),
-                it.EndOffsetInCurrentContainer(),
+        ctx.VisitRenderedMarkerText(start, end, &mut |node, a, b| {
+            self.AddMarkerToNode(
+                &group, node, a, b, kind, description.clone(), hide, payload(), &mut effects,
             );
-            let node = it.CurrentContainer();
-            if a != b && ctx.IsText(&node) {
-                assert!(b <= ctx.CharacterDataLength(&node).expect("Text"));
-                self.AddMarkerToNode(
-                    &group, node, a, b, kind, description.clone(), hide, payload(), &mut effects,
-                );
-            }
-            it.Advance();
-        }
+        });
         effects
     }
     fn AddMarkerToNode(
@@ -724,10 +712,60 @@ impl DocumentMarkerController<u64> {
         {
             return None;
         }
+        self.FirstInOffsets(node, start, end, types)
+    }
+
+    fn FirstInOffsets(&self, node: &u64, start: usize, end: usize, types: MarkerTypes) -> Option<Rc<DocumentMarker>> {
         let maps = self.maps.borrow();
         types
             .types()
             .find_map(|kind| maps[kind.index()].get(node)?.FirstIntersecting(start, end))
+    }
+
+    fn AcceptsHit(&self, range: MarkerTextRange) -> bool {
+        assert_eq!(range.document, self.document, "marker belongs to its original Document");
+        range.start != range.end || (range.start != 0 && Some(range.start) != range.text_length)
+    }
+
+    pub(crate) fn FirstMarkerAtHit(
+        &self,
+        geometry: &dyn IMarkerGeometryQuery,
+        position: Caret,
+        probe: MarkerProbe,
+        types: MarkerTypes,
+    ) -> Option<Rc<DocumentMarker>> {
+        if !self.PossiblyHasMarkers(types) { return None; }
+        let mut found = None;
+        geometry.VisitMarkerText(position, probe, &mut |range| {
+            if self.AcceptsHit(range) {
+                found = self.FirstInOffsets(&range.node, range.start, range.end, types);
+            }
+            found.is_none()
+        });
+        found
+    }
+
+    /// Annotation markers may overlap. Test the start-sorted prefix, since
+    /// their end offsets need not be sorted (annotation_agent_impl.cc:468-484).
+    pub(crate) fn HasAnnotationAtHit(
+        &self,
+        geometry: &dyn IMarkerGeometryQuery,
+        position: Caret,
+        kind: MarkerType,
+    ) -> bool {
+        if !self.PossiblyHasMarkers(MarkerTypes::Single(kind)) { return false; }
+        let mut found = false;
+        geometry.VisitMarkerText(position, MarkerProbe::Word, &mut |range| {
+            if self.AcceptsHit(range) {
+                let maps = self.maps.borrow();
+                if let Some(list) = maps[kind.index()].get(&range.node) {
+                    let last = list.markers.partition_point(|m| m.StartOffset() < range.end);
+                    found = list.markers[..last].iter().any(|m| m.EndOffset() > range.start);
+                }
+            }
+            !found
+        });
+        found
     }
     pub fn GetMarkerGroupForMarker(
         &self,
@@ -755,94 +793,13 @@ impl DocumentMarkerController<u64> {
         types: MarkerTypes,
     ) -> Option<Rc<DocumentMarker>> {
         let mut found = None;
-        self.Around(ctx, position, |node, start, end| {
+        crate::core::editing::editing_position_context::marker_query::VisitWordText(ctx, position, |node, start, end| {
             found = self.FirstMarkerIntersectingOffsetRange(ctx, &node, start, end, types);
             found.is_none()
         });
         found
     }
-    pub fn MarkersAroundPosition(
-        &self,
-        ctx: &EditingPositionContext<'_>,
-        position: &Position<u64>,
-        types: MarkerTypes,
-    ) -> Vec<(u64, Rc<DocumentMarker>)> {
-        let mut result = Vec::new();
-        if !self.PossiblyHasMarkers(types) {
-            return result;
-        }
-        self.Around(ctx, position, |node, start, end| {
-            if start == end && (start == 0 || Some(start) == ctx.CharacterDataLength(&node)) {
-                return true;
-            }
-            let maps = self.maps.borrow();
-            for kind in types.types() {
-                if let Some(list) = maps[kind.index()].get(&node) {
-                    for marker in list.Intersecting(start, end, kind) {
-                        result.push((node.clone(), marker));
-                    }
-                }
-            }
-            true
-        });
-        result
-    }
-    /// Source controller.cc:177-187,628-664,759-819. Word boundaries and flat
-    /// range traversal come from existing Editing owners, never DOM text concat.
-    fn Around(
-        &self,
-        ctx: &EditingPositionContext<'_>,
-        position: &Position<u64>,
-        mut visit: impl FnMut(u64, usize, usize) -> bool,
-    ) {
-        if position.IsNull() {
-            return;
-        }
-        let mut start = position_units_word::StartOfWordPosition(
-            ctx,
-            position,
-            WordSide::PreviousWordIfOnBoundary,
-        );
-        let mut end =
-            position_units_word::EndOfWordPosition(ctx, position, WordSide::NextWordIfOnBoundary);
-        if start.IsNull() {
-            start = position.clone()
-        }
-        if end.IsNull() {
-            end = position.clone()
-        }
-        if ctx.VisibleContext().CompareFlatPositions(&start, &end)
-            == Some(std::cmp::Ordering::Greater)
-        {
-            return;
-        }
-        let start_node = start.ComputeContainerNode(ctx);
-        let end_node = end.ComputeContainerNode(ctx);
-        let start_offset = start.ComputeOffsetInContainerNode(ctx);
-        let end_offset = end.ComputeOffsetInContainerNode(ctx);
-        let past = end.NodeAsRangePastLastNode(ctx);
-        let mut node = text_offset_mapping::NodeAsRangeFirstNode(ctx, &start);
-        while node != past {
-            let Some(current) = node else { break };
-            node = text_offset_mapping::NextNode(ctx, &current, None);
-            if !ctx.IsText(&current) {
-                continue;
-            }
-            let a = if Some(&current) == start_node.as_ref() {
-                start_offset
-            } else {
-                0
-            };
-            let b = if Some(&current) == end_node.as_ref() {
-                end_offset
-            } else {
-                ctx.CharacterDataLength(&current).expect("Text")
-            };
-            if !visit(current, a, b) {
-                return;
-            }
-        }
-    }
+
 }
 
 // Source document_marker_controller.cc:667-697,739-745. A noncollapsed
@@ -915,7 +872,7 @@ fn CodePointAt(text: &[u16], index: usize) -> u32 {
 impl DocumentMarkerController<u64> {
     pub fn AddCompositionMarker(
         &self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ICompositionMarkerQuery,
         start: &Position<u64>,
         end: &Position<u64>,
         style: &StyleableMarker,
@@ -932,7 +889,7 @@ impl DocumentMarkerController<u64> {
     }
     pub fn AddPreviewStylusGestureMarker(
         &self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ICompositionMarkerQuery,
         start: &Position<u64>,
         end: &Position<u64>,
         background: foundation::Color,
@@ -956,7 +913,7 @@ impl DocumentMarkerController<u64> {
     }
     pub fn AddSuggestionMarker(
         &self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ICompositionMarkerQuery,
         start: &Position<u64>,
         end: &Position<u64>,
         properties: &SuggestionMarkerProperties,
@@ -976,9 +933,9 @@ impl DocumentMarkerController<u64> {
             },
         )
     }
-    pub fn MarkersIntersectingRange<C: PositionDOM<Node = u64>>(
+    pub fn MarkersIntersectingRange(
         &self,
-        ctx: &C,
+        ctx: &dyn ICompositionMarkerQuery,
         start: &Position<u64>,
         end: &Position<u64>,
         types: MarkerTypes,
@@ -987,41 +944,7 @@ impl DocumentMarkerController<u64> {
         if !self.PossiblyHasMarkers(types) {
             return result;
         }
-        let (start_node, end_node) = (
-            start.ComputeContainerNode(ctx),
-            end.ComputeContainerNode(ctx),
-        );
-        let (start_offset, end_offset) = (
-            start.ComputeOffsetInContainerNode(ctx),
-            end.ComputeOffsetInContainerNode(ctx),
-        );
-        let past = end.NodeAsRangePastLastNode(ctx);
-        let mut node = text_offset_mapping::NodeAsRangeFirstNode(ctx, start);
-        while node != past {
-            let Some(current) = node else {
-                break;
-            };
-            node = text_offset_mapping::NextNode(ctx, &current, None);
-            if !ctx.IsText(&current) {
-                continue;
-            }
-            let max = ctx
-                .CharacterDataLength(&current)
-                .expect("source Text length");
-            let a = if Some(&current) == start_node.as_ref() {
-                start_offset
-            } else {
-                0
-            };
-            let b = if Some(&current) == end_node.as_ref() {
-                end_offset
-            } else {
-                max
-            };
-            // Preserve the exact source's second (max,0) boundary guard.
-            if a == 0 && b == 0 || a == max && b == 0 {
-                continue;
-            }
+        ctx.VisitMarkerRange(start, end, MarkerRangeTree::DOM, &mut |current, a, b| {
             let maps = self.maps.borrow();
             for kind in types.types() {
                 if let Some(list) = maps[kind.index()].get(&current) {
@@ -1030,12 +953,33 @@ impl DocumentMarkerController<u64> {
                     }
                 }
             }
-        }
+            true
+        });
         result
     }
-    pub fn RemoveSuggestionMarkerInRangeOnFinish<C: PositionDOM<Node = u64>>(
+
+    pub fn HasSpellingMarkerInFlatRange(
         &self,
-        ctx: &C,
+        ctx: &dyn ICompositionMarkerQuery,
+        start: &Position<u64>,
+        end: &Position<u64>,
+    ) -> bool {
+        let kind = MarkerType::Spelling;
+        if !self.PossiblyHasMarkers(MarkerTypes::Single(kind)) {
+            return false;
+        }
+        let mut found = false;
+        ctx.VisitMarkerRange(start, end, MarkerRangeTree::Flat, &mut |node, a, b| {
+            found = self.maps.borrow()[kind.index()].get(&node)
+                .is_some_and(|list| list.FirstIntersecting(a, b).is_some());
+            !found
+        });
+        found
+    }
+
+    pub fn RemoveSuggestionMarkerInRangeOnFinish(
+        &self,
+        ctx: &dyn ICompositionMarkerQuery,
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> Vec<MarkerEffect<u64>> {
@@ -1115,9 +1059,9 @@ impl DocumentMarkerController<u64> {
         }
         true
     }
-    pub fn RemoveSuggestionMarkerByTypeInRange<C: PositionDOM<Node = u64>>(
+    pub fn RemoveSuggestionMarkerByTypeInRange(
         &self,
-        ctx: &C,
+        ctx: &dyn ICompositionMarkerQuery,
         start: &Position<u64>,
         end: &Position<u64>,
         kind: SuggestionType,
@@ -1269,7 +1213,7 @@ impl DocumentMarkerController<u64> {
     /// payload to DocumentMarker's source range/type fields.
     pub fn AddTextFragmentMarker(
         &self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ICompositionMarkerQuery,
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> Vec<MarkerEffect<u64>> {

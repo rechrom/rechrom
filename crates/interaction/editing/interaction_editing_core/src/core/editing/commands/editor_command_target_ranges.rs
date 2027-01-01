@@ -1,40 +1,18 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 // Source editor_command.cc:221-259; editing_utilities.cc:761-774,846-868.
-use crate::core::editing::editing_position_context::EditingPositionContext;
-#[allow(unused_imports)]
-use crate::core::editing::{
-    position::{PositionDOM as _, PositionTree as _},
-    position_conversion::PositionTreeScope as _,
-};
 use super::editor_command_input_type::SelectionModifyDirection;
 use crate::core::editing::{
-    backspace_state_machine::PreviousBackwardDeletionOffset,
-    position::{Position, PositionTree, TextAffinity},
+    position::TextAffinity,
     selection_modifier::{
         ISelectionModifierEngine, SelectionModifyAlteration, SelectionMove, SelectionMovement,
     },
     text_granularity::TextGranularity,
     visible_selection::VisibleSelection,
 };
-// CharacterDataUTF16ForDeletion (the canonical CharacterData UTF-16 owner,
-// without flattening DOM) is an inherent method of EditingPositionContext.
-pub fn PreviousBackwardDeletionPosition(
-    ctx: &EditingPositionContext<'_>,
-    position: &Position<u64>,
-) -> Position<u64> {
-    position.PreviousWithOffset(ctx, |node, offset| {
-        if offset <= 1 {
-            return 0;
-        }
-        if !ctx.IsText(node) {
-            return offset - 1;
-        }
-        PreviousBackwardDeletionOffset(&ctx.CharacterDataUTF16ForDeletion(node), offset)
-    })
-}
+use interaction_query::deletion::ITargetRangeQuery;
 pub fn NarrowSelectionToBackwardDeletionUnit(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn ITargetRangeQuery,
     selection: &VisibleSelection<u64>,
 ) -> VisibleSelection<u64> {
     if selection.anchor.IsNull() || selection.anchor == selection.focus {
@@ -58,7 +36,7 @@ pub fn NarrowSelectionToBackwardDeletionUnit(
     };
     VisibleSelection {
         anchor: end.clone(),
-        focus: PreviousBackwardDeletionPosition(ctx, end),
+        focus: ctx.PreviousBackwardDeletionPosition(end),
         affinity: TextAffinity::Downstream,
     }
 }
@@ -68,8 +46,8 @@ pub fn NarrowSelectionToBackwardDeletionUnit(
 /// resident geometry here without implementing mutation or event-dispatch ports.
 pub fn ComputeTargetRangeSelection(
     engine: &dyn ISelectionModifierEngine,
-    geometry: &EditingPositionContext<'_>,
-    dom_geometry: &EditingPositionContext<'_>,
+    geometry: &dyn crate::core::editing::selection_modifier::ISelectionMovementQuery,
+    dom_geometry: &dyn ITargetRangeQuery,
     flat_selection: VisibleSelection<u64>,
     directional: bool,
     direction: SelectionModifyDirection,
@@ -83,7 +61,10 @@ pub fn ComputeTargetRangeSelection(
             geometry,
             &mut modifier,
             SelectionModifyAlteration::Extend,
-            SelectionMove::Step { direction, granularity },
+            SelectionMove::Step {
+                direction,
+                granularity,
+            },
         );
     }
     let mut selection = modifier.Selection(geometry);

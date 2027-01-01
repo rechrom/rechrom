@@ -3,7 +3,7 @@
 //! Live positions and flat selections for a pointer or gesture transaction.
 use interaction_editing_core::core::editing::editing_behavior::InteractionTextSettings;
 use interaction_editing_core::core::editing::editing_event_dispatch::EditingEventDispatch;
-use interaction_editing_core::core::editing::editing_position_context::EditingPositionContext;
+use interaction_editing_core::core::editing::editing_position_context::IFlatTreeQuery;
 use interaction_editing_core::core::editing::frame_selection_positions::{
     FrameSelectionPosition, PointerHitResult, SelectionPositionsError,
 };
@@ -143,7 +143,7 @@ impl<'a> FrameSelectionPositions<'a> {
     }
     // A successful read can itself return a null caret or an empty range.
     // Only a missing view or a replaced document fails the outer read.
-    pub(super) fn Read<T>(&self, read: impl FnOnce(&EditingPositionContext<'_>) -> T) -> Option<T> {
+    pub(super) fn QueryFlat<T>(&self, read: impl FnOnce(&dyn IFlatTreeQuery) -> T) -> Option<T> {
         let value = self.frame.WithFlatPositions(self.Locale()?, read);
         self.CheckRead(value)
     }
@@ -249,7 +249,7 @@ impl FrameSelectionPositions<'_> {
     }
     pub fn IsSelectable(&self, n: &EventTargetRef) -> bool {
         self.NodeId(n)
-            .and_then(|id| self.Read(|ctx| ctx.IsSelectable(&id)))
+            .and_then(|id| self.QueryFlat(|ctx| ctx.IsSelectable(id)))
             .unwrap_or(false)
     }
     pub fn IsEditable(&self, n: &EventTargetRef) -> bool {
@@ -370,16 +370,13 @@ fn CanStartSelection(
     locale: &TextBreakLocale,
     id: u64,
 ) -> Option<bool> {
-    use interaction_hit_testing::core::dom::node_hit_test;
-    let answer = frame.WithFlatPositions(locale, |ctx| {
-        node_hit_test::CanStartSelection(&ctx.SelectionStartFacts(id))
-    })?;
+    let answer = frame.WithFlatPositions(locale, |ctx| ctx.CanStartSelection(id))?;
     match answer {
         Ok(allowed) => Some(allowed),
         Err(_) => {
             focus.lifecycle.UpdateStyleAndLayoutTreeForElement(id);
             frame.WithFlatPositions(locale, |ctx| {
-                node_hit_test::CanStartSelectionAfterLayoutTreeUpdate(&ctx.SelectionStartFacts(id))
+                ctx.CanStartSelectionAfterLayoutTreeUpdate(id)
             })
         }
     }

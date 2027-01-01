@@ -28,7 +28,7 @@ pub use layout_base::internal::layout_object::CursorDirective;
 // geometry (AbsoluteContentQuad, PhysicalBorderBoxRect).
 pub use layout_base::internal::layout_box::LayoutBox;
 pub use layout_base::internal::layout_box_model_object::LayoutBoxModelObject;
-pub use layout_base::internal::layout_object::LayoutObject;
+pub use layout_base::internal::layout_object::{HitTestLayoutObject, LayoutObject};
 pub use layout_base::internal::layout_replaced::LayoutInputReplaced;
 pub use layout_base::internal::layout_view::LayoutView;
 pub use layout_base::internal::paint_layer::PaintLayer;

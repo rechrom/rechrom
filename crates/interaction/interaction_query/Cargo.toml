@@ -1,0 +1,13 @@
+[package]
+name = "interaction_query"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_output = { path = "../interaction_output" }
+text_break = { path = "../../text/text_break" }
+foundation = { path = "../../base/foundation" }
+dom = { path = "../../dom/dom" }
+gfx = { path = "../../base/gfx" }
+layout = { path = "../../layout/layout" }

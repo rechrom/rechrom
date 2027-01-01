@@ -27,13 +27,11 @@ use inspection::TargetAction;
 #[cfg(not(target_arch = "wasm32"))]
 pub use inspection::{CDPBackend, CDPBackend as InspectionHost, SamplingProfilerHandler};
 pub use inspection::{
-    CdpChannel, CdpError, CdpEvent, CdpTarget, FileInputFiles, FrameInfo, Inspector, TargetInfo,
+    CdpChannel, CdpError, CdpEvent, CdpTarget, FileInputFiles, Inspector, TargetInfo,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use inspection::{Frame, Target};
-pub use network::resource_observer;
 pub use page::{DocumentTools, Inspection};
-pub use runtime::console;
 #[cfg(target_arch = "wasm32")]
 pub use web::InspectionHost;
 

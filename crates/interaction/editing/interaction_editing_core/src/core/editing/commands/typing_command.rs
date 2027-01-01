@@ -402,7 +402,7 @@ impl TypingCommand {
         }
         let anchor = host.SelectionAnchorContainer(&ending);
         let _suppression = if created_command {
-            Some(host.SuppressScrollAnchoring(anchor.as_ref()))
+            host.SuppressScrollAnchoring(anchor.as_ref())
         } else {
             None
         };

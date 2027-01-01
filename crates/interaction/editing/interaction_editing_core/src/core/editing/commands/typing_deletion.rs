@@ -10,10 +10,13 @@ use super::{
 };
 use crate::core::editing::{
     editing_owners::ImeTypingSelection,
-    editing_position_context::typing_deletion_geometry::Geometry, frame_editing::TypingHost,
+    frame_editing::TypingHost,
     position::Position, text_granularity::TextGranularity,
 };
 use std::rc::Rc;
+
+mod geometry;
+pub use geometry::{IDeletionQuery, TypingDeletionGeometry};
 
 pub use crate::core::editing::frame_editing::DeleteDirection;
 
@@ -57,7 +60,7 @@ impl TypingDeletionContext<'_> {
         self.command.smart_delete.set(false);
         self.host.UpdateStyleAndLayoutForEditing();
     }
-    pub fn ReadGeometry<T>(&self, read: impl FnOnce(&Geometry<'_>) -> T) -> EditResult<T> {
+    pub fn ReadGeometry<T>(&self, read: impl FnOnce(&TypingDeletionGeometry<'_>) -> T) -> EditResult<T> {
         self.host.ReadDeletionGeometry(read)
     }
     pub fn EditAtCaret(

@@ -5,10 +5,11 @@
 //! can outlive a geometry read, including a deletion's paragraph exit.
 use super::{
     commands::editor_command_input_type::SelectionModifyDirection,
-    editing_position_context::EditingPositionContext, position::PositionWithAffinity,
     text_granularity::TextGranularity, visible_selection::VisibleSelection,
 };
 use foundation::{LayoutUnit, TextDirection};
+
+pub use interaction_query::movement::{IEditingBoundaryQuery, ILineNavigationQuery, ISelectionMovementQuery, ISentenceNavigationQuery, ITextNavigationQuery, IWordNavigationQuery};
 
 pub use super::commands::editor_command_input_type::SelectionModifyDirection as ModifyDirection;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,12 +22,7 @@ pub enum SelectionModifyVerticalDirection {
     Up,
     Down,
 }
-#[derive(Clone, Debug)]
-pub struct VisualCaretMoveResult<N> {
-    pub position: PositionWithAffinity<N>,
-    pub bidi_level: Option<u8>,
-    pub entered_bidi_run: bool,
-}
+pub use interaction_query::movement::VisualCaretMoveResult;
 pub fn NoXPosForVerticalArrowNavigation() -> LayoutUnit {
     LayoutUnit::Min()
 }
@@ -66,7 +62,7 @@ impl SelectionMovement {
         }
     }
 
-    pub fn Selection(&self, geometry: &EditingPositionContext<'_>) -> VisibleSelection<u64> {
+    pub fn Selection(&self, geometry: &dyn ISelectionMovementQuery) -> VisibleSelection<u64> {
         geometry.CreateVisibleSelectionInDOMTree(&self.current)
     }
 }
@@ -76,7 +72,7 @@ impl SelectionMovement {
 pub trait ISelectionModifierEngine {
     fn Modify(
         &self,
-        geometry: &EditingPositionContext<'_>,
+        geometry: &dyn ISelectionMovementQuery,
         state: &mut SelectionMovement,
         alteration: SelectionModifyAlteration,
         movement: SelectionMove,
@@ -84,7 +80,7 @@ pub trait ISelectionModifierEngine {
 
     fn DirectionOfSelection(
         &self,
-        geometry: &EditingPositionContext<'_>,
+        geometry: &dyn ISelectionMovementQuery,
         state: &SelectionMovement,
     ) -> TextDirection;
 }

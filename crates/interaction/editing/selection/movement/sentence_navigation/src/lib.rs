@@ -5,13 +5,9 @@
 #![allow(non_snake_case)]
 
 use interaction_editing_core::core::editing::{
-    editing_boundaries,
-    editing_position_context::EditingPositionContext,
     position::{Position, PositionWithAffinity, TextAffinity},
-    position_units_sentence::{
-        EndOfSentence, SentenceTrailingSpaceBehavior, StartOfSentencePosition,
-    },
-    text_segments::{FindBoundary, TextSegmentFinder, TextSegmentPosition},
+    selection_modifier::ISentenceNavigationQuery,
+    text_segments::{TextSegmentFinder, TextSegmentPosition},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,7 +23,7 @@ pub enum SentenceNavigation {
 pub trait ISentenceNavigationEngine {
     fn SentencePosition(
         &self,
-        geometry: &EditingPositionContext<'_>,
+        geometry: &dyn ISentenceNavigationQuery,
         start: &PositionWithAffinity<u64>,
         movement: SentenceNavigation,
     ) -> PositionWithAffinity<u64>;
@@ -38,7 +34,7 @@ pub struct SentenceNavigationEngine;
 impl ISentenceNavigationEngine for SentenceNavigationEngine {
     fn SentencePosition(
         &self,
-        geometry: &EditingPositionContext<'_>,
+        geometry: &dyn ISentenceNavigationQuery,
         start: &PositionWithAffinity<u64>,
         movement: SentenceNavigation,
     ) -> PositionWithAffinity<u64> {
@@ -56,14 +52,10 @@ impl ISentenceNavigationEngine for SentenceNavigationEngine {
                 affinity: TextAffinity::Upstream,
             },
             Start => PositionWithAffinity {
-                position: StartOfSentencePosition(geometry, position),
+                position: geometry.StartOfSentence(position),
                 affinity: TextAffinity::Downstream,
             },
-            End => EndOfSentence(
-                geometry,
-                position,
-                SentenceTrailingSpaceBehavior::IncludeSpace,
-            ),
+            End => geometry.EndOfSentence(position),
         }
     }
 }
@@ -72,7 +64,7 @@ impl ISentenceNavigationEngine for SentenceNavigationEngine {
 // from sentence boundaries: a failed ICU search continues into the next inline
 // contents block rather than stopping at that block's edge.
 struct SentenceMovementFinder<'a> {
-    context: &'a EditingPositionContext<'a>,
+    context: &'a dyn ISentenceNavigationQuery,
     backward: bool,
     stop_at_next_block: bool,
 }
@@ -109,7 +101,7 @@ impl TextSegmentFinder for SentenceMovementFinder<'_> {
     }
 }
 fn SentencePosition(
-    context: &EditingPositionContext<'_>,
+    context: &dyn ISentenceNavigationQuery,
     position: &Position<u64>,
     backward: bool,
 ) -> Position<u64> {
@@ -117,8 +109,7 @@ fn SentencePosition(
         return position.clone();
     }
     let candidate = PositionWithAffinity {
-        position: FindBoundary(
-            context,
+        position: context.FindBoundary(
             position,
             &mut SentenceMovementFinder {
                 context,
@@ -129,14 +120,7 @@ fn SentencePosition(
         ),
         affinity: TextAffinity::Downstream,
     };
-    if backward {
-        editing_boundaries::AdjustBackwardPositionToAvoidCrossingEditingBoundaries(
-            context, candidate, position,
-        )
-    } else {
-        editing_boundaries::AdjustForwardPositionToAvoidCrossingEditingBoundaries(
-            context, candidate, position,
-        )
-    }
-    .position
+    context
+        .AdjustForEditingBoundary(candidate, position, !backward)
+        .position
 }

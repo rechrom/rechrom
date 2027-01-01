@@ -145,8 +145,7 @@ fn EditingKeyboardWritingMode(
     selection
         .SelectionView()
         .WithEditingPositions(dispatch.Document(), |ctx| {
-            ctx.LayoutCaretFacts(&node)
-                .map_or(WritingMode::kHorizontalTb, |facts| facts.writing_mode)
+            ctx.CaretWritingMode(node).unwrap_or(WritingMode::kHorizontalTb)
         })
         .ok_or("Editor keyboard resident writing-mode geometry")
 }

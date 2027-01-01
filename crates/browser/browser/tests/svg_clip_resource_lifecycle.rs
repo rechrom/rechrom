@@ -1,4 +1,5 @@
 //! Document-owned SVG clip resources survive canonical style and frame updates.
+use layout::lifecycle::PaintInputScope as _;
 mod support;
 use support::test_thread;
 use dom::DOMLayoutMutations;
@@ -450,7 +451,7 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
         // The live LayoutSVGResourceClippers resolve each reference against
         // the client's TreeScope through the leased Document.
         let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-        let fragments = engine.GetLayoutResult().unwrap().Handle();
+        let fragments = &engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
         let own_clip = find_fragment(fragments, own_id)
             .unwrap()
             .ClipPath()
@@ -588,7 +589,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
         owner.EmitLayoutMutations(&Default::default(), |document, m| !engine.Apply(document, m).is_empty());
         engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
         owner.DidCommitPaint();
-        let old = engine.GetLayoutResult().unwrap().Handle().clone();
+        let old = engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
         let index = |owner: &dom::DOM, name: &str| {
             (0..owner.GetDocument().NodeCount())
                 .find(|&i| {
@@ -641,7 +642,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
             .unwrap();
         assert!(owner.EmitPaintInputs(label_id, &Default::default(), |document, m| !engine.Apply(document, m).is_empty()));
         assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes)).updated);
-        let current = engine.GetLayoutResult().unwrap().Handle();
+        let current = &engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
         let text = find_fragment(current, text_id).unwrap();
         {
             let style = text.Style().unwrap();
@@ -668,14 +669,15 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
             .unwrap();
         assert!(owner.EmitPaintInputs(label_id, &Default::default(), |document, m| !engine.Apply(document, m).is_empty()));
         assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes)).updated);
-        let retained = engine.GetLayoutResult().unwrap().Handle().clone();
+        let retained = engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
         let text = find_fragment(&retained, text_id).unwrap();
         assert!(
             text.Style().unwrap().HasAppliedTextDecorations()
         );
         assert!(text.paint.glyph_runs == glyphs);
         assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::Document)).updated);
-        let exported = find_fragment(engine.GetLayoutResult().unwrap().Handle(), text_id).unwrap();
+        let published = engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
+        let exported = find_fragment(&published, text_id).unwrap();
         assert!(
             exported.paint.SourceStyle().map(|style| style as *const _)
                 == text.paint.SourceStyle().map(|style| style as *const _)
@@ -689,7 +691,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
         // Unrelated HTML paint-input updates leave the LayoutSVGResourceClipper
         // cache alone: its clients keep sharing the same content.
         let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-        let current_graph = find_fragment(engine.GetLayoutResult().unwrap().Handle(), target_id)
+        let current_graph = find_fragment(&engine.WithPaintInput(|input| input.Handle().clone()).unwrap(), target_id)
             .unwrap()
             .ClipPath()
             .unwrap()
@@ -782,7 +784,7 @@ mod resource_filter_data {
         });
         layout.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
         let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-        find_fragment(layout.GetLayoutResult().unwrap().Handle(), client)
+        find_fragment(&layout.WithPaintInput(|input| input.Handle().clone()).unwrap(), client)
             .expect("filter client fragment")
             .FilterOperations(None)
             .into_iter()

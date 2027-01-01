@@ -1,19 +1,12 @@
 //! editor_command.cc:964-1037. Selection and text can change in a
 //! beforeinput listener. Only the document identity survives that call.
-use super::{EditingPositionContext, EditorCommandError, SelectionCommandContext};
+use super::{EditorCommandError, SelectionCommandContext};
 use interaction_editing_core::core::editing::{
     commands::local_editor_commands::{
         editor_command_queries::CommandQuery, editor_target_ranges::StaticRangeForInputEvent,
     },
-    editing_position_context::RangePositions,
+    editing_position_context::IVisibleCaretQuery,
     frame_editing::ReplaceEditorSelectionText,
-    iterators::{text_iterator::TextIterator, text_iterator_behavior::TextIteratorBehavior},
-    position::PositionWithAffinity,
-    visible_navigation,
-    visible_position::VisiblePosition,
-    visible_selection::VisibleSelection,
-    visible_units::EditingBoundaryCrossingRule as Rule,
-    visible_units_commands,
 };
 use interaction_event_dispatch::core::{
     dom::events::{
@@ -34,22 +27,15 @@ impl SelectionCommandContext<'_> {
             return Ok(None);
         };
         self.Geometry(|ctx| {
-            let range = ComputeRangeForTranspose(ctx, ctx.VisibleDOMSelection(selection))?;
-            let (start, end) = RangePositions(range);
-            let mut behavior = TextIteratorBehavior::default();
-            behavior.SetEmitsOriginalText(false);
-            // The source requires exactly two UTF-16 units, even across text runs.
-            let mut text = TextIterator::new(ctx, &start, &end, behavior);
+            let mut range = None;
+            ctx.WithVisibleCaret(selection, &mut |caret| {
+                range = ComputeRangeForTranspose(caret);
+            });
+            let range = range?;
+            // Exactly two rendered UTF-16 units, even across text runs.
             let mut units = [0; 2];
-            let mut count = 0;
-            while !text.AtEnd() {
-                for i in 0..text.length() {
-                    *units.get_mut(count)? = text.CharacterAt(i);
-                    count += 1;
-                }
-                text.Advance();
-            }
-            (count == 2).then_some((range, [units[1], units[0]]))
+            (ctx.CopyRenderedText(range, &mut units)? == units.len())
+                .then_some((range, [units[1], units[0]]))
         })
     }
 
@@ -84,22 +70,8 @@ impl SelectionCommandContext<'_> {
             return Ok(false);
         }
         let frame = self.FrameSelection();
-        let identity = self
-            .Document()
-            .borrow()
-            .GetDocument()
-            .RootHandle()
-            .Identity();
-        let attached = || {
-            frame.IsAvailable()
-                && self
-                    .Document()
-                    .borrow()
-                    .GetDocument()
-                    .RootHandle()
-                    .Identity()
-                    == identity
-        };
+        let attached =
+            || frame.IsAvailable() && frame.SelectionView().IsBoundDocument(self.Document());
         let Some((range, text)) = self.TransposedText()? else {
             return Ok(false);
         };
@@ -125,37 +97,19 @@ impl SelectionCommandContext<'_> {
     }
 }
 
-fn ComputeRangeForTranspose(
-    ctx: &EditingPositionContext<'_>,
-    selection: VisibleSelection<u64>,
-) -> Option<dom::DOMStaticRange> {
-    if selection.anchor.IsNull() || selection.anchor != selection.focus {
+fn ComputeRangeForTranspose(caret: &mut dyn IVisibleCaretQuery) -> Option<dom::DOMStaticRange> {
+    if !caret.IsEndOfParagraph() {
+        caret.Next();
+    }
+    let end = caret.Position()?;
+    let paragraph = caret.ParagraphStart();
+    caret.Previous();
+    if caret.Position()? == end {
         return None;
     }
-    let caret = VisiblePosition::Create(
-        ctx,
-        PositionWithAffinity {
-            position: selection.anchor,
-            affinity: selection.affinity,
-        },
-    );
-    let next = if visible_units_commands::IsEndOfParagraph(ctx, &caret) {
-        caret
-    } else {
-        visible_navigation::NextPositionOf(ctx, caret.ToPositionWithAffinity(), Rule::CannotCross)
-    };
-    let previous =
-        visible_navigation::PreviousPositionOf(ctx, next.DeepEquivalent(), Rule::CannotCross);
-    if next.DeepEquivalent() == previous.DeepEquivalent() {
+    caret.Previous();
+    if caret.ParagraphStart() != paragraph {
         return None;
     }
-    let before =
-        visible_navigation::PreviousPositionOf(ctx, previous.DeepEquivalent(), Rule::CannotCross);
-    if next.IsNull()
-        || visible_units_commands::StartOfParagraph(ctx, &next).DeepEquivalent()
-            != visible_units_commands::StartOfParagraph(ctx, &before).DeepEquivalent()
-    {
-        return None;
-    }
-    ctx.StaticRange(before.DeepEquivalent(), next.DeepEquivalent())
+    caret.RangeTo(end)
 }

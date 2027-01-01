@@ -39,7 +39,7 @@ impl MoveCommandContext<'_> {
                 let (overflow, padding, height) = flat.PageMovementFacts(id)?;
                 let distance = VerticalScrollDistance(
                     overflow,
-                    flat.IsEditableNode(&id),
+                    flat.IsEditable(&id),
                     padding,
                     height,
                     limit,

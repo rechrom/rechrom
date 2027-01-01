@@ -5,33 +5,20 @@
 use super::{controller::TypingContinuation, frame::FrameComposition, range::PageCompositionRange};
 use interaction_editing_core::core::editing::{
     editing_owners::{ReadNode, Selection},
-    editing_position_context::{EditingPositionContext, RangeForOffsets, RangePositions},
-    iterators::{text_iterator, text_iterator_behavior::TextIteratorBehavior},
+    editing_position_context::ITextRangeQuery,
     plain_text_range::PlainTextRange,
-    position::Position,
 };
-
-fn EditableLength(ctx: &EditingPositionContext<'_>, root: u64) -> Option<i32> {
-    text_iterator::RangeLength(
-        ctx,
-        &Position::FirstPositionInNode(root),
-        &Position::LastPositionInNode(ctx, &root),
-        TextIteratorBehavior::AllVisiblePositionsRangeLengthBehavior(),
-    )
-    .try_into()
-    .ok()
-}
 
 impl FrameComposition<'_> {
     fn WithPositions<T>(
         &self,
-        read: impl FnOnce(&EditingPositionContext<'_>) -> Option<T>,
+        read: impl FnOnce(&dyn ITextRangeQuery) -> Option<T>,
     ) -> Option<T> {
         let selection = self.Selection();
         selection
             .Frame()?
             .SelectionView()
-            .WithEditingPositions(selection.Document(), read)?
+            .WithEditingPositions(selection.Document(), |positions| read(positions))?
     }
 
     pub(crate) fn IsNone(&self) -> bool {
@@ -47,13 +34,7 @@ impl FrameComposition<'_> {
                 .WithPositions(|ctx| {
                     let (range, _) =
                         ctx.SelectionRangeWithDirection(selection.Selections().DOMSelection()?)?;
-                    let (start, end) = RangePositions(range);
-                    Some(text_iterator::PlainText(
-                        ctx,
-                        &start,
-                        &end,
-                        TextIteratorBehavior::default(),
-                    ))
+                    Some(ctx.PlainText(range))
                 })
                 .unwrap_or_default();
         }
@@ -86,7 +67,7 @@ impl FrameComposition<'_> {
         if self.Selection().Selections().ActiveControl().is_some() {
             self.ControlLength(root)
         } else {
-            self.WithPositions(|ctx| EditableLength(ctx, root))
+            self.WithPositions(|ctx| ctx.EditableLength(root))
         }
     }
     pub(crate) fn RestoreSelection(
@@ -105,10 +86,10 @@ impl FrameComposition<'_> {
             // Validate and resolve against one layout. Drop it before SetSelection
             // can run listeners or otherwise advance the lifecycle.
             let Some(range) = self.WithPositions(|ctx| {
-                if range.end > EditableLength(ctx, root)? {
+                if range.end > ctx.EditableLength(root)? {
                     return None;
                 }
-                RangeForOffsets(ctx, root, range)
+                ctx.RangeForOffsets(root, range)
             }) else {
                 return false;
             };

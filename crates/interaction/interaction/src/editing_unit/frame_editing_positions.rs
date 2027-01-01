@@ -2,7 +2,7 @@
 //! reference and pin the live units for one synchronous query. The caller's
 //! selection engine decides whether to prepare Layout or read a view.
 
-use foundation::{Persistent, PhysicalOffset};
+use foundation::PhysicalOffset;
 use interaction_editing::{
     core::editing::{
         editing_behavior::InteractionTextSettings, local_frame_selection::PageFrameSelection,
@@ -14,7 +14,6 @@ use interaction_hit_testing::{
     frame::{FrameView, LifecycleTarget},
     resident::editing_positions::ResidentEditingPositionQueries,
 };
-use layout::queries::hit_test::LayoutObject;
 use std::rc::{Rc, Weak};
 
 use crate::engine::components::{ISelectionEngine, SelectionGeometry};
@@ -54,10 +53,7 @@ impl FrameEditingPositions {
         read: impl FnOnce(&dyn ISelectionEngine, &SelectionGeometry<'_>) -> T,
     ) -> Option<T> {
         let units = self.0.upgrade()?;
-        Some(read(
-            units.SelectionEngine()?,
-            &SelectionGeometry(&units),
-        ))
+        Some(read(units.SelectionEngine()?, &SelectionGeometry(&units)))
     }
 
     fn Host(&self) -> Option<crate::frame_host::FrameHostBinding> {
@@ -123,14 +119,24 @@ impl ResidentEditingPositionQueries for FrameEditingPositions {
     }
     fn PositionForPoint(
         &self,
-        object: &Persistent<LayoutObject>,
+        node: dom::Node,
         point: &PhysicalOffset,
     ) -> Option<HitTestPositionData> {
         self.WithSelection(|selection, geometry| {
-            selection.PositionForPoint(geometry, SelectionHit::new(object, point))
+            selection.PositionForPoint(
+                geometry,
+                SelectionHit {
+                    node,
+                    point: *point,
+                },
+            )
         })?
     }
-    fn CaretPosition(&self, node: dom::Node, query: CaretPositionQuery) -> Option<HitTestPositionData> {
+    fn CaretPosition(
+        &self,
+        node: dom::Node,
+        query: CaretPositionQuery,
+    ) -> Option<HitTestPositionData> {
         self.WithSelection(|selection, geometry| selection.CaretPosition(geometry, node, query))?
     }
 }
@@ -157,11 +163,7 @@ impl ResidentEditingPositionQueries for DetachedEditingPositions {
     fn MapContentRectToRootAncestorSpace(&self, rect: gfx::RectF) -> gfx::RectF {
         rect
     }
-    fn PositionForPoint(
-        &self,
-        _: &Persistent<LayoutObject>,
-        _: &PhysicalOffset,
-    ) -> Option<HitTestPositionData> {
+    fn PositionForPoint(&self, _: dom::Node, _: &PhysicalOffset) -> Option<HitTestPositionData> {
         None
     }
     fn CaretPosition(&self, _: dom::Node, _: CaretPositionQuery) -> Option<HitTestPositionData> {

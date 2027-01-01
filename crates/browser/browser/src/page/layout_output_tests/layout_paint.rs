@@ -1,5 +1,6 @@
 //! Drive the selected publication, retained restyle and scroll engines through
 //! a Page and its document's Layout doors.
+use layout::lifecycle::PaintInputScope as _;
 use super::*;
 use dom::DOMLayoutMutations;
 use layout::lifecycle::{ScrollLayoutFallback, ScrollLayoutResult, Until};
@@ -143,16 +144,17 @@ impl IScrollPaintPropertyEngine for Probe {
 fn current(page: &Page) -> LayoutResultHandle {
     let _lease = page.LeaseLayoutDocument().unwrap();
     let engine = page.TryGetLayoutEngine().unwrap();
-    let output = engine.GetLayoutResult().unwrap();
-    assert_eq!(
-        output
-            .DocumentResources()
-            .unwrap()
-            .base_background_color
-            .red,
-        0.25
-    );
-    output.Handle().clone()
+    engine.WithPaintInput(|output| {
+        assert_eq!(
+            output
+                .DocumentResources()
+                .unwrap()
+                .base_background_color
+                .red,
+            0.25
+        );
+        output.Handle().clone()
+    }).unwrap()
 }
 
 #[test]
@@ -192,11 +194,7 @@ fn publication_and_restyle_follow_the_document_engine() {
                     {
                         let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
                         // A cursor binds this object's sidecar lazily on the first visit.
-                        assert!(layout
-                            .GetLayoutResult()
-                            .unwrap()
-                            .NodePaintCursor(node)
-                            .is_some());
+                        assert!(layout.WithPaintInput(|input| input.NodePaintCursor(node).is_some()).unwrap());
                     }
                     assert!(owner.EmitPaintInputs(
                         node,
@@ -220,11 +218,11 @@ fn publication_and_restyle_follow_the_document_engine() {
             let frame = main_document(&page.state);
             let owner = frame.engines.document.borrow();
             let mut layout = frame.Layout().borrow_mut();
-            let retained = layout.GetLayoutResult().unwrap().Handle().clone();
+            let retained = layout.WithPaintInput(|input| input.Handle().clone()).unwrap();
             let _heap = foundation::LayoutHeapScope::new();
             assert!(owner.UpdateAnimatedPaintInputs(&mut *layout, &[node]));
             assert_eq!(probe.events(), ["animation"]);
-            assert!(retained.PtrEq(layout.GetLayoutResult().unwrap().Handle()));
+            assert!(layout.WithPaintInput(|input| retained.PtrEq(input.Handle())).unwrap());
         }
         drop(page);
         assert_eq!(Arc::strong_count(&probe.0), 1);
@@ -251,6 +249,10 @@ fn scroll_dispatches_miss_rebuild_coverage_and_mixed_input_in_order() {
         let frame = main_document(&page.state);
         let owner = frame.engines.document.borrow();
         let doc = owner.GetDocument();
+        let old_id = {
+            let _lease = layout::lifecycle::DocumentLease::new(doc);
+            layout::result::PaintFragmentCursor::FromHandle(&first).AsView().Id()
+        };
         let scroll = |offset: Option<f64>, offset_only, refresh_cull_rect| {
             let mut heap = foundation::LayoutHeapScope::new();
             heap.DeferCollection();
@@ -264,9 +266,10 @@ fn scroll_dispatches_miss_rebuild_coverage_and_mixed_input_in_order() {
                 if offset_only {
                     // Geometry queries can run before the next PrePaint pass.
                     let _lease = layout::lifecycle::DocumentLease::new(doc);
-                    let output = layout.GetLayoutResult().unwrap();
-                    let cursor = output.NodePaintCursor(sticky).unwrap();
-                    assert_eq!(cursor.paint.StickyOffset().y, y);
+                    layout.WithPaintInput(|input| {
+                        let cursor = input.NodePaintCursor(sticky).unwrap();
+                        assert_eq!(cursor.paint.StickyOffset().y, y);
+                    }).unwrap();
                 }
             }
             layout
@@ -297,7 +300,7 @@ fn scroll_dispatches_miss_rebuild_coverage_and_mixed_input_in_order() {
         probe.0.lock().unwrap().miss_index = true;
         assert_eq!(scroll(Some(30.), true, true), culled);
         assert_eq!(probe.events(), ["index", "walk", "cull"]);
-        assert!(first.PtrEq(frame.Layout().borrow().GetLayoutResult().unwrap().Handle()));
+        assert!(frame.Layout().borrow().WithPaintInput(|input| first.PtrEq(input.Handle())).unwrap());
         assert_eq!(
             scroll(Some(40.), false, false),
             ScrollLayoutResult::Refreshed(ScrollLayoutFallback::MixedInput)
@@ -308,7 +311,15 @@ fn scroll_dispatches_miss_rebuild_coverage_and_mixed_input_in_order() {
             ScrollLayoutResult::Refreshed(ScrollLayoutFallback::MixedInput)
         );
         assert_eq!(probe.events(), ["resources", "layers"]);
-        assert!(!first.PtrEq(frame.Layout().borrow().GetLayoutResult().unwrap().Handle()));
+        assert!(!frame.Layout().borrow().WithPaintInput(|input| first.PtrEq(input.Handle())).unwrap());
+        // The old lease still pins its slot. Its publication may no longer write.
+        {
+            let _lease = layout::lifecycle::DocumentLease::new(doc);
+            let layout = frame.Layout().borrow();
+            assert!(layout.Fragments().unwrap().Query(old_id).is_none());
+            let rejected = unsafe { layout.WriteFragmentPaintData(old_id, |_| ()) };
+            assert!(rejected.is_none());
+        }
         assert_eq!(
             scroll(Some(60.), true, false),
             ScrollLayoutResult::Retained()
@@ -342,7 +353,7 @@ fn omitting_publication_keeps_layout_clean_geometry_across_documents() {
             let mut layout = frame.Layout().borrow_mut();
             let publish = Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::Document);
             assert!(!layout.Update(owner.GetDocument(), publish).updated);
-            assert!(layout.GetLayoutResult().is_none());
+            assert!(layout.Fragments().is_none());
             assert!(layout.Query().Output().is_some());
         }
     });

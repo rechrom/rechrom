@@ -169,10 +169,14 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         }
         #[cfg(feature = "inspector")]
         if let Some(tree) = frame.Tree() {
-            tree.main_frame.Client().WebClient().borrow_mut().DidInstallFrame(
-                frame.state.Identity(), frame.ParentId(),
-                url, &frame.name.borrow(), loader.MimeType(), loader.LoadTiming().navigation_start.get(),
-            );
+            let client = tree.main_frame.Client().WebClient();
+            let client = client.borrow();
+            if let Some(observer) = client.DocumentObserver() {
+                observer.frame_installed(
+                    frame.state.Identity(), frame.ParentId(), url, &frame.name.borrow(),
+                    loader.MimeType(), loader.LoadTiming().navigation_start.get(),
+                );
+            }
         }
         frame.ScheduleVisualUpdate();
     }
@@ -232,6 +236,10 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         }
         frame.DispatchOwnerLoad();
         self.web_client.borrow_mut().DidFinishLoad();
+        #[cfg(feature = "inspector")]
+        if let Some(observer) = self.web_client.borrow().DocumentObserver() {
+            observer.load_finished();
+        }
         frame.ScheduleVisualUpdate();
     }
 
@@ -433,10 +441,11 @@ impl ScriptLoadClient for FrameScriptLoadClient {
     #[cfg(feature = "inspector")]
     fn DidDispatchLifecycleEvent(&mut self, name: &str) {
         if name == "DOMContentLoaded" {
-            // Each frame notifies its own client. SubframeWebClient leaves
-            // the window's DOMContentLoaded notification unimplemented.
+            // Only the main frame reports the Page's DOMContentLoaded.
             if let Some(frame) = self.0.upgrade() {
-                frame.Client().WebClient().borrow_mut().DidDOMContentLoaded();
+                if let Some(observer) = frame.Client().WebClient().borrow().DocumentObserver() {
+                    observer.dom_content_loaded();
+                }
             }
         }
     }

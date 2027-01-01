@@ -9,6 +9,7 @@ use super::{
 use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport, WindowGeometry};
 use crate::controller::page_error::{error_kind, panic_error, ConsoleMessage, PageError};
 use window_compositor::{Document, PageFrameSink, WindowCompositor};
+use browser::page::PageHostInput;
 use browser_renderer::{BrowserRenderer, PageClient, TaskRunner};
 use foundation::begin_frame::BeginFrameSource;
 use interaction::input_events::*;
@@ -169,6 +170,19 @@ impl Handle {
             command.reject("Page document executor disconnected".into());
         }
     }
+    /// Only the owned arguments cross threads. Construct the Page input on
+    /// its owner in the same queue slot as any other user-blocking task.
+    pub(super) fn apply(&self, input: impl FnOnce() -> PageHostInput<'static> + Send + 'static) {
+        self.send(Command::PageTask(Box::new(move |page| page.Apply(input()))));
+    }
+
+    pub(super) fn acknowledge_history(&self, entry: web_contents::HistoryEntry) {
+        self.apply(move || PageHostInput::SessionHistoryState {
+            acknowledged: entry.item,
+            state: entry.state,
+        });
+    }
+
     pub fn failed(&self) -> bool {
         self.endpoint.failure.lock().unwrap().is_some()
     }
@@ -240,7 +254,8 @@ impl Handle {
         }
         let changed = self.endpoint.sink.set_visible(visible);
         if changed {
-            self.send(Command::Visibility { visible, changed_at: Instant::now() });
+            let changed_at = Instant::now();
+            self.apply(move || PageHostInput::Visibility(visible, changed_at));
         }
         if !visible {
             self.endpoint.visual_properties.lock().unwrap().hidden();
@@ -295,7 +310,6 @@ pub(super) struct Host {
 }
 
 /// Only a WebContents supplies a storage namespace and inspection target.
-#[derive(Clone)]
 pub(super) struct TabServices {
     pub session_storage: Arc<browser::page::SessionStorageNamespace>,
     #[cfg(feature = "cdp")]
@@ -359,15 +373,14 @@ impl Host {
         let Some((x, y, scale)) = self.widget_screen_origin else {
             return;
         };
-        page.send(Command::ContextMenuWidgetGeometry(
-            interaction::embedder::event_handler::NativeContextMenuWidgetGeometry {
-                screen_origin_dip: gfx::Point::new(
-                    x.saturating_add(origin.x.round() as i32),
-                    y.saturating_add(origin.y.round() as i32),
-                ),
-                blink_to_dip_scale: (1.0 / scale) as f32,
-            },
-        ));
+        let geometry = interaction::embedder::event_handler::NativeContextMenuWidgetGeometry {
+            screen_origin_dip: gfx::Point::new(
+                x.saturating_add(origin.x.round() as i32),
+                y.saturating_add(origin.y.round() as i32),
+            ),
+            blink_to_dip_scale: (1.0 / scale) as f32,
+        };
+        page.apply(move || PageHostInput::ContextMenuWidgetGeometry(geometry));
     }
 
     /// Popups and hidden mounts start in the window's overlay viewport.

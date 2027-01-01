@@ -31,23 +31,3 @@ pub(super) fn paint_cull_rect_has_scrolled_enough(
 
     changed(output.PaintCursor(), id, offset)
 }
-
-#[inline(never)]
-pub(super) fn visit_paint_inputs_mut(
-    output: &LayoutPaintOutput<'_>,
-    mut visitor: impl FnMut(&mut FragmentPaintData),
-) {
-    #[inline(never)]
-    unsafe fn visit(
-        cursor: PaintFragmentCursor<'_>,
-        visitor: &mut impl FnMut(&mut FragmentPaintData),
-    ) {
-        let children = cursor.Children();
-        visitor(unsafe { cursor.PaintDataMut() });
-        for child in children {
-            unsafe { visit(child, visitor) };
-        }
-    }
-
-    unsafe { visit(output.PaintCursor(), &mut visitor) };
-}

@@ -283,9 +283,7 @@ mod tests {
         assert!(!ScopedSVGPaintState::ShouldPaint(crate::paint_object::PaintObject::Fixture(&node), &paint_info));
 
         let shape = std::sync::Arc::make_mut(
-            node.fragment
-                .as_mut()
-                .unwrap()
+            node.FixtureFragmentMut()
                 .paint
                 .svg_shape
                 .as_mut()

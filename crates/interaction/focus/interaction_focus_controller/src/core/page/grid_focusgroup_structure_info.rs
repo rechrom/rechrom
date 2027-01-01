@@ -18,28 +18,7 @@ pub enum NoCellFoundAtIndexBehavior {
     kFindPreviousCellInColumn,
     kFindNextCellInColumn,
 }
-#[derive(Clone, Copy)]
-pub enum GridQuery {
-    ColumnCount,
-    PreviousCellInRow(Node),
-    NextCellInRow(Node),
-    FirstCellInRow(Node),
-    LastCellInRow(Node),
-    ColumnIndexForCell(Node),
-    PreviousCellInColumn(Node),
-    NextCellInColumn(Node),
-    FirstCellInColumn(u32),
-    LastCellInColumn(u32),
-    PreviousRow(Node),
-    NextRow(Node),
-    FirstRow,
-    LastRow,
-    RowForCell(Node),
-}
-pub enum GridResult {
-    Node(Option<Node>),
-    Index(u32),
-}
+pub use interaction_hit_testing::frame::focus::{GridQuery, GridResult};
 
 pub struct AutomaticGridFocusgroupStructureInfo<'l, 'a> {
     layout: &'l BorrowedGrid<'a>,

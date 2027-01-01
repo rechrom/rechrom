@@ -6,16 +6,7 @@ use super::{
 };
 use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
 
-pub struct SelectAllFacts {
-    pub visible_selection_is_none: bool,
-    pub hidden: bool,
-    pub editable_root: Option<u64>,
-    pub editable_root_is_empty: bool,
-    pub shadow_root: Option<u64>,
-    pub shadow_host: Option<u64>,
-    pub document_element: Option<u64>,
-    pub body: Option<u64>,
-}
+pub use interaction_query::positions::SelectAllFacts;
 /// editor_command.cc:1320-1364 (native/menu source).
 pub fn EnabledSelectAll(facts: &SelectAllFacts) -> bool {
     EnabledSelectAllForSource(facts, SetSelectionBy::kUser)

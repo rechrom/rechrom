@@ -31,10 +31,10 @@ impl ISelectionGeometryEngine for Geometry {
     fn PositionForPoint(
         &self,
         ctx: SelectionPositionContext<'_>,
-        hit: SelectionHit<'_>,
+        hit: SelectionHit,
     ) -> Option<HitTestPositionData> {
-        let node = hit.Node()?;
-        assert!(node.Index(ctx.document).is_some());
+        let node = hit.node;
+        assert_eq!(node.ArenaId(), ctx.document.ArenaId());
         self.0.hit.set(Some(node));
         if self.0.native.get() {
             return SelectionGeometryEngine.PositionForPoint(ctx, hit);
@@ -390,7 +390,7 @@ fn with_modifier(modifier: Box<dyn crate::ISelectionModifierEngine>, test: impl 
 fn one_modifier_serves_movement_page_keys_target_ranges_and_live_deletion() {
     use super::editor_commands::{eval, send};
     use crate::{
-        EditingPositionContext, ISelectionModifierEngine, SelectionModifierEngine,
+        ISelectionMovementQuery, ISelectionModifierEngine, SelectionModifierEngine,
         SelectionModifyAlteration as Alter, SelectionModifyDirection as Direction, SelectionMove,
         SelectionMovement, TextGranularity,
     };
@@ -405,7 +405,7 @@ fn one_modifier_serves_movement_page_keys_target_ranges_and_live_deletion() {
     impl ISelectionModifierEngine for Modifier {
         fn Modify(
             &self,
-            geometry: &EditingPositionContext<'_>,
+            geometry: &dyn ISelectionMovementQuery,
             state: &mut SelectionMovement,
             alteration: Alter,
             movement: SelectionMove,
@@ -440,7 +440,7 @@ fn one_modifier_serves_movement_page_keys_target_ranges_and_live_deletion() {
 
         fn DirectionOfSelection(
             &self,
-            geometry: &EditingPositionContext<'_>,
+            geometry: &dyn ISelectionMovementQuery,
             state: &SelectionMovement,
         ) -> foundation::TextDirection {
             self.0.directions.set(self.0.directions.get() + 1);
@@ -496,7 +496,7 @@ fn one_modifier_serves_movement_page_keys_target_ranges_and_live_deletion() {
 fn line_paragraph_and_page_walks_use_the_same_line_child() {
     use super::editor_commands::{eval, send};
     use crate::{
-        EditingPositionContext, ILineNavigationEngine, LineNavigationEngine, PositionWithAffinity,
+        ILineNavigationQuery, ILineNavigationEngine, LineNavigationEngine, PositionWithAffinity,
         SelectionModifierEngine, SelectionModifyVerticalDirection as Direction,
     };
     use foundation::LayoutUnit;
@@ -511,7 +511,7 @@ fn line_paragraph_and_page_walks_use_the_same_line_child() {
     impl ILineNavigationEngine for Navigation {
         fn LogicalLineBoundary(
             &self,
-            geometry: &EditingPositionContext<'_>,
+            geometry: &dyn ILineNavigationQuery,
             position: &PositionWithAffinity<u64>,
             end: bool,
         ) -> PositionWithAffinity<u64> {
@@ -524,7 +524,7 @@ fn line_paragraph_and_page_walks_use_the_same_line_child() {
 
         fn AdjacentLine(
             &self,
-            geometry: &EditingPositionContext<'_>,
+            geometry: &dyn ILineNavigationQuery,
             position: &PositionWithAffinity<u64>,
             coordinate: LayoutUnit,
             direction: Direction,
@@ -603,7 +603,7 @@ fn line_paragraph_and_page_walks_use_the_same_line_child() {
 fn word_and_sentence_children_control_movement_and_word_deletion() {
     use super::editor_commands::{eval, send};
     use crate::{
-        EditingPositionContext, ISentenceNavigationEngine, IWordNavigationEngine,
+        ISelectionMovementQuery, IWordNavigationQuery, ISentenceNavigationQuery, ISentenceNavigationEngine, IWordNavigationEngine,
         LineNavigationEngine, PositionWithAffinity, SelectionModifierEngine,
         SentenceNavigation as Sentence, SentenceNavigationEngine, WordNavigation as Word,
         WordNavigationEngine,
@@ -621,7 +621,7 @@ fn word_and_sentence_children_control_movement_and_word_deletion() {
     impl crate::ISelectionModifierEngine for SentenceKeys {
         fn Modify(
             &self,
-            geometry: &EditingPositionContext<'_>,
+            geometry: &dyn ISelectionMovementQuery,
             state: &mut crate::SelectionMovement,
             alteration: crate::SelectionModifyAlteration,
             mut movement: crate::SelectionMove,
@@ -638,7 +638,7 @@ fn word_and_sentence_children_control_movement_and_word_deletion() {
 
         fn DirectionOfSelection(
             &self,
-            geometry: &EditingPositionContext<'_>,
+            geometry: &dyn ISelectionMovementQuery,
             state: &crate::SelectionMovement,
         ) -> foundation::TextDirection {
             self.0.DirectionOfSelection(geometry, state)
@@ -648,7 +648,7 @@ fn word_and_sentence_children_control_movement_and_word_deletion() {
     impl IWordNavigationEngine for Navigation {
         fn WordPosition(
             &self,
-            geometry: &EditingPositionContext<'_>,
+            geometry: &dyn IWordNavigationQuery,
             start: &PositionWithAffinity<u64>,
             movement: Word,
         ) -> PositionWithAffinity<u64> {
@@ -662,7 +662,7 @@ fn word_and_sentence_children_control_movement_and_word_deletion() {
     impl ISentenceNavigationEngine for Navigation {
         fn SentencePosition(
             &self,
-            geometry: &EditingPositionContext<'_>,
+            geometry: &dyn ISentenceNavigationQuery,
             start: &PositionWithAffinity<u64>,
             movement: Sentence,
         ) -> PositionWithAffinity<u64> {

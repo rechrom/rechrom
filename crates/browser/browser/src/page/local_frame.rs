@@ -341,7 +341,7 @@ impl FrameTree {
             // borrows it (PaintInputs). The blocking wheel registry marked
             // its LayoutObjects through LayoutMutation::EventRegistry, which
             // PrePaint reads at each visit.
-            if runtime.Layout().borrow().GetLayoutResult().is_none() {
+            if runtime.Layout().borrow().Fragments().is_none() {
                 return Err(io::Error::other("child LayoutView result required"));
             }
             let is_cross_origin = !parent_runtime.engines
@@ -372,20 +372,6 @@ impl FrameTree {
             self.CollectChildPaintFrames(frame.state.Identity(), Some(index), prepared)?;
         }
         Ok(())
-    }
-    /// The prepared child LayoutViews' borrowed root fragments, in
-    /// `prepared` order (LayoutView::GetPhysicalFragment(0) of each child).
-    pub fn ChildLayoutResults<'a>(
-        layouts: &'a [std::cell::Ref<'_, dyn layout::lifecycle::ILayoutEngine>],
-    ) -> Vec<LayoutPaintOutput<'a>> {
-        layouts
-            .iter()
-            .map(|layout| {
-                layout
-                    .GetLayoutResult()
-                    .expect("prepared child LayoutView result")
-            })
-            .collect()
     }
     /// The prepared child frames' Documents, borrowed in `prepared` order for
     /// the Paint Update that leases them (LayoutObject::GetNode on each
@@ -706,7 +692,9 @@ impl FrameTree {
     }
     fn Remove(&self, frame: &LocalFrame) {
         #[cfg(feature = "inspector")]
-        self.main_frame.Client().WebClient().borrow_mut().DidRemoveFrame(frame.state.Identity());
+        if let Some(observer) = self.main_frame.Client().WebClient().borrow().DocumentObserver() {
+            observer.frame_removed(frame.state.Identity());
+        }
         use browser_tracing::timeline as tl;
         tl::instant(tl::DETAIL, "FrameDeletedInBrowser", &|| {
             tl::json!({"data":{"frame":frame.state.Identity().to_string()}})

@@ -3,7 +3,7 @@
 use crate::Next;
 #[cfg(any(test, feature = "testing"))]
 use {crate::TaskRunner, event_loop::EventLoopEngine};
-pub use event_loop::DocumentTask;
+pub use event_loop::{DocumentTask, TaskSource};
 use event_loop::{
     EventLoopExecutor, EventLoopMutation, ExecutionContextId, IEventLoopEngine,
     TaskPriority, TurnFeedback, WakeRequest,
@@ -23,32 +23,6 @@ pub trait DocumentCommand: Sized {
     }
     fn resolve(self, _: &mut Self::Batch) -> Self {
         self
-    }
-}
-
-/// Register work on the document owner without teaching the loop which
-/// subsystem needs it. Each registration has its own place in the queue.
-pub struct TaskSource<S, C> {
-    priority: TaskPriority,
-    requested: fn(&S) -> bool,
-    create: fn() -> C,
-}
-
-impl<S, C> TaskSource<S, C> {
-    pub fn foreground(requested: fn(&S) -> bool, create: fn() -> C) -> Self {
-        Self {
-            priority: TaskPriority::Normal,
-            requested,
-            create,
-        }
-    }
-
-    pub fn background(requested: fn(&S) -> bool, create: fn() -> C) -> Self {
-        Self {
-            priority: TaskPriority::Background,
-            requested,
-            create,
-        }
     }
 }
 

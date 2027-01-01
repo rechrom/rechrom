@@ -79,18 +79,6 @@ impl CompositionMarkerOwner {
 }
 // ImeTextSpanContext
 impl EditingPositionContext<'_> {
-    pub fn FlatContext(&self) -> Self {
-        Self {
-            document: self.document,
-            layout: self.layout,
-            flat: true,
-            ui_locale: self.ui_locale,
-            behavior: self.behavior,
-        }
-    }
-    pub fn ToFlatTreePosition(&self, flat: &Self, position: &Position<u64>) -> Position<u64> {
-        position_conversion::ToPositionInFlatTree(self, flat, position)
-    }
     pub fn ImeSpanRange(
         &self,
         root: &u64,

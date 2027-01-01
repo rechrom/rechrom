@@ -22,7 +22,11 @@ impl IScrollPaintPropertyEngine for ScrollPaintPropertyEngine {
         input.RefreshStickyOffsets(reuse_sticky_constraints);
         unsafe fn update(fragment: PaintFragmentCursor<'_>) {
             let children = fragment.Children();
-            unsafe { fragment.PaintDataMut() }.RefreshScrollInvalidation();
+            unsafe {
+                fragment.WriteFragmentPaintData(fragment.FragmentId(), |data| {
+                    data.RefreshScrollInvalidation();
+                })
+            }.expect("current scroll fragment");
             for child in children {
                 unsafe { update(child) };
             }

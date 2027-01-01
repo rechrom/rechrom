@@ -102,7 +102,8 @@ impl FrameComposition<'_> {
         let markers = owner.SourceController();
         let effects = frame
             .SelectionView()
-            .WithEditingPositions(document, |positions| {
+            .WithEditingPositions(document, |query| {
+                let positions = query.CompositionMarkers();
                 self.markers
                     .Update(&CompositionMarkerContext { positions, markers }, update)
             });

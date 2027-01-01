@@ -1161,12 +1161,24 @@ alert. The frame view ends before either notification. Focus changes and
 early Document detach dismiss the alert. Detach also runs when the Page
 omits focus. A focus-only Page has no validation client.
 
-A hit identifies both the box visited during traversal and the live DOM
-node. A mouse press can rebuild the control's internal layout before
-selection and user-agent shadow retargeting run. `InnerLayoutObject`
-records the traversal box. `HitTestResult::LayoutObjectFor` resolves the
-node's current attachment for subsequent DOM queries. A persistent handle
-can keep a destroyed box allocated after detachment.
+Page queries such as `interaction.Query().NodesAtPoint(...)` dispatch
+to the installed `IHitTestingEngine`. Input routing can reuse its traversal
+inside a prepared frame. The hit engines decide which candidates to visit,
+whether to enter child frames and which targets to return
+(layout_view.cc:123-231, tree_scope.cc:246-271). Layout supplies geometry
+and a published result. Paint supplies committed layer order. The frame
+query provider serves requests for facts about an already identified node.
+
+The public `FrameView` lends a `FrameLayout` with queries and read-only
+`Fragments()`. Its consumers cannot recover the engine or open paint writes
+from this value. `WithPreparedHitTest` belongs to the hit-testing core.
+The hit walk borrows the committed paint cursor in
+`FrameView::WithHitTestGeometry` for one operation. A mouse press can
+rebuild the control's internal layout before selection or user-agent
+shadow retargeting runs. Cached hits keep the node identity and the
+local point. A later cursor read resolves the current attachment for
+that read. A destroyed box cannot serve as the current attachment
+(hit_test_result.cc:203-280).
 
 `HitTestingEngine::new(layers, fragments, touch)` accepts three boxed
 engines. The layer walk and the fragment walk can call each other.
@@ -1183,8 +1195,8 @@ finds the enclosing container for this entry (paint_layer.cc:1096–1116).
 Detaching releases the frame clients. Omitting hit testing
 leaves point requests without a target and keeps geometry reads available.
 
-For caret queries, the frame's `ISelectionEngine` borrows a
-`SelectionHit` for `PositionForPoint` or receives a `dom::Node` for
+For caret queries, the frame's `ISelectionEngine` receives a
+`SelectionHit` value for `PositionForPoint` or receives a `dom::Node` for
 `CaretPosition` at a boundary. Both return a value carrying the anchor
 node, offset, anchor type and text affinity. Consumers check the node
 against the current document before using its local ID. Without selection,
@@ -1428,7 +1440,9 @@ for each query. A listener can change that frame before the next query.
 
 `interaction_input` owns the input event and packet types, gesture
 detection, touch routing and frame-aligned coalescing. `interaction_output`
-owns the output emitter and chrome client types. Both are leaf packages.
+owns the output emitter and chrome client types. [`interaction_query`](interaction_query/src/lib.rs)
+defines read-only frame and selection contracts. These three leaf packages
+have no dependency on the Interaction engines that use them.
 
 ## Lifecycle
 
@@ -1713,7 +1727,7 @@ Each method is marked
 | `IAnchorEngine` and `IAnchorNavigationClient` | `SendPings`, `HandleDownloadAttribute`, `CreateHyperlinkFrameLoadRequest`, `FindOrCreateFrameForNavigation` (→ `BeginNavigation`) | `ServerMapContentPoint`, `CurrentInputNavigationModifiers`, `NewTabModifierSetFromIsolatedWorld`, `CanReadContent`, `HrefTranslateEnabled` | `PostDelayedNavigationTask`, `SetDelayedNavigationTaskHandle` |
 | `FormNavigationPreparation` | `Prepare` (→ `SubmitForm`) | | |
 | `EventClock` | | `Now` | |
-| `LocalFrameFocusHost` (LocalFrame / LocalFrameView / ChromeClient focus leaves; formerly `FocusNavigationLayout`, `FocusNavigationFramePort`, `DocumentFocusLifecycle`) | `FrameEffect`, `FocusedElementChanged`, `ApplyNativeScrollResult`, `StopAutoscroll`, `TakeFocus` | `WithLayout`, `WithLayoutMut`, `HasView`, `IsPageFocused`, `FrameTree`, `PageFocusTarget`, `CanTakeFocus` | |
+| `LocalFrameFocusHost` (LocalFrame / LocalFrameView / ChromeClient focus leaves; formerly `FocusNavigationLayout`, `FocusNavigationFramePort`, `DocumentFocusLifecycle`) | `FrameEffect`, `FocusedElementChanged`, `ApplyNativeScrollResult`, `StopAutoscroll`, `TakeFocus` | `QueryRequest::Focus`, `HasView`, `IsPageFocused`, `FrameTree`, `PageFocusTarget`, `CanTakeFocus` | |
 | `PageScrollRuntime`, `ProgrammaticScrollAnimatorSink` (ScrollableArea, ScrollAnimator) | moved with `ScrollingUnit` in step 7 | | |
 | `LayoutShiftInputTracker`, `MarkupSanitizationHost` | kept: Page-side services outside interaction | | |
 
@@ -1981,26 +1995,126 @@ step may advance layout. It then reads focus and text input state for
 scheduler and the update predicate ask this same child for the next blink.
 An absent editing engine contributes no deadline.
 
-The injected `FrameHost` lends an
-[`IFrameQueryProvider`](hit_testing/interaction_hit_testing_core/src/frame/frame_query.rs)
-through `FrameHostBinding::Query()`. The provider answers page focus, active
-document, layout presence, text overflow owner and caret queries. A host
-without these services returns `None`. Callers never fall back to a full
-frame view when a provider declines a query.
+The frame binding sends one [`QueryRequest`](interaction_query/src/lib.rs)
+to the injected provider. The binding supplies the frame ID. The provider
+implements one method, `IFrameQueryProvider::Query(frame, request)`.
+Only `ActiveDocument` can resolve a root without a previously bound one.
+All other requests carry the original root, including layout presence
+checks. A missing provider or a stale document leaves the caller's initial
+result unchanged and skips the callback.
 
-FrameSelection retains a document root handle at attachment. For insertion
-and drag it updates the lifecycle before querying geometry. The [browser provider](../browser/browser/src/page/frame_view_host/queries.rs)
-checks that root against the current document before using the published
-layout. The [geometry algorithms](editing/caret/interaction_caret/src/geometry.rs)
-resolve the position from the existing text fragments. A query borrows no
-paint engine, and returns a value before the child emits its mutation.
+```rust
+use interaction::embedder::frame::{
+    FocusNavigationNode, FocusQuery, QueryRequest, ReadingFlowItem, SelectionQuery,
+};
 
-When the selection revision or caret owner changes, the parent lends the
-current fragment cursor to [selection paint](editing/caret/selection_paint/src/lib.rs).
-It releases the view before invalidating the returned objects. A direct
-opacity change on a stationary caret can schedule a commit without repaint.
+let mut has_object = false;
+binding.Query(QueryRequest::HasLayoutObject {
+    document: root,
+    node,
+    result: &mut has_object,
+});
+
+let mut items = [first, second].map(|id| ReadingFlowItem::new(FocusNavigationNode(id)));
+binding.Query(QueryRequest::Focus {
+    document: root,
+    query: FocusQuery::ReadingOrder { items: &mut items },
+});
+
+let mut bounds = None;
+binding.Query(QueryRequest::Selection {
+    document: root,
+    query: SelectionQuery::AbsoluteBounds { result: &mut bounds },
+});
+```
+
+The caller prepares layout before sending a geometry request. Point queries
+write directly into the caller's storage. Only text and position walks use
+scoped visitors. End the read before applying a mutation or dispatching an
+event. A selection command can request visible endpoints and caret
+editability together, keeping both on the same layout.
+
+```text
+FrameHostBinding::Query(request)
+  QueryRequest::ActiveDocument
+  QueryRequest::IsPageFocused
+  QueryRequest::HasLayoutView
+  QueryRequest::HasLayoutObject
+  QueryRequest::Focus
+    FocusQuery            Facts, ReadingFlowNodes, ReadingOrder, Grid
+  QueryRequest::Selection
+    SelectionQuery        Caret, Visible, RootEditableElement, TextOverflowOwner
+                          HitPosition, AbsoluteBounds, CaretBounds
+      Text(read)
+        ISelectionTextQuery  visit text node IDs and logical tree order
+      CommandPositions(read, status)
+        ISelectionCommandQuery  normalize DOM endpoints and read bounded rendered text
+          IDOMPositionQuery     compare endpoints in DOM order
+          IVisibleCaretQuery    walk within the current editing boundary
+      Positions(read)
+        IEditingPositionQuery  focus, editing commands, clipboard and caret writing mode
+          ITextRangeQuery      UTF-16 offsets, DOM ranges, text and borrowed runs
+          StructuralPositions() -> IStructuralPositionQuery  caret and block edges
+          Paragraphs()          -> IParagraphQuery   paragraph transfer and visible indices
+          Replacement()         -> IReplacementQuery fragments, lists and placeholders
+          StyleRanges()         -> IStyleRangeQuery  styled text and range restoration
+          IContextMenuQuery    keyboard menu endpoints, bounds and outlines
+          IMarkerGeometryQuery  text offsets surrounding a suggestion tap
+          CompositionMarkers() -> ICompositionMarkerQuery  rendered spans and intersections
+          WithMovement(settings, read)
+            ISelectionMovementQuery  flat-tree steps and lines
+            IDeletionQuery           DOM editing boundaries and tables
+              ITargetRangeQuery      beforeinput and deletion units
+          WithFlatTree(locale, read)
+            IFlatTreeQuery     caret comparison, selection focus, granularity and bidi
+              IFlatRangeQuery  range lengths, user-select bounds and position walks
+              IMarkerGeometryQuery  word spans, spelling eligibility and DOM order
+```
+
+[LocalFrameFocus](focus/interaction_focus_controller/src/core/frame/local_frame_focus.rs)
+captures the document root at attachment. Sequential navigation prepares
+layout once, then sends [FocusQuery](interaction_query/src/focus.rs)
+requests by document-local ID. After slot promotion and de-duplication,
+one `ReadingOrder` request fills the candidate slice from the bound document.
+A missing key excludes non-elements, pseudo-elements and missing nodes.
+Zero is a valid key. Focus sorts the remaining items stably using those
+keys without querying during comparisons. The slice lives for one
+traversal (element.cc:877–939). The grid algorithm keeps anonymous row and cell
+cursors inside one query and returns a node ID or index. Page focus and
+view presence work before the first Layout result. Neither requires Paint
+(focus_controller.cc:369–928, grid_focusgroup_structure_info.cc:20–486).
+
+FrameSelection captures the same document root. The
+[browser provider](../browser/browser/src/page/frame_view_host/queries.rs)
+checks that root before answering each
+[SelectionQuery](interaction_query/src/selection.rs). Insertion and drag prepare layout before the
+read. The [geometry algorithms](editing/caret/interaction_caret/src/geometry.rs)
+use the existing text fragments. The provider borrows no Paint engine.
+
+[Selection paint](editing/caret/selection_paint/src/lib.rs) compares old and
+new membership in one walk of the committed text owners. The host retains
+the fragment cursor. If a synchronous edit invalidated the paint input,
+only the old and new caret owners are invalidated. An empty committed tree
+still permits endpoint offset invalidation. The parent releases the query
+before sending Layout mutations. Changing opacity on a stationary caret
+can schedule a commit without repaint.
 [Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/caret.rs)
-exercise deadline replacement, a deferred commit and drag enter and leave.
+cover replacement, drag, deadlines and selection queries while Paint is busy.
+
+[`FrameSelectionView::WithEditingPositions`](editing/interaction_editing_core/src/core/editing/frame_selection_view.rs)
+prepares layout and checks the source document against the bound root. The
+provider verifies the current document before lending a
+[position query](interaction_query/src/positions.rs). The
+[native implementation](editing/interaction_editing_core/src/core/editing/editing_position_context/position_query.rs)
+scopes `EditingPositionContext` and the lifecycle guard to this callback.
+A live composition range resolves its endpoints after layout preparation.
+IME validates and converts a UTF-16 range in the same read. Its length
+query walks the text iterator without materializing the string. Clipboard
+serialization retains its own rules for unselectable content, text controls
+and image alt text. DOM edits, paint invalidation and listener dispatch
+happen after the read. Movement and composition markers follow this same
+path. A declined query ends the read without opening Layout directly.
+Hit testing still borrows a FrameView.
 
 The page installs one [input method](editing/ime/input_method/src/lib.rs)
 and its marker policy. Each LocalFrame owns a separate `InputMethodSession`.
@@ -2019,8 +2133,14 @@ queries ask the dispatcher only for the current `EditContext`. Probing
 an unused frame leaves its native controller unallocated.
 
 The [frame binding](editing/ime/input_method/src/frame.rs) prepares layout,
-checks the document identity and lends the current positions and marker
-controller to [composition_markers](editing/ime/composition_markers/src/lib.rs).
+checks the document identity and lends
+[`ICompositionMarkerQuery`](interaction_query/src/markers.rs) and the
+document's marker controller to [composition_markers](editing/ime/composition_markers/src/lib.rs).
+The [provider](editing/interaction_editing_core/src/core/editing/editing_position_context/marker_query.rs)
+walks rendered DOM text runs for insertion. The controller groups those
+runs under one marker group. Grammar checks stop at the first overlapping
+spelling marker in the flat tree. Finishing composition visits suggestions
+in DOM order (input_method_controller.cc:810–887).
 The child receives a slice of the [translated spans](editing/ime/composition_markers/src/spans.rs).
 After the view is released the parent publishes paint ranges and invalidates
 each affected node once. The [widget test](../browser/browser/src/page/layout_output_tests/interaction_components/selection_editing.rs)
@@ -2066,9 +2186,16 @@ reads the original UTF-16 data, collects changed strings and only then
 applies them to the same composite edit.
 
 The [structural command](editing/interaction_editing_core/src/core/editing/frame_editing/typing/structural.rs)
-checks the command's active document before and after layout. It lends
-[resident positions](editing/interaction_editing_core/src/core/editing/editing_position_context/replace_selection_geometry.rs)
-for each synchronous read. Grapheme moves and line-break tests use the
+checks the command's active document before and after layout. The frame lends
+[structural queries](interaction_query/src/structural.rs) through
+`IEditingPositionQuery`. Each accessor borrows the provider's implementation
+for the current read. The command and provider share
+[Position](interaction_query/src/position.rs) and its tree interfaces.
+Only the provider traverses resident layout. The command keeps its live
+document for elementary DOM edits, range tracking and undo.
+
+[Replacement geometry](editing/interaction_editing_core/src/core/editing/editing_position_context/replace_selection_geometry.rs)
+supplies layout facts and grapheme moves. Line-break tests use the
 caller's DOM positions directly. Smart replacement reads the full Unicode
 code point. Whitespace normalization reads the narrowed UTF-16 unit
 (replace_selection_command.cc:2097–2212,2411–2492).
@@ -2112,7 +2239,13 @@ replace explicit Return in the parent and one UTF-16 run in its child.
 The [typing_deletion](editing/typing/typing_deletion/src/lib.rs) child handles
 directional edits inside the retained typing command. The command router
 chooses the direction and granularity. The open command owns coalescing,
-scroll suppression and undo. The installed child receives its borrowed
+scroll suppression and undo. A new command emits
+[`FrameMutation::SuppressScrollAnchoring`](hit_testing/interaction_hit_testing_core/src/frame/frame_mutation.rs)
+with the bound document root and anchor container. The frame verifies the
+root and returns a guard for the original scroller's suppression count.
+The edit holds no Layout borrow. Dropping the guard balances that count
+even on early return or navigation. Reused commands skip this operation
+(scroll_anchor.cc:933–945). The installed child receives its borrowed
 [context](editing/interaction_editing_core/src/core/editing/commands/typing_deletion.rs)
 after cancelable input dispatch. It can keep the caret, select a table,
 delete a range or exit an empty paragraph through the installed break engine.
@@ -2376,6 +2509,20 @@ let selection = SelectionEngine::new(
 
 The selection owner shares its installed `ISelectionModifierEngine` with
 each [frame view](editing/interaction_editing_core/src/core/editing/frame_selection_view.rs).
+`WithSelectionModifier` lends the modifier an
+[ISelectionMovementQuery](interaction_query/src/movement.rs).
+Its three children receive only `IWordNavigationQuery`,
+`ISentenceNavigationQuery` or `ILineNavigationQuery`. Word and sentence
+finders borrow UTF-16 runs. Line walks use the provider's tree relations
+and layout results. `IEditingPositionQuery::WithMovement` pairs this flat
+tree with a DOM [IDeletionQuery](interaction_query/src/deletion.rs) for
+one read with the same borrowed locale and platform settings.
+Beforeinput prediction and typing deletion use the same installed
+modifier and `ITargetRangeQuery` for backward deletion units. The
+[typing engine](editing/typing/typing_deletion/src/geometry.rs) decides
+whether to select a table, leave a list or delete the range. Across an
+edit it keeps the movement state and endpoints, then borrows fresh geometry
+(typing_command.cc:931–1067,1124–1223).
 A step or page move borrows the current layout and updates a single
 [SelectionMovement](editing/interaction_editing_core/src/core/editing/selection_modifier.rs).
 The frame owns the preferred horizontal position and bidi state across
@@ -2416,11 +2563,18 @@ sentence and line moves, expand a word range independently and trace
 both phases of word deletion through one injected word engine.
 
 The [parent](editing/selection/interaction_selection/src/geometry.rs)
-prepares the local root before opening a frame view. It reacquires the
-binding and text settings after the update and lends the child one
-`SelectionPositionContext` for a hit or caret query. The child returns
-the original anchor identity or no position. The parent checks whether
-the visible selection is empty using the current endpoints.
+prepares the local root and reacquires the binding and text settings.
+`SelectionPositionContext` carries the document root ID, the binding and
+settings. The child sends `SelectionQuery::HitPosition` with a node and
+local point or caret policy. The browser checks the active document and
+resolves the current layout attachment. The child receives a position
+value or no position. The parent checks whether the visible selection
+is empty using the current endpoints.
+
+The browser's `ISelectionTextQuery` walks `tree.Ids()` and calls
+`tree.Query(id)` once per occurrence to read text node IDs and logical order. Only this read needs a
+published paint result for text enumeration. No result is installed in
+the interaction constructor.
 
 Containment can start a local hit test, so it runs outside the position
 read. Mouse selection and drag borrow the current frame and settings
@@ -2432,7 +2586,10 @@ A widget query and a request to scroll the whole range into view both use
 `ISelectionEngine::AbsoluteSelectionBounds` with a borrowed `SelectionGeometry`.
 For a reveal, the weak frame client checks the source selection after the
 node's layout update. The native geometry child updates layout and checks
-the active Document before committing the range and reading its bounds.
+the active Document before committing the range. It releases the document
+borrow and reads `SelectionQuery::AbsoluteBounds` from the same
+document without a second layout update. An empty rectangle is a valid
+answer. A detached or replaced document yields no result.
 A replacement can decline the scroll by returning `None`. To request the
 native calculation, call `SelectionGeometryEngine.AbsoluteSelectionBounds(frame)`.
 A collapsed caret and a request to show just the extent go through
@@ -2469,14 +2626,26 @@ can run independently of pointer input. The frame services expire when
 the manager finishes.
 
 [Pointer geometry](editing/selection/pointer/pointer_selection_frame/src/geometry.rs)
-computes word and paragraph boundaries, bidi adjustments and marker hits
-through `PageFrameSelection::WithFlatPositions`. It borrows the locale and
-uses `FrameSelectionView::WithEditingPositions` to update layout and check
-the document identity before lending positions. Both endpoints of a
-candidate are validated in the same read. A missing view is reported
-separately from a valid read that yields no visible selection. A cursor keeps
-its iterator offsets between steps. Each step borrows the current layout
-again. Keyboard menu placement, dragging and mouse selection use the same
+computes word and paragraph boundaries and bidi adjustments through
+`PageFrameSelection::WithFlatPositions`. After layout and document validation,
+`IEditingPositionQuery::WithFlatTree` borrows the locale and lends an
+[IFlatTreeQuery](interaction_query/src/flat_tree.rs). The range child
+uses its `IFlatRangeQuery` for Shift-click distances, selectable words,
+user-select bounds and whitespace. It walks both sides of a paragraph in
+one read. The provider keeps the native iterator and its ancestor offsets
+on the stack for the walk. The range child compares each candidate to its
+limit and stops the walk as soon as it reaches a boundary. After selectstart,
+both endpoints are validated together against the live document. A declined
+read is distinct from a valid read that yields no visible selection.
+
+[IMarkerGeometryQuery](interaction_query/src/markers.rs) visits text offsets
+in the flat tree. Spelling checks first resolve the parent-anchored DOM
+position, and suggestion taps use the range surrounding the caret.
+DocumentMarkerController retains the markers and their original groups.
+Group bounds use DOM order. An overlapping Glic annotation takes precedence
+over a shared highlight anywhere in the word.
+
+Keyboard menu placement, dragging and mouse selection use the same
 [selection focus calculation](editing/interaction_editing_core/src/core/editing/editing_position_context/selection_focus_geometry.rs).
 [Hit geometry](editing/interaction_editing_core/src/core/editing/editing_position_context/selection_hit_geometry.rs)
 supplies the editing boundary rules shared with frame caret placement.
@@ -2697,8 +2866,10 @@ editing_commands_utilities.cc:866–879).
 in one read before mutation. After layout the formatter resolves an ordered
 pair within the same scope. Lists can recover a detached endpoint while
 keeping the other endpoint connected. Paragraph transfers count object
-replacement characters separately. These operations use the command's
-document directly (editing_utilities.cc:1561–1587,1632–1648).
+replacement characters separately. `IParagraphQuery` keeps these iteration
+policies distinct (editing_utilities.cc:1561–1587,1632–1648).
+[Style ranges](editing/interaction_editing_core/src/core/editing/editing_position_context/apply_style_geometry.rs)
+restore both endpoints in one walk, including shadow-root text.
 
 The [list child](editing/commands/list_commands/src/lib.rs) handles list
 state and both list toggles, indent and outdent. The parent derives list
@@ -2758,12 +2929,21 @@ transpose. Both command children borrow the same frame selection used by
 pointer input and DOM Selection. Availability and execution both read
 [SelectAll facts](editing/interaction_editing_core/src/core/editing/editing_position_context/selection_focus_geometry.rs)
 from the active frame (editor_command.cc:1320–1364, frame_selection.cc:1049–1130).
-The frame retains the mark. The selection child expands ranges and [combines them with the mark](editing/commands/selection_commands/src/mark.rs)
-(editor_command.cc:325–342,382–396).
-[Transpose](editing/commands/selection_commands/src/transpose.rs) reads
-exactly two UTF-16 units from the rendered range in one layout borrow.
-It checks the document and reads the range and text again after
-`beforeinput` (editor_command.cc:964–1037).
+The frame retains the mark. The browser lends the current text settings
+and prepared layout to [ISelectionCommandQuery](interaction_query/src/commands.rs)
+through `SelectionQuery::CommandPositions`. The command chooses the
+granularity and [combines normalized ranges with the mark](editing/commands/selection_commands/src/mark.rs).
+The [position provider](editing/interaction_editing_core/src/core/editing/editing_position_context/command_query.rs)
+keeps the original DOM anchor types and uses the same DOM ordering as
+cross-node marker groups (editor_command.cc:325–342,382–396).
+
+[Transpose](editing/commands/selection_commands/src/transpose.rs) borrows an
+`IVisibleCaretQuery`. The command decides how far to step and rejects
+cross-paragraph ranges. The provider preserves affinity and editing boundaries.
+It reads the rendered text into a two-unit UTF-16 buffer and stops on overflow.
+The command releases the read before `beforeinput`, validates the attached
+document and resolves the range and text again before applying the edit
+(editor_command.cc:964–1037).
 [Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/selection_commands.rs)
 exercise child replacement, the retained mark and listener reentry.
 

@@ -392,6 +392,7 @@ members = [
     "crates/interaction/hit_testing/interaction_hit_testing",
     "crates/interaction/interaction_scrolling",
     "crates/interaction/interaction_output",
+    "crates/interaction/interaction_query",
     "crates/interaction/event_handling/interaction_autoscroll",
     "crates/interaction/event_handling/interaction_cursor",
     "crates/interaction/event_handling/interaction_drag",

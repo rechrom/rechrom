@@ -2,7 +2,7 @@
 
 use foundation::{DynamicTo, InitStringStatics, LayoutHeapScope, PrepareLayoutHeapForPointerQueries, UnsupportedLayout};
 use foundation::{Length};
-use crate::fragment_tree::{FragmentPaintData, LayoutResultHandle};
+use crate::fragment_tree::LayoutResultHandle;
 use crate::layout_result::EStatus;
 use std::{collections::HashSet, rc::Rc, sync::Arc};
 
@@ -71,7 +71,7 @@ pub use layout_output::{
     FragmentCursor, LayoutFocusNavigationFacts, LayoutHitTestFacts, LayoutMetric, LayoutNode,
     LayoutGeometry, LayoutOutput, LayoutRect, LayoutScrollRange, NativeHitTestChildren, NativeHitTestCursor,
     NativeHitTestInlineItem, NativeHitTestInlineItems, NativeHitTestTarget, PaintFragmentCursor,
-    PaintFragmentLease, PaintLayerClipGeometry, PaintLayoutObjectIdentity,
+    FragmentFacts, FragmentId, FragmentPaintAccess, FragmentQueries, FragmentWalk, PaintFragmentChildren, PaintFragmentLease, PaintFragmentView, PaintLayerClipGeometry, PaintLayoutObjectIdentity,
     PaintObjectFragmentCursors, TableFocusgroupCursor,
 };
 pub use layout_output::{
@@ -427,7 +427,7 @@ pub struct ContainerQuerySizeSnapshot {
 /// sequence-confined sidecar cells (`FragmentPaintSidecar`: an `UnsafeCell`
 /// FragmentPaintData and the PrePaint slot, inside the `!Send` Rc/Arc paint
 /// state), so PrePaint and Paint write it through this shared borrow
-/// (`PaintFragmentCursor::PaintDataMut`), one writer at a time on the
+/// (`PaintFragmentCursor::WriteFragmentPaintData`), one writer at a time on the
 /// document sequence.
 ///
 /// The view also lends Layout's translated virtual tables for the borrow:
@@ -450,6 +450,11 @@ impl std::ops::Deref for LayoutPaintOutput<'_> {
 }
 
 impl<'a> LayoutPaintOutput<'a> {
+    /// LayoutView::GetPhysicalFragment(0) for the facade's publication scope.
+    pub fn from_engine(engine: &'a LayoutEngine) -> Option<Self> {
+        Self::from_resident(engine.fragments.as_ref()?, engine)
+    }
+
     /// Borrow the published fragments with their owning tree and active factory
     /// tables. The scope cannot outlive any of the three loans.
     pub fn from_resident(
@@ -541,12 +546,6 @@ impl<'a> LayoutPaintOutput<'a> {
             .PaintState::<LayoutPaintState>()
             .expect("layout paint output has no paint state")
             .SetDocumentResources(resources)
-    }
-
-    /// Visit every fragment's Paint sidecar for writing. The sidecars are
-    /// FragmentData's `mutable` members, written through this shared borrow.
-    pub fn VisitPaintInputsMut(&self, visitor: impl FnMut(&mut FragmentPaintData)) {
-        layout_fragment_layout_paint_output::visit_paint_inputs_mut(self, visitor)
     }
 
     /// The end of the Paint cycle on this frame's LayoutObjects:
@@ -1183,7 +1182,7 @@ impl LayoutEngine {
     /// (see `PrePaintInputUpdate`). It changes the resident FragmentData
     /// sidecars in place and reports whether the resident result is current
     /// for PrePaint; false means the caller must run layout. PrePaint then
-    /// borrows the result through `GetLayoutResult`.
+    /// borrows the result through `WithPaintInput`.
     pub fn UpdatePrePaintInputs(&mut self, update: PrePaintInputUpdate) -> bool {
         let Some(paint) = self.registry_.paint.as_ref().map(Arc::clone) else {
             return false;
@@ -1242,16 +1241,6 @@ impl LayoutEngine {
                 )
             })
             .sum()
-    }
-
-    /// LayoutView::GetPhysicalFragment(0): the borrowed root fragment of the
-    /// resident layout result (core/layout/layout_view.cc). Paint and
-    /// Interaction borrow it for the duration of their step; reading it does
-    /// not clone fragments or run layout. None before the first Paint-ready
-    /// layout, or after a measurement-only layout replaced the result, until
-    /// the next paint lifecycle publishes it.
-    pub fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>> {
-        LayoutPaintOutput::from_resident(self.fragments.as_ref()?, self)
     }
 
     /// Internal retained-scroll path. The caller must already own fragments and

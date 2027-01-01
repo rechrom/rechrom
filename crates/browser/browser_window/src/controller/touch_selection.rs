@@ -54,7 +54,7 @@ impl Capture {
             }
             let start = page.selection.begin(event, route.origin, viewport.scale)?;
             if let DragStart::Range(edit) = start {
-                page.send(page::Command::SelectionHandle(edit));
+                page.apply(move || browser::page::PageHostInput::SelectionHandle(edit));
             }
             return Some(Self::Dragging(route.document));
         }
@@ -64,7 +64,7 @@ impl Capture {
                     .selection
                     .update_drag(event, route.origin, viewport.scale)
                 {
-                    page.send(page::Command::SelectionHandle(edit));
+                    page.apply(move || browser::page::PageHostInput::SelectionHandle(edit));
                 }
             }
         }

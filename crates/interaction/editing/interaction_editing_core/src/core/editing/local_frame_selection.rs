@@ -150,11 +150,33 @@ impl FrameSelectionHost {
         query: interaction_hit_testing::frame::CaretQuery,
     ) -> Option<layout::values::TextCaret> {
         let binding = self.Binding();
-        let provider = binding.Query()?;
         binding
             .UpdateLifecycle(interaction_hit_testing::frame::LifecycleTarget::StyleAndLayout)
             .ok()?;
-        provider.Caret(binding.frame, self.view.document_root, query)
+        let mut result = None;
+        self.view.QuerySelection(interaction_query::SelectionQuery::Caret {
+            query: &query,
+            result: &mut result,
+        });
+        result
+    }
+
+    /// Borrow the text owners of the last committed layout for damage
+    /// calculation only. The caller applies damage after the read.
+    pub fn WithSelectionText<T>(
+        &self,
+        read: impl FnOnce(&dyn interaction_hit_testing::frame::ISelectionTextQuery) -> T,
+    ) -> Option<T> {
+        let mut read = Some(read);
+        let mut result = None;
+        self.view.QuerySelection(interaction_query::SelectionQuery::Text {
+            read: &mut |text| {
+                if let Some(read) = read.take() {
+                    result = Some(read(text));
+                }
+            },
+        });
+        result
     }
 
     pub fn new(
@@ -632,21 +654,10 @@ impl PageFrameSelection {
     ) -> Option<crate::core::editing::editing_behavior::InteractionTextSettings> {
         self.Host().InteractionTextSettings()
     }
-    /// SuppressScrollAnchorScope over the scroller of `node`
-    /// (scroll_anchor.cc:933-945; delete_selection_command.cc): the frame's
-    /// scroll anchor counts the suppression for as long as the scope lives.
-    /// A frame without a LayoutView suppresses nothing.
-    pub fn SuppressScrollAnchoringForNode(
-        &self,
-        node: Option<u64>,
-    ) -> layout::queries::SuppressScrollAnchorScope {
-        let binding = self.Host().Binding();
-        binding
-            .host
-            .ReadLayout(binding.frame, |_, layout| {
-                layout.Scroll().SuppressScrollAnchoringForNode(node)
-            })
-            .unwrap_or_else(|_| layout::queries::SuppressScrollAnchorScope::new(None))
+    /// The scope belongs to the anchor's original scroller for this edit.
+    pub fn SuppressScrollAnchoringForNode(&self, node: Option<u64>) -> Option<impl Drop> {
+        let view = self.SelectionView();
+        view.host.SuppressScrollAnchoring(view.document_root, node)
     }
     pub fn SelectionIsDirectional(&self) -> bool {
         self.is_directional.get()
@@ -821,11 +832,18 @@ impl PageFrameSelection {
     pub fn WithFlatPositions<T>(
         &self,
         locale: &text_break::word_break_iterator::TextBreakLocale,
-        read: impl FnOnce(&super::editing_position_context::EditingPositionContext<'_>) -> T,
+        read: impl FnOnce(&dyn interaction_query::IFlatTreeQuery) -> T,
     ) -> Option<T> {
+        let mut read = Some(read);
+        let mut result = None;
         self.SelectionView().WithEditingPositions(self.DocumentOwner(), |positions| {
-            read(&positions.FlatWithLocale(locale))
-        })
+            positions.WithFlatTree(locale, &mut |flat| {
+                if let Some(read) = read.take() {
+                    result = Some(read(flat));
+                }
+            });
+        })?;
+        result
     }
 
     /// Lend the frame's installed modifier and live flat positions together.
@@ -834,14 +852,35 @@ impl PageFrameSelection {
         &self,
         settings: &super::editing_behavior::InteractionTextSettings,
         read: impl FnOnce(
-            &super::editing_position_context::EditingPositionContext<'_>,
+            &dyn super::selection_modifier::ISelectionMovementQuery,
+            &dyn super::selection_modifier::ISelectionModifierEngine,
+        ) -> T,
+    ) -> Option<T> {
+        self.WithMovementQueries(settings, |flat, _, engine| read(flat, engine))
+    }
+
+    /// Deletion and target-range prediction inspect DOM positions before
+    /// and after running the installed modifier on the same flat tree.
+    pub(crate) fn WithMovementQueries<T>(
+        &self,
+        settings: &super::editing_behavior::InteractionTextSettings,
+        read: impl FnOnce(
+            &dyn super::selection_modifier::ISelectionMovementQuery,
+            &dyn interaction_query::deletion::IDeletionQuery,
             &dyn super::selection_modifier::ISelectionModifierEngine,
         ) -> T,
     ) -> Option<T> {
         let view = self.SelectionView();
+        let mut read = Some(read);
+        let mut result = None;
         view.WithEditingPositions(self.DocumentOwner(), |positions| {
-            read(&positions.ForSelection(settings).Flat(), view.modifier.as_ref())
-        })
+            positions.WithMovement(settings, &mut |flat, dom| {
+                if let Some(read) = read.take() {
+                    result = Some(read(flat, dom, view.modifier.as_ref()));
+                }
+            });
+        })?;
+        result
     }
 
     /// FrameSelection::SelectionHasFocus after the caller prepared the frame.

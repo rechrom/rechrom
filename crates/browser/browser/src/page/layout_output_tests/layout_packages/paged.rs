@@ -1,3 +1,4 @@
+use layout::lifecycle::PaintInputScope as _;
 use super::*;
 use layout::registry::{
     BlockLayoutParams, BlockMeasureParams, EmptyPageParams, IPagedLayoutEngine,
@@ -43,17 +44,18 @@ fn page_area_size_changes_resume_the_document_flow() {
             assert_eq!(printed_rects(&page, "flow"), expected);
             let doc = page.MainDocument();
             let layout = doc.Layout().borrow();
-            let result = layout.GetLayoutResult().unwrap();
-            let root = result.PaintCursor();
-            assert!(root.PaintData().IsPaginatedRoot());
-            for container in root.Children() {
-                assert!(container.PaintData().IsPageContainer());
-                let border = container.Children().next().unwrap();
-                assert!(border.PaintData().IsPageBorderBox());
-                let area = border.Children().next().unwrap().Cursor();
-                assert!(area.PhysicalFragment().unwrap().IsFragmentainerBox());
-                assert_eq!(area.Size().height.ToDouble(), height);
-            }
+            layout.WithPaintInput(|result| {
+                let root = result.PaintCursor();
+                assert!(root.PaintData().IsPaginatedRoot());
+                for container in root.Children() {
+                    assert!(container.PaintData().IsPageContainer());
+                    let border = container.Children().next().unwrap();
+                    assert!(border.PaintData().IsPageBorderBox());
+                    let area = border.Children().next().unwrap().Cursor();
+                    assert!(area.PhysicalFragment().unwrap().IsFragmentainerBox());
+                    assert_eq!(area.Size().height.ToDouble(), height);
+                }
+            }).unwrap();
         }
         page.ResizeViewport(360., 210., 1.).unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
@@ -71,46 +73,47 @@ pub(super) fn printed_rects(page: &Page, name: &str) -> Vec<Vec<[i32; 4]>> {
     let source = id(&page.state, name);
     let doc = page.MainDocument();
     let layout = doc.Layout().borrow();
-    let result = layout.GetLayoutResult().unwrap();
-    let root = result.PaintCursor();
-    let mut pages = Vec::new();
-    for container in root.Children() {
-        let mut rects = Vec::new();
-        // Page-local coordinates start at the container. Additional
-        // page links advance in stitched space (fragmentation_utils.cc
-        // GetFragmentainerProgression, out_of_flow_layout_part.cc:2891).
-        // As in Blink, the stitched area link has zero physical offset.
-        // Apply the print translation at the border box exactly once.
-        let mut walk: Vec<_> = container
-            .Children()
-            .map(|c| {
-                let border = c.PaintData().Borders();
-                let padding = c.PaintData().Padding();
-                (
-                    c.Cursor(),
-                    (border.left + padding.left) as i32,
-                    (border.top + padding.top) as i32,
-                )
-            })
-            .collect();
-        while let Some((cursor, left, top)) = walk.pop() {
-            let x = left + cursor.Offset().left.ToInt();
-            let y = top + cursor.Offset().top.ToInt();
-            if unsafe { cursor.GetLayoutObject().as_ref() }.and_then(|obj| obj.SourceId())
-                == Some(source)
-            {
-                rects.push([
-                    x,
-                    y,
-                    cursor.Size().width.ToInt(),
-                    cursor.Size().height.ToInt(),
-                ]);
+    layout.WithPaintInput(|result| {
+        let root = result.PaintCursor();
+        let mut pages = Vec::new();
+        for container in root.Children() {
+            let mut rects = Vec::new();
+            // Page-local coordinates start at the container. Additional
+            // page links advance in stitched space (fragmentation_utils.cc
+            // GetFragmentainerProgression, out_of_flow_layout_part.cc:2891).
+            // As in Blink, the stitched area link has zero physical offset.
+            // Apply the print translation at the border box exactly once.
+            let mut walk: Vec<_> = container
+                .Children()
+                .map(|c| {
+                    let border = c.PaintData().Borders();
+                    let padding = c.PaintData().Padding();
+                    (
+                        c.Cursor(),
+                        (border.left + padding.left) as i32,
+                        (border.top + padding.top) as i32,
+                    )
+                })
+                .collect();
+            while let Some((cursor, left, top)) = walk.pop() {
+                let x = left + cursor.Offset().left.ToInt();
+                let y = top + cursor.Offset().top.ToInt();
+                if unsafe { cursor.GetLayoutObject().as_ref() }.and_then(|obj| obj.SourceId())
+                    == Some(source)
+                {
+                    rects.push([
+                        x,
+                        y,
+                        cursor.Size().width.ToInt(),
+                        cursor.Size().height.ToInt(),
+                    ]);
+                }
+                walk.extend(cursor.Children().map(|child| (child, x, y)));
             }
-            walk.extend(cursor.Children().map(|child| (child, x, y)));
+            pages.push(rects);
         }
-        pages.push(rects);
-    }
-    pages
+        pages
+    }).unwrap()
 }
 
 fn print_flow(body: &str, width: f64, height: f64) -> Vec<Vec<[i32; 4]>> {
@@ -389,22 +392,23 @@ fn a_blank_page_survives_rejected_sizes_and_screen_transitions() {
             page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
             let doc = page.MainDocument();
             let engine = doc.Layout().borrow();
-            let result = engine.GetLayoutResult().unwrap();
-            let root = result.PaintCursor();
-            assert_eq!(root.PaintData().IsPaginatedRoot(), area.is_some());
-            if let Some(size) = area {
-                assert_eq!(root.Children().count(), 1);
-                let container = root.Children().next().unwrap();
-                assert!(container.PaintData().IsPageContainer());
-                assert_eq!(
-                    container.Cursor().Size().width.ToDouble(),
-                    size.width.ceil()
-                );
-                assert_eq!(
-                    container.Cursor().Size().height.ToDouble(),
-                    size.height.ceil()
-                );
-            }
+            engine.WithPaintInput(|result| {
+                let root = result.PaintCursor();
+                assert_eq!(root.PaintData().IsPaginatedRoot(), area.is_some());
+                if let Some(size) = area {
+                    assert_eq!(root.Children().count(), 1);
+                    let container = root.Children().next().unwrap();
+                    assert!(container.PaintData().IsPageContainer());
+                    assert_eq!(
+                        container.Cursor().Size().width.ToDouble(),
+                        size.width.ceil()
+                    );
+                    assert_eq!(
+                        container.Cursor().Size().height.ToDouble(),
+                        size.height.ceil()
+                    );
+                }
+            }).unwrap();
         }
     });
 }
@@ -457,11 +461,12 @@ fn subframes_use_print_media_without_a_page_sequence() {
                 (child.clone(), false),
             ] {
                 let engine = doc.Layout().borrow();
-                let result = engine.GetLayoutResult().unwrap();
-                assert_eq!(
-                    result.PaintCursor().PaintData().IsPaginatedRoot(),
-                    paginated
-                );
+                engine.WithPaintInput(|result| {
+                    assert_eq!(
+                        result.PaintCursor().PaintData().IsPaginatedRoot(),
+                        paginated
+                    );
+                }).unwrap();
             }
         }
     });
@@ -1307,21 +1312,22 @@ fn page_decorations_belong_to_the_border_box_outside_stitched_space() {
             );
             let doc = page.MainDocument();
             let layout = doc.Layout().borrow();
-            let result = layout.GetLayoutResult().unwrap();
-            for container in result.PaintCursor().Children() {
-                let border = container.Children().next().unwrap();
-                let area = border.Children().next().unwrap().Cursor();
-                let sheet = container.Cursor().Size();
-                let frame = border.Cursor().Size();
-                assert_eq!((sheet.width.ToInt(), sheet.height.ToInt()), (96, 48));
-                assert_eq!((frame.width.ToInt(), frame.height.ToInt()), (80, 40));
-                assert_eq!(container.PaintData().Borders().left, 0.);
-                assert_eq!(border.PaintData().Borders().left, 2.);
-                assert_eq!(border.PaintData().Padding().left, 6.);
-                assert_eq!(border.PaintData().Padding().top, 2.);
-                assert_eq!(container.Cursor().Offset(), Default::default());
-                assert_eq!(area.Offset(), Default::default());
-            }
+            layout.WithPaintInput(|result| {
+                for container in result.PaintCursor().Children() {
+                    let border = container.Children().next().unwrap();
+                    let area = border.Children().next().unwrap().Cursor();
+                    let sheet = container.Cursor().Size();
+                    let frame = border.Cursor().Size();
+                    assert_eq!((sheet.width.ToInt(), sheet.height.ToInt()), (96, 48));
+                    assert_eq!((frame.width.ToInt(), frame.height.ToInt()), (80, 40));
+                    assert_eq!(container.PaintData().Borders().left, 0.);
+                    assert_eq!(border.PaintData().Borders().left, 2.);
+                    assert_eq!(border.PaintData().Padding().left, 6.);
+                    assert_eq!(border.PaintData().Padding().top, 2.);
+                    assert_eq!(container.Cursor().Offset(), Default::default());
+                    assert_eq!(area.Offset(), Default::default());
+                }
+            }).unwrap();
         }
     });
 }
@@ -1385,17 +1391,18 @@ fn changing_page_size_rebuilds_stitched_rects_and_restores_the_default_sheet() {
             assert_eq!(stitched_pages(&page), expected, "{css}");
             let doc = page.MainDocument();
             let layout = doc.Layout().borrow();
-            let result = layout.GetLayoutResult().unwrap();
-            for container in result.FragmentCursor().Children() {
-                // Over-constrained page boxes adjust the sheet.
-                assert_eq!(
-                    (
-                        container.Size().width.ToInt(),
-                        container.Size().height.ToInt()
-                    ),
-                    sheet_size
-                );
-            }
+            layout.WithPaintInput(|result| {
+                for container in result.FragmentCursor().Children() {
+                    // Over-constrained page boxes adjust the sheet.
+                    assert_eq!(
+                        (
+                            container.Size().width.ToInt(),
+                            container.Size().height.ToInt()
+                        ),
+                        sheet_size
+                    );
+                }
+            }).unwrap();
         }
     });
 }
@@ -1452,34 +1459,35 @@ fn css_and_default_paper_stay_in_css_pixels_across_screen_scale_changes() {
 pub(super) fn margin_rects(page: &Page) -> Vec<Vec<[i32; 4]>> {
     let doc = page.MainDocument();
     let layout = doc.Layout().borrow();
-    let result = layout.GetLayoutResult().unwrap();
-    let pages = result
-        .FragmentCursor()
-        .Children()
-        .map(|container| {
-            container
-                .Children()
-                .skip(1)
-                .map(|margin| {
-                    let owner = unsafe { &*margin.GetLayoutObject() };
-                    assert!(owner.StyleRef().IsPageMarginBox());
-                    let offset = margin.Offset();
-                    let size = margin.Size();
-                    // Compare snapped edges to the printed rectangles. Fixed-point
-                    // distribution can leave a fractional unit at a shared edge.
-                    let x = offset.left.Round();
-                    let y = offset.top.Round();
-                    [
-                        x,
-                        y,
-                        (offset.left + size.width).Round() - x,
-                        (offset.top + size.height).Round() - y,
-                    ]
-                })
-                .collect()
-        })
-        .collect();
-    pages
+    layout.WithPaintInput(|result| {
+        let pages = result
+            .FragmentCursor()
+            .Children()
+            .map(|container| {
+                container
+                    .Children()
+                    .skip(1)
+                    .map(|margin| {
+                        let owner = unsafe { &*margin.GetLayoutObject() };
+                        assert!(owner.StyleRef().IsPageMarginBox());
+                        let offset = margin.Offset();
+                        let size = margin.Size();
+                        // Compare snapped edges to the printed rectangles. Fixed-point
+                        // distribution can leave a fractional unit at a shared edge.
+                        let x = offset.left.Round();
+                        let y = offset.top.Round();
+                        [
+                            x,
+                            y,
+                            (offset.left + size.width).Round() - x,
+                            (offset.top + size.height).Round() - y,
+                        ]
+                    })
+                    .collect()
+            })
+            .collect();
+        pages
+    }).unwrap()
 }
 
 #[test]
@@ -1525,30 +1533,31 @@ pub(super) fn margin_texts(page: &Page) -> Vec<String> {
     use layout::result::FragmentCursor;
     let doc = page.MainDocument();
     let layout = doc.Layout().borrow();
-    let result = layout.GetLayoutResult().unwrap();
-    let pages = result
-        .FragmentCursor()
-        .Children()
-        .map(|container| {
-            let mut text = String::new();
-            for margin in container.Children().skip(1) {
-                let mut walk = vec![margin];
-                while let Some(cursor) = walk.pop() {
-                    if let FragmentCursor::Inline { item, items, .. } = cursor {
-                        if item.IsText() {
-                            assert!(unsafe { &*item.GetLayoutObject() }.SourceId().is_none());
-                            text.push_str(&item.Text(items).ToString().Utf8());
+    layout.WithPaintInput(|result| {
+        let pages = result
+            .FragmentCursor()
+            .Children()
+            .map(|container| {
+                let mut text = String::new();
+                for margin in container.Children().skip(1) {
+                    let mut walk = vec![margin];
+                    while let Some(cursor) = walk.pop() {
+                        if let FragmentCursor::Inline { item, items, .. } = cursor {
+                            if item.IsText() {
+                                assert!(unsafe { &*item.GetLayoutObject() }.SourceId().is_none());
+                                text.push_str(&item.Text(items).ToString().Utf8());
+                            }
                         }
+                        let next = walk.len();
+                        walk.extend(cursor.Children());
+                        walk[next..].reverse();
                     }
-                    let next = walk.len();
-                    walk.extend(cursor.Children());
-                    walk[next..].reverse();
                 }
-            }
-            text
-        })
-        .collect();
-    pages
+                text
+            })
+            .collect();
+        pages
+    }).unwrap()
 }
 
 fn page_with_margins(context: &crate::BrowserContext, css: &str, flow: &str) -> Page {
@@ -1636,28 +1645,29 @@ fn page_margin_images_use_the_selected_replaced_engine_and_release_their_sources
             assert_eq!(margin_texts(&page), ["1/2", "2/2"]);
             {
                 let layout = doc.Layout().borrow();
-                let result = layout.GetLayoutResult().unwrap();
-                for sheet in result.PaintCursor().Children() {
-                    let mut count = 0;
-                    let mut walk = sheet.Children().skip(1).collect::<Vec<_>>();
-                    while let Some(child) = walk.pop() {
-                        let cursor = child.Cursor();
-                        if let Some(image) = unsafe { cursor.GetLayoutObject().as_ref() }
-                            .filter(|o| o.IsLayoutImage())
-                        {
-                            assert!(image.IsAnonymous());
-                            count += 1;
-                            assert_eq!(
-                                child.PaintData().DocumentStyleResources().image_resource_id,
-                                Some(resource_id)
-                            );
-                            let size = cursor.Size();
-                            assert_eq!([size.width.ToInt(), size.height.ToInt()], [width, height]);
+                layout.WithPaintInput(|result| {
+                    for sheet in result.PaintCursor().Children() {
+                        let mut count = 0;
+                        let mut walk = sheet.Children().skip(1).collect::<Vec<_>>();
+                        while let Some(child) = walk.pop() {
+                            let cursor = child.Cursor();
+                            if let Some(image) = unsafe { cursor.GetLayoutObject().as_ref() }
+                                .filter(|o| o.IsLayoutImage())
+                            {
+                                assert!(image.IsAnonymous());
+                                count += 1;
+                                assert_eq!(
+                                    child.PaintData().DocumentStyleResources().image_resource_id,
+                                    Some(resource_id)
+                                );
+                                let size = cursor.Size();
+                                assert_eq!([size.width.ToInt(), size.height.ToInt()], [width, height]);
+                            }
+                            walk.extend(child.Children());
                         }
-                        walk.extend(child.Children());
+                        assert_eq!(count, 1);
                     }
-                    assert_eq!(count, 1);
-                }
+                }).unwrap();
             }
             let after = images.counts();
             assert!(
@@ -2020,9 +2030,10 @@ fn page_counters_preserve_scope_and_predefined_representations() {
 fn has_layout_counters(page: &Page) -> bool {
     let doc = page.MainDocument();
     let layout = doc.Layout().borrow();
-    let result = layout.GetLayoutResult().unwrap();
-    let root = unsafe { result.FragmentCursor().GetLayoutObject().as_ref() }.unwrap();
-    unsafe { root.View().as_ref() }.unwrap().HasLayoutCounters()
+    layout.WithPaintInput(|result| {
+        let root = unsafe { result.FragmentCursor().GetLayoutObject().as_ref() }.unwrap();
+        unsafe { root.View().as_ref() }.unwrap().HasLayoutCounters()
+    }).unwrap()
 }
 
 #[test]

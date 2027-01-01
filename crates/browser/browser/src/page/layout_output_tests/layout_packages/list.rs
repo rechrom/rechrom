@@ -1,5 +1,6 @@
 //! An inside disc used to omit its logical margins. Exercise the supplied
 //! symbol width, the real ::marker box and the post-layout editing query.
+use layout::lifecycle::PaintInputScope as _;
 use super::*;
 use foundation::AtomicString;
 use layout::registry::{IListLayoutEngine, ListLayoutEngine, StyleChangeContext, StyleDifference};
@@ -268,21 +269,22 @@ fn generated_counter_text(page: &Page) -> String {
     use layout::result::FragmentCursor;
     let doc = page.MainDocument();
     let layout = doc.Layout().borrow();
-    let result = layout.GetLayoutResult().unwrap();
-    let mut walk = vec![result.FragmentCursor()];
-    let mut text = String::new();
-    while let Some(cursor) = walk.pop() {
-        if let FragmentCursor::Inline { item, items, .. } = cursor {
-            if item.IsText() {
-                assert!(unsafe { &*item.GetLayoutObject() }.IsCounter());
-                text.push_str(&item.Text(items).ToString().Utf8());
+    layout.WithPaintInput(|result| {
+        let mut walk = vec![result.FragmentCursor()];
+        let mut text = String::new();
+        while let Some(cursor) = walk.pop() {
+            if let FragmentCursor::Inline { item, items, .. } = cursor {
+                if item.IsText() {
+                    assert!(unsafe { &*item.GetLayoutObject() }.IsCounter());
+                    text.push_str(&item.Text(items).ToString().Utf8());
+                }
             }
+            let next = walk.len();
+            walk.extend(cursor.Children());
+            walk[next..].reverse();
         }
-        let next = walk.len();
-        walk.extend(cursor.Children());
-        walk[next..].reverse();
-    }
-    text
+        text
+    }).unwrap()
 }
 
 #[test]

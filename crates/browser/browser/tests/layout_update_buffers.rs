@@ -1,5 +1,6 @@
 /// These fixtures attach synthetic node ids with no DOM; each Layout door
 // call borrows an empty Document for its call-scoped lease.
+use layout::lifecycle::PaintInputScope as _;
 mod support;
 use browser::PageHostEnvironment;
 use support::layout_environment::ApplyFixtureEnvironment;
@@ -115,10 +116,7 @@ fn layout_persistent_document(
     engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
     heap_scope.DeferCollection();
     engine
-        .GetLayoutResult()
-        .expect("successful layout has fragments")
-        .Handle()
-        .clone()
+        .WithPaintInput(|input| input.Handle().clone()).unwrap()
 }
 
 fn geometry(handle: &LayoutResultHandle, out: &mut Vec<(u64, f64, f64, f64, f64)>) {
@@ -142,33 +140,29 @@ fn geometry(handle: &LayoutResultHandle, out: &mut Vec<(u64, f64, f64, f64, f64)
 /// Paints the engine's resident result through a fresh PaintEngine's
 /// lifecycle door (Until::Paint) and rasterizes the committed artifact.
 fn paint_pixels(engine: &LayoutEngine, owner: &dom::DOM) -> Vec<u8> {
-    let layout = engine
-        .GetLayoutResult()
-        .expect("successful layout has fragments");
-    let _svg_resources = engine.Pointer().SVGResourceQueryScope();
-    let mut paint = paint::PaintEngine::default();
-    let update = paint.Update(
-        paint::PaintUpdateInput {
-            layout: &layout,
-            dom: owner.GetDocument(),
-            frames: None,
-            editing: Default::default(),
-            lifecycle: None,
-            document: None,
-        },
-        paint::Until::Paint,
-    );
-    let output = update.output.expect("Until::Paint commits the recording");
-    browser::paint_artifact_raster::RasterizePaintArtifactTransparent(output.Artifact(), 320, 240)
+    engine.WithPaintInput(|layout| {
+        let _svg_resources = engine.Pointer().SVGResourceQueryScope();
+        let mut paint = paint::PaintEngine::default();
+        let update = paint.Update(
+            paint::PaintUpdateInput {
+                layout,
+                dom: owner.GetDocument(),
+                frames: None,
+                editing: Default::default(),
+                lifecycle: None,
+                document: None,
+            },
+            paint::Until::Paint,
+        );
+        let output = update.output.expect("Until::Paint commits the recording");
+        browser::paint_artifact_raster::RasterizePaintArtifactTransparent(output.Artifact(), 320, 240)
+    }).expect("successful layout has fragments")
 }
 
 fn layout_geometry(engine: &mut LayoutEngine) -> Vec<(u64, f64, f64, f64, f64)> {
     engine.Update(dom::DOM::new().GetDocument(), layout::lifecycle::Until::PrePaint);
-    let fragment = engine
-        .GetLayoutResult()
-        .expect("successful layout has fragments");
     let mut result = Vec::new();
-    geometry(fragment.Handle(), &mut result);
+    engine.WithPaintInput(|input| geometry(input.Handle(), &mut result)).unwrap();
     result
 }
 
@@ -232,20 +226,21 @@ fn complete_tree_updates_survive_reorder_removal_and_failed_build() {
 
 fn inline_text(engine: &LayoutEngine) -> String {
     use layout::result::FragmentCursor;
-    let result = engine.GetLayoutResult().unwrap();
-    let mut walk = vec![result.FragmentCursor()];
-    let mut text = String::new();
-    while let Some(cursor) = walk.pop() {
-        if let FragmentCursor::Inline { item, items, .. } = cursor {
-            if item.IsText() {
-                text.push_str(&item.Text(items).ToString().Utf8());
+    engine.WithPaintInput(|result| {
+        let mut walk = vec![result.FragmentCursor()];
+        let mut text = String::new();
+        while let Some(cursor) = walk.pop() {
+            if let FragmentCursor::Inline { item, items, .. } = cursor {
+                if item.IsText() {
+                    text.push_str(&item.Text(items).ToString().Utf8());
+                }
             }
+            let next = walk.len();
+            walk.extend(cursor.Children());
+            walk[next..].reverse();
         }
-        let next = walk.len();
-        walk.extend(cursor.Children());
-        walk[next..].reverse();
-    }
-    text
+        text
+    }).unwrap()
 }
 
 #[test]
@@ -644,7 +639,7 @@ fn dirty_subtree_updates_match_fresh_and_retain_clean_sibling_identity() {
             panic!("invalid parent was admitted")
         }));
         let mut unchanged = Vec::new();
-        geometry(engine.GetLayoutResult().unwrap().Handle(), &mut unchanged);
+        engine.WithPaintInput(|input| geometry(input.Handle(), &mut unchanged)).unwrap();
         assert_eq!(before, unchanged);
         for (ids, width) in [
             (&[7, 8][..], 80.),

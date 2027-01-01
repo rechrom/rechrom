@@ -28,25 +28,15 @@ impl ControlKind {
     /// LF in separate runs still form one textarea API character.
     pub(crate) fn RenderedLength(
         self,
-        positions: &super::editing_position_context::EditingPositionContext<'_>,
+        positions: &dyn interaction_query::ITextRangeQuery,
         range: dom::DOMStaticRange,
     ) -> usize {
-        use super::{
-            editing_position_context::RangePositions,
-            iterators::{
-                text_iterator::TextIterator, text_iterator_behavior::TextIteratorBehavior,
-            },
-        };
-        let (start, end) = RangePositions(range);
-        let mut behavior = TextIteratorBehavior::default();
-        behavior.SetEmitsOriginalText(false);
-        let mut text = TextIterator::new(positions, &start, &end, behavior);
         let mut length = 0;
         let mut after_cr = false;
-        while !text.AtEnd() {
-            length += self.RunLength(text.GetTextState().CurrentRun(), &mut after_cr);
-            text.Advance();
-        }
+        positions.VisitRenderedText(range, &mut |run| {
+            length += self.RunLength(run, &mut after_cr);
+            true
+        });
         length
     }
 

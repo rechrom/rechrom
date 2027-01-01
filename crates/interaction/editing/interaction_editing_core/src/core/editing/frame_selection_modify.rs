@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 // Source frame_selection.cc:583-715; blink_ax_event_intent.cc:214-344.
-use crate::core::editing::editing_position_context::EditingPositionContext;
+use crate::core::editing::selection_modifier::ISelectionMovementQuery;
 #[allow(unused_imports)]
 use crate::core::editing::{
     position::{PositionDOM as _, PositionTree as _},
@@ -46,7 +46,7 @@ pub struct PreparedSelectionModification<S> {
 /// the resident geometry call. Publication still belongs to FrameSelection.
 pub fn PrepareSelectionModification<S>(
     engine: &dyn ISelectionModifierEngine,
-    geometry: &EditingPositionContext<'_>,
+    geometry: &dyn ISelectionMovementQuery,
     selection: VisibleSelection<u64>,
     mut state: SelectionModificationState,
     alter: SelectionModifyAlteration,
