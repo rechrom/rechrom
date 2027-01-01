@@ -646,8 +646,8 @@ impl LayoutObjectTree {
         // inheriting from the ::before/::after/::marker box, not the box's
         // own, so the box's margins, borders and sizes are not applied to
         // the image again. A generated (gradient/paint) image fills the box.
-        // (A display:contents pseudo has no box of its own; its content keeps
-        // the pseudo style it was created with.) The owner is recognised by
+        // For display:contents, PseudoElement::AdjustedLayoutStyle supplies
+        // an internal inline owner (pseudo_element.cc:423-441). It is recognised by
         // its pseudo style type, not by pointer identity with `style`: the
         // pseudo box's attached style is replaced by its font-bound copy
         // (layout_invalidation_prepare_tree rebind_element_fonts), so a later
