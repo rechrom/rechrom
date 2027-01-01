@@ -732,6 +732,9 @@ impl ISvgGeometry for SvgLayoutEngine {
 }
 
 impl ISvgResourceQueries for SvgLayoutEngine {
+    fn TransformReferenceBox(&self, object: &LayoutObject) -> gfx::RectF {
+        crate::svg_viewport::ComputeReferenceBox(object)
+    }
     fn ReferenceBox(&self, object: &LayoutObject, geometry: GeometryBox) -> gfx::RectF {
         crate::svg_resources::ReferenceBoxForEffects(object, geometry)
     }

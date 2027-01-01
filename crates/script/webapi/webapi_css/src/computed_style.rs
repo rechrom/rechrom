@@ -239,6 +239,13 @@ pub fn GetPropertyValue(
                     .zip(read("borderBoxHeight"))
                     .map(|(w, h)| [w, h]);
             }
+            if facts.transform_reference {
+                // CSS boxes use the physical border box. SVG children
+                // depend on their used transform-box (computed_style_utils.cc:3370-3379).
+                object.transform_reference_size = read("transformReferenceWidth")
+                    .zip(read("transformReferenceHeight"))
+                    .map(|(w, h)| [w as f32, h as f32]);
+            }
             if facts.used_size {
                 // ComputedStyleUtils::UsedBoxSize (computed_style_utils.cc:
                 // 2360-2391): the border box for border-box sizing, else the

@@ -325,6 +325,48 @@ run();
 </script>"""
 
 
+TRANSFORM_MATRIX_PAGE = """<!doctype html>
+<style>
+body { margin: 0 }
+.item { width: 200px; height: 100px; border: 5px solid; padding: 5px; transform-origin: 80% 60% }
+#simple { transform: translate(20%, -50%) }
+#mixed { transform: translate(50%, 20px) scale(1.25); translate: 30px; rotate: 35deg; scale: 4 }
+#origin { transform: rotate(90deg) }
+#zoom { zoom: 2; transform: translate(25%, -40px) }
+#hidden { display:none; transform: translateX(30px) }
+#matrix { transform: matrix(1, 0.5, -0.5, 1, 3, 8) }
+#volume { transform: translate3d(30px, 15px, -20px) scale3d(3, 4, 5) }
+#independent { translate: 30px; rotate: 90deg }
+rect { transform: translate(50%, 50%) }
+#fill { transform-box: fill-box }
+#stroke { transform-box: stroke-box; stroke-width: 10; stroke: blue }
+</style>
+<div class=item id=simple></div><div class=item id=mixed></div><div class=item id=origin></div>
+<div class=item id=zoom></div><div class=item id=hidden></div><div class=item id=matrix></div>
+<div class=item id=volume></div><div class=item id=independent></div>
+<svg width="300" height="150" viewBox="0 0 120 90">
+ <rect id="fill" width="40" height="20"></rect><rect id="stroke" width="40" height="20"></rect>
+ <rect id="view" width="40" height="20"></rect>
+</svg>
+<script>
+const result = [];
+async function run() {
+  const frame = () => new Promise(r => requestAnimationFrame(r));
+  for (const width of [200, 320]) {
+    for (const el of document.querySelectorAll('.item')) el.style.width = width + 'px';
+    for (const el of document.querySelectorAll('rect')) el.setAttribute('width',width / 5);
+    await frame();
+    await frame();
+    for (const el of document.querySelectorAll('.item,rect')) {
+      result.push([el.id, width, getComputedStyle(el).transform]);
+    }
+  }
+  fetch('/samples?' + encodeURIComponent(JSON.stringify(result)));
+}
+run();
+</script>"""
+
+
 def samples(browser, fixture, host=None):
     page = browser.new_page(viewport={"width": 800, "height": 600})
     try:
@@ -378,6 +420,7 @@ if __name__ == "__main__":
             (SCOPE_PAGE, 48),
             (STICKY_VIEW_PAGE, 84),
             (INDIVIDUAL_TRANSFORMS_PAGE, 54),
+            (TRANSFORM_MATRIX_PAGE, 22),
         ]:
             expected = samples(browser, fixture)
             assert len(expected) == size and len({x[-1] for x in expected}) > 3, expected

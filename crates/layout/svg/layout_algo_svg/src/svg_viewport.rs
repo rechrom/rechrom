@@ -112,24 +112,32 @@ pub(crate) fn ViewBoxTransform(
     transform
 }
 
-// core/layout/svg/transform_helper.cc:102-167. Reuse canonical ComputedStyle's
-// transform implementation; no CSS parsing or projected-style reconstruction.
-pub(crate) fn LocalTransform(object: &LayoutObject) -> AffineTransform {
+// cpp: transform_helper.cc:93-117. The reference box is zoomed before
+// applying transform operations, for both layout and CSSOM.
+pub(crate) fn ComputeReferenceBox(object: &LayoutObject) -> gfx::RectF {
     let style = object.StyleRef();
-    if !style.HasTransform() {
-        return AffineTransform::default();
-    }
-    let mut reference = match style.UsedTransformBox(TransformBoxContext::kSvg) {
+    let reference = match style.UsedTransformBox(TransformBoxContext::kSvg) {
         ETransformBox::kFillBox => crate::svg_resources::ObjectBoundingBox(object),
         ETransformBox::kStrokeBox => crate::svg_resources::StrokeBoundingBox(object),
         ETransformBox::kViewBox => gfx::RectF::new(gfx::PointF::default(), ResolveViewport(object)),
         _ => unreachable!("SVG used transform-box is fill-box, stroke-box or view-box"),
     };
     let zoom = style.EffectiveZoom();
-    reference = gfx::RectF::new(
+    gfx::RectF::new(
         gfx::PointF::new(reference.x() * zoom, reference.y() * zoom),
         gfx::SizeF::new(reference.width() * zoom, reference.height() * zoom),
-    );
+    )
+}
+
+// core/layout/svg/transform_helper.cc:119-167. Reuse canonical ComputedStyle's
+// transform implementation; no CSS parsing or projected-style reconstruction.
+pub(crate) fn LocalTransform(object: &LayoutObject) -> AffineTransform {
+    let style = object.StyleRef();
+    if !style.HasTransform() {
+        return AffineTransform::default();
+    }
+    let reference = ComputeReferenceBox(object);
+    let zoom = style.EffectiveZoom();
     let mut transform = gfx::Transform::default();
     style.ApplyTransformRectF::<LayoutBox>(
         &mut transform,

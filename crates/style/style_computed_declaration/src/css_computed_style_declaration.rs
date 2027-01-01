@@ -164,6 +164,8 @@ impl<'a> CSSComputedStyleDeclaration<'a> {
                 // TransformOrigin/PerspectiveOrigin::IsLayoutDependent: a box
                 // resolves the origin against its border box.
                 P::kTransformOrigin | P::kPerspectiveOrigin => facts.border_box = true,
+                // Transform::IsLayoutDependent (longhands_custom.cc:10470-10474).
+                P::kTransform => facts.transform_reference = true,
                 // Overlay reads the layout object's element top-layer state
                 // (longhands_custom.cc:12279-12294).
                 P::kOverlay => facts.top_layer = true,
@@ -203,6 +205,7 @@ pub struct LayoutObjectFacts {
     pub grid_rows: bool,
     pub position_offset: bool,
     pub border_box: bool,
+    pub transform_reference: bool,
     pub top_layer: bool,
 }
 impl LayoutObjectFacts {
@@ -214,6 +217,7 @@ impl LayoutObjectFacts {
             || self.grid_rows
             || self.position_offset
             || self.border_box
+            || self.transform_reference
             || self.top_layer
     }
 }
