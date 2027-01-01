@@ -5,7 +5,7 @@ mod retained;
 mod scroll;
 
 pub use publication::{ILayoutPublicationEngine, LayoutPublication, PublishLayoutResult};
-pub use retained::{IRetainedPaintEngine, RetainedPaintInputs};
+pub use retained::{AnimatedPaintInputs, IRetainedPaintEngine, RetainedPaintInputs};
 pub(super) use scroll::ScrollPaintCache;
 pub use scroll::{IScrollPaintPropertyEngine, ScrollPaintMode, ScrollPaintUpdate};
 
@@ -49,11 +49,9 @@ pub trait ILayoutPaintEngine: Send + Sync {
     ) -> Option<PaintInputUpdate>;
     fn UpdateAnimatedStyle(
         &self,
-        fragments: &LayoutResultHandle,
+        inputs: AnimatedPaintInputs<'_>,
         objects: &LayoutObjectFactorySet,
-        node_id: u64,
-        style: &StyleComputedStyle,
-    ) -> Option<f32>;
+    ) -> Option<usize>;
     fn UpdateSelection(
         &self,
         fragments: &LayoutResultHandle,

@@ -421,24 +421,24 @@ impl LayoutEngine {
                     "cached_objects_before",
                     self.boundary_cache_.objects.len() as f64,
                 );
-                let binding = self
-                    .tree_
-                    .as_mut()
-                    .and_then(|tree| tree.UpdatePaintStyle(node_id, style));
-                if binding.is_some() {
+                let Some(tree) = self.tree_.as_mut() else {
+                    return false;
+                };
+                let updated = tree.UpdatePaintStyle(node_id, style).is_some();
+                if updated {
                     RefreshCompatiblePaintCache(&mut self.boundary_cache_);
                     self.tree_facts_ = None;
                     if let Some(fragments) = &mut self.fragments {
                         let Some(paint) = self.registry_.paint.as_ref() else {
                             return false;
                         };
-                        let Some(opacity) = paint.UpdateAnimatedStyle(
-                            fragments, &self.registry_.objects, node_id, style,
-                        ) else {
+                        let inputs = AnimatedPaintInputs { tree, fragments, node_id };
+                        let Some(rebound) = paint.UpdateAnimatedStyle(inputs, &self.registry_.objects) else {
                             self.fragments = None;
                             return false;
                         };
-                        trace.set("fragment_opacity", opacity as f64);
+                        trace.set("bound_fragments", rebound as f64);
+                        trace.set("sample_opacity", style.Opacity() as f64);
                     }
                     self.animated_paint_inputs_pending_ = true;
                 }
@@ -446,7 +446,7 @@ impl LayoutEngine {
                     "cached_objects_after",
                     self.boundary_cache_.objects.len() as f64,
                 );
-                binding.is_some()
+                updated
             }
             LayoutMutation::ScrollOffset {
                 node_id,

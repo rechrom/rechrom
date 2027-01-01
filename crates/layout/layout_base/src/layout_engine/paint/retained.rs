@@ -26,12 +26,8 @@ pub trait IRetainedPaintEngine: Send + Sync {
         resources: &StyleResourceBindings<'_>,
     ) -> Option<PaintInputUpdate>;
     fn Refresh(&self, inputs: RetainedPaintInputs<'_>) -> bool;
-    fn UpdateAnimatedStyle(
-        &self,
-        fragments: &LayoutResultHandle,
-        node_id: u64,
-        style: &StyleComputedStyle,
-    ) -> Option<f32>;
+    /// Number of current occurrences rebound, or None to request publication.
+    fn UpdateAnimatedStyle(&self, inputs: AnimatedPaintInputs<'_>) -> Option<usize>;
 }
 
 impl RetainedPaintInputs<'_> {
@@ -95,9 +91,40 @@ impl RetainedPaintInputs<'_> {
     }
 }
 
-impl FragmentPaintData {
-    /// Keep only a managed style identity, as on initial publication.
-    pub fn RebindPaintStyle(&mut self, style: &StyleComputedStyle) {
-        self.paint.BindSourceStyle(style);
+/// One element after SetStyle, borrowing the tree and its own publication
+/// together. Only Layout can construct this transaction.
+pub struct AnimatedPaintInputs<'a> {
+    pub(in crate::layout_engine) tree: &'a LayoutObjectTree,
+    pub(in crate::layout_engine) fragments: &'a LayoutResultHandle,
+    pub(in crate::layout_engine) node_id: u64,
+}
+
+impl AnimatedPaintInputs<'_> {
+    /// LayoutObject::SetStyle / StyleDidChange (core/layout/layout_object.cc:
+    /// 3076-3120) changes the source object in place. PhysicalFragment::Style
+    /// (physical_fragment.h:333-335) and FragmentItem::Style (fragment_item.h:
+    /// 212-214) read its effective style, including the occurrence's variant.
+    /// Refresh only the identities already bound to this publication. A cold
+    /// occurrence will read the new style on first use, so zero is a success.
+    #[inline(never)]
+    pub fn Rebind(self) -> Option<usize> {
+        let state = self.fragments.PaintState::<crate::layout_engine::LayoutPaintState>()?;
+        let mut rebound = 0;
+        for object in self.tree.InputObjects(self.node_id) {
+            let source = unsafe { object.as_ref() }?;
+            let client_id = unsafe { &*(object as *const DisplayItemClient) }.Id() as u64;
+            if !state.VisitBoundObjectPaintData(source, &mut |data| {
+                if data.paint.DisplayItemClientId() != client_id || data.ViewNodeId() != self.node_id {
+                    return;
+                }
+                if let Some(style) = data.paint.SourceStyle().map(std::ptr::from_ref) {
+                    data.paint.BindSourceStyle(style);
+                    rebound += 1;
+                }
+            }) {
+                return None;
+            }
+        }
+        Some(rebound)
     }
 }
