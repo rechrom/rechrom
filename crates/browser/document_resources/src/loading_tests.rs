@@ -153,9 +153,16 @@ fn fetcher(backend: Rc<RefCell<dyn URLLoader>>) -> DocumentResourceFetcher {
 fn fetcher_with_document(
     backend: Rc<RefCell<dyn URLLoader>>,
 ) -> (DocumentResourceFetcher, Rc<RefCell<DOM>>) {
+    fetcher_with_codec(backend, Rc::new(RefCell::new(Images)))
+}
+
+fn fetcher_with_codec(
+    backend: Rc<RefCell<dyn URLLoader>>,
+    codec: Rc<RefCell<dyn image_decoders::image_decoder::ImageDecoder>>,
+) -> (DocumentResourceFetcher, Rc<RefCell<DOM>>) {
     use loader::fetch::decode::{default_decode_engine, DecodeServices, WebFontEngine};
     let decode = default_decode_engine(DecodeServices {
-        bitmap_decoder: Some(Rc::new(RefCell::new(Images))),
+        bitmap_decoder: Some(codec),
         document_image_decoder: Some(Rc::new(RefCell::new(DocumentImages))),
         web_fonts: Some(std::sync::Arc::new(WebFontEngine)),
         ..Default::default()
@@ -270,6 +277,46 @@ fn dynamic_link_stylesheet_uses_stylesheet_resource_and_enters_document_cssom() 
     assert!(!fetcher.HasPendingStyleSheets());
     assert_eq!(client.style_sheet_events.len(), 1);
     assert!(document.borrow().GetDocument().StyleSheets(None).is_empty());
+}
+
+#[test]
+fn static_png_publishes_in_one_poll_without_an_executor_or_page_pixel_decode() {
+    use image_decoders::image_decoder::{DecodedImage, ImageDecodeInput, ImageDecoder, StaticImageMetadata};
+    use image_decoders::skia_image_decoder::SkiaImageDecoder;
+    use image_resource::platform_resources::{PlatformImageResource, PlatformImageVariant, PlatformResourceScale};
+
+    struct Headers;
+    impl ImageDecoder for Headers {
+        fn BackgroundFactory(&self) -> Option<loader::fetch::decode::BitmapDecoderFactory> {
+            SkiaImageDecoder.BackgroundFactory()
+        }
+        fn DecodeSize(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<Option<StaticImageMetadata>> {
+            SkiaImageDecoder.DecodeSize(input)
+        }
+        fn Decode(&mut self, _: &ImageDecodeInput<'_>) -> io::Result<DecodedImage> {
+            panic!("pixel production belongs to the generated image")
+        }
+    }
+    let bytes = PlatformImageVariant {
+        resource: PlatformImageResource::BrokenImage,
+        scale: PlatformResourceScale::Scale100,
+    }.EncodedBytes();
+    let (backend, _) = backend(Ok(URLResponse {
+        final_url: "https://page.test/root/image.png".into(),
+        body: bytes.to_vec(),
+        mime_type: "image/png".into(),
+        ..Default::default()
+    }), 0);
+    let (fetcher, _document) = fetcher_with_codec(backend, Rc::new(RefCell::new(Headers)));
+    fetcher.QueueImage("image.png", None).unwrap();
+    let mut client = Client::default();
+    assert_eq!(fetcher.PollPendingImagesWithBudget(&mut client, 1), 1);
+    assert!(!fetcher.HasPendingImages());
+    let image = &fetcher.Images()[0];
+    assert_eq!((image.width, image.height), (14, 16));
+    assert!(image.IsLazyGenerated());
+    assert!(image.BitmapPixels().is_none());
+    assert_eq!(image.AcquireBitmapPixels().unwrap().len(), 14 * 16 * 4);
 }
 
 #[test]

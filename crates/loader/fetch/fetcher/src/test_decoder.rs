@@ -2,7 +2,7 @@
 use image_codec::DecodedImage;
 use image_resource::{ContainerKey, DocumentImageMutation, EncodedImageData, ImageId};
 use decode_contracts::{
-    BitmapDecoderFactory, DecodeEffect, DecodeWakeSlot, DecodedImageResource, FontDecodeServices,
+    DeferredImageDecoder, DecodeEffect, DecodeWakeSlot, DecodedImageResource, FontDecodeServices,
     IDecodeEngine, ImageDecodeJob, VideoDecodeJob,
 };
 use std::{cell::RefCell, io, rc::Rc, sync::Arc, time::Instant};
@@ -18,7 +18,12 @@ impl IDecodeEngine for BitmapDecoder {
     fn BitmapTypes(&self) -> Option<&'static [&'static str]> {
         Some(&["image/png"])
     }
-    fn BitmapFactory(&self) -> Option<BitmapDecoderFactory> {
+    fn DeferredFromFrame(
+        &self,
+        _: &DecodedImage,
+        _: &EncodedImageData,
+        _: &str,
+    ) -> Option<DeferredImageDecoder> {
         None
     }
     fn HasVideoFrameDecoder(&self) -> bool {

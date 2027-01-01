@@ -5,10 +5,14 @@
 #![allow(non_snake_case)]
 
 mod assembly;
+mod bitmap;
+mod documents;
 mod deferred_image_decoder;
 mod job;
 
 pub use assembly::{DecodeServices, FontDecodeServices, IDecodeEngine};
+pub use bitmap::IBitmapDecodeEngine;
+pub use documents::IDocumentImageEngine;
 pub use deferred_image_decoder::DeferredImageDecoder;
 pub use job::{DecodeJob, DecodeWakeSlot, Wake};
 pub use web_font_base::IWebFontEngine;

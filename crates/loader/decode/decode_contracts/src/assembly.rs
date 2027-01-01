@@ -2,7 +2,7 @@
 //! a wake slot and allocates image ids. Only it can retire a Document's
 //! images (image_resource_content.cc:414–420, resource_fetcher.cc:2343–2372).
 use crate::{
-    BitmapDecoderFactory, DecodeEffect, DecodeWakeSlot, DecodedImageResource, ImageDecodeJob,
+    DecodeEffect, DecodeWakeSlot, DecodedImageResource, DeferredImageDecoder, ImageDecodeJob,
     VideoDecodeJob,
 };
 use image_codec::ImageDecoder;
@@ -43,9 +43,14 @@ pub trait IDecodeEngine {
     /// Before binding, None leaves this slot open for the host.
     fn BitmapTypes(&self) -> Option<&'static [&'static str]>;
     fn HasVideoFrameDecoder(&self) -> bool;
-    /// Raster-time decoder for retained encoded data (deferred_image_decoder.cc:
-    /// 119–167,338–355). A deferred bitmap requires a factory.
-    fn BitmapFactory(&self) -> Option<BitmapDecoderFactory>;
+    /// A frame-only provider may keep the pixels it produced. Fetch supplies
+    /// the allocator for either the retained frame or its replacement source.
+    fn DeferredFromFrame(
+        &self,
+        frame: &image_codec::DecodedImage,
+        encoded: &image_resource::EncodedImageData,
+        mime_type: &str,
+    ) -> Option<DeferredImageDecoder>;
     fn DownloadedBitmap(
         &self,
         image: DecodedImageResource,

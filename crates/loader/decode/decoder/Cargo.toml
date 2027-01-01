@@ -5,6 +5,8 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+bitmap = { path = "../bitmap" }
+document_images = { path = "../document_images" }
 decode_contracts = { path = "../decode_contracts" }
 executor = { path = "../../../base/executor" }
 image_codec = { path = "../image_codec" }

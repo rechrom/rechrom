@@ -5,6 +5,11 @@ use image_resource::{ImageOrientation, IntrinsicSize};
 use zune_jpeg::{zune_core::bytestream::ZCursor, JpegDecoder, SampleRatios};
 
 pub fn DecodeSize(bytes: &[u8]) -> Option<(StaticImageMetadata, Vec<IntrinsicSize>)> {
+    let (metadata, sampling) = ReadHeader(bytes)?;
+    Some((metadata, GetSupportedDecodeSizes(metadata.size, sampling)))
+}
+
+pub(crate) fn ReadHeader(bytes: &[u8]) -> Option<(StaticImageMetadata, SampleRatios)> {
     // Keep incomplete responses on the codec's normal validation path.
     if !bytes.ends_with(&[0xff, 0xd9]) {
         return None;
@@ -30,7 +35,7 @@ pub fn DecodeSize(bytes: &[u8]) -> Option<(StaticImageMetadata, Vec<IntrinsicSiz
         alpha_type: image_resource::PaintImageAlphaType::Unpremultiplied,
         opaque: true,
     };
-    Some((metadata, GetSupportedDecodeSizes(size, info.sample_ratio)))
+    Some((metadata, info.sample_ratio))
 }
 
 // Blink jpeg_image_decoder.cc:331-344,428-462. A partial MCU can expose

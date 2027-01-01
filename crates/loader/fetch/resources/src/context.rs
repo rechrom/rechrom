@@ -320,9 +320,7 @@ impl ResourceFetchContext {
         encoded: &image_resource::EncodedImageData,
         mime_type: &str,
     ) -> io::Result<image_resource::PaintImageContent> {
-        use image_resource::{
-            PaintImageAnimationInfo, PaintImageAnimationMetadata, PaintImageContent,
-        };
+        use image_resource::PaintImageContent;
         let (width, height) = (image.width, image.height);
         let len = (width as usize)
             .checked_mul(height as usize)
@@ -330,25 +328,15 @@ impl ResourceFetchContext {
         if len != Some(image.rgba8.len()) || width == 0 || height == 0 {
             return Err(io::Error::other("invalid decoded image dimensions"));
         }
-        let still = PaintImageAnimationMetadata::Known(PaintImageAnimationInfo::confirmed_static());
-        let pixels = self.RetainImagePixels(std::mem::take(&mut image.rgba8));
-        if image.animation != still || !image.animation_frames.is_empty() {
-            return Ok(PaintImageContent::Bitmap(pixels));
+        if let Some(source) = self.decode.DeferredFromFrame(image, encoded, mime_type) {
+            // The source owns the encoded data. No resident pixel allocation
+            // is needed until the first reader asks for a frame.
+            drop(std::mem::take(&mut image.rgba8));
+            return Ok(self.DeferredBitmapContent(source));
         }
-        let Some(factory) = self.decode.BitmapFactory() else {
-            return Ok(PaintImageContent::Bitmap(pixels));
-        };
-        let metadata = image_codec::StaticImageMetadata {
-            filename_extension: image.filename_extension,
-            size: image_resource::IntrinsicSize { width, height },
-            orientation: image.orientation,
-            alpha_type: image.alpha_type,
-            opaque: pixels.chunks_exact(4).all(|pixel| pixel[3] == 255),
-        };
-        let decoder = decode_contracts::DeferredImageDecoder::FromDecodedFrame(
-            factory, metadata, encoded, mime_type,
-        );
-        Ok(self.DeferredBitmapContent(decoder))
+        Ok(PaintImageContent::Bitmap(
+            self.RetainImagePixels(std::mem::take(&mut image.rgba8)),
+        ))
     }
 
     pub fn DeferredBitmapContent(

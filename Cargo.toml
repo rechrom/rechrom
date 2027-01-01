@@ -209,6 +209,8 @@ members = [
     "crates/loader/fetch/document_fetch",
     "crates/loader/fetch/resource_load",
     "crates/loader/decode/decoder",
+    "crates/loader/decode/bitmap",
+    "crates/loader/decode/document_images",
     "crates/loader/decode/decode_contracts",
     "crates/loader/decode/image_codec",
     "crates/loader/decode/avif_decoder",

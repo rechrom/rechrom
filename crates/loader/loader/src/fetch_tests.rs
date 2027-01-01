@@ -57,9 +57,10 @@ impl DocumentImage for AnimatedDocumentImage {
     }
 }
 
-struct DocumentDecoder;
+struct DocumentDecoder(std::cell::Cell<usize>);
 impl DocumentImageDecoder for DocumentDecoder {
     fn can_decode(&self, _: &[u8], _: &str) -> bool {
+        self.0.set(self.0.get() + 1);
         true
     }
 
@@ -130,25 +131,33 @@ fn font_jobs_and_binary_faces_share_the_injected_decoder_and_validation() {
 
 #[test]
 fn routes_separate_decoders_and_retains_document_timeline() {
-    let engine = Rc::new(DecodeEngine::new(DecodeServices {
+    let selected = Rc::new(RefCell::new(DocumentDecoder(Default::default())));
+    let mut engine = DecodeEngine::new(DecodeParts {
+        documents: Box::new(DocumentImageEngine::new(Some(selected.clone()))),
+        ..DecodeParts::from(DecodeServices::default())
+    });
+    engine.BindServices(DecodeServices {
         bitmap_decoder: Some(Rc::new(RefCell::new(Bitmap))),
-        document_image_decoder: Some(Rc::new(RefCell::new(DocumentDecoder))),
+        document_image_decoder: Some(Rc::new(RefCell::new(DocumentDecoder(Default::default())))),
         ..Default::default()
-    }));
+    });
+    let engine = Rc::new(engine);
     let context = context(engine.clone());
     let sibling = context.ForDocument("https://example.test/child".into());
     assert!(context.DecodeFont(b"not a font".to_vec()).is_err());
     context.ObserveImageId(6);
-    let image = context
-        .DecodeImage(
+    let mut job = context
+        .BeginImageDecode(
             b"<svg/>".to_vec().into(),
             "image/svg+xml",
             &ContainerKey::new(10, 20, 1.0, 1.0),
         )
         .unwrap();
+    assert_eq!(selected.borrow().0.get(), 1);
+    assert!(context.HasDocumentImage(7));
     assert!(matches!(
-        image,
-        DecodedImageResource::Document { resource_id: 7, .. }
+        job.poll(),
+        Some(Ok(DecodedImageResource::Document { resource_id: 7, .. }))
     ));
     assert!(context.HasAnimatedImages());
     assert!(!sibling.HasAnimatedImages());

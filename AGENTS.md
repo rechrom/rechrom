@@ -316,7 +316,7 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, forty packages). A page load follows
+**Loader** (`crates/loader/`, forty-three packages). A page load follows
 network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
@@ -354,7 +354,9 @@ decode/
   image_codec        ImageDecoder, bitmap data and video frame validation
   avif_decoder       optional AVIF signature check and still-image decoding
   decode_contracts   IDecodeEngine, per-resource results and job handles
-  decoder            default bitmap, video, font and document image services
+  decoder            Page routing, binding, video and font services
+  bitmap             bitmap admission, frame jobs and regeneration policy
+  document_images    live document images, timeline updates and snapshots
 network/
   url_loader        URLLoader, requests, responses, streams and fetch security policy
   data_url          bounded data URL parsing and decoding
@@ -471,7 +473,12 @@ codec instances, raster service and the optional executor in
 `DecodeServices`. Use the context's typed operations. It guards ownership
 of live document images, lends the per-document wake slot and validates
 both binary and downloaded fonts through the same `web_font_base` checks.
-For complete static images with usable headers, `DecodeEngine` creates one
+`DecodeEngine::new` accepts `DecodeParts` with live `IBitmapDecodeEngine` and
+`IDocumentImageEngine` children. Passing `DecodeServices` selects the default
+pair. The document engine installs accepted images synchronously. The bitmap
+engine selects deferred sources, explicit pixels and frame jobs. A factory
+allows header publication even without an executor. For complete static
+images with usable headers, the selected bitmap engine creates one
 `decode_contracts::DeferredImageDecoder` per resource. It carries the shared
 encoded data, metadata, supported sizes and the selected codec factory.
 The context supplies the pixel allocator when creating the

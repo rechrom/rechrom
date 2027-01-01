@@ -17,12 +17,15 @@ pub use resources::{
 };
 
 pub mod decode {
-    pub use decoder::WebFontEngine;
-    pub use decoder::{default_decode_engine, DecodeEngine, DecodeMutation};
+    pub use decoder::{
+        default_decode_engine, BitmapDecodeEngine, DecodeEngine, DecodeMutation, DecodeParts,
+        DocumentImageEngine, WebFontEngine,
+    };
     pub use decode_contracts::{
         BitmapDecoderFactory, DecodeEffect, DecodeJob, DecodeServices, DecodeWakeSlot,
         DecodedImageResource, DecodedVideoFrame, DeferredImageDecoder, FontDecodeServices,
-        IDecodeEngine, IWebFontEngine, ImageDecodeJob, VideoDecodeJob, Wake,
+        IBitmapDecodeEngine, IDecodeEngine, IDocumentImageEngine, IWebFontEngine, ImageDecodeJob,
+        VideoDecodeJob, Wake,
     };
 }
 

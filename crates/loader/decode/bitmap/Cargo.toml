@@ -1,0 +1,11 @@
+[package]
+name = "bitmap"
+description = "Select deferred, queued or synchronous bitmap decoding for a Page"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+decode_contracts = { path = "../decode_contracts" }
+executor = { path = "../../../base/executor" }
+image_codec = { path = "../image_codec" }
+image_resource = { path = "../../../base/image_resource" }

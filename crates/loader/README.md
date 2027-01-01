@@ -28,8 +28,10 @@ of the default, and injection means a selected instance reaches execution.
 | `│        └─ LoaderDocumentPipeline` | ✅ | ✅ | ✅ |
 | `├─ IResourceFetchEngine` | ✅ | ✅ | ✅ |
 | `├─ IDecodeEngine` | ✅ | ✅ | ✅ |
-| `│  ├─ ImageDecoder` | ✅ | ✅ | ✅ |
-| `│  ├─ DocumentImageDecoder` | ✅ | ✅ | ✅ |
+| `│  ├─ IBitmapDecodeEngine` | ✅ | ✅ | ✅ |
+| `│  │  └─ ImageDecoder` | ✅ | ✅ | ✅ |
+| `│  ├─ IDocumentImageEngine` | ✅ | ✅ | ✅ |
+| `│  │  └─ DocumentImageDecoder` | ✅ | ✅ | ✅ |
 | `│  └─ IWebFontEngine` | ✅ | ✅ | ✅ |
 | `├─ URLLoader` | ✅ | ✅ | ✅ |
 | `│  └─ file: URLLoader` | ✅ | ✅ | ✅ |
@@ -116,6 +118,9 @@ lead to the manifest and the code that uses the selected dependency.
 | [`loader`](loader/Cargo.toml) | Browser-facing document requests and font clients | `document_fetch` | [Fetch exports](loader/src/fetch.rs) and [reference resolution](loader/src/document_loader.rs) |
 | [`document_fetch`](fetch/document_fetch/Cargo.toml) | Frame security settings and document-owned font loads | `url_loader`, `resources`, `decode_contracts` | [Fetch settings](fetch/document_fetch/src/context.rs) and [FontResource](fetch/document_fetch/src/font.rs) |
 | [`resources`](fetch/resources/Cargo.toml) | A document fetch context with its own transfers and timing target | `resource_load` | [ResourceFetchContext](fetch/resources/src/context.rs) |
+| [`decoder`](decode/decoder/Cargo.toml) | One Page decoder with independently selected image engines | `bitmap`, `document_images`, `decode_contracts` | [Default choices](decode/decoder/src/assembly.rs) and [request routing](decode/decoder/src/engine.rs) |
+| [`bitmap`](decode/bitmap/Cargo.toml) | Deferred sources, frame jobs and explicit pixels | `decode_contracts`, `image_codec` | [BitmapDecodeEngine](decode/bitmap/src/lib.rs) |
+| [`document_images`](decode/document_images/Cargo.toml) | Live image frames and scoped animation updates | `decode_contracts`, `image_resource` | [DocumentImageEngine](decode/document_images/src/lib.rs) and [snapshots](decode/document_images/src/snapshot.rs) |
 | [`image_decoders`](image_decoders/Cargo.toml) | A selected bitmap provider | `image_codec`, optional `avif_decoder` | [Format dispatch](image_decoders/src/skia.rs) |
 | [`transport`](network/transport/Cargo.toml) | Scheme dispatch and the network exports used by the Loader facade | `http_client`, `file_url`, `data_url`, `xhr` | [DefaultURLLoader](network/transport/src/dispatcher.rs) and [exports](network/transport/src/lib.rs) |
 | [`xhr`](network/xhr/Cargo.toml) | HTTP events and filtered responses for script callers | `xhr_contracts`, `http_client`, `data_url`, `cors` | [HTTP adapter](network/xhr/src/http.rs) and [local response](network/xhr/src/data.rs) |
@@ -160,7 +165,9 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | `URLLoader` | `url_loader::loader` | `transport::dispatcher` | `transport::dispatcher::DefaultURLLoader::new` |
 | `XMLHttpRequestTransport` | `xhr_contracts` | `xhr::http` | `xhr::http::HTTPXMLHttpRequestTransport::new` |
 | `WebSocketTransport` | `websocket` | `native_websocket::connection` | `native_websocket::NativeWebSockets::new` |
-| `IDecodeEngine` | `decode_contracts::assembly` | `decoder` | `decoder::DecodeEngine::new` |
+| `IDecodeEngine` | `decode_contracts::assembly` | `decoder::engine` | `decoder::engine::DecodeEngine::new` |
+| `IBitmapDecodeEngine` | `decode_contracts::bitmap` | `bitmap` | `bitmap::BitmapDecodeEngine::new` |
+| `IDocumentImageEngine` | `decode_contracts::documents` | `document_images` | `document_images::DocumentImageEngine::new` |
 | `ImageDecoder` | `image_codec` | `image_decoders::skia` | `image_decoders::skia::SkiaImageDecoder` |
 | `DocumentImageDecoder` | `image_resource` | `document_image::svg_image` | `document_image::svg_image::SVGImageDecoder::new` |
 | `IWebFontEngine` | `web_font_base` | `web_font` | `web_font::WebFontEngine` |
@@ -203,7 +210,9 @@ to [`page`](page/src/lib.rs) and [`page_contracts`](page_contracts/src/lib.rs).
 | [`fetch/document_fetch`](fetch/document_fetch/src/lib.rs) | FrameFetchContext, FontResource | Document settings, URL and import map resolution, font observers |
 | [`fetch/fetcher`](fetch/fetcher/src/engine.rs) | ResourceFetcher | Cache reuse, raw quota, cancellation and polling |
 | [`decode/decode_contracts`](decode/decode_contracts/src/lib.rs) | platform/loader/fetch, platform/graphics | IDecodeEngine, DeferredImageDecoder, decode jobs, cancellation and completion wake |
-| [`decode/decoder`](decode/decoder/src/lib.rs) | platform/graphics, SVGImage, video, fonts | DecodeEngine, codec selection and resident document images |
+| [`decode/decoder`](decode/decoder/src/lib.rs) | platform/graphics, video, fonts | Page routing and host service binding |
+| [`decode/bitmap`](decode/bitmap/src/lib.rs) | BitmapImage | Header admission, frame production and regeneration policy |
+| [`decode/document_images`](decode/document_images/src/lib.rs) | SVGImage and SVGImageChromeClient | Live document images, animation clocks and snapshots |
 | [`network/url_loader`](network/url_loader/src/loader.rs) | services/network/public | URLLoader, request and response values, operation and stream contracts, fetch policy |
 | [`network/transport`](network/transport/src/dispatcher.rs) | services/network, net | DefaultURLLoader for HTTP, file, data and memory |
 | [`network/data_url`](network/data_url/src/lib.rs) | net/base/data_url | Bounded data URL decoding for static, URL loader and script clients |
@@ -240,6 +249,8 @@ PageRendering.loader: Box<dyn IPageLoaderEngine> = BrowserLoader
   take_xhr() → optional service moved into the scripted Page before start
   start(PageLoadServices) consumes the loader before the first frame
   ├─ BindServices → Rc<dyn IDecodeEngine> shared by the Page
+  │  ├─ Box<dyn IBitmapDecodeEngine> → Page codec and raster factory
+  │  └─ Box<dyn IDocumentImageEngine> → owner-thread images and timelines
   ├─ BindContext → Rc<dyn IResourceFetchEngine> for the initial document
   └─ Box<dyn IFrameAttachmentEngine> retained by PageState
      attach() per LocalFrame → Rc<dyn IFrameLoaderEngine> = FrameLoader
@@ -546,6 +557,31 @@ capabilities. `default_decode_engine` constructs the default implementation.
 An embedding can also pass an existing `Rc<dyn IDecodeEngine>` directly to
 `ResourceFetchContext::new`.
 
+Pass [DecodeParts](decode/decoder/src/assembly.rs) to the same constructor
+to select either image engine independently. For example, a Page can install
+a bitmap policy and leave the document codec open until startup.
+
+```rust
+use loader::fetch::decode::{
+    BitmapDecodeEngine, DecodeEngine, DecodeParts, DecodeServices, IDecodeEngine,
+};
+
+let bitmap = BitmapDecodeEngine::new(None);
+let mut decoder = DecodeEngine::new(DecodeParts {
+    bitmap: Box::new(bitmap),
+    ..DecodeParts::from(DecodeServices::default())
+});
+decoder.BindServices(DecodeServices::default());
+assert!(decoder.BitmapTypes().is_none());
+```
+
+`decoder.BeginImageDecode(...)` asks `documents.TryCreate(...)` once. A
+creation error completes the request on the owner thread. Only unclaimed
+input reaches `bitmap.Begin(...)`. Explicit downloads and synchronous
+platform image requests use `bitmap.Decode(...)`. The fetch context asks
+`decoder.DeferredFromFrame(...)` whether a completed frame has a regenerable
+source, then supplies storage. This replaces the old factory query.
+
 [Standalone assembly](loader/src/fetch.rs) pairs the transport with the
 standard font decoder and builds the same context. Both Fetch and the
 default decoder use [DecodeJob](decode/decode_contracts/src/job.rs) for
@@ -560,9 +596,12 @@ to its own images (`image_resource_content.cc:414–420`,
 `svg_image_chrome_client.cc:132–146`). For a complete static bitmap with header support,
 `DecodeEngine::BeginImageDecode` returns a per-resource
 [DeferredImageDecoder](decode/decode_contracts/src/deferred_image_decoder.rs).
-It reads the size and supported scales from the same codec in the response
-task. The resource can publish intrinsic dimensions before any pixels
-exist. At publication, the context supplies the pixel allocator and
+The bitmap engine reads dimensions and supported sizes from the same
+codec in the response task. With a raster factory this also works without
+an executor. Built-in JPEG and static PNG support original-size output.
+The Web JPEG provider can also advertise reduced sizes. When headers are
+inconclusive, the engine uses a worker if both a factory and an executor
+are available, or decodes locally. A codec without a factory stays local. At publication, the context supplies the pixel allocator and
 `CreateGenerator` moves the encoded source and selected factory into a
 shared raster producer (`deferred_image_decoder.cc:119–167,333–355`).
 Codecs without a static header still produce frames through the ordinary
@@ -835,7 +874,7 @@ The size probes below supply each replacement as an opaque input instead.
 | JavaScript URL replacement | 🟢 | [Frame regressions](../browser/browser/tests/iframe_lifecycle.rs) cover token and CSP inheritance, script writes, Unicode, WindowProxy identity, history, non-strings and a competing navigation. |
 | HTML and XML packages | 🟢 | [Parser assembly](loading/document/parser/document_parser/src/lib.rs) selects the provided children by MIME. [Link maps](#isolated-html-and-xml-links) isolate the two implementations. |
 | XML instance | 🟢 | [Document tests](loader/src/loading_tests.rs) reject SVG without XML and retry a rejected creation on the same selected instance with a new document. |
-| Page decoder and document images | 🟢 | The [Page observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) selects a codec once and sees its error in the child. [Assembly tests](loader/src/fetch_tests.rs) cover cross-document isolation, rejected fonts and detach. The [video test](decode/decoder/src/lib.rs) checks the supplied provider. |
+| Page decoder and document images | 🟢 | The [Page observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) selects a codec once and sees its error in the child. [Assembly tests](loader/src/fetch_tests.rs) cover cross-document isolation, rejected fonts and detach. The [decoder tests](decode/decoder/src/tests.rs) cover late binding and video provider selection. The [Document poll test](../browser/document_resources/src/loading_tests.rs) publishes PNG dimensions without an executor and reads pixels through the factory. |
 | Dispatcher → file URL loader | 🟢 | [Scheme tests](network/transport/tests/url_loader.rs) follow a rejected buffered read, a data URL and a rejected stream through one file service, then verify release. Default reads check byte limits and EOF. |
 | URL loader contract and default | 🟢 | The [supplied loader test](network/url_loader/src/stream.rs) covers cancellation, wake delivery, bounded chunks and one EOF. [Default loader tests](network/transport/tests/url_loader.rs) use the same contracts across schemes. |
 | Fetch contract and default | 🟢 | `loader_three_doors` keeps the default out of the document packages and loading engine. [Fetcher tests](fetch/fetcher/src/engine.rs) cover preload promotion, last-client withdrawal, retry and a reentrant POST during cancellation. |
