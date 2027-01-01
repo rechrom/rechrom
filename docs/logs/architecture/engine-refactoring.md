@@ -75,6 +75,45 @@ When departing from the default, briefly explain why the design fits,
 who controls the choice and how to verify it. If an intended replacement
 is still blocked, record that gap in the status table.
 
+### Prefer instance methods for engine behavior
+
+**Call the instance selected during assembly.** Give operations such as
+registration, dispatch, updates and teardown a receiver. Prefer `&self`
+for shared access and `&mut self` when the operation needs exclusive access.
+A stateless policy can still be a replaceable instance. Calling it through
+its interface lets the embedding choose the policy once and keeps that
+choice in effect during retries and nested calls.
+
+Show the receiver in design sketches, status tables and code examples.
+For example, this sketch gives a Page one event engine and opens a fresh
+registration scope on that instance for each document.
+
+```rust,ignore
+let events = DocumentEventEngine::new(dispatcher);
+
+// On each document attachment
+let registration = events.RegisterDefaultActions(|registry| {
+    document.RegisterDefaultActions(registry);
+    if let Some(input) = interaction {
+        input.RegisterDefaultActions(registry);
+    }
+});
+```
+
+Here `events` owns the registration process. The document and the optional
+interaction engine contribute their own defaults. A second Page can use a
+different dispatcher, and a navigation can replace the document while
+keeping the same event engine. In Rust, `Type::method` can also name an
+instance method. Writing `events.RegisterDefaultActions(...)` makes the
+owner visible at the call site.
+
+Use associated functions for constructors such as `Engine::new(...)` and
+factories that have no existing receiver. Pure calculations independent of
+the selected implementation can stay private helpers. During review, swap
+in a different child and follow a real call through the stored instance.
+Check that a static call, global lookup or newly built default cannot bypass
+that choice.
+
 ### Trace three levels of renderer assembly
 
 The [browser display](../../../crates/browser/browser/src/display_engines.rs)
@@ -946,6 +985,8 @@ Draw the nested I…Engine tree. Map each slot to its default implementation,
 assembly site, directory, crate, modules and resident state.
 Send the full traffic-light table before editing. Pick a concrete coupling.
 Prefer bottom-up injection via one new(...) per base with replaceable children.
+Prefer instance methods for engine behavior. Show the selected receiver
+in examples and status tables, including registration and teardown.
 Explain exceptions in terms of ownership, lifetime and caller choice.
 Trace calls through stored interfaces and identify narrow feedback paths.
 Keep sibling coordination, failure handling and teardown with the local base.
