@@ -228,9 +228,10 @@ type UpdateMap<K, V> = HashMap<K, V, std::hash::RandomState, MemoryAllocator>;
 /// Read-only computed counter maps for generated content. A document
 /// retains only the definitions, never the resolver or its active sheets.
 pub trait ICounterStyleResolver {
+    /// Begin at the declaring stylesheet's scope and search its ancestors.
     fn FindCounterStyle(
         &self,
-        element: crate::LiveNode<'_>,
+        root: crate::LiveNode<'_>,
         name: &foundation::AtomicString,
     ) -> Option<foundation::Persistent<layout_style::style::counter_style::CounterStyle>>;
 }

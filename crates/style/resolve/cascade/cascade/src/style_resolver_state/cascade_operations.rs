@@ -2304,13 +2304,36 @@ impl<'a> StyleResolverState<'a> {
             }
         }
     }
+    // core/css/resolver/style_cascade.cc:991-998,3110-3128. Populate
+    // after substitution, with the winning declaration's tree order. The
+    // same sheet can be adopted in multiple shadow roots.
     pub(crate) fn EnsureScopedValue(
         &self,
+        property: CSSPropertyID,
         value: ValueRef,
-        scope: Option<&dyn TreeScope>,
+        root: Option<usize>,
     ) -> ValueRef {
-        value
+        if value.IsScopedValue() || !matches!(
+            property, CSSPropertyID::kContent | CSSPropertyID::kListStyleType
+        ) {
+            return value;
+        }
+        // longhands_custom.cc:6677-6695. Built-in names such as decimal
+        // cannot refer to an author definition in any tree.
+        if let CSSValuePayload::kCustomIdentClass(ident) = value.Payload() {
+            if !layout_style::style::counter_style::CounterStyle::IsOverridableName(&ident.name) {
+                return value;
+            }
+        }
+        self.SetHasTreeScopedReference();
+        let tree = self.document.and_then(|document| document.StyleTreeScope(root?));
+        value.EnsureScopedValue(tree.as_deref())
     }
+
+    pub(crate) fn InlineTreeScopeRoot(&self) -> Option<usize> {
+        Some(self.document?.TreeScopeRoot(self.GetElement().element?))
+    }
+
     pub(crate) fn NewUnsetValue(&self) -> ValueRef {
         self.unset()
     }

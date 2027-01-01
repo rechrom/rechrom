@@ -141,8 +141,9 @@ selects active rules, including media conditions and cascade layers.
 The resolver's [CounterStyleMap](../../../crates/style/resolve/resolver/src/style_resolver/match_rules/counter_style_map.rs)
 belongs to one active author collection. It admits definitions with valid
 symbols and compares layer order before replacing an earlier definition.
-A direct declaration looks in the element's tree scope and then ancestor
-scopes. Inheritance retains the parent's binding. The map roots the selected
+A direct declaration looks in the [declaring tree](layout-document-counters.md#which-tree-defines-the-style)
+and then its ancestor scopes. Inheritance retains the parent's binding.
+The map roots the selected
 `CounterStyle` and `ListStyleTypeData` traces the same value. Overridable
 names stay out of the matched properties cache.
 
@@ -174,8 +175,8 @@ handles string and identifier symbols for cyclic, fixed, symbolic, numeric,
 alphabetic and additive numbering. Padding counts grapheme clusters.
 [Page margin counters](layout-page-counters.md#author-counter-styles)
 and [document pseudo-elements](layout-document-counters.md) use the same
-computed maps and omit marker affixes. References originating in a different
-scope through `::part` or `::slotted` still need work.
+computed maps and omit marker affixes. Markers retain their declaration's
+tree even when the item belongs to a different tree.
 
 The relevant Blink sources are `core/css/parser/at_rule_counter_style_descriptor_parser.cc`
 lines 19–357, `core/css/counter_style_map.cc` lines 70–195 and 254–348,

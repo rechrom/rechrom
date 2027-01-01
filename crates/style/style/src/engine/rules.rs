@@ -293,16 +293,20 @@ impl DocumentStyleEngine {
                     None,
                 ),
             };
-            let defer_author_until_after_slotted = pseudo.is_some_and(|kind| {
-                kind.Id()
-                    == layout_style::style::computed_style_constants::PseudoId::kPseudoIdPlaceholder
-            });
+            // style_resolver.cc:1043-1048. Generated pseudo-elements use
+            // the same host, slot, element and part scopes as their origin.
+            // ::placeholder is a retained UA element, matched as such.
+            let placeholder = pseudo_request.id == PseudoId::kPseudoIdPlaceholder;
             // One pass over the active sheets sorts each applicable RuleSet
             // into its origin's input list (UA, user, author), in active-sheet
             // order, as the ScopedStyleResolver / CSSDefaultStyleSheets lists
             // StyleResolver::MatchUARules / MatchUserRules / MatchAuthorRules
             // iterate already are.
             for (sheet_index, &(sheet, origin)) in sheets.iter().enumerate() {
+                if origin == CascadeOrigin::kAuthor && !placeholder {
+                    // The scoped passes below read the author's sheets.
+                    continue;
+                }
                 if serialization_scope.is_some_and(|scope| !scope.Includes(origin)) {
                     continue;
                 }
@@ -352,25 +356,10 @@ impl DocumentStyleEngine {
                     ),
                 });
             }
-            for origin in [
-                CascadeOrigin::kUserAgent,
-                CascadeOrigin::kUser,
-                CascadeOrigin::kAuthor,
-            ] {
+            for origin in [CascadeOrigin::kUserAgent, CascadeOrigin::kUser] {
                 if (origin == CascadeOrigin::kUser && !for_serialization)
                     || serialization_scope.is_some_and(|scope| !scope.Includes(origin))
                 {
-                    continue;
-                }
-                if origin == CascadeOrigin::kAuthor
-                    && (pseudo.is_none() || defer_author_until_after_slotted)
-                {
-                    // Element author rules are scheduled with the shadow
-                    // special buckets below. For ordinary elements this lets
-                    // :host::part share the same transfer batch. For a
-                    // retained ::placeholder implementation element, Blink
-                    // matches slotted scopes first and the originating host's
-                    // outer author scope second (style_resolver.cc:1043-1048).
                     continue;
                 }
                 let inputs = &origin_inputs[CollectRulesOriginSlot(origin)
@@ -393,21 +382,18 @@ impl DocumentStyleEngine {
                     &mut self.translated_rule_shadow_stats,
                     sheets,
                     inputs.len(),
-                    (origin == CascadeOrigin::kAuthor).then(|| document.TreeScopeRoot(index)),
+                    None,
                     collection,
                     &mut direct_rules,
                     &mut serialization_declarations,
                 );
             }
 
-            let shadow_matching_index = if pseudo.is_none() {
-                Some(index)
-            } else if pseudo.is_some_and(|kind| {
-                kind.Id() == layout_style::style::computed_style_constants::PseudoId::kPseudoIdPlaceholder
-            }) {
-                document.UAShadowPseudoElement(index, "-webkit-input-placeholder")
+            let element_request = matching::element_rule_collector::StyleRequest::Element();
+            let (shadow_matching_index, shadow_request) = if placeholder {
+                (document.UAShadowPseudoElement(index, "-webkit-input-placeholder"), &element_request)
             } else {
-                None
+                (Some(index), &pseudo_request)
             };
             if let Some(shadow_matching_index) = shadow_matching_index.filter(|_| {
                 serialization_scope.is_none_or(|scope| scope.Includes(CascadeOrigin::kAuthor))
@@ -416,7 +402,7 @@ impl DocumentStyleEngine {
                 // retained across every OwnerShadowHost boundary. Each host's
                 // exportparts map is applied before entering the next outer
                 // TreeScope; absent maps terminate exposure.
-                let part_rule_scopes = pseudo.is_none().then(|| {
+                let part_rule_scopes = (!placeholder).then(|| {
                     matching::element_rule_collector::PartRuleScopes(document, index)
                 });
                 let current_part_names = part_rule_scopes
@@ -476,6 +462,7 @@ impl DocumentStyleEngine {
                             &mut self.selectors.borrow_mut(),
                             scope_root,
                             &pass,
+                            shadow_request,
                             Some(&container_runtime),
                             &mut cascade_result,
                             for_serialization,
@@ -492,12 +479,12 @@ impl DocumentStyleEngine {
                         }),
                         collection,
                         &mut direct_rules,
-                    &mut serialization_declarations,
+                        &mut serialization_declarations,
                     );
                 };
 
                 // cpp: style_resolver.cc:715-802,862-879,929-1031.
-                if pseudo.is_none() {
+                if !placeholder {
                     if let Some(shadow_root) = document.ShadowRoot(index) {
                         collect_scope(
                             shadow_root,
@@ -527,7 +514,7 @@ impl DocumentStyleEngine {
                     );
                 }
 
-                if pseudo.is_none() {
+                if !placeholder {
                     let element_scope = document
                         .TreeScopeRoot(document.CorrespondingSVGElement(index).unwrap_or(index));
                     collect_scope(
@@ -548,7 +535,7 @@ impl DocumentStyleEngine {
                     }
                 }
 
-                if defer_author_until_after_slotted {
+                if placeholder {
                     let inputs = &origin_inputs[CollectRulesOriginSlot(CascadeOrigin::kAuthor)
                         .expect("author origin has an input list")];
                     let collection =

@@ -160,7 +160,11 @@ impl StyleRecalcContext {
 /// A TreeScope as MatchResult records it: the scope's root node index.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeScope(pub usize);
-impl MatchTreeScope for TreeScope {}
+impl MatchTreeScope for TreeScope {
+    fn RootNode(&self) -> Option<usize> {
+        Some(self.0)
+    }
+}
 
 // cpp: scoped_style_resolver.h:60-160. The ScopedStyleResolver state the
 // collector reads for the TreeScope whose RuleSets it matches: the cascade
@@ -1886,6 +1890,7 @@ pub fn CollectShadowRuleMatchesInto(
     selectors: &mut SelectorDocumentState,
     scope_root: usize,
     pass: &ShadowRulePass,
+    pseudo: &StyleRequest,
     container_runtime: Option<&ContainerQueryEvaluator<'_>>,
     cascade_result: &mut MatchResult,
     for_serialization: bool,
@@ -1904,10 +1909,13 @@ pub fn CollectShadowRuleMatchesInto(
     let scoped_resolver = &prepared.resolver;
     let session = selectors.BindDocument(document);
     let context = ElementResolveContext::ForElement(element_index);
-    let recalc = StyleRecalcContext::ForElement(
+    let recalc = StyleRecalcContext::ForStyleRequest(
         document,
         element_index,
-        container_runtime.and_then(|runtime| runtime.NearestSizeContainer(element_index)),
+        pseudo.id,
+        container_runtime.and_then(|runtime| {
+            runtime.NearestSizeContainerForStyleRequest(element_index, pseudo.id)
+        }),
     );
     let first_result = cascade_result.GetMatchedProperties().len();
     let selector_filter = session.SelectorFilterForElement(context.Element());
@@ -1930,6 +1938,7 @@ pub fn CollectShadowRuleMatchesInto(
         collector.SetMode(SelectorCheckerMode::kCollectingStyleRules);
         collector.SetSuppressVisited(true);
     }
+    collector.SetPseudoElementStyleRequest(pseudo);
     // StyleResolver::MatchElementScopeRules selects the corresponding source
     // RuleSets but begins the transfer/matching scope on the instance itself.
     // Conflating these scopes silently drops SVG use rules in conservative recalc.

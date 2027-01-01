@@ -1016,7 +1016,9 @@ impl<'a, 's> StyleCascade<'a, 's> {
             &mut origin,
             resolver,
         );
-        let value = self.state_.EnsureScopedValue(value, scope.as_deref());
+        let value = self.state_.EnsureScopedValue(
+            property.PropertyID(), value, scope.and_then(|tree| tree.RootNode()),
+        );
         let resolved = started.map(|_| std::time::Instant::now());
         self.state_
             .ApplyPhysicalProperty(name, property, self.state_, &value);
@@ -1345,7 +1347,9 @@ impl<'a, 's> StyleCascade<'a, 's> {
             return value;
         }
         let anchor_scope = b.EnterAnchorScope(property.PropertyID(), self.state_);
-        let scoped = b.EnsureScopedValue(value, scope.as_deref());
+        let scoped = b.EnsureScopedValue(
+            property.PropertyID(), value, scope.and_then(|tree| tree.RootNode()),
+        );
         let invalid = b.MathHasInvalidAnchorFunctions(&scoped, self.state_);
         b.LeaveAnchorScope(anchor_scope);
         if invalid {

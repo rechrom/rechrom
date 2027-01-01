@@ -54,7 +54,13 @@ pub use style_sheets::style_rule::MixinParameterBindings;
 
 // Kept: Blink TreeScope is the base of Document and ShadowRoot; MatchResult
 // keeps each author scope by identity.
-pub trait TreeScope {}
+pub trait TreeScope {
+    // Author rules carry their root in the current document arena.
+    // Ownerless declarations use the document scope.
+    fn RootNode(&self) -> Option<usize> {
+        None
+    }
+}
 
 // Property storage lives in style_model while this object-safe matching view
 // belongs to matching. Keeping the adapter here preserves one-way package

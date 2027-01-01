@@ -522,8 +522,7 @@ impl CSSValueCustomHash for CSSContentDistributionValue {
     }
 }
 // cpp: css_custom_ident_value.h:21-78; .cc:20-30,85-106,118-126.
-// Parsing constructs literal names/property IDs. TreeScope/ident() bindings are
-// unavailable in this dispatch and are explicit collaborators, never fabricated.
+// Parsing constructs literal names or property IDs. Cascade binds names.
 mod grid_values;
 pub use crate::css_border_image_slice_value::{CSSBorderImageSliceValue, CSSQuadValue};
 pub use grid_values::CSSGridTemplateAreasValue;
@@ -567,9 +566,16 @@ impl CSSValueRandom for CSSCustomIdentValue {
         false
     }
 }
+// core/css/css_custom_ident_value.cc:108-115
 impl CSSValueTreeScope for CSSCustomIdentValue {
-    fn PopulateWithTreeScope<'a>(&'a self, _: Option<&'a ()>) -> &'a Value {
-        panic!("CSSCustomIdentValue::PopulateWithTreeScope requires application TreeScope binding")
+    fn PopulateWithTreeScope(&self, scope: Option<&TreeScope>) -> ValueRef {
+        Value::Shared(CSSValuePayload::kCustomIdentClass(Self {
+            name: self.name.clone(),
+            property: self.property,
+            tree_scope: foundation::WeakMember::from_ptr(
+                scope.map_or(std::ptr::null_mut(), |root| root.Get()),
+            ),
+        }))
     }
 }
 pub fn custom_ident(name: &String, property: CSSPropertyID) -> ValueRef {
@@ -598,8 +604,6 @@ pub fn scoped_custom_ident(name: &style_values::ScopedCSSName) -> ValueRef {
     ))
 }
 // cpp: css_counter_content_value.h:42-119; .cc:14-70.
-// The document-root production path has no bound TreeScope. Keep the names
-// typed and the scope-population dependency visible until that service exists.
 pub struct CSSCounterContentValue {
     pub identifier: ValueRef,
     pub list_style: ValueRef,
@@ -638,11 +642,14 @@ impl CSSValueRandom for CSSCounterContentValue {
         self.identifier.HasRandomFunctions() || self.list_style.HasRandomFunctions()
     }
 }
+// core/css/css_counter_content_value.cc:41-50
 impl CSSValueTreeScope for CSSCounterContentValue {
-    fn PopulateWithTreeScope<'a>(&'a self, _: Option<&'a ()>) -> &'a Value {
-        panic!(
-            "CSSCounterContentValue::PopulateWithTreeScope requires application TreeScope binding"
-        )
+    fn PopulateWithTreeScope(&self, scope: Option<&TreeScope>) -> ValueRef {
+        Value::Shared(CSSValuePayload::kCounterContentClass(Self {
+            identifier: self.identifier.EnsureScopedValue(scope),
+            list_style: self.list_style.EnsureScopedValue(scope),
+            separator: self.separator.clone(),
+        }))
     }
 }
 pub fn counter_content(
@@ -1396,7 +1403,7 @@ impl CSSValueRandom for CSSTriggerAttachmentValue {
     }
 }
 impl CSSValueTreeScope for CSSTriggerAttachmentValue {
-    fn PopulateWithTreeScope<'a>(&'a self, _: Option<&'a ()>) -> &'a Value {
+    fn PopulateWithTreeScope(&self, _: Option<&TreeScope>) -> ValueRef {
         panic!(
             "CSSTriggerAttachmentValue::PopulateWithTreeScope requires application TreeScope binding"
         )
@@ -1947,7 +1954,7 @@ impl UnavailableCSSValue {
     }
 }
 impl CSSValueTreeScope for UnavailableCSSValue {
-    fn PopulateWithTreeScope<'a>(&'a self, _: Option<&'a ()>) -> &'a Value {
+    fn PopulateWithTreeScope(&self, _: Option<&TreeScope>) -> ValueRef {
         match *self {}
     }
 }
@@ -2124,7 +2131,6 @@ pub enum ListSeparator {
 pub struct CSSValueList {
     pub values: Vec<ValueRef, MemoryAllocator>,
     pub separator: ListSeparator,
-    scoped: std::cell::OnceCell<Box<Value>>,
 }
 impl CSSValueList {
     pub fn new(values: Vec<ValueRef>, separator: ListSeparator) -> Self {
@@ -2134,14 +2140,12 @@ impl CSSValueList {
         Self {
             values: owner.adopt_vec(values),
             separator,
-            scoped: std::cell::OnceCell::new(),
         }
     }
     /// Keep the backing array and its allocator when editing a copied list.
-    pub fn IntoValue(mut self) -> ValueRef {
+    pub fn IntoValue(self) -> ValueRef {
         let owner = self.values.allocator().clone();
         let needs_scope = self.values.iter().any(|v| v.State().NeedsTreeScopePopulation());
-        self.scoped = OnceCell::new();
         let mut value = Value::new(CSSValuePayload::kValueListClass(self));
         value.StateMut().SetNeedsTreeScopePopulation(needs_scope);
         Rc::new_in(value, owner)
@@ -2151,7 +2155,6 @@ impl CSSValueList {
         Self {
             values: self.values.clone(),
             separator: self.separator,
-            scoped: OnceCell::new(),
         }
     }
     pub fn HasValue(&self, value: &Value) -> bool {
@@ -2322,25 +2325,13 @@ impl CSSValueUrl for CSSValueList {
         }
     }
 }
+// core/css/css_value_list.cc:128-154. Preserve list separators and
+// share all children that already have their final scope.
 impl CSSValueTreeScope for CSSValueList {
-    // cpp: css_value_list.cc:128-154 PopulateWithTreeScope. Production lists contain
-    // only literals, identifiers, font families, and nested lists with no
-    // scope-dependent payload. A Box retains the source GC result's lifetime;
-    // no raw self-pointer is required to return the allocated base value.
-    fn PopulateWithTreeScope<'a>(&'a self, _: Option<&'a ()>) -> &'a Value {
-        assert!(
-            self.values
-                .iter()
-                .all(|value| !value.State().NeedsTreeScopePopulation()),
-            "CSSValueList::PopulateWithTreeScope requires application TreeScope binding for custom identifiers"
-        );
-        self.scoped.get_or_init(|| {
-            Box::new(Value::new(CSSValuePayload::kValueListClass(CSSValueList {
-                values: self.values.clone(),
-                separator: self.separator,
-                scoped: std::cell::OnceCell::new(),
-            })))
-        })
+    fn PopulateWithTreeScope(&self, scope: Option<&TreeScope>) -> ValueRef {
+        let mut result = Self::new_in(Vec::new(), self.separator, self.values.allocator());
+        result.values.extend(self.values.iter().map(|item| item.EnsureScopedValue(scope)));
+        result.IntoValue()
     }
 }
 // cpp: css_function_value.h:14-40; css_function_value.cc:14-21.

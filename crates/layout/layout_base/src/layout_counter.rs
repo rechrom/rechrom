@@ -116,7 +116,7 @@ impl LayoutCounter {
     }
 
     pub fn UpdateCounter(&mut self, values: Vector<i32>) {
-        self.SetCounterText(values, CounterStyleForPage);
+        self.SetCounterText(values, |name, _| CounterStyleForPage(name));
     }
 
     // core/layout/layout_counter.cc:99-112. Document content and page
@@ -124,13 +124,17 @@ impl LayoutCounter {
     pub(crate) fn SetCounterText(
         &mut self,
         values: Vector<i32>,
-        lookup: impl FnOnce(&AtomicString) -> Option<foundation::Persistent<CounterStyle>>,
+        lookup: impl FnOnce(
+            &AtomicString,
+            Option<&style_values::TreeScope>,
+        ) -> Option<foundation::Persistent<CounterStyle>>,
     ) -> bool {
         self.CheckIsNotDestroyed();
         let data = unsafe { &*self.counter_.Get() };
-        let text = data.ResolveCounterStyle(lookup, |style| {
-            Self::GenerateCounterText(values, style, data.Separator())
-        });
+        let text = data.ResolveCounterStyle(
+            |name| lookup(name, unsafe { data.GetTreeScope().as_ref() }),
+            |style| Self::GenerateCounterText(values, style, data.Separator()),
+        );
         let changed = self.text_.TransformedText() != &text;
         self.text_.SetTextIfNeeded(text);
         changed

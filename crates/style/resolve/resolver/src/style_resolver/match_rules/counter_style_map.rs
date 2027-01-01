@@ -171,12 +171,11 @@ struct CounterStyleMaps(HashMap<usize, Rc<CounterStyleMap>>);
 impl dom::style_state::ICounterStyleResolver for CounterStyleMaps {
     fn FindCounterStyle(
         &self,
-        element: dom::LiveNode<'_>,
+        root: dom::LiveNode<'_>,
         name: &AtomicString,
     ) -> Option<Persistent<CounterStyle>> {
-        let document = element.GetDocument();
-        let origin = document.UltimateOriginatingElement(element.Index());
-        let mut scope = document.TreeScopeRoot(origin);
+        let document = root.GetDocument();
+        let mut scope = root.Index();
         loop {
             if let Some(map) = self.0.get(&scope) {
                 return map.Find(name).cloned();
@@ -229,12 +228,6 @@ fn CounterStylesForScope(
 }
 
 impl StyleResolver<'_, '_> {
-    fn CounterStylesFor(&self, element: usize) -> Option<Rc<CounterStyleMap>> {
-        CounterStylesForScope(self.document, self.TreeScopeOf(element), |scope| {
-            self.ScopedRuleCollectionFor(scope)
-        })
-    }
-
     pub(in crate::style_resolver) fn ResolveCounterStyle(&self, state: &mut StyleResolverState) {
         let pointer = state.builder.ListStyleType().Get();
         let Some(kind) = (unsafe { pointer.as_ref() }) else {
@@ -248,7 +241,12 @@ impl StyleResolver<'_, '_> {
         {
             return;
         }
-        let scope = self.CounterStylesFor(state.element);
+        // core/style/list_style_type_data.cc:80-99. ::part can name
+        // the outer tree and ::slotted the slot's tree.
+        let scope = self.document.StyleTreeScopeRoot(unsafe { kind.GetTreeScope().as_ref() })
+            .and_then(|root| CounterStylesForScope(self.document, root, |scope| {
+                self.ScopedRuleCollectionFor(scope)
+            }));
         let binding = scope
             .as_ref()
             .and_then(|map| map.Find(kind.GetCounterStyleName()));

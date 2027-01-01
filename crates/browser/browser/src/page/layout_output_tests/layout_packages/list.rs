@@ -382,3 +382,54 @@ fn generated_counters_follow_siblings_containment_and_the_active_style_map() {
         }
     });
 }
+
+#[test]
+fn generated_counters_start_in_the_declaring_tree_after_collection() {
+    use dom::persistent_document::{DOMNamespace, DOMShadowRootMode};
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = context
+            .assemble_page(constraints(), None, None, layout_engines())
+            .unwrap();
+        page.ParseDocumentSource(r#"<!doctype html>
+            <style>
+              @counter-style Key {system:cyclic;symbols:A B}
+              body {counter-reset:x 1}
+              x-host::part(label)::before {content:counter(x,Key)}
+            </style>
+            <body id=body><x-host id=host><div></div></x-host>
+            <div id=label part=label></div>"#).unwrap();
+        {
+            let host = id(&page.state, "host");
+            let label = id(&page.state, "label");
+            let main = page.MainDocument();
+            let mut owner = main.engines.document.borrow_mut();
+            let document = owner.GetDocumentMut();
+            let shadow = document.AttachShadowRoot(
+                document.FindNodeById(host).unwrap(), DOMShadowRootMode::kOpen,
+            );
+            let style = document.CreateElementDefault(DOMNamespace::kHTML, "style".into());
+            let rules = document.CreateText(
+                "@counter-style Key {system:cyclic;symbols:X Y}
+                 slot::slotted(div)::after {content:counters(x,'.',Key)}".into(),
+            );
+            document.AppendChild(style, rules);
+            document.AppendChild(shadow, style);
+            document.AppendChild(shadow, document.FindNodeById(label).unwrap());
+            let slot = document.CreateElementDefault(DOMNamespace::kHTML, "slot".into());
+            document.AppendChild(shadow, slot);
+        }
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(generated_counter_text(&page), "AX");
+        foundation::CollectLayoutHeapForTesting();
+        page.ApplyDOMMutation(DOMMutation {
+            mutation_type: DOMMutationType::kSetAttribute,
+            target_node_id: id(&page.state, "body"),
+            name: "style".into(),
+            value: "counter-reset:x 2".into(),
+            ..Default::default()
+        }).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(generated_counter_text(&page), "BY");
+    });
+}

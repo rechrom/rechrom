@@ -1,5 +1,5 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! css_scoped_keyword_value.h:26-58 / .cc:12-33, document-root domain.
+//! css_scoped_keyword_value.h:26-58 / .cc:12-33.
 use crate::css_value::ValueRef;
 use super::Value;
 use crate::css_value::{CSSValuePayload, CSSValueSubclass, CSSValueTreeScope};
@@ -23,8 +23,6 @@ impl CSSScopedKeywordValue {
         assert!(self.populated);
         self.tree_scope
     }
-    // The production owner supports the existing null document-root domain.
-    // It has no non-null shadow TreeScope binding; no owner is manufactured.
     pub fn PopulateForDocumentRoot(&self) -> Self {
         assert!(!self.populated);
         Self {
@@ -45,15 +43,13 @@ impl CSSValueSubclass for CSSScopedKeywordValue {
     }
 }
 impl CSSValueTreeScope for CSSScopedKeywordValue {
-    fn PopulateWithTreeScope<'a>(&'a self, scope: Option<&'a ()>) -> &'a Value {
-        assert!(
-            scope.is_none(),
-            "non-null TreeScope requires a real application owner binding"
-        );
-        let value = Value::new(CSSValuePayload::kScopedKeywordClass(
-            self.PopulateForDocumentRoot(),
-        ));
-        Box::leak(Box::new(value))
+    fn PopulateWithTreeScope(&self, scope: Option<&crate::css_value::TreeScope>) -> ValueRef {
+        debug_assert!(!self.populated);
+        Value::Shared(CSSValuePayload::kScopedKeywordClass(Self {
+            value_id: self.value_id,
+            tree_scope: scope.map_or(std::ptr::null(), |root| root.Get()),
+            populated: true,
+        }))
     }
 }
 pub fn scoped_keyword(id: CSSValueID) -> ValueRef {

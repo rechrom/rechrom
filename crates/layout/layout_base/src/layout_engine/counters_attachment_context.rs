@@ -77,20 +77,23 @@ fn AllowsCounters(style: &ComputedStyle) -> bool {
 }
 
 impl<'a> CountersAttachmentContext<'a> {
-    // StyleEngine::UpdateCounters. Traverse in layout-tree-builder order,
-    // including pseudo-elements. Keep the walk off the native call stack.
-    pub(super) fn Update(root: LiveNode<'a>, lists: Option<&'a dyn IListLayoutEngine>) -> bool {
-        let mut context = Self {
+    pub(super) fn new(lists: Option<&'a dyn IListLayoutEngine>) -> Self {
+        Self {
             stacks: HashMap::new(),
             list_item: AtomicString::from_str("list-item"),
             lists,
-        };
+        }
+    }
+
+    // StyleEngine::UpdateCounters. One attachment context belongs to one
+    // document walk. Consume it so no borrowed node can enter a later walk.
+    pub(super) fn Update(mut self, root: LiveNode<'a>) -> bool {
         let mut changed = false;
         let mut pending = vec![(root, None)];
         while let Some((element, leaving)) = pending.pop() {
             let object = LayoutObjectFromNode(element);
             if let Some(implicit) = leaving {
-                context.LeaveObject(element, unsafe { &*object }.StyleRef(), implicit);
+                self.LeaveObject(element, unsafe { &*object }.StyleRef(), implicit);
                 continue;
             }
             if element != root {
@@ -102,7 +105,7 @@ impl<'a> CountersAttachmentContext<'a> {
                 continue;
             }
             if let Some(owner) = unsafe { object.as_ref() } {
-                let implicit = context.EnterObject(element, owner);
+                let implicit = self.EnterObject(element, owner);
                 pending.push((element, Some(implicit)));
             }
             if element.IsPseudoElement()
@@ -118,7 +121,7 @@ impl<'a> CountersAttachmentContext<'a> {
                     object
                 };
                 if let Some(owner) = unsafe { owner.as_ref() } {
-                    changed |= context.UpdateLayoutCounters(element, owner);
+                    changed |= self.UpdateLayoutCounters(element, owner);
                 }
             }
             if let Some(child) = element.LayoutTreeBuilderFirstChild() {
@@ -141,13 +144,11 @@ impl<'a> CountersAttachmentContext<'a> {
                         counter.Identifier(),
                         counter.Separator().IsNull(),
                     );
-                    changed |= counter.SetCounterText(values, |name| {
-                        element
-                            .GetDocument()
-                            .StyleState()
-                            .counter_styles
-                            .as_ref()?
-                            .FindCounterStyle(element, name)
+                    changed |= counter.SetCounterText(values, |name, scope| {
+                        let document = element.GetDocument();
+                        let styles = document.StyleState().counter_styles.as_ref()?;
+                        let root = document.StyleTreeScopeRoot(scope)?;
+                        styles.FindCounterStyle(document.LiveNodeAt(root), name)
                     });
                 }
             }

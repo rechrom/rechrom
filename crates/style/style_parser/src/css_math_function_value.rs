@@ -1,10 +1,9 @@
 use crate::{
-    css_value::CSSValueTreeScope,
-    css_values::Value,
+    css_value::{CSSValueTreeScope, TreeScope, ValueRef},
 };
 pub use layout_style::css::css_math_function_value::*;
 impl CSSValueTreeScope for CSSMathFunctionValue {
-    fn PopulateWithTreeScope<'a>(&'a self, _: Option<&'a ()>) -> &'a Value {
+    fn PopulateWithTreeScope(&self, _: Option<&TreeScope>) -> ValueRef {
         unreachable!("basic math expressions are already scoped")
     }
 }

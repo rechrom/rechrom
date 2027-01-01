@@ -1572,6 +1572,10 @@ struct NodeCloneOriginal {
     value_dirty: bool,
     value_state: Option<foundation::NullableUTF16String>,
 }
+// A shadow root has one CSS TreeScope identity, allocated on its first
+// scoped reference. A document with no such references uses one null slot.
+type StyleTreeScopes = RefCell<TrustedIdMap<u64, Rc<Persistent<style_values::TreeScope>>>>;
+
 pub struct PersistentDocument {
     document_url: String,
     is_for_markup_sanitization: bool,
@@ -1877,6 +1881,7 @@ pub struct PersistentDocument {
     // needs a document-wide rediscovery to find them.
     style_image_reference_revision: u64,
     style_state: crate::style_state::StyleState,
+    style_tree_scopes: std::cell::OnceCell<Box<StyleTreeScopes>>,
     control_checked_state: TrustedIdentityHashMap<u64, bool>,
     radio_groups: HashMap<(DOMRadioGroupScope, String), radio_button_group_scope::RadioButtonGroup>,
     radio_memberships: TrustedIdMap<usize, (DOMRadioGroupScope, String)>,
@@ -2180,6 +2185,7 @@ impl PersistentDocument {
             style_image_consumers: HashMap::new(),
             style_image_reference_revision: 0,
             style_state: crate::style_state::StyleState::new_in(allocator.child("StyleUpdates")),
+            style_tree_scopes: Default::default(),
             control_checked_state: Default::default(),
             radio_groups: HashMap::new(),
             radio_memberships: Default::default(),
@@ -5924,6 +5930,34 @@ impl PersistentDocument {
     // retained Node owner and survives ordinary removal from the parent tree.
     pub fn TreeScopeRoot(&self, node: usize) -> usize {
         self.arena[node].tree_scope_root
+    }
+
+    // core/dom/tree_scope.h, TreeScope::RootNode. The document scope
+    // uses the existing null CSS binding. Keep each shadow identity rooted
+    // for weak references in ListStyleTypeData and scoped identifiers.
+    pub fn StyleTreeScope(
+        &self,
+        root: usize,
+    ) -> Option<Rc<Persistent<style_values::TreeScope>>> {
+        if root == self.Root() {
+            return None;
+        }
+        debug_assert_eq!(self.TreeScopeRoot(root), root);
+        let node_id = self.Node(root).Id();
+        let scopes = self.style_tree_scopes.get_or_init(Default::default);
+        let mut scopes = scopes.borrow_mut();
+        let identity = scopes.entry(node_id).or_insert_with(|| {
+            Rc::new(Persistent::from_ptr(foundation::MakeGarbageCollected(style_values::TreeScope {
+                arena_id: self.ArenaId(),
+                node_id,
+            })))
+        });
+        Some(identity.clone())
+    }
+
+    pub fn StyleTreeScopeRoot(&self, scope: Option<&style_values::TreeScope>) -> Option<usize> {
+        let Some(scope) = scope else { return Some(self.Root()) };
+        crate::Node { arena_id: scope.arena_id, node_id: scope.node_id }.Index(self)
     }
 
     /// The current ordinary-tree root is distinct from retained TreeScope.

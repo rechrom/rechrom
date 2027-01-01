@@ -3,9 +3,16 @@ use std::hash::{Hash, Hasher};
 use foundation::{AddIntToHash, AtomicString, HashInt64, HeapVector, Member, Traceable, ValuesEquivalent, Visitor, WeakMember};
 
 // cpp: foundation/style_values/style/scoped_css_name.h:21
-// This source tree only forward-declares TreeScope. The DOM object stays at
-// the external boundary; no local implementation or behavior is invented.
-pub enum TreeScope {}
+// TreeScope::RootNode() identity, qualified by its document arena.
+// A CSS reference does not own the DOM arena or borrow a movable node.
+pub struct TreeScope {
+    pub arena_id: u64,
+    pub node_id: u64,
+}
+
+impl Traceable for TreeScope {
+    fn Trace(&self, _: &mut Visitor<'_>) {}
+}
 
 // cpp: foundation/style_values/style/scoped_css_name.h:23-55
 pub struct ScopedCSSName {

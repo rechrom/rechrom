@@ -717,6 +717,11 @@ impl<'a> StyleResolverState<'a> {
     }
     pub fn SetHasTreeScopedReference(&self) {
         self.has_tree_scoped_reference_.set(true);
+        // The resolver receives this dependency from each cascade pass,
+        // including inline application, through its existing conversion flags.
+        self.AddLengthConversionFlags(
+            layout_style::css::css_to_length_conversion_data::Flag::kTreeScopedReference as u32,
+        );
     }
     pub fn HasTreeScopedReference(&self) -> bool {
         self.has_tree_scoped_reference_.get()

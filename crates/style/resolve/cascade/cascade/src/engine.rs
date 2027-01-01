@@ -189,6 +189,17 @@ impl InlineStyleContext<'_, '_> {
         } else {
             *logical
         };
+        // style_resolver.cc:1958-2095. An inline declaration always
+        // belongs to the subject's own tree.
+        let scoped;
+        let value = if value.IsScopedValue() {
+            value
+        } else {
+            scoped = state.EnsureScopedValue(
+                property.PropertyID(), value.clone(), state.InlineTreeScopeRoot(),
+            );
+            &scoped
+        };
         state.ApplyPhysicalProperty(
             &CSSPropertyName::new(property.PropertyID()),
             &property,

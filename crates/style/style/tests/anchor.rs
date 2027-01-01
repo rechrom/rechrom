@@ -85,7 +85,7 @@ fn anchor_names_scope_and_position_anchor_preserve_document_root_computed_style_
     );
     let populated = value.PopulateWithTreeScope(None);
     assert!(populated.IsScopedValue());
-    assert!(value != populated);
+    assert!(value != populated.as_ref());
     assert!(
         matches!(populated.Payload(),CSSValuePayload::kScopedKeywordClass(k) if k.GetPopulatedTreeScope().is_null())
     );
@@ -95,7 +95,7 @@ fn anchor_names_scope_and_position_anchor_preserve_document_root_computed_style_
         P::kAnchorScope,
         &mut b,
         None,
-        populated,
+        &populated,
         16.0,
         &MediaValuesCachedData::default(),
     )

@@ -178,12 +178,11 @@ pub trait CSSValueUrl {
 pub trait CSSValueListSubclass {
     fn AsValueList(&self) -> &crate::css_values::CSSValueList;
 }
-// Blink TreeScope. Translated scoped values already carry their scope, so
-// population receives no tree-scope object.
-pub type TreeScope = ();
-// Kept: the scoped-name subclasses (css_value.cc:696-717).
+// The caller lends a rooted TreeScope for one cascade. The populated
+// result is owned separately from the shared stylesheet declaration.
+pub type TreeScope = foundation::Persistent<style_values::TreeScope>;
 pub trait CSSValueTreeScope {
-    fn PopulateWithTreeScope<'a>(&'a self, scope: Option<&'a TreeScope>) -> &'a CSSValue;
+    fn PopulateWithTreeScope(&self, scope: Option<&TreeScope>) -> ValueRef;
 }
 
 // Like css_module_storage!, keep the concrete payload inline when any
@@ -1181,14 +1180,14 @@ impl CSSValue {
         }
     }
     // cpp: third_party/blink/renderer/core/css/css_value.h:259-264
-    pub fn EnsureScopedValue<'a>(&'a self, tree_scope: Option<&'a TreeScope>) -> &'a Self {
+    pub fn EnsureScopedValue(self: &ValueRef, tree_scope: Option<&TreeScope>) -> ValueRef {
         if !self.state_.NeedsTreeScopePopulation() {
-            return self;
+            return self.clone();
         }
         self.PopulateWithTreeScope(tree_scope)
     }
     // cpp: third_party/blink/renderer/core/css/css_value.cc:696-717
-    pub fn PopulateWithTreeScope<'a>(&'a self, scope: Option<&'a TreeScope>) -> &'a Self {
+    pub fn PopulateWithTreeScope(&self, scope: Option<&TreeScope>) -> ValueRef {
         match &self.payload_ {
             CSSValuePayload::kScopedKeywordClass(v) => v.PopulateWithTreeScope(scope),
             CSSValuePayload::kCounterContentClass(v) => v.PopulateWithTreeScope(scope),

@@ -20,9 +20,10 @@ impl LayoutEngine {
         let Some(root) = document.DocumentElement() else { return };
         let _heap = LayoutHeapScope::new();
         let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
-        if counters_attachment_context::CountersAttachmentContext::Update(
-            document.LiveNodeAt(root), self.registry_.objects.list.as_deref(),
-        ) {
+        let counters = counters_attachment_context::CountersAttachmentContext::new(
+            self.registry_.objects.list.as_deref(),
+        );
+        if counters.Update(document.LiveNodeAt(root)) {
             // A local edit can change a later sibling's text and advance.
             // The previous subtree and font targets no longer bound the work.
             self.pending_subtree_layout_id_ = None;

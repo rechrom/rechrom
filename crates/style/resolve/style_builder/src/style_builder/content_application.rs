@@ -60,13 +60,14 @@ fn ApplyContent(
         } else {
             foundation::AtomicString::from_utf16(value.separator.Span16().unwrap_or_default())
         };
-        // Canonical null scope represents the production document-root path.
-        // Shadow TreeScope population remains an explicit CSSValue dependency.
+        // core/css/css_counter_content_value.h:51-58,77-80. Both names
+        // are scoped together, including for alternative content.
+        debug_assert_eq!(identifier.tree_scope.Get(), style.tree_scope.Get());
         Ok(CounterData::new(
             &identifier.name,
             &style.name,
             &separator,
-            std::ptr::null(),
+            identifier.tree_scope.Get(),
             std::ptr::null(),
         ))
     }
