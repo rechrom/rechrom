@@ -352,9 +352,9 @@ positioned descendants. Simplified layout retains the same heap edge.
 | Resolve lines and size tracks | `grid_tracks/src/{lines,names,ranges,sets,track_style,track_sizing,tracks}.rs` supplies shared line and sizing operations. |
 | Collect and align items | `grid_tracks/src/{item,items,alignment,baselines}.rs` owns per-item geometry, stable order, alignment and track baselines. |
 | Place a two-dimensional grid | `grid_layout/src/{algorithm,placement,positioned,builder,tree}.rs` retains the ordinary grid's placement, sizing tree and recursive calls. |
-| Size a single track axis | `grid_lanes_layout/src/sizing.rs` resolves the explicit grid, implicit start offset and candidate spans. Definite tracks need only the range boundaries of the virtual items. |
-| Measure grouped children | `grid_lanes_layout/src/groups.rs` owns groups and virtual items during track sizing. `grid_lanes_layout/src/contributions.rs` measures the original items and shares one set of contributions across all candidate positions of the group. |
-| Apply minimums | `grid_tracks/src/contributions.rs` supplies child measurement, intrinsic minimum and clamping rules for both algorithms. The callback sees the current track geometry. |
+| Size a single track axis | `grid_lanes_layout/src/sizing.rs` resolves the repeat count, builds the track sets and decides when to repeat row sizing. Definite tracks need only the range boundaries of the virtual items. |
+| Measure grouped children | `grid_lanes_layout/src/groups.rs` resolves the implicit start and groups the direct items and projected descendants. Each group owns one set of measurements from `grid_lanes_layout/src/contributions.rs` for all its candidate positions. |
+| Apply minimums | `grid_tracks/src/contributions.rs` supplies child measurement, intrinsic minimum and clamping rules for both algorithms. The callback receives the original item index, the borrowed item and current track geometry. |
 | Choose and place a span | `grid_lanes_layout/src/placement.rs` maintains an open end per track. `algorithm.rs` supplies child constraints and builds the fragment. `baselines.rs` uses each child's position in the stack for the first and last baselines of a column. |
 | Reuse skipped space | `grid_lanes_layout/src/openings.rs` intersects available intervals across a span. It checks the expanded line positions from `grid_tracks/src/tracks.rs` before moving an item. |
 | Align on the stacking axis | `grid_lanes_layout/src/alignment.rs` translates the stack and applies item alignment in the space that remains after placement. |
@@ -404,6 +404,22 @@ maximum running position and contributes nothing to the stack size.
 See `grid_lanes_running_positions.h:108-112` and
 `grid_lanes_running_positions.cc:324-359`.
 
+The pass borrows the direct collection so that measurements update the
+original block-size dependency flags. It stores each projected descendant
+beside its intrinsic and baseline margins, in the order supplied by Grid.
+Only direct spans count toward the auto-fit limit. A group can include
+both kinds of item. The group key combines the translated span and the
+baseline-sharing group. First occurrence determines group order.
+
+The shared algorithm in `grid/grid_track_sizing_algorithm.cc:801-1024`
+visits non-flexible spans in increasing size, then the flexible spans.
+Rechrom stably sorts the original indices. Both those visits and the
+flexible expansion in lines 1113-1302 pass the original index back to
+the caller. Grid Lanes uses it to look up a candidate's group within
+this pass. The single-track probes in an intrinsic repeat have no group
+and contribute zero. Ordinary Grid items carry no virtual contribution
+pointer. The shared collection lends items without exposing heap handles.
+
 Lines 1968-2307 and 2336-2431 of the layout algorithm separate the
 measurements of the original children from per-span sizing. A child
 contributes either its intrinsic inline sizes or a measured block size,
@@ -413,7 +429,8 @@ the measurement. Preserve the percentage basis. The group keeps both
 intrinsic minimums so that each span can use its own auto minimum, flex
 and definite maximum rules. For rows, lines 2466-2556 preserve the first
 intrinsic height and reuse the same repeat count when resolving the final
-block size requires a second pass.
+block size requires a second pass. The second pass retains the candidate
+positions and recomputes group measurements against the new constraints.
 
 Lines 2560-2579 and 2917-2977 collect final track baselines when any
 item requests them. Measure and Layout both reach this step. The
@@ -733,6 +750,7 @@ values supplied by the host.
 | Input | Pages | Matching rectangles | Matching RGBA frames |
 |---|---:|---:|---:|
 | Grid Lanes | 225 | 1,875 / 1,875 | 361 / 361 |
+| Grid Lanes with changing group membership | 13 | 546 / 546 | 78 / 78 |
 | Grid Lanes in multi-column containers | 59 | 1,013 / 1,013 | 65 / 65 |
 | Positioned Grid Lanes children across columns and controls | 46 | 729 / 729 | 62 / 62 |
 | Grid Lanes with subgrids and controls | 73 | 533 / 535 | 110 / 111 |
@@ -743,6 +761,15 @@ values supplied by the host.
 | Ordinary Grid with changing widths and overlapping track spans | 12 | 432 / 432 | 72 / 72 |
 | Grid and Grid Lanes with order changes and subgrid projections | 12 | 2,836 / 2,836 | 84 / 84 |
 | Flex including reversed lines and reversed items | 8 | 84 / 84 | 8 / 8 |
+
+The 13 group cases cover both axes with intrinsic, flexible, capped,
+auto-fill, auto-fit and baseline-aligned tracks, plus a percentage row
+case. Each page first changes the order of two items, then moves one
+automatic item into a two-track group, enlarges its former peer and
+turns an explicitly placed item into another automatic two-track item.
+Each edit changed at least one rectangle. Restoring the styles restored
+the original geometry and image on all 13 pages. At 40% row height the
+container height went from 111 to 102 to 129 CSS pixels and back to 111.
 
 The 41 column and 18 row cases also read `getClientRects()` for
 individual fragments, including the multi-column wrapper. At
@@ -896,6 +923,27 @@ measures the two builds as a whole.
 | Block, Inline, painting and Grid Lanes | 15,307,864 | 15,306,440 | −1,424 |
 | Default | 17,668,600 | 17,672,040 | +3,440 |
 | Default and Grid Lanes | 17,982,728 | 17,986,392 | +3,664 |
+
+The next comparison moves virtual measurements into Grid Lanes and
+also includes the upstream change from `GetLayoutResult` to `Fragments`.
+All five clients retained 13 Layout methods. The factory and algorithm
+symbols for ordinary Grid stayed absent from the minimal Grid Lanes
+client. On Linux x86-64, `size_of::<GridItemData>()` decreased from
+128 to 120 bytes. `GridItems` stayed at 32 bytes. These sizes exclude
+the allocations owned by each container.
+
+| Linux client, stripped bytes | `e05da68ab` | Group-owned measurements | Change |
+|---|---:|---:|---:|
+| External registry | 9,956,392 | 9,976,616 | +20,224 |
+| Block, Inline and painting | 14,708,456 | 14,731,448 | +22,992 |
+| Block, Inline, painting and Grid Lanes | 15,306,440 | 15,320,888 | +14,448 |
+| Default | 17,672,040 | 17,692,552 | +20,512 |
+| Default and Grid Lanes | 17,986,392 | 17,995,720 | +9,328 |
+
+Adding Grid Lanes to the minimal client cost 589,440 bytes in this
+build, compared with 597,984 previously. The default client grew by
+20,512 bytes overall. This comparison does not isolate the contribution
+of the upstream changes.
 
 ### Text drawings and partial raster
 

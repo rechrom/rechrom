@@ -515,10 +515,10 @@ old `layoutng_*` source-package names at the repository boundary.
   owns its sets in track order. [Free-space distribution](grid_tracks/src/track_sizing.rs)
   sorts indices into that collection. Both engines read the resulting
   [geometry and subgrid baselines](grid_tracks/src/tracks.rs).
-  Grid Lanes owns its
-  [groups and virtual items](grid_lanes_layout/src/groups.rs) for the
-  duration of track sizing. Grid exposes projected descendants through
-  `IGridLayoutEngine::VisitSubgridItems` and keeps the sizing tree private.
+  A Grid Lanes sizing pass borrows its direct items. It owns the
+  [groups and virtual items](grid_lanes_layout/src/groups.rs) and stores
+  each projected descendant with the two margin adjustments supplied by
+  `IGridLayoutEngine::VisitSubgridItems`. Grid keeps its sizing tree private.
   Constraint-space reuse checks pointer identity first and
   delegates structural equality to the producer for distinct subtrees.
   Table constraint-space rows, sections, cells, and reuse admission are owned by
@@ -1214,10 +1214,13 @@ The [Grid Lanes algorithm](grid_lanes_layout/src/algorithm.rs) runs
 with `grid: None`. It uses [shared track sizing](grid_tracks/src/track_sizing.rs)
 and keeps its own [running positions](grid_lanes_layout/src/placement.rs).
 For intrinsic and flexible tracks it [measures the children](grid_lanes_layout/src/contributions.rs)
-in groups by span and baseline. All eligible positions of a group share
-the measured contributions. Each candidate uses its own track limits.
-Definite tracks need only the range boundaries. For an intrinsic
-`auto-fill` or `auto-fit` repeat, a trial pass measures the growth
+in groups by span and baseline. Each group owns its measured contributions.
+The shared algorithm keeps the original collection index even when it
+visits items in span order. Grid Lanes uses that index in the callback
+to find the group for that candidate and applies the candidate's own track
+limits. An additional row pass reuses the candidate positions and measures
+the groups again. Definite tracks need only the range boundaries. For an
+intrinsic `auto-fill` or `auto-fit` repeat, a trial pass measures the growth
 limits before the algorithm computes the repeat count. Collapsed
 `auto-fit` tracks stay out of the stacking extent.
 Column layouts measure the combined track extent. Row layouts measure

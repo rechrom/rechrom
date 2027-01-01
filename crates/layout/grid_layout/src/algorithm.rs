@@ -1045,7 +1045,7 @@ impl GridLayoutAlgorithm {
             constraint,
         )
         .ComputeUsedTrackSizes(
-            &mut |kind, item, _| {
+            &mut |kind, _, item, _| {
                 self.ContributionSizeForGridItem(subtree, kind, direction, constraint, item)
             },
             tracks,

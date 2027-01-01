@@ -311,7 +311,7 @@ pub trait IFlexLayoutEngine:
 }
 
 /// Edge adjustments accumulated by Grid along the inherited axis.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct GridSubgridItemMargins {
     pub contribution: foundation::LayoutUnit,
     pub baseline: foundation::LayoutUnit,

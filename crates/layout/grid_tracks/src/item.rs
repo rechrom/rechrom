@@ -3,14 +3,13 @@ use crate::alignment::{AxisEdge, AxisEdgeFromItemPosition};
 use crate::tracks::{GridLayoutTrackCollection, PropertyId, TrackSpanProperties};
 use font_engine::description::FontBaseline;
 use foundation::{
-    IsParallelWritingMode, LayoutUnit, LogicalToLogical, MakeGarbageCollected, Member,
-    TextDirection, Visitor, WritingDirectionMode, WritingMode,
+    IsParallelWritingMode, LayoutUnit, LogicalToLogical, TextDirection, Visitor,
+    WritingDirectionMode, WritingMode,
 };
 use layout_base::internal::{
     baseline_utils::{BaselineGroup, DetermineBaselineGroupDefault, DetermineBaselineWritingMode},
     block_node::BlockNode,
     constraint_space::AutoSizeBehavior,
-    min_max_sizes::MinMaxSizes,
 };
 use layout_style::style::{
     computed_style::ComputedStyle,
@@ -32,50 +31,6 @@ impl Default for GridItemIndices {
             begin: u32::MAX,
             end: u32::MAX,
         }
-    }
-}
-
-// cpp: layoutng/internal/grid_item.h:325-417
-#[derive(Clone, Debug, Default)]
-pub struct GridItemDataVirtualItemContributions {
-    pub min_max_contribution: MinMaxSizes,
-    pub intrinsic_min_assuming_track_placement: LayoutUnit,
-    pub intrinsic_min_ignoring_track_placement: LayoutUnit,
-    pub intrinsic_min_ignoring_track_placement_unclamped: LayoutUnit,
-    pub min_clamp_size: LayoutUnit,
-    pub group_shared_baseline: LayoutUnit,
-}
-
-impl GridItemDataVirtualItemContributions {
-    // cpp: layoutng/internal/grid_item.h:329-362
-    pub fn Trace(&self, _visitor: &mut Visitor) {}
-
-    pub fn EncompassContributionSize(&mut self, sizes: MinMaxSizes) {
-        self.min_max_contribution.Encompass(&sizes);
-    }
-
-    pub fn EncompassIntrinsicMinIgnoringTrackPlacement(&mut self, size: LayoutUnit) {
-        self.intrinsic_min_ignoring_track_placement =
-            self.intrinsic_min_ignoring_track_placement.max(size);
-    }
-
-    pub fn EncompassIntrinsicMinIgnoringTrackPlacementUnclamped(&mut self, size: LayoutUnit) {
-        self.intrinsic_min_ignoring_track_placement_unclamped = self
-            .intrinsic_min_ignoring_track_placement_unclamped
-            .max(size);
-    }
-
-    pub fn EncompassIntrinsicMinAssumingTrackPlacement(&mut self, size: LayoutUnit) {
-        self.intrinsic_min_assuming_track_placement =
-            self.intrinsic_min_assuming_track_placement.max(size);
-    }
-
-    pub fn EncompassMinClampSize(&mut self, min_clamp: LayoutUnit) {
-        self.min_clamp_size = self.min_clamp_size.max(min_clamp);
-    }
-
-    pub fn SetSharedBaseline(&mut self, baseline: LayoutUnit) {
-        self.group_shared_baseline = baseline;
     }
 }
 
@@ -115,7 +70,6 @@ pub struct GridItemData {
     pub row_set_indices: GridItemIndices,
     pub column_range_indices: GridItemIndices,
     pub row_range_indices: GridItemIndices,
-    pub contribution_sizes: Member<GridItemDataVirtualItemContributions>,
 }
 
 impl Default for GridItemData {
@@ -157,7 +111,6 @@ impl Default for GridItemData {
             row_set_indices: GridItemIndices::default(),
             column_range_indices: GridItemIndices::default(),
             row_range_indices: GridItemIndices::default(),
-            contribution_sizes: Member::default(),
         }
     }
 }
@@ -582,25 +535,13 @@ impl GridItemData {
         direction.map(|direction| self.RelativeDirectionInSubgrid(direction))
     }
 
-    // cpp: layoutng/internal/grid_item.h:258-269
-    pub fn ResetContributionSizes(&mut self) {
-        self.contribution_sizes = Member::from_ptr(MakeGarbageCollected(
-            GridItemDataVirtualItemContributions::default(),
-        ));
-    }
+    // Blink core/layout/grid/grid_item.h:265-269
     pub fn Trace(&self, visitor: &mut Visitor) {
         visitor.Trace(&self.node);
-        visitor.Trace(&self.contribution_sizes);
     }
 }
 
 impl foundation::Traceable for GridItemData {
-    fn Trace(&self, visitor: &mut Visitor<'_>) {
-        Self::Trace(self, visitor);
-    }
-}
-
-impl foundation::Traceable for GridItemDataVirtualItemContributions {
     fn Trace(&self, visitor: &mut Visitor<'_>) {
         Self::Trace(self, visitor);
     }

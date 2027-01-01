@@ -29,7 +29,14 @@ pub enum SizingConstraint {
     kMaxContent,
     kMinContent,
 }
-pub type ContributionSizeFunctionRef<'a> = dyn FnMut(GridItemContributionType, &mut GridItemData, &GridLayoutTrackCollection) -> LayoutUnit
+/// The index always identifies the item in the input collection, even
+/// when intrinsic sizing visits items in span order.
+pub type ContributionSizeFunctionRef<'a> = dyn FnMut(
+        GridItemContributionType,
+        u32,
+        &mut GridItemData,
+        &GridLayoutTrackCollection,
+    ) -> LayoutUnit
     + 'a;
 // cpp: layoutng_grid/grid_track_sizing_algorithm.h:44-47
 pub struct FirstSetGeometry {
@@ -620,7 +627,8 @@ impl GridTrackSizingAlgorithm {
     fn IncreaseTrackSizesToAccommodateGridItems(
         &self,
         contribution: &mut ContributionSizeFunctionRef<'_>,
-        group: &mut [&mut GridItemData],
+        items: &mut GridItems,
+        group: &[u32],
         kind: GridItemContributionType,
         spanning_flex: bool,
         tracks: &mut GridSizingTrackCollection,
@@ -631,7 +639,8 @@ impl GridTrackSizingAlgorithm {
         let mut sets = Vec::new();
         let mut beyond = Vec::new();
         let direction = tracks.base.Direction();
-        for item in group {
+        for &index in group {
+            let item = items.At(index);
             debug_assert!(item.IsSpanningIntrinsicTrack(direction));
             sets.clear();
             beyond.clear();
@@ -659,7 +668,8 @@ impl GridTrackSizingAlgorithm {
             if sets.is_empty() {
                 continue;
             }
-            let extra = (contribution(kind, item, &tracks.base) - spanned).ClampNegativeToZero();
+            let extra =
+                (contribution(kind, index, item, &tracks.base) - spanned).ClampNegativeToZero();
             if extra == LayoutUnit::default() {
                 continue;
             }
@@ -707,34 +717,36 @@ impl GridTrackSizingAlgorithm {
         items: &mut GridItems,
     ) {
         let direction = tracks.base.Direction();
-        let mut reordered: Vec<&mut GridItemData> = Vec::with_capacity(items.Size() as usize);
-        for item in items.IncludeSubgriddedItemsMut() {
+        // Keep the item storage in CSS order. Stable sorting only the
+        // indices also preserves the caller's association with each item.
+        let mut reordered = Vec::with_capacity(items.Size() as usize);
+        for (index, item) in items.IncludeSubgriddedItems().enumerate() {
             if item.IsSpanningIntrinsicTrack(direction) && item.IsConsideredForSizing(direction) {
-                reordered.push(item);
+                reordered.push(index as u32);
             }
         }
-        reordered.stable_sort_by(|a, b| {
-            let af = a.IsSpanningFlexibleTrack(direction);
-            let bf = b.IsSpanningFlexibleTrack(direction);
-            if af || bf {
-                af.cmp(&bf)
-            } else {
-                a.SpanSize(direction).cmp(&b.SpanSize(direction))
-            }
-        });
+        let key = |items: &GridItems, index: u32| {
+            let item = items.AtConst(index);
+            let flexible = item.IsSpanningFlexibleTrack(direction);
+            (
+                flexible,
+                if flexible {
+                    0
+                } else {
+                    item.SpanSize(direction)
+                },
+            )
+        };
+        reordered.stable_sort_by_key(|&i| key(items, i));
         let mut begin = 0;
-        while begin < reordered.len() && !reordered[begin].IsSpanningFlexibleTrack(direction) {
-            let span = reordered[begin].SpanSize(direction);
-            let mut end = begin;
-            loop {
-                debug_assert!(!reordered[end].IsSpanningFlexibleTrack(direction));
+        while begin < reordered.len() {
+            let (flexible, span) = key(items, reordered[begin]);
+            if flexible {
+                break;
+            }
+            let mut end = begin + 1;
+            while end < reordered.len() && key(items, reordered[end]) == (false, span) {
                 end += 1;
-                if end == reordered.len()
-                    || reordered[end].IsSpanningFlexibleTrack(direction)
-                    || reordered[end].SpanSize(direction) != span
-                {
-                    break;
-                }
             }
             for kind in [
                 kForIntrinsicMinimums,
@@ -745,7 +757,8 @@ impl GridTrackSizingAlgorithm {
             ] {
                 self.IncreaseTrackSizesToAccommodateGridItems(
                     contribution,
-                    &mut reordered[begin..end],
+                    items,
+                    &reordered[begin..end],
                     kind,
                     false,
                     tracks,
@@ -755,7 +768,7 @@ impl GridTrackSizingAlgorithm {
         }
         debug_assert!(reordered[begin..]
             .iter()
-            .all(|item| item.IsSpanningFlexibleTrack(direction)));
+            .all(|&index| items.AtConst(index).IsSpanningFlexibleTrack(direction)));
         if begin != reordered.len() {
             for kind in [
                 kForIntrinsicMinimums,
@@ -764,7 +777,8 @@ impl GridTrackSizingAlgorithm {
             ] {
                 self.IncreaseTrackSizesToAccommodateGridItems(
                     contribution,
-                    &mut reordered[begin..],
+                    items,
+                    &reordered[begin..],
                     kind,
                     true,
                     tracks,
@@ -868,13 +882,13 @@ impl GridTrackSizingAlgorithm {
                 &mut flexible,
             );
         } else {
-            for item in items.IncludeSubgriddedItemsMut() {
+            for (index, item) in items.IncludeSubgriddedItemsMut().enumerate() {
                 if !item.IsSpanningFlexibleTrack(direction)
                     || !item.IsConsideredForSizing(direction)
                 {
                     continue;
                 }
-                let size = contribution(kForMaxContentMaximums, item, &tracks.base);
+                let size = contribution(kForMaxContentMaximums, index as u32, item, &tracks.base);
                 fr = fr.max(FindFrSize(
                     &tracks.sets_[item.SetRange(direction)],
                     size,

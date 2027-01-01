@@ -1,22 +1,21 @@
 //! Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:1778-1828,
 //! 1968-2307,2336-2431. Measure each group before sizing its candidate spans.
-use crate::{algorithm::Base, groups::ItemGroup, space::ChildSpace};
-use foundation::{kIndefiniteSize, LayoutUnit, Member, To};
+use crate::{algorithm::Base, space::ChildSpace};
+use foundation::{kIndefiniteSize, LayoutUnit, To};
 use grid_tracks::{
     contributions::{
         CalculateIntrinsicMinimumContribution, ClampIntrinsicMinSize, GetLogicalBaseline,
         GetSynthesizedLogicalBaseline, LayoutGridItemForMeasure,
     },
-    items::{
-        GridItemData, GridItemDataVirtualItemContributions,
-        GridItems,
-    },
+    items::GridItemData,
+    lanes::LaneTracks,
     track_sizing::{GridItemContributionType, SizingConstraint},
     tracks::{GridLayoutTrackCollection, GridTrackBaselines},
 };
 use layout_base::{
     internal::{
         constraint_space::{ConstraintSpace, LayoutResultCacheSlot},
+        layout_object_factory_set::GridSubgridItemMargins,
         length_utils::{
             ComputeBorders, ComputeMarginsFor, ComputeMarginsForDirection,
             ComputeMinAndMaxContentContributionForSelf, ComputePadding,
@@ -29,20 +28,18 @@ use layout_base::{
 use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::grid_enums::GridTrackSizingDirection::{self, kForColumns};
 
-struct Measurement<'a> {
+pub(super) struct Measurement<'a> {
     base: &'a Base,
-    extra_margins: &'a crate::sizing::SubgridMargins,
     axis: GridTrackSizingDirection,
     containing: LogicalSize,
     constraint: SizingConstraint,
 }
 
 impl<'a> Measurement<'a> {
-    fn new(
+    pub fn new(
         base: &'a Base,
         available: &LogicalSize,
         constraint: SizingConstraint,
-        extra_margins: &'a crate::sizing::SubgridMargins,
         axis: GridTrackSizingDirection,
     ) -> Self {
         let mut containing = *available;
@@ -53,7 +50,6 @@ impl<'a> Measurement<'a> {
         }
         Self {
             base,
-            extra_margins,
             axis,
             containing,
             constraint,
@@ -103,21 +99,39 @@ impl<'a> Measurement<'a> {
         (fragment.BlockSize(), baseline)
     }
 
-    fn BaselineMargin(&self, item: &GridItemData, space: &ConstraintSpace) -> LayoutUnit {
+    fn BaselineMargin(
+        &self,
+        item: &GridItemData,
+        space: &ConstraintSpace,
+        extra: GridSubgridItemMargins,
+    ) -> LayoutUnit {
         let margins = ComputeMarginsForDirection(
             space,
             item.node.Style(),
             item.BaselineWritingDirection(self.axis),
         );
-        let margin = item.BaselineMargin(self.axis, &margins);
-        if item.is_subgridded_to_parent_grid {
-            margin + self.extra_margins[&std::ptr::from_ref(item)].baseline
-        } else {
-            margin
-        }
+        item.BaselineMargin(self.axis, &margins) + extra.baseline
     }
 
-    fn Add(&self, item: &mut GridItemData, group: &mut GridItemDataVirtualItemContributions) {
+    pub fn Baseline(
+        &self,
+        item: &mut GridItemData,
+        extra: GridSubgridItemMargins,
+    ) -> Option<LayoutUnit> {
+        if item.MustConsiderGridItemsForSizing(self.axis) {
+            return None;
+        }
+        let space = self.Space(item, None);
+        let (_, baseline) = self.Block(item, &space);
+        Some(baseline + self.BaselineMargin(item, &space, extra))
+    }
+
+    pub fn Add(
+        &self,
+        item: &mut GridItemData,
+        extra: GridSubgridItemMargins,
+        group: &mut Contributions,
+    ) {
         // Lines 1994-2004. Only the projected descendants contribute.
         if item.MustConsiderGridItemsForSizing(self.axis) {
             return;
@@ -131,11 +145,7 @@ impl<'a> Measurement<'a> {
         } else {
             margins.BlockSum()
         };
-        let margin = if item.is_subgridded_to_parent_grid {
-            margin + self.extra_margins[&std::ptr::from_ref(item)].contribution
-        } else {
-            margin
-        };
+        let margin = margin + extra.contribution;
         let shared = group.group_shared_baseline;
         let mut shim = LayoutUnit::new();
         let sizes = if inline {
@@ -143,7 +153,7 @@ impl<'a> Measurement<'a> {
             item.is_sizing_dependent_on_block_size |= result.depends_on_block_constraints;
             let mut sizes = result.sizes;
             if item.IsBaselineAligned(self.axis) {
-                let baseline = shared - self.BaselineMargin(item, &space);
+                let baseline = shared - self.BaselineMargin(item, &space, extra);
                 let min = baseline - GetSynthesizedLogicalBaseline(item, sizes.min_size, self.axis);
                 let max = baseline - GetSynthesizedLogicalBaseline(item, sizes.max_size, self.axis);
                 sizes.min_size += min;
@@ -155,7 +165,7 @@ impl<'a> Measurement<'a> {
             item.is_sizing_dependent_on_block_size |= columns;
             let (block, baseline) = self.Block(item, &space);
             if item.IsBaselineAligned(self.axis) {
-                shim = shared - baseline - self.BaselineMargin(item, &space);
+                shim = shared - baseline - self.BaselineMargin(item, &space, extra);
             }
             MinMaxSizes {
                 min_size: block + shim,
@@ -183,13 +193,15 @@ impl<'a> Measurement<'a> {
         let automatic = minimum(true, &mut clamp);
         debug_assert!(!clamp);
         let intrinsic = minimum(false, &mut clamp);
-        group.EncompassContributionSize(MinMaxSizes {
+        group.min_max_contribution.Encompass(&MinMaxSizes {
             min_size: outer(sizes.min_size),
             max_size: outer(sizes.max_size),
         });
-        group.EncompassIntrinsicMinAssumingTrackPlacement(automatic);
+        group.intrinsic_min_assuming_track_placement =
+            group.intrinsic_min_assuming_track_placement.max(automatic);
         if clamp {
-            group.EncompassIntrinsicMinIgnoringTrackPlacement(intrinsic);
+            group.intrinsic_min_ignoring_track_placement =
+                group.intrinsic_min_ignoring_track_placement.max(intrinsic);
             let edges =
                 ComputeBorders(&space, &item.node) + ComputePadding(&space, item.node.Style());
             let sum = if inline {
@@ -197,130 +209,97 @@ impl<'a> Measurement<'a> {
             } else {
                 edges.BlockSum()
             };
-            group.EncompassMinClampSize(margin + sum + shim);
+            group.min_clamp_size = group.min_clamp_size.max(margin + sum + shim);
         } else {
-            group.EncompassIntrinsicMinIgnoringTrackPlacementUnclamped(intrinsic);
+            group.intrinsic_min_ignoring_track_placement_unclamped = group
+                .intrinsic_min_ignoring_track_placement_unclamped
+                .max(intrinsic);
         }
     }
-}
 
-// Blink grid_lanes_layout_algorithm.cc:1662-1701 and grid_lanes_node.cc:283-309.
-// Projected items share the track table but never advance running positions.
-pub(super) fn StoreSubgriddedItemBaselines(
-    base: &Base,
-    available: &LogicalSize,
-    tracks: &grid_tracks::lanes::LaneTracks,
-    items: &[Member<GridItemData>],
-    extra_margins: &crate::sizing::SubgridMargins,
-    baselines: &mut GridTrackBaselines,
-) {
-    let axis = tracks.Direction();
-    let measure = Measurement::new(
-        base,
-        available,
-        SizingConstraint::kLayout,
-        extra_margins,
-        axis,
-    );
-    for member in items {
-        let item = unsafe { &mut *member.Get() };
+    // Blink grid_lanes_layout_algorithm.cc:1662-1701 and grid_lanes_node.cc:283-309.
+    // Projected descendants contribute to baselines without advancing the stack.
+    pub fn StoreBaseline(
+        &self,
+        item: &mut GridItemData,
+        extra: GridSubgridItemMargins,
+        tracks: &LaneTracks,
+        baselines: &mut GridTrackBaselines,
+    ) {
+        let axis = self.axis;
         let span = item.Span(axis);
         if span.IsIndefinite() {
             let span = tracks.InitialSubgridSpan(span.SpanSize());
             item.resolved_position.SetSpan(&span, axis);
         }
         item.ComputeSetIndices(tracks);
-        let space = measure.Space(item, None);
-        let fragment = measure.Fragment(item, &space);
-        let extra = measure.BaselineMargin(item, &space);
-        baselines.StoreItemBaseline(item, axis, &fragment, extra);
+        let space = self.Space(item, None);
+        let fragment = self.Fragment(item, &space);
+        let margin = self.BaselineMargin(item, &space, extra);
+        baselines.StoreItemBaseline(item, axis, &fragment, margin);
     }
 }
 
-pub(super) fn MeasureGroups(
-    base: &Base,
-    available: &LogicalSize,
-    constraint: SizingConstraint,
-    groups: &[ItemGroup],
-    extra_margins: &crate::sizing::SubgridMargins,
-    items: &GridItems,
-    tracks: &GridLayoutTrackCollection,
-) -> GridTrackBaselines {
-    let axis = tracks.Direction();
-    let measure = Measurement::new(base, available, constraint, extra_margins, axis);
-    let mut baselines = GridTrackBaselines::default();
-    for group in groups {
-        let sizes = unsafe { &mut *group.contribution_sizes.Get() };
-        *sizes = GridItemDataVirtualItemContributions::default();
-        let mut shared = LayoutUnit::Min();
-        if group.key.baseline.is_some() {
-            if baselines.major.is_empty() {
-                baselines.Reset(tracks.GetSetCount());
+// Blink core/layout/grid/grid_item.h:325-417. Only Grid Lanes creates
+// virtual items. One measurement serves all placements of the group.
+#[derive(Default)]
+pub(super) struct Contributions {
+    min_max_contribution: MinMaxSizes,
+    intrinsic_min_assuming_track_placement: LayoutUnit,
+    intrinsic_min_ignoring_track_placement: LayoutUnit,
+    intrinsic_min_ignoring_track_placement_unclamped: LayoutUnit,
+    min_clamp_size: LayoutUnit,
+    group_shared_baseline: LayoutUnit,
+}
+
+impl Contributions {
+    pub fn new(group_shared_baseline: LayoutUnit) -> Self {
+        Self {
+            group_shared_baseline,
+            ..Self::default()
+        }
+    }
+
+    pub fn SharedBaseline(&self) -> LayoutUnit {
+        self.group_shared_baseline
+    }
+
+    // Blink grid_lanes_layout_algorithm.cc:2233-2307. Track-dependent
+    // clamping and baseline shims belong to the current candidate span.
+    pub fn Size(
+        &self,
+        kind: GridItemContributionType,
+        item: &GridItemData,
+        tracks: &GridLayoutTrackCollection,
+        baselines: &GridTrackBaselines,
+    ) -> LayoutUnit {
+        use GridItemContributionType::*;
+        let axis = tracks.Direction();
+        let shim = if item.IsBaselineAligned(axis) {
+            baselines.GetTrackBaseline(item, axis) - self.group_shared_baseline
+        } else {
+            LayoutUnit::new()
+        };
+        let contribution = match kind {
+            kForContentBasedMinimums | kForIntrinsicMaximums => self.min_max_contribution.min_size,
+            kForMaxContentMinimums | kForMaxContentMaximums => self.min_max_contribution.max_size,
+            kForIntrinsicMinimums
+                if !item.IsSpanningAutoMinimumTrack(axis)
+                    || (item.IsSpanningFlexibleTrack(axis) && item.SpanSize(axis) > 1) =>
+            {
+                self.intrinsic_min_assuming_track_placement
             }
-            for member in &group.items {
-                let item = unsafe { &mut *member.Get() };
-                if item.MustConsiderGridItemsForSizing(axis) {
-                    continue;
+            kForIntrinsicMinimums => {
+                let mut content = self.intrinsic_min_ignoring_track_placement;
+                let indices = item.SetIndices(axis);
+                let limit = tracks.CalculateSetSpanSizeRange(indices.begin, indices.end);
+                if limit != kIndefiniteSize {
+                    content = ClampIntrinsicMinSize(content, self.min_clamp_size, limit);
                 }
-                let space = measure.Space(item, None);
-                let (_, baseline) = measure.Block(item, &space);
-                shared = shared.max(baseline + measure.BaselineMargin(item, &space));
+                content.max(self.intrinsic_min_ignoring_track_placement_unclamped)
             }
-        }
-        sizes.SetSharedBaseline(shared);
-        for member in &group.items {
-            measure.Add(unsafe { &mut *member.Get() }, sizes);
-        }
+            kForFreeSpace => unreachable!("free space has no item contribution"),
+        };
+        contribution + shim
     }
-    // Lines 2207-2230. The track's baseline can be shared by multiple
-    // groups. These baselines are only used for sizing, never placement.
-    if !baselines.major.is_empty() {
-        for index in 0..items.Size() {
-            let item = items.AtConst(index);
-            if item.IsBaselineAligned(axis) {
-                let shared = unsafe { &*item.contribution_sizes.Get() }.group_shared_baseline;
-                baselines.SetTrackBaseline(item, axis, shared);
-            }
-        }
-    }
-    baselines
-}
-
-// Lines 2233-2307. Contributions are shared by all positions of a group.
-// Track-dependent clamping and baseline shims belong to the current span.
-pub(super) fn ContributionSize(
-    kind: GridItemContributionType,
-    item: &GridItemData,
-    tracks: &GridLayoutTrackCollection,
-    baselines: &GridTrackBaselines,
-) -> LayoutUnit {
-    use GridItemContributionType::*;
-    let axis = tracks.Direction();
-    let sizes = unsafe { &*item.contribution_sizes.Get() };
-    let shim = if item.IsBaselineAligned(axis) {
-        baselines.GetTrackBaseline(item, axis) - sizes.group_shared_baseline
-    } else {
-        LayoutUnit::new()
-    };
-    let contribution = match kind {
-        kForContentBasedMinimums | kForIntrinsicMaximums => sizes.min_max_contribution.min_size,
-        kForMaxContentMinimums | kForMaxContentMaximums => sizes.min_max_contribution.max_size,
-        kForIntrinsicMinimums
-            if !item.IsSpanningAutoMinimumTrack(axis)
-                || (item.IsSpanningFlexibleTrack(axis) && item.SpanSize(axis) > 1) =>
-        {
-            sizes.intrinsic_min_assuming_track_placement
-        }
-        kForIntrinsicMinimums => {
-            let mut content = sizes.intrinsic_min_ignoring_track_placement;
-            let indices = item.SetIndices(axis);
-            let limit = tracks.CalculateSetSpanSizeRange(indices.begin, indices.end);
-            if limit != kIndefiniteSize {
-                content = ClampIntrinsicMinSize(content, sizes.min_clamp_size, limit);
-            }
-            content.max(sizes.intrinsic_min_ignoring_track_placement_unclamped)
-        }
-        kForFreeSpace => unreachable!("free space has no item contribution"),
-    };
-    contribution + shim
 }

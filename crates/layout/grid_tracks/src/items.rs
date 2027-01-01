@@ -1,7 +1,7 @@
 //! The direct items are a prefix in CSS order. Only sizing and baseline
 //! collection also visit descendants projected from subgrids.
 pub use crate::alignment::{AlignmentOffset, AxisEdge};
-pub use crate::item::{GridItemData, GridItemDataVirtualItemContributions, GridItemIndices};
+pub use crate::item::{GridItemData, GridItemIndices};
 use foundation::{HeapVector, MakeGarbageCollected, Member, StableSort, Visitor};
 
 // Blink core/layout/grid/grid_item.h:419-571
@@ -84,10 +84,6 @@ impl GridItems {
 
     pub fn AtConst(&self, index: u32) -> &GridItemData {
         Self::Item(&self.item_data_[index as usize])
-    }
-
-    pub fn GetMember(&self, index: u32) -> Member<GridItemData> {
-        self.item_data_[index as usize]
     }
 
     // cpp: layoutng/internal/grid_item.h:554-561
