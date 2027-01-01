@@ -361,10 +361,7 @@ impl LocalFrame {
         if self.View().print_params.get().is_some() {
             // @page rules can be inserted or removed without invalidating
             // a single element. A clean lifecycle skips this notification.
-            doc.Layout().borrow_mut().UpdateFrame(layout::mutation::FrameUpdate::Input(
-                doc.document.borrow().GetDocument(),
-                LayoutMutation::PageStyleChanged,
-            ));
+            doc.Layout().borrow_mut().UpdateFrame(layout::mutation::FrameUpdate::PageStyleChanged);
         }
         lifecycle.AdvanceTo(LifecycleState::StyleClean);
         update.set_args(&|| tl::json!({

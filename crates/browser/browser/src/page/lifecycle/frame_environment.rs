@@ -305,9 +305,9 @@ impl Page {
     /// All coordinates are relative to the default sheet in CSS pixels.
     pub fn SetPrintParams(&mut self, params: Option<PrintParams>) -> io::Result<()> {
         let doc = self.MainDocument();
-        if doc.layout.is_none() {
+        let Some(layout) = &doc.layout else {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "Page has no layout engine"));
-        }
+        };
         if let Some(print) = params {
             let size = print.default_page_size;
             if [size.width, size.height].into_iter().any(|pixels| {
@@ -319,15 +319,17 @@ impl Page {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid print page area"));
             }
         }
-        if self.state.MainFrame().View().print_params.replace(params) == params {
+        let frame = self.state.MainFrame();
+        let view = frame.View();
+        if view.print_params.replace(params) == params {
             return Ok(());
         }
-        self.state.MainFrame().View().print_initial_containing_block.set(None);
+        view.print_initial_containing_block.set(None);
         if params.is_none() {
             doc.document.Apply(document::DocumentInput::PageImageSources(Vec::new()));
         }
-        let invalidation = doc.UpdateFrame(LayoutMutation::SetPrintParams(params));
-        self.state.MainFrame().ApplyInvalidation(invalidation);
+        let invalidation = layout.borrow_mut().UpdateFrame(FrameUpdate::SetPrintParams(params));
+        frame.ApplyInvalidation(invalidation);
         if self.state.FrameEnvironment().printing != params.is_some() {
             self.state.UpdateFrameEnvironment(|env| env.printing = params.is_some());
         }

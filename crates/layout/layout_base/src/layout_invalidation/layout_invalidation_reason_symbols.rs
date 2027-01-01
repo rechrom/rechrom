@@ -17,6 +17,7 @@ reason!(
     b"Child anonymous block changed\0"
 );
 reason!(kFontsChanged, b"Fonts changed\0");
+reason!(kPrintingChanged, b"Printing changed\0");
 reason!(kRemovedFromLayout, b"Removed from layout\0");
 reason!(kScrollbarChanged, b"Scrollbar changed\0");
 reason!(kSizeChanged, b"Size changed\0");

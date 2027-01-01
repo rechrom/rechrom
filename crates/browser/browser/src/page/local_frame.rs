@@ -985,9 +985,10 @@ impl LocalFrame {
         // constraints even at the same size, without firing a resize event.
         self.view.print_initial_containing_block.set(None);
         if let Some(layout) = &runtime.layout {
-            layout.borrow_mut().UpdateFrame(self.view.LayoutSizeUpdate());
+            let mut layout = layout.borrow_mut();
+            layout.UpdateFrame(self.view.LayoutSizeUpdate());
             if let Some(params) = self.view.print_params.get() {
-                runtime.UpdateFrame(layout::mutation::LayoutMutation::SetPrintParams(Some(params)));
+                layout.UpdateFrame(layout::mutation::FrameUpdate::SetPrintParams(Some(params)));
             }
         }
         // The installed Document's Document::View() is this frame's

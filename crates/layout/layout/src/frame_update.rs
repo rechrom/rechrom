@@ -17,7 +17,7 @@ use crate::values::{
     NativeUserScrollAnimationState, NativeUserScrollGranularity, NativeUserScrollPlan,
     NativeUserSnapScrollKind, ScrollIntoViewOptions, ScrollIntoViewParams,
 };
-use crate::values::{Size, ViewportGeometry};
+use crate::values::{PrintParams, Size, ViewportGeometry};
 use crate::LayoutEngine;
 use foundation::{CompositorElementId, LifecycleInvalidation};
 use layout_base::engine::scroll::scroll_source::NativeScrollResult;
@@ -36,6 +36,11 @@ pub enum FrameUpdate<'a, 'input> {
         available_size: Size,
         viewport: Option<ViewportGeometry>,
     },
+    /// LocalFrame::StartPrinting / EndPrinting on the printed root.
+    /// A child frame keeps its own viewport even in print media.
+    SetPrintParams(Option<PrintParams>),
+    /// The printed document finished a style pass. Its page rules may differ.
+    PageStyleChanged,
     Input(&'a LayoutDocument, LayoutMutation<'input>),
     /// RunPrePaintLifecyclePhase consumes clean geometry only.
     PreparePaint,
@@ -165,17 +170,11 @@ impl LayoutEngine {
     pub fn UpdateFrame(&mut self, update: FrameUpdate<'_, '_>) -> LifecycleInvalidation {
         use FrameUpdate::*;
         match update {
-            SetLayoutSize {
-                available_size,
-                viewport,
-            } => {
-                if self.engine.ApplyMutation(LayoutMutation::SetLayoutSize {
-                    available_size,
-                    viewport,
-                }) {
-                    return LifecycleInvalidation::LAYOUT;
-                }
+            SetLayoutSize { available_size, viewport } => {
+                return layout_change(self.engine.SetLayoutSize(available_size, viewport))
             }
+            SetPrintParams(params) => return layout_change(self.engine.SetPrintParams(params)),
+            PageStyleChanged => return layout_change(self.engine.PageStyleChanged()),
             Scrollbar(input) => self.ApplyScrollbarUpdate(input),
             Input(document, mutation) => return self.ApplyFrameInput(document, mutation),
             PreparePaint => return paint_change(self.engine.PreparePaint()),
@@ -382,6 +381,14 @@ impl LayoutEngine {
             result.scroll_changed = change.before != change.offset;
         }
         result
+    }
+}
+
+fn layout_change(changed: bool) -> LifecycleInvalidation {
+    if changed {
+        LifecycleInvalidation::LAYOUT
+    } else {
+        LifecycleInvalidation::NONE
     }
 }
 

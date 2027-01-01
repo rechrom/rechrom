@@ -1177,6 +1177,35 @@ The initial frame with a 135 px item matched again. The earlier
 intermittent difference remains unclassified. Three clipped frames
 and one frame with two fragmented children still differ.
 
+##### Comparing the first paint of a streamed grid
+
+A later run on `f8dbd02cb` still matched all 9,501 rectangles. One of
+576 frames differed by the 20 × 13 px background of the first item in a
+seven-item grid. That run recorded only the final paint. A comparison
+that controls when the first paint happens can reproduce both images.
+
+The native host used `Page::Open` to deliver a prefix ending after
+each of the first six children, then the remainder. It read the
+committed artifact after each task. A Chromium 156 control received
+the same bytes in two HTTP writes. The server held the second write
+until a screenshot of the first batch completed. Match frames by the
+children present, since the first task can precede body content.
+
+| Children in the first batch | Final paint offset of the first item in Rechrom | Pixel difference from Chromium with the same delivery |
+|---|---|---|
+| 1 | (92, −60) | 0 |
+| 2 through 6 | (0, 0) | 0 |
+| 7 in one batch | (92, −60) | 0 |
+
+All six intermediate images and seven final images matched. All seven
+final CSSOM reads agreed. In the four-child split, two PrePaint walks
+visited the same physical fragment. Its paint offset moved from
+(92, −60) to (0, 0) as the remaining children arrived. The two links
+shared the resulting offset. The final DOM alone cannot identify the
+image to expect. The original run had no intermediate capture, so its
+exact delivery sequence is unknown. The four separate dynamic differences
+above remain open.
+
 #### Browser comparisons
 
 For the Linux dev comparison, a separate Python Playwright script drove

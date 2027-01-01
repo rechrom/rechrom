@@ -107,14 +107,6 @@ impl LayoutEngine {
 /// variant stands for.
 fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation {
     match mutation {
-        // LocalFrameView::SetLayoutSizeInternal -> Document::
-        // LayoutViewportWasResized -> LayoutView::SetNeedsLayout
-        // (local_frame_view.cc:4075-4085).
-        LayoutMutation::SetLayoutSize { .. } => LifecycleInvalidation::LAYOUT,
-        // LocalFrameView::ForceLayoutForPagination changes the printed ICB.
-        LayoutMutation::PageStyleChanged | LayoutMutation::SetPrintParams(_) => {
-            LifecycleInvalidation::LAYOUT
-        }
         // Page::SetDeviceScaleFactor / Settings change ->
         // Page::SettingsChanged -> LayoutView::SetNeedsLayout for every frame
         // (page.cc).

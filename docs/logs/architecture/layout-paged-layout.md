@@ -10,9 +10,19 @@ ended at unresolved symbols.
 
 `Page::SetPrintPageArea` supplies a fully printable sheet in CSS pixels.
 `Page::SetPrintParams` also accepts a printable rectangle, a paper fitting
-mode and the number of pages per sheet. Both use `LayoutMutation::SetPrintParams`. Direct
-Layout callers migrate from `SetPrintPageArea(area)` to
-`SetPrintParams(area.map(PrintParams::new))`, using `layout::values::PrintParams`.
+mode and the number of pages per sheet. Both send `FrameUpdate::SetPrintParams`.
+A host that supplies only the paper size can use
+`FrameUpdate::SetPrintParams(area.map(PrintParams::new))`, using
+`layout::values::PrintParams`.
+
+Direct Layout callers use `layout::mutation::FrameUpdate` for
+`SetLayoutSize`, `SetPrintParams` and `PageStyleChanged`. Pass each variant
+directly to `ILayoutEngine::UpdateFrame`. These three operations used to
+go through `LayoutMutation`. They only update resident geometry and need
+no document lease. A change to the paper settings invalidates the
+published layout even when leaving print mode. Page style updates affect
+only a paginated frame. Both follow the root invalidation in
+`LocalFrameView::ForceLayoutForPagination` (local_frame_view.cc:3586-3606).
 
 The main view retains the screen size separately and gives a replacement
 document both current inputs. Each frame receives the media change.

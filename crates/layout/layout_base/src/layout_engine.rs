@@ -126,28 +126,11 @@ pub struct HTMLImageResourceUpdate {
 // cpp: layoutng/layout_engine.h:19-31
 /// Frame state, resource updates and side-engine commands, independent of attachment.
 pub enum LayoutMutation<'a> {
-    /// LocalFrameView::SetLayoutSizeInternal (core/frame/local_frame_view.cc:
-    /// 4075-4085), reached from LocalFrameView::Resize for the local root
-    /// and LayoutEmbeddedContent::UpdateGeometry -> FrameView::SetFrameRect
-    /// for a child frame: the initial containing block's size and the
-    /// frame's viewport facts. Rejected when unchanged; otherwise the
-    /// LayoutView needs layout (Document::LayoutViewportWasResized).
-    SetLayoutSize {
-        available_size: crate::internal::layout_input::Size,
-        viewport: Option<crate::internal::layout_input::ViewportGeometry>,
-    },
     /// Page::SetDeviceScaleFactor / Settings changes fanned out over every
     /// frame of the Page (page.cc, Page::SettingsChanged -> each LocalFrame):
     /// the page-level environment, shared by one `Arc` per Page. A
     /// pointer-equal environment is rejected without a field comparison.
     SetFrameEnvironment(Arc<crate::internal::layout_input::FrameEnvironment>),
-    /// LocalFrameView::ForceLayoutForPagination / DestroyPaginationLayout.
-    /// The sheet and printer geometry belong to just the printed frame.
-    /// Other frames can use print media with their ordinary viewport.
-    SetPrintParams(Option<crate::internal::layout_input::PrintParams>),
-    /// Page selectors and inherited values can change independently of
-    /// the display and geometry of any element in the document.
-    PageStyleChanged,
     /// Document::SetCompatibilityMode (core/dom/document.cc), sent by the
     /// DOM at its layout-tree update (`DOMLayoutMutations::
     /// UpdateLayoutTree`); Layout rejects an unchanged mode.

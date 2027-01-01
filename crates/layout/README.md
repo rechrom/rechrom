@@ -1814,8 +1814,12 @@ the number of pages per sheet or a paper fitting mode, call
 value. The root frame uses the sheet size and child frames keep
 their viewport sizes. The root `LocalFrameView` retains the print settings
 across navigation. When the frame installs a new document it passes the
-complete settings to the new Layout engine through `UpdateFrame`. The new
-document resolves its own first page area for viewport units.
+complete settings to the new Layout engine through
+`UpdateFrame(FrameUpdate::SetPrintParams(Some(params)))`. The new document
+resolves its own first page area for viewport units. A style pass on the
+printed root sends `FrameUpdate::PageStyleChanged` even when only page
+selectors changed. Both operations, like `FrameUpdate::SetLayoutSize`,
+can run without borrowing the DOM.
 Passing `None` restores the screen viewport.
 Each page container has one border box and one page area. The content
 continues across page areas. An element's CSS `page` value can force a

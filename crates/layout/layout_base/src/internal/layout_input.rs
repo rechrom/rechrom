@@ -1004,8 +1004,9 @@ impl PrintParams {
 /// SVGImage container size, and the FontCache, image and canvas catalogs.
 ///
 /// It is not a host-assembled input bag: the engine owns it and each field
-/// is written only by its typed `LayoutMutation` door
-/// (`SetLayoutSize`, `SetFrameEnvironment`, `CompatibilityModeChanged`,
+/// is written through its typed frame update. `SetLayoutSize` and
+/// `SetPrintParams` supply the frame's geometry directly. Other inputs use
+/// `LayoutMutation` (`SetFrameEnvironment`, `CompatibilityModeChanged`,
 /// `FullscreenElementChanged`, `ImagesChanged`, `CanvasesChanged`,
 /// `SetBaseBackgroundColor`, `FontCatalogChanged`,
 /// `SetDocumentImageContainer`, `SetRootBackgroundBehavior`), which

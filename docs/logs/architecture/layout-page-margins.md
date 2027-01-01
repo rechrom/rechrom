@@ -39,7 +39,7 @@ methods. Fixed sheets enter `Layout` directly.
 The page-local coordinates include margins. The stitched content
 coordinates omit the margins and accumulate the actual consumed block
 size. A stylesheet edit can change only page rules. A style pass for
-the printed root sends `LayoutMutation::PageStyleChanged` to invalidate
+the printed root sends `FrameUpdate::PageStyleChanged` to invalidate
 its geometry even when all element styles compare equal. This is
 conservative for unrelated print style changes. A clean frame skips
 the notification.

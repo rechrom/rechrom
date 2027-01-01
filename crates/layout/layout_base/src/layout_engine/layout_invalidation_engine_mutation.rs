@@ -133,29 +133,6 @@ impl LayoutEngine {
             // The frame's own facts. Each typed door is sent once by its
             // Blink writer, writes its field of Layout's FrameLayoutState in
             // place and invalidates only the clients of that field.
-            LayoutMutation::SetLayoutSize {
-                available_size,
-                viewport,
-            } => return self.apply_layout_size(available_size, viewport),
-            LayoutMutation::PageStyleChanged if self.frame_state_.print_params.is_none() => {
-                return false;
-            }
-            LayoutMutation::PageStyleChanged | LayoutMutation::SetPrintParams(_) => {
-                if let LayoutMutation::SetPrintParams(params) = mutation {
-                    if self.frame_state_.print_params == params {
-                        return false;
-                    }
-                    Rc::make_mut(&mut self.frame_state_).print_params = params;
-                }
-                // The paper can stay the same size while its printable
-                // region changes. The root must reconsider all page boxes.
-                if let Some(tree) = self.tree_.as_mut().filter(|tree| tree.HasRoot()) {
-                    tree.RootMut().SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
-                        &raw const crate::internal::layout_invalidation_reason::kStyleChange,
-                    );
-                }
-                return self.frame_input_needs_layout();
-            }
             LayoutMutation::SetFrameEnvironment(environment) => {
                 return self.apply_frame_environment(environment);
             }
@@ -338,10 +315,7 @@ impl LayoutEngine {
             }
             // Wave E command families and the environment doors (returned
             // above).
-            LayoutMutation::SetLayoutSize { .. }
-            | LayoutMutation::SetPrintParams(_)
-            | LayoutMutation::PageStyleChanged
-            | LayoutMutation::SetFrameEnvironment(_)
+            LayoutMutation::SetFrameEnvironment(_)
             | LayoutMutation::CompatibilityModeChanged(_)
             | LayoutMutation::FullscreenElementChanged { .. }
             | LayoutMutation::ImagesChanged(_)
@@ -439,12 +413,12 @@ impl LayoutEngine {
         }
     }
 
-    /// `LayoutMutation::SetLayoutSize`: LocalFrameView::SetLayoutSizeInternal
+    /// LocalFrameView::SetLayoutSizeInternal
     /// (core/frame/local_frame_view.cc:4075-4085). The LayoutView needs
     /// layout; the frame view's paint properties and fixed-attachment
     /// backgrounds observe a viewport change (LocalFrameView::
     /// FrameRectsChanged, local_frame_view.cc:602-612).
-    fn apply_layout_size(
+    pub fn SetLayoutSize(
         &mut self,
         available_size: crate::internal::layout_input::Size,
         viewport: Option<crate::internal::layout_input::ViewportGeometry>,
@@ -460,7 +434,43 @@ impl LayoutEngine {
         if previous_viewport != viewport {
             self.notify_frame_fact_clients(PreviousFrameFact::Viewport(previous_viewport));
         }
-        self.frame_input_needs_layout()
+        self.FinishGeometryChange()
+    }
+
+    /// LocalFrame::StartPrinting / EndPrinting (local_frame.cc:1570-1630).
+    /// The printable rectangle and fit mode can change on the same sheet.
+    pub fn SetPrintParams(
+        &mut self,
+        params: Option<crate::internal::layout_input::PrintParams>,
+    ) -> bool {
+        if self.frame_state_.print_params == params {
+            return false;
+        }
+        Rc::make_mut(&mut self.frame_state_).print_params = params;
+        self.InvalidatePagination()
+    }
+
+    /// A stylesheet edit can change page rules without changing any element.
+    pub fn PageStyleChanged(&mut self) -> bool {
+        self.frame_state_.print_params.is_some() && self.InvalidatePagination()
+    }
+
+    // LocalFrameView::ForceLayoutForPagination (local_frame_view.cc:3586-3606).
+    // Leaving print mode also invalidates the old page boxes.
+    fn InvalidatePagination(&mut self) -> bool {
+        if let Some(tree) = self.tree_.as_mut().filter(|tree| tree.HasRoot()) {
+            tree.RootMut().SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
+                &raw const crate::internal::layout_invalidation_reason::kPrintingChanged,
+            );
+        }
+        self.FinishGeometryChange()
+    }
+
+    // Geometry updates come directly from the frame, outside ApplyMutation.
+    // Retire the old result and advance the same pre-paint invalidation epoch.
+    fn FinishGeometryChange(&mut self) -> bool {
+        let changed = self.frame_input_needs_layout();
+        self.FinishInput(changed)
     }
 
     /// `LayoutMutation::SetFrameEnvironment`: Page::SetDeviceScaleFactor and
