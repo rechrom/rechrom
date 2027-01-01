@@ -78,6 +78,7 @@ pub use whitespace_rebalance::{
     IWhitespaceRebalanceEngine, WhitespaceEdit, WhitespaceRebalanceEngine, WhitespaceRebalanceMode,
     WhitespaceRebalanceResult,
 };
+pub use crate::core::editing::serializers::markup_import::{FragmentMutation, FragmentSource};
 pub use markup_import::{
     IMarkupImportEngine, MarkupImportContext, MarkupImportEngine, MarkupImportResult, MarkupSource,
 };
@@ -87,23 +88,6 @@ pub use markup_export::{
     SerializeToXMLString,
 };
 
-// Async Clipboard has no frame editor. Assemble its native parser and writer
-// here, independently of a page's command and selection policies.
-pub fn CreateClipboardWriterMarkup(markup: &str, url: &str, svg: bool) -> Option<String> {
-    markup_import::CreateClipboardWriterMarkup(&MarkupExportEngine, markup, url, svg)
-}
-pub fn CreateStrictlyProcessedMarkupWithContext(
-    host: &dyn core::editing::serializers::markup_sanitization::MarkupSanitizationHost,
-    markup: &[u16],
-    start: usize,
-    end: usize,
-    base_url: &str,
-    resolve: core::editing::serializers::markup_export::ResolveUrls,
-) -> Result<Option<Vec<u16>>, core::editing::serializers::selection_markup::FragmentError> {
-    markup_import::CreateStrictlyProcessedMarkupWithContext(
-        &MarkupExportEngine, host, markup, start, end, base_url, resolve,
-    )
-}
 pub use paragraph_move::{
     IParagraphMoveEngine, MovedParagraph, ParagraphCloneContext, ParagraphMoveContext,
     ParagraphMoveEngine, ParagraphMoveResult, ParagraphTransferContext,

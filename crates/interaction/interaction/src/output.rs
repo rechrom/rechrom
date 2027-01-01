@@ -5,6 +5,7 @@
 pub use interaction_hit_testing::frame::{FrameMutation, ScrollIntoView};
 pub use crate::frame_attachment::PageOutputSink;
 pub use crate::engine::clients::{HostMutation, HostOutput};
+pub use interaction_editing::{FragmentMutation, FragmentSource};
 pub use layout::values::{EditingMutation, EditingOutput, SelectionMutation};
 
 /// A frame-scoped mutation always carries its original frame id. Chrome

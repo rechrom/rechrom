@@ -15,9 +15,10 @@ impl IFragmentPreparationEngine for FragmentPreparationEngine {
         &self,
         source: &FragmentPreparationContext<'_, '_, '_>,
     ) -> ReplacementResult<ReplacementFragment> {
-        let root = source
-            .fragment
-            .unwrap_or_else(|| source.GetDocument().CreateDocumentFragment());
+        let root = match source.fragment {
+            Some(root) => root,
+            None => source.GetDocument().CreateDocumentFragment()?,
+        };
         let mut fragment = ReplacementFragment::new(root);
         prepare::Prepare(&mut fragment, source, source.root)?;
         Ok(fragment)

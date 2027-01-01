@@ -227,6 +227,8 @@ impl LocalFrame {
             return;
         };
         match output {
+            O::Fragment(mutation) => document_fragments::DocumentFragmentEngine
+                .Apply(doc.engines.document.Cell(), mutation),
             O::DocumentState { owner, mutation } => {
                 // A callback may have navigated while keeping the same frame token.
                 if std::ptr::eq(owner, doc.engines.document.Cell()) {

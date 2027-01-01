@@ -1768,7 +1768,11 @@ clients omit both the typeface engine and Style metrics.
 The matcher borrows two faces. The cache keeps family order and coverage
 checks. The shaper borrows a `FontRun` with the full UTF-16 context, active
 range, source, size, axes and optional strike. Its glyph clusters use
-offsets into that full text. The raster service borrows the selected face
+offsets into that full text. Caret and form control measurements call
+`IFontShapingEngine::TextWidth` on the resolved font's shaper. The default
+implementation segments the text and calls the selected run shaper for
+each face. A host can override the whole measurement.
+The raster service borrows the selected face
 to create a strike backend. The loader moves downloaded or script-supplied
 bytes into the decoder and validates the returned SFNT before admission.
 

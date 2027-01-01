@@ -422,6 +422,11 @@ fn InjectedSelectionAndShapingSurviveCatalogChanges() {
     }
     struct Trace(AtomicUsize);
     impl IFontShapingEngine for Trace {
+        fn TextWidth(&self, text: &foundation::StringView, font: &font_engine::description::Font) -> f32 {
+            // A whole-string measurement still uses this cache's per-run advances.
+            FontShapingEngine.TextWidth(text, font) + 1.0
+        }
+
         fn Shape(&self, run: &FontRun<'_>) -> Utf16Run {
             self.0.fetch_add(1, Ordering::Relaxed);
             assert_eq!(run.Source().len(), kRoboto.len());
@@ -457,6 +462,12 @@ fn InjectedSelectionAndShapingSurviveCatalogChanges() {
         assert!(shaper.0.load(Ordering::Relaxed) > before);
         assert_near(shape.Width(), 39.0, 1e-3);
         assert_eq!(engine.Query().FaceIndex(Glyphs(&shape)[0].font), expected);
+        let font = engine.ResolveFont(&FontRequest::new_auto(
+            kFontSize as f64, 0., 0., "en", &["Test".into()], 400., false,
+            font_engine::description::FontOrientation::kHorizontal,
+        ));
+        let width = font_engine::shaping::ComputeTextWidth(&foundation::StringView::from("abc"), font);
+        assert_near(width, 40.0, 1e-3);
         faces.reverse();
         engine.Apply(FontMutation::SetFaces(faces.clone())).unwrap();
     }

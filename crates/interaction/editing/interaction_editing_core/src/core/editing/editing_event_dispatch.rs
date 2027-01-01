@@ -119,6 +119,7 @@ pub trait EditingEventDispatch {
     /// The frame's synchronous DOMMutation emitter (each mutation applied
     /// where the command mutates).
     fn EditorCommandMutationEmitter(&self) -> InteractionDOMMutationEmitter;
+    fn EmitFragment(&self, mutation: super::serializers::markup_import::FragmentMutation<'_>);
     /// EventQueueScope (scoped_event_queue.h) over the frame's ScopedEventQueue.
     fn EditorCommandEventQueueScope(&self) -> EventQueueScope<'_>;
     /// The widget's handling-input flag, when the frame has a widget.

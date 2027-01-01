@@ -87,6 +87,10 @@ pub mod editing {
         ISelectionFrameClient, EditingMarkupHost, FrameSelectionHost,
         FrameSelectionSettings, FrameSelectionValue, SelectionTextOverflowOwner,
     };
+    pub use interaction_editing::core::editing::{
+        editing_utilities::StringWithRebalancedWhitespace, editor::DefaultParagraphElementTag,
+        serializers::serialization::TextFragmentContext,
+    };
     pub use interaction_editing::core::editing::serializers::markup_export::ResolveUrls;
     pub use interaction_editing::core::editing::serializers::markup_sanitization::{
         MarkupSanitizationHost, MarkupSanitizationLifecycle,

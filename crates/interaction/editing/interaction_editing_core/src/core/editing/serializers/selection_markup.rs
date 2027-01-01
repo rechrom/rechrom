@@ -1,13 +1,9 @@
-//! Detached text and element fragments, plus the borrowed markup view.
-use crate::core::editing::commands::editing_document::{
-    EditingDOMMutationEmitter as InteractionDOMMutationEmitter,
-    EditingDocumentOwner as InteractionDocument,
+//! Requests and read access for detached fragments and the borrowed markup view.
+use crate::core::editing::{
+    editing_event_dispatch::EditingEventDispatch, editing_owners::InteractionDocument,
+    serializers::{markup_import::FragmentSource, serialization::TextFragmentContext},
 };
-use crate::core::editing::editing_event_dispatch::EditingEventDispatch;
-use dom::persistent_document::{DOMAttribute, DOMNamespace, PersistentDocument};
-use crate::core::editing::serializers::serialization::{
-    self, TextFragmentContext,
-};
+use dom::persistent_document::PersistentDocument;
 
 // Building a fragment is an editing operation over borrowed frame services.
 // Keep it out of the dispatch vtable used by frames without an editor.
@@ -21,13 +17,9 @@ impl dyn EditingEventDispatch + '_ {
         frame.PrepareEditing();
         let selection = frame.Current().ok_or("ClipboardCommands selected range")?;
         let context = self.TextFragmentContext(selection).ok_or("CreateFragmentFromText context")?;
-        CreateFragmentFromText(
-            self.Document(),
-            &self.EditorCommandMutationEmitter(),
-            &context,
-            text,
-        )
-        .map_err(|_| "CreateFragmentFromText")
+        self.CreateFragment(self.Document(), FragmentSource::Text { context: &context, text })
+            .map_err(|_| "CreateFragmentFromText")?
+            .ok_or("CreateFragmentFromText")
     }
     /// ClipboardCommands supplies the editor selection. DragController
     /// supplies the drop caret instead (drag_controller.cc:175-218).
@@ -52,56 +44,26 @@ pub enum FragmentError {
     RequiresStyleSanitization,
     UnsupportedResource,
 }
-#[derive(Clone)]
+/// The arena-qualified handle survives event delivery without retaining or
+/// granting write access to a document. Resolve it against the current owner.
+#[derive(Clone, Copy)]
 pub struct RetainedFragment {
-    pub root: u64,
-    pub document: InteractionDocument,
-    pub identity: u128,
+    pub root: dom::Node,
 }
 impl RetainedFragment {
-    pub fn IsCurrent(&self) -> bool {
-        let owner = self.document.borrow();
+    pub fn IsCurrent(&self, target: &InteractionDocument) -> bool {
+        let owner = target.borrow();
         let document = owner.GetDocument();
-        document.IsActive()
-            && document.RootHandle().Identity() == self.identity
-            && document.FindNodeById(self.root).is_some()
+        document.IsActive() && self.root.Index(document).is_some_and(|node| {
+            document.Node(node).Type() == dom::DOMNodeType::kDocumentFragment
+        })
     }
 }
-/// InsertCommands::ExecuteInsertElement allocates an actual detached native
-/// element; attribute strings never pass through the HTML parser.
-pub fn CreateFragmentFromElement(
-    document: &InteractionDocument,
-    tag: &str,
-    attribute: &str,
-    value: &str,
-) -> Result<RetainedFragment, FragmentError> {
-    let mut owner = document.borrow_mut();
-    let native = owner.GetDocumentMut();
-    if !native.IsActive() {
-        return Err(FragmentError::DocumentChanged);
-    }
-    let identity = native.RootHandle().Identity();
-    let root = native.CreateDocumentFragment();
-    let element = native.CreateElement(DOMNamespace::kHTML, tag.into(), Vec::new());
-    if !value.is_empty() {
-        native.SetAttribute(
-            element,
-            DOMAttribute {
-                local_name: attribute.into(),
-                value: value.into(),
-                ..Default::default()
-            },
-        );
-    }
-    native.AppendChild(root, element);
-    Ok(RetainedFragment {
-        root: native.Node(root).Id(),
-        document: document.clone(),
-        identity,
-    })
-}
-pub fn FragmentTextContentWithBreaks(fragment: &RetainedFragment) -> Vec<u16> {
-    let owner = fragment.document.borrow();
+pub fn FragmentTextContentWithBreaks(
+    target: &InteractionDocument,
+    fragment: &RetainedFragment,
+) -> Vec<u16> {
+    let owner = target.borrow();
     let document = owner.GetDocument();
     fn append(document: &PersistentDocument, index: usize, text: &mut Vec<u16>) {
         let node = document.Node(index);
@@ -116,47 +78,10 @@ pub fn FragmentTextContentWithBreaks(fragment: &RetainedFragment) -> Vec<u16> {
         }
     }
     let mut text = Vec::new();
-    if let Some(root) = document.FindNodeById(fragment.root) {
+    if let Some(root) = fragment.root.Index(document) {
         append(document, root, &mut text);
     }
     text
-}
-/// The caller borrows the frame positions after
-/// lifecycle preparation. Detached fragment construction does not execute script
-/// or enter undo history; ReplaceSelection inserts its existing nodes through
-/// CompositeEditCommand and the synchronous mutation emitter.
-pub fn CreateFragmentFromText(
-    document: &InteractionDocument,
-    _emit: &InteractionDOMMutationEmitter,
-    context: &TextFragmentContext<u64>,
-    text: &[u16],
-) -> Result<RetainedFragment, FragmentError> {
-    let mut owner = document.borrow_mut();
-    let native = owner.GetDocumentMut();
-    if !native.IsActive() {
-        return Err(FragmentError::DocumentChanged);
-    }
-    let identity = native.RootHandle().Identity();
-    let context = TextFragmentContext {
-        richly_editable: context.richly_editable,
-        preserve_newlines: context.preserve_newlines,
-        default_paragraph_separator: context.default_paragraph_separator,
-        enclosing_block_to_clone: match context.enclosing_block_to_clone {
-            Some(node) => Some(
-                native
-                    .FindNodeById(node)
-                    .ok_or(FragmentError::InvalidSelection)?,
-            ),
-            None => None,
-        },
-    };
-    let root =
-        serialization::CreateFragmentFromText(native, &context, text);
-    Ok(RetainedFragment {
-        root: native.Node(root).Id(),
-        document: document.clone(),
-        identity,
-    })
 }
 /// A call-scoped Style engine leaf. The retained result shares the compiled
 /// declaration owner; Interaction neither reparses style text nor owns a resolver.

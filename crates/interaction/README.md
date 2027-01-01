@@ -429,7 +429,8 @@ or editor. Editable text needs a bound selection and an installed
 `IDragEditEngine`. DragController selects the drop document and caret,
 decides whether to copy or move, and offers HTML, a link or plain text in
 Chromium order (drag_controller.cc:175–218,599–767). The same installed
-child constructs each requested fragment in the drop document. Returning
+child requests each fragment from the drop document through the frame's
+mutation sink. Returning
 `None` lets the controller try the next representation before opening the
 undo group. HTML goes through the installed sanitizer and importer. Link
 titles stay text. Plain text uses the live drop caret. The controller
@@ -2156,15 +2157,18 @@ lending its view. Plain text uses the shared range computation directly.
 [Clipboard tests](../browser/browser/src/page/layout_output_tests/interaction_components/clipboard_commands.rs)
 install one writer that delegates node output to the default engine and
 supplies its own range output. They check the value and UTF-16 end offset
-received by the clipboard host. XMLSerializer and the async Clipboard
-topic have no frame editing transaction and use the native algorithms
-through `interaction_editing`.
+received by the clipboard host. XMLSerializer uses the native writer directly.
 
 The [markup_import](editing/markup_import/src/lib.rs) child supplies
 `IMarkupImportEngine` to four editing paths. The [contract](editing/interaction_editing_core/src/core/editing/serializers/markup_import.rs)
-borrows the target document and UTF-16 source for a synchronous call. The
-dispatcher checks the returned fragment's owner and document identity.
-Only the default implementation depends on `html_parser` in the editing tree.
+lends the importer the UTF-16 input and source policy. The default importer
+requests a fragment through the frame's synchronous `InteractionOutput::Fragment`.
+The request carries the original document identity, borrowed inputs and a reply
+slot. The [document receiver](../browser/document/document_fragments/src/lib.rs)
+checks the active document before allocation. The reply contains only a
+`dom::Node` handle with its arena identity. The dispatcher resolves the handle
+against the live document and verifies the node type before insertion. A sink can decline by dropping
+the request. The Interaction crates have no dependency on `html_parser`.
 
 | Caller | Default import policy | When the importer returns `Ok(None)` |
 | --- | --- | --- |
@@ -2173,42 +2177,30 @@ Only the default implementation depends on `html_parser` in the editing tree.
 | Drop | Sanitize HTML with the drag's base URL | Continue with the URL or text |
 | Move a serialized paragraph | Sanitize the serialized range | Abort before deleting a nonempty source |
 
-The [staging loop](editing/markup_import/src/staging.rs) borrows the initial
-slice and owns the result of each serialization. The caller keeps selection,
-insertion and undo. The separate [async Clipboard topic](interaction/src/clipboard.rs)
-uses the default parser functions directly, independent of a frame editor.
+The [staging loop](../browser/document/document_fragments/src/staging.rs)
+borrows the initial slice and owns the result of each serialization. The caller
+keeps selection, insertion and undo. Plain text, images, horizontal rules and
+dropped links use the same output with typed sources, without HTML parsing.
+The async Clipboard reader and writer use the frame's `SystemClipboardHost`
+outside an editing transaction.
 
-An embedder can supply a parser-free policy for InsertHTML with
-`Box::new(TextOnly)` in the `MarkupImportEngine` slot above. This example
-treats the entire command value as literal text. It declines other sources
-so their callers can choose the fallback described above.
+For example, install `Box::new(InsertOnly)` in the importer slot to retain
+InsertHTML while declining clipboard, drop and paragraph imports. The caller
+chooses the next representation according to the table above.
 
 ```rust
-use interaction::embedder::{
-    components::{IMarkupImportEngine, MarkupImportContext, MarkupImportResult, MarkupSource},
-    editing::{FragmentError, RetainedFragment},
+use interaction::embedder::components::{
+    IMarkupImportEngine, MarkupImportContext, MarkupImportResult, MarkupSource,
 };
 
-pub struct TextOnly;
+pub struct InsertOnly;
 
-impl IMarkupImportEngine for TextOnly {
+impl IMarkupImportEngine for InsertOnly {
     fn Import(&self, ctx: &MarkupImportContext<'_>) -> MarkupImportResult {
-        if !matches!(ctx.source, MarkupSource::InsertHTML) || ctx.markup.is_empty() {
-            return Ok(None);
+        match ctx.source {
+            MarkupSource::InsertHTML => ctx.RequestFragment(),
+            _ => Ok(None),
         }
-        let mut owner = ctx.document.borrow_mut();
-        let doc = owner.GetDocumentMut();
-        if !doc.IsActive() {
-            return Err(FragmentError::DocumentChanged);
-        }
-        let root = doc.CreateDocumentFragment();
-        let text = doc.CreateTextUTF16(ctx.markup);
-        doc.AppendChild(root, text);
-        Ok(Some(RetainedFragment {
-            root: doc.Node(root).Id(),
-            document: ctx.document.clone(),
-            identity: doc.RootHandle().Identity(),
-        }))
     }
 }
 ```
@@ -2719,8 +2711,9 @@ exercise a replacement, cancellation, formatting and undo.
 The [fragment child](editing/commands/fragment_commands/src/lib.rs) receives
 the converted command value after the parent's event and document checks.
 HTML goes through the installed `IMarkupImportEngine`. Images and horizontal
-rules are constructed directly with an attribute. The frame inserts the resulting
-fragment through ReplaceSelection. The DOM command returns the apply
+rules use typed requests so that attribute values never pass through the parser.
+The document returns a `dom::Node` handle. The frame resolves it in the
+current arena and inserts the fragment through ReplaceSelection. The DOM command returns the apply
 result (insert_commands.cc:65–74). A replacement aborted by the child
 returns false before the frame publishes input or registers an undo step.
 A successful replacement may have no text payload. The

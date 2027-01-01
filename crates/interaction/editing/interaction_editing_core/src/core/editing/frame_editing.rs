@@ -349,7 +349,7 @@ pub fn ReplaceEditorSelectionText(
     let _events = dispatcher.EditorCommandEventQueueScope();
     typing::ReplaceFragmentWithOptions(
         &commands,
-        fragment.root,
+        fragment.root.Id(),
         crate::core::editing::commands::replace_selection_command::ReplaceSelectionOptions {
             prevent_nesting: true,
             match_style: true,
@@ -442,12 +442,12 @@ pub fn ReplaceSelectionWithFragment(
     input_type: InputType,
     transfer: Option<Rc<interaction_event_dispatch::core::clipboard::data_transfer::DataTransfer>>,
 ) -> super::commands::selection_replacement::ReplacementResult<bool> {
-    if !fragment.IsCurrent() || !Rc::ptr_eq(&fragment.document, dispatcher.Document()) {
+    if !fragment.IsCurrent(dispatcher.Document()) {
         return Ok(false);
     }
     typing::ReplaceFragmentWithOptions(
         &FrameCommands(dispatcher),
-        fragment.root,
+        fragment.root.Id(),
         options,
         input_type,
         transfer,

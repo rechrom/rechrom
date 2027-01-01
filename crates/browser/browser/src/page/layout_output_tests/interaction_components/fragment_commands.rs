@@ -130,3 +130,91 @@ fn html_uses_the_installed_importer_before_mutation_and_undo() {
         assert_eq!(Rc::strong_count(&inputs), 1);
     });
 }
+
+#[test]
+fn declining_fragment_output_allocates_no_detached_nodes() {
+    use interaction::output::{
+        FragmentSource, IInteractionOutput, InteractionOutput, OutputMutation, PageOutputSink,
+    };
+
+    struct Decline(PageOutputSink, RefCell<Vec<&'static str>>);
+    impl IInteractionOutput for Decline {
+        fn Apply(&self, output: OutputMutation<'_>) {
+            if let OutputMutation::Frame {
+                mutation: InteractionOutput::Fragment(request),
+                ..
+            } = output
+            {
+                self.1.borrow_mut().push(match request.source {
+                    FragmentSource::Markup { .. } => "html",
+                    FragmentSource::Image(_) => "image",
+                    FragmentSource::HorizontalRule(_) => "rule",
+                    _ => panic!("unexpected fragment"),
+                });
+                return;
+            }
+            self.0.Apply(output);
+        }
+    }
+
+    crate::test_thread::run(|| {
+        with_rich_commands(EditorCommandEngine::default(), |page| {
+            let document = page.MainDocument().engines.document.Handle();
+            let nodes = || document.borrow().GetDocument().NodeCount();
+            let before = nodes();
+            let engine = page.state.InteractionEngine().unwrap();
+            let sink = Rc::new(Decline(engine.Output().unwrap(), RefCell::new(Vec::new())));
+            engine.SetOutput(sink.clone());
+            eval(
+                page,
+                "
+                window.before = field.innerHTML;
+                check(!document.execCommand('insertHTML', false, '<b>unused</b>'), 'html');
+                check(!document.execCommand('insertImage', false, 'image.png'), 'image');
+                check(!document.execCommand('insertHorizontalRule'), 'rule');
+                check(field.innerHTML === before, 'unchanged');
+            ",
+            );
+            page.state
+                .InteractionEngine()
+                .unwrap()
+                .SetOutput(sink.0.clone());
+            assert_eq!(sink.1.take(), ["html", "image", "rule"]);
+            assert_eq!(nodes(), before);
+            eval(
+                page,
+                "
+                check(document.execCommand('insertHTML', false, '<b>used</b>'), 'restored');
+                check(field.querySelector('b').textContent === 'used', 'inserted');
+            ",
+            );
+        });
+    });
+}
+
+#[test]
+fn fragment_output_for_another_document_cannot_allocate_in_the_current_frame() {
+    use interaction::{
+        embedder::editing::FragmentError,
+        output::{FragmentMutation, FragmentSource, InteractionOutput},
+    };
+
+    crate::test_thread::run(|| {
+        with_rich_commands(EditorCommandEngine::default(), |page| {
+            let document = page.MainDocument().engines.document.Handle();
+            let nodes = || document.borrow().GetDocument().NodeCount();
+            let before = nodes();
+            let identity = document.borrow().GetDocument().RootHandle().Identity();
+            let mut result = Ok(None);
+            page.state
+                .MainFrame()
+                .ApplyInteractionOutput(InteractionOutput::Fragment(FragmentMutation {
+                    identity: identity ^ (1 << 64),
+                    source: FragmentSource::Image("stale.png"),
+                    result: &mut result,
+                }));
+            assert_eq!(result, Err(FragmentError::DocumentChanged));
+            assert_eq!(nodes(), before);
+        });
+    });
+}

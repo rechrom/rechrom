@@ -506,7 +506,7 @@ const ENGINES: &[Engine] = &[
         // Style: the borrowed StyleQuery read view and editing style values
         // (core/editing reads ComputedStyle and EditingStyle directly, as
         // core/editing/editing_style.cc); never Style's Update door.
-        uses: &["dom", "cssom", "html_parser", "style", "layout", "paint"],
+        uses: &["dom", "cssom", "style", "layout", "paint"],
     },
     Engine {
         name: "javascript",
@@ -704,6 +704,7 @@ const ASSEMBLY: &[&str] = &[
     "document_contracts",
     "document_animation",
     "animation_events",
+    "document_fragments",
     "document_mutations",
     "document_scroll",
     "scroll_events",

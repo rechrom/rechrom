@@ -74,6 +74,9 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
     fn EventClock(&self) -> &dyn EventClock {
         self.units.event_dispatch.clock.as_ref()
     }
+    fn EmitFragment(&self, mutation: interaction_editing::FragmentMutation<'_>) {
+        self.InteractionOutput()(crate::output::InteractionOutput::Fragment(mutation));
+    }
     fn EditorCommandMutationEmitter(&self) -> InteractionDOMMutationEmitter {
         self.emit.clone()
     }

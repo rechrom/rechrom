@@ -1,17 +1,14 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! serialization.cc:783–949. A private inert Document owns the staging tree;
 //! the embedding lends only its Style/Layout lifecycle, never another Page.
+use super::{FragmentError, InteractionDocument};
 use dom::{persistent_document::DOMNamespace, Document, DOM};
 use html_parser::{markup_fragment, parser::parser_content_policy::ParserContentPolicy};
-use interaction_editing_core::core::editing::{
-    editing_owners::InteractionDocument,
-    serializers::{
-        markup_export::{
-            CreateMarkupOptions, IMarkupExportEngine, MarkupNodeContext, MarkupRangeContext,
-            MarkupRangeSource, ResolveUrls, SerializationError,
-        },
-        markup_sanitization::{MarkupSanitizationHost, MarkupSanitizationLifecycle},
-        selection_markup::{FragmentError, RetainedFragment},
+use interaction::embedder::{
+    components::{IMarkupExportEngine, MarkupNodeContext, MarkupRangeContext, MarkupRangeSource},
+    editing::{
+        CreateMarkupOptions, MarkupSanitizationHost, MarkupSanitizationLifecycle, ResolveUrls,
+        SerializationError,
     },
 };
 
@@ -244,19 +241,12 @@ pub(super) fn Import(
     exporter: &dyn IMarkupExportEngine,
     host: &dyn MarkupSanitizationHost,
     target: &InteractionDocument,
+    identity: u128,
     markup: &[u16],
     start: usize,
     end: usize,
     base_url: &str,
-) -> Result<Option<RetainedFragment>, FragmentError> {
-    let identity = {
-        let owner = target.borrow();
-        let document = owner.GetDocument();
-        if !document.IsActive() {
-            return Err(FragmentError::DocumentChanged);
-        }
-        document.RootHandle().Identity()
-    };
+) -> Result<Option<dom::Node>, FragmentError> {
     let Some(markup) = CreateStrictlyProcessedMarkupWithContext(
         exporter,
         host,
@@ -282,9 +272,5 @@ pub(super) fn Import(
         ParserContentPolicy::DisallowScriptingAndPluginContent,
         scripting_flag,
     );
-    Ok(Some(RetainedFragment {
-        root: document.Node(fragment).Id(),
-        document: target.clone(),
-        identity,
-    }))
+    Ok(Some(document.NodeHandle(fragment)))
 }

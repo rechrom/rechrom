@@ -8,7 +8,7 @@ use interaction_editing_core::core::editing::{
     editing_owners::InteractionDocument,
     frame_editing as editor,
     serializers::{
-        markup_import::MarkupSource,
+        markup_import::{FragmentSource, MarkupSource},
         selection_markup::{self as markup, RetainedFragment},
     },
 };
@@ -58,13 +58,13 @@ impl<'a> FragmentCommandContext<'a> {
     }
 
     pub fn Insert(&self, fragment: &RetainedFragment) -> Result<bool, EditorCommandError> {
-        if !std::rc::Rc::ptr_eq(self.Document(), &fragment.document) || !fragment.IsCurrent() {
+        if !fragment.IsCurrent(self.Document()) {
             return Ok(false);
         }
         // insert_commands.cc:116-133. INPUT inserts textContent (including
         // script/style text) with BR converted to LF through InsertText.
         if self.command == Command::InsertHTML && self.InInput() {
-            let text = markup::FragmentTextContentWithBreaks(fragment);
+            let text = markup::FragmentTextContentWithBreaks(self.Document(), fragment);
             return (self.insert_text)(&text);
         }
         Ok(editor::ApplyCommandFragment(self.dispatch, fragment))
@@ -90,27 +90,22 @@ impl IFragmentCommandEngine for FragmentCommandEngine {
         value: &str,
     ) -> Result<bool, EditorCommandError> {
         let owner = ctx.Document();
-        let fragment = match ctx.command {
+        let result = match ctx.command {
             Command::InsertHTML => {
                 let text = value.encode_utf16().collect::<Vec<_>>();
-                let Some(fragment) = ctx
-                    .dispatch
-                    .ImportMarkup(owner, &text, MarkupSource::InsertHTML)
-                    .map_err(|_| {
-                        EditorCommandError::RequiredPort("InsertCommands native fragment")
-                    })?
-                else {
-                    return Ok(false);
-                };
-                return ctx.Insert(&fragment);
+                ctx.dispatch.ImportMarkup(owner, &text, MarkupSource::InsertHTML)
             }
-            Command::InsertImage => markup::CreateFragmentFromElement(owner, "img", "src", value),
-            Command::InsertHorizontalRule => {
-                markup::CreateFragmentFromElement(owner, "hr", "id", value)
-            }
+            Command::InsertImage => ctx.dispatch.CreateFragment(owner, FragmentSource::Image(value)),
+            Command::InsertHorizontalRule => ctx.dispatch.CreateFragment(
+                owner, FragmentSource::HorizontalRule(value),
+            ),
             _ => return Ok(false),
-        }
-        .map_err(|_| EditorCommandError::RequiredPort("InsertCommands native fragment"))?;
+        };
+        let Some(fragment) = result
+            .map_err(|_| EditorCommandError::RequiredPort("InsertCommands native fragment"))?
+        else {
+            return Ok(false);
+        };
         ctx.Insert(&fragment)
     }
 }

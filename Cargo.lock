@@ -441,6 +441,7 @@ dependencies = [
  "discardable_memory",
  "document",
  "document_engines",
+ "document_fragments",
  "document_image",
  "document_resources",
  "dom",
@@ -1650,6 +1651,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "document_fragments"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "html_parser",
+ "interaction",
+]
+
+[[package]]
 name = "document_image"
 version = "0.0.1"
 dependencies = [
@@ -1880,7 +1891,6 @@ dependencies = [
 name = "drag_editing"
 version = "0.0.1"
 dependencies = [
- "dom",
  "interaction_editing_core",
  "interaction_event_dispatch",
 ]
@@ -4870,9 +4880,6 @@ dependencies = [
 name = "markup_import"
 version = "0.0.1"
 dependencies = [
- "dom",
- "foundation",
- "html_parser",
  "interaction_editing_core",
 ]
 
@@ -7335,6 +7342,7 @@ dependencies = [
  "cssom",
  "display_values",
  "document_contracts",
+ "document_fragments",
  "document_resources",
  "dom",
  "dom_values",

@@ -163,6 +163,9 @@ impl WindowInteraction {
                     return;
                 }
                 match mutation {
+                    InteractionOutput::Fragment(mutation) => {
+                        document_fragments::DocumentFragmentEngine.Apply(&mutation_document, mutation);
+                    }
                     InteractionOutput::DocumentMutation(mutation) => {
                         // cpp: browser/browser.cc:950-981
                         // Connected-subtree discovery stays with the resource scheduler.

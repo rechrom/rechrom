@@ -75,6 +75,7 @@ pub enum InteractionEffect {
 }
 
 pub enum InteractionOutput<'a> {
+    Fragment(interaction_editing::FragmentMutation<'a>),
     DocumentMutation(&'a DOMMutation),
     DocumentState {
         owner: &'a std::cell::RefCell<dom::DOM>,
