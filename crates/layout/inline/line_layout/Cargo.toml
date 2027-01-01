@@ -1,0 +1,19 @@
+[package]
+name = "line_layout"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+inline_runs = { path = "../inline_runs" }
+style_values = { path = "../../../base/style_values" }
+gfx = { path = "../../../base/gfx" }
+browser_tracing = { path = "../../../base/tracing" }
+foundation = { path = "../../../base/foundation" }
+font_engine = { path = "../../../text/font_engine" }
+text_break = { path = "../../../text/text_break" }
+layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
+layout_geometry = { path = "../../layout_geometry" }
+layout_style = { path = "../../layout_style" }
+
+[features]
+expensive_dchecks = ["layout_base/expensive_dchecks"]

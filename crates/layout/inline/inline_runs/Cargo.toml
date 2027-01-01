@@ -1,0 +1,9 @@
+[package]
+name = "inline_runs"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../../base/foundation" }
+font_engine = { path = "../../../text/font_engine" }
+layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }

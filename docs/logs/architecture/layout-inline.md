@@ -1,6 +1,7 @@
 # Inline object ownership and formatting
 
-For the subsequent split of the formatter, see [Line layout beneath inline formatting](layout-line.md).
+This records the initial assembly at `10ec1e382`. For the current
+constructor and ownership, see [Inline layout and line breaking](layout-line.md).
 
 Baseline `935967113` constructed a fixed Inline implementation in
 `layout_algo_inline::registration::Register`. Replacing it required

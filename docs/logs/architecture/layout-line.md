@@ -1,52 +1,54 @@
-# Line layout beneath inline formatting
+# Inline layout, line breaking and shaping
 
-At `10ec1e382`, a host that wanted to change line breaking had to replace
-the entire formatter. Its private code also collected items, selected
-script runs, shaped text and built the mapping used by editing.
-The host can now keep those operations and supply one line engine.
-The previous [Inline assembly report](layout-inline.md) describes the
-outer choice in `LayoutOptions.inline`.
+`LayoutOptions.inline` selects one `IInlineLayoutEngine` for both object
+construction and layout. The host may replace the whole branch, the
+item formatter or the line algorithm. See the [constructor example](../../../crates/layout/README.md#inline-layout-formatting-and-lines)
+and the [initial registration change](layout-inline.md).
 
 ## Assembly and ownership
 
-Paths below `crates/layout/inline/` follow the constructor chain.
-`inline/` and `formatting/` group packages. Only the concrete owners have
-Cargo manifests. Rust modules within each package are private.
+| Scope | Owner | Per-call state and result |
+|---|---|---|
+| Paragraph | [InlineLayoutEngine](../../../crates/layout/inline/inline_layout/src/lib.rs) | Creates the paragraph context and owns fitting, reuse and the current attempt's breaker. Builds the line box from the selected items. |
+| Horizontal line | [LineLayoutEngine](../../../crates/layout/inline/line_layout/src/engine.rs) | Measures intrinsic widths and advances the borrowed breaker over the item stream, filling a reusable `LineInfo`. |
+| Text within an item | [ShapingLineBreaker](../../../crates/text/font_engine/src/fonts/shaping/shaping_line_breaker.rs) from FontEngine | Reads advances and safe break offsets from `ShapeResult`. Requests shaping for ranges whose edges cannot safely reuse the original run. |
 
-| Parent | Constructor input | Package and implementation | Work |
-|---|---|---|---|
-| Layout host | `Arc<dyn IInlineLayoutEngine>` | [inline_layout](../../../crates/layout/inline/inline_layout/src/lib.rs) | The object and algorithm views share this instance. It owns construction, selection and combined text. |
-| Inline | `Box<InlineAlgorithm>` | [formatting/inline_formatting](../../../crates/layout/inline/formatting/inline_formatting/src/engine.rs) | The formatter prepares the node for both algorithm calls and owns lazy editing offsets. |
-| Formatter | `Box<dyn ILineLayoutEngine>` | [formatting/line_layout](../../../crates/layout/inline/formatting/line_layout/src/engine.rs) | The same engine measures widths, creates the paragraph context, lays out each line, fits text and reuses previous items. |
-| Both children | Borrowed items, ranges and font | [formatting/inline_runs](../../../crates/layout/inline/formatting/inline_runs/src/lib.rs) | Shared segment operations and range shaping have no per-document service or registry slot. |
+[InlineFormattingEngine](../../../crates/layout/inline/inline_formatting/src/engine.rs)
+is a direct child of Inline alongside the line algorithm. It collects and
+prepares items, tries retained edits and maps offsets on demand.
+[inline_runs](../../../crates/layout/inline/inline_runs/src/lib.rs) supplies
+operations on shared ranges for preparation, line breaking and text fitting.
 
-The host assembles the leaf first. See the [constructor example](../../../crates/layout/README.md#inline-layout-formatting-and-lines).
-The Layout engine keeps the two views when the host releases its registry.
-The two nested boxes live with their parent. Each invocation borrows the
-node, constraints and any continuation. Prepared items stay on the node.
+## Production path
 
-- `Measure` calls [measure.rs](../../../crates/layout/inline/formatting/line_layout/src/measure.rs).
-  Intrinsic widths account for floats, cached max sizes and the same
-  [line breaker](../../../crates/layout/inline/formatting/line_layout/src/line_breaker.rs)
-  that content layout uses.
-- `Layout` creates the private [InlineLayoutAlgorithm](../../../crates/layout/inline/formatting/line_layout/src/algorithm.rs)
-  for the available space and break token. The result carries the line
-  fragment and any continuation. The engine owns no current line between calls.
-- [Block](../../../crates/layout/block/block_flow/src/inline.rs) lends
-  `IInlineContainer`. The line engine borrows its builder, chooses the
-  simple or optimal [stack context](../../../crates/layout/inline/formatting/line_layout/src/context.rs)
-  and calls `LayoutLines`. Block reads parallel-flow tokens and passes the
-  same context back through the installed algorithm. That context expires
-  when the callback returns. Nested combined text asks the active formatter
-  to prepare its own node through the current layout pass.
-- Clean frames keep the previous result. When a later line changes, Block
-  can ask the same line engine for reusable items and a resumption token.
-  Editing outside a layout pass still follows the owning LayoutView.
+The Chromium references below are under `third_party/blink/renderer/core/layout/inline/`
+at `6c1d401fcca5e1b0030563a90c2f2bba168e0c15`.
+
+1. `inline_node.cc:1551,1888–1895,1932–1942` prepares and shapes runs before
+   layout. Inline prepares the same node before intrinsic measurement.
+   [Measure](../../../crates/layout/inline/line_layout/src/measure.rs) walks
+   min-content and max-content opportunities as in `inline_node.cc:2010,2235,2251`.
+2. Block lends its builder through `IInlineContainer::LayoutLines`.
+   [Inline](../../../crates/layout/inline/inline_layout/src/context.rs)
+   keeps the simple or optimal context alive throughout this callback.
+   The [algorithm](../../../crates/layout/inline/inline_layout/src/algorithm.rs)
+   checks for cached line data. Each fresh attempt starts a stack
+   `LineBreaker` with the opportunity, floats and continuation token.
+   See `inline_layout_algorithm.cc:1240–1251,1271–1278,1386`.
+3. For a normal line, a retry without the ellipsis, paragraph balancing
+   or scoring, Inline calls the same selected `ILineLayoutEngine`.
+   `Layout` fills the borrowed output by running `NextLine`. Atomic items
+   consume space as a unit. Text can break within an item. A line break
+   carries the remaining offset to the next attempt. See
+   `line_breaker.h:39–62` and `line_breaker.cc:893,1322,1603–1678`.
+4. Inline consumes `LineInfo`, positions boxes and ruby annotations and
+   publishes the line fragment. The engine object never retains the cursor
+   or a borrow of the line across calls.
 
 ## Font selection
 
-[Segmentation](../../../crates/layout/inline/formatting/inline_formatting/src/segmentation.rs)
-assigns bidi levels, script and orientation. [Shaping](../../../crates/layout/inline/formatting/inline_formatting/src/shaping.rs)
+[Segmentation](../../../crates/layout/inline/inline_formatting/src/segmentation.rs)
+assigns bidi levels, script and orientation. [Shaping](../../../crates/layout/inline/inline_formatting/src/shaping.rs)
 borrows the optional segment table and compatible prior items. A packed
 run goes directly through `ShapeSingleRange`. A mixed run uses the segment
 table and `ShapeWithRanges`. This follows Chromium's
@@ -58,26 +60,31 @@ through fallback and shaping. No additional shaper is installed in Layout.
 
 ## Migration
 
-Use `InlineFormattingEngine::default()` in place of the previous unit
-value. To customize lines, pass a boxed engine to
-`InlineFormattingEngine::new`. A custom formatter moves `LayoutParagraph`,
-`MeasureParagraphScale` and `ReuseLines` to its `ILineLayoutEngine` impl
-and retains `PrepareLayoutIfNeeded` and `GetOffsetMapping` on
-`IInlineFormattingEngine`. Both use the existing
-`ILayoutAlgorithmEngine<InlineLayoutParams<'a>, InlineMeasureParams<'a>>`.
-Disabling the facade's default features removes all four Inline packages
-from its dependency tree. Its algorithm contracts remain available.
+- Pass a boxed `IInlineFormattingEngine` and a boxed `ILineLayoutEngine`
+  directly to `InlineLayoutEngine::new`. The default item formatter is
+  the unit value `InlineFormattingEngine`.
+- A custom formatter implements `PrepareLayoutIfNeeded`, `GetOffsetMapping`
+  and optionally `TryUpdateText`. Paragraph callbacks, `ReuseLines` and
+  `MeasureParagraphScale` belong to `IInlineLayoutEngine`.
+- With the `inline_layout` feature, `layout::registry` exports
+  `ILineLayoutEngine` and `LineLayoutParams`. Implement
+  `ILayoutAlgorithmEngine<LineLayoutParams<'a>, InlineMeasureParams<'a>, ()>`
+  for the line algorithm. A decorator can check `IsContinuation` or
+  override the available width and pass the borrow to `LineLayoutEngine`.
+  The parent returns a `*const LayoutResult` as before. Disabling the
+  feature keeps the parent contract available for a host implementation.
 
 ## Page evidence
 
 The [Inline Page tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/inline.rs)
-inject the outer engine, formatter and line engine separately. They add
-4, 7 and 11 CSS pixels respectively to max-content width. The parent
-reflects the selected change while the child keeps its specified width.
-Both algorithm calls reach the same instance on a second document and
-after the child grows. Clean updates leave the counters unchanged.
-Dropping the Page releases the probe.
+replace the parent and the line algorithm separately. They add 4 and 11
+CSS pixels respectively to max-content width. Both algorithm calls
+reach the selected instance across documents and after the child grows.
+A custom formatter separately sees preparation, edits and offset queries.
 
+- A 44 px container fits two 20 px atomic items on one 12 px line.
+  Limiting only the line algorithm to 30 px keeps the container at 44 px
+  and produces two lines, 24 px high. The line engine sees the continuation.
 - A 44 px paragraph starts with four lines. Widening the last inline block
   from 20 to 30 px increases the height from 48 to 60 px. The probe sees
   a continuation token and counts lines actually returned by successful
@@ -92,7 +99,31 @@ Dropping the Page releases the probe.
   `abcdef` at 44 px. Shaping `abcαβγ` exposes ranges `0..3` and `3..6`
   against the same six-unit buffer. A clean frame adds no Latin shaping calls.
 
-## Linked Wasm sizes
+## Native comparison after moving the paragraph
+
+The Linux dev application and headless Chromium used the same HTTP
+fixture. Four 20 px items in 64 px split 3 + 1 normally and 2 + 2 with
+`balance` and `pretty`. At 30 px each item took its own line. The box and
+item rectangles matched for all four cases. The Latin break-all, two-line
+clamp and ruby heights also matched. This measures geometry only.
+
+With the same downloadable Liberation Sans, all ten cases matched,
+including range widths and offsets for `abcαβγabc`. With the repository
+Roboto subset, the Greek range used a fallback. Chromium measured
+26.453125 px and Rechrom measured 28.359375 px. At 28 px the paragraph
+therefore took three and four lines respectively. The binary from
+`159df055d` produced the same difference before the move. A separate probe
+listed a second downloadable family after Roboto. Chromium requested its
+file for the Greek glyphs. Rechrom requested only the first file.
+The next check is when FontEngine advances from a loaded family with
+missing glyphs to a later web family. Current Wasm sizes are unmeasured.
+
+## Historical measurements at `af06d5f3a`
+
+The following evidence covers the earlier formatter-owned line engine.
+The trace names, package contents and linked sizes refer to that revision.
+
+### Linked Wasm sizes
 
 The same standalone Layout host was linked before and after this change.
 Rust 1.98.0 targeted `wasm32-wasip1-threads` with tail calls, opt level 1,
@@ -122,7 +153,7 @@ and editing, and drops `LineLayoutEngine`, `InlineLayoutAlgorithm` and
 still come from the line archive. Default line layout contributes 604
 mapped functions (165,478 bytes) before Binaryen in the full host.
 
-## Desktop verification
+### Desktop verification
 
 A headless iteration build rendered the same two documents on Linux as
 Chromium 156.0.8078.79 at 320 × 200 CSS px and DPR 1. Each document has
@@ -153,7 +184,7 @@ The fixture used the Page WebSocket found through target discovery,
 a layout recording retrieved with `Performance.snapshot`. It checks one
 target and covers neither the local channel nor general event ordering.
 
-## Focused checks
+### Focused checks
 
 The browser and desktop app type-checked, including browser tests.
 The formatter also type-checked with `expensive_dchecks`. Both native

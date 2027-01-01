@@ -2,12 +2,15 @@
 use super::*;
 use layout::registry::{
     IInlineFormattingEngine, IInlineLayoutEngine, ILineLayoutEngine, InlineFormattingEngine,
-    InlineLayoutEngine, InlineLayoutParams, InlineMeasureParams, LineLayoutEngine, TextDiffRange,
+    InlineLayoutEngine, InlineLayoutParams, InlineMeasureParams, LineLayoutEngine,
+    LineLayoutParams, TextDiffRange,
 };
 use std::sync::atomic::Ordering::Relaxed;
 
 #[derive(Default)]
 struct Calls {
+    prepares: AtomicUsize,
+    line_limit: std::sync::atomic::AtomicI32,
     creates: AtomicUsize,
     counter_creates: AtomicUsize,
     quote_creates: AtomicUsize,
@@ -33,7 +36,7 @@ struct InlineProbe<T> {
     extra: i32,
 }
 
-impl<'a, T: ILineLayoutEngine>
+impl<'a, T: IInlineLayoutEngine>
     ILayoutAlgorithmEngine<InlineLayoutParams<'a>, InlineMeasureParams<'a>> for InlineProbe<T>
 {
     fn PerformanceOwner(&self) -> &'static str {
@@ -54,7 +57,34 @@ impl<'a, T: ILineLayoutEngine>
     }
 }
 
-impl IInlineLayoutEngine for InlineProbe<InlineLayoutEngine> {}
+impl ILineLayoutEngine for InlineProbe<LineLayoutEngine> {}
+
+impl<'a> ILayoutAlgorithmEngine<LineLayoutParams<'a>, InlineMeasureParams<'a>, ()>
+    for InlineProbe<LineLayoutEngine>
+{
+    fn PerformanceOwner(&self) -> &'static str {
+        self.inner.PerformanceOwner()
+    }
+
+    fn Measure(&self, input: InlineMeasureParams<'a>) -> MinMaxSizesResult {
+        self.calls.measures.fetch_add(1, Relaxed);
+        let mut result = self.inner.Measure(input);
+        result.sizes.max_size += LayoutUnit::from_signed(self.extra);
+        result
+    }
+
+    fn Layout(&self, mut input: LineLayoutParams<'a>) {
+        self.calls.layouts.fetch_add(1, Relaxed);
+        if input.IsContinuation() {
+            self.calls.continuations.fetch_add(1, Relaxed);
+        }
+        let limit = self.calls.line_limit.load(Relaxed);
+        if limit > 0 {
+            input.OverrideAvailableWidth(LayoutUnit::from_signed(limit));
+        }
+        self.inner.Layout(input)
+    }
+}
 
 impl ILayoutObjectFactory for InlineProbe<InlineLayoutEngine> {
     fn Create(
@@ -157,7 +187,7 @@ impl layout::registry::IInlineLayoutObjectEngine for InlineProbe<InlineLayoutEng
     }
 }
 
-impl<T: ILineLayoutEngine> ILineLayoutEngine for InlineProbe<T> {
+impl IInlineLayoutEngine for InlineProbe<InlineLayoutEngine> {
     fn ReuseLines(
         &self,
         node: &layout::registry::InlineNode,
@@ -216,6 +246,7 @@ impl<T: IInlineFormattingEngine> IInlineFormattingEngine for InlineProbe<T> {
         accepted
     }
     fn PrepareLayoutIfNeeded(&self, node: &layout::registry::InlineNode) {
+        self.calls.prepares.fetch_add(1, Relaxed);
         if node.IsTextCombine() {
             assert_eq!(
                 node.Style().GetFontDescription().Orientation(),
@@ -253,20 +284,22 @@ fn inline_page(
             calls: calls.clone(),
             extra,
         }),
-        Level::Formatting => Arc::new(InlineLayoutEngine::new(Box::new(InlineProbe {
-            inner: InlineFormattingEngine::default(),
-            calls: calls.clone(),
-            extra,
-        }))),
-        Level::Line => {
-            let lines = InlineProbe {
+        Level::Formatting => Arc::new(InlineLayoutEngine::new(
+            Box::new(InlineProbe {
+                inner: InlineFormattingEngine,
+                calls: calls.clone(),
+                extra: 0,
+            }),
+            Box::new(LineLayoutEngine),
+        )),
+        Level::Line => Arc::new(InlineLayoutEngine::new(
+            Box::new(InlineFormattingEngine),
+            Box::new(InlineProbe {
                 inner: LineLayoutEngine,
                 calls: calls.clone(),
                 extra,
-            };
-            let formatter = InlineFormattingEngine::new(Box::new(lines));
-            Arc::new(InlineLayoutEngine::new(Box::new(formatter)))
-        }
+            }),
+        )),
     };
     let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
         inline: Some(inline.clone()),
@@ -284,15 +317,10 @@ fn inline_page(
 fn inline_uses_the_same_package_contract_for_measurement_and_layout() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        for (level, extra) in [
-            (Level::Inline, 4),
-            (Level::Formatting, 7),
-            (Level::Line, 11),
-        ] {
+        for (level, extra) in [(Level::Inline, 4), (Level::Line, 11)] {
             let calls = Arc::new(Calls::default());
             let mut page = inline_page(&context, &calls, level, extra);
-            let samples =
-                || [&calls.measures, &calls.layouts, &calls.paragraphs].map(|n| n.load(Relaxed));
+            let samples = || [&calls.measures, &calls.layouts].map(|n| n.load(Relaxed));
             for width in [41, 63] {
                 let before = samples();
                 page.ParseDocumentSource(&format!(
@@ -420,11 +448,34 @@ fn combined_digits_use_the_selected_wrapper_width_after_font_resolution() {
 }
 
 #[test]
-fn line_engine_gets_continuations_and_reflows_after_a_late_change() {
+fn line_engine_breaks_between_items_without_resizing_the_inline_container() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        for (limit, height) in [(0, 12.), (30, 24.)] {
+            let calls = Arc::new(Calls::default());
+            calls.line_limit.store(limit, Relaxed);
+            let mut page = inline_page(&context, &calls, Level::Line, 0);
+            page.ParseDocumentSource(
+                r#"<!doctype html><style>body{margin:0;font:0/0 sans-serif}
+                span{display:inline-block;width:20px;height:12px;vertical-align:top}</style>
+                <div id="box" style="width:44px"><span></span><span id="last"></span></div>"#,
+            )
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let rect = geometry(&page.state, id(&page.state, "box"))[0];
+            assert_eq!((rect.width, rect.height), (44., height));
+            assert_eq!(calls.continuations.load(Relaxed) > 0, limit > 0);
+            assert_eq!(calls.paragraphs.load(Relaxed), 0);
+        }
+    });
+}
+
+#[test]
+fn inline_reuses_lines_and_reflows_after_a_late_change() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let calls = Arc::new(Calls::default());
-        let mut page = inline_page(&context, &calls, Level::Line, 0);
+        let mut page = inline_page(&context, &calls, Level::Inline, 0);
         page.ParseDocumentSource(
             r#"<!doctype html><style>body{margin:0;font:0/0 sans-serif}
             span{display:inline-block;width:20px;height:12px;vertical-align:top}</style>
@@ -455,11 +506,11 @@ fn line_engine_gets_continuations_and_reflows_after_a_late_change() {
 }
 
 #[test]
-fn line_engine_receives_the_scale_it_measured_for_mixed_text() {
+fn inline_receives_the_paragraph_scale_it_measured_for_mixed_text() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let calls = Arc::new(Calls::default());
-        let mut page = inline_page(&context, &calls, Level::Line, 0);
+        let mut page = inline_page(&context, &calls, Level::Inline, 0);
         page.ParseDocumentSource(
             r#"<!doctype html><div style="width:240px;font:20px/40px sans-serif;white-space:pre;letter-spacing:1px;text-fit:grow consistent">abcαβγ</div>"#
         ).unwrap();
@@ -615,7 +666,7 @@ fn page_headers_measure_and_lay_out_through_the_selected_inline_layers() {
         for (level, extra) in [
             (Level::Line, 0),
             (Level::Inline, 12),
-            (Level::Formatting, 12),
+            (Level::Formatting, 0),
             (Level::Line, 12),
         ] {
             let calls = Arc::new(Calls::default());
@@ -635,10 +686,17 @@ fn page_headers_measure_and_lay_out_through_the_selected_inline_layers() {
             }))
             .unwrap();
             page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
-            let used =
-                || [&calls.measures, &calls.layouts, &calls.paragraphs].map(|v| v.load(Relaxed));
+            let used = || match level {
+                Level::Formatting => vec![calls.prepares.load(Relaxed)],
+                Level::Inline => vec![
+                    calls.measures.load(Relaxed),
+                    calls.layouts.load(Relaxed),
+                    calls.paragraphs.load(Relaxed),
+                ],
+                Level::Line => vec![calls.measures.load(Relaxed), calls.layouts.load(Relaxed)],
+            };
             let initial = used();
-            assert!(initial.into_iter().all(|n| n > 0), "{initial:?}");
+            assert!(initial.iter().all(|&n| n > 0), "{initial:?}");
             assert_eq!(calls.creates.load(Relaxed) > 0, level == Level::Inline);
             assert_eq!(
                 calls.counter_creates.load(Relaxed) > 0,
@@ -659,7 +717,11 @@ fn page_headers_measure_and_lay_out_through_the_selected_inline_layers() {
             let width = rects[0][0][2];
             if let Some(ordinary) = baseline {
                 // Extra intrinsic width changes how M and MMMM split the edge.
-                assert!(width > ordinary, "{width} vs {ordinary}");
+                if extra > 0 {
+                    assert!(width > ordinary, "{width} vs {ordinary}");
+                } else {
+                    assert_eq!(width, ordinary);
+                }
             } else {
                 baseline = Some(width);
             }

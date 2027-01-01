@@ -3418,7 +3418,8 @@ const LAYOUT_PACKAGE_EDGES: &[(&str, &str, &str)] = &[
     // collection and conversion to physical fragment items.
     ("layout_algo_svg", "layout_algo_svg_text_attributes", "core/layout/inline/inline_node.cc:1126-1214"),
     ("layout_algo_svg", "layout_algo_svg_text", "core/layout/inline/fragment_items_builder.cc:444-455"),
-    ("inline_formatting", "line_layout", "core/layout/inline/inline_node.cc:1932-1942,2339"),
+    ("inline_layout", "line_layout", "core/layout/inline/inline_layout_algorithm.cc:1240-1251"),
+    ("inline_layout", "inline_runs", "core/layout/inline/text_fit_utils.cc"),
     ("inline_formatting", "inline_runs", "core/layout/inline/inline_node.cc:298-314"),
     ("line_layout", "inline_runs", "core/layout/inline/line_breaker.cc:ShapeText"),
     ("inline_layout", "inline_formatting", "core/layout/inline/inline_node.cc:637,1106,1932-1942,2339"),

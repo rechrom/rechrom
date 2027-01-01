@@ -26,7 +26,7 @@ successive edits to a 36-unit Latin paragraph.
    decline by keeping the default implementation. LayoutText then handles
    full invalidation. It always retains responsibility for layout and paint
    invalidation after a successful update.
-4. The formatter's private [editing.rs](../../../crates/layout/inline/formatting/inline_formatting/src/editing.rs)
+4. The formatter's private [editing.rs](../../../crates/layout/inline/inline_formatting/src/editing.rs)
    checks the block, previous items, transformation and mapping before
    taking the paragraph data. Whole replacements, stale paragraphs,
    secure text, bidi controls, combined text and changes with a

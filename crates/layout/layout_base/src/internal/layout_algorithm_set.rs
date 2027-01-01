@@ -28,12 +28,14 @@ use super::min_max_sizes::MinMaxSizesResult;
 use super::table_node::TableNode;
 
 // cpp: layoutng/internal/layout_algorithm_set.h:53-60
-/// One package instance owns layout and intrinsic sizing for a node kind.
+/// One package instance owns layout and intrinsic sizing. Most algorithms
+/// return a fragment result. Line layout writes the borrowed LineInfo in
+/// place and returns () so Inline can construct the fragment afterwards.
 /// Calls may recurse into the same engine. Per-node state lives in the call.
 // Kept: replaceable LayoutNG algorithm dispatch across package boundaries.
-pub trait ILayoutAlgorithmEngine<L, M>: Send + Sync {
+pub trait ILayoutAlgorithmEngine<L, M, R = *const LayoutResult>: Send + Sync {
     fn PerformanceOwner(&self) -> &'static str;
-    fn Layout(&self, params: L) -> *const LayoutResult;
+    fn Layout(&self, params: L) -> R;
     fn Measure(&self, params: M) -> MinMaxSizesResult;
     fn RootTraceName(&self) -> Option<&'static str> {
         None
@@ -103,7 +105,7 @@ pub struct InlineMeasureParams<'a> {
 /// its own borrow lifetime, even when an algorithm recursively calls Layout.
 pub type BlockAlgorithm =
     dyn for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>;
-pub type InlineAlgorithm = dyn IInlineFormattingEngine;
+pub type InlineAlgorithm = dyn IInlineLayoutEngine;
 
 /// Validate both registry entries and nested algorithms owned by a package.
 pub fn validate_performance_owner(slot: &str, owner: &str, root_trace: Option<&str>) {
@@ -143,17 +145,12 @@ pub trait IBlockLayoutEngine:
     ) -> *const LayoutResult;
 }
 
-// Kept: one host choice creates inline objects, formats their contents
-// and supplies lazy offset mappings for the same resident tree.
+// The inline owner holds the paragraph context, prepares items, and builds
+// fragments from each line. Block can lend the same context to successive calls.
 pub trait IInlineLayoutEngine:
-    IInlineFormattingEngine + super::layout_object_factory_set::IInlineLayoutObjectEngine
-{
-}
-
-// Kept: one line algorithm creates the stack context for a paragraph,
-// consumes it on each line and decides whether previous lines can be reused.
-pub trait ILineLayoutEngine:
     for<'a> ILayoutAlgorithmEngine<InlineLayoutParams<'a>, InlineMeasureParams<'a>>
+    + IInlineFormattingEngine
+    + super::layout_object_factory_set::IInlineLayoutObjectEngine
 {
     fn ReuseLines(
         &self,
@@ -176,8 +173,8 @@ pub trait ILineLayoutEngine:
     ) -> ParagraphScale;
 }
 
-// Kept: the formatter owns preparation and lazy editing data for its lines.
-pub trait IInlineFormattingEngine: ILineLayoutEngine {
+// Item preparation and lazy editing data belong to the same formatter.
+pub trait IInlineFormattingEngine: Send + Sync {
     /// Return true after updating the text and its prepared inline items.
     /// Declining leaves both intact for LayoutText to invalidate normally.
     fn TryUpdateText(

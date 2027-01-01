@@ -22,7 +22,7 @@ use layout_base::internal::text_item_type::TextItemType;
 use layout_geometry::geometry::logical_size::ToLogicalSize;
 use layout_style::style::text_fit::{TextFitMethod, TextFitTarget, TextFitType};
 
-use crate::line_info::LineInfo;
+use line_layout::line_info::LineInfo;
 
 // cpp: layoutng_inline/text_fit_utils.cc:20-58
 fn scale_line(
@@ -123,7 +123,7 @@ fn shape_for_fit(
 // cpp: layoutng_inline/text_fit_utils.cc:109-115
 fn minimum_size(is_grow: bool, node: &InlineNode) -> Option<f32> {
     if !is_grow {
-        return crate::node::InlineNodeMinimumFontPhysicalSize(&node);
+        return line_layout::node::InlineNodeMinimumFontPhysicalSize(&node);
     }
     None
 }

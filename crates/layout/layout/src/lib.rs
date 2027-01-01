@@ -72,7 +72,7 @@ pub mod registry {
             BlockAlgorithm, BlockLayoutParams, BlockMeasureParams, EmptyPageParams, RepeatableRootParams,
             ILayoutAlgorithmEngine, IMulticolLayoutEngine,
             IInlineContainer, InlineChildLayoutContext, ParagraphScale,
-            IBlockLayoutEngine, IInlineLayoutEngine, IInlineFormattingEngine, ILineLayoutEngine, ITableLayoutEngine, IReplacedLayoutEngine,
+            IBlockLayoutEngine, IInlineLayoutEngine, IInlineFormattingEngine, ITableLayoutEngine, IReplacedLayoutEngine,
             IGridLanesLayoutEngine, IMathMLLayoutEngine, IFragmentRepeaterEngine, IPagedLayoutEngine,
             InlineAlgorithm, InlineLayoutParams, InlineMeasureParams, LayoutAlgorithmSet,
         },
@@ -159,7 +159,7 @@ pub mod registry {
     pub use list_markers::{ListLayoutEngine, Register as RegisterList};
 
     #[cfg(feature = "inline_layout")]
-    pub use inline_layout::{InlineFormattingEngine, InlineLayoutEngine, LineLayoutEngine};
+    pub use inline_layout::{ILineLayoutEngine, InlineFormattingEngine, InlineLayoutEngine, LineLayoutEngine, LineLayoutParams};
 
     pub fn RegisterGridLanes(
         registry: &mut LayoutRegistry,

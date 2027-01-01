@@ -37,8 +37,8 @@ use layout_style::style::computed_style_constants::{
 use layout_style::style::text_box_edge::TextBoxEdgeType;
 use layout_style::style::text_fit::{TextFitTarget, TextFitType};
 
-use crate::line_info::LineInfo;
-use crate::line_utils::{
+use line_layout::line_info::LineInfo;
+use line_layout::line_utils::{
     CalculateLeadingSpace, ComputeRelativeOffsetForInline, ComputeRelativeOffsetForOOFInInline,
 };
 use layout_base::internal::used_font::UsedFont;

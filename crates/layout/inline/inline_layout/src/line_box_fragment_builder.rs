@@ -29,7 +29,7 @@ use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_geometry::geometry::static_position::{BlockEdge, LogicalStaticPosition};
 use layout_style::style::computed_style::ComputedStyle;
 
-use crate::line_utils::{ComputeRelativeOffsetForInline, ComputeRelativeOffsetForOOFInInline};
+use line_layout::line_utils::{ComputeRelativeOffsetForInline, ComputeRelativeOffsetForOOFInInline};
 
 // cpp: layoutng_inline/line_box_fragment_builder.h:23-123
 // C++ public inheritance places FragmentBuilder first. The remaining fields

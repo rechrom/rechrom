@@ -3,7 +3,7 @@
 
 use foundation::WtfSizeT;
 
-use crate::line_break_point::LineBreakPoint;
+use line_layout::line_break_point::LineBreakPoint;
 use crate::line_info_list::{LineInfoList, LineInfoListOf};
 
 // cpp: layoutng_inline/score_line_break_context.h:16-20

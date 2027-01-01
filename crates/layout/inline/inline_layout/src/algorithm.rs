@@ -47,12 +47,12 @@ use layout_style::style::computed_style::ComputedStyle;
 
 use crate::box_state::{InlineBoxState, InlineLayoutStateStack};
 use crate::context::InlineChildLayoutContext;
-use crate::justification_utils::{ApplyJustification, JustificationTarget};
-use crate::leading_floats::LeadingFloats;
+use line_layout::justification_utils::{ApplyJustification, JustificationTarget};
+use line_layout::leading_floats::LeadingFloats;
 use crate::line_box_fragment_builder::LineBoxFragmentBuilder;
-use crate::line_breaker::LineBreaker;
-use crate::line_info::LineInfo;
-use crate::line_utils::ComputeRelativeOffsetForInline;
+use line_layout::line_breaker::LineBreaker;
+use line_layout::line_info::LineInfo;
+use line_layout::line_utils::ComputeRelativeOffsetForInline;
 use crate::line_widths::LineWidths;
 use crate::logical_line_builder::LogicalLineBuilder;
 use crate::ruby_utils::{
@@ -150,6 +150,7 @@ impl LineBreakStrategy {
     // cpp: layoutng_inline/inline_layout_algorithm.cc:105-121
     fn Prepare(
         &mut self,
+        lines: &dyn crate::ILineLayoutEngine,
         context: &mut InlineChildLayoutContext,
         node: &InlineNode,
         space: &ConstraintSpace,
@@ -161,6 +162,7 @@ impl LineBreakStrategy {
     ) {
         if self.initiate_balancing_ {
             self.Balance(
+                lines,
                 context,
                 node,
                 space,
@@ -172,6 +174,7 @@ impl LineBreakStrategy {
             );
         } else if self.use_score_line_break_ {
             self.Optimize(
+                lines,
                 node,
                 space,
                 opportunities,
@@ -211,6 +214,7 @@ impl LineBreakStrategy {
     // cpp: layoutng_inline/inline_layout_algorithm.cc:147-188
     fn Balance(
         &mut self,
+        lines: &dyn crate::ILineLayoutEngine,
         context: &mut InlineChildLayoutContext,
         node: &InlineNode,
         space: &ConstraintSpace,
@@ -231,6 +235,7 @@ impl LineBreakStrategy {
             let mut line_widths = LineWidths::new();
             if line_widths.Set(node, opportunities, std::ptr::null()) {
                 let mut optimizer = crate::score_line_breaker::ScoreLineBreaker::new(
+                    lines,
                     node,
                     space,
                     &line_widths,
@@ -248,6 +253,7 @@ impl LineBreakStrategy {
         {
             if let Some(width) =
                 crate::paragraph_line_breaker::ParagraphLineBreaker::AttemptParagraphBalancing(
+                    lines,
                     node,
                     space,
                     line_opportunity,
@@ -264,6 +270,7 @@ impl LineBreakStrategy {
     // cpp: layoutng_inline/inline_layout_algorithm.cc:190-211
     fn Optimize(
         &mut self,
+        lines: &dyn crate::ILineLayoutEngine,
         node: &InlineNode,
         space: &ConstraintSpace,
         opportunities: &[LayoutOpportunity],
@@ -282,6 +289,7 @@ impl LineBreakStrategy {
             return;
         }
         let mut optimizer = crate::score_line_breaker::ScoreLineBreaker::new(
+            lines,
             node,
             space,
             &line_widths,
@@ -698,7 +706,7 @@ impl InlineLayoutAlgorithm {
                 self.base_.container_builder_.BfcLineOffset(),
                 line_info.GetBfcOffset().block_offset,
             );
-            let exclusion = crate::initial_letter_utils::PostPlaceInitialLetterBox(
+            let exclusion = line_layout::initial_letter_utils::PostPlaceInitialLetterBox(
                 &line_box_metrics,
                 &margins,
                 line_box,
@@ -782,7 +790,7 @@ impl InlineLayoutAlgorithm {
             let one_em = self.base_.node_.Style().ComputedFontSizeAsFixedValue();
             inline_size = inline_size.min(one_em);
         } else if self.base_.node_.IsInitialLetterBox() {
-            let adjusted_metrics = crate::initial_letter_utils::AdjustInitialLetterInTextPosition(
+            let adjusted_metrics = line_layout::initial_letter_utils::AdjustInitialLetterInTextPosition(
                 &line_box_metrics,
                 line_box,
             );
@@ -906,7 +914,7 @@ impl InlineLayoutAlgorithm {
         if RuntimeEnabledFeatures::CssTextFitEnabled() && self.apply_text_fit_ {
             let mut scale = line_info.TextFitScale();
             if scale < 1.0 {
-                if let Some(min_size) = crate::node::InlineNodeMinimumFontPhysicalSize(&self.base_.node_) {
+                if let Some(min_size) = line_layout::node::InlineNodeMinimumFontPhysicalSize(&self.base_.node_) {
                     let original_size = unsafe { &*line_style.GetFont() }
                         .GetFontDescription()
                         .ComputedSize();
@@ -1267,7 +1275,7 @@ impl InlineLayoutAlgorithm {
 
     // cpp: layoutng_inline/inline_layout_algorithm.h:59-59
     // cpp: layoutng_inline/inline_layout_algorithm.cc:1096-1547
-    pub fn Layout(&mut self) -> *const LayoutResult {
+    pub fn Layout(&mut self, lines: &dyn crate::ILineLayoutEngine) -> *const LayoutResult {
         let constraint_space_ptr =
             self.base_.container_builder_.GetConstraintSpace() as *const ConstraintSpace;
         let constraint_space = unsafe { &*constraint_space_ptr };
@@ -1375,6 +1383,7 @@ impl InlineLayoutAlgorithm {
             if line_break_strategy.NeedsToPrepare() {
                 let node = self.base_.node_.clone();
                 line_break_strategy.Prepare(
+                    lines,
                     context,
                     &node,
                     constraint_space,
@@ -1398,7 +1407,7 @@ impl InlineLayoutAlgorithm {
             } else {
                 let mut line_breaker = LineBreaker::new(
                     self.base_.node_.clone(),
-                    crate::line_breaker::LineBreakerMode::kContent,
+                    line_layout::line_breaker::LineBreakerMode::kContent,
                     constraint_space,
                     &line_opportunity,
                     &leading_floats,
@@ -1413,7 +1422,7 @@ impl InlineLayoutAlgorithm {
                     let ellipsis_width = self.SetupLineClampEllipsis();
                     line_breaker.SetLineClampEllipsisWidth(ellipsis_width);
                 }
-                line_breaker.NextLine(line_info);
+                lines.Layout(crate::LineLayoutParams::new(&mut line_breaker, line_info));
 
                 if self.line_clamp_ellipsis_.is_some() {
                     if line_info.IsEmptyLine() || line_info.IsBlockInInline() {
@@ -1427,7 +1436,7 @@ impl InlineLayoutAlgorithm {
                             None => {
                                 let mut without_ellipsis = LineBreaker::new(
                                     self.base_.node_.clone(),
-                                    crate::line_breaker::LineBreakerMode::kContent,
+                                    line_layout::line_breaker::LineBreakerMode::kContent,
                                     constraint_space,
                                     &line_opportunity,
                                     &leading_floats,
@@ -1438,7 +1447,10 @@ impl InlineLayoutAlgorithm {
                                 line_break_strategy
                                     .SetupLineBreaker(context, &mut without_ellipsis);
                                 let mut line_info_without_ellipsis = LineInfo::default();
-                                without_ellipsis.NextLine(&mut line_info_without_ellipsis);
+                                lines.Layout(crate::LineLayoutParams::new(
+                                    &mut without_ellipsis,
+                                    &mut line_info_without_ellipsis,
+                                ));
                                 if line_info_without_ellipsis.GetBreakToken().is_null() {
                                     self.base_
                                         .container_builder_
@@ -1454,7 +1466,7 @@ impl InlineLayoutAlgorithm {
             if self.base_.node_.IsInitialLetterBox() {
                 line_info.SetWidth(
                     line_info.AvailableWidth(),
-                    crate::initial_letter_utils::CalculateInitialLetterBoxInlineSize(line_info),
+                    line_layout::initial_letter_utils::CalculateInitialLetterBoxInlineSize(line_info),
                 );
             }
 

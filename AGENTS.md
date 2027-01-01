@@ -902,14 +902,17 @@ internal.
   Under `crates/layout/inline/`, `LayoutOptions.inline` selects one
   `IInlineLayoutEngine` for object construction and formatting. Both
   registry views must share the same instance. The default
-  `InlineLayoutEngine::new(formatting)` holds one `Box<InlineAlgorithm>`
-  for preparation, Measure, Layout and offset mapping. Before attachment,
-  retained text edits use this same formatter's `TryUpdateText`. A declined
-  edit leaves the old items in place for normal invalidation. Under `formatting/`,
-  `InlineFormattingEngine::new(lines)` owns one `Box<dyn ILineLayoutEngine>`
-  for intrinsic sizing, line layout, reuse and the matching paragraph context.
-  Block lends the paragraph callback through `IInlineContainer`. Preparation
-  and line breaking share the UTF-16 range operations in `inline_runs`.
+  `InlineLayoutEngine::new(formatting, lines)` owns its item formatter and
+  line algorithm directly. The formatter prepares items, maps offsets and
+  tries retained edits before attachment. A declined edit leaves old items
+  intact for normal invalidation. Block lends the paragraph callback through
+  `IInlineContainer`. Inline owns paragraph state, line reuse, fitting and
+  the `LineBreaker` for each attempt. Its `ILineLayoutEngine` measures
+  intrinsic widths and selects the items that fit one line into a borrowed
+  `LineInfo`. Inline builds the line box. Within a text item,
+  `ShapingLineBreaker` uses the prepared shape and the selected font to
+  reshape ranges at unsafe breaks. Both paths share UTF-16 range operations
+  in `inline_runs`.
   `inline_layout` adjusts anonymous combined text during creation, style
   propagation and font rebinding through `UpdateAnonymousTextCombineStyle`.
   Derive its width from the resolved vertical parent font before switching

@@ -1,6 +1,4 @@
 // C++: layoutng_inline/line_break_point.h.
-// The source's InlineItemTextIndex is owned by //src/layoutng. Its Cargo
-// connection is pending the mutual LayoutNG/inline assembly, not copied here.
 #[cfg(feature = "expensive_dchecks")]
 use foundation::LayoutUnit;
 use layout_base::internal::inline_item_text_index::InlineItemTextIndex;

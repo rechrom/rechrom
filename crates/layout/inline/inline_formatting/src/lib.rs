@@ -1,4 +1,4 @@
-//! Prepare inline items, delegate line measurement and layout, and serve editing queries.
+//! Prepare inline items and serve their editing queries.
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
 mod editing;
@@ -14,6 +14,5 @@ mod text_auto_space;
 mod transformed_string;
 
 pub use engine::InlineFormattingEngine;
-pub use line_layout::LineLayoutEngine;
 
 use layout_base::{inline_items_data, layout_counter, layout_text_fragment, offset_mapping};

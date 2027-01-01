@@ -3425,7 +3425,6 @@ dependencies = [
  "inline_runs",
  "layout_base",
  "layout_style",
- "line_layout",
  "style_values",
  "text_break",
 ]
@@ -3437,10 +3436,15 @@ dependencies = [
  "browser_tracing",
  "font_engine",
  "foundation",
+ "icu",
  "inline_formatting",
+ "inline_runs",
  "layout_base",
+ "layout_geometry",
  "layout_style",
+ "line_layout",
  "style_values",
+ "text_break",
 ]
 
 [[package]]
@@ -4539,7 +4543,6 @@ dependencies = [
  "font_engine",
  "foundation",
  "gfx",
- "icu",
  "inline_runs",
  "layout_base",
  "layout_geometry",

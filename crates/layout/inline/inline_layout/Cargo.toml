@@ -4,13 +4,18 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+line_layout = { path = "../line_layout" }
+layout_geometry = { path = "../../layout_geometry" }
+inline_runs = { path = "../inline_runs" }
+text_break = { path = "../../../text/text_break" }
+icu = { path = "../../../base/icu" }
 browser_tracing = { path = "../../../base/tracing" }
 font_engine = { path = "../../../text/font_engine" }
 foundation = { path = "../../../base/foundation" }
 style_values = { path = "../../../base/style_values" }
-inline_formatting = { path = "../formatting/inline_formatting" }
+inline_formatting = { path = "../inline_formatting" }
 layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
 layout_style = { path = "../../layout_style" }
 
 [features]
-expensive_dchecks = ["inline_formatting/expensive_dchecks"]
+expensive_dchecks = ["inline_formatting/expensive_dchecks", "line_layout/expensive_dchecks"]

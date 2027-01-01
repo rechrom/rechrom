@@ -17,7 +17,7 @@ use crate::physical_box_fragment::PhysicalBoxFragment;
 use layout_base::internal::constraint_space::ConstraintSpace;
 use layout_base::internal::disable_layout_side_effects_scope::DisableLayoutSideEffectsScope;
 use layout_base::internal::inline_item::{InlineItem, InlineItemType};
-use crate::item_result::FindTextScale;
+use line_layout::item_result::FindTextScale;
 use layout_base::internal::inline_item_result::{InlineItemResult, InlineItemResults};
 use layout_base::internal::inline_item_text_index::InlineItemTextIndex;
 use layout_base::internal::inline_node::InlineNode;
@@ -33,9 +33,9 @@ use layout_geometry::geometry::logical_rect::LogicalRect;
 use crate::box_state::{InlineBoxState, InlineLayoutStateStack, LogicalRubyColumn};
 use crate::context::InlineChildLayoutContext;
 use crate::algorithm::InlineLayoutAlgorithm;
-use crate::justification_utils::ApplyLeftAndRightExpansion;
-use crate::line_breaker::LineBreaker;
-use crate::line_info::LineInfo;
+use line_layout::justification_utils::ApplyLeftAndRightExpansion;
+use line_layout::line_breaker::LineBreaker;
+use line_layout::line_info::LineInfo;
 use crate::ruby_utils::ApplyRubyAlign;
 
 // cpp: layoutng_inline/logical_line_builder.cc:29-54
@@ -557,7 +557,7 @@ impl LogicalLineBuilder {
     ) -> *mut InlineBoxState {
         let ruby_column_ptr = item_result.ruby_column
             .Get()
-            .cast::<crate::ruby_column::InlineItemResultRubyColumn>();
+            .cast::<line_layout::ruby_column::InlineItemResultRubyColumn>();
         let ruby_column = unsafe { &mut *ruby_column_ptr };
         let mut on_start_edge = false;
         let mut on_end_edge = false;
@@ -662,7 +662,7 @@ impl LogicalLineBuilder {
     ) {
         let ruby_column = unsafe { &*item_result.ruby_column
             .Get()
-            .cast::<crate::ruby_column::InlineItemResultRubyColumn>() };
+            .cast::<line_layout::ruby_column::InlineItemResultRubyColumn>() };
         let insets = ApplyRubyAlign(
             line_available_size.unwrap_or(
                 item_result.inline_size

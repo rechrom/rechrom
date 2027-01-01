@@ -22,7 +22,7 @@ use layout_geometry::geometry::logical_rect::LogicalRect;
 use layout_style::style::computed_style::ComputedStyle;
 
 use crate::box_state::InlineLayoutStateStack;
-use crate::line_info::LineInfo;
+use line_layout::line_info::LineInfo;
 
 // cpp: layoutng_inline/line_truncator.cc:23-27
 fn is_left_most_offset(shape_result: &ShapeResult, offset: u32) -> bool {

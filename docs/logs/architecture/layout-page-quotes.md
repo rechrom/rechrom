@@ -25,7 +25,7 @@ independently of the page and its document.
 | `layout/paged/paged_layout/src/margins.rs` | A local depth starts at zero in each margin. The block accepts the inline before consuming its next depth. A total-count pass creates new margins. |
 | `layout/layout_base/src/layout_quote.rs` | LayoutQuote holds a LayoutInline, the quote kind and depth. Page quotes have no DOM pseudo owner or containment scope. Tracing and destruction follow the inline tree. |
 | `layout/inline/inline_layout/src/objects.rs` and `quote.rs` | The selected inline engine constructs the object and creates or updates its anonymous text fragment. The object calls back into the same factory after style and depth changes. |
-| `layout/inline/formatting/inline_formatting` and `line_layout` | Generated fragments participate in the existing paragraph preparation, shaping, measurement and line layout. |
+| `layout/inline/inline_formatting` and `line_layout` | Generated fragments participate in the existing paragraph preparation, shaping, measurement and line layout. |
 
 A host implementing `IInlineLayoutObjectEngine` must supply
 `CreateQuote(QuoteType)` and `UpdateQuoteText(&mut LayoutQuote)`.

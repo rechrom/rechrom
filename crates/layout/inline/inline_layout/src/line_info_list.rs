@@ -6,7 +6,7 @@ use std::ops::{Index, IndexMut};
 use foundation::WtfSizeT;
 use crate::inline_break_token::InlineBreakToken;
 
-use crate::line_info::LineInfo;
+use line_layout::line_info::LineInfo;
 
 // cpp: layoutng_inline/line_info_list.h:87-90
 #[derive(Default)]

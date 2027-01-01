@@ -9,11 +9,11 @@ use layout_base::internal::exclusions::exclusion_space::ExclusionSpace;
 use layout_base::internal::exclusions::line_layout_opportunity::LineLayoutOpportunity;
 use layout_base::internal::inline_node::InlineNode;
 
-use crate::leading_floats::LeadingFloats;
-use crate::line_break_candidate::{
+use line_layout::leading_floats::LeadingFloats;
+use line_layout::line_break_candidate::{
     LineBreakCandidate, LineBreakCandidateContext, LineBreakCandidates,
 };
-use crate::line_breaker::{LineBreaker, LineBreakerMode};
+use line_layout::line_breaker::{LineBreaker, LineBreakerMode};
 use crate::line_info_list::LineInfoList;
 use crate::line_widths::LineWidths;
 use crate::score_line_break_context::{
@@ -51,6 +51,7 @@ struct LineBreakScore {
 
 // cpp: layoutng_inline/score_line_breaker.h:43-125
 pub struct ScoreLineBreaker<'a> {
+    engine: &'a dyn crate::ILineLayoutEngine,
     node_: InlineNode,
     space_: &'a ConstraintSpace,
     line_widths_: &'a LineWidths,
@@ -74,6 +75,7 @@ impl<'a> ScoreLineBreaker<'a> {
     // handle semantics and is cloned from the borrowed caller value.
     // cpp: layoutng_inline/score_line_breaker.h:47-58
     pub fn new(
+        engine: &'a dyn crate::ILineLayoutEngine,
         node: &InlineNode,
         space: &'a ConstraintSpace,
         line_widths: &'a LineWidths,
@@ -82,6 +84,7 @@ impl<'a> ScoreLineBreaker<'a> {
     ) -> Self {
         debug_assert!(!node.IsScoreLineBreakDisabled());
         Self {
+            engine,
             node_: node.clone(),
             space_: space,
             line_widths_: line_widths,
@@ -176,7 +179,8 @@ impl<'a> ScoreLineBreaker<'a> {
         loop {
             let lines = context.GetLineInfoList();
             let line_info = lines.Append();
-            line_breaker.NextLine(line_info);
+            self.engine
+                .Layout(crate::LineLayoutParams::new(&mut line_breaker, line_info));
             self.break_token_ = line_info.GetBreakToken();
             if RuntimeEnabledFeatures::ScoreLineBreakerAbortEnabled()
                 && line_info.HasUnsuccessfulBlockInInline()

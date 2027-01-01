@@ -10,9 +10,9 @@ use layout_base::internal::exclusions::line_layout_opportunity::LineLayoutOpport
 use layout_base::internal::inline_node::InlineNode;
 
 use crate::algorithm::InlineLayoutAlgorithm;
-use crate::leading_floats::LeadingFloats;
-use crate::line_breaker::{LineBreaker, LineBreakerMode};
-use crate::line_info::LineInfo;
+use line_layout::leading_floats::LeadingFloats;
+use line_layout::line_breaker::{LineBreaker, LineBreakerMode};
+use line_layout::line_info::LineInfo;
 use crate::score_line_break_context::kMaxLinesForBalance;
 
 // cpp: layoutng_inline/paragraph_line_breaker.cc:22-24
@@ -22,6 +22,7 @@ struct LineBreakResult {
 
 // cpp: layoutng_inline/paragraph_line_breaker.cc:26-118
 struct LineBreakResults<'a> {
+    engine: &'a dyn crate::ILineLayoutEngine,
     node_: InlineNode,
     space_: &'a ConstraintSpace,
     lines_: Vec<LineBreakResult>,
@@ -38,8 +39,13 @@ enum Status {
 
 impl<'a> LineBreakResults<'a> {
     // cpp: layoutng_inline/paragraph_line_breaker.cc:30-31
-    fn new(node: &InlineNode, space: &'a ConstraintSpace) -> Self {
+    fn new(
+        engine: &'a dyn crate::ILineLayoutEngine,
+        node: &InlineNode,
+        space: &'a ConstraintSpace,
+    ) -> Self {
         Self {
+            engine,
             node_: node.clone(),
             space_: space,
             lines_: Vec::with_capacity(kMaxLinesForBalance as usize),
@@ -94,7 +100,8 @@ impl<'a> LineBreakResults<'a> {
             if max_lines == 1 && line_clamp_ellipsis_width != LayoutUnit::default() {
                 line_breaker.SetLineClampEllipsisWidth(line_clamp_ellipsis_width);
             }
-            line_breaker.NextLine(&mut line_info);
+            self.engine
+                .Layout(crate::LineLayoutParams::new(&mut line_breaker, &mut line_info));
             debug_assert!(!line_info.HasForcedBreak());
             if line_breaker.ShouldDisableBisectLineBreak() {
                 return Status::NotApplicable;
@@ -174,6 +181,7 @@ pub struct ParagraphLineBreaker;
 impl ParagraphLineBreaker {
     // cpp: layoutng_inline/paragraph_line_breaker.cc:140-232
     pub fn AttemptParagraphBalancing(
+        engine: &dyn crate::ILineLayoutEngine,
         node: &InlineNode,
         space: &ConstraintSpace,
         line_opportunity: &LineLayoutOpportunity,
@@ -185,7 +193,7 @@ impl ParagraphLineBreaker {
         let block_style = node.Style();
         let available_width = line_opportunity.AvailableInlineSize();
         let mut line_clamp_ellipsis_width = LayoutUnit::default();
-        let mut normal_lines = LineBreakResults::new(node, space);
+        let mut normal_lines = LineBreakResults::new(engine, node, space);
         let max_lines = kMaxLinesForBalance;
         let lines_until_clamp = space.GetLineClampData().LinesUntilClamp(false).unwrap_or(0);
         if lines_until_clamp > 0 && (lines_until_clamp as WtfSizeT) <= max_lines {
@@ -243,7 +251,7 @@ impl ParagraphLineBreaker {
         }
 
         let epsilon = LayoutUnit::FromFloatCeil(block_style.EffectiveZoom());
-        let mut balanced_lines = LineBreakResults::new(node, space);
+        let mut balanced_lines = LineBreakResults::new(engine, node, space);
         let avg_line_width = normal_lines.LineWidthSum() / num_lines as i32;
         let min_available_width = LayoutUnit::FromFloatRound(avg_line_width * 0.8f32);
         Some(balanced_lines.BisectAvailableWidth(

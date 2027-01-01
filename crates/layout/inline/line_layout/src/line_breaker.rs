@@ -1,6 +1,5 @@
-// C++: layoutng_inline/line_breaker.h/.cc. Source-owned line breaking,
-// candidate collection, Ruby, SVG segmentation, and float handling are mapped
-// here. Shared inline assembly and external owner interfaces remain pending.
+// core/layout/inline/line_breaker.cc. Inline owns the cursor for one
+// attempt. NextLine walks items and asks FontEngine for text breaks.
 #![allow(non_snake_case)]
 
 use font_engine::shaping::CanvasRotationInVertical;
@@ -2635,7 +2634,7 @@ impl LineBreaker {
     }
 
     // cpp: layoutng_inline/line_breaker.cc:895-1012
-    pub fn NextLine(&mut self, line_info: &mut LineInfo) {
+    pub(crate) fn NextLine(&mut self, line_info: &mut LineInfo) {
         self.PrepareNextLine(line_info);
 
         if !self.break_token_.is_null() && unsafe { &*self.break_token_ }.IsInParallelBlockFlow() {
@@ -3052,6 +3051,10 @@ impl LineBreaker {
     // cpp: layoutng_inline/line_breaker.h:56-56
     pub fn HasClonedBoxDecorations(&self) -> bool {
         self.has_cloned_box_decorations_
+    }
+
+    pub(crate) fn IsContinuation(&self) -> bool {
+        !self.break_token_.is_null()
     }
 
     // cpp: layoutng_inline/line_breaker.h:62-62
