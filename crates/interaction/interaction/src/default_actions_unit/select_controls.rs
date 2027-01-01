@@ -269,7 +269,7 @@ impl<'a> crate::frame::Interaction<'a> {
             Rc::downgrade(&self.units),
             Rc::downgrade(document),
         );
-        self.units.default_actions.default_action_state.select_controls.SetSelectControlHost(
+        self.units.FormControls().select_controls.SetSelectControlHost(
             document,
             host,
             lifecycle,

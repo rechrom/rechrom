@@ -24,7 +24,7 @@ impl InputTypeContext<'_> {
     }
 
     pub fn SelectInput(&self, node: u64) -> SelectControlInput<'_> {
-        let preferences = self.default_action_state.input_preferences.get();
+        let preferences = self.default_action_state.input_preferences;
         SelectControlInput {
             node,
             document: &self.document,
@@ -194,7 +194,6 @@ pub fn SelectDefaultEventHandler(c: &InputTypeContext<'_>, node: u64, event: &De
             accelerator: if c
                 .default_action_state
                 .input_preferences
-                .get()
                 .keyboard
                 .meta_accelerator
             {

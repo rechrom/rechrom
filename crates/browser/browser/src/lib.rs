@@ -36,6 +36,7 @@ pub use interaction::embedder::validation;
 pub use interaction::embedder::components::{
     InteractionComponents, IEventDispatchEngine, EventDispatchEngine, EventDispatch, EventDispatchMode, DispatchContext,
     IEventHandlingEngine, EventHandlingEngine, WheelEventHandlingEngine, IHitTestingEngine, HitTestingEngine,
+    GestureDetectionEngine, IGestureDetectionEngine, GestureTouchInput,
     GestureInputEngine, IGestureInputEngine, IGestureInputTarget,
     autoscroll, AutoscrollEngine, IAutoscrollEngine,
     DragAndDropToolType, DragHandlingResult, DragSourceEngine, DragSourceInput,

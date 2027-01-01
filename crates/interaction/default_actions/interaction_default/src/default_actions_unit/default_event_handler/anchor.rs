@@ -53,7 +53,6 @@ pub(super) fn HandleDefaultEvent(
         meta_accelerator: context
             .default_action_state
             .input_preferences
-            .get()
             .keyboard
             .meta_accelerator,
     });

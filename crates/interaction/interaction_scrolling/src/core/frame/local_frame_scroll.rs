@@ -214,6 +214,21 @@ pub struct LocalFrameScrollOwners {
 // Kept: embedder service returned by IScrollingEngine::Attach, native impl in interaction (FrameScrollState).
 pub trait IFrameScrollInput: 'static {
     fn Bind(&self) -> Option<Rc<FrameScrollInput>>;
+
+    /// EventHandler's wheel latch belongs to the current viewport. A
+    /// document query must respect the same binding as wheel dispatch.
+    fn HasRetainedWheelTarget(&self) -> bool {
+        self.Bind()
+            .is_some_and(|input| input.Routing().GetMouseWheelEventManager().HasWheelTarget())
+    }
+
+    /// EventHandler::Clear (event_handler.cc:342). Keep the pair alive
+    /// across any callbacks triggered by fading the old target's scrollbars.
+    fn ClearRetainedWheelTarget(&self) {
+        if let Some(input) = self.Bind() {
+            input.Routing().GetMouseWheelEventManager().Clear();
+        }
+    }
 }
 
 /// EventHandler's scroll members for one viewport (event_handler.cc:284).

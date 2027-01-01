@@ -51,6 +51,8 @@ pub mod wheel_dom_acknowledgement;
 /// The frame's native scrollbar and resizer pointer controls.
 pub mod pointer_scroll_controls;
 
+use crate::core::frame::local_frame_view::FrameScrollControls;
+use interaction_scrolling::core::scroll::frame_scrollbars::IFrameScrollbars;
 use pointer_scroll_controls::{FrameScrollbarServices, PagePointerScrollControlOwners};
 
 /// The document retains its injected source, never a second copy of its
@@ -58,7 +60,14 @@ use pointer_scroll_controls::{FrameScrollbarServices, PagePointerScrollControlOw
 #[derive(Default)]
 pub(crate) struct FrameScrolling {
     source: OnceCell<Rc<dyn IFrameScrollInput>>,
-    controls: OnceCell<Rc<PagePointerScrollControlOwners>>,
+    controls: OnceCell<WidgetScrollControls>,
+}
+
+// A widget owns one registry. Only pointer handlers share its identity
+// with hit testing and the EventHandler's capture managers.
+enum WidgetScrollControls {
+    Wheel(Box<dyn IFrameScrollbars>),
+    Pointer(Rc<dyn FrameScrollControls>),
 }
 
 impl FrameScrolling {
@@ -69,22 +78,50 @@ impl FrameScrolling {
         );
     }
 
-    pub(crate) fn Input(&self) -> Option<Rc<FrameScrollInput>> {
-        self.source.get()?.Bind()
+    pub(crate) fn Source(&self) -> Option<&dyn IFrameScrollInput> {
+        self.source.get().map(Rc::as_ref)
     }
 
-    pub(crate) fn BindWidget(&self, units: Weak<crate::frame::FrameUnits>) {
+    pub(crate) fn Input(&self) -> Option<Rc<FrameScrollInput>> {
+        self.Source()?.Bind()
+    }
+
+    pub(crate) fn BindScrollbars(&self, units: Weak<crate::frame::FrameUnits>) {
         if self.source.get().is_some() {
             self.controls.get_or_init(|| {
-                Rc::new(PagePointerScrollControlOwners::new(
-                    FrameScrollbarServices::new(units),
-                ))
+                let frame = FrameScrollbarServices::new(units);
+                WidgetScrollControls::Wheel(Box::new(PagePointerScrollControlOwners::new(frame)))
             });
         }
     }
 
-    pub(crate) fn Controls(&self) -> Option<&Rc<PagePointerScrollControlOwners>> {
-        self.controls.get()
+    pub(crate) fn Scrollbars(&self) -> Option<&dyn IFrameScrollbars> {
+        match self.controls.get()? {
+            WidgetScrollControls::Wheel(owner) => Some(owner.as_ref()),
+            WidgetScrollControls::Pointer(owner) => Some(owner.as_ref()),
+        }
+    }
+
+    pub(crate) fn BindPointerControls(&self, units: &Rc<crate::frame::FrameUnits>) {
+        if self.source.get().is_some() {
+            self.controls.get_or_init(|| {
+                let frame = FrameScrollbarServices::new(Rc::downgrade(units));
+                WidgetScrollControls::Pointer(Rc::new(PagePointerScrollControlOwners::new(frame)))
+            });
+        }
+        // GestureManager::HandleGestureTapDown cancels animations in this
+        // LocalFrameView, including when the target is a child frame.
+        let view = &units.event_handling.source_input.frame_view;
+        *view.scrollable_areas.borrow_mut() = Some(Rc::new(FrameViewScrollableAreas {
+            units: Rc::downgrade(units),
+        }));
+    }
+
+    pub(crate) fn Controls(&self) -> Option<&Rc<dyn FrameScrollControls>> {
+        match self.controls.get()? {
+            WidgetScrollControls::Pointer(owner) => Some(owner),
+            WidgetScrollControls::Wheel(_) => None,
+        }
     }
 }
 
@@ -463,8 +500,8 @@ impl LocalFrameScrollFrame for FrameScrollFrame {
 /// GestureManager's gesture-start animation cancellation
 /// (gesture_manager.cc:216-224): the frame view's registered areas, read from
 /// the frame's FrameView, with the frame's user ScrollAnimators.
-pub(crate) struct FrameViewScrollableAreas {
-    pub(crate) units: Weak<crate::frame::FrameUnits>,
+struct FrameViewScrollableAreas {
+    units: Weak<crate::frame::FrameUnits>,
 }
 
 impl crate::core::frame::local_frame_view::LocalFrameViewScrollableAreas

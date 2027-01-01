@@ -137,10 +137,8 @@ impl PointerEventFeatures {
     }
 }
 
-/// The retained mouse portion of PointerEventManager used by production while
-/// touch/pen assembly is still pending. This is one owner for PointerEventFactory,
-/// mouse pointer boundary/position state, capture and compatibility-mouse
-/// suppression across move/down/up events.
+/// One frame's pointer factory, boundary targets, capture and compatibility
+/// mouse suppression, retained across mouse, touch and pen dispatch.
 // Source: pointer_event_manager.h:161-180,273-309;
 // Source: pointer_event_manager.cc:128-149,228-305,1103-1305,1327-1473,1493-1504
 pub struct PointerEventManagerState {
@@ -162,11 +160,7 @@ pub struct PointerEventManagerState {
     source_features_initialized: Cell<bool>,
 }
 
-// Existing mouse assembly retains the same canonical source owner while the
-// complete manager borrows its call-scoped document/fragment service ports.
-pub type MousePointerEventManager = PointerEventManagerState;
-
-impl MousePointerEventManager {
+impl PointerEventManagerState {
     pub fn RemoveLastMousePosition(&self) {
         if let Some(factory) = self.factory.borrow_mut().as_mut() {
             factory.RemoveLastPosition(PointerEventFactory::kMouseId);
@@ -375,7 +369,7 @@ impl MousePointerEventManager {
     }
 }
 
-impl Default for MousePointerEventManager {
+impl Default for PointerEventManagerState {
     fn default() -> Self {
         Self::new()
     }

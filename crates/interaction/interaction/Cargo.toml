@@ -28,6 +28,7 @@ interaction_editing = { path = "../editing/interaction_editing" }
 interaction_event_dispatch = { path = "../interaction_event_dispatch" }
 interaction_focus = { path = "../focus/interaction_focus" }
 interaction_hit_testing = { path = "../hit_testing/interaction_hit_testing" }
+interaction_gesture_detection = { path = "../interaction_gesture_detection" }
 interaction_input = { path = "../interaction_input" }
 interaction_scrolling = { path = "../interaction_scrolling" }
 interaction_output = { path = "../interaction_output" }

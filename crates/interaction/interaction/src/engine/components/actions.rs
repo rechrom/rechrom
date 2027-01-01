@@ -393,7 +393,7 @@ impl IDefaultActionEngine for DefaultActionEngine {
         }
     }
     fn ResetSelectTypeAheadForBlur(&self, ctx: &FocusContext<'_>, element: u64) {
-        let state = &ctx.units.default_actions.default_action_state;
+        let state = ctx.units.FormControls();
         self.SelectControl().DidBlur(&state.select_controls, ctx.document, element);
     }
     fn StopSelectAutoscroll(&self, turn: &DispatchContext<'_, '_, '_>, node: u64) {

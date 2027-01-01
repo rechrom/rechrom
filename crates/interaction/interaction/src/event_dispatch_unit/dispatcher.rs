@@ -906,7 +906,8 @@ pub(crate) type SubmitFormContinuation<'listener> = Rc<
 /// A single native binding for this dispatch. DOM listeners can enter a
 /// new widget turn before the keyboard's default action runs.
 struct InputTurn<'frame> {
-    handler: std::rc::Weak<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
+    turn: std::rc::Weak<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
+    handler: Rc<crate::core::input::event_handler::EventHandler>,
     scroll: Rc<crate::engine::components::FrameScrollInput>,
 }
 
@@ -1128,10 +1129,11 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     /// Node::DefaultEventHandler reaches the frame's EventHandler directly.
     pub(crate) fn SetEventHandlerTurn(
         &self,
-        handler: std::rc::Weak<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
+        turn: std::rc::Weak<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
+        handler: Rc<crate::core::input::event_handler::EventHandler>,
         scroll: Rc<crate::engine::components::FrameScrollInput>,
     ) {
-        assert!(self.turn.input_turn.set(InputTurn { handler, scroll }).is_ok());
+        assert!(self.turn.input_turn.set(InputTurn { turn, handler, scroll }).is_ok());
     }
     /// LocalFrame::GetEventHandler() with the input's turn, when this turn
     /// runs an input (node.cc:3406-3437 `if (LocalFrame* frame = ...)`).
@@ -1141,9 +1143,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         Rc<crate::core::input::event_handler::EventHandler>,
         Rc<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
     )> {
-        let turn = self.turn.input_turn.get()?.handler.upgrade()?;
-        let handler = self.units.event_handling.CurrentEventHandler()?;
-        Some((handler, turn))
+        // A nested input may have rebound the frame to another viewport.
+        // Keep this turn's handler paired with its original scroll input.
+        let input = self.turn.input_turn.get()?;
+        Some((input.handler.clone(), input.turn.upgrade()?))
     }
 
     /// Source EventTarget::GetAttributeEventListener read against the original
@@ -1421,7 +1424,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             selection_controller_state: self.units.event_handling.source_input.SelectionController().clone(),
             clock: self.units.event_dispatch.clock.clone(),
             output: self.units.output.borrow().clone(),
-            default_action_state: self.units.default_actions.default_action_state.clone(),
+            default_action_state: self.units.FormControls().clone(),
             submit_form: self.turn.submit_form.clone(),
             document: self.document.clone(),
             emit_mutation: self.emit.clone(),

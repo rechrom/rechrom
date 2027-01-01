@@ -38,7 +38,10 @@ impl FormValidation {
         document: &InteractionDocument,
         patterns: Rc<dyn ScriptRegexpFactory>,
     ) -> Self {
-        let state = Rc::new(DefaultActionState::new(Some(&crate::TemporalInputEngine), None));
+        let state = Rc::new(DefaultActionState::new(
+            Some(&crate::TemporalInputEngine),
+            Default::default(),
+        ));
         state.SetValidationPatternEngine(patterns);
         InstallStandaloneInputValueSanitizer(document, state.clone());
         Self(state)
@@ -64,7 +67,7 @@ impl FormValidation {
     }
 
     pub fn MetaAccelerator(&self) -> bool {
-        self.0.input_preferences.get().keyboard.meta_accelerator
+        self.0.input_preferences.keyboard.meta_accelerator
     }
 }
 

@@ -349,6 +349,50 @@ fn gesture(page: &mut Page, kind: Type) {
 }
 
 #[test]
+fn pointer_capture_follows_the_active_manager_and_removed_target() {
+    crate::test_thread::run(|| {
+        with_pointer(|page, _| {
+            eval(page, "document.body.id = 'owner';
+                const captureNode = document.createElement('span');
+                captureNode.id = 'capture';
+                document.body.appendChild(captureNode);");
+            let frame = page.state.RootInteraction().unwrap();
+            let document = page.MainDocument().engines.document.Handle();
+            let target = id(&page.state, "capture");
+            let owner = id(&page.state, "owner");
+            const MOUSE: i32 = 1;
+            mouse(page, MouseEventType::kDown, 14.);
+            frame.SetPointerCapture(&document, MOUSE, target).unwrap();
+            assert!(frame.Query().HasPointerCapture(&document, MOUSE, target));
+            // Rebuild the viewport between input turns. The Document and
+            // its pointer manager still own the active capture.
+            page.Apply(crate::page::PageHostInput::ResizeViewport(360., 200., 1.))
+                .unwrap();
+            page.RunTask().unwrap();
+            page.PaintInto(360, 200, 1., &mut vec![0; 360 * 200], PixelFormat::Rgba8888, 360)
+                .unwrap();
+            assert!(frame.Query().HasPointerCapture(&document, MOUSE, target));
+            mouse(page, MouseEventType::kMove, 25.);
+            assert!(frame.Query().HasPointerCapture(&document, MOUSE, target));
+            eval(page, "captureNode.remove()");
+            assert!(!frame.Query().HasPointerCapture(&document, MOUSE, target));
+            frame.SetPointerCapture(&document, MOUSE, owner).unwrap();
+            assert!(frame.Query().HasPointerCapture(&document, MOUSE, owner));
+            frame.ReleasePointerCapture(&document, MOUSE, owner).unwrap();
+            assert!(!frame.Query().HasPointerCapture(&document, MOUSE, owner));
+            frame.SetPointerCapture(&document, MOUSE, owner).unwrap();
+            load(page);
+            eval(page, "document.body.id = 'owner'");
+            let next_owner = id(&page.state, "owner");
+            let next = page.state.RootInteraction().unwrap();
+            let next_document = page.MainDocument().engines.document.Handle();
+            assert!(!next.Query().HasPointerCapture(&next_document, MOUSE, next_owner));
+            mouse(page, MouseEventType::kUp, 25.);
+        });
+    });
+}
+
+#[test]
 fn mouse_drag_and_release_use_the_installed_child_and_one_frame_state() {
     crate::test_thread::run(|| {
         with_pointer(|page, trace| {

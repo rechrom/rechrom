@@ -3,7 +3,6 @@
 //! this module installs no placeholder DOM, frame, timer or drag services.
 
 use crate::core::input::pointer_event_manager::{PointerPanAction, PointerTouchAction};
-use crate::core::input::touch_event_manager::TouchEventManagerState;
 use interaction_input::public::common::frame::user_activation_state::UserActivationState;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
@@ -65,25 +64,20 @@ use crate::core::input::{
     event_handler::EventHandlerCursorState,
     keyboard_event_manager::KeyboardEventManagerState,
     mouse_event_manager::MouseEventManagerState,
-    pointer_event_manager::MousePointerEventManager,
 };
 
-/// These are the original source state owners, not snapshots for cursor reads.
-/// Full source managers accept these same Rc values in their WithState
-/// constructors when their dispatch/default services are connected.
+/// State shared with cursor queries, scrolling, selection and frame services
+/// before the first full EventHandler turn. Pointer capture, touch, gesture
+/// and drop targets belong to the managers that consume those events.
 pub struct ResidentCursorOwners {
     /// EventHandler's retained identity, constructed with the frame's
     /// EventHandlingUnit entry around the cursor-visible owner below.
     event_handler_state: Rc<crate::core::input::event_handler::EventHandlerState>,
-    pub drag_target: Rc<crate::core::input::event_handler_drag::EventHandlerDragState>,
     pub event_handler: Rc<EventHandlerCursorState>,
     pub mouse: Rc<MouseEventManagerState>,
     selection: OnceCell<Rc<SelectionControllerState>>,
     pub keyboard: Rc<KeyboardEventManagerState>,
-    pub pointer: Rc<MousePointerEventManager>,
-    pub touch: Rc<TouchEventManagerState>,
     pub pointer_frame: Rc<PointerFrameInputState>,
-    pub gesture: Rc<crate::core::input::gesture_manager::GestureManagerState>,
     /// The LocalFrameView and Settings owners (core/frame/local_frame_view.rs).
     pub frame_view: Rc<crate::core::frame::local_frame_view::LocalFrameViewOwners>,
 }
@@ -96,15 +90,11 @@ impl Default for ResidentCursorOwners {
                 crate::core::input::event_handler::EventHandlerState::WithCursorState(
                     event_handler.clone(),
                 ),
-            drag_target: Default::default(),
             event_handler,
             mouse: Default::default(),
             selection: Default::default(),
             keyboard: Default::default(),
-            pointer: Default::default(),
-            touch: Default::default(),
             pointer_frame: Default::default(),
-            gesture: Default::default(),
             frame_view: Default::default(),
         }
     }

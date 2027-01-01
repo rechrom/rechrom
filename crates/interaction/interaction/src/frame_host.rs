@@ -75,7 +75,7 @@ pub enum FrameTask {
     EventHandlerTimer(crate::event_handling_unit::event_handler_services::EventHandlerTimerTask),
     /// Scrollbar autoscroll, Mac animation and overlay-fade timers (back as
     /// `InteractionMutation::ScrollbarTimer`).
-    ScrollbarTimer(crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask),
+    ScrollbarTimer(crate::mutation::ScrollbarTimerTask),
     /// Document::ClearFocusedElementTimerFired (document.cc:3216-3221), the
     /// one-shot clear_focused_element_timer_ Document::
     /// ClearFocusedElementIfNeeded started (document.cc:3207-3214).

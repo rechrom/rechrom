@@ -34,6 +34,10 @@ struct AttachedDocument {
 }
 
 pub mod components;
+#[cfg(test)]
+mod gesture_tests;
+#[cfg(test)]
+mod frame_tests;
 use components::{AttachedFrame, InteractionComponents, ValidationInput};
 use std::rc::Rc;
 
@@ -49,8 +53,10 @@ pub struct InteractionEngine {
     /// another frame's Document (Page::MainFrame and its FrameTree).
     frames: Rc<AttachedFrames>,
     output: interaction_output::OutputUnit,
+    // Assembly precedes the widget's clock and scroll preferences. Move
+    // this instance into the one queue on first use, including standalone use.
+    pending_detector: std::cell::Cell<Option<Box<dyn components::IGestureDetectionEngine>>>,
     event_handling: std::cell::OnceCell<crate::event_handling_unit::EventHandlingUnit>,
-    event_dispatch: crate::event_dispatch_unit::EventDispatchUnit,
     /// The Page's one InteractionOutput sink; every frame attached through
     /// [`InteractionEngine::Attach`] emits through it with its frame id.
     page_output: std::rc::Rc<RefCell<Option<PageOutputSink>>>,
@@ -67,14 +73,14 @@ impl Default for InteractionEngine {
 
 impl InteractionEngine {
     /// Install a single graph before any document or listener scope exists.
-    pub fn new(components: InteractionComponents) -> Self {
+    pub fn new(mut components: InteractionComponents) -> Self {
         Self {
+            pending_detector: std::cell::Cell::new(components.gesture_detection.take()),
             components: Rc::new(components),
             markup_host: Default::default(),
             frames: Default::default(),
             output: Default::default(),
             event_handling: Default::default(),
-            event_dispatch: Default::default(),
             page_output: Default::default(),
             attachments: Default::default(),
         }
@@ -89,7 +95,13 @@ impl InteractionEngine {
     // A Page binds its clock before the first input. A standalone engine
     // can also own a queue, which must survive later installation in a Page.
     fn event_handling(&self) -> &crate::event_handling_unit::EventHandlingUnit {
-        self.event_handling.get_or_init(Default::default)
+        self.event_handling.get_or_init(|| {
+            crate::event_handling_unit::EventHandlingUnit::new(
+                std::sync::Arc::new(crate::input_events::HostEventClock),
+                Default::default(),
+                self.pending_detector.take(),
+            )
+        })
     }
 
     pub fn Query(&self) -> crate::queries::PageQuery<'_> {
@@ -101,7 +113,9 @@ impl InteractionEngine {
         match binding {
             Widget { clock, preferences } => {
                 self.event_handling.get_or_init(|| {
-                    crate::event_handling_unit::EventHandlingUnit::new(clock, preferences)
+                    crate::event_handling_unit::EventHandlingUnit::new(
+                        clock, preferences, self.pending_detector.take(),
+                    )
                 });
             }
             Cursor(sink) => self.event_handling().Page().hit_testing.SetCursorSink(sink),
@@ -195,17 +209,8 @@ impl InteractionEngine {
     /// LocalFrame::Init / DocumentLoader::InstallNewDocument: the frame's
     /// document is ready for input.
     fn AttachFrame(&self, frame: InteractionFrameId, interaction: Interaction<'static>) {
-        // LocalFrame::DidAttachDocument. A replacement Document inherits
-        // the owning widget's settings, including in child frames.
-        let preferences = self.event_handling().Page().preferences;
-        interaction
-            .FormControlState()
-            .input_preferences
-            .set(preferences);
         self.event_handling()
-            .AttachFrame(frame, interaction.FrameEventHandling());
-        self.event_dispatch
-            .AttachFrame(frame, interaction.FrameEventDispatch());
+            .AttachFrame(frame, &interaction.units.event_handling);
         interaction.SetOutput(self.output.Emitter());
         // The frame's focus owners reach the Page's other frames' Documents
         // (FocusController dispatching into another frame).
@@ -292,20 +297,29 @@ impl InteractionEngine {
     /// WillDetachDocument: the frame's observer leaves its Document first,
     /// then every unit drops the frame.
     pub fn DetachFrame(&self, frame: &InteractionFrameId) {
-        if let Some(delegate) = self.Frame(frame) {
-            delegate.StopObservingDocument();
-            // A detached frame's posted task bodies die with it; their
-            // handles run nothing afterwards.
-            delegate.Tasks().Clear();
-        } else {
+        let Some(delegate) = self.Frame(frame) else { return };
+        delegate.StopObservingDocument();
+        // A detached frame's posted task bodies die with it.
+        delegate.Tasks().Clear();
+        self.DetachFocus(*frame);
+
+        // Focus and validation callbacks can detach or replace the Document.
+        // Only the attachment we started with may leave the frame tree.
+        if !self.IsCurrent(*frame, &delegate) {
             return;
         }
-        self.DetachFocus(*frame);
         self.attachments.borrow_mut().retain(|(id, _)| id != frame);
         Rc::make_mut(&mut self.frames.borrow_mut()).retain(|(id, _)| id != frame);
+        // Keep this Document's owners alive across callbacks and drag cleanup
+        // without holding a borrow of the Page's frame list.
         self.components.Detach(*frame);
-        self.event_handling().DetachFrame(*frame);
-        self.event_dispatch.DetachFrame(*frame);
+        self.event_handling().DetachFrame(*frame, &delegate.units.event_handling);
+    }
+
+    fn IsCurrent(&self, frame: InteractionFrameId, interaction: &Interaction<'_>) -> bool {
+        self.frames.borrow().iter().any(|(id, live)| {
+            *id == frame && Rc::ptr_eq(&live.units, &interaction.units)
+        })
     }
 
     /// Clone before dispatch. A listener may synchronously replace the
@@ -344,6 +358,7 @@ impl InteractionEngine {
         });
         let interaction = Interaction::from_components(
             self.components.clone(),
+            self.event_handling().Page().clone(),
             output,
             None,
             attachment.editing.selections.clone(),
@@ -420,7 +435,7 @@ impl InteractionEngine {
         }
         if let Some(focus) = &self.components.focus {
             // A replacement can reuse the frame id while installing new owners.
-            let current = self.Frame(&frame).is_some_and(|live| Rc::ptr_eq(&live.units, &interaction.units));
+            let current = self.IsCurrent(frame, &interaction);
             let attach = current && self.attachments.borrow_mut().iter_mut()
                 .find(|(id, _)| *id == frame)
                 .is_some_and(|(_, doc)| {

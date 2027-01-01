@@ -43,7 +43,7 @@ use std::{
 /// geometry or selection is copied into these maps.
 pub struct DefaultActionState {
     pub(super) controls: Option<Rc<crate::ControlEngines>>,
-    pub input_preferences: std::cell::Cell<interaction_input::host::input_preferences::InputPreferences>,
+    pub(crate) input_preferences: interaction_input::host::input_preferences::InputPreferences,
     pub select_controls: select_control::SelectControlState,
     pub numbers: HTMLNumberParser,
     pub validation: super::form_validation::FormValidationState,
@@ -62,14 +62,14 @@ pub(crate) struct RetainedFormControlSubmission {
 impl DefaultActionState {
     pub(super) fn new(
         temporal: Option<&dyn crate::ITemporalInputEngine>,
-        controls: Option<Rc<crate::ControlEngines>>,
+        input_preferences: interaction_input::host::input_preferences::InputPreferences,
     ) -> Self {
         let numbers = HTMLNumberParser::FromDoubleConversion(Rc::new(
             foundation::number_conversion::double_conversion::ChromiumDoubleConversion,
         ));
         Self {
-            controls,
-            input_preferences: Default::default(),
+            controls: None,
+            input_preferences,
             select_controls: Default::default(),
             validation: super::form_validation::FormValidationState::new(numbers.clone(), temporal),
             numbers,

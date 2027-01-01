@@ -3930,12 +3930,86 @@ impl IScrollingEngine for Scroll {
 }
 
 #[test]
+fn reduced_interaction_binds_patterns_before_and_after_a_validity_query() {
+    use interaction::forms::{ScriptRegexp, ScriptRegexpFactory};
+    use interaction::mutation::InteractionBinding;
+
+    // A compiled pattern captures its engine's decision. Replacing the engine
+    // must invalidate cached patterns even for a retained Window query.
+    struct Pattern(bool);
+    impl ScriptRegexp for Pattern {
+        fn IsValid(&self) -> bool {
+            true
+        }
+        fn ExceptionMessage(&self) -> String {
+            String::new()
+        }
+        fn Match(&self, value: &[u16], _: usize) -> (i32, usize) {
+            if self.0 { (0, value.len()) } else { (-1, 0) }
+        }
+    }
+    impl ScriptRegexpFactory for Pattern {
+        fn CreateUnicodeSetsCaseSensitive(&self, _: &[u16]) -> Rc<dyn ScriptRegexp> {
+            Rc::new(Pattern(self.0))
+        }
+        fn InvalidPatternConsoleMessage(&self, _: &[u16], _: &str) {
+            panic!("expected a valid pattern");
+        }
+        fn EnsureEmailRegexp(&self) -> Rc<dyn ScriptRegexp> {
+            panic!("text input must not compile an email pattern");
+        }
+    }
+
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let components = InteractionComponents {
+            events: Box::new(crate::EventDispatchEngine),
+            gesture_detection: None,
+            handling: None,
+            hit_testing: None,
+            scrolling: None,
+            focus: None,
+            selection: None,
+            editing: None,
+            default_actions: None,
+        };
+        let config = PageConfig::new(
+            &context,
+            320.,
+            200.,
+            PageRendering::default_in(
+                &context.memory_allocator,
+                context.options.fonts.render,
+                Some(components.into()),
+            ),
+        );
+        let mut page = Page::new(config).unwrap();
+        page.ParseDocumentSource("<!doctype html><input id=code pattern=x value=x>").unwrap();
+        page.RunTask().unwrap();
+        let frame = page.state.RootInteraction().unwrap();
+        let document = page.MainDocument().engines.document.Handle();
+        let input = id(&page.state, "code");
+        let bind = |accept| {
+            assert!(frame.Bind(InteractionBinding::ValidationPatternEngine(Rc::new(Pattern(accept)))));
+        };
+        bind(false);
+        let query = frame.Query().FormValidation();
+        let mismatch = || query.ControlValidity(&document, input).unwrap().validity.pattern_mismatch;
+        assert!(mismatch());
+        bind(true);
+        assert!(!mismatch());
+        assert!(page.MainDocument().form_controller.get().is_none());
+    });
+}
+
+#[test]
 fn reduced_interaction_reuses_components_across_document_turns() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let calls = Rc::new(Calls::default());
         let components = InteractionComponents {
             events: Box::new(Dispatch(calls.clone())),
+            gesture_detection: None,
             handling: None,
             hit_testing: Some(Box::new(crate::HitTestingEngine::default())),
             scrolling: Some(Box::new(Scroll(calls.clone()))),
@@ -4079,11 +4153,12 @@ struct ProbeScrolling(crate::ScrollingEngine, Rc<ScrollProbe>);
 impl IScrollingEngine for ProbeScrolling {
     fn Attach(&self, ctx: AttachedFrame<'_>) -> Option<Rc<dyn crate::IFrameScrollInput>> {
         let native = self.0.Attach(ctx)?;
-        self.1.source.replace(Some(Rc::downgrade(&native)));
-        Some(Rc::new(ProbeSource {
+        let source: Rc<dyn crate::IFrameScrollInput> = Rc::new(ProbeSource {
             native,
             probe: self.1.clone(),
-        }))
+        });
+        self.1.source.replace(Some(Rc::downgrade(&source)));
+        Some(source)
     }
     fn Detach(&self, id: InteractionFrameId) {
         self.0.Detach(id);
@@ -4237,6 +4312,7 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
         let interaction = Some(
             InteractionComponents {
                 events: Box::new(crate::EventDispatchEngine),
+                gesture_detection: None,
                 handling: Some(Box::new(crate::WheelEventHandlingEngine::new(Box::new(WheelOnly)))),
                 hit_testing: Some(Box::new(crate::HitTestingEngine::default())),
                 scrolling: Some(Box::new(ProbeScrolling(
@@ -4273,6 +4349,15 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
             .ControllerLivenessForTesting(root)
             .expect("scroll owners");
         assert_eq!(alive(), (true, true));
+        // Capture must reject inactive pointers before resolving an element.
+        {
+            let frame = page.state.RootInteraction().unwrap();
+            let document = page.MainDocument().engines.document.Handle();
+            let inactive = Err(interaction::pointer::PointerCaptureError::NoActivePointer);
+            assert_eq!(frame.SetPointerCapture(&document, 1, 0), inactive);
+            assert_eq!(frame.ReleasePointerCapture(&document, 1, 0), inactive);
+            assert!(!frame.Query().HasPointerCapture(&document, 1, 0));
+        }
         let mut wheel = interaction::input_events::WheelEvent::default();
         wheel.position.x = 16.;
         wheel.position.y = 16.;
@@ -4297,6 +4382,19 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
             Some(interaction::output::WebInputEventResult::kHandledApplication)
         );
         let frame = page.state.RootInteraction().unwrap();
+        assert!(frame.Query().HasRetainedWheelTarget());
+        // Withholding a viewport must hide the latch and leave it intact.
+        // Restoring the binding exposes the same target to query and clear.
+        let source = || probe.source.borrow().as_ref().unwrap().upgrade().unwrap();
+        probe.withheld.set(true);
+        assert!(!frame.Query().HasRetainedWheelTarget());
+        source().ClearRetainedWheelTarget();
+        probe.withheld.set(false);
+        assert!(frame.Query().HasRetainedWheelTarget());
+        source().ClearRetainedWheelTarget();
+        assert!(!frame.Query().HasRetainedWheelTarget());
+        page.Dispatch(&interaction::input_events::InputEvent::Wheel(wheel.clone()))
+            .unwrap();
         assert!(frame.Query().HasRetainedWheelTarget());
         let binding =
             crate::page::frame_view_host::FrameViewHost::Binding(page.state.MainFrame()).unwrap();
@@ -4341,7 +4439,6 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
 
         // Reusing the root frame must not let its old source bind the new
         // viewport. A turn that already acquired the pair may still finish.
-        let source = || probe.source.borrow().as_ref().unwrap().upgrade().unwrap();
         let previous = source();
         let pinned = previous.Bind().unwrap();
         page.ParseDocumentSource("<!doctype html><div style='height:1000px'>new</div>")
@@ -4586,6 +4683,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         let probe = Rc::new(ScrollProbe::default());
         let interaction = Some(
             InteractionComponents {
+                gesture_detection: None,
                 events: Box::new(Observe(traversal.clone())),
                 handling: Some(Box::new(crate::EventHandlingEngine::new(
                     Box::new(Observe(traversal.clone())),
@@ -4947,6 +5045,7 @@ fn focus_works_without_widget_input_selection_editor_or_default_actions() {
         let interaction = Some(
             InteractionComponents {
                 events: Box::new(crate::EventDispatchEngine),
+                gesture_detection: None,
                 handling: None,
                 hit_testing: None,
                 scrolling: None,

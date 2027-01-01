@@ -5,6 +5,7 @@
 //! inside Interaction. No borrowed dispatch scope is retained by the source.
 use std::{cell::RefCell, rc::Rc};
 
+pub(crate) mod frame_handler;
 pub(crate) mod manager_dispatch;
 mod wheel;
 pub(crate) use wheel::DispatchWheel;
@@ -104,12 +105,12 @@ use crate::{
     event_dispatch_unit::dispatcher::{DispatchEventResult, EventDispatcher},
 };
 use crate::event_handling_unit::event_handler_frame::{
-    PageEventHandlerFrame, PageEventHandlerFrameOwners, PageEventHandlerHitTest,
+    PageEventHandlerFrame, PageEventHandlerHitTest,
     RequiredEventHandlerPort,
 };
 use interaction_event_handling::{FocusedPluginKeyboardState, IKeyboardInputClient, IKeyboardInputFrame};
 use crate::core::input::event_handler::{
-    EventHandler, EventHandlerFrame, EventHandlerMembers,
+    EventHandler, EventHandlerFrame,
     EventHandlerTimerTask, EventHandlerTurn,
 };
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
@@ -172,7 +173,7 @@ impl IKeyboardInputClient for BoundWidget<'_, '_> {
     ) -> Option<WebInputEventResult> {
         let frame = self.FocusedCoreFrame()?;
         Some(run(&KeyboardFrame {
-            handler: &frame.handler,
+            handler: frame.frame.GetEventHandler(),
             turn: self.turn,
         }))
     }
@@ -192,7 +193,7 @@ impl IKeyboardInputClient for BoundWidget<'_, '_> {
         };
         let dispatcher = self.turn.Dispatcher(&frame.frame.Identity());
         if let Some(selection) = dispatcher.PointerSelection() {
-            selection.ShowKeyboardContextMenu(self.turn, &frame.handler);
+            selection.ShowKeyboardContextMenu(self.turn, frame.frame.GetEventHandler());
         }
     }
 }
@@ -206,7 +207,6 @@ impl From<RequiredEventHandlerPort> for InteractionError {
 pub struct BoundFrame<'scope> {
     /// The frame's LocalFrame (constructed once per frame Document).
     frame: Rc<PageEventHandlerFrame>,
-    handler: Rc<EventHandler>,
     operations: Rc<crate::event_handling_unit::event_handler_operations::PageEventHandlerOperations>,
     /// The frame's dispatcher bound to this input.
     dispatcher: EventDispatcher<'scope, 'scope>,
@@ -318,45 +318,26 @@ impl<'scope> BindingRegistry<'scope> {
                 "EventHandler mouse frame geometry is not bound".into(),
             ));
         }
-        // EventHandler's managers, constructed once with the frame's
-        // EventHandlingUnit entry; each call takes this turn.
-        let managers = stage.units.event_handling.Managers(identity);
-        // Source: event_handler.cc:269-302, in member order.
-        // The frame's own EventHandler, constructed once over these owners;
-        // its managers are the frame's own. It reaches the frame's
-        // EventHandlerRegistry through its LocalFrame below.
-        let handler = stage.units.event_handling.EventHandler(EventHandlerMembers {
-            frame_identity: identity.clone(),
+        let engine = stage.units.event_handling.Handler().ok_or_else(|| {
+            InteractionError::SourceInput("LocalFrame input handler is not bound".into())
+        })?;
+        let frame_handler::FrameHandlerBinding { frame, operations } = engine.Bind(frame_handler::FrameHandlerInput {
+            source: &source,
+            scroll: &scroll,
             timers,
-            scroll_manager: scroll.ScrollManager(),
-            scroll_routing: scroll.Routing().clone(),
-            managers,
-        });
-        // The frame's LocalFrame, constructed once over these owners. Blink's
-        // AutoscrollController (middle click included) belongs to Page, for
-        // events entering a child Frame too.
-        let frame = stage.units.event_handling.LocalFrame(PageEventHandlerFrameOwners {
-            chrome: source.chrome.clone(),
-            document: source.document.clone(),
             targets: dispatcher.KeyboardTargets(),
             hit: PageEventHandlerHitTest {
                 geometry: stage.units.EventHandlerGeometry(frame_host),
                 controls: controls.clone(),
             },
-            handler: handler.clone(),
-            event_handler_registry: source.event_handler_registry.clone(),
-            mouse: owners.mouse.clone(),
-            page: stage.units.event_handling.Page(),
-            output: stage.units.output.borrow().clone(),
         })?;
         // Node::DefaultEventHandler reaches this frame's EventHandler with
         // this input's turn (node.cc:3406-3437).
         let event_handler_turn: Weak<dyn EventHandlerTurn<'scope> + 'scope> = self.self_.clone();
-        dispatcher.SetEventHandlerTurn(event_handler_turn, scroll);
+        dispatcher.SetEventHandlerTurn(event_handler_turn, frame.Handler(), scroll);
         let bound = Rc::new(BoundFrame {
             frame,
-            handler,
-            operations: stage.units.event_handling.Operations(identity),
+            operations,
             dispatcher,
             _state: stage.ExitGuard(),
             _handling: handling,
@@ -484,7 +465,7 @@ pub(crate) fn DispatchPageInput<'scope>(
         let host = source.interaction.FrameHost().ok_or(InteractionError::DetachedFrame)?;
         BoundWidget {
             turn,
-            handler: &binding.handler,
+            handler: binding.frame.GetEventHandler(),
             domain,
             widget_source,
             widget: WidgetInputView::new(host),
@@ -584,7 +565,7 @@ pub(crate) fn RecomputePageMouseHoverState<'scope>(
     });
     let _cleanup = RegistryCleanup(registry.clone());
     let binding = registry.Bind(&identity)?;
-    binding.handler.RecomputeMouseHoverStateIfNeeded(&*registry, hover);
+    binding.frame.GetEventHandler().RecomputeMouseHoverStateIfNeeded(&*registry, hover);
     registry.Finish()
 }
 
@@ -627,7 +608,7 @@ pub(crate) fn RunPageEventHandlerTimer<'scope>(
     });
     let _cleanup = RegistryCleanup(registry.clone());
     let binding = registry.Bind(&task.frame_identity)?;
-    binding.handler.RunTimerTask(&*registry, task, hover);
+    binding.frame.GetEventHandler().RunTimerTask(&*registry, task, hover);
     registry.Finish()
 }
 
@@ -727,7 +708,8 @@ pub(crate) fn RunPageAutoscrollAnimation<'scope>(
     let _cleanup = RegistryCleanup(registry.clone());
     let binding = registry.Bind(&identity)?;
     binding
-        .handler
+        .frame
+        .GetEventHandler()
         .MouseEventManager()
         .AnimateAutoscroll(&*registry, now);
     registry.Finish()

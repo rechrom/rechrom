@@ -117,7 +117,7 @@ pub trait LocalFrameView {
 /// GestureManager reach them (scrollbar.h HandlePointerEvent /
 /// HandleGestureTapOrPress, paint_layer_scrollable_area.h resize).
 // Kept: upward facet (LocalFrameView -> the facade's scroll controls). The one facet of its implementing type.
-pub trait FrameScrollControls {
+pub trait FrameScrollControls: interaction_scrolling::core::scroll::frame_scrollbars::IFrameScrollbars {
     /// The pointer interface of a HitTestResult's Scrollbar.
     fn Scrollbar(
         &self,
@@ -136,9 +136,12 @@ pub trait FrameScrollControls {
         &self,
         node: u64,
     ) -> Option<Rc<dyn crate::core::input::pointer_event_manager::PointerResizeArea>>;
-    /// Releases the projections the manager's captures name
-    /// (PointerEventManager::Clear).
-    fn Clear(&self);
+    /// Capture retains the original owner even when the pointer moves off
+    /// the scrollbar. Resolve the captured handle in this frame only.
+    fn HitTestScrollbar(
+        &self,
+        scrollbar: &Rc<dyn crate::core::input::event_handler::Scrollbar>,
+    ) -> Option<interaction_hit_testing::core::layout::hit_test_result::ScrollbarRef>;
 }
 
 /// The frame's Page (page.h) as the input managers read it.

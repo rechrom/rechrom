@@ -1,3 +1,4 @@
+use crate::event_handling_unit::event_handler_binding::frame_handler::{FrameEventHandler, IFrameEventHandler};
 use super::*;
 use crate::event_handling_unit::CursorUpdate;
 use crate::hit_testing_unit::cursor::ResidentCursorImageFailure;
@@ -119,17 +120,17 @@ pub trait IEventHandlingEngine: 'static {
     }
 }
 
-fn AttachWidget(ctx: AttachedFrame<'_>) -> Option<HandlerRegistration> {
-    ctx.frame
-        .units
-        .scrolling
-        .BindWidget(Rc::downgrade(&ctx.frame.units));
+fn AttachWidget(
+    ctx: AttachedFrame<'_>,
+    handler: Option<Box<dyn IFrameEventHandler>>,
+) -> Option<HandlerRegistration> {
     Some(HandlerRegistration::new(
         crate::event_handling_unit::AttachEventHandler(
             ctx.frame,
             ctx.id,
             ctx.document,
             ctx.services,
+            handler,
         ),
     ))
 }
@@ -154,7 +155,11 @@ impl Default for WheelEventHandlingEngine {
 
 impl IEventHandlingEngine for WheelEventHandlingEngine {
     fn Attach(&self, ctx: AttachedFrame<'_>) -> Option<HandlerRegistration> {
-        AttachWidget(ctx)
+        ctx.frame
+            .units
+            .scrolling
+            .BindScrollbars(Rc::downgrade(&ctx.frame.units));
+        AttachWidget(ctx, None)
     }
     fn Input(
         &self,
@@ -206,25 +211,23 @@ impl IEventHandlingEngine for EventHandlingEngine {
             foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled();
         crate::core::input::mouse_event_manager::MouseEventManager::WithState(input.mouse.clone())
             .NodeWillBeRemovedWithRelations(&relations, track, &target);
-        input
-            .pointer
-            .NodeWillBeRemovedWithRelations(&relations, track, &target);
+        if let Some(pointer) = ctx.units.event_handling.PointerState() {
+            pointer.NodeWillBeRemovedWithRelations(&relations, track, &target);
+        }
     }
     fn HoveredElementDetached(&self, ctx: &ObservedDocument<'_>) {
         let frame = &ctx.units.event_handling;
         if frame.Page().IsCursorVisible() {
-            if let Some(handler) = frame.CurrentEventHandler() {
+            if let Some(handler) = frame.Handler() {
                 handler.ScheduleHoverStateUpdate();
             }
         }
     }
     fn ElementRemoved(&self, ctx: &ObservedDocument<'_>, node: usize) {
-        let target = ctx.targets.Target(ctx.document.NodeHandle(node));
-        ctx.units
-            .event_handling
-            .source_input
-            .pointer
-            .ElementRemoved(&target);
+        if let Some(pointer) = ctx.units.event_handling.PointerState() {
+            let target = ctx.targets.Target(ctx.document.NodeHandle(node));
+            pointer.ElementRemoved(&target);
+        }
     }
     fn ValidateInput(
         &self,
@@ -243,7 +246,11 @@ impl IEventHandlingEngine for EventHandlingEngine {
         Ok(())
     }
     fn Attach(&self, ctx: AttachedFrame<'_>) -> Option<HandlerRegistration> {
-        AttachWidget(ctx)
+        ctx.frame
+            .units
+            .scrolling
+            .BindPointerControls(&ctx.frame.units);
+        AttachWidget(ctx, Some(Box::new(FrameEventHandler::default())))
     }
     fn Input(
         &self,

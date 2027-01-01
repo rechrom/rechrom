@@ -1,5 +1,5 @@
 //! EventHandler's LocalFrame over live frame owners, constructed once per
-//! frame Document (`FrameEventHandling::LocalFrame`).
+//! frame Document (`FrameEventHandler::Bind`).
 //! Source: core/input/event_handler.h:77-101,282-288; event_handler.cc:
 //! 899-930,960-967,1002-1068,1102-1133,1208-1245,1278-1286,1319-1339,
 //! 1563-1640,2184-2223,2615-2631,2680-2690; core/frame/frame.cc:306-344;
@@ -28,7 +28,7 @@
 use crate::event_handling_unit::PageInputControllers;
 use crate::frame_host::FrameHostBinding;
 use crate::native_interaction::InteractionError;
-use crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners;
+use crate::core::frame::local_frame_view::FrameScrollControls;
 use crate::{
     event_dispatch_unit::dom_event::DomEventTargets,
     hit_testing_unit::pointer_hit_test::{FramePointerGeometry, PointerGeometryError, PointerHitResult},
@@ -491,6 +491,11 @@ impl PageEventHandlerFrame {
             nodes,
             owners,
         }))
+    }
+    /// The retained handler is owned by this LocalFrame. A synchronous
+    /// caller borrowing the frame needs no additional reference count.
+    pub(super) fn GetEventHandler(&self) -> &EventHandler {
+        &self.owners.handler
     }
     /// Whether this frame was constructed over these owners.
     pub fn IsConstructedWith(&self, owners: &PageEventHandlerFrameOwners) -> bool {
@@ -1030,7 +1035,7 @@ fn MapLocation(
 /// DidFirstLayout is not inferred from an empty/nonempty fragment.
 pub struct PageEventHandlerHitTest {
     pub(super) geometry: FramePointerGeometry,
-    pub(super) controls: Rc<PagePointerScrollControlOwners>,
+    pub(super) controls: Rc<dyn FrameScrollControls>,
 }
 impl PageEventHandlerHitTest {
     /// The frame's view for one read; the frame's EventHandler exists only
@@ -1124,7 +1129,7 @@ impl EventHandlerHitTest for PageEventHandlerHitTest {
     }
     fn Scrollbar(&self, result: &HitTestResult) -> Option<Rc<dyn Scrollbar>> {
         Some(
-            self.controls.EventHandlerScrollbar(
+            self.controls.Scrollbar(
                 result
                     .GetScrollbar()?
                     .NativeScrollbarOwner()

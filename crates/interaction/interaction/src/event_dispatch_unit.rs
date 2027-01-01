@@ -1,8 +1,8 @@
 //! ◆ EventDispatchUnit (`crates/interaction/README.md`, "Units"), step C3b:
 //! each frame's event dispatch owners. Blink dispatches through the Document's
-//! EventTargets and its frame's EventQueue; here the unit keeps one
-//! [`FrameEventDispatch`] per attached frame, and the frame's turn scope
-//! (`FrameUnits::event_dispatch`) shares it.
+//! EventTargets and its frame's EventQueue. The frame owns one
+//! [`FrameEventDispatch`] directly. Listener scopes share the frame and
+//! borrow its dispatcher for a single turn.
 //!
 //! The frame's dispatcher (`FrameEventDispatcher`: the Document's
 //! `PageDispatchState` with its EventTargets, event paths and scoped event
@@ -26,12 +26,11 @@ pub mod dom_event;
 /// `interaction::event`.
 pub mod event;
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use crate::event::EventListenerInterestRef;
 use crate::event_dispatcher::{FrameEventDispatcher, PageDispatchState};
 use crate::ownership::InteractionDocument;
-use crate::InteractionFrameId;
 
 /// One LocalFrame's event dispatch owners.
 pub(crate) struct FrameEventDispatch {
@@ -90,22 +89,5 @@ impl FrameEventDispatch {
             document_focus,
             frame_selection,
         )
-    }
-}
-
-#[derive(Default)]
-pub(crate) struct EventDispatchUnit {
-    frames: RefCell<HashMap<InteractionFrameId, Rc<FrameEventDispatch>>>,
-}
-
-impl EventDispatchUnit {
-    /// LocalFrame::Init: the frame's dispatch owners join the unit.
-    pub(crate) fn AttachFrame(&self, frame: InteractionFrameId, dispatch: Rc<FrameEventDispatch>) {
-        self.frames.borrow_mut().insert(frame, dispatch);
-    }
-
-    /// LocalFrame::Detach drops the frame's dispatch owners.
-    pub(crate) fn DetachFrame(&self, frame: InteractionFrameId) {
-        self.frames.borrow_mut().remove(&frame);
     }
 }

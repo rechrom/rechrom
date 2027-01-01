@@ -55,7 +55,7 @@ pub(crate) struct FrameUnits {
     pub(crate) emit: InteractionOutputEmitter,
     pub(crate) state: Rc<RefCell<InteractionState>>,
     pub(crate) event_handling: Rc<crate::event_handling_unit::FrameEventHandling>,
-    pub(crate) event_dispatch: Rc<crate::event_dispatch_unit::FrameEventDispatch>,
+    pub(crate) event_dispatch: crate::event_dispatch_unit::FrameEventDispatch,
     pub(crate) focus: crate::focus_unit::FrameFocus,
     pub(crate) editing: interaction_editing::LocalFrameEditing,
     /// Lazily shared by hit nodes. The handle points weakly back to this frame.
@@ -88,9 +88,17 @@ pub(crate) struct FrameUnits {
 }
 
 
-/// The frame's part of the DefaultActionsUnit: control state and form
-/// navigation, owned by the unit's crate.
-pub(crate) use interaction_default::default_actions_unit::FrameDefaultActions;
+use interaction_default::default_actions_unit::FrameDefaultActions;
+
+impl FrameUnits {
+    /// The widget is attached before LocalFrame::DidAttachDocument installs
+    /// the sanitizer. A standalone frame reads its own Page's preferences.
+    pub(crate) fn FormControls(&self) -> &Rc<crate::input_type::DefaultActionState> {
+        self.default_actions.Controls().unwrap_or_else(|| {
+            self.default_actions.BindControls(self.event_handling.Page().preferences)
+        })
+    }
+}
 
 pub use interaction_editing::{DOMSelectionSnapshot, TextControlSelectionSnapshot};
 /// A constructor continuation carries no DOM/Layout borrow and no navigation
@@ -138,11 +146,19 @@ impl<'a> Interaction<'a> {
         selections: Rc<layout::values::SelectionState>,
         clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
     ) -> Self {
-        Self::from_components(Rc::new(Default::default()),emit,listeners,selections,clock)
+        Self::from_components(
+            Rc::new(Default::default()),
+            Rc::new(Default::default()),
+            emit,
+            listeners,
+            selections,
+            clock,
+        )
     }
 
     pub(crate) fn from_components(
         components: Rc<crate::engine::components::InteractionComponents>,
+        page: Rc<crate::event_handling_unit::PageInputControllers>,
         emit: InteractionOutputEmitter,
         listeners: Option<EventListenerDispatcher<'a>>,
         selections: Rc<layout::values::SelectionState>,
@@ -154,8 +170,8 @@ impl<'a> Interaction<'a> {
                 tasks: Default::default(),
                 emit,
                 state: Rc::new(RefCell::new(InteractionState::default())),
-                event_handling: Rc::new(crate::event_handling_unit::FrameEventHandling::new()),
-                event_dispatch: Rc::new(crate::event_dispatch_unit::FrameEventDispatch::new(clock)),
+                event_handling: Rc::new(crate::event_handling_unit::FrameEventHandling::new(page)),
+                event_dispatch: crate::event_dispatch_unit::FrameEventDispatch::new(clock),
                 focus: crate::focus_unit::FrameFocus::default(),
                 editing: interaction_editing::LocalFrameEditing::new(selections),
                 editing_positions: Default::default(),
@@ -291,12 +307,12 @@ impl<'a> Interaction<'a> {
     }
     pub(crate) fn RunScrollbarTimerTask(
         &self,
-        task: crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask,
+        task: crate::mutation::ScrollbarTimerTask,
     ) -> std::io::Result<()> {
         let controls = self
             .units
             .scrolling
-            .Controls()
+            .Scrollbars()
             .ok_or_else(|| std::io::Error::other("scrollbar timer input owner is detached"))?;
         controls.RunTimer(task)
     }
@@ -309,7 +325,7 @@ impl<'a> Interaction<'a> {
         let controls = self
             .units
             .scrolling
-            .Controls()
+            .Scrollbars()
             .ok_or_else(|| std::io::Error::other("scrollbar input owner is detached"))?;
         controls.HandleNativeActivities(activities)
     }
@@ -365,13 +381,13 @@ impl<'a> Interaction<'a> {
     pub(crate) fn HasRetainedWheelTarget(&self) -> bool {
         self.units
             .scrolling
-            .Input()
-            .is_some_and(|input| input.Routing().GetMouseWheelEventManager().HasWheelTarget())
+            .Source()
+            .is_some_and(|source| source.HasRetainedWheelTarget())
     }
 
     pub(crate) fn ClearRetainedWheelTarget(&self) {
-        if let Some(input) = self.units.scrolling.Input() {
-            input.Routing().GetMouseWheelEventManager().Clear();
+        if let Some(source) = self.units.scrolling.Source() {
+            source.ClearRetainedWheelTarget();
         }
     }
 
@@ -439,7 +455,7 @@ impl<'a> Interaction<'a> {
     pub(crate) fn BindDocumentDefaultActions(&self, document: &InteractionDocument) {
         crate::default_actions_unit::form_validation::InstallInputValueSanitizer(
             document,
-            self.units.default_actions.default_action_state.clone(),
+            self.units.FormControls().clone(),
         );
     }
 
@@ -468,8 +484,7 @@ impl<'a> Interaction<'a> {
         // Layout runs for each LayoutObject it destroys through the Page's
         // controller (`PageMouseAutoscroll` as `LayoutAutoscrollController`).
         self.units.event_handling.source_input.EventHandlerState().ClearRetainedState();
-        self.units.event_handling.source_input.pointer.Clear();
-        self.units.event_handling.source_input.gesture.Clear();
+        self.units.event_handling.ClearPointerAndGestureState();
         self.units.event_handling.source_input
             .pointer_frame
             .activation
@@ -479,8 +494,8 @@ impl<'a> Interaction<'a> {
             .pointer_frame
             .unbuffered_requested
             .set(false);
-        if let Some(controls) = self.units.scrolling.Controls() {
-            controls.Clear();
+        if let Some(scrollbars) = self.units.scrolling.Scrollbars() {
+            scrollbars.Clear();
         }
         self.units.event_handling.source_input.event_handler.ClearMouseCapture();
         self.units.event_handling.source_input
@@ -603,12 +618,6 @@ impl<'a> Interaction<'a> {
     pub(crate) fn SetOutput(&self, output: interaction_output::OutputEmitter) {
         *self.units.output.borrow_mut() = Some(output);
     }
-    pub(crate) fn FrameEventHandling(&self) -> Rc<crate::event_handling_unit::FrameEventHandling> {
-        self.units.event_handling.clone()
-    }
-    pub(crate) fn FrameEventDispatch(&self) -> Rc<crate::event_dispatch_unit::FrameEventDispatch> {
-        self.units.event_dispatch.clone()
-    }
     /// The installed engine publishes a script Range through the same
     /// FrameSelection that handles focus and input.
     pub fn SetDOMSelectionFromRange(&self, range: Option<dom::DOMStaticRange>) -> bool {
@@ -688,6 +697,13 @@ impl<'a> Interaction<'a> {
             .ResolveTarget(target)
     }
 
+    fn ActivePointer(
+        &self,
+        id: crate::pointer::PointerId,
+    ) -> Option<&crate::core::input::pointer_event_manager::PointerEventManagerState> {
+        self.units.event_handling.PointerState().filter(|state| state.IsActive(id))
+    }
+
     // Source: element.cc:10091-10109; event_handler.cc:1599-1612
     pub fn SetPointerCapture(
         &self,
@@ -695,16 +711,13 @@ impl<'a> Interaction<'a> {
         pointer_id: interaction_input::public::common::input::pointer_id::PointerId,
         target: u64,
     ) -> Result<(), PointerCaptureError> {
-        if !self.units.event_handling.source_input.pointer.IsActive(pointer_id) {
-            return Err(PointerCaptureError::NoActivePointer);
-        }
+        let pointer = self.ActivePointer(pointer_id)
+            .ok_or(PointerCaptureError::NoActivePointer)?;
         let target = self.ResolvePointerCaptureElement(document, target, true)?;
         // EventHandler::SetPointerCapture is void. The manager may decline a
         // currently active pointer that is not in active-buttons state without
         // converting that into an Element-level exception.
-        self.units.event_handling.source_input
-            .pointer
-            .SetPointerCapture(pointer_id, target);
+        pointer.SetPointerCapture(pointer_id, target);
         Ok(())
     }
 
@@ -715,13 +728,10 @@ impl<'a> Interaction<'a> {
         pointer_id: interaction_input::public::common::input::pointer_id::PointerId,
         target: u64,
     ) -> Result<(), PointerCaptureError> {
-        if !self.units.event_handling.source_input.pointer.IsActive(pointer_id) {
-            return Err(PointerCaptureError::NoActivePointer);
-        }
+        let pointer = self.ActivePointer(pointer_id)
+            .ok_or(PointerCaptureError::NoActivePointer)?;
         let target = self.ResolvePointerCaptureElement(document, target, false)?;
-        self.units.event_handling.source_input
-            .pointer
-            .ReleasePointerCapture(pointer_id, &target);
+        pointer.ReleasePointerCapture(pointer_id, &target);
         Ok(())
     }
 
@@ -732,15 +742,11 @@ impl<'a> Interaction<'a> {
         pointer_id: interaction_input::public::common::input::pointer_id::PointerId,
         target: u64,
     ) -> bool {
-        if !self.units.event_handling.source_input.pointer.IsActive(pointer_id) {
+        let Some(pointer) = self.ActivePointer(pointer_id) else {
             return false;
-        }
+        };
         self.ResolvePointerCaptureElement(document, target, false)
-            .is_ok_and(|target| {
-                self.units.event_handling.source_input
-                    .pointer
-                    .HasPointerCapture(pointer_id, &target)
-            })
+            .is_ok_and(|target| pointer.HasPointerCapture(pointer_id, &target))
     }
     pub(crate) fn State(&self) -> InteractionState {
         *self.units.state.borrow()
@@ -869,17 +875,6 @@ impl<'a> Interaction<'a> {
     ) -> Rc<crate::event_dispatch_unit::dom_event::DomEventTargets> {
         self.units.event_dispatch.DispatchState(document).Targets()
     }
-    /// LocalFrameView::ScrollableAreas, read from the frame's view
-    /// (ScrollingUnit's `FrameViewScrollableAreas`), installed for every
-    /// frame's view.
-    fn SetFrameViewScrollableAreas(&self) {
-        let areas: Rc<dyn crate::core::frame::local_frame_view::LocalFrameViewScrollableAreas> =
-            Rc::new(crate::scrolling_unit::FrameViewScrollableAreas {
-                units: Rc::downgrade(&self.units),
-            });
-        *self.units.event_handling.source_input.frame_view.scrollable_areas.borrow_mut() =
-            Some(areas);
-    }
     pub(crate) fn SetGestureSettings(
         &self,
         settings: crate::core::input::gesture_manager::GestureSettings,
@@ -889,11 +884,6 @@ impl<'a> Interaction<'a> {
     /// The frame's identity and FrameHost (LocalFrame / LocalFrameView).
     pub(crate) fn SetFrameHost(&self, host: crate::frame_host::FrameHostBinding) {
         *self.units.frame_host.borrow_mut() = Some(host);
-        // Every LocalFrameView owns its scrollable_areas_
-        // (local_frame_view.h), and GestureManager::HandleGestureTapDown
-        // cancels the animations of the frame whose EventHandler takes the
-        // gesture (gesture_manager.cc:216-224), a child frame's included.
-        self.SetFrameViewScrollableAreas();
     }
     /// The frame's ChromeClient, LocalFrameClient and FrameScheduler.
     pub(crate) fn SetFrameClients(&self, clients: crate::frame_host::FrameClients) {
@@ -1272,7 +1262,7 @@ impl<'a> Interaction<'a> {
         );
     }
     pub(crate) fn FormControlState(&self) -> Rc<crate::input_type::DefaultActionState> {
-        self.units.default_actions.default_action_state.clone()
+        self.units.FormControls().clone()
     }
     pub fn CheckValidity(
         &self,

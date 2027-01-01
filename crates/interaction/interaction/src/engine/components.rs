@@ -13,6 +13,10 @@ mod focus;
 mod hit_testing;
 mod scrolling;
 
+pub use interaction_gesture_detection::GestureDetectionEngine;
+pub use interaction_input::platform::widget::input::gesture_detection::{
+    GestureTouchInput, IGestureDetectionEngine,
+};
 pub use interaction_event_handling::{
     EventHandlingEngine, GestureInputEngine, IGestureInputEngine, IGestureInputTarget,
     autoscroll, AutoscrollEngine, IAutoscrollEngine,
@@ -229,6 +233,9 @@ pub type InputResult = Result<InteractionResult, InteractionError>;
 /// instantiate only its chosen engines.
 pub struct InteractionComponents {
     pub events: Box<dyn IEventDispatchEngine>,
+    /// Widget touch recognition runs before dispatch and is independent of
+    /// the frame's gesture handler. The first widget binding takes ownership.
+    pub gesture_detection: Option<Box<dyn IGestureDetectionEngine>>,
     pub handling: Option<Box<dyn IEventHandlingEngine>>,
     pub hit_testing: Option<Box<dyn IHitTestingEngine>>,
     pub scrolling: Option<Box<dyn IScrollingEngine>>,
@@ -242,6 +249,7 @@ impl Default for InteractionComponents {
     fn default() -> Self {
         Self {
             events: Box::new(EventDispatchEngine),
+            gesture_detection: Some(Box::new(GestureDetectionEngine::default())),
             handling: Some(Box::new(EventHandlingEngine::default())),
             hit_testing: Some(Box::new(HitTestingEngine::default())),
             scrolling: Some(Box::new(ScrollingEngine::default())),

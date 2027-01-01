@@ -361,9 +361,10 @@ impl<'a> EventDispatcher<'a> {
         debug_assert!(self.event_.borrow().BaseEvent().RawTarget().is_some());
         // event_dispatcher.cc:258. The borrow ends before any listener runs.
         use browser_tracing::timeline as tl;
-        let _dispatch = tl::span(tl::TIMELINE, "EventDispatch", &|| {
-            tl::json!({"data":{"type":self.event_.borrow().BaseEvent().r#type()}})
-        });
+        let mut dispatch = browser_tracing::span(tl::TIMELINE, "EventDispatch");
+        if dispatch.is_recording() {
+            dispatch.set_data_string("type", self.event_.borrow().BaseEvent().r#type());
+        }
         let mut pre_dispatch_event_handler_result = None;
         if self.DispatchEventLegacyPreActivationBehavior(
             activation_target.as_ref(),

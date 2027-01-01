@@ -286,9 +286,8 @@ pub mod popup {
 /// LocalFrame scroll owners, ScrollManager and scrollbar values
     /// (core/scroll, core/input/scroll_manager.cc).
 pub mod scroll {
-    pub use crate::scrolling_unit::pointer_scroll_controls::{
-        ScrollbarPaintInvalidation, ScrollbarTimerKind,
-    };
+    pub use crate::scrolling_unit::pointer_scroll_controls::ScrollbarPaintInvalidation;
+    pub use interaction_scrolling::core::scroll::frame_scrollbars::ScrollbarTimerKind;
     pub use interaction_scrolling::core::frame::local_frame_scroll::{
         FrameScrollDoors, LocalFrameScrollOwners, SetProgrammaticScrollOffset,
     };

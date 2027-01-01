@@ -3505,6 +3505,7 @@ dependencies = [
  "interaction_event_dispatch",
  "interaction_event_handling",
  "interaction_focus",
+ "interaction_gesture_detection",
  "interaction_hit_testing",
  "interaction_input",
  "interaction_output",
@@ -3755,6 +3756,13 @@ dependencies = [
  "layout",
  "layout_style",
  "style_values",
+]
+
+[[package]]
+name = "interaction_gesture_detection"
+version = "0.0.1"
+dependencies = [
+ "interaction_input",
 ]
 
 [[package]]

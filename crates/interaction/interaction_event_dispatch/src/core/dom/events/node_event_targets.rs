@@ -45,56 +45,36 @@ use crate::core::dom::events::{
 /// The live DOM owner the targets and paths borrow.
 pub type InteractionDocument = Rc<RefCell<dom::DOM>>;
 
-struct DomEventTarget {
-    self_: Weak<DomEventTarget>,
-    // Retain the arena owner, rather than an arena address borrowed across JS.
-    _document: Option<InteractionDocument>,
-    window_document: Option<Rc<WindowDocumentOwner>>,
-    kind: EventTargetKind,
-    // Node::ToNode (node.h:1392): the node this target is. None for the
-    // Window (EventTarget::ToNode, event_target.cc:394-396).
-    node: Option<dom::Node>,
+// Node::ToNode (node.h:1392). A retained node still owns its original
+// arena after a Window replacement. Only pseudo lookup needs the registry.
+struct NodeEventTarget {
+    document: InteractionDocument,
+    node: dom::Node,
     registry: Weak<DomEventTargets>,
 }
 
-impl crate::core::events::ui_event::AbstractView for DomEventTarget {}
-
-impl EventTarget for DomEventTarget {
-    fn AsAbstractView(
-        &self,
-    ) -> Option<crate::core::events::ui_event::AbstractViewRef> {
-        if self.kind != EventTargetKind::Window {
-            return None;
-        }
-        self.registry.upgrade()?;
-        let view: crate::core::events::ui_event::AbstractViewRef = self.self_.upgrade()?;
-        Some(view)
-    }
+impl EventTarget for NodeEventTarget {
     fn SecurityOriginOwner(&self) -> Option<Rc<dyn weborigin::security::SecurityOriginOwner>> {
-        let node = self.node?;
-        let owner = self._document.as_ref()?.borrow();
+        let owner = self.document.borrow();
         let document = owner.GetDocument();
-        (document.ArenaId() == node.ArenaId()).then(|| {
+        (document.ArenaId() == self.node.ArenaId()).then(|| {
             document.SecurityContext().Origin().clone()
                 as Rc<dyn weborigin::security::SecurityOriginOwner>
         })
     }
     fn ToNode(&self) -> Option<dom::Node> {
-        self.node
+        Some(self.node)
     }
     fn Kind(&self) -> EventTargetKind {
-        self.kind
+        EventTargetKind::Node
     }
     fn IsPseudoElement(&self) -> bool {
         self.pseudo_facts().is_some()
     }
     fn IsConnected(&self) -> bool {
-        let (Some(document_owner), Some(node)) = (self._document.as_ref(), self.node) else {
-            return false;
-        };
-        let owner = document_owner.borrow();
+        let owner = self.document.borrow();
         let document = owner.GetDocument();
-        node.Index(document)
+        self.node.Index(document)
             .is_some_and(|index| document.IsConnectedToDocument(index))
     }
     fn HasActivationBehavior(&self) -> bool {
@@ -103,9 +83,9 @@ impl EventTarget for DomEventTarget {
     }
     fn CorrespondingElement(&self) -> Option<EventTargetRef> {
         let element = {
-            let owner = self._document.as_ref()?.borrow();
+            let owner = self.document.borrow();
             let document = owner.GetDocument();
-            let index = self.node?.Index(document)?;
+            let index = self.node.Index(document)?;
             document
                 .PseudoElementFacts(index)
                 .map(|p| document.NodeHandle(p.originating_element))?
@@ -113,30 +93,79 @@ impl EventTarget for DomEventTarget {
         Some(self.registry.upgrade()?.Target(element))
     }
 }
-impl DomEventTarget {
+impl NodeEventTarget {
     fn pseudo_facts(&self) -> Option<dom::persistent_document::DOMPseudoElementFacts> {
-        let owner = self._document.as_ref()?.borrow();
+        let owner = self.document.borrow();
         let document = owner.GetDocument();
-        document.PseudoElementFacts(self.node?.Index(document)?)
+        document.PseudoElementFacts(self.node.Index(document)?)
     }
 }
 
-/// The Document installed in one LocalDOMWindow. Reuse retargets this same
-/// owner; a new Window detaches the old frame without changing its identity.
+// The Document and the registry that exposes its Window must change
+// together, and only when the replacement is published.
+struct WindowBinding {
+    document: InteractionDocument,
+    registry: Weak<DomEventTargets>,
+}
+
+/// LocalDOMWindow is both the Window EventTarget and UIEvent.view. Reuse
+/// keeps this allocation, its capabilities and its attachment state.
 pub struct WindowDocumentOwner {
+    self_: Weak<Self>,
+    binding: RefCell<WindowBinding>,
     capabilities: crate::core::input::input_device_capabilities::InputDeviceCapabilitiesConstants,
-    document: RefCell<InteractionDocument>,
     attached: Cell<bool>,
 }
+
 impl WindowDocumentOwner {
+    fn new(binding: WindowBinding) -> Rc<Self> {
+        Rc::new_cyclic(|self_| Self {
+            self_: self_.clone(),
+            binding: RefCell::new(binding),
+            capabilities: Default::default(),
+            attached: Cell::new(true),
+        })
+    }
+
     pub fn Document(&self) -> InteractionDocument {
-        self.document.borrow().clone()
+        self.binding.borrow().document.clone()
     }
     pub fn IsAttached(&self) -> bool {
         self.attached.get()
     }
     pub fn DetachFrame(&self) {
         self.attached.set(false);
+    }
+}
+
+impl crate::core::events::ui_event::AbstractView for WindowDocumentOwner {}
+
+impl EventTarget for WindowDocumentOwner {
+    fn Kind(&self) -> EventTargetKind {
+        EventTargetKind::Window
+    }
+    fn AsAbstractView(&self) -> Option<crate::core::events::ui_event::AbstractViewRef> {
+        self.binding.borrow().registry.upgrade()?;
+        Some(self.self_.upgrade()?)
+    }
+}
+
+// Only a live root has a Window. Parser handoff can temporarily expose
+// another arena on the same owner. Keep the report supplement with that
+// root, even when two registries share a Window during replacement.
+struct WindowEntry {
+    root: dom::Node,
+    window: Rc<WindowDocumentOwner>,
+    reports: std::cell::OnceCell<Rc<crate::core::frame::reporting_context::ReportingContext>>,
+}
+
+impl WindowEntry {
+    fn new(root: dom::Node, window: Rc<WindowDocumentOwner>) -> Self {
+        Self { root, window, reports: Default::default() }
+    }
+
+    fn matches(&self, target: &dyn EventTarget) -> bool {
+        std::ptr::addr_eq(Rc::as_ptr(&self.window), target)
     }
 }
 
@@ -147,16 +176,10 @@ impl WindowDocumentOwner {
 pub struct DomEventTargets {
     self_: Weak<Self>,
     document: InteractionDocument,
-    nodes: RefCell<HashMap<dom::Node, Rc<DomEventTarget>>>,
-    windows: RefCell<HashMap<dom::Node, Rc<DomEventTarget>>>,
+    nodes: RefCell<HashMap<dom::Node, Rc<NodeEventTarget>>>,
     scopes: RefCell<HashMap<dom::Node, TreeScopeRef>>,
     documents: RefCell<HashMap<dom::Node, DocumentIdentityRef>>,
-    reporting_contexts: RefCell<
-        HashMap<
-            dom::Node,
-            Rc<crate::core::frame::reporting_context::ReportingContext>,
-        >,
-    >,
+    windows: RefCell<Vec<WindowEntry>>,
     console_storage:
         Rc<crate::core::frame::reporting_context::ConsoleMessageStorage>,
 }
@@ -174,29 +197,21 @@ pub fn HostTargetId(target: &EventTargetRef) -> Option<u64> {
     }
 }
 
-fn target_pointer(target: &EventTargetRef) -> usize {
-    Rc::as_ptr(target) as *const () as usize
-}
-
 impl DomEventTargets {
     /// The EventTarget a Node is (node.h:1392: Blink's Node is its own
     /// EventTarget). One object per node, so targets compare by pointer as
     /// `Node*` does. Reads no DOM state, so it is safe while the Document
     /// is borrowed.
     pub fn Target(&self, node: dom::Node) -> EventTargetRef {
-        if let Some(target) = self.nodes.borrow().get(&node) {
-            return target.clone();
-        }
-        let target = Rc::new_cyclic(|self_: &Weak<DomEventTarget>| DomEventTarget {
-            self_: self_.clone(),
-            _document: Some(self.document.clone()),
-            window_document: None,
-            kind: EventTargetKind::Node,
-            node: Some(node),
-            registry: self.self_.clone(),
-        });
-        self.nodes.borrow_mut().insert(node, target.clone());
-        target
+        self.nodes
+            .borrow_mut()
+            .entry(node)
+            .or_insert_with(|| Rc::new(NodeEventTarget {
+                document: self.document.clone(),
+                node,
+                registry: self.self_.clone(),
+            }))
+            .clone()
     }
     /// The EventTarget of `node` while it is a live node of the current
     /// Document, else None (a removed or other-Document node). Code holding
@@ -225,19 +240,16 @@ impl DomEventTargets {
     }
     /// Document::domWindow(): the current Document's LocalDOMWindow.
     pub fn DomWindow(&self) -> EventTargetRef {
-        let document = self.document.borrow().GetDocument().RootHandle();
-        let window: EventTargetRef = self.window(document);
-        window
+        self.WindowDocument()
     }
     pub fn new(document: InteractionDocument) -> Rc<Self> {
         Rc::new_cyclic(|self_| Self {
             self_: self_.clone(),
             document,
             nodes: RefCell::new(HashMap::new()),
-            windows: RefCell::new(HashMap::new()),
             scopes: RefCell::new(HashMap::new()),
             documents: RefCell::new(HashMap::new()),
-            reporting_contexts: RefCell::new(HashMap::new()),
+            windows: RefCell::new(Vec::new()),
             console_storage: Rc::new(Default::default()),
         })
     }
@@ -249,7 +261,7 @@ impl DomEventTargets {
         let window = previous.window(previous_document);
         let current = Self::new(document);
         let current_document = current.document.borrow().GetDocument().RootHandle();
-        current.windows.borrow_mut().insert(current_document, window);
+        current.windows.borrow_mut().push(WindowEntry::new(current_document, window));
         current
     }
 
@@ -282,52 +294,44 @@ impl DomEventTargets {
         Some(self.Target(node))
     }
 
+    fn window_binding(&self) -> WindowBinding {
+        WindowBinding {
+            document: self.document.clone(),
+            registry: self.self_.clone(),
+        }
+    }
+
     /// Publish only after the source Window choice and graph preparation.
     pub fn PublishWindowDocument(&self) {
         let holder = self.WindowDocument();
-        *holder.document.borrow_mut() = self.document.clone();
+        let previous = holder.binding.replace(self.window_binding());
         holder.attached.set(true);
+        drop(previous);
     }
 
     pub fn WindowDocument(&self) -> Rc<WindowDocumentOwner> {
         let document = self.document.borrow().GetDocument().RootHandle();
         self.window(document)
-            .window_document
-            .as_ref()
-            .expect("Window document owner")
-            .clone()
     }
 
-    /// The Window of the Document whose node is `document`.
-    fn window(&self, document: dom::Node) -> Rc<DomEventTarget> {
-        if let Some(window) = self.windows.borrow().get(&document) {
-            return window.clone();
+    fn window(&self, document: dom::Node) -> Rc<WindowDocumentOwner> {
+        let mut windows = self.windows.borrow_mut();
+        if let Some(entry) = windows.iter().find(|entry| entry.root == document) {
+            return entry.window.clone();
         }
-        let window = Rc::new_cyclic(|self_: &Weak<DomEventTarget>| DomEventTarget {
-            self_: self_.clone(),
-            _document: None,
-            window_document: Some(Rc::new(WindowDocumentOwner {
-                capabilities: Default::default(),
-                document: RefCell::new(self.document.clone()),
-                attached: Cell::new(true),
-            })),
-            kind: EventTargetKind::Window,
-            node: None,
-            registry: self.self_.clone(),
-        });
-        self.windows.borrow_mut().insert(document, window.clone());
+        let window = WindowDocumentOwner::new(self.window_binding());
+        windows.push(WindowEntry::new(document, window.clone()));
         window
     }
 
     /// LocalDOMWindow::document(): the Document node of `target` when it is
     /// a Window of this registry, else None.
     pub fn WindowDocumentNode(&self, target: &EventTargetRef) -> Option<dom::Node> {
-        let pointer = target_pointer(target);
         self.windows
             .borrow()
             .iter()
-            .find(|(_, window)| Rc::as_ptr(window) as *const () as usize == pointer)
-            .map(|(document, _)| *document)
+            .find(|entry| entry.matches(target.as_ref()))
+            .map(|entry| entry.root)
     }
 
     /// The arena of the Document `target` belongs to (Node::GetDocument, or
@@ -474,20 +478,12 @@ impl DomEventTargets {
         &self,
         fires_touch: bool,
     ) -> crate::core::events::ui_event::InputDeviceCapabilitiesRef {
-        let document = self.document.borrow().GetDocument().RootHandle();
-        let window = self
-            .window(document)
-            .window_document
-            .clone()
-            .expect("Window document owner");
-        window.capabilities.FiresTouchEvents(fires_touch)
+        self.WindowDocument().capabilities.FiresTouchEvents(fires_touch)
     }
 
     /// UIEvent.view is the same Window allocation used as dispatch target.
     pub fn WindowView(&self) -> crate::core::events::ui_event::AbstractViewRef {
-        let document = self.document.borrow().GetDocument().RootHandle();
-        let view: crate::core::events::ui_event::AbstractViewRef = self.window(document);
-        view
+        self.WindowDocument()
     }
 
     /// The original Window supplement, keyed by its immutable Document owner.
@@ -496,15 +492,9 @@ impl DomEventTargets {
         &self,
         view: &crate::core::events::ui_event::AbstractViewRef,
     ) -> Option<Rc<crate::core::frame::reporting_context::ReportingContext>> {
-        let target: EventTargetRef = view.clone();
-        let document = self.WindowDocumentNode(&target)?;
-        Some(
-            self.reporting_contexts
-                .borrow_mut()
-                .entry(document)
-                .or_insert_with(|| Rc::new(Default::default()))
-                .clone(),
-        )
+        let windows = self.windows.borrow();
+        let entry = windows.iter().find(|entry| entry.matches(view.as_ref()))?;
+        Some(entry.reports.get_or_init(Default::default).clone())
     }
     pub fn ConsoleMessageStorage(
         &self,
@@ -813,5 +803,82 @@ impl DomEventPathProjection {
     pub fn PseudoElementTarget(&self) -> Option<EventTargetRef> {
         self.pseudo_element_target
             .map(|node| self.paths.0.targets.Target(node))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn published_window_keeps_its_view_when_the_previous_registry_drops() {
+        let old: InteractionDocument = Default::default();
+        let old_arena = Rc::downgrade(&old);
+        let previous = DomEventTargets::new(old);
+        let window = previous.DomWindow();
+        let view = window.AsAbstractView().unwrap();
+        let holder = previous.WindowDocument();
+        let reports = previous.ReportingContextForView(&view).unwrap();
+        let touch = previous.InputDeviceCapabilities(true);
+        let node = previous.OwnerDocumentTarget(&window).unwrap();
+        assert!(node.AsAbstractView().is_none());
+
+        let document: InteractionDocument = Default::default();
+        let current = DomEventTargets::ForWindowReuse(document.clone(), &previous);
+        assert!(Rc::ptr_eq(&holder.Document(), &previous.DocumentOwner()));
+        assert!(Rc::ptr_eq(&window, &current.DomWindow()));
+        assert!(Rc::ptr_eq(&holder, &current.WindowDocument()));
+        assert!(!Rc::ptr_eq(&reports, &current.ReportingContextForView(&view).unwrap()));
+        assert!(current.ReadNode(&node, |_, _| ()).is_none());
+
+        holder.DetachFrame();
+        assert!(!holder.IsAttached());
+        current.PublishWindowDocument();
+        drop(previous);
+        assert!(holder.IsAttached());
+        assert!(Rc::ptr_eq(&holder.Document(), &document));
+        assert!(Rc::ptr_eq(&view, &window.AsAbstractView().unwrap()));
+        assert!(Rc::ptr_eq(&touch, &current.InputDeviceCapabilities(true)));
+        assert!(old_arena.upgrade().is_some());
+        drop(node);
+        assert!(old_arena.upgrade().is_none());
+        drop(current);
+        assert!(window.AsAbstractView().is_none());
+    }
+
+    #[test]
+    fn parser_handoff_restores_the_original_root_window_and_reports() {
+        let owner: InteractionDocument = Default::default();
+        let targets = DomEventTargets::new(owner.clone());
+        let first = targets.WindowView();
+        let reports = targets.ReportingContextForView(&first).unwrap();
+        let mut parser = dom::DOM::new();
+        dom::DOM::WithDocument(&owner, parser.GetDocumentMut(), || {
+            let other = targets.WindowView();
+            assert!(!Rc::ptr_eq(&first, &other));
+            assert!(!Rc::ptr_eq(&reports, &targets.ReportingContextForView(&other).unwrap()));
+            assert!(Rc::ptr_eq(&other, &targets.WindowView()));
+        });
+        assert!(Rc::ptr_eq(&first, &targets.WindowView()));
+        assert!(Rc::ptr_eq(&reports, &targets.ReportingContextForView(&first).unwrap()));
+    }
+
+    #[test]
+    fn abandoning_a_replacement_preserves_the_live_window_binding() {
+        let active = DomEventTargets::new(Default::default());
+        let window = active.DomWindow();
+        let view = active.WindowView();
+        let reports = active.ReportingContextForView(&view).unwrap();
+        let candidate = DomEventTargets::ForWindowReuse(Default::default(), &active);
+        let discarded = Rc::downgrade(&candidate.DocumentOwner());
+        drop(candidate);
+        assert!(discarded.upgrade().is_none());
+        assert!(Rc::ptr_eq(&active.WindowDocument().Document(), &active.DocumentOwner()));
+        assert!(Rc::ptr_eq(&view, &window.AsAbstractView().unwrap()));
+        assert!(Rc::ptr_eq(&reports, &active.ReportingContextForView(&view).unwrap()));
+
+        let unrelated = DomEventTargets::new(Default::default());
+        assert!(unrelated.WindowDocumentNode(&window).is_none());
+        assert!(unrelated.ReportingContextForView(&view).is_none());
     }
 }

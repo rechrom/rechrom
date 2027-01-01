@@ -68,22 +68,8 @@ use interaction_input::public::common::input::{
     web_pointer_event::WebPointerEvent, web_pointer_properties::PointF,
 };
 
-/// The frame's retained manager states the members are constructed over.
-pub struct EventHandlerManagerStates {
-    pub selection: Rc<SelectionControllerState>,
-    pub mouse: Rc<MouseEventManagerState>,
-    pub keyboard: Rc<KeyboardEventManagerState>,
-    pub pointer: Rc<PointerEventManagerState>,
-    /// PointerEventManager's touch_event_manager_ state.
-    pub touch: Rc<TouchEventManagerState>,
-    pub gesture: Rc<GestureManagerState>,
-    /// EventHandler's drop target state (event_handler.h:437-440).
-    pub drag_state: Rc<super::event_handler_drag::EventHandlerDragState>,
-}
-
 /// EventHandler's manager members, constructed once per frame
 /// (event_handler.cc:269-302) and holding their own retained state.
-#[derive(Clone)]
 pub struct EventHandlerManagers {
     pub selection_controller: Rc<FrameSelectionController>,
     pub mouse_event_manager: Rc<FrameMouseEventManager>,
@@ -98,38 +84,56 @@ pub struct EventHandlerManagers {
 
 impl EventHandlerManagers {
     /// EventHandler's constructor order (event_handler.cc:269-302).
-    pub fn new(frame: Rc<()>, states: EventHandlerManagerStates) -> Self {
+    pub fn new(
+        frame: Rc<()>,
+        selection: Rc<SelectionControllerState>,
+        mouse: Rc<MouseEventManagerState>,
+        keyboard: Rc<KeyboardEventManagerState>,
+    ) -> Self {
         let pointer = Rc::new(FramePointerEventManager {
             frame_: frame.clone(),
-            state_: states.pointer,
-            touch_: states.touch,
-            mouse_: states.mouse.clone(),
+            state_: Default::default(),
+            touch_: Default::default(),
+            mouse_: mouse.clone(),
         });
         let selection_controller = Rc::new(FrameSelectionController {
             frame_: frame.clone(),
-            state_: states.selection.clone(),
+            state_: selection.clone(),
         });
         Self {
             selection_controller: selection_controller.clone(),
             mouse_event_manager: Rc::new(FrameMouseEventManager {
                 frame_: frame.clone(),
-                state_: states.mouse,
-                selection_: states.selection.clone(),
+                state_: mouse,
+                selection_: selection,
             }),
             keyboard_event_manager: Rc::new(FrameKeyboardEventManager {
                 frame_: frame.clone(),
-                state_: states.keyboard,
+                state_: keyboard,
             }),
             pointer_event_manager: pointer.clone(),
             gesture_manager: Rc::new(FrameGestureManager {
                 frame_: frame.clone(),
-                state_: states.gesture,
+                state_: Default::default(),
                 pointer_event_manager_: pointer,
                 selection_controller_: selection_controller,
             }),
             gesture_targeting: Rc::new(FrameGestureTargeting { frame_: frame }),
-            drag_state: states.drag_state,
+            drag_state: Default::default(),
         }
+    }
+
+    /// The same state that receives native input also serves synchronous
+    /// Element capture calls and mutation observers outside an input turn.
+    pub fn PointerState(&self) -> &PointerEventManagerState {
+        &self.pointer_event_manager.state_
+    }
+
+    /// LocalFrame::DidAttachDocument clears retained targets without creating
+    /// a dispatch turn for the outgoing document (event_handler.cc:327-347).
+    pub fn ClearPointerAndGestureState(&self) {
+        self.PointerState().Clear();
+        self.gesture_manager.state_.Clear();
     }
 }
 

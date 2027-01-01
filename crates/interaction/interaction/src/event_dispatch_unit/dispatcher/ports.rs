@@ -882,10 +882,13 @@ impl interaction_default::ISpinButtonFrame for PageEventDispatcher<'_, '_> {
         // Source: event_handler.cc SetPointerCapture ->
         // PointerEventManager::SetPointerCapture (pointer_event_manager.cc:
         // 1436-1443), which declines a pointer not in active-buttons state.
+        let Some(pointer) = self.units.event_handling.PointerState() else {
+            return;
+        };
         let Some(target) = self.targets.ResolveTarget(node) else {
             return;
         };
-        self.units.event_handling.source_input.pointer.SetPointerCapture(
+        pointer.SetPointerCapture(
             interaction_event_dispatch::core::events::pointer_event_factory::PointerEventFactory::kMouseId,
             target,
         );
@@ -894,10 +897,13 @@ impl interaction_default::ISpinButtonFrame for PageEventDispatcher<'_, '_> {
         // Source: event_handler.cc ReleasePointerCapture ->
         // PointerEventManager::ReleasePointerCapture (pointer_event_manager.cc:
         // 1445-1459): only a capture `node` holds is released.
+        let Some(pointer) = self.units.event_handling.PointerState() else {
+            return;
+        };
         let Some(target) = self.targets.ResolveTarget(node) else {
             return;
         };
-        self.units.event_handling.source_input.pointer.ReleasePointerCapture(
+        pointer.ReleasePointerCapture(
             interaction_event_dispatch::core::events::pointer_event_factory::PointerEventFactory::kMouseId,
             &target,
         );

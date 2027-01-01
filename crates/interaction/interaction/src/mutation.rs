@@ -12,7 +12,7 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 
 pub use crate::event_handling_unit::event_handler_services::EventHandlerTimerTask;
 pub use crate::interaction_contract::InteractionDocument;
-pub use crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask;
+pub use interaction_scrolling::core::scroll::frame_scrollbars::ScrollbarTimerTask;
 pub use interaction_default::core::page::drag_controller::{DragTargetAction, DragTargetOperation};
 pub use interaction_default::popup::PopupTask;
 pub use interaction_event_dispatch::core::clipboard::data_transfer::DragOperation;
