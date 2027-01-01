@@ -86,74 +86,11 @@ impl CSSValueCustomHash for CSSIdentifierValue {
     }
 }
 // cpp: css_color.h:25-38; platform/graphics/color.cc:891-902,1022-1109.
-// Production color consumer currently constructs legacy sRGB only.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CSSColor(pub Color);
 impl CSSValueSubclass for CSSColor {
     fn CustomCSSText(&self) -> String {
-        let component = |value: f32, none: bool| {
-            if none {
-                "none".to_owned()
-            } else {
-                format!("{value}")
-            }
-        };
-        let p0 = component(self.0.Param0(), self.0.Param0IsNone());
-        let p1 = component(self.0.Param1(), self.0.Param1IsNone());
-        let p2 = component(self.0.Param2(), self.0.Param2IsNone());
-        let percent1 = if self.0.Param1IsNone() {
-            "none".to_owned()
-        } else {
-            format!("{}%", self.0.Param1() * 100.0)
-        };
-        let percent2 = if self.0.Param2IsNone() {
-            "none".to_owned()
-        } else {
-            format!("{}%", self.0.Param2() * 100.0)
-        };
-        let alpha = if self.0.AlphaIsNone() {
-            " / none".to_owned()
-        } else if self.0.IsOpaque() {
-            std::string::String::new()
-        } else {
-            format!(" / {}", self.0.Alpha())
-        };
-        let text = match self.0.GetColorSpace() {
-            ColorSpace::kSRGBLegacy => {
-                let r = self.0.Param0().round() as u8;
-                let g = self.0.Param1().round() as u8;
-                let b = self.0.Param2().round() as u8;
-                if self.0.IsOpaque() {
-                    format!("rgb({r}, {g}, {b})")
-                } else {
-                    format!("rgba({r}, {g}, {b}, {})", self.0.Alpha())
-                }
-            }
-            ColorSpace::kHSL => format!("hsl({p0} {percent1} {percent2}{alpha})"),
-            ColorSpace::kHWB => format!("hwb({p0} {percent1} {percent2}{alpha})"),
-            ColorSpace::kLab => format!("lab({p0} {p1} {p2}{alpha})"),
-            ColorSpace::kLch => format!("lch({p0} {p1} {p2}{alpha})"),
-            ColorSpace::kOklab => format!("oklab({p0} {p1} {p2}{alpha})"),
-            ColorSpace::kOklch => format!("oklch({p0} {p1} {p2}{alpha})"),
-            space => {
-                let name = match space {
-                    ColorSpace::kSRGB => "srgb",
-                    ColorSpace::kSRGBLinear => "srgb-linear",
-                    ColorSpace::kDisplayP3 => "display-p3",
-                    ColorSpace::kDisplayP3Linear => "display-p3-linear",
-                    ColorSpace::kA98RGB => "a98-rgb",
-                    ColorSpace::kProPhotoRGB => "prophoto-rgb",
-                    ColorSpace::kRec2020 => "rec2020",
-                    ColorSpace::kRec2100Linear => "rec2100-linear",
-                    ColorSpace::kXYZD50 => "xyz-d50",
-                    ColorSpace::kXYZD65 => "xyz-d65",
-                    ColorSpace::kNone => "srgb",
-                    _ => unreachable!(),
-                };
-                format!("color({name} {p0} {p1} {p2}{alpha})")
-            }
-        };
-        String::from(text.as_str())
+        String::from(self.0.SerializeAsCSSColor().as_str())
     }
     fn Equals(&self, other: &Self) -> bool {
         self.0 == other.0
