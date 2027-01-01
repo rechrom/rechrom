@@ -539,7 +539,7 @@ pub struct LayoutObjectFactorySet {
 }
 
 impl LayoutObjectFactorySet {
-    pub(crate) fn Inline(&self) -> &dyn IInlineLayoutObjectEngine {
+    pub fn Inline(&self) -> &dyn IInlineLayoutObjectEngine {
         self.inline.as_deref().unwrap_or_else(|| {
             std::panic::panic_any(foundation::UnsupportedLayout::new(
                 "inline layout module is not installed",

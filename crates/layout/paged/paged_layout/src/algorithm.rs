@@ -21,7 +21,7 @@ use layout_base::{
         layout_view::LayoutView,
         length_utils::CalculateInitialFragmentGeometry,
     },
-    layout_engine::document_lease::StyleForPage,
+    layout_engine::document_lease::{StyleForPage, StyleForPageMargins},
     layout_result::{EStatus, LayoutResult},
     physical_box_fragment::PhysicalBoxFragment,
     physical_fragment::BoxType,
@@ -103,17 +103,19 @@ pub(super) fn LayoutPage(
     let container = unsafe { &mut *view }.CreateAnonymousPageLayoutObject(style);
     let node = BlockNode::new(container.cast());
     for attempt in 0..=1 {
-        let geometry = if resolved.is_some() {
-            PageGeometry::Resolve(parent, &node).unwrap_or_else(|| {
-                // paginated_root_layout_algorithm.cc:234-254. An unusable
-                // area discards the entire author page box, including size.
+        let geometry = resolved
+            .as_ref()
+            .and_then(|_| PageGeometry::Resolve(parent, &node));
+        let page_style = geometry.as_ref().and(resolved.as_ref());
+        let geometry = geometry.unwrap_or_else(|| {
+            // paginated_root_layout_algorithm.cc:234-254. Ignore the
+            // entire author page style when no usable content area remains.
+            if resolved.is_some() {
                 unsafe { &mut *container }
                     .SetStyleWithChanges(root.Style(), ApplyStyleChanges::kNo);
-                PageGeometry::DefaultSheet(parent.AvailableSize())
-            })
-        } else {
+            }
             PageGeometry::DefaultSheet(parent.AvailableSize())
-        };
+        });
         let size = geometry.area;
         // pagination_utils.cc:208-243, local_frame_view.cc:3612-3638.
         // The first page supplies the initial containing block. At this
@@ -153,16 +155,21 @@ pub(super) fn LayoutPage(
             BoxType::kPageBorderBox,
             &geometry.border,
             geometry.container.border_box_size,
-            origin,
-            result,
+            |builder| builder.AddResultAtOffset(result, origin),
         );
         let page = WrapPageBox(
             node,
             BoxType::kPageContainer,
             &geometry.container,
             geometry.container.border_box_size,
-            geometry.offset,
-            unsafe { &*border },
+            |builder| {
+                builder.AddResultAtOffset(unsafe { &*border }, geometry.offset);
+                if let Some(styles) =
+                    page_style.and_then(|style| StyleForPageMargins(index, &actual, style))
+                {
+                    crate::margins::LayoutMarginBoxes(builder, view, geometry.margins, &styles);
+                }
+            },
         );
         return (
             To::<PhysicalBoxFragment>(unsafe { &*page }.GetPhysicalFragment() as *const _),
@@ -213,8 +220,7 @@ fn WrapPageBox(
     kind: BoxType,
     geometry: &FragmentGeometry,
     sheet: LogicalSize,
-    offset: LogicalOffset,
-    child: &LayoutResult,
+    add_children: impl FnOnce(&mut BoxFragmentBuilder),
 ) -> *const LayoutResult {
     let mut builder = PageBoxSpace(node.Style(), sheet);
     builder.SetShouldPropagateChildBreakValues(true);
@@ -223,7 +229,7 @@ fn WrapPageBox(
     let params = LayoutAlgorithmParams::new(node, geometry, &space);
     let mut wrapper = PageAlgorithm::from_params(&params);
     wrapper.container_builder_.SetBoxType(kind);
-    wrapper.container_builder_.AddResultAtOffset(child, offset);
+    add_children(&mut wrapper.container_builder_);
     let result = wrapper.container_builder_.ToBoxFragment();
     params.node.FinishPageContainerLayout(result);
     result

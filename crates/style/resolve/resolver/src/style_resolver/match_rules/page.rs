@@ -32,15 +32,43 @@
 // core/css/page_rule_collector.cc:44-184 and
 // core/css/resolver/style_resolver.cc:2182-2270.
 use super::*;
+use layout_style::style::page_style::PageMarginSlot;
 use style_model::css_selector::{MatchType, PseudoType};
 use style_model::valid_property_filter::ValidPropertyFilter;
-use style_sheets::style_rule::StyleRulePage;
+use style_sheets::css_at_rule_id::CSSAtRuleID;
+use style_sheets::style_rule::{StyleRuleBase, StyleRulePage};
+
+// Blink style_resolver.cc:2272-2301. Keep parser identifiers in Style.
+pub fn PageMarginSlotFor(id: CSSAtRuleID) -> Option<PageMarginSlot> {
+    use CSSAtRuleID::*;
+    use PageMarginSlot::*;
+    Some(match id {
+        kCSSAtRuleTopLeft => TopLeft,
+        kCSSAtRuleTopCenter => TopCenter,
+        kCSSAtRuleTopRight => TopRight,
+        kCSSAtRuleRightTop => RightTop,
+        kCSSAtRuleRightMiddle => RightMiddle,
+        kCSSAtRuleRightBottom => RightBottom,
+        kCSSAtRuleBottomLeft => BottomLeft,
+        kCSSAtRuleBottomCenter => BottomCenter,
+        kCSSAtRuleBottomRight => BottomRight,
+        kCSSAtRuleLeftTop => LeftTop,
+        kCSSAtRuleLeftMiddle => LeftMiddle,
+        kCSSAtRuleLeftBottom => LeftBottom,
+        kCSSAtRuleTopLeftCorner => TopLeftCorner,
+        kCSSAtRuleTopRightCorner => TopRightCorner,
+        kCSSAtRuleBottomRightCorner => BottomRightCorner,
+        kCSSAtRuleBottomLeftCorner => BottomLeftCorner,
+        _ => return None,
+    })
+}
 
 /// The request belongs to the current print pass. The stylesheet owners
 /// stay in Style. An embedder can select a different computed page style.
 pub struct PageStyleRequest<'a> {
     pub index: usize,
     pub name: &'a AtomicString,
+    pub margin: Option<PageMarginSlot>,
     inputs: StyleCascadeInputs<'a>,
     ua: &'a RuleSet,
     author: Option<Rc<ScopedRuleCollection>>,
@@ -62,6 +90,7 @@ impl<'a> PageStyleRequest<'a> {
         Self {
             index,
             name,
+            margin: None,
             inputs,
             ua: &ua.rule_set,
             author: ScopedRules(cache, author, root, root),
@@ -88,7 +117,9 @@ impl<'a> PageStyleRequest<'a> {
             IsAtShadowBoundary::kNotAtShadowBoundary,
         );
         builder.SetDisplay(EDisplay::kBlock);
+        builder.SetIsPageMarginBox(self.margin.is_some());
         let collector = PageRuleCollector {
+            margin: self.margin,
             name: self.name,
             first: self.index == 0,
             left: (self.index % 2 == 1) ^ !self.ParentStyle().IsLeftToRightDirection(),
@@ -115,6 +146,7 @@ impl<'a> PageStyleRequest<'a> {
 }
 
 struct PageRuleCollector<'a> {
+    margin: Option<PageMarginSlot>,
     name: &'a AtomicString,
     first: bool,
     left: bool,
@@ -151,10 +183,14 @@ impl PageRuleCollector<'_> {
             .PageRules()
             .iter()
             .filter(|rule| {
-                rule.value
-                    .Properties()
-                    .WithPropertySet(|set| !set.IsEmpty())
-                    && self.Matches(&rule.value)
+                self.Matches(&rule.value)
+                    && if self.margin.is_some() {
+                        !rule.value.ChildRules().is_empty()
+                    } else {
+                        rule.value
+                            .Properties()
+                            .WithPropertySet(|set| !set.IsEmpty())
+                    }
             })
             .collect::<Vec<_>>();
         if matched.is_empty() {
@@ -173,7 +209,17 @@ impl PageRuleCollector<'_> {
         data.origin = origin;
         data.set_valid_property_filter(ValidPropertyFilter::kPageContext as u8);
         for rule in matched {
-            result.AddMatchedProperties(rule.value.SharedProperties(), None, data);
+            if let Some(slot) = self.margin {
+                for child in rule.value.ChildRules() {
+                    if let StyleRuleBase::PageMargin(margin) = child.as_ref() {
+                        if PageMarginSlotFor(margin.ID()) == Some(slot) {
+                            result.AddMatchedProperties(margin.SharedProperties(), None, data);
+                        }
+                    }
+                }
+            } else {
+                result.AddMatchedProperties(rule.value.SharedProperties(), None, data);
+            }
         }
     }
 }

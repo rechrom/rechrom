@@ -39,6 +39,17 @@ impl LayoutView {
         &mut self,
         style: &ComputedStyle,
     ) -> *mut LayoutBlockFlow {
+        // Margin boxes are created after the attached tree's font pass.
+        // Bind their computed font with the active document resolver before
+        // SetPseudoElementStyle passes it to the generated text children.
+        let style = if style.IsPageMarginBox() {
+            let bound = crate::internal::boundary::layout_boundary::rebind_font(
+                style, std::ptr::null(),
+            );
+            unsafe { &*bound }
+        } else {
+            style
+        };
         let block = LayoutBlockFlow::CreateAnonymous(self, style);
         unsafe { &mut *block }.SetIsDetachedNonDomRoot(true);
         self.anonymous_page_objects_

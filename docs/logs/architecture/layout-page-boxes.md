@@ -64,8 +64,10 @@ The enclosing PDF media box may be quantized. Rechrom checks the resident
 fragments and the sheet-local translation. This validates layout geometry.
 It does not validate a Rechrom PDF writer or printed border rasterization.
 
-Hardware fitting, safety insets, post-layout page rotation, margin boxes
-and a total-page counter pass remain open.
+The snapped border box defines the space for
+[generated margin text](layout-margin-boxes.md). Hardware fitting,
+safety insets, post-layout page rotation and a total-page counter pass
+remain open.
 
 ## Source correspondence
 

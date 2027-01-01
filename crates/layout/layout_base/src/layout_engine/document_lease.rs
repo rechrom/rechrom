@@ -35,7 +35,7 @@
 
 use dom_node::{LiveNode, Node, PersistentDocument};
 use foundation::{AtomicString, Persistent};
-use layout_style::style::{computed_style::ComputedStyle, page_style::IPageStyleResolver};
+use layout_style::style::{computed_style::ComputedStyle, page_style::{IPageStyleResolver, PageMarginsStyle}};
 use std::cell::{Ref, RefCell};
 use std::marker::PhantomData;
 
@@ -200,9 +200,21 @@ pub fn WithPageStyles<R>(
 /// Return only a rooted result. Neither the borrowed print inputs nor
 /// the selector and cascade services can escape this document lease.
 pub fn StyleForPage(index: usize, name: &AtomicString) -> Option<Persistent<ComputedStyle>> {
+    WithPageResolver(|styles| styles.StyleForPage(index, name))
+}
+
+pub fn StyleForPageMargins(
+    index: usize,
+    name: &AtomicString,
+    page: &Persistent<ComputedStyle>,
+) -> Option<PageMarginsStyle> {
+    WithPageResolver(|styles| styles.StyleForPageMargins(index, name, page))
+}
+
+fn WithPageResolver<R>(resolve: impl FnOnce(&dyn IPageStyleResolver) -> R) -> Option<R> {
     let lease = LEASED_DOCUMENTS.with(|stack| stack.borrow().last().copied())?;
     // SAFETY: WithPageStyles keeps the trait reference on the stack
     // through this call. Nested leases shadow it and restore it on drop.
     let styles = unsafe { lease.pages.cast::<&dyn IPageStyleResolver>().as_ref() }?;
-    Some(styles.StyleForPage(index, name))
+    Some(resolve(*styles))
 }

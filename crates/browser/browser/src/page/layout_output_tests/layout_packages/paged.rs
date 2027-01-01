@@ -809,6 +809,23 @@ fn the_selected_page_resolver_handles_named_retries_and_releases_its_inputs() {
         );
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
         assert_eq!(*resolver.pages.borrow(), calls);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}
+            @page Inset{margin:12px; font:8px/10px sans-serif;
+                @top-center{content:'I'; width:20px}}
+            </style><div id=flow style="page:Inset;height:8px"></div>"#,
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(margin_rects(&page), [vec![[45, 0, 31, 12]]]);
+        assert_eq!(margin_texts(&page), ["I"]);
+        let calls = resolver.pages.borrow().clone();
+        assert!(
+            calls.ends_with(&[(0, "".into()), (0, "Inset".into()), (0, "Inset".into())]),
+            "{calls:?}"
+        );
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(*resolver.pages.borrow(), calls);
         page.ParseDocumentSource(FLOW).unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
         assert_eq!(stitched_pages(&page)[0], [0, 0, 120, 60]);
@@ -1373,5 +1390,308 @@ fn css_and_default_paper_stay_in_css_pixels_across_screen_scale_changes() {
             geometry(&page.state, id(&page.state, "flow"))[0].width,
             640.
         );
+    });
+}
+
+pub(super) fn margin_rects(page: &Page) -> Vec<Vec<[i32; 4]>> {
+    let doc = page.MainDocument();
+    let layout = doc.Layout().borrow();
+    let result = layout.GetLayoutResult().unwrap();
+    let pages = result
+        .FragmentCursor()
+        .Children()
+        .map(|container| {
+            container
+                .Children()
+                .skip(1)
+                .map(|margin| {
+                    let owner = unsafe { &*margin.GetLayoutObject() };
+                    assert!(owner.StyleRef().IsPageMarginBox());
+                    let offset = margin.Offset();
+                    let size = margin.Size();
+                    // Compare snapped edges to the printed rectangles. Fixed-point
+                    // distribution can leave a fractional unit at a shared edge.
+                    let x = offset.left.Round();
+                    let y = offset.top.Round();
+                    [
+                        x,
+                        y,
+                        (offset.left + size.width).Round() - x,
+                        (offset.top + size.height).Round() - y,
+                    ]
+                })
+                .collect()
+        })
+        .collect();
+    pages
+}
+
+#[test]
+fn generated_page_corners_follow_physical_edges_and_selector_order() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}
+          @page{margin:12px 20px 16px 24px; font:8px/10px sans-serif;
+            @top-left-corner{content:"A"}
+            @top-right-corner{content:"B"}
+            @bottom-right-corner{content:"C"}
+            @bottom-left-corner{content:"D"}}
+          @page :first{@top-right-corner{content:none}}
+          </style><div id=flow style="height:66px"></div>"#,
+        )
+        .unwrap();
+        page.SetPrintPageArea(Some(Size {
+            width: 160.,
+            height: 88.,
+        }))
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        foundation::CollectLayoutHeapForTesting();
+        assert_eq!(stitched_pages(&page), [[0, 0, 116, 60], [0, 60, 116, 60]]);
+        assert_eq!(
+            margin_rects(&page),
+            [
+                vec![[0, 0, 24, 12], [140, 72, 20, 16], [0, 72, 24, 16]],
+                vec![
+                    [0, 0, 24, 12],
+                    [140, 0, 20, 12],
+                    [140, 72, 20, 16],
+                    [0, 72, 24, 16]
+                ],
+            ]
+        );
+    });
+}
+
+fn margin_texts(page: &Page) -> Vec<String> {
+    use layout::result::FragmentCursor;
+    let doc = page.MainDocument();
+    let layout = doc.Layout().borrow();
+    let result = layout.GetLayoutResult().unwrap();
+    let pages = result
+        .FragmentCursor()
+        .Children()
+        .map(|container| {
+            let mut text = String::new();
+            for margin in container.Children().skip(1) {
+                let mut walk = vec![margin];
+                while let Some(cursor) = walk.pop() {
+                    if let FragmentCursor::Inline { item, items, .. } = cursor {
+                        if item.IsText() {
+                            assert!(unsafe { &*item.GetLayoutObject() }.SourceId().is_none());
+                            text.push_str(&item.Text(items).ToString().Utf8());
+                        }
+                    }
+                    let next = walk.len();
+                    walk.extend(cursor.Children());
+                    walk[next..].reverse();
+                }
+            }
+            text
+        })
+        .collect();
+    pages
+}
+
+fn page_with_margins(context: &crate::BrowserContext, css: &str, flow: &str) -> Page {
+    let mut page = printed_page(context, layout::LayoutOptions::default().paged);
+    page.ParseDocumentSource(&format!(
+        r#"<!doctype html><style>body{{margin:0}}</style>
+           <style id=sheet>{css}</style><div id=flow style="{flow}"></div>"#
+    ))
+    .unwrap();
+    page.SetPrintPageArea(Some(Size {
+        width: 160.,
+        height: 88.,
+    }))
+    .unwrap();
+    page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+    page
+}
+
+#[test]
+fn all_page_margin_fragments_follow_clockwise_paint_order() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let slots = [
+            "top-left-corner",
+            "top-left",
+            "top-center",
+            "top-right",
+            "top-right-corner",
+            "right-top",
+            "right-middle",
+            "right-bottom",
+            "bottom-right-corner",
+            "bottom-right",
+            "bottom-center",
+            "bottom-left",
+            "bottom-left-corner",
+            "left-bottom",
+            "left-middle",
+            "left-top",
+        ];
+        let mut rules = String::new();
+        for (slot, ch) in slots.into_iter().zip('A'..='P') {
+            let dimension = if slot.ends_with("-corner") {
+                ""
+            } else if slot.starts_with("top-") || slot.starts_with("bottom-") {
+                "width:20px"
+            } else {
+                "height:12px"
+            };
+            rules.push_str(&format!("@{slot}{{content:'{ch}';{dimension}}}"));
+        }
+        for (mode, flow) in [
+            ("", "height:6px"),
+            ("direction:rtl", "height:6px"),
+            ("writing-mode:vertical-rl", "width:6px"),
+        ] {
+            let css = format!(
+                "html{{{mode}}}@page{{margin:12px 20px 16px 24px;font:8px/10px sans-serif;{rules}}}"
+            );
+            let page = page_with_margins(&context, &css, flow);
+            assert_eq!(
+                margin_rects(&page),
+                [vec![
+                    [0, 0, 24, 12],
+                    [24, 0, 20, 12],
+                    [72, 0, 20, 12],
+                    [120, 0, 20, 12],
+                    [140, 0, 20, 12],
+                    [140, 12, 20, 12],
+                    [140, 36, 20, 12],
+                    [140, 60, 20, 12],
+                    [140, 72, 20, 16],
+                    [120, 72, 20, 16],
+                    [72, 72, 20, 16],
+                    [24, 72, 20, 16],
+                    [0, 72, 24, 16],
+                    [0, 60, 24, 12],
+                    [0, 36, 24, 12],
+                    [0, 12, 24, 12],
+                ]],
+                "{mode}"
+            );
+            assert_eq!(margin_texts(&page), ["ABCDEFGHIJKLMNOP"], "{mode}");
+        }
+    });
+}
+
+#[test]
+fn page_edges_share_space_by_intrinsic_lengths_and_center_constraints() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        for (rules, expected, text) in [
+            (
+                concat!(
+                    "@top-left{content:'M'}@top-right{content:'M'}",
+                    "@bottom-center{content:'M'}@left-middle{content:'M'}",
+                    "@right-middle{content:'M'}"
+                ),
+                vec![
+                    [24, 0, 58, 12],
+                    [82, 0, 58, 12],
+                    [140, 12, 20, 60],
+                    [24, 72, 116, 16],
+                    [0, 12, 24, 60],
+                ],
+                "MMMMM",
+            ),
+            (
+                "@top-left{content:'L'}@top-center{content:'C';width:36px}@top-right{content:'R'}",
+                vec![[24, 0, 40, 12], [64, 0, 36, 12], [100, 0, 40, 12]],
+                "LCR",
+            ),
+            (
+                concat!(
+                    "@top-left{content:'L';width:36px}@top-center{content:'C'}",
+                    "@top-right{content:'R';width:12px}"
+                ),
+                vec![[24, 0, 36, 12], [60, 0, 44, 12], [128, 0, 12, 12]],
+                "LCR",
+            ),
+            (
+                concat!(
+                    "@bottom-left-corner{content:'X';height:10px;width:12px;margin:auto}",
+                    "@top-center{content:'T';width:20px;height:10px;margin:auto}"
+                ),
+                vec![[72, 1, 20, 10], [6, 75, 12, 10]],
+                "TX",
+            ),
+            (
+                concat!(
+                    "@top-left-corner{content:'A';width:16px;height:10px}",
+                    "@top-right{content:'Z';margin:2px 6px;width:16px}"
+                ),
+                vec![[8, 2, 16, 10], [118, 2, 16, 8]],
+                "AZ",
+            ),
+            (
+                "@top-left{content:''}@top-right{content:''}",
+                vec![[24, 0, 58, 12], [82, 0, 58, 12]],
+                "",
+            ),
+        ] {
+            let css =
+                format!("@page{{margin:12px 20px 16px 24px;font:8px/10px sans-serif;{rules}}}");
+            let page = page_with_margins(&context, &css, "height:6px");
+            assert_eq!(margin_rects(&page), [expected], "{rules}");
+            assert_eq!(margin_texts(&page), [text], "{rules}");
+        }
+    });
+}
+
+#[test]
+fn margin_content_tracks_page_names_sheet_edits_and_positioned_continuations() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = page_with_margins(
+            &context,
+            "@page Cover{margin:12px 20px 16px 24px;font:8px/10px sans-serif;@top-center{content:'C';width:32px}}",
+            "page:Cover;height:66px",
+        );
+        assert_eq!(
+            margin_rects(&page),
+            [vec![[66, 0, 32, 12]], vec![[66, 0, 32, 12]]]
+        );
+        assert_eq!(margin_texts(&page), ["C", "C"]);
+        for (rules, text) in [
+            (
+                "@page{margin:12px 20px 16px 24px}@page Cover:first{@top-left{content:'N'}}",
+                vec!["N", ""],
+            ),
+            (
+                "@page{margin:12px 20px 16px 24px;@top-center{content:normal}}",
+                vec!["", ""],
+            ),
+            ("", vec![""]),
+        ] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetTextContent,
+                target_node_id: id(&page.state, "sheet"),
+                value: rules.into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            foundation::CollectLayoutHeapForTesting();
+            assert_eq!(margin_texts(&page), text, "{rules}");
+        }
+        page.SetPrintPageArea(None).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(
+            geometry(&page.state, id(&page.state, "flow"))[0].width,
+            320.
+        );
+        let page = page_with_margins(
+            &context,
+            "@page{margin:12px 20px 16px 24px;font:8px/10px sans-serif;@top-center{content:'F';width:32px}}",
+            "position:absolute;top:129px;height:4px;width:4px",
+        );
+        assert_eq!(margin_rects(&page), vec![vec![[66, 0, 32, 12]]; 3]);
+        assert_eq!(margin_texts(&page), ["F", "F", "F"]);
     });
 }

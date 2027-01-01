@@ -143,7 +143,7 @@ pub use style::embedder::{
     IStyleInvalidationEngine, StyleComponents, StyleInvalidationContext, StyleInvalidationEngine,
     IStyleRecalcEngine, RecalcChildrenContext, RecalcTraversal, StyleRecalcContext, StyleRecalcEngine,
     IStyleResolverEngine, StyleResolution, StyleResolutionFailure, StyleResolutionResult,
-    ComputedStyleHandle, IPageStyleResolver, PageStyleRequest, StyleResolveRequest, StyleResolverEngine,
+    ComputedStyleHandle, IPageStyleResolver, PageMarginSlot, PageMarginsStyle, PageStyleRequest, StyleResolveRequest, StyleResolverEngine,
     StyleValueRequest, ViewportStyleRequest,
     CSSValueRef, CascadeEffects, CascadeFallback, CascadeTarget, IStyleCascadeEngine, InlineStyleContext,
     CascadeOrigin, CascadePriority, StyleCascadeContext, StyleCascadeEngine,

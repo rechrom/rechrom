@@ -45,7 +45,7 @@ mod request;
 pub use request::StyleResolveRequest;
 pub use crate::engine;
 mod match_rules;
-pub use match_rules::PageStyleRequest;
+pub use match_rules::{PageMarginSlotFor, PageStyleRequest};
 mod presentation_attribute_style;
 mod viewport;
 pub use matching::style_request::ComputedStyleHandle;

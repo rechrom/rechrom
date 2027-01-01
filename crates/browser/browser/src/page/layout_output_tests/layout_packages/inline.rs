@@ -585,3 +585,50 @@ fn inline_rejects_unrelated_object_ownership() {
     registry.objects.inline = Some(Arc::new(InlineLayoutEngine::default()));
     let _ = layout::LayoutEngine::new(&registry);
 }
+
+#[test]
+fn page_headers_measure_and_lay_out_through_the_selected_inline_layers() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut baseline = None;
+        for (level, extra) in [
+            (Level::Line, 0),
+            (Level::Inline, 12),
+            (Level::Formatting, 12),
+            (Level::Line, 12),
+        ] {
+            let calls = Arc::new(Calls::default());
+            let mut page = inline_page(&context, &calls, level, extra);
+            page.ParseDocumentSource(
+                r#"<!doctype html><style>body{margin:0}
+                @page{margin:20px;font:12px/16px sans-serif;
+                    @top-left{content:"M"}
+                    @top-right{content:"MMMM"}}
+                </style><div style="height:8px"></div>"#,
+            )
+            .unwrap();
+            page.SetPrintPageArea(Some(Size {
+                width: 240.,
+                height: 120.,
+            }))
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let used =
+                || [&calls.measures, &calls.layouts, &calls.paragraphs].map(|v| v.load(Relaxed));
+            let initial = used();
+            assert!(initial.into_iter().all(|n| n > 0), "{initial:?}");
+            assert_eq!(calls.creates.load(Relaxed) > 0, level == Level::Inline);
+            let rects = super::paged::margin_rects(&page);
+            assert_eq!(rects[0].len(), 2);
+            let width = rects[0][0][2];
+            if let Some(ordinary) = baseline {
+                // Extra intrinsic width changes how M and MMMM split the edge.
+                assert!(width > ordinary, "{width} vs {ordinary}");
+            } else {
+                baseline = Some(width);
+            }
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(used(), initial);
+        }
+    });
+}

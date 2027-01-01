@@ -4,7 +4,10 @@ use foundation::{AtomicString, Persistent};
 use layout_base::layout_engine::document_lease::{
     DocumentLease, HasDocumentLease, StyleForPage, WithPageStyles,
 };
-use layout_style::style::{computed_style::ComputedStyle, page_style::IPageStyleResolver};
+use layout_style::style::{
+    computed_style::ComputedStyle,
+    page_style::{IPageStyleResolver, PageMarginsStyle},
+};
 use std::panic::{catch_unwind, panic_any, AssertUnwindSafe};
 
 struct FailingResolver(usize);
@@ -12,6 +15,15 @@ struct FailingResolver(usize);
 impl IPageStyleResolver for FailingResolver {
     fn StyleForPage(&self, index: usize, _: &AtomicString) -> Persistent<ComputedStyle> {
         panic_any((self.0, index))
+    }
+
+    fn StyleForPageMargins(
+        &self,
+        _: usize,
+        _: &AtomicString,
+        _: &Persistent<ComputedStyle>,
+    ) -> PageMarginsStyle {
+        unreachable!("no page was accepted")
     }
 }
 

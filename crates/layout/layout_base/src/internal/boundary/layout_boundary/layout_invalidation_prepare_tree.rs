@@ -8,7 +8,7 @@
 use super::*;
 
 // cpp: layoutng/internal/boundary/layout_boundary.cc:2648-2709
-fn rebind_font(
+pub(crate) fn rebind_font(
     style: &StyleComputedStyle,
     parent: *const LayoutObject,
 ) -> *const StyleComputedStyle {

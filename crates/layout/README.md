@@ -1477,7 +1477,13 @@ different name, the root can repeat the page from its incoming break token.
 The [first page area](../../docs/logs/architecture/layout-print-viewport.md)
 determines the document's viewport units and root client dimensions.
 The default sheet determines media features and viewport lengths in page styles.
-Page counters, fitting to printer hardware and PDF output remain open. See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs),
+[Page margin boxes](../../docs/logs/architecture/layout-margin-boxes.md)
+can add generated text along all sixteen physical edges and corners.
+After the page name settles, the selected page style resolver supplies
+margin styles. The page container lays out each box through the selected
+block and inline engines. The border box stays first in fragment order.
+Page counters, fitting to printer hardware and PDF output remain open.
+See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs),
 [named pages](../../docs/logs/architecture/layout-named-pages.md)
 and [fragment repetition](../../docs/logs/architecture/layout-fragment-repetition.md).
 

@@ -124,6 +124,11 @@ For paginated updates the document lends its
 handles `ResolvePageStyle(PageStyleRequest)`. Its
 [page rule collector](resolve/resolver/src/style_resolver/match_rules/page.rs)
 uses the same scoped rule collections and cascade as element matching.
+For [generated margin text](../../docs/logs/architecture/layout-margin-boxes.md),
+the request's `margin` field identifies a physical slot. Each margin
+inherits from the accepted page. Hosts providing `IPageStyleResolver`
+must implement `StyleForPageMargins`. They can return
+`PageMarginsStyle::default()` when no margin content is generated.
 The [page margin tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs)
 exercise an injected resolver across document replacement.
 For [print viewport units](../../docs/logs/architecture/layout-print-viewport.md),

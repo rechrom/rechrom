@@ -935,6 +935,9 @@ impl StyleRulePageMargin {
     pub fn ID(&self) -> CSSAtRuleID {
         self.id_
     }
+    pub fn SharedProperties(&self) -> RulePropertySetRef {
+        self.properties_.clone()
+    }
     pub fn Properties(&self) -> &CSSPropertyValueSet {
         &self.properties_
     }

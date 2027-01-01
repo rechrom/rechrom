@@ -5,7 +5,7 @@ use ::resolver::style_cascade::StyleCascadeInputs;
 use ::resolver::style_resolver::{
     InitialStyleForDocument, PageStyleRequest, ScopedRuleCollectionCache,
 };
-use layout_style::style::page_style::IPageStyleResolver;
+use layout_style::style::page_style::{IPageStyleResolver, PageMarginSlot, PageMarginsStyle};
 
 impl DocumentStyleEngine {
     pub(super) fn BindPrintPageStyles<'a>(
@@ -31,10 +31,31 @@ impl DocumentStyleEngine {
         let rules = self
             .ActiveResolverRuleSets(document, &media, &sheets, &active, &scopes)
             .expect("page styles require the active document rule sets");
-        if !rules.author.iter().any(|sheet| {
-            sheet.tree_scope_root.unwrap_or(document.Root()) == document.Root()
-                && !sheet.rule_set.PageRules().is_empty()
-        }) {
+        // html.css provides alignment but generates no margin content.
+        // Collect candidate slots once per update. Resolve only those
+        // slots, including the UA rules, when a page is accepted.
+        let mut has_pages = false;
+        let mut slots = Vec::new();
+        for sheet in rules.author.iter() {
+            if sheet.tree_scope_root.unwrap_or(document.Root()) != document.Root() {
+                continue;
+            }
+            for rule in sheet.rule_set.PageRules() {
+                has_pages = true;
+                for child in rule.value.ChildRules() {
+                    let crate::style_rule::StyleRuleBase::PageMargin(margin) = child.as_ref()
+                    else {
+                        continue;
+                    };
+                    if let Some(slot) = ::resolver::style_resolver::PageMarginSlotFor(margin.ID()) {
+                        if !slots.contains(&slot) {
+                            slots.push(slot);
+                        }
+                    }
+                }
+            }
+        }
+        if !has_pages {
             return None;
         }
         let cache = self
@@ -46,6 +67,7 @@ impl DocumentStyleEngine {
             parent,
             rules,
             cache,
+            slots,
             resolver: self.resolver.as_ref(),
             fonts: &self.font_selector,
             registry: &self.property_registry,
@@ -70,6 +92,7 @@ struct PrintPageStyles<'a> {
     parent: Persistent<ComputedStyle>,
     rules: Rc<ResolverRuleSets>,
     cache: &'a Rc<ScopedRuleCollectionCache>,
+    slots: Vec<PageMarginSlot>,
     resolver: &'a dyn IStyleResolverEngine,
     fonts: &'a crate::css_font_selector::CSSFontSelector,
     registry: &'a crate::property_registry::PropertyRegistry,
@@ -85,6 +108,33 @@ impl IPageStyleResolver for PrintPageStyles<'_> {
     // Blink core/css/resolver/style_resolver.cc:2182-2270. The page
     // inherits from the root. The host has zero default page margins.
     fn StyleForPage(&self, index: usize, name: &AtomicString) -> Persistent<ComputedStyle> {
+        self.Resolve(index, name, &self.parent, None)
+    }
+
+    // Blink style_resolver.cc:2272-2336. Margin boxes inherit the
+    // accepted page style. Rem and viewport lengths retain their bases.
+    fn StyleForPageMargins(
+        &self,
+        index: usize,
+        name: &AtomicString,
+        page: &Persistent<ComputedStyle>,
+    ) -> PageMarginsStyle {
+        let mut margins = PageMarginsStyle::default();
+        for &slot in &self.slots {
+            margins.Set(slot, self.Resolve(index, name, page, Some(slot)));
+        }
+        margins
+    }
+}
+
+impl PrintPageStyles<'_> {
+    fn Resolve(
+        &self,
+        index: usize,
+        name: &AtomicString,
+        parent: &Persistent<ComputedStyle>,
+        margin: Option<PageMarginSlot>,
+    ) -> Persistent<ComputedStyle> {
         let environment = CascadeEnvironment::new(None, &self.media);
         let source = PersistentAttributeSource::new(
             self.document,
@@ -101,7 +151,7 @@ impl IPageStyleResolver for PrintPageStyles<'_> {
             document: Some(self.document),
             media: self.media.clone(),
             base: InitialStyleForDocument(&self.media, self.colors),
-            parent: Some(self.parent.clone()),
+            parent: Some(parent.clone()),
             root_style: Some(self.parent.clone()),
             match_result: MatchResult::default(),
             root_font_size: unsafe { &*self.parent.Get() }
@@ -131,7 +181,7 @@ impl IPageStyleResolver for PrintPageStyles<'_> {
             transitions: None,
             font_metrics: self.fonts.Resolver(),
         };
-        let request = PageStyleRequest::new(
+        let mut request = PageStyleRequest::new(
             index,
             name,
             inputs,
@@ -139,6 +189,7 @@ impl IPageStyleResolver for PrintPageStyles<'_> {
             &self.rules.author,
             Some(self.cache),
         );
+        request.margin = margin;
         self.resolver
             .ResolvePageStyle(request)
             .expect("page cascade failed")

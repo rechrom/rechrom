@@ -17,8 +17,10 @@ use layout_base::internal::{
 };
 use layout_geometry::geometry::{
     box_sides::LogicalBoxSides,
+    box_strut::{BoxStrut, PhysicalBoxStrut},
     fragment_geometry::FragmentGeometry,
     logical_offset::LogicalOffset,
+    logical_rect::LogicalRect,
     logical_size::{LogicalSize, ToLogicalSize, ToPhysicalSize},
     writing_mode_converter::WritingModeConverter,
 };
@@ -64,6 +66,7 @@ pub(super) struct PageGeometry {
     // The first two boxes use page axes. The area follows document axes.
     pub container: FragmentGeometry,
     pub border: FragmentGeometry,
+    pub margins: PhysicalBoxStrut,
     pub offset: LogicalOffset,
     pub area: LogicalSize,
 }
@@ -78,6 +81,7 @@ impl PageGeometry {
             container: border.clone(),
             border,
             offset: LogicalOffset::default(),
+            margins: PhysicalBoxStrut::default(),
             area: size,
         }
     }
@@ -115,20 +119,25 @@ impl PageGeometry {
         // page_container_layout_algorithm.cc:25-43,205-225. Snap the
         // destination, then recover the offset for the unrounded fragment.
         let converter = WritingModeConverter::from_logical_size(style.GetWritingDirection(), sheet);
-        let target = converter.ToPhysicalOffset(
+        let snapped = LogicalRect::new(
             LogicalOffset::new(
                 LayoutUnit::from_signed(margins.inline_start.Round()),
                 LayoutUnit::from_signed(margins.block_start.Round()),
             ),
-            converter.ToPhysicalSize(RoundUp(size)),
+            RoundUp(size),
         );
-        let offset = converter.ToLogicalOffset(target, converter.ToPhysicalSize(size));
+        let target = converter.ToPhysicalRect(snapped);
+        let offset = converter.ToLogicalOffset(target.offset, converter.ToPhysicalSize(size));
+        // page_container_layout_algorithm.cc:231-237. Account for the
+        // space left at the paper edges after snapping the border box.
+        margins.Intersect(&BoxStrut::from_size_and_inner(&sheet, &snapped));
         Some(Self {
             container: FragmentGeometry {
                 border_box_size: sheet,
                 ..Default::default()
             },
             border,
+            margins: margins.ConvertToPhysical(style.GetWritingDirection()),
             offset,
             area: ToLogicalSize(
                 converter.ToPhysicalSize(RoundUp(area)),

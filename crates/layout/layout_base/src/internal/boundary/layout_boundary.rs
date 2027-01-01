@@ -189,6 +189,7 @@ pub(crate) fn UpdateStickyOffsets(
 }
 
 mod layout_invalidation_prepare_tree;
+pub(crate) use layout_invalidation_prepare_tree::rebind_font;
 
 mod layout_algo_inline_initial_letter_style;
 use layout_algo_inline_initial_letter_style::InitialLetterTextStyle;

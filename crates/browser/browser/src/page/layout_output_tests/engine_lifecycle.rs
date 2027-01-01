@@ -728,6 +728,7 @@ impl crate::IStyleResolverEngine for FixtureResolver {
     ) -> Result<crate::ComputedStyleHandle, Vec<crate::CascadeFallback>> {
         let name = request.name.Utf8();
         let override_margin = name == "Inset";
+        let slot = request.margin;
         self.pages.borrow_mut().push((request.index, name));
         let resolved = self.inner.ResolvePageStyle(request)?;
         if !override_margin {
@@ -736,7 +737,11 @@ impl crate::IStyleResolverEngine for FixtureResolver {
         let mut builder = layout_style::style::computed_style::ComputedStyleBuilder::from_style(
             unsafe { &*resolved.Get() },
         );
-        builder.SetMarginLeft(&foundation::Length::Fixed(13));
+        if slot == Some(crate::PageMarginSlot::TopCenter) {
+            builder.SetWidth(&foundation::Length::Fixed(31));
+        } else {
+            builder.SetMarginLeft(&foundation::Length::Fixed(13));
+        }
         Ok(Persistent::from_ptr(builder.TakeStyle().cast_mut()))
     }
 

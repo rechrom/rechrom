@@ -1654,6 +1654,7 @@ impl CSSParserImpl<'_> {
             CSSAtRuleID::kCSSAtRuleNamespace => parser.ConsumeNamespaceRule(stream),
             CSSAtRuleID::kCSSAtRuleFontFace => parser.ConsumeFontFaceRule(stream),
             CSSAtRuleID::kCSSAtRulePage => parser.ConsumePageRule(stream),
+            id if CSSParserImpl::kPageMarginRules.Has(id) => parser.ConsumePageMarginRule(id, stream),
             CSSAtRuleID::kCSSAtRuleFontFeatureValues => parser.ConsumeFontFeatureValuesRule(stream),
             CSSAtRuleID::kCSSAtRuleStylistic
             | CSSAtRuleID::kCSSAtRuleStyleset

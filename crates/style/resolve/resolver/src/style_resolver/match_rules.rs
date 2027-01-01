@@ -19,7 +19,7 @@ use style_sheets::active_style_sheets::ActiveStyleSheet;
 use style_sheets::cascade_layer_map::CascadeLayerMap;
 
 mod page;
-pub use page::PageStyleRequest;
+pub use page::{PageMarginSlotFor, PageStyleRequest};
 
 /// One active stylesheet's RuleSet plus the exact element that owns an
 /// implicit @scope for that CSSStyleSheet client. Keeping the trigger beside

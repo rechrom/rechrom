@@ -33,6 +33,11 @@ impl ILayoutObjectFactory for InlineLayoutEngine {
     ) -> *mut LayoutObject {
         use layout_base::internal::layout_input::NodeKind;
         match creation.kind {
+            // core/style/content_data.cc:102-107. Generated page text
+            // has a source string but no backing DOM text node.
+            NodeKind::kText if creation.style_generated && style.IsPageMarginBox() => {
+                LayoutTextFragment::Create(None, creation.text, 0, creation.text.length() as i32).cast()
+            }
             NodeKind::kText => {
                 MakeGarbageCollected(LayoutText::new(creation.node, creation.text.clone())).cast()
             }

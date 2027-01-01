@@ -76,7 +76,8 @@ moves to x = 13 and shrinks to 103 px. The tests also check reuse on a
 clean frame and release after document replacement.
 
 [CSS page boxes](layout-page-boxes.md) can override the default size and
-orientation and add borders and padding. Printer fitting, margin boxes,
-total page counters and PDF export remain open. The [print viewport change](layout-print-viewport.md)
+orientation and add borders and padding. The resolver also supplies
+[generated margin text](layout-margin-boxes.md) for each accepted page.
+Printer fitting, counters and PDF export remain open. The [print viewport change](layout-print-viewport.md)
 makes document viewport units and root client dimensions follow the
 first area while retaining the default sheet for page declarations.
