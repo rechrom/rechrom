@@ -277,17 +277,18 @@ impl<'n, 'f, 'c, 'o> MathMLPainter<'n, 'f, 'c, 'o> {
         let parameters = self.GetMathMLPaintInfo();
         let borders = box_fragment.Borders();
         let padding = box_fragment.Padding();
-        let operator_inline_size = Px(parameters.operator_inline_size);
-        let content_width = Px(box_fragment.Size().width)
-            - Px(borders.left)
-            - Px(borders.right)
-            - Px(padding.left)
-            - Px(padding.right);
+        let operator_inline_size = parameters.operator_inline_size;
+        let content_width = box_fragment.Size().width
+            - (borders.left + borders.right)
+            - (padding.left + padding.right);
         let ltr = self.Style().IsLeftToRightDirection();
-        let mut x = self.LogicalToPhysicalX(0.0, operator_inline_size)
+        let mut x = self.LogicalToPhysicalX(0.0, Px(operator_inline_size))
             + Px(borders.left)
             + Px(padding.left);
-        x += (content_width - operator_inline_size) / 2.0 * if ltr { 1.0 } else { -1.0 };
+        // Blink divides in LayoutUnit before converting to the glyph origin.
+        // Half a raw unit can change the subpixel phase of the entire run.
+        let adjust = Px((content_width - operator_inline_size) / 2i32);
+        x += if ltr { adjust } else { -adjust };
         self.PaintStretchyOrLargeOperator(
             info,
             Offset {
