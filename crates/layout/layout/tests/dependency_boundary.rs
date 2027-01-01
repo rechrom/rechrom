@@ -22,6 +22,8 @@ const INTERNAL: &[&str] = &[
     "block_flow",
     "multicol_layout",
     "column_content",
+    "paged_layout",
+    "page_area",
     "fragment_repeater",
     "flex_layout",
     "grid_layout",

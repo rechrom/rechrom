@@ -138,6 +138,10 @@ pub enum LayoutMutation<'a> {
     /// the page-level environment, shared by one `Arc` per Page. A
     /// pointer-equal environment is rejected without a field comparison.
     SetFrameEnvironment(Arc<crate::internal::layout_input::FrameEnvironment>),
+    /// LocalFrameView::ForceLayoutForPagination / DestroyPaginationLayout.
+    /// The page content area in CSS pixels belongs to just the printed frame.
+    /// Other frames can use print media with their ordinary viewport.
+    SetPrintPageArea(Option<crate::internal::layout_input::Size>),
     /// Document::SetCompatibilityMode (core/dom/document.cc), sent by the
     /// DOM at its layout-tree update (`DOMLayoutMutations::
     /// UpdateLayoutTree`); Layout rejects an unchanged mode.

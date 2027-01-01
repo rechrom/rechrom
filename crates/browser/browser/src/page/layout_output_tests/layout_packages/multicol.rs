@@ -74,6 +74,7 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>> f
 fn multicol_page(context: &crate::BrowserContext, engine: Arc<dyn IMulticolLayoutEngine>) -> Page {
     let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
         multicol: Some(engine),
+        paged: None,
         ..Default::default()
     });
     assert!(registry.algorithms.paged.is_none());

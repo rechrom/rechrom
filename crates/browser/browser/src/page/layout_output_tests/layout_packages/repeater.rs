@@ -74,6 +74,7 @@ fn table_page(
 ) -> Page {
     let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
         repeater,
+        paged: None,
         ..Default::default()
     });
     assert!(registry.algorithms.paged.is_none());

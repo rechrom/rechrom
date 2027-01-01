@@ -218,6 +218,8 @@ pub struct EmptyPageParams<'a> {
     pub index: u32,
     pub previous: &'a PhysicalBoxFragment,
     pub needs_total: &'a mut bool,
+    /// Positioning lends its simplified algorithm for just this empty area.
+    pub layout_area: &'a mut dyn FnMut(BlockLayoutParams<'_>) -> *const LayoutResult,
 }
 
 // The same paged algorithm must handle extra pages requested by positioning.
@@ -337,7 +339,7 @@ impl LayoutAlgorithmSet {
         })
     }
 
-    pub fn RequirePaged(&self) -> &dyn IPagedLayoutEngine {
+    pub fn RequirePaged(&self) -> &(dyn IPagedLayoutEngine + 'static) {
         self.paged.as_deref().unwrap_or_else(|| {
             std::panic::panic_any(foundation::UnsupportedLayout::new(
                 "paged layout module is not installed",

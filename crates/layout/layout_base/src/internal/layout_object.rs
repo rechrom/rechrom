@@ -717,7 +717,6 @@ pub struct DocumentLayoutFacts {
     /// ViewPainter::ShouldApplyRootBackgroundBehavior (view_painter.cc:461-463).
     pub should_apply_root_background_behavior: bool,
     pub paginated: bool,
-    pub fragmentainer_block_size: Option<f64>,
     pub vertical_scroll_enforced: bool,
     pub fullscreen_element_blocks_layout_view_scroll: bool,
     pub device_pixel_ratio: f64,
@@ -762,7 +761,6 @@ impl Default for DocumentLayoutFacts {
             should_print_backgrounds: false,
             should_apply_root_background_behavior: true,
             paginated: false,
-            fragmentainer_block_size: None,
             vertical_scroll_enforced: false,
             fullscreen_element_blocks_layout_view_scroll: false,
             device_pixel_ratio: 1.0,

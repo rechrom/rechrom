@@ -988,7 +988,8 @@ pub struct FrameLayoutState {
     /// set it; None keeps the opaque white default.
     pub base_background: Option<BaseBackgroundFacts>,
     pub available_size: Size,
-    pub fragmentainer_block_size: Option<f64>,
+    /// Physical CSS pixels of the printed frame's content area, if paginated.
+    pub print_page_area: Option<Size>,
     pub compatibility_mode: CompatibilityMode,
     pub printing: bool,
     /// ViewPainter::ShouldApplyRootBackgroundBehavior. HTML and XHTML
@@ -1054,7 +1055,7 @@ impl FrameLayoutState {
             fragment_paint_allocator: Default::default(),
             base_background: None,
             available_size: Size::default(),
-            fragmentainer_block_size: None,
+            print_page_area: None,
             compatibility_mode: CompatibilityMode::kStandards,
             printing: false,
             should_apply_root_background_behavior: true,

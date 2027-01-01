@@ -4180,6 +4180,7 @@ dependencies = [
  "memory_allocator",
  "multicol_layout",
  "out_of_flow",
+ "paged_layout",
  "paint_input_types",
  "replaced_layout",
  "scroll_snap",
@@ -5230,6 +5231,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "page_area"
+version = "0.0.1"
+dependencies = [
+ "block_flow",
+ "browser_tracing",
+ "layout_base",
+]
+
+[[package]]
 name = "page_contracts"
 version = "0.0.1"
 dependencies = [
@@ -5239,6 +5249,17 @@ dependencies = [
  "resources",
  "url_loader",
  "xhr_contracts",
+]
+
+[[package]]
+name = "paged_layout"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "page_area",
 ]
 
 [[package]]

@@ -99,7 +99,6 @@ unsafe extern "Rust" {
     fn BlockNodeGetCustomLayoutDefinitionFromCustom(node: &BlockNode) -> *mut CSSLayoutDefinition;
     fn BlockNodeScriptTypeFromMathML(node: &BlockNode) -> MathScriptType;
     fn BlockNodeHasIndexFromMathML(node: &BlockNode) -> bool;
-    fn BlockNodeFinishPageContainerLayoutFromPaged(node: &BlockNode, result: *const LayoutResult);
 }
 
 #[cfg(debug_assertions)]
@@ -218,10 +217,17 @@ impl BlockNode {
         unsafe { BlockNodeHasIndexFromMathML(self) }
     }
 
-    // cpp: layoutng/internal/block_node.h:213
-    // Body: //src/layoutng_paged/paginated_root_layout_algorithm_core.cc.
+    // Blink core/layout/block_node.cc:1241-1250. The detached page box
+    // owns one result. Its page area carries the content continuation.
     pub fn FinishPageContainerLayout(&self, result: *const LayoutResult) {
-        unsafe { BlockNodeFinishPageContainerLayoutFromPaged(self, result) }
+        let page = unsafe { &*result };
+        debug_assert_eq!(page.Status(), EStatus::kSuccess);
+        debug_assert!(matches!(
+            page.GetPhysicalFragment().GetBoxType(),
+            crate::physical_fragment::BoxType::kPageContainer
+                | crate::physical_fragment::BoxType::kPageBorderBox
+        ));
+        self.StoreResultInLayoutBox(result, std::ptr::null(), false);
     }
 
     // cpp: layoutng/internal/block_node.cc:250-482
@@ -238,7 +244,13 @@ impl BlockNode {
         {
             let algorithms = LayoutPassScope::Algorithms();
             unsafe { algorithms.as_ref() }
-                .and_then(|algorithms| algorithms.block.as_deref().map(|engine| engine as &BlockAlgorithm))
+                .and_then(|algorithms| {
+                    if self.IsPaginatedRoot() {
+                        algorithms.paged.as_deref().map(|engine| engine as &BlockAlgorithm)
+                    } else {
+                        algorithms.block.as_deref().map(|engine| engine as &BlockAlgorithm)
+                    }
+                })
                 .and_then(|engine| engine.RootTraceName())
                 .map(|name| browser_tracing::span("layout", name))
         } else {
@@ -950,6 +962,10 @@ impl BlockNode {
         params: &LayoutAlgorithmParams,
         previous_result: &LayoutResult,
     ) -> *const LayoutResult {
+        // Simplified block layout cannot recreate the page sequence.
+        if self.IsPaginatedRoot() {
+            return std::ptr::null();
+        }
         let algorithms = LayoutPassScope::Algorithms();
         if algorithms.is_null() {
             return std::ptr::null();
@@ -1180,7 +1196,7 @@ fn SelectAlgorithm<'a>(
         return Some(algorithms.RequireMulticol());
     }
     if box_.Parent().is_null() && params.node.IsPaginatedRoot() {
-        return algorithms.paged.as_deref().map(|engine| engine as &BlockAlgorithm);
+        return Some(algorithms.RequirePaged());
     }
     algorithms.block.as_deref().map(|engine| engine as &BlockAlgorithm)
 }
@@ -1188,9 +1204,15 @@ fn SelectAlgorithm<'a>(
 // cpp: layoutng/internal/block_node.cc:114-120
 fn LayoutWithAlgorithm(params: &LayoutAlgorithmParams) -> *const LayoutResult {
     LayoutPassScope::WithAlgorithms(|algorithms| {
-        SelectAlgorithm(algorithms, params)
-            .expect("LayoutNG algorithm for this node was not assembled")
-            .Layout(params)
+        let algorithm = SelectAlgorithm(algorithms, params)
+            .expect("LayoutNG algorithm for this node was not assembled");
+        // The view can keep its cached page sequence on a clean pass.
+        // A new root layout replaces it, including the return to screen.
+        if params.node.IsView() && !DisableLayoutSideEffectsScope::IsDisabled() {
+            let view = params.node.GetLayoutBox().cast::<super::super::layout_view::LayoutView>();
+            unsafe { &mut *view }.DestroyAnonymousPageLayoutObjects();
+        }
+        algorithm.Layout(params)
     })
 }
 

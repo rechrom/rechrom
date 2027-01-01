@@ -29,12 +29,17 @@ it does not assign a license to the entire Rechrom repository.
 
 The multi-column algorithm in `crates/layout/multicol/multicol_layout`,
 the anonymous column algorithm in `crates/layout/multicol/column_content`,
+the fixed page algorithms in `crates/layout/paged`,
 the repeated fragment service in `crates/layout/fragment_repeater`
 and the fragment owner accessors in
 `crates/layout/layout_base/src/layout_fragment_package` are translated
 from Chromium revision `6c1d401fcca5e1b0030563a90c2f2bba168e0c15`.
 
 - https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/layout/column_layout_algorithm.cc
+- https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/layout/paginated_root_layout_algorithm.cc
+- https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/layout/page_container_layout_algorithm.cc
+- https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/layout/page_border_box_layout_algorithm.cc
+- https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/layout/pagination_state.cc
 - https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/layout/block_node.cc
 - https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/layout/fragment_repeater.cc
 - https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/layout/physical_box_fragment.cc

@@ -29,7 +29,7 @@ pub(crate) fn FrameMediaFactsFor(
     pointer_device: PointerDeviceSettings,
 ) -> style::media_queries::FrameMediaFacts {
     let mut facts = MediaFactsForLayoutSize(
-        view.layout_size.get(),
+        view.print_page_area.get().unwrap_or_else(|| view.layout_size.get()),
         view.layout_viewport.get(),
         environment,
         preferred_color_scheme,
@@ -205,6 +205,12 @@ impl FrameDocument {
         let size = self.view.layout_size.get();
         let viewport = self.view.layout_viewport.get();
         self.SetLayoutSize(size, viewport);
+        if let (Some(area), Some(layout)) = (self.view.print_page_area.get(), &self.engines.layout) {
+            layout.Apply(
+                &self.engines.document.borrow(),
+                LayoutMutation::SetPrintPageArea(Some(area)),
+            );
+        }
     }
     /// LocalFrameView::Resize -> SetLayoutSizeInternal for the local root's
     /// widget-sized view (WebFrameWidgetImpl::Resize): the viewport geometry
@@ -268,5 +274,42 @@ impl LocalFrame {
             page.settings.forced_colors.get(),
             page.settings.pointer_device.get(),
         )))
+    }
+}
+
+impl Page {
+    /// Select a fixed content area in CSS pixels for the next layout.
+    /// None ends pagination and restores the current screen viewport.
+    /// Blink core/frame/local_frame.cc:1570-1668. All local frames use
+    /// print media, but only the printed root is fitted to pages.
+    pub fn SetPrintPageArea(&mut self, area: Option<Size>) -> io::Result<()> {
+        let doc = self.MainDocument();
+        let Some(layout) = &doc.engines.layout else {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "Page has no layout engine"));
+        };
+        if let Some(size) = area {
+            let zoom = self.state.FrameEnvironment().layout_zoom_factor;
+            if [size.width, size.height].into_iter().any(|value| {
+                let pixels = value * zoom;
+                !pixels.is_finite() || pixels < 1. || pixels > foundation::LayoutUnit::Max().ToDouble()
+            }) {
+                return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid print page area"));
+            }
+        }
+        if doc.view.print_page_area.replace(area) == area {
+            return Ok(());
+        }
+        let invalidation = layout.Apply(
+            &doc.engines.document.borrow(),
+            LayoutMutation::SetPrintPageArea(area),
+        );
+        self.state.MainFrame().ApplyInvalidation(invalidation);
+        if self.state.FrameEnvironment().printing != area.is_some() {
+            self.state.UpdateFrameEnvironment(|env| env.printing = area.is_some());
+        }
+        self.state.MediaQueryAffectingValueChangedForLocalSubtree();
+        self.state.MainFrame().InvalidatePaint();
+        self.state.ScheduleVisualUpdate();
+        Ok(())
     }
 }

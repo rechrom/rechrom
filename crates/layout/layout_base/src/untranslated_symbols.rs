@@ -37,7 +37,6 @@ macro_rules! untranslated {
 untranslated!(
     AltCounterContentDataUpdateText,
     BasicShapeCircleFloatValueForRadiusInBox,
-    BlockNodeFinishPageContainerLayoutFromPaged,
     BlockNodeGetCustomLayoutDefinitionFromCustom,
     BlockNodeHasIndexFromMathML,
     BlockNodeIsCustomLayoutLoadedFromCustom,
@@ -126,7 +125,6 @@ untranslated!(
     LayoutTextLocalQuadsInFlippedBlocksDirection,
     LayoutTextVisualOverflowRect,
     LayoutViewClearHitTestCacheProvider,
-    LayoutViewCreateAnonymousPageLayoutObjectProvider,
     LayoutViewHitTestNoLifecycleUpdateProvider,
     LayoutViewHitTestProvider,
     LayoutViewInvalidateLayoutForCounterStyleChangesProvider,

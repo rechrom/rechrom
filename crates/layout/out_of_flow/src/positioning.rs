@@ -2219,6 +2219,9 @@ impl OutOfFlowLayoutPart {
                             .expect("fragmentainer index exceeds 32 bits"),
                         previous,
                         needs_total: &mut needs_total_page_count,
+                        layout_area: &mut |params| {
+                            SimplifiedOofLayoutAlgorithm::new(params, previous).Layout()
+                        },
                     })
                 });
                 self.needs_total_page_count_ |= needs_total_page_count;

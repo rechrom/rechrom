@@ -133,29 +133,23 @@ pub fn PrepareConstraints(
     // Chromium LayoutNG operates in LayoutZoomFactor coordinates. Device scale
     // is a separate raster input and must never enlarge the layout viewport.
     let layout_zoom = Number(space.layout_zoom_factor, "layout zoom", true);
-    let width = LayoutUnit::from_f64(Number(
-        space.available_size.width * layout_zoom,
-        "available width",
-        true,
-    ));
-    let height = LayoutUnit::from_f64(Number(
-        space.available_size.height * layout_zoom,
-        "available height",
-        true,
-    ));
-    let mut available = if direction.IsHorizontal() {
+    // Blink core/frame/local_frame_view.cc:3610-3653. Only a frame
+    // explicitly paginated by the host uses the page area as its ICB.
+    let page = space.print_page_area.filter(|_| space.printing);
+    let size = page.unwrap_or(space.available_size);
+    let dimension = |value, label| {
+        let unit = LayoutUnit::from_f64(Number(value * layout_zoom, label, true));
+        // page_border_box_layout_algorithm.cc:68-80. Round once, after zoom,
+        // so the viewport and page fragments share the same integer edges.
+        if page.is_some() { LayoutUnit::from_signed(unit.Ceil()) } else { unit }
+    };
+    let width = dimension(size.width, "available width");
+    let height = dimension(size.height, "available height");
+    let available = if direction.IsHorizontal() {
         LogicalSize::new(width, height)
     } else {
         LogicalSize::new(height, width)
     };
-    if let Some(block_size) = space.fragmentainer_block_size {
-        // In paged layout the initial containing block uses the page area.
-        available.block_size = LayoutUnit::from_f64(Number(
-            block_size * layout_zoom,
-            "fragmentainer block size",
-            true,
-        ));
-    }
     let mut builder = ConstraintSpaceBuilder::new_without_parent_space(
         direction.GetWritingMode(),
         direction,

@@ -31,6 +31,8 @@ members = [
     "crates/layout/block/block_flow",
     "crates/layout/multicol/multicol_layout",
     "crates/layout/multicol/column_content",
+    "crates/layout/paged/paged_layout",
+    "crates/layout/paged/page_area",
     "crates/layout/fragment_repeater",
     "crates/layout/flex_layout",
     "crates/layout/grid_layout",

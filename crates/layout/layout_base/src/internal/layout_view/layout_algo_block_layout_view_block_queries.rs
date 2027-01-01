@@ -30,13 +30,16 @@ impl LayoutView {
         self.DocumentLayoutFacts().paginated
     }
 
-    // cpp: layoutng/internal/layout_view.h:77-88
-    #[inline(never)]
+    // Blink core/layout/pagination_state.cc:22-40. The view traces and
+    // destroys detached page boxes separately from the DOM layout tree.
     pub fn CreateAnonymousPageLayoutObject(
         &mut self,
         style: &ComputedStyle,
     ) -> *mut LayoutBlockFlow {
-        unsafe { LayoutViewCreateAnonymousPageLayoutObjectProvider(self, style) }
+        let block = LayoutBlockFlow::CreateAnonymous(self, style);
+        unsafe { &mut *block }.SetIsDetachedNonDomRoot(true);
+        self.anonymous_page_objects_.push(Member::from_ptr(block.cast()));
+        block
     }
 
     // cpp: layoutng/internal/layout_view.h:205-205

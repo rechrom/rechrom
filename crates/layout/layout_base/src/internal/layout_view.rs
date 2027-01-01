@@ -70,13 +70,7 @@ pub struct LayoutViewTransitionRoot {
 }
 
 // The source tree supplies declarations but no bodies for these view methods.
-// The pagination factory is defined in //src/layoutng_paged, outside the
-// selected packages; the other contracts belong to the external assembly.
 unsafe extern "Rust" {
-    fn LayoutViewCreateAnonymousPageLayoutObjectProvider(
-        view: &mut LayoutView,
-        style: &ComputedStyle,
-    ) -> *mut LayoutBlockFlow;
     fn LayoutViewHitTestProvider(
         view: &mut LayoutView,
         location: &HitTestLocation,

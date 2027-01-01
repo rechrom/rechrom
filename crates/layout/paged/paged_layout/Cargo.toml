@@ -1,0 +1,11 @@
+[package]
+name = "paged_layout"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../../base/foundation" }
+layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
+page_area = { path = "../page_area" }
+browser_tracing = { path = "../../../base/tracing" }
+layout_geometry = { path = "../../layout_geometry" }

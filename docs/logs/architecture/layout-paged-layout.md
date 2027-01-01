@@ -1,0 +1,147 @@
+# Fixed page areas in Layout
+
+The first missing link was at the frame. The page environment carried a
+print-media bit, but no writer supplied a page size. The optional root slot
+had no default algorithm. The view's traced list of detached page objects
+and its teardown path existed, but the allocation and result-storage calls
+ended at unresolved symbols.
+
+## Frame and root
+
+`Page::SetPrintPageArea` sets the main view's content area in CSS pixels.
+The view retains the screen size separately and gives a replacement
+document both current inputs. Each frame receives the media change.
+The main frame also sends `LayoutMutation::SetPrintPageArea`. Layout
+requires print media and a page area before it selects the paged root.
+This keeps an iframe at its own viewport. Setting the same area twice is
+a no-op. A changed area invalidates geometry even when the screen size
+has stayed the same. Layout applies zoom, rounds both dimensions up to
+whole layout pixels and maps the physical size to the document axes.
+
+The viewport's writing mode can change font orientation before Layout
+starts. The document's Style engine lends its active FontEngine as the
+selector during viewport resolution. The previous selector is restored
+when that call returns.
+
+## Ownership and dependencies
+
+| Owner | Location under crates/layout | Capability and lifetime |
+|---|---|---|
+| Host selection | layout/src/lib.rs | LayoutOptions.paged supplies one IPagedLayoutEngine shared through the registry. The default host installs PagedLayoutEngine. A bare registry omits it. |
+| Shared contracts | layout_base/src/internal/layout_algorithm_set.rs | BlockLayoutParams and BlockMeasureParams are borrowed for one call. EmptyPageParams lends the positioning algorithm and receives page-count requests. |
+| Root dispatch | layout_base/src/internal/block_node/layout_algo_block_block_node.rs | Selects the registered root and attributes root tracing. An absent paged algorithm reports UnsupportedLayout on paginated layout. |
+| Parent package | paged/paged_layout/src/lib.rs and algorithm.rs | Owns one boxed page area algorithm. Coordinates the sequence, the two wrappers per page, continuation tokens and positioning. |
+| Child package | paged/page_area/src/lib.rs | Measures anonymous block content and uses block_flow to lay out one page area. |
+| Detached objects | layout_base/src/internal/layout_view | LayoutView traces anonymous page objects, destroys the previous sequence on full root layout and drains the remaining objects when detached. A cache hit retains the active sequence. |
+| Positioning | out_of_flow/src/positioning.rs | Lends its simplified algorithm for an empty page. Fixed descendants use the separately installed repeater. |
+
+The paged directory is a group. The parent depends on page_area,
+layout_base, layout_geometry, foundation and browser_tracing. The child
+depends on block_flow, layout_base and browser_tracing. Neither page
+package imports positioning. The view owns the detached blocks and each
+block caches the result of its single page box. Content resumes from the
+area's own break token. Positions within a printed page start at the page
+container. Offsets of additional containers created by positioning are
+used for the stitched document.
+
+## Scope
+
+The host supplies uniform page content areas with zero margins. Page
+boxes use the view's style and fixed geometry. There is no author page
+style resolution, named page retry, margin box, total-page counter pass,
+paper fitting, print dialog or PDF writer. The single fixed-size pass lets
+positioning append pages to the builder directly. Both engines implement
+Measure and Layout. A fixed viewport enters Layout directly, so the tests
+do not claim a separate intrinsic width measurement of the printed root.
+
+## Chromium references
+
+Revision `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` under
+`third_party/blink/renderer/core`.
+
+- `frame/local_frame.cc:1570-1668` and `frame/local_frame_view.cc:3586-3667` describe frame selection, the initial containing block and teardown.
+- `css/resolver/style_resolver.cc:3698-3701` and `style/computed_style.cc:3128-3136` update viewport font orientation.
+- `layout/block_node.cc:1241-1250` and `layout/pagination_state.cc:22-40` store and own detached page boxes.
+- `layout/paginated_root_layout_algorithm.cc:29-162,165-190,200-292` describes the sequence and extra pages. Its header at lines 120-122 marks intrinsic sizing unreachable.
+- `layout/page_container_layout_algorithm.cc:279-308` and `layout/page_border_box_layout_algorithm.cc:24-103` build the wrappers and page area.
+- `layout/out_of_flow_layout_part.cc:2867-2920` creates and places extra fragmentainers.
+
+## Execution checks
+
+The browser tests in
+[layout_packages/paged.rs](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/paged.rs)
+enter through Page. They inspect the document's resident fragments and
+the metadata published for Paint. They cover repeated size changes,
+same-size transitions, rejected inputs, a screen resize during printing,
+a blank document, forced breaks, media queries and a real child frame.
+A forced heap collection after layout checks the lifetime of the detached
+objects. Another pass mutates ordinary content into positioned content.
+Omitting the page engine still allows non-paginated printing.
+
+A supplied root uses a supplied area algorithm that reduces the flow
+width from 120 to 113 CSS pixels. Both documents use the same instances.
+Resending the same area and performing a clean update leaves the call
+counts unchanged. A descendant at top 130 on a 60-pixel page asks that
+root for two extra pages. The middle one is empty. Dropping the Page and
+then the externally held root releases the nested provider.
+
+Chromium 156.0.8078.79 supplied a separate reference for eleven fixed-page
+cases. The comparison uses its printed page counts and local filled
+rectangles against the Rust fragment assertions. Dimensions below are
+CSS pixels.
+
+| Case | Observed result |
+|---|---|
+| 145 high, page height 60, 90 or 200 | 60 + 60 + 25, 90 + 55, or 145 |
+| Vertical right to left, same widths | 3, 2 or 1 pages with final fragment x of 35, 35 or 55 |
+| Forced break after 20 | Second page starts with 15 at y = 0 |
+| Absolute at 130 | Third page starts with an 8 by 10 box at y = 10 |
+| Fixed at (4, 5) | One 8 by 7 box on each of the three pages |
+| Print media with maximum width 120 | 80 splits into 60 and 20 |
+| Empty document | One page |
+
+The targeted run passed 87 tests. This includes 46 browser layout and
+style tests, 25 column tests, 14 package, trace, DOM and dependency checks,
+and two package examples. The browser tests and desktop application also
+passed cargo check. The Layout facade passed cargo check with default
+features disabled.
+
+The native dev build also matched the reference browser on 104 screen
+states across repeated table sections, column breaks, nesting, spanners,
+positioning and DOM rectangles. All 104 pairs of viewport images had
+identical RGB values. This screen comparison is separate from the eleven
+printed geometry references.
+
+## Linked bytes
+
+The probes target wasm32-wasip1-threads. They keep the same toolchain,
+tail calls, release opt-level 1, 16 codegen units, LTO off, panic abort,
+and two exported operations. The optimized figures use Binaryen 125
+with `wasm-opt -Oz --strip-debug --strip-producers`. Brotli uses quality
+11 over the optimized module. The previous measurements reuse the
+artifacts at 249f56127. All 10 link maps kept 13 ILayoutEngine methods.
+Each self-contained host was instantiated and its engine created and
+destroyed twice. The base expects an external registry.
+
+| Host | Raw | Optimized | Brotli |
+|---|---:|---:|---:|
+| Previous base | 1,341,839 | 1,055,653 | 341,668 |
+| Current base | 1,346,448 | 1,058,975 | 343,010 |
+| Previous block, inline and positioning | 2,902,151 | 2,417,716 | 716,240 |
+| Current block, inline and positioning | 2,905,002 | 2,419,224 | 717,067 |
+| Current with pagination added to positioning | 2,911,058 | 2,422,714 | 718,353 |
+| Previous with columns added to positioning | 2,924,673 | 2,436,239 | 723,119 |
+| Current with columns added to positioning | 2,927,501 | 2,437,521 | 723,411 |
+| Previous full | 5,520,045 | 4,566,981 | 1,348,096 |
+| Current full with paged omitted | 5,523,283 | 4,568,290 | 1,348,166 |
+| Current full | 5,528,979 | 4,571,164 | 1,347,798 |
+
+Compared with the previous full host, the complete change costs 8,934 raw
+and 4,183 optimized bytes. The compressed stream shrank by 298 bytes.
+Within this revision, installing pagination adds 3,490 optimized bytes
+to positioning or 2,874 to the full host with pagination omitted. These
+deltas overlap. Compression can change in either direction with symbol
+layout. The base retains the common frame state, dispatch and teardown.
+The linked page_area and paged_layout implementations appeared only in
+the two hosts that explicitly selected pagination. These measurements
+describe standalone Layout probes. They do not measure a shipped browser.

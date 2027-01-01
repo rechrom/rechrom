@@ -144,6 +144,7 @@ pub mod registry {
     pub use block_layout::{BlockFlowEngine, BlockLayoutEngine, Register as RegisterBlock};
     pub use fragment_repeater::FragmentRepeaterEngine;
     pub use multicol_layout::{ColumnContentEngine, MulticolLayoutEngine, Register as RegisterMulticol};
+    pub use paged_layout::{PageAreaEngine, PagedLayoutEngine};
     pub use flex_layout::{Register as RegisterFlex, FlexLayoutEngine};
     pub use grid_layout::{Register as RegisterGrid, GridLayoutEngine};
     pub use table_layout::{Register as RegisterTable, TableLayoutEngine, TableRowEngine, TableSectionEngine};
@@ -636,7 +637,7 @@ impl Default for LayoutOptions {
             paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
             multicol: Some(std::sync::Arc::new(registry::MulticolLayoutEngine::default())),
             repeater: Some(std::sync::Arc::new(registry::FragmentRepeaterEngine)),
-            paged: None,
+            paged: Some(std::sync::Arc::new(registry::PagedLayoutEngine::default())),
             flex: Some(std::sync::Arc::new(registry::FlexLayoutEngine)),
             grid: Some(std::sync::Arc::new(registry::GridLayoutEngine)),
             mathml: None,

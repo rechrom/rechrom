@@ -23,6 +23,7 @@ layout_style = { path = "../layout_style" }
 layout_style_paint = { path = "../layout_style_paint" }
 block_layout = { path = "../block/block_layout", features = ["block_only_host"] }
 multicol_layout = { path = "../multicol/multicol_layout" }
+paged_layout = { path = "../paged/paged_layout" }
 fragment_repeater = { path = "../fragment_repeater" }
 flex_layout = { path = "../flex_layout" }
 grid_layout = { path = "../grid_layout" }

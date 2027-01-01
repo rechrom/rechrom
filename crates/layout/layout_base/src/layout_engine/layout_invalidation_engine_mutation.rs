@@ -112,6 +112,13 @@ impl LayoutEngine {
                 available_size,
                 viewport,
             } => return self.apply_layout_size(available_size, viewport),
+            LayoutMutation::SetPrintPageArea(area) => {
+                if self.frame_state_.print_page_area == area {
+                    return false;
+                }
+                Rc::make_mut(&mut self.frame_state_).print_page_area = area;
+                return self.frame_input_needs_layout();
+            }
             LayoutMutation::SetFrameEnvironment(environment) => {
                 return self.apply_frame_environment(environment);
             }
@@ -441,6 +448,7 @@ impl LayoutEngine {
             // Wave E command families and the environment doors (returned
             // above).
             LayoutMutation::SetLayoutSize { .. }
+            | LayoutMutation::SetPrintPageArea(_)
             | LayoutMutation::SetFrameEnvironment(_)
             | LayoutMutation::CompatibilityModeChanged(_)
             | LayoutMutation::FullscreenElementChanged { .. }

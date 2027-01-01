@@ -336,6 +336,9 @@ old `layoutng_*` source-package names at the repository boundary.
 - [Multicol](multicol/multicol_layout/src/lib.rs) sizes and balances columns
   and rechecks spanner eligibility. Its [column algorithm](multicol/column_content/src/lib.rs)
   measures anonymous content and produces each column fragment.
+- [Paged layout](paged/paged_layout/src/lib.rs) builds a sequence of fixed
+  pages. Its [page area](paged/page_area/src/lib.rs) resumes the document
+  flow at each break.
 - [Fragment repetition](fragment_repeater/src/lib.rs) copies repeated roots
   and finalizes their descendants and continuation tokens for Table and
   positioning. It can operate in a column without a paged root.
@@ -441,10 +444,9 @@ old `layoutng_*` source-package names at the repository boundary.
   and the first `BlockNode::Layout` dispatch live in
   `layout_view_root_layout.rs`, so root block work enters profiles
   beneath block-algorithm sampling frames rather than `LayoutView` core time.
-  Root-box lookup, paginated-layout admission, anonymous page-object creation,
-  and named-page lookup live in `layout_view_block_queries.rs`.
-  Allocation and page-index provider entries retain block-algorithm sampling
-  frames while the fixed-cost root and pagination predicates remain inlineable.
+  Root-box lookup and paginated-layout admission live in
+  `layout_algo_block_layout_view_block_queries.rs`. The paged algorithm
+  creates the detached anonymous boxes for its pages.
   `LayoutBlock` and `LayoutBlockFlow` typed interfaces are likewise colocated in
   `layout_block.rs` and `layout_block_flow.rs`. Their style,
   child-mutation, positioned-object, and multicol invalidation scans remain
@@ -1091,7 +1093,7 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `algorithms.mathml`, `objects.mathml` | `IMathMLLayoutEngine` | MathML blocks, intrinsic widths, layout and math metrics |
 | `algorithms.grid_lanes`, `objects.grid_lanes` | `IGridLanesLayoutEngine` | Grid Lanes blocks, intrinsic widths, layout and recursive subgrid operations |
 | `algorithms.repeater` | `IFragmentRepeaterEngine` | Repeated table sections and fixed-position roots |
-| `algorithms.paged` | `IPagedLayoutEngine` | Host-provided root layout, measurement and extra pages |
+| `algorithms.paged` | `IPagedLayoutEngine` | Fixed page sequence and extra pages for positioning |
 | `objects.forms` | `IFormLayoutEngine` | Text control construction, editor operations and intrinsic control sizes |
 | `objects.list` | `IListLayoutEngine` | List objects, markers and ordinals |
 | `objects.svg` | `ISvgLayoutEngine` | Construct SVG objects, lay out SVG roots and text, lend geometry and resolve resources |
@@ -1444,12 +1446,25 @@ updates fragment sequences once the count is known.
 Omitting the service leaves ordinary tables available. Repetition then
 reports `UnsupportedLayout`.
 
-`LayoutOptions.paged` defaults to `None`. One host-supplied
-`IPagedLayoutEngine` owns `Measure`, `Layout` and `EmptyPage`. An extra page
-requested during positioning must belong to that root algorithm. A host
-migrating from `algorithms.fragmentation` should register its repeater in
-`algorithms.repeater` and move `EmptyPage` to its `algorithms.paged`
-implementation. See [fragment repetition](../../docs/logs/architecture/layout-fragment-repetition.md).
+The host selects an `IPagedLayoutEngine` through `LayoutOptions.paged`.
+The default `PagedLayoutEngine::new(Box::new(PageAreaEngine))` owns its
+page area algorithm. Both implement `Measure` and `Layout`. A printed
+frame already has fixed dimensions, so it can enter layout directly.
+For a normal page the child uses block flow with the previous break token.
+For an extra page the positioning service calls the same root's `EmptyPage`
+and lends its simplified algorithm through `EmptyPageParams.layout_area`.
+Existing hosts that construct these parameters must supply this callback.
+A bare registry or an explicit `paged: None` leaves screen layout and
+non-paginated print media available.
+
+Call `Page::SetPrintPageArea(Some(size))` with the content area in CSS pixels
+before the next layout. The root frame uses that area and child frames keep
+their viewport sizes. Passing `None` restores the screen viewport.
+Each page container has one border box and one page area. The content
+continues across page areas. This composition assumes equal pages with no
+margins. It does not implement author page styles, page counters, fitting
+to printer hardware or PDF output. See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs)
+and [fragment repetition](../../docs/logs/architecture/layout-fragment-repetition.md).
 
 ### Absolute and fixed positioning
 

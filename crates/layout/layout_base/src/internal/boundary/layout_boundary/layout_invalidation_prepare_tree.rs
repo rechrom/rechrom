@@ -339,8 +339,7 @@ fn install_document_layout_facts(
             printing: input.printing,
             should_print_backgrounds: input.should_print_backgrounds,
             should_apply_root_background_behavior: input.should_apply_root_background_behavior,
-            paginated: input.fragmentainer_block_size.is_some(),
-            fragmentainer_block_size: input.fragmentainer_block_size,
+            paginated: input.printing && input.print_page_area.is_some(),
             vertical_scroll_enforced: input.vertical_scroll_enforced,
             fullscreen_element_blocks_layout_view_scroll: input
                 .fullscreen_element_blocks_layout_view_scroll,
