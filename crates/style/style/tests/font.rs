@@ -50,9 +50,29 @@ fn font_metric_completion_invalidates_only_metric_dependent_styles() {
         "<html><body><div id=ordinary>ordinary</div><div id=metric>metric</div><div id=pseudo></div><div id=retained>retained</div></body></html>",
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS(
-        "#ordinary{width:20px}#metric{width:16ch}#pseudo::before{content:'x';height:2ex}#retained{height:10px}",
+        "body{font-family:MetricFixture}#ordinary{width:20px}#metric{width:16ch}#pseudo::before{content:'x';height:2ex}#retained{height:10px}",
     ));
-    update(&mut owner);
+    // Match the document's CSSFontSelector binding for both style passes.
+    let fonts = font_engine::FontEngine::FromFaces(
+        &[font_engine::mutation::FontFace {
+            family: "MetricFixture".into(),
+            bytes: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf")
+                .as_slice()
+                .into(),
+            ..Default::default()
+        }],
+        Default::default(),
+    );
+    let mut engine = StyleEngine::new(&owner, Default::default());
+    let _ = engine.Apply(
+        &mut owner,
+        style::mutation::StyleMutation::AttachFontEngine(font_engine::FontEngineHandle::new(fonts)),
+    );
+    let mut recalc = |owner: &mut dom::DOM| {
+        engine.UpdateWith(owner, &MediaValuesCachedData::default(), &[]).unwrap();
+        assert!(engine.Diagnostics().is_empty(), "{:?}", engine.Diagnostics());
+    };
+    recalc(&mut owner);
 
     let index = |id: &str| {
         let document = owner.GetDocument();
@@ -70,7 +90,9 @@ fn font_metric_completion_invalidates_only_metric_dependent_styles() {
     let retained = index("retained");
     let retained_style = owner.GetDocument().ResolvedStyleHandle(retained).unwrap();
 
+    assert!(owner.GetDocument().GeneratedPseudoElementNamed(pseudo, "before").is_some());
     assert_eq!(owner.GetDocumentMut().InvalidateStylesForFontMetrics(), 2);
+    assert_eq!(owner.GetDocumentMut().InvalidateStylesForFontMetrics(), 0);
     let state = owner.GetDocument().StyleState();
     assert_eq!(state.changes.len(), 2);
     for node in [metric, pseudo] {
@@ -79,7 +101,7 @@ fn font_metric_completion_invalidates_only_metric_dependent_styles() {
     assert!(state.sibling_sensitive_nodes.is_empty());
     assert!(state.descendant_sensitive_nodes.is_empty());
 
-    update(&mut owner);
+    recalc(&mut owner);
     assert!(
         owner.GetDocument().StyleState().stats.resolved_nodes <= 2,
         "font metrics must not trigger a document-wide recalc"

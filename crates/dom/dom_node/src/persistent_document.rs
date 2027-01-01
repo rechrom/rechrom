@@ -12168,13 +12168,23 @@ impl PersistentDocument {
                 .then_some(node)
             })
             .collect::<Vec<_>>();
-        for &node in &nodes {
+        let already_dirty = self.style_state.style_recalc_dirty_nodes.len();
+        for node in nodes {
+            // node.cc:1489-1515, element.cc:11264-11297. ResolvedStyles
+            // includes generated pseudos outside the child list. Blink
+            // visits their styles through the originating element and
+            // requests a local change only if it still needs one.
+            let node = self.PseudoElementFacts(node)
+                .map_or(node, |pseudo| pseudo.originating_element);
+            if self.style_state.style_recalc_dirty_nodes.contains(&node) {
+                continue;
+            }
             // Font completion does not change selector inputs. Match Blink's
             // kLocalStyleChange instead of publishing sibling/descendant
             // selector sensitivity through the ordinary DOM mutation helper.
             self.RecordStyleChange(crate::style_state::StyleChange::Node(node));
         }
-        nodes.len()
+        self.style_state.style_recalc_dirty_nodes.len() - already_dirty
     }
     // cpp: StyleEngine::ShouldSkipInvalidationFor / Node::SetNeedsStyleRecalc.
     // Detached preparation keeps DOM/selector data current, but cannot dirty
