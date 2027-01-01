@@ -27,13 +27,13 @@ impl LayoutView {
     // cpp: layoutng/internal/layout_view_layout.cc:223-226
     pub fn IsFragmentationContextRoot(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.DocumentLayoutFacts().print_page_area.is_some()
+        self.DocumentLayoutFacts().print_params.is_some()
     }
 
     // cpp: layoutng/internal/layout_view_layout.cc:228-231
     pub fn ShouldUsePaginatedLayout(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.DocumentLayoutFacts().print_page_area.is_some()
+        self.DocumentLayoutFacts().print_params.is_some()
     }
 
     // Blink core/layout/pagination_state.cc:22-40. The view traces and

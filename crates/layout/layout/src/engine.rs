@@ -238,7 +238,7 @@ fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation 
         // (local_frame_view.cc:4075-4085).
         LayoutMutation::SetLayoutSize { .. } => LifecycleInvalidation::LAYOUT,
         // LocalFrameView::ForceLayoutForPagination changes the printed ICB.
-        LayoutMutation::PageStyleChanged | LayoutMutation::SetPrintPageArea(_) => LifecycleInvalidation::LAYOUT,
+        LayoutMutation::PageStyleChanged | LayoutMutation::SetPrintParams(_) => LifecycleInvalidation::LAYOUT,
         // Page::SetDeviceScaleFactor / Settings change ->
         // Page::SettingsChanged -> LayoutView::SetNeedsLayout for every frame
         // (page.cc).

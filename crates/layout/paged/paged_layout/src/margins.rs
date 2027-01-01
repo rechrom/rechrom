@@ -32,6 +32,7 @@ use layout_style::style::{
     page_style::{PageMarginSlot, PageMarginsStyle},
 };
 use std::ptr::{null, null_mut};
+use style_values::EPageMarginSafety;
 
 // 311-384. All sixteen positions are physical, including for a vertical
 // document. Paint starts at the top left and proceeds clockwise.
@@ -39,6 +40,7 @@ pub(super) fn LayoutMarginBoxes(
     page: &mut BoxFragmentBuilder,
     view: *mut LayoutView,
     margins: PhysicalBoxStrut,
+    safe_inset: LayoutUnit,
     styles: &PageMarginsStyle,
     counters: &mut PageCounters,
 ) {
@@ -58,6 +60,7 @@ pub(super) fn LayoutMarginBoxes(
     let mut boxes = MarginBoxes {
         page,
         view,
+        safe_inset,
         styles,
         counters,
         converter,
@@ -115,6 +118,7 @@ pub(super) fn LayoutMarginBoxes(
 struct MarginBoxes<'a> {
     page: &'a mut BoxFragmentBuilder,
     view: *mut LayoutView,
+    safe_inset: LayoutUnit,
     styles: &'a PageMarginsStyle,
     counters: &'a mut PageCounters,
     converter: WritingModeConverter,
@@ -281,12 +285,13 @@ impl MarginBoxes<'_> {
             DecorationPercentageResolutionType::kContainingBlockSize,
         );
         builder.SetPaperEdgeAdjacentSides(sides.ToLogical(self.converter.GetWritingDirection()));
+        builder.SetSafePrintableInset(self.safe_inset);
         builder.SetIsPaintedAtomically(true);
         let space = builder.ToConstraintSpace();
         let result = unsafe { &*node.Layout(&space, null(), null(), null()) };
         assert_eq!(result.Status(), EStatus::kSuccess);
         let size = result.GetPhysicalFragment().Size();
-        let margins = ResolveMargins(style, rect, size, sides);
+        let margins = ResolveMargins(style, rect, size, sides, space.SafePrintableInset());
         let mut offset = rect.offset + margins.Offset();
         if let Some((position, _)) = edge {
             let space = if horizontal {
@@ -317,6 +322,7 @@ fn ResolveMargins(
     rect: PhysicalRect,
     size: foundation::PhysicalSize,
     sides: PhysicalBoxSides,
+    safe_inset: LayoutUnit,
 ) -> PhysicalBoxStrut {
     let mut margins = ComputePhysicalMarginsForSize(style, rect.size);
     let resolve = |start_length: &Length,
@@ -333,10 +339,20 @@ fn ResolveMargins(
             end,
         );
         let remaining = space - *start - *end;
-        if at_start {
-            *start += remaining;
-        } else {
-            *end += remaining;
+        let (edge, opposite) = if at_start { (start, end) } else { (end, start) };
+        if remaining != LayoutUnit::default() {
+            *edge += remaining;
+        } else if safe_inset > LayoutUnit::default()
+            && style.GetPageMarginSafety() != EPageMarginSafety::kNone
+            && start_length.IsAuto()
+            && end_length.IsAuto()
+            && *edge < safe_inset
+        {
+            // page_container_layout_algorithm.cc:45-95. Move a centered
+            // box inward only as far as its opposite auto margin allows.
+            let shift = (safe_inset - *edge).min(*opposite);
+            *edge += shift;
+            *opposite -= shift;
         }
     };
     if sides.top || sides.bottom {

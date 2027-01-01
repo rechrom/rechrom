@@ -39,7 +39,7 @@ use super::hit_test_phase::HitTestPhase;
 use super::layout_block::LayoutBlock;
 use super::layout_box::LayoutBox;
 use super::layout_box_model_object::{LayoutBoxModelObject, PaintLayer};
-use super::layout_input::{CompatibilityMode, NodeKind, ViewportGeometry};
+use super::layout_input::{CompatibilityMode, NodeKind, PrintParams, ViewportGeometry};
 use super::layout_input_types::ControlThemeMetrics;
 use super::layout_object_child_list::LayoutObjectChildList;
 use super::layout_object_factory_set::LayoutObjectFactorySet;
@@ -731,9 +731,8 @@ pub struct DocumentLayoutFacts {
     pub should_print_backgrounds: bool,
     /// ViewPainter::ShouldApplyRootBackgroundBehavior (view_painter.cc:461-463).
     pub should_apply_root_background_behavior: bool,
-    /// Default sheet in CSS px for the printed root. Media features
-    /// observe this size even when author margins reduce the first area.
-    pub print_page_area: Option<foundation::LayoutSize>,
+    /// Media features use the default sheet before page and printer margins.
+    pub print_params: Option<PrintParams>,
     pub vertical_scroll_enforced: bool,
     pub fullscreen_element_blocks_layout_view_scroll: bool,
     pub device_pixel_ratio: f64,
@@ -777,7 +776,7 @@ impl Default for DocumentLayoutFacts {
             printing: false,
             should_print_backgrounds: false,
             should_apply_root_background_behavior: true,
-            print_page_area: None,
+            print_params: None,
             vertical_scroll_enforced: false,
             fullscreen_element_blocks_layout_view_scroll: false,
             device_pixel_ratio: 1.0,

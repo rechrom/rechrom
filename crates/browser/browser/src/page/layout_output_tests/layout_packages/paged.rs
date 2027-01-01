@@ -1567,6 +1567,106 @@ fn page_with_margins(context: &crate::BrowserContext, css: &str, flow: &str) -> 
     page
 }
 
+fn printer_params() -> layout::values::PrintParams {
+    layout::values::PrintParams {
+        default_page_size: Size {
+            width: 160.,
+            height: 88.,
+        },
+        // Left 3, top 2, right 8, bottom 6. All edges use the largest inset.
+        printable_area: gfx::RectF::new(gfx::PointF::new(3., 2.), gfx::SizeF::new(149., 80.)),
+        pages_per_sheet: 1,
+    }
+}
+
+#[test]
+fn printable_insets_repaginate_the_same_sheet_and_restore_the_print_viewport() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let params = printer_params();
+        let mut page = page_with_margins(
+            &context,
+            "@page Cover{margin:2px 12px 4px 9px;page-margin-safety:clamp}",
+            "page:Cover;width:100vw;height:76px",
+        );
+        let full = [vec![[9, 2, 139, 76]]];
+        let inset = [vec![[9, 8, 139, 72]], vec![[9, 8, 139, 4]]];
+        assert_eq!(printed_rects(&page, "flow"), full);
+        for count in [1, 2, 1] {
+            page.SetPrintParams(Some(layout::values::PrintParams {
+                pages_per_sheet: count,
+                ..params
+            }))
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            if count == 1 {
+                assert_eq!(printed_rects(&page, "flow"), inset);
+                assert_eq!(stitched_pages(&page), [[0, 0, 139, 72], [0, 72, 139, 72]]);
+            } else {
+                assert_eq!(printed_rects(&page, "flow"), full);
+            }
+        }
+        for invalid in [
+            layout::values::PrintParams {
+                pages_per_sheet: 0,
+                ..params
+            },
+            layout::values::PrintParams {
+                printable_area: gfx::RectF::default(),
+                ..params
+            },
+            layout::values::PrintParams {
+                printable_area: gfx::RectF::new(
+                    gfx::PointF::new(12., 0.),
+                    gfx::SizeF::new(150., 88.),
+                ),
+                ..params
+            },
+        ] {
+            assert_eq!(
+                page.SetPrintParams(Some(invalid)).unwrap_err().kind(),
+                std::io::ErrorKind::InvalidInput
+            );
+        }
+        assert_eq!(printed_rects(&page, "flow"), inset);
+        page.ParseDocumentSource("<!doctype html><style>body{margin:0}@page{margin:2px;page-margin-safety:add}</style><div id=flow style='width:50vw;height:50vh'></div>").unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(printed_rects(&page, "flow"), [vec![[10, 10, 70, 34]]]);
+        page.SetPrintPageArea(Some(params.default_page_size))
+            .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(printed_rects(&page, "flow"), [vec![[2, 2, 78, 42]]]);
+    });
+}
+
+#[test]
+fn printable_insets_move_only_auto_margins_facing_the_paper_edges() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = page_with_margins(
+            &context,
+            "@page{margin:20px;font:6px/8px sans-serif;
+              @top-left-corner{content:counter(pages);width:10px;height:10px;margin:auto;page-margin-safety:clamp}
+              @top-right-corner{content:'T';width:10px;height:10px;margin:auto}
+              @bottom-right-corner{content:'B';width:14px;height:10px;margin:auto;page-margin-safety:add}}",
+            "height:4px",
+        );
+        assert_eq!(
+            margin_rects(&page),
+            [vec![[5, 5, 10, 10], [145, 5, 10, 10], [143, 73, 14, 10]]]
+        );
+        page.SetPrintParams(Some(printer_params())).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        foundation::CollectLayoutHeapForTesting();
+        // The right margin can borrow at most 3px, so the box stops at x=140.
+        assert_eq!(
+            margin_rects(&page),
+            [vec![[8, 8, 10, 10], [145, 5, 10, 10], [140, 70, 14, 10]]]
+        );
+        assert_eq!(stitched_pages(&page), [[0, 0, 120, 48]]);
+    });
+}
+
 fn print_descriptions(page: &Page) -> Vec<layout::result::PrintPageDescription> {
     let doc = page.MainDocument();
     let layout = doc.Layout().borrow();

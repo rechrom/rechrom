@@ -10,3 +10,4 @@ page_area = { path = "../page_area" }
 browser_tracing = { path = "../../../base/tracing" }
 layout_geometry = { path = "../../layout_geometry" }
 layout_style = { path = "../../layout_style" }
+style_values = { path = "../../../base/style_values" }

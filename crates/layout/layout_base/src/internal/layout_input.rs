@@ -961,6 +961,29 @@ pub struct BaseBackgroundFacts {
     pub clear: bool,
 }
 
+/// Printed frame inputs in physical CSS pixels. Blink public/web/web_print_params.h.
+/// With multiple pages on one sheet, the output backend protects the paper edges.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PrintParams {
+    pub default_page_size: Size,
+    pub printable_area: gfx::RectF,
+    pub pages_per_sheet: u32,
+}
+
+impl PrintParams {
+    /// Source-sized output with no unprintable edges.
+    pub fn new(default_page_size: Size) -> Self {
+        Self {
+            default_page_size,
+            printable_area: gfx::RectF::new(
+                gfx::PointF::default(),
+                gfx::SizeF::new(default_page_size.width as f32, default_page_size.height as f32),
+            ),
+            pages_per_sheet: 1,
+        }
+    }
+}
+
 // cpp: layoutng/internal/layout_input.h:1114-1145
 /// Layout's own copy of the frame facts its LayoutObjects read through
 /// GetDocument() / GetFrameView() / GetFrame()->GetPage() in Blink: the
@@ -988,8 +1011,8 @@ pub struct FrameLayoutState {
     /// set it; None keeps the opaque white default.
     pub base_background: Option<BaseBackgroundFacts>,
     pub available_size: Size,
-    /// Default sheet size in CSS pixels for the printed frame, if paginated.
-    pub print_page_area: Option<Size>,
+    /// Sheet and printer geometry for the printed frame, if paginated.
+    pub print_params: Option<PrintParams>,
     pub compatibility_mode: CompatibilityMode,
     pub printing: bool,
     /// ViewPainter::ShouldApplyRootBackgroundBehavior. HTML and XHTML
@@ -1055,7 +1078,7 @@ impl FrameLayoutState {
             fragment_paint_allocator: Default::default(),
             base_background: None,
             available_size: Size::default(),
-            print_page_area: None,
+            print_params: None,
             compatibility_mode: CompatibilityMode::kStandards,
             printing: false,
             should_apply_root_background_behavior: true,

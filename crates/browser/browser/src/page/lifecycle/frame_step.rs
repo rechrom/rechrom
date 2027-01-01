@@ -147,7 +147,7 @@ impl PageState {
                 style::mutation::StyleMutation::FontsNeedUpdate,
             );
         }
-        if doc.view.print_page_area.get().is_some() {
+        if doc.view.print_params.get().is_some() {
             // @page rules can be inserted or removed without invalidating
             // a single element. A clean lifecycle skips this notification.
             doc.Layout().borrow_mut().Apply(
@@ -436,7 +436,7 @@ impl PageState {
                         heap_scope.DeferCollection();
                         let owner = doc.engines.document.borrow();
                         let document = owner.GetDocument();
-                        let mut print_style = doc.view.print_page_area.get()
+                        let mut print_style = doc.view.print_params.get()
                             .map(|_| doc.Style().borrow_mut());
                         let printing = print_style.is_some();
                         let mut pages = print_style.as_mut()
@@ -594,7 +594,7 @@ impl PageState {
     // root has already handled named retries and unusable margins. Read
     // the accepted first area before post-layout work or container queries.
     fn UpdatePrintViewport(&self, doc: &FrameDocument) -> bool {
-        let Some(sheet) = doc.view.print_page_area.get() else {
+        let Some(params) = doc.view.print_params.get() else {
             return false;
         };
         let Some(area) = doc.Layout().borrow().Query().Output()
@@ -609,7 +609,7 @@ impl PageState {
             height: area.size.height.ToDouble(),
         };
         let initial = &doc.view.print_initial_containing_block;
-        if initial.get().unwrap_or(sheet) == size {
+        if initial.get().unwrap_or(params.default_page_size) == size {
             return false;
         }
         initial.set(Some(size));

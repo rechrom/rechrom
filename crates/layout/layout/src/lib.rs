@@ -393,7 +393,7 @@ pub mod values {
         FloatSide, FocusedImageMapArea, FontFace, FontFallbackRole, FontUnicodeRange, FrameEnvironment,
         FontVariation, FrameDimension, FrameDimensionType, ImageMapAreaShape, ListStyleType,
         MathTokenKind, MediaChildKind, NodeKind, Offset, Overflow, OverscrollType, PaintImage,
-        PaintPathCommand, PaintPathVerb, Position, Size, SvgLengthAdjust, SvgMarkerData,
+        PaintPathCommand, PaintPathVerb, Position, PrintParams, Size, SvgLengthAdjust, SvgMarkerData,
         SvgMarkerOrient, SvgShapeData, SvgShapeGeometry, SvgTextPathData, SvgUseData,
         SvgViewBoxData, SvgViewportData, SvgViewportLength, TextAreaSizing, TextFieldSizing,
         TrackedElementFrameToken, TrackedElementRelativeRect, TrackedElementSubRect,

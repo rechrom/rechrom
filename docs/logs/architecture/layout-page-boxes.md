@@ -52,6 +52,39 @@ a page box. Reading a sheet uses the existing Layout query interface.
    snapped box position with its content inset. Stitched queries use the
    previous break token's consumed block size.
 
+## Printer edges
+
+`layout::values::PrintParams::new(size)` gives the entire default
+sheet to one page. An embedding can set `printable_area` to the
+printer's nonempty `gfx::RectF` inside that sheet and pass the result to
+`Page::SetPrintParams(Some(params))`. All dimensions are CSS pixels.
+Passing `None` restores the screen. An invalid rectangle or zero
+`pages_per_sheet` leaves the last accepted settings intact.
+
+With one page per sheet, the largest gap between the printable rectangle
+and the four paper edges is the safe inset. The default paper supplies
+this distance even when a named page requests a different size. With
+multiple pages per sheet the layout inset is zero. The output backend
+would place the group inside the printable rectangle.
+
+The outer sheet is resolved before the inset is applied. The inner
+border box uses the existing block sizing rules, with all four paper
+edges marked in its constraint space. For example, a 160 by 88 sheet
+with printable rectangle (3, 2, 149, 80) has an 8 pixel safe inset.
+With four 2 pixel author margins and no decorations, the results are
+
+| `page-margin-safety` | Each margin | Page area |
+|---|---|---|
+| `none` | 2 | 156 × 84 |
+| `clamp` | 8 | 144 × 72 |
+| `add` | 10 | 140 × 68 |
+
+Only a generated margin box's outward sides touch paper edges. When
+both margins along such an axis are auto and the box fits, it can move
+inward by borrowing space from the opposite margin. A corner can move
+along both axes. The same rules apply when counters regenerate the
+margin boxes around a retained page area.
+
 ## Reading an accepted page
 
 On the resident `LayoutOutput` borrowed through `Query().Output()`,
@@ -88,8 +121,8 @@ It does not validate a Rechrom PDF writer or printed border rasterization.
 The snapped border box defines the space for
 [generated margin text](layout-margin-boxes.md). The
 [total-page pass](layout-page-counters.md) keeps this border box and
-its page area. Hardware fitting, safety insets and applying the rotation
-to a print canvas remain open.
+its page area. Fitting a source page to different physical paper,
+placing multiple pages together and rotating a print canvas remain open.
 
 ## Source correspondence
 
@@ -100,6 +133,9 @@ Chromium `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` under
   `frame/local_frame_view.cc:942-1009` for page styles and initial zoom.
 - `layout/pagination_utils.cc:83-124,150-206,284-313` for the desired size,
   the two logical axes, auto margins and source-size output.
+- `layout/pagination_utils.cc:127-148`, `layout/length_utils.cc:1406-1441`
+  and `layout/page_container_layout_algorithm.cc:45-93,851-902` for
+  printable insets and margin box placement.
 - `css/parser/css_parser_fast_paths.cc:1323-1326` for the orientation
   keywords and `layout/pagination_utils.cc:490-544` for the description.
   The consumer applies the transform in Chromium's

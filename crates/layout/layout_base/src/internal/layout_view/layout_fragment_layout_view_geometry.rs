@@ -268,7 +268,8 @@ impl LayoutView {
     // Blink layout_view.cc:978-1005. The host has zero printer margins
     // and no fitting scale. CSS margins do not affect media features.
     pub fn PaginationViewportSizeForMediaQueries(&self) -> gfx::SizeF {
-        if let Some(sheet) = self.DocumentLayoutFacts().print_page_area {
+        if let Some(params) = self.DocumentLayoutFacts().print_params {
+            let sheet = params.default_page_size;
             return gfx::SizeF::new(sheet.width as f32, sheet.height as f32);
         }
         gfx::SizeF::from(self.InitialContainingBlockSizeForPrinting())

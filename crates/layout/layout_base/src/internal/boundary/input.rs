@@ -132,8 +132,8 @@ pub fn PrepareConstraints(
     // Blink core/frame/local_frame_view.cc:942-956,3610-3653 and
     // core/css/resolver/style_resolver.cc:2372-2377. Print styles and
     // sheets share CSS pixels. Only screen layout applies frame zoom.
-    let page = space.print_page_area.filter(|_| space.printing);
-    let size = page.unwrap_or(space.available_size);
+    let page = space.print_params.filter(|_| space.printing);
+    let size = page.map_or(space.available_size, |params| params.default_page_size);
     let layout_zoom = if page.is_some() {
         1.0
     } else {

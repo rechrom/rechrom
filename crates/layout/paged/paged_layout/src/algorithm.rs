@@ -178,6 +178,12 @@ fn LayoutPage(
     let owner = root.Node();
     assert!(owner.IsView());
     let view = owner.GetLayoutBox().cast::<LayoutView>();
+    let safe_inset = unsafe { &*view }
+        .DocumentLayoutFacts()
+        .print_params
+        .as_ref()
+        .map(crate::geometry::CalculateSafePrintableInset)
+        .unwrap_or_default();
     let mut resolved = StyleForPage(index, assumed_name);
     let style = resolved
         .as_ref()
@@ -188,7 +194,7 @@ fn LayoutPage(
     for attempt in 0..=1 {
         let geometry = resolved
             .as_ref()
-            .and_then(|_| PageGeometry::Resolve(parent, &node));
+            .and_then(|_| PageGeometry::Resolve(parent, &node, safe_inset));
         let page_style = geometry.as_ref().and(resolved.as_ref());
         let geometry = geometry.unwrap_or_else(|| {
             // paginated_root_layout_algorithm.cc:234-254. Ignore the
@@ -264,6 +270,7 @@ fn LayoutPage(
                         builder,
                         view,
                         geometry.margins,
+                        safe_inset,
                         &styles,
                         counters,
                     );

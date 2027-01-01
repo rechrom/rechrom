@@ -24,7 +24,7 @@ impl ReusableLayoutEnvironment {
         Self {
             snapshot: FrameLayoutState {
                 available_size: input.available_size,
-                print_page_area: input.print_page_area,
+                print_params: input.print_params,
                 compatibility_mode: input.compatibility_mode,
                 printing: input.printing,
                 should_print_backgrounds: input.should_print_backgrounds,
@@ -83,7 +83,7 @@ impl ReusableLayoutEnvironment {
             // OpenType faces or resolved font requests cached here. Styles
             // computed from viewport units/media queries retain their normal
             // per-node font binding invalidation in the resident tree.
-            && self.snapshot.print_page_area == space.print_page_area
+            && self.snapshot.print_params == space.print_params
             && self.snapshot.compatibility_mode == space.compatibility_mode
             && self.snapshot.printing == space.printing
             && self.snapshot.should_print_backgrounds == space.should_print_backgrounds

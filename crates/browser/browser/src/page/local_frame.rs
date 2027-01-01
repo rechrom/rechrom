@@ -108,7 +108,7 @@ pub(super) struct LocalFrameView {
     pub layout_size: Cell<layout::values::Size>,
     /// Only the printed root has a default sheet. Keep its size separate
     /// from the first page's content size, which can depend on the name.
-    pub print_page_area: Cell<Option<layout::values::Size>>,
+    pub print_params: Cell<Option<layout::values::PrintParams>>,
     pub print_initial_containing_block: Cell<Option<layout::values::Size>>,
     /// The view's viewport geometry Layout reads with its layout size.
     pub layout_viewport: Cell<Option<layout::values::ViewportGeometry>>,
@@ -155,7 +155,7 @@ impl LocalFrameView {
         Self {
             size: Cell::new(gfx::Size::default()),
             layout_size: Cell::new(Default::default()),
-            print_page_area: Cell::new(None),
+            print_params: Cell::new(None),
             print_initial_containing_block: Cell::new(None),
             layout_viewport: Cell::new(None),
             safe_area: Cell::new(None),

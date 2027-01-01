@@ -12,7 +12,7 @@
 //! holds a copy of it.
 use super::*;
 use layout::mutation::LayoutMutation;
-use layout::values::{FrameEnvironment, Size, ViewportGeometry};
+use layout::values::{FrameEnvironment, PrintParams, Size, ViewportGeometry};
 use super::super::local_frame::{LocalFrame, LocalFrameView};
 use style::media_queries::web_preferences::PointerDeviceSettings;
 
@@ -29,7 +29,7 @@ pub(crate) fn FrameMediaFactsFor(
     pointer_device: PointerDeviceSettings,
 ) -> style::media_queries::FrameMediaFacts {
     let mut facts = MediaFactsForLayoutSize(
-        view.print_page_area.get().unwrap_or_else(|| view.layout_size.get()),
+        view.print_params.get().map_or_else(|| view.layout_size.get(), |p| p.default_page_size),
         view.layout_viewport.get(),
         environment,
         preferred_color_scheme,
@@ -210,10 +210,10 @@ impl FrameDocument {
         let size = self.view.layout_size.get();
         let viewport = self.view.layout_viewport.get();
         self.SetLayoutSize(size, viewport);
-        if let (Some(area), Some(layout)) = (self.view.print_page_area.get(), &self.engines.layout) {
+        if let (Some(params), Some(layout)) = (self.view.print_params.get(), &self.engines.layout) {
             layout.Apply(
                 &self.engines.document.borrow(),
-                LayoutMutation::SetPrintPageArea(Some(area)),
+                LayoutMutation::SetPrintParams(Some(params)),
             );
         }
     }
@@ -289,31 +289,41 @@ impl Page {
     /// Blink core/frame/local_frame.cc:1570-1668. All local frames use
     /// print media, but only the printed root is fitted to pages.
     pub fn SetPrintPageArea(&mut self, area: Option<Size>) -> io::Result<()> {
+        self.SetPrintParams(area.map(PrintParams::new))
+    }
+
+    /// Set the printed root's sheet and printable rectangle together.
+    /// All coordinates are relative to the default sheet in CSS pixels.
+    pub fn SetPrintParams(&mut self, params: Option<PrintParams>) -> io::Result<()> {
         let doc = self.MainDocument();
         let Some(layout) = &doc.engines.layout else {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "Page has no layout engine"));
         };
-        if let Some(size) = area {
+        if let Some(print) = params {
+            let size = print.default_page_size;
             if [size.width, size.height].into_iter().any(|pixels| {
                 !pixels.is_finite() || pixels < 1. || pixels > foundation::LayoutUnit::Max().ToDouble()
-            }) {
+            }) || print.pages_per_sheet == 0
+                || print.printable_area.IsEmpty()
+                || !PrintParams::new(size).printable_area.Contains(&print.printable_area)
+            {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid print page area"));
             }
         }
-        if doc.view.print_page_area.replace(area) == area {
+        if doc.view.print_params.replace(params) == params {
             return Ok(());
         }
         doc.view.print_initial_containing_block.set(None);
-        if area.is_none() {
+        if params.is_none() {
             doc.engines.document.Apply(document::DocumentInput::PageImageSources(Vec::new()));
         }
         let invalidation = layout.Apply(
             &doc.engines.document.borrow(),
-            LayoutMutation::SetPrintPageArea(area),
+            LayoutMutation::SetPrintParams(params),
         );
         self.state.MainFrame().ApplyInvalidation(invalidation);
-        if self.state.FrameEnvironment().printing != area.is_some() {
-            self.state.UpdateFrameEnvironment(|env| env.printing = area.is_some());
+        if self.state.FrameEnvironment().printing != params.is_some() {
+            self.state.UpdateFrameEnvironment(|env| env.printing = params.is_some());
         }
         self.state.MediaQueryAffectingValueChangedForLocalSubtree();
         self.state.MainFrame().InvalidatePaint();

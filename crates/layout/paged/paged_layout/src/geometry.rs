@@ -11,6 +11,7 @@ use layout_base::internal::{
     block_node::BlockNode,
     constraint_space::{AutoSizeBehavior, ConstraintSpace, DecorationPercentageResolutionType},
     constraint_space_builder::ConstraintSpaceBuilder,
+    layout_input::PrintParams,
     length_utils::{
         CalculateInitialFragmentGeometry, ComputeMarginsForSelf, ResolveAutoMarginsForStrut,
     },
@@ -26,6 +27,24 @@ use layout_geometry::geometry::{
 };
 use layout_style::style::{computed_style::ComputedStyle, page_size_type::PageSizeType};
 use std::ptr::null;
+use style_values::EPageMarginSafety;
+
+// pagination_utils.cc:127-148. This is a single distance from all
+// edges, measured on the default paper even when CSS changes the size.
+pub(super) fn CalculateSafePrintableInset(params: &PrintParams) -> LayoutUnit {
+    if params.pages_per_sheet > 1 {
+        // The print backend will inset the group of pages together.
+        return LayoutUnit::default();
+    }
+    let sheet = params.default_page_size;
+    let area = params.printable_area;
+    LayoutUnit::from_f32(
+        area.x()
+            .max(area.y())
+            .max(sheet.width as f32 - area.right())
+            .max(sheet.height as f32 - area.bottom()),
+    )
+}
 
 // pagination_utils.cc:83-123. The host supplies the default physical
 // sheet. Source-size printing honors the requested size without fitting.
@@ -62,6 +81,33 @@ pub(super) fn PageBoxSpace(style: &ComputedStyle, size: LogicalSize) -> Constrai
     builder
 }
 
+// pagination_utils.cc:150-206. The same sizing and auto-margin rules
+// apply to the container and to the page border box.
+fn ResolvePageBoxGeometry(
+    node: &BlockNode,
+    available: LogicalSize,
+    safe_inset: LayoutUnit,
+) -> (FragmentGeometry, BoxStrut) {
+    let style = node.Style();
+    let mut builder = PageBoxSpace(style, available);
+    builder.SetSafePrintableInset(safe_inset);
+    builder.SetPaperEdgeAdjacentSides(LogicalBoxSides::with_value(true));
+    let space = builder.ToConstraintSpace();
+    let border = CalculateInitialFragmentGeometry(&space, node, null(), false);
+    let mut margins = ComputeMarginsForSelf(&space, style);
+    let size = border.border_box_size;
+    ResolveAutoMarginsForStrut(
+        style.MarginInlineStart(),
+        style.MarginInlineEnd(),
+        style.MarginBlockStart(),
+        style.MarginBlockEnd(),
+        available.inline_size - (size.inline_size + margins.InlineSum()),
+        available.block_size - (size.block_size + margins.BlockSum()),
+        &mut margins,
+    );
+    (border, margins)
+}
+
 pub(super) struct PageGeometry {
     // The first two boxes use page axes. The area follows document axes.
     pub container: FragmentGeometry,
@@ -86,16 +132,26 @@ impl PageGeometry {
         }
     }
 
-    // pagination_utils.cc:150-206,284-296 and paginated_root_layout_algorithm.cc:
-    // 196-269. At scale 1 with no unsafe printer edges the two geometry
-    // calculations agree. Keep fractional decorations on the border box.
-    pub fn Resolve(parent: &ConstraintSpace, node: &BlockNode) -> Option<Self> {
+    // paginated_root_layout_algorithm.cc:228-269 and
+    // page_container_layout_algorithm.cc:167-205. The outer sheet
+    // includes its margins. Only the inner box uses the hardware inset.
+    pub fn Resolve(
+        parent: &ConstraintSpace,
+        node: &BlockNode,
+        safe_inset: LayoutUnit,
+    ) -> Option<Self> {
         let style = node.Style();
         let available = DesiredPageContainingBlockSize(parent, style);
-        let mut builder = PageBoxSpace(style, available);
-        builder.SetPaperEdgeAdjacentSides(LogicalBoxSides::with_value(true));
-        let space = builder.ToConstraintSpace();
-        let border = CalculateInitialFragmentGeometry(&space, node, null(), false);
+        let (mut border, mut margins) =
+            ResolvePageBoxGeometry(node, available, LayoutUnit::default());
+        let mut sheet = border.border_box_size;
+        sheet.Expand(margins.InlineSum(), margins.BlockSum());
+        if safe_inset > LayoutUnit::default()
+            && style.GetPageMarginSafety() != EPageMarginSafety::kNone
+        {
+            (border, margins) = ResolvePageBoxGeometry(node, available, safe_inset);
+        }
+        let size = border.border_box_size;
         let mut area = border.border_box_size;
         let decoration = border.border + border.padding;
         area.Shrink(decoration.InlineSum(), decoration.BlockSum());
@@ -103,19 +159,6 @@ impl PageGeometry {
         if area.inline_size < unit || area.block_size < unit {
             return None;
         }
-        let mut margins = ComputeMarginsForSelf(&space, style);
-        let size = border.border_box_size;
-        ResolveAutoMarginsForStrut(
-            style.MarginInlineStart(),
-            style.MarginInlineEnd(),
-            style.MarginBlockStart(),
-            style.MarginBlockEnd(),
-            available.inline_size - (size.inline_size + margins.InlineSum()),
-            available.block_size - (size.block_size + margins.BlockSum()),
-            &mut margins,
-        );
-        let mut sheet = size;
-        sheet.Expand(margins.InlineSum(), margins.BlockSum());
         // page_container_layout_algorithm.cc:25-43,205-225. Snap the
         // destination, then recover the offset for the unrounded fragment.
         let converter = WritingModeConverter::from_logical_size(style.GetWritingDirection(), sheet);

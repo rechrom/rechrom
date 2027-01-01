@@ -1639,7 +1639,10 @@ constructs the default pagination service before dropping it and can keep
 both pagination implementations in the binary.
 
 Call `Page::SetPrintPageArea(Some(size))` with the default sheet size in CSS pixels
-before the next layout. The root frame uses that size and child frames keep
+before the next layout. This makes the entire sheet printable. To supply
+the printer's printable rectangle and pages per sheet, call
+`Page::SetPrintParams(Some(params))` with a [PrintParams](../../docs/logs/architecture/layout-page-boxes.md#printer-edges)
+value. The root frame uses the sheet size and child frames keep
 their viewport sizes. Passing `None` restores the screen viewport.
 Each page container has one border box and one page area. The content
 continues across page areas. An element's CSS `page` value can force a

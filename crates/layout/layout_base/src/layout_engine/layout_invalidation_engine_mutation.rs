@@ -159,22 +159,23 @@ impl LayoutEngine {
                 available_size,
                 viewport,
             } => return self.apply_layout_size(available_size, viewport),
-            LayoutMutation::PageStyleChanged => {
-                if self.frame_state_.print_page_area.is_none() {
-                    return false;
+            LayoutMutation::PageStyleChanged if self.frame_state_.print_params.is_none() => {
+                return false;
+            }
+            LayoutMutation::PageStyleChanged | LayoutMutation::SetPrintParams(_) => {
+                if let LayoutMutation::SetPrintParams(params) = mutation {
+                    if self.frame_state_.print_params == params {
+                        return false;
+                    }
+                    Rc::make_mut(&mut self.frame_state_).print_params = params;
                 }
+                // The paper can stay the same size while its printable
+                // region changes. The root must reconsider all page boxes.
                 if let Some(tree) = self.tree_.as_mut().filter(|tree| tree.HasRoot()) {
                     tree.RootMut().SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
                         &raw const crate::internal::layout_invalidation_reason::kStyleChange,
                     );
                 }
-                return self.frame_input_needs_layout();
-            }
-            LayoutMutation::SetPrintPageArea(area) => {
-                if self.frame_state_.print_page_area == area {
-                    return false;
-                }
-                Rc::make_mut(&mut self.frame_state_).print_page_area = area;
                 return self.frame_input_needs_layout();
             }
             LayoutMutation::SetFrameEnvironment(environment) => {
@@ -506,7 +507,7 @@ impl LayoutEngine {
             // Wave E command families and the environment doors (returned
             // above).
             LayoutMutation::SetLayoutSize { .. }
-            | LayoutMutation::SetPrintPageArea(_)
+            | LayoutMutation::SetPrintParams(_)
             | LayoutMutation::PageStyleChanged
             | LayoutMutation::SetFrameEnvironment(_)
             | LayoutMutation::CompatibilityModeChanged(_)

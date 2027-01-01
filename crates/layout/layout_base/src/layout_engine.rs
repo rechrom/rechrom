@@ -150,9 +150,9 @@ pub enum LayoutMutation<'a> {
     /// pointer-equal environment is rejected without a field comparison.
     SetFrameEnvironment(Arc<crate::internal::layout_input::FrameEnvironment>),
     /// LocalFrameView::ForceLayoutForPagination / DestroyPaginationLayout.
-    /// The default sheet size in CSS pixels belongs to just the printed frame.
+    /// The sheet and printer geometry belong to just the printed frame.
     /// Other frames can use print media with their ordinary viewport.
-    SetPrintPageArea(Option<crate::internal::layout_input::Size>),
+    SetPrintParams(Option<crate::internal::layout_input::PrintParams>),
     /// Page selectors and inherited values can change independently of
     /// the display and geometry of any element in the document.
     PageStyleChanged,

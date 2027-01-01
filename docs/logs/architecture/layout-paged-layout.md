@@ -8,15 +8,20 @@ ended at unresolved symbols.
 
 ## Frame and root
 
-`Page::SetPrintPageArea` sets the main view's default sheet in CSS pixels.
-The view retains the screen size separately and gives a replacement
+`Page::SetPrintPageArea` supplies a fully printable sheet in CSS pixels.
+`Page::SetPrintParams` also accepts a printable rectangle and the number
+of pages per sheet. Both use `LayoutMutation::SetPrintParams`. Direct
+Layout callers migrate from `SetPrintPageArea(area)` to
+`SetPrintParams(area.map(PrintParams::new))`, using `layout::values::PrintParams`.
+
+The main view retains the screen size separately and gives a replacement
 document both current inputs. Each frame receives the media change.
-The main frame also sends `LayoutMutation::SetPrintPageArea`. Layout
-requires print media and a page area before it selects the paged root.
-This keeps an iframe at its own viewport. Setting the same area twice is
-a no-op. A changed area invalidates geometry even when the screen size
-has stayed the same. Layout rounds the default dimensions up to whole CSS
-pixels and maps the physical size to the document axes.
+Layout requires print media and print parameters before it selects the
+paged root. This keeps an iframe at its own viewport. Repeating the same
+parameters is a no-op. Changing the printable rectangle alone invalidates
+page geometry and the initial viewport. Layout rounds the default sheet
+dimensions up to whole CSS pixels and maps the physical size to the
+document axes. See [printer edges](layout-page-boxes.md#printer-edges).
 
 The viewport's writing mode can change font orientation before Layout
 starts. The document's Style engine lends its active FontEngine as the
