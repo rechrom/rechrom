@@ -217,7 +217,6 @@ fn invalid_values_and_resource_scope_boundaries_remain_typed() {
     for (id, text) in [
         (CSSPropertyID::kListStyleImage, "url(marker.png)"),
         (CSSPropertyID::kListStyleType, "CustomName"),
-        (CSSPropertyID::kListStyleType, "upper-roman"),
     ] {
         let parsed = ParseProperty(
             id,
@@ -259,6 +258,17 @@ fn invalid_values_and_resource_scope_boundaries_remain_typed() {
     assert!(
         matches!(upper[0].Value().Payload(), CSSValuePayload::kCustomIdentClass(name) if name.name.Utf8() == "upper-roman")
     );
+    style_builder::Apply(
+        CSSPropertyID::kListStyleType,
+        &mut b,
+        None,
+        upper[0].Value(),
+        16.0,
+        &MediaValuesCachedData::default(),
+    )
+    .unwrap();
+    let kind = unsafe { b.ListStyleType().Get().as_ref() }.unwrap();
+    assert_eq!(kind.GetCounterStyleName().Utf8(), "upper-roman");
     assert!(b.ListStyleImage().Get().is_null());
 }
 

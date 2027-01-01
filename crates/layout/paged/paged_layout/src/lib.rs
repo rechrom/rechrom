@@ -12,6 +12,7 @@
 #![allow(non_snake_case)]
 
 mod algorithm;
+mod counters;
 mod geometry;
 mod margin_sizes;
 mod margins;
@@ -71,15 +72,17 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
 impl IPagedLayoutEngine for PagedLayoutEngine {
     fn EmptyPage(&self, params: EmptyPageParams<'_>) -> *const PhysicalBoxFragment {
         let _trace = browser_tracing::span("layout", "paged_layout.EmptyPage");
-        // paginated_root_layout_algorithm.cc:165-190. No page margin
-        // counters in this composition, so no total count pass.
-        algorithm::LayoutPage(
+        // paginated_root_layout_algorithm.cc:165-190. Positioning has
+        // no preceding counter context. The parent revisits added pages.
+        let mut counters = counters::PageCounters::default();
+        let (page, _) = algorithm::LayoutPage(
             params.container,
             params.index as usize,
             &params.previous.PropagatedPageName(),
-            params.previous.GetBreakToken(),
-            params.layout_area,
-        )
-        .0
+            algorithm::PageContent::Flow(params.previous.GetBreakToken(), params.layout_area),
+            &mut counters,
+        );
+        *params.needs_total = counters.NeedsTotalPageCount();
+        page
     }
 }

@@ -6,6 +6,7 @@ use foundation::{Member, ScopedRefPtr};
 use style_values::{QuotesData};
 use layout_style::style::{
     counter_directives::{CounterPropertyEntry, CounterPropertyList},
+    counter_style::CounterStyle,
     list_style_type_data::ListStyleTypeData,
 };
 
@@ -235,7 +236,7 @@ pub(super) fn Apply(
         } else {
             Quotes(value)?
         }),
-        // longhands_custom.cc:6654-6695; scope-dependent names retain Unsupported.
+        // longhands_custom.cc:6654-6695. Author-defined styles require a scoped registry.
         kListStyleType => {
             let pointer = if initial {
                 ComputedStyleInitialValues::InitialListStyleType().unwrap_or(std::ptr::null_mut())
@@ -250,19 +251,10 @@ pub(super) fn Apply(
                         &foundation::AtomicString::from_utf16(text.0.Span16().unwrap_or_default()),
                     ),
                     CSSValuePayload::kCustomIdentClass(name) => {
-                        let name_text = StringFromAtomic(&name.name);
-                        if !matches!(
-                            name_text.as_str(),
-                            "decimal"
-                                | "disc"
-                                | "square"
-                                | "circle"
-                                | "disclosure-open"
-                                | "disclosure-closed"
-                        ) {
+                        if CounterStyle::Predefined(&name.name.Utf8()).is_none() {
                             return Err(LonghandApplicationError::Unsupported(id));
                         }
-                        ListStyleTypeData::CreateCounterStyle(&name.name, std::ptr::null())
+                        ListStyleTypeData::CreateCounterStyle(&name.name, name.tree_scope.Get())
                     }
                     _ => return Err(LonghandApplicationError::InvalidValue(id)),
                 }
@@ -311,7 +303,4 @@ pub(super) fn Apply(
         parent.unwrap().SetChildHasExplicitInheritance();
     }
     Ok(())
-}
-fn StringFromAtomic(value: &foundation::AtomicString) -> std::string::String {
-    foundation::String::from_utf16(value.utf16_units().unwrap_or_default()).Utf8()
 }

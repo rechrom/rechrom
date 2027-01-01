@@ -1,15 +1,38 @@
-// C++: layoutng_inline/layout_counter.h/.cc. The header's declarations with
-// no definitions in the supplied C++ checkout remain unresolved below.
+/*
+ * Copyright (C) 2004 Allan Sandfeld Jensen (kde@carewolf.com)
+ * Copyright (C) 2006, 2007 Apple Inc. All rights reserved.
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Library General Public
+ * License as published by the Free Software Foundation; either
+ * version 2 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Library General Public License for more details.
+ *
+ * You should have received a copy of the GNU Library General Public License
+ * along with this library; see the file COPYING.LIB.  If not, write to
+ * the Free Software Foundation, Inc., 51 Franklin Street, Fifth Floor,
+ * Boston, MA 02110-1301, USA.
+ *
+ */
+
+// Source: Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
+// third_party/blink/renderer/core/layout/layout_counter.cc:53-156.
 #![allow(non_snake_case)]
 
 use std::ops::{Deref, DerefMut};
 
+use crate::internal::layout_object::LayoutObject;
+use crate::internal::layout_object_factory_set::CounterCreation;
+use crate::internal::layout_text::LayoutText;
+use crate::internal::layout_view::LayoutView;
 use foundation::{
     g_null_atom, keywords, AtomicString, DowncastFrom, DynamicTo, Member, String, Traceable,
     Vector, Visitor,
 };
-use crate::internal::layout_object::LayoutObject;
-use crate::internal::layout_text::LayoutText;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::content_data::CounterContentData;
 use layout_style::style::forward::CounterStyle;
@@ -19,6 +42,8 @@ use layout_style::style::forward::CounterStyle;
 pub struct LayoutCounter {
     text_: LayoutText,
     counter_: Member<CounterContentData>,
+    // Anonymous page roots have no parent chain back to the LayoutView.
+    view_: Member<LayoutView>,
 }
 
 const _: () = assert!(std::mem::offset_of!(LayoutCounter, text_) == 0);
@@ -42,41 +67,59 @@ impl DowncastFrom<LayoutObject> for LayoutCounter {
     }
 }
 
-// cpp: layoutng_inline/layout_counter.h:40-41
-// The C++ checkout declares but does not define these lifecycle methods.
-// Typed calls preserve the missing implementation as a link dependency.
-impl Drop for LayoutCounter {
-    fn drop(&mut self) {
-        unsafe { LayoutCounterDestructFromInline(self) }
-    }
-}
-
 impl Traceable for LayoutCounter {
     fn Trace(&self, visitor: &mut Visitor<'_>) {
-        unsafe { LayoutCounterTraceFromInline(self, visitor) }
+        visitor.Trace(&self.counter_);
+        visitor.Trace(&self.view_);
+        self.text_.Trace(visitor);
     }
 }
 
-#[allow(non_snake_case)]
 impl LayoutCounter {
-    // cpp: layoutng_inline/layout_counter.h:43-46
+    pub fn new(input: CounterCreation<'_>) -> Self {
+        let mut text = LayoutText::new(None, String::from(""));
+        text.is_counter_ = true;
+        input.view.AddLayoutCounter();
+        Self {
+            text_: text,
+            counter_: Member::from_ptr(std::ptr::from_ref(input.content).cast_mut()),
+            view_: Member::from_ptr(std::ptr::from_ref(input.view).cast_mut()),
+        }
+    }
+
     pub fn Identifier(&self) -> &AtomicString {
         self.CheckIsNotDestroyed();
         unsafe { &*self.counter_.Get() }.Identifier()
     }
 
-    // cpp: layoutng_inline/layout_counter.h:50-54
+    // counter() takes the innermost value. counters() joins the stack
+    // in outermost-first order, including when the separator is empty.
     pub fn GenerateCounterText(
-        counter_values: Vector<i32>,
-        counter_style: *const CounterStyle,
+        values: Vector<i32>,
+        style: Option<&CounterStyle>,
         separator: &AtomicString,
     ) -> String {
-        unsafe {
-            LayoutCounterGenerateCounterTextFromInline(counter_values, counter_style, separator)
+        let Some(style) = style else {
+            return String::from("");
+        };
+        let mut iter = values.into_iter();
+        let first = iter.next().expect("counter lookup returns at least zero");
+        let mut text = style.GenerateRepresentation(first);
+        if !separator.IsNull() {
+            let separator = separator.Utf8();
+            for value in iter {
+                text = format!("{}{separator}{text}", style.GenerateRepresentation(value));
+            }
         }
+        String::from(text)
     }
-    pub fn UpdateCounter(&mut self, counter_values: Vector<i32>) {
-        unsafe { LayoutCounterUpdateCounterFromInline(self, counter_values) }
+
+    pub fn UpdateCounter(&mut self, values: Vector<i32>) {
+        self.CheckIsNotDestroyed();
+        let data = unsafe { &*self.counter_.Get() };
+        let style = CounterStyle::Resolve(&data.ListStyle().Utf8());
+        let text = Self::GenerateCounterText(values, style.as_ref(), self.Separator());
+        self.text_.SetTextIfNeeded(text);
     }
 
     // cpp: layoutng_inline/layout_counter.cc:12-17
@@ -116,7 +159,9 @@ impl LayoutCounter {
 
     // cpp: layoutng_inline/layout_counter.h:73-73
     pub(crate) fn WillBeDestroyed(&mut self) {
-        unsafe { LayoutCounterWillBeDestroyedFromInline(self) }
+        self.CheckIsNotDestroyed();
+        unsafe { &*self.view_.Get() }.RemoveLayoutCounter();
+        self.text_.WillBeDestroyed();
     }
 
     // cpp: layoutng_inline/layout_counter.h:76-79
@@ -124,22 +169,4 @@ impl LayoutCounter {
         self.CheckIsNotDestroyed();
         true
     }
-
-    // cpp: layoutng_inline/layout_counter.h:81-81
-    fn NullableCounterStyle(&self) -> *const CounterStyle {
-        unsafe { LayoutCounterNullableCounterStyleFromInline(self) }
-    }
-}
-
-unsafe extern "Rust" {
-    fn LayoutCounterDestructFromInline(counter: &mut LayoutCounter);
-    fn LayoutCounterTraceFromInline(counter: &LayoutCounter, visitor: &mut Visitor<'_>);
-    fn LayoutCounterGenerateCounterTextFromInline(
-        counter_values: Vector<i32>,
-        counter_style: *const CounterStyle,
-        separator: &AtomicString,
-    ) -> String;
-    fn LayoutCounterUpdateCounterFromInline(counter: &mut LayoutCounter, values: Vector<i32>);
-    fn LayoutCounterWillBeDestroyedFromInline(counter: &mut LayoutCounter);
-    fn LayoutCounterNullableCounterStyleFromInline(counter: &LayoutCounter) -> *const CounterStyle;
 }

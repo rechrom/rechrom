@@ -2441,9 +2441,21 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
                     == layout_style::style::clip_path_operation::OperationType::kReference
             })
         });
+        // ListStyleType::ApplyValue (longhands_custom.cc:6677-6695).
+        // The builder has no resolver state. Exclude overridable names
+        // here so a cache hit cannot transplant a tree-scoped reference.
+        let scoped_counter = unsafe { state.builder.ListStyleType().Get().as_ref() }
+            .filter(|kind| kind.IsCounterStyle())
+            .is_some_and(|kind| {
+                use foundation::keywords::*;
+                let name = kind.GetCounterStyleName();
+                ![&*kDecimal, &*kDisc, &*kSquare, &*kCircle, &*kDisclosureOpen, &*kDisclosureClosed]
+                    .contains(&name)
+            });
         if !MatchedPropertiesCache::<ElementTypeForCache>::IsStyleCacheable(&state.builder)
             || state.has_tree_scoped_reference
             || has_svg_reference
+            || scoped_counter
         {
             return false;
         }

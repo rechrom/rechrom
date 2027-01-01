@@ -1695,3 +1695,168 @@ fn margin_content_tracks_page_names_sheet_edits_and_positioned_continuations() {
         assert_eq!(margin_texts(&page), ["F", "F", "F"]);
     });
 }
+
+const COUNTER_SHEET: &str = "@page{margin:12px 20px 16px 24px;font:8px/10px sans-serif}";
+
+#[test]
+fn page_counters_preserve_scope_and_predefined_representations() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        for (rules, expected) in [
+            (
+                "@page{@top-center{content:'p' counter(page) '/' counter(pages)}}",
+                ["p1/3", "p2/3", "p3/3"],
+            ),
+            (
+                "@page{@top-center{content:counter(page,lower-roman) '/' counter(pages,upper-roman)}}",
+                ["i/III", "ii/III", "iii/III"],
+            ),
+            (
+                "@page{counter-increment:page 2;@top-left{counter-increment:page 10;content:counter(page)}@bottom-right{content:counter(page)}}",
+                ["122", "144", "166"],
+            ),
+            (
+                "@page{@top-center{content:counter(page)}}@page :first{counter-reset:page 7}",
+                ["7", "1", "2"],
+            ),
+            (
+                "@page{@top-center{content:counter(page)}}@page :first{counter-set:page 8}",
+                ["8", "9", "10"],
+            ),
+            (
+                "html{counter-reset:page 4 chapter 5}@page{counter-increment:chapter 2;@top-center{content:counter(chapter) '-' counter(page)}}",
+                ["7-5", "9-6", "11-7"],
+            ),
+            // The total-count pass starts a new context at the first page.
+            (
+                "html{counter-reset:page 4 chapter 5}@page{counter-increment:chapter 2;@top-center{content:counter(chapter) '-' counter(page) '/' counter(pages)}}",
+                ["2-1/3", "4-2/3", "6-3/3"],
+            ),
+            (
+                "@page{counter-increment:chapter 1;@top-left{counter-reset:chapter 20;content:counters(chapter,'.')}@bottom-left{content:counter(chapter,upper-alpha) '-' counter(missing)}}",
+                ["20A-0", "20B-0", "20C-0"],
+            ),
+            (
+                "@page{@top-center{content:counter(page,decimal-leading-zero) '/' counter(pages,decimal-leading-zero)}}",
+                ["01/03", "02/03", "03/03"],
+            ),
+            (
+                "@page{counter-increment:page 26;@top-center{content:counter(page,lower-latin)}}",
+                ["z", "az", "bz"],
+            ),
+        ] {
+            let css = format!("{COUNTER_SHEET}{rules}");
+            let page = page_with_margins(&context, &css, "height:138px");
+            foundation::CollectLayoutHeapForTesting();
+            assert_eq!(margin_texts(&page), expected, "{rules}");
+        }
+    });
+}
+
+fn has_layout_counters(page: &Page) -> bool {
+    let doc = page.MainDocument();
+    let layout = doc.Layout().borrow();
+    let result = layout.GetLayoutResult().unwrap();
+    let root = unsafe { result.FragmentCursor().GetLayoutObject().as_ref() }.unwrap();
+    unsafe { root.View().as_ref() }.unwrap().HasLayoutCounters()
+}
+
+#[test]
+fn page_counters_count_named_pages_once_and_refresh_on_repagination() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let css = format!(
+            "{COUNTER_SHEET}@page Cover{{@top-center{{content:counter(page) '/' counter(pages)}}}}"
+        );
+        let mut page = page_with_margins(&context, &css, "page:Cover;height:78px");
+        assert_eq!(margin_texts(&page), ["1/2", "2/2"]);
+        for (height, expected) in [
+            (138, vec!["1/3", "2/3", "3/3"]),
+            (12, vec!["1/1"]),
+            (65, vec!["1/2", "2/2"]),
+        ] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "flow"),
+                name: "style".into(),
+                value: format!("page:Cover;height:{height}px"),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            foundation::CollectLayoutHeapForTesting();
+            assert!(has_layout_counters(&page));
+            assert_eq!(margin_texts(&page), expected);
+        }
+        page.SetPrintPageArea(None).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        foundation::CollectLayoutHeapForTesting();
+        assert!(stitched_pages(&page).is_empty());
+        assert!(!has_layout_counters(&page));
+    });
+}
+
+#[test]
+fn page_counters_reuse_the_positioned_area_even_when_only_extra_pages_need_totals() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        for (selector, content, expected) in [
+            (
+                "",
+                "counter(page) '/' counter(pages)",
+                ["1/3", "2/3", "3/3"],
+            ),
+            (":left", "counter(page) '/' counter(pages)", ["", "2/3", ""]),
+            ("", "counter(page)", ["1", "2", "3"]),
+        ] {
+            let css =
+                format!("{COUNTER_SHEET}@page {selector}{{@top-center{{content:{content}}}}}");
+            let page = page_with_margins(
+                &context,
+                &css,
+                "position:absolute;top:135px;left:0;height:3px;width:3px",
+            );
+            assert_eq!(margin_texts(&page), expected);
+            assert_eq!(
+                printed_rects(&page, "flow"),
+                [vec![], vec![], vec![[24, 27, 3, 3]]]
+            );
+        }
+    });
+}
+
+#[test]
+fn page_counters_only_rebuild_wrappers_during_the_total_pass() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let root =
+            PackageProbe::observe(PagedLayoutEngine::new(Box::new(NarrowArea(calls.clone()))));
+        let mut page = printed_page(&context, Some(root.clone()));
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}
+               @page{font:8px/10px sans-serif;@top-center{content:counter(pages)}}
+               </style><div id=flow style="height:145px"></div>"#,
+        )
+        .unwrap();
+        page.SetPrintPageArea(Some(Size {
+            width: 120.,
+            height: 60.,
+        }))
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(margin_texts(&page), ["3", "3", "3"]);
+        assert_eq!(
+            printed_rects(&page, "flow"),
+            [
+                vec![[0, 0, 113, 60]],
+                vec![[0, 0, 113, 60]],
+                vec![[0, 0, 113, 25]]
+            ]
+        );
+        let areas = calls.load(Relaxed);
+        assert_eq!(areas, 3 * root.counts()[2]);
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(calls.load(Relaxed), areas);
+    });
+}

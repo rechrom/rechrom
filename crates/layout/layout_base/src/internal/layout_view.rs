@@ -129,7 +129,7 @@ pub struct LayoutView {
     initial_containing_block_size_for_printing_: PhysicalSize,
     pagination_scale_factor_: f32,
     anonymous_page_objects_: HeapVector<Member<LayoutObject>>,
-    layout_counter_count_: u32,
+    layout_counter_count_: Cell<u32>,
     layout_list_item_count_: u32,
     svg_text_descendants_: SVGTextDescendantsMap,
     text_to_variable_length_transform_result_:
@@ -280,7 +280,7 @@ impl LayoutView {
             initial_containing_block_size_for_printing_: PhysicalSize::default(),
             pagination_scale_factor_: 1.0,
             anonymous_page_objects_: HeapVector::default(),
-            layout_counter_count_: 0,
+            layout_counter_count_: Cell::new(0),
             layout_list_item_count_: 0,
             svg_text_descendants_: SVGTextDescendantsMap::default(),
             text_to_variable_length_transform_result_: WeakHeapHashMap::default(),

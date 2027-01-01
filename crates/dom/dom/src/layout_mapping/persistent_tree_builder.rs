@@ -555,10 +555,11 @@ fn AppendListMarker(
         marker_pseudo.map_or_else(String::new, |pseudo| pseudo.text.clone())
     } else {
         // Use the installed list service before the generated text child
-        // exists. The originating node is borrowed only during attachment.
+        // exists. ListMarker::MarkerText reads the list item's style.
+        // The pseudo style still controls the generated box and text.
         unsafe { &*parent }.ListLayout().MarkerText(
             document.LiveNodeAt(originating_index),
-            marker_style,
+            item_style,
         )
     };
     if !marker_has_custom_content && marker_image.is_none() && marker_text.is_empty() {

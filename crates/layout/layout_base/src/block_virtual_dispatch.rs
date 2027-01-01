@@ -224,6 +224,10 @@ pub extern "Rust" fn DispatchLayoutObjectIsText(object: *const LayoutObject) -> 
     )
 }
 
+pub extern "Rust" fn DispatchLayoutObjectIsCounter(object: *const LayoutObject) -> bool {
+    class(object) == LayoutObjectClass::Text && unsafe { (*object.cast::<LayoutText>()).is_counter_ }
+}
+
 // The C++ base returns false for these virtual predicates, and none of the
 // registered block/box/view classes overrides them. An unregistered derived
 // class is rejected by class() until its actual override is connected.
@@ -240,7 +244,6 @@ block_false_predicates!(
     DispatchLayoutObjectIsFrameSet,
     DispatchLayoutObjectIsLayoutCustom,
     DispatchLayoutObjectIsCustomLayoutLoaded,
-    DispatchLayoutObjectIsCounter,
     DispatchLayoutObjectIsQuote,
     DispatchLayoutObjectIsRuby,
     DispatchLayoutObjectIsViewTransitionRoot,
@@ -1182,6 +1185,7 @@ pub extern "Rust" fn DispatchLayoutObjectGetName(object: *const LayoutObject) ->
         LayoutObjectClass::SvgText => "LayoutSVGText",
         LayoutObjectClass::SvgInlineText => "LayoutSVGInlineText",
         LayoutObjectClass::Inline => "LayoutInline",
+        LayoutObjectClass::Text if DispatchLayoutObjectIsCounter(object) => "LayoutCounter",
         LayoutObjectClass::Text => "LayoutText",
         LayoutObjectClass::InsideListMarker => "LayoutInsideListMarker",
         LayoutObjectClass::OutsideListMarker => "LayoutOutsideListMarker",
@@ -2008,7 +2012,10 @@ pub extern "Rust" fn DispatchLayoutObjectWillBeDestroyed(object: *mut LayoutObje
             // LayoutTextFragment::WillBeDestroyed (layout_text_fragment.cc:84-94)
             // clears its link to the pseudo-element before base destruction.
             let text = unsafe { &mut *object.cast::<LayoutText>() };
-            if text.IsTextFragment() {
+            if text.is_counter_ {
+                unsafe { &mut *object.cast::<crate::layout_counter::LayoutCounter>() }
+                    .WillBeDestroyed();
+            } else if text.IsTextFragment() {
                 unsafe { &mut *object.cast::<crate::layout_text_fragment::LayoutTextFragment>() }
                     .WillBeDestroyed();
             } else {

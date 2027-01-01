@@ -7,20 +7,22 @@ use super::*;
 
 impl LayoutView {
     // cpp: layoutng/internal/layout_view.h:214-241
-    pub fn AddLayoutCounter(&mut self) {
+    pub fn AddLayoutCounter(&self) {
         self.CheckIsNotDestroyed();
-        self.layout_counter_count_ += 1;
+        self.layout_counter_count_
+            .set(self.layout_counter_count_.get() + 1);
     }
 
-    pub fn RemoveLayoutCounter(&mut self) {
+    pub fn RemoveLayoutCounter(&self) {
         self.CheckIsNotDestroyed();
-        debug_assert!(self.layout_counter_count_ > 0);
-        self.layout_counter_count_ -= 1;
+        let count = self.layout_counter_count_.get();
+        debug_assert!(count > 0);
+        self.layout_counter_count_.set(count - 1);
     }
 
     pub fn HasLayoutCounters(&self) -> bool {
         self.CheckIsNotDestroyed();
-        self.layout_counter_count_ != 0
+        self.layout_counter_count_.get() != 0
     }
 
     pub fn AddLayoutListItem(&mut self) {

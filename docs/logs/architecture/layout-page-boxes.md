@@ -65,9 +65,10 @@ fragments and the sheet-local translation. This validates layout geometry.
 It does not validate a Rechrom PDF writer or printed border rasterization.
 
 The snapped border box defines the space for
-[generated margin text](layout-margin-boxes.md). Hardware fitting,
-safety insets, post-layout page rotation and a total-page counter pass
-remain open.
+[generated margin text](layout-margin-boxes.md). The
+[total-page pass](layout-page-counters.md) keeps this border box and
+its page area. Hardware fitting, safety insets and post-layout page
+rotation remain open.
 
 ## Source correspondence
 

@@ -19,6 +19,7 @@ use layout_base::{
         selection_state::SelectionState,
     },
     layout_br::LayoutBR,
+    layout_counter::LayoutCounter,
     layout_ruby_as_block::LayoutRubyAsBlock,
     layout_text_fragment::LayoutTextFragment,
     layout_word_break::LayoutWordBreak,
@@ -32,6 +33,10 @@ impl ILayoutObjectFactory for InlineLayoutEngine {
         style: &ComputedStyle,
     ) -> *mut LayoutObject {
         use layout_base::internal::layout_input::NodeKind;
+        if let Some(counter) = creation.counter {
+            debug_assert!(creation.kind == NodeKind::kText && creation.style_generated);
+            return MakeGarbageCollected(LayoutCounter::new(counter)).cast();
+        }
         match creation.kind {
             // core/style/content_data.cc:102-107. Generated page text
             // has a source string but no backing DOM text node.

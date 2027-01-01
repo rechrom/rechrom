@@ -58,10 +58,7 @@ pub struct CSSSymbolsValue {
     _private: [u8; 0],
 }
 
-#[repr(C)]
-pub struct CounterStyle {
-    _private: [u8; 0],
-}
+pub use super::counter_style::CounterStyle;
 
 #[repr(C)]
 pub struct LayoutObject {

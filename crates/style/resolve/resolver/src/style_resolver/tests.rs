@@ -1201,6 +1201,36 @@ fn translated_matched_properties_cache_hits_and_rejects_stateful_results() {
 }
 
 #[test]
+fn overridable_list_counter_styles_stay_out_of_the_matched_properties_cache() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let media = MediaValuesCachedData::default();
+    let owner = html_parser::html_parser::ParseHTML("<!doctype html><li id=target>Item</li>");
+    let target = element_with_id(owner.GetDocument(), "target");
+    let parent = InitialStyleForDocument(&media, ColorSchemeSettings::default());
+    for (name, additions) in [("decimal", 1), ("circle", 1), ("upper-roman", 0), ("hiragana", 0)] {
+        let mut collaborators = StyleResolverInputs::ordinary(media.em_size);
+        collaborators.matched_properties_cache = Some(SharedMatchedPropertiesCache::default());
+        let author = rule_set(&format!("#target {{ list-style-type:{name} }}"), &media);
+        let output = StyleResolver::ResolveStyleForElement(BaseStyleInputs {
+            matching: matching_inputs(
+                owner.GetDocument(),
+                target,
+                &media,
+                rule_set("", &media),
+                vec![author],
+            ),
+            parent: Some(parent.clone()),
+            collaborators,
+        })
+        .expect("the predefined list style must reach computed style");
+        let style = unsafe { &*output.style.Get() };
+        let kind = unsafe { style.ListStyleType().Get().as_ref() }.unwrap();
+        assert_eq!(kind.GetCounterStyleName().Utf8(), name);
+        assert_eq!(output.metrics.matched_property_cache_adds, additions, "{name}");
+    }
+}
+
+#[test]
 fn translated_match_all_rules_applies_ordinary_author_rules() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData {

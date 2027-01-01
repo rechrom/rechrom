@@ -441,6 +441,7 @@ fn create_managed_object(
                 style_generated,
                 text: &layout_text,
                 first_letter: input.text.first_letter,
+                counter: None,
                 parent,
             },
             unsafe { &*layout_style },

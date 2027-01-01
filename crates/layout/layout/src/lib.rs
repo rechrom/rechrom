@@ -106,7 +106,7 @@ pub mod registry {
             ColumnBalancing, IInlineLayoutObjectEngine, IOutOfFlowLayoutEngine, ISvgLayoutTree, ITableLayoutObjectEngine,
             TextFragmentSelectionFacts,
             IFormLayoutEngine, IListLayoutEngine, IReplacedLayoutObjectFactory, ReplacedImageResourceFacts,
-            LayoutObjectCreation, LayoutObjectFactory, LayoutObjectFactorySet,
+            CounterCreation, LayoutObjectCreation, LayoutObjectFactory, LayoutObjectFactorySet,
         },
         min_max_sizes::MinMaxSizesResult,
     };

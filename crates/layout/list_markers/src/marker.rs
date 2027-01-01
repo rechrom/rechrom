@@ -11,6 +11,7 @@ use layout_geometry::geometry::{
 };
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::computed_style_constants::PseudoId;
+use layout_style::style::counter_style::CounterStyle;
 
 /// Element::PseudoElementLayoutObject(kPseudoIdMarker) (element.cc) of a
 /// list item's GetNode(): LayoutListItem::Marker and
@@ -173,9 +174,8 @@ impl ListMarker {
         self.GetContentChild(marker)
     }
 
-    // core/layout/list/list_marker.cc:159-215. Preserve this port's
-    // existing built-in counter representations at the point where the
-    // tree builder needs the generated text, including its suffix.
+    // core/layout/list/list_marker.cc:159-215. The tree builder needs
+    // the full marker including its suffix, unlike generated counter().
     pub fn MarkerText(node: LiveNode<'_>, style: &ComputedStyle) -> String {
         let Some(kind) = (unsafe { style.ListStyleType().Get().as_ref() }) else {
             return String::new();
@@ -183,26 +183,15 @@ impl ListMarker {
         if kind.IsString() {
             return kind.GetStringValue().Utf8();
         }
-        let name = kind.GetCounterStyleName().Utf8();
-        match name.as_str() {
-            "none" => return String::new(),
-            "circle" => return "○ ".into(),
-            "square" => return "■ ".into(),
-            "disc" => return "• ".into(),
-            _ => {}
-        }
-        let value = crate::ordinal::ValueDuringAttachment(node);
-        if value > 0 && matches!(name.as_str(), "lower-alpha" | "lower-latin") {
-            let mut text = String::new();
-            let mut current = value;
-            while current > 0 {
-                current -= 1;
-                text.insert(0, (b'a' + (current % 26) as u8) as char);
-                current /= 26;
-            }
-            return format!("{text}. ");
-        }
-        format!("{value}. ")
+        let Some(counter) = CounterStyle::Resolve(&kind.GetCounterStyleName().Utf8()) else {
+            return String::new();
+        };
+        let value = if counter.IsCyclic() {
+            0
+        } else {
+            crate::ordinal::ValueDuringAttachment(node)
+        };
+        counter.GenerateRepresentationWithPrefixAndSuffix(value)
     }
 
     // cpp: core/layout/list/list_marker.cc:147-157

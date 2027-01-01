@@ -1482,7 +1482,12 @@ can add generated text along all sixteen physical edges and corners.
 After the page name settles, the selected page style resolver supplies
 margin styles. The page container lays out each box through the selected
 block and inline engines. The border box stays first in fragment order.
-Page counters, fitting to printer hardware and PDF output remain open.
+[Page counters](../../docs/logs/architecture/layout-page-counters.md)
+advance once per accepted page. When a margin uses the total count or
+positioning appends pages, the root rebuilds the containers around the
+completed border boxes. Counter text and list markers share predefined
+representations. Only list markers request the suffix.
+Fitting to printer hardware and PDF output remain open.
 See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs),
 [named pages](../../docs/logs/architecture/layout-named-pages.md)
 and [fragment repetition](../../docs/logs/architecture/layout-fragment-repetition.md).

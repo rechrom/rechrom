@@ -10,6 +10,7 @@ struct Markers {
     created: AtomicUsize,
     attached_or_removed: AtomicUsize,
     texts: AtomicUsize,
+    generated: std::sync::Mutex<Vec<String>>,
     updates: AtomicUsize,
     symbols: AtomicUsize,
     outside: AtomicUsize,
@@ -40,7 +41,9 @@ impl IListLayoutEngine for Markers {
     }
     fn MarkerText(&self, node: layout::registry::LiveNode<'_>, style: &ComputedStyle) -> String {
         self.texts.fetch_add(1, Relaxed);
-        ListLayoutEngine.MarkerText(node, style)
+        let text = ListLayoutEngine.MarkerText(node, style);
+        self.generated.lock().unwrap().push(text.clone());
+        text
     }
     fn UpdateMarkerText(&self, object: &mut LayoutObject) {
         self.updates.fetch_add(1, Relaxed);
@@ -168,5 +171,43 @@ fn supplied_list_service_owns_marker_spacing_and_editing_ordinals() {
         }
         drop(page);
         assert_eq!(Arc::strong_count(&list), 1);
+    });
+}
+
+#[test]
+fn list_markers_use_predefined_counter_representations_with_suffixes() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let list = Arc::new(Markers::default());
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            list: Some(list.clone()),
+            ..Default::default()
+        });
+        let mut rendering = styled_engines();
+        rendering.initial.layout =
+            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        let mut page = context
+            .assemble_page(constraints(), None, None, rendering)
+            .unwrap();
+        for (style, start, expected) in [
+            ("lower-alpha", 27, "aa. "),
+            ("upper-latin", 27, "AA. "),
+            ("upper-roman", 49, "XLIX. "),
+            ("lower-roman", 4000, "4000. "),
+            ("decimal-leading-zero", 4, "04. "),
+            ("hiragana", 2, "い、"),
+            ("circle", 7, "◦ "),
+        ] {
+            list.generated.lock().unwrap().clear();
+            page.ParseDocumentSource(&format!(
+                r#"<!doctype html><ol start="{start}" style="list-style-type:{style}"><li>item</li></ol>"#
+            )).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let texts = list.generated.lock().unwrap();
+            assert!(
+                texts.iter().any(|text| text == expected),
+                "{style} {texts:?}"
+            );
+        }
     });
 }

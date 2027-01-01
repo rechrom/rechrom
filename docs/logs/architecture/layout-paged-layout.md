@@ -49,9 +49,10 @@ used for the stitched document.
 The default sheet has zero margins. [Named pages](layout-named-pages.md),
 [author margins](layout-page-margins.md) and [CSS page boxes](layout-page-boxes.md)
 can change the area on each page. [Generated margin boxes](layout-margin-boxes.md)
-follow the border box in the page container. A total-page counter pass,
-paper fitting, print dialog and PDF writer remain open. The single pass lets
-positioning append pages to the builder directly. Both engines implement
+follow the border box in the page container. Positioning can append
+pages to the builder. The [counter pass](layout-page-counters.md) uses
+that final sequence and retains the positioned page areas. Paper fitting,
+print dialog and PDF writer remain open. Both engines implement
 Measure and Layout. A fixed viewport enters Layout directly, so the tests
 do not claim a separate intrinsic width measurement of the printed root.
 

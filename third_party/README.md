@@ -187,9 +187,12 @@ The existing BSD, LGPL and Apple license texts remain applicable.
 ## Print page selectors and geometry
 
 The page cascade in `crates/style/resolve/resolver`, viewport unit
-conversion in `crates/style/resolve/style_builder`, margin box geometry in
-`crates/layout/paged` and generated page text in
-`crates/layout/inline/inline_layout` follow Chromium revision
+conversion and list styles in `crates/style/resolve/style_builder`,
+marker attachment in `crates/dom/dom`, page geometry and
+counter scopes in `crates/layout/paged`, generated text in
+`crates/layout/inline/inline_layout` and `crates/layout/layout_base`, and
+predefined counter representations in `crates/layout/layout_style` and
+`crates/layout/list_markers` follow Chromium revision
 `6c1d401fcca5e1b0030563a90c2f2bba168e0c15`.
 `NOTICE.chromium-page-styles` records the individual sources and notices.
 `NOTICE.chromium-root-scrollbars` covers the shared LayoutView and

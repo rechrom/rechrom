@@ -9,6 +9,7 @@ use std::sync::atomic::Ordering::Relaxed;
 #[derive(Default)]
 struct Calls {
     creates: AtomicUsize,
+    counter_creates: AtomicUsize,
     measures: AtomicUsize,
     layouts: AtomicUsize,
     continuations: AtomicUsize,
@@ -60,6 +61,9 @@ impl ILayoutObjectFactory for InlineProbe<InlineLayoutEngine> {
         style: &ComputedStyle,
     ) -> *mut LayoutObject {
         self.calls.creates.fetch_add(1, Relaxed);
+        if creation.counter.is_some() {
+            self.calls.counter_creates.fetch_add(1, Relaxed);
+        }
         self.inner.Create(creation, style)
     }
 }
@@ -603,7 +607,8 @@ fn page_headers_measure_and_lay_out_through_the_selected_inline_layers() {
                 r#"<!doctype html><style>body{margin:0}
                 @page{margin:20px;font:12px/16px sans-serif;
                     @top-left{content:"M"}
-                    @top-right{content:"MMMM"}}
+                    @top-right{content:"MMMM"}
+                    @bottom-center{content:counter(page) "/" counter(pages)}}
                 </style><div style="height:8px"></div>"#,
             )
             .unwrap();
@@ -618,8 +623,12 @@ fn page_headers_measure_and_lay_out_through_the_selected_inline_layers() {
             let initial = used();
             assert!(initial.into_iter().all(|n| n > 0), "{initial:?}");
             assert_eq!(calls.creates.load(Relaxed) > 0, level == Level::Inline);
+            assert_eq!(
+                calls.counter_creates.load(Relaxed) > 0,
+                level == Level::Inline
+            );
             let rects = super::paged::margin_rects(&page);
-            assert_eq!(rects[0].len(), 2);
+            assert_eq!(rects[0].len(), 3);
             let width = rects[0][0][2];
             if let Some(ordinary) = baseline {
                 // Extra intrinsic width changes how M and MMMM split the edge.

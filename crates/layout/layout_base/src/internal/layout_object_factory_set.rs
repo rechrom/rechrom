@@ -28,6 +28,14 @@ pub struct FirstLetterText {
     pub remaining: bool,
 }
 
+/// core/style/content_data.cc:116-126. A generated counter has a
+/// content owner and a document view, including in detached page boxes.
+#[derive(Clone, Copy)]
+pub struct CounterCreation<'a> {
+    pub content: &'a layout_style::style::content_data::CounterContentData,
+    pub view: &'a super::layout_view::LayoutView,
+}
+
 /// What `LayoutTreeBuilderForElement::CreateLayoutObject` /
 /// `LayoutTreeBuilderForText::CreateLayoutObject`
 /// (core/dom/layout_tree_builder.cc) hand to `Element::CreateLayoutObject` /
@@ -50,6 +58,7 @@ pub struct LayoutObjectCreation<'a> {
     /// `Text::data()` (or the generated string) for a LayoutText.
     pub text: &'a foundation::String,
     pub first_letter: Option<FirstLetterText>,
+    pub counter: Option<CounterCreation<'a>>,
     /// The LayoutObject the new one attaches under (LayoutTreeBuilder's
     /// parent); null for the LayoutView.
     pub parent: *const LayoutObject,

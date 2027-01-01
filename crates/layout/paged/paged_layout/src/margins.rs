@@ -4,9 +4,10 @@
 //
 // Source: Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 // third_party/blink/renderer/core/layout/page_container_layout_algorithm.cc:
-// 58-96,311-533,781-908 and core/style/content_data.cc:102-107.
+// 58-96,311-533,781-908 and core/style/content_data.cc:102-123.
+use crate::counters::PageCounters;
 use crate::margin_sizes::EdgeSizes;
-use foundation::{LayoutUnit, Length, PhysicalRect};
+use foundation::{DynamicTo, LayoutUnit, Length, PhysicalRect, String};
 use layout_base::{
     box_fragment_builder::BoxFragmentBuilder,
     internal::{
@@ -14,10 +15,11 @@ use layout_base::{
         constraint_space::{AutoSizeBehavior, DecorationPercentageResolutionType},
         constraint_space_builder::ConstraintSpaceBuilder,
         layout_input::NodeKind,
-        layout_object_factory_set::LayoutObjectCreation,
+        layout_object_factory_set::{CounterCreation, LayoutObjectCreation},
         layout_view::LayoutView,
         length_utils::{ComputePhysicalMarginsForSize, ResolveAutoMargins},
     },
+    layout_counter::LayoutCounter,
     layout_result::EStatus,
 };
 use layout_geometry::geometry::{
@@ -26,7 +28,7 @@ use layout_geometry::geometry::{
 };
 use layout_style::style::{
     computed_style::ComputedStyle,
-    content_data::TextContentData,
+    content_data::{CounterContentData, TextContentData},
     page_style::{PageMarginSlot, PageMarginsStyle},
 };
 use std::ptr::{null, null_mut};
@@ -38,6 +40,7 @@ pub(super) fn LayoutMarginBoxes(
     view: *mut LayoutView,
     margins: PhysicalBoxStrut,
     styles: &PageMarginsStyle,
+    counters: &mut PageCounters,
 ) {
     use PageMarginSlot::*;
     let converter =
@@ -56,6 +59,7 @@ pub(super) fn LayoutMarginBoxes(
         page,
         view,
         styles,
+        counters,
         converter,
     };
     boxes.Corner(
@@ -112,35 +116,53 @@ struct MarginBoxes<'a> {
     page: &'a mut BoxFragmentBuilder,
     view: *mut LayoutView,
     styles: &'a PageMarginsStyle,
+    counters: &'a mut PageCounters,
     converter: WritingModeConverter,
 }
 
 impl MarginBoxes<'_> {
     // 471-533. Anonymous children must use the active inline factory and
     // the owning box's pseudo style, with no invented DOM text node.
-    fn CreateNode(&self, slot: PageMarginSlot) -> Option<BlockNode> {
+    fn CreateNode(&mut self, slot: PageMarginSlot) -> Option<BlockNode> {
         let style = self.styles.Get(slot)?;
         let mut content = style.GetContentData();
         let mut owner = None;
         while let Some(pointer) = content {
             let item = unsafe { &*pointer };
             content = item.Next();
-            if item.IsAlt() || item.IsNone() || !item.IsText() {
+            if item.IsAlt() || item.IsNone() {
                 continue;
             }
-            let text = unsafe { &*pointer.cast::<TextContentData>() }.GetText();
+            if !item.IsText() && !item.IsCounter() {
+                continue;
+            }
             let block = *owner.get_or_insert_with(|| {
                 unsafe { &mut *self.view }.CreateAnonymousPageLayoutObject(style)
             });
             let parent = unsafe { &*block };
             let style = parent.StyleRef();
             let objects = unsafe { &*parent.FactorySet() };
+            let empty;
+            let (text, counter) = if item.IsText() {
+                (
+                    unsafe { &*pointer.cast::<TextContentData>() }.GetText(),
+                    None,
+                )
+            } else {
+                empty = String::from("");
+                let counter = CounterCreation {
+                    content: unsafe { &*pointer.cast::<CounterContentData>() },
+                    view: unsafe { &*self.view },
+                };
+                (&empty, Some(counter))
+            };
             let creation = LayoutObjectCreation {
                 node: None,
                 kind: NodeKind::kText,
                 style_generated: true,
                 text,
                 first_letter: None,
+                counter,
                 parent: block.cast(),
             };
             let child = objects.Inline().Create(&creation, style);
@@ -150,6 +172,17 @@ impl MarginBoxes<'_> {
             object.SetPseudoElementStyle(parent);
             if parent.IsChildAllowed(child, style) {
                 unsafe { &mut *block }.AddChild(child, null_mut());
+                if counter.is_some() {
+                    let object = DynamicTo::<LayoutCounter>(child) as *mut LayoutCounter;
+                    let counter = unsafe { object.as_mut() }
+                        .expect("counter creation requires a LayoutCounter");
+                    let values = self.counters.GetCounterValues(
+                        counter.Identifier(),
+                        self.page.Style(),
+                        style,
+                    );
+                    counter.UpdateCounter(values);
+                }
             } else {
                 object.Destroy();
             }
