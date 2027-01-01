@@ -521,7 +521,32 @@ impl LayoutSVGShape {
         Some(shape)
     }
 
-    fn UpdateShapeFromElement(&mut self) {
+    // LayoutSVGRect::CalculateGeometryDependsOnViewport (layout_svg_rect.cc:
+    // 46-50), LayoutSVGEllipse (layout_svg_ellipse.cc:77-87), LayoutSVGPath
+    // (layout_svg_path.cc:107-111, svg_line_element.cc:81-85).
+    fn CalculateGeometryDependsOnViewport(&self) -> bool {
+        let Some(node) = self.GetNode() else { return false };
+        let style = self.StyleRef();
+        match node.LocalName() {
+            "rect" => {
+                style.Width().HasPercent() || style.Height().HasPercent()
+                    || style.X().HasPercent() || style.Y().HasPercent()
+                    || style.Rx().HasPercent() || style.Ry().HasPercent()
+            }
+            "circle" => style.Cx().HasPercent() || style.Cy().HasPercent() || style.R().HasPercent(),
+            "ellipse" => {
+                style.Cx().HasPercent() || style.Cy().HasPercent()
+                    || style.Rx().HasPercent() || style.Ry().HasPercent()
+            }
+            "line" => ["x1", "y1", "x2", "y2"].iter().any(|name| {
+                use layout_base::internal::layout_input::SVGViewportLengthValue;
+                matches!(node.SVGViewportLength(name), Some(SVGViewportLengthValue::kPercentage(_)))
+            }),
+            _ => false,
+        }
+    }
+
+    fn UpdateShapeFromElement(&mut self) -> bool {
         // LayoutSVGRect / LayoutSVGEllipse read the ComputedStyle geometry;
         // LayoutSVGPath (path, line, polyline, polygon) reads the
         // SVGGeometryElement's path data from GetNode().
@@ -530,23 +555,36 @@ impl LayoutSVGShape {
             self.BasicShapeFromStyle(tag).or_else(|| node.SVGShapeData())
         });
         if shape.as_ref() == self.shape.as_deref() {
-            return;
+            return false;
         }
-        let Some(shape) = shape.as_ref() else {
-            self.path = None;
-            self.shape = None;
-            return;
-        };
-        let path = self.RequireSvgLayout().CreateShapePath(shape);
-        self.stroke_path_cache.get_mut().take();
-        self.path = Some(path);
-        self.shape = Some(Arc::new(shape.clone()));
+        let old_bounds = self.ObjectBoundingBox();
+        self.path = shape.as_ref().map(|shape| self.RequireSvgLayout().CreateShapePath(shape));
+        self.shape = shape.map(Arc::new);
+        self.ObjectBoundingBox() != old_bounds
     }
 
-    // cpp: layoutng_svg/layout_svg_shape.cc:12-19
-    pub fn UpdateSVGLayout(&mut self, _info: &SVGLayoutInfo) -> SVGLayoutResult {
+    // LayoutSVGShape::UpdateSVGLayout / UpdateAfterSVGLayout
+    // (core/layout/svg/layout_svg_shape.cc:354-435). The anonymous NG box
+    // stays zero-sized when the SVG geometry changes. Its cached drawing
+    // must still be invalidated when the bounding box or relative lengths
+    // depend on the new viewport.
+    pub fn UpdateSVGLayout(&mut self, info: &SVGLayoutInfo) -> SVGLayoutResult {
         self.stroke_path_cache.get_mut().take();
-        self.UpdateShapeFromElement();
+        let geometry_depends_on_viewport = self.CalculateGeometryDependsOnViewport();
+        let stroke_depends_on_viewport = self.StyleRef().StrokeWidth().length().HasPercent();
+        let bbox_changed = self.UpdateShapeFromElement();
+        if bbox_changed && self.EverHadLayout() {
+            crate::svg_resources::InvalidateEffects(self);
+            crate::svg_resources::InvalidatePaints(self);
+        }
+        if bbox_changed
+            || (info.viewport_changed && (geometry_depends_on_viewport || stroke_depends_on_viewport))
+        {
+            self.SetShouldDoFullPaintInvalidation();
+        }
+        let transform_depends_on_viewport = crate::svg_viewport::UpdateTransformForReferenceBox(
+            self, info.viewport_changed, bbox_changed,
+        );
         self.UpdateMarkerPositions();
         let style = self.StyleRef();
         let mut builder = ConstraintSpaceBuilder::new_without_parent_space(
@@ -565,7 +603,10 @@ impl LayoutSVGShape {
             std::ptr::null(),
         );
         self.UpdateMarkerBounds();
-        SVGLayoutResult::new(true, true)
+        SVGLayoutResult::new(
+            true,
+            geometry_depends_on_viewport || stroke_depends_on_viewport || transform_depends_on_viewport,
+        )
     }
 }
 

@@ -187,3 +187,32 @@ fn gradients_refresh_when_resource_stops_change() {
         assert!(fill.stops[0].color.green > 0.0);
     });
 }
+
+#[test]
+fn bounding_box_gradient_tracks_resized_client_without_a_stop_change() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let mut page = fixture();
+        // The two stops coincide at 70% of x2 (50% of the client width).
+        // A pixel at x=7 changes sides when the boundary moves from 3.5
+        // to 14 and back, even though the gradient definition is unchanged.
+        let before = pixel(&page, 7, 5);
+        assert!(before[2] > before[0]);
+        for width in ["40", "10"] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page, "shape"),
+                name: "width".into(),
+                value: width.into(),
+                ..Default::default()
+            })
+            .unwrap();
+            let sample = pixel(&page, 7, 5);
+            if width == "40" {
+                assert!(sample[0] > sample[2], "{sample:?}");
+            } else {
+                assert_eq!(sample, before);
+            }
+        }
+    });
+}

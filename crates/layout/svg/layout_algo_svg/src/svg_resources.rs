@@ -100,6 +100,16 @@ pub(crate) struct SvgObjectBounds {
     pub valid: bool,
     pub decorated: gfx::RectF,
 }
+impl SvgObjectBounds {
+    /// SVGContentContainer::UpdateBoundingBoxes compares the two rectangles
+    /// after updating validity (svg_content_container.cc:200-224).
+    pub(crate) fn Update(&mut self, new: Self) -> bool {
+        let changed = self.bounds != new.bounds || self.decorated != new.decorated;
+        *self = new;
+        changed
+    }
+}
+
 fn ContainerObjectBounds(object: &LayoutObject) -> SvgObjectBounds {
     if object.IsSVGRoot() {
         return unsafe {
@@ -1067,6 +1077,46 @@ fn ForEachStyleReference(
             mask.ResourceScope(),
             ResourceClientKind::ImageObserver,
         );
+    }
+}
+
+/// SVGResourceInvalidator::InvalidateEffects (svg_resources.cc:454-464).
+/// Filter data is cached on the referenced filter under the element client.
+pub(crate) fn InvalidateEffects(object: &mut LayoutObject) {
+    if object.StyleRef().HasFilter() {
+        if let Some(key) = SVGResourceClientKey::ForElement(object) {
+            use layout_style::style::filter_operation::{OperationType, ReferenceFilterOperation};
+            for operation in object.StyleRef().Filter().Operations() {
+                let operation = unsafe { &*operation.Get() };
+                if operation.GetType() == OperationType::kReference {
+                    let reference = unsafe { &*(operation as *const _ as *const ReferenceFilterOperation) };
+                    if let Some(filter) = GetFilter(object, reference) {
+                        filter.RemoveClientFromCache(key);
+                    }
+                }
+            }
+        }
+        object.SetNeedsPaintPropertyUpdate();
+    }
+    if object.StyleRef().HasClipPath() || object.StyleRef().HasMask() {
+        object.SetShouldDoFullPaintInvalidation();
+        object.SetNeedsPaintPropertyUpdate();
+    }
+}
+
+/// SVGResourceInvalidator::InvalidatePaints (svg_resources.cc:466-486).
+/// A changed reference box invalidates both paint servers independently.
+pub(crate) fn InvalidatePaints(object: &mut LayoutObject) {
+    let Some(key) = SVGResourceClientKey::ForElement(object) else { return };
+    let mut invalidated = false;
+    for slot in [SvgPaintSlot::kFill, SvgPaintSlot::kStroke] {
+        if let Some(server) = GetPaintServer(object, slot) {
+            server.RemoveClientFromCache(key);
+            invalidated = true;
+        }
+    }
+    if invalidated {
+        object.SetSubtreeShouldDoFullPaintInvalidation(foundation::PaintInvalidationReason::kSVGResource);
     }
 }
 

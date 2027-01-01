@@ -600,6 +600,86 @@ fn retained_overflow_mutation_refreshes_only_the_nested_clip_scope() {
 }
 
 #[test]
+fn svg_translation_reuses_clean_groups_but_scale_and_viewport_changes_relayout_them() {
+    test_thread::run(|| {
+        let mut heap = foundation::LayoutHeapScope::new();
+        heap.DeferCollection();
+        let mut page = fixture(
+            r#"<svg id="root" width="200" height="120">
+              <g id="moving"><g id="content"><rect id="box" width="10" height="5"/></g></g>
+              <g id="sibling"><rect id="relative" x="50%" y="60" width="20%" height="5"/></g>
+            </svg>"#,
+        );
+        let result = |page: &Page, name: &str| {
+            let object = native(page, name);
+            let group = foundation::DynamicTo::<layout::testing::LayoutBox>(object);
+            assert!(object.IsSVGTransformableContainer());
+            let group = unsafe { group.as_ref() }.expect("a resident SVG group");
+            assert_ne!(group.PhysicalFragmentCount(), 0);
+            let result = group.GetLayoutResult(0);
+            assert!(!result.is_null());
+            result
+        };
+        let content = result(&page, "content");
+        let sibling = result(&page, "sibling");
+        assert_draw(&page, "relative", rect(100., 60., 40., 5.), true);
+
+        // A translation changes the group's mapping but leaves the screen
+        // scale used by its children unchanged (transform_helper.h:74-94).
+        set_attribute(&mut page, "moving", "style", "transform:translate(3px,4px)");
+        assert_draw(&page, "box", rect(3., 4., 10., 5.), true);
+        assert_eq!(content, result(&page, "content"));
+        assert_eq!(sibling, result(&page, "sibling"));
+
+        set_attribute(&mut page, "moving", "style", "transform:scale(2)");
+        assert_draw(&page, "box", rect(0., 0., 20., 10.), true);
+        assert_ne!(content, result(&page, "content"));
+        assert_eq!(sibling, result(&page, "sibling"));
+
+        // The viewport dependency survives a layout that skipped the sibling.
+        set_attribute(&mut page, "root", "width", "240");
+        let registry = browser::CreateLayoutRegistry();
+        let _factories = LayoutObjectFactoryScope::new(&registry.objects);
+        let bounds = native(&page, "relative").ObjectBoundingBox();
+        assert_eq!((bounds.x(), bounds.width()), (120., 48.));
+        assert_draw(&page, "relative", rect(120., 60., 48., 5.), true);
+        assert_ne!(sibling, result(&page, "sibling"));
+    });
+}
+
+#[test]
+fn svg_group_tracks_its_own_view_box_transform_dependencies() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let mut page = fixture(
+            r#"<svg id="root" width="200" height="120">
+              <g id="percent" style="transform:translateX(50%)"/>
+              <g id="independent" style="translate:25% 0"/>
+              <g id="origin" style="transform-origin:50% 0;transform:scale(2)"/>
+              <g id="fixed" style="transform-origin:50% 0;transform:translateX(10px)"/>
+            </svg>"#,
+        );
+        let check = |page: &Page, width: f64| {
+            let registry = browser::CreateLayoutRegistry();
+            let _factories = LayoutObjectFactoryScope::new(&registry.objects);
+            for (name, x, dependent) in [
+                ("percent", 0.5 * width, true),
+                ("independent", 0.25 * width, true),
+                ("origin", -0.5 * width, true),
+                ("fixed", 10., false),
+            ] {
+                let group = native(page, name);
+                assert_eq!(group.HasViewportDependence(), dependent, "{name}");
+                assert_eq!(group.LocalToSVGParentTransform().E(), x, "{name}");
+            }
+        };
+        check(&page, 200.);
+        set_attribute(&mut page, "root", "width", "240");
+        check(&page, 240.);
+    });
+}
+
+#[test]
 fn retained_css_transforms_update_svg_group_and_nested_viewport_geometry() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();

@@ -112,6 +112,45 @@ pub(crate) fn ViewBoxTransform(
     transform
 }
 
+/// TransformHelper::DependsOnReferenceBox (core/layout/svg/transform_helper.cc:
+/// 32-39,64-78). Translations ignore the origin but may depend on box size.
+fn DependsOnReferenceBox(object: &LayoutObject) -> bool {
+    use foundation::{transform_operations::BoxSizeDependency, TransformOperation};
+
+    let style = object.StyleRef();
+    let origin = style.GetTransformOrigin();
+    let fixed_origin = style.TransformBox() == ETransformBox::kViewBox
+        && origin.X().IsFixed() && origin.Y().IsFixed();
+    (!fixed_origin
+        && style.RequireTransformOrigin(
+            ApplyTransformOrigin::kIncludeTransformOrigin,
+            ApplyMotionPath::kExcludeMotionPath,
+        ))
+        || style.Transform().BoxSizeDependencies(0) != BoxSizeDependency::kDependsNone
+        || unsafe { style.Translate().as_ref() }
+            .is_some_and(|op| op.BoxSizeDependencies() != BoxSizeDependency::kDependsNone)
+        || style.HasOffset()
+}
+
+/// LayoutSVGModelObject::CheckForImplicitTransformChange
+/// (layout_svg_model_object.cc:125-141). Keep the viewport dependency for
+/// the next layout even when this pass did not change the reference box.
+pub(crate) fn UpdateTransformForReferenceBox(
+    object: &mut LayoutObject,
+    viewport_changed: bool,
+    bounds_changed: bool,
+) -> bool {
+    if !DependsOnReferenceBox(object) {
+        return false;
+    }
+    let view_box = object.StyleRef().TransformBox() == ETransformBox::kViewBox;
+    let changed = if view_box { viewport_changed } else { bounds_changed };
+    if changed {
+        object.SetNeedsPaintPropertyUpdate();
+    }
+    view_box
+}
+
 // cpp: transform_helper.cc:93-117. The reference box is zoomed before
 // applying transform operations, for both layout and CSSOM.
 pub(crate) fn ComputeReferenceBox(object: &LayoutObject) -> gfx::RectF {
