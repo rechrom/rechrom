@@ -39,14 +39,6 @@ impl ILayoutObjectFactory for InlineLayoutEngine {
             return MakeGarbageCollected(LayoutCounter::new(counter)).cast();
         }
         match creation.kind {
-            // core/style/content_data.cc:102-107, layout/list/list_marker.cc:327-332.
-            // Page content and marker fragments own their generated text.
-            NodeKind::kText if creation.style_generated
-                && (style.IsPageMarginBox()
-                    || unsafe { creation.parent.as_ref() }.is_some_and(|p| p.IsListMarker())) =>
-            {
-                LayoutTextFragment::Create(None, creation.text, 0, creation.text.length() as i32).cast()
-            }
             NodeKind::kText => {
                 // FirstLetterPseudoElement::AttachFirstLetterTextLayoutObjects
                 // (first_letter_pseudo_element.cc:477-520), LayoutTextFragment::
@@ -63,6 +55,14 @@ impl ILayoutObjectFactory for InlineLayoutEngine {
                     fragment.SetFirstLetterPseudoElement(Some(part.pseudo));
                     fragment.SetIsRemainingTextLayoutObject(part.remaining);
                     return MakeGarbageCollected(fragment).cast();
+                }
+                // TextContentData::CreateLayoutObject (core/style/content_data.cc:102-107).
+                // Generated strings have no DOM Text node. The anonymous fragment
+                // keeps the original for text-transform and subsequent restyles.
+                if creation.style_generated {
+                    return LayoutTextFragment::Create(
+                        None, creation.text, 0, creation.text.length() as i32,
+                    ).cast();
                 }
                 MakeGarbageCollected(LayoutText::new(creation.node, creation.text.clone())).cast()
             }

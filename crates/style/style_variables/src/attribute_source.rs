@@ -43,14 +43,13 @@ impl PersistentAttributeSource<'_> {
         } else {
             local_name.Utf8()
         };
+        // style_cascade.cc:2441-2445, css_attr_type.cc:81-86. attr() reads
+        // the DOMString itself. The WTF char* constructor would interpret
+        // the bytes of the UTF-8 projection as Latin-1.
         self.document
             .Node(self.ultimate_originating_element)
-            .Attributes()
-            .iter()
-            .find(|attribute| attribute.namespace_uri.is_empty() && attribute.local_name == name)
-            .map_or_else(String::default, |attribute| {
-                String::from(attribute.value.as_str())
-            })
+            .AttributeValueUTF16Slice(&name)
+            .map_or_else(String::default, String::from_utf16)
     }
 }
 
@@ -186,6 +185,25 @@ mod tests {
                 .GetUnitType(),
             UnitType::kEms
         );
+    }
+    #[test]
+    fn raw_string_attributes_keep_dom_code_units() {
+        let label = "阳光学院 Straße 🌿";
+        let mut source = Source::new(&[("data-label", label)]);
+        let data = substitute("attr(data-label)", &source, false).unwrap();
+        assert_eq!(data.tokens[0].token.Value().ToString().Utf8(), label);
+
+        let units = [0xd800, 0x61, 0xdc00];
+        source.owner.GetDocumentMut().SetAttributeUTF16(
+            source.index,
+            DOMAttribute {
+                local_name: "data-label".into(),
+                ..Default::default()
+            },
+            &units,
+        );
+        let value = source.reader().GetAttribute(&AtomicString::from_str("data-label"));
+        assert_eq!(value.Span16(), Some(units.as_slice()));
     }
     #[test]
     fn null_empty_and_explicit_type_have_distinct_fallbacks() {
