@@ -4,10 +4,7 @@ mod subgrid;
 
 use super::optional::{enable_grid_lanes, host_page};
 use super::*;
-use layout::registry::{
-    GridItems, GridLanesLayoutEngine, GridLanesSizingSubtreeRequest,
-    GridLanesSubgriddedItemsRequest, IGridLanesLayoutEngine,
-};
+use layout::registry::{GridLanesLayoutEngine, IGridLanesLayoutEngine};
 use layout_style::style::{
     flow_tolerance::FlowTolerance,
     grid_lanes_direction::{GridLanesDirection, GridLanesOrientation},
@@ -24,16 +21,6 @@ impl IGridLanesLayoutEngine for PackageProbe<GridLanesLayoutEngine, GridLanesLay
         self.reads.fetch_add(1, Ordering::Relaxed);
         self.algorithm
             .AdjustAnchorContainingBlock(object, data, padding, query)
-    }
-
-    fn BuildSizingSubtree(&self, request: *const GridLanesSizingSubtreeRequest) {
-        self.algorithm.BuildSizingSubtree(request)
-    }
-    fn ConstructSubgriddedItems(
-        &self,
-        request: *const GridLanesSubgriddedItemsRequest,
-    ) -> *mut GridItems {
-        self.algorithm.ConstructSubgriddedItems(request)
     }
 }
 

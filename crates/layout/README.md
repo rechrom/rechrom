@@ -500,11 +500,13 @@ old `layoutng_*` source-package names at the repository boundary.
   `layout_input.rs` retains only the input schema and owner-module loader.
   `grid_layout` owns the grid tree, subtree cursors, two-dimensional
   placement and gap aggregation. The [grid_tracks](grid_tracks/src/lib.rs)
-  package owns line resolution, item and group data, contribution rules,
+  package owns line resolution, item data, contribution rules,
   track sizes, expanded line positions and baseline storage.
-  Both Grid and Grid Lanes use it. The Grid Lanes
-  registry forwards opaque request and item pointers. Only the algorithms
-  interpret them. Constraint-space reuse checks pointer identity first and
+  Both Grid and Grid Lanes use it. Grid Lanes owns its
+  [groups and virtual items](grid_lanes_layout/src/groups.rs) for the
+  duration of track sizing. Grid exposes projected descendants through
+  `IGridLayoutEngine::VisitSubgridItems` and keeps the sizing tree private.
+  Constraint-space reuse checks pointer identity first and
   delegates structural equality to the producer for distinct subtrees.
   Table constraint-space rows, sections, cells, and reuse admission are owned by
   `layout_base/src/internal/table_constraint_space_data/layout_algo_table_table_constraint_space_data.rs`; row-cell and
@@ -1112,7 +1114,7 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `algorithms.table` | `ITableLayoutEngine` | Table objects, layout and measurement, row and section dispatch, borders, caption sizing and cell finalization |
 | `algorithms.replaced` | `IReplacedLayoutEngine` | Replaced layout, measurement and natural dimensions |
 | `algorithms.mathml`, `objects.mathml` | `IMathMLLayoutEngine` | MathML blocks, intrinsic widths, layout and math metrics |
-| `algorithms.grid_lanes`, `objects.grid_lanes` | `IGridLanesLayoutEngine` | Grid Lanes blocks, intrinsic widths, layout and recursive subgrid operations |
+| `algorithms.grid_lanes`, `objects.grid_lanes` | `IGridLanesLayoutEngine` | Grid Lanes blocks, intrinsic widths, layout and anchor containing blocks |
 | `algorithms.repeater` | `IFragmentRepeaterEngine` | Repeated table sections and fixed-position roots |
 | `algorithms.paged` | `IPagedLayoutEngine` | Fixed page sequence and extra pages for positioning |
 | `objects.forms` | `IFormLayoutEngine` | Text control construction, editor operations and intrinsic control sizes |
@@ -1244,6 +1246,16 @@ The default implementation of this hook reports an unsupported
 operation. A custom engine can delegate
 to `GridLayoutEngine`. Hosts with only Grid Lanes can still lay out
 ordinary block items and implicit tracks.
+
+When Grid contains a Grid Lanes child, the child sizes its own tracks.
+A `subgrid` declaration on that child uses implicit tracks. For example,
+two parent columns of 36px and 52px with a 4px gap give the child a
+92px area. Its two automatically placed items stack in one 92px column.
+
+Hosts upgrading an `IGridLanesLayoutEngine` implementation can delete
+`BuildSizingSubtree`, `ConstructSubgriddedItems` and their imports of
+`GridLanesSizingSubtreeRequest`, `GridLanesSubgriddedItemsRequest` and
+`GridItems` from `layout::registry`. Grid now handles recursion internally.
 
 For visible gap rules, [Grid Lanes](grid_lanes_layout/src/gaps.rs) uses
 the same [track centers](grid_tracks/src/gaps.rs) as Grid. On the

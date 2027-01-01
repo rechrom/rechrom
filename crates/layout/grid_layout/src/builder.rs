@@ -1,6 +1,5 @@
 use crate::geometry::{GridLayoutData, GridLayoutSubtree, GridLayoutTree};
 use crate::{
-    lanes::{GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest},
     algorithm::GridLayoutAlgorithm,
     sizing::*,
     lines::GridLineResolver,
@@ -11,19 +10,17 @@ use crate::{
     },
     track_sizing::SizingConstraint,
 };
-use foundation::{HeapVector, MakeGarbageCollected, Member, UnsupportedLayout};
+use foundation::{HeapVector, MakeGarbageCollected, Member};
 use crate::items::{GridItemData, GridItems};
 use layout_base::internal::{
     layout_algorithm::LayoutAlgorithmParams,
     layout_box::LayoutBox,
-    layout_pass_scope::LayoutPassScope,
 };
 use layout_style::style::grid_enums::GridTrackSizingDirection::{self, *};
 
-// cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:18-43
-// The source templates these builders on the algorithm for Grid and Grid
-// Lanes. Only GridLayoutAlgorithm is translated, so they take it concretely.
-
+// Blink grid/grid_item.cc:189-209. Only a Grid box can be a subgrid.
+// Grid Lanes can supply the parent axis through the root constraint space.
+// All subsequent placement and recursive sizing in this tree belong to Grid.
 // cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:47-108
 pub fn AppendSubgriddedItems(node: &GridNode, items: &mut GridItems) {
     let root = node.Style();
@@ -37,37 +34,20 @@ pub fn AppendSubgriddedItems(node: &GridNode, items: &mut GridItems) {
         {
             continue;
         }
+        debug_assert!(item.node.IsGrid());
         let mut invalidate = false;
-        let sub = if item.node.IsGridLanes() {
-            let engine = unsafe { LayoutPassScope::Algorithms().as_ref() }
-                .and_then(|set| set.grid_lanes.as_deref())
-                .unwrap_or_else(|| {
-                    std::panic::panic_any(UnsupportedLayout::new("Grid-lanes subgrid requires the grid-lanes package"))
-                });
-            let request = GridLanesSubgriddedItemsRequest {
-                node: &item.node,
-                root_grid_style: root,
-                subgrid_style: item.node.Style(),
-                consider_columns: item.must_consider_grid_items_for_column_sizing,
-                must_invalidate_placement_cache: &mut invalidate,
-                parent_is_auto_placed: item.is_auto_placed,
-            };
-            // Both ends use Grid's concrete types. The registry only forwards pointers.
-            engine.ConstructSubgriddedItems((&request as *const GridLanesSubgriddedItemsRequest).cast()).cast::<GridItems>()
-        } else {
-            let grid = GridNode::new(item.node.GetLayoutBox());
-            grid.ConstructGridItemsWithStyles(
-                grid.CachedLineResolver(),
-                root,
-                grid.Style(),
-                item.must_consider_grid_items_for_column_sizing,
-                item.must_consider_grid_items_for_row_sizing,
-                &mut invalidate,
-                item.is_auto_placed,
-                None,
-                None,
-            )
-        };
+        let grid = GridNode::new(item.node.GetLayoutBox());
+        let sub = grid.ConstructGridItemsWithStyles(
+            grid.CachedLineResolver(),
+            root,
+            grid.Style(),
+            item.must_consider_grid_items_for_column_sizing,
+            item.must_consider_grid_items_for_row_sizing,
+            &mut invalidate,
+            item.is_auto_placed,
+            None,
+            None,
+        );
         debug_assert!(
             !invalidate,
             "cached line resolver must produce the same placement"
@@ -92,94 +72,63 @@ pub fn AppendSubgriddedItems(node: &GridNode, items: &mut GridItems) {
 }
 
 // cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:111-280
-pub fn BuildGridSizingSubtree(
+fn BuildGridSizingSubtree(
     algorithm: &GridLayoutAlgorithm,
     resolver: &GridLineResolver,
     tree: &mut GridSizingTree,
     oof: Option<&mut HeapVector<Member<LayoutBox>>>,
     subgrid: &SubgriddedItemData,
-    _parent: Option<&GridLineResolver>,
-    constraint: SizingConstraint,
     mut invalidate: bool,
     ignore_children: bool,
-    intrinsic: bool,
 ) {
     let node = algorithm.Node();
     let style = node.Style();
     tree.AddToPreorderTraversal(node);
     let space = algorithm.GetConstraintSpace();
     let mode = space.GetWritingMode();
-    let mut items = MakeGarbageCollected(GridItems::default());
-    let layout = MakeGarbageCollected(GridLayoutData::default());
     let mut nested = false;
-    if !ignore_children {
-        items = node.ConstructGridItems(
+    let items = if ignore_children {
+        MakeGarbageCollected(GridItems::default())
+    } else {
+        node.ConstructGridItems(
             resolver,
             &mut invalidate,
             subgrid.IsPresent() && subgrid.is_auto_placed,
             oof,
             Some(&mut nested),
-        );
-    }
+        )
+    };
+    let layout = MakeGarbageCollected(GridLayoutData::default());
     let area = SubgriddedAreaInParent(subgrid);
-    let columns = area.columns.IsIndefinite();
-    let rows = area.rows.IsIndefinite();
-    let mut virtual_items = std::ptr::null_mut();
-    if columns {
-        algorithm.BuildSizingCollection(
-            kForColumns,
-            resolver,
-            unsafe { &mut *items },
-            unsafe { &mut *layout },
-            constraint,
-            intrinsic,
-            &mut virtual_items,
-        );
-    }
-    if rows {
-        algorithm.BuildSizingCollection(
-            kForRows,
-            resolver,
-            unsafe { &mut *items },
-            unsafe { &mut *layout },
-            constraint,
-            intrinsic,
-            &mut virtual_items,
-        );
-    }
+    // Both axes exist in Grid. Only standalone axes get a sizing collection,
+    // first for the direct items and again after projecting descendants.
+    let build_collections = |items: &mut GridItems, layout: &mut GridLayoutData| {
+        for direction in [kForColumns, kForRows] {
+            if area.Span(direction).IsIndefinite() {
+                algorithm.BuildSizingCollection(direction, resolver, items, layout);
+            }
+        }
+    };
+    unsafe { build_collections(&mut *items, &mut *layout) };
     if !nested {
-        tree.SetSizingNodeData(node, items, layout, virtual_items);
+        tree.SetSizingNodeData(node, items, layout);
         return;
     }
-    let grid_columns = style.HasGridTrackAxis(kForColumns);
-    let grid_rows = style.HasGridTrackAxis(kForRows);
-    if grid_columns {
+    for direction in [kForColumns, kForRows] {
         InitializeTrackCollection(
             subgrid,
             style,
             space,
             algorithm.BorderScrollbarPadding(),
             algorithm.GetGridAvailableSize(),
-            kForColumns,
+            direction,
             unsafe { &mut *layout },
         );
     }
-    if grid_rows {
-        InitializeTrackCollection(
-            subgrid,
-            style,
-            space,
-            algorithm.BorderScrollbarPadding(),
-            algorithm.GetGridAvailableSize(),
-            kForRows,
-            unsafe { &mut *layout },
-        );
-    }
-    if columns && grid_columns {
-        unsafe { &mut *(*layout).SizingCollection(kForColumns) }.CacheDefiniteSetsGeometry();
-    }
-    if rows && grid_rows {
-        unsafe { &mut *(*layout).SizingCollection(kForRows) }.CacheDefiniteSetsGeometry();
+    for direction in [kForColumns, kForRows] {
+        if area.Span(direction).IsIndefinite() {
+            unsafe { &mut *(*layout).SizingCollection(direction) }.CacheDefiniteSetsGeometry();
+        }
     }
     let mut it = unsafe { &mut *items }.begin();
     let end = unsafe { &mut *items }.end();
@@ -190,79 +139,25 @@ pub fn BuildGridSizingSubtree(
         if !item.IsSubgrid() {
             continue;
         }
+        debug_assert!(item.node.IsGrid());
         node.ComputeSetIndicesForSubgrid(item, unsafe { &mut *layout });
         let data = SubgriddedItemData::new(item, layout, mode);
         let child_space = algorithm.CreateSubgridConstraintSpace(&data);
         let geometry =
             CalculateInitialFragmentGeometryForSubgrid(item, &child_space, &NoGridSizingSubtree());
-        let inherit = !(style.IsDisplayGridLanes() && item.is_auto_placed);
-        if item.node.IsGridLanes() {
-            let engine = unsafe { LayoutPassScope::Algorithms().as_ref() }
-                .and_then(|set| set.grid_lanes.as_deref())
-                .unwrap_or_else(|| {
-                    std::panic::panic_any(UnsupportedLayout::new("Grid-lanes subgrid requires the grid-lanes package"))
-                });
-            let child_area = SubgriddedAreaInParent(&data);
-            let request = GridLanesSizingSubtreeRequest {
-                node: &item.node,
-                fragment_geometry: &geometry,
-                space: &child_space,
-                subgrid_area: &child_area,
-                subgridded_item: &data,
-                parent_line_resolver: resolver,
-                can_inherit_line_names_from_parent: inherit,
-                sizing_tree: tree,
-                must_invalidate_placement_cache: invalidate,
-            };
-            engine.BuildSizingSubtree((&request as *const GridLanesSizingSubtreeRequest).cast());
-        } else {
-            assert!(item.node.IsGrid());
-            let params = LayoutAlgorithmParams::new(item.node.clone(), &geometry, &child_space);
-            let child = GridLayoutAlgorithm::new(&params);
-            let child_resolver = child.BuildGridLineResolver(
-                &SubgriddedAreaInParent(&data),
-                Some(resolver),
-                inherit,
-            );
-            BuildGridSizingSubtree(
-                &child,
-                &child_resolver,
-                tree,
-                None,
-                &data,
-                Some(resolver),
-                SizingConstraint::kLayout,
-                invalidate,
-                false,
-                false,
-            );
-        }
+        let params = LayoutAlgorithmParams::new(item.node.clone(), &geometry, &child_space);
+        let child = GridLayoutAlgorithm::new(&params);
+        let child_resolver = child.BuildGridLineResolver(
+            &SubgriddedAreaInParent(&data),
+            Some(resolver),
+            true,
+        );
+        BuildGridSizingSubtree(&child, &child_resolver, tree, None, &data, invalidate, false);
         item.ResetPlacementIndices();
     }
     AppendSubgriddedItems(node, unsafe { &mut *items });
-    if columns {
-        algorithm.BuildSizingCollection(
-            kForColumns,
-            resolver,
-            unsafe { &mut *items },
-            unsafe { &mut *layout },
-            constraint,
-            intrinsic,
-            &mut virtual_items,
-        );
-    }
-    if rows {
-        algorithm.BuildSizingCollection(
-            kForRows,
-            resolver,
-            unsafe { &mut *items },
-            unsafe { &mut *layout },
-            constraint,
-            intrinsic,
-            &mut virtual_items,
-        );
-    }
-    tree.SetSizingNodeData(node, items, layout, virtual_items);
+    unsafe { build_collections(&mut *items, &mut *layout) };
+    tree.SetSizingNodeData(node, items, layout);
 }
 
 // cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:283-299
@@ -270,8 +165,6 @@ pub fn BuildGridSizingTree(
     algorithm: &GridLayoutAlgorithm,
     resolver: &GridLineResolver,
     oof: Option<&mut HeapVector<Member<LayoutBox>>>,
-    constraint: SizingConstraint,
-    intrinsic: bool,
 ) -> GridSizingTree {
     debug_assert!(algorithm
         .GetConstraintSpace()
@@ -284,11 +177,8 @@ pub fn BuildGridSizingTree(
         &mut tree,
         oof,
         algorithm.ParentItem(),
-        None,
-        constraint,
         algorithm.ParentItem().IsPresent(),
         false,
-        intrinsic,
     );
     tree
 }
@@ -296,8 +186,6 @@ pub fn BuildGridSizingTree(
 pub fn BuildGridSizingTreeIgnoringChildren(
     algorithm: &GridLayoutAlgorithm,
     resolver: &GridLineResolver,
-    constraint: SizingConstraint,
-    intrinsic: bool,
 ) -> GridSizingTree {
     debug_assert!(algorithm
         .GetConstraintSpace()
@@ -310,11 +198,8 @@ pub fn BuildGridSizingTreeIgnoringChildren(
         &mut tree,
         None,
         algorithm.ParentItem(),
-        None,
-        constraint,
         algorithm.ParentItem().IsPresent(),
         true,
-        intrinsic,
     );
     tree
 }

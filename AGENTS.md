@@ -1004,6 +1004,10 @@ internal.
   The opt-in `grid_lanes_layout` engine sizes tracks on one axis and
   stacks children on the other. Group items by span and baseline group
   for sizing. Share measured contributions across candidate positions.
+  Keep these groups and virtual items local to the Grid Lanes sizing
+  pass. Only ordinary Grid boxes enter Grid's recursive sizing tree.
+  A Grid Lanes child of Grid resolves its own tracks, including implicit
+  tracks when the child declares `subgrid`.
   Resolve intrinsic repeat sizes before computing the final repeat count.
   Keep running positions local to each pass. Only ordinary automatic
   placement advances the cursor. Dense packing reuses the measured

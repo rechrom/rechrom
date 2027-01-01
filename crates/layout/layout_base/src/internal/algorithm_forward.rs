@@ -2,12 +2,6 @@
 // algorithm-owned classes. Uninhabited Rust types retain distinct pointer
 // identities while preventing this crate from constructing external objects.
 
-// cpp: layoutng/internal/layout_algorithm_set.h:26-31,45-46
-pub enum GridLanesSizingSubtreeRequest {}
-pub enum GridLanesSubgriddedItemsRequest {}
-// The Grid Lanes engine returns a grid_layout::items::GridItems pointer.
-pub enum GridItems {}
-
 pub use crate::offset_mapping::OffsetMapping;
 
 // cpp: layoutng/internal/inline_item_result.h:31

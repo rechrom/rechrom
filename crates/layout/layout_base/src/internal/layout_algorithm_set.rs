@@ -10,9 +10,6 @@ use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::natural_sizing_info::PhysicalNaturalSizingInfo;
 use std::sync::Arc;
 
-use super::algorithm_forward::{
-    GridItems, GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest,
-};
 use super::block_node::BlockNode;
 use super::column_spanner_path::ColumnSpannerPath;
 use super::constraint_space::ConstraintSpace;
@@ -297,7 +294,6 @@ pub trait IMathMLLayoutEngine:
     fn TableBaseline(&self, style: &ComputedStyle, offset: LayoutUnit) -> LayoutUnit;
 }
 
-// Kept: Grid lanes shares the two recursive subgrid operations with Grid.
 /// Both constructors return a LayoutBlock with the GridLanes runtime class.
 pub trait IGridLanesLayoutEngine:
     IAnonymousLayoutObjectFactory
@@ -314,11 +310,6 @@ pub trait IGridLanesLayoutEngine:
         *padding
     }
 
-    fn BuildSizingSubtree(&self, request: *const GridLanesSizingSubtreeRequest);
-    fn ConstructSubgriddedItems(
-        &self,
-        request: *const GridLanesSubgriddedItemsRequest,
-    ) -> *mut GridItems;
 }
 
 // cpp: layoutng/internal/layout_algorithm_set.h:227-256

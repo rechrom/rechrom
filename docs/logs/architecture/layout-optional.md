@@ -61,10 +61,10 @@ MathML namespace and a math tag. The MathML block also follows Blink's
 child checks, mspace rule and monolithic fragmentation behavior.
 
 The fragment's math metrics come from its document after layout.
-Grid's recursive calls in `grid_layout/src/builder.rs` still pass the
-opaque subtree and item requests defined in `grid_layout/src/lanes.rs`.
-There is no process-wide callback or reverse dependency on a concrete
-host implementation.
+Grid owns recursive placement and sizing in `grid_layout/src/builder.rs`.
+For a child inheriting a Grid Lanes axis, the selected Grid engine visits
+descendants through `IGridLayoutEngine::VisitSubgridItems`. The visitor
+receives the node, parent style, projected span and edge adjustments.
 
 ## MathML algorithms
 
@@ -352,7 +352,7 @@ positioned descendants. Simplified layout retains the same heap edge.
 | Resolve lines and size tracks | `grid_tracks/src/{lines,names,track_style,track_sizing,tracks,track_data}.rs` supplies shared line and sizing operations. `items.rs`, `item_data.rs` and `baselines.rs` provide item geometry and row baselines. |
 | Place a two-dimensional grid | `grid_layout/src/{algorithm,placement,positioned,builder,tree}.rs` retains the ordinary grid's placement, sizing tree and recursive calls. |
 | Size a single track axis | `grid_lanes_layout/src/sizing.rs` resolves the explicit grid, implicit start offset and candidate spans. Definite tracks need only the range boundaries of the virtual items. |
-| Measure grouped children | `grid_tracks/src/groups.rs` supplies the records. `grid_lanes_layout/src/contributions.rs` measures the original items and shares one set of contributions across all candidate positions of the group. |
+| Measure grouped children | `grid_lanes_layout/src/groups.rs` owns groups and virtual items during track sizing. `grid_lanes_layout/src/contributions.rs` measures the original items and shares one set of contributions across all candidate positions of the group. |
 | Apply minimums | `grid_tracks/src/contributions.rs` supplies child measurement, intrinsic minimum and clamping rules for both algorithms. The callback sees the current track geometry. |
 | Choose and place a span | `grid_lanes_layout/src/placement.rs` maintains an open end per track. `algorithm.rs` supplies child constraints and builds the fragment. `baselines.rs` uses each child's position in the stack for the first and last baselines of a column. |
 | Reuse skipped space | `grid_lanes_layout/src/openings.rs` intersects available intervals across a span. It checks the expanded line positions from `grid_tracks/src/tracks.rs` before moving an item. |
@@ -532,8 +532,15 @@ collect the layout heap, change the gutter and switch placement modes.
 The opposite direction has a separate boundary. At the pin,
 `grid/grid_item.cc:189-209` checks `IsGrid()` when identifying subgrids.
 A Grid Lanes box with no inherited span uses implicit tracks even when
-its own track list says `subgrid`. The two reverse callbacks on
-`IGridLanesLayoutEngine` still report an unsupported operation.
+its own track list says `subgrid`. The two reverse callbacks and their
+opaque pointer types have been removed from the registry. The Grid
+tree stores real items and track data. Only Grid Lanes expands a group
+into virtual items, with one measurement shared by its candidate spans.
+
+Two Page tests place Grid Lanes inside Grid, switch between implicit
+and explicit tracks on both axes, and verify that the child follows
+the parent area. The column case also checks clean reuse, layout heap
+collection and release of both injected engines.
 
 #### Sharing track baselines with a Grid child
 
@@ -636,6 +643,8 @@ values supplied by the host.
 | Grid Lanes in multi-column containers | 59 | 1,013 / 1,013 | 65 / 65 |
 | Grid Lanes with subgrids and controls | 73 | 533 / 535 | 110 / 111 |
 | Grid Lanes with subgrids and controls in multi-column containers | 37 | 779 / 779 | 51 / 51 |
+| Grid Lanes with subgrid baselines and controls | 55 | 366 / 366 | 70 / 70 |
+| Grid Lanes as a child of Grid and controls | 40 | 216 / 216 | 54 / 54 |
 | Ordinary Grid | 32 | 408 / 408 | 65 / 65 |
 | Flex including reversed lines and reversed items | 8 | 84 / 84 | 8 / 8 |
 
@@ -661,6 +670,15 @@ identical screenshots, but Chromium still reported a width of 28
 instead of 52. Both rectangle differences count in the table.
 An additional automatic line-name repetition case lacked a Chromium
 reference and is outside these totals.
+
+Five further runs isolate the named-line change. Fresh loads and
+recreating the child layout tree at each edit agree in all five frames.
+Reading before recreation reproduces stale geometry and paint. In
+Chromium 156, `grid_line_resolver.cc:412-420` compares repetition counts
+and inherited spans. Its cache key omits named-line positions in the
+parent. `grid_lanes_node.cc:153-161` separately propagates placement
+invalidation. The comparison retains both readings and screenshots so
+that the difference stays visible. These runs are outside the table.
 
 A separate print check used four colored children of heights 133,
 88, 47 and 22 CSS pixels in 36 and 40 px tracks with a 4 px gap.
@@ -723,12 +741,29 @@ by `<wbr>`, including under `white-space: nowrap`. Without the explicit
 break the width was 57 px. All six control frames matched in geometry
 and pixels using `Page.captureScreenshot`.
 
+#### Cost of the Grid sizing boundary
+
 The native Layout client exported the same 13 methods in five builds.
-With Block, Inline and painting selected, adding Grid Lanes increased
-the stripped shared library by 568,720 bytes. With the default engines
-including Grid the increase was 279,584 bytes. At `10a93a1f3` these
-increments were 529,984 and 242,640 bytes respectively. These measurements
-use Linux dev dependencies and cover the client library alone.
+The following sizes are stripped Linux shared libraries in bytes with
+dev dependencies. The external registry and minimal clients link neither
+grid algorithm. Adding Grid Lanes to the minimal client links only Grid
+Lanes. The default client includes ordinary Grid.
+
+| Client | `6f4c48285` | Private Grid Lanes groups | Change |
+|---|---:|---:|---:|
+| External registry | 9,953,128 | 9,953,192 | +64 |
+| Block, Inline and painting | 14,704,952 | 14,705,032 | +80 |
+| Block, Inline, painting and Grid Lanes | 15,323,848 | 15,309,752 | −14,096 |
+| Default | 17,656,808 | 17,653,192 | −3,616 |
+| Default and Grid Lanes | 17,978,440 | 17,964,216 | −14,224 |
+
+On this target `rustc -Zprint-type-sizes` reports 24 bytes per
+`grid_layout::tree::GridTreeNode`, down from 32. The sizing tree itself
+remains 128 bytes. Holding the virtual item list directly in the
+Grid Lanes sizing pass increases `TrackPass` from 408 to 424 bytes.
+The list and each group previously needed separate heap objects.
+These figures describe type layout and library size. They do not
+measure peak memory, browser size or throughput.
 
 ### Text drawings and partial raster
 

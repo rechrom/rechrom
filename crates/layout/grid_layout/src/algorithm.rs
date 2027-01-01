@@ -25,7 +25,6 @@ use crate::{
 use foundation::{kIndefiniteSize, HeapVector, IsParallelWritingMode, LayoutUnit, MakeGarbageCollected, Member, To};
 use style_values::{EBoxDecorationBreak, EBreakBetween, EReadingFlow};
 use crate::items::{AlignmentOffset, GridItemData, GridItemIndices, GridItems};
-use crate::groups::VirtualItems;
 use crate::tracks::{
     GridLayoutTrackCollection, GridSizingTrackCollection,
 };
@@ -219,9 +218,9 @@ impl GridLayoutAlgorithm {
         }
         let resolver = self.RootLineResolver();
         let mut tree = if self.Node().ShouldApplyInlineSizeContainment() {
-            BuildGridSizingTreeIgnoringChildren(self, &resolver, SizingConstraint::kLayout, false)
+            BuildGridSizingTreeIgnoringChildren(self, &resolver)
         } else {
-            BuildGridSizingTree(self, &resolver, None, SizingConstraint::kLayout, false)
+            BuildGridSizingTree(self, &resolver, None)
         };
         let mut depends = false;
         let max =
@@ -339,14 +338,9 @@ impl GridLayoutAlgorithm {
         let mut tree = {
             let _trace = browser_tracing::span("layout", "grid_layout.BuildSizingTree");
             if node.ChildLayoutBlockedByDisplayLock() {
-                BuildGridSizingTreeIgnoringChildren(
-                    self,
-                    &resolver,
-                    SizingConstraint::kLayout,
-                    false,
-                )
+                BuildGridSizingTreeIgnoringChildren(self, &resolver)
             } else {
-                BuildGridSizingTree(self, &resolver, Some(oof), SizingConstraint::kLayout, false)
+                BuildGridSizingTree(self, &resolver, Some(oof))
             }
         };
         {
@@ -481,8 +475,7 @@ impl GridLayoutAlgorithm {
             return self.BorderScrollbarPadding().BlockSum() + override_size;
         }
         let resolver = self.RootLineResolver();
-        let mut tree =
-            BuildGridSizingTreeIgnoringChildren(self, &resolver, SizingConstraint::kLayout, false);
+        let mut tree = BuildGridSizingTreeIgnoringChildren(self, &resolver);
         self.InitializeTrackSizesTree(&mut tree, Some(kForRows));
         self.CompleteTrackSizingAlgorithmTree(
             kForRows,
@@ -744,9 +737,6 @@ impl GridLayoutAlgorithm {
         resolver: &GridLineResolver,
         items: &mut GridItems,
         layout: &mut GridLayoutData,
-        _constraint: SizingConstraint,
-        _intrinsic: bool,
-        _virtual_items: &mut *mut VirtualItems,
     ) {
         let offset = if self.Node().HasCachedPlacementData() {
             self.Node().CachedPlacementData().StartOffset(direction)

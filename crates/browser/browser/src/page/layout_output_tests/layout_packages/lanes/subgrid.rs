@@ -444,3 +444,81 @@ fn grid_lanes_subgrid_uses_the_line_baseline_inside_a_fixed_height_item() {
         assert_eq!(rect(&page, "x"), [0., 6., 9., 18.]);
     });
 }
+
+// Blink grid/grid_item.cc:189-209. A Grid Lanes box is an ordinary
+// item in its Grid parent, even if its own track list says subgrid.
+#[test]
+fn grid_lanes_inside_grid_sizes_its_own_implicit_column() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let grid = PackageProbe::observe(GridLayoutEngine);
+        let lanes = PackageProbe::observe(GridLanesLayoutEngine);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                grid: Some(grid.clone()),
+                grid_lanes: Some(lanes.clone()),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}
+            #outer{display:grid;width:180px;grid-template-columns:36px 52px;gap:4px}
+            #lanes{grid-column:1/3;grid-template-columns:subgrid;gap:4px}</style>
+            <div id="outer"><div id="lanes"><div id="b" style="height:15px"></div>
+            <div id="c" style="height:22px"></div></div></div>"#,
+        )
+        .unwrap();
+        enable_grid_lanes(&mut page, |_| {});
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(rect(&page, "lanes"), [0., 0., 92., 41.]);
+        assert_eq!(rect(&page, "b"), [0., 0., 92., 15.]);
+        assert_eq!(rect(&page, "c"), [0., 19., 92., 22.]);
+        let clean = (grid.counts(), lanes.counts());
+        assert!(clean.0[2] > 0 && clean.1[2] > 0);
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!((grid.counts(), lanes.counts()), clean);
+
+        restyle(&mut page, "lanes", "grid-template-columns:30px 40px");
+        assert_eq!(rect(&page, "c"), [34., 0., 40., 22.]);
+        foundation::CollectLayoutHeapForTesting();
+        restyle(&mut page, "lanes", "");
+        assert_eq!(rect(&page, "c"), [0., 19., 92., 22.]);
+        restyle(&mut page, "outer", "grid-template-columns:52px 67px");
+        assert_eq!(rect(&page, "c"), [0., 19., 123., 22.]);
+        assert!(lanes.counts()[2] > clean.1[2]);
+        assert_eq!(grid.reads.load(Ordering::Relaxed), 0);
+        drop(page);
+        assert_eq!(Arc::strong_count(&grid), 1);
+        assert_eq!(Arc::strong_count(&lanes), 1);
+    });
+}
+
+#[test]
+fn grid_lanes_inside_grid_sizes_its_own_implicit_row() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}
+            #outer{display:grid;width:180px;grid-template-rows:36px 52px;gap:4px}
+            #lanes{grid-row:1/3;grid-template-rows:subgrid;gap:4px}</style>
+            <div id="outer"><div id="lanes"><div id="b" style="width:21px;height:15px"></div>
+            <div id="c" style="width:35px;height:22px"></div></div></div>"#,
+        )
+        .unwrap();
+        enable_grid_lanes(&mut page, |_| {});
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(rect(&page, "c"), [25., 0., 35., 22.]);
+        restyle(&mut page, "lanes", "grid-template-rows:30px 40px");
+        assert_eq!(rect(&page, "c"), [0., 34., 35., 22.]);
+        restyle(&mut page, "lanes", "grid-template-rows:subgrid");
+        assert_eq!(rect(&page, "c"), [25., 0., 35., 22.]);
+    });
+}

@@ -3,8 +3,7 @@
 use super::*;
 use layout::object::LayoutObjectClass;
 use layout::registry::{
-    BlockFlowEngine, BlockLayoutParams, BlockMeasureParams, GridItems,
-    GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest, IGridLanesLayoutEngine,
+    BlockFlowEngine, BlockLayoutParams, BlockMeasureParams, IGridLanesLayoutEngine,
     IMathMLLayoutEngine, LayoutBlock,
 };
 use layout::result::FragmentCursor;
@@ -87,18 +86,7 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>> f
     }
 }
 
-impl IGridLanesLayoutEngine for HostBlock {
-    fn BuildSizingSubtree(&self, _: *const GridLanesSizingSubtreeRequest) {
-        unreachable!()
-    }
-
-    fn ConstructSubgriddedItems(
-        &self,
-        _: *const GridLanesSubgriddedItemsRequest,
-    ) -> *mut GridItems {
-        unreachable!()
-    }
-}
+impl IGridLanesLayoutEngine for HostBlock {}
 
 impl IMathMLLayoutEngine for HostBlock {
     fn AxisHeight(&self, _: &ComputedStyle) -> LayoutUnit {

@@ -8,6 +8,7 @@ mod baselines;
 mod contributions;
 mod fragmentation;
 mod gaps;
+mod groups;
 mod openings;
 mod placement;
 mod positioned;
@@ -18,9 +19,6 @@ use algorithm::GridLanesLayoutAlgorithm;
 use foundation::{MakeGarbageCollected, UnsupportedLayout};
 use layout_base::internal::{
     algorithm_entry::{MeasureAlgorithm, RunAlgorithm},
-    algorithm_forward::{
-        GridItems, GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest,
-    },
     layout_algorithm_set::{
         BlockLayoutParams, BlockMeasureParams, IGridLanesLayoutEngine, ILayoutAlgorithmEngine,
     },
@@ -85,16 +83,5 @@ impl IGridLanesLayoutEngine for GridLanesLayoutEngine {
         query: &layout_base::internal::layout_box::LayoutBox,
     ) -> layout_geometry::geometry::logical_rect::LogicalRect {
         positioned::AdjustAnchorContainingBlock(object, data, padding, query)
-    }
-
-    fn BuildSizingSubtree(&self, _: *const GridLanesSizingSubtreeRequest) {
-        Unsupported("Grid Lanes subgrid sizing")
-    }
-
-    fn ConstructSubgriddedItems(
-        &self,
-        _: *const GridLanesSubgriddedItemsRequest,
-    ) -> *mut GridItems {
-        Unsupported("Grid Lanes subgrid items")
     }
 }

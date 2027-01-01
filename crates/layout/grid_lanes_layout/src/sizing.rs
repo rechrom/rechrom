@@ -3,6 +3,7 @@
 use crate::{
     algorithm::Base,
     contributions::{ContributionSize, MeasureGroups},
+    groups::{GroupKey, GroupMembers, ItemGroup, VirtualItems},
     space::ChildSpace,
     Unsupported,
 };
@@ -11,9 +12,6 @@ use foundation::{
 };
 use grid_tracks::{
     contributions::NeedsAdditionalLayoutPass,
-    groups::{
-        GridLanesItemGroup, GridLanesItemGroupMap, GridLanesItemGroupProperties, VirtualItems,
-    },
     items::{
         GridItemData, GridItemDataComputeSetIndicesProvider, GridItemDataNewProvider, GridItems,
     },
@@ -173,12 +171,7 @@ pub(super) fn SizeTracks(
     // Definite tracks skip intrinsic measurement. Grid still resolves the
     // positions of descendants that can contribute to the final baseline.
     groups.CollectSubgriddedItems(base, &available, &tracks, false);
-    if !groups.baseline_items.is_empty()
-        || groups
-            .keys
-            .iter()
-            .any(|key| key.GetBaselineGroup().is_some())
-    {
+    if !groups.baseline_items.is_empty() || groups.keys.iter().any(|key| key.baseline.is_some()) {
         let mut baselines = crate::algorithm::CollectTrackBaselines(base, items, &tracks);
         crate::contributions::StoreSubgriddedItemBaselines(
             base,
@@ -306,7 +299,7 @@ impl TrackSizing<'_> {
             covered = covered.max(end);
         }
         for key in &groups.keys {
-            for span in groups.Positions(*key.Span()) {
+            for span in groups.Positions(key.span) {
                 ranges.EnsureUncachedTrackCoverage(span.StartLine(), span.SpanSize());
             }
         }
@@ -347,13 +340,13 @@ impl TrackSizing<'_> {
                 }
                 groups.BuildVirtualItems(self.axis)
             });
-            let items = unsafe { &mut *candidates.items.Get() };
+            let items = &mut candidates.items;
             GridTrackSizingAlgorithm::CacheGridItemsProperties(&tracks.base, items);
             let baselines = MeasureGroups(
                 self.base,
                 available,
                 self.constraint,
-                &candidates.item_groups,
+                &candidates.groups,
                 &groups.extra_margins,
                 items,
                 &tracks.base,
@@ -393,8 +386,8 @@ struct Groups {
     subgrids: Vec<Member<GridItemData>>,
     baseline_items: Vec<Member<GridItemData>>,
     repetitions: u32,
-    members: GridLanesItemGroupMap,
-    keys: Vec<GridLanesItemGroupProperties>,
+    members: GroupMembers,
+    keys: Vec<GroupKey>,
     offset: u32,
     end: u32,
     unplaced: u32,
@@ -428,7 +421,7 @@ impl Groups {
             subgrids: Vec::new(),
             baseline_items: Vec::new(),
             repetitions: resolver.AutoRepetitions(axis),
-            members: GridLanesItemGroupMap::default(),
+            members: GroupMembers::default(),
             keys: Vec::new(),
             offset,
             end: offset + resolver.ExplicitGridTrackCount(axis),
@@ -466,7 +459,7 @@ impl Groups {
         let baseline = item
             .IsBaselineAligned(axis)
             .then(|| item.BaselineGroup(axis));
-        let key = GridLanesItemGroupProperties::new(&span, baseline);
+        let key = GroupKey { span, baseline };
         let members = self.members.entry(key).or_default();
         if members.is_empty() {
             self.keys.push(key);
@@ -570,7 +563,7 @@ impl Groups {
 
     fn BuildVirtualItems(&mut self, axis: GridTrackSizingDirection) -> VirtualItems {
         let mut result = VirtualItems::default();
-        let virtual_items = unsafe { &mut *result.items.Get() };
+        let virtual_items = &mut result.items;
         if self.intrinsic_repeat && !self.keys.is_empty() {
             let mut zero = GridItemData::default();
             zero.ResetContributionSizes();
@@ -584,9 +577,9 @@ impl Groups {
             }
         }
         for &key in &self.keys {
-            let group = GridLanesItemGroup::new(self.members.Take(&key), key);
+            let group = ItemGroup::new(self.members.Take(&key), key);
             let first = unsafe { &*group.items[0].Get() };
-            for span in self.Positions(*key.Span()) {
+            for span in self.Positions(key.span) {
                 let mut item = GridItemData {
                     column_alignment: first.column_alignment,
                     column_baseline_group: first.column_baseline_group,
@@ -598,9 +591,7 @@ impl Groups {
                 item.resolved_position.SetSpan(&span, axis);
                 virtual_items.AppendItem(MakeGarbageCollected(item));
             }
-            result
-                .item_groups
-                .push(Member::from_ptr(MakeGarbageCollected(group)));
+            result.groups.push(group);
         }
         result
     }

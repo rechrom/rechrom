@@ -82,7 +82,6 @@ pub mod registry {
             IGridLanesLayoutEngine, IMathMLLayoutEngine, IFragmentRepeaterEngine, IPagedLayoutEngine,
             InlineAlgorithm, InlineLayoutParams, InlineMeasureParams, LayoutAlgorithmSet,
         },
-        algorithm_forward::{GridItems, GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest},
         block_node::BlockNode, constraint_space::ConstraintSpace,
         inline_node::InlineNode, layout_block_flow::LayoutBlockFlow,
         layout_input::LiveNode, layout_input_node::LayoutInputNode, table_node::TableNode,

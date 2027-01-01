@@ -5,7 +5,6 @@ use foundation::{
     Visitor, WritingMode,
 };
 use crate::items::{GridItemData, GridItems};
-use crate::groups::{GridLanesItemGroups, VirtualItems};
 use crate::tracks::{GridLayoutTrackCollection, GridSizingTrackCollection};
 use layout_base::internal::{
     block_node::BlockNode,
@@ -93,7 +92,6 @@ pub const kNoSubgriddedItemData: SubgriddedItemData = SubgriddedItemData {
 // cpp: layoutng_grid/grid_sizing_tree.h:90-110
 pub struct GridTreeNode {
     pub grid_items: Member<GridItems>,
-    pub virtual_items: Member<VirtualItems>,
     pub layout_data: Member<GridLayoutData>,
     pub subtree_size: u32,
     pub writing_mode: WritingMode,
@@ -102,7 +100,6 @@ impl Default for GridTreeNode {
     fn default() -> Self {
         Self {
             grid_items: Member::default(),
-            virtual_items: Member::default(),
             layout_data: Member::default(),
             subtree_size: 1,
             writing_mode: WritingMode::kHorizontalTb,
@@ -113,7 +110,6 @@ impl Traceable for GridTreeNode {
     fn Trace(&self, visitor: &mut Visitor<'_>) {
         visitor.Trace(&self.grid_items);
         visitor.Trace(&self.layout_data);
-        visitor.Trace(&self.virtual_items);
     }
 }
 // cpp: layoutng_grid/grid_sizing_tree.h:191-194
@@ -140,7 +136,7 @@ pub struct GridSizingTree {
 impl GridSizingTree {
     // cpp: layoutng_grid/grid_sizing_tree.cc:10-18
     pub fn AddToPreorderTraversal(&mut self, node: &BlockNode) {
-        debug_assert!(node.IsGrid() || node.IsGridLanes());
+        debug_assert!(node.IsGrid());
         let key = Member::from_ptr(node.GetLayoutBox());
         debug_assert!(!self.subgrid_index_lookup_map_.contains_key(&key));
         self.subgrid_index_lookup_map_
@@ -153,9 +149,8 @@ impl GridSizingTree {
         node: &BlockNode,
         items: *mut GridItems,
         layout: *mut GridLayoutData,
-        virtual_items: *mut VirtualItems,
     ) {
-        debug_assert!(node.IsGrid() || node.IsGridLanes());
+        debug_assert!(node.IsGrid());
         let data = unsafe { &*layout };
         let items_ref = unsafe { &*items };
         let standalone_columns = !data.HasSubgriddedAxis(kForColumns);
@@ -192,7 +187,6 @@ impl GridSizingTree {
         }
         let tree_node = self.AtMut(node_index);
         tree_node.grid_items = Member::from_ptr(items);
-        tree_node.virtual_items = Member::from_ptr(virtual_items);
         tree_node.layout_data = Member::from_ptr(layout);
         tree_node.writing_mode = node.Style().GetWritingMode();
         if data.HasBaselines(kForColumns) || data.HasBaselines(kForRows) {
@@ -202,16 +196,6 @@ impl GridSizingTree {
     // cpp: layoutng_grid/grid_sizing_tree.h:127-145
     pub fn GetGridItems(&self, index: u32) -> *mut GridItems {
         self.At(index).grid_items.Get()
-    }
-    pub fn GetVirtualItems(&self, index: u32) -> *mut GridItems {
-        let v = self.At(index).virtual_items.Get();
-        debug_assert!(!v.is_null());
-        unsafe { &*v }.items.Get()
-    }
-    pub fn GetVirtualItemGroups(&self, index: u32) -> &GridLanesItemGroups {
-        let v = self.At(index).virtual_items.Get();
-        debug_assert!(!v.is_null());
-        &unsafe { &*v }.item_groups
     }
     pub fn LayoutData(&self, index: u32) -> *mut GridLayoutData {
         self.At(index).layout_data.Get()
@@ -394,13 +378,6 @@ impl GridSizingSubtree {
     // cpp: layoutng_grid/grid_sizing_tree.h:294-310
     pub fn GetGridItems(&self) -> *mut GridItems {
         self.SizingTree().GetGridItems(self.base.SubtreeRoot())
-    }
-    pub fn GetVirtualItems(&self) -> *mut GridItems {
-        self.SizingTree().GetVirtualItems(self.base.SubtreeRoot())
-    }
-    pub fn GetVirtualItemGroups(&self) -> &GridLanesItemGroups {
-        self.SizingTree()
-            .GetVirtualItemGroups(self.base.SubtreeRoot())
     }
     pub fn LayoutData(&self) -> *mut GridLayoutData {
         self.SizingTree().LayoutData(self.base.SubtreeRoot())

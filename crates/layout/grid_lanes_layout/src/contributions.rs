@@ -1,13 +1,12 @@
 //! Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:1778-1828,
 //! 1968-2307,2336-2431. Measure each group before sizing its candidate spans.
-use crate::{algorithm::Base, space::ChildSpace};
+use crate::{algorithm::Base, groups::ItemGroup, space::ChildSpace};
 use foundation::{kIndefiniteSize, LayoutUnit, Member, To};
 use grid_tracks::{
     contributions::{
         CalculateIntrinsicMinimumContribution, ClampIntrinsicMinSize, GetLogicalBaseline,
         GetSynthesizedLogicalBaseline, LayoutGridItemForMeasure,
     },
-    groups::GridLanesItemGroups,
     items::{
         GridItemData, GridItemDataComputeSetIndicesProvider, GridItemDataVirtualItemContributions,
         GridItems,
@@ -242,7 +241,7 @@ pub(super) fn MeasureGroups(
     base: &Base,
     available: &LogicalSize,
     constraint: SizingConstraint,
-    groups: &GridLanesItemGroups,
+    groups: &[ItemGroup],
     extra_margins: &crate::sizing::SubgridMargins,
     items: &GridItems,
     tracks: &GridLayoutTrackCollection,
@@ -251,11 +250,10 @@ pub(super) fn MeasureGroups(
     let measure = Measurement::new(base, available, constraint, extra_margins, axis);
     let mut baselines = GridTrackBaselines::default();
     for group in groups {
-        let group = unsafe { &*group.Get() };
         let sizes = unsafe { &mut *group.contribution_sizes.Get() };
         *sizes = GridItemDataVirtualItemContributions::default();
         let mut shared = LayoutUnit::Min();
-        if group.properties.GetBaselineGroup().is_some() {
+        if group.key.baseline.is_some() {
             if baselines.major.is_empty() {
                 baselines.Reset(tracks.GetSetCount());
             }
