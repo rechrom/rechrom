@@ -2,10 +2,11 @@ use super::*;
 use super::tab_strip::TabIcon;
 use crate::controller::{
     chrome::{
+        data_url,
         controls::{input_regions, Action, Controls},
         omnibox::OmniboxState,
     },
-    engine::{data_url, Viewport},
+    viewport::Viewport,
     favicon::FaviconHandler,
     page_dom::find_id,
 };

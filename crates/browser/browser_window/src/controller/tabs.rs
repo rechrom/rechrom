@@ -1,7 +1,7 @@
 //! Tab-strip state belongs to the embedding. The WebContents it holds can
 //! also be used independently of browser chrome.
 use super::{
-    engine,
+    chrome,
     page::{Command, Handle},
     page_presentation::Document,
     viewport::{ResizeRequest, Viewport},
@@ -120,8 +120,8 @@ impl Tab<Handle> {
                 .begin_navigation(request, location.to_owned(), location_title(location));
         self.omnibox.reset(intent.focus_address);
         request.url = match location {
-            "about:home" => engine::home_url(!expandable),
-            "about:blank" => engine::data_url("<!doctype html><html><body></body></html>"),
+            "about:home" => chrome::home_url(!expandable),
+            "about:blank" => chrome::data_url("<!doctype html><html><body></body></html>"),
             _ => location.to_owned(),
         };
         (self.id, generation)

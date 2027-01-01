@@ -1077,7 +1077,7 @@ fn runtime_consumers_use_injected_platform_services() {
         "crates/browser/browser_renderer/src/sequence.rs",
         "crates/browser/browser_renderer/src/scheduler.rs",
         "crates/browser/browser_window/src/controller/display.rs",
-        "crates/browser/browser_window/src/controller/engine.rs",
+        "crates/browser/browser_window/src/controller/protocol.rs",
         "crates/browser/browser_window/src/controller/assembly.rs",
         "crates/browser/browser_window/src/controller/page.rs",
         "crates/browser/browser_window/src/controller/document.rs",

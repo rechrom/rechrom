@@ -2,8 +2,7 @@
 //! subscriptions. Tab and mounted-page Windows never receive this object.
 use super::idl::BrowserHostImpl;
 use crate::controller::TOOLBAR;
-use crate::controller::{page_presentation::Document, page::Event};
-use std::sync::Arc;
+use crate::controller::page::{Event, EventSink};
 use webapi_bindings::idl::{DOMString, IDLResult};
 
 /// Application messages are independent of a mounted page's CDP transport.
@@ -25,12 +24,12 @@ pub(crate) enum Input {
 }
 
 pub(crate) struct BrowserHost {
-    events: Arc<dyn Fn(Document, Event) + Send + Sync>,
+    events: EventSink,
     listeners: Vec<Box<dyn Fn(&BrowserMessage)>>,
 }
 
 impl BrowserHost {
-    pub fn new(events: Arc<dyn Fn(Document, Event) + Send + Sync>) -> Self {
+    pub fn new(events: EventSink) -> Self {
         Self {
             events,
             listeners: Vec::new(),

@@ -14,7 +14,8 @@ pub(crate) mod network;
 pub(crate) mod runtime;
 pub(crate) mod tracing;
 
-use crate::controller::engine::{Command, CopyOutputTarget, FrameMailbox, ResizeRequest, Viewport};
+use crate::controller::protocol::{Command, CopyOutputTarget, FrameMailbox};
+use crate::controller::viewport::{ResizeRequest, Viewport};
 use std::{
     sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
@@ -280,7 +281,7 @@ fn attach_offscreen_screenshots(
 }
 
 fn copy_screenshot(
-    frame: &crate::controller::engine::WindowFrame,
+    frame: &crate::controller::protocol::WindowFrame,
     target_id: u64,
 ) -> Result<
     (
@@ -337,10 +338,10 @@ fn encode_screenshot(
     ),
     target_id: u64,
 ) -> Result<Vec<u8>, String> {
-    if crate::controller::engine::memory_diagnostics_enabled() {
+    if crate::controller::protocol::memory_diagnostics_enabled() {
         eprintln!(
             "pipeline-capture time_ns={} target={} provenance={:?}",
-            crate::controller::engine::diagnostic_time_ns(),
+            crate::controller::protocol::diagnostic_time_ns(),
             target_id,
             provenance
         );

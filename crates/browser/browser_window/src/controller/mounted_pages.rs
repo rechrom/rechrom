@@ -2,7 +2,7 @@
 //! layout can make a registered page visible or determine its input origin.
 use super::{Controller, Event, Handle, Patch, ResizeRequest, SurfaceRoute, UserEvent};
 use crate::{mount::{Action, Request}, PageId};
-use crate::controller::{chrome::web_contents::MountLayout, engine::PageInsets};
+use crate::controller::{chrome::web_contents::MountLayout, viewport::PageInsets};
 use interaction::input_events::Offset;
 use std::{io, time::Instant};
 
@@ -49,7 +49,7 @@ impl Controller {
                     id.document(),
                     self.viewport.overlay(),
                     loader::network::URLRequest {
-                        url: crate::controller::engine::data_url(&options.html),
+                        url: crate::controller::chrome::data_url(&options.html),
                         ..Default::default()
                     },
                     format!("browser://mount/{id}"),

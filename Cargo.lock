@@ -552,7 +552,6 @@ dependencies = [
  "devtools_backend",
  "devtools_client",
  "dom",
- "event_loop",
  "foundation",
  "gfx",
  "image_decoders",

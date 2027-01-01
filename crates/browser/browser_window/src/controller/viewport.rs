@@ -157,6 +157,10 @@ impl Viewport {
     pub fn content_height(self) -> f64 {
         f64::from(self.content_pixels()) / self.scale
     }
+    pub(super) fn changes_visual_properties(self, current: Self) -> bool {
+        self.valid() && self != current
+    }
+
     pub fn valid(self) -> bool {
         self.width > 0
             && self.height > self.toolbar_pixels()
@@ -273,6 +277,33 @@ fn embedded_insets(
 #[cfg(test)]
 mod tests {
     use super::Viewport;
+
+    #[test]
+    fn identical_root_visual_properties_are_a_no_op() {
+        let current = Viewport {
+            toolbar_height: 0,
+            toolbar_at_bottom: false,
+            width: 900,
+            height: 700,
+            scale: 2.0,
+        };
+        assert!(!current.changes_visual_properties(current));
+        assert!(!Viewport {
+            width: 0,
+            ..current
+        }
+        .changes_visual_properties(current));
+        assert!(Viewport {
+            width: 901,
+            ..current
+        }
+        .changes_visual_properties(current));
+        assert!(Viewport {
+            scale: 1.0,
+            ..current
+        }
+        .changes_visual_properties(current));
+    }
 
     #[test]
     fn embedded_insets_follow_all_four_edges_and_widget_origin() {

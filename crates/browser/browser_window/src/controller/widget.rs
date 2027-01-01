@@ -1,8 +1,8 @@
 //! The window's compositor-side widget. Route input, report acknowledgements
 //! and attach window metadata to submissions delivered to Viz.
-use super::{document::Command, page::Event};
+use super::{document::Command, page::{Event, EventSink}};
 use crate::controller::begin_frame_source::BeginFrame;
-use crate::controller::engine::Viewport;
+use crate::controller::viewport::Viewport;
 use crate::controller::page_presentation::{ContentFrameProvenance, Document, FrameProvenance, PageFrame};
 use crate::controller::window_runtime;
 use browser::page::{
@@ -172,7 +172,7 @@ pub(super) struct Client {
     /// (widget_input_handler_manager.cc:1147-1155) and when a main-thread
     /// result's CallCallback runs here (cc:1209-1218); the ack never waits
     /// behind document tasks.
-    pub events: Arc<dyn Fn(Document, Event) + Send + Sync>,
+    pub events: EventSink,
 }
 
 struct Widget {

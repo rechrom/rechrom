@@ -6,7 +6,8 @@
 use base_containers::{FlatMap, FlatSet};
 use crate::controller::page_presentation::{Document, FrameProvenance, PageFrame as SubmittedFrame, Scene};
 use crate::controller::{
-    engine::{CopyOutputResult, CopyOutputTarget, Output, UserEvent, Viewport},
+    protocol::{CopyOutputResult, CopyOutputTarget, Output, UserEvent},
+    viewport::Viewport,
     window_surface::{self, DisplayTarget},
 };
 use crate::controller::page_presentation::{SurfaceChanged, SurfaceUpdate, Thumbnail};
@@ -1231,8 +1232,8 @@ impl Display {
             ],
         );
         if !presentation && self.diagnostic_output.is_some() {
-            if crate::controller::engine::memory_diagnostics_enabled() {
-                eprintln!("pipeline-offscreen-published time_ns={} present={} tab={} generation={} sequence={} revision={}", crate::controller::engine::diagnostic_time_ns(), sequence,
+            if crate::controller::protocol::memory_diagnostics_enabled() {
+                eprintln!("pipeline-offscreen-published time_ns={} present={} tab={} generation={} sequence={} revision={}", crate::controller::protocol::diagnostic_time_ns(), sequence,
                     provenance.document.0, provenance.document.1,
                     provenance.content.map_or(0, |c| c.sequence), provenance.content.map_or(0, |c| c.recording_revision));
             }

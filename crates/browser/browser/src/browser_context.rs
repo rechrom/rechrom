@@ -10,7 +10,7 @@ pub use network::{ResourceObserver,ResourceRequest,ResourceHead};
 
 use crate::page::{Page, PageClient, ScriptEnvironment, Scripted, WindowBindings, WorkerThreadHost};
 use javascript::javascript_runtime::JavaScriptRuntime;
-use std::{cell::RefCell, io, rc::Rc, sync::Arc};
+use std::{cell::RefCell, io, rc::Rc, sync::Arc, time::Instant};
 
 /// The injected tree and optional enclosing heap. Platform observations
 /// remain separate from requested bytes.
@@ -104,6 +104,14 @@ pub struct PageScripting {
 }
 
 impl BrowserContext {
+    /// All windows in this profile wake for the same pool deadline, even
+    /// with idle tabs. Sample the platform only when maintenance is due.
+    pub fn maintain_discardable_memory(&self, now: Instant) -> Option<Instant> {
+        self.discardable_memory
+            .as_ref()?
+            .maintain_if_due(now, || (self.options.memory)().pressure)
+    }
+
     /// Each document sequence owns the layout heap, user agent style sheets
     /// and any thread-local state requested by its selected script provider.
     pub fn document_thread_initializer(&self) -> platform::ThreadInitializer {

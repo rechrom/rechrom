@@ -1,5 +1,6 @@
 //! One window controller owns its tabs, focus, input routing and
 //! Surface bindings; it never calls DOM, JS, lifecycle, paint or raster.
+mod assembly;
 mod begin_frame_source;
 pub(super) mod chrome;
 mod color_chooser;
@@ -8,104 +9,62 @@ mod devtools_drag;
 #[cfg(feature = "cdp")]
 pub(super) mod devtools_host;
 mod display;
-mod engine;
+mod document;
 mod favicon;
 mod file_chooser;
-mod routing;
+mod mounted_pages;
+mod overlays;
+mod page;
 mod page_dom;
 mod page_error;
 mod page_presentation;
-mod overlays;
+mod protocol;
 mod root;
-mod document;
-mod page;
-mod widget;
-pub(super) mod assembly;
+mod routing;
 #[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
 mod screencast;
+mod sidebar;
 mod tabs;
 mod touch_selection;
 mod viewport;
 mod views;
+mod widget;
 mod window_compositor;
 mod window_runtime;
 mod window_surface;
 
 #[cfg(feature = "devtools-panel")]
 pub(super) mod tools_page;
+pub(super) use assembly::{Connection, Surface};
 pub(super) use begin_frame_source::OrderedBeginFrameSource;
-pub(super) use engine::{
-    Command, DisplayProperties, FatalError, Output, ResizeRequest, UserEvent, Viewport,
-};
 #[cfg(test)]
 pub(super) use page_error::PageError;
 pub(super) use page_presentation::Document as DocumentId;
+pub(super) use platform::display::DisplayProperties;
+pub(super) use protocol::{Command, FatalError, Output, UserEvent};
+pub(super) use viewport::{ResizeRequest, Viewport};
 pub(super) use views::MOUNT_POINTS;
 pub(super) use window_surface::DisplayTarget;
 
-use base_containers::FlatMap;
-use crate::WindowOptions;
-use browser_renderer::BrowserRenderer;
 use self::{
     chrome::controls::Action as ChromeAction,
-    viewport::WindowGeometry,
-    routing::{InputSurfaceRouting, NativeDropRoute, SurfaceRoute},
-    page_presentation::{Document, SurfaceUpdate},
     overlays::{Popup, SelectPopup, ValidationOverlay},
-    root::BrowserRoot,
     page::{Event, Handle, Patch},
+    page_presentation::{Document, SurfaceUpdate},
+    protocol::{Inbox, Message},
+    root::BrowserRoot,
+    routing::{InputSurfaceRouting, NativeDropRoute, SurfaceRoute},
+    viewport::WindowGeometry,
     views::{BrowserView, MenuKind, EMBEDDED_VIEWS},
 };
+use base_containers::FlatMap;
 use interaction::input_events::*;
-use web_contents::HistoryNavigation;
 use std::{
     io,
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc},
     time::Instant,
 };
-mod mounted_pages;
-mod sidebar;
-
-enum Message {
-    Window(Command),
-    Page(Document, Event),
-}
-
-/// Collapse only the resize samples that are already adjacent in the window
-/// inbox.  Chromium treats a stream of visual-properties updates as a
-/// latest-value transaction, but never moves one across input or renderer
-/// messages.  Keeping the first non-resize message aside preserves that same
-/// ordering boundary while avoiding toolbar/page/Scene work for intermediate
-/// native sizes that can no longer be presented.
-fn coalesce_pending_resizes(
-    first: Message,
-    inbox: &mpsc::Receiver<Message>,
-    pending: &mut Option<Message>,
-) -> Message {
-    let Message::Window(Command::Resize(mut resize)) = first else {
-        return first;
-    };
-    loop {
-        match inbox.try_recv() {
-            Ok(Message::Window(Command::Resize(next)))
-                if !resize.viewport.valid() || next.viewport.valid() =>
-            {
-                resize.merge(next)
-            }
-            Ok(message) => {
-                *pending = Some(message);
-                break;
-            }
-            Err(mpsc::TryRecvError::Empty | mpsc::TryRecvError::Disconnected) => break,
-        }
-    }
-    Message::Window(Command::Resize(resize))
-}
-
-#[inline]
-fn root_resize_changes_visual_properties(current: Viewport, requested: Viewport) -> bool {
-    requested.valid() && requested != current
-}
+use web_contents::HistoryNavigation;
 
 pub(crate) const TOOLBAR: Document = (0, 0);
 
@@ -119,6 +78,7 @@ enum HandleCapture {
 /// BrowserWindow and keeps the native PlatformWindow on the UI sequence.
 pub(crate) struct Controller {
     pages: page::Host,
+    context: Arc<browser::BrowserContext>,
     mounted: FlatMap<crate::PageId, mounted_pages::Entry>,
     mounted_focus: Option<crate::PageId>,
     sidebar: sidebar::Divider,
@@ -129,7 +89,7 @@ pub(crate) struct Controller {
     #[cfg(feature = "cdp")]
     picker: std::sync::Weak<crate::inspection::dom::Picker>,
     target_drag: Option<NativeDropRoute>,
-    display: engine::DisplayProperties,
+    display: DisplayProperties,
     widget_screen_origin: Option<(i32, i32, f64)>,
     viewport: Viewport,
     viewport_inset_bottom: u32,
@@ -165,374 +125,62 @@ enum PageSource {
     BackgroundTab,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{
-        coalesce_pending_resizes, root_resize_changes_visual_properties, Message,
-    };
-    use super::engine::{Command, ResizeRequest, Viewport};
-    use std::{
-        sync::mpsc,
-        time::{Duration, Instant},
-    };
-
-    #[test]
-    fn host_coalesces_only_adjacent_resize_samples() {
-        let (sender, inbox) = mpsc::channel();
-        let queued_at = Instant::now();
-        let request = |width, offset| {
-            ResizeRequest::new(
-                Viewport {
-                    toolbar_height: 0,
-                    toolbar_at_bottom: false,
-                    width,
-                    height: 700,
-                    scale: 1.0,
-                },
-                queued_at + Duration::from_millis(offset),
-            )
-        };
-        sender
-            .send(Message::Window(Command::Resize(request(901, 1))))
-            .unwrap();
-        sender
-            .send(Message::Window(Command::Resize(request(902, 2))))
-            .unwrap();
-        sender.send(Message::Window(Command::Redraw)).unwrap();
-        sender
-            .send(Message::Window(Command::Resize(request(903, 3))))
-            .unwrap();
-
-        let mut pending = None;
-        let merged = coalesce_pending_resizes(
-            Message::Window(Command::Resize(request(900, 0))),
-            &inbox,
-            &mut pending,
-        );
-        let Message::Window(Command::Resize(merged)) = merged else {
-            panic!("resize must remain a resize");
-        };
-        assert_eq!(merged.viewport.width, 902);
-        assert_eq!(merged.root_viewport.width, 902);
-        assert_eq!(merged.queued_at, queued_at);
-        assert_eq!(merged.samples, 3);
-        assert!(matches!(
-            pending.take(),
-            Some(Message::Window(Command::Redraw))
-        ));
-
-        // The resize after Redraw remains queued.  Coalescing cannot move a
-        // visual-properties update across an observable host message.
-        let Message::Window(Command::Resize(next)) = inbox.recv().unwrap() else {
-            panic!("resize after ordering boundary must remain queued");
-        };
-        assert_eq!(next.viewport.width, 903);
-        assert_eq!(next.samples, 1);
-    }
-
-    #[test]
-    fn identical_root_visual_properties_are_a_no_op() {
-        let current = Viewport {
-            toolbar_height: 0,
-            toolbar_at_bottom: false,
-            width: 900,
-            height: 700,
-            scale: 2.0,
-        };
-        assert!(!root_resize_changes_visual_properties(current, current));
-        assert!(!root_resize_changes_visual_properties(
-            current,
-            Viewport {
-                width: 0,
-                ..current
-            }
-        ));
-        assert!(root_resize_changes_visual_properties(
-            current,
-            Viewport {
-                width: 901,
-                ..current
-            }
-        ));
-        assert!(root_resize_changes_visual_properties(
-            current,
-            Viewport {
-                scale: 1.0,
-                ..current
-            }
-        ));
-    }
-
-    #[test]
-    fn display_binding_remains_an_ordering_boundary_for_duplicate_resize() {
-        let (sender, inbox) = mpsc::channel();
-        let viewport = Viewport {
-            toolbar_height: 0,
-            toolbar_at_bottom: false,
-            width: 900,
-            height: 700,
-            scale: 2.0,
-        };
-        let request = ResizeRequest::new(viewport, Instant::now());
-        sender
-            .send(Message::Window(Command::DisplayChanged(
-                viewport.virtual_display(),
-            )))
-            .unwrap();
-        sender
-            .send(Message::Window(Command::Resize(request)))
-            .unwrap();
-
-        let mut pending = None;
-        let resize = coalesce_pending_resizes(
-            Message::Window(Command::Resize(request)),
-            &inbox,
-            &mut pending,
-        );
-        assert!(matches!(resize, Message::Window(Command::Resize(_))));
-        assert!(matches!(
-            pending,
-            Some(Message::Window(Command::DisplayChanged(_)))
-        ));
-        assert!(matches!(
-            inbox.recv().unwrap(),
-            Message::Window(Command::Resize(_))
-        ));
-    }
-}
-
-/// A native binding or offscreen target, prepared on its owning sequence.
-/// The frame source, output and event receiver always travel together.
-pub(super) struct Surface {
-    pub(crate) services: Arc<platform::host::WindowServices>,
-    pub(crate) layout: Option<crate::layout::BrowserLayout>,
-    pub(crate) viewport: Viewport,
-    pub(crate) output: Output,
-    pub(crate) target: window_surface::DisplayTarget,
-    pub(crate) frame_source: begin_frame_source::OrderedBeginFrameSource,
-    pub(crate) display: engine::DisplayProperties,
-}
-
-/// The single owner of window shutdown. DevTools can clone the command
-/// sender and IME callbacks borrow it weakly without extending this lifetime.
-pub(super) struct Connection {
-    commands: std::rc::Rc<mpsc::Sender<Command>>,
-    #[cfg(feature = "cdp")]
-    cdp: Option<crate::CdpEndpoint>,
-}
-
-impl Connection {
-    pub(super) fn from_sender(commands: mpsc::Sender<Command>) -> Self {
-        Self {
-            commands: std::rc::Rc::new(commands),
-            #[cfg(feature = "cdp")]
-            cdp: None,
-        }
-    }
-
-    #[cfg(feature = "cdp")]
-    pub(super) fn cdp(&self) -> Option<&crate::CdpEndpoint> {
-        self.cdp.as_ref()
-    }
-
-    #[cfg(feature = "cdp")]
-    pub(super) fn report_page_error(&self, error: &page_error::PageError) {
-        if let Some(cdp) = &self.cdp {
-            cdp.page_error(error.json());
-        }
-    }
-
-    pub(super) fn commands(&self) -> &mpsc::Sender<Command> {
-        &self.commands
-    }
-
-    pub(super) fn weak_commands(&self) -> std::rc::Weak<mpsc::Sender<Command>> {
-        std::rc::Rc::downgrade(&self.commands)
-    }
-}
-
-impl Drop for Connection {
-    fn drop(&mut self) {
-        let _ = self.commands.send(Command::Stop);
-    }
-}
-
-impl Connection {
-    /// Connect a window to its selected browser context and renderer.
-    /// Dropping the returned handle requests shutdown on the host sequence.
-    pub(super) fn new(
-        context: Arc<browser::BrowserContext>,
-        renderer: BrowserRenderer,
-        options: WindowOptions,
-        target: Surface,
-    ) -> io::Result<Self> {
-        let WindowOptions { address, preferences, pages, raster, display: engines, max_saved_frames, scheduler } = options;
-        let Surface {
-            services,
-            layout,
-            viewport,
-            output,
-            target,
-            frame_source,
-            display,
-        } = target;
-        let config = assembly::DisplayConfig::new(
-            &target, raster, engines, max_saved_frames,
-        );
-        if !viewport.valid() {
-            return Err(io::Error::other("invalid window viewport"));
-        }
-        // A pulse must not overtake input already sent to this window. Post it
-        // through the same FIFO before dispatching either cc or Viz, regardless
-        // of the platform's gesture recognizer. Never wait on the clock thread.
-        let (sender, receiver) = mpsc::channel();
-        let queue = sender.clone();
-        frame_source.order_after_input(Arc::new(move |frame| {
-            let _ = queue.send(Command::BeginFrame(frame));
-        }))?;
-
-        let routes: page::FrameRoutes = Arc::new(Mutex::new(Default::default()));
-        let ticks = routes.clone();
-        let compositor_source = frame_source.GetFrameSource(1)?;
-        compositor_source.SetClient(Arc::new(move |frame| {
-            let targets: Vec<_> = ticks
-                .lock()
-                .unwrap()
-                .values()
-                .filter(|route| route.visible())
-                .cloned()
-                .collect();
-            for route in targets {
-                route.begin_frame(frame);
-            }
-        }))?;
-        // Input is routed on receipt; compositor pulses and window draw deadlines
-        // are separate phases of the common physical clock.
-        frame_source
-            .GetFrameSource(0)?
-            .SetClient(Arc::new(|_| {}))?;
-        let initialize_input = context.options.presentation_thread.clone();
-        #[cfg(feature = "cdp")]
-        let mailbox = matches!(target, window_surface::DisplayTarget::Window(_))
-            .then(|| output.mailbox.clone());
-        let frames = window_runtime::spawn(
-            context.options.presentation_thread.clone(),
-            context.options.fonts.render,
-            context.memory_allocator.child("WindowRaster"),
-            config,
-            scheduler,
-            target,
-            output.clone(),
-            frame_source.GetFrameSource(2)?,
-        )?;
-        let (messages, inbox) = mpsc::channel();
-        let events_sender = messages.clone();
-        let events: Arc<dyn Fn(Document, Event) + Send + Sync> = Arc::new(move |document, event| {
-            let _ = events_sender.send(Message::Page(document, event));
-        });
-        std::thread::Builder::new()
-            .name("browser-host-input".into())
-            .spawn(move || {
-                // Browser IO-thread role: Chromium starts it as kPresentation
-                // because its IPCs gate display work
-                // (content/browser/scheduler/browser_task_executor.cc:300-303).
-                initialize_input();
-                while let Ok(command) = receiver.recv() {
-                    let stop = matches!(command, Command::Stop);
-                    if messages.send(Message::Window(command)).is_err() || stop {
-                        break;
-                    }
-                }
-            })?;
-        let source = compositor_source;
-        // BrowserView constructs the initial TabView before its first layout. Keep
-        // the same ownership boundary here: the toolbar parser receives the first
-        // tab in its initial document, so startup metadata changes update existing
-        // nodes instead of replacing an empty connected subtree asynchronously.
-        let tabs = tabs::Tabs::new();
-        let handle = Self::from_sender(sender);
-        #[cfg(feature = "cdp")]
-        let (handle, cdp) = {
-            let mut handle = handle;
-            let cdp = crate::CdpEndpoint::new(
-                handle.commands().clone(), viewport, mailbox, &tabs.active, &address, layout.is_some(),
-            );
-            handle.cdp = Some(cdp.clone());
-            (handle, cdp)
-        };
-        let initialize_host = context.options.presentation_thread.clone();
-        let scroll = context.options.input.scroll;
-        let pages = page::Host {
-            renderer,
-            routes,
-            source: source.clone(),
-            frames: frames.clone(),
-            window: document::Window {
-                assembly: pages,
-                preferences,
-                context,
-                services: services.clone(),
-                events,
-            },
-        };
-        let toolbar = layout
-            .map(|layout| BrowserRoot::new(&pages, layout, &tabs, viewport, &display))
-            .transpose()?;
-        std::thread::Builder::new()
-            .name("browser-host".into())
-            .spawn(move || {
-                initialize_host();
-                let _trace_scope = browser_tracing::scope(browser_tracing::Context {
-                    target_id: 1,
-                    ..Default::default()
-                });
-                let window = Controller {
-                    pages,
-                    mounted: FlatMap::new(),
-                    mounted_focus: None,
-                    sidebar: Default::default(),
-                    #[cfg(feature = "devtools-panel")]
-                    devtools: Default::default(),
-                    #[cfg(feature = "cdp")]
-                    cdp,
-                    #[cfg(feature = "cdp")]
-                    picker: Default::default(),
-                    target_drag: None,
-                    display,
-                    widget_screen_origin: None,
-                    viewport,
-                    viewport_inset_bottom: 0,
-                    output,
-                    toolbar,
-                    tabs,
-                    validation_overlay: None,
-                    validation_generation: 0,
-                    popup: None,
-                    popup_generation: 0,
-                    select_popup: None,
-                    select_popup_generation: 0,
-                    in_toolbar: false,
-                    input_surfaces: InputSurfaceRouting::default(),
-                    handle_capture: None,
-                    text_input_owner: None,
-                    active: true,
-                    visible: true,
-                    source,
-                    frames,
-                    wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler::new(
-                        scroll,
-                    ),
-                    services,
-                    input_regions: Default::default(),
-                };
-                window.run(address, inbox);
-            })?;
-        Ok(handle)
-    }
-}
-
 impl Controller {
-    fn run(mut self, address: String, inbox: mpsc::Receiver<Message>) {
+    fn new(
+        pages: page::Host,
+        tabs: tabs::Tabs<Handle>,
+        toolbar: Option<BrowserRoot>,
+        viewport: Viewport,
+        display: DisplayProperties,
+        output: Output,
+        #[cfg(feature = "cdp")] cdp: crate::CdpEndpoint,
+    ) -> Self {
+        let context = pages.window.context.clone();
+        let scroll = context.options.input.scroll;
+        let services = pages.window.services.clone();
+        let source = pages.source.clone();
+        let frames = pages.frames.clone();
+        Self {
+            pages,
+            context,
+            mounted: FlatMap::new(),
+            mounted_focus: None,
+            sidebar: Default::default(),
+            #[cfg(feature = "devtools-panel")]
+            devtools: Default::default(),
+            #[cfg(feature = "cdp")]
+            cdp,
+            #[cfg(feature = "cdp")]
+            picker: Default::default(),
+            target_drag: None,
+            display,
+            widget_screen_origin: None,
+            viewport,
+            viewport_inset_bottom: 0,
+            output,
+            toolbar,
+            tabs,
+            validation_overlay: None,
+            validation_generation: 0,
+            popup: None,
+            popup_generation: 0,
+            select_popup: None,
+            select_popup_generation: 0,
+            in_toolbar: false,
+            input_surfaces: InputSurfaceRouting::default(),
+            handle_capture: None,
+            text_input_owner: None,
+            active: true,
+            visible: true,
+            source,
+            frames,
+            wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler::new(scroll),
+            services,
+            input_regions: Default::default(),
+        }
+    }
+
+    fn run(mut self, address: String, mut inbox: Inbox) {
         // WebContentsImpl::DidStartNavigation (web_contents_impl.cc:7874-7888):
         // only a browser-initiated startup blank page or our NTP gets
         // initial address focus. Renderer-opened blank tabs stay in content.
@@ -547,24 +195,16 @@ impl Controller {
         ) {
             self.output.message(error);
         }
-        let mut pending_message = None;
         loop {
             let now = Instant::now();
             self.expire_validation_message(now);
-            // Wake even when all tabs are idle. The context owns a single
-            // deadline across windows. Only sample host facts when due.
-            let context = &self.pages.window.context;
-            let memory_deadline = context.discardable_memory.as_ref().and_then(|memory| {
-                memory.maintain_if_due(now, || (context.options.memory)().pressure)
-            });
+            let memory_deadline = self.context.maintain_discardable_memory(now);
             let paint_deadline = self.toolbar.as_ref().and_then(BrowserRoot::paint_deadline);
             if paint_deadline.is_some_and(|deadline| now >= deadline) {
                 self.scene();
                 continue;
             }
-            let message = if let Some(message) = pending_message.take() {
-                message
-            } else if let Some(deadline) = self
+            let deadline = self
                 .wheel_input
                 .pending_wheel_end_deadline()
                 .into_iter()
@@ -575,43 +215,27 @@ impl Controller {
                         .as_ref()
                         .and_then(|overlay| overlay.hiding_deadline),
                 )
-                .min()
-            {
-                match inbox.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                    Ok(message) => message,
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if let Some(command) =
-                            self.wheel_input.take_due_wheel_end(Instant::now())
-                        {
-                            if let Err(error) = self.command(Command::Input(command)) {
-                                self.output.message(error);
-                            }
-                        }
+                .min();
+            let result = match inbox.recv(deadline) {
+                Ok(Message::Window(Command::Stop)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    break
+                }
+                Ok(Message::Window(command)) => self.command(command),
+                Ok(Message::Page(document, event)) => self.event(document, event),
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let Some(end) = self.wheel_input.take_due_wheel_end(Instant::now()) else {
                         continue;
-                    }
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
+                    self.command(Command::Input(end))
                 }
-            } else {
-                match inbox.recv() {
-                    Ok(message) => message,
-                    Err(_) => break,
-                }
-            };
-            let message = coalesce_pending_resizes(message, &inbox, &mut pending_message);
-            if matches!(&message, Message::Window(Command::Stop)) {
-                break;
-            }
-            let result = match message {
-                Message::Window(command) => self.command(command),
-                Message::Page(document, event) => self.event(document, event),
             };
             if let Err(error) = result {
                 self.output.message(error);
             }
         }
-        let _ = self.frames.send(window_runtime::Command::Display(
-            display::Message::Stop,
-        ));
+        let _ = self
+            .frames
+            .send(window_runtime::Command::Display(display::Message::Stop));
     }
 
     fn send_widget_geometry(&self, page: &Handle, origin: Offset) {
@@ -690,7 +314,7 @@ impl Controller {
             let origin = self.content_origin();
             (origin, geometry.tab_insets(viewport, origin))
         };
-        let page = Handle::new(&self.pages, page::Params {
+        let page = self.pages.create(page::Params {
             #[cfg(feature = "cdp")]
             inspector: tab.map(|tab| tab.inspector.clone()).unwrap_or_default(),
             session_storage: tab.map(|tab| tab.contents.session_storage().clone()),
@@ -720,7 +344,7 @@ impl Controller {
             document,
             self.viewport.overlay(),
             loader::network::URLRequest {
-                url: engine::data_url(&html),
+                url: chrome::data_url(&html),
                 ..Default::default()
             },
             url.into(),
@@ -1477,9 +1101,9 @@ impl Controller {
     }
 
     fn resize_surfaces(&mut self, resize: ResizeRequest) {
-        let (_scope, mut trace) = engine::trace_resize(&resize);
+        let (_scope, mut trace) = protocol::trace_resize(&resize);
         let viewport = resize.viewport;
-        if !root_resize_changes_visual_properties(self.viewport, viewport) {
+        if !viewport.changes_visual_properties(self.viewport) {
             trace.set("accepted", 0.0);
             trace.set(
                 "duplicate",
@@ -1610,25 +1234,25 @@ impl Controller {
     fn copy_output(
         &self,
         expected_viewport: Viewport,
-        target: engine::CopyOutputTarget,
-        reply: mpsc::Sender<Result<engine::CopyOutputResult, String>>,
+        target: protocol::CopyOutputTarget,
+        reply: mpsc::Sender<Result<protocol::CopyOutputResult, String>>,
     ) -> io::Result<()> {
         let pages: Vec<&Handle> = match target {
-            engine::CopyOutputTarget::Page => self
+            protocol::CopyOutputTarget::Page => self
                 .tabs
                 .active
                 .contents
                 .primary_page()
                 .into_iter()
                 .collect(),
-            engine::CopyOutputTarget::Toolbar => {
+            protocol::CopyOutputTarget::Toolbar => {
                 let Some(root) = &self.toolbar else {
                     let _ = reply.send(Err("no toolbar in this window".into()));
                     return Ok(());
                 };
                 vec![&root.page]
             }
-            engine::CopyOutputTarget::Root => self
+            protocol::CopyOutputTarget::Root => self
                 .toolbar
                 .iter()
                 .map(|root| &root.page)
@@ -1801,7 +1425,7 @@ impl Controller {
                 }
             }
             Command::Wheel(sample) => {
-                let _scope = engine::trace_wheel(&sample);
+                let _scope = protocol::trace_wheel(&sample);
                 let queued_at = sample.observed_at;
                 for input in self.wheel_input.accept_wheel_sample(sample, Instant::now()) {
                     self.input(input, queued_at, 1)?;
@@ -1813,7 +1437,7 @@ impl Controller {
                 samples,
             } => self.input(input, queued_at, samples)?,
             Command::BeginFrame(frame) => self.source.dispatch_queued(frame),
-            Command::Wake(_) | Command::Stop => {}
+            Command::Stop => {}
         }
         Ok(())
     }

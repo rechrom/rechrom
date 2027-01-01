@@ -2,14 +2,14 @@
 //! on the owning Page's document sequence.
 use browser::page::PageHostInput;
 use super::{
-    page::{ErrorReporter, Event, FrameDemand, Params, Patch},
+    page::{ErrorReporter, Event, EventSink, FrameDemand, Params, Patch},
     widget::{CompositorThreadCommand, CompositorThreadTaskOf, ImplCommand},
 };
 use crate::controller::begin_frame_source::BeginFrame;
 use crate::controller::chrome::web_contents;
 #[cfg(feature = "cdp")]
 use crate::controller::devtools_host::document::DocumentTools;
-use crate::controller::engine::{PageInsets, ResizeRequest, Viewport};
+use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport};
 use crate::controller::page_dom::{control_id, find_id};
 use crate::controller::page_presentation::{ContentFrameProvenance, Document, ResizeProvenance};
 use ::web_contents::{HistoryEntry, PageStatus};
@@ -35,7 +35,7 @@ pub(super) struct Window {
     pub preferences: browser::PagePreferences,
     pub context: Arc<browser::BrowserContext>,
     pub services: Arc<platform::host::WindowServices>,
-    pub events: Arc<dyn Fn(Document, Event) + Send + Sync>,
+    pub events: EventSink,
 }
 
 impl Window {
@@ -307,7 +307,7 @@ struct Client {
     accepts_load_drops: bool,
     services: Arc<platform::host::WindowServices>,
     document: Document,
-    events: Arc<dyn Fn(Document, Event) + Send + Sync>,
+    events: EventSink,
     reporter: ErrorReporter,
     /// DevTools' drag interception state shared with the document loop.
     #[cfg(feature = "cdp")]
@@ -999,7 +999,7 @@ pub(super) fn run(
         platform: Some(&page_services),
         size: layout_size(viewport, insets),
         scale: viewport.scale,
-        display: Some(crate::controller::engine::DisplayProperties {
+        display: Some(platform::display::DisplayProperties {
             screen: params.screen,
             safe_area: insets.safe_area,
         }),
@@ -1830,13 +1830,13 @@ pub(super) fn run(
         );
         // Keep the existing opt-in accounting on this Page's owner thread.
         // The independent host cannot synchronously inspect another Page's heaps.
-        if crate::controller::engine::memory_diagnostics_enabled()
+        if crate::controller::protocol::memory_diagnostics_enabled()
             && last_memory_report.is_none_or(|last| last.elapsed() >= Duration::from_secs(1))
         {
             last_memory_report = Some(Instant::now());
             eprintln!(
                 "page-memory time_ns={} tab={} generation={} usage={:?}",
-                crate::controller::engine::diagnostic_time_ns(),
+                crate::controller::protocol::diagnostic_time_ns(),
                 params.document.0,
                 params.document.1,
                 page.MemoryDiagnostics()

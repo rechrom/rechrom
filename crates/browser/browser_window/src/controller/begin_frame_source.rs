@@ -68,6 +68,12 @@ pub struct OrderedBeginFrameSource {
     dispatch: Arc<OrderedFrameDispatch>,
 }
 
+/// Both clients observe the same physical pulse, in compositor then display order.
+pub(super) struct WindowFrameSources {
+    pub compositor: Arc<LogicalBeginFrameSource>,
+    pub display: Arc<LogicalBeginFrameSource>,
+}
+
 impl OrderedBeginFrameSource {
     pub fn new(
         connect: impl FnOnce(VSyncCallback) -> io::Result<Box<dyn VSyncProvider>>,
@@ -82,12 +88,22 @@ impl OrderedBeginFrameSource {
         })
     }
 
-    pub(crate) fn order_after_input(&self, post: QueuedFrameNotify) -> io::Result<()> {
-        self.dispatch.input_queue.set(post)
-            .map_err(|_| io::Error::other("frame source already has an input queue"))
+    /// The clock posts to the input FIFO so a pulse cannot overtake a
+    /// previously queued command. All phases run when the host dequeues it.
+    pub(super) fn bind(self, post: QueuedFrameNotify) -> io::Result<WindowFrameSources> {
+        self.dispatch
+            .input_queue
+            .set(post)
+            .map_err(|_| io::Error::other("frame source already has an input queue"))?;
+        // Input is already dispatched on receipt of its command.
+        self.GetFrameSource(0)?.SetClient(Arc::new(|_| {}))?;
+        Ok(WindowFrameSources {
+            compositor: self.GetFrameSource(1)?,
+            display: self.GetFrameSource(2)?,
+        })
     }
 
-    pub fn GetFrameSource(&self, index: usize) -> io::Result<Arc<LogicalBeginFrameSource>> {
+    fn GetFrameSource(&self, index: usize) -> io::Result<Arc<LogicalBeginFrameSource>> {
         if index >= LOGICAL_FRAME_SOURCE_COUNT {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -128,7 +144,8 @@ impl LogicalBeginFrameSource {
     }
 
     pub fn update_display(&self, screen: platform::display::ScreenInfo) {
-        self.source.update_display(screen.display_id, screen.interval());
+        self.source
+            .update_display(screen.display_id, screen.interval());
     }
 
     pub fn SetClient(&self, client: QueuedFrameNotify) -> io::Result<()> {
@@ -186,12 +203,18 @@ mod tests {
         let mut clock = None;
         let physical = OrderedBeginFrameSource::new(|tick| {
             clock = Some(tick.clone());
-            Ok(Box::new(ManualClock { requests: requests.clone(), tick }))
-        }).unwrap();
+            Ok(Box::new(ManualClock {
+                requests: requests.clone(),
+                tick,
+            }))
+        })
+        .unwrap();
         let source = physical.GetFrameSource(1).unwrap();
         let tick = clock.unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
-        source.SetClient(Arc::new(move |frame| tx.send(frame).unwrap())).unwrap();
+        source
+            .SetClient(Arc::new(move |frame| tx.send(frame).unwrap()))
+            .unwrap();
         let start = Instant::now();
         let interval = Duration::from_millis(16);
         source.request_begin_frame();
@@ -215,22 +238,32 @@ mod tests {
         let mut clock = None;
         let source = OrderedBeginFrameSource::new(|tick| {
             clock = Some(tick.clone());
-            Ok(Box::new(ManualClock { requests: Arc::default(), tick }))
-        }).unwrap();
+            Ok(Box::new(ManualClock {
+                requests: Arc::default(),
+                tick,
+            }))
+        })
+        .unwrap();
         let (post, queue) = std::sync::mpsc::channel();
         let host = post.clone();
-        source.order_after_input(Arc::new(move |f| host.send(Some(f)).unwrap())).unwrap();
+        let sources = source
+            .bind(Arc::new(move |f| host.send(Some(f)).unwrap()))
+            .unwrap();
         let observed = Arc::new(Mutex::new(Vec::new()));
-        for i in [2, 1] {
+        for (i, source) in [(2, &sources.display), (1, &sources.compositor)] {
             let log = observed.clone();
-            source.GetFrameSource(i).unwrap().SetClient(Arc::new(move |_| log.lock().unwrap().push(i))).unwrap();
+            source
+                .SetClient(Arc::new(move |_| log.lock().unwrap().push(i)))
+                .unwrap();
         }
         post.send(None).unwrap(); // Same sender as the touch batch.
-        source.request_begin_frame();
+        sources.compositor.request_begin_frame();
         clock.unwrap()(pulse(Instant::now(), Duration::from_millis(8)));
         assert!(queue.recv().unwrap().is_none());
         assert!(observed.lock().unwrap().is_empty());
-        source.GetFrameSource(1).unwrap().dispatch_queued(queue.recv().unwrap().unwrap());
+        sources
+            .compositor
+            .dispatch_queued(queue.recv().unwrap().unwrap());
         assert_eq!(*observed.lock().unwrap(), [1, 2]);
     }
 

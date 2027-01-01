@@ -1,5 +1,5 @@
 //! Page compositor output transported to the window-owned Viz service.
-use crate::controller::{chrome::DragRegion, engine::Viewport};
+use crate::controller::{chrome::DragRegion, viewport::Viewport};
 use browser::page::{PageChildCompositorFrame, PageCompositorFrame, PageReturnedResource};
 use std::{sync::Arc, time::Instant};
 pub(crate) type Document = (u64, u64);

@@ -5,9 +5,9 @@ use super::{
     document,
     widget::{self, ImplCommand},
 };
-use crate::controller::begin_frame_source::BeginFrame;
+use crate::controller::begin_frame_source::{BeginFrame, LogicalBeginFrameSource};
 use crate::controller::chrome::web_contents;
-use crate::controller::engine::{PageInsets, ResizeRequest, Viewport};
+use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport};
 use crate::controller::page_error::{error_kind, panic_error, ConsoleMessage, PageError};
 use crate::controller::page_presentation::Document;
 use crate::controller::window_runtime;
@@ -24,9 +24,52 @@ use std::time::Instant;
 // The trace context of ordinary WebContents, independent of a tab's PageId.
 pub(crate) const CONTENT_TRACE_TARGET: u64 = 1;
 
-pub(crate) type FrameRoutes = Arc<Mutex<BTreeMap<Document, Arc<FrameRoute>>>>;
+pub(super) type EventSink = Arc<dyn Fn(Document, Event) + Send + Sync>;
 
-pub(crate) struct FrameRoute {
+/// The compositor phase and all Page lifetimes share this window's routes.
+#[derive(Clone)]
+pub(super) struct FrameRoutes {
+    entries: Arc<Mutex<BTreeMap<Document, Arc<FrameRoute>>>>,
+}
+
+impl FrameRoutes {
+    pub(super) fn connect(source: &LogicalBeginFrameSource) -> io::Result<Self> {
+        let routes = Self {
+            entries: Default::default(),
+        };
+        let ticks = routes.clone();
+        source.SetClient(Arc::new(move |frame| ticks.begin_frame(frame)))?;
+        Ok(routes)
+    }
+
+    fn attach(&self, route: FrameRoute) {
+        self.entries
+            .lock()
+            .unwrap()
+            .insert(route.document, Arc::new(route));
+    }
+
+    fn detach(&self, document: Document) {
+        self.entries.lock().unwrap().remove(&document);
+    }
+
+    fn begin_frame(&self, frame: BeginFrame) {
+        // Release the registry before posting to any compositor task runner.
+        let targets: Vec<_> = self
+            .entries
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|route| route.visible.load(Ordering::Acquire))
+            .cloned()
+            .collect();
+        for target in targets {
+            target.begin_frame(frame);
+        }
+    }
+}
+
+struct FrameRoute {
     sender: TaskRunner<ImplCommand>,
     visible: Arc<AtomicBool>,
     document: Document,
@@ -39,10 +82,6 @@ pub(crate) struct FrameRoute {
 }
 
 impl FrameRoute {
-    pub(crate) fn visible(&self) -> bool {
-        self.visible.load(Ordering::Acquire)
-    }
-
     /// CVDisplayLinkMac posts the frame directly to the compositor task
     /// runner. The impl mailbox is that runner's sequenced ingress here; an
     /// extra hop through cc's worker executor introduces a second queue and can
@@ -56,7 +95,7 @@ impl FrameRoute {
     /// ordered source runs before the display phase, so Viz learns the
     /// expectation before its DisplayScheduler::OnBeginFrame computes
     /// HasPendingSurfaces for the same BeginFrame.
-    pub(crate) fn begin_frame(&self, frame: BeginFrame) {
+    fn begin_frame(&self, frame: BeginFrame) {
         if self.subscription.expected() {
             let _ = self.frames.send(window_runtime::Command::SurfaceDamageExpected {
                 document: self.document,
@@ -446,7 +485,7 @@ impl Handle {
 }
 impl Drop for Handle {
     fn drop(&mut self) {
-        self.routes.lock().unwrap().remove(&self.document);
+        self.routes.detach(self.document);
         self.visible.store(false, Ordering::Release);
         // Stop is queued on the document sequence and cannot itself preempt
         // script. Signal only this Page's VM, even on a shared renderer.
@@ -467,7 +506,7 @@ impl Drop for Handle {
 pub(super) struct Host {
     pub renderer: BrowserRenderer,
     pub routes: FrameRoutes,
-    pub source: Arc<dyn BeginFrameSource>,
+    pub source: Arc<LogicalBeginFrameSource>,
     pub frames: mpsc::Sender<window_runtime::Command>,
     pub window: document::Window,
 }
@@ -492,13 +531,13 @@ pub(super) struct Params {
     pub controls: bool,
 }
 
-impl Handle {
-    pub(super) fn new(host: &Host, params: Params) -> io::Result<Self> {
-        let window = host.window.clone();
+impl Host {
+    pub(super) fn create(&self, params: Params) -> io::Result<Handle> {
+        let window = self.window.clone();
         let page_services = window.services.page_services()?;
         let document = params.document;
         let controls = params.controls;
-        let (doc_queue, impl_queue) = host.renderer.queues(document.0, controls)?;
+        let (doc_queue, impl_queue) = self.renderer.queues(document.0, controls)?;
         let doc_sender = doc_queue.runner();
         let impl_sender = impl_queue.runner();
         let visual_properties = Arc::new(Mutex::new(VisualPropertiesThrottle::new(
@@ -510,7 +549,7 @@ impl Handle {
             let visual_properties = visual_properties.clone();
             Arc::new(move || visual_properties.lock().unwrap().ack())
         };
-        let source = Arc::new(FrameDemand { frame_source: host.source.clone(), animate: Mutex::new(None) });
+        let source = Arc::new(FrameDemand { frame_source: self.source.clone(), animate: Mutex::new(None) });
         // The parent registers Surface placement before enabling frame delivery.
         let visible = Arc::new(AtomicBool::new(false));
         let failure = Arc::new(Mutex::new(None));
@@ -522,34 +561,31 @@ impl Handle {
             events: window.events.clone(),
             failure: failure.clone(),
             visible: visible.clone(),
-            routes: host.routes.clone(),
+            routes: self.routes.clone(),
             document_sender: doc_sender.clone(),
             impl_sender: impl_sender.clone(),
         };
         let subscription = Arc::new(FrameSubscription::default());
-        host.routes.lock().unwrap().insert(
+        self.routes.attach(FrameRoute {
+            sender: impl_sender.clone(),
+            visible: visible.clone(),
             document,
-            Arc::new(FrameRoute {
-                sender: impl_sender.clone(),
-                visible: visible.clone(),
-                document,
-                subscription: subscription.clone(),
-                frames: host.frames.clone(),
-            }),
-        );
+            subscription: subscription.clone(),
+            frames: self.frames.clone(),
+        });
         let impl_reporter = reporter.clone();
         let widget = widget::Client {
             document,
             main: doc_sender.clone(),
-            frames: host.frames.clone(),
-            source: host.source.clone(),
+            frames: self.frames.clone(),
+            source: self.source.clone(),
             subscription: subscription.clone(),
             visual_properties_ack,
             viewport: params.viewport,
             scroll: window.context.options.input.scroll,
             events: window.events.clone(),
         };
-        let impl_raster_executor = host.renderer.raster_executor();
+        let impl_raster_executor = self.renderer.raster_executor();
         let page_allocator = window.context.memory_allocator.child_with_title("Page", &params.initial_title);
         let raster_allocator = page_allocator.child("CompositorRaster");
         let discardable_memory = window.context.discardable_memory.clone();
@@ -597,7 +633,6 @@ impl Handle {
         let doc_source = source.clone();
         let doc_impl_sender = impl_sender.clone();
         let doc_impl_shutdown = impl_sender.clone();
-        let routes = host.routes.clone();
         let doc_reporter = reporter.clone();
         let finished = reporter.clone();
         doc_queue
@@ -641,7 +676,7 @@ impl Handle {
             document_sender: doc_sender,
             impl_sender,
             visible,
-            routes,
+            routes: self.routes.clone(),
             source,
             controls,
             failure,
@@ -660,7 +695,7 @@ pub(super) struct ErrorReporter {
     pub(super) terminate_script: Arc<AtomicBool>,
     document: Document,
     pub(super) url: Arc<Mutex<String>>,
-    events: Arc<dyn Fn(Document, Event) + Send + Sync>,
+    events: EventSink,
     failure: Arc<Mutex<Option<PageError>>>,
     visible: Arc<AtomicBool>,
     routes: FrameRoutes,
@@ -738,7 +773,7 @@ impl ErrorReporter {
         *failure = Some(event.clone());
         drop(failure);
         self.visible.store(false, Ordering::Release);
-        self.routes.lock().unwrap().remove(&self.document);
+        self.routes.detach(self.document);
         self.terminate_script.store(true, Ordering::Release);
         let _ = self.document_sender.send(Command::Stop);
         let _ = self.impl_sender.send(ImplCommand::Stop);

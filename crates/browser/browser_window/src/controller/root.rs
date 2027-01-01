@@ -1,7 +1,7 @@
 //! Compose the window scene and bind browser-owned HTML slots to Page surfaces.
 //! A window without browser controls presents the child surfaces directly.
 use super::{
-    chrome, engine, mounted_pages,
+    chrome, mounted_pages,
     page::{self, Handle, Patch},
     page_presentation::{Document, Placement, Scene, SurfaceUpdate, Thumbnail},
     tabs::Tabs,
@@ -46,33 +46,30 @@ impl BrowserRoot {
     ) -> io::Result<Self> {
         let view = BrowserView::new(layout, tabs);
         let toolbar_document = view.document();
-        let page = Handle::new(
-            pages,
-            page::Params {
-                #[cfg(feature = "cdp")]
-                inspector: Default::default(),
-                document: TOOLBAR,
-                url: "browser://toolbar".into(),
-                initial_title: "Browser controls".into(),
-                viewport: viewport.widget(),
-                request: loader::network::URLRequest {
-                    url: engine::data_url(&toolbar_document),
-                    ..Default::default()
-                },
-                screen: display.screen,
-                insets: PageInsets {
-                    safe_area: display.safe_area,
-                    ..Default::default()
-                },
-                session_storage: None,
-                load_favicon: false,
-                // BrowserView owns the tab-strip/navigation backdrops in the root Viz
-                // frame. The BrowserView Page draws controls and embeds remote
-                // views above those quads, so its own background must preserve alpha.
-                transparent: true,
-                controls: true,
+        let page = pages.create(page::Params {
+            #[cfg(feature = "cdp")]
+            inspector: Default::default(),
+            document: TOOLBAR,
+            url: "browser://toolbar".into(),
+            initial_title: "Browser controls".into(),
+            viewport: viewport.widget(),
+            request: loader::network::URLRequest {
+                url: chrome::data_url(&toolbar_document),
+                ..Default::default()
             },
-        )?;
+            screen: display.screen,
+            insets: PageInsets {
+                safe_area: display.safe_area,
+                ..Default::default()
+            },
+            session_storage: None,
+            load_favicon: false,
+            // BrowserView owns the tab-strip/navigation backdrops in the root Viz
+            // frame. The BrowserView Page draws controls and embeds remote
+            // views above those quads, so its own background must preserve alpha.
+            transparent: true,
+            controls: true,
+        })?;
         Ok(Self {
             page,
             view,
