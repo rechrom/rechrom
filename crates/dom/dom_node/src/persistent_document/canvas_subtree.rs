@@ -105,41 +105,35 @@ impl PersistentDocument {
             self.SetIsInCanvasSubtree(node, true);
         }
     }
-    // The existing slot/child mutation owner calls this after assignment facts
-    // change. Recompute only affected direct members; Set propagates changed
-    // bits through active flat children, including nested canvas boundaries.
+    // cpp: Element::InsertedInto / RemovedFrom (element.cc:4213-4231,
+    // 4665) already update ordinary subtrees. Only slot assignment can
+    // change an existing sibling's flat parent on a child-list edit
+    // (Node::FlatTreeParentChanged / RemovedFromFlatTree, node.cc:3805-3823).
     pub(super) fn CanvasFlatTreeChanged(&mut self, node: usize) {
+        let Some(root) = self.ShadowRoot(node).or_else(|| self.ContainingShadowRoot(node)) else {
+            return;
+        };
         if self.arena[node].node_type == DOMNodeType::kElement {
             let value = self.ComputeIsInCanvasSubtree(node);
             self.SetIsInCanvasSubtree(node, value);
         }
-        let scope = self
-            .ShadowRoot(node)
-            .or_else(|| self.ContainingShadowRoot(node))
-            .or_else(|| {
-                self.arena[node]
-                    .parent
-                    .and_then(|parent| self.ShadowRoot(parent))
-            });
         let mut candidates = self.arena[node].children.clone();
-        if let Some(root) = scope {
-            candidates.extend(self.arena[root].children.iter().copied());
-            if let Some(host) = self.ShadowHost(root) {
-                candidates.extend(self.arena[host].children.iter().copied());
-            }
-            // SlotAssignment owns this exact membership. Only affected scope's
-            // slots are visited, without a DOM/shadow-tree discovery walk.
-            let slots = self
-                .slots_by_name
-                .get(&root)
-                .into_iter()
-                .flat_map(|names| names.values())
-                .flat_map(|nodes| nodes.iter().copied())
-                .collect::<Vec<_>>();
-            for slot in slots {
-                candidates.extend(self.arena[slot].children.iter().copied());
-                candidates.extend(self.AssignedNodes(slot));
-            }
+        candidates.extend(self.arena[root].children.iter().copied());
+        if let Some(host) = self.ShadowHost(root) {
+            candidates.extend(self.arena[host].children.iter().copied());
+        }
+        // SlotAssignment owns this exact membership. Only affected scope's
+        // slots are visited, without a DOM/shadow-tree discovery walk.
+        let slots = self
+            .slots_by_name
+            .get(&root)
+            .into_iter()
+            .flat_map(|names| names.values())
+            .flat_map(|nodes| nodes.iter().copied())
+            .collect::<Vec<_>>();
+        for slot in slots {
+            candidates.extend(self.arena[slot].children.iter().copied());
+            candidates.extend(self.AssignedNodes(slot));
         }
         let mut seen = std::collections::HashSet::new();
         for child in candidates {
@@ -151,6 +145,15 @@ impl PersistentDocument {
     }
     pub(super) fn CanvasSlotAttributeChanged(&mut self, node: usize, name: &str, namespace: &str) {
         if !self.AttributeMayChangeFlatTree(node, name, namespace) {
+            return;
+        }
+        // cpp: Element::AttributeChanged (element.cc:3833-3838) uses
+        // ShadowRootOfParent even if the child has its own shadow root.
+        // Reassign both old and new slots, including fallback content
+        // (slot_assignment.cc:204-214, html_slot_element.cc:362-391).
+        if name == "slot" {
+            let host = self.arena[node].parent.expect("slot assignment host");
+            self.CanvasFlatTreeChanged(host);
             return;
         }
         if name == "name" {
@@ -183,6 +186,32 @@ impl PersistentDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moving_a_subtree_preserves_nested_canvas_boundaries() {
+        let mut d = PersistentDocument::new();
+        let root = d.CreateElementDefault(DOMNamespace::kHTML, "main".into());
+        let outer = d.CreateElementDefault(DOMNamespace::kHTML, "canvas".into());
+        let branch = d.CreateElementDefault(DOMNamespace::kHTML, "div".into());
+        let inner = d.CreateElementDefault(DOMNamespace::kHTML, "canvas".into());
+        let fallback = d.CreateElementDefault(DOMNamespace::kHTML, "button".into());
+        d.AppendChild(d.Root(), root);
+        d.AppendChild(root, outer);
+        d.ParserAppendChild(branch, inner);
+        d.ParserAppendChild(inner, fallback);
+        assert!(!d.IsInCanvasSubtree(inner));
+        assert!(d.IsInCanvasSubtree(fallback));
+
+        d.AppendChild(outer, branch);
+        assert!(d.IsInCanvasSubtree(branch));
+        assert!(d.IsInCanvasSubtree(inner));
+        d.InsertBefore(root, branch, outer);
+        assert!(!d.IsInCanvasSubtree(branch));
+        assert!(!d.IsInCanvasSubtree(inner));
+        assert!(d.IsInCanvasSubtree(fallback));
+        d.Remove(fallback);
+        assert!(!d.IsInCanvasSubtree(fallback));
+    }
+
     #[test]
     fn canvas_flag_follows_assigned_content_fallback_and_exact_slot_names() {
         let mut d = PersistentDocument::new();
@@ -241,6 +270,13 @@ mod tests {
         );
         assert_eq!(d.AssignedSlot(input), Some(second));
         assert!(d.IsInCanvasSubtree(input));
+        d.RemoveAttribute(input, "slot", "");
+        assert_eq!(d.AssignedSlot(input), None);
+        assert!(!d.IsInCanvasSubtree(input));
+        d.RemoveAttribute(slot, "name", "");
+        assert_eq!(d.AssignedSlot(input), Some(slot));
+        assert!(d.IsInCanvasSubtree(input));
+        assert!(!d.IsInCanvasSubtree(fallback));
         d.Remove(host);
         assert!(!d.IsInCanvasSubtree(host));
         assert!(!d.IsInCanvasSubtree(input));

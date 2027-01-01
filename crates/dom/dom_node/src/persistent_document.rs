@@ -6335,6 +6335,12 @@ impl PersistentDocument {
     }
     fn RecordFlatTreeChange(&mut self, node: usize) {
         self.CanvasFlatTreeChanged(node);
+        self.RecordFlatTreeLayoutChange(node);
+    }
+
+    // Slot and name attribute writes invalidate layout here. The assignment
+    // owner updates canvas flags once the new attribute is installed.
+    fn RecordFlatTreeLayoutChange(&mut self, node: usize) {
         if self.IsConnectedToDocument(node) {
             // An inserted or removed subtree may carry ids
             // (TreeScope::AddElementById / RemoveElementById ->
@@ -8080,7 +8086,7 @@ impl PersistentDocument {
         let descendant_sensitive_before = self.NodeMayAffectDescendantSelectors(element);
         if self.AttributeMayChangeFlatTree(element, &attribute.local_name, &attribute.namespace_uri)
         {
-            self.RecordFlatTreeChange(element);
+            self.RecordFlatTreeLayoutChange(element);
         }
         self.BumpCollectionMembershipRevisionForAttribute(element, &attribute.local_name);
         self.InvalidateSelectorAttributes(element, &attribute.local_name, existing.is_none());
@@ -8538,7 +8544,7 @@ impl PersistentDocument {
         let sibling_sensitive_before = self.NodeMayAffectSiblingSelectors(element);
         let descendant_sensitive_before = self.NodeMayAffectDescendantSelectors(element);
         if self.AttributeMayChangeFlatTree(element, local_name, namespace_uri) {
-            self.RecordFlatTreeChange(element);
+            self.RecordFlatTreeLayoutChange(element);
         }
         let option_selectedness_before = (local_name == "selected"
             && namespace_uri.is_empty()
