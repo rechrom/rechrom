@@ -435,6 +435,7 @@ mod tests {
                     .Id(),
                 "getElementById",
                 &[HostValue::String("target".into())],
+                None,
             )
             .value
         {
