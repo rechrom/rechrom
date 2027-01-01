@@ -347,8 +347,15 @@ config.rendering.interaction = Some(browser::InteractionComponents {
 }.into());
 ```
 
-EventDispatcher walks the frozen event path. It asks the installed
-`IActivationEngine` about each candidate. For an input, the child runs
+`IDefaultActionEngine::CreateFrame` creates fresh form state for the
+Document. The built-in engine shares its nine selected control policies
+across frames. The validation client stays with the Page because it can
+retain a frame's form state. Event dispatch, nested listeners and history
+restoration use the choices installed on that frame. A frame without
+default actions has no control policies.
+
+EventDispatcher walks the frozen event path. It asks the default action
+owner about each candidate. For an input, the selected activation child runs
 before listeners and can stop propagation of an implicit-submit TextEvent.
 The input's default handler still submits through the form policy. For a
 checkable click, the dispatcher retains the `ICheckableActivationEngine` child's `ClickHandlingState`
@@ -524,7 +531,9 @@ trigger actions and task values. The parent lends each child the context
 it needs for the current call.
 
 Form controls and UA select pickers enter `IDefaultActionEngine::HandlePopupInput`
-through the frame dispatcher. For an unhandled DOMActivate, `PopupEngine`
+through the frame dispatcher. Dialog submission and script watcher commands
+use the same input. Creating a watcher returns a live handle through
+`CreateScriptCloseWatcher`. For an unhandled DOMActivate, `PopupEngine`
 passes the invoker and raw target to `IPopoverInvokerEngine`. The resolver in
 `popover_invoker/src/lib.rs` checks the live form owner, control type and
 referenced element. It excludes clicks originating in a nested popover.
@@ -748,6 +757,9 @@ read the retained type. Both implicit submission and CSS `:default` use
 `CanBeSuccessfulSubmitButton`, which also excludes a select's slotted button.
 A preview can therefore match the default button without installing actions.
 
+Focus, attachment, dismissal and pre-paint reach the selected default action
+owner through `ApplyValidation(ValidationInput)`. It releases the Document
+borrow before calling the message child, which can synchronously detach it.
 The message child receives a `browser::validation::ValidationMessageFrame` for
 each attached Document. The frame supplies its root identity and host binding.
 Only an installed validation client needs `IDefaultActionEngine::ValidationSource`,

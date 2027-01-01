@@ -467,10 +467,10 @@ impl SynchronousPresenter {
             let owned_target = target.to_vec();
             let (update, rendered_target) = self.renderer.Render(
                 &mut viz_output,
-                software_renderer::RenderTarget {
+                renderer::PixelTarget {
                     width,
                     height,
-                    pixels: software_renderer::PixelStorage::owned(owned_target),
+                    pixels: renderer::PixelStorage::owned(owned_target),
                     format,
                     row_stride: stride,
                     framebuffer_damage: if retained && self.rendered_surface == Some(surface) {
@@ -770,7 +770,7 @@ mod injection_tests {
             TilingPriorityInput, TilingPriorityRects,
         };
         use crate::compositing::resource_pool::ResourcePoolServices;
-        use software_renderer::RenderTarget;
+        use renderer::PixelTarget;
 
         #[derive(Default)]
         struct Scheduling {
@@ -1402,12 +1402,12 @@ mod injection_tests {
         }
 
         struct Draws(crate::DisplayRenderer, Rc<Cell<u32>>);
-        impl renderer::IRendererEngine<RenderTarget> for Draws {
+        impl renderer::IRendererEngine<PixelTarget> for Draws {
             fn Render(
                 &mut self,
                 input: &mut viz::adapter::VizOutput,
-                target: RenderTarget,
-            ) -> io::Result<(renderer::RenderUpdate, RenderTarget)> {
+                target: PixelTarget,
+            ) -> io::Result<(renderer::RenderUpdate, PixelTarget)> {
                 self.1.set(self.1.get() + 1);
                 self.0.Render(input, target)
             }

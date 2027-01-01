@@ -41,7 +41,7 @@ use std::rc::Rc;
 
 impl DefaultEventHandler<'_> {
     pub(super) fn HandleLabelClick(&self, label: u64, event: &DefaultEvent<'_>) -> bool {
-        let Some(engine) = self.context.host.ActivationEngine() else {
+        let Some(engine) = self.context.ActivationEngine() else {
             return false;
         };
         engine.HandleLabelClick(&LabelActivationInput {

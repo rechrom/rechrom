@@ -2,7 +2,9 @@ use super::*;
 use crate::default_actions_unit::file_selection::FileSelection;
 use interaction_default::core::html::forms::html_input_element::HTMLInputElement;
 use crate::embedder::popup::{PointerDomError, PopupMenuRequest};
-use crate::embedder::validation::ValidationMessageSource;
+use interaction_default::popup::NativeCloseWatcher;
+use crate::embedder::validation::{ValidationMessageFrame, ValidationMessageSink, ValidationMessageSource};
+use interaction_event_dispatch::core::dom::events::event_target::EventTarget;
 pub use crate::input_type::PendingFormEntryList;
 use crate::mutation::ScriptInvocation;
 use crate::mutation::{FrameHostBinding, PopupMenuClose, PopupTask};
@@ -37,14 +39,30 @@ impl<'call, 'listener, 'frame> NodeActionContext<'call, 'listener, 'frame> {
     }
 }
 
+/// The default action owner binds the validation client to the current
+/// document. The caller schedules focus and pre-paint notifications.
+pub enum ValidationInput<'a> {
+    Bind(ValidationMessageSink),
+    Attach(AttachedFrame<'a>),
+    Detach(InteractionFrameId),
+    Show { document: u128, anchor: u64, message: &'a [u16], sub_message: &'a [u16] },
+    Hide { document: u128, anchor: u64 },
+    HideImmediately,
+    Focus(InteractionFrameId, Option<u64>),
+    PrePaint,
+}
+
 // Kept: control actions, popups and pending form submissions are installed together.
 pub trait IDefaultActionEngine: 'static {
     fn HandlePopupInput(
         &self,
         _turn: &DispatchContext<'_, '_, '_>,
-        _input: PopupInput<'_>,
+        input: PopupInput<'_>,
     ) -> Result<(), PointerDomError> {
-        Ok(())
+        match input {
+            PopupInput::InvokeScriptCloseWatcher { .. } => Err(PointerDomError::MissingLifecycleService),
+            _ => Ok(()),
+        }
     }
     fn DidActivate(&self, _turn: &DispatchContext<'_, '_, '_>, _now: crate::events::TimeTicks) {}
     fn SelectAllSelectControl(&self, _turn: &DispatchContext<'_, '_, '_>, _node: u64) -> bool {
@@ -58,47 +76,24 @@ pub trait IDefaultActionEngine: 'static {
     ) -> Option<String> {
         None
     }
-    fn Popup(&self) -> Option<&dyn IPopupEngine> {
-        None
+    fn CreateScriptCloseWatcher(
+        &self,
+        _turn: &DispatchContext<'_, '_, '_>,
+        _host_id: u64,
+        _target: Rc<EventTarget>,
+        _aborted: bool,
+    ) -> Result<Rc<NativeCloseWatcher>, PointerDomError> {
+        Err(PointerDomError::MissingLifecycleService)
     }
-    fn SelectControl(&self) -> Option<&dyn ISelectControlEngine> {
-        None
-    }
-    fn Activation(&self) -> Option<&dyn IActivationEngine> {
-        None
-    }
-    fn FormValidation(&self) -> Option<&dyn IFormValidationEngine> {
-        None
-    }
-    fn FormSubmission(&self) -> Option<&dyn IFormSubmissionEngine> {
-        None
-    }
-    fn FormData(&self) -> Option<&dyn IFormDataEngine> {
-        None
-    }
-    fn FormReset(&self) -> Option<&dyn IFormResetEngine> {
-        None
-    }
-    fn TemporalInput(&self) -> Option<&dyn ITemporalInputEngine> {
-        None
-    }
-    fn SpinButton(&self) -> Option<&dyn ISpinButtonEngine> {
-        None
-    }
-    fn Anchor(&self) -> Option<&dyn IAnchorEngine> {
-        None
-    }
-    fn Picker(&self) -> Option<&dyn IPickerEngine> {
-        None
-    }
-    fn Validation(&self) -> Option<&dyn IValidationMessageEngine> {
-        None
+    fn CreateFrame(&self) -> FrameDefaultActions {
+        FrameDefaultActions::new(None)
     }
     /// Called only for an installed validation client. The client retains
     /// the live control source for the lifetime of this document binding.
     fn ValidationSource(&self, frame: &Interaction<'_>) -> Rc<dyn ValidationMessageSource> {
         frame.FormControlState()
     }
+    fn ApplyValidation(&self, _input: ValidationInput<'_>) {}
     fn ResetSelectTypeAheadForBlur(&self, _ctx: &FocusContext<'_>, _element: u64) {}
     fn StopSelectAutoscroll(&self, _turn: &DispatchContext<'_, '_, '_>, _node: u64) {}
     fn ControlChange(&self, _turn: &DispatchContext<'_, '_, '_>, _target: u64) {}
@@ -232,14 +227,11 @@ pub trait IDefaultActionEngine: 'static {
     }
     fn UpdateSelectPopup(
         &self,
-        frame: &Interaction<'_>,
-        document: &InteractionDocument,
-        previous: &PopupMenuRequest,
+        _frame: &Interaction<'_>,
+        _document: &InteractionDocument,
+        _previous: &PopupMenuRequest,
     ) -> Option<PopupMenuRequest> {
-        let select = self.SelectControl()?;
-        let dispatcher = frame.Dispatcher(document, None);
-        let context = dispatcher.Context();
-        select.UpdatePopup(&context.SelectInput(previous.select), previous)
+        None
     }
     fn CloseMenu(
         &self,
@@ -365,41 +357,40 @@ impl IDefaultActionEngine for DefaultActionEngine {
         Some(String::from_utf16_lossy(&validation.message))
     }
 
-    fn Popup(&self) -> Option<&dyn IPopupEngine> {
-        Some(DefaultActionEngine::Popup(self))
+    fn CreateScriptCloseWatcher(
+        &self,
+        turn: &DispatchContext<'_, '_, '_>,
+        host_id: u64,
+        target: Rc<EventTarget>,
+        aborted: bool,
+    ) -> Result<Rc<NativeCloseWatcher>, PointerDomError> {
+        self.Popup().CreateScriptCloseWatcher(&turn.0.PopupContext(), host_id, target, aborted)
     }
-    fn SelectControl(&self) -> Option<&dyn ISelectControlEngine> {
-        Some(DefaultActionEngine::SelectControl(self))
+    fn CreateFrame(&self) -> FrameDefaultActions {
+        FrameDefaultActions::new(Some(self))
     }
-    fn Activation(&self) -> Option<&dyn IActivationEngine> {
-        Some(DefaultActionEngine::Activation(self))
-    }
-    fn FormValidation(&self) -> Option<&dyn IFormValidationEngine> {
-        Some(DefaultActionEngine::FormValidation(self))
-    }
-    fn FormSubmission(&self) -> Option<&dyn IFormSubmissionEngine> {
-        Some(DefaultActionEngine::FormSubmission(self))
-    }
-    fn FormData(&self) -> Option<&dyn IFormDataEngine> {
-        Some(DefaultActionEngine::FormData(self))
-    }
-    fn FormReset(&self) -> Option<&dyn IFormResetEngine> {
-        Some(DefaultActionEngine::FormReset(self))
-    }
-    fn TemporalInput(&self) -> Option<&dyn ITemporalInputEngine> {
-        Some(DefaultActionEngine::TemporalInput(self))
-    }
-    fn SpinButton(&self) -> Option<&dyn ISpinButtonEngine> {
-        Some(DefaultActionEngine::SpinButton(self))
-    }
-    fn Anchor(&self) -> Option<&dyn IAnchorEngine> {
-        Some(DefaultActionEngine::Anchor(self))
-    }
-    fn Picker(&self) -> Option<&dyn IPickerEngine> {
-        Some(DefaultActionEngine::Picker(self))
-    }
-    fn Validation(&self) -> Option<&dyn IValidationMessageEngine> {
-        Some(DefaultActionEngine::Validation(self))
+    fn ApplyValidation(&self, input: ValidationInput<'_>) {
+        let client = self.Validation();
+        match input {
+            ValidationInput::Bind(sink) => client.SetSink(sink),
+            ValidationInput::Attach(ctx) => {
+                // Release the document borrow before any reentrant callback.
+                let document = ctx.document.borrow().GetDocument().RootHandle();
+                client.AttachFrame(ValidationMessageFrame {
+                    binding: ctx.services.Binding(ctx.id),
+                    document,
+                    controls: self.ValidationSource(ctx.frame),
+                });
+            }
+            ValidationInput::Detach(frame) => client.FrameDetached(frame),
+            ValidationInput::Show { document, anchor, message, sub_message } => {
+                client.ShowValidationMessage(document, anchor, message, sub_message)
+            }
+            ValidationInput::Hide { document, anchor } => client.HideValidationMessage(document, anchor),
+            ValidationInput::HideImmediately => client.HideValidationMessageImmediately(),
+            ValidationInput::Focus(frame, node) => client.DidChangeFocusTo(frame, node),
+            ValidationInput::PrePaint => client.UpdatePrePaint(),
+        }
     }
     fn ResetSelectTypeAheadForBlur(&self, ctx: &FocusContext<'_>, element: u64) {
         let state = &ctx.units.default_actions.default_action_state;
@@ -582,6 +573,16 @@ impl IDefaultActionEngine for DefaultActionEngine {
     }
     fn FinishSelect(&self, frame: &Interaction<'_>, document: &InteractionDocument, select: u64) {
         frame.SelectFinishedParsingChildren(document, select)
+    }
+    fn UpdateSelectPopup(
+        &self,
+        frame: &Interaction<'_>,
+        document: &InteractionDocument,
+        previous: &PopupMenuRequest,
+    ) -> Option<PopupMenuRequest> {
+        let dispatcher = frame.Dispatcher(document, None);
+        let context = dispatcher.Context();
+        self.SelectControl().UpdatePopup(&context.SelectInput(previous.select), previous)
     }
     fn CloseMenu(
         &self,

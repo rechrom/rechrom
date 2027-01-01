@@ -39,10 +39,11 @@ shape engine. A plain block can be laid out without either service.
   Read the instance through `objects.floats`. The old
   `algorithms.float` field and `IFloatLayoutEngine` contract are removed.
 * Placement borrows `&mut UnpositionedFloat` and `&mut ExclusionSpace`.
-  The caller keeps ownership of both. The trait's `ShapeOutside()` lends
-  the selected child. The child receives the borrowed `FloatShapeUpdate`
-  and returns an owned shape on a cache miss. Hosts can forward the
-  update without naming Layout's internal constraint type.
+  The caller keeps ownership of both. `UpdateShape` receives the borrowed
+  `FloatShapeUpdate` even on a cached layout with a new percentage basis.
+  `CreateShape` returns an owned contour on a cache miss. Placement resolves
+  its optional child for both operations. `ShapePerformanceOwner` reports
+  its package name without exposing the child or computing a contour.
 * The old trace `layout_algo_float.Measure` measured a margin-box
   width query. That query can actually lay out the child. The new traces
   are `float_placement.MarginBoxInlineSize`, `float_placement.Position`,

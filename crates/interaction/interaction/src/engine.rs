@@ -34,7 +34,7 @@ struct AttachedDocument {
 }
 
 pub mod components;
-use components::{AttachedFrame, InteractionComponents};
+use components::{AttachedFrame, InteractionComponents, ValidationInput};
 use std::rc::Rc;
 
 // Scroll and focus callbacks can detach or attach a frame reentrantly.
@@ -106,11 +106,7 @@ impl InteractionEngine {
             }
             Cursor(sink) => self.event_handling().Page().hit_testing.SetCursorSink(sink),
             Chrome(sink) => self.output.SetChromeEffectSink(sink),
-            Validation(sink) => {
-                if let Some(validation) = self.components.Validation() {
-                    validation.SetSink(sink);
-                }
-            }
+            Validation(sink) => self.components.ApplyValidation(ValidationInput::Bind(sink)),
             MarkupHost(markup_host) => *self.markup_host.borrow_mut() = Some(markup_host),
         }
     }
@@ -121,25 +117,16 @@ impl InteractionEngine {
             DetachFocus(frame) => {
                 self.DetachFocus(frame);
             }
-            ShowValidationMessage {
-                document,
-                anchor,
-                message,
-                sub_message,
-            } => {
-                if let Some(validation) = self.components.Validation() {
-                    validation.ShowValidationMessage(document, anchor, message, sub_message);
-                }
+            ShowValidationMessage { document, anchor, message, sub_message } => {
+                self.components.ApplyValidation(ValidationInput::Show {
+                    document, anchor, message, sub_message,
+                });
             }
             HideValidationMessage { document, anchor } => {
-                if let Some(validation) = self.components.Validation() {
-                    validation.HideValidationMessage(document, anchor);
-                }
+                self.components.ApplyValidation(ValidationInput::Hide { document, anchor });
             }
             HideValidationMessageImmediately => {
-                if let Some(validation) = self.components.Validation() {
-                    validation.HideValidationMessageImmediately();
-                }
+                self.components.ApplyValidation(ValidationInput::HideImmediately);
             }
             NotifyHistoryUserActivation(frame, now) => {
                 self.event_handling()
@@ -297,9 +284,7 @@ impl InteractionEngine {
         // ValidationMessageClient::DocumentDetached runs at the same early
         // detach point, including in a Page without FocusController.
         if validation_attached {
-            if let Some(validation) = self.components.Validation() {
-                validation.FrameDetached(frame);
-            }
+            self.components.ApplyValidation(ValidationInput::Detach(frame));
         }
     }
 
@@ -417,10 +402,8 @@ impl InteractionEngine {
         }
         // Both clients may detach the Document synchronously. Publish each
         // registration before its callback and keep frame views out of it.
-        let validation = self.components.default_actions.as_ref().and_then(|actions| {
-            Some((actions.Validation()?, actions.ValidationSource(&interaction)))
-        });
-        let validation_attached = validation.is_some();
+        let actions = self.components.default_actions.as_deref();
+        let validation_attached = actions.is_some();
         let attached = AttachedDocument {
             host: attachment.host.clone(),
             _source: source,
@@ -432,13 +415,8 @@ impl InteractionEngine {
             attachments.retain(|(id, _)| *id != frame);
             attachments.push((frame, attached));
         }
-        if let Some((validation, controls)) = validation {
-            let root = document.borrow().GetDocument().RootHandle();
-            validation.AttachFrame(crate::embedder::validation::ValidationMessageFrame {
-                binding: attachment.Binding(frame),
-                document: root,
-                controls,
-            });
+        if let Some(actions) = actions {
+            actions.ApplyValidation(ValidationInput::Attach(ctx));
         }
         if let Some(focus) = &self.components.focus {
             // A replacement can reuse the frame id while installing new owners.
@@ -712,9 +690,7 @@ impl InteractionEngine {
     /// and LayoutOverlay). The Page's one bubble follows its anchor in
     /// whichever frame owns it.
     pub fn DidUpdateLifecycle(&self, _frame: InteractionFrameId) {
-        if let Some(validation) = self.components.Validation() {
-            validation.UpdatePrePaint();
-        }
+        self.components.ApplyValidation(ValidationInput::PrePaint);
     }
 }
 

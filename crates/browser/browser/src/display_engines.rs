@@ -3,11 +3,23 @@
 use renderer::{RendererEngine, RendererSettings};
 use software_renderer::SoftwareRenderer;
 
-pub type DisplayRenderer = Box<dyn renderer::IRendererEngine<software_renderer::RenderTarget>>;
+pub type DisplayRenderer = Box<dyn renderer::IRendererEngine<renderer::PixelTarget>>;
+
+/// Read a band of completed rows as tightly packed RGBA. Stride is in pixels.
+/// The window chooses the region. The display assembly selects the conversion.
+pub type DisplayReadback = fn(
+    pixels: &[u32],
+    stride: usize,
+    format: renderer::PixelFormat,
+    width: u32,
+    start_y: u32,
+    height: u32,
+) -> std::io::Result<Vec<u8>>;
 
 pub struct DisplayEngines {
     pub viz: Box<dyn viz::adapter::engine::IVizEngine>,
     pub renderer: DisplayRenderer,
+    pub readback: DisplayReadback,
     /// Copies must never evict or overwrite the visible display's passes.
     pub create_copy_renderer: fn() -> DisplayRenderer,
 }
@@ -17,6 +29,7 @@ impl DisplayEngines {
         Self {
             viz: Box::new(viz::VizEngine::default()),
             renderer: display_renderer(SoftwareRenderer::with_fonts(fonts)),
+            readback: software_renderer::readback_rgba,
             create_copy_renderer: || display_renderer(SoftwareRenderer::default()),
         }
     }

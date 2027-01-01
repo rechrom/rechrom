@@ -38,7 +38,7 @@ impl FormValidation {
         document: &InteractionDocument,
         patterns: Rc<dyn ScriptRegexpFactory>,
     ) -> Self {
-        let state = Rc::new(DefaultActionState::new(Some(&crate::TemporalInputEngine)));
+        let state = Rc::new(DefaultActionState::new(Some(&crate::TemporalInputEngine), None));
         state.SetValidationPatternEngine(patterns);
         InstallStandaloneInputValueSanitizer(document, state.clone());
         Self(state)
@@ -512,7 +512,6 @@ pub fn CheckValidity(
     report: bool,
 ) -> Result<bool, ValidationRequired> {
     let engine = c
-        .host
         .FormValidationEngine()
         .ok_or(ValidationRequired::FormValidationEngine)?;
     engine.CheckValidity(&FormValidationInput {

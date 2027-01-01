@@ -55,15 +55,15 @@ directories group related packages. Each package has a flat `src/` tree.
 
 ```rust
 use renderer::{
-    DirectRendererEngine, IRendererEngine, OcclusionEngine, QuadOrderEngine,
+    DirectRendererEngine, IRendererEngine, OcclusionEngine, PixelTarget, QuadOrderEngine,
     RendererEngine, RendererSettings, RenderPassPlanningEngine,
 };
 use software_renderer::{
-    PicturePlaybackEngine, RenderPassFilterEngine, RenderTarget, SoftwareRenderer,
+    PicturePlaybackEngine, RenderPassFilterEngine, SoftwareRenderer,
     VideoSamplingEngine,
 };
 
-fn display(fonts: raster::FontRenderSettings) -> Box<dyn IRendererEngine<RenderTarget>> {
+fn display(fonts: raster::FontRenderSettings) -> Box<dyn IRendererEngine<PixelTarget>> {
     let settings = RendererSettings {
         partial_swap_enabled: true,
         ..Default::default()
@@ -135,10 +135,17 @@ directly by their consumers.
 
 ## Software drawing
 
+The [pixel contract](render_contracts/src/output.rs) defines `PixelTarget`
+and `PixelStorage`. The display selects an implementation of
+`IRendererEngine<PixelTarget>` for the visible surface and a factory for copies.
+The software backend also exports this target as `RenderTarget`.
+
 For readback, the [window](../browser/browser_window/src/controller/window_surface.rs)
 selects the page, toolbar or entire output. It passes the mapped buffer's
-format and stride to [`readback_rgba`](software/software_renderer/src/target.rs).
-The renderer validates the rows, skips padding and returns packed RGBA bytes.
+format and stride to the readback function selected in
+[`DisplayEngines`](../browser/browser/src/display_engines.rs).
+The default [`readback_rgba`](software/software_renderer/src/target.rs)
+validates the rows, skips padding and returns packed RGBA bytes.
 Only BGRX forces the alpha channel to 255.
 
 The [backend](software/software_renderer/src/engine.rs) owns the target,

@@ -38,18 +38,10 @@ impl IFormHistoryFrame for Frame {
         &self.document
     }
     fn SaveSelect(&self, node: u64) -> StateVector {
-        let c = self.engine.Dispatcher(&self.document, None).Context();
-        c.host
-            .SelectControlEngine()
-            .map_or_else(Vec::new, |engine| {
-                engine.SaveFormControlState(&c.SelectInput(node))
-            })
+        self.engine.Dispatcher(&self.document, None).Context().SaveSelect(node)
     }
     fn RestoreSelect(&self, node: u64, state: &[StateString]) {
-        let c = self.engine.Dispatcher(&self.document, None).Context();
-        if let Some(engine) = c.host.SelectControlEngine() {
-            engine.RestoreFormControlState(&c.SelectInput(node), state);
-        }
+        self.engine.Dispatcher(&self.document, None).Context().RestoreSelect(node, state);
     }
     fn SaveTemporal(&self, node: u64) -> Option<StateVector> {
         form_validation::SaveTemporalFields(

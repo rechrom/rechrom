@@ -16,6 +16,6 @@ pub use engines::{
     QuadSink,
 };
 pub use geometry::{expanded_rect, shared, ShouldApplyRoundedCorner};
-pub use output::{HostPixelStorage, PixelFormat, RenderUpdate};
+pub use output::{HostPixelStorage, PixelFormat, PixelStorage, PixelTarget, RenderUpdate};
 pub use planning::{IRenderPassPlanningEngine, PassDamage};
 pub use settings::{DebugRendererSettings, OcclusionCullerSettings, RendererSettings};

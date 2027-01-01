@@ -42,6 +42,9 @@ use std::rc::Rc;
 /// A synchronous input notification to the Document's popup and watcher
 /// owners. The event and its target remain owned by the input turn.
 pub enum PopupInput<'a> {
+    CloseDialogForForm { dialog: u64, result: &'a [u16] },
+    InvokeScriptCloseWatcher { watcher: CloseWatcherId, request: bool },
+    DestroyScriptCloseWatcher(CloseWatcherId),
     FormControlActivated {
         invoker: u64,
         raw_target: Option<u64>,
@@ -86,7 +89,6 @@ pub trait IPopupEngine {
     fn Drain(&self, popup: &PopupContext<'_>) -> Result<(), PointerDomError>;
     fn RunTask(&self, popup: &PopupContext<'_>, task: PopupTask) -> Result<(), PointerDomError>;
     fn RecordUserInteraction(&self, popup: &PopupContext<'_>, now: TimeTicks);
-    fn CloseDialogForForm(&self, popup: &PopupContext<'_>, dialog: u64, result: &[u16]);
     fn CreateScriptCloseWatcher(
         &self,
         popup: &PopupContext<'_>,
@@ -94,13 +96,6 @@ pub trait IPopupEngine {
         target: Rc<EventTarget>,
         aborted: bool,
     ) -> Result<Rc<NativeCloseWatcher>, PointerDomError>;
-    fn InvokeScriptCloseWatcher(
-        &self,
-        popup: &PopupContext<'_>,
-        watcher: CloseWatcherId,
-        request: bool,
-    ) -> Result<(), PointerDomError>;
-    fn DestroyScriptCloseWatcher(&self, popup: &PopupContext<'_>, watcher: CloseWatcherId);
     fn SignalCloseWatchers(&self, popup: &PopupContext<'_>) -> Result<(), PointerDomError>;
 }
 
@@ -170,6 +165,23 @@ impl IPopupEngine for PopupEngine {
     ) -> Result<(), PointerDomError> {
         let popup = &self.Turn(popup);
         match input {
+            // method=dialog preserves the exact submitter DOMString and skips cancel.
+            PopupInput::CloseDialogForForm { dialog, result } => {
+                popup.HandleDialog(DialogEvent::Close { node: dialog, value: Some(result) })
+            }
+            PopupInput::InvokeScriptCloseWatcher { watcher, request } => {
+                let input = popup.WatcherInput();
+                if request {
+                    self.watchers.RequestClose(&input, watcher)?;
+                    Ok(())
+                } else {
+                    self.watchers.Close(&input, watcher)
+                }
+            }
+            PopupInput::DestroyScriptCloseWatcher(watcher) => {
+                self.watchers.Destroy(&popup.WatcherInput(), watcher);
+                Ok(())
+            }
             PopupInput::FormControlActivated {
                 invoker,
                 raw_target,
@@ -248,15 +260,6 @@ impl IPopupEngine for PopupEngine {
         self.watchers
             .SetHadUserInteraction(&self.Turn(popup).WatcherInput(), true);
     }
-    fn CloseDialogForForm(&self, popup: &PopupContext<'_>, dialog: u64, result: &[u16]) {
-        // method=dialog preserves the exact submitter DOMString and skips cancel.
-        self.Turn(popup)
-            .HandleDialog(DialogEvent::Close {
-                node: dialog,
-                value: Some(result),
-            })
-            .unwrap_or_else(|error| std::panic::panic_any(error))
-    }
     fn CreateScriptCloseWatcher(
         &self,
         popup: &PopupContext<'_>,
@@ -271,25 +274,6 @@ impl IPopupEngine for PopupEngine {
                     "CloseWatchers cannot be created in detached Windows".into(),
                 )
             })
-    }
-    fn InvokeScriptCloseWatcher(
-        &self,
-        popup: &PopupContext<'_>,
-        watcher: CloseWatcherId,
-        request: bool,
-    ) -> Result<(), PointerDomError> {
-        let turn = self.Turn(popup);
-        let input = turn.WatcherInput();
-        if request {
-            self.watchers.RequestClose(&input, watcher)?;
-            Ok(())
-        } else {
-            self.watchers.Close(&input, watcher)
-        }
-    }
-    fn DestroyScriptCloseWatcher(&self, popup: &PopupContext<'_>, watcher: CloseWatcherId) {
-        self.watchers
-            .Destroy(&self.Turn(popup).WatcherInput(), watcher)
     }
     fn SignalCloseWatchers(&self, popup: &PopupContext<'_>) -> Result<(), PointerDomError> {
         self.watchers.Signal(&self.Turn(popup).WatcherInput())

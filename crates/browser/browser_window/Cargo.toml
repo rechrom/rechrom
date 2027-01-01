@@ -34,7 +34,6 @@ foundation = { path = "../../base/foundation" }
 browser = { path = "../../browser/browser" }
 navigation_history = { path = "../../base/navigation_history" }
 compositor = { path = "../../compositor/compositor" }
-software_renderer = { path = "../../renderer/software/software_renderer" }
 renderer = { path = "../../renderer/renderer" }
 viz = { path = "../../viz/viz" }
 interaction = { path = "../../interaction/interaction" }

@@ -81,12 +81,14 @@ pub(crate) fn finish_render(
 pub(crate) fn readback_frame(
     buffer: &dyn PixelBuffer,
     viewport: crate::controller::engine::Viewport,
+    readback: browser::DisplayReadback,
 ) -> io::Result<crate::controller::engine::WindowFrame> {
     readback_pixels(
         buffer.pixels(),
         buffer.row_stride(),
         buffer.format(),
         viewport,
+        readback,
     )
 }
 
@@ -152,6 +154,7 @@ impl DisplayTarget {
         &self,
         viewport: crate::controller::engine::Viewport,
         target: crate::controller::engine::CopyOutputTarget,
+        readback: browser::DisplayReadback,
     ) -> io::Result<crate::controller::engine::CopyOutputResult> {
         match self {
             Self::Offscreen(device) => {
@@ -173,7 +176,7 @@ impl DisplayTarget {
                 Ok(crate::controller::engine::CopyOutputResult {
                     width: viewport.width,
                     height,
-                    pixels: software_renderer::readback_rgba(
+                    pixels: readback(
                         buffer.pixels(),
                         buffer.row_stride(),
                         buffer.format(),
@@ -322,12 +325,13 @@ fn readback_pixels(
     row_stride: usize,
     format: PixelFormat,
     viewport: crate::controller::engine::Viewport,
+    readback: browser::DisplayReadback,
 ) -> io::Result<crate::controller::engine::WindowFrame> {
     let rows = |start_y: u32, height: u32| {
         crate::controller::engine::CapturedSurface::from_pixels(
             viewport.width,
             height,
-            software_renderer::readback_rgba(
+            readback(
                 pixels,
                 row_stride,
                 format,
@@ -561,6 +565,7 @@ mod tests {
 
     #[test]
     fn offscreen_readback_excludes_toolbar_and_keeps_rgba_channels() {
+        let readback = browser::DisplayEngines::new(Default::default()).readback;
         for scale in [1.0, 2.0] {
             let viewport = crate::controller::engine::Viewport {
                 toolbar_height: 48,
@@ -572,7 +577,7 @@ mod tests {
             let toolbar_pixels = viewport.toolbar_pixels() as usize * viewport.width as usize;
             let mut pixels = vec![0xff33_2211; viewport.width as usize * viewport.height as usize];
             pixels[toolbar_pixels..].fill(0xff91_3a7f);
-            let frame = readback_pixels(&pixels, 4, PixelFormat::Bgra8888, viewport).unwrap();
+            let frame = readback_pixels(&pixels, 4, PixelFormat::Bgra8888, viewport, readback).unwrap();
             assert_eq!(frame.content.size(), (4, 3));
             assert_eq!(frame.toolbar.size(), (4, viewport.toolbar_pixels()));
             assert!(frame
@@ -590,6 +595,7 @@ mod tests {
 
     #[test]
     fn completed_offscreen_target_supports_on_demand_copy_output() {
+        let readback = browser::DisplayEngines::new(Default::default()).readback;
         let viewport = crate::controller::engine::Viewport {
             toolbar_height: 48,
             toolbar_at_bottom: false,
@@ -603,13 +609,13 @@ mod tests {
         let target = DisplayTarget::with_pixels(viewport.width, &pixels);
 
         let toolbar = target
-            .copy_output_rgba(viewport, crate::controller::engine::CopyOutputTarget::Toolbar)
+            .copy_output_rgba(viewport, crate::controller::engine::CopyOutputTarget::Toolbar, readback)
             .unwrap();
         let page = target
-            .copy_output_rgba(viewport, crate::controller::engine::CopyOutputTarget::Page)
+            .copy_output_rgba(viewport, crate::controller::engine::CopyOutputTarget::Page, readback)
             .unwrap();
         let root = target
-            .copy_output_rgba(viewport, crate::controller::engine::CopyOutputTarget::Root)
+            .copy_output_rgba(viewport, crate::controller::engine::CopyOutputTarget::Root, readback)
             .unwrap();
 
         assert_eq!(
@@ -639,15 +645,16 @@ mod tests {
         // A toolbar request does not inspect or convert the page rows.
         let toolbar_only = DisplayTarget::with_pixels(viewport.width, &pixels[..toolbar_pixels]);
         assert!(toolbar_only
-            .copy_output_rgba(viewport, crate::controller::engine::CopyOutputTarget::Toolbar)
+            .copy_output_rgba(viewport, crate::controller::engine::CopyOutputTarget::Toolbar, readback)
             .is_ok());
         assert!(toolbar_only
-            .copy_output_rgba(viewport, crate::controller::engine::CopyOutputTarget::Page)
+            .copy_output_rgba(viewport, crate::controller::engine::CopyOutputTarget::Page, readback)
             .is_err());
     }
 
     #[test]
     fn readback_swizzle_matches_scalar_bytes_for_contiguous_and_padded_rows() {
+        let readback = browser::DisplayEngines::new(Default::default()).readback;
         let viewport = crate::controller::engine::Viewport {
             toolbar_height: 48,
             toolbar_at_bottom: false,
@@ -667,7 +674,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>();
             for format in [PixelFormat::Bgra8888, PixelFormat::Bgrx8888, PixelFormat::Rgba8888] {
-                let frame = readback_pixels(&pixels, row_stride, format, viewport).unwrap();
+                let frame = readback_pixels(&pixels, row_stride, format, viewport, readback).unwrap();
                 let scalar_rows = |start_y: u32, height: u32| {
                     let mut expected = Vec::new();
                     for y in start_y..start_y + height {

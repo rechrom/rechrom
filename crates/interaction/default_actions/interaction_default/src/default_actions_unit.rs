@@ -94,30 +94,32 @@ pub struct FrameDefaultActions {
     >,
 }
 impl FrameDefaultActions {
-    pub fn new(temporal: Option<&dyn crate::ITemporalInputEngine>) -> Self {
+    /// A new Document gets fresh state and keeps the Page's chosen
+    /// controls across synchronous script reentry and deferred work.
+    pub fn new(engine: Option<&crate::DefaultActionEngine>) -> Self {
+        let state = DefaultActionState::new(
+            engine.map(|e| e.temporal_input.as_ref()),
+            engine.map(|e| e.controls.clone()),
+        );
         Self {
-            default_action_state: Rc::new(DefaultActionState::new(temporal)),
+            default_action_state: Rc::new(state),
             history_activation: Rc::new(RefCell::new(Default::default())),
         }
     }
+
+    pub fn ListItemsChanged(&self, select: u64, removed_option: Option<u64>) {
+        let state = &self.default_action_state;
+        if let Some(controls) = &state.controls {
+            controls.select.ListItemsChanged(&state.select_controls, select, removed_option);
+        }
+    }
 }
+
 /// What the frame's dispatcher lends the default actions for the current
 /// turn. Every method is one edge Blink's default actions call directly on
 /// an owner this crate does not hold; none of them reads DOM state.
 // Kept: Blink LocalFrame / EventDispatcher the Node default event handlers reach, impl in interaction (event_dispatch_unit dispatcher ports).
 pub trait DefaultActionsHost: crate::ISpinButtonFrame + crate::select::IListBoxAutoscroll {
-    fn AnchorEngine(&self) -> Option<&dyn crate::IAnchorEngine>;
-    fn PickerEngine(&self) -> Option<&dyn crate::IPickerEngine>;
-    fn SpinButtonEngine(&self) -> Option<&dyn crate::ISpinButtonEngine>;
-    /// Borrow the Page's policies for the synchronous turn. Script and
-    /// control activation enter through the same HTMLFormElement algorithms.
-    fn SelectControlEngine(&self) -> Option<&dyn crate::ISelectControlEngine>;
-    fn ActivationEngine(&self) -> Option<&dyn crate::IActivationEngine>;
-    fn FormValidationEngine(&self) -> Option<&dyn crate::IFormValidationEngine>;
-    fn FormSubmissionEngine(&self) -> Option<&dyn crate::IFormSubmissionEngine>;
-    fn FormDataEngine(&self) -> Option<&dyn crate::IFormDataEngine>;
-    fn FormResetEngine(&self) -> Option<&dyn crate::IFormResetEngine>;
-
     // EventDispatchUnit: the frame's EventDispatcher.
     /// Node::DispatchEvent of an already created Blink Event.
     fn DispatchEvent(&self, target: u64, event: EventRef) -> DispatchEventResult;
@@ -259,6 +261,34 @@ pub struct InputTypeContext<'a> {
     pub host: Rc<dyn DefaultActionsHost + 'a>,
 }
 impl InputTypeContext<'_> {
+    pub(crate) fn ActivationEngine(&self) -> Option<&dyn crate::IActivationEngine> {
+        self.default_action_state.controls.as_ref().map(|c| c.activation.as_ref())
+    }
+    pub(crate) fn FormValidationEngine(&self) -> Option<&dyn crate::IFormValidationEngine> {
+        self.default_action_state.controls.as_ref().map(|c| c.form_validation.as_ref())
+    }
+    pub(crate) fn FormSubmissionEngine(&self) -> Option<&dyn crate::IFormSubmissionEngine> {
+        self.default_action_state.controls.as_ref().map(|c| c.form_submission.as_ref())
+    }
+    pub(crate) fn FormDataEngine(&self) -> Option<&dyn crate::IFormDataEngine> {
+        self.default_action_state.controls.as_ref().map(|c| c.form_data.as_ref())
+    }
+    pub(crate) fn FormResetEngine(&self) -> Option<&dyn crate::IFormResetEngine> {
+        self.default_action_state.controls.as_ref().map(|c| c.form_reset.as_ref())
+    }
+    pub(crate) fn SpinButtonEngine(&self) -> Option<&dyn crate::ISpinButtonEngine> {
+        self.default_action_state.controls.as_ref().map(|c| c.spin_button.as_ref())
+    }
+    pub(crate) fn AnchorEngine(&self) -> Option<&dyn crate::IAnchorEngine> {
+        self.default_action_state.controls.as_ref().map(|c| c.anchor.as_ref())
+    }
+    pub(crate) fn PickerEngine(&self) -> Option<&dyn crate::IPickerEngine> {
+        self.default_action_state.controls.as_ref().map(|c| c.picker.as_ref())
+    }
+    pub(crate) fn SelectControlEngine(&self) -> Option<&dyn crate::ISelectControlEngine> {
+        self.default_action_state.controls.as_ref().map(|c| c.select.as_ref())
+    }
+
     /// Document::ExistingAXObjectCache() is present (a turn borrow of the host).
     pub fn HasExistingAXObjectCache(&self) -> bool {
         self.default_action_state.HasExistingAXObjectCache()

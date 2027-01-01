@@ -115,8 +115,9 @@ pub use interaction_default::{
     },
     form_validation::{FormValidationInput, IFormValidationFrame, ValidationRequired, ValidationTarget},
 };
+pub use interaction_default::default_actions_unit::FrameDefaultActions;
 pub use actions::{
-    IDefaultActionEngine, NodeActionContext, PendingFormEntryList,
+    IDefaultActionEngine, NodeActionContext, PendingFormEntryList, ValidationInput,
 };
 pub use dispatch::{
     HandlerRegistration, IEventDispatchEngine,
@@ -253,8 +254,10 @@ impl Default for InteractionComponents {
 }
 
 impl InteractionComponents {
-    pub(crate) fn Validation(&self) -> Option<&dyn IValidationMessageEngine> {
-        self.default_actions.as_deref()?.Validation()
+    pub(crate) fn ApplyValidation(&self, input: ValidationInput<'_>) {
+        if let Some(actions) = &self.default_actions {
+            actions.ApplyValidation(input);
+        }
     }
 
     pub(crate) fn Detach(&self, id: InteractionFrameId) {

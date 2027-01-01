@@ -641,7 +641,7 @@ impl LayoutObjectFactorySet {
         for (slot, owner) in [
             ("out_of_flow", self.out_of_flow.as_ref().map(|e| e.PerformanceOwner())),
             ("floats", self.floats.as_ref().map(|e| e.PerformanceOwner())),
-            ("shape_outside", self.floats.as_ref().and_then(|e| e.ShapeOutside()).map(|e| e.PerformanceOwner())),
+            ("shape_outside", self.floats.as_ref().and_then(|e| e.ShapePerformanceOwner())),
             ("list", self.list.as_ref().map(|e| e.PerformanceOwner())),
             ("forms", self.forms.as_ref().map(|e| e.PerformanceOwner())),
             ("svg", self.svg.as_ref().map(|e| e.PerformanceOwner())),

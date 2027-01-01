@@ -23,7 +23,7 @@ impl EventDispatchHandlingState for InputClick {}
 
 impl DefaultEventHandler<'_> {
     pub fn HasActivationBehavior(&self, node: u64) -> bool {
-        let Some(engine) = self.context.host.ActivationEngine() else {
+        let Some(engine) = self.context.ActivationEngine() else {
             return false;
         };
         // Scroll marker/button and interest button pseudo-elements supply
@@ -57,7 +57,7 @@ impl DefaultEventHandler<'_> {
         node: u64,
         event: &DefaultEvent<'_>,
     ) -> Option<EventDispatchHandlingStateRef> {
-        let engine = self.context.host.ActivationEngine()?;
+        let engine = self.context.ActivationEngine()?;
         if !matches!(self.ClassOf(node), HTMLElementClass::Input) {
             return None;
         }
@@ -80,7 +80,7 @@ impl DefaultEventHandler<'_> {
         let Some(state) = (state.as_ref() as &dyn Any).downcast_ref::<InputClick>() else {
             return;
         };
-        let Some(engine) = self.context.host.ActivationEngine() else {
+        let Some(engine) = self.context.ActivationEngine() else {
             return;
         };
         let frame = ActivationFrame {

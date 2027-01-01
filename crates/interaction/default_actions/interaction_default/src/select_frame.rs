@@ -11,6 +11,18 @@ use select_control::{
 use std::rc::Rc;
 
 impl InputTypeContext<'_> {
+    pub fn SaveSelect(&self, node: u64) -> crate::form_history::StateVector {
+        self.SelectControlEngine().map_or_else(Vec::new, |engine| {
+            engine.SaveFormControlState(&self.SelectInput(node))
+        })
+    }
+
+    pub fn RestoreSelect(&self, node: u64, state: &[crate::form_history::StateString]) {
+        if let Some(engine) = self.SelectControlEngine() {
+            engine.RestoreFormControlState(&self.SelectInput(node), state);
+        }
+    }
+
     pub fn SelectInput(&self, node: u64) -> SelectControlInput<'_> {
         let preferences = self.default_action_state.input_preferences.get();
         SelectControlInput {
@@ -157,7 +169,7 @@ impl ISelectControlFrame for InputTypeContext<'_> {
 }
 
 pub fn SelectDefaultEventHandler(c: &InputTypeContext<'_>, node: u64, event: &DefaultEvent<'_>) {
-    let Some(engine) = c.host.SelectControlEngine() else {
+    let Some(engine) = c.SelectControlEngine() else {
         return;
     };
     let key;
@@ -244,37 +256,37 @@ pub fn SelectPopupMenuDidClose(
     node: u64,
     close: interaction_output::core::page::popup_menu::PopupMenuClose,
 ) {
-    if let Some(engine) = c.host.SelectControlEngine() {
+    if let Some(engine) = c.SelectControlEngine() {
         engine.PopupDidClose(&c.SelectInput(node), close);
     }
 }
 
 pub fn SelectAllSelectControl(c: &InputTypeContext<'_>, node: u64) -> bool {
-    c.host
+    c
         .SelectControlEngine()
         .is_some_and(|engine| engine.SelectAll(&c.SelectInput(node)))
 }
 
 pub fn RefreshSelectTextStyleAndContent(c: &InputTypeContext<'_>, node: u64) {
-    if let Some(engine) = c.host.SelectControlEngine() {
+    if let Some(engine) = c.SelectControlEngine() {
         engine.RefreshTextStyleAndContent(&c.SelectInput(node));
     }
 }
 
 pub fn SelectFinishedParsingChildren(c: &InputTypeContext<'_>, node: u64) {
-    if let Some(engine) = c.host.SelectControlEngine() {
+    if let Some(engine) = c.SelectControlEngine() {
         engine.FinishParsingChildren(&c.SelectInput(node));
     }
 }
 
 pub fn ResetSelectControl(c: &InputTypeContext<'_>, node: u64) {
-    if let Some(engine) = c.host.SelectControlEngine() {
+    if let Some(engine) = c.SelectControlEngine() {
         engine.Reset(&c.SelectInput(node));
     }
 }
 
 pub fn StopSelectControlAutoscroll(c: &InputTypeContext<'_>, node: u64) {
-    if let Some(engine) = c.host.SelectControlEngine() {
+    if let Some(engine) = c.SelectControlEngine() {
         engine.StopAutoscroll(&c.SelectInput(node));
     }
 }
@@ -287,7 +299,7 @@ pub(crate) fn OptionDefaultEventHandler(
     event: &DefaultEvent<'_>,
 ) {
     use select_control::OptionEvent;
-    let Some(engine) = c.host.SelectControlEngine() else {
+    let Some(engine) = c.SelectControlEngine() else {
         return;
     };
     let key;

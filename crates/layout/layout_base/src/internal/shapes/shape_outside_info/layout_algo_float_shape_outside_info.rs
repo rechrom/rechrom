@@ -184,7 +184,7 @@ impl ShapeOutsideInfo {
             // core/layout/shapes/shape_outside_info.cc:194-236. This
             // cached shape belongs to the float's own document.
             let layout_box = unsafe { &*self.layout_box_.Get() };
-            let shape = layout_box.RequireShapeOutside().Create(
+            let shape = layout_box.FloatPlacement().CreateShape(
                 layout_box,
                 self.reference_box_logical_size_,
                 self.percentage_resolution_inline_size_,

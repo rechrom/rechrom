@@ -42,6 +42,7 @@ use std::{
 /// here, keyed by canonical identities. No DOM tree, control value, fragment
 /// geometry or selection is copied into these maps.
 pub struct DefaultActionState {
+    pub(super) controls: Option<Rc<crate::ControlEngines>>,
     pub input_preferences: std::cell::Cell<interaction_input::host::input_preferences::InputPreferences>,
     pub select_controls: select_control::SelectControlState,
     pub numbers: HTMLNumberParser,
@@ -59,11 +60,15 @@ pub(crate) struct RetainedFormControlSubmission {
     pub(crate) image_point: Cell<(i32, i32)>,
 }
 impl DefaultActionState {
-    pub(super) fn new(temporal: Option<&dyn crate::ITemporalInputEngine>) -> Self {
+    pub(super) fn new(
+        temporal: Option<&dyn crate::ITemporalInputEngine>,
+        controls: Option<Rc<crate::ControlEngines>>,
+    ) -> Self {
         let numbers = HTMLNumberParser::FromDoubleConversion(Rc::new(
             foundation::number_conversion::double_conversion::ChromiumDoubleConversion,
         ));
         Self {
+            controls,
             input_preferences: Default::default(),
             select_controls: Default::default(),
             validation: super::form_validation::FormValidationState::new(numbers.clone(), temporal),
@@ -147,7 +152,7 @@ pub(crate) fn FormOwner(c: &InputTypeContext<'_>, id: u64) -> Option<u64> {
 }
 /// Script and native reset activation select the same Page policy.
 pub fn ResetForm(form: u64, c: &InputTypeContext<'_>) {
-    let Some(engine) = c.host.FormResetEngine() else {
+    let Some(engine) = c.FormResetEngine() else {
         return;
     };
     engine.Reset(&form_reset::FormResetInput {
@@ -203,7 +208,7 @@ fn Submit(
     trigger: FormSubmissionTrigger,
     event: Option<&EventRef>,
 ) -> Result<(), RequestSubmitError> {
-    let engine = c.host.FormSubmissionEngine().ok_or(RequestSubmitError::Unavailable)?;
+    let engine = c.FormSubmissionEngine().ok_or(RequestSubmitError::Unavailable)?;
     engine.Submit(&FormSubmissionInput {
         form, submitter, trigger,
         frame: &SubmissionFrame { c, form, event },
@@ -749,7 +754,7 @@ fn BuildEntries(
     encoding: &str,
 ) -> Result<Option<EntryTransaction>, FormDataAdmission> {
     use form_data::FormDataError;
-    let Some(engine) = c.host.FormDataEngine() else {
+    let Some(engine) = c.FormDataEngine() else {
         return Err(FormDataAdmission::Unavailable);
     };
     let Some(scope) = state.clone().EnterEntryList() else {

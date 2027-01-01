@@ -37,7 +37,7 @@ impl<'a> InputTypeView<'a> for ColorInputType<'a> {
     /// ColorInputType::HandleDOMActivateEvent (color_input_type.cc:248-274).
     fn HandleDOMActivateEvent(&self, event: &DefaultEvent<'_>) {
         let input = self.GetElement();
-        if let Some(picker) = input.Context().host.PickerEngine() {
+        if let Some(picker) = input.Context().PickerEngine() {
             if picker.HandleDOMActivateEvent(input, PickerTarget::Color(input)) {
                 event.SetDefaultHandled();
             }
@@ -45,7 +45,7 @@ impl<'a> InputTypeView<'a> for ColorInputType<'a> {
     }
     fn OpenPopupView(&self) {
         let input = self.GetElement();
-        if let Some(picker) = input.Context().host.PickerEngine() {
+        if let Some(picker) = input.Context().PickerEngine() {
             picker.OpenPopupView(PickerTarget::Color(input));
         }
     }

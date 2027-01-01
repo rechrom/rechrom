@@ -998,7 +998,7 @@ impl BlockNode {
         }
         // core/layout/block_node.cc:468,663,1536-1554. This also runs
         // on a cache hit with a new percentage resolution size.
-        box_.RequireShapeOutside().Update(super::super::floats::FloatShapeUpdate {
+        box_.FloatPlacement().UpdateShape(super::super::floats::FloatShapeUpdate {
             node: self,
             result: layout_result,
             space: constraint_space,

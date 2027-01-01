@@ -1098,7 +1098,7 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `objects.list` | `IListLayoutEngine` | List objects, markers and ordinals |
 | `objects.svg` | `ISvgLayoutEngine` | Construct SVG objects, lay out SVG roots and text, lend geometry and resolve resources |
 | `objects.floats` | `IFloatPlacementEngine` | Compute a margin-box width, place the float and add its exclusion |
-| `objects.floats` → `ShapeOutside()` | `IShapeOutsideEngine` | Update reference geometry and compute a contour on demand |
+| `FloatPlacementEngine::new(shapes)` | `IShapeOutsideEngine` | Placement handles `UpdateShape` and `CreateShape` with the same selected child |
 | `objects.out_of_flow` | `IOutOfFlowLayoutEngine` | Process positioned descendants on the current fragment builder |
 | `paint` | `ILayoutPaintEngine` | Publish and refresh PrePaint inputs on the resident result |
 | `pointer` | `ILayoutPointerEngine` | Mouse coordinates, drag images, scrollbar interaction and resizing |

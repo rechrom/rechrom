@@ -9,7 +9,7 @@
 //! let mut registry = LayoutRegistry::default();
 //! let engine = FloatPlacementEngine::new(Some(Box::new(ShapeOutsideEngine)));
 //! Register(&mut registry, Arc::new(engine));
-//! assert!(registry.objects.floats.as_ref().unwrap().ShapeOutside().is_some());
+//! assert!(registry.objects.floats.as_ref().unwrap().ShapePerformanceOwner().is_some());
 //! ```
 #![allow(non_snake_case)]
 mod engine;

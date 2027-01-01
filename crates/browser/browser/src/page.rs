@@ -103,7 +103,7 @@ use script_runner::script_scheduler::ScriptLoadClient;
 pub use paint::artifact::{CaretGeometry, PaintArtifact, PaintRect as CaretRect};
 use crate::IRasterEngine;
 use renderer::RenderUpdate;
-pub use software_renderer::PixelFormat;
+pub use renderer::PixelFormat;
 use loader::fetch::IResourceFetchEngine;
 use std::{
     cell::{Cell, RefCell},

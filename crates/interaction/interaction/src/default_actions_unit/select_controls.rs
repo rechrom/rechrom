@@ -239,19 +239,7 @@ impl dom::attribute_lifecycle::SelectControlLifecycle for FrameSelectControlLife
         let Some(units) = self.units.upgrade() else {
             return;
         };
-        let Some(engine) = units
-            .components
-            .default_actions
-            .as_deref()
-            .and_then(|actions| actions.SelectControl())
-        else {
-            return;
-        };
-        engine.ListItemsChanged(
-            &units.default_actions.default_action_state.select_controls,
-            select,
-            removed_option,
-        );
+        units.default_actions.ListItemsChanged(select, removed_option);
     }
     /// HTMLSelectElement::UpdateTextStyleAndContent.
     fn TextStyleAndContentChanged(&self, select: u64) {

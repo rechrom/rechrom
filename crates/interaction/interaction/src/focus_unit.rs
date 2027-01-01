@@ -175,8 +175,10 @@ impl LocalFrameFocusClient for FrameFocusLeaves {
         focus_type: FocusType,
     ) {
         let units = self.units.upgrade();
-        if let Some(validation) = units.as_ref().and_then(|u| u.components.Validation()) {
-            validation.DidChangeFocusTo(self.frame, new_node_id);
+        if let Some(units) = &units {
+            units.components.ApplyValidation(
+                crate::engine::components::ValidationInput::Focus(self.frame, new_node_id),
+            );
         }
         self.scheduler.ScheduleVisualUpdate(self.frame);
         if let Some(units) = units {
