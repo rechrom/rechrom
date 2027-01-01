@@ -310,12 +310,15 @@ function idlOperation(target, member, length, method, unforgeable) {
 function idlMethod(prototype, interfaceName, member, index, length, raises, first, second) {
   const M = idlMember(interfaceName, index, IDL_OPERATION);
   const prefix = "Failed to execute '" + member + "' on '" + interfaceName + "': ";
-  idlOperation(prototype, member, length, function(a, b) {
+  // IDLMemberInstaller (idl_member_installer.cc:147-165) installs
+  // non-constructable operations. Method syntax preserves this and
+  // arguments without giving the function a constructor prototype.
+  idlOperation(prototype, member, length, {invoke(a, b) {
     requireInterface(this, interfaceName);
     if (length) idlArity(arguments.length, length, prefix);
     const result = second ? M(this, first(a), second(b)) : first ? M(this, first(a)) : M(this);
     return raises ? idlRaise(result, prefix) : result;
-  }, false);
+  }}.invoke, false);
 }
 // A regular member of the [Global] interface (Window): its receiver is the
 // global object itself; an undefined or null this value selects it (Web IDL

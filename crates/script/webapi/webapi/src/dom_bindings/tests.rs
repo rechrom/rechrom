@@ -517,6 +517,7 @@
         check(live.item===htmlItem && live.item===live.item && snap.item===nodeItem && htmlItem!==nodeItem,'per-interface prototype identity');
         check(htmlItem.name==='item' && htmlItem.length===1 && named.name==='namedItem' && named.length===1,'method descriptors');
         check(!Object.hasOwn(htmlItem,'prototype') && !Object.hasOwn(live,'item'),'nonconstructor prototype method');
+        typeError(()=>Reflect.construct(Object, [], htmlItem),'operation as newTarget');
         const d=Object.getOwnPropertyDescriptor(HTMLCollection.prototype,'item');check(d.writable && d.configurable && d.enumerable,'prototype method attributes');
         let coerced=0;const bad={valueOf(){coerced++;return 0},toString(){coerced++;return 'a'}};
         typeError(()=>htmlItem(bad),'detached receiver');

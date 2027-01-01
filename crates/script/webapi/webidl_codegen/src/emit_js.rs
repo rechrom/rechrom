@@ -353,7 +353,7 @@ impl Emitter<'_> {
             };
             let _ = writeln!(
                 out,
-                "{{ const M = idlMember({q}, 0, IDL_STRINGIFIER);\nidlOperation(P, 'toString', 0, function() {{\n    requireInterface(this, {q});\n    return {call};\n}}, false); }}"
+                "{{ const M = idlMember({q}, 0, IDL_STRINGIFIER);\nidlOperation(P, 'toString', 0, {{invoke() {{\n    requireInterface(this, {q});\n    return {call};\n}}}}.invoke, false); }}"
             );
         }
         // Web IDL 3.7.9 iterable declarations: a value iterator over an
@@ -726,7 +726,7 @@ impl Emitter<'_> {
             let target = if is_static { name.as_str() } else { member_target };
             let _ = writeln!(
                 out,
-                "{{ const M = idlMember({q}, {index}, {kind});\nidlOperation({target}, {op_q}, {length}, function({}) {{\n{body}}}, {}); }}",
+                "{{ const M = idlMember({q}, {index}, {kind});\nidlOperation({target}, {op_q}, {length}, {{invoke({}) {{\n{body}}}}}.invoke, {}); }}",
                 Params(max),
                 installed.iter().any(|o| Has(&o.ext, "LegacyUnforgeable"))
             );
@@ -806,7 +806,7 @@ impl Emitter<'_> {
             let body = PromiseBody(matches!(installed[0].ret, IdlType::Promise(_)), body);
             let _ = writeln!(
                 out,
-                "{{ const M = idlMember({q}, {index}, IDL_STATIC);\nidlOperation({name}, {}, {length}, function({}) {{\n{body}}}, false); }}",
+                "{{ const M = idlMember({q}, {index}, IDL_STATIC);\nidlOperation({name}, {}, {length}, {{invoke({}) {{\n{body}}}}}.invoke, false); }}",
                 Quote(op_name),
                 Params(max)
             );
