@@ -111,7 +111,9 @@ impl ScrollPaintUpdate<'_> {
         {
             return false;
         }
-        let _trace = browser_tracing::span("layout", "layout_fragment.RefreshViewportScrollProperties");
+        let _trace = crate::layout_commit::fragment_trace::span(
+            crate::layout_commit::fragment_trace::TracePhase::RefreshViewportScrollProperties,
+        );
         // The scroll pass owns the current publication exclusively. Validate
         // its live owner just as for a directory entry, including the dirty
         // bit check supplied by the selected scroll engine.

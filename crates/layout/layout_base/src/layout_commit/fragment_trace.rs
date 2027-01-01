@@ -42,6 +42,7 @@ pub enum TracePhase {
     RefreshRetainedPaintStyle,
     RefreshBoundaryCache,
     RefreshScrollPaintProperties,
+    RefreshViewportScrollProperties,
     RefreshScrollPaintIndex,
     RefreshScrollCullData,
     UpdatePrePaintInputs,
@@ -97,6 +98,9 @@ impl TracePhase {
             }
             Self::RefreshBoundaryCache => "layout_fragment.RefreshBoundaryCache",
             Self::RefreshScrollPaintProperties => "layout_fragment.RefreshScrollPaintProperties",
+            Self::RefreshViewportScrollProperties => {
+                "layout_fragment.RefreshViewportScrollProperties"
+            }
             Self::RefreshScrollPaintIndex => "layout_fragment.RefreshScrollPaintIndex",
             Self::RefreshScrollCullData => "layout_fragment.RefreshScrollCullData",
             Self::UpdatePrePaintInputs => "layout_fragment.UpdatePrePaintInputs",
@@ -132,6 +136,7 @@ mod tests {
         let _trace_test = crate::layout_commit::TRACE_TEST_LOCK.lock().unwrap();
         let recording = browser_tracing::start(Default::default()).unwrap();
         drop(span(TracePhase::InstallLayoutResultPaintState));
+        drop(span(TracePhase::RefreshViewportScrollProperties));
         drop(span(TracePhase::UpdatePrePaintInputs));
         browser_tracing::stop().unwrap();
         let snapshot = browser_tracing::snapshot(Some(recording)).unwrap();
@@ -141,6 +146,12 @@ mod tests {
             .find(|trace| trace.name == "layout_fragment.InstallLayoutResultPaintState")
             .expect("paint state installation trace");
         assert_eq!(export.category, "layout");
+        let viewport = snapshot
+            .spans
+            .iter()
+            .find(|trace| trace.name == "layout_fragment.RefreshViewportScrollProperties")
+            .expect("viewport scroll property refresh trace");
+        assert_eq!(viewport.category, "layout");
         let revision = snapshot
             .spans
             .iter()
