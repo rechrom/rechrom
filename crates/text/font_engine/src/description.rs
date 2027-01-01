@@ -32,7 +32,7 @@ pub use crate::fonts::font_orientation::{
 /// writes them.
 pub use crate::fonts::font_selection_types::{
     isFontWeightBold, isItalic, FontSelectionCapabilities, FontSelectionRange,
-    FontSelectionRequest, FontSelectionRequestKey, FontSelectionValue, kBlackWeightValue,
+    FontSelectionRequest, FontSelectionRequestKey, FontSelectionValue, RangeType, kBlackWeightValue,
     kBoldThreshold, kBoldWeightValue, kCondensedWidthValue, kExpandedWidthValue,
     kExtraBoldWeightValue, kExtraCondensedWidthValue, kExtraExpandedWidthValue,
     kExtraLightWeightValue, kFontSelectionZeroValue, kItalicSlopeValue, kItalicThreshold,

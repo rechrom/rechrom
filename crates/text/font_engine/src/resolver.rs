@@ -9,6 +9,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::description::{
+    FontSelectionRange, FontSynthesisWeight, kBoldThreshold, kNormalWeightValue,
+};
 use crate::engine::components::FontComponents;
 use crate::system_fonts::{FontPresentation, FontQueryCollector, SystemFontQuery};
 use crate::{
@@ -44,6 +47,10 @@ pub struct FontFace {
     pub resolved_family: String,
     pub metrics_family: String,
     pub weight: f64,
+    /// Explicit @font-face weight, including a single declared value.
+    /// For auto or an omitted descriptor the font supplies the design bounds.
+    /// The scalar weight remains the nominal match weight of catalog faces.
+    pub weight_range: Option<FontSelectionRange>,
     pub italic: bool,
     // Shared immutable bytes: aliases and layout snapshots must not copy font files.
     pub bytes: crate::SharedFontBytes,
@@ -124,6 +131,7 @@ impl Default for FontFace {
             resolved_family: String::new(),
             metrics_family: String::new(),
             weight: 400.0,
+            weight_range: None,
             italic: false,
             bytes: crate::SharedFontBytes::default(),
             face_index: 0,
@@ -246,6 +254,14 @@ fn ValidateFontFace(face: &FontFace) {
     if !face.weight.is_finite() || face.weight < 1.0 || face.weight > 1000.0 {
         panic!("FontFace.weight must be within 1..1000");
     }
+    if let Some(range) = face.weight_range {
+        assert!(
+            range.IsValid()
+                && range.minimum >= crate::description::kMinWeightValue
+                && range.maximum <= crate::description::kMaxWeightValue,
+            "FontFace weight range must be within 1..1000"
+        );
+    }
     for range in &face.unicode_ranges {
         if range.start > range.end || range.end > 0x10ffff {
             panic!("FontFace unicode range is invalid");
@@ -277,6 +293,7 @@ struct PreparedFontFace {
     backend: Option<Arc<dyn FontBackend>>,
     supports_optical_size: bool,
     supports_weight: bool,
+    weight_axis: Option<FontSelectionRange>,
     /// Variation instances of `backend`, keyed by the resolved (sorted) axis
     /// coordinates. A typeface is size-independent: every font size of the
     /// same face and coordinates shares one instance, as FontPlatformData
@@ -341,6 +358,7 @@ fn SamePlatformFace(left: &FontFace, right: &FontFace) -> bool {
         && left.face_index == right.face_index
         && left.variations == right.variations
         && left.weight.to_bits() == right.weight.to_bits()
+        && left.weight_range == right.weight_range
         && left.italic == right.italic
         && left.family == right.family
         && left.resolved_family == right.resolved_family
@@ -431,6 +449,7 @@ fn PrepareFontFace(face: &FontFace, components: &FontComponents) -> PreparedFont
         .expect("face resolution requires a typeface engine")
         .Open(face);
     let factory = components.raster.as_deref();
+    let weight_axis = font.VariationAxisRange(WEIGHT_TAG);
     PreparedFontFace {
         // FontPlatformDataFromNSFont applies registered CSS axes to
         // system-ui too. In particular, font-optical-sizing:auto uses
@@ -440,7 +459,9 @@ fn PrepareFontFace(face: &FontFace, components: &FontComponents) -> PreparedFont
             .iter()
             .any(|axis| axis.tag == OPTICAL_SIZE_TAG)
             || font.HasVariationAxis(OPTICAL_SIZE_TAG),
-        supports_weight: face.variations.iter().any(|axis| axis.tag == WEIGHT_TAG)
+        weight_axis,
+        supports_weight: weight_axis.is_some()
+            || face.variations.iter().any(|axis| axis.tag == WEIGHT_TAG)
             || font.HasVariationAxis(WEIGHT_TAG),
         font,
         backend: factory.filter(|f| f.Supports(&face.bytes)).map(|f| f.Create(face)),
@@ -552,6 +573,27 @@ impl ResolvedFontSource {
                 );
                 let description = &self.description;
                 let effective_size = description.EffectiveFontSize();
+                // cpp: core/css/css_segmented_font_face.cc:116-119 and
+                // platform/fonts/font_custom_platform_data.cc:133-153.
+                // Match the CSS capabilities first. Only auto takes the
+                // variable font's design range. Explicit variation settings
+                // still override the coordinate in ResolveFontVariations.
+                let requested = FontSelectionValue::from_double(self.weight);
+                let descriptor = face.source.weight_range;
+                let weight = descriptor.or(prepared.weight_axis)
+                    .map_or(self.weight, |range| range.clampToRange(requested).ToFloat() as f64);
+                let synthetic_bold = requested >= kBoldThreshold
+                    && matches!(
+                        description.GetFontSynthesisWeight(),
+                        FontSynthesisWeight::kAutoFontSynthesisWeight
+                    )
+                    && match (descriptor, prepared.weight_axis) {
+                        (Some(range), _) => range.maximum < kBoldThreshold,
+                        (None, Some(axis)) => face.weight < kBoldThreshold.ToFloat() as f64
+                            && axis.maximum <= kNormalWeightValue,
+                        (None, None) => face.weight < kBoldThreshold.ToFloat() as f64
+                            && !prepared.supports_weight,
+                    };
                 let variations = ResolveFontVariations(
                     &face.variations,
                     prepared.supports_optical_size
@@ -561,7 +603,7 @@ impl ResolvedFontSource {
                     // Optical sizing uses the specified CSS size, not the zoomed
                     // or font-size-adjusted effective size.
                     self.specified_size,
-                    self.weight,
+                    weight,
                     description,
                 );
                 let typeface = prepared.font.Instance(
@@ -579,7 +621,7 @@ impl ResolvedFontSource {
                     typeface,
                     backend,
                     effective_size,
-                    self.weight >= 600.0 && face.weight < 600.0 && !prepared.supports_weight,
+                    synthetic_bold,
                     self.italic && !face.italic,
                     description.TextRendering(),
                     ResolvedFeaturesForSelection(
@@ -1089,6 +1131,14 @@ impl FontResolver {
     pub fn Variations(&self, font_data: *const SimpleFontData) -> &[FontVariation] {
         self.VariationsFor(font_data)
     }
+}
+
+// cpp: platform/fonts/font_selection_algorithm.cc:98-135, WeightDistance.
+// Inside a range the distance is zero. Outside it the directional search
+// compares the near endpoint, using the same ordering as a single weight.
+pub fn FontWeightRangeRank(range: FontSelectionRange, requested: f64) -> (u8, f64) {
+    let request = FontSelectionValue::from_double(requested);
+    FontWeightRank(range.clampToRange(request).ToFloat() as f64, request.ToFloat() as f64)
 }
 
 // Blink FontSelectionAlgorithm / CSS Fonts weight matching is directional.
@@ -2055,6 +2105,38 @@ mod tests {
         assert!(FontWeightRank(500.0, 450.0) < FontWeightRank(400.0, 450.0));
         assert!(FontWeightRank(800.0, 600.0) < FontWeightRank(500.0, 600.0));
         assert!(FontWeightRank(200.0, 300.0) < FontWeightRank(400.0, 300.0));
+    }
+
+    #[test]
+    fn css_weight_range_precedes_synthesis_and_explicit_variations() {
+        let _heap = foundation::LayoutHeapScope::new();
+        let mut declared = face("heading", 'A' as u32, FontFallbackRole::kFamilyOnly);
+        declared.weight = 350.;
+        declared.weight_range = Some(FontSelectionRange::with_type(
+            FontSelectionValue::from_int(350),
+            FontSelectionValue::from_int(525),
+            crate::description::RangeType::kSetExplicitly,
+        ));
+        declared.variations.push(FontVariation { tag: WEIGHT_TAG, value: 400. });
+        let mut resolver = FontResolver::new(&[declared], None);
+        let families = ["heading".to_string()];
+        let mut description = FontDescription::default();
+        description.SetSpecifiedSize(16.);
+        description.SetWeight(FontSelectionValue::from_int(700));
+        let mut resolve = |description: &FontDescription| {
+            let mut req = request(&families).WithBaseDescription(description);
+            req.weight = 700.;
+            let primary = resolver.Resolve(&req).PrimaryFont();
+            let bold = unsafe { &*primary }.PlatformData().SyntheticBold();
+            (resolver.Variations(primary)[0].value, bold)
+        };
+        assert_eq!(resolve(&description), (525., true));
+        description.SetFontSynthesisWeight(FontSynthesisWeight::kNoneFontSynthesisWeight);
+        assert_eq!(resolve(&description), (525., false));
+        let mut settings = crate::description::FontSettings::default();
+        settings.Append(crate::description::FontVariationAxis::new(WEIGHT_TAG, 730.));
+        description.SetVariationSettings(Some(Arc::new(settings)));
+        assert_eq!(resolve(&description), (730., false));
     }
 
     #[test]

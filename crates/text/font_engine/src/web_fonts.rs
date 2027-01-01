@@ -1,13 +1,14 @@
 //! CSS face activation is pure font selection; the resource owner completes
 //! the emitted rule IDs. Blink: CSSFontSelectorBase/CSSSegmentedFontFace.
-use crate::resolver::{FontWeightRank, SegmentedFacesByFamily};
+use crate::description::FontSelectionRange;
+use crate::resolver::{FontWeightRangeRank, SegmentedFacesByFamily};
 use crate::{FontDescription, FontUnicodeRange};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct WebFontFace {
     pub rule_id: u64,
     pub family: String,
-    pub weight: f64,
+    pub weight: FontSelectionRange,
     pub italic: bool,
     pub unicode_ranges: Vec<FontUnicodeRange>,
     pub loaded: bool,
@@ -53,8 +54,8 @@ impl WebFontRegistry {
             // FontSelectionAlgorithm picks a style/weight group before
             // CSSSegmentedFontFace matches the text's unicode ranges.
             let best = candidates.clone().min_by(|a, b| {
-                (a.italic != italic, FontWeightRank(a.weight, weight))
-                    .partial_cmp(&(b.italic != italic, FontWeightRank(b.weight, weight)))
+                (a.italic != italic, FontWeightRangeRank(a.weight, weight))
+                    .partial_cmp(&(b.italic != italic, FontWeightRangeRank(b.weight, weight)))
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
             if let Some(best) = best {
@@ -106,13 +107,26 @@ mod tests {
         WebFontFace {
             rule_id: id,
             family: "Test".into(),
-            weight,
+            weight: FontSelectionRange::single(crate::FontSelectionValue::from_double(weight)),
             italic: false,
             unicode_ranges: vec![FontUnicodeRange { start, end }],
             loaded: false,
             failed: false,
         }
     }
+    #[test]
+    fn a_weight_range_containing_the_request_wins_before_nearer_single_weights() {
+        let queries = FontQueryCollector::default();
+        let mut variable = face(1, 300., 0x20, 0x7f);
+        variable.weight = FontSelectionRange::new(
+            crate::FontSelectionValue::from_int(300),
+            crate::FontSelectionValue::from_int(650),
+        );
+        queries.RegisterWebFonts(vec![face(0, 600., 0x20, 0x7f), variable]);
+        queries.RequestWebFonts(&description(625), &[b'A' as u16], false);
+        assert_eq!(queries.DrainWebFontRequests(), vec![1]);
+    }
+
     #[test]
     fn text_demand_loads_only_matching_weight_and_unicode_shards() {
         let queries = FontQueryCollector::default();
