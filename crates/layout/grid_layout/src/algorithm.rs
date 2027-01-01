@@ -1,3 +1,7 @@
+use grid_tracks::contributions::{
+    CalculateIntrinsicMinimumContribution, ClampIntrinsicMinSize, GetLogicalBaseline,
+    GetSynthesizedLogicalBaseline, LayoutGridItemForMeasure, NeedsAdditionalLayoutPass,
+};
 use grid_tracks::baselines::GridBaselineAccumulator;
 use grid_tracks::track_style::{CalculateAutomaticRepetitions, ComputeAvailableSizes};
 use crate::gaps::GapSegmentStateAggregator;
@@ -1047,7 +1051,7 @@ impl GridLayoutAlgorithm {
             constraint,
         )
         .ComputeUsedTrackSizes(
-            &mut |kind, item| {
+            &mut |kind, item, _| {
                 self.ContributionSizeForGridItem(subtree, kind, direction, constraint, item)
             },
             tracks,

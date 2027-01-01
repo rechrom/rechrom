@@ -962,9 +962,12 @@ internal.
   The selected font supplies token ink bounds and shared math metrics
   for Layout, Paint and Table.
   Grid Lanes remains independent of Grid. Style owns its CSS exposure gate.
-  The opt-in `grid_lanes_layout` engine sizes definite tracks on one
-  axis and stacks children on the other. Keep running positions local
-  to each pass. Move the cursor only for auto-placed items.
+  The opt-in `grid_lanes_layout` engine sizes tracks on one axis and
+  stacks children on the other. Group items by span and baseline group
+  for sizing. Share measured contributions across candidate positions.
+  Resolve intrinsic repeat sizes before computing the final repeat count.
+  Keep running positions local to each pass and move the cursor only
+  for auto-placed items.
   The `replaced_layout` engine in
   `LayoutOptions.replaced` owns creation, image and video updates,
   natural sizing, Measure and Layout. BlockNode passes the intrinsic

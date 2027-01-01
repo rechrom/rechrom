@@ -24,6 +24,14 @@ impl RunningPositions {
         }
     }
 
+    // grid_lanes_running_positions.h:108-112, .cc:324-359.
+    // A collapsed auto-fit track cannot receive an item or grow the stack.
+    pub fn Collapse(&mut self, collapsed: &[u32]) {
+        for &line in collapsed {
+            self.ends[line as usize] = LayoutUnit::Max();
+        }
+    }
+
     // A candidate starts at the largest running position in its span.
     // Keep the maxima in decreasing order as the window advances.
     fn Candidates(&self, width: usize) -> impl Iterator<Item = LayoutUnit> + '_ {
@@ -90,7 +98,15 @@ impl RunningPositions {
     }
 
     pub fn Size(&self) -> LayoutUnit {
-        (self.ends.iter().copied().max().unwrap_or_default() - self.gap).ClampNegativeToZero()
+        (self
+            .ends
+            .iter()
+            .copied()
+            .filter(|&end| end != LayoutUnit::Max())
+            .max()
+            .unwrap_or_default()
+            - self.gap)
+            .ClampNegativeToZero()
     }
 }
 

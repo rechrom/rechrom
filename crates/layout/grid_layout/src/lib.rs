@@ -13,7 +13,7 @@
 //! ```
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
-use grid_tracks::{items, lines, track_sizing, track_style, tracks};
+use grid_tracks::{groups, items, lines, track_sizing, track_style, tracks};
 
 mod algorithm;
 mod builder;
@@ -21,7 +21,6 @@ mod cache;
 mod engine;
 mod gaps;
 mod geometry;
-mod groups;
 mod lanes;
 mod list;
 mod node;

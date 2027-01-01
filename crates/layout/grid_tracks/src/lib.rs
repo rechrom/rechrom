@@ -3,6 +3,8 @@
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
 pub mod baselines;
+pub mod contributions;
+pub mod groups;
 mod item_data;
 pub mod items;
 pub mod lines;

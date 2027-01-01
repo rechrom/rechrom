@@ -4,6 +4,7 @@
 
 mod algorithm;
 mod baselines;
+mod contributions;
 mod placement;
 mod sizing;
 

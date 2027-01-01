@@ -7,11 +7,13 @@ use crate::{
     sizing::{SizeTracks, Tolerance},
     Unsupported,
 };
-use foundation::{kIndefiniteSize, LayoutUnit, To};
+use foundation::{kIndefiniteSize, LayoutUnit, MakeGarbageCollected, To};
 use grid_tracks::{
+    contributions::HasBlockSizeDependentGridItem,
     items::{
         AlignmentOffset, GridItemData, GridItemDataCalculateAvailableSizeProvider,
-        GridItemDataComputeSetIndicesProvider, GridItemDataNewProvider,
+        GridItemDataComputeSetIndicesProvider, GridItemDataNewProvider, GridItems,
+        GridItemsSortByOrderPropertyProvider,
     },
     track_sizing::{GridTrackSizingAlgorithm, SizingConstraint},
     tracks::GridLayoutTrackCollection,
@@ -37,7 +39,8 @@ use layout_base::{
     physical_box_fragment::PhysicalBoxFragment,
 };
 use layout_geometry::geometry::{
-    box_strut::BoxStrut, logical_offset::LogicalOffset, static_position::LogicalStaticPosition,
+    box_strut::BoxStrut, logical_offset::LogicalOffset, logical_size::LogicalSize,
+    static_position::LogicalStaticPosition,
 };
 use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
 use std::ptr::null;
@@ -72,17 +75,18 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         } else {
             let mut items = Collect(base, None);
             let max = SizeTracks(base, &mut items, SizingConstraint::kMaxContent);
-            if max.base.Direction() == kForColumns {
-                sizes.max_size = max.base.CalculateSetSpanSize();
+            if max.tracks.Direction() == kForColumns {
+                sizes.max_size = max.tracks.CalculateSetSpanSize();
                 let min = SizeTracks(base, &mut items, SizingConstraint::kMinContent);
-                sizes.min_size = min.base.CalculateSetSpanSize();
+                sizes.min_size = min.tracks.CalculateSetSpanSize();
             } else {
-                let mut positions = Positions(base, &max.base);
-                for item in &mut items {
+                let mut positions = Positions(base, &max.tracks);
+                for index in 0..items.Size() {
+                    let item = items.At(index);
                     let (span, start) = positions.Resolve(*item.Span(kForRows));
                     item.resolved_position.SetSpan(&span, kForRows);
                     let (space, _, _) =
-                        ChildSpace(base, item, &max.base, LayoutResultCacheSlot::kMeasure);
+                        ChildSpace(base, item, &max.tracks, LayoutResultCacheSlot::kMeasure);
                     let contribution = ComputeMinAndMaxContentContribution(
                         base.Style(),
                         &item.node,
@@ -101,6 +105,7 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
                 }
                 sizes += positions.Size();
             }
+            depends |= HasBlockSizeDependentGridItem(&items);
         }
         sizes += base.BorderScrollbarPadding().InlineSum();
         MinMaxSizesResult::new(sizes, depends)
@@ -115,12 +120,13 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         }
         let mut positioned = Vec::new();
         let mut items = Collect(base, Some(&mut positioned));
-        let tracks = SizeTracks(base, &mut items, SizingConstraint::kLayout);
-        let tracks = &tracks.base;
+        let sized = SizeTracks(base, &mut items, SizingConstraint::kLayout);
+        let tracks = &sized.tracks;
         let columns = tracks.Direction() == kForColumns;
         let mut positions = Positions(base, tracks);
-        let mut children = Vec::with_capacity(items.len());
-        for item in &mut items {
+        let mut children = Vec::with_capacity(items.Size() as usize);
+        for index in 0..items.Size() {
+            let item = items.At(index);
             let (span, start) = positions.Resolve(*item.Span(tracks.Direction()));
             item.resolved_position.SetSpan(&span, tracks.Direction());
             let child = Child::Layout(base, item, tracks, start);
@@ -131,7 +137,7 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         let content = if columns {
             positions.Size()
         } else {
-            tracks.CalculateSetSpanSize()
+            sized.intrinsic_block_size
         };
         let intrinsic = ClampIntrinsicBlockSize(
             base.GetConstraintSpace(),
@@ -175,7 +181,8 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         let builder = &mut base.container_builder_;
         builder.SetIntrinsicBlockSize(intrinsic);
         builder.SetFragmentsTotalBlockSize(block);
-        for (item, child) in items.iter().zip(children) {
+        for (index, child) in children.into_iter().enumerate() {
+            let item = items.AtConst(index as u32);
             let stack = if reverse {
                 stack_size - child.start - child.outer_size
             } else {
@@ -211,8 +218,9 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
 
 // grid_lanes_node.cc:162-244. Only in-flow children participate in the
 // stable order sort. Out-of-flow descendants go to the parent's builder.
-fn Collect(base: &Base, mut positioned: Option<&mut Vec<BlockNode>>) -> Vec<GridItemData> {
-    let mut items = Vec::new();
+fn Collect(base: &Base, mut positioned: Option<&mut Vec<BlockNode>>) -> GridItems {
+    let mut items = GridItems::default();
+    let mut needs_sort = false;
     if positioned.is_none() && base.Node().ShouldApplyInlineSizeContainment() {
         return items;
     }
@@ -231,11 +239,14 @@ fn Collect(base: &Base, mut positioned: Option<&mut Vec<BlockNode>>) -> Vec<Grid
             if item.IsSubgrid() {
                 Unsupported("Grid Lanes nested subgrid");
             }
-            items.push(item);
+            needs_sort |= item.node.Style().Order() != 0;
+            items.AppendItem(MakeGarbageCollected(item));
         }
         child = next;
     }
-    items.sort_by_key(|item| item.node.Style().Order());
+    if needs_sort {
+        GridItemsSortByOrderPropertyProvider(&mut items);
+    }
     items
 }
 
@@ -247,12 +258,14 @@ fn Positions(base: &Base, tracks: &GridLayoutTrackCollection) -> RunningPosition
     } else {
         kForColumns
     };
-    RunningPositions::new(
+    let mut positions = RunningPositions::new(
         tracks.EndLineOfImplicitGrid(),
         style.IsReverseGridLanesTrackDirection(),
         Tolerance(style, available),
         GridTrackSizingAlgorithm::CalculateGutterSize(style, available, stack_axis),
-    )
+    );
+    positions.Collapse(tracks.CollapsedTrackIndexes());
+    positions
 }
 
 // Lines 3136-3266. The resolved grid area constrains only the grid
@@ -272,6 +285,18 @@ fn ChildSpace(
     } else {
         available.block_size = size;
     }
+    (Space(base, item, available, slot, None), start, size)
+}
+
+// Lines 3136-3174, 3357-3377. A fallback fixes the child's inline
+// extent without changing its percentage basis in the containing block.
+pub(super) fn Space(
+    base: &Base,
+    item: &GridItemData,
+    containing: LogicalSize,
+    slot: LayoutResultCacheSlot,
+    fixed_inline: Option<LayoutUnit>,
+) -> ConstraintSpace {
     let mut builder = ConstraintSpaceBuilder::new_with_inline_size_adjustment(
         base.GetConstraintSpace(),
         item.node.Style().GetWritingDirection(),
@@ -280,11 +305,21 @@ fn ChildSpace(
     );
     builder.SetCacheSlot(slot);
     builder.SetIsPaintedAtomically(true);
+    let mut available = containing;
+    if let Some(size) = fixed_inline {
+        if item.is_parallel_with_root_grid {
+            available.inline_size = size;
+            builder.SetIsFixedInlineSize(true);
+        } else {
+            available.block_size = size;
+            builder.SetIsFixedBlockSize(true);
+        }
+    }
     builder.SetAvailableSize(available);
-    builder.SetPercentageResolutionSize(available);
+    builder.SetPercentageResolutionSize(containing);
     builder.SetInlineAutoBehavior(item.column_auto_behavior);
     builder.SetBlockAutoBehavior(item.row_auto_behavior);
-    (builder.ToConstraintSpace(), start, size)
+    builder.ToConstraintSpace()
 }
 
 struct Child {

@@ -26,8 +26,10 @@ and foundational types. The facade's defaults choose `GridLayoutEngine` and
 capability or use `RegisterGrid` and `RegisterFlex` for selective assembly.
 Grid Lanes stays independently optional. Both `grid_layout` and
 `grid_lanes_layout` now depend on [grid_tracks](../../../crates/layout/grid_tracks/src/lib.rs).
-The [single-axis algorithm](layout-optional.md#grid-lanes-on-definite-tracks)
-shares the line resolver, item data and track machinery with Grid.
+The [single-axis algorithm](layout-optional.md#grid-lanes-track-sizing-and-placement)
+shares the line resolver, item and group data, intrinsic minimum rules
+and track machinery with Grid. Each sizing callback borrows the current
+track geometry to apply the limits of the candidate span.
 
 Both contracts require `ILayoutAlgorithmEngine<BlockLayoutParams<'a>,
 BlockMeasureParams<'a>>`, named and anonymous creation, and the family

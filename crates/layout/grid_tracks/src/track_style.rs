@@ -151,9 +151,6 @@ pub fn CalculateAutomaticRepetitions(
         for i in 0..tracks.RepeatSize(repeat) {
             let size = tracks.RepeatTrackSize(repeat, i);
             let is_intrinsic = size.IsTrackDefinitionIntrinsic();
-            if is_intrinsic && intrinsic.is_none() {
-                return 0;
-            }
             let min = size
                 .HasFixedMinTrackBreadth()
                 .then(|| MinimumValueForLength(size.MinTrackBreadth(), available));
@@ -161,10 +158,12 @@ pub fn CalculateAutomaticRepetitions(
                 .HasFixedMaxTrackBreadth()
                 .then(|| MinimumValueForLength(size.MaxTrackBreadth(), available));
             let mut contribution = if is_intrinsic {
-                *intrinsic
-                    .unwrap()
-                    .get(size)
-                    .expect("intrinsic repeat track size is absent")
+                // A trial pass only supplies sizes for definitions in the
+                // auto-repeat. An unresolved definition still has no count.
+                let Some(&size) = intrinsic.and_then(|sizes| sizes.get(size)) else {
+                    return 0;
+                };
+                size
             } else {
                 match (min, max) {
                     (Some(a), Some(b)) => a.max(b),

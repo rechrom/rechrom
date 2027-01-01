@@ -3,7 +3,7 @@
 A host can select either block family independently and have the same
 engine construct its objects, measure their intrinsic widths and lay
 them out. Both default to absent. The layout facade also offers an
-opt-in Grid Lanes engine for definite tracks and a MathML engine for
+opt-in Grid Lanes engine for single-axis placement and a MathML engine for
 rows, spaces, padded content, fractions, radicals, scripts, text tokens and operators. See the
 [host example](../../../crates/layout/README.md#host-supplied-grid-lanes-and-mathml)
 and the [page test](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/optional.rs).
@@ -335,7 +335,7 @@ out of sync after a `displaystyle` change.
 The host fixture measured dispatch only. The following checks exercise
 the bundled implementation.
 
-### Grid Lanes on definite tracks
+### Grid Lanes track sizing and placement
 
 Blink at the pinned revision uses a single grid axis. The other axis
 stacks children. The [engine](../../../crates/layout/grid_lanes_layout/src/lib.rs)
@@ -351,6 +351,8 @@ result.
 | Resolve lines and size tracks | `grid_tracks/src/{lines,names,track_style,track_sizing,tracks,track_data}.rs` supplies shared line and sizing operations. `items.rs`, `item_data.rs` and `baselines.rs` provide item geometry and row baselines. |
 | Place a two-dimensional grid | `grid_layout/src/{algorithm,placement,positioned,builder,tree}.rs` retains the ordinary grid's placement, sizing tree and recursive calls. |
 | Size a single track axis | `grid_lanes_layout/src/sizing.rs` resolves the explicit grid, implicit start offset and candidate spans. Definite tracks need only the range boundaries of the virtual items. |
+| Measure grouped children | `grid_tracks/src/groups.rs` supplies the records. `grid_lanes_layout/src/contributions.rs` measures the original items and shares one set of contributions across all candidate positions of the group. |
+| Apply minimums | `grid_tracks/src/contributions.rs` supplies child measurement, intrinsic minimum and clamping rules for both algorithms. The callback sees the current track geometry. |
 | Choose and place a span | `grid_lanes_layout/src/placement.rs` maintains an open end per track. `algorithm.rs` supplies child constraints, accounts for margins and gaps and builds the fragment. `baselines.rs` accumulates the resulting baselines. |
 
 In `core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:91-179`, columns
@@ -363,26 +365,66 @@ Only automatic placement advances the cursor. The implementation reads
 single-track ends directly and maintains a decreasing queue of maxima
 for wider spans.
 
-The current scope includes explicit definite sizes, fixed implicit tracks,
-integer repetition, definite auto-fill, order, named and negative lines,
-spans, margins, ordinary alignment and reversed directions. The engine
-reports `UnsupportedLayout` for content-dependent and flexible tracks,
-auto-fit, dense packing, inherited or recursive subgrids and block
-fragmentation. Stacking-axis alignment, baseline-sharing groups, explicit
-out-of-flow grid lines and gap decorations still need separate work.
+In `grid_lanes_node.cc:33-126` and `grid_lanes_layout_algorithm.cc:1830-1966`,
+an explicit group contributes at one placement. An automatic group
+contributes at all eligible starts. The sum of the automatic spans
+limits coverage in an auto-fit repeat. A collapsed track carries the
+maximum running position and contributes nothing to the stack size.
+See `grid_lanes_running_positions.h:108-112` and
+`grid_lanes_running_positions.cc:324-359`.
+
+Lines 1968-2307 and 2336-2431 of the layout algorithm separate the
+measurements of the original children from per-span sizing. A child
+contributes either its intrinsic inline sizes or a measured block size,
+depending on writing mode and track direction. If the latter measurement
+has no definite inline size, use the child's max-content size to constrain
+the measurement. Preserve the percentage basis. The group keeps both
+intrinsic minimums so that each span can use its own auto minimum, flex
+and definite maximum rules. For rows, lines 2466-2556 preserve the first
+intrinsic height and reuse the same repeat count when resolving the final
+block size requires a second pass.
+
+For intrinsic auto-repeat, `grid_lanes_node.cc:318-342` estimates the
+largest child span with a single repetition. The trial grid uses the
+repeat count from `grid_lanes_layout_algorithm.cc:3070-3134`. All groups
+slide across every possible start, including explicitly placed items.
+Single-track virtual items with zero contributions make each growth
+limit individually accessible. Lines 3020-3068 accumulate maxima by
+track definition. The final pass computes the actual count from those
+sizes, resolves placement again and enables auto-fit collapse.
+
+The current scope includes definite, intrinsic and flexible tracks,
+integer repetition, auto-fill and auto-fit, order, named and negative
+lines, spans, margins, ordinary alignment and reversed directions.
+The engine reports `UnsupportedLayout` for an unresolved intrinsic track
+outside an automatic repeat, dense packing, inherited or recursive
+subgrids and block fragmentation.
+Stacking-axis alignment, final baseline alignment, explicit out-of-flow
+grid lines and gap decorations still need separate work.
 
 The Linux dev Page comparison used Chromium 156.0.8078.79 with
 `CSSGridLanesLayout` enabled. The Rechrom test host selected Grid Lanes
 without ordinary Grid and supplied the experimental values on the resolved
-root style. Author CSS stays disabled in the default host. All 269 DOM
-rectangles and all 51 RGBA frames matched across 33 pages at 320 × 200
+root style. Author CSS stays disabled in the default host. All 584 DOM
+rectangles and all 123 RGBA frames matched across 75 pages at 320 × 200
 and DPR 1. The updates included changing templates, spans, order,
-child removal and resizing an auto-fill grid.
+child removal, resizing an auto-fill grid and changing the widest item
+in an intrinsic auto-fit repeat. In the 174 px container with a 4 px gap,
+growing the widest child from 40 to 64 px moved the third item from
+(118.65625, 0) to (0, 24). Shrinking it to 12 px restored the first row.
 
-At `df69f8be1` the native Layout client exported the same 13 methods in five builds.
+The inline-content case exposed a missing explicit word break through
+`LayoutText`. The same failure reproduced in a block and an ordinary
+grid. After `1ba123f63`, both default headless browsers returned 34 px
+for the min-content width of two 34 px and 23 px inline boxes separated
+by `<wbr>`, including under `white-space: nowrap`. Without the explicit
+break the width was 57 px. All six control frames matched in geometry
+and pixels using `Page.captureScreenshot`.
+
+The native Layout client exported the same 13 methods in five builds.
 With Block, Inline and painting selected, adding Grid Lanes increased
-the stripped shared library by 347,120 bytes. With the default engines
-including Grid the increase was 127,872 bytes. These measurements use
+the stripped shared library by 403,808 bytes. With the default engines
+including Grid the increase was 148,128 bytes. These measurements use
 Linux dev dependencies and cover the client library alone.
 
 ### Text drawings and partial raster

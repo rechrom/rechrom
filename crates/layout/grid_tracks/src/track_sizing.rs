@@ -32,7 +32,7 @@ pub enum SizingConstraint {
     kMinContent,
 }
 pub type ContributionSizeFunctionRef<'a> =
-    dyn FnMut(GridItemContributionType, &mut GridItemData) -> LayoutUnit + 'a;
+    dyn FnMut(GridItemContributionType, &mut GridItemData, &GridLayoutTrackCollection) -> LayoutUnit + 'a;
 // cpp: layoutng_grid/grid_track_sizing_algorithm.h:44-47
 pub struct FirstSetGeometry {
     pub gutter_size: LayoutUnit,
@@ -683,7 +683,7 @@ impl GridTrackSizingAlgorithm {
             if sets.is_empty() {
                 continue;
             }
-            let extra = (contribution(kind, item) - spanned).ClampNegativeToZero();
+            let extra = (contribution(kind, item, &tracks.base) - spanned).ClampNegativeToZero();
             if extra == LayoutUnit::default() {
                 continue;
             }
@@ -895,7 +895,7 @@ impl GridTrackSizingAlgorithm {
                 {
                     continue;
                 }
-                let size = contribution(kForMaxContentMaximums, item);
+                let size = contribution(kForMaxContentMaximums, item, &tracks.base);
                 fr = fr.max(FindFrSize(
                     item.SetIterator(tracks),
                     size,

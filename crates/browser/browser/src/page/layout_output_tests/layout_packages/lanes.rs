@@ -152,3 +152,128 @@ fn grid_lanes_rows_and_reverse_directions_across_documents() {
         assert_eq!(rect(&page, "last")[1], 3.);
     });
 }
+
+#[test]
+fn grid_lanes_intrinsic_tracks_remeasure_the_whole_automatic_group() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let lanes = PackageProbe::observe(GridLanesLayoutEngine);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                grid: None,
+                grid_lanes: Some(lanes.clone()),
+                ..Default::default()
+            },
+        );
+        for (axis, property, initial, grown, next) in [
+            ("columns", "width", [100., 43.], [156., 43.], [80., 0.]),
+            ("rows", "height", [64., 64.], [64., 128.], [0., 66.]),
+        ] {
+            page.ParseDocumentSource(&format!(
+                r#"<!doctype html><style>body{{margin:0}}#lanes{{
+                    width:max-content;grid-template-{axis}:auto auto;gap:4px}}</style>
+                <div id="lanes"><div style="width:20px;height:30px"></div>
+                <div id="b" style="width:48px;height:12px"></div>
+                <div style="width:35px;height:17px"></div>
+                <div style="width:12px;height:9px"></div></div>"#
+            ))
+            .unwrap();
+            enable_grid_lanes(&mut page, |_| {});
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(rect(&page, "lanes")[2..], initial);
+            let clean = lanes.counts();
+            let value = if axis == "columns" { 76 } else { 62 };
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "b"),
+                name: "style".into(),
+                value: format!("width:48px;height:12px;{property}:{value}px").into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(rect(&page, "lanes")[2..], grown);
+            assert_eq!(rect(&page, "b")[..2], next);
+            assert!(lanes.counts()[1] > clean[1]);
+            assert!(lanes.counts()[2] > clean[2]);
+        }
+    });
+}
+
+#[test]
+fn grid_lanes_intrinsic_auto_fit_changes_count_after_an_item_resize() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                grid: None,
+                grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}#lanes{
+            grid-template-columns:repeat(auto-fit,auto);width:174px;gap:4px}</style>
+            <div id="lanes"><div style="width:31px;height:20px"></div>
+            <div id="b" style="width:40px;height:11px"></div>
+            <div id="c" style="width:21px;height:18px"></div></div>"#,
+        )
+        .unwrap();
+        enable_grid_lanes(&mut page, |_| {});
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let initial = rect(&page, "c");
+        assert_eq!(initial, [118.65625, 0., 21., 18.]);
+        for (width, expected) in [(64, [0., 24., 21., 18.]), (12, initial)] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "b"),
+                name: "style".into(),
+                value: format!("width:{width}px;height:11px").into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(rect(&page, "c"), expected);
+        }
+    });
+}
+
+#[test]
+fn grid_lanes_auto_fit_recomputes_flexible_tracks_when_spans_change() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                grid: None,
+                grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}#lanes{
+            grid-template-columns:repeat(auto-fit,minmax(26px,1fr));width:158px;gap:4px}</style>
+            <div id="lanes"><div id="a" style="height:26px"></div>
+            <div id="b" style="height:15px"></div></div>"#,
+        )
+        .unwrap();
+        enable_grid_lanes(&mut page, |_| {});
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(rect(&page, "a"), [0., 0., 77., 26.]);
+        assert_eq!(rect(&page, "b"), [81., 0., 77., 15.]);
+        page.ApplyDOMMutation(DOMMutation {
+            mutation_type: DOMMutationType::kSetAttribute,
+            target_node_id: id(&page.state, "a"),
+            name: "style".into(),
+            value: "height:26px;grid-column:span 2".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(rect(&page, "lanes"), [0., 0., 158., 26.]);
+        assert_eq!(rect(&page, "a"), [0., 0., 104., 26.]);
+        assert_eq!(rect(&page, "b"), [108., 0., 50., 15.]);
+    });
+}

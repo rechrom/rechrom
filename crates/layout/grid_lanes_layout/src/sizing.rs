@@ -1,8 +1,18 @@
 //! Grid-axis track sizing. Blink core/layout/grid_lanes/grid_lanes_node.cc:14-115,
-//! grid_lanes_layout_algorithm.cc:43-75,1830-1966,2595-2656,2884-2916.
-use crate::{algorithm::Base, Unsupported};
-use foundation::{LayoutUnit, MinimumValueForLength};
+//! grid_lanes_layout_algorithm.cc:43-75,1830-1966,2595-2656,2884-2916,3020-3134.
+use crate::{
+    algorithm::Base,
+    contributions::{ContributionSize, MeasureGroups},
+    Unsupported,
+};
+use foundation::{
+    kIndefiniteSize, HashMap, LayoutUnit, MakeGarbageCollected, Member, MinimumValueForLength,
+};
 use grid_tracks::{
+    contributions::NeedsAdditionalLayoutPass,
+    groups::{
+        GridLanesItemGroup, GridLanesItemGroupMap, GridLanesItemGroupProperties, VirtualItems,
+    },
     items::{GridItemData, GridItems},
     lines::GridLineResolver,
     track_sizing::{GridTrackSizingAlgorithm, SizingConstraint},
@@ -10,15 +20,17 @@ use grid_tracks::{
         CalculateAutomaticRepetitions, ComputeAvailableSizes, GridRangeBuilderNew,
         GridSizingTrackCollectionBuildSets,
     },
-    tracks::GridSizingTrackCollection,
+    tracks::{GridLayoutTrackCollection, GridSizingTrackCollection},
 };
+use layout_base::internal::length_utils::{ClampIntrinsicBlockSize, ComputeBlockSizeForFragment};
 use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_style::style::{
     computed_style::ComputedStyle,
-    grid_enums::GridTrackSizingDirection::{self, kForColumns},
+    grid_area::GridSpan,
+    grid_enums::GridTrackSizingDirection::{self, kForColumns, kForRows},
     grid_track_list::GridTrackRepeatType,
+    grid_track_size::{GridTrackSize, GridTrackSizeHashTraits},
 };
-use std::collections::BTreeSet;
 
 pub(super) fn Axis(size: &LogicalSize, direction: GridTrackSizingDirection) -> LayoutUnit {
     if direction == kForColumns {
@@ -44,11 +56,16 @@ pub(super) fn Tolerance(style: &ComputedStyle, available: &LogicalSize) -> Layou
     }
 }
 
+pub(super) struct SizedTracks {
+    pub tracks: GridLayoutTrackCollection,
+    pub intrinsic_block_size: LayoutUnit,
+}
+
 pub(super) fn SizeTracks(
     base: &Base,
-    items: &mut [GridItemData],
+    items: &mut GridItems,
     constraint: SizingConstraint,
-) -> GridSizingTrackCollection {
+) -> SizedTracks {
     let style = base.Style();
     let axis = style.GridLanesTrackSizingDirection();
     let list = style.TemplateTracks(axis).GetTrackList();
@@ -67,71 +84,362 @@ pub(super) fn SizeTracks(
         &mut min,
         &mut max,
     );
+    let sizing = TrackSizing {
+        base,
+        axis,
+        constraint,
+    };
     let repetitions = if list.HasAutoRepeater() {
-        if (0..list.RepeaterCount()).any(|i| list.RepeatType(i) == GridTrackRepeatType::kAutoFit) {
-            Unsupported("Grid Lanes auto-fit");
-        }
-        let gap = GridTrackSizingAlgorithm::CalculateGutterSize(style, &available, axis);
+        let intrinsic = list
+            .HasIntrinsicSizedRepeater()
+            .then(|| sizing.IntrinsicRepeatSizes(items, &available, &min));
         let count = CalculateAutomaticRepetitions(
             list,
-            gap,
+            GridTrackSizingAlgorithm::CalculateGutterSize(style, &available, axis),
             Axis(&available, axis),
             Axis(&min, axis),
             Axis(&max, axis),
-            None,
+            intrinsic.as_ref(),
         );
         if count == 0 {
-            Unsupported("Grid Lanes intrinsic repetitions");
+            Unsupported("Grid Lanes intrinsic tracks outside an automatic repetition");
         }
         count
     } else {
         0
     };
-    let resolver = GridLineResolver::for_grid_lanes(style, repetitions);
-    let mut offset = 0;
-    for item in items.iter_mut() {
-        let span = resolver.ResolveGridPositionsFromStyle(item.node.Style(), axis);
-        item.is_auto_placed = span.IsIndefinite();
-        if !item.is_auto_placed {
-            offset = offset.max((-span.UntranslatedStartLine()).max(0) as u32);
+    let mut pass = sizing.Build(items, repetitions, false);
+    sizing.Resolve(&mut pass, &available, &min);
+    let tracks = &pass.tracks;
+
+    // Blink grid_lanes_layout_algorithm.cc:2466-2556. Resolve percentage
+    // rows, gaps and flexible rows against the first pass's used height.
+    // Keep the original intrinsic height and auto-repeat count.
+    let intrinsic_block_size = if axis == kForRows {
+        tracks.base.CalculateSetSpanSize()
+    } else {
+        LayoutUnit::new()
+    };
+    if axis == kForRows
+        && (available.block_size == kIndefiniteSize
+            || (!style.AspectRatio().IsAuto()
+                && !style.IsOverflowValueScrollableBlock()
+                && style.LogicalMinHeight().HasAuto()))
+    {
+        let space = base.GetConstraintSpace();
+        let edges = base.BorderScrollbarPadding();
+        let inline = base.container_builder_.InlineSize();
+        let intrinsic = ClampIntrinsicBlockSize(
+            space,
+            base.Node(),
+            base.GetBreakToken(),
+            edges,
+            intrinsic_block_size + edges.BlockSum(),
+            None,
+        );
+        let height = ComputeBlockSizeForFragment(
+            space,
+            base.Node(),
+            base.BorderPadding(),
+            intrinsic,
+            inline,
+            kIndefiniteSize,
+        );
+        available.block_size = (height - edges.BlockSum()).ClampNegativeToZero();
+        min.block_size = available.block_size;
+        if NeedsAdditionalLayoutPass(
+            style,
+            space,
+            base.Node(),
+            base.BorderPadding(),
+            tracks,
+            inline,
+        ) {
+            sizing.Resolve(&mut pass, &available, &min);
+        } else {
+            Finalize(base, &mut pass.tracks, &available);
         }
-        item.resolved_position.SetSpan(&span, axis);
+    }
+    SizedTracks {
+        tracks: pass.tracks.base,
+        intrinsic_block_size,
+    }
+}
+
+struct TrackSizing<'a> {
+    base: &'a Base,
+    axis: GridTrackSizingDirection,
+    constraint: SizingConstraint,
+}
+
+struct TrackPass {
+    tracks: GridSizingTrackCollection,
+    groups: Groups,
+    candidates: Option<VirtualItems>,
+}
+
+impl TrackSizing<'_> {
+    // Blink grid_lanes_node.cc:318-342, grid_lanes_layout_algorithm.cc:3020-3134.
+    // One repetition estimates line-dependent spans. The trial grid then
+    // covers every possible placement, including explicitly placed items.
+    fn IntrinsicRepeatSizes(
+        &self,
+        items: &mut GridItems,
+        available: &LogicalSize,
+        min: &LogicalSize,
+    ) -> HashMap<GridTrackSize, LayoutUnit, GridTrackSizeHashTraits> {
+        let style = self.base.Style();
+        let list = style.TemplateTracks(self.axis).GetTrackList();
+        let resolver = GridLineResolver::for_grid_lanes(style, 1);
+        let largest = (0..items.Size())
+            .map(|i| {
+                resolver
+                    .ResolveGridPositionsFromStyle(items.AtConst(i).node.Style(), self.axis)
+                    .SpanSize()
+            })
+            .max()
+            .unwrap_or(0);
+        let width = list.AutoRepeatTrackCount();
+        let count = 2 + largest.saturating_sub(2) / width;
+        let mut pass = self.Build(items, count, true);
+        self.Resolve(&mut pass, available, min);
+
+        let mut sizes = HashMap::<GridTrackSize, LayoutUnit, GridTrackSizeHashTraits>::default();
+        let start = list.TrackCountBeforeAutoRepeat();
+        // Blink excludes the last trial track. With no items only one
+        // expansion is needed to register the zero-sized definitions.
+        let end = if items.IsEmpty() {
+            width
+        } else {
+            count * width - 1
+        };
+        for i in 0..end {
+            let size = if items.IsEmpty() {
+                LayoutUnit::new()
+            } else {
+                let set = &pass.tracks.sets_[(start + i) as usize];
+                debug_assert_eq!(set.track_count, 1);
+                set.GrowthLimit()
+            };
+            let definition = list.RepeatTrackSize(list.AutoRepeatTrackIndex(), i % width);
+            sizes
+                .entry(definition.clone())
+                .and_modify(|v| *v = (*v).max(size))
+                .or_insert(size);
+        }
+        sizes
     }
 
-    // A definite track does not need a contribution from its contents.
-    // Only the boundaries of the virtual items are needed. Identical
-    // spans share one range, including each possible auto placement.
-    let mut count = offset + resolver.ExplicitGridTrackCount(axis);
-    let mut spans = BTreeSet::new();
-    for item in items {
-        let span = item.MaybeTranslateSpan(offset, axis);
-        let start = (!span.IsIndefinite()).then(|| span.StartLine());
-        count = count.max(start.unwrap_or_default() + span.SpanSize());
-        spans.insert((start, span.SpanSize()));
-    }
-    let mut ranges = GridRangeBuilderNew(style, axis, repetitions, offset);
-    for (start, width) in spans {
-        for line in start.unwrap_or(0)..=start.unwrap_or(count - width) {
-            ranges.EnsureUncachedTrackCoverage(line, width);
+    fn Build(&self, items: &mut GridItems, repetitions: u32, intrinsic_repeat: bool) -> TrackPass {
+        let axis = self.axis;
+        let style = self.base.Style();
+        let list = style.TemplateTracks(axis).GetTrackList();
+        let resolver = GridLineResolver::for_grid_lanes(style, repetitions);
+        let auto_fit = if !intrinsic_repeat
+            && list.HasAutoRepeater()
+            && list.RepeatType(list.AutoRepeatTrackIndex()) == GridTrackRepeatType::kAutoFit
+        {
+            let start = list.TrackCountBeforeAutoRepeat();
+            Some(GridSpan::TranslatedDefiniteGridSpan(
+                start,
+                start + repetitions,
+            ))
+        } else {
+            None
+        };
+        let groups = Groups::Collect(items, &resolver, axis, auto_fit, intrinsic_repeat);
+        let mut ranges = GridRangeBuilderNew(style, axis, repetitions, groups.offset);
+        // Single-track, zero-contribution virtual items in the trial pass
+        // make each growth limit individually addressable.
+        if intrinsic_repeat && !items.IsEmpty() {
+            for line in 0..groups.end {
+                ranges.EnsureUncachedTrackCoverage(line, 1);
+            }
+        }
+        for key in &groups.keys {
+            for span in groups.Positions(*key.Span()) {
+                ranges.EnsureUncachedTrackCoverage(span.StartLine(), span.SpanSize());
+            }
+        }
+        TrackPass {
+            tracks: GridSizingTrackCollection::new(
+                ranges.FinalizeRanges(intrinsic_repeat),
+                axis,
+                true,
+            ),
+            groups,
+            candidates: None,
         }
     }
-    let mut tracks = GridSizingTrackCollection::new(ranges.FinalizeRanges(false), axis, true);
-    GridSizingTrackCollectionBuildSets(&mut tracks, style, &available);
-    if tracks.base.HasIntrinsicTrack() || tracks.base.HasFlexibleTrack() {
-        Unsupported("Grid Lanes content-dependent tracks");
+
+    fn Resolve(&self, pass: &mut TrackPass, available: &LogicalSize, min: &LogicalSize) {
+        let TrackPass {
+            tracks,
+            groups,
+            candidates,
+        } = pass;
+        let style = self.base.Style();
+        GridSizingTrackCollectionBuildSets(tracks, style, available);
+        if tracks.base.HasNonDefiniteTrack() {
+            let algorithm = GridTrackSizingAlgorithm::new(style, available, min, self.constraint);
+            // Definite tracks need only the range boundaries. Percentage
+            // rows can resolve twice using the same virtual items.
+            let candidates = candidates.get_or_insert_with(|| groups.BuildVirtualItems(self.axis));
+            let items = unsafe { &mut *candidates.items.Get() };
+            GridTrackSizingAlgorithm::CacheGridItemsProperties(&tracks.base, items);
+            let edges = self.base.BorderScrollbarPadding();
+            tracks.CacheInitializedSetsGeometry(if self.axis == kForColumns {
+                edges.inline_start
+            } else {
+                edges.block_start
+            });
+            let baselines = MeasureGroups(
+                self.base,
+                available,
+                self.constraint,
+                &candidates.item_groups,
+                items,
+                &tracks.base,
+            );
+            algorithm.ComputeUsedTrackSizes(
+                &mut |kind, item, geometry| ContributionSize(kind, item, geometry, &baselines),
+                tracks,
+                items,
+                groups.intrinsic_repeat,
+            );
+        }
+        if !groups.intrinsic_repeat {
+            Finalize(self.base, tracks, available);
+        }
     }
-    GridTrackSizingAlgorithm::new(style, &available, &min, constraint).ComputeUsedTrackSizes(
-        &mut |_, _| unreachable!("definite tracks need no intrinsic contribution"),
-        &mut tracks,
-        &mut GridItems::default(),
-        false,
-    );
+}
+
+fn Finalize(base: &Base, tracks: &mut GridSizingTrackCollection, available: &LogicalSize) {
     let first = GridTrackSizingAlgorithm::ComputeFirstSetGeometry(
-        &tracks,
-        style,
-        &available,
+        tracks,
+        base.Style(),
+        available,
         base.BorderScrollbarPadding(),
     );
     tracks.FinalizeSetsGeometry(first.start_offset, first.gutter_size);
-    tracks
+}
+
+// Blink grid_lanes_node.cc:33-126. Keep group iteration in first-item
+// order. Each member refers to the original item, including dependency bits.
+struct Groups {
+    members: GridLanesItemGroupMap,
+    keys: Vec<GridLanesItemGroupProperties>,
+    offset: u32,
+    end: u32,
+    unplaced: u32,
+    auto_fit: Option<GridSpan>,
+    intrinsic_repeat: bool,
+}
+
+impl Groups {
+    fn Collect(
+        items: &mut GridItems,
+        resolver: &GridLineResolver,
+        axis: GridTrackSizingDirection,
+        auto_fit: Option<GridSpan>,
+        intrinsic_repeat: bool,
+    ) -> Self {
+        let mut offset = 0;
+        for index in 0..items.Size() {
+            let item = items.At(index);
+            let span = resolver.ResolveGridPositionsFromStyle(item.node.Style(), axis);
+            item.is_auto_placed = span.IsIndefinite();
+            if !item.is_auto_placed {
+                offset = offset.max((-span.UntranslatedStartLine()).max(0) as u32);
+            }
+            item.resolved_position.SetSpan(&span, axis);
+        }
+        let mut groups = Self {
+            members: GridLanesItemGroupMap::default(),
+            keys: Vec::new(),
+            offset,
+            end: offset + resolver.ExplicitGridTrackCount(axis),
+            unplaced: 0,
+            auto_fit,
+            intrinsic_repeat,
+        };
+        for index in 0..items.Size() {
+            let item = items.At(index);
+            let span = *item.MaybeTranslateSpan(offset, axis);
+            let end = if span.IsIndefinite() {
+                groups.unplaced = groups.unplaced.saturating_add(span.SpanSize());
+                span.SpanSize()
+            } else {
+                span.EndLine()
+            };
+            groups.end = groups.end.max(end);
+            let baseline = item
+                .IsBaselineAligned(axis)
+                .then(|| item.BaselineGroup(axis));
+            let key = GridLanesItemGroupProperties::new(&span, baseline);
+            let members = groups.members.entry(key).or_default();
+            if members.is_empty() {
+                groups.keys.push(key);
+            }
+            members.push(*items.GetMember(index));
+        }
+        groups
+    }
+
+    // Lines 1898-1964. Explicit items occupy their own span. An automatic
+    // group's copies slide across every possible start. In auto-fit the
+    // sum of automatic spans limits coverage inside the repeat range.
+    fn Positions(&self, span: GridSpan) -> impl Iterator<Item = GridSpan> + '_ {
+        let width = span.SpanSize();
+        let lines = if span.IsIndefinite() || self.intrinsic_repeat {
+            0..=self.end - width
+        } else {
+            span.StartLine()..=span.StartLine()
+        };
+        lines
+            .map(move |start| GridSpan::TranslatedDefiniteGridSpan(start, start + width))
+            .filter(move |candidate| {
+                !span.IsIndefinite()
+                    || candidate.StartLine() == 0
+                    || candidate.EndLine() <= self.unplaced
+                    || !self.auto_fit.is_some_and(|fit| candidate.Intersects(fit))
+            })
+    }
+
+    fn BuildVirtualItems(&mut self, axis: GridTrackSizingDirection) -> VirtualItems {
+        let mut result = VirtualItems::default();
+        let virtual_items = unsafe { &mut *result.items.Get() };
+        if self.intrinsic_repeat && !self.keys.is_empty() {
+            let mut zero = GridItemData::default();
+            zero.ResetContributionSizes();
+            for start in 0..self.end {
+                let mut item = zero.clone();
+                item.resolved_position.SetSpan(
+                    &GridSpan::TranslatedDefiniteGridSpan(start, start + 1),
+                    axis,
+                );
+                virtual_items.AppendItem(MakeGarbageCollected(item));
+            }
+        }
+        for &key in &self.keys {
+            let group = GridLanesItemGroup::new(self.members.Take(&key), key);
+            let first = unsafe { &*group.items[0].Get() };
+            for span in self.Positions(*key.Span()) {
+                let mut item = GridItemData {
+                    column_alignment: first.column_alignment,
+                    column_baseline_group: first.column_baseline_group,
+                    row_alignment: first.row_alignment,
+                    row_baseline_group: first.row_baseline_group,
+                    contribution_sizes: group.contribution_sizes,
+                    ..GridItemData::default()
+                };
+                item.resolved_position.SetSpan(&span, axis);
+                virtual_items.AppendItem(MakeGarbageCollected(item));
+            }
+            result
+                .item_groups
+                .push(Member::from_ptr(MakeGarbageCollected(group)));
+        }
+        result
+    }
 }

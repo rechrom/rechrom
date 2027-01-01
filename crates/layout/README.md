@@ -499,8 +499,9 @@ old `layoutng_*` source-package names at the repository boundary.
   inline into package-qualified Grid sampling functions, and the shared
   `layout_input.rs` retains only the input schema and owner-module loader.
   `grid_layout` owns the grid tree, subtree cursors, two-dimensional
-  placement, item groups and gap aggregation. The [grid_tracks](grid_tracks/src/lib.rs)
-  package owns line resolution, item data, track sizes and baseline storage.
+  placement and gap aggregation. The [grid_tracks](grid_tracks/src/lib.rs)
+  package owns line resolution, item and group data, contribution rules,
+  track sizes and baseline storage.
   Both Grid and Grid Lanes use it. The Grid Lanes
   registry forwards opaque request and item pointers. Only the algorithms
   interpret them. Constraint-space reuse checks pointer identity first and
@@ -1192,18 +1193,25 @@ leaves both absent. Layout reports `foundation::UnsupportedLayout` on a
 request for an uninstalled family. Style owns the experimental CSS gate
 for Grid Lanes.
 
-For single-axis placement on definite tracks, select
+For single-axis track sizing and placement, select
 `grid_lanes: Some(Arc::new(layout::registry::GridLanesLayoutEngine))`.
 The [Grid Lanes algorithm](grid_lanes_layout/src/algorithm.rs) runs
 with `grid: None`. It uses [shared track sizing](grid_tracks/src/track_sizing.rs)
 and keeps its own [running positions](grid_lanes_layout/src/placement.rs).
+For intrinsic and flexible tracks it [measures the children](grid_lanes_layout/src/contributions.rs)
+in groups by span and baseline. All eligible positions of a group share
+the measured contributions. Each candidate uses its own track limits.
+Definite tracks need only the range boundaries. For an intrinsic
+`auto-fill` or `auto-fit` repeat, a trial pass measures the growth
+limits before the algorithm computes the repeat count. Collapsed
+`auto-fit` tracks stay out of the stacking extent.
 Column layouts measure the combined track extent. Row layouts measure
 the inline stack by placing the children's max-content contributions.
 Both passes exclude the trailing stacking gap. The experimental display
 value still requires a computed style supplied by the host. The
 [browser tests](../browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
 exercise the selection and the default exposure guard. See the
-[scope and remaining work](../../docs/logs/architecture/layout-optional.md#grid-lanes-on-definite-tracks).
+[scope and remaining work](../../docs/logs/architecture/layout-optional.md#grid-lanes-track-sizing-and-placement).
 
 For math rows, spaces, padded content, fractions, radicals, scripts, text
 and operators, select
