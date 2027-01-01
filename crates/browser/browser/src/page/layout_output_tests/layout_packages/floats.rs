@@ -60,8 +60,21 @@ impl IFloatPlacementEngine for Placement {
         result.bfc_offset.line_offset += LayoutUnit::from_signed(2);
         result
     }
-    fn ShapeOutside(&self) -> Option<&dyn IShapeOutsideEngine> {
-        self.engine.ShapeOutside()
+    fn ShapePerformanceOwner(&self) -> Option<&'static str> {
+        self.engine.ShapePerformanceOwner()
+    }
+
+    fn UpdateShape(&self, update: FloatShapeUpdate<'_>) {
+        self.engine.UpdateShape(update);
+    }
+
+    fn CreateShape(
+        &self,
+        object: &LayoutBox,
+        size: LogicalSize,
+        basis: LayoutUnit,
+    ) -> Box<dyn Shape> {
+        self.engine.CreateShape(object, size, basis)
     }
 }
 

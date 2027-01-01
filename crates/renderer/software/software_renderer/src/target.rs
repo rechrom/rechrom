@@ -1,12 +1,8 @@
 //! Host-owned output for the concrete Skia renderer backend.
 
-use std::{
-    any::Any,
-    io,
-    ops::{Deref, DerefMut},
-};
+use std::io;
 
-pub use render_contracts::{HostPixelStorage, PixelFormat};
+pub use render_contracts::{HostPixelStorage, PixelFormat, PixelStorage, PixelTarget as RenderTarget};
 
 /// Convert native little-endian N32/BGRA pixels to RGBA bytes for host
 /// readback. Chromium's Skia swizzle is involutive: the same translated
@@ -141,68 +137,4 @@ mod swizzle_tests {
         assert_eq!(output, expected);
         assert!(!swizzle_bgra_to_rgba(&source, &mut output[..4]));
     }
-}
-
-/// A render-pass backing can temporarily exchange its owned pixels with the
-/// host's native target. This is the translated SoftwareRenderer root-target
-/// handoff: object identity and allocation ownership stay with the host.
-pub enum PixelStorage {
-    Owned(Vec<u32>),
-    Host(Box<dyn HostPixelStorage>),
-}
-
-impl PixelStorage {
-    pub fn owned(pixels: Vec<u32>) -> Self {
-        Self::Owned(pixels)
-    }
-
-    pub fn host(storage: impl HostPixelStorage) -> Self {
-        Self::Host(Box::new(storage))
-    }
-
-    pub fn into_host<T: Any>(self) -> Result<Box<T>, Box<dyn Any>> {
-        match self {
-            Self::Host(storage) => storage.into_any().downcast::<T>(),
-            Self::Owned(pixels) => Err(Box::new(pixels)),
-        }
-    }
-
-    pub fn as_slice(&self) -> &[u32] {
-        self
-    }
-
-    pub fn as_mut_slice(&mut self) -> &mut [u32] {
-        self
-    }
-}
-
-impl Deref for PixelStorage {
-    type Target = [u32];
-
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Owned(pixels) => pixels,
-            Self::Host(storage) => storage.pixels(),
-        }
-    }
-}
-
-impl DerefMut for PixelStorage {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        match self {
-            Self::Owned(pixels) => pixels,
-            Self::Host(storage) => storage.pixels_mut(),
-        }
-    }
-}
-
-pub struct RenderTarget {
-    pub width: u32,
-    pub height: u32,
-    pub row_stride: usize,
-    pub format: PixelFormat,
-    /// Move-only output storage bound directly as the root framebuffer.
-    pub pixels: PixelStorage,
-    /// Extra output pixels to restore from this aggregate, in device coordinates.
-    pub framebuffer_damage: gfx::geometry::Rect,
 }

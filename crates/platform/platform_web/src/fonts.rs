@@ -6,7 +6,7 @@ mod strike;
 
 use font_engine::{
     description::{FontFace, FontFallbackRole, FontHeight},
-    embedder::{OpenTypeFont, PlatformFont, SharedFontBytes},
+    embedder::{FontBackendGlyphMetrics, OpenTypeFont, PlatformFont, SharedFontBytes},
     system::{
         FontContextVersion, SystemFontAnswer as Answer, SystemFontFace, SystemFontFaceId,
         SystemFontProvider, SystemFontQuery as Query, SystemFontRequest,
@@ -24,6 +24,18 @@ extern "C" {
     fn available() -> bool;
     fn register(id: u32, data: *const u8, len: usize) -> u32;
     fn matches(name: *const u8, len: usize, scalar: u32) -> bool;
+    fn alternate_spacing(
+        css: *const u8,
+        len: usize,
+        lang: *const u8,
+        n: usize,
+        size: f32,
+        weight: u32,
+        italic: bool,
+        scalars: *const u32,
+        count: usize,
+        out: *mut f32,
+    );
     fn used_font_height(
         css: *const u8,
         len: usize,
@@ -75,6 +87,14 @@ struct Selection {
 }
 
 impl Selection {
+    fn weight_for_strike(&self, synthetic_bold: bool) -> u32 {
+        u32::from(if synthetic_bold {
+            self.weight.max(700)
+        } else {
+            self.weight
+        })
+    }
+
     fn descriptor(&self) -> FontFace {
         FontFace {
             family: self.family.clone(),
@@ -286,6 +306,62 @@ impl PlatformFont for Face {
         &self.selection.family
     }
 
+    fn fallback_glyph_metrics(
+        &self,
+        size: f32,
+        synthetic_bold: bool,
+        scalar: u32,
+    ) -> Option<FontBackendGlyphMetrics> {
+        let s = &self.selection;
+        let mut metrics = [0.; 5];
+        unsafe {
+            strike::measure(
+                self.css.as_ptr(),
+                self.css.len(),
+                s.locale.as_ptr(),
+                s.locale.len(),
+                size,
+                s.weight_for_strike(synthetic_bold),
+                s.italic,
+                scalar,
+                metrics.as_mut_ptr(),
+            );
+        }
+        let [advance, x, y, right, bottom] = metrics;
+        (advance > 0.).then_some(FontBackendGlyphMetrics {
+            advance,
+            x,
+            y,
+            width: right - x,
+            height: bottom - y,
+        })
+    }
+
+    fn horizontal_alternate_spacing(
+        &self,
+        size: f32,
+        synthetic_bold: bool,
+        scalars: &[u32],
+        changes: &mut [f32],
+    ) {
+        assert_eq!(scalars.len(), changes.len());
+        let s = &self.selection;
+        unsafe {
+            alternate_spacing(
+                self.css.as_ptr(),
+                self.css.len(),
+                s.locale.as_ptr(),
+                s.locale.len(),
+                size,
+                s.weight_for_strike(synthetic_bold),
+                s.italic,
+                scalars.as_ptr(),
+                scalars.len(),
+                changes.as_mut_ptr(),
+            );
+        }
+    }
+
     fn used_font_height(
         &self,
         size: f32,
@@ -309,11 +385,6 @@ impl PlatformFont for Face {
         }
         let s = &self.selection;
         let mut metrics = [0.; 2];
-        let weight = if synthetic_bold {
-            s.weight.max(700)
-        } else {
-            s.weight
-        };
         let measured = unsafe {
             used_font_height(
                 self.css.as_ptr(),
@@ -321,7 +392,7 @@ impl PlatformFont for Face {
                 s.locale.as_ptr(),
                 s.locale.len(),
                 size,
-                u32::from(weight),
+                s.weight_for_strike(synthetic_bold),
                 s.italic,
                 scalars.as_ptr(),
                 scalars.len(),

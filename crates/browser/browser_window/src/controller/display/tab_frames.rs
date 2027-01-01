@@ -1,6 +1,6 @@
 //! Window-local ownership of saved tab frames and independent card images.
 use super::{Display, Document, Scene, SurfaceUpdate, Thumbnail};
-use software_renderer::{PixelFormat, PixelStorage, RenderTarget};
+use renderer::{PixelFormat, PixelStorage, PixelTarget};
 use std::{
     collections::{BTreeSet, VecDeque},
     io,
@@ -154,7 +154,7 @@ impl Display {
         let mut renderer = (self.create_copy_renderer)();
         let (_, output) = renderer.Render(
             &mut copy,
-            RenderTarget {
+            PixelTarget {
                 width,
                 height,
                 pixels: PixelStorage::owned(vec![0; (width * height) as usize]),

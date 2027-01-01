@@ -37,7 +37,7 @@ impl<'a> InputTypeView<'a> for FileInputType<'a> {
     /// FileInputType::HandleDOMActivateEvent (file_input_type.cc:171-192).
     fn HandleDOMActivateEvent(&self, event: &DefaultEvent<'_>) {
         let input = self.GetElement();
-        if let Some(picker) = input.Context().host.PickerEngine() {
+        if let Some(picker) = input.Context().PickerEngine() {
             if picker.HandleDOMActivateEvent(input, PickerTarget::File(input)) {
                 event.SetDefaultHandled();
             }
@@ -45,7 +45,7 @@ impl<'a> InputTypeView<'a> for FileInputType<'a> {
     }
     fn OpenPopupView(&self) {
         let input = self.GetElement();
-        if let Some(picker) = input.Context().host.PickerEngine() {
+        if let Some(picker) = input.Context().PickerEngine() {
             picker.OpenPopupView(PickerTarget::File(input));
         }
     }

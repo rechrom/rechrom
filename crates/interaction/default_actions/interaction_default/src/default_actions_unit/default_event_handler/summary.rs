@@ -19,7 +19,7 @@ impl DefaultEventHandler<'_> {
         } else {
             return false;
         };
-        let Some(engine) = self.context.host.ActivationEngine() else {
+        let Some(engine) = self.context.ActivationEngine() else {
             return false;
         };
         let handled = engine.HandleSummary(&SummaryActivationInput {

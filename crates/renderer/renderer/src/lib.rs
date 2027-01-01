@@ -11,7 +11,8 @@ pub use direct_renderer::{
 pub use engine::RendererEngine;
 pub use occlusion::{IOcclusionEngine, OcclusionCullStats, OcclusionEngine};
 pub use render_contracts::{
-    HostPixelStorage, IRendererEngine, OcclusionCullerSettings, PixelFormat, RenderPassAlphaType,
+    HostPixelStorage, IRendererEngine, OcclusionCullerSettings, PixelFormat, PixelStorage, PixelTarget,
+    RenderPassAlphaType,
     RenderPassRequirements, RenderUpdate, RendererBackend, RendererSettings,
     ShouldApplyRoundedCorner,
 };

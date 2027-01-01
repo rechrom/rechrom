@@ -44,21 +44,26 @@ pub use form_submission::{FormSubmissionEngine, IFormSubmissionEngine};
 pub use form_validation::{FormValidationEngine, IFormValidationEngine};
 pub use validation::{IValidationMessageEngine, ValidationMessageEngine};
 
-/// The Page shares these policies across its local frames. Controls and
-/// submission guards stay with their own Document and HTMLFormElement.
-pub struct DefaultActionEngine {
+/// Shared by the Page's frames. Form values and pending submissions stay
+/// in each Document. The validation client can retain that state, so it
+/// must stay outside the policies that the state holds.
+struct ControlEngines {
     activation: Box<dyn IActivationEngine>,
     form_validation: Box<dyn IFormValidationEngine>,
     form_submission: Box<dyn IFormSubmissionEngine>,
     form_data: Box<dyn IFormDataEngine>,
     form_reset: Box<dyn IFormResetEngine>,
-    form_history: Box<dyn IFormHistoryEngine>,
-    temporal_input: Box<dyn ITemporalInputEngine>,
     spin_button: Box<dyn ISpinButtonEngine>,
     anchor: Box<dyn IAnchorEngine>,
     picker: Box<dyn IPickerEngine>,
-    popup: Box<dyn IPopupEngine>,
     select: Box<dyn ISelectControlEngine>,
+}
+
+pub struct DefaultActionEngine {
+    controls: std::rc::Rc<ControlEngines>,
+    form_history: Box<dyn IFormHistoryEngine>,
+    temporal_input: Box<dyn ITemporalInputEngine>,
+    popup: Box<dyn IPopupEngine>,
     validation: Box<dyn IValidationMessageEngine>,
 }
 
@@ -78,40 +83,26 @@ impl DefaultActionEngine {
         select: Box<dyn ISelectControlEngine>,
         validation: Box<dyn IValidationMessageEngine>,
     ) -> Self {
-        Self { activation, form_validation, form_submission, form_data, form_reset, form_history, temporal_input, spin_button, anchor, picker, popup, select, validation }
+        Self {
+            controls: std::rc::Rc::new(ControlEngines {
+                activation, form_validation, form_submission, form_data, form_reset,
+                spin_button, anchor, picker, select,
+            }),
+            form_history,
+            temporal_input,
+            popup,
+            validation,
+        }
     }
 
-    pub fn Activation(&self) -> &dyn IActivationEngine {
-        self.activation.as_ref()
-    }
-
-    pub fn FormValidation(&self) -> &dyn IFormValidationEngine {
-        self.form_validation.as_ref()
-    }
-
-    pub fn FormSubmission(&self) -> &dyn IFormSubmissionEngine {
-        self.form_submission.as_ref()
-    }
-    pub fn FormData(&self) -> &dyn IFormDataEngine {
-        self.form_data.as_ref()
-    }
-    pub fn FormReset(&self) -> &dyn IFormResetEngine {
-        self.form_reset.as_ref()
-    }
     pub fn FormHistory(&self) -> &dyn IFormHistoryEngine {
         self.form_history.as_ref()
     }
-    pub fn TemporalInput(&self) -> &dyn ITemporalInputEngine {
-        self.temporal_input.as_ref()
-    }
     pub fn SpinButton(&self) -> &dyn ISpinButtonEngine {
-        self.spin_button.as_ref()
-    }
-    pub fn Anchor(&self) -> &dyn IAnchorEngine {
-        self.anchor.as_ref()
+        self.controls.spin_button.as_ref()
     }
     pub fn Picker(&self) -> &dyn IPickerEngine {
-        self.picker.as_ref()
+        self.controls.picker.as_ref()
     }
 
     pub fn Popup(&self) -> &dyn IPopupEngine {
@@ -119,7 +110,7 @@ impl DefaultActionEngine {
     }
 
     pub fn SelectControl(&self) -> &dyn ISelectControlEngine {
-        self.select.as_ref()
+        self.controls.select.as_ref()
     }
 
     pub fn Validation(&self) -> &dyn IValidationMessageEngine {

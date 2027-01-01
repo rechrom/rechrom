@@ -560,33 +560,6 @@ impl IPopupFrame for PageEventDispatcher<'_, '_> {
 /// owners, the turn's resident geometry and the EventHandling default tails
 /// through it, and read the DOM themselves.
 impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'frame> {
-    fn AnchorEngine(&self) -> Option<&dyn interaction_default::IAnchorEngine> {
-        self.units.components.default_actions.as_deref()?.Anchor()
-    }
-    fn PickerEngine(&self) -> Option<&dyn interaction_default::IPickerEngine> {
-        self.units.components.default_actions.as_deref()?.Picker()
-    }
-    fn SpinButtonEngine(&self) -> Option<&dyn interaction_default::ISpinButtonEngine> {
-        self.units.components.default_actions.as_deref()?.SpinButton()
-    }
-    fn SelectControlEngine(&self) -> Option<&dyn interaction_default::ISelectControlEngine> {
-        self.units.components.default_actions.as_deref()?.SelectControl()
-    }
-    fn ActivationEngine(&self) -> Option<&dyn interaction_default::IActivationEngine> {
-        self.units.components.default_actions.as_deref()?.Activation()
-    }
-    fn FormValidationEngine(&self) -> Option<&dyn interaction_default::IFormValidationEngine> {
-        self.units.components.default_actions.as_deref()?.FormValidation()
-    }
-    fn FormSubmissionEngine(&self) -> Option<&dyn interaction_default::IFormSubmissionEngine> {
-        self.units.components.default_actions.as_deref()?.FormSubmission()
-    }
-    fn FormDataEngine(&self) -> Option<&dyn interaction_default::IFormDataEngine> {
-        self.units.components.default_actions.as_deref()?.FormData()
-    }
-    fn FormResetEngine(&self) -> Option<&dyn interaction_default::IFormResetEngine> {
-        self.units.components.default_actions.as_deref()?.FormReset()
-    }
     // The default actions name targets by node id (seam until round B2).
     fn DispatchEvent(&self, target: u64, event: EventRef) -> NativeResult {
         match self.targets.ResolveTarget(target) {
@@ -643,9 +616,10 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         self.FormStateEventQueueScope()
     }
     fn CloseDialog(&self, dialog: u64, result: Rc<[u16]>) {
-        if let Some(popup) = self.units.components.default_actions.as_deref().and_then(|a| a.Popup()) {
-            popup.CloseDialogForForm(&self.PopupContext(), dialog, &result);
-        }
+        self.DispatchPopupInput(interaction_default::popup::PopupInput::CloseDialogForForm {
+            dialog,
+            result: &result,
+        });
     }
     fn DispatchPopupInput(&self, input: interaction_default::popup::PopupInput<'_>) {
         self.HandlePopupInput(input)

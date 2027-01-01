@@ -979,6 +979,11 @@ fn popup_policy_controls_script_mutations_and_queued_toggle_delivery() {
                 popup: &PopupContext<'_>,
                 input: PopupInput<'_>,
             ) -> Result<(), PointerDomError> {
+                match &input {
+                    PopupInput::InvokeScriptCloseWatcher { watcher, .. } => self.0.invoked.set(Some(*watcher)),
+                    PopupInput::DestroyScriptCloseWatcher(watcher) => self.0.destroyed.set(Some(*watcher)),
+                    _ => {}
+                }
                 self.1.HandleInput(popup, input)
             }
             fn ApplyMutation(
@@ -1018,9 +1023,6 @@ fn popup_policy_controls_script_mutations_and_queued_toggle_delivery() {
             fn RecordUserInteraction(&self, popup: &PopupContext<'_>, now: TimeTicks) {
                 self.1.RecordUserInteraction(popup, now)
             }
-            fn CloseDialogForForm(&self, popup: &PopupContext<'_>, dialog: u64, result: &[u16]) {
-                self.1.CloseDialogForForm(popup, dialog, result)
-            }
             fn CreateScriptCloseWatcher(
                 &self,
                 popup: &PopupContext<'_>,
@@ -1031,19 +1033,6 @@ fn popup_policy_controls_script_mutations_and_queued_toggle_delivery() {
                 let owner = self.1.CreateScriptCloseWatcher(popup, host_id, target, aborted)?;
                 self.0.created.set(Some(owner.watcher));
                 Ok(owner)
-            }
-            fn InvokeScriptCloseWatcher(
-                &self,
-                popup: &PopupContext<'_>,
-                watcher: CloseWatcherId,
-                request: bool,
-            ) -> Result<(), PointerDomError> {
-                self.0.invoked.set(Some(watcher));
-                self.1.InvokeScriptCloseWatcher(popup, watcher, request)
-            }
-            fn DestroyScriptCloseWatcher(&self, popup: &PopupContext<'_>, watcher: CloseWatcherId) {
-                self.0.destroyed.set(Some(watcher));
-                self.1.DestroyScriptCloseWatcher(popup, watcher)
             }
             fn SignalCloseWatchers(&self, popup: &PopupContext<'_>) -> Result<(), PointerDomError> {
                 self.1.SignalCloseWatchers(popup)

@@ -276,12 +276,12 @@ fn window_thumbnails_use_the_supplied_raster_and_release_it() {
             .renderer
             .Render(
                 &mut frame,
-                software_renderer::RenderTarget {
+                renderer::PixelTarget {
                     width: 2,
                     height: 2,
                     row_stride: 2,
-                    format: software_renderer::PixelFormat::Bgra8888,
-                    pixels: software_renderer::PixelStorage::owned(vec![0; 4]),
+                    format: renderer::PixelFormat::Bgra8888,
+                    pixels: renderer::PixelStorage::owned(vec![0; 4]),
                     framebuffer_damage: bounds,
                 },
             )

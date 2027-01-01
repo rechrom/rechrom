@@ -132,7 +132,7 @@ pub use interaction::embedder::components::{
     ClipboardCommand, ClipboardCommandContext, ClipboardCommandEngine, IClipboardCommandEngine,
     EditingCommandType, EditingTriState, EditorCommandContext, EditorCommandEngine,
     EditorCommandError, EditorCommandSource, IEditorCommandEngine,
-    IDefaultActionEngine, DefaultActionEngine, PopupInput, IValidationMessageEngine, ValidationMessageEngine,
+    IDefaultActionEngine, DefaultActionEngine, FrameDefaultActions, PopupInput, ValidationInput, IValidationMessageEngine, ValidationMessageEngine,
     ICloseWatcherEngine, ICloseWatcherEvents, CloseWatcherEngine, CloseWatcherInput,
     DialogEngine, IDialogEngine, IDialogHost, DialogInput, DialogEvent,
     DetailsOpenChange, DetailsToggleEngine, IDetailsToggleEngine,
@@ -325,7 +325,7 @@ mod display_engines;
 mod presenter;
 pub use presenter::{FrameSignal, PageCompositor};
 pub use main_compositor::{default_raster, LayerTreeViewDelegate, RasterFactory};
-pub use display_engines::{DisplayEngines, DisplayRenderer, SynchronousEngines};
+pub use display_engines::{DisplayEngines, DisplayReadback, DisplayRenderer, SynchronousEngines};
 pub mod page;
 pub use page::{
     default_page_compositor, default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, ILayerTreeView,
@@ -369,7 +369,7 @@ fn installed_layout_packages_keep_their_performance_owner() {
         (algorithms.fieldset.as_deref().map(|e| e.PerformanceOwner()), "fieldset_layout"),
         (algorithms.multicol.as_deref().map(|e| e.PerformanceOwner()), "multicol_layout"),
         (objects.floats.as_deref().map(|e| e.PerformanceOwner()), "float_placement"),
-        (objects.floats.as_deref().and_then(|e| e.ShapeOutside()).map(|e| e.PerformanceOwner()), "shape_outside"),
+        (objects.floats.as_deref().and_then(|e| e.ShapePerformanceOwner()), "shape_outside"),
         (objects.list.as_deref().map(|e| e.PerformanceOwner()), "list_markers"),
         (objects.forms.as_deref().map(|e| e.PerformanceOwner()), "form_controls"),
     ];
@@ -846,7 +846,7 @@ fn RenderPagePng(page: &mut page::Page, width: u32, height: u32) -> io::Result<V
         height,
         1.0,
         &mut pixels,
-        software_renderer::PixelFormat::Rgba8888,
+        renderer::PixelFormat::Rgba8888,
         width as usize,
     )?;
     // Rgba8888 is packed as host N32 with red in the low byte; serialize the

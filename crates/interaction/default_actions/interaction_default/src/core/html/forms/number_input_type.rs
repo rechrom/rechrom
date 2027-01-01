@@ -353,7 +353,7 @@ impl<'a> NumberInputType<'a> {
     fn SpinEvent(&self, event: SpinButtonEvent<'_>) -> bool {
         let element = self.Element();
         let context = element.Context();
-        context.host.SpinButtonEngine().is_some_and(|engine| {
+        context.SpinButtonEngine().is_some_and(|engine| {
             engine.HandleOwnerEvent(&context.SpinInput(), element.NodeId(), event)
         })
     }

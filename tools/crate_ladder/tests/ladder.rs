@@ -931,6 +931,9 @@ fn graph() -> BTreeMap<String, BTreeSet<String>> {
 #[test]
 fn window_page_paths_do_not_reselect_engines() {
     let dir = root().join("crates/browser/browser_window/src");
+    assert!(!parse_manifest(dir.parent().unwrap()).deps.iter().any(|dep| {
+        dep.ends_with("software_renderer")
+    }), "the window consumes renderer targets and the selected display readback");
     let mut paths = Vec::new();
     rust_files(&dir, &mut paths);
     for path in paths {
@@ -943,6 +946,7 @@ fn window_page_paths_do_not_reselect_engines() {
             .flat_map(str::split_whitespace)
             .collect();
         for choice in [
+            ".Document(", ".GetLayoutEngine(", ".TryGetLayoutEngine(", ".LeaseLayoutDocument(",
             "Page::Create(", "Page::CreateWithThreads(", "PageRendering::",
             "PageFactories::default(", "PageAssembly::new(",
             "default_page_compositor(", "default_page_paint(",
@@ -972,7 +976,7 @@ fn window_controls_use_page_input_and_queries() {
             .flat_map(str::split_whitespace)
             .collect();
         for bypass in [
-            ".Document(", ".GetDocument(", ".GetLayoutEngine(", ".LeaseLayoutDocument(",
+            ".GetDocument(",
             ".GetDocumentMut(", "&dom::Document", ".StyleSheetsForNodeMut(", ".CurrentPaintArtifact(",
             ".DirectoryFilesChosen(", ".FileChooserCompleted(", ".ColorChooserReplied(",
             ".SetFileInputDirectoryFiles(", ".PopupMenuDidClose(",
@@ -1008,7 +1012,7 @@ fn page_routes_work_to_the_selected_engines() {
         for bypass in [
             ".GetDocumentMut(", ".StyleSheetsForNodeMut(", "FrameLoader::AllowRequestForThisFrame(",
             "layerize::commit::animation::PropertyAnimationMutation", ".ImageDrag().Draw(",
-            "VizEngine::RuntimeSurface",
+            "VizEngine::RuntimeSurface", "software_renderer::",
             "LayerizeMutation::StartPageScaleAnimation", "LayerizeMutation::SetTopOverscrollColor",
         ] {
             assert!(!code.contains(bypass), "{} bypasses an engine via {bypass}", relative.display());

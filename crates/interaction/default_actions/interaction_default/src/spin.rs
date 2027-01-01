@@ -22,7 +22,7 @@ impl InputTypeContext<'_> {
         }
     }
     pub(crate) fn HandleSpinMouse(&self, node: u64, event: &DefaultEvent<'_>) {
-        let Some(engine) = self.host.SpinButtonEngine() else {
+        let Some(engine) = self.SpinButtonEngine() else {
             return;
         };
         let kind = if event.IsType("mousedown") {

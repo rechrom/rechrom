@@ -62,11 +62,14 @@ fn script(value: &str) -> Script {
 }
 
 fn to_feature(feature: &FontFeatureRange) -> Feature {
-    let tag = Tag::from_u32(feature.tag);
-    if feature.end == u32::MAX {
-        Feature::new(tag, feature.value, feature.start as usize..)
-    } else {
-        Feature::new(tag, feature.value, feature.start as usize..feature.end as usize)
+    // Keep the hb_feature_t half-open cluster range verbatim. HarfRust
+    // 0.16 Feature::new subtracts one from an excluded end, but set_masks
+    // still compares cluster < end. A single-cluster halt would disappear.
+    Feature {
+        tag: Tag::from_u32(feature.tag),
+        value: feature.value,
+        start: feature.start,
+        end: feature.end,
     }
 }
 

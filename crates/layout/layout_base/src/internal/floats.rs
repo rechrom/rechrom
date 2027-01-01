@@ -18,7 +18,10 @@ pub trait IFloatPlacementEngine: Send + Sync {
         float: &mut UnpositionedFloat<'_>,
         space: &mut ExclusionSpace,
     ) -> PositionedFloat;
-    fn ShapeOutside(&self) -> Option<&dyn IShapeOutsideEngine>;
+    /// Registry diagnostics must not construct a contour.
+    fn ShapePerformanceOwner(&self) -> Option<&'static str>;
+    fn UpdateShape(&self, update: FloatShapeUpdate<'_>);
+    fn CreateShape(&self, object: &LayoutBox, size: LogicalSize, basis: LayoutUnit) -> Box<dyn Shape>;
 }
 
 /// A successful child layout, including a cached result with a new
@@ -43,18 +46,10 @@ pub trait IShapeOutsideEngine: Send + Sync {
 }
 
 impl LayoutBox {
-    fn FloatPlacement(&self) -> &dyn IFloatPlacementEngine {
+    pub(crate) fn FloatPlacement(&self) -> &dyn IFloatPlacementEngine {
         self.ObjectEngines().floats.as_deref().unwrap_or_else(|| {
             std::panic::panic_any(UnsupportedLayout::new(
                 "float layout module is not installed",
-            ))
-        })
-    }
-
-    pub(crate) fn RequireShapeOutside(&self) -> &dyn IShapeOutsideEngine {
-        self.FloatPlacement().ShapeOutside().unwrap_or_else(|| {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "shape-outside module is not installed",
             ))
         })
     }

@@ -13,7 +13,6 @@ fn Eligible(engine: &dyn IAnchorEngine, context: &InputTypeContext<'_>, node: u6
 }
 pub(super) fn IsLink(context: &InputTypeContext<'_>, node: u64) -> bool {
     context
-        .host
         .AnchorEngine()
         .is_some_and(|engine| Eligible(engine, context, node))
 }
@@ -23,7 +22,7 @@ pub(super) fn HandleDefaultEvent(
     node: u64,
     event: &DefaultEvent<'_>,
 ) -> bool {
-    let Some(engine) = context.host.AnchorEngine() else {
+    let Some(engine) = context.AnchorEngine() else {
         return false;
     };
     if !Eligible(engine, context, node) {

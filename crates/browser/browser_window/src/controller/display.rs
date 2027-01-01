@@ -90,6 +90,7 @@ pub(crate) struct Display {
     viz: Box<dyn viz::adapter::engine::IVizEngine>,
     window: crate::controller::window_compositor::WindowCompositor,
     renderer: browser::DisplayRenderer,
+    readback: browser::DisplayReadback,
     create_copy_renderer: fn() -> browser::DisplayRenderer,
     pages: FlatMap<Document, PageSurface>,
     frames: FrameEvictionManager,
@@ -123,6 +124,7 @@ impl Display {
             viz: engines.viz,
             window: crate::controller::window_compositor::WindowCompositor::new((config.raster)(font_render, raster)),
             renderer: engines.renderer,
+            readback: engines.readback,
             create_copy_renderer: engines.create_copy_renderer,
             pages: FlatMap::new(),
             frames: FrameEvictionManager::new(config.max_saved_frames),
@@ -278,14 +280,7 @@ impl Display {
                 if minimum_main_frame_epochs.is_empty() {
                     if let Some((viewport, provenance)) = self.last_presented_frame {
                         if viewport == expected_viewport {
-                            let result = self
-                                .target
-                                .copy_output_rgba(viewport, target)
-                                .map(|mut output| {
-                                    output.provenance = Some(provenance);
-                                    output
-                                })
-                                .map_err(|error| error.to_string());
+                            let result = self.CopyOutput(viewport, target, provenance);
                             let _ = reply.send(result);
                             return Ok(Vec::new());
                         }
@@ -947,10 +942,10 @@ impl Display {
         };
         let (update, target) = self.renderer.Render(
             &mut aggregate,
-            software_renderer::RenderTarget {
+            renderer::PixelTarget {
                 width: viewport.width,
                 height: viewport.height,
-                pixels: software_renderer::PixelStorage::host(output),
+                pixels: renderer::PixelStorage::host(output),
                 format,
                 row_stride,
                 framebuffer_damage,
@@ -1125,7 +1120,7 @@ impl Display {
         // failed candidates never replace the last published frame.
         if self.target.is_window() {
             if let Some(diagnostic) = &self.diagnostic_output {
-                let mut readback = window_surface::readback_frame(output.target(), viewport)?;
+                let mut readback = window_surface::readback_frame(output.target(), viewport, self.readback)?;
                 readback.provenance = Some(provenance);
                 diagnostic.publish(readback);
             }
@@ -1274,9 +1269,21 @@ impl Display {
         Ok(Vec::new())
     }
 
+    fn CopyOutput(
+        &self,
+        viewport: Viewport,
+        target: CopyOutputTarget,
+        provenance: FrameProvenance,
+    ) -> Result<CopyOutputResult, String> {
+        let mut output = self.target.copy_output_rgba(viewport, target, self.readback)
+            .map_err(|error| error.to_string())?;
+        output.provenance = Some(provenance);
+        Ok(output)
+    }
+
     fn FulfillCopyOutputs(&mut self, viewport: Viewport, provenance: FrameProvenance) {
         let mut waiting = VecDeque::new();
-        for request in self.pending_copy_outputs.drain(..) {
+        for request in std::mem::take(&mut self.pending_copy_outputs) {
             let fresh = request
                 .minimum_main_frame_epochs
                 .iter()
@@ -1290,14 +1297,7 @@ impl Display {
                 waiting.push_back(request);
                 continue;
             }
-            let result = self
-                .target
-                .copy_output_rgba(viewport, request.target)
-                .map(|mut output| {
-                    output.provenance = Some(provenance);
-                    output
-                })
-                .map_err(|error| error.to_string());
+            let result = self.CopyOutput(viewport, request.target, provenance);
             let _ = request.reply.send(result);
         }
         self.pending_copy_outputs = waiting;
@@ -1533,6 +1533,45 @@ mod tests {
         root.live_documents.clear();
         update(&mut display, &root);
         assert!(!display.viz.HasActiveFrame(preview.surface));
+    }
+
+    #[test]
+    fn pending_and_completed_copies_use_the_supplied_readback() {
+        let size = viewport(2);
+        let mut display = Display::New(
+            DisplayTarget::with_pixels(2, &[0; 98]),
+            output(),
+            crate::controller::assembly::DisplayConfig {
+                display: |fonts| {
+                    let mut engines = browser::DisplayEngines::new(fonts);
+                    engines.readback = |_, stride, _, width, y, height| {
+                        assert_eq!((stride, width, y, height), (2, 2, 48, 1));
+                        Ok(vec![42; 8])
+                    };
+                    engines
+                },
+                ..Default::default()
+            },
+            Default::default(),
+            Default::default(),
+        );
+        for pending in [true, false] {
+            let (reply, response) = mpsc::channel();
+            display.Handle(Message::CopyOutput {
+                expected_viewport: size,
+                target: CopyOutputTarget::Page,
+                fresh_documents: Vec::new(),
+                reply,
+            }, &post_swap_skipped(), &post_swap_ack()).unwrap();
+            if pending {
+                assert!(matches!(response.try_recv(), Err(mpsc::TryRecvError::Empty)));
+                display.last_presented_frame = Some((size, provenance()));
+                display.FulfillCopyOutputs(size, provenance());
+            }
+            let copy = response.try_recv().unwrap().unwrap();
+            assert_eq!(copy.pixels, [42; 8]);
+            assert_eq!(copy.provenance.unwrap().document, provenance().document);
+        }
     }
 
     #[test]

@@ -12,6 +12,7 @@ use crate::{
     scrolling_unit::FrameScrolling,
     ownership::{InteractionDOMMutationEmitter, InteractionDocument, ReadNode},
 };
+use crate::engine::components::{DispatchContext, PopupInput};
 use dom::InteractionStateMutation;
 use std::{cell::RefCell, rc::Rc};
 
@@ -158,8 +159,9 @@ impl<'a> Interaction<'a> {
                 focus: crate::focus_unit::FrameFocus::default(),
                 editing: interaction_editing::LocalFrameEditing::new(selections),
                 editing_positions: Default::default(),
-                default_actions: FrameDefaultActions::new(
-                    components.default_actions.as_deref().and_then(|actions| actions.TemporalInput()),
+                default_actions: components.default_actions.as_deref().map_or_else(
+                    || FrameDefaultActions::new(None),
+                    |actions| actions.CreateFrame(),
                 ),
                 components,
                 scrolling: FrameScrolling::default(),
@@ -912,7 +914,6 @@ impl<'a> Interaction<'a> {
     /// The binding has validated mutability and activation. Consume the
     /// activation once, even when no input view is installed.
     pub fn ShowPicker(&self, document: &InteractionDocument, input: u64) {
-        use crate::engine::components::DispatchContext;
         use interaction_default::default_actions_unit::DefaultActionsHost as _;
         let _emit_state = self.ExitGuard();
         let dispatcher = self.Dispatcher(document, None);
@@ -929,9 +930,6 @@ impl<'a> Interaction<'a> {
         }
         caret.Selection()
     }
-    fn PopupEngine(&self) -> Option<&dyn interaction_default::IPopupEngine> {
-        self.units.components.default_actions.as_deref()?.Popup()
-    }
     pub fn CreateScriptCloseWatcher(
         &self,
         document: &InteractionDocument,
@@ -942,9 +940,10 @@ impl<'a> Interaction<'a> {
         Rc<interaction_default::popup::NativeCloseWatcher>,
         interaction_default::popup::PointerDomError,
     > {
-        let popup = self.PopupEngine().ok_or(interaction_default::popup::PointerDomError::MissingLifecycleService)?;
-        popup.CreateScriptCloseWatcher(
-            &self.Dispatcher(document, None).PopupContext(),
+        let actions = self.units.components.default_actions.as_deref()
+            .ok_or(interaction_default::popup::PointerDomError::MissingLifecycleService)?;
+        actions.CreateScriptCloseWatcher(
+            &DispatchContext(&self.Dispatcher(document, None)),
             host_id,
             target,
             aborted,
@@ -956,11 +955,11 @@ impl<'a> Interaction<'a> {
         watcher: dom_values::popup_types::CloseWatcherId,
         request: bool,
     ) -> Result<(), interaction_default::popup::PointerDomError> {
-        let popup = self.PopupEngine().ok_or(interaction_default::popup::PointerDomError::MissingLifecycleService)?;
-        popup.InvokeScriptCloseWatcher(
-            &self.Dispatcher(document, None).PopupContext(),
-            watcher,
-            request,
+        let actions = self.units.components.default_actions.as_deref()
+            .ok_or(interaction_default::popup::PointerDomError::MissingLifecycleService)?;
+        actions.HandlePopupInput(
+            &DispatchContext(&self.Dispatcher(document, None)),
+            PopupInput::InvokeScriptCloseWatcher { watcher, request },
         )
     }
     pub fn DestroyScriptCloseWatcher(
@@ -968,8 +967,11 @@ impl<'a> Interaction<'a> {
         document: &InteractionDocument,
         watcher: dom_values::popup_types::CloseWatcherId,
     ) {
-        if let Some(popup) = self.PopupEngine() {
-            popup.DestroyScriptCloseWatcher(&self.Dispatcher(document, None).PopupContext(), watcher);
+        if let Some(actions) = self.units.components.default_actions.as_deref() {
+            actions.HandlePopupInput(
+                &DispatchContext(&self.Dispatcher(document, None)),
+                PopupInput::DestroyScriptCloseWatcher(watcher),
+            ).unwrap_or_else(|error| std::panic::panic_any(error));
         }
     }
 

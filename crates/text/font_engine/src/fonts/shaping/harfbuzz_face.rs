@@ -5,7 +5,7 @@ use foundation::{Member, Traceable, Visitor};
 use harfrust::{Advances, FontFuncs, GlyphId, ShaperFont};
 use crate::text::implementation::opentype_font::scale_for_size;
 
-fn SkiaScalarToHarfBuzzPosition(value: f32) -> i32 {
+pub(super) fn SkiaScalarToHarfBuzzPosition(value: f32) -> i32 {
     // cpp: skia/skia_text_metrics.cc:207-210. Rust's saturated float-to-int
     // cast truncates toward zero, matching ClampTo<int> for finite values.
     (value * 65536.0) as i32

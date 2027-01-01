@@ -55,7 +55,7 @@ pub(super) fn HandleKey(
     let Some(key) = KeyEvent(event) else {
         return false;
     };
-    let Some(engine) = context.host.ActivationEngine() else {
+    let Some(engine) = context.ActivationEngine() else {
         return false;
     };
     let result = engine.HandleKey(&KeyboardActivationInput {

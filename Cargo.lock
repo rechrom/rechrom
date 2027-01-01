@@ -565,7 +565,6 @@ dependencies = [
  "png",
  "renderer",
  "serde_json",
- "software_renderer",
  "url",
  "viz",
  "web_contents",

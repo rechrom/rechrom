@@ -152,6 +152,16 @@ function report(event) {
   const lineHeights = [measureLines()];
   lines.style.lineHeight = '18px';
   lineHeights.push(measureLines());
+  // The two adjacent pairs reduce different sides of their glyphs.
+  // Changing text-spacing-trim must also invalidate the shaped range.
+  lines.lang = 'zh';
+  lines.style.font = '13px sans-serif';
+  lines.innerHTML = '<span>》、《</span>';
+  const punctuation = lines.firstElementChild;
+  const punctuationWidths = ['normal', 'space-all', 'normal'].map(value => {
+    punctuation.style.setProperty('text-spacing-trim', value);
+    return punctuation.getBoundingClientRect().width;
+  });
   lines.remove();
   const result = [
     byId('large').parentElement.parentElement.tagName,
@@ -167,7 +177,7 @@ function report(event) {
     Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag,
     accessors, document.URL, parsed.documentURI, created.URL, domainError,
     event.type, event.target.isConnected, event.target.naturalWidth, fontIteration, firstLetter,
-    canvasSizes, backgrounds, lineHeights
+    canvasSizes, backgrounds, lineHeights, punctuationWidths
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }

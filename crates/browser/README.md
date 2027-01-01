@@ -1403,7 +1403,9 @@ again after shutdown.
 
 Each window shares its display across Pages. Set `browser_app::Options::display`
 to create a `DisplayEngines` on the display thread. Supply a
-`browser::IVizEngine` and a `browser::IRendererEngine<RenderTarget>`.
+`browser::IVizEngine` and a `browser::IRendererEngine<renderer::PixelTarget>`.
+Set `DisplayEngines::readback` to select the conversion from completed
+pixel rows to packed RGBA.
 The [renderer assembly](../renderer/README.md#assembly) selects a culler
 and a direct renderer. The direct renderer receives a backend, a pass
 planner and a quad walk. A separate copy renderer keeps thumbnail draws
@@ -1418,8 +1420,8 @@ headless hosts call `BrowserApp::open_window`. It transfers the scheduler in
 `WindowOptions` to `BrowserWindow::new`, then the controller moves it onto
 the presentation thread. An additional attachment gets its own scheduler.
 The window selects capture regions and tracks which documents owe frames.
-Viz applies the acknowledgement rules and the software renderer converts
-the selected rows to RGBA.
+Viz applies the acknowledgement rules. Immediate and deferred copies use
+the same readback function as the window's diagnostic capture.
 
 Construct only the instances needed by the binary so the linker can discard
 unused implementations. A struct update that eagerly constructs a full browser

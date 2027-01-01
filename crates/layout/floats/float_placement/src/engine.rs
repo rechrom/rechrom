@@ -1,9 +1,10 @@
 use crate::placement::{ComputeMarginBoxInlineSizeForUnpositionedFloat, PositionFloat};
-use crate::{IFloatPlacementEngine, IShapeOutsideEngine, ShapeOutsideEngine};
-use foundation::LayoutUnit;
+use crate::{FloatShapeUpdate, IFloatPlacementEngine, IShapeOutsideEngine, ShapeOutsideEngine};
+use foundation::{LayoutUnit, UnsupportedLayout};
+use layout_geometry::geometry::logical_size::LogicalSize;
 use layout_base::internal::{
     exclusions::exclusion_space::ExclusionSpace, positioned_float::PositionedFloat,
-    unpositioned_float::UnpositionedFloat,
+    layout_box::LayoutBox, shapes::shape::Shape, unpositioned_float::UnpositionedFloat,
 };
 use layout_base::layout_registry::LayoutRegistry;
 use std::sync::Arc;
@@ -21,6 +22,12 @@ impl FloatPlacementEngine {
     /// requests a contour requires the shape service.
     pub fn new(shapes: Option<Box<dyn IShapeOutsideEngine>>) -> Self {
         Self { shapes }
+    }
+
+    fn shapes(&self) -> &dyn IShapeOutsideEngine {
+        self.shapes.as_deref().unwrap_or_else(|| {
+            std::panic::panic_any(UnsupportedLayout::new("shape-outside module is not installed"))
+        })
     }
 }
 
@@ -47,7 +54,20 @@ impl IFloatPlacementEngine for FloatPlacementEngine {
         PositionFloat(float, space)
     }
 
-    fn ShapeOutside(&self) -> Option<&dyn IShapeOutsideEngine> {
-        self.shapes.as_deref()
+    fn ShapePerformanceOwner(&self) -> Option<&'static str> {
+        self.shapes.as_deref().map(|engine| engine.PerformanceOwner())
+    }
+
+    fn UpdateShape(&self, update: FloatShapeUpdate<'_>) {
+        self.shapes().Update(update);
+    }
+
+    fn CreateShape(
+        &self,
+        object: &LayoutBox,
+        size: LogicalSize,
+        basis: LayoutUnit,
+    ) -> Box<dyn Shape> {
+        self.shapes().Create(object, size, basis)
     }
 }

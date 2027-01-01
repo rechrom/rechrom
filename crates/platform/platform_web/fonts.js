@@ -283,6 +283,35 @@ export function fontImports(memory, enabled, send) {
     return strike;
   }
 
+  // The worker has no GPOS table for system faces and Canvas cannot
+  // select halt. Request only the distinct missing alternates, in scalar
+  // order, then restore the requested order in the caller's buffer.
+  function alternate_spacing(p, n, locale, len, size, weight, italic, ptr, count, out) {
+    if (!send || !count) return;
+    const c = select(p, n, locale, len, size, weight, italic);
+    if (!c) return;
+    const strike = usedStrike(c);
+    const cache = strike.alternates ??= new Map();
+    const codes = new Uint32Array(memory.buffer, ptr, count);
+    let missing;
+    for (const code of codes) {
+      if (!cache.has(code)) (missing ??= new Set()).add(code);
+    }
+    if (missing) {
+      const scalars = Uint32Array.from(missing).sort();
+      const result = new Int32Array(new SharedArrayBuffer(4 + 4 * scalars.length));
+      const values = new Float32Array(result.buffer, 4);
+      values.fill(NaN);
+      send({ type: 'alternateSpacing', font: strike.font, lang: strike.lang, scalars, result });
+      Atomics.wait(result, 0, 0);
+      for (let i = 0; i < scalars.length; ++i) {
+        if (Number.isFinite(values[i])) cache.set(scalars[i], values[i]);
+      }
+    }
+    const changes = new Float32Array(memory.buffer, out, count);
+    for (let i = 0; i < count; ++i) changes[i] = cache.get(codes[i]) ?? 0;
+  }
+
   function used_font_height(p, n, locale, len, size, weight, italic, ptr, count, out) {
     if (!send || !count) return false;
     const c = select(p, n, locale, len, size, weight, italic);
@@ -356,5 +385,5 @@ export function fontImports(memory, enabled, send) {
       for (let col = 0; col < width; col++, src += 4) dst[row * stride + col] = pixels[src];
     }
   }
-  return { available: () => !!context(), register, matches, measure, used_font_height, mask };
+  return { available: () => !!context(), register, matches, measure, alternate_spacing, used_font_height, mask };
 }
