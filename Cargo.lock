@@ -3618,12 +3618,14 @@ dependencies = [
  "interaction_output",
  "interaction_validation_message",
  "intersection_observer",
+ "keyboard_default",
  "layout_geometry",
  "layout_style",
  "navigation_history",
  "navigation_request",
  "picker",
  "popup",
+ "range_input",
  "resize_observer",
  "select_control",
  "spin_button",
@@ -4311,6 +4313,15 @@ name = "keyboard_activation"
 version = "0.0.1"
 dependencies = [
  "radio_navigation",
+]
+
+[[package]]
+name = "keyboard_default"
+version = "0.0.1"
+dependencies = [
+ "interaction_event_dispatch",
+ "interaction_input",
+ "interaction_scrolling",
 ]
 
 [[package]]
@@ -6674,6 +6685,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
 dependencies = [
  "getrandom 0.3.4",
+]
+
+[[package]]
+name = "range_input"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "input_values",
 ]
 
 [[package]]

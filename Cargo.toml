@@ -349,6 +349,8 @@ members = [
     "crates/interaction/default_actions/form_reset",
     "crates/interaction/default_actions/input_values",
     "crates/interaction/default_actions/navigation_request",
+    "crates/interaction/default_actions/range_input",
+    "crates/interaction/default_actions/keyboard_default",
     "crates/interaction/default_actions/spin_button",
     "crates/interaction/default_actions/temporal_input",
     "crates/interaction/default_actions/activation/activation",

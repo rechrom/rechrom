@@ -1661,7 +1661,8 @@ host. No GPU playback backend exists yet.
   `editing/interaction_editing` (frame owners, IME and caret assembly) →
   `default_actions/interaction_default` (controls, forms and popups, with
   activation, form validation, submission, entry list, reset, history, temporal
-  input, spin button, anchor, picker, popup, select control and validation message children, plus shared
+  input, spin button, range input, keyboard default, anchor, picker, popup,
+  select control and validation message children, plus shared
   input values and type-ahead matching. The activation branch assembles
   `activation/activation` with `activation/checkable_activation`,
   `activation/label_activation`, `activation/keyboard/keyboard_activation`
@@ -1742,7 +1743,8 @@ host. No GPU playback backend exists yet.
   `select_popup`, `menu_list_selection`, `list_box_selection`, `option_selection`, `color_picker`, `file_picker`, `dialog`, `popover`, `popover_invoker`,
   `interest`, `menu_triangle`, `details_toggle` →
   `form_data`, `form_history`, `form_reset`, `activation`, `_form_submission`, `_form_validation`,
-  `anchor`, `picker`, `popup`, `spin_button`, `temporal_input`, `select_control`, `_validation_message` → `_default` →
+  `anchor`, `picker`, `popup`, `spin_button`, `range_input`, `keyboard_default`,
+  `temporal_input`, `select_control`, `_validation_message` → `_default` →
   `_autoscroll`, `_cursor`, `_drag`, `_drag_source`, `_gesture_input`, `_hover`,
   `_keyboard_input`, `_mouse_input`, `_pointer_input`,
   `_wheel_input` → `_event_handling` → facade).
@@ -2047,7 +2049,8 @@ host. No GPU playback backend exists yet.
   and the frame's focusability query. Group membership has no iteration order.
   Only `interaction_default` depends directly on `activation`,
   `form_data`, `form_history`, `form_reset`, `interaction_form_submission`, `interaction_form_validation`,
-  `anchor`, `picker`, `popup`, `spin_button`, `temporal_input`, `select_control` or
+  `anchor`, `picker`, `popup`, `spin_button`, `range_input`, `keyboard_default`,
+  `temporal_input`, `select_control` or
   `interaction_validation_message`. Build constructor, submission and POST
   navigation entries through the installed `IFormDataEngine`. Release DOM
   and layout borrows before dispatching formdata and keep the form guard
@@ -2107,13 +2110,18 @@ host. No GPU playback backend exists yet.
   The browser's `IAnchorNavigationClient` resolves the actual target.
   Deferred work rechecks document and node identity and borrows no
   previous event or script invocation.
+  Route the early text-field keyboard default and the ordinary Node tail
+  through the same `IKeyboardDefaultEngine` once per event. Keep the
+  scrolling key and weak scrollend target on the frame's keyboard manager.
+  The installed `IRangeInputEngine` consumes recognized range keys even
+  at a bound. Release its Document borrow before committing a new value.
   Default actions route spin timers, button mouse events and the owner's
   keyboard, wheel and focus events to the same `ISpinButtonEngine`.
   Keep number stepping in the spin engine and value changes on the live
   control. Share ApplyStep with script and dispatch cancelable beforeinput
   only on the user-edit path. Check the timer handle before rearming the
-  repeat. Keep popup tasks with the
-  popup child and lifecycle state on the live Document.
+  repeat. Keep popup tasks with the popup child and lifecycle state on
+  the live Document.
   Only `temporal_input` and `select_control`
   use `interaction_type_ahead` directly. The installed select engine handles
   both menu lists and list boxes, including blur, popup completion, reset

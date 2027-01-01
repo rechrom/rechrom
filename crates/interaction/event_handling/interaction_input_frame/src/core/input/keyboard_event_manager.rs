@@ -34,7 +34,6 @@ use interaction_scrolling::core::input::scroll_manager::{
     LogicalScrollResult, ScrollKeyboardEventManager, ScrollManager,
     ScrollNodeRef, ScrollableArea, ScrollableAreaRef,
 };
-use interaction_scrolling::core::scroll::scroll_types::ScrollDirection;
 
 // Source: keyboard_event_manager.h:26
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -46,113 +45,10 @@ pub enum OverrideCapsLockState {
     kOff,
 }
 
-// Source: keyboard_event_manager.cc:53,55-65,67-189
-const kVKeyProcessKey: i32 = 229;
 // Source: third_party/blink/renderer/platform/keyboard_codes.h:71-72,112-134,567
 // Source: third_party/blink/renderer/platform/windows_keyboard_codes.h:64-65
 const VKEY_UNKNOWN: i32 = 0;
 const VKEY_CAPITAL: i32 = 0x14;
-const VKEY_PRIOR: i32 = 0x21;
-const VKEY_NEXT: i32 = 0x22;
-const VKEY_END: i32 = 0x23;
-const VKEY_HOME: i32 = 0x24;
-const VKEY_LEFT: i32 = 0x25;
-const VKEY_UP: i32 = 0x26;
-const VKEY_RIGHT: i32 = 0x27;
-const VKEY_DOWN: i32 = 0x28;
-
-// Source: keyboard_event_manager.cc:55-65
-fn IsPageUpOrDownKeyEvent(key_code: i32, modifiers: i32) -> bool {
-    if modifiers & WebInputEvent::kAltKey != 0 {
-        key_code == VKEY_UP || key_code == VKEY_DOWN
-    } else if key_code == VKEY_PRIOR || key_code == VKEY_NEXT {
-        modifiers == WebInputEvent::kNoModifiers
-    } else {
-        false
-    }
-}
-
-// Source: keyboard_event_manager.cc:67-189. An Option replaces the bool plus
-// out parameters. The omitted WebFeature output is instrumentation only.
-fn MapKeyCodeForScroll(
-    mut key_code: i32,
-    modifiers: i32,
-    disable_ctrl_home_end: bool,
-    control_alt_document_scroll: bool,
-) -> Option<(ScrollDirection, ScrollGranularity)> {
-    if modifiers & (WebInputEvent::kShiftKey | WebInputEvent::kMetaKey) != 0 {
-        return None;
-    }
-    // Source: keyboard_event_manager.cc:76-97
-    if control_alt_document_scroll && modifiers & WebInputEvent::kKeyModifiers
-        == (WebInputEvent::kControlKey | WebInputEvent::kAltKey)
-    {
-        let direction = match key_code {
-            VKEY_UP => Some(ScrollDirection::kScrollUpIgnoringWritingMode),
-            VKEY_DOWN => Some(ScrollDirection::kScrollDownIgnoringWritingMode),
-            _ => None,
-        };
-        if let Some(direction) = direction {
-            // TODO(instrumentation): RecordKeyboardShortcutForAndroid(top/bottom).
-            return Some((direction, ScrollGranularity::kScrollByDocument));
-        }
-    }
-    // Source: keyboard_event_manager.cc:99-122
-    if modifiers & WebInputEvent::kAltKey != 0 {
-        key_code = match key_code {
-            VKEY_UP => VKEY_PRIOR,
-            VKEY_DOWN => VKEY_NEXT,
-            _ => return None,
-        };
-    }
-    if modifiers & WebInputEvent::kControlKey != 0 {
-        if disable_ctrl_home_end {
-            return None;
-        }
-        if key_code != VKEY_HOME && key_code != VKEY_END {
-            return None;
-        }
-    }
-    // Source: keyboard_event_manager.cc:124-133
-    // TODO(instrumentation): Android PageUp/PageDown shortcut recorder.
-    // Source: keyboard_event_manager.cc:135-188
-    Some(match key_code {
-        VKEY_LEFT => (
-            ScrollDirection::kScrollLeftIgnoringWritingMode,
-            ScrollGranularity::kScrollByLine,
-        ),
-        VKEY_RIGHT => (
-            ScrollDirection::kScrollRightIgnoringWritingMode,
-            ScrollGranularity::kScrollByLine,
-        ),
-        VKEY_UP => (
-            ScrollDirection::kScrollUpIgnoringWritingMode,
-            ScrollGranularity::kScrollByLine,
-        ),
-        VKEY_DOWN => (
-            ScrollDirection::kScrollDownIgnoringWritingMode,
-            ScrollGranularity::kScrollByLine,
-        ),
-        VKEY_HOME => (
-            ScrollDirection::kScrollUpIgnoringWritingMode,
-            ScrollGranularity::kScrollByDocument,
-        ),
-        VKEY_END => (
-            ScrollDirection::kScrollDownIgnoringWritingMode,
-            ScrollGranularity::kScrollByDocument,
-        ),
-        VKEY_PRIOR => (
-            ScrollDirection::kScrollUpIgnoringWritingMode,
-            ScrollGranularity::kScrollByPage,
-        ),
-        VKEY_NEXT => (
-            ScrollDirection::kScrollDownIgnoringWritingMode,
-            ScrollGranularity::kScrollByPage,
-        ),
-        _ => return None,
-    })
-}
-
 /// The frame's operations on its Document whose owners are outside the
 /// Document itself: the synchronous dispatcher and default handlers, the
 /// FocusController, Element::AccessKeyAction, Node::UpdateHadKeyboardEvent's
@@ -404,12 +300,6 @@ pub enum KeyboardDisplayMode {
 // Kept: upward facet (KeyboardEventManager -> Editor in the facade's editing unit). The one facet of its implementing type; the keyboard facets are the Blink objects LocalFrame, Page, Editor and Document KeyboardEventManager reaches.
 pub trait KeyboardEditor {
     fn HandleKeyboardEvent(&self, event: &KeyboardEventRef);
-}
-// Page::GetSpatialNavigationController (spatial_navigation_controller.cc) is
-// not translated. Every call sits behind IsSpatialNavigationEnabled(), which
-// the embedding does not enable until it supplies that controller.
-fn SpatialNavigationControllerUnavailable() -> ! {
-    panic!("spatial navigation requires its source controller")
 }
 // Kept: upward facet (KeyboardEventManager -> Page). The one facet of its implementing type; the keyboard facets are the Blink objects LocalFrame, Page, Editor and Document KeyboardEventManager reaches.
 pub trait KeyboardPage<'scope> {
@@ -747,181 +637,18 @@ impl<'scope> KeyboardEventManager<'scope> {
             .FocusedInputCapsLockStateMayHaveChanged();
     }
 
-    // Source: keyboard_event_manager.cc:426-490
+    // The policy borrows the same event, press node and scroll state. No
+    // event or manager borrow crosses the end of this input turn.
     pub fn DefaultKeyboardEventHandler(
         &self,
         event: &KeyboardEventRef,
+        engine: &dyn interaction_default::IKeyboardDefaultEngine,
         possible_focused_node: Option<&KeyboardNode<'_>>,
     ) {
-        if event.borrow().r#type() == "keydown" {
-            let is_process_key = event.borrow().keyCode() == kVKeyProcessKey;
-            if !is_process_key && matches!(event.borrow().key(), "Home" | "End") {
-                if self.frame_.HandleFocusgroupKeyboardEvent(event) {
-                    event.borrow_mut().SetDefaultHandled();
-                    return;
-                }
-            }
-            self.frame_.GetEditor().HandleKeyboardEvent(event);
-            if event.borrow().DefaultHandled() {
-                return;
-            }
-            if is_process_key {
-                return;
-            }
-            enum KeyAction {
-                Tab,
-                Escape,
-                Enter,
-                ImeSubmit,
-                Navigation,
-            }
-            let action = {
-                let event = event.borrow();
-                match event.key() {
-                    "Tab" => KeyAction::Tab,
-                    "Escape" => KeyAction::Escape,
-                    "Enter" => KeyAction::Enter,
-                    _ if event
-                        .KeyEvent()
-                        .is_some_and(|key| key.dom_key == 0x00200310) =>
-                    {
-                        KeyAction::ImeSubmit
-                    }
-                    _ => KeyAction::Navigation,
-                }
-            };
-            match action {
-                KeyAction::Tab => {
-                    self.DefaultTabEventHandler(event);
-                }
-                KeyAction::Escape => self.DefaultEscapeEventHandler(event),
-                KeyAction::Enter => self.DefaultEnterEventHandler(),
-                KeyAction::ImeSubmit => self.DefaultImeSubmitHandler(),
-                KeyAction::Navigation => {
-                    self.DefaultNavigationKeyEventHandler(event, possible_focused_node)
-                }
-            }
-        } else if event.borrow().r#type() == "keypress" {
-            self.frame_.GetEditor().HandleKeyboardEvent(event);
-            if event.borrow().DefaultHandled() {
-                return;
-            }
-            if event.borrow().key() == "Enter" {
-                self.DefaultEnterEventHandler();
-            } else if event.borrow().charCode() == ' ' as i32 {
-                self.DefaultSpaceEventHandler(event, possible_focused_node);
-            }
-        } else if event.borrow().r#type() == "keyup" {
-            if event.borrow().DefaultHandled() {
-                return;
-            }
-            if event.borrow().key() == "Enter" {
-                self.DefaultEnterEventHandler();
-            }
-            if event.borrow().keyCode() == self.last_scrolling_keycode_.get() {
-                let area = self
-                    .scrollend_event_target_
-                    .borrow()
-                    .as_ref()
-                    .and_then(Weak::upgrade);
-                if let Some(area) = area {
-                    if self.has_pending_scrollend_on_key_up_.get() {
-                        area.OnScrollFinished(true);
-                    }
-                }
-                self.scrollend_event_target_.borrow_mut().take();
-                self.last_scrolling_keycode_.set(VKEY_UNKNOWN);
-                self.has_pending_scrollend_on_key_up_.set(false);
-            }
-        }
-    }
-
-    // Source: keyboard_event_manager.cc:492-524
-    fn DefaultSpaceEventHandler(
-        &self,
-        event: &KeyboardEventRef,
-        possible_focused_node: Option<&KeyboardNode<'_>>,
-    ) {
-        debug_assert_eq!(event.borrow().r#type(), "keypress");
-        if event.borrow().ctrlKey() || event.borrow().metaKey() || event.borrow().altKey() {
-            return;
-        }
-        let direction = if event.borrow().shiftKey() {
-            ScrollDirection::kScrollBlockDirectionBackward
-        } else {
-            ScrollDirection::kScrollBlockDirectionForward
-        };
-        self.scrollend_event_target_.borrow_mut().take();
-        if self.scroll_manager_.LogicalScroll(
-            direction,
-            ScrollGranularity::kScrollByPage,
-            None,
-            possible_focused_node.map(KeyboardNode::ScrollNode),
-            true,
-        ) == LogicalScrollResult::kScrolled
-        {
-            // TODO(instrumentation): UseCounter(kScrollByKeyboardSpacebarKey).
-            self.last_scrolling_keycode_.set(event.borrow().keyCode());
-            self.has_pending_scrollend_on_key_up_.set(true);
-            event.borrow_mut().SetDefaultHandled();
-        }
-    }
-
-    // Source: keyboard_event_manager.cc:526-572
-    fn DefaultNavigationKeyEventHandler(
-        &self,
-        event: &KeyboardEventRef,
-        possible_focused_node: Option<&KeyboardNode<'_>>,
-    ) {
-        debug_assert_eq!(event.borrow().r#type(), "keydown");
-        let Some(_page) = self.frame_.GetPage() else {
-            return;
-        };
-        if self.frame_.HandleFocusgroupKeyboardEvent(event) {
-            event.borrow_mut().SetDefaultHandled();
-            return;
-        }
-        if self.frame_.IsSpatialNavigationEnabled()
-            && !self.frame_.GetDocument().InDesignMode()
-            && !IsPageUpOrDownKeyEvent(event.borrow().keyCode(), event.borrow().GetModifiers())
-        {
-            // page->GetSpatialNavigationController().HandleArrowKeyboardEvent.
-            SpatialNavigationControllerUnavailable();
-        }
-        if event
-            .borrow()
-            .KeyEvent()
-            .is_some_and(|key| key.is_system_key)
-        {
-            return;
-        }
-        let (key_code, modifiers, preferences) = {
-            let event = event.borrow();
-            let preferences = event.KeyEvent().map(|key| key.preferences).unwrap_or_default();
-            (event.keyCode(), event.GetModifiers(), preferences)
-        };
-        let Some((direction, granularity)) = MapKeyCodeForScroll(
-            key_code,
-            modifiers,
-            preferences.reserve_control_home_end && self.frame_.MacDisableCtrlHomeEndEnabled(),
-            preferences.control_alt_document_scroll,
-        )
-        else {
-            return;
-        };
-        self.scrollend_event_target_.borrow_mut().take();
-        if self.scroll_manager_.BubblingScroll(
-            direction,
-            granularity,
-            None,
-            possible_focused_node.map(KeyboardNode::ScrollNode),
-            true,
-        ) {
-            // TODO(instrumentation): UseCounter(scroll_use_uma).
-            self.last_scrolling_keycode_.set(event.borrow().keyCode());
-            self.has_pending_scrollend_on_key_up_.set(true);
-            event.borrow_mut().SetDefaultHandled();
-        }
+        engine.HandleKey(&interaction_default::KeyboardDefaultInput {
+            event,
+            frame: &KeyboardDefaultFrame { manager: self, event, possible_focused_node },
+        });
     }
 
     // Source: keyboard_event_manager.cc:574-616
@@ -959,42 +686,6 @@ impl<'scope> KeyboardEventManager<'scope> {
             return true;
         }
         false
-    }
-
-    // Source: keyboard_event_manager.cc:618-631
-    fn DefaultEscapeEventHandler(&self, event: &KeyboardEventRef) {
-        let Some(_page) = self.frame_.GetPage() else {
-            return;
-        };
-        let document = self.frame_.GetDocument();
-        if self.frame_.IsSpatialNavigationEnabled() && !document.InDesignMode() {
-            // page->GetSpatialNavigationController().HandleEscapeKeyboardEvent.
-            SpatialNavigationControllerUnavailable();
-        }
-        document.LoseInterestInAllElements();
-        self.frame_.CloseWatcherEscapeKeyHandler(event);
-    }
-
-    // Source: keyboard_event_manager.cc:633-642
-    fn DefaultEnterEventHandler(&self) {
-        let Some(_page) = self.frame_.GetPage() else {
-            return;
-        };
-        if self.frame_.IsSpatialNavigationEnabled() && !self.frame_.GetDocument().InDesignMode() {
-            // page->GetSpatialNavigationController().HandleEnterKeyboardEvent.
-            SpatialNavigationControllerUnavailable();
-        }
-    }
-
-    // Source: keyboard_event_manager.cc:644-653
-    fn DefaultImeSubmitHandler(&self) {
-        let Some(_page) = self.frame_.GetPage() else {
-            return;
-        };
-        if self.frame_.IsSpatialNavigationEnabled() && !self.frame_.GetDocument().InDesignMode() {
-            // page->GetSpatialNavigationController().HandleImeSubmitKeyboardEvent.
-            SpatialNavigationControllerUnavailable();
-        }
     }
 
     // Source: keyboard_event_manager.cc:657-660; .h:65-67 (Internals hook).
@@ -1039,6 +730,76 @@ impl<'scope> KeyboardEventManager<'scope> {
     }
     pub fn is_handling_key_event(&self) -> bool {
         self.is_handling_key_event_.get()
+    }
+}
+
+// Source: keyboard_event_manager.cc:426-653. Keep frame effects and
+// keyup completion on the resident manager, including a weak scroll target.
+struct KeyboardDefaultFrame<'turn, 'scope, 'node> {
+    manager: &'turn KeyboardEventManager<'scope>,
+    event: &'turn KeyboardEventRef,
+    possible_focused_node: Option<&'turn KeyboardNode<'node>>,
+}
+
+impl interaction_default::IKeyboardDefaultFrame for KeyboardDefaultFrame<'_, '_, '_> {
+    fn HasPage(&self) -> bool {
+        self.manager.frame_.GetPage().is_some()
+    }
+    fn HandleEditor(&self) {
+        self.manager.frame_.GetEditor().HandleKeyboardEvent(self.event);
+    }
+    fn HandleFocusgroup(&self) -> bool {
+        self.manager.frame_.HandleFocusgroupKeyboardEvent(self.event)
+    }
+    fn HandleTab(&self) {
+        self.manager.DefaultTabEventHandler(self.event);
+    }
+    fn CloseOnEscape(&self) {
+        let frame = &self.manager.frame_;
+        let document = frame.GetDocument();
+        document.LoseInterestInAllElements();
+        frame.CloseWatcherEscapeKeyHandler(self.event);
+    }
+    fn SpatialNavigationEnabled(&self) -> bool {
+        let frame = &self.manager.frame_;
+        frame.IsSpatialNavigationEnabled() && !frame.GetDocument().InDesignMode()
+    }
+    fn MacDisableCtrlHomeEndEnabled(&self) -> bool {
+        self.manager.frame_.MacDisableCtrlHomeEndEnabled()
+    }
+    fn Scroll(&self, request: interaction_default::KeyboardScroll) -> bool {
+        use interaction_default::KeyboardScroll;
+        let manager = self.manager;
+        manager.scrollend_event_target_.borrow_mut().take();
+        let node = self.possible_focused_node.map(KeyboardNode::ScrollNode);
+        let scrolled = match request {
+            KeyboardScroll::Logical(direction) => manager.scroll_manager_.LogicalScroll(
+                direction, ScrollGranularity::kScrollByPage, None, node, true,
+            ) == LogicalScrollResult::kScrolled,
+            KeyboardScroll::Bubbling(direction, granularity) => manager.scroll_manager_.BubblingScroll(
+                direction, granularity, None, node, true,
+            ),
+        };
+        if scrolled {
+            manager.last_scrolling_keycode_.set(self.event.borrow().keyCode());
+            manager.has_pending_scrollend_on_key_up_.set(true);
+        }
+        scrolled
+    }
+    fn FinishScroll(&self, key_code: i32) {
+        let manager = self.manager;
+        if key_code != manager.last_scrolling_keycode_.get() {
+            return;
+        }
+        let area = manager.scrollend_event_target_.borrow().as_ref().and_then(Weak::upgrade);
+        if let Some(area) = area {
+            if manager.has_pending_scrollend_on_key_up_.get() {
+                area.OnScrollFinished(true);
+            }
+        }
+        manager.scrollend_event_target_.borrow_mut().take();
+        manager.last_scrolling_keycode_.set(VKEY_UNKNOWN);
+        manager.has_pending_scrollend_on_key_up_.set(false);
     }
 }
 

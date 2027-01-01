@@ -323,9 +323,7 @@ impl<'a> HTMLInputElement<'a> {
                 if let Some(keyboard) = event.Native().Typed::<
                     interaction_event_dispatch::core::events::keyboard_event::KeyboardEvent,
                 >() {
-                    self.context
-                        .host
-                        .KeyboardEventDefaultHandler(&keyboard, self.node);
+                    self.context.KeyboardDefault(&keyboard);
                 }
             }
             if event.DefaultHandled() {

@@ -29,6 +29,11 @@ pub use interaction_validation_message as validation;
 pub use form_data::{FormData, FormDataEngine, FormDataError, FormDataInput, IFormDataEngine, IFormDataFrame};
 pub use anchor::{AnchorEngine, AnchorInput, IAnchorActions, IAnchorEngine};
 pub use anchor::navigation::IAnchorNavigationClient;
+pub use range_input::{IRangeInputEngine, RangeInput, RangeInputEngine, RangeKeyResult};
+pub use keyboard_default::{
+    IKeyboardDefaultEngine, IKeyboardDefaultFrame, KeyboardDefaultEngine, KeyboardDefaultInput,
+    KeyboardScroll,
+};
 pub use spin_button::{
     ISpinButtonEngine, ISpinButtonFrame, ISpinButtonOwner, SpinButtonEngine, SpinButtonEvent,
     SpinButtonInput, SpinButtonMouse, SpinButtonState, SpinButtonTimer,
@@ -55,6 +60,8 @@ struct ControlEngines {
     form_data: Box<dyn IFormDataEngine>,
     form_reset: Box<dyn IFormResetEngine>,
     spin_button: Box<dyn ISpinButtonEngine>,
+    range_input: Box<dyn IRangeInputEngine>,
+    keyboard_default: Box<dyn IKeyboardDefaultEngine>,
     anchor: Box<dyn IAnchorEngine>,
     picker: Box<dyn IPickerEngine>,
     select: Box<dyn ISelectControlEngine>,
@@ -77,6 +84,8 @@ impl DefaultActionEngine {
         form_history: Box<dyn IFormHistoryEngine>,
         temporal_input: Box<dyn ITemporalInputEngine>,
         spin_button: Box<dyn ISpinButtonEngine>,
+        range_input: Box<dyn IRangeInputEngine>,
+        keyboard_default: Box<dyn IKeyboardDefaultEngine>,
         anchor: Box<dyn IAnchorEngine>,
         picker: Box<dyn IPickerEngine>,
         popup: Box<dyn IPopupEngine>,
@@ -86,7 +95,7 @@ impl DefaultActionEngine {
         Self {
             controls: std::rc::Rc::new(ControlEngines {
                 activation, form_validation, form_submission, form_data, form_reset,
-                temporal_input, spin_button, anchor, picker, select,
+                temporal_input, spin_button, range_input, keyboard_default, anchor, picker, select,
             }),
             form_history,
             popup,
@@ -128,6 +137,8 @@ impl Default for DefaultActionEngine {
             Box::new(FormHistoryEngine),
             Box::new(TemporalInputEngine),
             Box::new(SpinButtonEngine),
+            Box::new(RangeInputEngine),
+            Box::new(KeyboardDefaultEngine),
             Box::new(AnchorEngine),
             Box::new(PickerEngine::default()),
             Box::new(PopupEngine::default()),

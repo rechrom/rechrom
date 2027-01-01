@@ -552,7 +552,7 @@ resets select type-ahead and dismisses an open native popup. Omitted
 engines receive no callbacks.
 
 The `default_actions/` branch assembles the Page's default actions. Its
-root crate `interaction_default` takes thirteen children through interfaces.
+root crate `interaction_default` takes fifteen children through interfaces.
 
 | Child interface | Sibling crate | Responsibility |
 | --- | --- | --- |
@@ -568,6 +568,8 @@ root crate `interaction_default` takes thirteen children through interfaces.
 | `IFormResetEngine` | [`form_reset`](default_actions/form_reset/src/lib.rs) | Run cancelable reset, restore associated controls and notify the frame |
 | `IFormHistoryEngine` | [`form_history`](default_actions/form_history/src/lib.rs) | Attach a document controller for lazy history snapshots, matching and restoration |
 | `ITemporalInputEngine` | [`temporal_input`](default_actions/temporal_input/src/lib.rs) | Share partial date and time edits across keyboard, focus, validation and history |
+| `IRangeInputEngine` | [`range_input`](default_actions/range_input/src/lib.rs) | Interpret range keys using the live step constraints, writing direction and slider appearance |
+| `IKeyboardDefaultEngine` | [`keyboard_default`](default_actions/keyboard_default/src/lib.rs) | Order editor, focus, dismissal and page scrolling actions for keyboard events |
 | `ISpinButtonEngine` | [`spin_button`](default_actions/spin_button/src/lib.rs) | Route spin button mouse input, arrow keys, wheel steps, capture and scheduled repeats |
 | `IAnchorEngine` | [`anchor`](default_actions/anchor/src/lib.rs) | Select live links and handle keyboard activation, clicks and deferred navigation |
 | `IPickerEngine` | [`picker/picker`](default_actions/picker/picker/src/lib.rs) | Route activation, script requests, native replies and file drops to the installed children |
@@ -605,6 +607,8 @@ let actions = browser::DefaultActionEngine::new(
     Box::new(browser::FormHistoryEngine),
     Box::new(browser::TemporalInputEngine),
     Box::new(browser::SpinButtonEngine),
+    Box::new(browser::RangeInputEngine),
+    Box::new(browser::KeyboardDefaultEngine),
     Box::new(browser::AnchorEngine),
     Box::new(browser::PickerEngine::new(
         Box::new(browser::FilePickerEngine),
@@ -634,7 +638,7 @@ config.rendering.interaction = Some(browser::InteractionComponents {
 ```
 
 `IDefaultActionEngine::CreateFrame` creates fresh form state for the
-Document. The built-in engine shares its nine selected control policies
+Document. The built-in engine shares its eleven selected control policies
 across frames. The validation client stays with the Page because it can
 retain a frame's form state. Event dispatch, nested listeners and history
 restoration use the choices installed on that frame. A frame without
@@ -767,6 +771,24 @@ The same session reports bad input and saves the minute for restoration.
 `temporal_input_policy_shares_partial_edits_with_validity_and_history`
 substitutes a different digit through the public constructor, drives a
 native key at the minute field and restores the edit in a second Page.
+
+A range control lends its Document, index, number parser and key to
+[`IRangeInputEngine`](default_actions/range_input/src/lib.rs). The engine
+maps arrow keys through the writing direction, uses one percent of the
+interval for `step=any`, and clamps each step. `Handled` consumes a key
+at the limit without a value change. For `SetValue`, the view releases
+the Document borrow before the scoped input and change events. Only
+`Ignored` leaves the key available for the remaining default actions.
+
+[`IKeyboardDefaultEngine`](default_actions/keyboard_default/src/lib.rs)
+runs on the input turn. A text field calls the base handler early and
+skips the later Node call. Other controls get the first opportunity to
+consume the event. The installed engine orders focusgroup and editor
+handling, routes Tab and Escape, and maps navigation keys to scrolling.
+The frame lends the current event and mouse press node through a short
+adapter. It owns the scrolling key and weak scrollend target across
+events. This policy is independent of widget input conversion and
+keyboard activation of buttons and radio groups.
 
 The Page selects one [`ISpinButtonEngine`](default_actions/spin_button/src/lib.rs).
 A mouse event arrives at the inner shadow button. Arrow keys, wheel and
@@ -1214,6 +1236,8 @@ size-sensitive embedder should name only the implementations it wants to link.
 | ├ `IFormResetEngine` | Script and native activation, cancellation, per-form reentry and control defaults |
 | ├ `IFormHistoryEngine` | Per-document controller, lazy serialization, duplicate control matching and queued restoration |
 | ├ `ITemporalInputEngine` | Frame editor session, field focus, numeric and symbolic input, validation and history |
+| ├ `IRangeInputEngine` | Range key handling, direction and step constraints |
+| ├ `IKeyboardDefaultEngine` | Keyboard default order, focus, editor and scrolling requests |
 | ├ `ISpinButtonEngine` | Number stepping, owner events, pointer capture and repeat scheduling |
 | ├ `IAnchorEngine` | Link eligibility, Enter, clicks, download policy, audit pings and navigation continuations |
 | ├ `IPickerEngine` | File and color activation, script opening, replies and drops |
@@ -2886,6 +2910,8 @@ Form-control foundations and concrete types:
 | `default_actions/picker/color_picker/src/` | ColorInputType chooser and ColorChooserClient |
 | `default_actions/anchor/src/` | HTMLAnchorElementBase, HTMLAreaElement, anchor utilities and target admission |
 | `default_actions/navigation_request/src/` | FrameLoadRequest, ResourceRequest and navigation policy |
+| `default_actions/range_input/src/` | RangeInputType keyboard stepping |
+| `default_actions/keyboard_default/src/` | KeyboardEventManager default actions for DOM keys |
 | `default_actions/spin_button/src/` | SpinButtonElement and TextFieldInputType spin button defaults |
 | `default_actions/temporal_input/src/` | MultipleFieldsTemporalInputTypeView, DateTimeEditElement and field state |
 | `default_actions/interaction_type_ahead/src/lib.rs` | `core/html/forms/type_ahead.{h,cc}` incremental search |

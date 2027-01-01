@@ -1311,14 +1311,16 @@ impl FrameKeyboardEventManager {
     }
     // Source: keyboard_event_manager.cc DefaultKeyboardEventHandler, with the
     // mouse press node as the possibly focused node (event_handler.cc).
-    pub fn DefaultKeyboardEventHandler<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &KeyboardEventRef, mouse_press_node: Option<dom::Node>) {
+    pub fn DefaultKeyboardEventHandler<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>,
+        event: &KeyboardEventRef, engine: &dyn interaction_default::IKeyboardDefaultEngine, mouse_press_node: Option<dom::Node>,
+    ) {
         // The press node as the frame Document's Node (Blink's Node is its
         // own EventTarget).
         let target = mouse_press_node
             .and_then(|node| turn.Dispatcher(&self.frame_).EventTargetForNode(&node));
         self.With(turn, |manager, frame| {
             let possible = target.and_then(|target| frame.Frame().GetDocument().Node(target));
-            manager.DefaultKeyboardEventHandler(event, possible.as_deref())
+            manager.DefaultKeyboardEventHandler(event, engine, possible.as_deref())
         })
     }
     // Source: keyboard_event_manager.cc DefaultTabEventHandler

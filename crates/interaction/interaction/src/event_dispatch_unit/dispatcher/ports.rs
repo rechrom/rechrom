@@ -853,12 +853,12 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     fn KeyboardEventDefaultHandler(
         &self,
         event: &interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef,
-        _node: u64,
+        engine: &dyn interaction_default::IKeyboardDefaultEngine,
     ) {
         // Source: node.cc:3406-3413: frame->GetEventHandler().
         // DefaultKeyboardEventHandler(keyboard_event).
         if let Some((handler, turn)) = self.EventHandlerForTurn() {
-            handler.DefaultKeyboardEventHandler(&*turn, event);
+            handler.DefaultKeyboardEventHandler(&*turn, event, engine);
         }
     }
     fn SetTextControlSelectionRange(&self, node: u64, start: usize, end: usize) {

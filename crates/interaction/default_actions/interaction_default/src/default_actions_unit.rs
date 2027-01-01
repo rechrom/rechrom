@@ -304,7 +304,9 @@ pub trait DefaultActionsHost: crate::ISpinButtonFrame + crate::select::IListBoxA
     /// EventHandler::DefaultTextInputEventHandler for a TextEvent.
     fn TextEventDefaultHandler(&self, event: &EventRef);
     /// EventHandler::DefaultKeyboardEventHandler for a KeyboardEvent at `node`.
-    fn KeyboardEventDefaultHandler(&self, event: &KeyboardEventRef, node: u64);
+    fn KeyboardEventDefaultHandler(
+        &self, event: &KeyboardEventRef, engine: &dyn crate::IKeyboardDefaultEngine,
+    );
 
     /// TextControlElement::SetSelectionRange(start, end) on the text
     /// control `node` (text_field_input_type.cc:846).
@@ -352,6 +354,15 @@ impl InputTypeContext<'_> {
     }
     pub(crate) fn FormResetEngine(&self) -> Option<&dyn crate::IFormResetEngine> {
         self.default_action_state.controls.as_ref().map(|c| c.form_reset.as_ref())
+    }
+    pub(crate) fn RangeInputEngine(&self) -> Option<&dyn crate::IRangeInputEngine> {
+        self.default_action_state.controls.as_ref().map(|c| c.range_input.as_ref())
+    }
+    // Both the early text-field branch and Node's normal tail use this frame's policy.
+    pub(crate) fn KeyboardDefault(&self, event: &KeyboardEventRef) {
+        if let Some(controls) = &self.default_action_state.controls {
+            self.host.KeyboardEventDefaultHandler(event, controls.keyboard_default.as_ref());
+        }
     }
     pub(crate) fn SpinButtonEngine(&self) -> Option<&dyn crate::ISpinButtonEngine> {
         self.default_action_state.controls.as_ref().map(|c| c.spin_button.as_ref())
@@ -580,8 +591,6 @@ impl DefaultActions<'_> {
                 return;
             }
         }
-        self.Context()
-            .host
-            .KeyboardEventDefaultHandler(&keyboard, node_id);
+        self.Context().KeyboardDefault(&keyboard);
     }
 }

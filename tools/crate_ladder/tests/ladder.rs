@@ -448,6 +448,8 @@ const ENGINES: &[Engine] = &[
             "picker",
             "file_picker",
             "color_picker",
+            "range_input",
+            "keyboard_default",
             "spin_button",
             "temporal_input",
             "form_reset",
@@ -3120,7 +3122,7 @@ const INTERACTION_LAYERS: &[&[&str]] = &[
     &["popup_context", "radio_navigation"],
     &["keyboard_activation", "checkable_activation", "label_activation", "summary_activation", "select_popup", "menu_list_selection", "list_box_selection", "option_selection", "color_picker", "file_picker", "details_toggle", "dialog", "interest", "menu_triangle", "popover", "popover_invoker"],
     &[
-        "anchor", "picker", "form_data", "form_history", "form_reset", "spin_button", "temporal_input", "activation", "interaction_form_submission", "interaction_form_validation",
+        "anchor", "picker", "form_data", "form_history", "form_reset", "range_input", "keyboard_default", "spin_button", "temporal_input", "activation", "interaction_form_submission", "interaction_form_validation",
         "popup", "select_control", "interaction_validation_message",
     ],
     &["interaction_default"],
@@ -3258,13 +3260,13 @@ fn interaction_three_doors() {
                 | "interaction_keyboard_input"
                 | "interaction_mouse_input" | "interaction_pointer_input"
                 | "interaction_wheel_input" | "interaction_scroll_controls" => Some("interaction_event_handling"),
-                "input_values" if matches!(name.as_str(), "temporal_input" | "interaction_form_validation" | "spin_button") => None,
+                "input_values" if matches!(name.as_str(), "temporal_input" | "interaction_form_validation" | "spin_button" | "range_input") => None,
                 "navigation_request" if name == "anchor" => None,
                 "select_popup" | "menu_list_selection" | "list_box_selection" | "option_selection" => Some("select_control"),
                 "radio_navigation" => Some("keyboard_activation"),
                 "keyboard_activation" | "checkable_activation" | "label_activation" | "summary_activation" => Some("activation"),
                 "color_picker" | "file_picker" => Some("picker"),
-                "picker" | "anchor" | "navigation_request" | "input_values" | "spin_button" | "temporal_input" | "form_data" | "form_history" | "form_reset" | "activation" | "interaction_form_submission" | "interaction_form_validation"
+                "picker" | "anchor" | "navigation_request" | "input_values" | "range_input" | "keyboard_default" | "spin_button" | "temporal_input" | "form_data" | "form_history" | "form_reset" | "activation" | "interaction_form_submission" | "interaction_form_validation"
                 | "popup" | "select_control" | "interaction_validation_message" => Some("interaction_default"),
                 "close_watcher" if matches!(name.as_str(), "popup_context" | "dialog" | "popover") => None,
                 "popup_context" if matches!(name.as_str(), "details_toggle" | "dialog" | "interest" | "menu_triangle" | "popover" | "popover_invoker") => None,

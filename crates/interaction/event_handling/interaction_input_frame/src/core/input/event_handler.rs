@@ -2479,9 +2479,11 @@ impl<'scope> EventHandler {
     }
 
     // Source: event_handler.cc:2468-2471.
-    pub fn DefaultKeyboardEventHandler(&self, turn: &dyn EventHandlerTurn<'scope>, event: &KeyboardEventRef) {
+    pub fn DefaultKeyboardEventHandler(&self, turn: &dyn EventHandlerTurn<'scope>,
+        event: &KeyboardEventRef, engine: &dyn interaction_default::IKeyboardDefaultEngine,
+    ) {
         self.KeyboardEventManager()
-            .DefaultKeyboardEventHandler(turn, event, self.MouseEventManager().MousePressNode(turn));
+            .DefaultKeyboardEventHandler(turn, event, engine, self.MouseEventManager().MousePressNode(turn));
     }
 
     // Source: event_handler.cc:2473-2475.

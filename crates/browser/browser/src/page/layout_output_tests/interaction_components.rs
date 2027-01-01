@@ -297,6 +297,8 @@ fn actions_page(
                 history,
                 temporal,
                 spin,
+                Box::new(crate::RangeInputEngine),
+                Box::new(crate::KeyboardDefaultEngine),
                 anchor,
                 Box::new(crate::PickerEngine::default()),
                 popup,
@@ -1379,6 +1381,8 @@ fn picker_policy_routes_click_script_chooser_replies_and_directory_results() {
                     Box::new(crate::FormHistoryEngine),
                     Box::new(crate::TemporalInputEngine),
                     Box::new(crate::SpinButtonEngine),
+                    Box::new(crate::RangeInputEngine),
+                    Box::new(crate::KeyboardDefaultEngine),
                     Box::new(crate::AnchorEngine),
                     Box::new(Pickers {
                         children: PickerEngine::new(
@@ -1794,6 +1798,99 @@ fn anchor_policy_routes_activation_delayed_clicks_and_pending_targets() {
         late_click();
         assert_eq!(target.0.borrow().len(), 2);
         assert_eq!(trace.targets.borrow().len(), lookups);
+    });
+}
+
+#[test]
+fn range_and_keyboard_defaults_share_one_turn_without_double_handling() {
+    use interaction::input_events::{InputEvent, KeyEvent};
+
+    #[derive(Default)]
+    struct Calls {
+        range: Cell<usize>,
+        keyboard: Cell<usize>,
+    }
+    struct Keys(Rc<Calls>);
+    impl crate::IRangeInputEngine for Keys {
+        fn HandleKey(&self, input: &crate::RangeInput<'_>) -> crate::RangeKeyResult {
+            self.0.range.set(self.0.range.get() + 1);
+            crate::RangeInputEngine.HandleKey(input)
+        }
+    }
+    impl crate::IKeyboardDefaultEngine for Keys {
+        fn HandleKey(&self, input: &crate::KeyboardDefaultInput<'_>) {
+            if input.event.borrow().r#type() == "keydown" {
+                self.0.keyboard.set(self.0.keyboard.get() + 1);
+            }
+            crate::KeyboardDefaultEngine.HandleKey(input);
+        }
+    }
+
+    crate::test_thread::run(|| {
+        let calls = Rc::new(Calls::default());
+        let context = crate::BrowserContext::default();
+        let mut config = PageConfig::new(
+            &context, 320., 200.,
+            PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None),
+        );
+        config.scripts = ScriptConfig::Enabled;
+        config.rendering.interaction = Some(InteractionComponents {
+            default_actions: Some(Rc::new(crate::DefaultActionEngine::new(
+                Box::new(crate::ActivationEngine::default()),
+                Box::new(crate::FormValidationEngine),
+                Box::new(crate::FormSubmissionEngine),
+                Box::new(crate::FormDataEngine),
+                Box::new(crate::FormResetEngine),
+                Box::new(crate::FormHistoryEngine),
+                Box::new(crate::TemporalInputEngine),
+                Box::new(crate::SpinButtonEngine),
+                Box::new(Keys(calls.clone())),
+                Box::new(Keys(calls.clone())),
+                Box::new(crate::AnchorEngine),
+                Box::new(crate::PickerEngine::default()),
+                Box::new(crate::PopupEngine::default()),
+                Box::new(crate::SelectControlEngine::default()),
+                Box::new(crate::ValidationMessageEngine::default()),
+            ))),
+            ..Default::default()
+        }.into());
+        let mut page = Page::new(config).unwrap();
+        page.ParseDocumentSource(concat!(
+            "<!doctype html><input type=range id=level min=0 max=200 step=any value=198>",
+            "<input id=field>",
+        )).unwrap();
+        page.RunTask().unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        page.SetActive(true).unwrap();
+        editor_commands::eval(&mut page, r#"
+            window.slider = document.getElementById('level');
+            window.changes = [];
+            slider.addEventListener('input', () => changes.push('input:' + slider.value));
+            slider.addEventListener('change', () => changes.push('change:' + slider.value));
+            slider.focus();
+        "#);
+        let press = |page: &mut Page, key: &str, key_code| {
+            page.Dispatch(&InputEvent::Key(KeyEvent {
+                key: key.into(), code: key.into(), key_code, ..Default::default()
+            })).unwrap();
+        };
+        press(&mut page, "ArrowRight", 39);
+        press(&mut page, "ArrowRight", 39);
+        assert_eq!(calls.range.get(), 2);
+        assert_eq!(calls.keyboard.get(), 0, "a clamped key cannot scroll the page");
+        editor_commands::eval(&mut page, r#"
+            if (changes.join() !== 'input:200,change:200') throw Error(changes.join());
+        "#);
+        press(&mut page, "PageDown", 34);
+        editor_commands::eval(&mut page, r#"
+            if (slider.value !== '180') throw Error(slider.value);
+        "#);
+        press(&mut page, "Escape", 27);
+        assert_eq!(calls.range.get(), 4);
+        assert_eq!(calls.keyboard.get(), 1, "unclaimed key reaches the Node default");
+        editor_commands::eval(&mut page, "document.getElementById('field').focus()");
+        press(&mut page, "Escape", 27);
+        assert_eq!(calls.keyboard.get(), 2, "text-field early dispatch runs exactly once");
     });
 }
 
@@ -2588,6 +2685,8 @@ fn select_popup_policy_owns_native_open_reply_cancel_and_blur() {
                     Box::new(crate::FormHistoryEngine),
                     Box::new(crate::TemporalInputEngine),
                     Box::new(crate::SpinButtonEngine),
+                    Box::new(crate::RangeInputEngine),
+                    Box::new(crate::KeyboardDefaultEngine),
                     Box::new(crate::AnchorEngine),
                     Box::new(crate::PickerEngine::default()),
                     Box::new(crate::PopupEngine::default()),
@@ -2888,6 +2987,8 @@ fn list_box_selection_uses_the_installed_child_for_ranges_and_type_ahead() {
                     Box::new(crate::FormHistoryEngine),
                     Box::new(crate::TemporalInputEngine),
                     Box::new(crate::SpinButtonEngine),
+                    Box::new(crate::RangeInputEngine),
+                    Box::new(crate::KeyboardDefaultEngine),
                     Box::new(crate::AnchorEngine),
                     Box::new(crate::PickerEngine::default()),
                     Box::new(crate::PopupEngine::default()),
@@ -3255,6 +3356,8 @@ fn select_control_routes_keys_blur_reset_and_history_through_the_installed_engin
                         Box::new(crate::FormHistoryEngine),
                         Box::new(crate::TemporalInputEngine),
                         Box::new(crate::SpinButtonEngine),
+                        Box::new(crate::RangeInputEngine),
+                        Box::new(crate::KeyboardDefaultEngine),
                         Box::new(crate::AnchorEngine),
                         Box::new(crate::PickerEngine::default()),
                         Box::new(crate::PopupEngine::default()),
@@ -3448,6 +3551,8 @@ fn summary_activation_and_details_toggle_share_the_live_document() {
                     Box::new(crate::FormHistoryEngine),
                     Box::new(crate::TemporalInputEngine),
                     Box::new(crate::SpinButtonEngine),
+                    Box::new(crate::RangeInputEngine),
+                    Box::new(crate::KeyboardDefaultEngine),
                     Box::new(crate::AnchorEngine),
                     Box::new(crate::PickerEngine::default()),
                     Box::new(crate::PopupEngine::new(
@@ -3722,6 +3827,8 @@ fn activation_retains_each_click_and_handles_text_input_before_listeners() {
                 Box::new(crate::FormHistoryEngine),
                 Box::new(crate::TemporalInputEngine),
                 Box::new(crate::SpinButtonEngine),
+                Box::new(crate::RangeInputEngine),
+                Box::new(crate::KeyboardDefaultEngine),
                 Box::new(crate::AnchorEngine),
                 Box::new(crate::PickerEngine::default()),
                 Box::new(crate::PopupEngine::default()),
@@ -3949,6 +4056,8 @@ fn request_submit_reports_the_installed_engines_decision_to_script() {
                 Box::new(crate::FormHistoryEngine),
                 Box::new(crate::TemporalInputEngine),
                 Box::new(crate::SpinButtonEngine),
+                Box::new(crate::RangeInputEngine),
+                Box::new(crate::KeyboardDefaultEngine),
                 Box::new(crate::AnchorEngine),
                 Box::new(crate::PickerEngine::default()),
                 Box::new(crate::PopupEngine::default()),
@@ -6199,6 +6308,8 @@ fn control_binding_and_spin_button_reach_the_installed_selection_engine() {
                     Box::new(crate::FormHistoryEngine),
                     Box::new(crate::TemporalInputEngine),
                     Box::new(crate::SpinButtonEngine),
+                    Box::new(crate::RangeInputEngine),
+                    Box::new(crate::KeyboardDefaultEngine),
                     Box::new(crate::AnchorEngine),
                     Box::new(crate::PickerEngine::default()),
                     Box::new(crate::PopupEngine::default()),
