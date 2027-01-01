@@ -194,6 +194,54 @@ cached reads and redispatch. A ten-state `view()` timeline probe kept
 the same progress as Chromium when its subject and ancestor transformed,
 exercising the coordinate caller that requests `kIgnoreTransforms`.
 
+### Scroll providers and marker activation
+
+The [query test](../../../crates/browser/browser/src/page/layout_output_tests/queries.rs)
+installs a marker provider with a distinct container decision. The
+chooser and the borrowed activation source each consult that same
+provider once. With scrolling omitted, a container in the live tree
+does not make the marker query return true.
+
+The [native click regression](../../../crates/browser/browser/tests/event_composed_path.rs)
+dispatches a mouse move, press and release over a painted scroll marker.
+During default handling the target can still be the pseudo-element.
+Following `dom/node.cc:3420-3426`, the document compares the raw target
+with the node. The three events observed by script target the originating
+element. Activation moves the scroller from 100 to 0.
+
+The same test changes the origin's left margin twice. Unlike Blink's
+`layout/block_node.cc:1407-1449`, the Rechrom document builder has already
+populated the group. Its second layout can return the same physical
+fragment. In this case `ReplaceChildren` must leave the children intact.
+Clearing the destination would also clear the source, keeping the old
+paint visible while hit testing returned the group owner.
+
+An independent Page client visited two documents under three provider
+configurations. A half-speed sampler reduced left margins from 25 and 50
+pixels to 12.5 and 25 pixels. A marker provider changed the reported
+scrollport height from 100 to 107 pixels and chose bottom alignment.
+Both native clicks then scrolled to 400 instead of 0. The Page released
+both providers on destruction. In a separate comparison against Chromium
+156, all 10 view timeline states, five marker states and five combined
+states matched in the observed values and all 480 × 320 RGB pixels.
+
+### Native linkage after the scroll split
+
+The same Linux client described below linked all 13 Layout entry points
+in 12 configurations at `d88c85639`. The last three rows supply minimal
+host implementations, so the size differences include their code.
+Symbol checks on the unstripped libraries found each default provider
+only when selected.
+
+| Selected queries | Default scroll providers | Stripped bytes | Gzip |
+|---|---|---:|---:|
+| None | None | 17,299,080 | 7,209,628 |
+| All four | Both | 17,564,952 | 7,312,426 |
+| Scroll only | Both | 17,374,744 | 7,237,103 |
+| Scroll only | Marker | 17,363,352 | 7,232,050 |
+| Scroll only | Timeline | 17,369,352 | 7,235,519 |
+| Scroll only | None | 17,359,208 | 7,230,206 |
+
 ## Native linkage after the pointer and selection split
 
 The Linux x86-64 probe links one shared library per row with Rust 1.98.0.
