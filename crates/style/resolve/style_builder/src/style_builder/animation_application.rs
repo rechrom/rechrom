@@ -1,11 +1,11 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
-//! Canonical animation name/composition and reset-only timeline/range application.
+//! Canonical animation name/composition and timeline/range application.
 #![allow(non_snake_case)]
 use super::*;
 use crate::css_values::ListSeparator;
 use foundation::{AtomicString, MakeGarbageCollected, Member};
 use style_values::{ScopedCSSName};
-use layout_style::style::css_timing_data::{CompositeOperation, StyleTimeline};
+use layout_style::style::css_timing_data::{CompositeOperation, TimelineNamedRange, TimelineOffset};
 
 pub(super) fn IsAnimationProperty(id: CSSPropertyID) -> bool {
     matches!(
@@ -43,11 +43,67 @@ fn Name(
     ))))
 }
 
+// cpp: css_to_style_map.cc:400-436. Shared animation range typed/computed style bridge.
+pub(super) fn MapAnimationRange(
+    id: CSSPropertyID,
+    v: &Value,
+    b: &ComputedStyleBuilder,
+    root: f32,
+    media: &MediaValuesCachedData,
+    default: f64,
+) -> std::result::Result<Option<TimelineOffset>, LonghandApplicationError> {
+    if matches!(v.Payload(),CSSValuePayload::kIdentifierClass(k) if k.0==CSSValueID::kNormal)
+        || v.IsInitialValue()
+    {
+        return Ok(None);
+    }
+    let CSSValuePayload::kValueListClass(l) = v.Payload() else {
+        return Err(LonghandApplicationError::InvalidValue(id));
+    };
+    if l.values.is_empty()
+        || l.values.len() > 2
+        || l.separator != crate::css_values::ListSeparator::Space
+    {
+        return Err(LonghandApplicationError::InvalidValue(id));
+    }
+    let mut name = TimelineNamedRange::kNone;
+    let mut offset = Length::Percent(default);
+    let mut numeric = Some(l.values[0].as_ref());
+    if let CSSValuePayload::kIdentifierClass(k) = l.values[0].Payload() {
+        use CSSValueID::*;
+        name = match k.0 {
+            kCover => TimelineNamedRange::kCover,
+            kContain => TimelineNamedRange::kContain,
+            kEntry => TimelineNamedRange::kEntry,
+            kEntryCrossing => TimelineNamedRange::kEntryCrossing,
+            kExit => TimelineNamedRange::kExit,
+            kExitCrossing => TimelineNamedRange::kExitCrossing,
+            kScroll => TimelineNamedRange::kScroll,
+            _ => return Err(LonghandApplicationError::InvalidValue(id)),
+        };
+        numeric = l.values.get(1).map(|v| v.as_ref());
+    } else if l.values.len() != 1 {
+        return Err(LonghandApplicationError::InvalidValue(id));
+    }
+    if let Some(v) = numeric {
+        offset =
+            crate::resolver::position_repeat_application::ConvertLength(id, v, b, root, media)?;
+    }
+    Ok(Some(TimelineOffset {
+        name,
+        offset,
+        style_dependent_offset: None,
+        zoom: None,
+    }))
+}
+
 pub(super) fn Apply(
     id: CSSPropertyID,
     builder: &mut ComputedStyleBuilder,
     parent: Option<&ComputedStyle>,
     value: &Value,
+    root: f32,
+    media: &MediaValuesCachedData,
     inherit: bool,
     initial: bool,
 ) -> Result {
@@ -89,25 +145,16 @@ pub(super) fn Apply(
                 })
             })?,
         ),
-        // cpp: css_to_style_map.cc:348-386. Canonical auto/none are real values;
-        // named/scroll/view timelines retain the typed conversion boundary.
-        kAnimationTimeline => ApplyConvertedTimelineList(
-            id,
-            builder,
-            &MapList(id, value, |item| match item.Payload() {
-                CSSValuePayload::kIdentifierClass(keyword)
-                    if matches!(keyword.0, kAuto | kNone) =>
-                {
-                    Ok(StyleTimeline::Keyword(keyword.0))
-                }
-                _ => Err(LonghandApplicationError::Unsupported(id)),
-            })?,
-        ),
-        // cpp: css_to_style_map.cc:403-433. `normal` resets actual computed style lists.
+        kAnimationTimeline => {
+            let timelines = MapList(id, value, |item| {
+                timeline_application::MapAnimationTimeline(id, builder, item, root, media)
+            })?;
+            ApplyConvertedTimelineList(id, builder, &timelines)
+        }
         kAnimationRangeStart | kAnimationRangeEnd => {
-            let values = MapList(id, value, |item| match item.Payload() {
-                CSSValuePayload::kIdentifierClass(keyword) if keyword.0 == kNormal => Ok(None),
-                _ => Err(LonghandApplicationError::Unsupported(id)),
+            let default = if id == kAnimationRangeStart { 0.0 } else { 100.0 };
+            let values = MapList(id, value, |item| {
+                MapAnimationRange(id, item, builder, root, media, default)
             })?;
             if id == kAnimationRangeStart {
                 ApplyConvertedRangeStartList(id, builder, &values)
@@ -128,7 +175,7 @@ mod tests {
     };
     use layout_style::style::computed_style_constants::{TimelineAxis, TimelineScroller};
     use layout_style::style::css_timing_data::{
-        CSSAnimationData, TimelineNamedRange, TimelineOffset,
+        CSSAnimationData, StyleTimeline,
     };
     fn initial() -> &'static ComputedStyle {
         unsafe { &*ComputedStyle::GetInitialStyleSingleton() }
@@ -360,31 +407,30 @@ mod tests {
             .unwrap_or_else(|| panic!("accepted {css}"));
             assert_eq!(error.kind, kind, "{css}");
         }
+    }
+
+    #[test]
+    fn animation_timelines_and_ranges_keep_repeated_lists_and_defaults() {
         let _heap = foundation::LayoutHeapScope::new();
         let mut b = ComputedStyleBuilder::from_style(initial());
-        for (id, css) in [
-            (CSSPropertyID::kAnimationTimeline, "--named"),
-            (CSSPropertyID::kAnimationRangeStart, "entry 20%"),
-        ] {
-            let value = ParseProperty(
-                id,
-                &foundation::String::from(css),
-                false,
-                CSSParserMode::kHTMLStandardMode,
-            )
-            .unwrap();
-            assert_eq!(
-                super::super::Apply(
-                    id,
-                    &mut b,
-                    None,
-                    value[0].Value(),
-                    16.0,
-                    &MediaValuesCachedData::default()
-                ),
-                Err(LonghandApplicationError::Unsupported(id))
-            );
-        }
-        assert!(b.Animations().Get().is_null());
+        apply(&mut b, None, "animation-name: a, b, c, d; animation-timeline: --named, scroll(y root), view(12px inline), scroll(); animation-range: entry 20%, 0px 107px, normal");
+        let d = data(&b);
+        assert!(matches!(d.GetTimeline(0), StyleTimeline::Name(n) if n.Utf8() == "--named"));
+        assert!(matches!(d.GetTimeline(1), StyleTimeline::Scroll {
+            scroller: TimelineScroller::kRoot, axis: TimelineAxis::kY
+        }));
+        assert!(matches!(d.GetTimeline(2), StyleTimeline::View {
+            axis: TimelineAxis::kInline, inset
+        } if inset.GetStart() == &Length::Fixed(12.0) && inset.GetEnd() == inset.GetStart()));
+        assert!(matches!(d.GetTimeline(3), StyleTimeline::Scroll {
+            scroller: TimelineScroller::kNearest, axis: TimelineAxis::kBlock
+        }));
+        let start = d.RangeStartList()[0].as_ref().unwrap();
+        assert_eq!(start.name, TimelineNamedRange::kEntry);
+        assert_eq!(start.offset, Length::Percent(20.0));
+        assert_eq!(d.RangeEndList()[0].as_ref().unwrap().offset, Length::Percent(100.0));
+        assert_eq!(d.RangeStartList()[1].as_ref().unwrap().offset, Length::Fixed(0.0));
+        assert_eq!(d.RangeEndList()[1].as_ref().unwrap().offset, Length::Fixed(107.0));
+        assert!(d.RangeStartList()[2].is_none() && d.RangeEndList()[2].is_none());
     }
 }

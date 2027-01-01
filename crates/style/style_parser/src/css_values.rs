@@ -17,6 +17,8 @@ use std::cell::OnceCell;
 use std::rc::Rc;
 use crate::css_property_value_set::MutablePropertySetRef;
 
+mod timeline_value;
+pub use timeline_value::{CSSScrollValue, CSSViewValue};
 mod counter_value;
 pub use counter_value::{counter, CSSCounterValue};
 mod scoped_keyword_value;

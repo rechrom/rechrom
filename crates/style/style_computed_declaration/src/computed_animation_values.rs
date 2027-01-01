@@ -145,16 +145,7 @@ pub(crate) fn AnimationValue(
                 Some(data) => data.TimelineList(),
                 None => &initial,
             };
-            let mut items = Vec::with_capacity(list.len());
-            for timeline in list {
-                match ValueForAnimationTimeline(timeline) {
-                    Some(value) => items.push(value),
-                    None => {
-                        return Some(Err(ComputedStyleValueError::UnsupportedProperty(property)))
-                    }
-                }
-            }
-            values::list(items, values::ListSeparator::Comma)
+            CommaList(list, |timeline| ValueForAnimationTimeline(timeline, style))
         }
         P::kAnimationTimingFunction => ValueForAnimationTimingFunctionList(animation_timing),
         P::kTransitionTimingFunction => ValueForAnimationTimingFunctionList(transition_timing),
@@ -340,14 +331,31 @@ fn ValueForAnimationTimingFunctionList(timing: Option<&CSSTimingData>) -> ValueR
     }
 }
 
-// computed_style_utils.cc:2839-2876 ValueForAnimationTimeline. The scroll()
-// and view() forms need CSSScrollValue / CSSViewValue, which this value
-// vocabulary does not carry yet (`None`).
-fn ValueForAnimationTimeline(timeline: &StyleTimeline) -> Option<ValueRef> {
+// cpp: computed_style_utils.cc:2839-2886 and style_timeline.h:24-68.
+fn ValueForAnimationTimeline(timeline: &StyleTimeline, style: &ComputedStyle) -> ValueRef {
+    use crate::computed_layout_values::{TimelineAxisID, ValueForTimelineInset};
+    use layout_style::style::computed_style_constants::{TimelineAxis, TimelineScroller};
+    let axis_value = |axis| (axis != TimelineAxis::kBlock).then(|| Ident(TimelineAxisID(axis)));
     match timeline {
-        StyleTimeline::Keyword(keyword) => Some(Ident(*keyword)),
-        StyleTimeline::Name(name) => Some(ValueForAnimationName(name)),
-        StyleTimeline::Scroll { .. } | StyleTimeline::View { .. } => None,
+        StyleTimeline::Keyword(keyword) => Ident(*keyword),
+        StyleTimeline::Name(name) => ValueForAnimationName(name),
+        StyleTimeline::Scroll { axis, scroller } => {
+            let scroller = match scroller {
+                TimelineScroller::kNearest => None,
+                TimelineScroller::kRoot => Some(Ident(V::kRoot)),
+                TimelineScroller::kSelf => Some(Ident(V::kSelf)),
+            };
+            Value::Shared(CSSValuePayload::kScrollClass(
+                values::CSSScrollValue { scroller, axis: axis_value(*axis) }.into(),
+            ))
+        }
+        StyleTimeline::View { axis, inset } => {
+            let inset = (!inset.GetStart().IsAuto() || !inset.GetEnd().IsAuto())
+                .then(|| ValueForTimelineInset(inset, style));
+            Value::Shared(CSSValuePayload::kViewClass(
+                values::CSSViewValue { axis: axis_value(*axis), inset }.into(),
+            ))
+        }
     }
 }
 

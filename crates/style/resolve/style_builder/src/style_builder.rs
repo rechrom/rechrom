@@ -2228,7 +2228,7 @@ fn ApplyResolved(
     if CSS_REGISTRY.Contains(CSSModule::Animations)
         && animation_application::IsAnimationProperty(id)
     {
-        return animation_application::Apply(id, b, parent, v, inherit, initial);
+        return animation_application::Apply(id, b, parent, v, root, media, inherit, initial);
     }
     if CSS_REGISTRY.Contains(CSSModule::Fonts) && longhand == CSSLonghand::FontVariant {
         if inherit && !initial && v.IsInheritedValue() {

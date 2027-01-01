@@ -2575,23 +2575,21 @@ fn ConsumeAnimationRangeWithAuto<T: TokenStreamTokenizer>(
         Some(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()))
     })
 }
+// cpp: css_parsing_utils.cc:4709-4723.
 fn ConsumeAnimationTimeline<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
+    mode: CSSParserMode,
 ) -> Result<Option<ValueRef>, PropertyParseError> {
     if matches(stream.Peek().Id(), &["none", "auto"]) {
         return Ok(Some(values::identifier(
             stream.ConsumeIncludingWhitespace().Id(),
         )));
     }
-    if matches!(
-        stream.Peek().FunctionId(),
-        Some(CSSValueID::kScroll | CSSValueID::kView)
-    ) {
-        return Err(unsupported(
-            id,
-            "ConsumeAnimationTimeline CSSScrollValue / CSSViewValue",
-        ));
+    match stream.Peek().FunctionId() {
+        Some(CSSValueID::kScroll) => return timeline_parser::ConsumeScrollFunction(id, stream).map(Some),
+        Some(CSSValueID::kView) => return timeline_parser::ConsumeViewFunction(id, stream, mode).map(Some),
+        _ => {}
     }
     if stream.Peek().FunctionId() == Some(CSSValueID::kIdent) {
         return Err(unsupported(
@@ -2735,7 +2733,7 @@ fn ConsumeAnimationItem<T: TokenStreamTokenizer>(
                 stream.ValueAllocator(),
             )))
         }
-        CSSPropertyID::kAnimationTimeline => ConsumeAnimationTimeline(id, stream),
+        CSSPropertyID::kAnimationTimeline => ConsumeAnimationTimeline(id, stream, mode),
         _ => Ok(None),
     }
 }
@@ -8197,11 +8195,24 @@ mod tests {
             "entry 20%, 10%, normal"
         );
         assert_eq!(properties[1].Value().CssText().Utf8(), "entry, 80%, normal");
-        for input in ["scroll()", "view(inline)"] {
-            assert_eq!(
-                rejected(CSSPropertyID::kAnimationTimeline, input).kind,
-                PropertyParseErrorKind::Unsupported
-            );
+        let timeline = CSSPropertyID::kAnimationTimeline;
+        for (input, expected) in [
+            ("scroll(nearest block), scroll(block root)", "scroll(), scroll(root)"),
+            ("scroll(x self), scroll(y nearest)", "scroll(self x), scroll(y)"),
+            ("view(auto auto block), view(20% 20% inline)", "view(), view(inline 20%)"),
+            ("view(10px auto y), view(x 0%)", "view(y 10px auto), view(x 0%)"),
+        ] {
+            let parsed = parse(timeline, input);
+            assert_eq!(parsed[0].Value().CssText().Utf8(), expected);
+            assert!(parsed[0].Value() == parse(timeline, expected)[0].Value());
+        }
+        for input in [
+            "scroll(nearest root)", "scroll(x y)", "scroll(block block)",
+            "scroll(root, inline)", "scroll(self y root)", "scroll(10px)",
+            "view(x block)", "view(auto x auto)", "view(1% 2% auto)", "view(root)",
+            "scroll(), view(x),", "view(10px), scroll(nearest nearest)",
+        ] {
+            assert_eq!(rejected(timeline, input).kind, PropertyParseErrorKind::Invalid, "{input}");
         }
         assert_eq!(
             rejected(CSSPropertyID::kAnimationTimeline, "foo").kind,

@@ -51,6 +51,7 @@ pub enum CSSValueFamily {
     Ray,
     Grid,
     TimingFunction,
+    Timeline,
     TriggerAttachment,
     Superellipse,
     DynamicRangeLimitMix,
@@ -539,6 +540,9 @@ impl CSSRegistry {
             CSSValueFamily::Grid => self.Contains(CSSModule::Grid),
             CSSValueFamily::TimingFunction => {
                 self.HasCanonical(kAnimationTimingFunction) || self.HasCanonical(kTransitionTimingFunction)
+            }
+            CSSValueFamily::Timeline => {
+                self.HasCanonical(kAnimationTimeline) || self.HasCanonical(kTimelineTriggerSource)
             }
             CSSValueFamily::TriggerAttachment => self.HasCanonical(kAnimationTrigger),
             CSSValueFamily::Superellipse => self.HasCanonical(kCornerShape),

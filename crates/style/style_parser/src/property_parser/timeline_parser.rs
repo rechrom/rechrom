@@ -111,6 +111,72 @@ fn Inset<T: TokenStreamTokenizer>(
     ), s.ValueAllocator()))
 }
 
+fn IsIdent(value: &ValueRef, keyword: CSSValueID) -> bool {
+    matches!(value.Payload(), CSSValuePayload::kIdentifierClass(v) if v.0 == keyword)
+}
+
+// cpp: css_parsing_utils.cc:4604-4649. Parse both argument orders before
+// discarding defaults so a repeated default still invalidates the function.
+pub(super) fn ConsumeScrollFunction<T: TokenStreamTokenizer>(
+    id: CSSPropertyID,
+    s: &mut Stream<T>,
+) -> Result<ValueRef, PropertyParseError> {
+    use CSSValueID::*;
+    let (mut scroller, mut axis) = (None, None);
+    {
+        let mut args = BlockGuard::new(s);
+        args.ConsumeWhitespace();
+        while !args.AtEnd() {
+            if scroller.is_none() && matches!(args.Peek().Id(), kRoot | kNearest | kSelf) {
+                scroller = Some(values::identifier(args.ConsumeIncludingWhitespace().Id()));
+            } else if axis.is_none() {
+                axis = Some(Axis(id, &mut args)?);
+            } else {
+                return Err(invalid(id));
+            }
+        }
+    }
+    s.ConsumeWhitespace();
+    let value = values::CSSScrollValue {
+        scroller: scroller.filter(|v| !IsIdent(v, kNearest)),
+        axis: axis.filter(|v| !IsIdent(v, kBlock)),
+    };
+    Ok(Value::SharedIn(CSSValuePayload::kScrollClass(value.into()), s.ValueAllocator()))
+}
+
+// cpp: css_parsing_utils.cc:4651-4707. Reuse the view-timeline-inset pair.
+pub(super) fn ConsumeViewFunction<T: TokenStreamTokenizer>(
+    id: CSSPropertyID,
+    s: &mut Stream<T>,
+    mode: CSSParserMode,
+) -> Result<ValueRef, PropertyParseError> {
+    use CSSValueID::*;
+    let (mut axis, mut inset) = (None, None);
+    {
+        let mut args = RestoringBlockGuard::new(s);
+        args.ConsumeWhitespace();
+        while !args.AtEnd() {
+            if axis.is_none() && matches!(args.Peek().Id(), kBlock | kInline | kX | kY) {
+                axis = Some(Axis(id, &mut args)?);
+            } else if inset.is_none() {
+                inset = Some(Inset(id, &mut args, mode)?);
+            } else {
+                return Err(invalid(id));
+            }
+        }
+        args.Release();
+    }
+    s.ConsumeWhitespace();
+    let value = values::CSSViewValue {
+        axis: axis.filter(|v| !IsIdent(v, kBlock)),
+        inset: inset.filter(|v| {
+            !matches!(v.Payload(), CSSValuePayload::kValuePairClass(pair)
+                if IsIdent(&pair.first, kAuto) && IsIdent(&pair.second, kAuto))
+        }),
+    };
+    Ok(Value::SharedIn(CSSValuePayload::kViewClass(value.into()), s.ValueAllocator()))
+}
+
 pub(super) fn Consume<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     s: &mut Stream<T>,

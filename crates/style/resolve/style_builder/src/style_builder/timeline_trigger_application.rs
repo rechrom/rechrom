@@ -4,61 +4,9 @@
 use style_parser::css_value::ValueRef;
 use super::*;
 use layout_style::style::css_timing_data::{
-    CSSAnimationData, StyleTimeline, TimelineNamedRange, TimelineOffset, TimelineOffsetOrAuto,
+    CSSAnimationData, TimelineOffsetOrAuto,
 };
-// cpp: css_to_style_map.cc:403-429. Shared animation range typed/computed style bridge.
-pub(super) fn Range(
-    id: CSSPropertyID,
-    v: &Value,
-    b: &ComputedStyleBuilder,
-    root: f32,
-    media: &MediaValuesCachedData,
-    default: f64,
-) -> std::result::Result<Option<TimelineOffset>, LonghandApplicationError> {
-    if matches!(v.Payload(),CSSValuePayload::kIdentifierClass(k) if k.0==CSSValueID::kNormal)
-        || v.IsInitialValue()
-    {
-        return Ok(None);
-    }
-    let CSSValuePayload::kValueListClass(l) = v.Payload() else {
-        return Err(LonghandApplicationError::InvalidValue(id));
-    };
-    if l.values.is_empty()
-        || l.values.len() > 2
-        || l.separator != crate::css_values::ListSeparator::Space
-    {
-        return Err(LonghandApplicationError::InvalidValue(id));
-    }
-    let mut name = TimelineNamedRange::kNone;
-    let mut offset = Length::Percent(default);
-    let mut numeric = Some(l.values[0].as_ref());
-    if let CSSValuePayload::kIdentifierClass(k) = l.values[0].Payload() {
-        use CSSValueID::*;
-        name = match k.0 {
-            kCover => TimelineNamedRange::kCover,
-            kContain => TimelineNamedRange::kContain,
-            kEntry => TimelineNamedRange::kEntry,
-            kEntryCrossing => TimelineNamedRange::kEntryCrossing,
-            kExit => TimelineNamedRange::kExit,
-            kExitCrossing => TimelineNamedRange::kExitCrossing,
-            kScroll => TimelineNamedRange::kScroll,
-            _ => return Err(LonghandApplicationError::InvalidValue(id)),
-        };
-        numeric = l.values.get(1).map(|v| v.as_ref());
-    } else if l.values.len() != 1 {
-        return Err(LonghandApplicationError::InvalidValue(id));
-    }
-    if let Some(v) = numeric {
-        offset =
-            crate::resolver::position_repeat_application::ConvertLength(id, v, b, root, media)?;
-    }
-    Ok(Some(TimelineOffset {
-        name,
-        offset,
-        style_dependent_offset: None,
-        zoom: None,
-    }))
-}
+use super::animation_application::MapAnimationRange as Range;
 pub(super) fn Apply(
     id: CSSPropertyID,
     b: &mut ComputedStyleBuilder,
@@ -144,19 +92,7 @@ pub(super) fn Apply(
                 if item.IsInitialValue() {
                     return Ok(CSSAnimationData::InitialTimelineTriggerSource());
                 }
-                match item.Payload() {
-                    CSSValuePayload::kIdentifierClass(k)
-                        if matches!(k.0, CSSValueID::kNone | CSSValueID::kAuto) =>
-                    {
-                        Ok(StyleTimeline::Keyword(k.0))
-                    }
-                    CSSValuePayload::kCustomIdentClass(n)
-                        if n.property == CSSPropertyID::kInvalid =>
-                    {
-                        Ok(StyleTimeline::Name(n.name.clone()))
-                    }
-                    _ => Err(LonghandApplicationError::Unsupported(id)),
-                }
+                timeline_application::MapAnimationTimeline(id, b, item, root, media)
             }
         ),
         kTimelineTriggerActivationRangeStart => list!(
@@ -206,6 +142,7 @@ fn Active(
 
 #[cfg(test)]
 mod tests {
+    use layout_style::style::css_timing_data::{StyleTimeline, TimelineNamedRange};
     use super::*;
     use crate::parser::{
         css_parser_mode::CSSParserMode,
@@ -395,8 +332,6 @@ mod tests {
             );
         }
         for (id, text) in [
-            (kTimelineTriggerSource, "scroll()"),
-            (kTimelineTriggerSource, "view()"),
             (kTimelineTriggerName, "ident(--a)"),
         ] {
             assert_eq!(
@@ -414,6 +349,9 @@ mod tests {
         }
         let _heap = foundation::LayoutHeapScope::new();
         let mut b = ComputedStyleBuilder::from_style(initial());
+        apply(&mut b, None, "timeline-trigger-name:--a,--b; timeline-trigger-source:scroll(), view()");
+        assert!(matches!(data(&b).GetTimelineTriggerSource(0), StyleTimeline::Scroll { .. }));
+        assert!(matches!(data(&b).GetTimelineTriggerSource(1), StyleTimeline::View { .. }));
         apply(&mut b, None, "timeline-trigger:--a auto normal / auto");
         assert!(matches!(
             data(&b).GetTimelineTriggerSource(0),
