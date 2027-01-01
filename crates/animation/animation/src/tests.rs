@@ -135,6 +135,7 @@ fn compositor_resolves_percentage_pivot_and_rebinds_on_resize() {
         property: CompositorTargetProperty::Transform,
         element_id: 17,
         reference_box: None,
+        composited: true,
     };
     let clock = |_| TimeTicks::default();
     assert!(engine
@@ -318,6 +319,7 @@ fn composited_opacity_updates_document_samples_without_requesting_every_frame() 
         property: CompositorTargetProperty::Opacity,
         element_id: 17,
         reference_box: None,
+        composited: true,
     };
     let model = engine
         .PlanCompositorAnimationStarts(&[binding], &|_| TimeTicks::default())
@@ -338,6 +340,237 @@ fn composited_opacity_updates_document_samples_without_requesting_every_frame() 
     }
 }
 
+fn transition_update(property: &str, from: &str, to: &str, delay: f64) -> AnimationMutation {
+    AnimationMutation::ApplyCSSAnimationUpdate(CSSAnimationUpdate {
+        elements: Vec::new(),
+        transitions: vec![ElementCSSTransitionUpdate {
+            node_id: 7,
+            listed_properties: None,
+            properties: vec![CSSTransitionPropertyUpdate {
+                property: property.into(),
+                before: from.into(),
+                after: to.into(),
+                timing: Some(CSSTransitionTiming {
+                    delay,
+                    duration: 1.,
+                    easing: CSSTimingFunction::Linear,
+                }),
+                allow_discrete: false,
+            }],
+        }],
+    })
+}
+
+#[test]
+fn transition_shares_property_flags_and_releases_its_model_at_end() {
+    use compositor_animation::gfx_keyframe_model::LimitDirection;
+    use compositor_animation::keyframe_model::{CompositorAnimationCurve, FillMode};
+    use compositor_animations::{
+        CompositorAnimationBinding, CompositorTargetProperty, PropertyAnimationMutation,
+    };
+    use scroll_animation::{TimeDelta, TimeTicks};
+    use std::time::Duration;
+    let mut engine = AnimationEngine::default();
+    let start = Instant::now();
+    let frame = |ms| AnimationMutation::BeginFrame {
+        source_id: 1,
+        begin_frame_sequence: ms,
+        frame_time: start + Duration::from_millis(ms),
+    };
+    engine.ApplyMutation(frame(0)).unwrap();
+    let mut fade = fade_definition();
+    fade.timing.play_state = CSSPlayState::Paused;
+    install_effects(&mut engine, vec![fade]);
+    let update = engine
+        .ApplyMutation(transition_update(
+            "transform",
+            "translate3d(-100px, 0px, 0px)",
+            "translate3d(-300px, 0px, 0px)",
+            -0.25,
+        ))
+        .unwrap();
+    let check_flags = |output: &AnimationOutput, transform| {
+        assert!(output.document.iter().any(|mutation| matches!(mutation,
+            DocumentMutation::SetPropertyFlags(flags)
+                if flags.as_slice() == [AnimationPropertyFlags { node_id: 7, transform, opacity: true }]
+        )));
+    };
+    check_flags(&update, true);
+    let binding = CompositorAnimationBinding {
+        node_id: 7,
+        property: CompositorTargetProperty::Transform,
+        element_id: 17,
+        reference_box: None,
+        composited: true,
+    };
+    let model = engine
+        .PlanCompositorAnimationStarts(&[binding], &|_| TimeTicks::default())
+        .pop()
+        .expect("install the transition on its transform node");
+    let PropertyAnimationMutation::Install {
+        curve: CompositorAnimationCurve::Transform(curve),
+        fill_mode,
+        start_delay,
+        ..
+    } = model.mutation
+    else {
+        panic!("missing transition curve")
+    };
+    assert_eq!(fill_mode, FillMode::BACKWARDS);
+    assert_eq!(start_delay, TimeDelta::Microseconds(-250_000));
+    assert_eq!(
+        curve.GetValue(TimeDelta::Microseconds(500_000), LimitDirection::RIGHT),
+        vec![TransformOperation::Translate {
+            x: -200.,
+            y: 0.,
+            z: 0.
+        }]
+    );
+    engine.DidStartAnimationOnCompositor(model.key, model.property, model.installation);
+    let middle = engine.ApplyMutation(frame(250)).unwrap();
+    assert!(middle.effects.is_empty());
+    assert!(engine.NextServiceDeadline().is_some());
+    assert!(middle
+        .document
+        .iter()
+        .any(|m| matches!(m, DocumentMutation::ApplyStyleBatch(_))));
+    let end = engine.ApplyMutation(frame(750)).unwrap();
+    check_flags(&end, false);
+    assert_eq!(
+        end.events
+            .iter()
+            .filter(|e| e.event_type == "transitionend")
+            .count(),
+        1
+    );
+    assert!(engine.NextServiceDeadline().is_none());
+    assert!(!engine.HasCompositorAnimation(7, binding.property));
+    assert!(
+        matches!(engine.TakeCompositorAnimationRemovals().as_slice(),
+        [PropertyAnimationMutation::Remove { identity }] if *identity == model.installation.identity)
+    );
+    assert!(engine
+        .PlanCompositorAnimationStarts(&[binding], &|_| TimeTicks::default())
+        .is_empty());
+    assert!(engine.ApplyMutation(frame(800)).unwrap().events.is_empty());
+}
+
+#[test]
+fn transition_script_changes_replace_the_model_and_conflicts_return_to_main() {
+    use compositor_animations::{
+        CompositorAnimationBinding, CompositorTargetProperty, PropertyAnimationMutation,
+    };
+    use scroll_animation::TimeTicks;
+    let mut engine = AnimationEngine::default();
+    let start = Instant::now();
+    let frame = |ms| AnimationMutation::BeginFrame {
+        source_id: 1,
+        begin_frame_sequence: ms,
+        frame_time: start + std::time::Duration::from_millis(ms),
+    };
+    engine.ApplyMutation(frame(0)).unwrap();
+    engine
+        .ApplyMutation(transition_update("opacity", "0", "1", 0.))
+        .unwrap();
+    let binding = CompositorAnimationBinding {
+        node_id: 7,
+        property: CompositorTargetProperty::Opacity,
+        element_id: 17,
+        reference_box: None,
+        composited: true,
+    };
+    let clock = |_: Instant| TimeTicks::default();
+    let model = engine
+        .PlanCompositorAnimationStarts(&[binding], &clock)
+        .pop()
+        .unwrap();
+    engine.DidStartAnimationOnCompositor(model.key, model.property, model.installation);
+    engine.ApplyMutation(frame(250)).unwrap();
+    engine.RunCSSAnimationObjects(&mut |objects| objects.Pause(model.key.effect_id).unwrap());
+    engine.UpdateCompositorAnimations(&clock);
+    assert!(matches!(
+        engine.TakeCompositorAnimationReplacements().as_slice(),
+        [PropertyAnimationMutation::Install {
+            hold_time: Some(_),
+            ..
+        }]
+    ));
+    engine.RunCSSAnimationObjects(&mut |objects| objects.Play(model.key.effect_id).unwrap());
+    engine.UpdateCompositorAnimations(&clock);
+    assert!(matches!(
+        engine.TakeCompositorAnimationReplacements().as_slice(),
+        [PropertyAnimationMutation::Install {
+            hold_time: None,
+            ..
+        }]
+    ));
+    install_effects(&mut engine, vec![fade_definition()]);
+    engine.UpdateCompositorAnimations(&clock);
+    assert_eq!(engine.TakeCompositorAnimationRemovals().len(), 1);
+    assert!(engine
+        .PlanCompositorAnimationStarts(&[binding], &clock)
+        .is_empty());
+    assert!(!engine.ApplyMutation(frame(350)).unwrap().effects.is_empty());
+    engine.RunCSSAnimationObjects(&mut |objects| objects.Cancel(model.key.effect_id).unwrap());
+    let fade = engine
+        .PlanCompositorAnimationStarts(&[binding], &clock)
+        .pop()
+        .unwrap();
+    assert_ne!(model.key, fade.key);
+    assert_ne!(model.installation.identity, fade.installation.identity);
+}
+
+#[test]
+fn hidden_transition_keeps_event_deadline_and_rebinds_when_painted() {
+    use compositor_animations::{CompositorAnimationBinding, CompositorTargetProperty};
+    use scroll_animation::TimeTicks;
+    let mut engine = AnimationEngine::default();
+    let start = Instant::now();
+    let frame = |ms| AnimationMutation::BeginFrame {
+        source_id: 1,
+        begin_frame_sequence: ms,
+        frame_time: start + std::time::Duration::from_millis(ms),
+    };
+    engine.ApplyMutation(frame(0)).unwrap();
+    engine
+        .ApplyMutation(transition_update("opacity", "0", "1", 0.))
+        .unwrap();
+    let mut binding = CompositorAnimationBinding {
+        node_id: 7,
+        property: CompositorTargetProperty::Opacity,
+        element_id: 17,
+        reference_box: None,
+        composited: false,
+    };
+    let clock = |_: Instant| TimeTicks::default();
+    assert!(engine
+        .PlanCompositorAnimationStarts(&[binding], &clock)
+        .is_empty());
+    assert!(!engine.HasCompositorAnimation(7, binding.property));
+    let hidden = engine.ApplyMutation(frame(250)).unwrap();
+    assert!(hidden.effects.is_empty());
+    assert!(engine.NextServiceDeadline().is_some());
+    binding.composited = true;
+    let model = engine
+        .PlanCompositorAnimationStarts(&[binding], &clock)
+        .pop()
+        .unwrap();
+    engine.DidStartAnimationOnCompositor(model.key, model.property, model.installation);
+    assert!(engine.HasCompositorAnimation(7, binding.property));
+    binding.composited = false;
+    assert!(engine
+        .PlanCompositorAnimationStarts(&[binding], &clock)
+        .is_empty());
+    assert_eq!(engine.TakeCompositorAnimationRemovals().len(), 1);
+    assert!(!engine.HasCompositorAnimation(7, binding.property));
+    let end = engine.ApplyMutation(frame(1000)).unwrap();
+    assert!(end
+        .events
+        .iter()
+        .any(|event| event.event_type == "transitionend"));
+    assert!(engine.NextServiceDeadline().is_none());
+}
+
 #[test]
 fn transition_playback_and_window_observe_the_same_document() {
     use script_animation::{AnimationEventKind, ScriptAnimationNotification};
@@ -354,26 +587,7 @@ fn transition_playback_and_window_observe_the_same_document() {
     };
     engine.ApplyMutation(frame(0)).unwrap();
     engine
-        .ApplyMutation(AnimationMutation::ApplyCSSAnimationUpdate(
-            CSSAnimationUpdate {
-                elements: Vec::new(),
-                transitions: vec![ElementCSSTransitionUpdate {
-                    node_id: 7,
-                    listed_properties: None,
-                    properties: vec![CSSTransitionPropertyUpdate {
-                        property: "opacity".into(),
-                        before: "0".into(),
-                        after: "1".into(),
-                        timing: Some(CSSTransitionTiming {
-                            delay: 0.,
-                            duration: 1.,
-                            easing: CSSTimingFunction::Linear,
-                        }),
-                        allow_discrete: false,
-                    }],
-                }],
-            },
-        ))
+        .ApplyMutation(transition_update("opacity", "0", "1", 0.0))
         .unwrap();
     let first = engine.ImageSample();
     finish_rendering(&mut engine, 0., false);

@@ -74,6 +74,56 @@ el.addEventListener('animationend', async () => {
 </script>"""
 
 
+# Querying computed styles still samples the document timeline while cc
+# owns both properties. The two values must describe the same instant.
+TRANSITIONS = """<!doctype html>
+<style>
+body { margin: 0 }
+#target {
+  width: 80px; height: 80px; background: green;
+  transform: translate3d(0px,0px,0px); opacity: 1;
+  transition: transform .6s linear, opacity .6s linear;
+}
+#target.move { transform: translate3d(300px,0px,0px); opacity: .4 }
+</style>
+<div id="target"></div>
+<script>
+const target = document.getElementById('target');
+const events = {transform: [], opacity: []};
+const points = [];
+function sample() {
+  points.push([+getComputedStyle(target).opacity, target.getBoundingClientRect().left]);
+}
+for (const type of ['transitionrun','transitionstart','transitionend','transitioncancel']) {
+  target.addEventListener(type, event => {
+    events[event.propertyName].push([type, event.elapsedTime]);
+    if (event.propertyName === 'transform' && type === 'transitionstart')
+      setTimeout(sample, 250);
+    if (events.transform.length === 3 && events.opacity.length === 3) {
+      sample();
+      fetch('/samples?' + encodeURIComponent(JSON.stringify([points, events])));
+    }
+  });
+}
+setTimeout(() => {
+  sample();
+  target.classList.add('move');
+  sample();
+}, 300);
+</script>"""
+
+
+def check_transitions(rows):
+    points, events = rows
+    assert len(points) == 4, rows
+    assert points[:2] == [[1, 0], [1, 0]] and points[-1] == [.4, 300], rows
+    opacity, left = points[2]
+    assert 0 < left < 300 and abs((1 - opacity) * 500 - left) < .1, rows
+    for sequence in events.values():
+        assert sequence == [["transitionrun", 0], ["transitionstart", 0],
+                            ["transitionend", .6]], rows
+
+
 def check(rows):
     assert len(rows) == 2, rows
     for first, second, checkpoint in rows:
@@ -92,6 +142,9 @@ if __name__ == "__main__":
             rows = samples(browser, PAGE, target)
             print(target or "Chromium", rows)
             check(rows)
+            transitions = samples(browser, TRANSITIONS, target)
+            print(target or "Chromium", transitions)
+            check_transitions(transitions)
         expected = samples(browser, RETARGET)
         actual = samples(browser, RETARGET, host)
         assert expected[0] == 250 and len(set(expected[2:])) == 5, expected

@@ -9,6 +9,7 @@ use foundation::LifecycleInvalidation;
 /// Read-only access to the resident paint artifact and recording services.
 pub trait LayerizeQueries {
     fn HasResidentPaintArtifact(&self) -> bool;
+    fn HasComposited(&self, element: crate::commit::input_types::ElementId) -> bool;
     fn ShouldScrollOnMainThread(&self, element: crate::commit::input_types::ElementId) -> bool;
     fn ConvertPaintArtifactSubsetToRecord(
         &self,
@@ -21,6 +22,9 @@ pub trait LayerizeQueries {
 impl LayerizeQueries for NativeLayerizeEngine {
     fn HasResidentPaintArtifact(&self) -> bool {
         self.Query().HasResidentPaintArtifact()
+    }
+    fn HasComposited(&self, element: crate::commit::input_types::ElementId) -> bool {
+        self.Query().HasComposited(element)
     }
     fn ShouldScrollOnMainThread(&self, element: crate::commit::input_types::ElementId) -> bool {
         self.Query().ShouldScrollOnMainThread(element)

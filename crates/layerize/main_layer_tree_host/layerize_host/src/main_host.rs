@@ -178,6 +178,13 @@ impl IMainLayerTreeHost for MainHost {
             .SetRootLayer(root, &self.paint);
     }
 
+    // cc/trees/property_tree.cc:2972-2979. Get waits for any protected
+    // commit before lending the property trees to this query.
+    fn HasElement(&self, element: ElementId) -> bool {
+        use layerize_commit::cc::layers::layer::MainLayerHostRead;
+        self.main.Get(&self.endpoint).property_trees().HasElement(element)
+    }
+
     fn ShouldScrollOnMainThread(&self, element: ElementId) -> bool {
         use layerize_commit::cc::layers::layer::MainLayerHostRead;
         self.main

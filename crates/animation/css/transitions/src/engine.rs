@@ -222,6 +222,23 @@ struct NewTransition {
     timing: CSSTransitionTiming,
 }
 
+/// Phase changes are independent of event delivery and on-demand reads.
+#[derive(Default)]
+pub struct TransitionSample {
+    pub active: bool,
+    pub in_effect_changed: bool,
+}
+
+impl CSSTransitionObject<'_> {
+    pub fn Phase(&self, now: f64) -> Phase {
+        CalculatePhase(
+            self.playback.LocalTime(now),
+            self.timing.delay,
+            self.timing.duration.max(0.0),
+        )
+    }
+}
+
 // Kept: CSSAnimations transition service, impl in transitions.
 pub trait ICSSTransitionEngine {
     fn for_document(&self) -> Box<dyn ICSSTransitionEngine>;
@@ -243,7 +260,7 @@ pub trait ICSSTransitionEngine {
         script: &mut ScriptAnimationSlot,
         timeline_time: Option<f64>,
         output: &mut AnimationOutput,
-    ) -> bool;
+    ) -> TransitionSample;
     fn Objects(&self) -> Vec<CSSTransitionObject<'_>>;
     fn Find(&self, id: u64) -> Option<CSSTransitionObject<'_>>;
     fn PlaybackMut(&mut self, id: u64) -> Option<CSSPlaybackMut<'_>>;
@@ -589,8 +606,7 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
     /// stays in CSSAnimations::transitions_ until its element's next
     /// transition update finishes it (FinishTransition,
     /// css_animations.cc:3064-3073), so a style change to the value it
-    /// ended at starts nothing. Returns whether a transition still needs
-    /// animation frames.
+    /// ended at starts nothing.
     fn Sample(
         &mut self,
         reason: TimingUpdateReason,
@@ -598,11 +614,8 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
         script: &mut ScriptAnimationSlot,
         timeline_time: Option<f64>,
         output: &mut AnimationOutput,
-    ) -> bool {
-        if self.transitions.is_empty() {
-            return false;
-        }
-        let mut active = false;
+    ) -> TransitionSample {
+        let mut result = TransitionSample::default();
         let mut samples = Vec::new();
         for ((node_id, property), running) in self.transitions.iter_mut() {
             if reason == TimingUpdateReason::ForAnimationFrame {
@@ -621,12 +634,14 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
                 })
                 .unwrap_or_default();
             if reason == TimingUpdateReason::ForAnimationFrame {
+                result.in_effect_changed |=
+                    (phase == Phase::After) != (running.previous_phase == Phase::After);
                 running.OnEventCondition(*node_id, property, phase, local_time, &mut output.events);
                 // A transition script paused holds its value and needs no
                 // frames (DocumentTimeline::ScheduleNextService).
                 let playback = running.Playback();
                 if phase != Phase::After && !playback.paused {
-                    active = true;
+                    result.active = true;
                 }
                 // Animation::UpdateFinishedState for the CSSTransition
                 // (animation.cc:2029-2133): its finished promise and finish
@@ -654,7 +669,7 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
                 .document
                 .push(DocumentMutation::ApplyStyleBatch(samples));
         }
-        active
+        result
     }
 }
 

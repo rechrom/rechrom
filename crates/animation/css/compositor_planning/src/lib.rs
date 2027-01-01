@@ -4,6 +4,9 @@
 mod curves;
 mod engine;
 pub use compositor_animation::compositor_mutation::PropertyAnimationMutation;
-pub use curves::{CompositorAnimationCandidate, CompositorPropertyCurve, CompositorTransformCurve};
+pub use curves::{
+    CompositorAnimationCandidate, CompositorAnimationKey, CompositorPropertyCurve,
+    CompositorTransformCurve,
+};
 pub use engine::*;
 pub use scroll_animation::TimeTicks;

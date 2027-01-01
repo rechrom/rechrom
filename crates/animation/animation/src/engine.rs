@@ -37,13 +37,13 @@ pub trait IAnimationEngine {
     ) -> AnimationOutput;
     fn CompositorCandidates(&self) -> Vec<CompositorAnimationCandidate>;
     fn PlanCompositorAnimationStarts(
-        &self,
+        &mut self,
         bindings: &[CompositorAnimationBinding],
         time_ticks: &dyn Fn(Instant) -> TimeTicks,
     ) -> Vec<CompositorAnimationStart>;
     fn DidStartAnimationOnCompositor(
         &mut self,
-        key: CSSAnimationKey,
+        key: CompositorAnimationKey,
         property: CompositorTargetProperty,
         installation: CompositorAnimationInstallation,
     );
@@ -350,17 +350,17 @@ impl IAnimationEngine for AnimationEngine {
         })
     }
     fn PlanCompositorAnimationStarts(
-        &self,
+        &mut self,
         bindings: &[CompositorAnimationBinding],
         time_ticks: &dyn Fn(Instant) -> TimeTicks,
     ) -> Vec<CompositorAnimationStart> {
-        self.css().map_or_else(Vec::new, |css| {
-            css.PlanCompositorAnimationStarts(self.timeline.Time(), bindings, time_ticks)
+        self.css_update().map_or_else(Vec::new, |(css, context)| {
+            css.PlanCompositorAnimationStarts(context.timeline.Time(), bindings, time_ticks)
         })
     }
     fn DidStartAnimationOnCompositor(
         &mut self,
-        key: CSSAnimationKey,
+        key: CompositorAnimationKey,
         property: CompositorTargetProperty,
         installation: CompositorAnimationInstallation,
     ) {

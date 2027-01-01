@@ -347,6 +347,13 @@ impl RetainedObjects<'_> {
             .find(|effect| effect.effect_id == id)
         {
             effect.compositor_generation = effect.compositor_generation.wrapping_add(1).max(1);
+        } else if let Some((_, snapshot)) = self
+            .engine
+            .transition_snapshots
+            .iter_mut()
+            .find(|(key, _)| key.effect_id == id)
+        {
+            snapshot.generation = snapshot.generation.wrapping_add(1).max(1);
         }
     }
 }

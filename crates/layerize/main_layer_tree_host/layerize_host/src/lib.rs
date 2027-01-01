@@ -71,6 +71,7 @@ pub trait IMainLayerTreeHost {
     /// Wait for any protected commit before consulting the main tree.
     fn HasRootLayer(&self) -> bool;
     fn SetRootLayer(&mut self, root: Option<LayerRef>);
+    fn HasElement(&self, element: ElementId) -> bool;
     fn ShouldScrollOnMainThread(&self, element: ElementId) -> bool;
     fn CreateSurfaceForeignLayer(
         &mut self,

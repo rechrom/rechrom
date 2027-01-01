@@ -66,7 +66,10 @@ pub trait LayerTreeViewDelegate {
         target: FrameTarget<'_>,
         profile: Option<(std::time::Instant, std::time::Instant)>,
     ) -> io::Result<RenderUpdate>;
-    fn DidUpdatePaintArtifact(&self, records: Option<Arc<canvas::CanvasChildRecordPublication>>);
+    fn DidUpdatePaintArtifact(
+        &self,
+        records: Option<Arc<canvas::CanvasChildRecordPublication>>,
+    ) -> io::Result<()>;
     fn SubmitVideoFrame(
         &self,
         node: u64,
