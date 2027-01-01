@@ -11,6 +11,29 @@ pub trait PlatformFont: Send + Sync {
     fn family(&self) -> &str;
     fn glyph(&self, scalar: u32) -> u16;
 
+    /// Contextual spacing also depends on neighbouring glyphs resolved
+    /// by the host's own fallback. Query their ink without claiming cmap
+    /// coverage or assigning a glyph ID in this face.
+    fn fallback_glyph_metrics(
+        &self,
+        _size: f32,
+        _synthetic_bold: bool,
+        _scalar: u32,
+    ) -> Option<crate::embedder::FontBackendGlyphMetrics> {
+        None
+    }
+
+    /// Horizontal advance deltas for the OpenType halt feature, in strike
+    /// pixels. The caller provides zeroes for unsupported alternates.
+    fn horizontal_alternate_spacing(
+        &self,
+        _size: f32,
+        _synthetic_bold: bool,
+        _scalars: &[u32],
+        _changes: &mut [f32],
+    ) {
+    }
+
     /// Some opaque typefaces do their own fallback. In that case a single
     /// run can use additional faces not exposed as individual SimpleFontData.
     /// Return their alphabetic line metrics (including leading) at strike size.

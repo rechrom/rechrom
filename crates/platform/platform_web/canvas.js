@@ -37,7 +37,10 @@ function fontLineHeight(canvas, { font, lang, result }) {
 // to shape the run. Canvas TextMetrics only exposes its primary font
 // (html/canvas/text_metrics.cc:101,130-139). Ask the host's line layout for
 // the alphabetic baseline of each distinct character at this strike.
-function usedFontHeights(canvas, { font, lang, scalars, result }) {
+// The same isolated strike measures OpenType alternate half widths for
+// system fonts. Keep that comparison independent of line height.
+function measureFontGlyphs(canvas, { type, font, lang, scalars, result }) {
+  const alternate = type === 'alternateSpacing';
   let host;
   try {
     const doc = canvas.ownerDocument;
@@ -61,6 +64,14 @@ function usedFontHeights(canvas, { font, lang, scalars, result }) {
       const sample = baseline.cloneNode();
       sample.textContent = String.fromCodePoint(code);
       group.append(sample);
+      if (alternate) {
+        // Isolate each glyph from contextual spacing. Compare the exact
+        // same face with and without halt, including host fallback.
+        sample.style.textSpacingTrim = 'space-all';
+        const half = sample.cloneNode(true);
+        half.style.fontFeatureSettings = '"halt" 1';
+        group.append(half);
+      }
     }
     shadow.append(group);
     doc.body.append(host);
@@ -69,8 +80,13 @@ function usedFontHeights(canvas, { font, lang, scalars, result }) {
     let i = 0;
     for (let sample = baseline.nextSibling; sample; sample = sample.nextSibling) {
       const rect = sample.getBoundingClientRect();
-      values[i++] = y - rect.top;
-      values[i++] = rect.bottom - y;
+      if (alternate) {
+        sample = sample.nextSibling;
+        values[i++] = sample.getBoundingClientRect().width - rect.width;
+      } else {
+        values[i++] = y - rect.top;
+        values[i++] = rect.bottom - y;
+      }
     }
   } catch {
     // The normal primary metrics remain valid if the host cannot lay out text.
@@ -545,7 +561,8 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
           return;
         case 'audioFile': decodeAudioFile(m.port); return;
         case 'fontLineHeight': fontLineHeight(canvas, m); return;
-        case 'usedFontHeights': usedFontHeights(canvas, m); return;
+        case 'alternateSpacing':
+        case 'usedFontHeights': measureFontGlyphs(canvas, m); return;
         case 'images': case 'video': case 'audio': connectCodec(m.type, m.port); return;
         case 'error': workerFailed(m.phase, m.message, m.stack); return;
       }

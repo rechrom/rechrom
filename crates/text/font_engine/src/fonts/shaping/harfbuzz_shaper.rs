@@ -8,6 +8,7 @@ use foundation::{IsLtr, MakeGarbageCollected, String, TextDirection};
 
 use super::font_features::{FontFeatureRange, FontFeatureTag};
 use super::glyph_data::{GlyphOffset, HarfBuzzRunGlyphData, SafeToBreak};
+use super::han_kerning::{HanKerning, Options as HanOptions};
 use super::run_segmenter::RunSegmenter;
 use super::run_segmenter_types::RunSegmenterRange;
 use super::shape_options::ShapeOptions;
@@ -581,7 +582,8 @@ impl HarfBuzzShaper {
         canvas_rotation: CanvasRotationInVertical,
         language: &str,
         script: Option<&str>,
-        font_features: &[FontFeatureRange],
+        mut font_features: Vec<FontFeatureRange>,
+        options: ShapeOptions,
         result: *mut ShapeResult,
     ) {
         // FontEngine.FallbackChain: the requested family list walked for this
@@ -592,6 +594,16 @@ impl HarfBuzzShaper {
         let mut traced_candidates = 0usize;
         let mut traced_missing = 0usize;
         let mut traced_commits = 0usize;
+        // harfbuzz_shaper.cc:895,1017-1058. Keep the segment's context
+        // across fallback, but scope alternate spacing to one shape call.
+        let description = font.GetFontDescription();
+        let mut han = HanKerning::new(
+            units,
+            range_start,
+            range_end,
+            description.GetTextSpacingTrim(),
+        );
+        let base_features = font_features.len();
         let iterator = font.CreateFontFallbackIterator(priority);
         let mode = VariationSelectorMode::FromVariant(font.GetFontDescription().VariantEmoji());
         let mut work = vec![(iterator, vec![(range_start, range_end)], mode, false)];
@@ -633,7 +645,25 @@ impl HarfBuzzShaper {
                 let last = !iterator.HasNext();
                 let mut next_pending = Vec::new();
                 for (start, end) in pending {
-                    let buffer = self.ShapeBuffer(
+                    let computed = if han.MayApply() {
+                        han.AppendFontFeatures(
+                            units,
+                            start,
+                            end,
+                            data,
+                            description.LocaleOrDefault(),
+                            HanOptions {
+                                is_horizontal: (hb_direction & !1) != HB_DIRECTION_TTB,
+                                is_line_start: options.is_line_start && start == range_start,
+                                apply_start: options.han_kerning_start && start == range_start,
+                                apply_end: options.han_kerning_end && end == range_end,
+                            },
+                            &mut font_features,
+                        )
+                    } else {
+                        false
+                    };
+                    let mut buffer = self.ShapeBuffer(
                         data,
                         units,
                         hb_direction,
@@ -641,9 +671,19 @@ impl HarfBuzzShaper {
                         end,
                         language,
                         script,
-                        font_features,
+                        &font_features,
                         mode,
                     );
+                    if computed {
+                        han.ApplyToBuffer(
+                            data,
+                            units,
+                            &font_features[base_features..],
+                            &mut buffer,
+                        );
+                        han.ClearUnsafeToBreakBefore();
+                        font_features.truncate(base_features);
+                    }
                     if buffer.glyphs.is_empty() {
                         traced_commits += 1;
                         self.Commit(
@@ -662,6 +702,9 @@ impl HarfBuzzShaper {
                         clusters.iter().any(|cluster| cluster.unmatched_variation);
                     let terminal =
                         last && (!saw_unmatched_variation || mode == VariationSelectorMode::Ignore);
+                    if computed && !terminal && clusters.iter().any(|cluster| cluster.missing) {
+                        han.PrepareFallback(units);
+                    }
                     if last && clusters.iter().any(|cluster| cluster.missing) {
                         let text = &units[start as usize..end as usize];
                         let scalars = CollectFallbackHints(text, &[(0, text.len() as u32)], true);
@@ -764,6 +807,7 @@ impl HarfBuzzShaper {
         start: u32,
         end: u32,
         segment: &RunSegmenterRange,
+        options: ShapeOptions,
     ) -> *mut ShapeResult {
         assert!(!font.is_null());
         assert!(start <= end);
@@ -807,7 +851,8 @@ impl HarfBuzzShaper {
             canvas_rotation,
             &language,
             script,
-            &font_features,
+            font_features,
+            options,
             result,
         );
         let runs = unsafe { &*result }.RunsOrParts().len();
@@ -879,7 +924,7 @@ impl HarfBuzzShaper {
         start: u32,
         end: u32,
         ranges: &[RunSegmenterRange],
-        _options: ShapeOptions,
+        options: ShapeOptions,
     ) -> *mut ShapeResult {
         assert!(!font.is_null());
         self.CheckTextEnd(start, end);
@@ -893,7 +938,18 @@ impl HarfBuzzShaper {
             let mut range = source_range;
             range.start = range_start;
             range.end = range_end;
-            let part = self.ShapeRange(font, direction, range_start, range_end, &range);
+            let part = self.ShapeRange(
+                font,
+                direction,
+                range_start,
+                range_end,
+                &range,
+                ShapeOptions {
+                    is_line_start: options.is_line_start && range_start == start,
+                    han_kerning_start: options.han_kerning_start && range_start == start,
+                    han_kerning_end: options.han_kerning_end && range_end == end,
+                },
+            );
             unsafe { &*part }.CopyRange(range_start, range_end, unsafe { &mut *result });
         }
         result
@@ -908,9 +964,9 @@ impl HarfBuzzShaper {
         start: u32,
         end: u32,
         range: RunSegmenterRange,
-        _options: ShapeOptions,
+        options: ShapeOptions,
     ) -> *mut ShapeResult {
-        self.ShapeRange(font, direction, start, end, &range)
+        self.ShapeRange(font, direction, start, end, &range, options)
     }
 
     // cpp: font_engine/fonts/shaping/harfbuzz_shaper.cc:287-328
@@ -931,7 +987,9 @@ impl HarfBuzzShaper {
             platform: data.PlatformData(),
             text: units,
             range: 0..units.len() as u32,
-            use_parent: true,
+            // Opaque platform faces have no parent cmap. Their strike
+            // supplies both glyph identities and advances for HanKerningData.
+            use_parent: data.PlatformData().RawFont().Source().platform_font().is_none(),
             direction: if is_horizontal {
                 if IsLtr(direction) {
                     ShapingDirection::kLtr
@@ -948,7 +1006,7 @@ impl HarfBuzzShaper {
             {
                 Some("Hani")
             } else {
-                None
+                ScriptShortName(script)
             },
             features: &[],
         }.Shape();

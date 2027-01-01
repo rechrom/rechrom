@@ -1,18 +1,19 @@
-// C++: font_engine/fonts/shaping/han_kerning.h and han_kerning_font_data.cc.
-// The supplied .cc defines FontData construction and GetCharType, but not
-// HanKerning's AppendFontFeatures, PrepareFallback, or ApplyKerning methods.
+// Blink platform/fonts/shaping/han_kerning.h and han_kerning.cc.
 #![allow(non_snake_case, dead_code)]
 
-use super::harfbuzz_shaper::{GlyphData, GlyphDataList, HarfBuzzShaper};
+use super::font_features::FontFeatureRange;
+use super::harfbuzz_face::SkiaScalarToHarfBuzzPosition;
+use super::harfbuzz_shaper::{GlyphData, HarfBuzzShaper};
+use super::text_spacing_trim::TextSpacingTrim;
+use crate::engine::components::Utf16Run;
 use crate::fonts::glyph::Glyph;
 use crate::fonts::simple_font_data::SimpleFontData;
-use text_break::character::Character;
 use crate::text::implementation::opentype_layout;
-use text_break::layout_locale::LayoutLocale;
-use gfx::RectF;
 use foundation::{HanKerningCharType as CharType, String, TextDirection};
+use gfx::{PointF, RectF, SizeF};
+use text_break::character::Character;
+use text_break::layout_locale::LayoutLocale;
 
-const USCRIPT_HAN: i32 = 17;
 // cpp: font_engine/fonts/shaping/han_kerning.h:50-55
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
@@ -42,16 +43,13 @@ enum Priority {
 
 pub struct HanKerning {
     may_apply_: bool,
-    is_start_prev_used_: bool,
-    is_end_next_used_: bool,
     segment_start_: u32,
     segment_end_: u32,
     last_start_: u32,
     last_end_: u32,
-    last_font_data_: *const FontData,
+    last_font_data_: Option<FontData>,
     char_types_: Vec<CharType>,
     unsafe_to_break_before_: Vec<u32>,
-    changed_indexes_: Vec<u32>,
 }
 
 impl HanKerning {
@@ -82,10 +80,213 @@ impl HanKerning {
             )
     }
 
-    // The constructor and inline MayApply/DidShapeSegment bodies at
-    // han_kerning.h:57-65,152-162 remain blocked: StringView lacks Is8Bit,
-    // FontDescription lacks GetTextSpacingTrim, and ApplyKerning has no source
-    // definition. Declarations at :75-85 and :128-137 also lack definitions.
+    // han_kerning.h:57-65,152-157. One instance per shaping segment, shared
+    // by the retries for missing clusters.
+    pub(super) fn new(text: &[u16], start: u32, end: u32, trim: TextSpacingTrim) -> Self {
+        Self {
+            may_apply_: trim != TextSpacingTrim::kSpaceAll
+                && Self::MayApplyTo(&text[start as usize..end as usize]),
+            segment_start_: start,
+            segment_end_: end,
+            char_types_: Vec::new(),
+            unsafe_to_break_before_: Vec::new(),
+            last_font_data_: None,
+            last_start_: 0,
+            last_end_: 0,
+        }
+    }
+
+    fn MayApplyTo(text: &[u16]) -> bool {
+        text.iter()
+            .any(|&ch| Character::MaybeHanKerningOpenOrCloseFast(i32::from(ch)))
+    }
+
+    // han_kerning.cc:145-219. Only neighbours outside this retry prefer the
+    // preceding face's classification. TextSpacingTrimFallback2 is test-only.
+    fn CharTypeAt(
+        &mut self,
+        text: &[u16],
+        i: u32,
+        data: &FontData,
+        priority: Priority,
+    ) -> CharType {
+        let index = i as usize;
+        let Some(cached) = self.char_types_.get_mut(index) else {
+            return Self::GetCharType(text[index], data);
+        };
+        if priority == Priority::kText || *cached == CharType::kInvalid {
+            *cached = Self::GetCharType(text[index], data);
+        }
+        *cached
+    }
+
+    // han_kerning.cc:22-41,221-337. Use contextual spacing inside a run
+    // when supported. Otherwise request alternate spacing at each affected
+    // cluster. Never enable both features over the same internal pair.
+    pub(super) fn AppendFontFeatures(
+        &mut self,
+        text: &[u16],
+        start: u32,
+        end: u32,
+        font: &SimpleFontData,
+        locale: &LayoutLocale,
+        options: Options,
+        features: &mut Vec<FontFeatureRange>,
+    ) -> bool {
+        if (start != self.segment_start_ || end != self.segment_end_)
+            && !Self::MayApplyTo(&text[start as usize..end as usize])
+        {
+            return false;
+        }
+        let data = font.HanKerningData(locale, options.is_horizontal);
+        if !data.has_alternate_spacing
+            || features.iter().any(|f| {
+                f.value != 0
+                    && matches!(
+                        &f.tag.to_be_bytes(),
+                        b"halt"
+                            | b"hwid"
+                            | b"palt"
+                            | b"pwid"
+                            | b"qwid"
+                            | b"twid"
+                            | b"valt"
+                            | b"vhal"
+                            | b"vpal"
+                    )
+            })
+        {
+            return false;
+        }
+        self.last_start_ = start;
+        self.last_end_ = end;
+        let tag = u32::from_be_bytes(if options.is_horizontal {
+            *b"halt"
+        } else {
+            *b"vhal"
+        });
+        let mut alternate = |index| {
+            features.push(FontFeatureRange {
+                tag,
+                value: 1,
+                start: index,
+                end: index + 1,
+            });
+        };
+        let mut last = self.CharTypeAt(text, start, &data, Priority::kText);
+        if options.apply_start {
+            alternate(start);
+            self.unsafe_to_break_before_.push(start);
+        } else if start != 0 && !options.is_line_start {
+            self.last_start_ -= 1;
+            let prev = self.CharTypeAt(text, start - 1, &data, Priority::kCache);
+            if Self::ShouldKern(last, prev) {
+                alternate(start);
+                self.unsafe_to_break_before_.push(start);
+            }
+        }
+        if data.has_contextual_spacing {
+            if end - 1 > start && !options.apply_end && (end as usize) < text.len() {
+                last = Self::GetCharType(text[end as usize - 1], &data);
+            }
+        } else {
+            for i in start + 1..end {
+                let kind = self.CharTypeAt(text, i, &data, Priority::kText);
+                if Self::ShouldKernLast(kind, last) {
+                    alternate(i - 1);
+                    self.unsafe_to_break_before_.push(i);
+                } else if Self::ShouldKern(kind, last) {
+                    alternate(i);
+                    self.unsafe_to_break_before_.push(i);
+                }
+                last = kind;
+            }
+        }
+        if options.apply_end {
+            alternate(end - 1);
+        } else if (end as usize) < text.len() {
+            self.last_end_ += 1;
+            let next = self.CharTypeAt(text, end, &data, Priority::kCache);
+            if Self::ShouldKernLast(next, last) {
+                alternate(end - 1);
+            }
+        }
+        self.last_font_data_ = Some(data);
+        true
+    }
+
+    // han_kerning.cc:339-360. Seed the neighbour cache only on fallback.
+    pub(super) fn PrepareFallback(&mut self, text: &[u16]) {
+        let Some(data) = self.last_font_data_.as_ref() else {
+            return;
+        };
+        if self.char_types_.is_empty() {
+            self.char_types_.resize(text.len(), CharType::kInvalid);
+        }
+        for i in self.last_start_ as usize..self.last_end_ as usize {
+            if self.char_types_[i] == CharType::kInvalid {
+                self.char_types_[i] = Self::GetCharType(text[i], data);
+            }
+        }
+    }
+
+    // The normal OpenType shaper has already applied halt/vhal. For an
+    // opaque horizontal face there is no GPOS table. Ask the platform for
+    // the actual halt advance changes at the selected indices. Opening
+    // punctuation removes space on the left, closing punctuation on the
+    // right (han_kerning.cc:364-395).
+    pub(super) fn ApplyToBuffer(
+        &self,
+        font: &SimpleFontData,
+        text: &[u16],
+        features: &[FontFeatureRange],
+        buffer: &mut Utf16Run,
+    ) {
+        if !self.unsafe_to_break_before_.is_empty() {
+            for glyph in &mut buffer.glyphs {
+                if self
+                    .unsafe_to_break_before_
+                    .binary_search(&glyph.cluster)
+                    .is_ok()
+                {
+                    glyph.unsafe_to_break = true;
+                }
+            }
+        }
+        if features.is_empty() || features[0].tag != u32::from_be_bytes(*b"halt") {
+            return;
+        }
+        let platform = font.PlatformData();
+        let Some(face) = platform.RawFont().Source().platform_font() else {
+            return;
+        };
+        let scalars: Vec<u32> = features
+            .iter()
+            .map(|f| u32::from(text[f.start as usize]))
+            .collect();
+        let mut changes = vec![0.; scalars.len()];
+        let scale = platform.DeviceScaleFactor();
+        face.horizontal_alternate_spacing(
+            platform.size() * scale,
+            platform.SyntheticBold(),
+            &scalars,
+            &mut changes,
+        );
+        let data = self.last_font_data_.as_ref().unwrap();
+        for glyph in &mut buffer.glyphs {
+            if glyph.id == 0 {
+                continue;
+            }
+            let Ok(i) = features.binary_search_by_key(&glyph.cluster, |f| f.start) else {
+                continue;
+            };
+            let change = SkiaScalarToHarfBuzzPosition(changes[i] / scale);
+            glyph.x_advance = glyph.x_advance.saturating_add(change);
+            if Self::GetCharType(scalars[i] as u16, data) == CharType::kOpen {
+                glyph.x_offset = glyph.x_offset.saturating_add(change);
+            }
+        }
+    }
 }
 
 // Rust cannot nest a struct in an impl. This module's FontData corresponds to
@@ -116,7 +317,9 @@ impl Default for FontData {
 
 // cpp: font_engine/fonts/shaping/han_kerning_font_data.cc:20-40
 fn HasOpenTypeFeature(font: &SimpleFontData, tag: u32) -> bool {
-    font.PlatformData().RawFont().Table(b"GPOS")
+    font.PlatformData()
+        .RawFont()
+        .Table(b"GPOS")
         .is_some_and(|gpos| opentype_layout::FeatureTags(gpos).contains(&tag))
 }
 // cpp: font_engine/fonts/shaping/han_kerning_font_data.cc:42-44
@@ -154,60 +357,21 @@ fn CharTypeFromSingleBounds(half_em: f32, bounds: &RectF, is_horizontal: bool) -
     CharType::kOther
 }
 
-// cpp: font_engine/fonts/shaping/han_kerning_font_data.cc:67-77
-fn CharTypeAtIndex(
-    glyphs: &GlyphDataList,
-    bounds: &[RectF],
-    index: usize,
-    is_horizontal: bool,
-) -> CharType {
-    let glyph = &glyphs[index];
-    if glyph.glyph == 0 {
+// han_kerning.cc:79-139. Missing glyphs do not vote. All available
+// glyphs in a class must have the same advance and ink placement.
+fn CharTypeFromBounds(metrics: &[Option<(f32, RectF)>], horizontal: bool) -> CharType {
+    let mut found = metrics.iter().flatten();
+    let Some((advance, bounds)) = found.next() else {
         return CharType::kOther;
+    };
+    let first = CharTypeFromSingleBounds(advance / 2., bounds, horizontal);
+    if found.all(|(width, ink)| {
+        width == advance && CharTypeFromSingleBounds(advance / 2., ink, horizontal) == first
+    }) {
+        first
+    } else {
+        CharType::kOther
     }
-    CharTypeFromSingleBounds(
-        Advance(glyph, is_horizontal) / 2.0,
-        &bounds[index],
-        is_horizontal,
-    )
-}
-
-// cpp: font_engine/fonts/shaping/han_kerning_font_data.cc:79-111
-fn CharTypeFromBounds(
-    glyphs: &GlyphDataList,
-    bounds: &[RectF],
-    start: usize,
-    count: usize,
-    is_horizontal: bool,
-) -> CharType {
-    let mut first_advance = 0.0;
-    let mut half_first_advance = 0.0;
-    let mut first_type = CharType::kOther;
-    let mut i = start;
-    while i < start + count {
-        if glyphs[i].glyph != 0 {
-            first_advance = Advance(&glyphs[i], is_horizontal);
-            half_first_advance = first_advance / 2.0;
-            first_type = CharTypeFromSingleBounds(half_first_advance, &bounds[i], is_horizontal);
-            break;
-        }
-        i += 1;
-    }
-    if i == start + count {
-        return CharType::kOther;
-    }
-    i += 1;
-    while i < start + count {
-        if glyphs[i].glyph != 0
-            && (Advance(&glyphs[i], is_horizontal) != first_advance
-                || CharTypeFromSingleBounds(half_first_advance, &bounds[i], is_horizontal)
-                    != first_type)
-        {
-            return CharType::kOther;
-        }
-        i += 1;
-    }
-    first_type
 }
 
 // cpp: font_engine/fonts/shaping/han_kerning_font_data.cc:115-141
@@ -251,7 +415,16 @@ impl FontData {
         } else {
             u32::from_be_bytes(*b"vhal")
         };
-        data.has_alternate_spacing = HasOpenTypeFeature(font, alternate_tag);
+        // A platform face with no file can resolve horizontal alternates
+        // directly. Actual coverage is determined per requested glyph.
+        data.has_alternate_spacing = HasOpenTypeFeature(font, alternate_tag)
+            || (is_horizontal
+                && font
+                    .PlatformData()
+                    .RawFont()
+                    .Source()
+                    .platform_font()
+                    .is_some());
         if !data.has_alternate_spacing {
             return data;
         }
@@ -276,7 +449,7 @@ impl FontData {
         shaper.GetGlyphData(
             font,
             locale,
-            USCRIPT_HAN,
+            locale.GetScriptForHanRaw(),
             is_horizontal,
             TextDirection::kLtr,
             &mut glyph_data,
@@ -298,18 +471,39 @@ impl FontData {
         }
         let mut bounds = Vec::new();
         font.BoundsForGlyphs(&glyphs, &mut bounds);
-        for (bound, item) in bounds.iter_mut().zip(&glyph_data) {
-            bound.Offset(item.offset.x(), item.offset.y());
-        }
-
-        data.type_for_dot = CharTypeFromBounds(&glyph_data, &bounds, 0, DOT_COUNT, is_horizontal);
-        data.type_for_colon = CharTypeAtIndex(&glyph_data, &bounds, COLON_INDEX, is_horizontal);
+        let platform = font.PlatformData();
+        let metrics: [Option<(f32, RectF)>; 10] = std::array::from_fn(|i| {
+            let item = &glyph_data[i];
+            if item.glyph != 0 {
+                let mut bound = bounds[i];
+                bound.Offset(item.offset.x(), item.offset.y());
+                return Some((Advance(item, is_horizontal), bound));
+            }
+            // A platform strike can resolve this neighbour internally even
+            // when the particular family has no nominal glyph. Keep this
+            // classification separate from the glyph fallback queue.
+            let face = platform.RawFont().Source().platform_font()?;
+            let scale = platform.DeviceScaleFactor();
+            let m = face.fallback_glyph_metrics(
+                platform.size() * scale,
+                platform.SyntheticBold(),
+                u32::from(characters[i]),
+            )?;
+            let ink = RectF::new(
+                PointF::new(m.x / scale, m.y / scale),
+                SizeF::new(m.width / scale, m.height / scale),
+            );
+            Some((m.advance / scale, ink))
+        });
+        data.type_for_dot = CharTypeFromBounds(&metrics[..DOT_COUNT], is_horizontal);
+        data.type_for_colon =
+            CharTypeFromBounds(&metrics[COLON_INDEX..=COLON_INDEX], is_horizontal);
         data.type_for_semicolon =
-            CharTypeAtIndex(&glyph_data, &bounds, SEMICOLON_INDEX, is_horizontal);
+            CharTypeFromBounds(&metrics[SEMICOLON_INDEX..=SEMICOLON_INDEX], is_horizontal);
         data.is_quote_fullwidth =
-            CharTypeFromBounds(&glyph_data, &bounds, QUOTE_INDEX, 2, is_horizontal)
+            CharTypeFromBounds(&metrics[QUOTE_INDEX..QUOTE_INDEX + 2], is_horizontal)
                 == CharType::kOpen
-                && CharTypeFromBounds(&glyph_data, &bounds, QUOTE_INDEX + 2, 2, is_horizontal)
+                && CharTypeFromBounds(&metrics[QUOTE_INDEX + 2..], is_horizontal)
                     == CharType::kClose;
         data
     }

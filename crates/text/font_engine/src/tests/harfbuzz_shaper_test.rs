@@ -289,3 +289,33 @@ fn OffsetForPositionInsideGlyphs() {
     assert_eq!(result.OffsetForPosition(2.5 * a), 2);
     assert_eq!(result.OffsetForPosition(3.5 * a), 3);
 }
+
+// Blink han_kerning.cc:326-337 emits one-character feature ranges.
+// Use the bundled face's liga to exercise that boundary without system fonts.
+#[test]
+fn SingleClusterFeatureKeepsItsExclusiveEnd() {
+    use crate::engine::components::{FontFeatureRange, FontRun, TextDirection};
+    let _heap = LayoutHeapScope::new();
+    let face = unsafe { &*Roboto() };
+    let units: Vec<u16> = "fifi".encode_utf16().collect();
+    let features = [FontFeatureRange {
+        tag: u32::from_be_bytes(*b"liga"),
+        value: 0,
+        start: 0,
+        end: 1,
+    }];
+    let run = FontRun {
+        platform: face.PlatformData(),
+        text: &units,
+        range: 0..4,
+        direction: TextDirection::kLtr,
+        language: Some("en"),
+        script: Some("Latn"),
+        features: &features,
+        use_parent: false,
+    }
+    .Shape();
+    assert_eq!(run.glyphs.len(), 3);
+    assert_eq!(run.glyphs[2].cluster, 2);
+    assert_eq!(run.glyphs[2].id, u32::from(kRobotoFiGlyph));
+}
