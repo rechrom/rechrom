@@ -952,8 +952,14 @@ internal.
   a line and finalizes fragmented descendants before the next spanner.
   For positioned content beyond the last column, the installed multicol
   engine prepares the next column and lends its layout inputs to the
-  positioning pass. Only extra pages and repeated roots require the
-  optional `IFragmentationEngine`.
+  positioning pass. The optional `LayoutOptions.paged` owns Measure,
+  Layout and extra page creation through one `IPagedLayoutEngine`.
+  There is no built-in print root. Table sections can repeat in columns
+  without one. Both Table and positioning borrow the document's
+  `LayoutOptions.repeater` through BlockNode. The default service in
+  `fragment_repeater` uses ordinary layout for the first occurrence,
+  then owns repeated copies and their break tokens. An omitted service
+  rejects repetition only when requested.
   `LayoutOptions.out_of_flow` accepts an optional positioning service.
   `inline_layout` bundles the default in `out_of_flow`. The container
   lends its instance to `BoxFragmentBuilder` after final sizing and

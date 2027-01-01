@@ -336,6 +336,9 @@ old `layoutng_*` source-package names at the repository boundary.
 - [Multicol](multicol/multicol_layout/src/lib.rs) sizes and balances columns
   and rechecks spanner eligibility. Its [column algorithm](multicol/column_content/src/lib.rs)
   measures anonymous content and produces each column fragment.
+- [Fragment repetition](fragment_repeater/src/lib.rs) copies repeated roots
+  and finalizes their descendants and continuation tokens for Table and
+  positioning. It can operate in a column without a paged root.
 - [Out-of-flow positioning](out_of_flow/src/lib.rs) places absolute and
   fixed descendants on the current fragment builder.
 - [Float placement](floats/float_placement/src/lib.rs) positions floating
@@ -1087,7 +1090,8 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `algorithms.replaced` | `IReplacedLayoutEngine` | Replaced layout, measurement and natural dimensions |
 | `algorithms.mathml`, `objects.mathml` | `IMathMLLayoutEngine` | MathML blocks, intrinsic widths, layout and math metrics |
 | `algorithms.grid_lanes`, `objects.grid_lanes` | `IGridLanesLayoutEngine` | Grid Lanes blocks, intrinsic widths, layout and recursive subgrid operations |
-| `algorithms.fragmentation` | `IFragmentationEngine` | Optional repeated roots and extra pages |
+| `algorithms.repeater` | `IFragmentRepeaterEngine` | Repeated table sections and fixed-position roots |
+| `algorithms.paged` | `IPagedLayoutEngine` | Host-provided root layout, measurement and extra pages |
 | `objects.forms` | `IFormLayoutEngine` | Text control construction, editor operations and intrinsic control sizes |
 | `objects.list` | `IListLayoutEngine` | List objects, markers and ordinals |
 | `objects.svg` | `ISvgLayoutEngine` | Construct SVG objects, lay out SVG roots and text, lend geometry and resolve resources |
@@ -1419,14 +1423,33 @@ built for in-flow content. The positioning pass calls
 `IMulticolLayoutEngine::CreateEmptyColumn` on the same instance. The
 engine derives the next column's size and break token from its predecessor
 and lends `BlockLayoutParams` to the supplied callback. The callback
-finishes that column synchronously. Only extra pages and repeated roots
-use `IFragmentationEngine`. See [positioned column continuations](../../docs/logs/architecture/layout-column-continuation.md).
+finishes that column synchronously. See [positioned column continuations](../../docs/logs/architecture/layout-column-continuation.md).
 
 Manual hosts call `layout::registry::RegisterMulticol(&mut registry, engine)`.
 Omitting both slots permits ordinary blocks. A multicol container then
 reports `UnsupportedLayout`. Installing a single slot or unrelated
 instances fails at engine construction. See the
 [execution and size checks](../../docs/logs/architecture/layout-multicol.md).
+
+### Repeated fragments and paged layout
+
+`LayoutOptions.repeater` selects the document's fragment repetition service.
+Table decides which header or footer qualifies and when it has reached the
+last section. A positioning pass may finish a repeated root separately.
+The selected service calls `RepeatableRootParams::LayoutOriginal` to reuse
+the node's layout algorithm for the first occurrence. Its `ShouldRepeat`
+query reports whether another occurrence may follow. The service copies
+the original for subsequent occurrences, then clones the subtrees and
+updates fragment sequences once the count is known.
+Omitting the service leaves ordinary tables available. Repetition then
+reports `UnsupportedLayout`.
+
+`LayoutOptions.paged` defaults to `None`. One host-supplied
+`IPagedLayoutEngine` owns `Measure`, `Layout` and `EmptyPage`. An extra page
+requested during positioning must belong to that root algorithm. A host
+migrating from `algorithms.fragmentation` should register its repeater in
+`algorithms.repeater` and move `EmptyPage` to its `algorithms.paged`
+implementation. See [fragment repetition](../../docs/logs/architecture/layout-fragment-repetition.md).
 
 ### Absolute and fixed positioning
 

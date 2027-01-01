@@ -31,6 +31,7 @@ use layout_base::internal::layout_algorithm::LayoutAlgorithmParams;
 use layout_base::internal::layout_box::LayoutBox;
 
 use layout_base::internal::layout_object::{ImplicitAnchorElement, LayoutObject, LayoutObjectForNode};
+use layout_base::internal::layout_algorithm_set::EmptyPageParams;
 use layout_base::internal::layout_pass_scope::LayoutPassScope;
 use layout_base::internal::length_utils::{
     AddScrollbarFreeze, CalculateInitialFragmentGeometry, ColumnInlineProgression, ComputeBorders,
@@ -2211,15 +2212,14 @@ impl OutOfFlowLayoutPart {
             let new_fragmentainer = if node.IsPaginatedRoot() {
                 let mut needs_total_page_count = false;
                 let page = LayoutPassScope::WithAlgorithms(|set| {
-                    set.RequireFragmentation().EmptyPage(
-                        &node,
-                        container.GetConstraintSpace(),
-                        index
+                    set.RequirePaged().EmptyPage(EmptyPageParams {
+                        container,
+                        index: index
                             .try_into()
                             .expect("fragmentainer index exceeds 32 bits"),
                         previous,
-                        &mut needs_total_page_count,
-                    )
+                        needs_total: &mut needs_total_page_count,
+                    })
                 });
                 self.needs_total_page_count_ |= needs_total_page_count;
                 self.additional_pages_were_added_ = true;

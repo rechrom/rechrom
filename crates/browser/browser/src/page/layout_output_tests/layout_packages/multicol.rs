@@ -76,7 +76,7 @@ fn multicol_page(context: &crate::BrowserContext, engine: Arc<dyn IMulticolLayou
         multicol: Some(engine),
         ..Default::default()
     });
-    assert!(registry.algorithms.fragmentation.is_none());
+    assert!(registry.algorithms.paged.is_none());
     let mut rendering = styled_engines();
     rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
     Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()

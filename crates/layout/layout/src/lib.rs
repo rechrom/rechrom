@@ -69,11 +69,11 @@ pub mod registry {
         layout_algorithm::LayoutAlgorithmParams,
         exclusions::exclusion_space::ExclusionSpace,
         layout_algorithm_set::{
-            BlockAlgorithm, BlockLayoutParams, BlockMeasureParams,
+            BlockAlgorithm, BlockLayoutParams, BlockMeasureParams, EmptyPageParams, RepeatableRootParams,
             ILayoutAlgorithmEngine, IMulticolLayoutEngine,
             IInlineContainer, InlineChildLayoutContext, ParagraphScale,
             IBlockLayoutEngine, IInlineLayoutEngine, IInlineFormattingEngine, ILineLayoutEngine, ITableLayoutEngine, IReplacedLayoutEngine,
-            IGridLanesLayoutEngine, IMathMLLayoutEngine, IFragmentationEngine,
+            IGridLanesLayoutEngine, IMathMLLayoutEngine, IFragmentRepeaterEngine, IPagedLayoutEngine,
             InlineAlgorithm, InlineLayoutParams, InlineMeasureParams, LayoutAlgorithmSet,
         },
         algorithm_forward::{GridItems, GridLanesSizingSubtreeRequest, GridLanesSubgriddedItemsRequest},
@@ -142,6 +142,7 @@ pub mod registry {
     };
     pub use layout_base::layout_registry::LayoutRegistry;
     pub use block_layout::{BlockFlowEngine, BlockLayoutEngine, Register as RegisterBlock};
+    pub use fragment_repeater::FragmentRepeaterEngine;
     pub use multicol_layout::{ColumnContentEngine, MulticolLayoutEngine, Register as RegisterMulticol};
     pub use flex_layout::{Register as RegisterFlex, FlexLayoutEngine};
     pub use grid_layout::{Register as RegisterGrid, GridLayoutEngine};
@@ -588,6 +589,10 @@ pub struct LayoutOptions {
     pub paint: Option<std::sync::Arc<dyn registry::ILayoutPaintEngine>>,
     /// One multicol engine owns intrinsic widths, column layout and spanner invalidation.
     pub multicol: Option<std::sync::Arc<dyn registry::IMulticolLayoutEngine>>,
+    /// Table header/footer and fixed-position repeats share one fragment owner.
+    pub repeater: Option<std::sync::Arc<dyn registry::IFragmentRepeaterEngine>>,
+    /// The host can supply a paged root algorithm including extra page creation.
+    pub paged: Option<std::sync::Arc<dyn registry::IPagedLayoutEngine>>,
     /// One instance creates flex boxes, measures them and lays them out.
     pub flex: Option<std::sync::Arc<dyn registry::IFlexLayoutEngine>>,
     /// One instance creates grid boxes, measures them and lays them out.
@@ -630,6 +635,8 @@ impl Default for LayoutOptions {
             intersection: Some(std::sync::Arc::new(registry::LayoutIntersectionEngine)),
             paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
             multicol: Some(std::sync::Arc::new(registry::MulticolLayoutEngine::default())),
+            repeater: Some(std::sync::Arc::new(registry::FragmentRepeaterEngine)),
+            paged: None,
             flex: Some(std::sync::Arc::new(registry::FlexLayoutEngine)),
             grid: Some(std::sync::Arc::new(registry::GridLayoutEngine)),
             mathml: None,
@@ -671,6 +678,7 @@ impl Default for LayoutOptions {
 /// 11. the embedding's geometry services
 /// 12. the optional `IInlineLayoutEngine` instance
 /// 13. the optional `IOutOfFlowLayoutEngine` instance
+/// 14. the optional `IFragmentRepeaterEngine` and `IPagedLayoutEngine` instances
 ///
 /// Layout owns its environment, constraint and tree preparation, and result
 /// leases. The selected paint engine supplies the PrePaint work.
@@ -683,6 +691,8 @@ pub fn CreateLayoutRegistry(options: LayoutOptions) -> LayoutRegistry {
         paint: options.paint,
         ..Default::default()
     };
+    registry.algorithms.repeater = options.repeater;
+    registry.algorithms.paged = options.paged;
     registry::RegisterBlock(&mut registry, options.block);
     if let Some(multicol) = options.multicol {
         registry::RegisterMulticol(&mut registry, multicol);

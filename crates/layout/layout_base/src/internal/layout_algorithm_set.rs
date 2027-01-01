@@ -211,23 +211,51 @@ pub trait ITableLayoutEngine:
     fn FinalizeCell(&self, size: LayoutUnit, builder: &mut BoxFragmentBuilder);
 }
 
-// Kept: the optional fragmentation package owns repeated roots and extra pages.
-pub trait IFragmentationEngine: Send + Sync {
+/// Borrow the builder that owns the page sequence. Positioning consumes
+/// the new page immediately and accumulates requests for a count pass.
+pub struct EmptyPageParams<'a> {
+    pub container: &'a BoxFragmentBuilder,
+    pub index: u32,
+    pub previous: &'a PhysicalBoxFragment,
+    pub needs_total: &'a mut bool,
+}
+
+// The same paged algorithm must handle extra pages requested by positioning.
+pub trait IPagedLayoutEngine:
+    for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+{
+    fn EmptyPage(&self, params: EmptyPageParams<'_>) -> *const PhysicalBoxFragment;
+}
+
+/// Table or positioning supplies the constraints. The repeater can lay
+/// out the original in that space and inspect the continuation decision.
+pub struct RepeatableRootParams<'a> {
+    pub node: &'a BlockNode,
+    pub token: Option<&'a BlockBreakToken>,
+    pub(crate) space: &'a ConstraintSpace,
+}
+
+impl RepeatableRootParams<'_> {
+    pub fn ShouldRepeat(&self) -> bool {
+        self.space.ShouldRepeat()
+    }
+
+    pub fn LayoutOriginal(&self) -> *const LayoutResult {
+        debug_assert!(!self.token.is_some_and(BlockBreakToken::IsRepeated));
+        self.node.Layout(
+            self.space,
+            self.token.map_or(std::ptr::null(), std::ptr::from_ref),
+            std::ptr::null(),
+            std::ptr::null(),
+        )
+    }
+}
+
+// Table sections can repeat across columns even when there is no paged
+// layout. Positioned roots may also be finalized separately by their caller.
+pub trait IFragmentRepeaterEngine: Send + Sync {
     fn PerformanceOwner(&self) -> &'static str;
-    fn EmptyPage(
-        &self,
-        node: &BlockNode,
-        space: &ConstraintSpace,
-        index: u32,
-        previous: &PhysicalBoxFragment,
-        needs_total: &mut bool,
-    ) -> *const PhysicalBoxFragment;
-    fn LayoutRepeatableRoot(
-        &self,
-        node: &BlockNode,
-        space: &ConstraintSpace,
-        token: *const BlockBreakToken,
-    ) -> *const LayoutResult;
+    fn LayoutRepeatableRoot(&self, params: RepeatableRootParams<'_>) -> *const LayoutResult;
     fn FinishRepeatableRoot(&self, node: &BlockNode);
 }
 
@@ -279,8 +307,8 @@ pub struct LayoutAlgorithmSet {
     pub fieldset: Option<Arc<dyn IFieldsetLayoutEngine>>,
     pub frameset: Option<Arc<BlockAlgorithm>>,
     pub multicol: Option<Arc<dyn IMulticolLayoutEngine>>,
-    pub paged: Option<Arc<BlockAlgorithm>>,
-    pub fragmentation: Option<Arc<dyn IFragmentationEngine>>,
+    pub paged: Option<Arc<dyn IPagedLayoutEngine>>,
+    pub repeater: Option<Arc<dyn IFragmentRepeaterEngine>>,
 }
 
 impl LayoutAlgorithmSet {
@@ -309,10 +337,18 @@ impl LayoutAlgorithmSet {
         })
     }
 
-    pub fn RequireFragmentation(&self) -> &dyn IFragmentationEngine {
-        self.fragmentation.as_deref().unwrap_or_else(|| {
+    pub fn RequirePaged(&self) -> &dyn IPagedLayoutEngine {
+        self.paged.as_deref().unwrap_or_else(|| {
             std::panic::panic_any(foundation::UnsupportedLayout::new(
-                "fragmentation module is not installed",
+                "paged layout module is not installed",
+            ))
+        })
+    }
+
+    pub fn RequireRepeater(&self) -> &dyn IFragmentRepeaterEngine {
+        self.repeater.as_deref().unwrap_or_else(|| {
+            std::panic::panic_any(foundation::UnsupportedLayout::new(
+                "fragment repetition module is not installed",
             ))
         })
     }
@@ -369,7 +405,7 @@ impl LayoutAlgorithmSet {
             ),
             ("frameset", self.frameset.as_deref()),
             ("multicol", self.multicol.as_deref().map(|e| e as &BlockAlgorithm)),
-            ("paged", self.paged.as_deref()),
+            ("paged", self.paged.as_deref().map(|e| e as &BlockAlgorithm)),
         ] {
             if let Some(engine) = entry {
                 validate_performance_owner(slot, engine.PerformanceOwner(), engine.RootTraceName());
@@ -379,8 +415,8 @@ impl LayoutAlgorithmSet {
             validate_performance_owner("inline", engine.PerformanceOwner(), engine.RootTraceName());
         }
 
-        if let Some(engine) = &self.fragmentation {
-            validate_performance_owner("fragmentation", engine.PerformanceOwner(), None);
+        if let Some(engine) = &self.repeater {
+            validate_performance_owner("repeater", engine.PerformanceOwner(), None);
         }
     }
 }

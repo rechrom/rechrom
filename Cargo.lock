@@ -2270,6 +2270,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fragment_repeater"
+version = "0.0.1"
+dependencies = [
+ "browser_tracing",
+ "foundation",
+ "layout_base",
+]
+
+[[package]]
 name = "frame"
 version = "0.0.1"
 dependencies = [
@@ -4155,6 +4164,7 @@ dependencies = [
  "float_placement",
  "form_controls",
  "foundation",
+ "fragment_repeater",
  "gfx",
  "grid_layout",
  "image_resource",

@@ -39,7 +39,9 @@ use super::super::fragmentation_utils::{
 };
 use super::super::inline_node::InlineNode;
 use super::super::layout_algorithm::LayoutAlgorithmParams;
-use super::super::layout_algorithm_set::{BlockAlgorithm, BlockMeasureParams, LayoutAlgorithmSet};
+use super::super::layout_algorithm_set::{
+    BlockAlgorithm, BlockMeasureParams, LayoutAlgorithmSet, RepeatableRootParams,
+};
 use super::super::layout_block::LayoutBlock;
 use super::super::layout_block_flow::LayoutBlockFlow;
 use super::super::layout_box::LayoutBox;
@@ -638,12 +640,20 @@ impl BlockNode {
         constraint_space: &ConstraintSpace,
         break_token: *const BlockBreakToken,
     ) -> *const LayoutResult {
-        LayoutPassScope::WithAlgorithms(|set| set.RequireFragmentation().LayoutRepeatableRoot(self, constraint_space, break_token))
+        debug_assert!(!constraint_space.HasBlockFragmentation());
+        debug_assert!(!IsBreakInside(break_token));
+        LayoutPassScope::WithAlgorithms(|set| {
+            set.RequireRepeater().LayoutRepeatableRoot(RepeatableRootParams {
+                node: self,
+                token: unsafe { break_token.as_ref() },
+                space: constraint_space,
+            })
+        })
     }
 
     // cpp: layoutng/internal/block_node.cc:66-76
     pub fn FinishRepeatableRoot(&self) {
-        LayoutPassScope::WithAlgorithms(|set| set.RequireFragmentation().FinishRepeatableRoot(self))
+        LayoutPassScope::WithAlgorithms(|set| set.RequireRepeater().FinishRepeatableRoot(self))
     }
 
     // cpp: layoutng/internal/block_node.cc:843-868
@@ -1170,7 +1180,7 @@ fn SelectAlgorithm<'a>(
         return Some(algorithms.RequireMulticol());
     }
     if box_.Parent().is_null() && params.node.IsPaginatedRoot() {
-        return algorithms.paged.as_deref();
+        return algorithms.paged.as_deref().map(|engine| engine as &BlockAlgorithm);
     }
     algorithms.block.as_deref().map(|engine| engine as &BlockAlgorithm)
 }

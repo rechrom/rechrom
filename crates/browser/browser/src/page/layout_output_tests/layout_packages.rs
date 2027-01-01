@@ -12,6 +12,8 @@ mod list;
 #[cfg(feature = "inline_layout")]
 mod multicol;
 #[cfg(feature = "inline_layout")]
+mod repeater;
+#[cfg(feature = "inline_layout")]
 mod optional;
 #[cfg(feature = "inline_layout")]
 mod shaping;

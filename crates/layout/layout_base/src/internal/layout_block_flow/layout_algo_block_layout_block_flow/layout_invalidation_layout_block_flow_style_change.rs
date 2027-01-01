@@ -13,7 +13,14 @@ pub(super) fn LayoutBlockFlowStyleDidChange(
     block
         .block_
         .StyleDidChange(diff, old_style, new_style, style_change_context);
-    if diff.NeedsFullLayout() || old_style.is_null() {
+    // The resident SetStyle path marks geometry dirty separately and
+    // passes a projected paint difference. Re-evaluate the box role on
+    // either transition even when that difference omits NeedsFullLayout.
+    // Blink core/layout/layout_block_flow.cc:650-707.
+    if diff.NeedsFullLayout()
+        || old_style.is_null()
+        || unsafe { &*old_style }.SpecifiesColumns() != new_style.SpecifiesColumns()
+    {
         block.UpdateForMulticol();
     }
     if !old_style.is_null()

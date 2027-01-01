@@ -70,8 +70,6 @@ untranslated!(
     DispatchLayoutObjectHasNonIsolatedBlendingDescendants,
     DispatchLayoutObjectInLayoutNGInlineFormattingContextWillChange,
     DocumentMarkerGetType,
-    FragmentRepeaterFinishRepeatableRoot,
-    FragmentRepeaterLayoutRepeatableRoot,
     GridTrackListClear,
     GridTrackListToString,
     GridTrackRepeaterToString,
