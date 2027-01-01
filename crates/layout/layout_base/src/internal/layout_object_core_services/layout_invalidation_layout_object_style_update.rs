@@ -623,6 +623,18 @@ pub(super) fn LayoutObjectSetStyleWithChanges(
             unsafe { &mut *layer }.SetNeedsDescendantDependentFlagsUpdate();
         }
     }
+    // LayoutObject::SetStyle, layout_object.cc:3163-3170. A changed
+    // main-thread clip path can keep the same layer and clip node.
+    if visual_difference.clip_path_changed() && difference.NeedsNormalPaintInvalidation() {
+        object.SetNeedsPaintPropertyUpdate();
+        if let Some(layer) = unsafe { object.PaintingLayerDefault().as_mut() } {
+            layer.SetNeedsCompositingInputsUpdate();
+        }
+    }
+    // LayoutBox::StyleDidChange, layout_box.cc:770-772.
+    if object.IsBox() && visual_difference.needs_box_paint_property_update() {
+        object.SetNeedsPaintPropertyUpdate();
+    }
     // Source: core/layout/layout_object.cc:3173-3184 (no PaintLayer) and
     // core/paint/paint_layer.cc:2486-2493 (PaintLayer::StyleDidChange). A
     // property-only change rebuilds this object's paint property nodes;

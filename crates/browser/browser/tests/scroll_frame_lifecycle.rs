@@ -1,4 +1,4 @@
-//! Root scroll publishes one coherent native sticky/property/paint snapshot.
+//! Scrolling publishes one coherent native sticky/property/paint snapshot.
 mod support;
 use support::test_thread;
 
@@ -113,6 +113,39 @@ fn pixels(page: &mut Page) -> Vec<u32> {
     )
     .unwrap();
     pixels
+}
+
+#[test]
+fn positioned_grid_child_follows_scroll_translation_and_clip_changes() {
+    test_thread::run(|| {
+        // The child fits entirely inside the clip. A changed cull rect
+        // alone will not invalidate its cached painting layer.
+        let mut page = fixture(
+            "#grid{display:grid;position:relative;width:117px;height:81px;\
+             grid-template-columns:198px;overflow:hidden}\
+             #child{position:absolute;top:0;left:61px;width:40px;height:49px;background:blue}",
+            "<div id=grid><div id=child></div></div>",
+            true,
+        );
+        let blue = |page: &mut Page| {
+            let image = pixels(page);
+            (0..117)
+                .filter(|&x| image[10 * 300 + x].to_ne_bytes() == [0, 0, 255, 255])
+                .collect::<Vec<_>>()
+        };
+        // Add a translation, update it in place, remove it, then repeat.
+        for offset in [0, 1, 7, 0, 20, 0] {
+            check(&mut page, &format!("document.getElementById('grid').scrollLeft={offset}"));
+            assert_eq!(blue(&mut page), (61 - offset..101 - offset).collect::<Vec<_>>());
+        }
+        // Change the value on the same clip node.
+        for inset in [39, 32] {
+            check(&mut page, &format!(
+                "document.getElementById('grid').style.clipPath='inset(0 {inset}px 0 0)'"
+            ));
+            assert_eq!(blue(&mut page), (61..117 - inset).collect::<Vec<_>>());
+        }
+    });
 }
 
 /// The scroll offset and last cull-rect scroll position of the first

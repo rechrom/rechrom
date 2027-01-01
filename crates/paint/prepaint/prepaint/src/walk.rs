@@ -2844,11 +2844,7 @@ impl PrePaintTreeWalk {
         let slots = data.PaintProperties();
         let has_scroll_translation =
             slots.is_some_and(|properties| properties.ScrollTranslation().is_some());
-        let scroll_origin = has_scroll_translation.then(|| {
-            fragment
-                .ViewScrollContainer()
-                .map_or(Offset::default(), |scroll| scroll.scroll_origin)
-        });
+        let scroll_origin = has_scroll_translation.then(|| fragment.ViewScrollOrigin().unwrap_or_default());
         let mut properties = PropertyTreeState {
             nodes: data.ContentsProperties(),
             ..Default::default()

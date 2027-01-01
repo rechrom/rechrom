@@ -871,16 +871,35 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             && is_visible
             && kind == FragmentKind::kBox
             && ShouldRecordHitTestData(fragment.paint.Display())
-            && fragment.ViewHasScrollContainer()
             && ShouldRecordScrollHitTestDataForPaint(
                 paint_info.ShouldOmitCompositingInfo(),
                 fragment.paint.CanvasDrawElementEnabled(),
                 fragment.paint.IsInCanvasSubtree(),
             )
         {
-            let translation = FragmentContentsTransform(self.node, self.fragment_data);
-            if paint_artifact::property_cell::with_access(|access| translation.ScrollNode(access).is_some()) {
-                let opaqueness = GetHitTestOpaqueness(fragment);
+            // Blink box_painter.cc:58-122. Only the local scroll property
+            // emits a scroll hit test. An empty resizable box can own an
+            // area and a touch target without owning a scroll node.
+            let translation = match self.fragment_data.or_else(|| self.node.FragmentData()) {
+                Some(data) => data
+                    .PaintProperties()
+                    .and_then(|properties| properties.ScrollTranslation())
+                    .cloned(),
+                // Detached painter fixtures have no FragmentData slots.
+                None if fragment.ViewHasScrollContainer() => {
+                    let transform = self.node.contents_properties().transform;
+                    paint_artifact::property_cell::with_access(|access| {
+                        transform.ScrollNode(access).is_some()
+                    })
+                    .then_some(transform)
+                }
+                None => None,
+            };
+            if translation.is_none() && !fragment.Style().is_some_and(|style| style.HasResize()) {
+                return;
+            }
+            let opaqueness = GetHitTestOpaqueness(fragment);
+            if let Some(translation) = translation {
                 self.context.borrow_mut().RecordScrollHitTestData(
                     self.node,
                     DecorationVisualRectFor(self.node, self.fragment_data),
@@ -888,10 +907,10 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     translation,
                     PaintRect::default(),
                 );
-                if opaqueness != PaintHitTestOpaqueness::Transparent {
-                    ScrollableAreaPainter::new(self.node, self.context)
-                        .RecordResizerScrollHitTestData();
-                }
+            }
+            if opaqueness != PaintHitTestOpaqueness::Transparent {
+                ScrollableAreaPainter::new(self.node, self.context)
+                    .RecordResizerScrollHitTestData();
             }
         }
     }

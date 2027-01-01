@@ -483,10 +483,6 @@ pub(crate) fn LiveScrollbarClients(
 pub(crate) fn LiveScrollingBackgroundClient(
     box_fragment: &PhysicalBoxFragment,
 ) -> Option<(u64, crate::fragment_tree::PaintClientState)> {
-    let layout_box = LiveScrollContainerBox(box_fragment)?;
-    let area = layout_box.GetScrollableArea();
-    assert!(!area.is_null());
-    Some(LiveClientFacts(
-        unsafe { &*area }.GetScrollingBackgroundDisplayItemClient(),
-    ))
+    let (_, area) = LiveScrollContainerArea(box_fragment)?;
+    Some(LiveClientFacts(area.GetScrollingBackgroundDisplayItemClient()))
 }

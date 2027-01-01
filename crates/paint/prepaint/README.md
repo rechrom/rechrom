@@ -103,6 +103,22 @@ the same nodes are updated in place. Sticky changes invalidate the mapping
 for the next walk. If Paint subsequently rejects coverage, the ordinary
 walk sees the updated nodes. Both scroll paths use this contract.
 
+Layout decides whether the local Scroll and ScrollTranslation are present
+using the box's live scrollable area. The [builder](paint_properties/src/engine.rs)
+takes both from a single `ViewScrollContainer()` read. Between walks a
+changed position can update an existing pair. Adding or removing a pair
+requires a walk.
+
+[The fragment visit](prepaint/src/visit.rs) compares the transform, clip
+and effect identities of the local border box before overwriting them.
+A positioned descendant can inherit a new scroll translation even while
+its own slots and cull rect stay unchanged. The walk reports the same
+property change as a slot addition or removal so that the painting layer
+records its chunks with the new nodes. An in-place value update preserves
+identity. The [scroll lifecycle regression](../../browser/browser/tests/scroll_frame_lifecycle.rs)
+covers entering and leaving this state, and editing an inset clip on the
+same box.
+
 ## Verify the selection
 
 [The browser snapshot fixture](../../browser/browser/src/page/layout_output_tests/pre_paint.rs)

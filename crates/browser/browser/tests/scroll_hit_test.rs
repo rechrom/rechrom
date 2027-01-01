@@ -443,10 +443,16 @@ fn resizer_records_the_expanded_touch_hit_test_chunk() {
                          overflow: scroll; resize: both; }
         </style><body><div id=resizable></div>"#,
         );
-        let chunk = page
-            .CurrentPaintArtifact()
-            .unwrap()
-            .chunks.get(&paint::artifact::artifact_access())
+        let artifact = page.CurrentPaintArtifact().unwrap();
+        let access = paint::artifact::artifact_access();
+        let chunks = artifact.chunks.get(&access);
+        // The box has a resizer but no overflowing contents. Do not
+        // attribute the viewport's scroll translation to this box.
+        assert!(!chunks.iter().any(|chunk| {
+            chunk.id.r#type == DisplayItemIdType::kScrollHitTest
+                && (chunk.bounds.width, chunk.bounds.height) == (100.0, 60.0)
+        }));
+        let chunk = chunks
             .iter()
             .find(|chunk| chunk.id.r#type == DisplayItemIdType::kResizerScrollHitTest)
             .cloned()
@@ -465,8 +471,6 @@ fn resizer_records_the_expanded_touch_hit_test_chunk() {
         assert_eq!(chunk.bounds.width, 30.0);
         assert_eq!(chunk.bounds.height, 30.0);
 
-        let artifact = &page.CurrentPaintArtifact().unwrap();
-        let access = paint::artifact::artifact_access();
         let drawing = artifact
             .display_items.get(&access)
             .iter()

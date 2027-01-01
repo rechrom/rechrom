@@ -813,6 +813,35 @@ Flex row to −91 px. Both stopped at zero with the replacement. Each
 wrapper received calls after an edit. Dropping the Page left only the
 host's reference to each engine.
 
+#### Scroll properties inherited by child layers
+
+At the pinned revision, `core/paint/paint_property_tree_builder.cc:499-530`
+asks the scrollable area whether it scrolls overflow. A hidden scroller
+can still need a node because its position or offset is nonzero.
+Rechrom samples the box and its area together in Layout. PrePaint uses
+that sample for the clip, Scroll and ScrollTranslation. Retained Paint
+reads the position alone and rejects a missing or newly required node.
+
+Blink compares the local border box's transform, clip and effect nodes
+at lines 2955-2996. A change of identity forces a subtree update and
+marks the painting layer for repaint at lines 4736-4751 and 4916-4920.
+An absolutely positioned Grid child can fit inside both cull rectangles
+while its parent gains a scroll translation. Its old cached subsequence
+still names the previous transform. Comparing the inherited nodes during
+the fragment visit catches this case without invalidating every cached
+child on each scroll.
+
+A clip path edit can also change a value in place. The retained style
+update propagates the clip path invalidation to the painting layer and
+paint property builder per `core/layout/layout_object.cc:3163-3170`.
+A box paint property change follows `core/layout/layout_box.cc:770-772`.
+
+In `core/paint/box_painter.cc:58-122`, scroll hit testing uses the
+fragment's own scroll translation. The resizer has a separate touch
+target even when a box has no scroll range. The empty 100 by 60 px box
+in `scroll_hit_test` has no local scroll hit test and keeps its 30 px
+touch target. At twice the device scale the target measures 60 px.
+
 #### Continuing Grid Lanes across columns and pages
 
 At the pinned revision, `grid_lanes_layout_algorithm.cc:225-256,310-377`
@@ -1069,6 +1098,37 @@ changed the requested longhand in all 20 Grid Lanes states without
 moving any boxes. The three named cases also read the shorthand
 through named script properties. Their shorthands stayed unchanged.
 Ordinary Grid and block controls never called the Grid Lanes wrapper.
+
+The scroll property checks compared the same operations on a native
+Rust Page and Chromium 156.0.8078.79. The first two sets use `f7865f863`
+as the earlier client. The last two replay the `590f87978` controls.
+All 733 states agreed on scroll metrics and all 4,076 rectangles.
+The final two columns count frames with at least one different RGBA
+pixel against Chromium at 320 by 200 and device scale 1.
+
+| Scroll check | Pages | States | Rectangles | Earlier differences | Current differences |
+|---|---:|---:|---:|---:|---:|
+| Descendant layers, scrolling and clipping | 24 | 156 | 836 | 20 | 0 |
+| Direction changes and direct RTL loads | 22 | 187 | 1,224 | 39 | 37 |
+| Earlier overflow controls | 40 | 240 | 1,080 | 0 | 0 |
+| Earlier reversed track and Flex controls | 25 | 150 | 936 | 5 | 5 |
+
+A positioned Grid child at x = 61 moved to 60 on the first scroll.
+The next update reused its recorded subsequence and the same transform
+node at x = 54. Scrolling back to zero removed the translation.
+The 20 repaired frames include 16 scroll updates and four clip edits.
+Two further frames involved a 117 px wide reversed Grid Lanes container
+with a positioned child at offsets 1 and 69.
+
+In nine reversed cases, the first Chromium frame after switching to
+RTL reported zero offset but matched the later screenshot at maximum
+offset. The mismatch persisted across three animation frames, a color
+change and its reversal. A 1 px scroll followed by a return to zero
+matched a fresh RTL load in both engines. This accounts for 36 of the
+37 differences in the direction set. The other occurs when returning
+to LTR in a normal Flex row. Chromium again reported zero while its
+pixels matched the opposite end. The comparison keeps these differences
+and the five earlier ones visible.
 
 The 13 group cases cover both axes with intrinsic, flexible, capped,
 auto-fill, auto-fit and baseline-aligned tracks, plus a percentage row
@@ -1341,6 +1401,20 @@ implementation. These are Linux test libraries compressed with
 | Block, Inline, painting and Grid Lanes | 30,076,184 | 15,350,024 | 6,509,698 |
 | Default | 34,000,168 | 17,701,000 | 7,371,376 |
 | Default and Grid Lanes | 34,600,864 | 18,027,224 | 7,493,727 |
+
+After the scroll property change the same Linux test clients kept all
+13 Layout methods. The minimal Grid Lanes client still excluded ordinary
+Grid. Each composed client ran two creation and teardown cycles. The
+build also includes the independent SVG update in `80cba1e14`, so the
+size changes include both revisions. Compression uses `gzip -1`.
+
+| Linux test client | Raw bytes | Stripped bytes | gzip bytes |
+|---|---:|---:|---:|
+| External registry | 21,151,048 | 10,023,704 | 4,640,852 |
+| Block, Inline and painting | 29,057,040 | 14,771,336 | 6,291,308 |
+| Block, Inline, painting and Grid Lanes | 30,154,832 | 15,393,624 | 6,521,742 |
+| Default | 34,073,896 | 17,741,912 | 7,382,334 |
+| Default and Grid Lanes | 34,674,584 | 18,068,120 | 7,504,505 |
 
 ### Text drawings and partial raster
 

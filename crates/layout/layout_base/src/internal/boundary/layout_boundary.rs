@@ -147,7 +147,8 @@ pub(crate) use layout_fragment_text_paint_export::{
 use layout_fragment_text_paint_export::{ExportShapeResult, ExportTextCombineEmphasis};
 mod layout_fragment_fragment_geometry_export;
 pub(crate) use layout_fragment_fragment_geometry_export::{
-    ExportReplacedContentPaintData, ComputeSvgTextPaintData, LiveScrollContainer, LiveScrollContainerBox, LiveScrollOrigin,
+    ExportReplacedContentPaintData, ComputeSvgTextPaintData, LiveScrollContainer,
+    LiveScrollContainerArea, LiveScrollOrigin, LiveScrollPosition,
     ExportInlineStitchedDecorationData, ExportSelfOutlineGeometry, ExportStitchedDecorationData,
     LiveScrollGeometry, LiveScrollSize,
 };

@@ -2116,6 +2116,15 @@ A new root uses the same publication path as the first frame. The next
 scroll can build its directory lazily. A coverage-only cull update skips
 the property walk when no scroll IDs remain.
 
+For a scrollable box, [the live area](layout_base/src/internal/boundary/layout_boundary/layout_fragment_fragment_geometry_export.rs)
+decides whether the fragment needs a local Scroll and ScrollTranslation.
+`ViewScrollContainer()` supplies the full inputs for a new pair.
+`ViewHasScrollContainer()`, `ViewScrollOrigin()` and `ViewScrollPosition()`
+read the same decision without projecting scrollbar or background data.
+The position includes the scroll origin. A zero position with a nonzero
+offset still needs a pair. An absent position tells Paint to drop an
+existing pair through the ordinary PrePaint walk.
+
 For text, `FragmentPaintData::ViewTextLineGeometry()` reads the line
 top relative to the item and the line height from the resident inline
 items. The [text painter](../paint/paint_painter_text/src/text_fragment_painter.rs)

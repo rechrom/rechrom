@@ -19,13 +19,6 @@ fn ToCcOverscrollBehaviorType(
     }
 }
 
-// Source: core/paint/paint_property_tree_builder.cc:499-530. The Layout
-// boundary materializes ScrollContainerPaintData from the source predicate,
-// including root-scroller, non-zero-position and non-propagating cases.
-fn NeedsScrollAndScrollTranslation(fragment: &FragmentPaintData) -> bool {
-    fragment.GetLayoutObject().is_some_and(LayoutObject::IsOverscrollContainer) || fragment.ViewHasScrollContainer()
-}
-
 // Source: paint_property_tree_builder.cc UpdateFilter, which stores
 // `PaintLayer::FilterOperationsIncludingReflection()` (the object's
 // `StyleRef().Filter()` plus its -webkit-box-reflect) in the Filter node.
@@ -258,9 +251,6 @@ impl PropertyWriter<'_> {
         // facts once per object visit rather than once per reading site.
         let scrollbars_once = std::cell::OnceCell::new();
         let view_scrollbars = || scrollbars_once.get_or_init(|| fragment.ViewScrollbars()).clone();
-        let scroll_container_once = std::cell::OnceCell::new();
-        let view_scroll_container =
-            || scroll_container_once.get_or_init(|| fragment.ViewScrollContainer()).clone();
         let (inherited_tainted_subtree, inherited_drawable_canvas_subtree) =
             paint_artifact::property_cell::with_access(|a| {
                 let effect = &inherited.properties.nodes.effect;
@@ -1332,8 +1322,12 @@ impl PropertyWriter<'_> {
         // scroll translation. ContentsProperties includes both (Blink
         // paint_property_tree_builder.cc UpdateForChildren).
         let border_box_properties = node.properties.clone();
+        // Layout applies NeedsScrollAndScrollTranslation (Blink
+        // paint_property_tree_builder.cc:499-530) to the live scrollable area.
+        // Keep the Scroll and ScrollTranslation pair on the same read.
+        let scroll_container = fragment.ViewScrollContainer();
         let mut scroll_node = None;
-        if ClipsOverflow(fragment) || NeedsScrollAndScrollTranslation(fragment) {
+        if ClipsOverflow(fragment) || scroll_container.is_some() {
             let mut clip_inset = IncludedBorderEdges(fragment);
             let replaced_always_clips = ReplacedElementAlwaysClipsToContentBox(fragment);
             if replaced_always_clips {
@@ -1390,7 +1384,7 @@ impl PropertyWriter<'_> {
             // physical clip geometry when present.
             let mut precise_layout_clip = local;
             local = node.PixelSnappedRect(&local);
-            if let Some(scroll) = view_scroll_container() {
+            if let Some(scroll) = &scroll_container {
                 precise_layout_clip = PaintRect {
                     x: node.paint_offset.x + scroll.container_rect.offset.x,
                     y: node.paint_offset.y + scroll.container_rect.offset.y,
@@ -1518,9 +1512,9 @@ impl PropertyWriter<'_> {
                 );
                 node.applies_overflow_clip = true;
             }
-            if fragment.paint.SourceKind() != NodeKind::kSvgViewportContainer
-                && NeedsScrollAndScrollTranslation(fragment)
-            {
+            if let Some(scroll) = scroll_container.as_ref().filter(|_| {
+                fragment.paint.SourceKind() != NodeKind::kSvgViewportContainer
+            }) {
                 node.properties.scroll_id = self.RegisterProperty(fragment, PaintPropertyRole::Scroll);
                 // Blink's UpdateScrollNode passes
                 // PaintLayerScrollableArea::PixelSnappedContentsSize() to
@@ -1530,7 +1524,6 @@ impl PropertyWriter<'_> {
                 // pixel and make main/impl offsets alternate at the end.
                 // Source: core/paint/paint_property_tree_builder.cc:3706-3726;
                 //         core/paint/paint_layer_scrollable_area.cc.
-                let scroll_container = view_scroll_container();
                 let scroll_size = fragment.ViewScrollGeometry().0;
                 let snapped_contents = node.PixelSnappedRect(&PaintRect {
                     x: precise_layout_clip.x,
@@ -1542,7 +1535,7 @@ impl PropertyWriter<'_> {
                         .height
                         .max(precise_layout_clip.height),
                 });
-                scroll_node = Some(self.UpdateScrollProperty(ScrollPaintPropertyNode::new(
+                let property = self.UpdateScrollProperty(ScrollPaintPropertyNode::new(
                     Default::default(),
                     node.properties.scroll_id,
                     paint_artifact::paint_property_tree::ScrollPaintPropertyNodeState {
@@ -1560,10 +1553,7 @@ impl PropertyWriter<'_> {
                                 direct_reasons,
                             ) {
                                 paint_artifact::paint_property_tree::PaintCompositedScrollingPreference::Preferred
-                            } else if scroll_container
-                                .as_ref()
-                                .and_then(|scroll| scroll.prefers_non_composited_scrolling)
-                                == Some(true)
+                            } else if scroll.prefers_non_composited_scrolling == Some(true)
                             {
                                 paint_artifact::paint_property_tree::PaintCompositedScrollingPreference::NotPreferred
                             } else {
@@ -1588,52 +1578,50 @@ impl PropertyWriter<'_> {
                                     ToCcOverscrollBehaviorType(style.OverscrollBehaviorY()),
                                 ]
                             });
-                        if let Some(scroll) = scroll_container.as_ref() {
-                            state.compositor_element_id = scroll.compositor_element_id;
-                            if let Some(scroll_snap_type) = scroll.scroll_snap_type {
-                                if scroll_snap_type.is_none {
-                                    state.snap_container_data_absent = true;
-                                } else {
-                                    use layout::result::{ScrollSnapAxisPaintData as Axis, ScrollSnapStrictnessPaintData as Strictness};
-                                    use paint_artifact::paint_property_tree::{
-                                        PaintScrollSnapAxis as PaintAxis,
-                                        PaintScrollSnapStrictness as PaintStrictness,
-                                        PaintScrollSnapType,
-                                    };
-                                    state.snap_container_data = Some(PaintScrollSnapType {
-                                        axis: match scroll_snap_type.axis {
-                                            Axis::Both => PaintAxis::Both,
-                                            Axis::X => PaintAxis::X,
-                                            Axis::Y => PaintAxis::Y,
-                                            Axis::Block => PaintAxis::Block,
-                                            Axis::Inline => PaintAxis::Inline,
-                                            Axis::Pair => PaintAxis::Pair,
-                                        },
-                                        strictness: match scroll_snap_type.strictness {
-                                            Strictness::Proximity => PaintStrictness::Proximity,
-                                            Strictness::Mandatory => PaintStrictness::Mandatory,
-                                        },
-                                    });
-                                }
+                        state.compositor_element_id = scroll.compositor_element_id;
+                        if let Some(scroll_snap_type) = scroll.scroll_snap_type {
+                            if scroll_snap_type.is_none {
+                                state.snap_container_data_absent = true;
+                            } else {
+                                use layout::result::{ScrollSnapAxisPaintData as Axis, ScrollSnapStrictnessPaintData as Strictness};
+                                use paint_artifact::paint_property_tree::{
+                                    PaintScrollSnapAxis as PaintAxis,
+                                    PaintScrollSnapStrictness as PaintStrictness,
+                                    PaintScrollSnapType,
+                                };
+                                state.snap_container_data = Some(PaintScrollSnapType {
+                                    axis: match scroll_snap_type.axis {
+                                        Axis::Both => PaintAxis::Both,
+                                        Axis::X => PaintAxis::X,
+                                        Axis::Y => PaintAxis::Y,
+                                        Axis::Block => PaintAxis::Block,
+                                        Axis::Inline => PaintAxis::Inline,
+                                        Axis::Pair => PaintAxis::Pair,
+                                    },
+                                    strictness: match scroll_snap_type.strictness {
+                                        Strictness::Proximity => PaintStrictness::Proximity,
+                                        Strictness::Mandatory => PaintStrictness::Mandatory,
+                                    },
+                                });
                             }
-                            // Source: core/paint/paint_property_tree_builder.cc:3440-3455;
-                            // cc/input/main_thread_scrolling_reason.h:25-37.
-                            if scroll.background_needs_repaint_on_scroll == Some(true) {
-                                state.main_thread_repaint_reasons |= 1 << 3;
-                            }
-                            if !(scroll.user_scrollable_horizontal
-                                || scroll.user_scrollable_vertical)
-                            {
-                                state.main_thread_repaint_reasons |= 1 << 2;
-                            }
-                            for (behavior, scrollable) in state
-                                .overscroll_behavior
-                                .iter_mut()
-                                .zip(scroll.scrollable_axes)
-                            {
-                                if !scrollable {
-                                    *behavior = Default::default();
-                                }
+                        }
+                        // Source: core/paint/paint_property_tree_builder.cc:3440-3455;
+                        // cc/input/main_thread_scrolling_reason.h:25-37.
+                        if scroll.background_needs_repaint_on_scroll == Some(true) {
+                            state.main_thread_repaint_reasons |= 1 << 3;
+                        }
+                        if !(scroll.user_scrollable_horizontal
+                            || scroll.user_scrollable_vertical)
+                        {
+                            state.main_thread_repaint_reasons |= 1 << 2;
+                        }
+                        for (behavior, scrollable) in state
+                            .overscroll_behavior
+                            .iter_mut()
+                            .zip(scroll.scrollable_axes)
+                        {
+                            if !scrollable {
+                                *behavior = Default::default();
                             }
                         }
                         state
@@ -1650,35 +1638,12 @@ impl PropertyWriter<'_> {
                         width: snapped_contents.width.max(local.width),
                         height: snapped_contents.height.max(local.height),
                     },
-                    minimum_scroll_offset: scroll_container
-                        .as_ref()
-                        .map_or(Offset::default(), |scroll| scroll.minimum_scroll_offset),
-                    maximum_scroll_offset: scroll_container.as_ref().map_or_else(
-                        || Offset {
-                            x: (scroll_size.width - local.width).max(0.0),
-                            y: (scroll_size.height - local.height).max(0.0),
-                        },
-                        |scroll| scroll.maximum_scroll_offset,
-                    ),
-                    user_scrollable_horizontal: scroll_container
-                        .as_ref()
-                        .map_or_else(
-                            || {
-                                fragment.GetLayoutObject().is_some_and(|object| {
-                                    object.StyleRef().ScrollsOverflowX()
-                                })
-                            },
-                            |scroll| scroll.user_scrollable_horizontal,
-                        ),
-                    user_scrollable_vertical: scroll_container.as_ref().map_or_else(
-                        || {
-                            fragment.GetLayoutObject().is_some_and(|object| {
-                                object.StyleRef().ScrollsOverflowY()
-                            })
-                        },
-                        |scroll| scroll.user_scrollable_vertical,
-                    ),
-                })));
+                    minimum_scroll_offset: scroll.minimum_scroll_offset,
+                    maximum_scroll_offset: scroll.maximum_scroll_offset,
+                    user_scrollable_horizontal: scroll.user_scrollable_horizontal,
+                    user_scrollable_vertical: scroll.user_scrollable_vertical,
+                }));
+                scroll_node = Some((property, scroll));
             }
         }
 
@@ -1777,23 +1742,6 @@ impl PropertyWriter<'_> {
             }
         }
 
-        // Source: core/paint/paint_property_tree_builder.cc
-        // UpdateScrollTranslation. Descendant display items stay in the
-        // scroller's local coordinate space; the ScrollTranslation property
-        // alone moves them. Baking the offset into child geometry and also
-        // publishing the property applies every committed scroll twice.
-        let geometry_scroll = fragment
-            .GetLayoutObject()
-            .map_or(Offset::default(), LayoutObject::PaintScrollOffset);
-        // Source: paint_property_tree_builder.cc:3516-3561,3769-3799.
-        // ScrollTranslation uses ScrollPosition (ScrollOrigin + offset), then
-        // the child paint offset gains ScrollOrigin. The two origin terms
-        // cancel visually while the property tree retains Chromium's exact
-        // scroll-coordinate basis.
-        let (scroll_origin, scroll_position) = view_scroll_container()
-            .map_or((Offset::default(), geometry_scroll), |scroll| {
-                (scroll.scroll_origin, scroll.scroll_position)
-            });
         // SVGRootPainter::TransformToPixelSnappedBorderBox(paint_offset) with
         // the LOCAL context_.current.paint_offset: the ReplacedContentTransform
         // node's matrix (paint_property_tree_builder.cc UpdateReplacedContentTransform).
@@ -1885,13 +1833,11 @@ impl PropertyWriter<'_> {
             child_should_flatten = true;
             child_rendering_context_id = 0;
         }
-        // UpdateScrollTranslation records negative ScrollPosition and
-        // associates the Scroll node with that transform.
-        let has_scroll_translation = scroll_node.is_some()
-            || (establishes && (geometry_scroll.x != 0.0 || geometry_scroll.y != 0.0))
-            || scroll_origin.x != 0.0
-            || scroll_origin.y != 0.0;
-        if has_scroll_translation {
+        // Blink paint_property_tree_builder.cc:3516-3561,3769-3799.
+        // Translate by negative ScrollPosition, then restore ScrollOrigin
+        // in the children's paint offset. Their net movement is -ScrollOffset.
+        let scroll_origin = if let Some((property, scroll)) = scroll_node {
+            let scroll_position = scroll.scroll_position;
             let id = self.RegisterProperty(fragment, PaintPropertyRole::ScrollTranslation);
             child_properties.nodes.transform = self.UpdateTransformProperty(TransformPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::TransformPaintPropertyNodeState {
                 compositor: TransformCompositorState(
@@ -1905,7 +1851,7 @@ impl PropertyWriter<'_> {
                 flattens_inherited_transform: child_should_flatten,
                 rendering_context_id: child_rendering_context_id,
                 backface_visibility: PaintBackfaceVisibility::Inherited,
-                scroll: scroll_node,
+                scroll: Some(property),
                 sticky_constraint: None,
                 direct_compositing_reasons: CompositingReasonFinder::TransformReasons(
                     fragment,
@@ -1919,7 +1865,10 @@ impl PropertyWriter<'_> {
             // scroll forces no subtree update
             // (paint_property_tree_builder.cc:3769-3827;
             // pre_paint_tree_walk.cc NeedsTreeBuilderContextUpdate).
-        }
+            Some(scroll.scroll_origin)
+        } else {
+            None
+        };
         node.cull_decision_inputs = prepaint_data::cull::CullRectDecisionInputs {
             has_filter_that_moves_pixels,
             has_perspective,
@@ -1931,7 +1880,7 @@ impl PropertyWriter<'_> {
         node.properties = border_box_properties;
         SyncPropertyIds(&mut node.properties);
         ChildTransformContext {
-            scroll_origin: has_scroll_translation.then_some(scroll_origin),
+            scroll_origin,
             rendering_context_id: child_rendering_context_id,
             should_flatten: child_should_flatten,
             can_inherit_backface: child_can_inherit_backface,

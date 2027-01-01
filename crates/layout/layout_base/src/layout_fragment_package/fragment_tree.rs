@@ -1523,7 +1523,7 @@ impl FragmentPaintData {
     pub fn ViewHasScrollContainer(&self) -> bool {
         match self.ResidentBoxFragment() {
             Some(box_fragment) => {
-                crate::internal::boundary::layout_boundary::LiveScrollContainerBox(box_fragment)
+                crate::internal::boundary::layout_boundary::LiveScrollContainerArea(box_fragment)
                     .is_some()
             }
             None => self.paint.scroll_container.is_some(),
@@ -1541,6 +1541,17 @@ impl FragmentPaintData {
                 .scroll_container
                 .as_ref()
                 .map(|scroll| scroll.scroll_origin),
+        }
+    }
+
+    /// The translation input, including the scroll origin. None means
+    /// PrePaint should have no local Scroll/ScrollTranslation pair.
+    pub fn ViewScrollPosition(&self) -> Option<Offset> {
+        match self.ResidentBoxFragment() {
+            Some(fragment) => {
+                crate::internal::boundary::layout_boundary::LiveScrollPosition(fragment)
+            }
+            None => self.paint.scroll_container.as_ref().map(|scroll| scroll.scroll_position),
         }
     }
 

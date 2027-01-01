@@ -4,6 +4,7 @@ use culling::ICullRectUpdater;
 use layout::result::{FragmentPaintData, PaintFragmentCursor, PrePaintSlot};
 use layout::values::NodeKind;
 use layout_style::style::computed_style::ComputedStyle;
+use paint_artifact::paint_property_tree::PaintPropertyChangeType;
 use paint_artifact::PaintRect;
 use paint_input_types::layout_input::Offset;
 use paint_properties::{
@@ -109,11 +110,15 @@ impl<'a> FragmentPaintPropertyTreeBuilder<'a> {
                 }
             }
         }
-        // Source: paint_property_tree_builder.cc:2955-2981
-        // UpdateLocalBorderBoxContext -> SetLocalBorderBoxProperties
-        // (fragment_data.h:152-155). Chromium clears it for objects with no
-        // layer, properties or containing-block role; PaintTreeNode always
-        // carries its state, and the dual write mirrors that.
+        // Blink UpdateLocalBorderBoxContext (paint_property_tree_builder.cc:
+        // 2955-2996). A cached layer can inherit a different transform, clip
+        // or effect without changing any of its own slots. Compare identities
+        // before replacing the state. In-place updates keep the same nodes.
+        if data.LocalBorderBoxPropertiesRef().is_some_and(|old| {
+            !old.same_nodes(local_border_box_properties)
+        }) {
+            self.walk.own_change_log.push(PaintPropertyChangeType::NodeAddedOrRemoved);
+        }
         data.SetLocalBorderBoxProperties(local_border_box_properties.clone());
     }
 

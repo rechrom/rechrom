@@ -858,13 +858,13 @@ fn collect_current_fragments<'a>(
             }
             *slot = current;
         }
-        // As above, bind the live Layout value to the existing
-        // ScrollTranslation slot. Property topology changes use normal
-        // PrePaint/Paint instead of manufacturing a retained owner here.
+        // A local ScrollTranslation can appear or disappear at offset
+        // zero. Only an existing pair can be updated without a PrePaint walk.
+        let position = f.ViewScrollPosition();
         if let Some(slot) = inputs.scroll.get_mut(&owner) {
-            let scroll_position = f
-                .ViewScrollContainer()
-                .map_or(f.paint.ScrollOffset(), |scroll| scroll.scroll_position);
+            let Some(scroll_position) = position else {
+                return false;
+            };
             if dirty_offsets
                 .insert(owner, scroll_position)
                 .is_some_and(|old| old != scroll_position)
@@ -875,6 +875,8 @@ fn collect_current_fragments<'a>(
             // before replacing the recorded value, without a second map.
             *scroll_changed |= *slot != scroll_position;
             *slot = scroll_position;
+        } else if position.is_some() {
+            return false;
         }
     }
     // LayoutSVGHiddenContainer remains in Layout snapshots for resource users,
@@ -937,7 +939,7 @@ fn has_scroll_dependent_background(
     let single_image_layer = image_layers().nth(1).is_none();
     image_layers().any(|layer| match layer.Attachment() {
         EFillAttachment::kScroll => false,
-        EFillAttachment::kLocal => fragment.ViewScrollContainer().is_some(),
+        EFillAttachment::kLocal => fragment.ViewHasScrollContainer(),
         EFillAttachment::kFixed => {
             let independently_recorded = fragment.paint.CanCompositeBackgroundAttachmentFixed()
                 && !fixed_background_acts_as_scroll
@@ -1016,9 +1018,7 @@ pub fn DirectlyUpdateCompositorScrollTranslations(
         };
         // The value the retained path binds to the same slot
         // (collect_current_fragments).
-        let position = f
-            .ViewScrollContainer()
-            .map_or(f.paint.ScrollOffset(), |scroll| scroll.scroll_position);
+        let position = f.ViewScrollPosition().ok_or(PropertyChanged)?;
         changed |= *slot != position;
         *slot = position;
     }
