@@ -86,3 +86,31 @@ pub struct TraceOptions {
     pub excluded_categories: Vec<String>,
     pub buffer_kb: Option<u64>,
 }
+
+#[derive(Clone)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
+pub struct ShiftSource {
+    pub node: Option<u64>,
+    pub previous: [f64; 4],
+    pub current: [f64; 4],
+}
+
+/// PerformanceEntry observations keep the Page's millisecond time base.
+#[derive(Clone)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
+pub enum Metric<S = String, Sources = Vec<ShiftSource>> {
+    Paint(f64, f64, u64, S, S, Option<u64>),
+    Shift(f64, bool, f64, Sources),
+    Event(u64, f64, f64, f64),
+}
+
+#[cfg(target_arch = "wasm32")]
+impl<I: Iterator<Item = ShiftSource>> Metric<&str, I> {
+    pub fn into_owned(self) -> Metric {
+        match self {
+            Self::Paint(r, l, z, url, id, n) => Metric::Paint(r, l, z, url.into(), id.into(), n),
+            Self::Shift(v, r, t, sources) => Metric::Shift(v, r, t, sources.collect()),
+            Self::Event(id, d, p, e) => Metric::Event(id, d, p, e),
+        }
+    }
+}

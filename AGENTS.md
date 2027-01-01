@@ -98,7 +98,12 @@ owner connects `LocalDrag` to the Page's drag source and target. Keep surface
 assembly inside `window_compositor`. Check the tab before posting and
 again at dequeue. Keep engine handles on the owner thread. Native and
 standalone WASI backends implement the same `Target` contract through
-local calls and the Web provider respectively.
+local calls and the Web provider respectively. Share the resource observer,
+script result projection and performance entry extraction in
+`browser_devtools`. Native agents borrow response buffers and metric sources
+directly. The Web provider owns bounded copies and binds VM handles to
+session-local IDs. Keep the result types in `browser_inspection` and the
+CDP encoding in `devtools_backend`.
 Rechrom renders the optional `devtools-panel` page outside the tab strip.
 Desktop `devtools-ui` embeds
 the client. Web `--devtools-ui` uses the `browser_inspection` contract.

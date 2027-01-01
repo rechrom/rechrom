@@ -108,7 +108,7 @@ impl Inspector {
         .is_some()
     }
 
-    pub(super) fn push(&self, p: Probe) {
+    pub(crate) fn push(&self, p: Probe) {
         use Probe::*;
         let mut s = self.0.lock().unwrap();
         let at = Instant::now();

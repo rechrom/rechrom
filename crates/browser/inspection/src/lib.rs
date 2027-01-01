@@ -13,6 +13,7 @@ pub mod capture;
 pub mod dom;
 pub mod input;
 pub mod page;
+pub mod runtime;
 pub use input::*;
 pub use page::*;
 

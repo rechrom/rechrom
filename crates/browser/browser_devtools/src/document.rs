@@ -7,7 +7,6 @@ use crate::inspection::{
 use browser::Page;
 use crate::DocumentTools;
 use browser::page::inspector::{InspectorChange, InspectorTree};
-use dom::dom_mutation::DOMMutation;
 use std::rc::Rc;
 
 type DocumentAgent =
@@ -109,7 +108,7 @@ impl access::Access<dom::Node> for Engines<'_> {
 impl css::Access<dom::Node> for Engines<'_> {
     type Declaration = browser::page::inspector::CSSDeclaration;
     fn declaration(d: Self::Declaration) -> (String, String, bool) {
-        (d.property, d.value, d.important)
+        crate::page::declaration(d)
     }
     fn sheet_text(&self, id: u64) -> Result<String, String> {
         self.0.InspectorSheetText(id)
@@ -142,51 +141,15 @@ impl performance::Access for Engines<'_> {
         self.0.InspectorMetrics()
     }
     fn trace_frame_tree(&self, recording_id: u64) -> Result<(), String> {
-        if browser_tracing::active_recording_id() != recording_id {
-            return Err("Recording has stopped".into());
-        }
-        self.0.TraceFrameTree();
-        Ok(())
+        crate::page::trace_frame_tree(self.0, recording_id)
     }
     fn observe_metrics(&self, observer: Option<performance::Timeline>) -> bool {
         let Some(observer) = observer else {
             return self.0.ObserveMetrics(None);
         };
         self.0.ObserveMetrics(Some(Rc::new(move |e| {
-            let Some(event) = observer.entry(e.entryType(), e.name(), e.startTime()) else {
-                return;
-            };
-            if let Some(lcp) = e.LargestContentfulPaint() {
-                event.largest_paint(
-                    lcp.render_time,
-                    lcp.load_time,
-                    lcp.size,
-                    &lcp.url,
-                    &lcp.id,
-                    lcp.element.as_ref().map(|n| n.id),
-                );
-            } else if let Some(shift) = e.LayoutShift() {
-                event.layout_shift(
-                    shift.value,
-                    shift.had_recent_input,
-                    shift.last_input_time,
-                    shift.sources.iter().map(|s| {
-                        let p = &s.previous_rect;
-                        let c = &s.current_rect;
-                        performance::ShiftSource {
-                            node: s.node.as_ref().map(|n| n.id),
-                            previous: [p.x, p.y, p.width, p.height],
-                            current: [c.x, c.y, c.width, c.height],
-                        }
-                    }),
-                );
-            } else if let Some(t) = e.EventTiming() {
-                event.event_timing(
-                    t.interaction_id,
-                    e.duration(),
-                    t.processing_start,
-                    t.processing_end,
-                );
+            if let Some(metric) = crate::page::metric(e) {
+                observer.record(e.entryType(), e.name(), e.startTime(), metric);
             }
         })))
     }
@@ -196,10 +159,10 @@ pub(crate) fn mutation(
     tools: &DocumentTools,
     inspector: &Inspector,
     doc: InspectorTree<'_>,
-    change: &DOMMutation,
+    index: usize,
+    event: InspectorChange<'_>,
 ) {
     let Some(agent) = tools.agents.get() else { return };
-    let Some((index, event)) = doc.change(change) else { return };
     let event = match event {
         InspectorChange::Attribute(name, value) => Mutation::Attribute(name, value),
         InspectorChange::Inserted { child, previous } => Mutation::Inserted { child, previous },

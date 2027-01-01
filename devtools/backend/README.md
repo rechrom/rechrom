@@ -23,9 +23,12 @@ passes typed `TargetAction` values, observations and opaque IDs. Picking
 sends an enable flag because the picker belongs to the host. Build the
 browser WASM and backend together when updating this contract, including
 when migrating from individual input requests to `Request::Apply`.
-A document task holds the
-live page on its owner sequence while the agent reads or edits it. The
-host releases the task on completion or disconnect. The backend pulls trace
+A document task holds the live page on its owner sequence while the agent
+reads or edits it. The host releases the task on completion or disconnect.
+Both paths use the same [script result types](../../crates/browser/inspection/src/runtime.rs).
+The WASI agent decodes each value ID into a reference-counted lease. Dropping
+the last reference queues that ID for release before the document task ends.
+Native agents keep local handles. The backend pulls trace
 events in batches of up to 256. See [SDK packaging](../../apps/rechrom_web/README.md#on-demand-devtools)
 for updating a deployed Web build.
 

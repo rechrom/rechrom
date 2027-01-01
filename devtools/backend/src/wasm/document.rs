@@ -17,6 +17,9 @@ thread_local! {
     static RELEASE:RefCell<Vec<u64>>=const{RefCell::new(Vec::new())};
 }
 
+// Each returned ID acquires one lease. Cloning the Rc only shares that lease.
+#[derive(serde::Deserialize)]
+#[serde(transparent)]
 struct Lease(u64);
 impl Drop for Lease {
     fn drop(&mut self) {
@@ -225,9 +228,6 @@ pub(super) fn remote(p: Primitive) -> runtime::RemoteValue {
         Object | Preview(..) => R::Object,
     }
 }
-fn lease(id: u64) -> Rc<Lease> {
-    Rc::new(Lease(id))
-}
 impl runtime::Access<Rc<Lease>> for Engines {
     fn evaluate(
         &mut self,
@@ -235,20 +235,7 @@ impl runtime::Access<Rc<Lease>> for Engines {
         url: &str,
         wait: bool,
     ) -> Result<runtime::Evaluation<Rc<Lease>>, String> {
-        Ok(
-            match action(Action::Evaluate(source.into(), url.into(), wait))? {
-                wire::Evaluation::Value(id) => runtime::Evaluation::Value(lease(id)),
-                wire::Evaluation::Exception(message, line, column, url, stack) => {
-                    runtime::Evaluation::Exception {
-                        message,
-                        line,
-                        column,
-                        url,
-                        stack,
-                    }
-                }
-            },
-        )
+        action(Action::Evaluate(source.into(), url.into(), wait))
     }
     fn value(&self, h: &Rc<Lease>) -> Result<runtime::RemoteValue, String> {
         action(Action::Value(h.0)).map(remote)
@@ -257,14 +244,7 @@ impl runtime::Access<Rc<Lease>> for Engines {
         action(Action::Json(h.0))
     }
     fn promise(&self, h: &Rc<Lease>) -> Result<runtime::Promise<Rc<Lease>>, String> {
-        Ok(match action(Action::Promise(h.0))? {
-            wire::Promise::Settled(id, rejected) => runtime::Promise::Settled {
-                value: lease(id),
-                rejected,
-            },
-            wire::Promise::Pending => runtime::Promise::Pending,
-            wire::Promise::Other => runtime::Promise::Other,
-        })
+        action(Action::Promise(h.0))
     }
     fn properties(
         &self,
@@ -274,17 +254,11 @@ impl runtime::Access<Rc<Lease>> for Engines {
         runtime::Properties<impl ExactSizeIterator<Item = runtime::Property<Rc<Lease>>>>,
         String,
     > {
-        let (array_length, entries): wire::Properties = action(Action::Properties(h.0, limit))?;
+        let props: runtime::Properties<Vec<runtime::Property<Rc<Lease>>>> =
+            action(Action::Properties(h.0, limit))?;
         Ok(runtime::Properties {
-            array_length,
-            entries: entries
-                .into_iter()
-                .map(|(name, id, writable, configurable)| runtime::Property {
-                    name,
-                    value: id.map(lease),
-                    writable,
-                    configurable,
-                }),
+            array_length: props.array_length,
+            entries: props.entries.into_iter(),
         })
     }
 }
