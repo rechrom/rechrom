@@ -42,7 +42,7 @@ impl TextTrackResource {
                     if let Some(observer) = context.raw_observer.borrow().clone() {
                         observer.WillSendRequest(id, &request);
                     }
-                    match context.Transport().borrow_mut().LoadStream(&request) {
+                    match context.Loads().LoaderForRequest(&request).borrow_mut().LoadStream(&request) {
                         Ok(stream) => (
                             id,
                             request,

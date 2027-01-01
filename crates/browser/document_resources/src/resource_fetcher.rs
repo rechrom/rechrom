@@ -232,7 +232,7 @@ type RequestMap<K, V> = HashMap<K, V, std::hash::RandomState, memory_allocator::
 pub struct DocumentResourceFetcher {
     style_sheet_allocators: cssom::StyleSheetAllocators,
     raw_fetch: raw_resource_fetcher::RawFetchContext,
-    html_images: html_image_loader::HTMLImageFetchContext,
+    html_images: Rc<html_image_loader::HTMLImageFetchContext>,
     archive: Option<Rc<dyn std::any::Any>>,
     style_sheet_receiver: RefCell<Option<Rc<dyn Fn(&mut Document, CSSStyleSheet)>>>,
     /// The sheets committed for their owner while their @import children
@@ -261,7 +261,7 @@ pub struct DocumentResourceFetcher {
     image_request_urls: RefCell<RequestMap<String, Rc<ImageResourceRequestFacts>>>,
     pending_style_sheets: RefCell<RequestList<PendingStyleSheet>>,
     pending_svg_resource_documents: RefCell<RequestList<svg_resource_document::PendingSVGResourceDocument>>,
-    loaded_image_sources: RefCell<RequestSet<String>>,
+    loaded_image_sources: Rc<RefCell<RequestSet<String>>>,
     referenced_image_owners: RefCell<Option<ReferencedImageOwners>>,
     pending_images: RefCell<RequestList<PendingImage>>,
     pending_videos: RefCell<RequestList<PendingVideo>>,
@@ -396,17 +396,48 @@ impl DocumentResourceFetcher {
         environment: &FrameEnvironment,
     ) -> Self {
         let base_url = document.borrow().GetDocument().BaseURL();
+        // LoaderFactoryForFrame::CreateURLLoader (loader_factory_for_frame.cc:
+        // 180-202), PublicURLManager::Resolve (public_url_manager.cc:220-227).
+        // Bind the Window's existing partition-aware manager. In particular
+        // the transport must not keep the Window or its registry alive.
+        let urls = document.borrow().GetDocument().SecurityContext().PublicURLManager().clone();
+        let store = Rc::downgrade(&urls);
+        let factory = loader::network::BlobURLLoaderFactory::new(move |url| {
+            let blob = store.upgrade()?.Read(url)?;
+            Some(loader::network::BlobURLData {
+                bytes: blob.bytes.clone(),
+                content_type: blob.content_type.clone(),
+            })
+        });
+        engine.Context().Loads().SetBlobURLLoaderFactory(Rc::new(RefCell::new(factory)));
+        let requests = engine.Context().allocator().child("ResourceRequests");
+        let html_images = Rc::new(html_image_loader::HTMLImageFetchContext::default());
+        let loaded_image_sources: Rc<RefCell<RequestSet<String>>> =
+            Rc::new(RefCell::new(HashSet::new_in(requests.clone())));
+        let cache = Rc::downgrade(&engine);
+        let images = Rc::downgrade(&html_images);
+        let sources = Rc::downgrade(&loaded_image_sources);
+        urls.SetRemoveURLFromMemoryCache(move |url| {
+            if let Some(images) = images.upgrade() {
+                images.RemoveURLFromMemoryCache(url);
+            }
+            if let Some(sources) = sources.upgrade() {
+                sources.borrow_mut().remove(url);
+            }
+            if let Some(engine) = cache.upgrade() {
+                engine.RemoveURLFromMemoryCache(url);
+            }
+        });
         let raw_fetch = raw_resource_fetcher::RawFetchContext::new(
             document.borrow().GetDocument(),
             engine.as_ref(),
         );
         let style_sheet_allocators = document.borrow().GetDocument().StyleSheetAllocators().clone();
-        let requests = engine.Context().allocator().child("ResourceRequests");
         let fetcher = Self {
             style_sheet_allocators,
             allow_stale_resources: std::cell::Cell::new(false),
             raw_fetch,
-            html_images: Default::default(),
+            html_images,
             archive: None,
             style_sheet_receiver: RefCell::new(None),
             loading_style_sheets: RefCell::new(HashMap::new_in(requests.clone())),
@@ -420,7 +451,7 @@ impl DocumentResourceFetcher {
             image_request_urls: RefCell::new(HashMap::new_in(requests.clone())),
             pending_style_sheets: RefCell::new(Vec::new_in(requests.clone())),
             pending_svg_resource_documents: RefCell::new(Vec::new_in(requests.clone())),
-            loaded_image_sources: RefCell::new(HashSet::new_in(requests.clone())),
+            loaded_image_sources,
             referenced_image_owners: RefCell::new(None),
             pending_images: RefCell::new(Vec::new_in(requests.clone())),
             pending_videos: RefCell::new(Vec::new_in(requests.clone())),

@@ -472,6 +472,11 @@ must not count as a client of a shared transfer. Keep the Fetch
 packages independent of `decoder`. Only decode clients need `decode_contracts`.
 `resource_load` receives the document's transport, response allocator and
 wake target through `LoadContext`. It has no decode or DOM dependency.
+The committed frame binds its own `BlobURLLoaderFactory` through
+`LoadContext`. It resolves subresources through the Window's
+`PublicURLManager`. Revocation calls `IResourceFetchEngine::RemoveURLFromMemoryCache`
+while existing transfers keep their clients. `ForDocument` leaves the
+new frame's factory slot empty until commit.
 The standalone transport constructor lives in `loader::fetch`, where both
 defaults are available.
 `BrowserLoader` shares its selected decoder with each fetch context.

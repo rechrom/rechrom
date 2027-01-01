@@ -110,7 +110,7 @@ impl FetcherLoaderSets {
         set: LoaderSet,
     ) {
         self.Add(loader, set);
-        loader.StartPrepared(&mut *context.loader.borrow_mut(), request);
+        loader.StartPrepared(&mut *context.LoaderForRequest(request).borrow_mut(), request);
         if let Some(wake) = context.WakeCallback() {
             loader.SetWakeCallback(wake);
         }

@@ -15,6 +15,7 @@ pub struct PublicURLManager {
     registry: Arc<BlobURLRegistry>,
     urls: RefCell<HashSet<String>>,
     stopped: Cell<bool>,
+    remove_cached_url: RefCell<Option<Box<dyn Fn(&str)>>>,
     storage_access: Cell<bool>,
     partitioning_disabled: Cell<bool>,
 }
@@ -30,6 +31,7 @@ impl PublicURLManager {
             registry,
             urls: RefCell::new(HashSet::new()),
             stopped: Cell::new(false),
+            remove_cached_url: RefCell::default(),
             storage_access: Cell::new(false),
             partitioning_disabled: Cell::new(false),
         })
@@ -92,6 +94,12 @@ impl PublicURLManager {
         self.urls.borrow_mut().insert(url.clone());
         url
     }
+    // URLFileAPI::revokeObjectURL (url_file_api.cc:40-46) evicts this
+    // Window's cached resource before revoking its registered URL.
+    pub fn SetRemoveURLFromMemoryCache(&self, remove: impl Fn(&str) + 'static) {
+        self.remove_cached_url.replace(Some(Box::new(remove)));
+    }
+
     pub fn Revoke(&self, url: &str) {
         if self.stopped.get() || !url.starts_with("blob:") || url.contains('#') {
             return;
@@ -104,6 +112,9 @@ impl PublicURLManager {
             .or_else(|| self.origin.URLKey(url));
         if target.as_ref() != Some(&self.origin.Key()) {
             return;
+        }
+        if let Some(remove) = self.remove_cached_url.borrow().as_ref() {
+            remove(url);
         }
         self.registry.RemoveUrlMapping(url, &self.key.borrow());
         self.urls.borrow_mut().remove(url);

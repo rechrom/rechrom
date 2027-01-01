@@ -48,6 +48,15 @@ pub(super) struct HTMLImageFetchContext {
     layout_update: RefCell<Option<Rc<dyn Fn(u64, image_resource::ImageResourceContentUpdate)>>>,
     finished: RefCell<Option<Rc<dyn Fn(Rc<dom::persistent_document::HTMLImageLoader>, bool)>>>,
 }
+impl HTMLImageFetchContext {
+    // MemoryCache::RemoveURLFromCache (memory_cache.cc:431-435). Remove
+    // every request variant from ImageLoader's available image lookup.
+    // Existing elements still hold their own ImageResourceContent leases.
+    pub(super) fn RemoveURLFromMemoryCache(&self, url: &str) {
+        self.contents.borrow_mut().retain(|key, _| key.url != url);
+    }
+}
+
 impl DocumentResourceFetcher {
     pub fn SetHTMLImageFetchSecurity(
         &self,

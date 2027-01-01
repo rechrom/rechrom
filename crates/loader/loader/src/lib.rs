@@ -33,7 +33,7 @@ pub mod network {
     pub use transport::websocket::WebSocketTransport;
     pub use transport::{
         cookies, cors, fetch_policy, net_filename, websocket, DecodeStaticDataURL,
-        DefaultURLLoader, DefaultURLLoaderOptions, FetchCredentialsMode,
+        BlobURLData, BlobURLLoaderFactory, DefaultURLLoader, DefaultURLLoaderOptions, FetchCredentialsMode,
         FetchKeepaliveMetricsSnapshot, FetchMode, FetchOrigin, FetchRedirectMode,
         NetworkFetchOptions, RedirectInfo, ReferrerPolicy, RequestDefer, RequestDestination,
         ResourceLoadPriority, ScriptType, URLLoadEvent, URLLoadOperation, URLLoader, URLRequest,
