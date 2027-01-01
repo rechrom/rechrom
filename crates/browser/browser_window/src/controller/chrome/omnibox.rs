@@ -1,7 +1,7 @@
 //! The browser keeps the edit model with each tab. The toolbar's one Page
 //! supplies the text field, hit testing, caret, word selection and IME.
 use browser::page::PageHostInput;
-use crate::controller::page_presentation::Document;
+use crate::controller::{page_dom::find_id, page_presentation::Document};
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use interaction::input_events::*;
@@ -143,6 +143,13 @@ pub struct Presentation {
 }
 
 #[derive(Clone)]
+pub enum Update {
+    Show(Presentation),
+    FocusAll,
+    Blur,
+}
+
+#[derive(Clone)]
 pub enum Action {
     Changed(String, Selection),
     Revert,
@@ -191,6 +198,19 @@ pub struct OmniboxView {
 }
 
 impl OmniboxView {
+    pub fn update(&mut self, page: &mut Page, update: &Update) -> io::Result<bool> {
+        // Dispatch suppresses the initial focus event before first paint.
+        let Some(id) = find_id(page, "address").filter(|_| page.HasPresentedFrame()) else {
+            return Ok(false);
+        };
+        match update {
+            Update::Show(state) => self.show(page, id, state)?,
+            Update::FocusAll => self.focus_all(page, id)?,
+            Update::Blur => self.blur(page, id)?,
+        }
+        Ok(true)
+    }
+
     pub fn field(&self) -> Option<u64> {
         self.field
     }

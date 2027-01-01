@@ -63,7 +63,7 @@ impl Mounts {
             return;
         };
         match event {
-            Event::ControlActivated { target: Some(id) } => (entry.action)(&id),
+            Event::ControlActivated(id) => (entry.action)(&id),
             Event::Error(error) => output.message(error.json()),
             _ => {}
         }

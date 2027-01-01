@@ -1,6 +1,6 @@
 //! Window ownership of a Page. Connect its document and widget to the
 //! same renderer, frame route and shutdown path.
-pub(crate) use super::document::Command;
+pub(crate) use super::{document::Command, page_dom::Patch};
 use super::{
     document,
     widget::{self, ImplCommand},
@@ -138,7 +138,6 @@ pub(crate) enum Event {
     DropNavigate(browser::page::DropNavigationRequest),
     StartSystemDrag(platform::host::drag::Start),
     Chrome(crate::controller::chrome::controls::Action),
-    WebContents(Document, web_contents::Command),
     BrowserMessage(crate::BrowserMessage),
     #[cfg(feature = "devtools-panel")]
     DevToolsReply {
@@ -160,9 +159,7 @@ pub(crate) enum Event {
         height: f64,
     },
     CursorChanged(interaction::output::Cursor),
-    ControlActivated {
-        target: Option<String>,
-    },
+    ControlActivated(String),
     EventHandlerChrome(browser::page::EventHandlerChromeEffect),
     CaptureMouseEventsToWidget(bool),
     Autoscroll(interaction::embedder::event_handler::AutoscrollHostEffect),
@@ -195,58 +192,6 @@ pub(crate) enum Event {
         resize: Option<ResizeRequest>,
     },
     Error(PageError),
-}
-#[derive(Clone)]
-pub(crate) enum Patch {
-    /// The preceding patches retired a subtree in a long-lived document.
-    SubtreeRetired,
-    InstallHost(crate::mount::Action),
-    Panel(Arc<crate::controller::views::Panel>),
-    WebContents {
-        target: web_contents::Target,
-        binding: Option<(Document, viz::adapter::SurfaceId)>,
-    },
-    MountedSurface {
-        element: &'static str,
-        page_id: crate::PageId,
-        surface: Option<viz::adapter::SurfaceId>,
-    },
-    Embed {
-        id: String,
-        surface: Option<viz::adapter::SurfaceId>,
-    },
-    Image {
-        id: String,
-        source: String,
-        bitmap: image_resource::ImmutableImageBitmap,
-    },
-    Attribute {
-        id: String,
-        name: String,
-        value: Option<String>,
-    },
-    AppendHtml {
-        id: String,
-        value: String,
-    },
-    AppendChild {
-        id: String,
-        child: String,
-    },
-    Html {
-        id: String,
-        value: String,
-    },
-    Text {
-        id: String,
-        value: String,
-    },
-    Omnibox(crate::controller::chrome::omnibox::Presentation),
-    FocusAddress,
-    BlurAddress,
-    Focus {
-        id: String,
-    },
 }
 /// The Page's BeginFrameSource: Blink's ChromeClient::ScheduleAnimation ->
 /// LayerTreeHost::SetNeedsAnimate -> ProxyMain (proxy_main.cc:715-723) once
@@ -468,18 +413,13 @@ impl Handle {
         if patches.is_empty() {
             return self.next_patch_revision.load(Ordering::Acquire);
         }
-        let first = self.next_patch_revision.fetch_add(patches.len() as u64, Ordering::AcqRel) + 1;
-        let mut revision = first;
-        let patches = patches
-            .into_iter()
-            .map(|patch| {
-                let current = revision;
-                revision += 1;
-                (Some(current), patch)
-            })
+        let count = patches.len() as u64;
+        let previous = self.next_patch_revision.fetch_add(count, Ordering::AcqRel);
+        let batch = patches.into_iter().enumerate()
+            .map(|(i, patch)| (Some(previous + i as u64 + 1), patch))
             .collect();
-        self.send(Command::Patch(patches));
-        revision - 1
+        self.send(Command::Patch(batch));
+        previous + count
     }
 }
 impl Drop for Handle {

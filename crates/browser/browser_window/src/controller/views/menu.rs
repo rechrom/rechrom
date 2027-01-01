@@ -12,17 +12,6 @@ pub(crate) enum MenuKind {
     Site,
 }
 
-impl MenuKind {
-    pub fn from_control(id: &str) -> Option<Self> {
-        match id {
-            "menu" => Some(Self::Browser),
-            "tabsearch" => Some(Self::Tabs),
-            "site" => Some(Self::Site),
-            _ => None,
-        }
-    }
-}
-
 #[derive(PartialEq)]
 pub(crate) struct Menu {
     kind: MenuKind,

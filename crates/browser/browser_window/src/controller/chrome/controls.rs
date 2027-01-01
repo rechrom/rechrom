@@ -1,13 +1,19 @@
-//! BrowserView input regions and toolbar commands around Page input.
-use super::omnibox;
+//! Document-side state of the browser controls, their input and layout.
+use super::{
+    browser_host, omnibox,
+    web_contents::{self, Geometry, MountLayout, WebContentsElement},
+};
 use crate::controller::{
     routing::SurfaceRoute,
-    page_dom::control_id,
+    page::{Event, EventSink, Patch},
+    page_dom::{control_id, find_web_contents},
+    viewport::{ResizeRequest, Viewport},
+    views::{MenuKind, Panel},
     page_presentation::Document,
 };
 use browser::page::Page;
 use interaction::input_events::*;
-use std::{io, ops::ControlFlow};
+use std::{io, ops::ControlFlow, rc::Rc, sync::Arc};
 
 /// The trusted browser document declares rectangular input planes. Publish
 /// them with its layout, never by calling into the document from a hit test.
@@ -79,7 +85,17 @@ pub(crate) fn input_regions(
 
 #[derive(Clone)]
 pub enum Action {
+    WebContents(Document, web_contents::Command),
     Omnibox(Document, omnibox::Action),
+    FocusAddress,
+    ClearAddress,
+    CancelEdit,
+    Menu(MenuKind),
+    Dismiss,
+    NewTab,
+    CloseActiveTab,
+    #[cfg(feature = "devtools-panel")]
+    ToggleDevTools,
     TabPressed(u64),
     TabCloseRequested(u64),
 }
@@ -90,10 +106,71 @@ pub struct Controls {
     address_hit: bool,
     was_focused: bool,
     pub omnibox: omnibox::OmniboxView,
-    pub contents: Option<std::rc::Rc<super::web_contents::WebContentsElement>>,
+    contents: Option<Rc<WebContentsElement>>,
+    messages: Vec<browser_host::Input>,
+    resize: Option<ResizeRequest>,
+    content: Option<Geometry>,
+    mounts: Vec<MountLayout>,
 }
 
 impl Controls {
+    pub fn bind(
+        &mut self,
+        page: &mut Page,
+        target: web_contents::Target,
+        binding: Option<(Document, viz::adapter::SurfaceId)>,
+        events: &EventSink,
+    ) -> io::Result<bool> {
+        let contents = match &self.contents {
+            Some(contents) => contents,
+            None => {
+                let Some(node) = find_web_contents(page, "content") else { return Ok(false) };
+                self.contents.insert(WebContentsElement::install(page, node, target, events.clone())?)
+            }
+        };
+        contents.update(page, target, binding)
+    }
+
+    pub fn panel_changed(&self, model: Arc<Panel>) -> Option<Vec<Patch>> {
+        self.contents.as_ref()?.panel_changed(model)
+    }
+
+    // The host can post before parsing reaches the script. Deliver in order
+    // after binding, without forcing a layout or paint.
+    pub fn post(&mut self, input: browser_host::Input) {
+        self.messages.push(input);
+    }
+
+    pub fn dispatch_pending(&mut self) {
+        if let Some(contents) = &self.contents {
+            contents.dispatch_pending(&mut self.messages);
+        }
+    }
+
+    pub fn resized(&mut self, request: ResizeRequest) {
+        self.resize = Some(request);
+    }
+
+    /// Layout can produce the first embedding box without a compositor commit.
+    /// A new root revision also needs a matching scene even if no boxes moved.
+    pub fn layout(&mut self, page: &Page, viewport: Viewport, publish: bool) -> Option<Event> {
+        let content = WebContentsElement::geometry(page, viewport.scale);
+        let mounts = WebContentsElement::mounts(page, viewport.scale);
+        if !publish && self.resize.is_none() && self.content == content && self.mounts == mounts {
+            return None;
+        }
+        self.content = content;
+        self.mounts.clone_from(&mounts);
+        let binding = self.contents.as_ref().and_then(|c| c.input_binding());
+        Some(Event::BrowserLayout {
+            viewport,
+            content,
+            mounts,
+            regions: input_regions(page, viewport.scale, binding),
+            resize: self.resize.take(),
+        })
+    }
+
     /// Resolve toolbar shortcuts and tab-strip presses. The Page owns
     /// event ordering, coalescing, default actions and the DOM target.
     pub fn before_input(

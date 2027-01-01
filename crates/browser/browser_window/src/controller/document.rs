@@ -6,21 +6,19 @@ use super::{
     widget::{CompositorThreadCommand, CompositorThreadTaskOf, ImplCommand},
 };
 use crate::controller::begin_frame_source::BeginFrame;
-use crate::controller::chrome::{controls, web_contents};
+use crate::controller::chrome::controls;
 #[cfg(feature = "cdp")]
 use crate::controller::devtools_host::document::DocumentTools;
 use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport};
-use crate::controller::page_dom::{control_id, find_id};
+use crate::controller::page_dom::{control_id, find_id, Patches};
 use crate::controller::page_presentation::{ContentFrameProvenance, Document, ResizeProvenance};
 use ::web_contents::{HistoryEntry, PageStatus};
 use browser::page::{FindScrollTargetRequest, Page, WebLocalFrameClient, WebViewClient};
 use browser_renderer::{DocumentCommand, DocumentScheduler, DocumentTask, Next, TaskRunner};
-use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use foundation::begin_frame::BeginFrameSource;
 use interaction::input_events::web::{InputEventResultState, WebMouseWheelEvent};
 use interaction::input_events::*;
 use std::cell::RefCell;
-use std::collections::VecDeque;
 use std::io;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -320,7 +318,8 @@ impl WebViewClient for Client {
         Some(self.reporter.terminate_script.clone())
     }
     fn DidDispatchClick(&mut self, source_document: u128, target_node_id: u64) {
-        if self.tab.is_none() {
+        // The browser Page handles its own clicks in the controls script.
+        if self.tab.is_none() && self.document != super::TOOLBAR {
             let _ = self.document_sender.send(Command::ClickActivated { source_document, target_node_id });
         }
     }
@@ -718,7 +717,7 @@ fn set_file_input_files(
     let (frame, input) = match (request.backend_node_id, &request.element_id) {
         (Some(node), _) => (request.frame_id, node),
         (None, Some(id)) => {
-            (None, crate::controller::page_dom::find_id(page, id).ok_or("Could not find node with given id")?)
+            (None, find_id(page, id).ok_or("Could not find node with given id")?)
         }
         (None, None) => return Err("Either backendNodeId or elementId must be specified".into()),
     };
@@ -738,196 +737,6 @@ fn set_file_input_files(
             Ok(())
         }
     }
-}
-
-fn apply_patch(
-    page: &mut Page,
-    mut toolbar: Option<&mut controls::Controls>,
-    window: &Window,
-    params: &Params,
-    patch: &Patch,
-    wake: &TaskRunner<Command>,
-) -> io::Result<bool> {
-    let id: &str = match patch {
-        Patch::SubtreeRetired => return Ok(true),
-        Patch::InstallHost(host) => {
-            // This capability comes exclusively from the mount request. A
-            // matching HTML tag in a tab or subframe cannot acquire it.
-            if params.document.0 != crate::mount::MOUNTED || window.context.script.is_none() {
-                return Err(io::Error::other("mounted host requires scripting"));
-            }
-            // Never register against the initial empty document.
-            if !page.HasCommittedDocument() {
-                return Ok(false);
-            }
-            let host = host.clone();
-            let wake = wake.clone();
-            let document = page.Query().DocumentVersion().0;
-            page.Apply(PageHostInput::RegisterNativeScript("rechrom-host", move |window| {
-                let port = window
-                    .document()
-                    .get_element_by_id("rechrom-message")
-                    .ok_or_else(|| io::Error::other("missing mounted page message port"))?;
-                let input = port.clone();
-                port.add_event_listener("rechrom-message", move |_| {
-                    if let Some(message) = input.value() {
-                        host(&message);
-                    }
-                })?;
-                wake.send(Command::MountedHostReady(document))
-                    .map_err(|_| io::Error::other("mounted document stopped"))
-            }))?;
-            return Ok(true);
-        }
-        Patch::Panel(model) => {
-            // Installation belongs to the trusted WebContents patch below.
-            // Keep the script's DOM writes in this single root revision.
-            let Some(changes) = toolbar.as_ref()
-                .and_then(|t| t.contents.as_ref())
-                .and_then(|c| c.panel_changed(model.clone()))
-            else {
-                return Ok(false);
-            };
-            for change in changes {
-                if !apply_patch(page, toolbar.as_deref_mut(), window, params, &change, wake)? {
-                    return Err(io::Error::other("missing browser panel element"));
-                }
-            }
-            return Ok(true);
-        }
-        Patch::WebContents { target, binding } => {
-            let Some(controls) = toolbar else {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "missing browser controls"));
-            };
-            if controls.contents.is_none() {
-                let Some(element) = crate::controller::page_dom::find_web_contents(page, "content") else {
-                    return Ok(false);
-                };
-                controls.contents = Some(web_contents::WebContentsElement::install(
-                    page, element, *target, window.events.clone(),
-                )?);
-            }
-            return controls.contents.as_ref().unwrap().update(page, *target, *binding);
-        }
-        Patch::MountedSurface { element, page_id, surface } => {
-            // An old surface publication can race a rebind. Only the root
-            // document may resolve page attributes against this window.
-            if toolbar.is_some() {
-                if let Some(node) = crate::controller::page_dom::find_web_contents(page, element) {
-                    if web_contents::WebContentsElement::page_id(page, node) == Some(*page_id) {
-                        page.Apply(PageHostInput::EmbeddedSurface(node, *surface))?;
-                    }
-                }
-            }
-            return Ok(true);
-        }
-        Patch::Embed { id, surface } => {
-            let Some(element) = crate::controller::page_dom::find_web_contents(page, id) else {
-                return Ok(false);
-            };
-            page.Apply(PageHostInput::EmbeddedSurface(element, *surface))?;
-            return Ok(true);
-        }
-        Patch::Image { id, .. }
-        | Patch::Attribute { id, .. }
-        | Patch::AppendHtml { id, .. }
-        | Patch::AppendChild { id, .. }
-        | Patch::Html { id, .. }
-        | Patch::Text { id, .. }
-        | Patch::Focus { id } => id,
-        Patch::Omnibox(_) | Patch::FocusAddress | Patch::BlurAddress => "address",
-    };
-    let Some(target) = find_id(page, id) else {
-        return Ok(false);
-    };
-    // The initial document can already contain #address before the first
-    // paint. Dispatch would suppress its focus event until that paint.
-    if matches!(patch, Patch::Omnibox(_) | Patch::FocusAddress | Patch::BlurAddress)
-        && !page.HasPresentedFrame()
-    {
-        return Ok(false);
-    }
-    if let Patch::Attribute { name, value, .. } = patch {
-        if page.Query().Node(target, |node| node.Attribute(name) == value.as_deref()) == Some(true) {
-            return Ok(true);
-        }
-    }
-    let omnibox = toolbar.map(|t| &mut t.omnibox).ok_or(io::ErrorKind::PermissionDenied);
-    let (mutation_type, name, value) = match patch {
-        Patch::Attribute { name, value, .. } => (
-            if value.is_some() { DOMMutationType::kSetAttribute } else { DOMMutationType::kRemoveAttribute },
-            name.clone(),
-            value.clone().unwrap_or_default(),
-        ),
-        Patch::SubtreeRetired
-        | Patch::InstallHost(_)
-        | Patch::Panel(_)
-        | Patch::WebContents { .. }
-        | Patch::Embed { .. }
-        | Patch::MountedSurface { .. } => unreachable!(),
-        Patch::Image { source, bitmap, .. } => {
-            page.Apply(PageHostInput::EmbeddedImage(source, bitmap))?;
-            return Ok(true);
-        }
-        Patch::AppendHtml { value, .. } => {
-            page.Apply(PageHostInput::DocumentMutation(DOMMutation {
-                mutation_type: DOMMutationType::kInsertAdjacentHTML,
-                target_node_id: target,
-                source_node_id: target,
-                value: value.clone(),
-                ..Default::default()
-            }))?;
-            return Ok(true);
-        }
-        Patch::AppendChild { child, .. } => {
-            let Some(child_node_id) = find_id(page, child) else {
-                return Ok(false);
-            };
-            page.Apply(PageHostInput::DocumentMutation(DOMMutation {
-                mutation_type: DOMMutationType::kAppendChild,
-                target_node_id: target,
-                child_node_id,
-                ..Default::default()
-            }))?;
-            return Ok(true);
-        }
-        Patch::Html { value, .. } => (DOMMutationType::kSetInnerHTML, String::new(), value.clone()),
-        Patch::Text { value, .. } => (DOMMutationType::kSetTextContent, String::new(), value.clone()),
-        Patch::Omnibox(state) => {
-            omnibox?.show(page, target, state)?;
-            return Ok(true);
-        }
-        Patch::FocusAddress => {
-            omnibox?.focus_all(page, target)?;
-            return Ok(true);
-        }
-        Patch::BlurAddress => {
-            omnibox?.blur(page, target)?;
-            return Ok(true);
-        }
-        Patch::Focus { .. } => {
-            if page.CurrentFrame().is_none() {
-                return Ok(false);
-            }
-            page.Dispatch(&InputEvent::Focus(FocusEvent { target_node_id: target, ..Default::default() }))?;
-            return Ok(true);
-        }
-    };
-    // A plain label can update its Text node directly. Setting textContent
-    // on the parent would detach and allocate a new child on each change.
-    let target = if matches!(patch, Patch::Text { .. }) {
-        page.Query().TextMutationTarget(target)
-    } else {
-        target
-    };
-    page.Apply(PageHostInput::DocumentMutation(DOMMutation {
-        mutation_type,
-        target_node_id: target,
-        name,
-        value,
-        ..Default::default()
-    }))?;
-    Ok(true)
 }
 
 /// All widgets enter the Page's MainThreadEventQueue. In particular,
@@ -1110,11 +919,8 @@ pub(super) fn run(
         .expect("page host input");
     // LayerTreeHost's first commit request.
     page.Apply(PageHostInput::NeedsCompositorAnimate)?;
-    let mut patches = VecDeque::new();
-    let mut completed_patch_revisions = std::collections::BTreeSet::new();
-    let mut ready_embedder_revision = 0u64;
-    let mut applied_embedder_revision = 0u64;
-    let mut retire_revision = None;
+    let mut patches = Patches::default();
+    let mounted = params.document.0 == crate::mount::MOUNTED && scripting;
     let mut validation_bubble_size = None;
     // ProxyMain::BeginMainFrame count, the main-frame identity of
     // ContentFrameProvenance (Display waits for a fresh main frame).
@@ -1129,12 +935,8 @@ pub(super) fn run(
     let mut text_input_feedback = None;
     let mut last_memory_report: Option<Instant> = None;
     let mut toolbar = (params.document == crate::controller::TOOLBAR).then(controls::Controls::default);
-    let mut host_inputs = Vec::new();
     let mut press_discarded = false;
     let mut pending_resize_provenance: Option<ResizeProvenance> = None;
-    let mut layout_resize = None;
-    let mut reported_content_geometry = None;
-    let mut reported_mounts = Vec::new();
     let mut copy_output_fence_pending = false;
     let mut queue = DocumentQueue::new_in(event_loop_owner);
     Ok(move || {
@@ -1282,11 +1084,6 @@ pub(super) fn run(
             Command::BeginMainFrame { frame, state } => {
                 let started = Instant::now();
                 main_frame_count += 1;
-                // WebFrameWidgetImpl finishes Blink's lifecycle inside the
-                // BeginMainFrame; the browser-owned patch revision belongs to
-                // the first lifecycle that consumed the mutation.
-                let embedder_revision_changed = applied_embedder_revision != ready_embedder_revision;
-                applied_embedder_revision = ready_embedder_revision;
                 let result = page.RunExternalBeginMainFrame(
                     state,
                     frame.args,
@@ -1296,13 +1093,7 @@ pub(super) fn run(
                     &mut |_| {},
                 )?;
                 committed = matches!(result, browser::page::MainFrameResult::ReadyToCommit { .. });
-                // The tab's document teardown collects on a different owner.
-                // Wait for this document to drop the retired layout roots, then
-                // let the existing low-priority queue service the request.
-                if committed && retire_revision.is_some_and(|r| r <= applied_embedder_revision) {
-                    retire_revision = None;
-                    foundation::RequestLayoutHeapCollection();
-                }
+                let (embedder_revision, embedder_revision_changed) = patches.finish_frame(committed);
                 let _finish_trace = browser_tracing::span("frame", "MainFrameCycle.Finish");
                 if let Some(current) = page.CurrentFrame() {
                     let content = ContentFrameProvenance {
@@ -1310,7 +1101,7 @@ pub(super) fn run(
                         recording_revision: current.recording_revision,
                         main_frame_epoch: main_frame_count,
                         compositor_scroll_sequence: current.compositor_scroll_sequence,
-                        embedder_revision: applied_embedder_revision,
+                        embedder_revision,
                         resize: pending_resize_provenance.take(),
                     };
                     let child_frames = page.TakeChildCompositorFrames();
@@ -1331,37 +1122,9 @@ pub(super) fn run(
                         })
                         .map_err(|_| io::Error::other("Page compositor executor stopped"))?;
                     copy_output_fence_pending = false;
-                    // Layout can produce the first usable embedding box even
-                    // when cc has no new layers to commit. Do not gate child
-                    // creation or resizing on ReadyToCommit.
-                    if let Some(controls) = &toolbar {
-                        let content = web_contents::WebContentsElement::geometry(&page, viewport.scale);
-                        let mounts = web_contents::WebContentsElement::mounts(&page, viewport.scale);
-                        // A no-op patch can advance the toolbar frame's revision
-                        // without changing geometry. Publish the matching scene
-                        // too, or Display will keep waiting on the old revision.
-                        if committed
-                            || embedder_revision_changed
-                            || content != reported_content_geometry
-                            || mounts != reported_mounts
-                            || layout_resize.is_some()
-                        {
-                            reported_content_geometry = content;
-                            reported_mounts.clone_from(&mounts);
-                            (window.events)(
-                                params.document,
-                                Event::BrowserLayout {
-                                    viewport,
-                                    content,
-                                    mounts,
-                                    regions: controls::input_regions(
-                                        &page,
-                                        viewport.scale,
-                                        controls.contents.as_ref().and_then(|c| c.input_binding()),
-                                    ),
-                                    resize: layout_resize.take(),
-                                },
-                            );
+                    if let Some(controls) = &mut toolbar {
+                        if let Some(layout) = controls.layout(&page, viewport, committed || embedder_revision_changed) {
+                            (window.events)(params.document, layout);
                         }
                     }
                 }
@@ -1395,10 +1158,9 @@ pub(super) fn run(
             }
             Command::ClickActivated { source_document, target_node_id } => {
                 if page.Query().DocumentVersion().0 == source_document {
-                    (window.events)(
-                        params.document,
-                        Event::ControlActivated { target: control_id(&page, target_node_id) },
-                    );
+                    if let Some(id) = control_id(&page, target_node_id) {
+                        (window.events)(params.document, Event::ControlActivated(id));
+                    }
                 }
             }
             Command::Input { input, queued_at, samples } => {
@@ -1533,7 +1295,9 @@ pub(super) fn run(
                 }
                 insets = resize.insets;
                 if resized {
-                    layout_resize = Some(resize);
+                    if let Some(controls) = &mut toolbar {
+                        controls.resized(resize);
+                    }
                     browser_tracing::interval(
                         "resize",
                         "ResizeDocumentQueue",
@@ -1595,13 +1359,13 @@ pub(super) fn run(
                 }
             }
             Command::BrowserHost(input) => {
-                if toolbar.is_some() {
-                    host_inputs.push(input);
+                if let Some(controls) = &mut toolbar {
+                    controls.post(input);
                 }
             }
             #[cfg(any(feature = "devtools-panel", feature = "memory-panel"))]
             Command::HostMessage(message) => {
-                if params.document.0 == crate::mount::MOUNTED {
+                if mounted {
                     // Pass a string literal, never evaluate protocol data as code.
                     let encoded = serde_json::to_string(&message)?;
                     page.Evaluate(
@@ -1632,41 +1396,7 @@ pub(super) fn run(
         if let Some(tab) = &params.tab {
             agents.after_task(&mut page, &tab.inspector);
         }
-        let count = patches.len();
-        let mut visual_change = false;
-        for _ in 0..count {
-            let (revision, patch) = patches.pop_front().unwrap();
-            if apply_patch(&mut page, toolbar.as_mut(), &window, params, &patch, &wake)? {
-                if let Some(revision) = revision {
-                    if matches!(patch, Patch::SubtreeRetired) {
-                        retire_revision = retire_revision.max(Some(revision));
-                    }
-                    completed_patch_revisions.insert(revision);
-                } else {
-                    visual_change = true;
-                }
-            } else {
-                patches.push_back((revision, patch));
-            }
-        }
-        // A host can post as soon as the window attaches, before the parser
-        // reaches the controls script. Deliver in order without forcing paint.
-        if let Some(contents) = toolbar.as_ref().and_then(|t| t.contents.as_ref()) {
-            contents.dispatch_pending(&mut host_inputs);
-        }
-        let previous_ready_embedder_revision = ready_embedder_revision;
-        while completed_patch_revisions.remove(&(ready_embedder_revision + 1)) {
-            ready_embedder_revision += 1;
-        }
-        if visual_change || ready_embedder_revision != previous_ready_embedder_revision {
-            // Browser UI state and the root scene are fenced by this revision.
-            // A patch may be a semantic no-op (for example, clicking content
-            // while the omnibox is already unfocused), so DOM invalidation is
-            // not guaranteed to request a lifecycle update. Still run a main
-            // frame: it publishes the resident artifact with the newly
-            // consumed embedder revision and lets Display complete the root
-            // commit. This is the Page-backed equivalent of Chromium's
-            // browser-UI commit acknowledgement.
+        if patches.flush(&mut page, toolbar.as_mut(), &window.events, mounted.then_some(&wake))? {
             source.request_begin_frame();
         }
         for event in page.TakeDispatchedFrameInputs() {

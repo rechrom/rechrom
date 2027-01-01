@@ -18,7 +18,7 @@ use webapi_bindings::idl::{DOMString, IDLResult};
 
 mod controls;
 
-use super::{browser_host, idl};
+use super::{browser_host, controls::Action, idl};
 
 #[derive(Clone)]
 pub(crate) enum Command {
@@ -163,11 +163,12 @@ impl WebContentsElement {
         Ok(true)
     }
 
+    fn activate(&self, action: Action) {
+        (self.events)(crate::controller::TOOLBAR, Event::Chrome(action));
+    }
+
     fn send(&self, command: Command) -> IDLResult<()> {
-        (self.events)(
-            crate::controller::TOOLBAR,
-            Event::WebContents(self.target.get().document, command),
-        );
+        self.activate(Action::WebContents(self.target.get().document, command));
         Ok(())
     }
 }

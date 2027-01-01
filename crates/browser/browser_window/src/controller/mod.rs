@@ -51,13 +51,13 @@ use self::{
     chrome::controls::Action as ChromeAction,
     mounts::Mounts,
     overlays::{Overlays, SelectClient},
-    page::{Event, Handle, Patch},
+    page::{Event, Handle},
     page_presentation::{Document, SurfaceUpdate},
     protocol::{Inbox, Message},
     root::BrowserRoot,
     routing::{InputSurfaceRouting, NativeDropRoute, SurfaceRoute},
     viewport::WindowGeometry,
-    views::{BrowserView, MenuKind},
+    views::MenuKind,
 };
 use interaction::{
     embedder::popup::{PopupMenuClose, PopupMenuRequest},
@@ -238,7 +238,7 @@ impl Controller {
             root: self.viewport,
             display: self.display,
             toolbar_padding: self.toolbar.as_ref().map_or(0, |root| {
-                u32::from(root.view.layout.navigation.padding)
+                u32::from(root.layout().navigation.padding)
             }),
             keyboard: self.viewport_inset_bottom,
         }
@@ -307,13 +307,10 @@ impl Controller {
         }
         Ok(())
     }
-    fn active_pages(&mut self) {
+    fn sync_focus(&mut self, move_focus: bool) {
         self.set_active_pages();
-        self.update_address_focus();
-    }
-    fn update_address_focus(&mut self) {
-        if let Some(toolbar) = &self.toolbar {
-            self.patch_toolbar(vec![toolbar.view.address_focus(&self.tabs.active)]);
+        if let Some(root) = &self.toolbar {
+            root.update_focus(&self.tabs, move_focus);
         }
     }
     fn clear_text_input(&mut self) {
@@ -340,7 +337,7 @@ impl Controller {
     // Activation and IME feedback follow the owner across a navigation.
     // Input delivery still waits for the replacement widget's first frame.
     fn focus_owner(&self) -> Option<&Handle> {
-        if let Some(root) = self.toolbar.as_ref().filter(|root| root.menu.is_some()) {
+        if let Some(root) = self.toolbar.as_ref().filter(|root| root.menu_open()) {
             return Some(&root.page);
         }
         if let Some(page) = self.mounts.focused_page() {
@@ -353,31 +350,16 @@ impl Controller {
         }
     }
 
-    fn address(&mut self) {
-        if self.toolbar.is_some() {
-            self.patch_toolbar(vec![BrowserView::address(&self.tabs.active)]);
-        }
-    }
     fn refresh(&mut self) {
-        if let Some(surface) = &mut self.toolbar {
-            let patches = surface.view.update(&self.tabs);
-            self.patch_toolbar(patches);
+        if let Some(root) = &mut self.toolbar {
+            root.refresh(&self.tabs);
         }
     }
-    fn patch_toolbar(&mut self, patches: Vec<Patch>) {
-        if let Some(toolbar) = &self.toolbar {
-            toolbar.page.patches(patches);
-        }
-    }
-    /// Commit the browser-owned state for one user action as one toolbar
-    /// mutation batch. The toolbar Page still runs its normal lifecycle, but
-    /// the root scene no longer waits through several intermediate toolbar
-    /// frames before it can expose an already-ready tab Surface.
+
     fn sync_toolbar(&mut self) {
         self.set_active_pages();
-        if let Some(surface) = &mut self.toolbar {
-            let patches = surface.view.sync(&self.tabs);
-            self.patch_toolbar(patches);
+        if let Some(root) = &mut self.toolbar {
+            root.sync(&self.tabs);
         }
     }
     fn navigate(
@@ -426,7 +408,7 @@ impl Controller {
         let active = self.tabs.active.id == tab_id;
         let Some(tab) = self.tabs.get_mut(tab_id) else { return Ok(()) };
         // A touch-first new tab should open without summoning the keyboard.
-        let expandable = self.toolbar.as_ref().is_some_and(|bar| bar.view.expandable());
+        let expandable = self.toolbar.as_ref().is_some_and(BrowserRoot::expandable);
         intent.focus_address &= active && self.toolbar.is_some() && !expandable;
         let pending = tab.begin_navigation(request, intent, expandable, viewport)?;
 
@@ -609,7 +591,7 @@ impl Controller {
         Ok(true)
     }
     fn close(&mut self, id: u64) -> io::Result<()> {
-        if self.tabs.is_only(id) && self.toolbar.as_ref().is_some_and(|root| root.view.layout.replace_last_tab) {
+        if self.tabs.is_only(id) && self.toolbar.as_ref().is_some_and(|root| root.layout().replace_last_tab) {
             // Drop the old WebContents and its history just like any other
             // closed tab. Never stop a single-window host on its last close.
             self.new_tab(loader::network::URLRequest {
@@ -675,8 +657,8 @@ impl Controller {
                 return;
             }
             tab::Update::Location { update_address } if active => {
-                if update_address {
-                    self.address();
+                if let Some(root) = self.toolbar.as_ref().filter(|_| update_address) {
+                    root.update_address(&self.tabs);
                 }
                 (self.output.notify)(UserEvent::Location(self.tabs.active.status().location.clone()));
             }
@@ -705,21 +687,19 @@ impl Controller {
         self.dismiss_popup();
         self.mounts.focus(None);
         self.tabs.active.omnibox.focus_all();
-        self.active_pages();
-        self.patch_toolbar(vec![Patch::FocusAddress]);
+        self.sync_focus(true);
         self.scene();
     }
     fn focus_contents(&mut self) {
         if !self.tabs.active.omnibox.focused {
             return;
         }
-        if self.toolbar.as_ref().is_some_and(|bar| bar.view.expandable()) {
+        if self.toolbar.as_ref().is_some_and(BrowserRoot::expandable) {
             // Discard the mobile draft when the reader returns to the site.
             self.cancel_edit();
         } else {
             self.tabs.active.omnibox.focused = false;
-            self.active_pages();
-            self.patch_toolbar(vec![Patch::BlurAddress]);
+            self.sync_focus(true);
             self.scene();
         }
     }
@@ -762,7 +742,7 @@ impl Controller {
         self.dismiss_validation_message();
         self.close_select_popup(Some(PopupMenuClose::Cancel));
         if let Some(root) = &mut self.toolbar {
-            root.menu = (root.menu != Some(kind)).then_some(kind);
+            root.toggle_menu(kind);
             self.set_active_pages();
             self.scene();
         }
@@ -774,64 +754,6 @@ impl Controller {
         }
     }
 
-    fn action(&mut self, id: &str) -> io::Result<()> {
-        if let Some(kind) = MenuKind::from_control(id) {
-            self.toggle_menu(kind);
-            return Ok(());
-        }
-        match id {
-            "cancel" => {
-                self.cancel_edit();
-                Ok(())
-            }
-            "clear" => {
-                self.tabs.active.omnibox.clear();
-                self.sync_toolbar();
-                self.scene();
-                Ok(())
-            }
-            "forward" => self.history(1),
-            "reload" if self.tabs.active.status().loading => {
-                self.stop_loading();
-                Ok(())
-            }
-            "reload" => self.reload(),
-            "home" => self.navigate(
-                loader::network::URLRequest {
-                    url: "about:home".into(),
-                    ..Default::default()
-                },
-                true,
-                false,
-            ),
-            "newtab" => self.new_tab(
-                loader::network::URLRequest {
-                    url: "about:home".into(),
-                    ..Default::default()
-                },
-                true,
-            ),
-            "close" => {
-                self.close(self.tabs.active.id)?;
-                Ok(())
-            }
-            #[cfg(feature = "devtools-panel")]
-            "devtools" => self.command(Command::ToggleDevTools),
-            id if id.starts_with("close-") => {
-                if let Ok(id) = id[6..].parse() {
-                    self.close(id)?;
-                }
-                Ok(())
-            }
-            id if id.starts_with("activate-") || id.starts_with("tab-") => {
-                if let Some(id) = id.split_once('-').and_then(|(_, id)| id.parse().ok()) {
-                    self.activate(id);
-                }
-                Ok(())
-            }
-            _ => Ok(()),
-        }
-    }
     fn sync_tab_geometry(&mut self) {
         if let Some(viewport) = self.tab_viewport() {
             self.resize_tab(ResizeRequest::new(self.viewport, Instant::now()), viewport);
@@ -944,7 +866,7 @@ impl Controller {
             self.dismiss_validation_message();
             self.scene();
         }
-        self.active_pages();
+        self.sync_focus(false);
         self.scene();
         Ok(())
     }
@@ -1193,7 +1115,7 @@ impl Controller {
     }
 
     fn panel_open(&self) -> bool {
-        self.toolbar.as_ref().is_some_and(|root| root.menu.is_some())
+        self.toolbar.as_ref().is_some_and(BrowserRoot::menu_open)
     }
 
     fn popup_open(&self) -> bool {
@@ -1201,7 +1123,7 @@ impl Controller {
     }
 
     fn dismiss_popup(&mut self) {
-        if self.toolbar.as_mut().and_then(|root| root.menu.take()).is_some() {
+        if self.toolbar.as_mut().is_some_and(BrowserRoot::dismiss_menu) {
             self.set_active_pages();
         }
         // The browser closing every popup widget cancels a select popup too
@@ -1697,11 +1619,8 @@ impl Controller {
         match event {
             // PagePopupController::setValueAndClosePopup of a picked
             // entry (listPicker's mouseup on an option).
-            Event::ControlActivated { target } => {
-                if let Some(list_index) = target
-                    .as_deref()
-                    .and_then(chrome::select_popup_list_index)
-                {
+            Event::ControlActivated(id) => {
+                if let Some(list_index) = chrome::select_popup_list_index(&id) {
                     self.close_select_popup(Some(PopupMenuClose::SetValue {
                         list_index,
                         is_keyboard_event: false,
@@ -1894,56 +1813,54 @@ impl Controller {
                 }
                 self.scene();
             }
-            Event::WebContents(owner, command) => {
-                use chrome::web_contents::Command;
-                let tab = &self.tabs.active;
-                if owner != tab.document() {
-                    return Ok(());
+            Event::Chrome(action) => self.chrome_action(action)?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn chrome_action(&mut self, action: ChromeAction) -> io::Result<()> {
+        use chrome::web_contents::Command as Navigation;
+        let dismiss = match &action {
+            // Late navigation commands must not affect a replacement tab.
+            ChromeAction::WebContents(owner, _) if *owner != self.tabs.active.document() => return Ok(()),
+            ChromeAction::Menu(_) | ChromeAction::Omnibox(..) | ChromeAction::FocusAddress => false,
+            _ => self.panel_open(),
+        };
+        if dismiss {
+            self.dismiss_popup();
+        }
+        match action {
+            ChromeAction::WebContents(_, command) => match command {
+                Navigation::Back => self.history(-1)?,
+                Navigation::Forward => self.history(1)?,
+                Navigation::Reload => self.reload()?,
+                Navigation::Stop => self.stop_loading(),
+                Navigation::Navigate(input) => {
+                    self.command(Command::Navigate(chrome::omnibox::destination_for_input(input)))?;
                 }
-                let dismiss = self.panel_open();
-                if dismiss {
-                    self.dismiss_popup();
-                }
-                match command {
-                    Command::Back => self.history(-1)?,
-                    Command::Forward => self.history(1)?,
-                    Command::Reload => self.reload()?,
-                    Command::Stop => self.stop_loading(),
-                    Command::Navigate(input) => self.navigate(
-                        loader::network::URLRequest {
-                            url: chrome::omnibox::destination_for_input(input),
-                            ..Default::default()
-                        },
-                        true,
-                        false,
-                    )?,
-                }
-                if dismiss {
-                    self.scene();
+            },
+            ChromeAction::CancelEdit => self.cancel_edit(),
+            ChromeAction::ClearAddress => {
+                self.tabs.active.omnibox.clear();
+                self.sync_toolbar();
+                self.scene();
+            }
+            ChromeAction::TabPressed(id) => self.activate(id),
+            ChromeAction::TabCloseRequested(id) => self.close(id)?,
+            ChromeAction::NewTab => self.command(Command::NewTab)?,
+            ChromeAction::CloseActiveTab => self.command(Command::CloseActiveTab)?,
+            #[cfg(feature = "devtools-panel")]
+            ChromeAction::ToggleDevTools => self.command(Command::ToggleDevTools)?,
+            ChromeAction::Dismiss => {}
+            ChromeAction::Menu(kind) => self.toggle_menu(kind),
+            ChromeAction::FocusAddress => {
+                // Select on first activation only, preserving later caret taps.
+                if !self.tabs.active.omnibox.focused {
+                    self.focus_address();
                 }
             }
-            Event::ControlActivated { target } => {
-                if target.as_deref() == Some("address") {
-                    // A recognized tap has no preceding native mouse-down.
-                    // Select on first activation only, preserving later caret taps.
-                    if !self.tabs.active.omnibox.focused {
-                        self.focus_address();
-                    }
-                } else if let Some(action) = target {
-                    let action = action.strip_prefix("panel-").unwrap_or(&action);
-                    let dismiss = self.panel_open() && MenuKind::from_control(action).is_none();
-                    if dismiss {
-                        self.dismiss_popup();
-                    }
-                    self.action(action)?;
-                    if dismiss {
-                        self.scene();
-                    }
-                }
-            }
-            Event::Chrome(ChromeAction::TabPressed(id)) => self.activate(id),
-            Event::Chrome(ChromeAction::TabCloseRequested(id)) => self.close(id)?,
-            Event::Chrome(ChromeAction::Omnibox(owner, action)) => {
+            ChromeAction::Omnibox(owner, action) => {
                 use chrome::omnibox::Action;
                 // This toolbar is shared by all WebContents. A queued edit
                 // belongs to the document displayed when it was dispatched.
@@ -1960,19 +1877,19 @@ impl Controller {
                         tab.edit_address(text, selection);
                         if selected && acquired {
                             self.dismiss_validation_message();
-                            self.active_pages();
+                            self.sync_focus(false);
                             self.scene();
                         }
                     }
-                    Action::Revert
-                        if selected && self.toolbar.as_ref().is_some_and(|t| t.view.expandable()) =>
-                    {
+                    Action::Revert if selected && self.toolbar.as_ref().is_some_and(BrowserRoot::expandable) => {
                         self.cancel_edit();
                     }
                     Action::Revert => {
                         tab.omnibox.reset(true);
                         if selected {
-                            self.address();
+                            if let Some(root) = &self.toolbar {
+                                root.update_address(&self.tabs);
+                            }
                             self.scene();
                         }
                     }
@@ -1980,7 +1897,9 @@ impl Controller {
                     _ => {}
                 }
             }
-            _ => {}
+        }
+        if dismiss {
+            self.scene();
         }
         Ok(())
     }

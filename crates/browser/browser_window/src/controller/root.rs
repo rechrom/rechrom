@@ -23,12 +23,12 @@ use std::{
 
 pub(super) struct BrowserRoot {
     pub(super) page: Handle,
-    pub(super) view: BrowserView,
+    view: BrowserView,
     pub(super) regions: chrome::controls::InputRegions,
     divider: Divider,
     surfaces: FlatMap<Document, viz::adapter::SurfaceId>,
     thumbnails: FlatMap<Document, Thumbnail>,
-    pub(super) menu: Option<MenuKind>,
+    menu: Option<MenuKind>,
     panel: Arc<Panel>,
     dock_bottom: Option<u32>,
     top_colors: FlatMap<Document, u32>,
@@ -81,6 +81,53 @@ impl BrowserRoot {
             target: None,
             bindings: Default::default(),
         })
+    }
+
+    pub fn layout(&self) -> BrowserLayout {
+        self.view.layout
+    }
+
+    pub fn expandable(&self) -> bool {
+        self.view.expandable()
+    }
+
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    pub fn dismiss_menu(&mut self) -> bool {
+        self.menu.take().is_some()
+    }
+
+    pub fn toggle_menu(&mut self, kind: MenuKind) {
+        self.menu = (self.menu != Some(kind)).then_some(kind);
+    }
+
+    /// Keep background tab updates from overwriting an active edit.
+    pub fn refresh(&mut self, tabs: &Tabs<Handle>) {
+        self.page.patches(self.view.update(tabs));
+    }
+
+    pub fn sync(&mut self, tabs: &Tabs<Handle>) {
+        self.page.patches(self.view.sync(tabs));
+    }
+
+    pub fn update_address(&self, tabs: &Tabs<Handle>) {
+        self.page.patch(BrowserView::address(&tabs.active));
+    }
+
+    /// A focus change requested by the window updates both the style and
+    /// the HTML input in one batch. Native edits already have DOM focus.
+    pub fn update_focus(&self, tabs: &Tabs<Handle>, move_focus: bool) {
+        let tab = &tabs.active;
+        let style = self.view.address_focus(tab);
+        if move_focus {
+            use chrome::omnibox::Update;
+            let focus = if tab.omnibox.focused { Update::FocusAll } else { Update::Blur };
+            self.page.patches(vec![style, Patch::Omnibox(focus)]);
+        } else {
+            self.page.patch(style);
+        }
     }
 
     pub fn resize(&self, resize: ResizeRequest, display: &DisplayProperties) {

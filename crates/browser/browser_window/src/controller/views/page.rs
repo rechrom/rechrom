@@ -6,16 +6,14 @@ use super::{
     BrowserView,
 };
 use crate::layout::{AddressLayout, NavigationButton, TabStripLayout};
-use crate::controller::chrome::escape;
+use crate::controller::chrome::{escape, omnibox};
 use crate::controller::{page::Patch, tab::Tab};
 use std::fmt::Write;
 
 impl BrowserView {
     pub fn address<P>(tab: &Tab<P>) -> Patch {
-        Patch::Omnibox(tab.omnibox.presentation(
-            tab.document(),
-            &tab.status().location,
-        ))
+        let state = tab.omnibox.presentation(tab.document(), &tab.status().location);
+        Patch::Omnibox(omnibox::Update::Show(state))
     }
 
     pub fn address_focus<P>(&self, tab: &Tab<P>) -> Patch {

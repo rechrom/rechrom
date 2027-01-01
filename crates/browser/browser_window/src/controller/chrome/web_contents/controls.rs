@@ -1,7 +1,7 @@
 //! The browser Page's built-in script. Only the embedder supplies the
 //! HTMLWebContentsElement capability. Never expose it on a content Window.
-use super::{idl::HTMLWebContentsElementImpl, WebContentsElement};
-use crate::controller::chrome::browser_host::Window;
+use super::{idl::HTMLWebContentsElementImpl, Action, WebContentsElement};
+use crate::controller::{chrome::browser_host::Window, views::MenuKind};
 use browser::native::Event;
 use std::{io, rc::Rc};
 use webapi_bindings::idl::{DOMString, IDLResult};
@@ -29,9 +29,7 @@ fn install(
                 "devtools.toggle" => {
                     events(
                         crate::controller::TOOLBAR,
-                        crate::controller::page::Event::ControlActivated {
-                            target: Some("devtools".into()),
-                        },
+                        crate::controller::page::Event::Chrome(Action::ToggleDevTools),
                     );
                     return;
                 }
@@ -53,15 +51,12 @@ fn install(
             .get_element_by_id(id)
             .ok_or_else(|| io::Error::other(format!("missing browser control #{id}")))
     };
-    // Panel buttons can be replaced while the browser Page stays alive.
-    let navigation = required("navigation")?;
+    // The tab strip and panel can replace their buttons without rebinding.
     let address = required("address")?;
-    for root in [navigation, required("panel")?] {
-        let contents = contents.clone();
-        root.add_event_listener("click", move |event| {
-            activate(event, &contents).expect("infallible browser navigation");
-        })?;
-    }
+    let root = contents.clone();
+    required("chrome")?.add_event_listener("click", move |event| {
+        activate(event, &root).expect("infallible browser control");
+    })?;
     let contents = contents.clone();
     let input = address.clone();
     address.add_event_listener("keydown", move |event| {
@@ -106,21 +101,43 @@ fn activate(event: &Event, mut contents: &WebContentsElement) -> IDLResult<()> {
     {
         return Ok(());
     }
-    let button = event
-        .closest_html_element("button")
-        .and_then(|button| button.id());
-    match button.as_deref() {
-        Some("back") => contents.goBack()?,
-        Some("forward" | "panel-forward") => contents.goForward()?,
-        Some("reload" | "panel-reload") => {
-            if contents.isLoading()? {
-                contents.stop()?;
-            } else {
-                contents.reload()?;
+    let Some(button) = event.closest_html_element("button").and_then(|button| button.id()) else {
+        // A tap may have no mouse press. Include the address field's padding
+        // and the tab's title and icon, but let nested buttons win.
+        if let Some(id) = event.closest_html_element("div").and_then(|node| node.id()) {
+            if id == "omnibox" {
+                contents.activate(Action::FocusAddress);
+            } else if let Some(id) = id.strip_prefix("tab-").and_then(|s| s.parse().ok()) {
+                contents.activate(Action::TabPressed(id));
             }
         }
-        Some("panel-home") => contents.navigate(DOMString::Text("about:home".into()))?,
-        _ => return Ok(()),
+        return Ok(());
+    };
+    match button.strip_prefix("panel-").unwrap_or(&button) {
+        "back" => contents.goBack()?,
+        "forward" => contents.goForward()?,
+        "reload" if contents.isLoading()? => contents.stop()?,
+        "reload" => contents.reload()?,
+        "home" => contents.navigate(DOMString::Text("about:home".into()))?,
+        "menu" => contents.activate(Action::Menu(MenuKind::Browser)),
+        "tabsearch" => contents.activate(Action::Menu(MenuKind::Tabs)),
+        "site" => contents.activate(Action::Menu(MenuKind::Site)),
+        "cancel" => contents.activate(Action::CancelEdit),
+        "clear" => contents.activate(Action::ClearAddress),
+        "shade" | "info" => contents.activate(Action::Dismiss),
+        "newtab" => contents.activate(Action::NewTab),
+        "close" => contents.activate(Action::CloseActiveTab),
+        #[cfg(feature = "devtools-panel")]
+        "devtools" => contents.activate(Action::ToggleDevTools),
+        id => {
+            let Some((action, id)) = id.split_once('-') else { return Ok(()) };
+            let Ok(id) = id.parse() else { return Ok(()) };
+            contents.activate(match action {
+                "activate" => Action::TabPressed(id),
+                "close" => Action::TabCloseRequested(id),
+                _ => return Ok(()),
+            });
+        }
     }
     event.prevent_default();
     Ok(())
