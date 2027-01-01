@@ -39,7 +39,7 @@ impl ILayoutIntersectionEngine for LayoutIntersectionEngine {
             return Ok(result);
         };
         if !(target.IsBoxModelObject() || target.IsText() || target.IsSVG())
-            || tree.Root().NeedsLayout()
+            || tree.Root().FrameViewNeedsLayout()
         {
             cache.valid = false;
             return Ok(result);

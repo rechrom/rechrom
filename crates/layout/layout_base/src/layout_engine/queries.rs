@@ -57,7 +57,7 @@ impl dyn NativeIntersectionFrames + '_ {
                 return false;
             };
             let _svg_resources = SVGResourceQueryScope::new(tree);
-            !tree.Root().NeedsLayout() && visit(tree, owner, outermost)
+            !tree.Root().FrameViewNeedsLayout() && visit(tree, owner, outermost)
         })
     }
 }

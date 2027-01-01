@@ -600,6 +600,30 @@ fn retained_overflow_mutation_refreshes_only_the_nested_clip_scope() {
 }
 
 #[test]
+fn svg_relayout_boundary_respects_flex_and_grid_ownership() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        for (display, eligible) in [("block", true), ("flex", false), ("grid", false)] {
+            let mut page = fixture(&format!(
+                r#"<div id="parent" style="display:{display};width:200px">
+                  <svg id="root" style="display:block" width="100%" height="70">
+                    <g id="moving"><rect id="box" x="50%" width="10" height="5"/></g>
+                  </svg>
+                </div>"#
+            ));
+            let registry = browser::CreateLayoutRegistry();
+            let _factories = LayoutObjectFactoryScope::new(&registry.objects);
+            assert_eq!(native(&page, "root").IsRelayoutBoundary(), eligible, "{display}");
+            set_attribute(&mut page, "moving", "style", "transform:translateX(5px)");
+            assert_draw(&page, "box", rect(105., 0., 10., 5.), true);
+            let parent_style = format!("display:{display};width:240px");
+            set_attribute(&mut page, "parent", "style", &parent_style);
+            assert_draw(&page, "box", rect(125., 0., 10., 5.), true);
+        }
+    });
+}
+
+#[test]
 fn svg_translation_reuses_clean_groups_but_scale_and_viewport_changes_relayout_them() {
     test_thread::run(|| {
         let mut heap = foundation::LayoutHeapScope::new();

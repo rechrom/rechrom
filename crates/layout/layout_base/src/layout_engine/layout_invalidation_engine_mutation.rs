@@ -815,7 +815,7 @@ fn apply_svg_resource_invalidation(
     if engine
         .tree_
         .as_ref()
-        .is_some_and(|tree| tree.Root().NeedsLayout())
+        .is_some_and(|tree| tree.Root().FrameViewNeedsLayout())
     {
         retain_invalidated_layout_result(engine);
     }

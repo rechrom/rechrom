@@ -1,6 +1,8 @@
 #![allow(non_snake_case)]
 mod layout_fragment_visual_rect;
 
+pub(crate) mod layout_subtree_root_list;
+use layout_subtree_root_list::LayoutSubtreeRootList;
 mod frame_view_pending_property_updates;
 use frame_view_pending_property_updates::FrameViewPendingPropertyUpdates;
 
@@ -115,6 +117,7 @@ pub struct CachedScrollDimensions {
 #[repr(C)]
 pub struct LayoutView {
     base_: LayoutBlockFlow,
+    layout_subtree_root_list_: LayoutSubtreeRootList,
     frame_view_pending_property_updates_: FrameViewPendingPropertyUpdates,
     // Alias of the Page's canonical FrameSelection/LayoutSelection owner.
     // Replaces source GetFrame()->Selection(); no endpoints are copied.
@@ -307,6 +310,7 @@ impl LayoutView {
             scrollbar_activity_queue_: Default::default(),
             pending_snap_updates_: Default::default(),
             pending_perform_snap_: Default::default(),
+            layout_subtree_root_list_: Default::default(),
             pending_sticky_updates_: Default::default(),
             pending_snap_target_notifications_: Default::default(),
             background_attachment_fixed_objects_: Default::default(),
@@ -413,6 +417,7 @@ impl LayoutView {
         for area in self.registered_scrollable_areas_.borrow().values() {
             visitor.Trace(area);
         }
+        self.layout_subtree_root_list_.Trace(visitor);
         visitor.Trace(&self.svg_text_descendants_);
         visitor.Trace(&self.text_to_variable_length_transform_result_);
         visitor.Trace(&self.initial_containing_block_resize_handled_list_);

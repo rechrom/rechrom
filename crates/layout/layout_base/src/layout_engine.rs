@@ -879,14 +879,14 @@ impl LayoutEngine {
     /// LayoutView; a clean empty root still requires its first layout pass.
     pub fn FrameViewLifecycleFacts(&self) -> Option<(bool, bool)> {
         let root = self.tree_.as_ref()?.Root();
-        Some((root.SlowFirstChild().is_null(), root.NeedsLayout()))
+        Some((root.SlowFirstChild().is_null(), root.FrameViewNeedsLayout()))
     }
     pub fn ForceInitialLayoutForEmptyView(&mut self) -> bool {
         let Some(tree) = self.tree_.as_mut() else {
             return false;
         };
         let root = tree.RootMut();
-        if !root.SlowFirstChild().is_null() || root.NeedsLayout() {
+        if !root.SlowFirstChild().is_null() || root.FrameViewNeedsLayout() {
             return false;
         }
         root.SetNeedsLayoutWithMarking(
@@ -919,7 +919,7 @@ impl LayoutEngine {
             if !LayoutTreeBuilder::UpdateVideoPosterResource(unsafe { &mut *object }, update) {
                 return None;
             }
-            self.tree_.as_ref()?.Root().NeedsLayout()
+            self.tree_.as_ref()?.Root().FrameViewNeedsLayout()
         } else if unsafe { &*object }.IsLayoutImage() {
             let factory = self.registry_.objects.Replaced();
             let replaced = object.cast::<crate::internal::layout_replaced::LayoutReplaced>();
@@ -1159,7 +1159,7 @@ impl LayoutEngine {
         };
         let root = tree.Root();
         let root_box = DynamicTo::<LayoutBox>(root as *const LayoutObject);
-        if root_box.is_null() || root.NeedsLayout() {
+        if root_box.is_null() || root.FrameViewNeedsLayout() {
             return false;
         }
         let root_box = unsafe { &*root_box };
@@ -1283,7 +1283,7 @@ impl LayoutEngine {
     pub fn UpdateSettled(&mut self, purpose: LayoutUpdateKind) -> SettledLayoutUpdate {
         self.UpdateCounters();
         let laid_out = self.pending_subtree_layout_id_.is_some()
-            || self.tree_.as_ref().is_some_and(|tree| tree.Root().NeedsLayout());
+            || self.tree_.as_ref().is_some_and(|tree| tree.Root().FrameViewNeedsLayout());
         // LocalFrameView::PerformLayout. A clean result can still publish
         // PrePaint inputs. It must not generate a Layout interval.
         let mut trace = (laid_out && browser_tracing::enabled())
@@ -1359,7 +1359,7 @@ impl LayoutEngine {
             && self.fragments.is_some()
             && self.invalidated_fragments_.is_none()
             && self.geometry_current_
-            && self.tree_.as_ref().is_some_and(|tree| !tree.Root().NeedsLayout())
+            && self.tree_.as_ref().is_some_and(|tree| !tree.Root().FrameViewNeedsLayout())
         {
             if !self.pending_paint_ids_.is_empty() || !self.pending_inline_ink_ids_.is_empty() {
                 trace.set("pending_nodes", 1.0);
@@ -1520,7 +1520,9 @@ impl LayoutEngine {
         let mut trace = browser_tracing::span("layout", "LayoutEngine.RunLayout");
         self.geometry_current_ = false;
         let mut heap_scope = LayoutHeapScope::new();
-        let reuse_candidate = !root.NeedsLayout();
+        let reuse_candidate = !root.FrameViewNeedsLayout();
+        let perform_layout =
+            crate::internal::layout_view::layout_subtree_root_list::PerformLayoutScope::new(root);
         InitStringStatics();
         Length::Initialize();
 
@@ -1610,6 +1612,11 @@ impl LayoutEngine {
         // Delay provisional scrollbar clamps until all nested relayouts settle,
         // then resolve them before sticky properties and the result are published.
         let clamp_scope = crate::internal::scroll_layout_scope::DelayScrollOffsetClampScope::new();
+        // LocalFrameView::PerformLayout (local_frame_view.cc:767-826).
+        // A subtree pass replaces the clean ancestor results. The normal
+        // root cache lookup below also checks this frame's constraints.
+        let subtree_count = perform_layout.LayoutSubtrees();
+        algorithm.set("subtree_layout_roots", subtree_count as f64);
         let result = block_node.Layout(
             &constraints,
             std::ptr::null(),
