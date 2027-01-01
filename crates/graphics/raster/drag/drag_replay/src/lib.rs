@@ -3,7 +3,7 @@
 #![allow(non_snake_case)]
 
 use gfx::Size;
-pub use image_drag::{ImageDragEngine, RasterizeDocumentDragImage};
+pub use image_drag::ImageDragEngine;
 use image_resource::ImmutableImageBitmap;
 pub use link_drag::LinkDragEngine;
 use paint_canvas::ReplayFonts;

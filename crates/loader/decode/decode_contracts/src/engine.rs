@@ -1,7 +1,7 @@
 //! One decoder per Page. ResourceFetchContext owns ids, completion wake
 //! slots and membership (resource_fetcher.cc:2343–2372).
 use crate::{
-    DecodeEffects, DecodeMutation, DecodeQueries, DecodeServices, DecodeUpdate, DecodeWakeSlot,
+    DecodeEffects, DecodeQueries, DecodeServices, DecodeUpdate, DecodeWakeSlot,
     DecodedImageResource, ImageDecodeJob, ImageDecodeRequest, VideoDecodeJob,
     VideoFrameDecodeRequest,
 };
@@ -14,8 +14,7 @@ pub trait IDecodeEngine {
     fn BindServices(&mut self, services: DecodeServices);
     fn Query(&self) -> &dyn DecodeQueries;
 
-    /// Change one owned image. Only Update can advance the animation clock.
-    fn Apply(&self, mutation: DecodeMutation) -> io::Result<DecodeEffects>;
+    /// Apply a change to an owned image or advance this Document's timelines.
     fn Update(&self, update: DecodeUpdate<'_>) -> io::Result<DecodeEffects>;
     /// Infallible teardown, including when the owning context is dropped
     /// (ImageResourceContent::ClearImage, image_resource_content.cc:414–420).

@@ -497,10 +497,11 @@ codec instances, raster service and the optional executor in
 `DecodeServices`. Use the context's typed operations. It guards ownership
 of live document images, lends the per-document wake slot and validates
 both binary and downloaded fonts through the same `web_font_base` checks.
-Use `IDecodeEngine::Query` for capabilities and live state, `Apply` for
-one owned image's container or color scheme and `Update` for a rendering
-opportunity scoped to the calling Document. Only those last two produce
-`DecodeEffects`. Keep release infallible during teardown. Image and video
+Use `IDecodeEngine::Query` for capabilities and live state. Both changes
+to a single image (`DecodeUpdate::Image`) and rendering opportunities
+(`DecodeUpdate::AdvanceTimelines`) enter through `Update` and return
+ordered `DecodeEffects`. Only the latter can advance time, scoped to the
+calling Document. Keep release infallible during teardown. Image and video
 requests return typed results or jobs. Synchronous and queued image paths
 share `ImageDecodeRequest`.
 `DecodeEngine::new` accepts `DecodeParts` with live `IBitmapDecodeEngine` and
@@ -1511,7 +1512,7 @@ for every other outside input (`Input`, `DidReceiveCompositorFrameAck`,
 to embed existing Surfaces in the display tree. The two engine owners
 name only the engine and its construction values
 (`CompositorEngine`, `CompositorConfig`, `CompositorServices`,
-`CompositorExecutor`, `CompositorRasterProvider`,
+`CompositorExecutor`,
 `CompositorViewportState`, `ProxyImplInit`, `MainToImplTask`,
 `ImplToMainTask`, `BeginMainFrameState`, the `CompositorFrame*` /
 resource aliases) and the
@@ -1573,9 +1574,8 @@ new adapter name or module fails it.
   sides, including `gfx::Transform`, `gfx::ColorSpace` and the
   `InputToImpl` input-queue messages) and `cc_paint` (cc/paint: PaintRecord,
   DisplayItemList, image values, the SkRegion/SkPath value backend;
-  re-exported as `layerize::commit::paint`) and `cc_raster` (cc/raster
-  interfaces the raster service implements: RasterSource, RasterBuffer /
-  RasterBufferProvider, the UI-resource raster capability) and `cc_base`
+  re-exported as `layerize::commit::paint`) and `cc_raster` (RasterSource,
+  playback parameters, image scaler and UI resource values) and `cc_base`
   (cc/base: MathUtil, Region; `compositor_tree` re-exports it) live under
   `crates/compositor/`. They
   carry only source-aligned values and algorithms used by both sides, depend
@@ -2475,6 +2475,16 @@ host. No GPU playback backend exists yet.
   [RasterEngine](crates/graphics/raster/README.md) accepts tile playback,
   drag replay, decode scaling and UI surface instances in `RasterComponents`.
   The Page supplies its live Raster instance before widget attachment.
+  Use `engine.Raster(request)` for tile allocation, writer acquisition,
+  worker playback, UI resources, offscreen bitmaps, document records,
+  resizing and drag images. Keep cc scheduling and completion in cc.
+  `engine.Query()` checks readiness and partial playback support or supplies
+  the independent scaler and image drag receivers. Immutable video export
+  returns a transferable resource directly. The shared `raster_contracts`
+  root contains the requests, results and interfaces. Only `compositor`
+  and `compositor_trees` import it directly outside the raster family.
+  The Page binds the selected instance to its image bitmap service. Pages
+  without layers create a standalone raster only on the first draw.
   Tile and drag receivers share a Page's `ReplayFonts` through `paint_canvas`.
   `DragReplayEngine` selects `ILinkDragEngine` for shaped labels and
   `IRecordDragEngine` for frame records, then applies opacity and exports
@@ -2495,8 +2505,8 @@ host. No GPU playback backend exists yet.
   (skia::LegacyDisplayGlobals). Never
   owns layerization, layers, tilings, tile priority, activation, DOM, Style,
   Layout, Paint, Page, Viz or the native window. Among cc packages it names
-  only `cc_raster` (the interfaces it implements) and `cc_paint` (the records
-  it replays); gfx values come from `gfx`, viz values from `viz_common`.
+  only `cc_raster` (playback and UI values) and `cc_paint` (records). Gfx
+  values come from `gfx` and Viz values from `viz_common`.
 
 ### 1.5 Page domains and the embedding
 

@@ -807,7 +807,6 @@ dependencies = [
  "cc_paint",
  "compositor_tree",
  "compositor_values",
- "viz_common",
 ]
 
 [[package]]
@@ -968,6 +967,7 @@ dependencies = [
  "layerize_commit",
  "memory_allocator",
  "paint_input_types",
+ "raster_contracts",
  "skia",
  "viz_common",
 ]
@@ -1126,6 +1126,7 @@ dependencies = [
  "gfx",
  "layerize_commit",
  "paint_artifact",
+ "raster_contracts",
  "scroll_animation",
  "skia",
  "viz_common",
@@ -6801,7 +6802,7 @@ dependencies = [
 name = "raster_contracts"
 version = "0.0.1"
 dependencies = [
- "canvas",
+ "canvas_record",
  "cc_paint",
  "cc_raster",
  "font_engine",

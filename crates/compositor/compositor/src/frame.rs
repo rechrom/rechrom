@@ -30,7 +30,7 @@ pub mod image_decode {
         pub scaler: Arc<dyn IImageScaler>,
         pub budget_bytes: usize,
         pub discardable_memory: Option<discardable_memory::DiscardableMemoryAllocator>,
-        pub failure: Arc<EngineRasterFailure>,
+        pub failure: EngineRasterFailure,
         pub values: Arc<dyn CpuPaintValueServices>,
     }
 
@@ -99,7 +99,7 @@ pub mod raster_buffer {
     pub use super::resource_pool::{
         IResourcePool, InUsePoolResource, RasterColorSpace, ResourceId, SharedImageFormat, Size,
     };
-    pub use crate::CompositorRasterProvider;
+    pub use raster_contracts::IRasterEngine;
     pub use compositor_resource::resource_pool_boundary::{
         PoolSharedImageInterface as ISharedImageInterface, SharedImageDescriptor,
         SharedImageTestDescriptor, SharedImageUsageSet,
@@ -121,7 +121,7 @@ pub mod raster_buffer {
             raster_resources::{
                 EngineRasterFailure, IRasterBufferProviderEngine, ISharedImageEngine,
                 RasterBufferMode, RasterBufferProviderEngine, RasterBufferProviderInit,
-                SharedImageEngine, SharedImageInit,
+                SharedImageEngine, SharedImageInit, TileRasterContext,
             },
         },
     };
@@ -130,7 +130,7 @@ pub mod raster_buffer {
 }
 pub use raster_buffer::{
     IRasterBufferProvider, IRasterBufferProviderEngine, ISharedImageEngine, ISharedImageInterface,
-    RasterBufferProviderEngine, RasterBufferProviderInit, SharedImageEngine, SharedImageInit,
+    RasterBufferProviderEngine, RasterBufferProviderInit, SharedImageEngine, SharedImageInit, TileRasterContext,
 };
 
 /// Picture tiling on the impl sequence. The set retains history while each

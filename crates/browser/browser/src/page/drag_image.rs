@@ -134,20 +134,21 @@ impl local_frame::LocalFrame {
             .ok_or_else(|| {
                 io::Error::other("drag image requires the Page compositor's Paint services")
             })?,
-            page.widget.DragReplay()?,
+            page.widget.RasterEngine()?,
         );
         let snapshots = doc.SnapshotCanvasCustomData(|visitor| record.VisitCustomData(visitor));
         // Page's VisualViewport scale is currently 1; device scale is already
         // represented by its source Layout/Paint coordinate contract.
         raster
-            .RasterizeDragImageRecord(
-                &record,
-                (recording.layout_size.width, recording.layout_size.height),
-                (recording.paint_offset.x, recording.paint_offset.y),
-                1.,
+            .Raster(raster::RasterRequest::RecordDrag {
+                record: &record,
+                layout_size: (recording.layout_size.width, recording.layout_size.height),
+                paint_offset: (recording.paint_offset.x, recording.paint_offset.y),
+                scale: 1.,
                 opacity,
-                &snapshots,
-            )
+                snapshots: &snapshots,
+            })
+            .and_then(raster::RasterOutput::IntoBitmap)
             .map(|image| image.map(Packet))
     }
 
@@ -384,7 +385,11 @@ impl local_frame::LocalFrame {
                 nearest,
             }
         };
-        let bitmap = page.widget.DragReplay()?.RasterizeImageDrag(source, scale, 0.75)?;
+        let bitmap = page.widget.RasterEngine()?.Raster(raster::RasterRequest::ImageDrag {
+            source,
+            scale,
+            opacity: 0.75,
+        })?.IntoBitmap()?;
         Ok(bitmap.map(Packet))
     }
 
@@ -420,8 +425,13 @@ impl local_frame::LocalFrame {
                     .map_err(|error| io::Error::other(format!("drag label font: {error:?}")))?,
             }
         };
-        page.widget.DragReplay()?
-            .RasterizeLinkDragImage(image.size, scale, &image.text)
+        page.widget.RasterEngine()?
+            .Raster(raster::RasterRequest::LinkDrag {
+                size: image.size,
+                scale,
+                text: &image.text,
+            })
+            .and_then(raster::RasterOutput::IntoBitmap)
             .map(|image| image.map(Packet))
     }
 }

@@ -32,6 +32,7 @@ compositor_animation = { path = "../compositor_animation" }
 compositor_values = { path = "../compositor_values" }
 viz_common = { path = "../../viz/viz_common" }
 cc_raster = { path = "../cc_raster" }
+raster_contracts = { path = "../../graphics/raster/raster_contracts" }
 cc_paint = { path = "../cc_paint" }
 paint_artifact = { path = "../../paint/paint_artifact" }
 skia = { path = "../../base/skia" }

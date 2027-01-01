@@ -1,8 +1,8 @@
 //! An independently installed bitmap-only decoder for the fetch tests.
 use decode_contracts::{
-    DecodeEffects, DecodeMutation, DecodeQueries, DecodeUpdate, DecodeWakeSlot,
-    DecodedImageResource, DeferredImageDecoder, FontDecodeServices, IDecodeEngine, ImageDecodeJob,
-    ImageDecodeRequest, VideoDecodeJob, VideoFrameDecodeRequest,
+    DecodeEffects, DecodeQueries, DecodeUpdate, DecodeWakeSlot, DecodedImageResource,
+    DeferredImageDecoder, FontDecodeServices, IDecodeEngine, ImageDecodeJob, ImageDecodeRequest,
+    VideoDecodeJob, VideoFrameDecodeRequest,
 };
 use image_codec::DecodedImage;
 use image_resource::{EncodedImageData, ImageId};
@@ -48,9 +48,6 @@ impl IDecodeEngine for BitmapDecoder {
         ImageDecodeJob::Ready(Some(self.DecodeImage(request)))
     }
     fn ReleaseDocumentImage(&self, _: ImageId) {
-        unreachable!()
-    }
-    fn Apply(&self, _: DecodeMutation) -> io::Result<DecodeEffects> {
         unreachable!()
     }
     fn Update(&self, _: DecodeUpdate<'_>) -> io::Result<DecodeEffects> {

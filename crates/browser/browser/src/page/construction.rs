@@ -87,6 +87,18 @@ impl Page {
         // communicate through their existing typed inputs; Page only owns
         // their lifetime and routing.
         let client = client.unwrap_or_else(|| Rc::new(RefCell::new(NullPageClient::default())));
+        // Preserve the selected raster across commits. A Page without layers
+        // needs no command buffer until it actually requests pixels.
+        let raster = rendering
+            .compositor
+            .as_ref()
+            .and_then(|compositor| compositor.Layers())
+            .map(|tree| tree.RasterEngine());
+        let image_bitmaps = Rc::new(crate::image_bitmap_service::RasterImageBitmapService::new(
+            raster,
+            host.font_services.render,
+            &host.memory_allocator,
+        ));
         let decode = loader::fetch::decode::DecodeServices {
             bitmap_decoder: images,
             document_image_decoder: document_images,
@@ -96,7 +108,9 @@ impl Page {
             } else {
                 None
             },
-            bitmap_rasterizer: rendering.paint.as_ref().map(|paint| paint.image_bitmap_rasterizer()),
+            bitmap_rasterizer: rendering.paint.as_ref().map(|_| {
+                image_bitmaps.clone() as Rc<dyn image_resource::ImageBitmapRasterizer>
+            }),
             executor: threads.decode.then(|| threads.executor.clone()),
         };
         if let Some((scripting, _)) = &mut scripting {
@@ -140,6 +154,7 @@ impl Page {
             rendering,
         )?;
         Ok(Self {
+            image_bitmaps,
             begin_frame: widget::PageBeginFrame::default(),
             state,
             presentation: Default::default(),

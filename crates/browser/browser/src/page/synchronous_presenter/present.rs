@@ -635,12 +635,7 @@ mod injection_tests {
             init: Box<compositor::ProxyImplInit>,
             to_main: crate::page::ImplToMainQueue,
         ) -> Result<(), CompositorError> {
-            let identity = Arc::as_ptr(&self.raster).cast::<()>();
-            assert_eq!(
-                identity,
-                Arc::as_ptr(&services.raster_provider).cast::<()>()
-            );
-            assert_eq!(identity, Arc::as_ptr(&services.ui_raster).cast::<()>());
+            assert!(Arc::ptr_eq(&self.raster, &services.raster_engine));
             self.starts.set(self.starts.get() + 1);
             // Start the same impl again after a rejected host and a complete
             // stop. Only the final attachment may publish to the real main queue.
@@ -1611,6 +1606,30 @@ mod injection_tests {
 
         use crate::raster_engines as raster;
         use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+        struct ObservedRaster {
+            inner: Arc<dyn crate::IRasterEngine>,
+            tiles: Arc<AtomicUsize>,
+        }
+        impl crate::IRasterEngine for ObservedRaster {
+            fn Raster<'a>(
+                &self,
+                request: crate::RasterRequest<'a, '_>,
+            ) -> std::io::Result<crate::RasterOutput<'a>> {
+                if matches!(&request, crate::RasterRequest::Tile { .. }) {
+                    self.tiles.fetch_add(1, Relaxed);
+                }
+                self.inner.Raster(request)
+            }
+            fn Query(&self) -> &dyn crate::RasterQueries {
+                self.inner.Query()
+            }
+            fn CreateImmutableVideoTransferableResource(
+                &self,
+                frame: &image_resource::VideoFrameResource,
+            ) -> std::io::Result<viz_common::transferable_resource::RasterTransferableResource> {
+                self.inner.CreateImmutableVideoTransferableResource(frame)
+            }
+        }
         struct ObservedDrag<T>(T, Arc<AtomicUsize>);
         impl raster::ILinkDragEngine for ObservedDrag<raster::LinkDragEngine> {
             fn Draw(
@@ -1689,7 +1708,11 @@ mod injection_tests {
                 surfaces: Box::new(raster::UiSurfaceEngine),
             };
             let playback_count = || playback.load(Relaxed);
-            let raster = crate::NewPageRasterEngine(components, Default::default());
+            let tile_draws = Arc::new(AtomicUsize::new(0));
+            let raster: Arc<dyn crate::IRasterEngine> = Arc::new(ObservedRaster {
+                inner: crate::NewPageRasterEngine(components, Default::default()),
+                tiles: tile_draws.clone(),
+            });
             let starts = Rc::new(Cell::new(0));
             let frames = Rc::new(Cell::new(0));
             let scheduling = Rc::new(Scheduling::default());
@@ -1817,6 +1840,7 @@ mod injection_tests {
                 let before_prepare = tiles.prepares.get();
                 let before_draw = tiles.draws.get();
                 let before_raster = tiles.raster.get();
+                let before_draws = tile_draws.load(Relaxed);
                 let before_playback = playback_count();
                 let before_activations = sync.activations.get();
                 page.ParseDocumentSource(&format!(
@@ -1869,6 +1893,7 @@ mod injection_tests {
                 assert!(tiles.prepares.get() > before_prepare);
                 assert!(tiles.draws.get() > before_draw);
                 assert!(tiles.raster.get() > before_raster);
+                assert!(tile_draws.load(Relaxed) > before_draws);
                 assert!(playback_count() > before_playback);
                 assert_eq!(tiles.decode.get(), tiles.raster.get());
                 assert!(tiles.queues.get() >= tiles.assignments.get());
@@ -1889,8 +1914,8 @@ mod injection_tests {
                 assert!(paint_calls.updates.get() > before_paint);
                 assert!(paint_calls.layer_selections.get() > before_selection);
                 assert!(paint_calls.rect_collections.get() > before_rects);
-                let replay: Arc<dyn raster::IDragReplayEngine> = raster.clone();
-                assert!(Arc::ptr_eq(&replay, &page.state.widget.DragReplay().unwrap()));
+                assert!(Arc::ptr_eq(&raster, &page.state.widget.RasterEngine().unwrap()));
+                assert!(Arc::ptr_eq(&raster, &page.image_bitmaps.engine()));
 
                 // Identical recording and viewport reuse the committed frame.
                 // Explicit invalidation must still force a fresh commit.

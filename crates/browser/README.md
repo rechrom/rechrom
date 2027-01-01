@@ -1283,7 +1283,10 @@ uses `default_page_compositor` to create the raster service in the Page's
 allocation domain. Both paths give `MainCompositor::new` a live Raster
 instance. Widget attachment sets the LCD flag and preserves this instance.
 An external impl runner supplies its own instance to `page::CompositorServices`.
-The window supplies a separate one to `compositor::slim::FrameSink::new`.
+Page assembly passes its selected `Arc<dyn IRasterEngine>` to
+`CompositorServices.raster_engine`. Tile workers and UI resource creation
+both call `Raster` on that instance. The window gives
+`compositor::slim::FrameSink::new` its own engine and allocation namespace.
 
 The widget supplies task runners and visual properties. The main compositor
 starts the proxy, applies viewport changes and requests a synchronous commit
@@ -1291,8 +1294,14 @@ when the recording or viewport changes. Explicit invalidation forces a new
 commit. The delegate drives the in-process impl and renders into the target.
 ProxyMain drives the same layerizer instance
 through `LayerTreeCommit` and releases borrows before calling the client.
-Tile raster, UI resources, drag images and video share a single raster
-engine for the synchronous presenter. [Raster assembly](../graphics/raster/README.md)
+Tile raster, UI resources, drag images, image bitmaps and video share a
+single raster engine for the synchronous presenter. The Page binds
+`RasterImageBitmapService` before attaching the widget. Decode requests
+current-frame pixels through that service and the downloader uses it for
+resizing. Image providers keep a weak reference so they can outlive the
+Page without retaining its command buffer. A Paint-only Page or detached
+producer initializes a standalone engine on the first draw that needs it,
+using the original font settings and allocator. [Raster assembly](../graphics/raster/README.md)
 selects tile playback, drag replay, image scaling and UI surfaces. Supply
 those instances to `NewPageRasterEngine` to keep the browser's unique
 command-buffer identity when replacing a service. The `raster_engines`

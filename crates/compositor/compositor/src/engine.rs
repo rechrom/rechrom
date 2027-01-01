@@ -44,14 +44,9 @@ use std::{fmt, io, rc::Rc, sync::Arc};
 /// next to the task runners that use it in `compositor_trees`).
 pub use compositor_trees::CompositorExecutor;
 
-/// Resource allocation and replay primitives, implemented by the raster
-/// package. Selection, dependency graphs and completion accounting stay inside
-/// the compositor. Frame resources directly retain this backend's read lease.
-pub use cc_raster::raster_buffer_provider::CompositorRasterProvider;
-
 /// The services the embedding injects at `Initialize`: the impl
 /// sequence's task runner and clock, the raster worker executor and the
-/// raster/UI resource backends (Chromium's LayerTreeHostImpl receives its
+/// shared raster engine (Chromium's LayerTreeHostImpl receives its
 /// TaskRunnerProvider, RasterContextProvider and TaskGraphRunner the same
 /// way, cc/trees/layer_tree_host_impl.cc Create). Presentation stays with
 /// the embedding: it receives the move-only frames of `CompositorOutput`
@@ -61,10 +56,8 @@ pub struct CompositorServices {
     pub compositor: Arc<dyn CompositorExecutor>,
     pub raster: Arc<dyn CompositorExecutor>,
     pub discardable_memory: Option<discardable_memory::DiscardableMemoryAllocator>,
-    pub raster_provider: Arc<dyn CompositorRasterProvider>,
-    /// UI bitmap/surface drawing is an independent capability even when the
-    /// embedding supplies the same RasterEngine for both roles.
-    pub ui_raster: Arc<dyn crate::runtime::ui::UiRasterServices>,
+    /// Tile and UI draws share this instance and its allocation namespace.
+    pub raster_engine: Arc<dyn raster_contracts::IRasterEngine>,
 }
 
 /// The Page compositor configuration and widget viewport values are shared

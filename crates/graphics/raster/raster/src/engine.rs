@@ -1,11 +1,10 @@
 //! Cc-selected raster execution and immutable resource leases.
 //! No layerization, tile-priority, cancellation, graph or compositor state lives
-//! here. The only inputs are the canonical RasterPlayback and output allocation.
+//! here. Offscreen draws return pixels directly. Tile writes publish through cc.
 #![allow(non_snake_case)]
-use crate::{IRasterEngine, RasterComponents, TileTarget};
-use cc_raster::raster_buffer_provider::{RasterBuffer, RasterPlayback};
-use cc_raster::ui_resource::{
-    HostUISharedImageUsage, SourceBitmap, UIImageInfo, UISurface, UiRasterServices,
+use crate::{
+    IRasterEngine, ITilePlaybackEngine, RasterBuffer, RasterComponents, RasterOutput,
+    RasterPlayback, RasterQueries, RasterRequest, TileTarget,
 };
 use gfx::color_space::{
     ColorMatrixId, ColorPrimaryId, ColorRangeId, ColorTransferId, RasterColorSpace,
@@ -317,10 +316,10 @@ impl Allocation {
         bytes.resize(len, 0);
         Ok(bytes)
     }
-}
 
-impl SharedImageBackend for Allocation {
-    fn MapRasterWrite(self: Arc<Self>) -> io::Result<Box<dyn RasterWriteMapping>> {
+    // Initial UI uploads can hold the same exclusive mapping on the stack.
+    // Only callers returning a mapping across the Viz boundary need a box.
+    fn BeginWrite(self: Arc<Self>) -> io::Result<HostMemoryWrite> {
         let pixels = {
             let mut state = self
                 .state
@@ -349,10 +348,16 @@ impl SharedImageBackend for Allocation {
             state.rasterizing = true;
             pixels
         };
-        Ok(Box::new(HostMemoryWrite {
+        Ok(HostMemoryWrite {
             allocation: self,
             pixels: Some(pixels),
-        }))
+        })
+    }
+}
+
+impl SharedImageBackend for Allocation {
+    fn MapRasterWrite(self: Arc<Self>) -> io::Result<Box<dyn RasterWriteMapping>> {
+        Ok(Box::new(self.BeginWrite()?))
     }
     fn RasterAllocationId(&self) -> ResourceId {
         self.resource
@@ -439,7 +444,7 @@ impl RasterEngine {
     /// Called by the actual resource allocator, before cc acquires a raster buffer.
     /// The provider retains only a weak index; ResourcePool/shared-image ownership
     /// remains authoritative and dropping the shared image frees the allocation.
-    pub fn CreateSharedImage(
+    fn CreateSharedImage(
         &self,
         id: ResourceId,
         size: Size,
@@ -474,7 +479,9 @@ impl RasterEngine {
         } else {
             id
         };
-        self.CreateSharedImageLocked(&mut allocations, id, size, format, color_space.clone())
+        let allocation =
+            self.CreateSharedImageLocked(&mut allocations, id, size, format, color_space.clone())?;
+        Ok(RasterSharedImage::new(allocation))
     }
     fn CreateSharedImageLocked(
         &self,
@@ -483,7 +490,7 @@ impl RasterEngine {
         size: Size,
         format: SharedImageFormat,
         color_space: RasterColorSpace,
-    ) -> io::Result<RasterSharedImage> {
+    ) -> io::Result<Arc<Allocation>> {
         if allocations.get(&id).and_then(Weak::upgrade).is_some() {
             return Err(io::Error::other(
                 "raster resource id already owns an allocation",
@@ -507,32 +514,46 @@ impl RasterEngine {
             }),
         });
         allocations.insert(id, Arc::downgrade(&image));
-        Ok(RasterSharedImage::new(image))
+        Ok(image)
     }
     fn CreateUiSharedImage(
         &self,
         size: Size,
         format: &SharedImageFormat,
         color_space: &RasterColorSpace,
+        pixels: Option<&[u8]>,
     ) -> io::Result<RasterSharedImage> {
         if size.width() <= 0 || size.height() <= 0 {
             return Err(io::Error::other("invalid raster UI image size"));
         }
         validate_pixel_format(format)?;
-        let format = *format;
-        let mut allocations = self
-            .0
-            .allocations
-            .lock()
-            .map_err(|_| io::Error::other("raster allocation index poisoned"))?;
-        let id = self.NextAllocationLocked(&allocations)?;
-        self.CreateSharedImageLocked(&mut allocations, id, size, format, color_space.clone())
+        if let Some(bytes) = pixels {
+            if pixel_len(size)? != bytes.len() {
+                return Err(io::Error::other(
+                    "UI pixels do not match the shared image size",
+                ));
+            }
+        }
+        let allocation = {
+            let mut allocations = self
+                .0
+                .allocations
+                .lock()
+                .map_err(|_| io::Error::other("raster allocation index poisoned"))?;
+            let id = self.NextAllocationLocked(&allocations)?;
+            self.CreateSharedImageLocked(&mut allocations, id, size, *format, color_space.clone())?
+        };
+        if let Some(bytes) = pixels {
+            let mut mapping = allocation.clone().BeginWrite()?;
+            mapping.bytes_mut().copy_from_slice(bytes);
+        }
+        Ok(RasterSharedImage::new(allocation))
     }
 
     /// Creates the one multiplanar SharedImage consumed by a video
     /// TextureDrawQuad. Plane storage remains the decoder's immutable Arc
     /// allocations and is never copied into an RGBA tile.
-    pub fn CreateImmutableVideoSharedImage(
+    fn CreateImmutableVideoSharedImage(
         &self,
         frame: &image_resource::VideoFrameResource,
     ) -> io::Result<RasterSharedImage> {
@@ -594,22 +615,6 @@ impl RasterEngine {
         })))
     }
 
-    /// VideoResourceUpdater's immutable export boundary. The Viz resource id
-    /// names the actual multiplanar SharedImage allocation; no RGBA tile or
-    /// second resource table is introduced for video frames.
-    pub fn CreateImmutableVideoTransferableResource(
-        &self,
-        frame: &image_resource::VideoFrameResource,
-    ) -> io::Result<RasterTransferableResource> {
-        let shared_image = self.CreateImmutableVideoSharedImage(frame)?;
-        Ok(RasterTransferableResource {
-            id: shared_image.RasterAllocationId(),
-            sync_token: shared_image.creation_sync_token(),
-            shared_image,
-            source: RasterResourceSource::Video,
-            synchronization_type: RasterSynchronizationType::SyncToken,
-        })
-    }
     fn NextAllocationLocked(
         &self,
         allocations: &HashMap<ResourceId, Weak<Allocation>>,
@@ -653,8 +658,7 @@ fn validate_pixel_format(format: &SharedImageFormat) -> io::Result<()> {
     ))
 }
 
-pub struct RasterBufferSession {
-    provider: RasterEngine,
+struct RasterBufferSession {
     allocation: Arc<Allocation>,
     previous: Option<HostMemoryResource>,
     resource_content_id: u64,
@@ -738,7 +742,11 @@ impl RasterBuffer for RasterBufferSession {
     fn SupportsBackgroundThreadPriority(&self) -> bool {
         false
     }
-    fn Playback(&mut self, request: RasterPlayback<'_, '_>) -> io::Result<()> {
+    fn Playback(
+        &mut self,
+        engine: &dyn ITilePlaybackEngine,
+        request: RasterPlayback<'_, '_>,
+    ) -> io::Result<()> {
         if self.finished {
             return Err(io::Error::other(
                 "raster buffer cannot finish playback twice",
@@ -770,7 +778,8 @@ impl RasterBuffer for RasterBufferSession {
         {
             playback_rect = *request.content_rect;
         }
-        if std::env::var_os("RECHROM_TRACE_PARTIAL_RASTER").is_some() {
+        let trace_partial = std::env::var_os("RECHROM_TRACE_PARTIAL_RASTER").is_some();
+        if trace_partial {
             eprintln!(
                 "partial-playback resource={} new={} old={} has_previous={} requires_clear={} content={:?} invalid={:?} playback={:?}",
                 self.allocation.resource.0,
@@ -805,7 +814,7 @@ impl RasterBuffer for RasterBufferSession {
                 .FullReplaysForPartialRaster()
                 .iter()
                 .any(|replay| replay.replay_rect.Intersects(playback_rect));
-        if std::env::var_os("RECHROM_TRACE_PARTIAL_RASTER").is_some() && has_previous {
+        if trace_partial && has_previous {
             eprintln!(
                 "partial-full-replay-playback hints={} selected={} playback={:?}",
                 request.source.FullReplaysForPartialRaster().len(),
@@ -832,7 +841,7 @@ impl RasterBuffer for RasterBufferSession {
             Ok(target) => target,
             Err(error) => return self.FinishFailedPlayback(error),
         };
-        if let Err(error) = self.provider.0.components.playback.Raster(
+        if let Err(error) = engine.Raster(
             RasterPlayback {
                 invalid_content_rect: raster_rect,
                 ..request
@@ -878,16 +887,18 @@ impl RasterBufferSession {
             .expect("raster allocation lock poisoned");
         state.pixels = Some(pixels);
         state.rasterizing = false;
-        let point = self.provider.0.next_release.fetch_add(1, Ordering::Relaxed);
+        let point = self
+            .allocation
+            .release_counter
+            .fetch_add(1, Ordering::Relaxed);
         self.allocation.completed.store(point, Ordering::Release);
         self.finished = true;
     }
 }
 // The cc::RasterBufferProvider operations of the software raster engine
-// (cc/raster/zero_copy_raster_buffer_provider.cc); CompositorRasterProvider
-// below is the interface cc calls.
+// (cc/raster/zero_copy_raster_buffer_provider.cc).
 impl RasterEngine {
-    pub fn AcquireBufferForRaster(
+    fn AcquireBufferForRaster(
         &self,
         id: ResourceId,
         size: Size,
@@ -918,27 +929,14 @@ impl RasterEngine {
             && resource_content_id == previous_content_id
             && previous.as_ref().is_some_and(|pixels| pixels.tile_content);
         Ok(RasterBufferSession {
-            provider: self.clone(),
             allocation,
             previous,
             resource_content_id: if has_previous { resource_content_id } else { 0 },
             finished: false,
         })
     }
-    pub fn IsResourceReadyToDraw(&self, id: ResourceId) -> bool {
-        self.allocation(id).is_ok_and(|allocation| {
-            let state = allocation
-                .state
-                .lock()
-                .expect("raster allocation lock poisoned");
-            !state.rasterizing && state.pixels.is_some()
-        })
-    }
-    pub fn CanPartialRasterIntoProvidedResource(&self) -> bool {
-        true
-    }
-    pub fn NotifyWorkSubmitted(&self) {}
-    pub fn Shutdown(&self) -> io::Result<()> {
+
+    fn Shutdown(&self) -> io::Result<()> {
         let mut allocations = self
             .0
             .allocations
@@ -964,153 +962,159 @@ impl RasterEngine {
         Ok(())
     }
 }
-/// The compositor's only injected pixel capability. Cloning this handle shares
-/// the same allocation/cache owners; it does not clone pixel storage.
-/// Canonical cc code continues to choose tasks, resources and completion order.
-impl cc_raster::raster_buffer_provider::CompositorRasterProvider for RasterEngine {
-    fn ImageScaler(&self) -> Arc<dyn cc_raster::raster_buffer_provider::IImageScaler> {
+
+impl RasterQueries for RasterEngine {
+    fn ImageScaler(&self) -> Arc<dyn crate::IImageScaler> {
         self.0.components.scaler.clone()
     }
-
-    fn CreateSharedImage(
-        &self,
-        resource: ResourceId,
-        size: Size,
-        format: &SharedImageFormat,
-        color_space: &RasterColorSpace,
-    ) -> io::Result<RasterSharedImage> {
-        RasterEngine::CreateSharedImage(self, resource, size, format, color_space)
-    }
-    fn AcquireBufferForRaster(
-        &self,
-        resource: ResourceId,
-        size: Size,
-        format: &SharedImageFormat,
-        resource_content_id: u64,
-        previous_content_id: u64,
-    ) -> io::Result<Box<cc_raster::raster_buffer_provider::TileRasterBufferValue>> {
-        let buffer = RasterEngine::AcquireBufferForRaster(
-            self,
-            resource,
-            size,
-            format,
-            resource_content_id,
-            previous_content_id,
-        )?;
-        Ok(Box::new(buffer))
-    }
     fn CanPartialRasterIntoProvidedResource(&self) -> bool {
-        RasterEngine::CanPartialRasterIntoProvidedResource(self)
+        true
     }
-    fn NotifyWorkSubmitted(&self) {
-        RasterEngine::NotifyWorkSubmitted(self);
-    }
-    fn Shutdown(&self) -> io::Result<()> {
-        RasterEngine::Shutdown(self)
-    }
-}
 
-impl crate::IDragReplayEngine for RasterEngine {
+    fn IsResourceReadyToDraw(&self, id: ResourceId) -> bool {
+        self.allocation(id).is_ok_and(|allocation| {
+            let state = allocation
+                .state
+                .lock()
+                .expect("raster allocation lock poisoned");
+            !state.rasterizing && state.pixels.is_some()
+        })
+    }
+
     fn ImageDrag(&self) -> Arc<dyn crate::IImageDragEngine> {
         self.0.components.drag.ImageDrag()
-    }
-
-
-    /// Synchronous source drag-image replay uses this Page's actual backend,
-    /// without exposing its Canvas, cache or allocation owner to Browser.
-    fn RasterizeLinkDragImage(
-        &self,
-        size: (i32, i32),
-        scale: f32,
-        text: &[((f32, f32), font_engine::embedder::PlainTextPaint)],
-    ) -> io::Result<Option<image_resource::ImmutableImageBitmap>> {
-        self.0
-            .components
-            .drag
-            .RasterizeLinkDragImage(size, scale, text)
-    }
-    fn RasterizeDragImageRecord(
-        &self,
-        record: &cc_paint::CpuPaintRecord,
-        layout_size: (f64, f64),
-        paint_offset: (f64, f64),
-        scale: f32,
-        opacity: f32,
-        snapshots: &std::collections::BTreeMap<
-            u32,
-            canvas::child_paint_record::CanvasSnapshotReplacement,
-        >,
-    ) -> io::Result<Option<image_resource::ImmutableImageBitmap>> {
-        self.0.components.drag.RasterizeDragImageRecord(
-            record,
-            layout_size,
-            paint_offset,
-            scale,
-            opacity,
-            snapshots,
-        )
     }
 }
 
 impl IRasterEngine for RasterEngine {
+    fn Raster<'a>(&self, request: RasterRequest<'a, '_>) -> io::Result<RasterOutput<'a>> {
+        let surfaces = &self.0.components.surfaces;
+        let bitmap = match request {
+            RasterRequest::AllocateTile {
+                resource,
+                size,
+                format,
+                color,
+            } => {
+                return self
+                    .CreateSharedImage(resource, size, format, color)
+                    .map(RasterOutput::SharedImage);
+            }
+            RasterRequest::AcquireTile {
+                resource,
+                size,
+                format,
+                resource_content_id,
+                previous_content_id,
+            } => {
+                let writer = self.AcquireBufferForRaster(
+                    resource,
+                    size,
+                    format,
+                    resource_content_id,
+                    previous_content_id,
+                )?;
+                return Ok(RasterOutput::TileBuffer(Box::new(writer)));
+            }
+            RasterRequest::Tile { buffer, playback } => {
+                buffer.Playback(self.0.components.playback.as_ref(), playback)?;
+                return Ok(RasterOutput::Complete);
+            }
+            // Software playback publishes synchronously. No GPU queue to flush.
+            RasterRequest::WorkSubmitted => return Ok(RasterOutput::Complete),
+            RasterRequest::Shutdown => {
+                self.Shutdown()?;
+                return Ok(RasterOutput::Complete);
+            }
+            RasterRequest::UiInfo(size) => {
+                return Ok(RasterOutput::UiInfo(surfaces.MakeN32Premul(size)))
+            }
+            RasterRequest::UiBitmap => {
+                return Ok(RasterOutput::UiBitmap(surfaces.NewSourceBitmap()))
+            }
+            RasterRequest::UiSurface { info, pixels } => {
+                let surface = match pixels {
+                    Some((pixels, row_bytes)) => surfaces.WrapPixels(info, pixels, row_bytes),
+                    None => surfaces.RasterSurface(info),
+                };
+                return Ok(RasterOutput::UiSurface(surface));
+            }
+            RasterRequest::UiSharedImage {
+                format,
+                size,
+                color,
+                pixels,
+                ..
+            } => {
+                return self
+                    .CreateUiSharedImage(size, &format, color, pixels)
+                    .map(RasterOutput::SharedImage);
+            }
+            RasterRequest::Bitmap(image) => {
+                paint_canvas::ImageBitmapRespectingOrientation(image).map(Some)
+            }
+            RasterRequest::Document {
+                record,
+                width,
+                height,
+            } => paint_canvas::RasterizeDocumentImageBitmap(record, width, height).map(Some),
+            RasterRequest::Resize {
+                bitmap,
+                width,
+                height,
+            } => paint_canvas::ResizeImageBitmap(bitmap, width, height).map(Some),
+            RasterRequest::ImageDrag {
+                source,
+                scale,
+                opacity,
+            } => self
+                .0
+                .components
+                .drag
+                .RasterizeImageDrag(source, scale, opacity),
+            RasterRequest::LinkDrag { size, scale, text } => self
+                .0
+                .components
+                .drag
+                .RasterizeLinkDragImage(size, scale, text),
+            RasterRequest::RecordDrag {
+                record,
+                layout_size,
+                paint_offset,
+                scale,
+                opacity,
+                snapshots,
+            } => self.0.components.drag.RasterizeDragImageRecord(
+                record,
+                layout_size,
+                paint_offset,
+                scale,
+                opacity,
+                snapshots,
+            ),
+        }?;
+        Ok(RasterOutput::Bitmap(bitmap))
+    }
+
+    fn Query(&self) -> &dyn RasterQueries {
+        self
+    }
+
+    /// VideoResourceUpdater's immutable export boundary. The Viz resource id
+    /// names the actual multiplanar SharedImage allocation; no RGBA tile or
+    /// second resource table is introduced for video frames.
     fn CreateImmutableVideoTransferableResource(
         &self,
         frame: &image_resource::VideoFrameResource,
     ) -> io::Result<RasterTransferableResource> {
-        RasterEngine::CreateImmutableVideoTransferableResource(self, frame)
-    }
-}
-
-impl UiRasterServices for RasterEngine {
-    fn MakeN32Premul(&self, size: Size) -> UIImageInfo {
-        self.0.components.surfaces.MakeN32Premul(size)
-    }
-    fn NewSourceBitmap<'a>(&self) -> SourceBitmap<'a> {
-        self.0.components.surfaces.NewSourceBitmap()
-    }
-    fn WrapPixels<'a>(
-        &self,
-        info: UIImageInfo,
-        pixels: &'a mut [u8],
-        row_bytes: usize,
-    ) -> Option<UISurface<'a>> {
-        self.0
-            .components
-            .surfaces
-            .WrapPixels(info, pixels, row_bytes)
-    }
-    fn RasterSurface<'a>(&self, info: UIImageInfo) -> Option<UISurface<'a>> {
-        self.0.components.surfaces.RasterSurface(info)
-    }
-    fn CreateSoftwareSharedImage(
-        &self,
-        format: SharedImageFormat,
-        size: Size,
-        color: &RasterColorSpace,
-        _usage: HostUISharedImageUsage,
-        _label: &'static str,
-    ) -> Option<RasterSharedImage> {
-        self.CreateUiSharedImage(size, &format, color).ok()
-    }
-    fn CreateSharedImageWithPixels(
-        &self,
-        format: SharedImageFormat,
-        size: Size,
-        color: &RasterColorSpace,
-        _usage: HostUISharedImageUsage,
-        _label: &'static str,
-        pixels: &[u8],
-    ) -> Option<RasterSharedImage> {
-        if pixel_len(size).ok()? != pixels.len() {
-            return None;
-        }
-        let image = self.CreateUiSharedImage(size, &format, color).ok()?;
-        let mut mapping = image.MapRasterWrite().ok()?;
-        let target = mapping.bytes_mut();
-        debug_assert_eq!(target.len(), pixels.len());
-        target.copy_from_slice(pixels);
-        drop(mapping);
-        Some(image)
+        let shared_image = self.CreateImmutableVideoSharedImage(frame)?;
+        Ok(RasterTransferableResource {
+            id: shared_image.RasterAllocationId(),
+            sync_token: shared_image.creation_sync_token(),
+            shared_image,
+            source: RasterResourceSource::Video,
+            synchronization_type: RasterSynchronizationType::SyncToken,
+        })
     }
 }
 
@@ -1309,7 +1313,12 @@ mod video_tests {
         let engine = RasterEngine::new(95, Default::default(), Default::default());
         let color_space = RasterColorSpace::CreateDisplayP3();
         let image = engine
-            .CreateUiSharedImage(Size::new(1, 1), &SinglePlaneFormat::BGRA_8888, &color_space)
+            .CreateUiSharedImage(
+                Size::new(1, 1),
+                &SinglePlaneFormat::BGRA_8888,
+                &color_space,
+                None,
+            )
             .unwrap();
         let mapping = image.clone().MapRasterWrite().unwrap();
         drop(mapping);

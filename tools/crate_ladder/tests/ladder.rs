@@ -123,9 +123,9 @@ const ROOTS: &[(&str, Root)] = &[
     ("compositor_values", Root::Value),
     ("compositor_animation", Root::Value),
     ("cc_paint", Root::Value),
-    // cc/raster service interfaces (RasterSource, RasterBufferProvider, the
-    // UI-resource raster capability) the raster service implements.
+    // cc playback values and the shared, implementation-free raster API.
     ("cc_raster", Root::Value),
+    ("raster_contracts", Root::Value),
     // cc/base (MathUtil, Region): the one cc package Viz and the renderer
     // name, as components/viz/service/BUILD.gn depends on //cc/base.
     ("cc_base", Root::Value),
@@ -641,7 +641,7 @@ const ENGINES: &[Engine] = &[
         pipeline: false,
         facades: &["raster"],
         internals: &[
-            "raster_contracts", "image_scaler", "paint_replay", "ui_surface",
+            "image_scaler", "paint_replay", "ui_surface",
             "raster_source", "opaque_raster", "display_list", "paint_canvas",
             "drag_replay", "link_drag", "record_drag", "image_drag",
         ],
@@ -1556,8 +1556,16 @@ fn raster_components_are_independent() {
     let family = root().join("crates/graphics/raster");
     let mut manifests = Vec::new();
     manifests_under(&family, &mut manifests);
-    let packages: BTreeSet<_> = engine_packages("raster").into_iter().collect();
+    let mut packages: BTreeSet<_> = engine_packages("raster").into_iter().collect();
+    packages.insert("raster_contracts");
     let graph = graph();
+    // cc consumes the same object-safe contract as the Page. Only the two
+    // impl-side callers may import it directly outside the raster family.
+    for (name, deps) in &graph {
+        if !packages.contains(name.as_str()) && deps.contains("raster_contracts") {
+            assert!(matches!(name.as_str(), "compositor" | "compositor_trees"), "{name} should use its raster facade");
+        }
+    }
     let mut found = BTreeSet::new();
     for manifest in manifests {
         let dir = manifest.parent().unwrap();
@@ -2785,7 +2793,6 @@ const COMPOSITOR_DOORS: &[&str] = &[
     "CompositorConfig",
     "CompositorServices",
     "CompositorExecutor",
-    "CompositorRasterProvider",
     "CompositorViewportState",
     "ProxyImplInit",
     "MainToImplTask",

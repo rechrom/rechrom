@@ -38,10 +38,15 @@ impl DecodeMutation {
     }
 }
 
-/// SVGImageChromeClient::AnimationTimerFired services only its own image
-/// (svg_image_chrome_client.cc:132–146). Borrow membership for this turn.
-pub struct DecodeUpdate<'a> {
-    pub frame_time: Instant,
-    pub begin_frame_sequence: u64,
-    pub owned: &'a dyn Fn(ImageId) -> bool,
+/// Both inputs return ordered effects. Only a rendering opportunity
+/// supplies a clock and borrows the calling Document's membership.
+pub enum DecodeUpdate<'a> {
+    Image(DecodeMutation),
+    /// SVGImageChromeClient::AnimationTimerFired services only its own image
+    /// (svg_image_chrome_client.cc:132–146).
+    AdvanceTimelines {
+        frame_time: Instant,
+        begin_frame_sequence: u64,
+        owned: &'a dyn Fn(ImageId) -> bool,
+    },
 }

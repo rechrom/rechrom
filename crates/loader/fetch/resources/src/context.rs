@@ -567,7 +567,7 @@ impl ResourceFetchContext {
         if self.owned_document_images.borrow().is_empty() {
             return Ok(Vec::new());
         }
-        self.decode.Update(DecodeUpdate {
+        self.decode.Update(DecodeUpdate::AdvanceTimelines {
             frame_time,
             begin_frame_sequence,
             owned: &|id| self.owned_document_images.borrow().contains(&id),
@@ -587,7 +587,7 @@ impl ResourceFetchContext {
                 "document image belongs to another fetch context",
             ));
         }
-        self.decode.Apply(mutation)
+        self.decode.Update(DecodeUpdate::Image(mutation))
     }
 }
 

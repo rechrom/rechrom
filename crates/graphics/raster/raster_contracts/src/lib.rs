@@ -5,36 +5,21 @@
 use cc_raster::ui_resource::{SourceBitmap, UIImageInfo, UISurface};
 use gfx::{color_space::RasterColorSpace, geometry::Size};
 use std::io;
-use viz_common::{
-    shared_image_format::SharedImageFormat, transferable_resource::RasterTransferableResource,
-};
+use viz_common::shared_image_format::SharedImageFormat;
 
 mod drag;
+mod engine;
 mod playback;
 pub use cc_raster::raster_buffer_provider::{IImageScaler, RasterPlayback};
 pub use drag::{
     DocumentPaintRecord, DragImageSource, DragRecord, DragSnapshots, DragTarget, DragText,
     IDragReplayEngine, IImageDragEngine, ILinkDragEngine, IRecordDragEngine,
 };
+pub use engine::{IRasterEngine, RasterBuffer, RasterOutput, RasterQueries, RasterRequest};
 pub use playback::{
     ContentDisplayItemList, CpuPaintCanvas, IDisplayListEngine, IOpaqueRasterEngine,
     IRasterSourceEngine, OpaqueRasterRects, RasterCanvas, RasterPlaybackParams, SourcePlayback,
 };
-
-/// One provider serves cc tiles, UI resources, video and drag images. Sharing
-/// its Arc preserves the command-buffer identity across these clients.
-// Kept: embedder raster service, impl in raster
-pub trait IRasterEngine:
-    cc_raster::raster_buffer_provider::CompositorRasterProvider
-    + cc_raster::ui_resource::UiRasterServices
-    + IDragReplayEngine
-    + 'static
-{
-    fn CreateImmutableVideoTransferableResource(
-        &self,
-        frame: &image_resource::VideoFrameResource,
-    ) -> io::Result<RasterTransferableResource>;
-}
 
 /// Play the selected cc source into the unpublished part of a tile.
 /// Source: cc/raster/raster_buffer_provider.cc:60-94, PlaybackToMemory.

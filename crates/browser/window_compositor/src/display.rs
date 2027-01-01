@@ -1423,10 +1423,8 @@ mod tests {
                     },
                 }],
             );
-            let mut sink = compositor::slim::FrameSink::new(browser::NewPageRasterEngine(
-                Default::default(),
-                Default::default(),
-            ));
+            let raster = browser::NewPageRasterEngine(Default::default(), Default::default());
+            let mut sink = compositor::slim::FrameSink::new(raster);
             let send = tx.clone();
             display
                 .Prepare(SubmittedFrame {

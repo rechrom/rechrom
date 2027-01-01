@@ -19,7 +19,8 @@ use raster::{
     IDragReplayEngine, IImageScaler, ILinkDragEngine, IOpaqueRasterEngine, IRasterEngine,
     IRasterSourceEngine, IRecordDragEngine, ITilePlaybackEngine, IUiSurfaceEngine,
     MapResourceForRead, OpaqueRasterRects, PaintReplayEngine, RasterCanvas, RasterComponents,
-    RasterEngine, RasterPlayback, RasterSourceEngine, SourcePlayback, TileTarget, UiSurfaceEngine,
+    RasterEngine, RasterOutput, RasterPlayback, RasterRequest, RasterSourceEngine, SourcePlayback,
+    TileTarget, UiSurfaceEngine,
 };
 use std::{
     collections::BTreeMap,
@@ -85,36 +86,56 @@ fn selected_playback_survives_partial_replay_failure_and_retry() -> io::Result<(
     ));
     let size = Size::new(2, 1);
     let format = SinglePlaneFormat::RGBA_8888;
-    let image = engine.CreateSharedImage(
-        ResourceId(7),
-        size,
-        &format,
-        &RasterColorSpace::CreateDisplayP3(),
-    )?;
+    let image = engine
+        .Raster(RasterRequest::AllocateTile {
+            resource: ResourceId(7),
+            size,
+            format: &format,
+            color: &RasterColorSpace::CreateDisplayP3(),
+        })?
+        .IntoSharedImage()?;
     let id = image.RasterAllocationId();
+    assert!(!engine.Query().IsResourceReadyToDraw(id));
     let full = Rect::FromXYWH(10, 20, 2, 1);
     let right = Rect::FromXYWH(11, 20, 1, 1);
     let mut source = empty_source(full);
     let update = |source: &RasterSourceStorage, previous, next| {
-        let mut buffer = engine.AcquireBufferForRaster(id, size, &format, previous, previous)?;
+        let mut buffer = engine
+            .Raster(RasterRequest::AcquireTile {
+                resource: id,
+                size,
+                format: &format,
+                resource_content_id: previous,
+                previous_content_id: previous,
+            })?
+            .IntoTileBuffer()?;
         assert!(image.RasterReadLease().is_none());
         assert_eq!(
-            engine.Shutdown().unwrap_err().kind(),
+            engine
+                .Raster(RasterRequest::Shutdown)
+                .and_then(RasterOutput::Finish)
+                .unwrap_err()
+                .kind(),
             io::ErrorKind::WouldBlock
         );
-        buffer.Playback(RasterPlayback {
-            source,
-            content_rect: &full,
-            invalid_content_rect: &right,
-            new_content_id: next,
-            raster_transform: &Default::default(),
-            use_lcd_text: false,
-            msaa_sample_count: 0,
-            visible: true,
-            hdr_headroom: 1.,
-            image_provider: &mut RasterImageProviderRef(&mut Images),
-            raster_inducing_scroll_offsets: &Default::default(),
-        })
+        engine
+            .Raster(RasterRequest::Tile {
+                buffer: buffer.as_mut(),
+                playback: RasterPlayback {
+                    source,
+                    content_rect: &full,
+                    invalid_content_rect: &right,
+                    new_content_id: next,
+                    raster_transform: &Default::default(),
+                    use_lcd_text: false,
+                    msaa_sample_count: 0,
+                    visible: true,
+                    hdr_headroom: 1.,
+                    image_provider: &mut RasterImageProviderRef(&mut Images),
+                    raster_inducing_scroll_offsets: &Default::default(),
+                },
+            })
+            .and_then(RasterOutput::Finish)
     };
     let verify = |left, right| {
         let lease = image.RasterReadLease().unwrap();
@@ -125,6 +146,7 @@ fn selected_playback_survives_partial_replay_failure_and_retry() -> io::Result<(
     };
     let token = || image.EndImport(&image.creation_sync_token());
     update(&source, 0, 1)?;
+    assert!(engine.Query().IsResourceReadyToDraw(id));
     let first = verify(1, 1);
     update(&source, 1, 2)?;
     assert_eq!(first, verify(1, 2));
@@ -145,16 +167,18 @@ fn selected_playback_survives_partial_replay_failure_and_retry() -> io::Result<(
         "failed after mutation"
     );
     assert!(image.RasterReadLease().is_none());
+    assert!(!engine.Query().IsResourceReadyToDraw(id));
     assert_eq!(token().release_count, last.release_count);
     source.full_replays_for_partial_raster.clear();
     update(&source, 3, 5)?;
     verify(5, 5);
+    assert!(engine.Query().IsResourceReadyToDraw(id));
     assert_eq!(token().release_count, last.release_count + 1);
     assert_eq!(
         *playback.0.lock().unwrap(),
         [(1, full), (2, right), (3, full), (4, full), (5, full)]
     );
-    engine.Shutdown()?;
+    engine.Raster(RasterRequest::Shutdown)?.Finish()?;
     drop(engine);
     assert_eq!(Arc::strong_count(&playback), 1);
     verify(5, 5);
@@ -241,35 +265,58 @@ fn page_services_use_the_selected_instances_and_only_the_scaler_outlives_the_sin
         },
     ));
     let size = Size::new(1, 1);
-    let info = engine.MakeN32Premul(size);
+    let RasterOutput::UiInfo(info) = engine.Raster(RasterRequest::UiInfo(size)).unwrap() else {
+        panic!("expected image info")
+    };
     assert_eq!(info.min_row_bytes, 16);
-    assert!(engine.RasterSurface(info.clone()).is_none());
+    assert!(engine
+        .Raster(RasterRequest::UiSurface {
+            info: info.clone(),
+            pixels: None
+        })
+        .unwrap()
+        .IntoSurface()
+        .unwrap()
+        .is_none());
     let mut pixels = [0; 16];
     let ptr = pixels.as_ptr();
-    let surface = engine.WrapPixels(info, &mut pixels, 16).unwrap();
+    let surface = engine
+        .Raster(RasterRequest::UiSurface {
+            info,
+            pixels: Some((&mut pixels, 16)),
+        })
+        .unwrap()
+        .IntoSurface()
+        .unwrap()
+        .unwrap();
     assert_eq!(surface.peekPixels().pixels.as_ptr(), ptr);
     drop(surface);
     assert_eq!(pixels[0], 37);
     assert_eq!(
         engine
-            .RasterizeLinkDragImage((12, 7), 2., &[])
+            .Raster(RasterRequest::LinkDrag {
+                size: (12, 7),
+                scale: 2.,
+                text: &[]
+            })
             .err()
             .unwrap()
             .to_string(),
         "link refused"
     );
     assert!(engine
-        .RasterizeDragImageRecord(
-            &CpuPaintRecord::default(),
-            (2., 3.),
-            (4., 5.),
-            2.,
-            0.75,
-            &BTreeMap::new()
-        )
+        .Raster(RasterRequest::RecordDrag {
+            record: &CpuPaintRecord::default(),
+            layout_size: (2., 3.),
+            paint_offset: (4., 5.),
+            scale: 2.,
+            opacity: 0.75,
+            snapshots: &BTreeMap::new(),
+        })
+        .and_then(RasterOutput::IntoBitmap)
         .unwrap()
         .is_none());
-    let cached = engine.ImageScaler();
+    let cached = engine.Query().ImageScaler();
     assert!(Arc::ptr_eq(&cached, &scaler));
     drop(engine);
     assert_eq!(Arc::strong_count(&drag), 1);
@@ -346,8 +393,22 @@ fn drag_children_see_separate_inputs_and_only_successful_pixels_are_exported() -
             ..Default::default()
         },
     ));
-    assert!(engine.RasterizeLinkDragImage((0, 2), 1., &[])?.is_none());
-    let link = engine.RasterizeLinkDragImage((5, 3), 1.5, &[])?.unwrap();
+    assert!(engine
+        .Raster(RasterRequest::LinkDrag {
+            size: (0, 2),
+            scale: 1.,
+            text: &[]
+        })?
+        .IntoBitmap()?
+        .is_none());
+    let link = engine
+        .Raster(RasterRequest::LinkDrag {
+            size: (5, 3),
+            scale: 1.5,
+            text: &[],
+        })?
+        .IntoBitmap()?
+        .unwrap();
     assert_eq!((link.width, link.height), (7, 4));
     assert_eq!(&link.rgba8[..4], &[255, 0, 0, 128]);
     let snapshots = BTreeMap::from([(
@@ -355,14 +416,16 @@ fn drag_children_see_separate_inputs_and_only_successful_pixels_are_exported() -
         canvas::child_paint_record::CanvasSnapshotReplacement::EmptyCanvas,
     )]);
     let replay = |opacity| {
-        engine.RasterizeDragImageRecord(
-            &DragRecord::default(),
-            (2., 3.),
-            (-3., 4.),
-            2.,
-            opacity,
-            &snapshots,
-        )
+        engine
+            .Raster(RasterRequest::RecordDrag {
+                record: &DragRecord::default(),
+                layout_size: (2., 3.),
+                paint_offset: (-3., 4.),
+                scale: 2.,
+                opacity,
+                snapshots: &snapshots,
+            })
+            .and_then(RasterOutput::IntoBitmap)
     };
     assert!(replay(f32::NAN).is_err());
     assert_eq!(*calls.lock().unwrap(), 0);
@@ -475,20 +538,30 @@ fn nested_source_and_edge_selection_change_only_the_expected_pixels() -> io::Res
 
 #[test]
 fn document_drag_validates_the_output_before_allocating() {
-    let images = raster::default_drag_replay(Default::default()).ImageDrag();
+    let engine: Arc<dyn IRasterEngine> = Arc::new(RasterEngine::new(
+        95,
+        Default::default(),
+        Default::default(),
+    ));
+    let record = raster::DocumentPaintRecord {
+        ops: &[],
+        resources: None,
+        record_size: image_resource::IntrinsicSize {
+            width: 1,
+            height: 1,
+        },
+    };
     let draw = |width, scale, opacity| {
-        images.Draw(
-            raster::DragImageSource::Document {
-                record: raster::DocumentPaintRecord {
-                    ops: &[],
-                    resources: None,
-                    record_size: image_resource::IntrinsicSize { width: 1, height: 1 },
+        engine
+            .Raster(RasterRequest::ImageDrag {
+                source: raster::DragImageSource::Document {
+                    record,
+                    size: (width, 1),
                 },
-                size: (width, 1),
-            },
-            (scale, 1.),
-            opacity,
-        )
+                scale: (scale, 1.),
+                opacity,
+            })
+            .and_then(RasterOutput::IntoBitmap)
     };
     assert!(draw(1, 0.5, 1.).unwrap().is_none());
     assert!(draw(1, f32::INFINITY, 1.).is_err());
@@ -496,4 +569,14 @@ fn document_drag_validates_the_output_before_allocating() {
     assert!(draw(u32::MAX, 1., 1.).is_err());
     let bitmap = draw(2, 1., 1.).unwrap().unwrap();
     assert_eq!(&bitmap.rgba8[..], &[0; 8]);
+    let document = engine
+        .Raster(RasterRequest::Document {
+            record,
+            width: 2,
+            height: 1,
+        })
+        .and_then(RasterOutput::IntoBitmap)
+        .unwrap()
+        .unwrap();
+    assert_eq!(&bitmap.rgba8[..], &document.rgba8[..]);
 }

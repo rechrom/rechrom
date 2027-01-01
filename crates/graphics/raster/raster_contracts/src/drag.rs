@@ -6,7 +6,7 @@ use std::io;
 pub use cc_paint::CpuPaintRecord as DragRecord;
 pub type DragText = [((f32, f32), font_engine::embedder::PlainTextPaint)];
 pub type DragSnapshots =
-    std::collections::BTreeMap<u32, canvas::child_paint_record::CanvasSnapshotReplacement>;
+    std::collections::BTreeMap<u32, canvas_record::CanvasSnapshotReplacement>;
 
 /// SVGImage::PaintRecordForCurrentFrame's record as raster receives it: the
 /// recorded ops, the resource catalog they sample and the size of the

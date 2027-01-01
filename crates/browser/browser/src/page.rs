@@ -1464,6 +1464,7 @@ impl<T: std::ops::Deref> std::ops::Deref for MainFrameRef<'_, T> {
 
 /// One persistent Page lifecycle, independent of whether scripts are enabled.
 pub struct Page {
+    image_bitmaps: Rc<crate::image_bitmap_service::RasterImageBitmapService>,
     state: Rc<PageState, crate::MemoryAllocator>,
     begin_frame: widget::PageBeginFrame,
     presentation: lifecycle::FramePresentation,

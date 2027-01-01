@@ -349,7 +349,7 @@ Per-surface histories stay on the surfaces through draw completion.
 
 Outside code (only `browser` and `browser_app`) names the engine and its
 construction values at the crate root (`CompositorConfig`,
-`CompositorServices`, `CompositorExecutor`, `CompositorRasterProvider`,
+`CompositorServices`, `CompositorExecutor`,
 `CompositorViewportState`, `ProxyImplInit`, `MainToImplTask`,
 `ImplToMainTask`, `BeginMainFrameState`, the `CompositorFrame*` /
 resource aliases) and the topics `mutation`, `input`, `output`, `frame` and
@@ -390,17 +390,24 @@ and `tools/crate_ladder` `compositor_three_doors`):
   input handler), `cc_paint` (cc/paint: PaintRecord, DisplayItemList, image
   and worklet values, cc/base/rtree and the SkRegion/SkPath value backend;
   `layerize::commit::paint` re-exports it; records are built from the
-  PaintArtifact on the producer side), `cc_raster` (cc/raster:
-  RasterSource, RasterBuffer / RasterBufferProvider and
-  `CompositorRasterProvider`, the UI-resource raster capability; the
-  `raster` service implements them), `cc_base` (cc/base: MathUtil, Region,
+  PaintArtifact on the producer side), `cc_raster` (RasterSource, playback
+  parameters, image scaler and UI resource values), `cc_base` (cc/base: MathUtil, Region,
   the subnormal-float scope; `compositor_tree` re-exports it). They depend
   only on each other and on value crates (including `gfx`, the ui/gfx values
   under `crates/base/gfx`, and `viz_common`, the components/viz/common
   frame values under `crates/viz/`); Layerize and crates outside this family
   may use them. Viz and the renderer name only `cc_base` among them, as
   components/viz/service depends on //cc/base; the raster service names
-  `cc_raster` and `cc_paint`, which it implements and replays.
+  `cc_raster` and `cc_paint` for playback and recording values.
+
+`CompositorServices.raster_engine` holds the selected `IRasterEngine`.
+The impl and tree packages use the shared `raster_contracts` interfaces.
+ResourcePool allocates a backing through `Raster(AllocateTile)`. The
+zero-copy provider reserves its writer through `Raster(AcquireTile)`.
+The worker calls `Raster(Tile)` with that writer and its borrowed cc inputs.
+Tasks share one `TileRasterContext` containing the engine and the failure
+queue. The decode cache retains only its scaler and a queue handle.
+UI resource creation and the slim window sink use the same `Raster` method.
 - impl packages: every other package here. Only the `compositor` facade and
   other impl packages may depend on them.
 
