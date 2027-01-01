@@ -141,6 +141,28 @@ fn native(
         .clone()
 }
 
+#[test]
+fn auto_repeated_tracks_keep_their_font_metric_dependencies() {
+    test_thread::run(|| {
+        for (repeat, unit, dependent) in [
+            ("auto-fill", "25ch", true),
+            ("auto-fit", "25rch", true),
+            ("auto-fill", "200px", false),
+        ] {
+            let page = fixture(
+                &format!(
+                    "font:16px ButtonFixture;grid-template-columns:repeat({repeat},minmax(min(100%,{unit}),1fr))"
+                ),
+                "<div id=first style='height:20px'></div>",
+            );
+            let style = native(&page, "grid");
+            let style = unsafe { &*style.Get() };
+            assert_eq!(style.DependsOnFontMetrics(), dependent, "{unit}");
+            assert_eq!(style.HasRootRelativeUnits(), unit == "25rch", "{unit}");
+        }
+    });
+}
+
 // The same source-native constructor is used by document and shadow sheets.
 #[test]
 fn fit_content_tracks_reach_canonical_source_grid_sizes() {

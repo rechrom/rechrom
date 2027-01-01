@@ -55,7 +55,7 @@ use layout::result::FragmentKind;
 use layout::result::SelectionState;
 use layout::result::{CanvasBackgroundPaintView, FragmentPaintData};
 use layout::values::{BackgroundBleedAvoidance, BleedAvoidanceIsClipping};
-use layout::values::{Display, FloatSide, FocusedImageMapArea, ImageMapAreaShape, NodeKind};
+use layout::values::{Display, FocusedImageMapArea, ImageMapAreaShape, NodeKind};
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style_paint::style_paint_values as style_values;
 use layout_style_paint::visited_dependent_color::ColorLonghand;
@@ -3707,10 +3707,11 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         if fragment.ViewHidden() {
             return;
         }
-        // Chromium's kTextClip block-child traversal excludes floating
-        // descendants, including self-painting floating layers
-        // (box_fragment_painter.cc:1160-1180).
-        if fragment.paint.Floating() != FloatSide::kNone {
+        // box_fragment_painter.cc:934-938,1153-1184,1225-1276. Blink
+        // revisits ordinary floats in PaintFloats during kTextClip. This
+        // single mask walk includes them here. Only self-painting floats
+        // are skipped by both the child and float traversals.
+        if node.is_floating() && node.is_self_painting_layer() {
             return;
         }
         if fragment.paint.HasSource()

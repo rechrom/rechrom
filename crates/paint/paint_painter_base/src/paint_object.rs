@@ -29,6 +29,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use layout::result::FragmentKind;
+use layout::values::FloatSide;
 use layout::result::{FragmentPaintData, PaintFragmentCursor};
 use layout::queries::paint_layer::PaintLayer;
 use layout_style::style::computed_style::ComputedStyle;
@@ -487,6 +488,20 @@ impl<'n, 'f> PaintObject<'n, 'f> {
         };
         data.PaintProperties()
             .and_then(ObjectPaintProperties::PaintOffsetTranslation)
+    }
+
+    /// PhysicalFragment::IsFloating / FragmentItem::IsFloating. A line can
+    /// share the float's LayoutObject without being a floating box itself.
+    pub fn is_floating(self) -> bool {
+        let Some(fragment) = self.fragment else {
+            return false;
+        };
+        if let Some(physical) = fragment.ResidentBoxFragment() {
+            return physical.IsFloating();
+        }
+        fragment.ViewKind() == FragmentKind::kBox
+            && fragment.paint.HasSource()
+            && fragment.paint.Floating() != FloatSide::kNone
     }
 
     /// Whether the object paints as its own PaintLayer: PrePaint's

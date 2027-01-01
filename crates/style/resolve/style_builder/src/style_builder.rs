@@ -356,8 +356,8 @@ pub fn ApplyWithImageResolverColorSchemeAndRootStyle(
             | CSSPropertyID::kClipPath
     ) || CSS_REGISTRY.Longhand(id) == CSSLonghand::BorderImage
     {
-        let uses_lh = UsesLineHeightUnit(v, UnitType::kLhs);
-        let uses_rlh = UsesLineHeightUnit(v, UnitType::kRlhs);
+        let uses_lh = UsesLengthUnit(v, UnitType::kLhs);
+        let uses_rlh = UsesLengthUnit(v, UnitType::kRlhs);
         let result = if let Some(root_line_height) = length_context.root_line_height {
             let mut scoped_media = media.clone();
             scoped_media.style_root_line_height = Some(root_line_height);
@@ -1790,30 +1790,27 @@ pub fn MathLengthResolver<'a>(
     }
 }
 
-fn UsesLineHeightUnit(value: &Value, unit: UnitType) -> bool {
+// Blink style_builder_converter.cc:1735-1759 and css_to_length_conversion_data.cc:
+// 391-487. Track conversion visits the CSSValueList of an auto-repeat too.
+// Keep the same dependencies so font completion revisits provisional lengths.
+fn UsesLengthUnit(value: &Value, unit: UnitType) -> bool {
     match value.Payload() {
         CSSValuePayload::kNumericLiteralClass(value) => value.GetType() == unit,
         CSSValuePayload::kMathFunctionClass(value) => value.expression.UsesUnit(unit),
-        CSSValuePayload::kValueListClass(value) => value
-            .values
-            .iter()
-            .any(|value| UsesLineHeightUnit(value, unit)),
-        CSSValuePayload::kGridIntegerRepeatClass(value) => {
-            UsesLineHeightUnit(&value.repetitions, unit)
-                || value
-                    .list
-                    .values
-                    .iter()
-                    .any(|value| UsesLineHeightUnit(value, unit))
-        }
-        CSSValuePayload::kFunctionClass(value) => value
-            .arguments
-            .values
-            .iter()
-            .any(|value| UsesLineHeightUnit(value, unit)),
         CSSValuePayload::kValuePairClass(value) => {
-            UsesLineHeightUnit(&value.first, unit) || UsesLineHeightUnit(&value.second, unit)
+            UsesLengthUnit(&value.first, unit) || UsesLengthUnit(&value.second, unit)
         }
+        // The repeat count is stored separately from the list of tracks.
+        CSSValuePayload::kGridIntegerRepeatClass(repeat)
+            if UsesLengthUnit(&repeat.repetitions, unit) =>
+        {
+            true
+        }
+        _ if value.IsValueList() => value
+            .ValueListView()
+            .values
+            .iter()
+            .any(|entry| UsesLengthUnit(entry, unit)),
         _ => false,
     }
 }
@@ -1923,8 +1920,8 @@ fn ApplyWithPropertyContext(
     length_context: PropertyConversionContext<'_>,
 ) -> Result {
     RequireBuiltin(id)?;
-    let uses_lh = UsesLineHeightUnit(v, UnitType::kLhs);
-    let uses_rlh = UsesLineHeightUnit(v, UnitType::kRlhs);
+    let uses_lh = UsesLengthUnit(v, UnitType::kLhs);
+    let uses_rlh = UsesLengthUnit(v, UnitType::kRlhs);
     let uses_glyph_units = [
         UnitType::kExs,
         UnitType::kChs,
@@ -1932,7 +1929,7 @@ fn ApplyWithPropertyContext(
         UnitType::kCaps,
     ]
     .into_iter()
-    .any(|unit| UsesLineHeightUnit(v, unit));
+    .any(|unit| UsesLengthUnit(v, unit));
     let uses_root_glyph_units = [
         UnitType::kRexs,
         UnitType::kRchs,
@@ -1940,7 +1937,7 @@ fn ApplyWithPropertyContext(
         UnitType::kRcaps,
     ]
     .into_iter()
-    .any(|unit| UsesLineHeightUnit(v, unit));
+    .any(|unit| UsesLengthUnit(v, unit));
     let scoped_media;
     let media =
         if length_context.root_line_height.is_some() || length_context.font_metrics.is_some() {
