@@ -2,9 +2,11 @@
 #![allow(non_snake_case)]
 
 mod algorithm;
+mod child;
 mod dictionary;
 mod metrics;
 mod operator;
+mod radical;
 mod stretch;
 mod token;
 
@@ -26,8 +28,9 @@ use layout_base::internal::{
 use layout_base::layout_result::LayoutResult;
 use layout_style::style::computed_style::ComputedStyle;
 use metrics::MathMetrics;
+use style_values::EDisplay;
 
-/// Supports rows, spaces, fractions, text and operators. Other specialized
+/// Supports rows, spaces, fractions, radicals, text and operators. Other specialized
 /// content reports UnsupportedLayout when selected.
 #[derive(Default)]
 pub struct MathMLLayoutEngine;
@@ -85,6 +88,34 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
 }
 
 impl IMathMLLayoutEngine for MathMLLayoutEngine {
+    // Blink core/mathml/mathml_radical_element.cc:19-26 and
+    // core/layout/mathml/layout_mathml_block_with_anonymous_mrow.cc:15-24.
+    // The parent supplies the anonymous block's document and factory.
+    fn AddChild(
+        &self,
+        parent: &mut LayoutBlock,
+        child: *mut LayoutObject,
+        before: *mut LayoutObject,
+    ) {
+        if !parent
+            .GetNode()
+            .is_some_and(|node| node.IsMathMLElement() && node.LocalName() == "msqrt")
+        {
+            parent.AddChildBase(child, before);
+            return;
+        }
+        let mut row = parent.FirstChild();
+        if row.is_null() {
+            row = LayoutBlock::CreateAnonymousWithParentAndDisplay(
+                (parent as *const LayoutBlock).cast(),
+                EDisplay::kBlockMath,
+            )
+            .cast();
+            parent.AddChildBase(row, std::ptr::null_mut());
+        }
+        unsafe { &mut *row }.AddChild(child, before);
+    }
+
     fn AxisHeight(&self, style: &ComputedStyle) -> LayoutUnit {
         MathMetrics::new(style).AxisHeight()
     }

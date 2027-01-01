@@ -938,7 +938,10 @@ internal.
   host engine for named and anonymous blocks, Measure and Layout.
   Both options default to `None`. Grid Lanes uses the `GridLanes` class.
   The opt-in `mathml_layout` engine uses `MathMLBlock` for rows, spaces,
-  fractions and anonymous blocks. Its `MathMLBlockFlow` tokens use the
+  fractions, radicals and anonymous blocks. Block insertion calls the
+  owning document's `IMathMLLayoutEngine::AddChild`. The bundled engine
+  places square root children in one anonymous math row. Indexed roots
+  use the two in-flow children directly. Its `MathMLBlockFlow` tokens use the
   document's Inline engine for text-only content and Block for empty
   or mixed content. This includes ordinary operators. The enclosing
   math row applies spacing around the outermost embellished operator

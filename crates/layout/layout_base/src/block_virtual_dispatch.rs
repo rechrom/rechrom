@@ -1090,9 +1090,15 @@ pub extern "Rust" fn DispatchLayoutObjectAddChild(
                 .Grid()
                 .AddChild(object, child, before_child)
         }
+        LayoutObjectClass::MathMLBlock => {
+            unsafe { &*object }.ObjectEngines().MathML().AddChild(
+                unsafe { &mut *object.cast::<LayoutBlock>() },
+                child,
+                before_child,
+            )
+        }
         LayoutObjectClass::Block
         | LayoutObjectClass::GridLanes
-        | LayoutObjectClass::MathMLBlock
         | LayoutObjectClass::FlexibleBox => {
             unsafe { &mut *object.cast::<LayoutBlock>() }.AddChildBase(child, before_child)
         }

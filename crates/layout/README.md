@@ -1187,7 +1187,7 @@ leaves both absent. Layout reports `foundation::UnsupportedLayout` on a
 request for an uninstalled family. Style owns the experimental CSS gate
 for Grid Lanes.
 
-For math rows, spaces, fractions, text and operators, select
+For math rows, spaces, fractions, radicals, text and operators, select
 `mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine))`.
 The [MathML package](mathml_layout/src/lib.rs) uses the same registry
 entry as a host engine. Its [token algorithm](mathml_layout/src/token.rs)
@@ -1202,7 +1202,13 @@ the other children to find the target ascent and descent.
 The [operator algorithm](mathml_layout/src/stretch.rs) asks FontEngine
 for intrinsic widths and the final glyphs. It preserves the Inline line
 and publishes the selected shape on the fragment for MathMLPainter.
-Scripts, radicals and padded elements report `UnsupportedLayout` on demand.
+
+The [radical algorithm](mathml_layout/src/radical.rs) uses the same shaper.
+The document's `IMathMLLayoutEngine::AddChild` groups the contents of
+`msqrt` in an anonymous row in the bundled engine. The default trait
+method keeps direct insertion for hosts that supply their own engine.
+An `mroot` needs two in-flow children. Otherwise it uses row layout.
+Scripts and padded elements report `UnsupportedLayout` on demand.
 
 ```rust
 use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};

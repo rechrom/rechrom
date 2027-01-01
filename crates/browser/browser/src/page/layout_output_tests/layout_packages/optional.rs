@@ -524,3 +524,80 @@ fn math_operator_paint_tracks_stretch_and_display_style() {
         assert_eq!(Arc::strong_count(&math), 1);
     });
 }
+
+// Both root types previously failed with UnsupportedLayout. The bundled
+// test font may lack U+221A. The row and degree must still be laid out.
+#[test]
+fn math_radicals_keep_the_row_and_reselect_after_degree_changes() {
+    fn radicals(cursor: FragmentCursor<'_>, children: &mut Vec<usize>) {
+        if let Some(object) = unsafe { cursor.GetLayoutObject().as_ref() }.filter(|o| o.IsMathML())
+        {
+            let node = object.GetNode();
+            let name = node.as_ref().map(|n| n.LocalName());
+            if matches!(name, Some("msqrt" | "mroot")) {
+                let count = cursor.Children().count();
+                if name == Some("msqrt") {
+                    let row = cursor.Children().next().unwrap();
+                    let child = unsafe { row.GetLayoutObject().as_ref() }.unwrap();
+                    assert!(child.IsAnonymous() && child.IsMathML());
+                    assert_eq!(row.Children().count(), 2);
+                }
+                let fragment = cursor.PhysicalFragment().unwrap();
+                let ptr = foundation::DynamicTo::<PhysicalBoxFragment>(fragment as *const _);
+                let root = unsafe { ptr.as_ref() }.unwrap();
+                let has_glyph = unsafe { root.Style().GetFont().as_ref() }
+                    .and_then(|f| unsafe { f.PrimaryFont().as_ref() })
+                    .is_some_and(|f| f.GlyphForCharacter('√' as u32) != 0);
+                let valid = name == Some("msqrt") || count == 2;
+                assert_eq!(root.HasExtraMathMLPainting(), valid && has_glyph);
+                if root.HasExtraMathMLPainting() {
+                    let info = root.GetMathMLPaintInfo();
+                    assert!(info.IsRadicalOperator());
+                    assert_eq!(info.operator_character, '√' as u16);
+                }
+                children.push(count);
+            }
+        }
+        for child in cursor.Children() {
+            radicals(child, children);
+        }
+    }
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let math = Arc::new(layout::registry::MathMLLayoutEngine);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                mathml: Some(math.clone()),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><math display="block" style="font:20px sans-serif;width:max-content">
+            <msqrt id="s"><mspace id="a" width="7px" height="10px"/><mspace width="3px"/></msqrt>
+            <mroot id="indexed"><mspace width="9px" height="12px"/><mspace id="degree" width="5px"/></mroot></math>"#,
+        ).unwrap();
+        let check = |page: &Page, expected: &[usize]| {
+            let mut found = Vec::new();
+            with_root(page, |root| radicals(root, &mut found));
+            assert_eq!(found, expected);
+        };
+        let width = |page: &Page, name| geometry(&page.state, id(&page.state, name))[0].width;
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        check(&page, &[1, 2]);
+        let original = width(&page, "s");
+        let indexed = width(&page, "indexed");
+        set(&mut page, "a", "width", "18px");
+        assert_eq!(width(&page, "s"), original + 11.);
+        set(&mut page, "degree", "style", "display:none");
+        check(&page, &[1, 1]);
+        assert_eq!(width(&page, "indexed"), 9.);
+        assert!(indexed > 9.);
+        set(&mut page, "degree", "style", "");
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        check(&page, &[1, 2]);
+        assert_eq!(width(&page, "indexed"), indexed);
+        drop(page);
+        assert_eq!(Arc::strong_count(&math), 1);
+    });
+}

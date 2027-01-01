@@ -22,8 +22,10 @@ use super::layout_object_factory_set::{
     IReplacedLayoutObjectFactory,
 };
 use super::layout_algorithm::LayoutAlgorithmParams;
+use super::layout_block::LayoutBlock;
 use super::layout_block_flow::LayoutBlockFlow;
 use super::layout_input_node::{LayoutInputNode, MinMaxSizesFloatInput};
+use super::layout_object::LayoutObject;
 use super::min_max_sizes::MinMaxSizesResult;
 use super::table_node::TableNode;
 
@@ -273,6 +275,17 @@ pub trait IMathMLLayoutEngine:
     IAnonymousLayoutObjectFactory
     + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
 {
+    /// Block insertion normally uses the direct children. A math engine
+    /// can group them in an anonymous row before measurement and layout.
+    fn AddChild(
+        &self,
+        parent: &mut LayoutBlock,
+        child: *mut LayoutObject,
+        before: *mut LayoutObject,
+    ) {
+        parent.AddChildBase(child, before);
+    }
+
     fn AxisHeight(&self, style: &ComputedStyle) -> LayoutUnit;
     fn FractionRuleThickness(&self, style: &ComputedStyle) -> LayoutUnit;
     fn RadicalMetrics(&self, style: &ComputedStyle, has_index: bool) -> (LayoutUnit, LayoutUnit);

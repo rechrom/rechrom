@@ -610,7 +610,7 @@ pub struct LayoutOptions {
     /// Host-supplied GridLanes object creation, intrinsic sizing and layout.
     pub grid_lanes: Option<std::sync::Arc<dyn registry::IGridLanesLayoutEngine>>,
     /// Opt in to registry::MathMLLayoutEngine or supply another implementation.
-    /// The bundled engine supports rows, spaces, fractions, text and operators.
+    /// The bundled engine supports rows, spaces, fractions, radicals, text and operators.
     pub mathml: Option<std::sync::Arc<dyn registry::IMathMLLayoutEngine>>,
     /// Absolute and fixed positioning. None rejects pending positioning work.
     pub out_of_flow: Option<std::sync::Arc<dyn registry::IOutOfFlowLayoutEngine>>,

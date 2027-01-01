@@ -1,7 +1,7 @@
 //! Blink core/mathml/mathml_operator_element.cc:136-224,291-309 and
 //! core/layout/mathml/math_layout_utils.cc:245-266,301-425.
 use crate::{
-    algorithm::Children,
+    child::Children,
     dictionary::{self, Category, Form},
     metrics::MathMetrics,
     token,

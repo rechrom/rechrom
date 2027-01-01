@@ -1,13 +1,14 @@
 //! Blink core/layout/block_node.cc:110-152 and core/layout/mathml/.
-//! One selection for intrinsic widths and layout. The row and fraction
-//! algorithms share the child constraints and fragment finalization.
+//! One selection for intrinsic widths and layout. Each algorithm uses
+//! the same child constraints and fragment finalization.
 use crate::{
+    child::{self, AddPositioned, Child, Children, InFlow, Target},
     metrics::MathMetrics,
     operator::{self, Operator},
-    stretch,
+    radical, stretch,
 };
 use font_engine::shaping::StretchAxis;
-use foundation::{kIndefiniteSize, LayoutUnit, To, UnsupportedLayout, ValueForLength};
+use foundation::{kIndefiniteSize, LayoutUnit, UnsupportedLayout, ValueForLength};
 use layout_base::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
@@ -15,25 +16,14 @@ use layout_base::{
         algorithm_entry::LayoutAlgorithmImplementation,
         block_node::BlockNode,
         constraint_space::{LayoutResultCacheSlot, MathTargetStretchBlockSizes},
-        constraint_space_builder::ConstraintSpaceBuilder,
-        constraint_space_builder_style::MinMaxConstraintSpaceBuilder,
         layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams},
         layout_input_node::MinMaxSizesFloatInput,
-        length_utils::{
-            CalculateMinMaxSizesIgnoringChildren, ComputeBlockSizeForFragment, ComputeMarginsFor,
-            ComputeMinAndMaxContentContribution,
-        },
+        length_utils::{CalculateMinMaxSizesIgnoringChildren, ComputeBlockSizeForFragment},
         min_max_sizes::MinMaxSizesResult,
-        space_utils::SetOrthogonalFallbackInlineSizeIfNeeded,
     },
     layout_result::LayoutResult,
-    logical_box_fragment::LogicalBoxFragment,
-    physical_box_fragment::PhysicalBoxFragment,
 };
-use layout_geometry::geometry::{
-    box_strut::BoxStrut, logical_offset::LogicalOffset, static_position::LogicalStaticPosition,
-};
-use std::ptr::null;
+use layout_geometry::geometry::logical_offset::LogicalOffset;
 use style_values::EDisplay;
 
 pub(super) type Base = LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>;
@@ -43,22 +33,12 @@ enum Kind {
     Row,
     Space,
     Fraction,
+    Radical,
     Token,
     Operator(Operator),
 }
 
-pub(super) fn Children(node: &BlockNode) -> impl Iterator<Item = BlockNode> {
-    let mut child = node.FirstChild();
-    std::iter::from_fn(move || {
-        if child.IsNull() {
-            return None;
-        }
-        let next = child.NextSibling();
-        Some(BlockNode::from(std::mem::replace(&mut child, next)))
-    })
-}
-
-// math_layout_utils.cc:68-94. Invalid fractions use ordinary row layout.
+// math_layout_utils.cc:68-94,142-145. Invalid pairs use ordinary row layout.
 // Unsupported specialized content must not silently lose its text or glyphs.
 fn Select(node: &BlockNode) -> Kind {
     if node.IsBlockFlow() {
@@ -69,18 +49,12 @@ fn Select(node: &BlockNode) -> Kind {
     };
     match element.LocalName() {
         "mspace" => Kind::Space,
-        "mfrac"
-            if Children(node)
-                .filter(|c| !c.IsOutOfFlowPositioned())
-                .take(3)
-                .count()
-                == 2 =>
-        {
-            Kind::Fraction
-        }
-        "msqrt" | "mroot" | "mpadded" | "msub" | "msup" | "msubsup" | "munder" | "mover"
-        | "munderover" | "mmultiscripts" => std::panic::panic_any(UnsupportedLayout::new(
-            "mathml radicals, padded elements and scripts require specialized layout",
+        "mfrac" if child::HasPair(node) => Kind::Fraction,
+        "mroot" if child::HasPair(node) => Kind::Radical,
+        "msqrt" => Kind::Radical,
+        "mpadded" | "msub" | "msup" | "msubsup" | "munder" | "mover" | "munderover"
+        | "mmultiscripts" => std::panic::panic_any(UnsupportedLayout::new(
+            "mathml padded elements and scripts require specialized layout",
         )),
         _ => Kind::Row,
     }
@@ -110,32 +84,20 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
     // math_fraction_layout_algorithm.cc:274-298 and math_layout_utils.cc:47-66.
     fn compute_min_max_sizes(&mut self, _: &MinMaxSizesFloatInput) -> MinMaxSizesResult {
         let base = &self.base;
-        if let Kind::Operator(op) = self.kind {
-            return stretch::Measure(base, op);
-        }
-        if self.kind == Kind::Token {
-            return crate::token::Measure(base);
+        match self.kind {
+            Kind::Radical => return radical::Measure(base),
+            Kind::Operator(op) => return stretch::Measure(base, op),
+            Kind::Token => return crate::token::Measure(base),
+            _ => {}
         }
         let edges = base.BorderScrollbarPadding();
         if let Some(result) = CalculateMinMaxSizesIgnoringChildren(base.Node(), edges) {
             return result;
         }
-        let parent = base.GetConstraintSpace();
         let add_space = self.kind == Kind::Row && operator::ShouldAddSpace(base.Node());
         let mut result = MinMaxSizesResult::default();
-        for child in Children(base.Node()).filter(|c| !c.IsOutOfFlowPositioned()) {
-            let mut builder = MinMaxConstraintSpaceBuilder::new(parent, base.Style(), &child, true);
-            let available = base.ChildAvailableSize().block_size;
-            builder.SetAvailableBlockSize(available);
-            builder.SetPercentageResolutionBlockSize(available);
-            let space = builder.ToConstraintSpace();
-            let mut contribution = ComputeMinAndMaxContentContribution(
-                base.Style(),
-                &child,
-                &space,
-                MinMaxSizesFloatInput::default(),
-            );
-            contribution.sizes += ComputeMarginsFor(&space, child.Style(), parent).InlineSum();
+        for child in InFlow(base.Node()) {
+            let contribution = child::Measure(base, &child);
             if self.kind == Kind::Fraction {
                 result.sizes.Encompass(&contribution.sizes);
             } else {
@@ -169,6 +131,7 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
             Kind::Operator(op) => return crate::token::Layout(base, Some(op)),
             Kind::Row => LayoutRow(base),
             Kind::Fraction => LayoutFraction(base),
+            Kind::Radical => radical::Layout(base),
         };
         Finish(base, baseline, intrinsic, self.kind != Kind::Space)
     }
@@ -199,86 +162,6 @@ pub(super) fn Finish(
     builder.ToBoxFragment()
 }
 
-// Keep the child result alive in the layout scope until the row baseline or
-// fraction shifts are known. Positions and dimensions are in the parent's axes.
-struct Child {
-    result: *const LayoutResult,
-    margins: BoxStrut,
-    width: LayoutUnit,
-    height: LayoutUnit,
-    ascent: LayoutUnit,
-}
-
-impl Child {
-    // math_layout_utils.cc:20-45, math_fraction_layout_algorithm.cc:161-194.
-    fn Layout(base: &Base, node: &BlockNode, slot: LayoutResultCacheSlot, target: Target) -> Self {
-        let parent = base.GetConstraintSpace();
-        let mut builder =
-            ConstraintSpaceBuilder::new(parent, node.Style().GetWritingDirection(), true);
-        SetOrthogonalFallbackInlineSizeIfNeeded(base.Style(), node.base.clone(), &mut builder);
-        builder.SetAvailableSize(*base.ChildAvailableSize());
-        builder.SetPercentageResolutionSize(*base.ChildAvailableSize());
-        builder.SetCacheSlot(slot);
-        match target {
-            Target::Block(sizes) => builder.SetTargetStretchBlockSizes(sizes),
-            Target::Inline(size) => builder.SetTargetStretchInlineSize(size),
-            Target::None => {}
-        }
-        let space = builder.ToConstraintSpace();
-        let result = node.Layout(&space, null(), null(), null());
-        let margins = ComputeMarginsFor(&space, node.Style(), parent);
-        let physical = unsafe { &*To::<PhysicalBoxFragment>((*result).GetPhysicalFragment()) };
-        let fragment = LogicalBoxFragment::new(parent.GetWritingDirection(), physical);
-        let ascent = margins.block_start
-            + fragment.FirstBaselineOrSynthesize(base.Style().GetFontBaseline());
-        Self {
-            result,
-            margins,
-            width: fragment.InlineSize(),
-            height: fragment.BlockSize(),
-            ascent,
-        }
-    }
-
-    fn Place(&self, base: &mut Base, offset: LogicalOffset) {
-        base.container_builder_.AddResult(
-            unsafe { &*self.result },
-            offset,
-            Some(self.margins),
-            None,
-            null(),
-        );
-    }
-}
-
-fn AddPositioned(base: &mut Base, node: &BlockNode) {
-    let position = LogicalStaticPosition::from_offset(base.BorderScrollbarPadding().StartOffset());
-    base.container_builder_
-        .AddOutOfFlowChildCandidateDefault(node, &position);
-}
-
-#[derive(Clone, Copy)]
-enum Target {
-    None,
-    Block(MathTargetStretchBlockSizes),
-    Inline(LayoutUnit),
-}
-
-impl Target {
-    fn ForChild(self, node: &BlockNode) -> Self {
-        let axis = match self {
-            Self::Block(_) => StretchAxis::Vertical,
-            Self::Inline(_) => StretchAxis::Horizontal,
-            Self::None => return Self::None,
-        };
-        if operator::StretchDirection(node) == Some(axis) {
-            self
-        } else {
-            Self::None
-        }
-    }
-}
-
 // math_row_layout_algorithm.cc:55-115. Measure the non-stretching
 // siblings without their margins. If every child stretches vertically,
 // use the children themselves with a zero target. Inherited constraints
@@ -291,7 +174,7 @@ fn RowTarget(base: &Base) -> Target {
     if parent.HasTargetStretchInlineSize() {
         return Target::Inline(parent.TargetStretchInlineSize());
     }
-    let children = || Children(base.Node()).filter(|c| !c.IsOutOfFlowPositioned());
+    let children = || InFlow(base.Node());
     let stretches =
         |node: &BlockNode| operator::StretchDirection(node) == Some(StretchAxis::Vertical);
     if !children().any(|node| stretches(&node)) {
@@ -377,19 +260,11 @@ fn LayoutRow(base: &mut Base) -> (LayoutUnit, LayoutUnit) {
 // math_fraction_layout_algorithm.cc:127-159,223-271. Selection already
 // validated the in-flow pair. Register positioned descendants separately.
 fn LayoutFraction(base: &mut Base) -> (LayoutUnit, LayoutUnit) {
-    let mut pair = [BlockNode::null(), BlockNode::null()];
-    let mut slots = pair.iter_mut();
-    for node in Children(base.Node()) {
-        if node.IsOutOfFlowPositioned() {
-            AddPositioned(base, &node);
-        } else {
-            *slots.next().unwrap() = node;
-        }
-    }
-    let numerator = Child::Layout(base, &pair[0], LayoutResultCacheSlot::kLayout, Target::None);
-    let denominator = Child::Layout(base, &pair[1], LayoutResultCacheSlot::kLayout, Target::None);
-    let upper_descent = numerator.height + numerator.margins.BlockSum() - numerator.ascent;
-    let lower_descent = denominator.height + denominator.margins.BlockSum() - denominator.ascent;
+    let [Some(numerator), Some(denominator)] = child::LayoutPair(base) else {
+        unreachable!("validated fraction")
+    };
+    let upper_descent = numerator.OuterHeight() - numerator.ascent;
+    let lower_descent = denominator.OuterHeight() - denominator.ascent;
     let (up, down) =
         MathMetrics::new(base.Style()).FractionShifts(upper_descent, denominator.ascent);
     let edges = *base.BorderScrollbarPadding();
