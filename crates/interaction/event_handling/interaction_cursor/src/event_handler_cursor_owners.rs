@@ -46,32 +46,37 @@ pub struct CursorScrollableArea {
     kind: CursorScrollableAreaKind,
 }
 impl CursorScrollableArea {
-    fn Native(&self) -> Option<&layout::object::PaintLayerScrollableArea> {
-        let object = self.node.GetLayoutObject()?;
-        let object: &LayoutBoxModelObject = match self.kind {
-            CursorScrollableAreaKind::Enclosing => {
-                unsafe { object.EnclosingLayer().as_ref() }?.GetLayoutObject()
-            }
-            CursorScrollableAreaKind::Own => {
-                unsafe { foundation::DynamicTo::<LayoutBoxModelObject>(object).as_ref() }?
-            }
-            CursorScrollableAreaKind::View => {
-                let view: &LayoutObject = unsafe { object.View().as_ref() }?;
-                unsafe { foundation::DynamicTo::<LayoutBoxModelObject>(view).as_ref() }?
-            }
-        };
-        unsafe { object.GetScrollableArea().as_ref() }
+    fn WithNative<T>(
+        &self,
+        read: impl FnOnce(&layout::object::PaintLayerScrollableArea) -> T,
+    ) -> Option<T> {
+        self.node.WithLayoutObject(|object| {
+            let object: &LayoutBoxModelObject = match self.kind {
+                CursorScrollableAreaKind::Enclosing => {
+                    unsafe { object.EnclosingLayer().as_ref() }?.GetLayoutObject()
+                }
+                CursorScrollableAreaKind::Own => {
+                    unsafe { foundation::DynamicTo::<LayoutBoxModelObject>(object).as_ref() }?
+                }
+                CursorScrollableAreaKind::View => {
+                    let view: &LayoutObject = unsafe { object.View().as_ref() }?;
+                    unsafe { foundation::DynamicTo::<LayoutBoxModelObject>(view).as_ref() }?
+                }
+            };
+            unsafe { object.GetScrollableArea().as_ref() }.map(read)
+        })?
     }
     pub fn IsAbsolutePointInResizeControlForPointer(&self, point: source::Point) -> bool {
-        self.Native().is_some_and(|area| {
+        self.WithNative(|area| {
             area.IsAbsolutePointInResizeControl(
                 &gfx::Point::new(point.x, point.y),
                 layout::values::ResizerHitTestType::kResizerForPointer,
             )
         })
+        .unwrap_or(false)
     }
     pub fn ScrollCornerStyle(&self) -> Option<&dyn CursorComputedStyle> {
-        self.Native()?.ScrollCornerStyle().map(|_| self as _)
+        self.WithNative(|area| area.ScrollCornerStyle().map(|_| self as _))?
     }
 }
 /// LayoutObject::EnclosingLayer() and that PaintLayer's LayoutBox.
@@ -80,12 +85,14 @@ pub struct CursorPaintLayer {
     area: CursorScrollableArea,
 }
 impl CursorPaintLayer {
-    fn Box(&self) -> Option<&LayoutBox> {
-        unsafe { self.node.GetLayoutObject()?.EnclosingLayer().as_ref() }
-            .and_then(|layer| unsafe { layer.GetLayoutBox().as_ref() })
+    fn WithBox<T>(&self, read: impl FnOnce(&LayoutBox) -> T) -> Option<T> {
+        self.node.WithLayoutObject(|object| {
+            let layer = unsafe { object.EnclosingLayer().as_ref() }?;
+            unsafe { layer.GetLayoutBox().as_ref() }.map(read)
+        })?
     }
     pub fn GetScrollableArea(&self) -> Option<&CursorScrollableArea> {
-        self.area.Native().map(|_| &self.area)
+        self.area.WithNative(|_| &self.area)
     }
     pub fn GetLayoutBox(&self) -> &Self {
         self
@@ -95,8 +102,8 @@ impl CursorPaintLayer {
         self
     }
     pub fn ShouldPlaceBlockDirectionScrollbarOnLogicalLeft(&self) -> bool {
-        self.Box()
-            .is_some_and(|box_| box_.ShouldPlaceBlockDirectionScrollbarOnLogicalLeft())
+        self.WithBox(|box_| box_.ShouldPlaceBlockDirectionScrollbarOnLogicalLeft())
+            .unwrap_or(false)
     }
 }
 
@@ -169,7 +176,7 @@ impl CursorNode {
         self.node.IsHTMLElement("area")
     }
     pub fn GetLayoutObject(&self) -> Option<&Self> {
-        self.node.GetLayoutObject().map(|_| self)
+        self.node.HasLayoutObject().then_some(self)
     }
     pub fn GetComputedStyle(&self) -> Option<&dyn CursorComputedStyle> {
         self.node.WithStyle(|_| ()).map(|_| self as _)
@@ -195,25 +202,26 @@ impl CursorNode {
         &self.layer
     }
     pub fn GetScrollableArea(&self) -> Option<&CursorScrollableArea> {
-        self.area.Native().map(|_| &self.area)
+        self.area.WithNative(|_| &self.area)
     }
     pub fn IsDocumentElement(&self) -> bool {
         self.node
-            .GetLayoutObject()
-            .is_some_and(|object| object.IsDocumentElement())
+            .WithLayoutObject(|object| object.IsDocumentElement())
+            .unwrap_or(false)
     }
     // LayoutObject::View()->GetScrollableArea().
     pub fn ViewScrollableArea(&self) -> Option<&CursorScrollableArea> {
-        self.view_area.Native().map(|_| &self.view_area)
+        self.view_area.WithNative(|_| &self.view_area)
     }
     // LayoutObject::GetCursor, the LayoutObject virtual override.
     pub fn GetCursor(&self, point: source::PointF) -> source::CursorDirective {
         use layout::queries::hit_test::CursorDirective as Native;
         match self
             .node
-            .GetLayoutObject()
+            .WithLayoutObject(|object| {
+                object.CursorForLocalPoint(gfx::PointF::new(point.x, point.y))
+            })
             .expect("native cursor LayoutObject")
-            .CursorForLocalPoint(gfx::PointF::new(point.x, point.y))
         {
             Native::kSetCursorBasedOnStyle => source::CursorDirective::kSetCursorBasedOnStyle,
             Native::kDoNotSetCursor => source::CursorDirective::kDoNotSetCursor,
@@ -246,7 +254,7 @@ impl CursorStyleOwner for CursorNode {
 }
 impl CursorStyleOwner for CursorPaintLayer {
     fn WithCompiledStyle<T>(&self, read: impl FnOnce(&ComputedStyle) -> T) -> Option<T> {
-        self.Box().map(|box_| read(box_.StyleRef()))
+        self.WithBox(|box_| read(box_.StyleRef()))
     }
     fn ImageGap(&self) -> CursorGap {
         self.node.Context().diagnostics.clone()
@@ -287,7 +295,7 @@ impl CursorStyleOwner for CursorScrollbar {
 }
 impl CursorStyleOwner for CursorScrollableArea {
     fn WithCompiledStyle<T>(&self, read: impl FnOnce(&ComputedStyle) -> T) -> Option<T> {
-        self.Native()?.ScrollCornerStyle().map(read)
+        self.WithNative(|area| area.ScrollCornerStyle().map(read))?
     }
     fn ImageGap(&self) -> CursorGap {
         self.node.Context().diagnostics.clone()
@@ -603,12 +611,8 @@ fn Contains(size: source::Size, point: source::Point) -> bool {
 /// An explicit non-hand cursor stops inheritance, even inside a link.
 pub fn BestTapNode(hit: &interaction_hit_testing::prepared::PointerHitResult) -> Option<u64> {
     use style_values::ECursor;
-    let mut node = Node::ForNode(
-        hit.InnerNodeDocument()?,
-        *hit.InnerNode()?,
-        hit.InnerLayoutObject(),
-    );
-    while node.GetLayoutObject().is_none() {
+    let mut node = hit.HitFor(*hit.InnerNode()?)?;
+    while !node.HasLayoutObject() {
         node = node.FlatTreeParentElement()?;
     }
     if node.IsEditable() {
@@ -617,7 +621,7 @@ pub fn BestTapNode(hit: &interaction_hit_testing::prepared::PointerHitResult) ->
     let mut best = None;
     let mut default_cursor = false;
     loop {
-        if node.GetLayoutObject().is_some() {
+        if node.HasLayoutObject() {
             // Touch feedback for push buttons follows WebKit's control
             // behavior. The UA sheet gives them (and their labels) a
             // default cursor even when the page replaces the native face.

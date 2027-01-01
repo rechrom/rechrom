@@ -9,6 +9,20 @@ use webapi_css::computed_style::{ComputedStylePseudo, GetPropertyValue};
 use browser_inspection::dom::{Edit as Action, Kind};
 use dom::{dom_mutation::{DOMMutation, DOMMutationType as Change}, DOMNodeType as Type};
 
+/// The main frame client installs one observer for the Page. Frame attachment
+/// and removal cover the whole tree. DOM and load probes follow the frame client.
+pub trait DocumentObserver {
+    fn frame_installed(
+        &self, id: u64, parent: Option<u64>, url: &str, name: &[u16], mime: String,
+        navigation: Option<std::time::Instant>,
+    );
+    fn frame_removed(&self, id: u64);
+    fn within_document(&self, url: &str);
+    fn dom_content_loaded(&self);
+    fn load_finished(&self);
+    fn mutation(&self, document: InspectorTree<'_>, change: &DOMMutation);
+}
+
 /// The inspector only borrows a document for the duration of a query or
 /// notification. Only opaque node handles survive the borrow.
 #[derive(Clone, Copy)]

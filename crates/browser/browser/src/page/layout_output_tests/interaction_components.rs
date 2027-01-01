@@ -4157,10 +4157,10 @@ impl ISelectionEngine for Selection {
     fn PositionForPoint(
         &self,
         geometry: &crate::SelectionGeometry<'_>,
-        hit: crate::SelectionHit<'_>,
+        hit: crate::SelectionHit,
     ) -> Option<HitTestPositionData> {
         assert!(geometry.FrameId().is_some());
-        self.0.hit.set(hit.Node());
+        self.0.hit.set(Some(hit.node));
         self.0.position.get()
     }
     fn CaretPosition(

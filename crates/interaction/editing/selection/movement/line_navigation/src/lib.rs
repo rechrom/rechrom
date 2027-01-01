@@ -9,12 +9,9 @@ use foundation::LayoutUnit;
 pub use interaction_editing_core::core::editing::position::PositionWithAffinity;
 use interaction_editing_core::core::editing::{
     editing_boundaries,
-    editing_position_context::{EditingPositionContext, LinePositionResult},
-    position::{Position, PositionTree as _, TextAffinity},
-    position_conversion::PositionTreeScope as _,
-    selection_modifier::SelectionModifyVerticalDirection,
-    visible_position::VisiblePosition,
-    visible_units,
+    editing_position_context::LinePositionResult,
+    position::{Position, TextAffinity},
+    selection_modifier::{ILineNavigationQuery, SelectionModifyVerticalDirection},
 };
 
 // Kept: line, paragraph and page movement share the same installed line
@@ -22,14 +19,14 @@ use interaction_editing_core::core::editing::{
 pub trait ILineNavigationEngine {
     fn LogicalLineBoundary(
         &self,
-        geometry: &EditingPositionContext<'_>,
+        geometry: &dyn ILineNavigationQuery,
         position: &PositionWithAffinity<u64>,
         end: bool,
     ) -> PositionWithAffinity<u64>;
 
     fn AdjacentLine(
         &self,
-        geometry: &EditingPositionContext<'_>,
+        geometry: &dyn ILineNavigationQuery,
         position: &PositionWithAffinity<u64>,
         coordinate: LayoutUnit,
         direction: SelectionModifyVerticalDirection,
@@ -44,7 +41,7 @@ fn pwa<N>(position: Position<N>) -> PositionWithAffinity<N> {
         affinity: TextAffinity::Downstream,
     }
 }
-fn PreviousNode(ctx: &EditingPositionContext<'_>, start: &u64) -> Option<u64> {
+fn PreviousNode(ctx: &dyn ILineNavigationQuery, start: &u64) -> Option<u64> {
     if let Some(mut node) = ctx.PreviousSibling(start) {
         while !editing_boundaries::IsAtomicNode(ctx, &node) {
             node = ctx.ChildAt(&node, ctx.ChildCount(&node).checked_sub(1)?)?;
@@ -54,7 +51,7 @@ fn PreviousNode(ctx: &EditingPositionContext<'_>, start: &u64) -> Option<u64> {
         ctx.Parent(start)
     }
 }
-fn NextNode(ctx: &EditingPositionContext<'_>, start: &u64) -> Option<u64> {
+fn NextNode(ctx: &dyn ILineNavigationQuery, start: &u64) -> Option<u64> {
     if !editing_boundaries::IsAtomicNode(ctx, start) {
         if let Some(child) = ctx.ChildAt(start, 0) {
             return Some(child);
@@ -69,7 +66,7 @@ fn NextNode(ctx: &EditingPositionContext<'_>, start: &u64) -> Option<u64> {
     }
 }
 fn LeafWithEditability(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn ILineNavigationQuery,
     start: &u64,
     next: bool,
     editable: bool,
@@ -80,9 +77,7 @@ fn LeafWithEditability(
         PreviousNode(ctx, start)
     };
     while let Some(current) = node {
-        if editing_boundaries::IsAtomicNode(ctx, &current)
-            && EditingPositionContext::IsEditable(ctx, &current) == editable
-        {
+        if editing_boundaries::IsAtomicNode(ctx, &current) && ctx.IsEditable(&current) == editable {
             return Some(current);
         }
         node = if next {
@@ -94,18 +89,18 @@ fn LeafWithEditability(
     None
 }
 fn NodeInSameLine(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn ILineNavigationQuery,
     node: &u64,
     position: &PositionWithAffinity<u64>,
 ) -> bool {
-    if !EditingPositionContext::HasLayoutObject(ctx, node) {
+    if !ctx.HasLayoutObject(node) {
         return true;
     }
-    let first = VisiblePosition::Create(ctx, pwa(Position::FirstPositionInOrBeforeNode(ctx, node)));
-    EditingPositionContext::InSameLine(ctx, first.ToPositionWithAffinity(), position)
+    let first = ctx.VisiblePosition(pwa(Position::FirstPositionInOrBeforeNode(ctx, node)));
+    ctx.InSameLine(first.ToPositionWithAffinity(), position)
 }
 fn RootInlineCandidate(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn ILineNavigationQuery,
     start: &u64,
     position: &PositionWithAffinity<u64>,
     next: bool,
@@ -115,9 +110,9 @@ fn RootInlineCandidate(
         position
             .position
             .ComputeContainerNode(ctx)
-            .is_some_and(|n| EditingPositionContext::IsEditable(ctx, &n))
+            .is_some_and(|n| ctx.IsEditable(&n))
     } else {
-        EditingPositionContext::IsEditable(ctx, start)
+        ctx.IsEditable(start)
     };
     let mut node = LeafWithEditability(ctx, start, next, editable);
     while node
@@ -133,7 +128,7 @@ fn RootInlineCandidate(
             if next {
                 editable
             } else {
-                EditingPositionContext::IsEditable(ctx, current)
+                ctx.IsEditable(current)
             },
         );
     }
@@ -157,7 +152,7 @@ fn RootInlineCandidate(
                 },
             )
         };
-        if visible_units::IsVisuallyEquivalentCandidate(ctx, &candidate) {
+        if ctx.IsVisuallyEquivalentCandidate(&candidate) {
             return candidate;
         }
         node = LeafWithEditability(
@@ -167,7 +162,7 @@ fn RootInlineCandidate(
             if next {
                 editable
             } else {
-                EditingPositionContext::IsEditable(ctx, &current)
+                ctx.IsEditable(&current)
             },
         );
     }
@@ -180,13 +175,11 @@ impl ILineNavigationEngine for LineNavigationEngine {
     // after the source caret/inline normalization.
     fn LogicalLineBoundary(
         &self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ILineNavigationQuery,
         current: &PositionWithAffinity<u64>,
         end: bool,
     ) -> PositionWithAffinity<u64> {
-        use interaction_editing_core::core::editing::{
-            position::PositionAnchorType, visible_units::EditingBoundaryCrossingRule,
-        };
+        use interaction_editing_core::core::editing::position::PositionAnchorType;
         let position = &current.position;
         let needs_normalization = !position.IsNull()
             && !matches!(
@@ -199,41 +192,34 @@ impl ILineNavigationEngine for LineNavigationEngine {
         let normalized = if needs_normalization {
             PositionWithAffinity {
                 position: if end {
-                    EditingPositionContext::MostForwardCaretPosition(ctx, position)
+                    ctx.MostForwardCaretPosition(position)
                 } else {
-                    EditingPositionContext::MostBackwardCaretPosition(ctx, position)
+                    ctx.MostBackwardCaretPosition(position)
                 },
                 affinity: current.affinity,
             }
         } else {
             current.clone()
         };
-        let adjusted = interaction_editing_core::core::editing::inline_box_position::ComputeInlineAdjustedPosition(
-        ctx,
-        normalized.clone(),
-        EditingBoundaryCrossingRule::CanCross,
-    );
-        let candidate = if !adjusted.position.IsNull()
-            && ctx
-                .InlineFormattingContextForPosition(&adjusted.position)
-                .is_some()
-        {
-            if end {
-                ctx.NativeLogicalEndOfLine(&adjusted)
+        let adjusted = ctx.AdjustInlinePosition(normalized.clone());
+        let candidate =
+            if !adjusted.position.IsNull() && ctx.HasInlineFormattingContext(&adjusted.position) {
+                if end {
+                    ctx.NativeLogicalEndOfLine(&adjusted)
+                } else {
+                    ctx.NativeLogicalStartOfLine(&adjusted)
+                }
+            } else if normalized
+                .position
+                .AnchorNode()
+                .is_some_and(|node| ctx.IsLayoutBlock(node))
+                && normalized.position.ComputeEditingOffset(ctx) == 0
+            {
+                normalized
             } else {
-                ctx.NativeLogicalStartOfLine(&adjusted)
-            }
-        } else if normalized
-            .position
-            .AnchorNode()
-            .is_some_and(|node| ctx.IsLayoutBlock(node))
-            && normalized.position.ComputeEditingOffset(ctx) == 0
-        {
-            normalized
-        } else {
-            PositionWithAffinity::default()
-        };
-        if let Some(root) = EditingPositionContext::HighestEditableRoot(ctx, position) {
+                PositionWithAffinity::default()
+            };
+        if let Some(root) = ctx.HighestEditableRoot(position) {
             if !end && candidate.position.IsNull() {
                 let mut node = position.ComputeContainerNode(ctx);
                 while let Some(current) = node {
@@ -268,20 +254,12 @@ impl ILineNavigationEngine for LineNavigationEngine {
                 };
             }
         }
-        if end {
-            editing_boundaries::AdjustForwardPositionToAvoidCrossingEditingBoundaries(
-                ctx, candidate, position,
-            )
-        } else {
-            editing_boundaries::AdjustBackwardPositionToAvoidCrossingEditingBoundaries(
-                ctx, candidate, position,
-            )
-        }
+        ctx.AdjustForEditingBoundary(candidate, position, end)
     }
 
     fn AdjacentLine(
         &self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ILineNavigationQuery,
         position: &PositionWithAffinity<u64>,
         coordinate: LayoutUnit,
         direction: SelectionModifyVerticalDirection,
@@ -290,7 +268,7 @@ impl ILineNavigationEngine for LineNavigationEngine {
         let Some(node) = position.position.AnchorNode() else {
             return Default::default();
         };
-        if !EditingPositionContext::HasLayoutObject(ctx, node) {
+        if !ctx.HasLayoutObject(node) {
             return Default::default();
         }
         let editable = ctx.IsEditablePosition(&position.position);
@@ -328,7 +306,7 @@ impl ILineNavigationEngine for LineNavigationEngine {
             }
             let candidate = RootInlineCandidate(ctx, &search_start, position, next);
             if !candidate.IsNull() {
-                let visible = VisiblePosition::Create(ctx, pwa(candidate.clone()));
+                let visible = ctx.VisiblePosition(pwa(candidate.clone()));
                 line = ctx.NativePositionOnLine(
                     visible.ToPositionWithAffinity(),
                     coordinate,
@@ -342,24 +320,12 @@ impl ILineNavigationEngine for LineNavigationEngine {
         }
         if let LinePositionResult::Line(Some(candidate)) = line {
             if editable && !ctx.IsEditablePosition(&candidate.position) {
-                return if next {
-                    editing_boundaries::AdjustForwardPositionToAvoidCrossingEditingBoundaries(
-                        ctx,
-                        candidate,
-                        &position.position,
-                    )
-                } else {
-                    editing_boundaries::AdjustBackwardPositionToAvoidCrossingEditingBoundaries(
-                        ctx,
-                        candidate,
-                        &position.position,
-                    )
-                };
+                return ctx.AdjustForEditingBoundary(candidate, &position.position, next);
             }
             return candidate;
         }
-        let root = if EditingPositionContext::IsEditable(ctx, node) {
-            ctx.Dom().RootEditableElement(node)
+        let root = if ctx.IsEditable(node) {
+            ctx.RootEditableElementInDOM(node)
         } else {
             ctx.DocumentElement(node)
         };

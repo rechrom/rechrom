@@ -49,6 +49,8 @@ pub mod color_chooser {
     /// serialization services the embedding implements or reads
     /// (core/editing).
 pub mod editing {
+    pub use interaction_editing::core::editing::position;
+    pub use interaction_editing::core::editing::editing_position_context::{deletion, flat_tree, marker_geometry, movement, position_values, structural_queries};
     pub use interaction_editing::core::editing::commands::clipboard_commands::{
         ClipboardAccessPolicy, ClipboardHost, ClipboardHostError, ClipboardHtml,
         PrimaryClipboardSnapshot,
@@ -61,7 +63,9 @@ pub mod editing {
         NotifyDisplayLockForSelectionChangeForFocus, PreparedEditingGeometry,
         SelectionAtFirstPositionInOrBeforeNodeForFocus,
         VisibleDOMSelectionCoversDocumentForFocus, VisibleDOMSelectionRootEditableElementForFocus,
-        VisibleDOMSelectionStartAnchorForFocus, resident_editing_positions,
+        VisibleDOMSelectionStartAnchorForFocus, WithEditingPositionQuery, resident_editing_positions,
+        IContextMenuQuery, IEditingPositionQuery, IFlatTreeQuery, ITextRangeQuery,
+        WithSelectionCommandQuery, CommandQueryError, ISelectionCommandQuery, IVisibleCaretQuery,
     };
     pub use interaction_editing::core::editing::editing_position_context::resident_editing_positions::{
         QueryCaretPosition, QueryPositionForPoint, QuerySelectionContains,
@@ -147,7 +151,8 @@ pub mod events {
 /// frame_scheduler.h).
 pub mod frame {
     pub use crate::frame_host::{
-        CaretQuery, IFrameQueryProvider,
+        CaretQuery, FocusNavigationNode, FocusQuery, HitPositionSource, IFrameQueryProvider, ISelectionTextQuery,
+        QueryRequest, ReadingFlowItem, SelectionQuery,
         AssertNoFrameViewOpen, ChromeClient, DragImageRequest, DragImageResult,
         EditingStyleAnswer, EditingStyleQuery, FrameClients, FrameHost, FrameHostBinding, FrameMutation, ScrollIntoView, ScrollQuery,
         FrameRef, FrameScheduler, FrameTask, FrameTaskHandle, FrameTaskType,
@@ -182,6 +187,8 @@ pub mod frame {
 pub use interaction_default::validation;
 
 pub mod focus {
+    pub use interaction_hit_testing::frame::focus::{FocusNavigationNode, GridQuery, GridResult};
+    pub use interaction_focus::core::page::focus_navigation_owner::QueryGridFocusgroup;
     pub use crate::focus_unit::FocusDocumentEventTarget;
     pub use interaction_default::public::mojom::input::focus_type::FocusType;
     pub use interaction_focus::core::page::focus_controller::{

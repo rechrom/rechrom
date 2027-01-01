@@ -17,26 +17,7 @@ use crate::core::editing::position::{Position, PositionTree};
 use foundation::{AtomicString, QualifiedName};
 use std::{cmp::Ordering, rc::Rc};
 
-#[derive(Clone, Copy, Default)]
-pub struct StructuralNodeFacts {
-    pub has_layout: bool,
-    pub special_element: bool,
-    pub richly_editable: bool,
-    pub insignificant_text: bool,
-    pub block: bool,
-    pub block_flow: bool,
-    pub list_item: bool,
-    pub inline: bool,
-    pub table_cell: bool,
-    pub table_structure: bool,
-    pub br: bool,
-    pub atomic_block: bool,
-    pub preserve_breaks: bool,
-    pub preserve_spaces: bool,
-    pub caret_min: usize,
-    pub caret_max: usize,
-    pub visible: bool,
-}
+pub use interaction_query::structural::StructuralNodeFacts;
 /// The command context of one composite editing command: the Document it
 /// holds (EditCommand::GetDocument) and the composite's undo owner
 /// (CompositeEditCommand::ApplyCommandToComposite). Tree, attribute, text

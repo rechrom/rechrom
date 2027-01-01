@@ -1907,6 +1907,99 @@ an engine with only a subset of its required overrides is a type error.
 The optional `grid_lanes` and `mathml` slots require both named and anonymous
 construction, and `custom` requires custom child construction as well.
 
+### Value queries and read-only fragment walks
+
+Focus reads use the frame's current layout after the lifecycle barrier.
+The query resolves the node within Layout and returns values. A geometry-only
+page can perform the read without a paint producer.
+
+```rust
+let query = layout.Query();
+let mut facts = None;
+query.Query(layout::queries::LayoutQueryRequest::Focus { node, result: &mut facts });
+```
+
+For a physical walk, keep the document lease open and borrow
+`layout.Fragments()`. `FragmentTree` retains the native pass scope privately.
+`Root()` and `Iter()` return `None` without a committed paint cursor.
+A view exposes values such as offset, size, kind, identity and logical
+order. The same node can have multiple occurrences. The iterator follows
+native physical links, inline items and SVG children in source order
+(box_fragment_painter.cc PaintBlockChildren and PaintInlineItems,
+pre_paint_tree_walk.cc:1543-1582).
+
+```rust
+let tree = layout.Fragments()?;
+let root = tree.Root()?;
+for child in root.GetChildren() {
+    visit(child.NodeId(), child.Size());
+}
+
+let mut walk = root.Iter();
+while let Some(fragment) = walk.next() {
+    if fragment.IsSVGHiddenContainer() {
+        walk.SkipChildren();
+        continue;
+    }
+    visit_at_depth(walk.Depth(), fragment.Identity());
+}
+```
+
+`GetChildren()` streams immediate children. `Iter()` includes its root at
+depth zero. `Descendants()` starts at depth one. Both support early exit,
+pruning and ordinary Rust iterator adapters. Only the path of active
+ancestors is saved. There is no occurrence index or copied subtree.
+
+For a single request use `LayoutQueryRequest::Fragment { id, read }`.
+Inside a loop, borrow the tree once and call `tree.Query(id)`. The read
+validates the same ID as the writer and returns `FragmentFacts`. Reading
+kind, node ID, size or logical order uses the already resolved occurrence.
+No virtual dispatch or re-entry to the layout engine is needed per field.
+The offset is relative to a parent link and stays on the traversal view.
+
+Use `tree.Ids()?` for preorder IDs or `root.ChildIds()` for direct children.
+Each `FragmentId` identifies one physical or inline occurrence and borrows
+its existing slot for the lifetime of the publication view. The ID cannot
+expose the slot or its LayoutObject. It can outlive the iterator. It is local
+to the process and cannot be serialized. A later publication rejects it
+even if the physical slot survives. Resolving a write takes constant time
+and needs no second walk or ID table.
+
+```rust
+use layout::lifecycle::PaintInputScope;
+
+let tree = layout.Fragments()?;
+let id = tree.Root()?.ChildIds().next()?;
+// The lifecycle writer has exclusive access to this payload.
+unsafe {
+    layout.WriteFragmentPaintData(id, |data| {
+        data.RefreshScrollInvalidation();
+    })
+}?;
+let size = tree.Query(id)?.Size();
+```
+
+A writer must finish reading the payload before editing it. The callback's
+mutable borrow ends before further reads or a child visit. PrePaint reuses
+the slot already resolved for its visit (pre_paint_tree_walk.cc:418-436).
+The retained node has read-only access to its source.
+
+Paint updates are independent of traversal. With the engine and a document
+lease, import `layout::lifecycle::PaintInputScope` and call
+`engine.WithPaintInput(|input| ...)`. The bridge lends the write-capable
+publication for one operation. `WithChildPaintInputs` keeps every prepared
+child frame's publication alive during a shared paint update. The native
+hit-test bridge borrows a cursor internally via `WithNativeFragments`.
+
+Interaction owns hit requests, traversal policy and target selection.
+Layout can resolve a given node's current attachment and local geometry
+without knowing how Interaction chose that node.
+
+The browser uses this view for selection text. Retained scroll paint
+narrows its current cursor with `AsView()` to preserve the current display
+item fragment scope. Hit testing and paint writers still use the full
+cursor within their respective operations.
+
 ### PrePaint publication
 
 `CreateLayoutRegistry` moves `LayoutOptions.paint` into the document registry.

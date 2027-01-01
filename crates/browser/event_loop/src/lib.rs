@@ -113,6 +113,35 @@ impl ApplyResult {
     }
 }
 
+/// Only the payload crosses threads. The owner itself may be thread-affine.
+pub type OwnerTask<S> = Box<dyn FnOnce(&mut S) -> std::io::Result<()> + Send>;
+
+/// Register work on the document owner without teaching the loop which
+/// subsystem needs it. Each registration has its own place in the queue.
+pub struct TaskSource<S, C> {
+    pub priority: TaskPriority,
+    pub requested: fn(&S) -> bool,
+    pub create: fn() -> C,
+}
+
+impl<S, C> TaskSource<S, C> {
+    pub fn foreground(requested: fn(&S) -> bool, create: fn() -> C) -> Self {
+        Self {
+            priority: TaskPriority::Normal,
+            requested,
+            create,
+        }
+    }
+
+    pub fn background(requested: fn(&S) -> bool, create: fn() -> C) -> Self {
+        Self {
+            priority: TaskPriority::Background,
+            requested,
+            create,
+        }
+    }
+}
+
 /// Facts sampled by the owner after a successful task or frame. The loop
 /// uses the completion time so a long turn cannot leave an expired wake.
 #[derive(Default)]

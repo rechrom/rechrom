@@ -13,12 +13,7 @@ use std::{
 
 pub use super::commands::edit_command::PasswordEchoBehavior;
 
-// Source editor_paragraph_separator.h; editor.h:233-238,263-264.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum EditorParagraphSeparator {
-    kIsDiv,
-    kIsP,
-}
+pub use interaction_query::positions::EditorParagraphSeparator;
 pub fn DefaultParagraphElementTag(separator: EditorParagraphSeparator) -> &'static str {
     match separator {
         EditorParagraphSeparator::kIsDiv => "div",

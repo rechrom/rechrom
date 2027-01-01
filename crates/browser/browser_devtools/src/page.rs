@@ -1,6 +1,11 @@
 //! Commands and probes restricted to the inspected Page's owner sequence.
 use crate::{document, inspection, Command, FileInputFiles, Inspector, Reply, TabTarget};
-use browser::page::inspector::{CSSDeclaration, PerformanceEntry};
+use browser::page::{
+    inspector::{CSSDeclaration, DocumentObserver, InspectorTree, PerformanceEntry},
+    FileChooserOpenedProbe, RunColorChooserRequest, ScriptToEvaluateOnNewDocument,
+};
+use interaction::embedder::file_chooser::FileChooserProbe;
+use javascript::javascript_runtime::JavaScriptException;
 use inspection::{Metric, ShiftSource};
 use std::{
     sync::{mpsc, Arc},
@@ -61,22 +66,17 @@ impl Inspection {
     pub fn run(
         self,
         page: &mut browser::Page,
-        tools: &DocumentTools,
-        inspector: Option<&Arc<Inspector>>,
+        tools: Option<&DocumentTools>,
         set_files: impl FnOnce(&mut browser::Page, FileInputFiles) -> Result<(), String>,
     ) {
-        #[cfg(target_arch = "wasm32")]
-        let _ = inspector;
         match self.0 {
             Request::Document(command, reply) => {
-                #[cfg(not(target_arch = "wasm32"))]
-                let Some(inspector) = inspector
-                else {
+                let Some(tools) = tools else {
                     let _ = reply.send(Err("Page has no inspector".into()));
                     return;
                 };
                 #[cfg(not(target_arch = "wasm32"))]
-                let _ = reply.send(tools.dispatch_cdp_document(page, inspector, command));
+                let _ = reply.send(tools.dispatch_cdp_document(page, command));
                 #[cfg(target_arch = "wasm32")]
                 if reply.send(Ok(())).is_ok() {
                     tools.serve(page, command);
@@ -95,21 +95,103 @@ impl Inspection {
 }
 
 /// Per-document inspection agents, shared by the Page client and its task loop.
-#[derive(Default)]
 pub struct DocumentTools {
+    pub(crate) inspector: Arc<Inspector>,
     pub(crate) agents: document::Agents,
 }
 
 impl DocumentTools {
-    pub fn mutation(
-        &self,
-        inspector: &Inspector,
-        tree: browser::page::inspector::InspectorTree<'_>,
-        change: &dom::dom_mutation::DOMMutation,
+    pub fn new(inspector: Arc<Inspector>) -> Self {
+        Self { inspector, agents: Default::default() }
+    }
+
+    // IdentifiersFactory::FrameId uses "1" for the root and the frame token for a child.
+    fn frame_id(main: bool, frame: u64) -> String {
+        (if main { 1 } else { frame }).to_string()
+    }
+
+    pub fn color_chooser(
+        &self, request: &RunColorChooserRequest, suggestions: &[(u32, String)],
+        reply: inspection::ColorChooserReplySink,
+    ) -> bool {
+        self.inspector.report_color_chooser_opened(
+            request.chooser_id, &Self::frame_id(request.is_main_frame, request.frame),
+            request.input, request.color, suggestions, reply,
+        )
+    }
+
+    /// InspectorPageAgent::FileChooserOpened (inspector_page_agent.cc:1902-1916).
+    pub fn file_chooser(&self, probe: FileChooserOpenedProbe) -> FileChooserProbe {
+        let frame = Self::frame_id(probe.is_main_frame, probe.frame);
+        let interception = self.inspector.report_file_chooser_opened(&frame, probe.multiple, Some(probe.input));
+        FileChooserProbe { suppressed: interception.enabled, canceled: interception.cancel }
+    }
+
+    pub fn scripts(&self) -> Vec<ScriptToEvaluateOnNewDocument> {
+        self.inspector.scripts_to_evaluate_on_new_document().into_iter()
+            .map(|script| ScriptToEvaluateOnNewDocument {
+                identifier: script.identifier,
+                source: script.source,
+                world_name: script.world_name,
+            })
+            .collect()
+    }
+
+    /// PermissionControllerImpl overrides the gesture default for sanitized writes.
+    pub fn clipboard_permission(&self, origin: &str, write: bool, gesture: bool) -> bool {
+        self.inspector.permission_override(origin, "clipboardReadWrite") == Some(true)
+            || (write && self.inspector.permission_override(origin, "clipboardSanitizedWrite").unwrap_or(gesture))
+    }
+
+    pub fn network_error(&self, url: &str, message: &str) {
+        self.inspector.report_log("network", message, url);
+    }
+
+    pub fn exception(&self, error: &JavaScriptException) {
+        self.inspector.report_exception(
+            &error.message, &error.source_name, error.line.saturating_sub(1),
+            error.column.saturating_sub(1), &error.stack,
+        );
+    }
+}
+
+impl DocumentObserver for DocumentTools {
+    fn frame_installed(
+        &self, id: u64, parent: Option<u64>, url: &str, name: &[u16], mime: String,
+        navigation: Option<std::time::Instant>,
     ) {
-        if inspector.enabled(inspection::Domain::Dom) {
+        // DidCreateNewDocument also runs on JavaScript URL replacement
+        // (render_frame_impl.cc:4201–4219). Retire old handles before publishing the frame.
+        if parent.is_none() {
+            self.document_updated();
+        }
+        self.inspector.frame_committed(inspection::FrameInfo {
+            id, parent, url: url.into(), name: String::from_utf16_lossy(name), mime,
+            loader: navigation.map(|at| browser_tracing::timeline::navigation_id(id, at)).unwrap_or_default(),
+            origin: url::Url::parse(url).map(|u| u.origin().ascii_serialization()).unwrap_or_default(),
+        });
+    }
+
+    fn frame_removed(&self, id: u64) {
+        self.inspector.frame_removed(id);
+    }
+
+    fn within_document(&self, url: &str) {
+        self.inspector.within_document(url);
+    }
+
+    fn dom_content_loaded(&self) {
+        self.inspector.dom_content_loaded();
+    }
+
+    fn load_finished(&self) {
+        self.inspector.load_event_fired();
+    }
+
+    fn mutation(&self, tree: InspectorTree<'_>, change: &dom::dom_mutation::DOMMutation) {
+        if self.inspector.enabled(inspection::Domain::Dom) {
             if let Some((index, event)) = tree.change(change) {
-                document::mutation(self, inspector, tree, index, event);
+                document::mutation(self, tree, index, event);
             }
         }
     }

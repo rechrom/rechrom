@@ -1,15 +1,13 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: editing_utilities.cc:1344-1435.
+use super::position::{Position, PositionWithAffinity};
 use crate::core::editing::editing_position_context::EditingPositionContext;
 use crate::core::editing::editing_position_context::MouseSelectionHit;
 #[allow(unused_imports)]
 use crate::core::editing::{
     position::{PositionDOM as _, PositionTree as _},
     position_conversion::PositionTreeScope as _,
-};
-use super::{
-    position::{Position, PositionWithAffinity},
 };
 
 pub fn UserSelectContainBoundaryOf(
@@ -65,66 +63,79 @@ pub fn PositionRespectingEditingBoundary(
     ctx.PositionForPointInContainBoundary(hit, &target, &editable)
 }
 
-/// Source selection_controller.cc:1360-1370. Spellcheck's enablement sees the
-/// original DOM parent-anchored position; marker lookup then uses flat strategy.
+use super::markers::document_marker_controller::{
+    DocumentMarkerController, MarkerType, MarkerTypes,
+};
+use interaction_query::markers::{IMarkerGeometryQuery, MarkerProbe};
+use layout::values::{EditingPosition, EditingPositionWithAffinity as Caret, EditingTextAffinity};
+
+/// Source selection_controller.cc:1360-1370. Check the DOM parent before
+/// looking for a spelling group in the flat tree.
 pub fn HitTestResultIsMisspelled(
-    dom: &EditingPositionContext<'_>,
+    geometry: &dyn IMarkerGeometryQuery,
     focused: Option<u64>,
-    flat: &EditingPositionContext<'_>,
-    markers: &super::markers::document_marker_controller::DocumentMarkerController<u64>,
-    position: &super::position::Position<u64>,
+    markers: &DocumentMarkerController<u64>,
+    position: Caret,
     page_default: bool,
 ) -> bool {
-    if position.IsNull() {
-        return false;
-    }
-    let position = position.ParentAnchoredEquivalent(dom);
-    if !super::spellcheck::spell_checker::IsSpellCheckingEnabledAt(dom, focused, &position, page_default) {
-        return false;
-    }
-    let position = super::position_conversion::ToPositionInFlatTree(dom, flat, &position);
     markers
-        .FirstMarkerGroupAroundPosition(
-            flat,
-            &position,
-            super::markers::document_marker_controller::MarkerTypes::Misspelling(),
+        .FirstMarkerAtHit(
+            geometry,
+            position,
+            MarkerProbe::Spelling {
+                focused,
+                page_default,
+            },
+            MarkerTypes::Misspelling(),
         )
+        .and_then(|marker| markers.GetMarkerGroupForMarker(&marker))
         .is_some()
 }
+
+/// DocumentMarkerGroup::Bounds uses DOM order even on a flat-tree hit.
+pub fn SpellCheckMarkerGroupAtPosition(
+    geometry: &dyn IMarkerGeometryQuery,
+    markers: &DocumentMarkerController<u64>,
+    position: Caret,
+) -> Option<(Caret, Caret)> {
+    let marker = markers.FirstMarkerAtHit(
+        geometry,
+        position,
+        MarkerProbe::Word,
+        MarkerTypes::Misspelling(),
+    )?;
+    let group = markers.GetMarkerGroupForMarker(&marker)?;
+    let endpoint = |p: &Position<u64>| {
+        EditingPosition::new(
+            *p.AnchorNode().expect("marker text node"),
+            p.OffsetInAnchor(),
+        )
+    };
+    let (start, end) =
+        group.BoundsBy(|a, b| geometry.CompareDOMPositions(endpoint(a), endpoint(b)))?;
+    let caret = |p| Caret {
+        position: endpoint(p),
+        affinity: EditingTextAffinity::Downstream,
+    };
+    Some((caret(&start), caret(&end)))
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MarkerAnnotationType {
     Glic,
     SharedHighlight,
 }
-/// Source annotation_agent_impl.cc:199-215,468-484, with source Glic priority.
+/// Source annotation_agent_impl.cc:199-215,468-484. The caller has checked
+/// the inner node and frame. Glic takes precedence across the entire word.
 pub fn AnnotationAtHitPosition(
-    dom: &EditingPositionContext<'_>,
-    flat: &EditingPositionContext<'_>,
-    markers: &super::markers::document_marker_controller::DocumentMarkerController<u64>,
-    has_inner_node: bool,
-    has_frame: bool,
-    position: &super::position::Position<u64>,
+    geometry: &dyn IMarkerGeometryQuery,
+    markers: &DocumentMarkerController<u64>,
+    position: Caret,
 ) -> Option<MarkerAnnotationType> {
-    use super::markers::document_marker_controller::{MarkerType, MarkerTypes};
-    if !has_inner_node || !has_frame {
-        return None;
-    }
-    let position = super::position_conversion::ToPositionInFlatTree(dom, flat, position);
-    if !markers
-        .MarkersAroundPosition(flat, &position, MarkerTypes::Single(MarkerType::Glic))
-        .is_empty()
-    {
+    if markers.HasAnnotationAtHit(geometry, position, MarkerType::Glic) {
         return Some(MarkerAnnotationType::Glic);
     }
-    if !markers
-        .MarkersAroundPosition(
-            flat,
-            &position,
-            MarkerTypes::Single(MarkerType::TextFragment),
-        )
-        .is_empty()
-    {
-        return Some(MarkerAnnotationType::SharedHighlight);
-    }
-    None
+    markers
+        .HasAnnotationAtHit(geometry, position, MarkerType::TextFragment)
+        .then_some(MarkerAnnotationType::SharedHighlight)
 }

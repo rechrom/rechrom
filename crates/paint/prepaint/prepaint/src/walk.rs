@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use foundation::{PaintInvalidationReason, TrustedIdentityHashMap as HashMap};
 use layout::object::LayoutObject;
-use layout::result::{FragmentKind, FragmentPaintData, PaintFragmentCursor, PaintFragmentLease, PrePaintSlot};
+use layout::result::{FragmentId, FragmentKind, FragmentPaintAccess, FragmentPaintData, PaintFragmentCursor, PaintFragmentLease, PrePaintSlot};
 use layout::values::NodeKind;
 use layout_style::style::computed_style::ComputedStyle;
 use paint_input_types::PaintResources;
@@ -37,7 +37,7 @@ use paint_properties::{
 };
 pub use paint_properties::{
     ChildGeometryOrigin, FragmentGeometry, MaskAdjustedOpacityForStyle, PaintTreeNode,
-    PixelSnappedRect, PropertyTreeState, ResidentFragment, ResolveChildGeometryOrigin,
+    PixelSnappedRect, PropertyTreeState, ResolveChildGeometryOrigin,
     ResolveFragmentGeometry, ResolveMaskClipRect, ResolveReferenceClipPath, ResolveSvgClipText,
     SnapToPixel, SvgTransformToPixelSnappedBorderBox, SvgViewBoxTransform,
 };
@@ -57,7 +57,7 @@ pub use paint_properties::{
 #[derive(Clone, Copy)]
 pub struct PaintFragmentSource<'a>(
     PaintFragmentCursor<'a>,
-    Option<(*mut FragmentPaintData, &'a PrePaintSlot)>,
+    Option<FragmentPaintAccess<'a>>,
 );
 
 /// A LocalFrameView's actual resident LayoutView and its lifetime lease.
@@ -126,14 +126,22 @@ impl<'a> PaintFragmentSource<'a> {
         if self.1.is_some() {
             return self;
         }
-        // Keep the mutable provenance for ReadPrePaintInvalidationForVisit.
-        let (data, slot) = unsafe { self.0.PaintDataAndPrePaintSlot() };
-        Self(self.0, Some((data, slot)))
+        Self(self.0, Some(self.0.ResolvePaintData()))
+    }
+
+    fn Id(self) -> FragmentId<'a> {
+        self.1.unwrap_or_else(|| self.0.ResolvePaintData()).Id(self.0)
+    }
+
+    /// PrePaint is the sole lifecycle writer. The mutable borrow ends
+    /// before descending into children or reading the payload again.
+    fn WriteFragmentPaintData<T>(self, id: FragmentId<'_>, edit: impl FnOnce(&mut FragmentPaintData) -> T) -> T {
+        unsafe { self.0.WriteFragmentPaintData(id, edit) }.expect("current PrePaint occurrence")
     }
 
     pub(crate) fn PrePaintSlot(self) -> Option<&'a PrePaintSlot> {
         match self.1 {
-            Some((_, slot)) => Some(slot),
+            Some(data) => Some(data.PrePaintSlot()),
             None => self.0.PrePaintSlot(),
         }
     }
@@ -147,7 +155,7 @@ impl<'a> PaintFragmentSource<'a> {
     /// (Resolved), without resolving the sidecar a second time.
     pub(crate) unsafe fn ReadPrePaintInvalidationForVisit(self) -> Self {
         let resolved = self.Resolved();
-        let (data, _) = resolved.1.expect("resolved above");
+        let data = resolved.1.expect("resolved above");
         unsafe { resolved.0.ReadPrePaintInvalidationForResolvedVisit(data) };
         resolved
     }
@@ -156,7 +164,7 @@ impl<'a> PaintFragmentSource<'a> {
         match self.1 {
             // The sidecar lives on the owner's FragmentData for the whole
             // publication this cursor's lease keeps alive.
-            Some((data, _)) => unsafe { &*data },
+            Some(data) => data.PaintData(),
             None => self.0.PaintData(),
         }
     }
@@ -175,7 +183,7 @@ impl<'a> std::ops::Deref for PaintFragmentSource<'a> {
 
     fn deref(&self) -> &Self::Target {
         match self.1 {
-            Some((data, _)) => unsafe { &*data },
+            Some(data) => data.PaintData(),
             None => &self.0,
         }
     }
@@ -1072,13 +1080,11 @@ fn PropagateAutoDarkModeOverCursor(cursor: PaintFragmentCursor<'_>, inherited_pa
         .map_or(Offset::default(), FragmentPaintOffset);
     // SAFETY: PrePaint is the single lifecycle writer of the walked source;
     // no reference into this payload is live.
-    let fragment = unsafe { cursor.PaintDataMut() };
-    let child_paused = ApplyAutoDarkModeState(
-        fragment,
-        paint_offset,
-        cursor.DocumentResources(),
-        inherited_paused,
-    );
+    let child_paused = unsafe {
+        cursor.WriteFragmentPaintData(cursor.FragmentId(), |fragment| {
+            ApplyAutoDarkModeState(fragment, paint_offset, cursor.DocumentResources(), inherited_paused)
+        }).expect("current dark-mode occurrence")
+    };
     for child in cursor.Children() {
         PropagateAutoDarkModeOverCursor(child, child_paused);
     }
@@ -1634,21 +1640,17 @@ impl PrePaintTreeWalk {
             }
             Err(reason) => self.document.stats.clean_rejects[reason] += 1,
         }
-        let mut resident = ResidentFragment::Borrowed(&*fragment);
-        // The payload is shared copy-on-write with the previous publication.
-        // Its stored bit and the LayoutObject's are written together, so an
-        // equal bit needs no update.
-        let blocking_wheel_changed = resident.paint.InsideBlockingWheelEventHandler() != inside
-            && resident.paint.UpdateInsideBlockingWheelEventHandler(inside);
-        if ctx.inherited.blocking_wheel_event_handler_changed || blocking_wheel_changed {
-            resident.paint.InvalidatePaintForHitTest();
-        }
-        if blocking_wheel_changed {
-            resident
-                .pre_paint_invalidation
-                .should_check_for_paint_invalidation = true;
-        }
-        drop(resident);
+        let blocking_wheel_changed = fragment.WriteFragmentPaintData(fragment.Id(), |resident| {
+            let changed = resident.paint.InsideBlockingWheelEventHandler() != inside
+                && resident.paint.UpdateInsideBlockingWheelEventHandler(inside);
+            if ctx.inherited.blocking_wheel_event_handler_changed || changed {
+                resident.paint.InvalidatePaintForHitTest();
+            }
+            if changed {
+                resident.pre_paint_invalidation.should_check_for_paint_invalidation = true;
+            }
+            changed
+        });
         // The previous visit's values, before the builder replaces them.
         let previous = fragment
             .PrePaintData()
@@ -1718,6 +1720,13 @@ impl PrePaintTreeWalk {
                 inherited.root,
                 inherited.flex_or_grid_item,
             );
+        // paint_property_tree_builder.cc:4143-4168. Finish the builder's
+        // shared read before marking a change in the local paint offset.
+        if old_paint_offset.is_some_and(|old| old != node.LocalPaintOffset()) {
+            fragment.WriteFragmentPaintData(fragment.Id(), |data| {
+                data.pre_paint_invalidation.should_check_for_paint_invalidation = true;
+            });
+        }
         // SAFETY: the walk retains the cursor's source lease for this node.
         node.BindSource(Some(unsafe {
             std::mem::transmute::<PaintFragmentCursor<'_>, PaintFragmentCursor<'static>>(cursor)
@@ -1912,9 +1921,6 @@ impl PrePaintTreeWalk {
         let mut table_cell_geometry_changed = should_run_invalidation
             && self.InvalidatePaintForVisit(
                 fragment,
-                node.fragment
-                    .as_mut()
-                    .expect("PrePaint node must own a fragment"),
                 previous.as_ref().and_then(|previous| previous.gap_rules.as_deref()),
                 old_paint_offset,
                 new_paint_offset,
@@ -1980,17 +1986,14 @@ impl PrePaintTreeWalk {
                 self.document.stats.first_child_context_change_node = fragment.ViewNodeId();
             }
         }
-        let child_auto_dark_mode_paused = {
-            let paint_offset = node.LocalPaintOffset();
+        let child_auto_dark_mode_paused = fragment.WriteFragmentPaintData(fragment.Id(), |data| {
             ApplyAutoDarkModeState(
-                node.fragment
-                    .as_deref_mut()
-                    .expect("PrePaint node must own a fragment"),
-                paint_offset,
+                data,
+                node.LocalPaintOffset(),
                 cursor.DocumentResources(),
                 ctx.auto_dark_mode_paused,
             )
-        };
+        });
         let mut record = PrePaintWalkRecord {
             walked: true,
             walked_owner: WalkedOwner(cursor),
@@ -2055,9 +2058,6 @@ impl PrePaintTreeWalk {
         self.document.layout_shift_parents.push(layout_shift_context);
         record.subtree_inherits_cull &= self.WalkChildren(
             fragment,
-            node.fragment
-                .as_mut()
-                .expect("PrePaint node must own a fragment"),
             owner_local_paint_offset,
             base,
             invalidation_context,
@@ -2632,29 +2632,29 @@ impl PrePaintTreeWalk {
     /// LayoutBox and FragmentData kept (`old_paint_offset`, the LayoutBox
     /// gap baseline `old_gap_rules`) with the current ones, invalidate the
     /// object's clients and save the current geometry for the next walk.
-    /// `resident` is the object's resident fragment.
     #[allow(clippy::too_many_arguments)]
     fn InvalidatePaintForVisit(
         &mut self,
         fragment: PaintFragmentSource<'_>,
-        resident: &mut ResidentFragment,
         old_gap_rules: Option<&layout::result::GapRulePaintData>,
         old_paint_offset: Option<Offset>,
         new_paint_offset: Offset,
         invalidation_context: PaintInvalidatorContext,
     ) -> bool {
         let cursor = fragment.Cursor();
-        let resident_fragment = &mut **resident;
-        let table_cell_geometry_changed = self.paint_invalidator.InvalidatePaint(
-            resident_fragment,
-            PaintInvalidationInput {
-                cursor,
-                old_gap_rules,
-                old_paint_offset,
-                new_paint_offset,
-                invalidation_context,
-            },
-        );
+        let table_cell_geometry_changed = fragment.WriteFragmentPaintData(fragment.Id(), |resident_fragment| {
+            self.paint_invalidator.InvalidatePaint(
+                resident_fragment,
+                PaintInvalidationInput {
+                    cursor,
+                    old_gap_rules,
+                    old_paint_offset,
+                    new_paint_offset,
+                    invalidation_context,
+                },
+            )
+        });
+        let resident_fragment = fragment.PaintData();
         // PaintInvalidator.cc:278-285. Visibility:hidden clients still
         // invalidate observations even when they do not invalidate paint.
         let invalidation = resident_fragment.pre_paint_invalidation;
@@ -3168,7 +3168,6 @@ impl PrePaintTreeWalk {
                 ctx.inherited.root,
             )
         };
-        let mut owner = ResidentFragment::Borrowed(&*fragment);
         let t_admitted = checkpoint();
         self.document.stats.profile_admission_ns += ProfileNs(t_start, t_admitted);
         if invalidate {
@@ -3176,7 +3175,6 @@ impl PrePaintTreeWalk {
             // the context, link offset and size are those of the last build.
             self.InvalidatePaintForVisit(
                 fragment,
-                &mut owner,
                 old_gap_rules.as_deref(),
                 Some(local_paint_offset),
                 local_paint_offset,
@@ -3188,12 +3186,14 @@ impl PrePaintTreeWalk {
         }
         let t_invalidated = checkpoint();
         self.document.stats.profile_invalidation_ns += ProfileNs(t_admitted, t_invalidated);
-        let child_auto_dark_mode_paused = ApplyAutoDarkModeState(
-            &mut owner,
-            local_paint_offset,
-            cursor.DocumentResources(),
-            ctx.auto_dark_mode_paused,
-        );
+        let child_auto_dark_mode_paused = fragment.WriteFragmentPaintData(fragment.Id(), |data| {
+            ApplyAutoDarkModeState(
+                data,
+                local_paint_offset,
+                cursor.DocumentResources(),
+                ctx.auto_dark_mode_paused,
+            )
+        });
         let mut table_cell_geometry_changed = false;
         let mut subtree_inherits_cull = record.subtree_inherits_cull;
         let mut subtree_has_out_of_flow = IsOutOfFlowBoxOccurrence(&fragment);
@@ -3203,7 +3203,6 @@ impl PrePaintTreeWalk {
             self.document.layout_shift_parents.push(layout_shift_context);
             subtree_inherits_cull &= self.WalkChildren(
                 fragment,
-                &mut owner,
                 local_paint_offset,
                 base,
                 invalidation_context,
@@ -3263,13 +3262,12 @@ impl PrePaintTreeWalk {
     /// 1517-1582): the children of the visited object `fragment` (and the
     /// LayoutView of an embedded local frame it owns) are walked with the
     /// context `base` it hands them, or returned from before their own
-    /// context is built (CanSkipSubtree). `owner` is the object's resident
-    /// fragment, which table cell invalidation updates.
+    /// context is built (CanSkipSubtree). Table cell invalidation writes
+    /// the parent occurrence only after its child visit has completed.
     #[allow(clippy::too_many_arguments)]
     fn WalkChildren(
         &mut self,
         fragment: PaintFragmentSource<'_>,
-        owner: &mut ResidentFragment,
         owner_local_paint_offset: Offset,
         base: &ChildContext,
         invalidation_context: PaintInvalidatorContext,
@@ -3442,8 +3440,9 @@ impl PrePaintTreeWalk {
                 self.document.root_fixed_position = fixed;
             }
             if result.table_cell_geometry_changed {
-                *table_cell_geometry_changed =
-                    self.paint_invalidator.InvalidateAncestorAndPropagate(owner);
+                *table_cell_geometry_changed = fragment.WriteFragmentPaintData(fragment.Id(), |owner| {
+                    self.paint_invalidator.InvalidateAncestorAndPropagate(owner)
+                });
             }
         }
         self.document.walk_ancestors.pop();
@@ -5185,8 +5184,8 @@ impl PrePaintTreeWalk {
             }
             // SAFETY: the visiting walk's lease keeps the payload alive and
             // PrePaint is its single lifecycle writer here.
-            let f = unsafe { cursor.PaintDataMut() };
-            CommitDetachedClient(f, id);
+            unsafe { cursor.WriteFragmentPaintData(cursor.FragmentId(), |data| CommitDetachedClient(data, id)) }
+                .expect("current detached client");
         }
     }
 

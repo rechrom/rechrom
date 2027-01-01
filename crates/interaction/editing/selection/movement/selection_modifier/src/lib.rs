@@ -8,26 +8,20 @@
 use interaction_editing_core::core::editing::selection_modifier::NoXPosForVerticalArrowNavigation;
 pub use interaction_editing_core::core::editing::{
     commands::editor_command_input_type::SelectionModifyDirection,
-    editing_position_context::EditingPositionContext,
     selection_modifier::{
-        ISelectionModifierEngine, SelectionModifyAlteration, SelectionModifyVerticalDirection,
+        IEditingBoundaryQuery, ILineNavigationQuery, ISelectionModifierEngine,
+        ISelectionMovementQuery, ISentenceNavigationQuery, ITextNavigationQuery,
+        IWordNavigationQuery, SelectionModifyAlteration, SelectionModifyVerticalDirection,
         SelectionMove, SelectionMovement,
     },
     text_granularity::TextGranularity,
 };
 use interaction_editing_core::core::editing::{
     editing_behavior::EditingBehaviorType,
-    editing_strategy, inline_box_position,
     position::{Position, TextAffinity},
-    position_units_paragraph, visible_navigation,
     visible_position::VisiblePosition,
     visible_selection::VisibleSelection,
     visible_units::EditingBoundaryCrossingRule as Rule,
-};
-#[allow(unused_imports)]
-use interaction_editing_core::core::editing::{
-    position::{PositionDOM as _, PositionTree as _},
-    position_conversion::PositionTreeScope as _,
 };
 use TextGranularity as G;
 
@@ -74,7 +68,7 @@ impl Default for SelectionModifierEngine {
 impl ISelectionModifierEngine for SelectionModifierEngine {
     fn Modify(
         &self,
-        geometry: &EditingPositionContext<'_>,
+        geometry: &dyn ISelectionMovementQuery,
         state: &mut SelectionMovement,
         alteration: SelectionModifyAlteration,
         movement: SelectionMove,
@@ -84,7 +78,7 @@ impl ISelectionModifierEngine for SelectionModifierEngine {
             state,
             raw_visual_position: PositionWithAffinity::default(),
         };
-        match movement {
+        geometry.WithPreparedMovement(&mut || match movement {
             SelectionMove::Step {
                 direction,
                 granularity,
@@ -93,12 +87,12 @@ impl ISelectionModifierEngine for SelectionModifierEngine {
                 direction,
                 distance,
             } => modifier.ModifyWithPageGranularity(geometry, alteration, distance, direction),
-        }
+        })
     }
 
     fn DirectionOfSelection(
         &self,
-        geometry: &EditingPositionContext<'_>,
+        geometry: &dyn ISelectionMovementQuery,
         state: &SelectionMovement,
     ) -> TextDirection {
         direction_of(geometry, &state.prepared)
@@ -108,13 +102,12 @@ impl ISelectionModifierEngine for SelectionModifierEngine {
 // Source helpers return original strategy positions. Text segmentation and
 // line movement are the existing owning modules; native leaves borrow the
 // resident caret/line cursor, with no copied fragment or DOM model.
-// The leaves are EditingPositionContext inherent methods.
 fn visible(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn ISelectionMovementQuery,
     position: Position<u64>,
     affinity: TextAffinity,
 ) -> VisiblePosition<u64> {
-    VisiblePosition::Create(ctx, PositionWithAffinity { position, affinity })
+    ctx.VisiblePosition(PositionWithAffinity { position, affinity })
 }
 fn none<N: Clone + PartialEq>(selection: &VisibleSelection<N>) -> bool {
     selection.anchor.IsNull()
@@ -122,12 +115,12 @@ fn none<N: Clone + PartialEq>(selection: &VisibleSelection<N>) -> bool {
 fn range<N: Clone + PartialEq>(selection: &VisibleSelection<N>) -> bool {
     !none(selection) && selection.anchor != selection.focus
 }
-fn anchor_first(ctx: &EditingPositionContext<'_>, s: &VisibleSelection<u64>) -> bool {
-    EditingPositionContext::ComparePositions(ctx, &s.anchor, &s.focus)
+fn anchor_first(ctx: &dyn ISelectionMovementQuery, s: &VisibleSelection<u64>) -> bool {
+    ctx.ComparePositions(&s.anchor, &s.focus)
         .expect("visible selection retains comparable flat-tree positions")
         != Ordering::Greater
 }
-fn start(ctx: &EditingPositionContext<'_>, s: &VisibleSelection<u64>) -> Position<u64> {
+fn start(ctx: &dyn ISelectionMovementQuery, s: &VisibleSelection<u64>) -> Position<u64> {
     if none(s) {
         return Position::default();
     }
@@ -137,7 +130,7 @@ fn start(ctx: &EditingPositionContext<'_>, s: &VisibleSelection<u64>) -> Positio
         s.focus.clone()
     }
 }
-fn end(ctx: &EditingPositionContext<'_>, s: &VisibleSelection<u64>) -> Position<u64> {
+fn end(ctx: &dyn ISelectionMovementQuery, s: &VisibleSelection<u64>) -> Position<u64> {
     if none(s) {
         return Position::default();
     }
@@ -149,7 +142,7 @@ fn end(ctx: &EditingPositionContext<'_>, s: &VisibleSelection<u64>) -> Position<
 }
 // VisibleSelection.cc:317-345; ranges use endpoint-specific affinities.
 fn visible_start(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn ISelectionMovementQuery,
     s: &VisibleSelection<u64>,
 ) -> VisiblePosition<u64> {
     visible(
@@ -163,7 +156,7 @@ fn visible_start(
     )
 }
 fn visible_end(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn ISelectionMovementQuery,
     s: &VisibleSelection<u64>,
 ) -> VisiblePosition<u64> {
     visible(
@@ -177,7 +170,7 @@ fn visible_end(
     )
 }
 fn visible_anchor(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn ISelectionMovementQuery,
     s: &VisibleSelection<u64>,
 ) -> VisiblePosition<u64> {
     visible(
@@ -195,7 +188,7 @@ fn visible_anchor(
     )
 }
 fn visible_focus(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn ISelectionMovementQuery,
     s: &VisibleSelection<u64>,
 ) -> VisiblePosition<u64> {
     visible(
@@ -213,7 +206,7 @@ fn visible_focus(
     )
 }
 fn compute_visible_focus(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn ISelectionMovementQuery,
     s: &VisibleSelection<u64>,
 ) -> VisiblePosition<u64> {
     let mut affinity = s.affinity;
@@ -221,7 +214,7 @@ fn compute_visible_focus(
         && range(s)
         && s.focus
             .AnchorNode()
-            .is_some_and(|node| EditingPositionContext::HasLayoutObject(ctx, node))
+            .is_some_and(|node| ctx.HasLayoutObject(node))
     {
         let downstream = PositionWithAffinity {
             position: s.focus.clone(),
@@ -231,7 +224,7 @@ fn compute_visible_focus(
             position: s.focus.clone(),
             affinity: TextAffinity::Upstream,
         };
-        if !EditingPositionContext::InSameLine(ctx, &downstream, &upstream) {
+        if !ctx.InSameLine(&downstream, &upstream) {
             affinity = if anchor_first(ctx, s) {
                 TextAffinity::Downstream
             } else {
@@ -241,7 +234,7 @@ fn compute_visible_focus(
     }
     visible(ctx, s.focus.clone(), affinity)
 }
-fn block_direction(ctx: &EditingPositionContext<'_>, position: &Position<u64>) -> TextDirection {
+fn block_direction(ctx: &dyn ISelectionMovementQuery, position: &Position<u64>) -> TextDirection {
     if position.IsNull() {
         return TextDirection::kLtr;
     }
@@ -249,27 +242,24 @@ fn block_direction(ctx: &EditingPositionContext<'_>, position: &Position<u64>) -
         .ComputeContainerNode(ctx)
         .expect("non-null visible position has a container");
     let position = Position::FirstPositionInOrBeforeNode(ctx, &node);
-    EditingPositionContext::EnclosingBlock(ctx, &position, Rule::CannotCross)
+    ctx.EnclosingBlock(&position, Rule::CannotCross)
         .and_then(|node| ctx.LayoutTextDirection(&node))
         .unwrap_or(TextDirection::kLtr)
 }
 fn caret_directions(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn ISelectionMovementQuery,
     position: &PositionWithAffinity<u64>,
 ) -> Option<(TextDirection, TextDirection)> {
     if position.position.IsNull() {
         return None;
     }
-    let adjusted =
-        inline_box_position::ComputeInlineAdjustedPosition(ctx, position.clone(), Rule::CanCross);
-    if adjusted.position.IsNull()
-        || EditingPositionContext::InlineFormattingContext(ctx, &adjusted.position).is_none()
-    {
+    let adjusted = ctx.AdjustInlinePosition(position.clone());
+    if adjusted.position.IsNull() || !ctx.HasInlineFormattingContext(&adjusted.position) {
         return None;
     }
     ctx.NativeCaretDirections(&adjusted)
 }
-fn direction_of(ctx: &EditingPositionContext<'_>, s: &VisibleSelection<u64>) -> TextDirection {
+fn direction_of(ctx: &dyn ISelectionMovementQuery, s: &VisibleSelection<u64>) -> TextDirection {
     let a = caret_directions(ctx, visible_start(ctx, s).ToPositionWithAffinity()).map(|d| d.0);
     let b = caret_directions(ctx, visible_end(ctx, s).ToPositionWithAffinity()).map(|d| d.0);
     if let (Some(a), Some(b)) = (a, b) {
@@ -280,16 +270,12 @@ fn direction_of(ctx: &EditingPositionContext<'_>, s: &VisibleSelection<u64>) -> 
     block_direction(ctx, &s.focus)
 }
 fn paragraph_boundary(
-    ctx: &EditingPositionContext<'_>,
+    ctx: &dyn ISelectionMovementQuery,
     p: &VisiblePosition<u64>,
     end: bool,
     rule: Rule,
 ) -> VisiblePosition<u64> {
-    let position = if end {
-        position_units_paragraph::EndOfParagraph(ctx, p.DeepEquivalent(), rule)
-    } else {
-        position_units_paragraph::StartOfParagraph(ctx, p.DeepEquivalent(), rule)
-    };
+    let position = ctx.ParagraphBoundary(p.DeepEquivalent(), end, rule);
     visible(ctx, position, TextAffinity::Downstream)
 }
 
@@ -301,7 +287,7 @@ struct SelectionModifier<'a> {
 impl SelectionModifier<'_> {
     fn PrepareToModifySelection(
         &self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ISelectionMovementQuery,
         alter: SelectionModifyAlteration,
         direction: SelectionModifyDirection,
     ) -> VisibleSelection<u64> {
@@ -336,7 +322,7 @@ impl SelectionModifier<'_> {
     }
     fn PositionForPlatform(
         &self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ISelectionMovementQuery,
         get_start: bool,
     ) -> VisiblePosition<u64> {
         if ctx.Behavior() == EditingBehaviorType::Mac {
@@ -353,7 +339,7 @@ impl SelectionModifier<'_> {
     }
     fn LineDirectionPoint(
         &mut self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ISelectionMovementQuery,
         p: &Position<u64>,
     ) -> LayoutUnit {
         if none(&self.state.prepared) {
@@ -376,25 +362,22 @@ impl SelectionModifier<'_> {
     // the returned flat position in the same geometry read.
     fn AdjacentLine(
         &self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ISelectionMovementQuery,
         position: &VisiblePosition<u64>,
         coordinate: LayoutUnit,
         direction: SelectionModifyVerticalDirection,
     ) -> VisiblePosition<u64> {
-        VisiblePosition::Create(
+        ctx.VisiblePosition(self.engines.lines.AdjacentLine(
             ctx,
-            self.engines.lines.AdjacentLine(
-                ctx,
-                position.ToPositionWithAffinity(),
-                coordinate,
-                direction,
-            ),
-        )
+            position.ToPositionWithAffinity(),
+            coordinate,
+            direction,
+        ))
     }
 
     fn ParagraphPosition(
         &self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ISelectionMovementQuery,
         passed: &VisiblePosition<u64>,
         x: LayoutUnit,
         direction: SelectionModifyVerticalDirection,
@@ -422,7 +405,7 @@ impl SelectionModifier<'_> {
     }
     fn TryVisual(
         &mut self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ISelectionMovementQuery,
         right: bool,
     ) -> Option<VisiblePosition<u64>> {
         if !ctx.BidiVisualOrderCaretMovementEnabled() {
@@ -440,11 +423,11 @@ impl SelectionModifier<'_> {
         self.state.caret_bidi_level = result.bidi_level;
         self.state.entered_bidi_run = result.entered_bidi_run;
         self.raw_visual_position = result.position.clone();
-        Some(VisiblePosition::Create(ctx, result.position))
+        Some(ctx.VisiblePosition(result.position))
     }
     fn LogicalPosition(
         &mut self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ISelectionMovementQuery,
         forward: bool,
         granularity: G,
         extend: bool,
@@ -464,19 +447,7 @@ impl SelectionModifier<'_> {
                         self.state.prepared.affinity,
                     );
                 }
-                if forward {
-                    visible_navigation::NextPositionOf(
-                        ctx,
-                        focus.ToPositionWithAffinity(),
-                        Rule::CanSkipOver,
-                    )
-                } else {
-                    visible_navigation::PreviousPositionOf(
-                        ctx,
-                        focus.DeepEquivalent(),
-                        Rule::CanSkipOver,
-                    )
-                }
+                ctx.AdjacentCharacter(focus.ToPositionWithAffinity(), forward)
             }
             G::kWord => {
                 let movement = if forward {
@@ -486,25 +457,21 @@ impl SelectionModifier<'_> {
                 } else {
                     WordNavigation::Previous
                 };
-                VisiblePosition::Create(
-                    ctx,
-                    self.engines
-                        .words
-                        .WordPosition(ctx, focus.ToPositionWithAffinity(), movement),
-                )
-            }
-            G::kSentence => VisiblePosition::Create(
-                ctx,
-                self.engines.sentences.SentencePosition(
+                ctx.VisiblePosition(self.engines.words.WordPosition(
                     ctx,
                     focus.ToPositionWithAffinity(),
-                    if forward {
-                        SentenceNavigation::Next
-                    } else {
-                        SentenceNavigation::Previous
-                    },
-                ),
-            ),
+                    movement,
+                ))
+            }
+            G::kSentence => ctx.VisiblePosition(self.engines.sentences.SentencePosition(
+                ctx,
+                focus.ToPositionWithAffinity(),
+                if forward {
+                    SentenceNavigation::Next
+                } else {
+                    SentenceNavigation::Previous
+                },
+            )),
             G::kLine | G::kParagraph => {
                 let position = if extend { focus } else { platform() };
                 let selection_focus = self.state.prepared.focus.clone();
@@ -520,26 +487,20 @@ impl SelectionModifier<'_> {
                     self.ParagraphPosition(ctx, &position, x, direction)
                 }
             }
-            G::kSentenceBoundary => VisiblePosition::Create(
+            G::kSentenceBoundary => ctx.VisiblePosition(self.engines.sentences.SentencePosition(
                 ctx,
-                self.engines.sentences.SentencePosition(
-                    ctx,
-                    platform().ToPositionWithAffinity(),
-                    if forward {
-                        SentenceNavigation::End
-                    } else {
-                        SentenceNavigation::Start
-                    },
-                ),
-            ),
-            G::kLineBoundary => VisiblePosition::Create(
+                platform().ToPositionWithAffinity(),
+                if forward {
+                    SentenceNavigation::End
+                } else {
+                    SentenceNavigation::Start
+                },
+            )),
+            G::kLineBoundary => ctx.VisiblePosition(self.engines.lines.LogicalLineBoundary(
                 ctx,
-                self.engines.lines.LogicalLineBoundary(
-                    ctx,
-                    platform().ToPositionWithAffinity(),
-                    forward,
-                ),
-            ),
+                platform().ToPositionWithAffinity(),
+                forward,
+            )),
             G::kParagraphBoundary => {
                 let position = platform();
                 let rule = if !extend && ctx.IsEditablePosition(position.DeepEquivalent()) {
@@ -554,17 +515,7 @@ impl SelectionModifier<'_> {
                 let editable = ctx.IsEditablePosition(position.DeepEquivalent());
                 visible(
                     ctx,
-                    if forward {
-                        if editable {
-                            visible_navigation::EndOfEditableContent(ctx, position.DeepEquivalent())
-                        } else {
-                            visible_navigation::EndOfDocument(ctx, position.DeepEquivalent())
-                        }
-                    } else if editable {
-                        visible_navigation::StartOfEditableContent(ctx, position.DeepEquivalent())
-                    } else {
-                        visible_navigation::StartOfDocument(ctx, position.DeepEquivalent())
-                    },
+                    ctx.ContentBoundary(position.DeepEquivalent(), editable, forward),
                     TextAffinity::Downstream,
                 )
             }
@@ -572,14 +523,14 @@ impl SelectionModifier<'_> {
     }
     fn AdjustForUserSelectAll(
         &self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ISelectionMovementQuery,
         position: VisiblePosition<u64>,
         forward: bool,
     ) -> VisiblePosition<u64> {
         let Some(root) = position
             .DeepEquivalent()
             .AnchorNode()
-            .and_then(|node| editing_strategy::RootUserSelectAllForNode(ctx, node))
+            .and_then(|node| ctx.RootUserSelectAllForNode(node))
         else {
             return position;
         };
@@ -593,7 +544,7 @@ impl SelectionModifier<'_> {
     }
     fn ComputeModifyPosition(
         &mut self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ISelectionMovementQuery,
         alter: SelectionModifyAlteration,
         direction: SelectionModifyDirection,
         granularity: G,
@@ -632,14 +583,11 @@ impl SelectionModifier<'_> {
                 }
                 if granularity == G::kLineBoundary {
                     let position = self.PositionForPlatform(ctx, true);
-                    return VisiblePosition::Create(
+                    return ctx.VisiblePosition(self.engines.lines.LogicalLineBoundary(
                         ctx,
-                        self.engines.lines.LogicalLineBoundary(
-                            ctx,
-                            position.ToPositionWithAffinity(),
-                            right == block_ltr,
-                        ),
-                    );
+                        position.ToPositionWithAffinity(),
+                        right == block_ltr,
+                    ));
                 }
                 if granularity == G::kCharacter && range(&self.state.prepared) {
                     return visible(
@@ -682,16 +630,11 @@ impl SelectionModifier<'_> {
     }
     fn Modify(
         &mut self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ISelectionMovementQuery,
         alter: SelectionModifyAlteration,
         direction: SelectionModifyDirection,
         granularity: G,
     ) -> bool {
-        ctx.AssertLayoutPrepared();
-        if matches!(granularity, G::kLine | G::kParagraph) {
-            ctx.UpdateAllLifecyclePhasesExceptPaint();
-        }
-        let _scope = ctx.DisallowLifecycleTransitions();
         self.state.prepared = self.PrepareToModifySelection(ctx, alter, direction);
         if none(&self.state.prepared) {
             return false;
@@ -813,7 +756,7 @@ impl SelectionModifier<'_> {
     }
     fn ModifyWithPageGranularity(
         &mut self,
-        ctx: &EditingPositionContext<'_>,
+        ctx: &dyn ISelectionMovementQuery,
         alter: SelectionModifyAlteration,
         vertical_distance: i32,
         direction: SelectionModifyVerticalDirection,
@@ -821,9 +764,6 @@ impl SelectionModifier<'_> {
         if vertical_distance == 0 {
             return false;
         }
-        ctx.AssertLayoutPrepared();
-        ctx.UpdateAllLifecyclePhasesExceptPaint();
-        let _scope = ctx.DisallowLifecycleTransitions();
         let up = direction == SelectionModifyVerticalDirection::Up;
         self.state.prepared = self.PrepareToModifySelection(
             ctx,

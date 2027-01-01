@@ -8,8 +8,16 @@ use crate::core::editing::iterators::{
     text_iterator_behavior::TextIteratorBehavior,
 };
 
-impl EditingPositionContext<'_> {
-    pub(crate) fn StyleTextIndices(
+impl interaction_query::structural::IStyleRangeQuery for EditingPositionContext<'_> {
+    fn DistinctCandidate(&self, p: &Position<u64>, forward: bool) -> Position<u64> {
+        if forward {
+            editing_boundaries::NextVisuallyDistinctCandidate(self, p)
+        } else {
+            editing_boundaries::PreviousVisuallyDistinctCandidate(self, p)
+        }
+    }
+
+    fn StyleTextIndices(
         &self,
         root: u64,
         start: &Position<u64>,
@@ -29,7 +37,7 @@ impl EditingPositionContext<'_> {
 
     // Each endpoint belongs to the first run that reaches it, including at
     // an exact run boundary. A missing endpoint leaves the selection alone.
-    pub(crate) fn StylePositionsAtIndices(
+    fn StylePositionsAtIndices(
         &self,
         root: u64,
         indices: [usize; 2],
@@ -77,12 +85,7 @@ impl EditingPositionContext<'_> {
         Some((start?, end?))
     }
 
-    pub(crate) fn StyleVisiblyContained(
-        &self,
-        node: u64,
-        start: &Position<u64>,
-        end: &Position<u64>,
-    ) -> bool {
+    fn StyleVisiblyContained(&self, node: u64, start: &Position<u64>, end: &Position<u64>) -> bool {
         let before = Position::BeforeNode(node).ToOffsetInAnchor(self);
         let after = Position::AfterNode(node).ToOffsetInAnchor(self);
         let Some(left) = compare_positions::CompareDOMPositions(self, start, &before) else {
@@ -111,7 +114,7 @@ impl EditingPositionContext<'_> {
         (left.is_lt() || same_start) && visible(&after) == visible(end)
     }
 
-    pub(crate) fn HasRenderedDescendants(&self, node: u64) -> bool {
+    fn HasRenderedDescendants(&self, node: u64) -> bool {
         self.Layout(&node)
             .is_some_and(|n| n.HasRenderedNonAnonymousDescendantsWithHeight())
     }

@@ -1,4 +1,5 @@
 //! Local SVG masks use scoped immutable resources, not image requests.
+use layout::lifecycle::PaintInputScope as _;
 mod support;
 use support::test_thread;
 use dom::DOMLayoutMutations;
@@ -538,7 +539,7 @@ fn inherited_mask_reference_keeps_originating_scope_across_shadow_root() {
         // The live LayoutSVGResourceMaskers resolve each reference against
         // the client's TreeScope through the leased Document.
         let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
-        let fragments = engine.GetLayoutResult().unwrap().Handle();
+        let fragments = &engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
         let mask = |node_id: u64| {
             find_fragment(fragments, node_id)
                 .unwrap()

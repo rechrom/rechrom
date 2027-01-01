@@ -42,7 +42,7 @@ pub fn IsEditablePosition(ctx: &EditingPositionContext<'_>, p: &Position<u64>) -
     !ctx.IsDocumentNode(&node) && ctx.IsEditableNode(&node)
 }
 // Source: editing_utilities.cc:179-184; DOM strategy is chosen by caller.
-pub fn IsAtomicNode<C: super::position::PositionDOM>(ctx: &C, node: &C::Node) -> bool {
+pub fn IsAtomicNode<C: super::position::PositionDOM + ?Sized>(ctx: &C, node: &C::Node) -> bool {
     ctx.ChildCount(node) == 0 || ctx.EditingIgnoresContent(node)
 }
 

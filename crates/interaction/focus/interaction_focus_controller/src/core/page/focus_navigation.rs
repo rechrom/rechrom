@@ -72,15 +72,14 @@ impl FocusNavigationCounts {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FocusNavigationNode(pub u64);
+pub use interaction_hit_testing::frame::focus::FocusNavigationNode;
+use interaction_hit_testing::frame::ReadingFlowItem;
 type Node = FocusNavigationNode;
 
 /// Element/ComputedStyle facts at Chromium's focus lifecycle point. Attribute
 /// parsing remains with the element; no tag-name based focus policy lives here.
 #[derive(Clone, Copy, Debug)]
 pub struct FocusNavigationFacts {
-    pub is_element: bool,
     pub is_dialog: bool,
     pub is_autofocusable: bool,
     pub is_slot: bool,
@@ -90,12 +89,10 @@ pub struct FocusNavigationFacts {
     pub integral_tab_index: Option<i32>,
     pub has_display_contents_style: bool,
     pub is_iframe: bool,
-    pub reading_order: i32,
     pub is_reading_flow_container: bool,
     pub is_scroll_marker_scope: bool,
     pub is_frame_owner: bool,
     pub is_plugin: bool,
-    pub is_pseudo: bool,
     pub has_layout_box: bool,
 }
 
@@ -144,7 +141,7 @@ pub fn IsReadingFlowScopeOwner(tree: &FocusNavigationTree, node: Node) -> bool {
 }
 // Source: element.cc:877-939. Keep visual flow, slot promotion, display:contents
 // ancestry, non-reading items and stable reading-order in the original order.
-pub fn ElementReadingFlowChildren(tree: &FocusNavigationTree, node: Node) -> Vec<Node> {
+fn ElementReadingFlowChildren(tree: &FocusNavigationTree, node: Node) -> Vec<ReadingFlowItem> {
     let facts = tree.Facts(node);
     let non_container_slot = facts.is_slot && !facts.is_reading_flow_container;
     let parent = if facts.has_display_contents_style || non_container_slot {
@@ -152,7 +149,13 @@ pub fn ElementReadingFlowChildren(tree: &FocusNavigationTree, node: Node) -> Vec
     } else {
         Some(node)
     };
-    let Some(parent) = parent.filter(|&parent| tree.Facts(parent).is_reading_flow_container) else {
+    let Some(parent) = parent.filter(|&parent| {
+        if parent == node {
+            facts.is_reading_flow_container
+        } else {
+            tree.IsReadingFlowContainer(parent)
+        }
+    }) else {
         return Vec::new();
     };
     let mut children = Vec::new();
@@ -161,20 +164,20 @@ pub fn ElementReadingFlowChildren(tree: &FocusNavigationTree, node: Node) -> Vec
         let mut current = Some(item);
         while let Some(item) = current {
             let mut anchor = item;
-            if !non_container_slot && !tree.Facts(item).is_pseudo {
+            if !non_container_slot && !tree.IsPseudoElement(item) {
                 if let Some(slot) = tree
                     .AssignedSlot(item)
-                    .filter(|&slot| !tree.Facts(slot).is_reading_flow_container)
+                    .filter(|&slot| !tree.IsReadingFlowContainer(slot))
                 {
                     anchor = slot;
                 }
             }
             let parent = tree
                 .FlatTreeParent(anchor)
-                .filter(|&parent| tree.Facts(parent).is_element);
+                .filter(|&parent| tree.IsElement(parent));
             if parent == Some(node) {
                 if visited.insert(item) {
-                    children.push(item);
+                    children.push(ReadingFlowItem::new(item));
                 }
                 break;
             }
@@ -184,11 +187,16 @@ pub fn ElementReadingFlowChildren(tree: &FocusNavigationTree, node: Node) -> Vec
     let mut child = tree.LayoutTreeBuilderFirstChild(node);
     while let Some(node) = child {
         if visited.insert(node) {
-            children.push(node);
+            children.push(ReadingFlowItem::new(node));
         }
         child = tree.LayoutTreeBuilderNextSibling(node);
     }
-    children.stable_sort_by_key(|&node| tree.Facts(node).reading_order);
+    // Resolve CSS keys once, after slot promotion and de-duplication.
+    // Filter before sorting: this preserves the relative order of every
+    // element admitted by focus_controller.cc:369-415, including ties.
+    tree.ReadingOrder(&mut children);
+    children.retain(|item| item.order.is_some());
+    children.stable_sort_by_key(|item| item.order);
     children
 }
 
@@ -281,11 +289,9 @@ impl FocusNavigation {
         if reading_flow {
             let owner = result.Owner().expect("reading-flow scope has an owner");
             let mut previous = None;
-            for child in ElementReadingFlowChildren(result.tree.as_ref(), owner) {
-                if !result.tree.Facts(child).is_element
-                    || result.tree.Facts(child).is_pseudo
-                    || !result.IsOwnedByRoot(child)
-                {
+            for item in ElementReadingFlowChildren(result.tree.as_ref(), owner) {
+                let child = item.node;
+                if !result.IsOwnedByRoot(child) {
                     continue;
                 }
                 if let Some(previous) = previous {

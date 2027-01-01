@@ -7,6 +7,8 @@ use crate::core::editing::{
     iterators::{text_iterator, text_iterator_behavior::TextIteratorBehavior},
     plain_text_range::PlainTextRange,
 };
+use crate::core::editing::{position_units_paragraph, visible_units_commands};
+use interaction_query::structural::{IParagraphQuery, IStructuralPositionQuery, StructuralEdge};
 
 impl EditingPositionContext<'_> {
     pub fn EnclosingBlock(&self, position: &Position<u64>, rule: Rule) -> Option<u64> {
@@ -22,8 +24,99 @@ impl EditingPositionContext<'_> {
         }
         None
     }
+}
 
-    pub(crate) fn StructuralNodeFacts(&self, node: u64) -> StructuralNodeFacts {
+fn Visible(
+    ctx: &EditingPositionContext<'_>,
+    p: &Position<u64>,
+    affinity: TextAffinity,
+) -> VisiblePosition<u64> {
+    VisiblePosition::Create(
+        ctx,
+        PositionWithAffinity {
+            position: p.clone(),
+            affinity,
+        },
+    )
+}
+
+// Chromium visible_units_paragraph.cc:161-183 and composite_edit_command.cc:486-495.
+// Never canonicalize the input before computing a paragraph or block boundary.
+impl IStructuralPositionQuery for EditingPositionContext<'_> {
+    fn DeepEquivalent(&self, p: &Position<u64>, affinity: TextAffinity) -> Position<u64> {
+        Visible(self, p, affinity).IntoDeepEquivalent()
+    }
+    fn MostBackwardCaretPosition(&self, p: &Position<u64>) -> Position<u64> {
+        visible_units::MostBackwardCaretPosition(self, p, Rule::CannotCross, SnapToClient::Editing)
+    }
+    fn MostForwardCaretPosition(&self, p: &Position<u64>) -> Position<u64> {
+        visible_units::MostForwardCaretPosition(self, p, Rule::CannotCross, SnapToClient::Editing)
+    }
+    fn PreviousCandidate(&self, p: &Position<u64>) -> Position<u64> {
+        visible_units::PreviousCandidate(self, p)
+    }
+    fn PreviousPosition(&self, p: &Position<u64>, rule: Rule) -> Position<u64> {
+        let visible = Visible(self, p, TextAffinity::Downstream);
+        visible_navigation::PreviousPositionOf(self, visible.DeepEquivalent(), rule)
+            .IntoDeepEquivalent()
+    }
+    fn NextPosition(&self, p: &Position<u64>, rule: Rule) -> Position<u64> {
+        let visible = Visible(self, p, TextAffinity::Downstream);
+        visible_navigation::NextPositionOf(self, visible.ToPositionWithAffinity(), rule)
+            .IntoDeepEquivalent()
+    }
+    fn Edge(&self, p: &Position<u64>, edge: StructuralEdge) -> Position<u64> {
+        match edge {
+            StructuralEdge::ParagraphStart => {
+                position_units_paragraph::StartOfParagraph(self, p, Rule::CannotCross)
+            }
+            StructuralEdge::ParagraphEnd => {
+                position_units_paragraph::EndOfParagraph(self, p, Rule::CannotCross)
+            }
+            StructuralEdge::BlockStart => self
+                .EnclosingBlock(p, Rule::CannotCross)
+                .map(Position::FirstPositionInNode)
+                .unwrap_or_default(),
+            StructuralEdge::BlockEnd => self
+                .EnclosingBlock(p, Rule::CannotCross)
+                .map(|block| Position::LastPositionInNode(self, &block))
+                .unwrap_or_default(),
+        }
+    }
+    fn IsRenderedCharacter(&self, p: &Position<u64>) -> bool {
+        visible_units_commands::IsRenderedCharacter(self, p)
+    }
+    fn IsVisuallyEquivalentCandidate(&self, p: &Position<u64>) -> bool {
+        visible_units::IsVisuallyEquivalentCandidate(self, p)
+    }
+    fn RendersInDifferentPosition(&self, a: &Position<u64>, b: &Position<u64>) -> bool {
+        visible_units_commands::RendersInDifferentPosition(self, a, b)
+    }
+    fn IsStartOfLine(&self, p: &Position<u64>) -> bool {
+        visible_units_commands::IsStartOfLine(self, &Visible(self, p, TextAffinity::Downstream))
+    }
+    fn LineBreakExistsAtPosition(&self, p: &Position<u64>) -> bool {
+        visible_units_commands::LineBreakExistsAtPosition(self, p)
+    }
+    fn EnclosingBlock(&self, p: &Position<u64>) -> Option<u64> {
+        self.EnclosingBlock(p, Rule::CannotCross)
+    }
+    fn CanonicalSelection(
+        &self,
+        anchor: &Position<u64>,
+        focus: &Position<u64>,
+    ) -> Option<DOMSelection> {
+        let base = Visible(self, anchor, TextAffinity::Downstream);
+        let extent = Visible(self, focus, TextAffinity::Downstream);
+        let visible = visible_selection::CreateVisibleSelection(
+            self,
+            base.DeepEquivalent(),
+            extent.DeepEquivalent(),
+            base.ToPositionWithAffinity().affinity,
+        );
+        NativeDOMSelection(&visible.anchor, &visible.focus, visible.affinity)
+    }
+    fn StructuralNodeFacts(&self, node: u64) -> StructuralNodeFacts {
         let document = self.document;
         let (html_element, link) = document.FindNodeById(node).map_or((false, false), |index| {
             let element = document.Node(index);
@@ -85,8 +178,16 @@ fn VisibleIndexBehavior() -> TextIteratorBehavior {
     behavior
 }
 
-impl EditingPositionContext<'_> {
-    pub(crate) fn IndexForVisiblePosition(&self, position: &Position<u64>) -> Option<(u64, usize)> {
+impl IParagraphQuery for EditingPositionContext<'_> {
+    fn MovingParagraphLength(&self, start: &Position<u64>, end: &Position<u64>) -> usize {
+        text_iterator::RangeLength(
+            self,
+            start,
+            end,
+            TextIteratorBehavior::AllVisiblePositionsIncludingShadowRootRangeLengthBehavior(),
+        )
+    }
+    fn IndexForVisiblePosition(&self, position: &Position<u64>) -> Option<(u64, usize)> {
         let visible = VisiblePosition::Create(
             self,
             PositionWithAffinity {
@@ -110,15 +211,11 @@ impl EditingPositionContext<'_> {
         Some((scope, index))
     }
 
-    pub(crate) fn VisiblePositionForIndex(
-        &self,
-        scope: u64,
-        index: usize,
-    ) -> Option<Position<u64>> {
+    fn VisiblePositionForIndex(&self, scope: u64, index: usize) -> Option<Position<u64>> {
         self.PositionForTextIndex(scope, index, VisibleIndexBehavior())
     }
 
-    pub(crate) fn MovingParagraphPositionForIndex(&self, index: usize) -> Option<Position<u64>> {
+    fn MovingParagraphPositionForIndex(&self, index: usize) -> Option<Position<u64>> {
         let root = self.document.Node(self.document.DocumentElement()?).Id();
         self.PositionForTextIndex(
             root,
@@ -126,7 +223,9 @@ impl EditingPositionContext<'_> {
             TextIteratorBehavior::EmitsObjectReplacementCharacterBehavior(),
         )
     }
+}
 
+impl EditingPositionContext<'_> {
     fn PositionForTextIndex(
         &self,
         scope: u64,

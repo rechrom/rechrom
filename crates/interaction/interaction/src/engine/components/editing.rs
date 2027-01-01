@@ -523,7 +523,7 @@ pub trait ISelectionEngine: 'static {
     fn PositionForPoint(
         &self,
         _geometry: &SelectionGeometry<'_>,
-        _hit: SelectionHit<'_>,
+        _hit: SelectionHit,
     ) -> Option<HitTestPositionData> {
         None
     }
@@ -744,7 +744,7 @@ impl ISelectionEngine for SelectionEngine {
     fn PositionForPoint(
         &self,
         geometry: &SelectionGeometry<'_>,
-        hit: SelectionHit<'_>,
+        hit: SelectionHit,
     ) -> Option<HitTestPositionData> {
         self.QueryPositionForPoint(geometry, hit)
     }

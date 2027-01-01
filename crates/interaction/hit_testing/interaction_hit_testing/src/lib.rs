@@ -5,7 +5,7 @@
 
 pub use interaction_hit_testing_core::{core, frame, platform, resident, ui};
 mod page;
-pub mod prepared;
+pub use interaction_hit_testing_core::prepared;
 mod touch;
 pub use frame::FrameHostBinding;
 pub use interaction_fragment_hit_testing::FragmentHitTestEngine;

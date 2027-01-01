@@ -1,5 +1,6 @@
 #![allow(non_snake_case)]
 
+use layout::lifecycle::PaintInputScope as _;
 mod timeline;
 
 use std::collections::HashMap;
@@ -849,32 +850,30 @@ impl SVGDocumentAnimation {
             .UpdateLayoutTree(&mut self.engine, &dom::UserInteractionState::default());
         self.engine.Update(self.isolated.document.GetDocument(), layout::lifecycle::Until::PrePaint);
         let artifact = {
-            let layout_output = self
-                .engine
-                .GetLayoutResult()
-                .ok_or_else(|| io::Error::other("animated SVG layout produced no fragments"))?;
-            let _svg_resources =
-                self.engine
-                    .Pointer()
-                    .SVGResourceQueryScope()
-                    .expect("SVG image Paint retains native resources");
-            let artifact = self
-                .paint_engine
-                .Update(
-                    paint::PaintUpdateInput {
-                        layout: &layout_output,
-                        dom: self.isolated.document.GetDocument(),
-                        frames: None,
-                        editing: Default::default(),
-                        lifecycle: None,
-                        document: None,
-                    },
-                    paint::Until::Paint,
-                )
-                .output
-                .expect("Until::Paint commits")
-                .IntoArtifact();
-            artifact
+            self.engine.WithPaintInput(|layout_output| {
+                let _svg_resources =
+                    self.engine
+                        .Pointer()
+                        .SVGResourceQueryScope()
+                        .expect("SVG image Paint retains native resources");
+                let artifact = self
+                    .paint_engine
+                    .Update(
+                        paint::PaintUpdateInput {
+                            layout: layout_output,
+                            dom: self.isolated.document.GetDocument(),
+                            frames: None,
+                            editing: Default::default(),
+                            lifecycle: None,
+                            document: None,
+                        },
+                        paint::Until::Paint,
+                    )
+                    .output
+                    .expect("Until::Paint commits")
+                    .IntoArtifact();
+                artifact
+            }).ok_or_else(|| io::Error::other("animated SVG layout produced no fragments"))?
         };
         if std::env::var_os("BROWSER_PROFILE_INPUT").is_some() {
             eprintln!(

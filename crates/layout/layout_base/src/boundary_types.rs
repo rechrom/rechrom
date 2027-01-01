@@ -343,7 +343,7 @@ impl<Paint: Clone> std::ops::DerefMut for PaintPropertiesHandle<Paint> {
 ///
 /// Sequence confinement: the slot is `!Send` and `!Sync`; PrePaint writes it
 /// on the document sequence and Paint/Layerize read it there, under the
-/// single-writer discipline of `PaintFragmentCursor::PaintDataMut`.
+/// single-writer discipline of `PaintFragmentCursor::WriteFragmentPaintData`.
 #[derive(Default)]
 pub struct PrePaintSlot {
     owner: memory_allocator::MemoryAllocator,

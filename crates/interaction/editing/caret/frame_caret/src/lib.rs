@@ -6,7 +6,7 @@
 #![allow(non_snake_case)]
 
 use interaction_editing_core::core::editing::local_frame_selection::PageFrameSelection;
-use interaction_hit_testing::frame::CaretQuery;
+use interaction_hit_testing::frame::{CaretQuery, QueryRequest};
 use std::time::Instant;
 
 pub struct FrameCaretInput<'a> {
@@ -55,9 +55,14 @@ impl IFrameCaretEngine for FrameCaretEngine {
         // ShouldShowCaret); flushing layout on every update would rebuild
         // paint inputs before a composited animation can update.
         let has_document_selection = selection.Host().Selections().DOMSelection().is_some();
-        let position = if (has_text_control_selection || has_document_selection)
-            && binding.Query().is_some_and(|query| query.IsPageFocused(binding.frame))
-        {
+        let mut page_focused = false;
+        if has_text_control_selection || has_document_selection {
+            binding.Query(QueryRequest::IsPageFocused {
+                document: selection.SelectionView().document_root,
+                result: &mut page_focused,
+            });
+        }
+        let position = if page_focused {
             selection.Host().CaretGeometry(CaretQuery::Insertion { focused })
         } else {
             None

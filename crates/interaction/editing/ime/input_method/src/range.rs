@@ -6,8 +6,7 @@ use super::frame::FrameComposition;
 use dom::{DOMBoundaryPoint, DOMNodeType, DOMRangeHandle, DOMStaticRange};
 use interaction_editing_core::core::editing::{
     editing_owners::{InteractionDocument, IsTextControl, ReadNode},
-    editing_position_context::{EditingPositionContext, RangeOffsets, RangePositions},
-    iterators::{text_iterator, text_iterator_behavior::TextIteratorBehavior},
+    editing_position_context::ITextRangeQuery,
     local_frame_selection::PageFrameSelection,
     plain_text_range::PlainTextRange,
 };
@@ -104,7 +103,7 @@ impl PageCompositionRange {
     // document must still own both the layout and the live range.
     fn WithDOMRange<T>(
         &self,
-        read: impl FnOnce(&EditingPositionContext<'_>, DOMStaticRange) -> T,
+        read: impl FnOnce(&dyn ITextRangeQuery, DOMStaticRange) -> T,
     ) -> Option<T> {
         self.frame
             .as_ref()?
@@ -125,7 +124,7 @@ impl PageCompositionRange {
 
     pub(super) fn PlainTextRange(&self) -> Option<PlainTextRange> {
         if !IsTextControl(&self.document, self.root) {
-            return self.WithDOMRange(|ctx, range| RangeOffsets(ctx, self.root, range))?;
+            return self.WithDOMRange(|ctx, range| ctx.RangeOffsets(self.root, range))?;
         }
         let offsets = self.ControlOffsets()?;
         Some(PlainTextRange {
@@ -144,25 +143,15 @@ impl PageCompositionRange {
             })
             .unwrap_or_default();
         }
-        self.WithDOMRange(|ctx, range| {
-            let (start, end) = RangePositions(range);
-            let mut behavior = TextIteratorBehavior::default();
-            behavior.SetEmitsOriginalText(true);
-            text_iterator::PlainText(ctx, &start, &end, behavior)
-        })
-        .unwrap_or_default()
+        self.WithDOMRange(|ctx, range| ctx.OriginalText(range))
+            .unwrap_or_default()
     }
 
     pub(super) fn OriginalTextLength(&self) -> Option<i32> {
         let length = if IsTextControl(&self.document, self.root) {
             self.ControlOffsets()?.len()
         } else {
-            self.WithDOMRange(|ctx, range| {
-                let (start, end) = RangePositions(range);
-                let mut behavior = TextIteratorBehavior::default();
-                behavior.SetEmitsOriginalText(true);
-                text_iterator::RangeLength(ctx, &start, &end, behavior)
-            })?
+            self.WithDOMRange(|ctx, range| ctx.OriginalTextLength(range))?
         };
         length.try_into().ok()
     }

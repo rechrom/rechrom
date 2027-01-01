@@ -30,6 +30,13 @@ pub enum FrameMutation<'a> {
         changed: &'a mut Option<u64>,
     },
     InvalidateSelection,
+    /// scroll_anchor.cc:933-945. The deletion keeps the original scroller's
+    /// suppression count alive even if a listener replaces the document.
+    SuppressScrollAnchoring {
+        document: dom::Node,
+        node: Option<u64>,
+        scope: &'a mut Option<layout::queries::SuppressScrollAnchorScope>,
+    },
     FocusSnapAreas(&'a [u64]),
     ScrollIntoView {
         node: u64,

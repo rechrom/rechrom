@@ -17,11 +17,10 @@
 //! Document::EnqueueScrollEventForNode), core/editing/editing_style.cc,
 //! core/editing/serializers/styled_markup_serializer.cc.
 use std::{rc::Rc, sync::Arc};
-use super::{AssertNoFrameViewOpen, FrameMutation, ScrollQuery};
+use super::{AssertNoFrameViewOpen, FrameMutation, QueryRequest, ScrollQuery};
 
 use super::frame_view::{FrameView, FrameViewError};
 use super::InteractionFrameId;
-use crate::core::dom::node::InteractionDocument;
 
 /// HTMLFrameOwnerElement::ContentFrame: the frame an owner element hosts.
 pub use super::frame_tree::FrameRef;
@@ -217,18 +216,6 @@ pub trait FrameHost {
     ) -> Result<(), FrameViewError> {
         self.WithFrame(frame, read)
     }
-    /// Element::GetLayoutObject (element.h) for one read: `frame`'s
-    /// LayoutEngine (LocalFrameView's LayoutView) under its Document's lease,
-    /// with the Document it lays out, without assembling the whole
-    /// [`FrameView`] (Page, visual viewport and paint state). Sequential focus
-    /// navigation asks this per candidate element, where Blink dereferences
-    /// one pointer, so it must stay cheap. Shared borrows only; `Busy` when
-    /// the Document or the LayoutEngine is borrowed mutably up the stack.
-    fn WithLayout(
-        &self,
-        frame: InteractionFrameId,
-        read: &mut dyn FnMut(&InteractionDocument, &dyn layout::lifecycle::ILayoutEngine),
-    ) -> Result<(), FrameViewError>;
     /// Deliver a typed output synchronously to the frame owner. No writable
     /// engine or retained callback crosses the frame boundary.
     fn Apply(&self, frame: InteractionFrameId, mutation: FrameMutation<'_>);
@@ -261,8 +248,12 @@ pub struct FrameHostBinding {
 }
 
 impl FrameHostBinding {
-    pub fn Query(&self) -> Option<&dyn super::IFrameQueryProvider> {
-        self.host.QueryProvider()
+    /// The binding supplies the frame for every request. A missing provider
+    /// declines the request without a fallback or a lifecycle update.
+    pub fn Query(&self, request: QueryRequest<'_>) {
+        if let Some(provider) = self.host.QueryProvider() {
+            provider.Query(self.frame, request);
+        }
     }
 
     /// The frame's view for one read.
@@ -285,6 +276,17 @@ impl FrameHostBinding {
     }
     pub fn Apply(&self, mutation: FrameMutation<'_>) {
         self.host.Apply(self.frame, mutation);
+    }
+    /// Only a drop guard leaves the host. Layout and Document borrows end
+    /// before TypingCommand starts the edit (scroll_anchor.cc:933-945).
+    pub fn SuppressScrollAnchoring(
+        &self,
+        document: dom::Node,
+        node: Option<u64>,
+    ) -> Option<impl Drop> {
+        let mut scope = None;
+        self.Apply(FrameMutation::SuppressScrollAnchoring { document, node, scope: &mut scope });
+        scope
     }
     pub fn ApplyLayout(&self, mutation: layout::mutation::LayoutMutation<'_>) {
         self.Apply(FrameMutation::Layout(mutation));
@@ -321,21 +323,6 @@ impl dyn FrameHost + '_ {
         self.WithFrameView(frame, &mut |view| {
             if let Some(read) = read.take() {
                 value = Some(read(view));
-            }
-        })?;
-        value.ok_or(FrameViewError::Detached)
-    }
-    /// [`FrameHost::WithLayout`] returning the closure's value.
-    pub fn ReadLayout<T>(
-        &self,
-        frame: InteractionFrameId,
-        read: impl FnOnce(&InteractionDocument, &dyn layout::lifecycle::ILayoutEngine) -> T,
-    ) -> Result<T, FrameViewError> {
-        let mut read = Some(read);
-        let mut value = None;
-        self.WithLayout(frame, &mut |document, layout| {
-            if let Some(read) = read.take() {
-                value = Some(read(document, layout));
             }
         })?;
         value.ok_or(FrameViewError::Detached)

@@ -5,6 +5,7 @@
 //! ends the update. `FrameLifecycleHost` is the frame view each Document's
 //! `DocumentLifecycle` reaches for Document::UpdateStyleAndLayout*.
 
+use layout::lifecycle::PaintInputScope as _;
 use super::*;
 use super::local_frame::{FrameTree, LocalFrame, LocalFramePaint};
 use dom::document_lifecycle::LifecycleState;
@@ -178,17 +179,14 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &PageState) -> Option<()> {
     // node changed its layout or wheel-handler region since the last walk.
     let resident_hit_test_ready = {
         let layout = main.Layout().borrow();
-        layout
-            .GetLayoutResult()
-            .and_then(|result| PaintFragmentCursor::TryFromHandle(result.Handle()))
-            .is_some_and(|fragments| {
+        layout::lifecycle::WithNativeFragments(&*layout, |fragments| {
                 !fragments
                     .PaintData()
                     .paint
                     .LivePrePaintInvalidation()
                     .is_some_and(|bits| bits.descendant_hit_test_inputs())
                     && state.PaintEngine().borrow().Query().ResidentHitTest(fragments).is_some()
-            })
+        }).unwrap_or(false)
     };
     let lifecycle = main.engines.document.borrow().GetDocument().Lifecycle().GetState();
     // LocalFrameView::UpdateLifecyclePhases walks every non-throttled local
@@ -264,7 +262,7 @@ impl FramePresentation {
         if !state.widget.HasCompositor() { return None }
         let sequence = self.CurrentSequence()?;
         let main = state.MainFrame().CurrentDocument()?;
-        let fragments = main.Layout().borrow().GetLayoutResult()?.Handle().clone();
+        let fragments = main.Layout().borrow().WithPaintInput(|input| input.Handle().clone())?;
         let artifact = state.CurrentPaintArtifact();
         Some(PageFrame {
             sequence,
@@ -744,11 +742,11 @@ impl PageLifecycle<'_> {
                 }
                 let _document_lease = crate::page::LeaseLayoutDocument(&doc.engines.document);
                 let layout = doc.Layout().borrow();
-                let layout_output = layout.GetLayoutResult()
-                    .expect("a committed Paint borrows the resident LayoutView result");
                 let nodes = targets.into_iter().collect::<Vec<_>>();
-                let properties = self.state.PaintEngine().borrow()
-                    .CompositedAnimationPropertyBindings(&layout_output, &nodes);
+                let properties = layout.WithPaintInput(|input| {
+                    self.state.PaintEngine().borrow()
+                        .CompositedAnimationPropertyBindings(input, &nodes)
+                }).expect("a committed Paint borrows the resident LayoutView result");
                 if !properties.is_empty() {
                     bindings.push((doc.clone(), properties));
                 }
@@ -1192,40 +1190,43 @@ impl PageState {
         }
         let main = self.MainFrame().CurrentDocument().expect("the local root paints its Document");
         let layout = main.Layout().borrow();
-        let layout_output = layout.GetLayoutResult().expect("Paint borrows the resident LayoutView result");
         let _svg_resources = layout.Pointer().SVGResourceQueryScope();
         let child_layouts = child_paint.iter().map(|child| child.runtime.Layout().borrow()).collect::<Vec<_>>();
-        let child_outputs = FrameTree::ChildLayoutResults(&child_layouts);
         let child_documents = FrameTree::ChildDocuments(child_paint);
-        let views = FrameTree::PaintInputs(
-            &layout_output,
-            &*layout,
-            child_paint,
-            &child_layouts,
-            &child_outputs,
-            &child_documents,
-        );
-        // Each child LocalFrameView by its owner's DisplayItemClient, which
-        // names the frame of its LayoutShiftTracker's reports.
-        let child_owner_clients: Vec<u64> = views
-            .iter()
-            .map(|view| view.owner.paint.DisplayItemClientId())
-            .collect();
-        // Borrowed after the visual viewport, which may write the Document.
-        let dom = main.engines.document.borrow();
-        let document = records.then(|| dom.GetDocument().CanvasDocumentIdentity());
-        let mut result = self.PaintEngine().borrow_mut().Update(
-            paint::PaintUpdateInput {
-                layout: &layout_output,
-                dom: dom.GetDocument(),
-                frames: Some(views.as_slice()),
-                editing: if records { main.editing.PaintState(dom.GetDocument()) } else { Default::default() },
-                lifecycle: None,
-                document,
-            },
-            until,
-        );
-        drop(dom);
+        let (mut result, child_owner_clients) = layout.WithPaintInput(|layout_output| {
+            layout::lifecycle::WithChildPaintInputs(child_layouts.iter().map(|child| &**child), |child_outputs| {
+                let views = FrameTree::PaintInputs(
+                    layout_output,
+                    &*layout,
+                    child_paint,
+                    &child_layouts,
+                    child_outputs,
+                    &child_documents,
+                );
+                // Each child LocalFrameView by its owner's DisplayItemClient, which
+                // names the frame of its LayoutShiftTracker's reports.
+                let child_owner_clients: Vec<u64> = views
+                    .iter()
+                    .map(|view| view.owner.paint.DisplayItemClientId())
+                    .collect();
+                // Borrowed after the visual viewport, which may write the Document.
+                let dom = main.engines.document.borrow();
+                let document = records.then(|| dom.GetDocument().CanvasDocumentIdentity());
+                let result = self.PaintEngine().borrow_mut().Update(
+                    paint::PaintUpdateInput {
+                        layout: layout_output,
+                        dom: dom.GetDocument(),
+                        frames: Some(views.as_slice()),
+                        editing: if records { main.editing.PaintState(dom.GetDocument()) } else { Default::default() },
+                        lifecycle: None,
+                        document,
+                    },
+                    until,
+                );
+                drop(dom);
+                (result, child_owner_clients)
+            }).expect("prepared child LayoutView inputs")
+        }).expect("Paint requires a published LayoutView");
         // Each LocalFrameView's LayoutShiftTracker::NotifyPrePaintFinished
         // shift of this update's PrePaint walks (ReportShift, or the
         // pointerdown buffer), for that frame's Window, one entry per walk.

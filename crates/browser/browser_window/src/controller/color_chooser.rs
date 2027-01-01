@@ -33,7 +33,7 @@ pub(crate) fn run(
     request: RunColorChooserRequest,
     services: &platform::host::WindowServices,
     reply: TaskRunner<Command>,
-    #[cfg(feature = "cdp")] inspector: &crate::inspection::Inspector,
+    #[cfg(feature = "cdp")] tools: Option<&browser_devtools::DocumentTools>,
 ) {
     let chooser_id = request.chooser_id;
     let complete = reply.register(|page: &mut Page, completion| {
@@ -47,30 +47,13 @@ pub(crate) fn run(
             complete(ColorChooserCompletion { chooser_id, reply: ColorChooserReply::DidEndChooser });
         }
     };
-    // IdentifiersFactory::FrameId: "1" is the main frame, the frame token
-    // names a child frame (as Page.fileChooserOpened reports it).
-    #[cfg(feature = "cdp")]
-    let frame_id = if request.is_main_frame {
-        "1".to_owned()
-    } else {
-        request.frame.to_string()
-    };
     let suggestions: Vec<(u32, String)> = request
         .suggestions
         .iter()
         .map(|suggestion| (suggestion.color, suggestion.label.clone()))
         .collect();
     #[cfg(feature = "cdp")]
-    let devtools_reply = Arc::new(send.clone());
-    #[cfg(feature = "cdp")]
-    if inspector.report_color_chooser_opened(
-        chooser_id,
-        &frame_id,
-        request.input,
-        request.color,
-        &suggestions,
-        devtools_reply,
-    ) {
+    if tools.is_some_and(|tools| tools.color_chooser(&request, &suggestions, Arc::new(send.clone()))) {
         return;
     }
     let completion = platform::host::Reply::new(move |color| send(color, true));

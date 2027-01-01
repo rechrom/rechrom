@@ -400,7 +400,7 @@ impl FrameHost for FrameViewHost {
             frame,
             document: &document,
             dom: &dom_ref,
-            layout: &*layout,
+            layout: (&*layout).into(),
             paint: paint.Query(),
             style: style.Query(),
             hit_test: &doc.hit_test,
@@ -414,19 +414,6 @@ impl FrameHost for FrameViewHost {
         };
         read(&view);
         Ok(())
-    }
-
-    /// The frame Document's LayoutEngine under the Document's lease, without
-    /// the Page and paint state WithFrame assembles (Element::GetLayoutObject
-    /// reads of sequential focus navigation, once per candidate element).
-    fn WithLayout(
-        &self,
-        frame: InteractionFrameId,
-        read: &mut dyn FnMut(&std::rc::Rc<std::cell::RefCell<dom::DOM>>, &dyn layout::lifecycle::ILayoutEngine),
-    ) -> Result<(), FrameViewError> {
-        self.ReadResidentLayout(frame, |doc, layout| {
-            read(&doc.engines.document.Handle(), layout);
-        })
     }
 
     // --- LocalFrame / LocalFrameView / Document owner doors. ---
@@ -652,6 +639,14 @@ impl LocalFrame {
                     layout
                         .SelectionMut()
                         .SetContainsSelectionFocusByIdentity(owner, contains)
+                });
+                return;
+            }
+            M::SuppressScrollAnchoring { document, node, scope } => {
+                // Only the original scroller's suppression counter survives
+                // the call. A later navigation cannot redirect its release.
+                *scope = doc.WithBoundLayout(document, |_, layout| {
+                    layout.Scroll().SuppressScrollAnchoringForNode(node)
                 });
                 return;
             }

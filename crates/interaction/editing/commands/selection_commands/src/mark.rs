@@ -1,13 +1,13 @@
 //! editor_command.cc:382-396,617-641,911-964. The frame retains the
 //! mark across commands. Never hold the editor across script dispatch.
 use super::{
-    visible_selection, Command, EditingPositionContext, EditorCommandError, NativeDOMSelection,
-    SelectionCommandContext, SetSelectionOptions, TextAffinity,
+    Command, EditorCommandError, ISelectionCommandQuery, SelectionCommandContext,
+    SetSelectionOptions,
 };
-use interaction_editing_core::core::editing::position::Position;
 use interaction_editing_core::core::editing::{
     editing_owners::ImeTypingSelection, frame_editing::DeleteEditorSelection,
 };
+use layout::values::{DOMSelection, EditingTextAffinity};
 use std::cmp::Ordering;
 
 impl SelectionCommandContext<'_> {
@@ -51,12 +51,11 @@ impl SelectionCommandContext<'_> {
             return Ok(true);
         }
         let union = self.Geometry(|ctx| {
-            let normalized = |s| {
-                let visible = ctx.VisibleDOMSelection(s);
-                visible_selection::NormalizeSelectionRange(ctx, &visible.anchor, &visible.focus)
-            };
-            let (a, f) = UnionEphemeralRanges(ctx, normalized(selection)?, normalized(mark)?)?;
-            NativeDOMSelection(&a, &f, TextAffinity::Downstream)
+            UnionEphemeralRanges(
+                ctx,
+                ctx.NormalizedRange(selection, None)?,
+                ctx.NormalizedRange(mark, None)?,
+            )
         })?;
         if let Some(union) = union {
             frame.SetSelection(
@@ -79,20 +78,23 @@ impl SelectionCommandContext<'_> {
 }
 
 fn UnionEphemeralRanges(
-    ctx: &EditingPositionContext<'_>,
-    a: (Position<u64>, Position<u64>),
-    b: (Position<u64>, Position<u64>),
-) -> Option<(Position<u64>, Position<u64>)> {
-    // Retain the source endpoint comparisons, including its <= end choice.
-    let start = if ctx.ComparePositions(&a.0, &b.0)? != Ordering::Greater {
-        a.0
-    } else {
-        b.0
+    ctx: &dyn ISelectionCommandQuery,
+    a: DOMSelection,
+    b: DOMSelection,
+) -> Option<DOMSelection> {
+    // editor_command.cc:382-396. Retain the source <= end choice too.
+    let earlier = |left, right| {
+        Some(
+            if ctx.CompareDOMPositions(left, right)? != Ordering::Greater {
+                left
+            } else {
+                right
+            },
+        )
     };
-    let end = if ctx.ComparePositions(&a.1, &b.1)? != Ordering::Greater {
-        a.1
-    } else {
-        b.1
-    };
-    Some((start, end))
+    Some(DOMSelection {
+        anchor: earlier(a.anchor, b.anchor)?,
+        focus: earlier(a.focus, b.focus)?,
+        affinity: EditingTextAffinity::Downstream,
+    })
 }

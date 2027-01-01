@@ -8,8 +8,8 @@
 //! The caret, drag caret and selection paint state are the frame's
 //! `LayoutEditingState` (only Interaction writes it; Paint reads it).
 //! After Document::UpdateStyleAndLayout the frame query provider answers
-//! insertion and drag caret geometry. Selection paint still borrows the
-//! live fragment cursor. Changed nodes go to Layout's selection-paint
+//! insertion and drag caret geometry and lends selection paint the logical
+//! text order. Changed nodes go to Layout's selection-paint
 //! invalidation through FrameHost, and the frame asks
 //! LocalFrameView::ScheduleAnimation for the paint.
 //!
@@ -156,18 +156,10 @@ impl ICaretEngine for CaretEngine {
             // after the frame's last paint: the fragments then have no
             // committed paint input and the walk waits for the next
             // lifecycle.
-            let affected = binding
-                .ReadView(|view| {
-                    if !std::rc::Rc::ptr_eq(view.document, document) {
-                        return Vec::new();
-                    }
-                    let retained = view.LayoutResult();
-                    let fragments = retained.as_ref().and_then(|retained| {
-                        layout::result::PaintFragmentCursor::TryFromHandle(retained.Handle())
-                    });
-
+            let affected = selection.Host()
+                .WithSelectionText(|text| {
                     self.paint.InvalidationNodes(SelectionPaintChange {
-                        fragments,
+                        text,
                         previous_selection: last.document_selection,
                         current_selection,
                         previous_caret_node: previous_node,

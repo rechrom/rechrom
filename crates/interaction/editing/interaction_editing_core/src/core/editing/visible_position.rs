@@ -2,13 +2,13 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: core/editing/visible_units.cc:98-229;
 // core/editing/visible_position.cc:70-158.
+use super::position::{Position, PositionWithAffinity, TextAffinity};
 use crate::core::editing::editing_position_context::EditingPositionContext;
 #[allow(unused_imports)]
 use crate::core::editing::{
     position::{PositionDOM as _, PositionTree as _},
     position_conversion::PositionTreeScope as _,
 };
-use super::position::{Position, PositionWithAffinity, TextAffinity};
 use std::cmp::Ordering;
 
 // These queries borrow resident LayoutNG caret/line/offset-mapping owners.
@@ -29,11 +29,7 @@ fn CanonicalizeCandidate(
         candidate
     }
 }
-fn InSameBlock(
-    context: &EditingPositionContext<'_>,
-    original: Option<&u64>,
-    new: &u64,
-) -> bool {
+fn InSameBlock(context: &EditingPositionContext<'_>, original: Option<&u64>, new: &u64) -> bool {
     let Some(original) = original else {
         return false;
     };
@@ -114,50 +110,24 @@ pub fn CanonicalPositionOf(
         next
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct VisiblePosition<N> {
-    position: PositionWithAffinity<N>,
-}
-impl<N> Default for VisiblePosition<N> {
-    fn default() -> Self {
-        Self {
-            position: PositionWithAffinity::default(),
-        }
-    }
-}
-impl VisiblePosition<u64> {
-    pub fn IsNull(&self) -> bool {
-        self.position.position.IsNull()
-    }
-    pub fn DeepEquivalent(&self) -> &Position<u64> {
-        &self.position.position
-    }
-    pub(crate) fn IntoDeepEquivalent(self) -> Position<u64> {
-        self.position.position
-    }
-    pub fn ToPositionWithAffinity(&self) -> &PositionWithAffinity<u64> {
-        &self.position
-    }
-    pub fn CreateDownstream(
-        context: &EditingPositionContext<'_>,
-        position: PositionWithAffinity<u64>,
-    ) -> Self {
+pub use interaction_query::movement::{IVisiblePositionQuery, VisiblePosition};
+impl EditingPositionContext<'_> {
+    fn VisibleDownstream(&self, position: PositionWithAffinity<u64>) -> VisiblePosition<u64> {
+        let context = self;
         debug_assert_eq!(position.affinity, TextAffinity::Downstream);
         if position.position.IsNull() {
-            return Self::default();
+            return VisiblePosition::default();
         }
         let deep = CanonicalPositionOf(context, &position.position);
         if deep.IsNull() {
-            return Self::default();
+            return VisiblePosition::default();
         }
         let downstream = PositionWithAffinity {
             position: deep.clone(),
             affinity: TextAffinity::Downstream,
         };
         if position == downstream {
-            return Self {
-                position: downstream,
-            };
+            return VisiblePosition::FromCanonical(downstream);
         }
         let different_lines_same_context =
             |first: &PositionWithAffinity<u64>, second: &PositionWithAffinity<u64>| {
@@ -182,26 +152,25 @@ impl VisiblePosition<u64> {
         {
             let start = context.StartOfLine(&position);
             if !start.position.IsNull() {
-                return Self { position: start };
+                return VisiblePosition::FromCanonical(start);
             }
         }
-        return Self {
-            position: downstream,
-        };
+        return VisiblePosition::FromCanonical(downstream);
     }
-    pub fn Create(
-        context: &EditingPositionContext<'_>,
-        position: PositionWithAffinity<u64>,
-    ) -> Self {
+}
+
+impl IVisiblePositionQuery for EditingPositionContext<'_> {
+    fn VisiblePosition(&self, position: PositionWithAffinity<u64>) -> VisiblePosition<u64> {
+        let context = self;
         if position.affinity == TextAffinity::Downstream {
-            return Self::CreateDownstream(context, position);
+            return self.VisibleDownstream(position);
         }
         if position.position.IsNull() {
-            return Self::default();
+            return VisiblePosition::default();
         }
         let deep = CanonicalPositionOf(context, &position.position);
         if deep.IsNull() {
-            return Self::default();
+            return VisiblePosition::default();
         }
         let downstream = PositionWithAffinity {
             position: deep.clone(),
@@ -216,20 +185,18 @@ impl VisiblePosition<u64> {
                 .InlineFormattingContext(&upstream.position)
                 .is_some()
         {
-            return Self {
-                position: if context.CaretBoundsEqual(&downstream, &upstream) {
+            return VisiblePosition::FromCanonical(
+                if context.CaretBoundsEqual(&downstream, &upstream) {
                     downstream
                 } else {
                     upstream
                 },
-            };
+            );
         }
-        Self {
-            position: if context.InSameLine(&downstream, &upstream) {
-                downstream
-            } else {
-                upstream
-            },
-        }
+        VisiblePosition::FromCanonical(if context.InSameLine(&downstream, &upstream) {
+            downstream
+        } else {
+            upstream
+        })
     }
 }

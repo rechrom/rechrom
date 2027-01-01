@@ -12,12 +12,7 @@ use super::{
     position_iterator::PositionIterator,
 };
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum EditingBoundaryCrossingRule {
-    CannotCross,
-    CanCross,
-    CanSkipOver,
-}
+pub use super::position::EditingBoundaryCrossingRule;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum SnapToClient {
     Editing,

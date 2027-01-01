@@ -76,12 +76,7 @@ pub enum SelectionAlignment {
     TopAlways,
     EdgeIfNeeded,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RevealExtentOption {
-    #[default]
-    kDoNotRevealExtent,
-    kRevealExtent,
-}
+pub use interaction_hit_testing::frame::RevealExtentOption;
 
 #[derive(Clone, Copy, Default)]
 pub struct FrameSelectionFeatures {

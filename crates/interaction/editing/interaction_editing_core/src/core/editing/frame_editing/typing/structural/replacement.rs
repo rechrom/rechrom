@@ -20,7 +20,7 @@ impl StructuralCommand<'_> {
             .map_err(|_| EditingAborted)
     }
     pub(crate) fn LayoutCanHaveChildren(&self, node: u64) -> bool {
-        self.dom.WithPositions(|ctx| ctx.LayoutCanHaveChildren(node)).unwrap_or(false)
+        self.dom.WithPositions(|ctx| ctx.Replacement().LayoutCanHaveChildren(node)).unwrap_or(false)
     }
     pub fn InNoQuirksMode(&self) -> bool {
         self.dom
@@ -74,7 +74,7 @@ impl StructuralCommand<'_> {
         self.composite.EndingSelection().0.anchor.node_id
     }
     pub fn SetEndingReplacementSelection(&self, start: &Position<u64>, end: &Position<u64>) {
-        let (Some(start), Some(end)) = (CommandDOM::Native(start), CommandDOM::Native(end)) else {
+        let (Some(start), Some(end)) = (start.ToEditingPosition(), end.ToEditingPosition()) else {
             return;
         };
         let selection = ImeTypingSelection(DOMSelection {
@@ -196,7 +196,7 @@ impl FragmentPreparationContext<'_, '_, '_> {
             .map_err(|_| EditingAborted)
     }
     pub fn TestRenderingText(&self, holder: u64) -> EditResult<Vec<u16>> {
-        self.ctx.dom.WithPositions(|ctx| ctx.TestRenderingText(holder))
+        self.ctx.dom.WithPositions(|ctx| ctx.Replacement().TestRenderingText(holder))
             .flatten().ok_or(EditingAborted)
     }
 }
@@ -256,7 +256,7 @@ impl StructuralCommand<'_> {
     }
     pub fn RawLineBreakExists(&self, p: &Position<u64>) -> bool {
         !p.IsNull() && self.dom.WithPositions(|ctx| {
-            crate::core::editing::visible_units_commands::LineBreakExistsAtPosition(ctx, p)
+            ctx.StructuralPositions().LineBreakExistsAtPosition(p)
         }).unwrap_or(false)
     }
     pub(crate) fn TabSpanCheckSibling(&self) -> bool {
@@ -288,7 +288,7 @@ impl StructuralCommand<'_> {
         if p.IsNull() {
             return 0;
         }
-        self.dom.WithPositions(|ctx| ctx.CharacterCodePointAtVisibleBoundary(p, before))
+        self.dom.WithPositions(|ctx| ctx.Replacement().CharacterCodePointAtVisibleBoundary(p, before))
             .unwrap_or(0)
     }
     pub fn SmartReplaceUsesMacCharacterSets(&self) -> bool {
@@ -318,12 +318,12 @@ impl StructuralCommand<'_> {
             .unwrap_or(false)
     }
     pub fn NodeHasVisibleLayoutText(&self, node: u64) -> bool {
-        self.dom.WithPositions(|ctx| ctx.NodeHasVisibleLayoutText(node)).unwrap_or(false)
+        self.dom.WithPositions(|ctx| ctx.Replacement().NodeHasVisibleLayoutText(node)).unwrap_or(false)
     }
 }
 impl StructuralCommand<'_> {
     pub fn ListItemNumber(&self, node: u64) -> Option<i32> {
-        self.dom.WithPositions(|ctx| ctx.ListItemNumber(node))?
+        self.dom.WithPositions(|ctx| ctx.Replacement().ListItemNumber(node))?
     }
     pub fn SetListStart(&self, node: u64, number: i32) -> EditResult {
         self.Apply(Rc::new(SetNodeAttributeCommand::new(
@@ -344,19 +344,13 @@ impl StructuralCommand<'_> {
         node: u64,
     ) -> crate::core::editing::commands::paragraph_break::BlockPlaceholderFacts
     {
-        self.dom.WithPositions(|ctx| ctx.BlockPlaceholderFacts(node)).unwrap_or_default()
+        self.dom.WithPositions(|ctx| ctx.Replacement().BlockPlaceholderFacts(node)).unwrap_or_default()
     }
     pub fn MoveByGrapheme(&self, p: &Position<u64>, forward: bool) -> Position<u64> {
-        use crate::core::editing::position_iterator::{NextGraphemePosition, PreviousGraphemePosition};
         if p.IsNull() {
             return Position::default();
         }
-        self.dom.WithPositions(|ctx| {
-            if forward {
-                NextGraphemePosition(ctx, p)
-            } else {
-                PreviousGraphemePosition(ctx, p)
-            }
-        }).unwrap_or_default()
+        self.dom.WithPositions(|ctx| ctx.Replacement().MoveByGrapheme(p, forward))
+            .unwrap_or_default()
     }
 }

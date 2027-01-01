@@ -185,6 +185,34 @@ impl<'v> FrameViewProof<'v> {
     }
 }
 
+/// Frame consumers can query or iterate. The native adapter alone opens
+/// the cursor needed by the layer and fragment traversals.
+pub struct FrameLayout<'v>(pub(super) &'v dyn ::layout::lifecycle::ILayoutEngine);
+
+impl<'v> From<&'v dyn ::layout::lifecycle::ILayoutEngine> for FrameLayout<'v> {
+    fn from(engine: &'v dyn ::layout::lifecycle::ILayoutEngine) -> Self {
+        Self(engine)
+    }
+}
+
+impl<'v> FrameLayout<'v> {
+    pub fn Query(&self) -> ::layout::queries::LayoutQuery<'v> {
+        self.0.Query()
+    }
+    pub fn Pointer(&self) -> &'v dyn ::layout::queries::pointer::PointerQueries {
+        self.0.Pointer()
+    }
+    pub fn Scroll(&self) -> ::layout::queries::ScrollView<'v> {
+        self.0.Scroll()
+    }
+    pub fn EventRegistry(&self) -> &'v dyn ::layout::queries::event_registry::EventRegistryQueries {
+        self.0.EventRegistry()
+    }
+    pub fn Fragments(&self) -> Option<::layout::result::FragmentTree<'_>> {
+        self.0.Fragments()
+    }
+}
+
 /// One frame's borrowed, read-only view. Built by the embedder
 /// (`FrameHost::WithFrameView`, `FrameHost::WithFrame`) for one query;
 /// reachable only inside that closure.
@@ -197,9 +225,9 @@ pub struct FrameView<'v> {
     /// The same Document, borrowed shared for the view's lifetime.
     pub dom: &'v ::dom::DOM,
     /// LocalFrameView's LayoutView and resident LayoutObjects
-    /// (`Query()`, `Pointer()`, `EventRegistry()`, `GetLayoutResult()`).
+    /// (`Query()`, `Pointer()`, `EventRegistry()`, `Fragments()`).
     /// Mutation goes through `FrameMutation::Layout`, never through this.
-    pub layout: &'v dyn ::layout::lifecycle::ILayoutEngine,
+    pub layout: FrameLayout<'v>,
     /// The Page's PaintLayers and committed FragmentData (one PaintEngine for
     /// every frame of the local root).
     pub paint: ::paint::queries::PaintQuery<'v>,
@@ -275,11 +303,6 @@ impl<'v> FrameView<'v> {
     /// behind it, when layout is clean.
     pub fn LayoutOutput(&self) -> Option<::layout::result::LayoutOutput<'v>> {
         self.layout.Query().Output()
-    }
-    /// The borrowed resident root fragment (boundary 4's output), for the
-    /// fragment cursor hit testing walks.
-    pub fn LayoutResult(&self) -> Option<::layout::result::LayoutPaintOutput<'v>> {
-        self.layout.GetLayoutResult()
     }
     /// LocalFrame::DevicePixelRatio (Layout's FrameEnvironment).
     pub fn DeviceScaleFactor(&self) -> f32 {

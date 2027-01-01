@@ -15,7 +15,8 @@ pub use executor::{Executor, Task as ExecutorTask};
 use memory_allocator::MemoryAllocator;
 pub use scheduler::{CompositorThread, MainThreadPolicy, PageThreadScheduler};
 use sequence::TaskQueue;
-pub use sequence::{Next, OwnerTask, TaskRunner};
+pub use event_loop::OwnerTask;
+pub use sequence::{Next, TaskRunner};
 
 use std::{io, sync::Arc};
 

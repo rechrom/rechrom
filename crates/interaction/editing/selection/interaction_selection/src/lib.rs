@@ -42,7 +42,8 @@ pub use selection_modifier::{
     ILineNavigationEngine, LineNavigationEngine, PositionWithAffinity,
     IWordNavigationEngine, WordNavigation, WordNavigationEngine,
     ISentenceNavigationEngine, SentenceNavigation, SentenceNavigationEngine,
-    EditingPositionContext, ISelectionModifierEngine, SelectionModifierEngine,
+    IEditingBoundaryQuery, ILineNavigationQuery, ISelectionMovementQuery, ISentenceNavigationQuery, ITextNavigationQuery, IWordNavigationQuery,
+    ISelectionModifierEngine, SelectionModifierEngine,
     SelectionMove, SelectionMovement, SelectionModifyAlteration, SelectionModifyDirection,
     SelectionModifyVerticalDirection, TextGranularity,
 };

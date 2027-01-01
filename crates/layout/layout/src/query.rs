@@ -22,7 +22,8 @@ use layout_base::engine::scroll::scroll_source::NativeCompositorScrollArea;
 use layout_base::engine::scroll::wheel_scrollable_traversal::NativeWheelScrollableAreaTraversal;
 use layout_base::internal::layout_input::{PaintImage, Size, ViewportGeometry};
 use layout_base::layout_engine::{
-    ContainerQuerySizeSnapshot, LayoutNode, LayoutOutput, NativeIntersectionRoot,
+    ContainerQuerySizeSnapshot, LayoutFocusNavigationFacts, LayoutNode, LayoutOutput,
+    NativeIntersectionRoot,
 };
 use paint_input_types::paint_resources::CanvasPaintResource;
 
@@ -30,6 +31,23 @@ use crate::LayoutEngine;
 
 /// Borrowed read view over the live Layout engine (`LayoutEngine::Query`).
 pub type LayoutQuery<'a> = &'a dyn LayoutQueries;
+
+/// Node queries work before publication. A fragment read requires the
+/// publication that issued its ID. Batch readers use FragmentTree::Query.
+pub enum LayoutQueryRequest<'a> {
+    Fragment {
+        id: crate::result::FragmentId<'a>,
+        read: &'a mut dyn FnMut(crate::result::FragmentFacts<'_>),
+    },
+    Focus {
+        node: u64,
+        result: &'a mut Option<LayoutFocusNavigationFacts>,
+    },
+    ReadingFlowNodes {
+        node: u64,
+        result: &'a mut Vec<u64>,
+    },
+}
 
 // Kept: embedders implement this query surface for their own resident state.
 pub trait LayoutQueries {
@@ -61,6 +79,8 @@ pub trait LayoutQueries {
 
     /// Node::GetLayoutObject on the live tree, whether or not layout is clean.
     fn CurrentLayoutNode(&self, id: u64) -> Option<LayoutNode<'_>>;
+
+    fn Query(&self, request: LayoutQueryRequest<'_>);
 
     /// Node::InvalidateIfHasEffectiveAppearance's admission
     /// (node.cc:2605-2614) on the live LayoutObject's style.
@@ -142,6 +162,27 @@ impl LayoutEngine {
 }
 
 impl LayoutQueries for LayoutEngine {
+    /// FocusController reads the prepared layout (focus_controller.cc:369-928).
+    fn Query(&self, request: LayoutQueryRequest<'_>) {
+        match request {
+            LayoutQueryRequest::Fragment { id, read } => {
+                if let Some(tree) = self.Fragments() {
+                    if let Some(facts) = tree.Query(id) {
+                        read(facts);
+                    }
+                }
+            }
+            LayoutQueryRequest::Focus { node, result } => {
+                *result = self.Output().and_then(|output| output.Node(node))
+                    .map(|node| node.FocusNavigationFacts());
+            }
+            LayoutQueryRequest::ReadingFlowNodes { node, result } => {
+                *result = self.Output().and_then(|output| output.Node(node))
+                    .map_or_else(Vec::new, |node| node.ReadingFlowNodes());
+            }
+        }
+    }
+
     #[inline]
     fn Output(&self) -> Option<LayoutOutput<'_>> {
         self.engine.Output()

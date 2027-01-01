@@ -348,7 +348,7 @@ impl Tab<Handle> {
                 // before a subsequent navigation can resume.
                 let token = self.contents.retarget_preparation(generation);
                 if let Some(page) = self.primary_page() {
-                    page.send(Command::SessionHistoryState(commit.entry));
+                    page.acknowledge_history(commit.entry);
                     if let Some(token) = token {
                         page.send(Command::PrepareNavigation { token });
                     }
@@ -360,7 +360,7 @@ impl Tab<Handle> {
                     return Update::None;
                 };
                 if let Some(page) = self.primary_page() {
-                    page.send(Command::SessionHistoryState(commit.entry));
+                    page.acknowledge_history(commit.entry);
                 }
                 commit.location_changed
             }

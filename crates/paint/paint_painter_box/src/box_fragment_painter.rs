@@ -7251,9 +7251,7 @@ mod background_attachment_tests {
             EffectiveBackgroundAttachment(crate::paint_object::PaintObject::Fixture(&node), &fixed),
             BackgroundAttachment::kScroll
         );
-        node.fragment
-            .as_mut()
-            .unwrap()
+        node.FixtureFragmentMut()
             .paint
             .page_document_background_geometry
             .as_mut()
@@ -7367,15 +7365,13 @@ mod background_attachment_tests {
             }
         );
 
-        node.fragment
-            .as_mut()
-            .unwrap()
+        node.FixtureFragmentMut()
             .paint
             .page_container_background_geometry
             .as_mut()
             .unwrap()
             .positioning_size = Size::default();
-        node.fragment.as_mut().unwrap().resources = Some(Arc::new(PaintResources::default()));
+        node.FixtureFragmentMut().resources = Some(Arc::new(PaintResources::default()));
         let mut fallback_recording = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut fallback_recording));
@@ -8418,12 +8414,10 @@ mod background_attachment_tests {
                 .is_none()
         }));
 
-        node.fragment
-            .as_mut()
-            .unwrap()
+        node.FixtureFragmentMut()
             .paint
             .effective_allowed_touch_action = foundation::TouchAction::kPanX;
-        node.fragment.as_mut().unwrap().paint.region_capture_crop_id = Some([17, 19]);
+        node.FixtureFragmentMut().paint.region_capture_crop_id = Some([17, 19]);
         let mut special = PaintRecording::default();
         {
             let context = RefCell::new(PaintContext::new(&mut special));
@@ -8466,7 +8460,7 @@ mod background_attachment_tests {
             .expect("LayoutView region-capture metadata");
         assert_eq!(capture.as_slice(), &[([17, 19], expected)]);
 
-        let fragment = node.fragment.as_mut().unwrap();
+        let fragment = node.FixtureFragmentMut();
         fragment.paint.effective_allowed_touch_action = foundation::TouchAction::kAuto;
         fragment.paint.scroll_size = Size {
             width: 300.0,

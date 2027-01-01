@@ -695,6 +695,13 @@ impl FocusNavigationTree {
             document.Node(index).Type() == DOMNodeType::kElement
         }) == Some(true)
     }
+    pub fn IsPseudoElement(&self, node: Node) -> bool {
+        self.Read(node, |document, index| document.PseudoElementFacts(index).is_some())
+            == Some(true)
+    }
+    pub fn ReadingOrder(&self, items: &mut [interaction_hit_testing::frame::ReadingFlowItem]) {
+        self.layout.ReadingOrder(items);
+    }
     /// IsA<HTMLSlotElement>(node).
     pub fn IsHTMLSlotElement(&self, node: Node) -> bool {
         self.Read(node, |document, index| document.Node(index).IsHTMLElement("slot"))
@@ -756,7 +763,6 @@ impl FocusNavigationTree {
             let value = document.Node(index);
             let style = document.ResolvedStyleFor(index);
             FocusNavigationFacts {
-                is_element: value.Type() == DOMNodeType::kElement,
                 is_dialog: value.IsHTMLElement("dialog"),
                 is_autofocusable: matches!(
                     value.Namespace(),
@@ -771,9 +777,6 @@ impl FocusNavigationTree {
                 integral_tab_index: element.and_then(|facts| facts.integral_tab_index),
                 has_display_contents_style: style.is_some_and(|style| style.own_display_contents),
                 is_iframe: value.IsHTMLElement("iframe"),
-                reading_order: style
-                    .and_then(|style| style.ComputedStyle())
-                    .map_or(0, |style| style.ReadingOrder()),
                 is_reading_flow_container: layout
                     .is_some_and(|facts| facts.is_reading_flow_container),
                 is_scroll_marker_scope: element.is_some_and(|facts| facts.is_scroll_marker_scope),
@@ -783,7 +786,6 @@ impl FocusNavigationTree {
                     || value.IsHTMLElement("embed")
                     || value.IsHTMLElement("fencedframe"),
                 is_plugin: element.is_some_and(|facts| facts.is_plugin),
-                is_pseudo: document.PseudoElementFacts(index).is_some(),
                 has_layout_box: layout.is_some_and(|facts| facts.is_box),
             }
         })

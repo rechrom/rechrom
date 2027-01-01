@@ -4,15 +4,17 @@
 //! `interaction_hit_testing::frame` so every unit can name it) and three
 //! outward clients, after Blink's ChromeClient (chrome_client.h),
 //! LocalFrameClient (local_frame_client.h) and FrameScheduler
-//! (frame_scheduler.h). Everything Interaction can compute from a view is
-//! computed here, not asked for. The deprecated ChromeClient and
+//! (frame_scheduler.h). FrameHost also lends the read-only frame and
+//! focus and selection query interfaces defined by interaction_query.
+//! The deprecated ChromeClient and
 //! FrameScheduler below stay until the units move onto the layer-1 doors.
 #![allow(non_snake_case)]
 
 use std::{io, rc::Rc, time::Duration};
 
 pub use interaction_hit_testing::frame::{
-    CaretQuery, IFrameQueryProvider,
+    CaretQuery, FocusNavigationNode, FocusQuery, HitPositionSource, IFrameQueryProvider, ISelectionTextQuery,
+    QueryRequest, ReadingFlowItem, SelectionQuery,
     AssertNoFrameViewOpen, DragImageRequest, DragImageResult, EditingStyleAnswer,
     EditingStyleQuery, FrameHost, FrameMutation, ScrollIntoView, ScrollQuery, FrameRef, FrameTaskHandle, FrameTaskType,
     FrameTreeChildFrames, FrameView, FrameViewError, FrameViewLifecycle,

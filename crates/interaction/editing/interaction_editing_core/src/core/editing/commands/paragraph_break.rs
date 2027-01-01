@@ -27,12 +27,7 @@ pub enum ParagraphExit {
     ListItem,
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct BlockPlaceholderFacts {
-    pub block_flow: bool,
-    pub height_zero: bool,
-    pub empty_list_item: bool,
-}
+pub use interaction_query::structural::BlockPlaceholderFacts;
 
 // Kept: one installed editor child owns structural breaks for typing,
 // deletion and paste. All mutations belong to the caller's composite edit.

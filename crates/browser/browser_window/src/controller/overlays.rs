@@ -1,13 +1,13 @@
 //! Content-owned form UI. These widgets also work in windows without a browser Page.
 use browser_ui::{SelectPopupLayout, EMBEDDED_VIEWS};
 use super::{
-    page::{Command, Handle, Host, Patch},
+    page::{Handle, Host, Patch},
     routing::{InputSurfaceRouting, SurfaceRoute},
     tabs::Tabs,
     viewport::{Viewport, WindowGeometry},
 };
 use window_compositor::Document;
-use browser::page::{ValidationMessageRect, ValidationMessageUpdate};
+use browser::page::{PageHostInput, ValidationMessageRect, ValidationMessageUpdate};
 use interaction::{
     embedder::popup::{PopupMenuClose, PopupMenuItemType, PopupMenuRequest},
     input_events::{KeyEvent, Offset},
@@ -208,11 +208,7 @@ pub(super) struct SelectClient {
 impl SelectClient {
     pub fn notify(self, tabs: &Tabs<Handle>, close: PopupMenuClose) {
         if let Some(page) = tabs.primary_page(self.owner) {
-            page.send(Command::PopupMenuDidClose {
-                document: self.document,
-                select: self.select,
-                close,
-            });
+            page.apply(move || PageHostInput::PopupMenuDidClose(self.document, self.select, close));
         }
     }
 }

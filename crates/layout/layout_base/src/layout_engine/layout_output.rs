@@ -121,6 +121,8 @@ pub use editing_inner_text::InnerTextLayoutFacts;
 #[cfg(feature = "translation_in_progress")]
 mod editing_visible_bounds;
 
+mod paint_fragment_view;
+pub use paint_fragment_view::{FragmentChildren as PaintFragmentChildren, FragmentWalk, PaintFragmentView};
 mod geometry;
 pub use geometry::LayoutGeometry;
 
@@ -543,7 +545,7 @@ impl LayoutPaintState {
         let publication = self.publication.get();
         self.VisitObjectPaintSidecars(object, &mut |sidecar| {
             if sidecar.Binding().publication == publication {
-                visit(unsafe { &mut *sidecar.Data() });
+                unsafe { FragmentPaintAccess(sidecar).Edit(&mut *visit) };
             }
         })
     }
@@ -562,7 +564,7 @@ impl LayoutPaintState {
         visit: &mut dyn FnMut(&mut FragmentPaintData),
     ) -> bool {
         self.VisitObjectPaintSidecars(object, &mut |sidecar| {
-            visit(unsafe { &mut *sidecar.Data() })
+            unsafe { FragmentPaintAccess(sidecar).Edit(&mut *visit) }
         })
     }
 
@@ -959,6 +961,146 @@ fn PhysicalDisplayItemFragment(
         fragments.Advance();
     }
     inherited
+}
+
+/// Opaque, publication-scoped identity of a physical or inline occurrence.
+/// The borrowed slot provides O(1) addressing without a parallel index.
+/// No public constructor, pointer conversion, layout object or lease.
+#[derive(Clone, Copy)]
+pub struct FragmentId<'a> {
+    publication: u64,
+    owner: PaintFragmentOwner,
+    slot: &'a FragmentPaintSidecar,
+}
+
+impl PartialEq for FragmentId<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.publication == other.publication && self.owner == other.owner
+    }
+}
+impl Eq for FragmentId<'_> {}
+impl std::hash::Hash for FragmentId<'_> {
+    fn hash<H: std::hash::Hasher>(&self, hasher: &mut H) {
+        std::hash::Hash::hash(&self.publication, hasher);
+        std::hash::Hash::hash(&self.owner, hasher);
+    }
+}
+
+/// One checked read. Only scalar accessors cross the boundary. The slot
+/// has already been resolved, so further fields need no tree or hash lookup.
+#[derive(Clone, Copy)]
+pub struct FragmentFacts<'a>(&'a FragmentPaintSidecar);
+
+impl FragmentFacts<'_> {
+    #[inline]
+    fn data(&self) -> &FragmentPaintData {
+        unsafe { &*self.0.Data() }
+    }
+
+    #[inline]
+    pub fn NodeId(self) -> u64 { self.data().ViewNodeId() }
+
+    #[inline]
+    pub fn Kind(self) -> crate::fragment_tree::FragmentKind { self.data().ViewKind() }
+
+    #[inline]
+    pub fn LogicalTreeOrder(self) -> u64 { self.data().paint.LogicalTreeOrder() }
+
+    #[inline]
+    pub fn Size(self) -> foundation::LayoutSize { self.data().ViewSize() }
+
+    #[inline]
+    pub fn Identity(self) -> (u64, u64, u64, u32) { self.data().PaintIdentity() }
+
+    #[inline]
+    pub fn IsSVGHiddenContainer(self) -> bool { self.data().paint.IsSVGHiddenContainer() }
+}
+
+/// Resolve the type-erased publication once per tree borrow, outside the loop.
+pub struct FragmentQueries<'a>(&'a LayoutPaintState);
+
+impl<'a> FragmentQueries<'a> {
+    pub fn new(input: &crate::layout_engine::LayoutPaintOutput<'a>) -> Option<Self> {
+        input.Handle().PaintState::<LayoutPaintState>().map(Self)
+    }
+
+    #[inline]
+    pub fn Query<'q>(&'q self, id: FragmentId<'q>) -> Option<FragmentFacts<'q>> {
+        self.0.CheckFragment(id).map(FragmentFacts)
+    }
+}
+
+impl LayoutPaintState {
+    /// Reject stale publications (even when a sidecar was reused), foreign
+    /// documents and slots rebound to a different physical or inline owner.
+    #[inline]
+    fn CheckFragment<'a>(&self, id: FragmentId<'a>) -> Option<&'a FragmentPaintSidecar> {
+        if self.superseded.get()
+            || self.publication.get() != id.publication
+            || id.slot.Binding().publication != id.publication
+            || id.slot.ResidentOwner() != id.owner.ResidentOwner()
+        {
+            return None;
+        }
+        Some(id.slot)
+    }
+
+    #[inline]
+    unsafe fn WriteFragmentPaintData<T>(
+        &self,
+        id: FragmentId<'_>,
+        edit: impl FnOnce(&mut FragmentPaintData) -> T,
+    ) -> Option<T> {
+        let slot = self.CheckFragment(id)?;
+        Some(unsafe { FragmentPaintAccess(slot).Edit(edit) })
+    }
+}
+
+impl crate::layout_engine::LayoutPaintOutput<'_> {
+    /// Apply an edit to a previously identified occurrence without walking.
+    ///
+    /// # Safety
+    /// The caller must be the single writer with no active payload aliases.
+    pub unsafe fn WriteFragmentPaintData<T>(
+        &self,
+        id: FragmentId<'_>,
+        edit: impl FnOnce(&mut FragmentPaintData) -> T,
+    ) -> Option<T> {
+        let state = self.Handle().PaintState::<LayoutPaintState>()?;
+        unsafe { state.WriteFragmentPaintData(id, edit) }
+    }
+}
+
+/// A resolved FragmentData occurrence (pre_paint_tree_walk.cc:418-436).
+/// Reuse the slot during a visit without exporting a mutable pointer.
+#[derive(Clone, Copy)]
+pub struct FragmentPaintAccess<'a>(&'a FragmentPaintSidecar);
+
+impl<'a> FragmentPaintAccess<'a> {
+    pub fn PaintData(self) -> &'a FragmentPaintData {
+        unsafe { &*self.0.Data() }
+    }
+
+    pub fn PrePaintSlot(self) -> &'a PrePaintSlot {
+        self.0.PrePaint()
+    }
+
+    /// # Safety
+    /// The caller is the document sequence's sole writer. No other reference
+    /// to this occurrence's payload may be used during the edit.
+    #[inline]
+    unsafe fn Edit<T>(self, edit: impl FnOnce(&mut FragmentPaintData) -> T) -> T {
+        edit(unsafe { &mut *self.0.Data() })
+    }
+
+    #[inline]
+    pub fn Id(self, cursor: PaintFragmentCursor<'a>) -> FragmentId<'a> {
+        FragmentId {
+            publication: cursor.state.expect("committed fragment").publication.get(),
+            owner: cursor.source.PaintOwner(),
+            slot: self.0,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1895,9 +2037,30 @@ impl<'a> PaintFragmentCursor<'a> {
     /// The fragment's resident Paint sidecar, bound and brought up to date
     /// for the current publication on first access; it lives on the owner's
     /// FragmentData (LayoutPaintState::ResolveSidecar).
-    pub unsafe fn PaintDataMut(self) -> &'a mut FragmentPaintData {
+    #[inline]
+    pub fn ResolvePaintData(self) -> FragmentPaintAccess<'a> {
         let state = self.state.expect("paint cursor has no result state");
-        unsafe { &mut *state.Slot(self.source.PaintOwner(), self.display_item_fragment) }
+        let sidecar = state.SlotSidecar(self.source.PaintOwner(), self.display_item_fragment);
+        FragmentPaintAccess(unsafe { &*sidecar })
+    }
+
+    #[inline]
+    pub fn FragmentId(self) -> FragmentId<'a> {
+        self.ResolvePaintData().Id(self)
+    }
+
+    /// Write a fragment of this publication independently of any walk.
+    ///
+    /// # Safety
+    /// The payload must be exclusively available for the edit. The callback
+    /// must not re-enter a read or write of this occurrence.
+    #[inline]
+    pub unsafe fn WriteFragmentPaintData<T>(
+        self,
+        id: FragmentId<'_>,
+        edit: impl FnOnce(&mut FragmentPaintData) -> T,
+    ) -> Option<T> {
+        unsafe { self.state?.WriteFragmentPaintData(id, edit) }
     }
 
     /// The PrePaint-owned paint state slot of this fragment occurrence: the
@@ -1978,7 +2141,7 @@ impl<'a> PaintFragmentCursor<'a> {
     /// # Safety
     /// Only PrePaint writes it, on the document sequence, with no other live
     /// reference to this occurrence's state (the single-writer discipline of
-    /// `PaintDataMut`).
+    /// `WriteFragmentPaintData`).
     pub unsafe fn PrePaintDataMut<T: std::any::Any + Default>(self) -> &'a mut T {
         let slot = self
             .PrePaintSlot()
@@ -1986,120 +2149,40 @@ impl<'a> PaintFragmentCursor<'a> {
         unsafe { slot.Ensure::<T>() }
     }
 
-    /// Resolve the occurrence once for a PrePaintTreeWalk visit, including
-    /// visits that only inspect the existing slot (FragmentDataIterator,
-    /// core/paint/pre_paint_tree_walk.cc:418-436). Keep rare data lazy.
+    /// Read dirty bits once per refresh on the already resolved occurrence
+    /// (pre_paint_tree_walk.cc:418-436). A second walk in the same epoch
+    /// after a rejected deferred update reuses the first observation.
     ///
     /// # Safety
-    /// As `PaintDataMut`. Writing through the slot additionally requires
-    /// the single-writer discipline of `PrePaintDataMut`.
-    pub unsafe fn PaintDataAndPrePaintSlot(self) -> (&'a mut FragmentPaintData, &'a PrePaintSlot) {
-        let state = self.state.expect("paint cursor has no result state");
-        let sidecar: &'a FragmentPaintSidecar =
-            unsafe { &*state.SlotSidecar(self.source.PaintOwner(), self.display_item_fragment) };
-        (unsafe { &mut *sidecar.Data() }, sidecar.PrePaint())
-    }
-
-    /// The fragment's FragmentPaintData and PrePaint state resolved once, as
-    /// PrePaintTreeWalk reaches a FragmentData once per visit
-    /// (core/paint/pre_paint_tree_walk.cc:418-436) and writes both through
-    /// it.
-    ///
-    /// # Safety
-    /// As `PaintDataMut` and `PrePaintDataMut`.
-    pub unsafe fn PaintDataAndPrePaintDataMut<T: std::any::Any + Default>(
-        self,
-    ) -> (&'a mut FragmentPaintData, &'a mut T) {
-        let (paint, slot) = unsafe { self.PaintDataAndPrePaintSlot() };
-        (paint, unsafe { slot.Ensure::<T>() })
-    }
-
-    /// Source: core/paint/pre_paint_tree_walk.cc:418-436. PrePaintTreeWalk
-    /// reads the LayoutObject's dirty bits when it visits the object; this
-    /// brings the visited fragment's view of them up to date from its source
-    /// object at that visit, instead of a document-wide republish before the
-    /// walk. Bits set by notifications delivered after population (resource
-    /// catalog rebinding, event-handler registry changes) are seen this way.
-    ///
-    /// The bits are read once per paint-input refresh (the epoch advanced by
-    /// `AdvancePrePaintInvalidationEpoch`): a second walk in the same
-    /// lifecycle (the forced walk after a rejected deferred update) keeps
-    /// the values the first walk read, as the republished snapshot did.
-    pub unsafe fn ReadPrePaintInvalidationForVisit(self) {
-        let Some(state) = self.state else {
-            return;
-        };
+    /// The resolved slot must belong to this cursor and be exclusively writable.
+    pub unsafe fn ReadPrePaintInvalidationForResolvedVisit(self, slot: FragmentPaintAccess<'a>) {
         let epoch = PRE_PAINT_INVALIDATION_EPOCH.with(Cell::get);
-        let data =
-            unsafe { &mut *state.Slot(self.source.PaintOwner(), self.display_item_fragment) };
-        if data.pre_paint_invalidation_epoch == epoch {
+        if slot.PaintData().pre_paint_invalidation_epoch == epoch {
             return;
         }
-        data.pre_paint_invalidation_epoch = epoch;
-        unsafe { self.RefreshPrePaintInvalidation() };
-    }
-
-    /// `ReadPrePaintInvalidationForVisit` for a visit that already reached
-    /// this cursor's FragmentData sidecar: `data` is the pointer
-    /// `PaintDataMut` returned for this same cursor. PrePaintTreeWalk reaches
-    /// the FragmentData once per visit through FragmentDataIterator
-    /// (core/paint/pre_paint_tree_walk.cc:418-436, WalkLayoutObject) and
-    /// reads the dirty bits from the object it already holds; this does not
-    /// resolve the sidecar (and its box FragmentData sync) again.
-    pub unsafe fn ReadPrePaintInvalidationForResolvedVisit(self, data: *mut FragmentPaintData) {
-        if self.state.is_none() {
-            return;
-        }
-        let epoch = PRE_PAINT_INVALIDATION_EPOCH.with(Cell::get);
-        let data = unsafe { &mut *data };
-        if data.pre_paint_invalidation_epoch == epoch {
-            return;
-        }
-        data.pre_paint_invalidation_epoch = epoch;
-        let direct = data.paint.SourceObjectPointer() as *const LayoutObject;
-        let source = if !direct.is_null() {
-            direct
-        } else if data.paint.HasSource() {
-            self.source.GetLayoutObject() as *const LayoutObject
-        } else {
-            std::ptr::null()
-        };
-        if !source.is_null() {
-            data.pre_paint_invalidation =
-                crate::internal::boundary::layout_boundary::ExportSelectionPrePaintInvalidation(
-                    source,
-                );
+        unsafe {
+            self.WriteFragmentPaintData(slot.Id(self), |data| {
+                data.pre_paint_invalidation_epoch = epoch;
+                let direct = data.paint.SourceObjectPointer() as *const LayoutObject;
+                let source = if !direct.is_null() {
+                    direct
+                } else if data.paint.HasSource() {
+                    self.source.GetLayoutObject()
+                } else {
+                    std::ptr::null()
+                };
+                if !source.is_null() {
+                    data.pre_paint_invalidation =
+                        crate::internal::boundary::layout_boundary::ExportSelectionPrePaintInvalidation(source);
+                }
+            }).expect("current PrePaint occurrence");
         }
     }
 
     /// A paint-input refresh: later PrePaint visits read the LayoutObject
-    /// dirty bits again (ReadPrePaintInvalidationForVisit).
+    /// dirty bits again (ReadPrePaintInvalidationForResolvedVisit).
     pub(crate) fn AdvancePrePaintInvalidationEpoch() {
         PRE_PAINT_INVALIDATION_EPOCH.with(|epoch| epoch.set(epoch.get() + 1));
-    }
-
-    /// Republish this fragment's view of its LayoutObject's dirty bits.
-    pub(crate) unsafe fn RefreshPrePaintInvalidation(self) {
-        let Some(state) = self.state else {
-            return;
-        };
-        let cursor_source = self.source.GetLayoutObject() as *const LayoutObject;
-        let data =
-            unsafe { &mut *state.Slot(self.source.PaintOwner(), self.display_item_fragment) };
-        let direct = data.paint.SourceObjectPointer() as *const LayoutObject;
-        let source = if !direct.is_null() {
-            direct
-        } else if data.paint.HasSource() {
-            cursor_source
-        } else {
-            std::ptr::null()
-        };
-        if !source.is_null() {
-            data.pre_paint_invalidation =
-                crate::internal::boundary::layout_boundary::ExportSelectionPrePaintInvalidation(
-                    source,
-                );
-        }
     }
 
     /// `PaintData`, or None for a cursor without a result state.
@@ -2587,16 +2670,15 @@ impl<'a> LayoutOutput<'a> {
             gfx::SizeF::new(viewport.size.width as f32, viewport.size.height as f32),
         ))
     }
-    /// HitTestResult's LayoutObject::PositionForPoint query. The caller borrows
-    /// the current result for this call; retained hit nodes never retain this
-    /// LayoutOutput. Native Node/LayoutObject identity handles pseudo/anonymous
-    /// owners without substituting a DOM-id or materializing another tree.
+    /// HitTestResult::GetPosition (hit_test_result.cc:203-280) supplies
+    /// the arena-qualified node selected by NodeForHitTest. Resolve it in
+    /// this read's document lease after any event-driven layout rebuild.
     /// Source layout_object.cc:4504-4512, layout_block.cc:405-441,
     /// layout_inline.cc:699-708, layout_text.cc:661-713.
     #[cfg(feature = "translation_in_progress")]
-    pub fn PositionForNativeNode(
+    pub fn PositionForHitNode(
         self,
-        node: dom_node::LiveNode<'_>,
+        node: dom_node::Node,
         point: &PhysicalOffset,
         options: crate::EditingPositionOptions,
     ) -> Option<crate::EditingPositionWithAffinity> {
@@ -2604,15 +2686,15 @@ impl<'a> LayoutOutput<'a> {
         // Node::GetLayoutObject (node.h), accepted only inside this engine's
         // LayoutView.
         let object =
-            unsafe { crate::internal::layout_object::LayoutObjectFromNode(node).as_ref() }?;
+            unsafe { crate::internal::layout_object::LayoutObjectForNode(node).as_ref() }?;
+        if object.WasDestroyedForTreeUpdate() {
+            return None;
+        }
         let mut top = object;
         while let Some(parent) = unsafe { top.Parent().as_ref() } {
             top = parent;
         }
         if !std::ptr::eq(top, root as *const LayoutObject) {
-            return None;
-        }
-        if object.WasDestroyedForTreeUpdate() {
             return None;
         }
         LayoutNode {

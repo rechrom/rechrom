@@ -4,6 +4,7 @@
 //! evaluates the embedder's scripts (ScriptController::
 //! ExecuteScriptInMainWorld).
 use super::*;
+use event_loop::{OwnerTask, TaskSource};
 use script_runner::local_dom_window::EvaluationMode;
 
 /// Script evaluation and task turns.
@@ -138,6 +139,62 @@ impl Page {
             .UpdateFrameAndStartVisibleDeferredImages()?;
         Ok(())
     }
+    /// The event loop admits each source independently, at most once
+    /// while its task is outstanding. Only this Page touches either heap.
+    pub fn TaskSources<C: From<OwnerTask<Page>>>() -> [TaskSource<Page, C>; 2] {
+        [
+            TaskSource::foreground(Self::LayoutGarbageCollectionRequested, || {
+                C::from(Box::new(|page: &mut Page| {
+                    page.CollectLayoutGarbage();
+                    Ok(())
+                }))
+            }),
+            TaskSource::background(Self::JavaScriptGarbageCollectionRequested, || {
+                C::from(Box::new(|page: &mut Page| {
+                    page.CollectJavaScriptGarbage();
+                    Ok(())
+                }))
+            }),
+        ]
+    }
+
+    /// WillProcessTask (blink_initializer.cc:104-110) covers ordinary,
+    /// input and rendering tasks on this document sequence.
+    pub fn BeginDocumentTask(&self) -> (browser_tracing::timeline::FrameScope, browser_tracing::Span) {
+        animation::NotifyAnimationTaskStart();
+        (self.TraceFrameScope(), browser_tracing::timeline::task())
+    }
+
+    /// Consume each dispatch once and retain the widget buffer across turns.
+    /// The embedder posts only presentation request IDs to the impl queue.
+    pub fn FinishDocumentTask(&mut self) -> Vec<u64> {
+        if browser_tracing::enabled() {
+            for event in &self.begin_frame.dispatched {
+                let _scope = browser_tracing::scope(browser_tracing::Context {
+                    input_id: browser_tracing::instant_id(event.queued_at),
+                    ..Default::default()
+                });
+                let (kind, compositor_owned, compositor_nonblocking) = match &event.input {
+                    interaction::input_events::InputEvent::Wheel(wheel) => {
+                        (1.0, wheel.compositor_owned as u8 as f64, wheel.compositor_nonblocking as u8 as f64)
+                    }
+                    _ => (0.0, 0.0, 0.0),
+                };
+                let args = [
+                    ("samples", event.samples as f64),
+                    ("frame_aligned", 1.0),
+                    ("kind", kind),
+                    ("compositor_owned", compositor_owned),
+                    ("compositor_nonblocking", compositor_nonblocking),
+                ];
+                browser_tracing::interval("input", "InputQueue", event.queued_at, event.dispatch_started, &args);
+                browser_tracing::interval("input", "InputDispatch", event.dispatch_started, event.dispatch_finished, &args);
+            }
+        }
+        self.begin_frame.dispatched.clear();
+        self.TakeEventTimingPresentationRequests()
+    }
+
     /// Execute one complete Page task turn, including its microtask checkpoint
     /// and any lifecycle update caused by that task. Task selection and wake
     /// delivery remain the responsibility of the embedding event loop.

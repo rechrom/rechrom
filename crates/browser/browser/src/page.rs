@@ -803,11 +803,7 @@ pub trait WebLocalFrameClient {
     fn DidCommit(&mut self, _url: &str) {}
     fn DidCommitSameDocument(&mut self, url: &str) { self.DidCommit(url); }
     #[cfg(feature = "inspector")]
-    fn DidInstallFrame(&mut self, _id: u64, _parent: Option<u64>, _url: &str, _name: &[u16], _mime: String, _navigation: Option<std::time::Instant>) {}
-    #[cfg(feature = "inspector")]
-    fn DidRemoveFrame(&mut self, _id: u64) {}
-    #[cfg(feature = "inspector")]
-    fn DidDOMContentLoaded(&mut self) {}
+    fn DocumentObserver(&self) -> Option<&dyn inspector::DocumentObserver> { None }
     fn DocumentGeneration(&self) -> Option<u64> { None }
     /// Immutable session-history state leaves the document sequence only after
     /// its loader has installed the committed HistoryItem owner.
@@ -853,9 +849,6 @@ pub trait WebLocalFrameClient {
     /// (WebLocalFrameClient::DidAddMessageToConsole): a network-source error
     /// console message (frame_console.cc:102-155), not a page failure.
     fn DidFailResource(&mut self, _url: &str, _message: &str) {}
-    /// Optional document probes. The default host has no inspection state.
-    #[cfg(feature = "inspector")]
-    fn DidChangeDOM(&self, _document: inspector::InspectorTree<'_>, _mutation: &dom::dom_mutation::DOMMutation) {}
     fn ResourceObserver(&self) -> Option<Rc<dyn crate::browser_context::ResourceObserver>> { None }
     /// Optional console delegate installed when the document agent is created.
     fn ConsoleSink(&self) -> Option<javascript::javascript_runtime::ConsoleSink> { None }
@@ -911,7 +904,7 @@ impl ResourceReferenceDirty {
 struct PagePaintLifecycle(Rc<dom::document_lifecycle::DocumentLifecycle>);
 /// Lease `document` to Layout for a synchronous read outside the Layout and
 /// Paint doors (hit testing, geometry, scroll and selection queries over
-/// `LayoutEngine::Query` / `GetLayoutResult`), so LayoutObject::GetNode
+/// `LayoutEngine::Query` / `Fragments`), so LayoutObject::GetNode
 /// reads the live node as Blink's LayoutObject::GetNode does on the
 /// document's sequence. None while a caller up the stack is changing the DOM.
 /// Keep the returned lease for the read only: the DOM stays borrowed.

@@ -73,11 +73,18 @@ pub fn WithPreparedHitTest<T>(
 pub struct PreparedHitTest<'a> {
     traversal: Option<&'a HitTestEngines>,
     view: &'a FrameView<'a>,
-    pub layout: LayoutOutput<'a>,
+    layout: LayoutOutput<'a>,
     fragments: PaintFragmentCursor<'a>,
     child_frames: &'a dyn PreparedLocalChildFrameQueries,
 }
 impl<'a> PreparedHitTest<'a> {
+    /// spin_button_element.cc:229-241, over the same prepared frame.
+    pub fn LayoutBoxLocalPointAndStitchedSize(
+        &self, node: u64, absolute: gfx::PointF,
+    ) -> Option<(gfx::Point, PhysicalSize)> {
+        self.layout.Node(node)?.LayoutBoxLocalPointAndStitchedSize(absolute)
+    }
+
     /// Only a hit that resolves nodes needs retained per-Document services.
     pub fn Nodes(&self) -> ResidentDOMNodes<'a> {
         ResidentDOMNodes::new(
@@ -97,7 +104,7 @@ impl<'a> PreparedHitTest<'a> {
         point: PhysicalOffset,
     ) -> Option<(HitTestNode, PhysicalOffset)> {
         node.Index(self.view.dom.GetDocument())?;
-        let hit = HitTestNode::ForNode(self.Nodes().Context(), node, None);
+        let hit = HitTestNode::ForNode(self.Nodes().Context(), node);
         let local = self
             .layout
             .Node(node.Id())
@@ -336,11 +343,11 @@ impl PreparedHitTest<'_> {
         Ok(hit.result)
     }
 
-    pub(crate) fn CSSLocation(&self, point: layout::values::Offset) -> HitTestLocation {
+    pub fn CSSLocation(&self, point: layout::values::Offset) -> HitTestLocation {
         HitTestLocation::FromPhysicalOffset(CSSPoint(self.fragments, point))
     }
 
-    pub(crate) fn ReadOnlyPoint(
+    pub fn ReadOnlyPoint(
         &self,
         point: layout::values::Offset,
         flags: u32,

@@ -32,6 +32,15 @@ pub fn LayoutObjectFromNode(node: LiveNode<'_>) -> *mut LayoutObject {
     object
 }
 
+/// HitTestResult reads a live DOM slot after a listener may have replaced
+/// the box (hit_test_result.cc:203-280). Pin only the current object for
+/// the duration of the read. Never root a LayoutObject in a cached hit.
+pub fn HitTestLayoutObject(node: LiveNode<'_>) -> Option<foundation::Persistent<LayoutObject>> {
+    let object = LayoutObjectFromNode(node);
+    let current = unsafe { object.as_ref() }?;
+    (!current.WasDestroyedForTreeUpdate()).then(|| foundation::Persistent::from_ptr(object))
+}
+
 /// `node->GetLayoutObject()` over a node handle held in a core/layout
 /// container (Blink's `Member<Element>`): resolved through the leased
 /// Document, null outside a lease or when the node has no LayoutObject.

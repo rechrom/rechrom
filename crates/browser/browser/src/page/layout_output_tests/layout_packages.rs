@@ -1,4 +1,5 @@
 //! A host can supply one stateful package for construction, sizing and layout.
+use layout::lifecycle::PaintInputScope as _;
 #[cfg(feature = "inline_layout")]
 mod block;
 #[cfg(feature = "inline_layout")]
@@ -515,30 +516,31 @@ fn published_grid_tracks_and_table_geometry_survive_layout_heap_collection() {
             assert_eq!(node.Metric(metric), Some(width));
         }
 
-        let result = engine.GetLayoutResult().unwrap();
-        let mut walk = vec![result.FragmentCursor()];
-        let mut cells = [0; 2];
-        let mut tables = 0;
-        while let Some(cursor) = walk.pop() {
-            walk.extend(cursor.Children());
-            let Some(fragment) = cursor.PhysicalFragment() else { continue };
-            if !fragment.IsBox() || !(fragment.IsTable() || fragment.IsTableCell()) {
-                continue;
+        engine.WithPaintInput(|result| {
+            let mut walk = vec![result.FragmentCursor()];
+            let mut cells = [0; 2];
+            let mut tables = 0;
+            while let Some(cursor) = walk.pop() {
+                walk.extend(cursor.Children());
+                let Some(fragment) = cursor.PhysicalFragment() else { continue };
+                if !fragment.IsBox() || !(fragment.IsTable() || fragment.IsTableCell()) {
+                    continue;
+                }
+                let table_box = unsafe {
+                    &*foundation::DynamicTo::<PhysicalBoxFragment>(fragment as *const _)
+                };
+                if fragment.IsTableCell() {
+                    cells[table_box.TableCellColumnIndex() as usize] += 1;
+                } else {
+                    tables += 1;
+                    // No explicit col elements. The count still includes both columns.
+                    assert_eq!(table_box.TableColumnCount(), 2);
+                    assert!(!table_box.TableCollapsedBordersGeometry().is_null());
+                }
             }
-            let table_box = unsafe {
-                &*foundation::DynamicTo::<PhysicalBoxFragment>(fragment as *const _)
-            };
-            if fragment.IsTableCell() {
-                cells[table_box.TableCellColumnIndex() as usize] += 1;
-            } else {
-                tables += 1;
-                // No explicit col elements. The count still includes both columns.
-                assert_eq!(table_box.TableColumnCount(), 2);
-                assert!(!table_box.TableCollapsedBordersGeometry().is_null());
-            }
-        }
-        assert_eq!(tables, 1);
-        assert_eq!(cells, [2, 2]);
+            assert_eq!(tables, 1);
+            assert_eq!(cells, [2, 2]);
+        }).unwrap();
         drop(engine);
         drop(_lease);
         drop(page);

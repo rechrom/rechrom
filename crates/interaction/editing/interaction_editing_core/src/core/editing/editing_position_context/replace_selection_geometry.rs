@@ -7,27 +7,38 @@ use crate::core::editing::{
     iterators::{text_iterator, text_iterator_behavior::TextIteratorBehavior},
 };
 
-impl EditingPositionContext<'_> {
-    pub(crate) fn LayoutCanHaveChildren(&self, node: u64) -> bool {
+impl interaction_query::structural::IReplacementQuery for EditingPositionContext<'_> {
+    fn MoveByGrapheme(&self, p: &Position<u64>, forward: bool) -> Position<u64> {
+        use crate::core::editing::position_iterator::{
+            NextGraphemePosition, PreviousGraphemePosition,
+        };
+        if forward {
+            NextGraphemePosition(self, p)
+        } else {
+            PreviousGraphemePosition(self, p)
+        }
+    }
+
+    fn LayoutCanHaveChildren(&self, node: u64) -> bool {
         self.Layout(&node)
             .is_some_and(|n| n.EditingCanHaveChildren())
     }
 
-    pub(crate) fn NodeHasVisibleLayoutText(&self, node: u64) -> bool {
+    fn NodeHasVisibleLayoutText(&self, node: u64) -> bool {
         self.Layout(&node)
             .and_then(|n| n.EditingParagraphLayoutFacts().text)
             .is_some_and(|t| t.resolved_text_length > 0)
     }
 
-    pub(crate) fn ListItemNumber(&self, node: u64) -> Option<i32> {
+    fn ListItemNumber(&self, node: u64) -> Option<i32> {
         self.Layout(&node)?.EditingListItemValue()
     }
 
-    pub(crate) fn InlineAlwaysCreateLineBoxes(&self, node: u64) -> Option<bool> {
+    fn InlineAlwaysCreateLineBoxes(&self, node: u64) -> Option<bool> {
         self.Layout(&node)?.EditingInlineAlwaysCreateLineBoxes()
     }
 
-    pub(crate) fn BlockPlaceholderFacts(&self, node: u64) -> BlockPlaceholderFacts {
+    fn BlockPlaceholderFacts(&self, node: u64) -> BlockPlaceholderFacts {
         self.Layout(&node)
             .and_then(|n| n.EditingBlockFlowPlaceholderFacts())
             .map(|f| BlockPlaceholderFacts {
@@ -38,7 +49,7 @@ impl EditingPositionContext<'_> {
             .unwrap_or_default()
     }
 
-    pub(crate) fn TestRenderingText(&self, holder: u64) -> Option<Vec<u16>> {
+    fn TestRenderingText(&self, holder: u64) -> Option<Vec<u16>> {
         let selection = self.VisibleDOMEndpoints(Some(DOMSelection {
             anchor: EditingPosition::new(holder, 0),
             focus: EditingPosition::new(holder, self.ChildCount(&holder)),
@@ -57,11 +68,7 @@ impl EditingPositionContext<'_> {
         Some(text_iterator::PlainText(self, &start, &end, behavior))
     }
 
-    pub(crate) fn CharacterCodePointAtVisibleBoundary(
-        &self,
-        position: &Position<u64>,
-        before: bool,
-    ) -> u32 {
+    fn CharacterCodePointAtVisibleBoundary(&self, position: &Position<u64>, before: bool) -> u32 {
         let mut visible = VisiblePosition::Create(
             self,
             PositionWithAffinity {

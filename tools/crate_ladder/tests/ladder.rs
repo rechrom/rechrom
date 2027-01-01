@@ -483,6 +483,7 @@ const ENGINES: &[Engine] = &[
             "interaction_default",
             "interaction_scrolling",
             "interaction_output",
+            "interaction_query",
             "interaction_autoscroll",
             "interaction_cursor",
             "interaction_drag",
@@ -3149,6 +3150,7 @@ const INTERACTION_HIT_TEST_ALGORITHMS: &[&str] = &[
 /// (core/input) drive every unit; the facade owns the frame.
 const INTERACTION_LAYERS: &[&[&str]] = &[
     &["interaction_input", "interaction_output"],
+    &["interaction_query"],
     &["interaction_gesture_detection"],
     &["interaction_hit_testing_core"],
     INTERACTION_HIT_TEST_ALGORITHMS,
@@ -3492,7 +3494,7 @@ fn interaction_three_doors() {
 
 /// Root items of the `layout` facade other crates may name (AGENTS.md 1.3
 /// Layout): the engine (its doors `new`, `Apply`, `Update`,
-/// `GetLayoutResult` and `Query` are methods on it), `CreateLayoutRegistry`
+/// `Fragments` and `Query` are methods on it), `CreateLayoutRegistry`
 /// with the `LayoutOptions` it takes and the `LayoutRegistry` it
 /// builds for `LayoutEngine::new`.
 const LAYOUT_DOORS: &[&str] = &["LayoutEngine", "CreateLayoutRegistry", "LayoutOptions", "LayoutRegistry"];

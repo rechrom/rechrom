@@ -15,7 +15,7 @@ impl Host<'_, '_> {
     pub(crate) fn ReadDeletionGeometry<T>(
         &self,
         read: impl FnOnce(
-            &crate::core::editing::editing_position_context::typing_deletion_geometry::Geometry<'_>,
+            &crate::core::editing::commands::typing_deletion::TypingDeletionGeometry<'_>,
         ) -> T,
     ) -> EditResult<T> {
         let settings = self
@@ -23,9 +23,9 @@ impl Host<'_, '_> {
             .InteractionTextSettings()
             .ok_or(EditingAborted)?;
         self.Frame()
-            .WithSelectionModifier(&settings, |flat, engine| {
-                use crate::core::editing::editing_position_context::typing_deletion_geometry::Geometry;
-                read(&Geometry::new(*flat, engine))
+            .WithMovementQueries(&settings, |flat, dom, engine| {
+                use crate::core::editing::commands::typing_deletion::TypingDeletionGeometry;
+                read(&TypingDeletionGeometry::new(flat, dom, engine))
             })
             .ok_or(EditingAborted)
     }
@@ -54,10 +54,6 @@ impl Host<'_, '_> {
             < dom::document_lifecycle::LifecycleState::StyleClean
     }
     pub(crate) fn PlainText(&self, selection: &ImeTypingSelection) -> foundation::String {
-        use crate::core::editing::{
-            editing_position_context::RangePositions,
-            iterators::{text_iterator, text_iterator_behavior::TextIteratorBehavior},
-        };
         let text = self
             .Frame()
             .SelectionView()
@@ -65,8 +61,7 @@ impl Host<'_, '_> {
                 let (range, _) = ctx
                     .SelectionRangeWithDirection(selection.0)
                     .expect("valid native kill-ring selection");
-                let (start, end) = RangePositions(range);
-                text_iterator::PlainText(ctx, &start, &end, TextIteratorBehavior::default())
+                ctx.PlainText(range)
             })
             .expect("native TextIterator unavailable for kill ring");
         foundation::String::from_utf16(&text)
@@ -118,7 +113,7 @@ impl Host<'_, '_> {
     pub(crate) fn SuppressScrollAnchoring(
         &self,
         anchor: Option<&u64>,
-    ) -> layout::queries::SuppressScrollAnchorScope {
+    ) -> Option<impl Drop> {
         self.Frame().SuppressScrollAnchoringForNode(anchor.copied())
     }
     pub(crate) fn AddToKillRing(&self, selection: &ImeTypingSelection) -> EditResult {

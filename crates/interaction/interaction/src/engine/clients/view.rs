@@ -40,13 +40,6 @@ impl FrameHost for RoutedClients {
     ) -> Result<(), FrameViewError> {
         self.host.WithFrameView(frame, read)
     }
-    fn WithLayout(
-        &self,
-        frame: u64,
-        read: &mut dyn FnMut(&InteractionDocument, &dyn layout::lifecycle::ILayoutEngine),
-    ) -> Result<(), FrameViewError> {
-        self.host.WithLayout(frame, read)
-    }
     fn UpdateLifecycle(&self, frame: u64, target: LifecycleTarget) -> Result<(), FrameViewError> {
         self.host.UpdateLifecycle(frame, target)
     }

@@ -13,12 +13,10 @@ use interaction_editing_core::core::editing::{
     },
     editing_event_dispatch::{EditingEventDispatch, EditorCommandError},
     editing_owners::InteractionDocument,
-    editing_position_context::{EditingPositionContext, NativeDOMSelection},
+    editing_position_context::{CommandQueryError, ISelectionCommandQuery},
     local_frame_selection::PageFrameSelection,
-    position::TextAffinity,
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
     text_granularity::TextGranularity as G,
-    visible_selection,
 };
 use layout::values::DOMSelection;
 
@@ -53,53 +51,44 @@ impl SelectionCommandContext<'_> {
     }
 
     fn HasVisibleSelection(&self) -> bool {
-        let query = CommandQuery(self.dispatch);
-        self.CurrentVisibleSelection().is_some_and(|selection| {
-            selection.anchor != selection.focus
-                || selection
-                    .anchor
-                    .node_id
-                    .is_some_and(|node| query.IsEditable(node))
-        })
+        let frame = self.FrameSelection();
+        let current = frame.Current();
+        frame
+            .SelectionView()
+            .VisibleSelectionForCommand(frame.DocumentOwner(), current)
+            .is_some_and(|(selection, editable_caret)| {
+                selection.anchor != selection.focus || editable_caret
+            })
     }
 
     fn Geometry<T>(
         &self,
-        read: impl FnOnce(&EditingPositionContext<'_>) -> T,
+        read: impl FnOnce(&dyn ISelectionCommandQuery) -> T,
     ) -> Result<T, EditorCommandError> {
         let frame = self.FrameSelection();
-        let settings = frame
-            .InteractionTextSettings()
-            .ok_or(EditorCommandError::RequiredPort(
-                "editor selection environment",
-            ))?;
         frame
             .SelectionView()
-            .WithEditingPositions(frame.DocumentOwner(), |positions| {
-                read(&positions.ForSelection(&settings))
+            .WithCommandPositions(frame.DocumentOwner(), read)
+            .map_err(|error| {
+                EditorCommandError::RequiredPort(match error {
+                    CommandQueryError::MissingTextSettings => "editor selection environment",
+                    CommandQueryError::MissingLayout => "resident editor selection geometry",
+                })
             })
-            .ok_or(EditorCommandError::RequiredPort(
-                "resident editor selection geometry",
-            ))
     }
 
     fn Expand(&self, granularity: G) -> Result<bool, EditorCommandError> {
         let Some(selection) = self.FrameSelection().Current() else {
             return Ok(false);
         };
-        let selection = self.Geometry(|ctx| {
-            let source = ctx.VisibleDOMSelection(selection);
-            let expanded = visible_selection::ExpandWithGranularity(ctx, &source, granularity);
-            let (a, f) =
-                visible_selection::NormalizeSelectionRange(ctx, &expanded.anchor, &expanded.focus)?;
-            if a == f {
-                return None;
-            }
-            NativeDOMSelection(&a, &f, TextAffinity::Downstream)
-        })?;
-        let Some(selection) = selection else {
+        let Some(selection) =
+            self.Geometry(|ctx| ctx.NormalizedRange(selection, Some(granularity)))?
+        else {
             return Ok(false);
         };
+        if selection.anchor == selection.focus {
+            return Ok(false);
+        }
         self.FrameSelection().SetSelection(
             Some(selection),
             SetSelectionOptions {

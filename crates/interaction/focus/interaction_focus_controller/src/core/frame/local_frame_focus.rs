@@ -12,7 +12,7 @@
 //! LocalFrame. The Layout reads, the snap-area / editing-fact updates, the
 //! Document's own leaves (GetFrame, clear-focused-element timer, the
 //! Navigation API notification) and the Page-paused fact are translated
-//! here over the live Document, the frame's FrameView (reads) and the Page's
+//! here over the live Document, the frame's focus query and the Page's
 //! FrameHost (Layout writes, scroll results); the frame and its Page are the
 //! concrete `FocusFrame` / `FocusPage` (ChromeClient's focus traversal
 //! included). Only the notifications to owners above this package stay
@@ -21,7 +21,9 @@
 
 use std::rc::Rc;
 
-use interaction_hit_testing::frame::{FrameHost, FrameView};
+use interaction_hit_testing::frame::{
+    FocusNavigationNode, FocusQuery, FrameHost, FrameHostBinding, QueryRequest, ReadingFlowItem,
+};
 use layout::result::LayoutFocusNavigationFacts;
 
 use crate::core::dom::{
@@ -32,7 +34,6 @@ use crate::core::page::{
     focus_navigation::FocusNavigationCounts,
     focus_navigation_owner::{
         FocusNavigationFrameEffect, FocusgroupGridQuery, FocusgroupGridResult,
-        QueryGridFocusgroup,
     },
 };
 use crate::public::mojom::input::focus_type::FocusType;
@@ -76,8 +77,9 @@ pub trait LocalFrameFocusClient {
 /// take, over the live Document, the frame and its Page.
 pub struct LocalFrameFocus {
     document: DOMOwner,
+    document_root: dom::Node,
     /// The LocalFrame of this Document; its Page lends the FrameHost the
-    /// Layout reads (FrameView) and writes go through.
+    /// focus queries and writes go through.
     frame: FocusFrameRef,
     client: Rc<dyn LocalFrameFocusClient>,
 }
@@ -88,8 +90,10 @@ impl LocalFrameFocus {
         frame: FocusFrameRef,
         client: Rc<dyn LocalFrameFocusClient>,
     ) -> Rc<Self> {
+        let document_root = document.borrow().GetDocument().RootHandle();
         Rc::new(Self {
             document,
+            document_root,
             frame,
             client,
         })
@@ -105,6 +109,12 @@ impl LocalFrameFocus {
         Some(self.frame.Page()?.Host().clone())
     }
 
+    fn Query(&self, request: QueryRequest<'_>) {
+        if let Some(host) = self.Host() {
+            FrameHostBinding { host, frame: self.frame.Id() }.Query(request);
+        }
+    }
+
     /// The Document's lifecycle, whose frame view runs
     /// Document::UpdateStyleAndLayout* (core/dom/document.cc).
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {
@@ -113,31 +123,11 @@ impl LocalFrameFocus {
         self.document.borrow().GetDocument().Lifecycle().clone()
     }
 
-    /// One read of the frame's view while it holds this Document
-    /// (LocalFrame::GetDocument); None once the Document was replaced, the
-    /// frame detached or an owner is borrowed up the stack.
-    fn ReadView<T>(&self, read: impl FnOnce(&FrameView<'_>) -> T) -> Option<T> {
-        let host = self.Host()?;
-        (*host)
-            .ReadFrameView(self.frame.Id(), |view| {
-                Rc::ptr_eq(view.document, &self.document).then(|| read(view))
-            })
-            .ok()
-            .flatten()
-    }
-
-    /// LocalFrameView's LayoutView, for one read (Element::GetLayoutObject):
-    /// the frame host's lean Layout door, not a whole FrameView. Sequential
-    /// focus navigation reads it per candidate element.
-    fn Read<T>(&self, read: impl FnOnce(&dyn layout::lifecycle::ILayoutEngine) -> T) -> Option<T> {
-        FocusNavigationCounts::NoteLayoutRead();
-        let host = self.Host()?;
-        (*host)
-            .ReadLayout(self.frame.Id(), |document, layout| {
-                Rc::ptr_eq(document, &self.document).then(|| read(layout))
-            })
-            .ok()
-            .flatten()
+    fn ReadFocus(&self, query: FocusQuery<'_>) {
+        self.Query(QueryRequest::Focus {
+            document: self.document_root,
+            query,
+        });
     }
 
     // --- Layout reads at the synchronous focus lifecycle barrier. ---
@@ -149,24 +139,30 @@ impl LocalFrameFocus {
 
     /// The node's LayoutObject facts focus navigation reads.
     pub fn Facts(&self, node_id: u64) -> Option<LayoutFocusNavigationFacts> {
-        self.Read(|engine| {
-            engine
-                .Query().Output()?
-                .Node(node_id)
-                .map(|node| node.FocusNavigationFacts())
-        })
-        .flatten()
+        FocusNavigationCounts::NoteLayoutRead();
+        let mut result = None;
+        self.ReadFocus(FocusQuery::Facts {
+            node: FocusNavigationNode(node_id),
+            result: &mut result,
+        });
+        result
     }
 
     /// LayoutBox::ReadingFlowElements of a reading-flow container.
     pub fn ReadingFlowNodes(&self, node_id: u64) -> Vec<u64> {
-        self.Read(|engine| {
-            engine
-                .Query().Output()
-                .and_then(|output| output.Node(node_id))
-                .map_or_else(Vec::new, |node| node.ReadingFlowNodes())
-        })
-        .unwrap_or_default()
+        FocusNavigationCounts::NoteLayoutRead();
+        let mut result = Vec::new();
+        self.ReadFocus(FocusQuery::ReadingFlowNodes {
+            node: FocusNavigationNode(node_id),
+            result: &mut result,
+        });
+        result
+    }
+
+    pub fn ReadingOrder(&self, items: &mut [ReadingFlowItem]) {
+        if !items.is_empty() {
+            self.ReadFocus(FocusQuery::ReadingOrder { items });
+        }
     }
 
     /// AutomaticGridFocusgroupStructureInfo over the frame's LayoutTable.
@@ -175,10 +171,14 @@ impl LocalFrameFocus {
         root: u64,
         query: FocusgroupGridQuery,
     ) -> Option<FocusgroupGridResult> {
-        let owner = self.document.borrow();
-        let document = owner.GetDocument();
-        self.Read(|engine| QueryGridFocusgroup(document, engine.Query().Output()?, root, query))
-            .flatten()
+        FocusNavigationCounts::NoteLayoutRead();
+        let mut result = None;
+        self.ReadFocus(FocusQuery::Grid {
+            root: FocusNavigationNode(root),
+            query,
+            result: &mut result,
+        });
+        result
     }
 
     // --- Document::SetFocusedElement's lifecycle and LayoutObject leaves. ---
@@ -220,7 +220,12 @@ impl LocalFrameFocus {
 
     /// FocusController::IsFocused of the frame's Page.
     pub fn IsPageFocused(&self) -> bool {
-        self.ReadView(|view| view.page.page_focused).unwrap_or(false)
+        let mut result = false;
+        self.Query(QueryRequest::IsPageFocused {
+            document: self.document_root,
+            result: &mut result,
+        });
+        result
     }
 
     /// Document::UpdateStyleAndLayoutTreeForElement: the style and layout
@@ -302,7 +307,9 @@ impl LocalFrameFocus {
     /// before its first lifecycle, so :focus and :focus-visible
     /// (SelectorChecker IsFrameFocused) never matched afterwards.
     pub fn HasView(&self) -> bool {
-        self.ReadView(|view| view.view.has_view).unwrap_or(false)
+        let mut active = None;
+        self.Query(QueryRequest::ActiveDocument { result: &mut active });
+        active == Some(self.document_root)
     }
 
     /// Page::Paused. Rechrom has no Page pauser (no nested message loop or
@@ -328,13 +335,14 @@ impl LocalFrameFocus {
 /// LayoutObject tree.
 impl ElementFocusLayout for LocalFrameFocus {
     fn HasLayoutObject(&self, node_id: u64) -> bool {
-        self.Read(|engine| {
-            engine
-                .EventRegistry()
-                .EventRegistryLayout(Some(node_id))
-                .is_some()
-        })
-        .unwrap_or(false)
+        FocusNavigationCounts::NoteLayoutRead();
+        let mut result = false;
+        self.Query(QueryRequest::HasLayoutObject {
+            document: self.document_root,
+            node: node_id,
+            result: &mut result,
+        });
+        result
     }
     fn IsUserScrollable(&self, node_id: u64) -> bool {
         self.Facts(node_id)

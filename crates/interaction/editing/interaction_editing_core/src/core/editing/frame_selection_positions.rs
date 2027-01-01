@@ -5,7 +5,7 @@
 use crate::core::editing::local_frame_selection::PageFrameSelection;
 use interaction_hit_testing::prepared::PointerGeometryError;
 pub use interaction_hit_testing::prepared::PointerHitResult;
-use layout::values::{EditingPosition, EditingPositionWithAffinity, EditingTextAffinity};
+use layout::values::{EditingPosition, EditingPositionWithAffinity};
 use std::{cmp::Ordering, rc::Rc};
 use text_break::word_break_iterator::TextBreakLocale;
 
@@ -45,16 +45,7 @@ impl FrameSelectionPosition {
         a: EditingPosition,
         b: EditingPosition,
     ) -> Option<Ordering> {
-        frame.WithFlatPositions(locale, |ctx| {
-            let flat = |position| {
-                ctx.SourceCaretPosition(EditingPositionWithAffinity {
-                    position,
-                    affinity: EditingTextAffinity::Downstream,
-                })
-                .position
-            };
-            ctx.ComparePositions(&flat(a), &flat(b))
-        })?
+        frame.WithFlatPositions(locale, |ctx| ctx.Compare(a, b))?
     }
 }
 

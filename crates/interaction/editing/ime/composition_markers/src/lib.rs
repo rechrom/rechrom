@@ -10,7 +10,7 @@
 mod spans;
 use dom::DOMStaticRange;
 use interaction_editing_core::core::editing::{
-    editing_position_context::{EditingPositionContext, RangePositions},
+    editing_position_context::{marker_geometry::ICompositionMarkerQuery, RangePositions},
     markers::{
         document_marker_controller::{
             DocumentMarkerController, MarkerEffect, MarkerType, MarkerTypes,
@@ -22,7 +22,7 @@ pub use spans::{Build, ImeTextSpan, Type as ImeSpanType};
 
 pub type CompositionMarkerEffect = MarkerEffect<u64>;
 pub struct CompositionMarkerContext<'a> {
-    pub positions: &'a EditingPositionContext<'a>,
+    pub positions: &'a dyn ICompositionMarkerQuery,
     pub markers: &'a DocumentMarkerController<u64>,
 }
 
@@ -92,7 +92,7 @@ impl ICompositionMarkerEngine for CompositionMarkerEngine {
 // stay with the original DocumentMarkerController; the host only supplies the
 // live PlainTextRange and spellcheck leaves.
 fn AddImeTextSpans(
-    context: &EditingPositionContext<'_>,
+    context: &dyn ICompositionMarkerQuery,
     markers: &DocumentMarkerController<u64>,
     spans: &[spans::ImeTextSpan],
     root: &u64,
@@ -143,21 +143,10 @@ fn AddImeTextSpans(
                 if kind == SuggestionType::Misspelling && !context.SpellCheckingEnabledAt(&start) {
                     continue;
                 }
-                if kind == SuggestionType::Grammar {
-                    let flat = context.FlatContext();
-                    let flat_start = context.ToFlatTreePosition(&flat, &start);
-                    let flat_end = context.ToFlatTreePosition(&flat, &end);
-                    if !markers
-                        .MarkersIntersectingRange(
-                            &flat,
-                            &flat_start,
-                            &flat_end,
-                            MarkerTypes::Single(MarkerType::Spelling),
-                        )
-                        .is_empty()
-                    {
-                        continue;
-                    }
+                if kind == SuggestionType::Grammar
+                    && markers.HasSpellingMarkerInFlatRange(context, &start, &end)
+                {
+                    continue;
                 }
                 effects.extend(markers.AddSuggestionMarker(
                     context,

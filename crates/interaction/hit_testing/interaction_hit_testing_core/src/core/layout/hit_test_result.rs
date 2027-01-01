@@ -30,47 +30,17 @@ use crate::ui::gfx::geometry::quad_f::QuadFHitTestExt;
 
 // Source: hit_test_result.h:47-59,230-244
 // Member<Node> / Member<Element> are the one dom::Node / dom::Element
-// handle. What Blink reaches from the node (node->GetDocument() and its
-// frame, node->GetLayoutObject()) is kept beside it: the Document as
-// `NodeContext`, the LayoutObject as `LayoutObjectOwner` (core/dom/node.rs).
+// handle. Keep the document services beside the ID and resolve layout
+// locally at each read, including after a synchronous listener.
 pub use crate::core::dom::node::{
     FrameRef, HTMLMapElement, HTMLMediaElement, Image, ImageContentRef, ImageRef,
     ImageResourceContent, InteractionDocument, LayoutObjectOwner, LayoutObjectRef, LocalFrame,
     MediaSrcObject, NodeContext, PositionWithAffinity,
     PseudoElementRef, Scrollbar, ScrollbarRef, ShadowRoot, Url, KURL,
 };
-pub use ::layout::values::{
-    EditingPositionAnchorType as HitTestPositionAnchor, EditingTextAffinity as HitTestTextAffinity,
+pub use interaction_query::hit::{
+    CaretPositionQuery, HitTestPositionAnchor, HitTestPositionData, HitTestTextAffinity,
 };
-
-/// Blink's PositionWithAffinity (hit_test_result.cc:203-280) names a live
-/// anchor Node. An absent position is None, never a second null anchor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HitTestPositionData {
-    pub node: dom::Node,
-    pub offset: usize,
-    pub anchor: HitTestPositionAnchor,
-    pub affinity: HitTestTextAffinity,
-}
-
-impl HitTestPositionData {
-    /// A selection callback may reenter layout or replace the Document.
-    /// Validate both the arena and ownerDocument before using a local id.
-    pub fn IndexIn(self, document: &dom::Document) -> Option<usize> {
-        let index = self.node.Index(document)?;
-        (document.NodeDocumentHandle(index) == document.RootHandle()).then_some(index)
-    }
-
-    pub fn ResolveIn(self, document: &dom::Document) -> Option<::layout::values::EditingPositionWithAffinity> {
-        self.IndexIn(document)?;
-        Some(::layout::values::EditingPositionWithAffinity {
-            position: ::layout::values::EditingPosition::WithAnchor(
-                self.node.Id(), self.offset, self.anchor,
-            ),
-            affinity: self.affinity,
-        })
-    }
-}
 
 // Source: hit_test_result.cc:224-244,550-554
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,36 +74,14 @@ impl ElementKind {
     }
 }
 
-// Source: hit_test_result.cc:221-244,273-278
-// These are requests to the existing editing owner, retaining its returned
-// PositionWithAffinity rather than constructing a parallel editing model.
-#[derive(Clone, Copy, Debug)]
-pub enum CaretPositionQuery {
-    NodeOffsetZeroDefaultAffinity,
-    FirstMostForward,
-    LastMostBackward,
-    FirstInOrBefore,
-}
-
 #[derive(Clone)]
 pub struct HitTestNode {
     pub node: dom::Node,
-    pub layout_object: Option<LayoutObjectOwner>,
     pub document: Rc<NodeContext>,
 }
 impl HitTestNode {
-    /// `node` of `document`, with the LayoutObject Layout attached to it
-    /// (found from `near`'s LayoutObject ancestors, else Node's layout_object_).
-    pub fn ForNode(
-        document: &Rc<NodeContext>,
-        node: dom::Node,
-        near: Option<&LayoutObjectOwner>,
-    ) -> Self {
-        Self {
-            node,
-            layout_object: document.LayoutObjectFor(node, near),
-            document: document.clone(),
-        }
+    pub fn ForNode(document: &Rc<NodeContext>, node: dom::Node) -> Self {
+        Self { node, document: document.clone() }
     }
     // Node::GetDocument() and Node::GetLayoutObject() of the hit node, and
     // the Node reads its callers make, answered by its live Document.
@@ -144,14 +92,19 @@ impl HitTestNode {
     pub fn WithContext(&self, context: Rc<NodeContext>) -> Self {
         Self {
             node: self.node,
-            layout_object: self.layout_object.clone(),
             document: context,
         }
     }
-    pub fn GetLayoutObject(&self) -> Option<&::layout::queries::hit_test::LayoutObject> {
-        self.document
-            .Layout(self.layout_object.as_ref())
-            .map(|layout| layout.Object())
+    /// The cursor policy may borrow the current object for a single read.
+    pub fn WithLayoutObject<T>(
+        &self,
+        read: impl FnOnce(&::layout::queries::hit_test::LayoutObject) -> T,
+    ) -> Option<T> {
+        let owner = self.document.LayoutObjectFor(self.node)?;
+        Some(read(self.document.Layout(Some(&owner))?.Object()))
+    }
+    pub fn HasLayoutObject(&self) -> bool {
+        self.WithLayoutObject(|_| ()).is_some()
     }
     pub fn Id(&self) -> u64 {
         self.node.Id()
@@ -175,7 +128,8 @@ impl HitTestNode {
         self.document.FastGetAttribute(self.node, name)
     }
     pub fn WithStyle<T>(&self, read: impl FnOnce(&layout_style::style::computed_style::ComputedStyle) -> T) -> Option<T> {
-        self.document.WithStyle(self.node, self.layout_object.as_ref(), read)
+        let layout = self.document.LayoutObjectFor(self.node);
+        self.document.WithStyle(self.node, layout.as_ref(), read)
     }
     pub fn Read<T>(&self, read: impl FnOnce(&dom::Document, usize) -> T) -> Option<T> {
         self.document.Read(self.node, read)
@@ -186,20 +140,19 @@ impl HitTestNode {
     /// FlatTreeTraversal::ParentElement, with its LayoutObject.
     pub fn FlatTreeParentElement(&self) -> Option<Self> {
         let parent = self.document.FlatTreeParentElement(self.node)?.AsNode();
-        Some(Self::ForNode(&self.document, parent, self.layout_object.as_ref()))
+        Some(Self::ForNode(&self.document, parent))
     }
     /// The Node::CanStartSelection facts of this node (node.cc:2038-2063).
     pub fn SelectionFacts(&self) -> crate::core::dom::node::SelectionStartNodeFacts<'_> {
         crate::core::dom::node::SelectionStartNodeFacts {
             context: &self.document,
             node: self.node,
-            layout: self.layout_object.clone(),
         }
     }
     /// HTMLAreaElement::ImageElement of this element, as a hit node.
     pub fn ImageElement(&self) -> Option<Self> {
         let image = self.document.ImageElement(self.Element()?)?;
-        Some(Self::ForNode(&self.document, image, None))
+        Some(Self::ForNode(&self.document, image))
     }
 }
 
@@ -219,7 +172,7 @@ impl HitTestRegion {
 // Source: hit_test_result.h:65,257; hit_test_result.cc:570,666-684
 // The source linked hash set's insertion order and identity uniqueness are
 // preserved with a vector plus an identity index. Each entry keeps the
-// LayoutObject and Document its node was hit through.
+// node identity and its document services. No layout object survives the walk.
 #[derive(Clone, Default)]
 pub struct NodeSet {
     entries: Vec<HitTestNode>,
@@ -257,8 +210,6 @@ pub struct HitTestResult<'a, L: ?Sized> {
     inner_node_: Option<dom::Node>,
     inner_element_: Option<dom::Element>,
     inner_possibly_pseudo_node_: Option<dom::Node>,
-    /// The LayoutObject inner_possibly_pseudo_node_ was hit through.
-    inner_layout_object_: Option<LayoutObjectOwner>,
     point_in_inner_node_frame_: PhysicalOffset,
     local_point_: PhysicalOffset,
     inner_url_element_: Option<dom::Element>,
@@ -305,7 +256,6 @@ impl<L: ?Sized> Default for HitTestResult<'_, L> {
             inner_node_: None,
             inner_element_: None,
             inner_possibly_pseudo_node_: None,
-            inner_layout_object_: None,
             point_in_inner_node_frame_: PhysicalOffset::default(),
             local_point_: PhysicalOffset::default(),
             inner_url_element_: None,
@@ -338,7 +288,6 @@ impl<L: ?Sized> Clone for HitTestResult<'_, L> {
             inner_node_: self.inner_node_,
             inner_element_: self.inner_element_,
             inner_possibly_pseudo_node_: self.inner_possibly_pseudo_node_,
-            inner_layout_object_: self.inner_layout_object_.clone(),
             point_in_inner_node_frame_: self.point_in_inner_node_frame_,
             local_point_: self.local_point_,
             inner_url_element_: self.inner_url_element_,
@@ -415,7 +364,6 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
         self.inner_node_ = other.inner_node_;
         self.inner_element_ = other.inner_element_;
         self.inner_possibly_pseudo_node_ = other.inner_possibly_pseudo_node_;
-        self.inner_layout_object_ = other.inner_layout_object_.clone();
         self.point_in_inner_node_frame_ = other.point_in_inner_node_frame_;
         self.local_point_ = other.local_point_;
         self.inner_url_element_ = other.inner_url_element_;
@@ -444,34 +392,14 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     pub fn InnerNodeDocument(&self) -> Option<&Rc<NodeContext>> {
         self.document_.as_ref()
     }
-    /// The LayoutObject InnerPossiblyPseudoNode was hit through.
-    pub fn InnerLayoutObject(&self) -> Option<&LayoutObjectOwner> {
-        self.inner_layout_object_.as_ref()
-    }
-    /// The hit InnerPossiblyPseudoNode was set from, to set it again.
     pub fn InnerPossiblyPseudoHit(&self) -> Option<HitTestNode> {
-        Some(HitTestNode {
-            node: self.inner_possibly_pseudo_node_?,
-            layout_object: self.inner_layout_object_.clone(),
-            document: self.document_.clone()?,
-        })
+        self.HitFor(self.inner_possibly_pseudo_node_?)
     }
-    /// Node::GetLayoutObject() for a node of this result. A mouse press
-    /// can rebuild the layout tree before selection or UA shadow retargeting.
-    /// Resolve the live slot even for the original node. A Persistent keeps
-    /// the old box allocated after Destroy(), including its former ancestors.
-    /// InnerLayoutObject separately identifies the box hit during traversal.
-    pub fn LayoutObjectFor(&self, node: dom::Node) -> Option<LayoutObjectOwner> {
-        self.document_.as_ref()?.LayoutObjectFor(node, None)
+    fn LayoutObjectFor(&self, node: dom::Node) -> Option<LayoutObjectOwner> {
+        self.document_.as_ref()?.LayoutObjectFor(node)
     }
-    /// A node of this result's Document as a hit, with its LayoutObject.
     pub fn HitFor(&self, node: dom::Node) -> Option<HitTestNode> {
-        let document = self.document_.as_ref()?;
-        Some(HitTestNode {
-            node,
-            layout_object: self.LayoutObjectFor(node),
-            document: document.clone(),
-        })
+        Some(HitTestNode::ForNode(self.document_.as_ref()?, node))
     }
     pub fn GetScrollbar(&self) -> Option<&ScrollbarRef> {
         self.scrollbar_.as_ref()
@@ -544,7 +472,8 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
     pub fn GetPosition(&self) -> PositionWithAffinity {
         let node = self.inner_possibly_pseudo_node_?;
         let document = self.document_.as_ref()?;
-        let layout = document.Layout(self.inner_layout_object_.as_ref());
+        let owner = self.LayoutObjectFor(node);
+        let layout = document.Layout(owner.as_ref());
         debug_assert!(layout.is_none_or(|layout| layout.IsPrePaintClean()));
         let layout = layout?;
         assert!(!layout.LockedAncestorPreventingPaint());
@@ -660,13 +589,12 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
             .filter(|layout| layout.IsBox())?;
         let map = document.ImageMap(document.Element(image)?)?;
         let area = document.AreaForPoint(&map, self.LocalPoint(), layout)?;
-        Some(HitTestNode::ForNode(document, area, image_layout.as_ref()))
+        Some(HitTestNode::ForNode(document, area))
     }
     // Source: hit_test_result.cc:335-362
     pub fn SetInnerNode(&mut self, node: Option<HitTestNode>) {
         let Some(hit) = node else {
             self.inner_possibly_pseudo_node_ = None;
-            self.inner_layout_object_ = None;
             self.inner_node_ = None;
             self.inner_element_ = None;
             return;
@@ -675,7 +603,6 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
         let mut node = hit.node;
         self.document_ = Some(document.clone());
         self.inner_possibly_pseudo_node_ = Some(node);
-        self.inner_layout_object_ = hit.layout_object;
         if let Some(pseudo) = document.Pseudo(node) {
             node = pseudo.InnerNodeForHitTesting();
         }
@@ -683,7 +610,6 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
         if let Some(area) = self.ImageAreaForImage() {
             self.inner_node_ = Some(area.node);
             self.inner_possibly_pseudo_node_ = Some(area.node);
-            self.inner_layout_object_ = area.layout_object;
         }
         let node = self.inner_node_.unwrap();
         self.inner_element_ = document
@@ -983,7 +909,6 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
             self.inner_node_ = other.inner_node_;
             self.inner_element_ = other.inner_element_;
             self.inner_possibly_pseudo_node_ = other.inner_possibly_pseudo_node_;
-            self.inner_layout_object_ = other.inner_layout_object_.clone();
             self.local_point_ = other.local_point_;
             self.point_in_inner_node_frame_ = other.point_in_inner_node_frame_;
             self.inner_url_element_ = other.inner_url_element_;
@@ -1030,9 +955,8 @@ impl<'a, L: ?Sized> HitTestResult<'a, L> {
         self.SetInnerNode(None);
         *self.list_based_test_result_.get_mut() = None;
         if let Some(hit) = hit {
-            let updates = hit
-                .document
-                .Layout(hit.layout_object.as_ref())
+            let owner = hit.document.LayoutObjectFor(hit.node);
+            let updates = hit.document.Layout(owner.as_ref())
                 .is_some_and(|layout| layout.HasNodeForHitTest());
             if updates {
                 self.SetNodeAndPosition(Some(hit), PhysicalOffset::default());

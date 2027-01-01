@@ -8,15 +8,7 @@ use crate::core::editing::{
     position_conversion::PositionTreeScope as _,
 };
 
-/// Values read from the live context range after preparing layout. The block
-/// identity is borrowed from that document, not a cloned editing model.
-#[derive(Clone, Debug)]
-pub struct TextFragmentContext<N> {
-    pub richly_editable: bool,
-    pub preserve_newlines: bool,
-    pub enclosing_block_to_clone: Option<N>,
-    pub default_paragraph_separator: super::super::editor::EditorParagraphSeparator,
-}
+pub use interaction_query::positions::TextFragmentContext;
 /// FrameSelection::ComputeRangeForSerialization, frame_selection.cc:1307–1329.
 /// DOM endpoints convert to flat-tree positions before visible canonicalization;
 /// rendering normalization uses the original caret owners for both endpoints.

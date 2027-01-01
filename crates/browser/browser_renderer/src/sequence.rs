@@ -2,6 +2,7 @@
 //! Chromium 6c1d401f, base/task/sequence_manager/sequence_manager_impl.cc:
 //! SelectNextTaskImpl (478-511), GetPendingWakeUp (575-610). The Page
 //! event loop selects task priority. Here ready sequences take turns.
+use event_loop::OwnerTask;
 use std::{
     io,
     panic::{catch_unwind, AssertUnwindSafe},
@@ -46,9 +47,6 @@ struct Sequence {
     deadline: Option<Instant>,
     finished: Box<dyn FnOnce(io::Result<()>) + Send>,
 }
-
-/// Only the payload crosses threads. The owner itself may be thread-affine.
-pub type OwnerTask<S> = Box<dyn FnOnce(&mut S) -> io::Result<()> + Send>;
 
 pub struct TaskRunner<T> {
     commands: mpsc::Sender<T>,

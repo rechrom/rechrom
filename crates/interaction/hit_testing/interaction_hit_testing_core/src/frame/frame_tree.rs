@@ -52,7 +52,7 @@ impl FrameView<'_> {
     /// together. A nested LayoutView can have layout output before its
     /// paint input is committed. Reject that query before entering the walk.
     /// The caller controls lifecycle admission and the frame's hit cache.
-    pub fn WithHitTestGeometry<T>(
+    pub(crate) fn WithHitTestGeometry<T>(
         &self,
         read: impl FnOnce(
             layout::result::LayoutOutput<'_>,
@@ -61,13 +61,12 @@ impl FrameView<'_> {
         ) -> T,
     ) -> Option<T> {
         let output = self.LayoutOutput()?;
-        let result = self.LayoutResult()?;
-        let cursor = layout::result::PaintFragmentCursor::TryFromHandle(result.Handle())?;
-        // LayoutSVGShape resolves paint servers against this frame's tree.
-        // Returning from a nested query restores the parent scope.
-        let _svg_resources = self.layout.Pointer().SVGResourceQueryScope();
-        let child_frames = FrameTreeChildFrames { tree: self.tree };
-        Some(read(output, cursor, &child_frames))
+        layout::lifecycle::WithNativeFragments(self.layout.0, |cursor| {
+            // A nested SVG query restores the parent scope on return.
+            let _svg_resources = self.layout.Pointer().SVGResourceQueryScope();
+            let child_frames = FrameTreeChildFrames { tree: self.tree };
+            read(output, cursor, &child_frames)
+        })
     }
 }
 

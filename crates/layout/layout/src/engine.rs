@@ -13,7 +13,7 @@ use foundation::LifecycleInvalidation;
 use layout_base::layout_registry::LayoutRegistry;
 use layout_base::layout_engine::{
     DocumentLease, FormControlMutation, LayoutDocument, LayoutEngine as CoreLayoutEngine,
-    LayoutMutation, LayoutPaintOutput, PrePaintInputUpdate, ScrollLayoutResult, ScrollMutation,
+    LayoutMutation, PrePaintInputUpdate, ScrollLayoutResult, ScrollMutation,
 };
 use layout_base::layout_selection::SelectionMutation;
 
@@ -427,20 +427,5 @@ impl LayoutEngine {
                 }
             }
         }
-    }
-}
-
-/// Paint: boundary 4 (Layout -> Paint). Paint and Interaction borrow the
-/// resident root fragment; Paint writes its per-fragment state through that
-/// borrow. Nothing is handed out and returned.
-impl LayoutEngine {
-    /// LayoutView::GetPhysicalFragment(0) (core/layout/layout_view.cc): the
-    /// borrowed root fragment of the resident result, with Layout's virtual
-    /// tables lent for the borrow. Readers walk it under a Document lease
-    /// (`PaintEngine::Update` opens its own; see
-    /// `layout::lifecycle::DocumentLease`).
-    #[inline]
-    pub fn GetLayoutResult(&self) -> Option<LayoutPaintOutput<'_>> {
-        self.engine.GetLayoutResult()
     }
 }

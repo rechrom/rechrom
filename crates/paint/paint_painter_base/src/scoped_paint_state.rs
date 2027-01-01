@@ -536,14 +536,14 @@ mod tests {
 
         node.is_paint_layer = false;
         node.is_self_painting_layer = false;
-        node.fragment.as_mut().unwrap().paint.source_kind = NodeKind::kSvgShape;
+        node.FixtureFragmentMut().paint.source_kind = NodeKind::kSvgShape;
         {
             let _state = ScopedPaintState::new(crate::paint_object::PaintObject::Fixture(&node), &info);
             assert!(context.borrow().chunk_properties().same_nodes(&input));
         }
 
-        node.fragment.as_mut().unwrap().paint.source_kind = NodeKind::kBox;
-        node.fragment.as_mut().unwrap().paint.is_page_border_box = true;
+        node.FixtureFragmentMut().paint.source_kind = NodeKind::kBox;
+        node.FixtureFragmentMut().paint.is_page_border_box = true;
         node.applies_transform = false;
         {
             let _state = ScopedPaintState::new(crate::paint_object::PaintObject::Fixture(&node), &info);
