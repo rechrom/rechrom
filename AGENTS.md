@@ -196,8 +196,9 @@ keeps one `loader::LocalFrameClient` implementation.
 `BrowserSession` owns the `browser_profile::BrowserProfile` and a shared
 `BrowserContext`. Profile storage, the cookie store and User-Agent metadata
 belong to the profile. Check the offscreen viewport before opening it.
-`browser_renderer::BrowserRenderer::new` takes a live main scheduler,
-compositor scheduler and raster executor. Each Page gets its own queues.
+`browser_renderer::BrowserRenderer::new` takes a `PageThreadScheduler`,
+a `CompositorThread` and a raster executor. The scheduler assigns a thread
+to each Page. The renderer binds a separate event loop on that thread.
 `browser_window::BrowserWindow::new` connects a context and renderer to one
 window. Pass one `WindowTarget` prepared from the native binding or from
 an offscreen surface. The window owns the target's event handling and IME

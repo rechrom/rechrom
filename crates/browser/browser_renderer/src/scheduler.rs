@@ -1,4 +1,4 @@
-//! The scheduler chooses an owner when a queue is created. Only the
+//! PageThreadScheduler selects a thread when a Page requests a queue. Only the
 //! factory and commands cross threads. Page state stays on that owner.
 //! Chromium 6c1d401f, third_party/blink/renderer/platform/scheduler/
 //! main_thread/main_thread_scheduler_impl.cc:796-819,2515-2541.
@@ -22,15 +22,17 @@ pub enum MainThreadPolicy {
     FixedPool(std::num::NonZeroUsize),
 }
 
-/// Each tab keeps its document owner across navigations in shared or pool mode.
+/// Select or start the thread for a Page. Shared and pool modes reuse the
+/// same thread across navigations. Each document binds its own event loop
+/// when the renderer registers its queue on that thread.
 #[derive(Clone)]
-pub struct MainScheduler {
+pub struct PageThreadScheduler {
     policy: MainThreadPolicy,
     initialize: platform::ThreadInitializer,
     threads: Arc<Mutex<BTreeMap<usize, SequenceManager>>>,
 }
 
-impl MainScheduler {
+impl PageThreadScheduler {
     pub fn new(policy: MainThreadPolicy, initialize: platform::ThreadInitializer) -> Self {
         Self {
             policy,
@@ -68,11 +70,11 @@ impl MainScheduler {
     }
 }
 
-/// One compositor sequence manager per renderer, one queue per widget.
+/// One shared compositor thread per renderer with a queue for each widget.
 #[derive(Clone)]
-pub struct CompositorScheduler(Arc<SequenceManager>);
+pub struct CompositorThread(Arc<SequenceManager>);
 
-impl CompositorScheduler {
+impl CompositorThread {
     pub fn new(initialize: platform::ThreadInitializer) -> io::Result<Self> {
         SequenceManager::start(
             "page-compositor".into(),

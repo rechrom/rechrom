@@ -384,7 +384,7 @@ Can the caller use it without reaching into its fields or repeating a
 sequence of internal steps? Apply the same questions to each peer.
 
 For example, [`scheduler.rs`](../../../crates/browser/browser_renderer/src/scheduler.rs)
-provides `MainScheduler` and `CompositorScheduler`. The first chooses a
+provides `PageThreadScheduler` and `CompositorThread`. The first chooses a
 document's thread according to policy. The second creates queues on the
 renderer's compositor thread. [`BrowserRenderer::queues`](../../../crates/browser/browser_renderer/src/lib.rs)
 asks each for a queue. The two objects serve one purpose, and neither

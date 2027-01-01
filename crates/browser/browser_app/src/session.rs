@@ -1,5 +1,5 @@
 //! One profile, its services and the configuration for opening windows.
-use crate::{CompositorScheduler, MainScheduler, Options};
+use crate::{CompositorThread, Options, PageThreadScheduler};
 use browser_profile::BrowserProfile;
 use browser_window::Offscreen;
 use std::{io, sync::Arc};
@@ -42,13 +42,13 @@ impl BrowserSession {
     }
 
     /// Initialize document-thread storage against this profile's allocation tree.
-    pub fn main_scheduler(&self) -> MainScheduler {
+    pub fn page_thread_scheduler(&self) -> PageThreadScheduler {
         let document_init = self.context.document_thread_initializer();
-        MainScheduler::new(self.options.main_thread_policy, document_init)
+        PageThreadScheduler::new(self.options.main_thread_policy, document_init)
     }
 
-    pub fn compositor_scheduler(&self) -> io::Result<CompositorScheduler> {
-        CompositorScheduler::new(self.context.options.presentation_thread.clone())
+    pub fn compositor_thread(&self) -> io::Result<CompositorThread> {
+        CompositorThread::new(self.context.options.presentation_thread.clone())
     }
 
     pub fn raster_executor(&self) -> Arc<dyn crate::Executor> {

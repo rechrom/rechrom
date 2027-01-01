@@ -205,8 +205,8 @@ fn attach_window(
         tasks: raster_tasks.clone(),
     });
     let renderer = BrowserRenderer::new(
-        session.main_scheduler(),
-        session.compositor_scheduler().unwrap(),
+        session.page_thread_scheduler(),
+        session.compositor_thread().unwrap(),
         raster,
     );
     let browser = BrowserApp::new(session, renderer);

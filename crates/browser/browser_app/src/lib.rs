@@ -24,7 +24,7 @@ pub use browser::{
     WasmProvider, WasmiProvider, WebFeature, WebFeatures,
 };
 pub use browser_renderer::{
-    BrowserRenderer, CompositorScheduler, Executor, ExecutorTask, MainScheduler, MainThreadPolicy,
+    BrowserRenderer, CompositorThread, Executor, ExecutorTask, MainThreadPolicy, PageThreadScheduler,
 };
 pub use browser_window::{
     layout, normalize_address, BeginFrame, BeginFrameId, BrowserMessage,
@@ -105,8 +105,8 @@ fn assemble(
 ) -> io::Result<BrowserApp> {
     let session = BrowserSession::new(options, platform, headless)?;
     let renderer = BrowserRenderer::new(
-        session.main_scheduler(),
-        session.compositor_scheduler()?,
+        session.page_thread_scheduler(),
+        session.compositor_thread()?,
         session.raster_executor(),
     );
     Ok(BrowserApp::new(session, renderer))

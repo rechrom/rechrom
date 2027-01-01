@@ -11,7 +11,7 @@ pub mod stack;
 pub use compositor::{CompositorCommand, CompositorQueue, TaskKind};
 pub use document::{DocumentCommand, DocumentSequence, DocumentTask, TaskSource};
 pub use executor::{Executor, Task as ExecutorTask};
-pub use scheduler::{CompositorScheduler, MainScheduler, MainThreadPolicy};
+pub use scheduler::{CompositorThread, MainThreadPolicy, PageThreadScheduler};
 pub use sequence::{Next, OwnerTask, TaskQueue, TaskRunner};
 
 use std::{io, sync::Arc};
@@ -20,19 +20,19 @@ use std::{io, sync::Arc};
 /// the same renderer to each Page, including pending navigations.
 #[derive(Clone)]
 pub struct BrowserRenderer {
-    main: MainScheduler,
-    compositor: CompositorScheduler,
+    page_threads: PageThreadScheduler,
+    compositor: CompositorThread,
     raster: Arc<dyn Executor>,
 }
 
 impl BrowserRenderer {
     pub fn new(
-        main: MainScheduler,
-        compositor: CompositorScheduler,
+        page_threads: PageThreadScheduler,
+        compositor: CompositorThread,
         raster: Arc<dyn Executor>,
     ) -> Self {
         Self {
-            main,
+            page_threads,
             compositor,
             raster,
         }
@@ -44,7 +44,7 @@ impl BrowserRenderer {
         &self,
         owner: u64,
     ) -> io::Result<(TaskQueue<D>, TaskQueue<C>)> {
-        let document = self.main.queue(owner)?;
+        let document = self.page_threads.queue(owner)?;
         Ok((document, self.compositor.queue()))
     }
 

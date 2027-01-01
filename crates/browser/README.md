@@ -25,8 +25,8 @@ The [desktop entry](../../apps/rechrom_desktop/src/main.rs) assembles
 ```rust,ignore
 let session = BrowserSession::new(options, context_options, headless)?;
 let renderer = BrowserRenderer::new(
-    session.main_scheduler(),
-    session.compositor_scheduler()?,
+    session.page_thread_scheduler(),
+    session.compositor_thread()?,
     session.raster_executor(),
 );
 let browser = BrowserApp::new(session, renderer);
@@ -46,7 +46,7 @@ it shows that separate ownership.
 ```text
 BrowserApp::new(session, renderer)
 ├─ BrowserSession::new(options, platform, headless)
-├─ BrowserRenderer::new(main, compositor, raster)
+├─ BrowserRenderer::new(page_threads, compositor, raster)
 └─ open_window(target)
    └─ BrowserWindow::new(context, renderer, options, target)
       └─ Connection::new
@@ -121,10 +121,8 @@ Application
 │  │  ├─ BrowserProfile                 storage and network configuration
 │  │  └─ Arc<BrowserContext>            shared platform and page services
 │  └─ BrowserRenderer
-│     ├─ MainScheduler                  document owner selection
-│     │  └─ IEventLoopEngine            one per Page, NextTurn
-│     │     └─ ITaskQueueEngine         ready and delayed tasks, RunOne
-│     ├─ CompositorScheduler            shared compositor thread
+│     ├─ PageThreadScheduler            assigns each Page to a thread
+│     ├─ CompositorThread               shared compositor thread
 │     └─ Arc<dyn Executor>              raster pool
 └─ BrowserWindow<Native>                native surface, geometry and IME
    └─ Connection                        commands and window shutdown
@@ -283,12 +281,25 @@ initializes the threaded compositor at renderer scope. Rechrom's
 [`BrowserRenderer`](browser_renderer/src/lib.rs) runs one compositor
 thread. Each [Page producer](browser_window/src/controller/page.rs) has its own
 document queue, impl mailbox, input state and delayed tasks.
-On the thread selected by `MainScheduler`, the renderer creates a
-[DocumentSequence](browser_renderer/src/document.rs) with one injected
-[EventLoopEngine](event_loop/src/lib.rs). The window binds the Page,
-its deadline query and its command handler. The sequence drains received
-commands before calling `NextTurn`. The window supplies the merge rules
-for viewport and toolbar updates.
+
+[`PageThreadScheduler`](browser_renderer/src/scheduler.rs) selects or
+starts a thread and creates a mailbox for the Page. Pages can share a
+thread, use dedicated threads or run on a fixed pool. Each Page keeps
+its own event loop even when several Pages share a thread.
+
+On the selected thread, [`TaskQueue::register_document`](browser_renderer/src/document.rs)
+creates an [`EventLoopEngine`](event_loop/src/lib.rs) and injects it into
+`DocumentSequence`. Binding the Page moves the loop into the registered
+callback along with the Page, its deadline query and its command handler.
+
+```text
+DocumentSequence::bind                 one callback per Page
+└─ IEventLoopEngine                     NextTurn
+   └─ ITaskQueueEngine                  RunOne
+```
+
+The callback drains received commands before calling `NextTurn`. The
+window supplies the merge rules for viewport and toolbar updates.
 
 `NextTurn` lets [TaskQueueEngine](task_queue/src/lib.rs) run one eligible
 task or takes a pending rendering opportunity. The executor reports the
@@ -312,8 +323,7 @@ work and handles delayed tasks and raster wakeups.
 The [widget input router](../interaction/interaction_input/src/host/frame.rs)
 owns touch admission, gesture acknowledgements and the input deadline for a
 deferred frame. The window connects those decisions to the Page and Viz.
-The main scheduler can dedicate a thread or share one across tabs. The
-[`renderer`](../renderer/renderer) drawing engine remains a separate product.
+The [`renderer`](../renderer/renderer) drawing engine remains a separate product.
 The renderer runs one command per ready producer per round and sleeps until
 a post or the earliest deadline. A slow command can delay the next turn,
 so a producer waiting for input acknowledgement yields to the renderer.
