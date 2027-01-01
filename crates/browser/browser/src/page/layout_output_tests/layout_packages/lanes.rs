@@ -867,6 +867,50 @@ fn grid_lanes_keep_the_completed_items_paint_offset_on_column_reentry() {
 }
 
 #[test]
+fn grid_lanes_height_only_change_invalidates_fragment_drawings_incrementally() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = lanes_for_paint(
+            &context,
+            r#"<!doctype html><style>body{margin:0}
+            section{columns:3;column-gap:12px;column-fill:auto;width:264px;height:47px}
+            #lanes{grid-template-columns:36px 44px}
+            #a{grid-column:1;height:115px;background:blue}
+            #b{grid-column:2;height:130px;background:red}</style>
+            <section><div id="lanes"><div id="a"></div><div id="b"></div></div></section>"#,
+            None,
+            |_| {},
+        );
+        page.Lifecycle().UpdateFrameIfNeeded().unwrap();
+        let a = id(&page.state, "a");
+        assert_eq!(pieces(&page, "a")[2][3], 21.);
+        page.ApplyDOMMutation(DOMMutation {
+            mutation_type: DOMMutationType::kSetAttribute,
+            target_node_id: a,
+            name: "style".into(),
+            value: "height:103px".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        page.Lifecycle().UpdateFrameIfNeeded().unwrap();
+        assert_eq!(pieces(&page, "a")[2][3], 9.);
+        let artifact = page.CurrentPaintArtifact().unwrap();
+        let access = paint::artifact::artifact_access();
+        let mut drawings = 0;
+        for item in artifact.display_items.get(&access).iter() {
+            if item.RecordOps(&artifact).iter().any(|op| op.node_id == a) {
+                assert_eq!(
+                    item.GetPaintInvalidationReason(),
+                    Some(foundation::PaintInvalidationReason::kIncremental)
+                );
+                drawings += 1;
+            }
+        }
+        assert_eq!(drawings, 3);
+    });
+}
+
+#[test]
 fn grid_lanes_rule_lists_restart_per_lane_and_respect_visibility_and_overflow() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

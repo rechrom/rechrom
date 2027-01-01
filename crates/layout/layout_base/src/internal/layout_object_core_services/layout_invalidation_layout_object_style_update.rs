@@ -383,10 +383,10 @@ fn transform_style_difference(
 /// is property-only.
 ///
 /// The PaintLayer::StyleDidChange repaint branches for z-index
-/// (paint_layer.cc:2512-2518) and moving-pixel filters (2429-2433), the
-/// non-isolated blend-mode descendant bookkeeping, and the layout-driven
-/// geometry branches are not separately translated on this retained path;
-/// those differences keep the full object invalidation.
+/// (paint_layer.cc:2512-2518), moving-pixel filters (2429-2433) and
+/// non-isolated blend-mode descendant bookkeeping still keep a full
+/// invalidation. NeedsFullLayout alone schedules layout. BoxPaintInvalidator
+/// compares the resulting geometry (layout_object.cc:3121-3151).
 #[allow(non_snake_case)]
 fn StyleChangeNeedsPaintInvalidation(diff: &StyleDifference) -> bool {
     diff.NeedsNormalPaintInvalidation()
@@ -394,7 +394,6 @@ fn StyleChangeNeedsPaintInvalidation(diff: &StyleDifference) -> bool {
         || diff.text_decoration_or_color_changed()
         || diff.background_color_changed()
         || diff.clip_path_changed()
-        || diff.NeedsFullLayout()
         || diff.NeedsPositionedLayout()
         || diff.needs_reshape()
         || diff.needs_recompute_visual_overflow()
@@ -537,9 +536,10 @@ pub(super) fn LayoutObjectSetStyleWithChanges(
         // consequences of transform and opacity (PaintLayer::StyleDidChange,
         // paint_layer.cc:2464-2493) but not yet every other branch Chromium
         // spreads over LayoutBox/LayoutBoxModelObject/PaintLayer. A style
-        // change confined to those two property groups follows Chromium.
-        // Other generated invalidation groups still require a PrePaint visit.
-        const PROPERTY_ONLY_FIELDS: u64 = FieldDifference::kTransformData.bits()
+        // change confined to those groups or to layout goes through the
+        // visual diff. Geometry changes still reach PrePaint through layout.
+        const VISUAL_DIFF_FIELDS: u64 = FieldDifference::kLayout.bits()
+            | FieldDifference::kTransformData.bits()
             | FieldDifference::kTransformProperty.bits()
             | FieldDifference::kTransformOther.bits()
             | FieldDifference::kHasTransform.bits()
@@ -555,7 +555,7 @@ pub(super) fn LayoutObjectSetStyleWithChanges(
                 field_diff,
                 &LayoutObjectVisualInvalidationContext,
             );
-            if field_diff & !PROPERTY_ONLY_FIELDS != 0
+            if field_diff & !VISUAL_DIFF_FIELDS != 0
                 || StyleChangeNeedsPaintInvalidation(&visual_difference)
             {
                 difference.SetNeedsNormalPaintInvalidation();
