@@ -495,6 +495,7 @@ pub trait ISvgLayoutTree: Send + Sync {
     fn SvgTextInsertedIntoTree(&self, text: &mut LayoutBlockFlow);
     fn SvgTextWillBeRemovedFromTree(&self, text: &mut LayoutBlockFlow);
     fn SvgTextNeedsMetricsUpdate(&self, object: &mut LayoutObject);
+    fn SvgTextPositioningValuesChanged(&self, object: &mut LayoutObject);
     fn SvgInlineTextUpdateScaledFont(&self, object: &mut LayoutObject);
     fn SvgInlineTextScaledFont(
         &self,

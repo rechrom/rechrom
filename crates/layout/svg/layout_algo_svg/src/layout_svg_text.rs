@@ -217,6 +217,20 @@ pub fn SvgTextInsertedIntoTree(flow: &mut LayoutBlockFlow) {
 pub fn SvgTextWillBeRemovedFromTree(flow: &mut LayoutBlockFlow) {
     unsafe { &mut *(flow as *mut LayoutBlockFlow).cast::<LayoutSVGText>() }.WillBeRemovedFromTree()
 }
+// Chromium layout_svg_text.cc:34-42,400-405,429-431. Positioning
+// attributes on a tspan are resolved by the enclosing text's CollectInlines.
+// Set the flag on that formatting context without dirtying its ancestors
+// or asking for new scaled fonts.
+pub(crate) fn SvgTextPositioningValuesChanged(object: &mut LayoutObject) {
+    let mut ancestor = std::ptr::from_mut(object);
+    while let Some(current) = unsafe { ancestor.as_mut() } {
+        if current.IsSVGText() {
+            current.SetNeedsCollectInlinesFlag(true);
+            return;
+        }
+        ancestor = current.Parent();
+    }
+}
 pub fn SvgTextSetNeedsMetricsUpdate(object: &mut LayoutObject) {
     unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutSVGText>() }
         .SetNeedsTextMetricsUpdate()

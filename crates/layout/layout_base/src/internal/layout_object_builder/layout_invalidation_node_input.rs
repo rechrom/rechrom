@@ -426,6 +426,12 @@ pub(super) fn update_from_element(tree: &mut LayoutObjectTree, id: u64) -> Vec<*
         current.SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
             &raw const crate::internal::layout_invalidation_reason::kAttributeChanged,
         );
+        // SVGTextPositioningElement::SvgAttributeChanged (66-82) and
+        // SVGTextContentElement::SvgAttributeChanged (319-336). Geometry
+        // notifications coalesce the changed attributes by element.
+        if current.IsSVGText() || current.IsSVGInline() {
+            current.UpdateSvg(|svg, object| svg.SvgTextPositioningValuesChanged(object));
+        }
         if current.IsLayoutImage() {
             // LayoutImage::UpdateFromElement / ImageChanged: its density and
             // error state come from the LayoutImageResource.

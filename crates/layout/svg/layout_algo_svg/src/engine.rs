@@ -346,6 +346,9 @@ impl layout_base::internal::layout_object_factory_set::ISvgLayoutTree for SvgLay
     fn SvgTextNeedsMetricsUpdate(&self, object: &mut LayoutObject) {
         SvgTextSetNeedsMetricsUpdate(object)
     }
+    fn SvgTextPositioningValuesChanged(&self, object: &mut LayoutObject) {
+        crate::layout_svg_text::SvgTextPositioningValuesChanged(object)
+    }
     fn SvgInlineTextUpdateScaledFont(&self, object: &mut LayoutObject) {
         SvgInlineTextUpdateScaledFont(object)
     }
