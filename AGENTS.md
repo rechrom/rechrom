@@ -1109,7 +1109,10 @@ children in place. Shared visit data lives in `prepaint_data` and
 The walk and cross-family calls dispatch through the registry. Calls
 inside one Blink painter family stay direct. Box controls fragment traversal
 and dispatches text, text-combine and forced-color backplates to Text.
-Text owns glyphs, highlights, decorations and IME markers. Inline paints
+Text owns glyphs, highlights, decorations and IME markers. Layout exposes
+the line's position relative to a text item. Text snaps the line once
+at its actual paint offset for the glyphs, ink and selection clip.
+The selection background keeps the unrounded offset. Inline paints
 inline boxes and line boxes. A family depends on
 `paint_painter_base`, `paint_artifact`, `prepaint`, `layout` and value
 roots, never on another family (a family's unit tests may name the

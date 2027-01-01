@@ -89,7 +89,7 @@ fn text_drawing_uses_the_fragment_ink_bounds_at_each_scale() {
     crate::test_thread::run(|| {
         for scale in [1.0, 2.0] {
             let page = page(
-                "<!doctype html><style>body{margin:8px;font:24px serif}</style>12345",
+                "<!doctype html><style>body{margin:8.25px;font:24px serif}</style>12345",
                 320,
                 200,
                 scale,
@@ -101,12 +101,17 @@ fn text_drawing_uses_the_fragment_ink_bounds_at_each_scale() {
                 .iter()
                 .find(|item| item.record_has_text)
                 .expect("text drawing");
-            let ink = drawing
+            let (run, ink) = drawing
                 .RecordOps(&artifact)
                 .iter()
-                .find_map(|op| op.glyph_ink_rect)
+                .find_map(|op| op.glyph_ink_rect.map(|ink| (op, ink)))
                 .expect("horizontal text ink");
             assert_eq!(drawing.VisualRect(), ink.enclosing(), "scale {scale}");
+            // The digits fit the line. A fractional line top must not
+            // invalidate an extra row below the snapped text.
+            let top = run.text_blob_origin.y - run.baseline;
+            assert_eq!(ink.y, top.floor());
+            assert_eq!(ink.y + ink.height, (top + run.rect.height).ceil());
         }
     });
 }

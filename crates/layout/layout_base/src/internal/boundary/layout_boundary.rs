@@ -142,7 +142,7 @@ pub(crate) use layout_fragment_fragment_paint_data_init::{
 mod layout_fragment_text_paint_export;
 pub(crate) use layout_fragment_text_paint_export::{
     BuildPaintGlyphRuns, ExportTextPaintBaseline, LiveFirstLineDecorationRect, LiveTextItemFacts,
-    LiveTextLineGeometry, LiveTextLineSnapDelta,
+    LiveTextLineGeometry,
 };
 use layout_fragment_text_paint_export::{ExportShapeResult, ExportTextCombineEmphasis};
 mod layout_fragment_fragment_geometry_export;

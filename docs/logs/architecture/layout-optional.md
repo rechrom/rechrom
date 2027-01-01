@@ -334,6 +334,75 @@ out of sync after a `displaystyle` change.
 Grid Lanes placement, its invalidation, reversed overflow and recursive
 subgrid operations remain open.
 
+### Text drawings and partial raster
+
+Blink at the revision above computes text geometry once in
+`core/paint/text_fragment_painter.cc:69-100`. Lines 422-439 move the
+item's ink rectangle by the physical paint offset before enclosing
+it in pixels. Lines 490-496 pass it to the drawing recorder, and
+lines 721-733 allow the selection to extend that rectangle.
+`platform/graphics/paint/display_item_raster_invalidator.cc:11-99`
+uses the old and new drawing rectangles to compute damage.
+
+| Owner | Input and result |
+|---|---|
+| [Layout](../../../crates/layout/layout_base/src/internal/boundary/layout_boundary/layout_fragment_text_paint_export.rs) | Read the containing line height and relative top from the resident inline items. |
+| [Text painter](../../../crates/paint/paint_painter_text/src/text_fragment_painter.rs) | Add the accumulated paint offset. Snap the line top once and share the adjustment with glyphs, drawing bounds and selection clipping. |
+| [Layerize](../../../crates/layerize/paint_artifact_compositor/layerize_compositing/src/third_party/blink/renderer/platform/graphics/paint/display_item_raster_invalidator.rs) | Map and clip damage from the display items. No special math invalidation rule is needed. |
+| [Raster](../../../crates/graphics/raster/replay/paint_canvas/src/replay.rs) | Use the stroke width recorded by Paint. The CSS and SVG painters resolve the thickness before playback. |
+
+In the first arrow example the text started at x = 8 with width 60 px.
+Adding a device pixel on each side made the drawing start at x = 7 with
+width 62 px. That moved the damage edge on the next edit. At `d7671e47d`
+the 25 arrow states matched Chromium during successive paints. Previously
+13 of those states had differed. All 428 states from the other 27 pages
+still matched.
+
+The control pages exposed a separate width override on glyph replay.
+Paint supplied the resolved stroke width but the canvas replaced it with
+three percent of the font size, with a 0.5 px minimum. After `0656ceedf`
+all ten stroke states matched, including fractional widths, a transparent
+fill and a font-size change. Only two had matched before. The
+[canvas regression](../../../crates/graphics/raster/replay/paint_canvas/src/convert.rs)
+checks pixel coverage for the same shaped text at two stroke widths.
+
+The independent root-color sequence exposed a second source of damage
+outside the item. The text range started at y = 11.453125 and was 24 px
+high in both browsers. The line top was 9.453125. Layout's container-based
+adjustment was zero, while the painter applied −0.453125 px to the glyphs.
+This left the drawing one row taller than the snapped item. The painter
+now uses its own placement for both. The
+[browser regression](../../../crates/browser/browser/src/viewport_font_tests.rs)
+checks the enclosing bounds at two device scales.
+
+The six targeted pages used Chromium 156.0.8078.79 with its default
+partial raster settings. The Linux dev host opted into MathML and
+kept one page per edit sequence. At 320 × 200 and device scale 1,
+the restored 24 px text height reduced the root-color damage from
+28 px to 27 px. The DOM ranges stayed identical for all 14 steps.
+These counts compare the entire page surface after each edit.
+
+| Page | Matching bounding rectangles | Matching frames |
+|---|---:|---:|
+| Arrows above and below a base | 65/65 | 13/13 |
+| Stacked and nested arrows | 60/60 | 12/12 |
+| Root color, text edits and math style | 70/70 | 14/14 |
+| Ordinary text, shadows and direction | 70/70 | 14/14 |
+| Isolated layer, clipping, italic and movement | 70/70 | 14/14 |
+| Stroke widths and fill changes | 50/50 | 10/10 |
+| Other 27 pages from the earlier suite | 2,140/2,140 | 428/428 |
+| Total | 2,525/2,525 | 505/505 |
+
+| Linux dev shared library | Without MathML | With MathML | Difference |
+|---|---:|---:|---:|
+| External registry | 9,912,424 | — | — |
+| Block, Inline and Paint | 14,663,672 | 14,935,304 | +271,632 |
+| Default | 17,589,240 | 17,859,288 | +270,048 |
+
+The stripped clients retained the same 13 Layout methods. The small
+and default clients with MathML shrank by 144 and 160 bytes respectively
+relative to `8d4b4abdd`. These figures cover linked Layout clients only.
+
 ### Native checks for padded content
 
 A Linux dev host changed the anonymous row's intrinsic contribution
@@ -417,7 +486,7 @@ Chromium with its default settings reproduced every reference frame.
 For the 25 arrow states the host also replayed the edits in a new
 page per state, running layout after each edit and painting only
 the target state. All 25 matched Chromium with partial raster disabled.
-Successive paints on the same page remain an open difference.
+The later text drawing change above resolved the successive-paint difference.
 
 The padded-content run narrowed those 13 differences to 32 pixel
 samples in two columns. At x = 7 on the first page and x = 13 on the
@@ -427,8 +496,9 @@ raster disabled. Other pixels in the stacked example still differed
 when compared with that mode. As a control, both browsers painted a
 temporary document background after each edit and painted again after
 removing it. All 25 restored frames matched, with unchanged rectangles.
-This isolates a dependence on the paint sequence and leaves the
-original successive-paint comparison open.
+That control isolated a dependence on the paint sequence. The
+[text drawing fix](#text-drawings-and-partial-raster) was verified
+with the original sequence, without the extra background changes.
 
 | Linux dev shared library | Without MathML | With MathML | Difference |
 |---|---:|---:|---:|
@@ -494,7 +564,8 @@ edits. All 70 rectangles matched. With Chromium's default partial
 rasterization, 10 frames matched exactly. The other four differed by
 three pixels each at x 34–36 and y 35, below the box. A second default
 run reproduced these differences. With `--disable-partial-raster` all
-14 frames matched. Both Chromium captures are in the verification data.
+14 frames matched. The later [line-top correction](#text-drawings-and-partial-raster)
+also matched all 14 frames with default Chromium settings.
 
 ### Earlier native checks for stretchy operators
 

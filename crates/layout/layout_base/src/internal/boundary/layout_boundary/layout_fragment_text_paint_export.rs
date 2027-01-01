@@ -543,33 +543,6 @@ pub(crate) fn LiveTextLineGeometry(
     ))
 }
 
-/// The line-top snap of ComputeBoxRect (core/paint/text_fragment_painter.cc:
-/// 69-103): `LayoutUnit((paint_offset.top + parent_offset.top).Round())`
-/// minus the unrounded line top, where `paint_offset` is the containing box
-/// fragment's FragmentData::PaintOffset() and `parent_offset` its line's
-/// offset in that container. `container` owns `items`.
-pub(crate) fn LiveTextLineSnapDelta(
-    container: &PhysicalBoxFragment,
-    items: &crate::fragment_items::FragmentItems,
-    index: usize,
-) -> Option<f64> {
-    let span = items.Items();
-    let item = span.get(index)?;
-    if !matches!(item.Type(), ItemType::kText | ItemType::kGeneratedText) {
-        return None;
-    }
-    let line = ContainingLineItem(span, index)?;
-    let line = TextPaintParentItem(span, index).unwrap_or(line);
-    let fragment_data = container.GetFragmentData();
-    let paint_offset_top = if fragment_data.is_null() {
-        LayoutUnit::default()
-    } else {
-        unsafe { &*fragment_data }.PaintOffset().top
-    };
-    let line_top = paint_offset_top + line.OffsetInContainerFragment().top;
-    Some(Number(LayoutUnit::from_signed(line_top.Round()) - line_top))
-}
-
 /// The `::first-line` decoration rect of a line item in line-local
 /// coordinates: LineBoxFragmentPainter (core/paint/
 /// inline_box_fragment_painter.cc) paints the first-line background over the

@@ -1813,6 +1813,15 @@ A new root uses the same publication path as the first frame. The next
 scroll can build its directory lazily. A coverage-only cull update skips
 the property walk when no scroll IDs remain.
 
+For text, `FragmentPaintData::ViewTextLineGeometry()` reads the line
+top relative to the item and the line height from the resident inline
+items. The [text painter](../paint/paint_painter_text/src/text_fragment_painter.rs)
+adds the actual paint offset before rounding the line top. It shares
+the resulting adjustment between glyph placement, the drawing bounds
+and selected glyph clipping. The background uses unrounded geometry.
+This replaces `PaintFragmentCursor::TextLineSnapDelta()`, which used
+the container's offset before the painter had placed the item.
+
 See the [document tests](../browser/browser/src/page/layout_output_tests/layout_paint.rs)
 and [link measurements](../../docs/logs/architecture/layout-paint.md).
 

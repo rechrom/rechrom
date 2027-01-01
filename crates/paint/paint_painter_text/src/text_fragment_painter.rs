@@ -117,12 +117,32 @@ impl<'n, 'f, 'c, 'o> TextFragmentPainter<'n, 'f, 'c, 'o> {
         }
         // TextFragmentPainter records this text item, including its shadows,
         // symbol marker and decorations; glyph runs are paint-record ops.
-        // text_fragment_painter.cc:422-439,490-496. The drawing's visual
-        // rect also bounds raster invalidation. Use the enclosed item ink
-        // without adding a device pixel around unrelated glyphs.
+        // text_fragment_painter.cc:69-100. Layout supplies the line top
+        // relative to this item. Snap it once at the accumulated paint
+        // offset for the glyphs, their ink and their selection clip. The
+        // selection background still uses the unrounded offset.
+        let paint_offset = self.PaintOffset();
+        let (text_line_top, text_line_height) = fragment
+            .ViewTextLineGeometry()
+            .map(|(top, height)| (paint_offset.y + top, height))
+            .unwrap_or_default();
+        let snap_delta = (text_line_top + 0.5).floor() - text_line_top;
+        let mut physical_box_offset = paint_offset;
+        physical_box_offset.y += snap_delta;
+
+        // text_fragment_painter.cc:422-439,490-496. Use the enclosed item
+        // ink for raster invalidation. SVG keeps its parent's visual rect.
         let in_drawing = self.context.borrow().InDrawingRecorder();
         let drawing_type = DisplayItemIdType::PaintPhaseToDrawingType(phase);
-        let item_visual_rect = FragmentVisualRect(self.node, self.fragment_data);
+        let item_visual_rect = FragmentVisualRect(
+            self.node,
+            self.fragment_data,
+            if svg.is_some() {
+                paint_offset
+            } else {
+                physical_box_offset
+            },
+        );
         let visual_rect = (!in_drawing).then_some(item_visual_rect);
         let control_selection_state = (!text_clip)
             .then(|| self.context.borrow().text_control_selection)
@@ -582,9 +602,6 @@ impl<'n, 'f, 'c, 'o> TextFragmentPainter<'n, 'f, 'c, 'o> {
                 true,
             );
         }
-        // text_fragment_painter.cc:69-103 reads the containing line box
-        // through the InlineCursor once per text fragment.
-        let text_line_geometry = fragment.ViewTextLineGeometry();
         // Blink: highlight_painter.cc:382-411,989-999. Resolve the two
         // selection edges across the whole fragment, including fallback runs.
         let glyph_selection = selection_range.map(|range| {
@@ -615,22 +632,10 @@ impl<'n, 'f, 'c, 'o> TextFragmentPainter<'n, 'f, 'c, 'o> {
                     },
                 );
                 let mut origin = TextPaintOriginFor(self.node, self.fragment_data);
-                let mut physical_box_offset = self.PaintOffset();
-                let mut text_line_top = 0.0;
-                if let Some((text_line_top_offset, _)) = text_line_geometry {
-                    text_line_top = self.PaintOffset().y + text_line_top_offset;
-                    // ComputePhysicalBoxGeometry rounds the physical line top,
-                    // not the fragment-local export inputs. Recompute the
-                    // delta after paint-tree offsets are accumulated so a
-                    // half-pixel line top produces Chromium's integer text
-                    // baseline (for example 23.5 + 0.5 + 15 = 40).
-                    let snap_delta = (text_line_top + 0.5).floor() - text_line_top;
-                    origin.y += snap_delta;
-                    physical_box_offset.y += snap_delta;
-                }
+                origin.y += snap_delta;
                 let rect = PaintRect {
-                    x: self.PaintOffset().x + text_item_facts.4 + shadow_offset.x,
-                    y: self.PaintOffset().y + shadow_offset.y,
+                    x: paint_offset.x + text_item_facts.4 + shadow_offset.x,
+                    y: paint_offset.y + shadow_offset.y,
                     width: fragment.ViewSize().width,
                     height: fragment.ViewSize().height,
                 };
@@ -649,7 +654,7 @@ impl<'n, 'f, 'c, 'o> TextFragmentPainter<'n, 'f, 'c, 'o> {
                     font_size: input_run.font_size,
                     baseline: input_run.baseline,
                     text_line_top,
-                    text_line_height: text_line_geometry.map_or(0.0, |(_, height)| height),
+                    text_line_height,
                     text_blob_origin: Offset {
                         x: origin.x + shadow_offset.x,
                         y: origin.y + input_run.baseline + shadow_offset.y,
@@ -1167,9 +1172,7 @@ impl<'n, 'f, 'c, 'o> TextFragmentPainter<'n, 'f, 'c, 'o> {
             .SourceCursor()
             .is_some_and(|source| !source.TextPaintShouldSkipDrawing())
         {
-            self.context
-                .borrow_mut()
-                .NotifyTextPaint(FragmentVisualRect(self.node, self.fragment_data));
+            self.context.borrow_mut().NotifyTextPaint(item_visual_rect);
         }
 
         // Paint the selected part with its own fill, stroke and decorations.
@@ -1215,11 +1218,6 @@ impl<'n, 'f, 'c, 'o> TextFragmentPainter<'n, 'f, 'c, 'o> {
                 // the uninflated selection range.
                 let source = PaintContext::TextSource(self.node);
                 let item = source.and_then(|cursor| cursor.Cursor().InlineItem());
-                let mut physical_box_offset = self.PaintOffset();
-                // text_fragment_painter.cc:69-103 line-top snap.
-                physical_box_offset.y += source
-                    .and_then(|cursor| cursor.TextLineSnapDelta())
-                    .unwrap_or(0.0);
                 let highlight_rect = source
                     .and_then(|cursor| {
                         let range = selection_range.expect("selection rect has a logical range");
@@ -1749,11 +1747,11 @@ fn BuildBackplates(root: PaintObject<'_, '_>) -> Vec<PaintRect> {
 fn FragmentVisualRect(
     node: PaintObject<'_, '_>,
     fragment_data: Option<&PrePaintFragmentData>,
+    paint_offset: Offset,
 ) -> PaintRect {
     let fragment = node.Fragment().expect("paint tree node has a fragment");
     // core/paint/text_fragment_painter.cc:422-431. Layout owns the parent SVG
     // visual bound, already including glyph transforms, stroke and shadow.
-    let mut paint_offset = FragmentPaintOffset(node, fragment_data);
     if let Some(svg) = fragment.SvgTextPaint() {
         return FragmentEnclosingRect(
             node,
@@ -1766,12 +1764,6 @@ fn FragmentVisualRect(
             },
         );
     }
-    // text_fragment_painter.cc:98-99 shares this physical-line snap with the
-    // text origin; moving the glyphs must move their visual rect as well.
-    paint_offset.y += node
-        .SourceCursor()
-        .and_then(|cursor| cursor.TextLineSnapDelta())
-        .unwrap_or(0.0);
     if let Some(rect) = fragment.ViewSelfInkOverflow() {
         return FragmentEnclosingRect(
             node,
