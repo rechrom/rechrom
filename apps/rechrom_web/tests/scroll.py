@@ -82,7 +82,11 @@ def main():
     parser.add_argument("--trackpad", action="store_true", help="replay the recorded Mac gesture")
     parser.add_argument("--settle", type=float, default=20, help="guest load time in seconds")
     parser.add_argument("--trace", type=Path, help="save the engine snapshot from a --scroll-probe build")
+    parser.add_argument("--trace-category", action="append", default=[],
+                        help="include an additional browser_tracing category, e.g. compositor.draw (repeatable)")
     args = parser.parse_args()
+    if args.trace_category and not args.trace:
+        parser.error("--trace-category requires --trace")
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=args.chromium)
         try:
@@ -99,7 +103,7 @@ def main():
                 # The SDK starts the UI worker first. Other workers enter
                 # synchronous WASI thread functions and cannot service JS.
                 ui = page.workers[0]
-                if not ui.evaluate("self.startScrollTrace?.()"):
+                if not ui.evaluate("extra => self.startScrollTrace?.(extra)", args.trace_category):
                     raise RuntimeError("Build the Web example with --scroll-probe to enable tracing")
             result = page.evaluate(REPLAY, {
                 "events": trackpad_events() if args.trackpad else None, "duration": 4200,

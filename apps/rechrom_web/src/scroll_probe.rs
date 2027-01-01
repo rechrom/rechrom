@@ -16,6 +16,10 @@ pub(super) fn wheel_received(sample: std::time::Instant) {
 
 #[no_mangle]
 extern "C" fn scroll_trace_start() -> bool {
+    let Ok(extra) = super::INPUT.with_borrow(|bytes| serde_json::from_slice::<Vec<String>>(bytes))
+    else {
+        return false;
+    };
     trace::start(trace::StartOptions {
         // The recorded trackpad replay includes pauses and long momentum tails.
         max_events: 350_000,
@@ -28,6 +32,7 @@ extern "C" fn scroll_trace_start() -> bool {
         ]
         .into_iter()
         .map(str::to_owned)
+        .chain(extra)
         .collect(),
         ..Default::default()
     })
