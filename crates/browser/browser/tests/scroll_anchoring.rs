@@ -92,3 +92,20 @@ fn layout_growth_before_viewport_keeps_root_anchor_stable() {
         );
     });
 }
+
+#[test]
+fn partially_visible_anchor_rounds_negative_half_pixels_as_layout_units() {
+    test_thread::run(|| {
+        let mut page = page();
+        check(
+            &mut page,
+            "scrollTo(0,334); if (document.getElementById('anchor').getBoundingClientRect().top !== -34) throw Error('initial anchor');",
+        );
+        check(&mut page, "document.getElementById('before').style.height='300.5px'");
+        // scroll_anchor.cc:651-661. LayoutUnit::Round snaps -33.5 to -33.
+        check(
+            &mut page,
+            "if (scrollY !== 335) throw Error('anchored offset ' + scrollY);",
+        );
+    });
+}

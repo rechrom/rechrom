@@ -86,6 +86,51 @@ run();
 </script>"""
 
 
+WRITING_MODES_PAGE = """<!doctype html>
+<style>
+body { margin: 0; display: flex }
+section { width: 140px; height: 160px; overflow: auto; flex-shrink: 0 }
+.before { block-size: 300px }
+.anchor { block-size: 60px; background: yellow }
+.after { block-size: 1200px }
+</style>
+<body>
+<script>
+async function run() {
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  const result = [], boxes = [];
+  for (const mode of ['horizontal-tb', 'vertical-rl', 'vertical-lr', 'sideways-rl', 'sideways-lr']) {
+    const box = document.createElement('section');
+    box.style.writingMode = mode;
+    box.innerHTML = '<div class=before></div><div class=anchor></div><div class=after></div>';
+    document.body.appendChild(box);
+    boxes.push(box);
+  }
+  await frame();
+  await frame();
+  for (const box of boxes) {
+    const mode = box.style.writingMode;
+    if (mode === 'horizontal-tb') box.scrollTop = 334;
+    else box.scrollLeft = mode.endsWith('rl') ? -334 : 334;
+  }
+  // One layout unit either side of the negative half-pixel tie.
+  for (const size of [300, 300.484375, 300.5, 300.515625, 300, 380, 300]) {
+    for (const box of boxes) box.firstElementChild.style.blockSize = size + 'px';
+    await frame();
+    await frame();
+    for (const box of boxes) {
+      const rect = box.getBoundingClientRect();
+      const anchor = box.querySelector('.anchor').getBoundingClientRect();
+      result.push([box.style.writingMode, size, box.scrollTop, box.scrollLeft,
+                   anchor.top - rect.top, anchor.left - rect.left, anchor.right - rect.left]);
+    }
+  }
+  fetch('/samples?' + encodeURIComponent(JSON.stringify(result)));
+}
+run();
+</script>"""
+
+
 def samples(browser, fixture, host=None):
     page = browser.new_page(viewport={"width": 800, "height": 600})
     try:
@@ -129,6 +174,10 @@ if __name__ == "__main__":
         assert len(anchored) == 5 and anchored[2][0] > anchored[1][0], anchored
         actual = samples(browser, ANCHORED_PAGE, host)
         assert actual == anchored, (actual, anchored)
-        count = len(expected) + len(anchored)
-        print(f"All {count} scroll timeline samples match Chromium {browser.version}")
+        positions = samples(browser, WRITING_MODES_PAGE)
+        assert len(positions) == 35 and positions[10][2] == 335, positions
+        actual = samples(browser, WRITING_MODES_PAGE, host)
+        assert actual == positions, [(x, y) for x, y in zip(actual, positions) if x != y]
+        count = len(expected) + len(anchored) + len(positions)
+        print(f"All {count} scroll timeline and anchoring samples match Chromium {browser.version}")
         browser.close()

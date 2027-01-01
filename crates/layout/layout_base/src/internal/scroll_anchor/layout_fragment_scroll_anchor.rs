@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 use std::rc::Rc;
 
-use foundation::{DynamicTo};
+use foundation::{DynamicTo, PhysicalOffset, PhysicalRect, PhysicalSize, WritingMode};
 use style_values::{EOverflowAnchor};
 use foundation::{MinimumValueForLength};
 
@@ -145,7 +145,7 @@ impl ScrollAnchor {
     fn RelativeBounds(
         area: &PaintLayerScrollableArea,
         object: &LayoutObject,
-    ) -> Option<gfx::RectF> {
+    ) -> Option<PhysicalRect> {
         let box_ = DynamicTo::<LayoutBox>(object as *const LayoutObject as *mut LayoutObject);
         let local = if !box_.is_null() {
             let box_ = unsafe { &*box_ };
@@ -173,15 +173,16 @@ impl ScrollAnchor {
         // LocalToAncestorQuad with this scroller box. Keep the floating quad
         // through BoundingBox, as Chromium does; LocalToAncestorRect encloses
         // into integer LayoutUnits too early and can change the chosen edge.
-        Some(
-            object
+        // scroll_anchor.cc:166-171. Quantize only the mapped bounding box.
+        Some(PhysicalRect::FastAndLossyFromRectF(
+            &object
                 .LocalToAncestorQuad(
                     &gfx::QuadF::from(gfx::RectF::from(local)),
                     area.GetLayoutBox().cast::<LayoutBoxModelObject>(),
                     MapCoordinatesFlags::default(),
                 )
                 .BoundingBox(),
-        )
+        ))
     }
 
     fn VisibleRect(area: &PaintLayerScrollableArea) -> gfx::RectF {
@@ -231,6 +232,7 @@ impl ScrollAnchor {
         let Some(candidate_rect) = Self::RelativeBounds(area, candidate) else {
             return WalkStatus::Skip;
         };
+        let candidate_rect = gfx::RectF::from(candidate_rect);
         let visible = Self::VisibleRect(area);
         if candidate_rect.width() <= 0.0
             || candidate_rect.height() <= 0.0
@@ -287,15 +289,23 @@ impl ScrollAnchor {
         status
     }
 
+    // cpp: scroll_anchor.cc:40-42,107-129,174-182,651-661. Choose the
+    // block-start corner in the scroller's writing mode. Round the saved
+    // and current logical offsets separately with LayoutUnit::Round.
     fn BlockOffset(area: &PaintLayerScrollableArea, object: &LayoutObject) -> Option<i32> {
         let rect = Self::RelativeBounds(area, object)?;
-        Some(
-            if unsafe { &*area.GetLayoutBox() }.IsHorizontalWritingMode() {
-                rect.y().round() as i32
-            } else {
-                rect.x().round() as i32
-            },
-        )
+        let scroller = unsafe { &*area.GetLayoutBox() };
+        let corner = if scroller.HasFlippedBlocksWritingMode() {
+            PhysicalOffset::new(rect.Right(), rect.Y())
+        } else if scroller.StyleRef().GetWritingMode() == WritingMode::kSidewaysLr {
+            PhysicalOffset::new(rect.X(), rect.Bottom())
+        } else {
+            rect.MinXMinYCorner()
+        };
+        let logical = scroller
+            .CreateWritingModeConverter()
+            .ToLogicalOffset(corner, PhysicalSize::default());
+        Some(logical.block_offset.Round())
     }
 
     fn ComputeDisablingStyleChanged(
@@ -468,8 +478,13 @@ impl ScrollAnchor {
             return;
         }
         let old = area.GetScrollOffset();
-        let requested = if unsafe { &*area.GetLayoutBox() }.IsHorizontalWritingMode() {
+        // cpp: scroll_anchor.cc:670-674,701-706. Return to physical
+        // coordinates only after taking the logical block delta.
+        let scroller = unsafe { &*area.GetLayoutBox() };
+        let requested = if scroller.IsHorizontalWritingMode() {
             ScrollOffset::new(old.x(), old.y() + delta as f32)
+        } else if scroller.HasFlippedBlocksWritingMode() {
+            ScrollOffset::new(old.x() - delta as f32, old.y())
         } else {
             ScrollOffset::new(old.x() + delta as f32, old.y())
         };
