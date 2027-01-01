@@ -1,7 +1,8 @@
-//! The switcher embeds only independent thumbnail surfaces. A card never
+//! Browser menus live in the controls document. The bottom tab switcher
+//! embeds only independent thumbnail surfaces. A card never
 //! keeps the original WebContents frame or its delegated children alive.
 use base_containers::FlatMap;
-use super::{navigation::site_label, BrowserView, MenuKind};
+use super::{menu::Menu, navigation::site_label, BrowserView, MenuKind};
 use crate::controller::{
     chrome::escape,
     viewport::Viewport,
@@ -17,7 +18,7 @@ use std::{fmt::Write, sync::Arc};
 enum Contents {
     #[default]
     Closed,
-    Actions(String),
+    Menu(Menu),
     Cards(Vec<(u64, String)>),
 }
 
@@ -28,7 +29,7 @@ pub(crate) struct Panel {
     device_scale: f64,
 }
 
-const SHADE: &str = r#"<button id="shade" data-input-overlay aria-label="Dismiss"></button>"#;
+pub(super) const SHADE: &str = r#"<button id="shade" data-input-overlay aria-label="Dismiss"></button>"#;
 
 /// State of the one #panel element in the controls document. A hidden
 /// panel retains its markup, never the embedded surface bindings.
@@ -39,6 +40,13 @@ pub(crate) struct PanelView {
 }
 
 impl PanelView {
+    pub fn menu(&self) -> Option<&Menu> {
+        match &self.mounted.contents {
+            Contents::Menu(menu) if !self.hidden => Some(menu),
+            _ => None,
+        }
+    }
+
     pub fn update(&mut self, next: Arc<Panel>) -> Vec<Patch> {
         let mut patches = Vec::new();
         let hide = next.contents == Contents::Closed;
@@ -60,6 +68,11 @@ impl PanelView {
             });
         }
         if hide {
+            // A reopened menu starts with no focused or hovered row.
+            if matches!(self.mounted.contents, Contents::Menu(_)) {
+                patches.push(Patch::Html { id: "panel".into(), value: String::new() });
+                self.mounted = next;
+            }
             self.hidden = true;
             return patches;
         }
@@ -107,7 +120,7 @@ impl Panel {
     pub(super) fn html(&self) -> String {
         let cards = match &self.contents {
             Contents::Closed => return String::new(),
-            Contents::Actions(html) => return html.clone(),
+            Contents::Menu(menu) => return menu.html(),
             Contents::Cards(cards) => cards,
         };
         let mut html = String::from(SHADE);
@@ -137,34 +150,9 @@ impl BrowserView {
         viewport: Viewport,
         thumbnails: &FlatMap<Document, Thumbnail>,
     ) -> Panel {
-        if kind != MenuKind::Tabs {
-            let mut html = String::from(SHADE);
-            let menu = self.menu(kind, tabs, viewport.logical_width());
-            let class = if kind == MenuKind::Site {
-                "site-info"
-            } else {
-                ""
-            };
-            write!(html, r#"<div id="actions" class="bubble {class}">"#).unwrap();
-            for (action, label, _) in menu.rows {
-                let icon = match action.as_str() {
-                    "newtab" => include_str!("icons/add.svg"),
-                    "close" => include_str!("icons/close.svg"),
-                    "reload" => include_str!("icons/reload.svg"),
-                    "forward" => include_str!("icons/forward.svg"),
-                    "home" => include_str!("icons/home.svg"),
-                    _ => "",
-                };
-                write!(
-                    html,
-                    r#"<button class="action" id="panel-{action}">{icon}{}</button>"#,
-                    escape(&label)
-                )
-                .unwrap();
-            }
-            html.push_str("</div>");
+        if !self.layout.navigation.at_bottom || kind != MenuKind::Tabs {
             return Panel {
-                contents: Contents::Actions(html),
+                contents: Contents::Menu(self.menu(kind, tabs)),
                 ..Default::default()
             };
         }

@@ -4,7 +4,6 @@ use crate::controller::{
     routing::SurfaceRoute,
     page_dom::{chrome_hover_chain, control_id, set_control_highlight},
     page_presentation::Document,
-    views::MenuKind,
 };
 use browser::page::Page;
 use interaction::input_events::*;
@@ -17,7 +16,6 @@ pub(crate) struct InputRegions {
     pub drag: Vec<super::DragRegion>,
     content: Option<(gfx::RectF, Document)>,
     overlays: Vec<gfx::RectF>,
-    menu_buttons: Vec<(MenuKind, gfx::RectF)>,
 }
 
 impl InputRegions {
@@ -34,12 +32,6 @@ impl InputRegions {
 
     pub fn overlay_at(&self, point: Offset) -> bool {
         self.overlays.iter().any(|rect| contains(rect, point))
-    }
-
-    pub fn menu_button_at(&self, point: Offset) -> Option<MenuKind> {
-        self.menu_buttons.iter()
-            .find(|(_, rect)| contains(rect, point))
-            .map(|(kind, _)| *kind)
     }
 }
 
@@ -60,13 +52,12 @@ pub(crate) fn input_regions(
         let drag = node.Attribute("data-window-drag").is_some();
         let overlay = node.Attribute("data-input-overlay").is_some();
         let producer = binding.filter(|(id, _)| *id == node.Id()).map(|(_, doc)| doc);
-        let menu = node.Attribute("id").and_then(MenuKind::from_control);
-        if !drag && !overlay && producer.is_none() && menu.is_none() {
+        if !drag && !overlay && producer.is_none() {
             return None;
         }
         let content = producer.filter(|_| node.Attribute("native-input").is_some());
-        Some((drag, overlay, content, menu))
-    }, |(drag, overlay, producer, menu), bounds, visible| {
+        Some((drag, overlay, content))
+    }, |(drag, overlay, producer), bounds, visible| {
         if drag {
             regions.drag.push(super::DragRegion {
                 x: bounds.x().into(),
@@ -76,9 +67,6 @@ pub(crate) fn input_regions(
             });
         }
         if visible {
-            if let Some(kind) = menu {
-                regions.menu_buttons.push((kind, bounds));
-            }
             if overlay {
                 regions.overlays.push(bounds);
             } else if let Some(doc) = producer {
@@ -107,6 +95,14 @@ pub struct Controls {
 
 impl Controls {
     pub fn dispatch(&mut self, page: &mut Page, input: &InputEvent) -> io::Result<Option<Action>> {
+        if let (Some(contents), InputEvent::Key(key)) = (&self.contents, input) {
+            if key.r#type == KeyEventType::kDown {
+                if let Some(target_node_id) = contents.menu_focus(page, key) {
+                    page.Dispatch(&InputEvent::Focus(FocusEvent { target_node_id, ..Default::default() }))?;
+                    return Ok(None);
+                }
+            }
+        }
         // Only the toolbar binds an address field. Its element survives all
         // tab strip subtree replacements.
         let address = self.omnibox.field();

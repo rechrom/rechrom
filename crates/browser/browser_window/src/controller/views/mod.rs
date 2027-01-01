@@ -12,19 +12,17 @@ mod tab_strip;
 use crate::layout::BrowserLayout;
 use crate::controller::{page::Patch, tabs::Tabs};
 pub(crate) use frame::FrameLayout;
-pub(crate) use menu::{Menu, MenuKind};
+pub(crate) use menu::MenuKind;
 pub(crate) use panel::{Panel, PanelView};
 use navigation::NavigationBar;
 use tab_strip::TabStrip;
 
 // Only the browser document declares mount points. A page attribute in
 // web content or an auxiliary document confers no embedding capability.
-pub(crate) const MOUNT_POINTS: &[&str] = &["sidebar"];
+pub(crate) const SIDEBAR: &str = "sidebar";
+pub(crate) const MOUNT_POINTS: &[&str] = &[SIDEBAR];
 
-pub(crate) const EMBEDDED_VIEWS: [&str; 4] = [
-    "content",
-    "browser-popup", "select-popup", "validation-overlay",
-];
+pub(crate) const EMBEDDED_VIEWS: [&str; 3] = ["content", "select-popup", "validation-overlay"];
 
 pub(crate) struct BrowserView {
     pub(super) layout: BrowserLayout,

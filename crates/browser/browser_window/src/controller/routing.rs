@@ -53,6 +53,7 @@ pub(crate) struct InputSurfaceRouting {
     touchpad_gesture_target: Option<SurfaceRoute>,
     last_fling_target: Option<SurfaceRoute>,
     wheel_target: Option<SurfaceRoute>,
+    mouse_hover: Option<Document>,
     widget_mouse_capture: Option<SurfaceRoute>,
     last_mouse_down_target: Option<SurfaceRoute>,
     mouse_buttons: u16,
@@ -88,6 +89,7 @@ impl InputSurfaceRouting {
             InputEvent::Mouse(e)
                 if e.r#type != MouseEventType::kLeave
                     && (self.widget_mouse_capture.is_none()
+                        || e.r#type == MouseEventType::kUp
                         || (e.r#type == MouseEventType::kMove && e.buttons == 0)
                         || (e.r#type == MouseEventType::kDown && self.mouse_buttons == 0)) =>
             {
@@ -181,23 +183,47 @@ impl InputSurfaceRouting {
         self.chrome.get(&document)
     }
 
+    // RenderWidgetHostInputEventRouter::SendMouseEnterOrLeaveEvents.
+    // Retain the generation, not the position. A layout change can move the
+    // widget without leaving it. The old widget receives exactly one leave.
+    pub fn UpdateMouseHover(&mut self, target: Option<Document>) -> Option<Document> {
+        let previous = std::mem::replace(&mut self.mouse_hover, target);
+        previous.filter(|&document| Some(document) != target)
+    }
+
+    pub fn OwnsCursor(&self, document: Document) -> bool {
+        self.mouse_hover == Some(document)
+    }
+
     // Source components/input/render_widget_host_input_event_router.cc and
     // SetMouseCaptureTargetValidation: capture is accepted only from the most
     // recent mouse-down target, and mouse-up synchronously clears both owners.
-    pub(super) fn MouseCapture(
+    pub(super) fn MouseTarget(
         &mut self,
         event: &MouseEvent,
         hit: Option<SurfaceRoute>,
+        picker: Option<Document>,
     ) -> Option<SurfaceRoute> {
-        let captured = self.CapturedMouseTarget(event);
+        let pressed = self.last_mouse_down_target;
+        let target = self.CapturedMouseTarget(event).or(hit);
         if event.r#type == MouseEventType::kDown {
-            if let Some(route) = captured.or(hit) {
+            if let Some(route) = target {
                 self.last_mouse_down_target = Some(route);
                 self.mouse_buttons = event.buttons | event.button.ButtonsMask();
             }
+        } else if let Some(picker) = picker {
+            // A drag across a select popup boundary stays with its initial
+            // widget in either direction. An outside press cannot pick a row.
+            if (event.r#type == MouseEventType::kUp || event.buttons != 0)
+                && (pressed.is_some_and(|r| r.document == picker)
+                    || target.is_some_and(|r| r.document == picker))
+            {
+                return pressed;
+            }
         }
-        captured
+        target
     }
+
     pub fn CaptureMouseEventsToWidget(&mut self, route: SurfaceRoute, capture: bool) {
         if capture {
             if self.mouse_buttons != 0
@@ -485,6 +511,15 @@ impl InputSurfaceRouting {
         }
     }
 
+    // A hidden tab or detached mount can return with the same DOM. Clear
+    // its :hover state while the old widget is still reachable.
+    pub(super) fn SurfaceHidden(&mut self, page: &super::page::Handle) {
+        if self.OwnsCursor(page.document) {
+            page.mouse_leave(0, std::time::Instant::now());
+        }
+        self.SurfaceRemoved(page.document);
+    }
+
     // Source render_widget_host_input_event_router.cc:394-420. A removed or
     // unembedded target cannot redirect a continuation into another Page.
     pub fn SurfaceRemoved(&mut self, document: Document) {
@@ -492,6 +527,9 @@ impl InputSurfaceRouting {
         // RawKeyDown. The embedding drops delivery when that exact Document
         // has disappeared; it must never redirect Char into a successor Page.
         self.chrome.remove(&document);
+        if self.OwnsCursor(document) {
+            self.mouse_hover = None;
+        }
         if self
             .widget_mouse_capture
             .is_some_and(|route| route.document == document)
@@ -804,6 +842,39 @@ mod tests {
     }
 
     #[test]
+    fn late_cursor_updates_cannot_follow_a_replaced_document() {
+        let mut routes = InputSurfaceRouting::default();
+        let old = (7, 1);
+        let current = (7, 2);
+        assert_eq!(routes.UpdateMouseHover(Some(old)), None);
+        assert_eq!(routes.UpdateMouseHover(Some(old)), None);
+        assert_eq!(routes.UpdateMouseHover(Some(current)), Some(old));
+        assert!(!routes.OwnsCursor(old));
+        routes.SurfaceRemoved(old);
+        assert!(routes.OwnsCursor(current));
+        routes.SurfaceRemoved(current);
+        assert!(!routes.OwnsCursor(current));
+        assert_eq!(routes.UpdateMouseHover(None), None);
+    }
+
+    #[test]
+    fn crossing_a_picker_during_a_drag_keeps_the_press_owner() {
+        let owner = SurfaceRoute { document: (3, 1), origin: Offset::default() };
+        let popup = SurfaceRoute { document: (4, 1), origin: Offset { x: 0., y: 52. } };
+        let picker = Some(popup.document);
+        let mut routes = InputSurfaceRouting::default();
+        let down = MouseEvent { r#type: MouseEventType::kDown, buttons: 1, ..Default::default() };
+        let drag = MouseEvent { buttons: 1, ..Default::default() };
+        let up = MouseEvent { r#type: MouseEventType::kUp, ..Default::default() };
+        for (from, to) in [(owner, popup), (popup, owner)] {
+            assert_eq!(routes.MouseTarget(&down, Some(from), picker), Some(from));
+            assert_eq!(routes.MouseTarget(&drag, Some(to), picker), Some(from));
+            assert_eq!(routes.MouseTarget(&up, Some(to), picker), Some(from));
+            assert_eq!(routes.MouseTarget(&MouseEvent::default(), Some(to), picker), Some(to));
+        }
+    }
+
+    #[test]
     fn mouse_up_ends_capture_before_a_delayed_page_effect() {
         let toolbar = SurfaceRoute {
             document: (1, 1),
@@ -820,21 +891,21 @@ mod tests {
             buttons: 1,
             ..Default::default()
         };
-        assert_eq!(routes.MouseCapture(&down, Some(toolbar)), None);
+        assert_eq!(routes.MouseTarget(&down, Some(toolbar), None), Some(toolbar));
         routes.CaptureMouseEventsToWidget(toolbar, true);
 
         let up = MouseEvent {
             r#type: MouseEventType::kUp,
             ..Default::default()
         };
-        assert_eq!(routes.MouseCapture(&up, None), Some(toolbar));
+        assert_eq!(routes.MouseTarget(&up, None, None), Some(toolbar));
         assert!(routes.widget_mouse_capture.is_none());
 
         // The renderer effect can arrive after the raw up. It must not revive
         // capture and steal the next press from another Page surface.
         routes.CaptureMouseEventsToWidget(toolbar, true);
         assert!(routes.widget_mouse_capture.is_none());
-        assert_eq!(routes.MouseCapture(&down, Some(page)), None);
+        assert_eq!(routes.MouseTarget(&down, Some(page), None), Some(page));
         // A capture effect from the prior toolbar sequence can arrive after
         // the next press, but it cannot capture a different document.
         routes.CaptureMouseEventsToWidget(toolbar, true);

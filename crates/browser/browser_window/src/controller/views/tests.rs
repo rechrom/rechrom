@@ -56,7 +56,7 @@ fn mobile_top_reserves_the_measurement_strip_above_content() {
     let frame = FrameLayout::new(viewport, Some(&view));
     assert_eq!(frame.content.y, 104);
     assert_eq!(frame.content.height, 1400);
-    assert!(!view.document().contains(r#"<div id="panel">"#));
+    assert!(view.document().contains(r#"<div id="panel">"#));
 }
 
 #[test]
@@ -144,8 +144,8 @@ fn layout_controls_order_state_and_frame_without_a_product_switch() {
     tabs.add_background();
     let changes = view.update(&tabs);
     assert!(matches!(&changes[..], [Patch::Text {id, value}] if id == "tabsearch" && value == "2"));
-    let menu = view.menu(MenuKind::Tabs, &tabs, 320.0);
-    assert_eq!(menu.width, 205.);
+    let menu = view.menu(MenuKind::Tabs, &tabs);
+    assert!(html.contains("#panel .menu{width:205px}"));
     assert_eq!(menu.rows.last().unwrap().0, "activate-2");
 }
 

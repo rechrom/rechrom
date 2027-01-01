@@ -378,6 +378,16 @@ impl Handle {
         let _ = self.impl_sender.send(ImplCommand::TouchArbitrationChanged(change));
     }
 
+    pub fn mouse_leave(&self, buttons: u16, queued_at: Instant) {
+        let leave = MouseEvent {
+            r#type: MouseEventType::kLeave,
+            position: Offset { x: -1.0, y: -1.0 },
+            buttons,
+            ..Default::default()
+        };
+        self.input(InputEvent::Mouse(leave), queued_at, 1);
+    }
+
     pub fn input(&self, input: InputEvent, queued_at: Instant, samples: usize) {
         if self.failed() {
             return;
@@ -403,11 +413,11 @@ impl Handle {
                 self.impl_sender.send(ImplCommand::Gesture { gesture: gesture.clone(), queued_at, samples });
             return;
         }
-        if !self.controls {
-            if let InputEvent::Wheel(wheel) = input {
-                let _ = self.impl_sender.send(ImplCommand::Wheel { wheel, queued_at, samples });
-                return;
-            }
+        // The controls document owns scrollable HTML too. Its scroll tree
+        // lives on the same compositor path as a content widget's.
+        if let InputEvent::Wheel(wheel) = input {
+            let _ = self.impl_sender.send(ImplCommand::Wheel { wheel, queued_at, samples });
+            return;
         }
         self.send(Command::Input { input, queued_at, samples });
     }

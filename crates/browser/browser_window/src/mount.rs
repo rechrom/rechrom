@@ -48,6 +48,7 @@ pub(crate) type Action = Arc<dyn Fn(&str) + Send + Sync>;
 pub struct PageOptions {
     pub(crate) html: String,
     pub(crate) title: String,
+    pub(crate) initial_slot: Option<&'static str>,
     pub(crate) action: Action,
     pub(crate) host: Option<Action>,
 }
@@ -57,9 +58,26 @@ impl PageOptions {
         Self {
             html: html.into(),
             title: "Mounted page".into(),
+            initial_slot: None,
             action: Arc::new(|_| {}),
             host: None,
         }
+    }
+
+    /// Show a tool in the browser UI's shared sidebar as soon as it is mounted.
+    /// Its close button and replacement by another tool end the same session.
+    pub fn sidebar(
+        html: impl Into<String>,
+        title: &str,
+        close: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        let mut options = Self::new(html).with_title(title).on_action(move |action| {
+            if action == "close" {
+                close();
+            }
+        });
+        options.initial_slot = Some(crate::controller::SIDEBAR);
+        options
     }
 
     /// Name this trusted page in memory reports, including before its first frame.
@@ -71,7 +89,7 @@ impl PageOptions {
         self
     }
 
-    #[cfg(feature = "memory-panel")]
+    #[cfg(any(feature = "devtools-panel", feature = "memory-panel"))]
     pub fn on_message(mut self, host: impl Fn(&str) + Send + Sync + 'static) -> Self {
         self.host = Some(Arc::new(host));
         self
@@ -158,7 +176,7 @@ impl Drop for MountedPage {
 }
 
 impl BrowserWindow {
-    /// Register an independent page without adding a tab or choosing a layout.
+    /// Register a page without adding a tab. Plain pages start detached.
     pub fn mount(&self, options: PageOptions) -> io::Result<MountedPage> {
         MountedPage::create(self.controller.commands(), PageId::new(), options)
     }

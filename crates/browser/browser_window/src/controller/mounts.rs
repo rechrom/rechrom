@@ -6,7 +6,7 @@ use super::{
     page_presentation::Document,
     routing::{InputSurfaceRouting, SurfaceRoute},
     viewport::{PageInsets, ResizeRequest, WindowGeometry},
-    Output, UserEvent,
+    Output,
 };
 use crate::{
     mount::{Action, Request},
@@ -46,7 +46,7 @@ impl Entry {
         let Some(element) = self.element.take() else {
             return;
         };
-        input.SurfaceRemoved(self.page.document);
+        input.SurfaceHidden(&self.page);
         self.page.visible(false);
         self.layout = None;
         self.surface = None;
@@ -64,9 +64,6 @@ impl Mounts {
         };
         match event {
             Event::ControlActivated { target: Some(id) } => (entry.action)(&id),
-            Event::CursorChanged(cursor) if entry.route().is_some() => {
-                (output.notify)(UserEvent::CursorChanged(cursor));
-            }
             Event::Error(error) => output.message(error.json()),
             _ => {}
         }
@@ -91,7 +88,7 @@ impl Mounts {
                     &options.html,
                 )?;
                 page.visible(false);
-                let hosted = options.host.is_some();
+                let hosted = options.initial_slot.is_some() || options.host.is_some();
                 if let Some(host) = options.host {
                     page.patch(Patch::InstallHost(host));
                 }
@@ -106,6 +103,9 @@ impl Mounts {
                         surface: None,
                     },
                 );
+                if let Some(slot) = options.initial_slot {
+                    self.bind(slot, Some(id), root, input);
+                }
             }
             #[cfg(any(feature = "devtools-panel", feature = "memory-panel"))]
             Request::Message(id, message) => {
@@ -201,7 +201,7 @@ impl Mounts {
                 continue;
             }
             if entry.route().is_some() && !next.is_some_and(|l| l.accepts_input) {
-                input.SurfaceRemoved(entry.page.document);
+                input.SurfaceHidden(&entry.page);
             }
             entry.layout = next;
             if let Some(layout) = next {
@@ -257,7 +257,7 @@ impl Mounts {
     pub fn sidebar(&self) -> Option<Geometry> {
         self.entries.values().find_map(|entry| {
             let layout = entry.layout?;
-            (layout.element == "sidebar" && layout.accepts_input).then_some(layout.geometry)
+            (layout.element == super::SIDEBAR && layout.accepts_input).then_some(layout.geometry)
         })
     }
 

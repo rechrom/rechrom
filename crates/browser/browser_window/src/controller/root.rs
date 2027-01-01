@@ -5,13 +5,16 @@ use super::{
     mounts::{self, Mounts},
     page::{self, Handle, Patch},
     page_presentation::{Document, Placement, Scene, SurfaceUpdate, Thumbnail},
+    routing::SurfaceRoute,
+    sidebar::Divider,
     tabs::Tabs,
     viewport::{PageInsets, ResizeRequest, Viewport, WindowGeometry},
     views::{BrowserView, FrameLayout, MenuKind, Panel, EMBEDDED_VIEWS},
-    DisplayProperties, TOOLBAR,
+    DisplayProperties, Output, TOOLBAR,
 };
 use crate::layout::BrowserLayout;
 use base_containers::FlatMap;
+use interaction::input_events::{InputEvent, Offset};
 use std::{
     io,
     sync::Arc,
@@ -21,6 +24,8 @@ use std::{
 pub(super) struct BrowserRoot {
     pub(super) page: Handle,
     pub(super) view: BrowserView,
+    pub(super) regions: chrome::controls::InputRegions,
+    divider: Divider,
     surfaces: FlatMap<Document, viz::adapter::SurfaceId>,
     thumbnails: FlatMap<Document, Thumbnail>,
     pub(super) menu: Option<MenuKind>,
@@ -62,6 +67,8 @@ impl BrowserRoot {
         Ok(Self {
             page,
             view,
+            regions: Default::default(),
+            divider: Default::default(),
             surfaces: FlatMap::new(),
             thumbnails: FlatMap::new(),
             menu: None,
@@ -119,6 +126,55 @@ impl BrowserRoot {
         self.paint_holding.map(|(_, deadline)| deadline)
     }
 
+    /// Use the browser document's last published boxes for this whole hit.
+    /// A resize may replace the LocalSurfaceId without changing the document.
+    /// Never deliver input to the new producer through a predecessor's box.
+    pub fn hit_test(
+        &self,
+        point: Offset,
+        mounts: &Mounts,
+        active: Option<Document>,
+    ) -> Option<SurfaceRoute> {
+        if !self.regions.overlay_at(point) {
+            if let Some(route) = mounts.hit_test(point) {
+                return Some(route);
+            }
+        }
+        let Some(route) = self.regions.content_at(point) else {
+            return Some(SurfaceRoute {
+                document: TOOLBAR,
+                origin: Offset::default(),
+            });
+        };
+        (active == Some(route.document)
+            && !self.holding(route.document)
+            && self.shown_document() == active)
+            .then_some(route)
+    }
+
+    pub fn divider_input(
+        &mut self,
+        input: &InputEvent,
+        point: Option<Offset>,
+        mounts: &Mounts,
+        width: f64,
+        output: &Output,
+    ) -> bool {
+        let sidebar = mounts
+            .sidebar()
+            .filter(|_| self.menu.is_none() && point.is_some_and(|p| !self.regions.overlay_at(p)));
+        self.divider
+            .input(input, sidebar, width, &self.page, output)
+    }
+
+    fn tab_switcher_open(&self) -> bool {
+        self.view.layout.navigation.at_bottom && self.menu == Some(MenuKind::Tabs)
+    }
+
+    pub fn reset_divider(&mut self, output: &Output) {
+        self.divider.reset(&self.page, output);
+    }
+
     pub fn holding(&self, document: Document) -> bool {
         self.paint_holding
             .is_some_and(|(target, _)| target == document)
@@ -164,7 +220,7 @@ impl BrowserRoot {
                     return false;
                 }
                 self.thumbnails.insert(document, thumbnail);
-                self.menu == Some(MenuKind::Tabs)
+                self.tab_switcher_open()
             }
         }
     }
@@ -297,7 +353,6 @@ pub(super) fn compose(
     tabs: &Tabs<Handle>,
     mounts: &mut Mounts,
     children: [Option<Document>; EMBEDDED_VIEWS.len()],
-    metadata: &[chrome::DragRegion],
 ) -> Scene {
     let viewport = geometry.root;
     let FrameLayout {
@@ -330,9 +385,13 @@ pub(super) fn compose(
     let mut placements = Vec::new();
     let mut embedded = Vec::new();
     let mut root_revision = 0;
+    let metadata = toolbar
+        .as_ref()
+        .map(|root| root.regions.drag.clone())
+        .unwrap_or_default();
     let tab_switcher_open = toolbar
         .as_ref()
-        .is_some_and(|root| root.menu == Some(MenuKind::Tabs));
+        .is_some_and(|root| root.tab_switcher_open());
     if let Some(chrome) = toolbar {
         let document = chrome.page.document;
         live_documents.push(document);
@@ -361,7 +420,7 @@ pub(super) fn compose(
         live_documents,
         background_documents,
         tab_switcher_open,
-        metadata: metadata.to_vec(),
+        metadata,
         root_revision,
     }
 }

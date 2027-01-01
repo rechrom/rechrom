@@ -43,7 +43,7 @@ pub(super) use page_presentation::Document as DocumentId;
 pub(super) use platform::display::DisplayProperties;
 pub(super) use protocol::{Command, FatalError, Output, UserEvent};
 pub(super) use viewport::{ResizeRequest, Viewport};
-pub(super) use views::MOUNT_POINTS;
+pub(super) use views::{MOUNT_POINTS, SIDEBAR};
 pub(super) use window_surface::DisplayTarget;
 
 use self::{
@@ -71,19 +71,12 @@ use web_contents::HistoryNavigation;
 
 pub(crate) const TOOLBAR: Document = (0, 0);
 
-enum HandleCapture {
-    Dragging(Document),
-    // Consume the remainder of a cancelled sequence even after navigation.
-    Draining,
-}
-
 /// Lives on the browser sequence. The UI loop owns the corresponding
 /// BrowserWindow and keeps the native PlatformWindow on the UI sequence.
 pub(crate) struct Controller {
     pages: page::Host,
     context: Arc<browser::BrowserContext>,
     mounts: Mounts,
-    sidebar: sidebar::Divider,
     #[cfg(feature = "devtools-panel")]
     devtools: tools_page::Panel,
     #[cfg(feature = "cdp")]
@@ -98,16 +91,14 @@ pub(crate) struct Controller {
     toolbar: Option<BrowserRoot>,
     tabs: tabs::Tabs<Handle>,
     overlays: Overlays,
-    in_toolbar: bool,
     input_surfaces: InputSurfaceRouting,
-    handle_capture: Option<HandleCapture>,
+    selection: touch_selection::Capture,
     text_input_owner: Option<Document>,
     active: bool,
     visible: bool,
     source: Arc<begin_frame_source::LogicalBeginFrameSource>,
     frames: mpsc::Sender<window_runtime::Command>,
     services: Arc<platform::host::WindowServices>,
-    input_regions: chrome::controls::InputRegions,
     wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler,
 }
 
@@ -116,7 +107,6 @@ pub(crate) struct Controller {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PageSource {
     Toolbar,
-    Menu,
     ActiveTab,
     BackgroundTab,
 }
@@ -140,7 +130,6 @@ impl Controller {
             pages,
             context,
             mounts: Mounts::default(),
-            sidebar: Default::default(),
             #[cfg(feature = "devtools-panel")]
             devtools: Default::default(),
             #[cfg(feature = "cdp")]
@@ -155,9 +144,8 @@ impl Controller {
             toolbar,
             tabs,
             overlays: Overlays::default(),
-            in_toolbar: false,
             input_surfaces: InputSurfaceRouting::default(),
-            handle_capture: None,
+            selection: Default::default(),
             text_input_owner: None,
             active: true,
             visible: true,
@@ -165,7 +153,6 @@ impl Controller {
             frames,
             wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler::new(scroll),
             services,
-            input_regions: Default::default(),
         }
     }
 
@@ -276,19 +263,15 @@ impl Controller {
             &self.tabs,
             &mut self.mounts,
             children,
-            &self.input_regions.drag,
         );
         #[cfg(feature = "devtools-panel")]
         if let Some(root) = &self.toolbar {
             self.devtools.sync_loading(&root.page, |id| self.mounts.has_surface(id));
         }
-        scene.selection_target = self.selection_target();
-        if let Some(HandleCapture::Dragging(captured)) = self.handle_capture {
-            if scene.selection_target.map(|r| r.document) != Some(captured) {
-                if let Some(page) = self.input_surface(captured) {
-                    page.selection.cancel();
-                }
-                self.handle_capture = Some(HandleCapture::Draining);
+        scene.selection_target = self.selection_target().map(|(_, route)| route);
+        if let Some(document) = self.selection.release_if_changed(scene.selection_target) {
+            if let Some(page) = self.input_surface(document) {
+                page.selection.cancel();
             }
         }
         let _ = self.frames.send(window_runtime::Command::Display(display::Message::Scene(scene)));
@@ -357,6 +340,9 @@ impl Controller {
     // Activation and IME feedback follow the owner across a navigation.
     // Input delivery still waits for the replacement widget's first frame.
     fn focus_owner(&self) -> Option<&Handle> {
+        if let Some(root) = self.toolbar.as_ref().filter(|root| root.menu.is_some()) {
+            return Some(&root.page);
+        }
         if let Some(page) = self.mounts.focused_page() {
             return Some(page);
         }
@@ -364,12 +350,6 @@ impl Controller {
             self.toolbar.as_ref().map(|root| &root.page)
         } else {
             self.tabs.active.contents.primary_page()
-        }
-    }
-
-    fn focus_mount(&mut self, target: Option<Document>) {
-        if self.mounts.focus(target) {
-            self.set_active_pages();
         }
     }
 
@@ -516,7 +496,7 @@ impl Controller {
         self.mounts.focus(None);
         self.dismiss_validation_message();
         if let Some(page) = self.tabs.active.contents.primary_page() {
-            self.input_surfaces.SurfaceRemoved(page.document);
+            self.input_surfaces.SurfaceHidden(page);
         }
         self.tabs.active.hide();
     }
@@ -813,23 +793,16 @@ impl Controller {
         Ok(())
     }
 
-    fn toggle_menu(&mut self, kind: MenuKind) -> io::Result<()> {
+    fn toggle_menu(&mut self, kind: MenuKind) {
         self.dismiss_validation_message();
-        if self.viewport.toolbar_at_bottom {
-            if let Some(root) = &mut self.toolbar {
-                root.menu = (root.menu != Some(kind)).then_some(kind);
-            }
+        self.close_select_popup(Some(PopupMenuClose::Cancel));
+        if let Some(root) = &mut self.toolbar {
+            root.menu = (root.menu != Some(kind)).then_some(kind);
+            self.set_active_pages();
             self.scene();
-            return Ok(());
         }
-        if !self.overlays.dismiss_menu(&mut self.input_surfaces) {
-            let Some(toolbar) = &self.toolbar else { return Ok(()) };
-            let menu = toolbar.view.menu(kind, &self.tabs, self.viewport.logical_width());
-            self.overlays.open_menu(&self.pages, &self.geometry(), kind, menu)?;
-        }
-        self.scene();
-        Ok(())
     }
+
     fn stop_loading(&mut self) -> io::Result<()> {
         if !self.cancel_pending_navigation(self.tabs.active.id) {
             if let Some(page) = self.tabs.active.contents.primary_page() {
@@ -841,7 +814,8 @@ impl Controller {
 
     fn action(&mut self, id: &str) -> io::Result<()> {
         if let Some(kind) = MenuKind::from_control(id) {
-            return self.toggle_menu(kind);
+            self.toggle_menu(kind);
+            return Ok(());
         }
         match id {
             "cancel" => {
@@ -943,11 +917,7 @@ impl Controller {
         let previous_toolbar = self.viewport.widget();
         self.viewport = viewport;
         self.close_select_popup(Some(PopupMenuClose::Cancel));
-        self.overlays.resize(
-            self.toolbar.as_ref().map(|root| &root.view),
-            &self.geometry(),
-            resize,
-        );
+        self.resize_overlays(resize);
         if let Some(toolbar) = &mut self.toolbar {
             if viewport.widget() != previous_toolbar {
                 toolbar.content_geometry = None;
@@ -960,6 +930,13 @@ impl Controller {
         // Publish the new root immediately. Its next layout sizes the tab.
         self.scene();
         trace.set("accepted", 1.0);
+    }
+
+    fn resize_overlays(&self, resize: ResizeRequest) {
+        let overlay = self.geometry().resize_overlay(resize);
+        for page in self.overlays.pages() {
+            page.resize(overlay);
+        }
     }
 
     fn set_visible(&mut self, visible: bool) {
@@ -993,14 +970,11 @@ impl Controller {
         }
         self.active = active;
         if !active {
-            if let Some(root) = &self.toolbar {
-                self.sidebar.reset(&root.page, &self.output);
+            if let Some(root) = &mut self.toolbar {
+                root.reset_divider(&self.output);
             }
             self.input_surfaces.ReleaseMouseCapture();
-            if self.in_toolbar {
-                // Button::OnMouseCaptureLost (button.cc:527-537).
-                self.leave_hovered_page(0, Instant::now());
-            }
+            self.update_hover(None, 0, Instant::now());
             self.dismiss_popup();
             self.dismiss_validation_message();
             self.scene();
@@ -1036,10 +1010,7 @@ impl Controller {
             if let Some(toolbar) = &self.toolbar {
                 toolbar.resize(resize, &next);
             }
-            let overlay = self.geometry().resize_overlay(resize);
-            for page in self.overlays.pages() {
-                page.resize(overlay);
-            }
+            self.resize_overlays(resize);
             self.insets_changed();
         }
     }
@@ -1269,14 +1240,13 @@ impl Controller {
     }
 
     fn popup_open(&self) -> bool {
-        self.panel_open() || self.overlays.has_popup()
+        self.panel_open() || self.overlays.select().is_some()
     }
 
     fn dismiss_popup(&mut self) {
-        if let Some(root) = &mut self.toolbar {
-            root.menu = None;
+        if self.toolbar.as_mut().and_then(|root| root.menu.take()).is_some() {
+            self.set_active_pages();
         }
-        self.overlays.dismiss_menu(&mut self.input_surfaces);
         // The browser closing every popup widget cancels a select popup too
         // (WebViewImpl::CancelPagePopup → InternalPopupMenu::CancelPopup).
         self.close_select_popup(Some(PopupMenuClose::Cancel));
@@ -1296,8 +1266,7 @@ impl Controller {
             return Ok(());
         }
         self.dismiss_validation_message();
-        self.overlays.dismiss_menu(&mut self.input_surfaces);
-        self.close_select_popup(Some(PopupMenuClose::Cancel));
+        self.dismiss_popup();
         if let Err(error) = self.overlays.open_select(
             &self.pages, &self.geometry(), client, request,
         ) {
@@ -1327,90 +1296,66 @@ impl Controller {
             .map_or_else(|| self.viewport.overlay_origin(), |geometry| geometry.origin)
     }
 
-    fn surface_route(&self, document: Document) -> Option<SurfaceRoute> {
-        if let Some(id) = crate::PageId::from_document(document) {
-            return self.mounts.input(id).map(|(_, route)| route);
-        }
-        self.input_surface(document).map(|_| SurfaceRoute {
-            document,
-            origin: if document == TOOLBAR {
-                Offset::default()
-            } else if self
-                .tabs
-                .active
-                .contents
-                .primary_page()
-                .is_some_and(|p| p.document == document)
-            {
-                self.content_origin()
-            } else {
-                self.viewport.overlay_origin()
-            },
-        })
-    }
-
-    // InputRouterImpl stays inactive for the replacement while the visible
-    // pixels still belong to the old widget. Browser controls remain live.
-    fn interactive_content(&self) -> Option<&Handle> {
-        let page = self.tabs.active.contents.primary_page()?;
-        (!self.toolbar.as_ref().is_some_and(|root| root.holding(page.document))).then_some(page)
-    }
-
     // Resolve the first contact in this host turn. Waiting for the browser
     // Document here would let BeginFrame overtake the original touch packet.
     fn input_surface_at(&self, point: Offset) -> Option<SurfaceRoute> {
         if let Some(route) = self.overlays.route(point, self.viewport) {
             return Some(route);
         }
-        if !self.input_regions.overlay_at(point) {
-            if let Some(route) = self.mounts.hit_test(point) {
-                return Some(route);
-            }
-        }
+        let active = self.tabs.active.contents.primary_page().map(|page| page.document);
         if let Some(root) = &self.toolbar {
-            let Some(route) = self.input_regions.content_at(point) else {
-                return self.surface_route(TOOLBAR);
-            };
-            let page = self.interactive_content()?;
-            // A resize can change the LocalSurfaceId and invalidate the
-            // pending layout size without replacing the input producer.
-            // Never retarget the old hit region to a different document.
-            if route.document != page.document
-                || root.shown_document() != Some(route.document)
-            {
+            return root.hit_test(point, &self.mounts, active);
+        }
+        Some(SurfaceRoute { document: active?, origin: self.viewport.overlay_origin() })
+    }
+
+    fn input_target(&self, document: Document) -> Option<(&Handle, SurfaceRoute)> {
+        if let Some(id) = crate::PageId::from_document(document) {
+            return self.mounts.input(id);
+        }
+        let (page, origin) = if document == TOOLBAR {
+            (&self.toolbar.as_ref()?.page, Offset::default())
+        } else if let Some(page) = self.overlays.input_page(document) {
+            (page, self.viewport.overlay_origin())
+        } else {
+            let page = self.tabs.active.contents.primary_page()?;
+            if page.document != document {
                 return None;
             }
-            return Some(route);
-        }
-        self.interactive_content().map(|page| SurfaceRoute {
-            document: page.document,
-            origin: self.content_origin(),
-        })
+            (page, self.content_origin())
+        };
+        Some((page, SurfaceRoute { document, origin }))
     }
 
     fn input_surface(&self, document: Document) -> Option<&Handle> {
-        if let Some(id) = crate::PageId::from_document(document) {
-            return self.mounts.input(id).map(|(page, _)| page);
-        }
-        if document == TOOLBAR {
-            return self.toolbar.as_ref().map(|toolbar| &toolbar.page);
-        }
-        if let Some(page) = self.overlays.input_page(document) {
-            return Some(page);
-        }
-        self.tabs
-            .active.contents.primary_page()
-            .filter(|page| page.document == document)
+        self.input_target(document).map(|(page, _)| page)
     }
 
-    // MenuButtonController::OnMousePressed prevents the closing press from
-    // triggering the same menu again. For HTML buttons the click owns the
-    // toggle, so keep the menu alive until its button reports activation.
-    fn press_outside_menu(&self, target: Option<Document>, point: Offset) -> bool {
-        self.overlays.menu().is_some_and(|menu| match target {
-            Some(TOOLBAR) => self.input_regions.menu_button_at(point) != Some(menu.kind),
-            _ => target != Some(menu.page.document),
-        })
+    /// Mouse, pointer and touch presses all transfer focus to the routed
+    /// widget. The HTML toolbar resolves its own control and address focus.
+    fn press(&mut self, target: Option<Document>) {
+        if self.mounts.focus(target) {
+            self.set_active_pages();
+        }
+        // WebFrameWidgetImpl::HandleMouseDown lets the owner cancel its picker.
+        // A press on a different widget must be handled by the window.
+        if self.overlays.select().is_some_and(|picker| {
+            target != Some(picker.page.document) && target != Some(picker.client.owner)
+        }) {
+            self.close_select_popup(Some(PopupMenuClose::Cancel));
+        }
+        // The controls document handles presses on its buttons. Only a
+        // press crossing into another widget needs host-side dismissal.
+        let dismiss = target != Some(TOOLBAR) && self.panel_open();
+        if dismiss {
+            self.dismiss_popup();
+        }
+        if target.is_some_and(|document| document.0 == self.tabs.active.id) {
+            self.focus_contents();
+        }
+        if dismiss {
+            self.scene();
+        }
     }
 
     fn route_typed_surface_input(
@@ -1427,37 +1372,17 @@ impl Controller {
             self.input_surfaces.SurfaceRemoved(route.document);
             return;
         }
-        let press = match &input {
-            InputEvent::Pointer(event) if event.r#type == PointerEventType::kDown => Some(event.position),
-            InputEvent::Touch(event) if event.r#type == TouchEventType::kStart => {
-                event.points.first().map(|point| point.position)
+        match &input {
+            InputEvent::Pointer(event) if event.r#type == PointerEventType::kDown => {
+                self.press(Some(route.document));
             }
-            _ => None,
-        };
-        // A select popup widget closes when input lands outside it: a press
-        // or wheel elsewhere in the browser cancels it. A press on its owner
-        // Page reaches that Page, whose widget cancels it
-        // (WebFrameWidgetImpl::HandleMouseDown).
-        let wheel = matches!(&input, InputEvent::Wheel(_));
-        let cancel_select_popup = self.overlays.select().is_some_and(|select_popup| {
-            route.document != select_popup.page.document
-                && (wheel || (press.is_some() && route.document != select_popup.client.owner))
-        });
-        if cancel_select_popup {
-            self.close_select_popup(Some(PopupMenuClose::Cancel));
-        }
-        if let Some(point) = press {
-            self.focus_mount(Some(route.document));
-            let dismiss = self.press_outside_menu(Some(route.document), point);
-            if dismiss {
-                self.dismiss_popup();
+            InputEvent::Touch(event) if event.r#type == TouchEventType::kStart && !event.points.is_empty() => {
+                self.press(Some(route.document));
             }
-            if route.document.0 == self.tabs.active.id && self.overlays.menu().is_none() {
-                self.focus_contents();
-            }
-            if dismiss {
-                self.scene();
-            }
+            InputEvent::Wheel(_) if self.overlays.select().is_some_and(|picker| {
+                route.document != picker.page.document
+            }) => self.close_select_popup(Some(PopupMenuClose::Cancel)),
+            _ => {}
         }
         if let Some(page) = self.input_surface(route.document) {
             page.input(input, queued_at, samples);
@@ -1487,72 +1412,27 @@ impl Controller {
             });
     }
 
-    fn selection_target(&self) -> Option<SurfaceRoute> {
+    fn selection_target(&self) -> Option<(&Handle, SurfaceRoute)> {
         if !self.active || !self.visible || self.popup_open() {
             return None;
         }
-        self.surface_route(self.focused_page()?.document)
-    }
-
-    // RenderWidgetHostViewAndroid::OnTouchEvent / ShouldRouteEvents
-    // (render_widget_host_view_android.cc:1558-1588,1728-1733). A handle
-    // sequence never enters the Page's touch / gesture recognizer.
-    fn handle_selection_touch(&mut self, event: &TouchEvent, first: Option<Offset>) -> bool {
-        if self.handle_capture.is_none() && first.is_none() {
-            return false;
-        }
-        let target = self.selection_target().and_then(|route| {
-            self.input_surface(route.document).map(|page| (route, page))
-        });
-        let scale = self.viewport.scale;
-        if let Some(capture) = &self.handle_capture {
-            if let Some((route, page)) = target.filter(|(route, _)| {
-                matches!(capture, HandleCapture::Dragging(doc) if *doc == route.document)
-            }) {
-                if let Some(edit) = page.selection.update_drag(event, route.origin, scale) {
-                    page.send(page::Command::SelectionHandle(edit));
-                }
-            }
-            let ended = event.r#type == TouchEventType::kEnd
-                && event.points.iter().all(|p| {
-                    matches!(p.state, TouchPointState::kReleased | TouchPointState::kCancelled)
-                });
-            if ended || event.r#type == TouchEventType::kCancel {
-                self.handle_capture = None;
-            }
-            return true;
-        }
-        let (Some((route, page)), Some(first)) = (target, first) else {
-            return false;
-        };
-        if route.document != TOOLBAR
-            && (first.y < self.viewport.content_top_dip()
-                || first.y >= self.viewport.content_top_dip() + self.viewport.content_height())
-        {
-            return false;
-        }
-        let Some(start) = page.selection.begin(event, route.origin, scale) else {
-            return false;
-        };
-        if let touch_selection::DragStart::Range(edit) = start {
-            page.send(page::Command::SelectionHandle(edit));
-        }
-        self.handle_capture = Some(HandleCapture::Dragging(route.document));
-        true
+        self.input_target(self.focused_page()?.document)
     }
 
     fn input(&mut self, input: InputEvent, queued_at: Instant, samples: usize) -> io::Result<()> {
         let point = self.input_surfaces.HitTestPoint(&input);
-        if let Some(root) = &self.toolbar {
-            let sidebar = self.mounts.sidebar().filter(|_| {
-                !self.popup_open() && !point.is_some_and(|p| self.input_regions.overlay_at(p))
-            });
-            if self.sidebar.input(&input, sidebar, self.viewport.logical_width(), &root.page, &self.output) {
+        if let Some(root) = &mut self.toolbar {
+            let divider_point = point.filter(|_| self.overlays.select().is_none());
+            if root.divider_input(&input, divider_point, &self.mounts, self.viewport.logical_width(), &self.output) {
+                if let InputEvent::Mouse(event) = input {
+                    self.update_hover(None, event.buttons, queued_at);
+                }
                 return Ok(());
             }
         }
         if let InputEvent::Touch(touch) = &input {
-            if self.handle_selection_touch(touch, point) {
+            if let Some(next) = self.selection.route(touch, point, self.viewport, self.selection_target()) {
+                self.selection = next;
                 return Ok(());
             }
         }
@@ -1609,13 +1489,9 @@ impl Controller {
             }
             return Ok(());
         }
-        if self.panel_open() {
-            if down.is_some_and(|key| key.key == "Escape") {
-                self.dismiss_popup();
-                self.scene();
-            } else if let Some(root) = &self.toolbar {
-                root.page.input(input, queued_at, samples);
-            }
+        if self.panel_open() && down.is_some_and(|key| key.key == "Escape") {
+            self.dismiss_popup();
+            self.scene();
             return Ok(());
         }
         if let Some(popup) = self.overlays.select_mut() {
@@ -1627,9 +1503,7 @@ impl Controller {
             return Ok(());
         }
         if let InputEvent::Key(key) = &input {
-            let current = self.overlays.menu()
-                .map(|popup| popup.page.document)
-                .or_else(|| self.focused_page().map(|page| page.document));
+            let current = self.focused_page().map(|page| page.document);
             let Some(target) = self.input_surfaces.Keyboard(key, current) else {
                 return Ok(());
             };
@@ -1644,26 +1518,7 @@ impl Controller {
                 return Ok(());
             }
         }
-        if let Some(popup) = self.overlays.menu_mut() {
-            if let Some(key) = down {
-                if key.key == "Escape" {
-                    self.dismiss_popup();
-                    self.scene();
-                    return Ok(());
-                }
-                if popup.move_focus(key) {
-                    return Ok(());
-                }
-                if key.key == "Enter" {
-                    if let Some(action) = popup.selected_action().map(str::to_owned) {
-                        self.dismiss_popup();
-                        self.scene();
-                        return self.action(&action);
-                    }
-                }
-            }
-            popup.page.input(input, queued_at, samples);
-        } else if let Some(page) = self.focused_page() {
+        if let Some(page) = self.focused_page() {
             page.input(input, queued_at, samples);
         }
         Ok(())
@@ -1671,7 +1526,7 @@ impl Controller {
 
     fn mouse_input(
         &mut self,
-        mut event: MouseEvent,
+        event: MouseEvent,
         hit: Option<SurfaceRoute>,
         queued_at: Instant,
         samples: usize,
@@ -1679,10 +1534,7 @@ impl Controller {
         #[cfg(feature = "cdp")]
         if let Some(picker) = self.picker.upgrade() {
             use crate::inspection::dom::Pick;
-            if let Some(route) = hit.filter(|route| {
-                self.interactive_content()
-                    .is_some_and(|p| p.document == route.document)
-            }) {
+            if let Some(route) = hit.filter(|route| route.document.0 == self.tabs.active.id) {
                 let point = route.local(event.position);
                 // Consume the release too, so no part of the click reaches the page.
                 picker.input(if event.r#type == MouseEventType::kUp {
@@ -1694,101 +1546,70 @@ impl Controller {
             }
             picker.input(Pick::Leave);
         }
-        let pressed = event.r#type == MouseEventType::kDown;
-        if pressed {
-            self.focus_mount(hit.map(|route| route.document));
-        }
-        if let Some(popup) = self.overlays.select_mut() {
-            if popup.route_mouse(&mut event, self.viewport) {
-                popup
-                    .page
-                    .input(InputEvent::Mouse(event), queued_at, samples);
-                return;
-            }
-            // Presses on the owner reach its widget, which cancels the popup.
-            if pressed && hit.is_none_or(|route| route.document == TOOLBAR) {
-                self.close_select_popup(Some(PopupMenuClose::Cancel));
-            }
-        }
-        if let Some(route) = self.input_surfaces.MouseCapture(&event, hit) {
-            if let Some(page) = self.input_surface(route.document) {
-                event.position = route.local(event.position);
-                page.input(InputEvent::Mouse(event), queued_at, samples);
-            } else {
-                self.input_surfaces.SurfaceRemoved(route.document);
-            }
+        if event.r#type == MouseEventType::kLeave {
+            self.update_hover(None, event.buttons, queued_at);
             return;
         }
-        if let Some(popup) = self.overlays.menu() {
-            if popup.contains(event.position, self.viewport) {
-                event.position.y -= self.viewport.content_top_dip();
-                popup
-                    .page
-                    .input(InputEvent::Mouse(event), queued_at, samples);
-                return;
-            }
-            if pressed && self.press_outside_menu(hit.map(|route| route.document), event.position) {
-                self.dismiss_popup();
-                self.scene();
-            }
+        let picker = self.overlays.select().map(|popup| popup.page.document);
+        let target = self.input_surfaces.MouseTarget(&event, hit, picker);
+        let document = target.map(|route| route.document);
+        if event.r#type == MouseEventType::kDown {
+            self.press(document);
         }
-        if let Some(route) = hit.filter(|route| route.document.0 == crate::mount::MOUNTED) {
-            if let Some(page) = self.input_surface(route.document) {
-                event.position = route.local(event.position);
-                page.input(InputEvent::Mouse(event), queued_at, samples);
-            }
-            return;
-        }
-
-        let toolbar = if event.r#type == MouseEventType::kLeave {
-            self.in_toolbar
-        } else {
-            let Some(route) = hit else { return };
-            route.document == TOOLBAR
-        };
-        // Toolbar focus is reported by the Page after resolving the control.
-        if pressed && !toolbar {
-            self.focus_contents();
-        }
-        if self.in_toolbar != toolbar {
-            self.leave_hovered_page(event.buttons, queued_at);
-            self.in_toolbar = toolbar;
-        }
-        if toolbar {
-            if let Some(root) = &self.toolbar {
-                root.page
-                    .input(InputEvent::Mouse(event), queued_at, samples);
-            }
-        } else if let Some(page) = self.interactive_content() {
-            let origin = hit.map_or_else(|| self.content_origin(), |route| route.origin);
-            event.position.x -= origin.x;
-            event.position.y -= origin.y;
-            page.input(InputEvent::Mouse(event), queued_at, samples);
+        // RenderWidgetHostInputEventRouter::SendMouseEnterOrLeaveEvents:
+        // on capture loss, a move refreshes the widget underneath even if
+        // the physical mouse stops at the release position.
+        let released = event.r#type == MouseEventType::kUp
+            && document != hit.map(|route| route.document);
+        let enter = released.then(|| MouseEvent {
+            position: event.position,
+            screen_position: event.screen_position,
+            timestamp: event.timestamp,
+            modifiers: event.modifiers,
+            buttons: event.buttons,
+            ..Default::default()
+        });
+        self.deliver_mouse(target, event, queued_at, samples);
+        if let Some(enter) = enter {
+            self.deliver_mouse(hit, enter, queued_at, 1);
         }
     }
 
-    fn leave_hovered_page(&self, buttons: u16, queued_at: Instant) {
-        let previous = if self.in_toolbar {
-            self.toolbar.as_ref().map(|root| &root.page)
-        } else {
-            self.tabs.active.contents.primary_page()
+    fn deliver_mouse(
+        &mut self,
+        target: Option<SurfaceRoute>,
+        mut event: MouseEvent,
+        queued_at: Instant,
+        samples: usize,
+    ) {
+        self.update_hover(target.map(|route| route.document), event.buttons, queued_at);
+        let Some(route) = target else { return };
+        let Some(page) = self.input_surface(route.document) else {
+            self.input_surfaces.SurfaceRemoved(route.document);
+            return;
         };
-        if let Some(page) = previous {
-            let leave = MouseEvent {
-                r#type: MouseEventType::kLeave,
-                position: Offset { x: -1.0, y: -1.0 },
-                buttons,
-                ..Default::default()
-            };
-            page.input(InputEvent::Mouse(leave), queued_at, 1);
+        event.position = route.local(event.position);
+        page.input(InputEvent::Mouse(event), queued_at, samples);
+    }
+
+    fn update_hover(&mut self, target: Option<Document>, buttons: u16, queued_at: Instant) {
+        let Some(previous) = self.input_surfaces.UpdateMouseHover(target) else { return };
+        if let Some(page) = self.input_surface(previous) {
+            page.mouse_leave(buttons, queued_at);
         }
     }
 
     fn event(&mut self, document: Document, event: Event) -> io::Result<()> {
         // Mounted widgets, the toolbar and tabs share the same input owner.
         match event {
+            Event::CursorChanged(cursor) => {
+                if self.input_surfaces.OwnsCursor(document) {
+                    (self.output.notify)(UserEvent::CursorChanged(cursor));
+                }
+                return Ok(());
+            }
             Event::CaptureMouseEventsToWidget(capture) => {
-                if let Some(route) = self.surface_route(document) {
+                if let Some((_, route)) = self.input_target(document) {
                     self.input_surfaces
                         .CaptureMouseEventsToWidget(route, capture && self.active);
                 }
@@ -1808,7 +1629,7 @@ impl Controller {
             }
             Event::Feedback { mut caret, text_input } => {
                 if self.focus_owner().is_some_and(|page| page.document == document && !page.failed()) {
-                    if let (Some(rect), Some(route)) = (&mut caret, self.surface_route(document)) {
+                    if let (Some(rect), Some((_, route))) = (&mut caret, self.input_target(document)) {
                         rect.x += route.origin.x;
                         rect.y += route.origin.y;
                     }
@@ -1931,9 +1752,6 @@ impl Controller {
                     }));
                 }
             }
-            Event::CursorChanged(cursor) => {
-                (self.output.notify)(UserEvent::CursorChanged(cursor));
-            }
             Event::Error(error) => {
                 let terminal = error.terminal;
                 (self.output.notify)(UserEvent::PageError(error));
@@ -1950,7 +1768,9 @@ impl Controller {
             self.clear_text_input();
         }
         if document == TOOLBAR {
-            self.input_regions = Default::default();
+            if let Some(root) = &mut self.toolbar {
+                root.regions = Default::default();
+            }
         }
         if self.overlays.dismiss_failed_validation(document) {
             self.scene();
@@ -1958,12 +1778,7 @@ impl Controller {
         if self.overlays.select().is_some_and(|popup| popup.client.owner == document) {
             self.close_select_popup(None);
         }
-        if self.overlays.menu().is_some_and(|p| p.page.document == document) {
-            self.dismiss_popup();
-            self.scene();
-        } else {
-            self.input_surfaces.SurfaceRemoved(document);
-        }
+        self.input_surfaces.SurfaceRemoved(document);
         if self.tabs.fail_primary(document) {
             self.refresh();
             self.scene();
@@ -2007,8 +1822,6 @@ impl Controller {
     fn event_source(&self, document: Document, event: &Event) -> Option<PageSource> {
         let (source, page) = if document == TOOLBAR {
             (PageSource::Toolbar, &self.toolbar.as_ref()?.page)
-        } else if let Some(popup) = self.overlays.menu().filter(|popup| popup.page.document == document) {
-            (PageSource::Menu, &popup.page)
         } else {
             let page = self.tabs.primary_page(document)?;
             let source = if self.tabs.active.id == document.0 {
@@ -2027,7 +1840,7 @@ impl Controller {
             Event::ValidationMessage(update) => self.validation_message(document, update)?,
             Event::AuxiliaryNavigationTarget(lookup) => {
                 let request_id = lookup.request_id;
-                let result = if matches!(source, PageSource::Toolbar | PageSource::Menu) {
+                let result = if source == PageSource::Toolbar {
                     Ok(false)
                 } else {
                     self.reserve_auxiliary_navigation_target(document, lookup)
@@ -2041,20 +1854,9 @@ impl Controller {
                 }
                 result?;
             }
-            Event::CursorChanged(cursor) => {
-                let owns_cursor = match source {
-                    PageSource::Toolbar => self.in_toolbar,
-                    PageSource::Menu => true,
-                    PageSource::ActiveTab => !self.in_toolbar,
-                    PageSource::BackgroundTab => false,
-                };
-                if owns_cursor {
-                    (self.output.notify)(UserEvent::CursorChanged(cursor));
-                }
-            }
             Event::StartSystemDrag(mut start) => {
                 if source != PageSource::BackgroundTab {
-                    if let Some(route) = self.surface_route(document) {
+                    if let Some((_, route)) = self.input_target(document) {
                         start.origin = (route.origin.x, route.origin.y);
                     }
                     (self.output.notify)(UserEvent::StartSystemDrag(start));
@@ -2075,7 +1877,7 @@ impl Controller {
             }
             event => match source {
                 PageSource::ActiveTab | PageSource::BackgroundTab => return self.tab_event(document, event),
-                PageSource::Toolbar | PageSource::Menu => return self.controls_event(source, event),
+                PageSource::Toolbar => return self.controls_event(event),
             },
         }
         Ok(())
@@ -2136,10 +1938,9 @@ impl Controller {
         Ok(())
     }
 
-    fn controls_event(&mut self, source: PageSource, event: Event) -> io::Result<()> {
-        let toolbar = source == PageSource::Toolbar;
+    fn controls_event(&mut self, event: Event) -> io::Result<()> {
         match event {
-            Event::BrowserLayout { viewport, content, mounts, regions, resize } if toolbar => {
+            Event::BrowserLayout { viewport, content, mounts, regions, resize } => {
                 // Check every layout, including CSS-only commits that carry
                 // no resize acknowledgement, against the current root widget.
                 if viewport != self.viewport.widget() {
@@ -2152,25 +1953,25 @@ impl Controller {
                 if self.mounts.apply_layout(&mounts, request, &self.pages, &mut self.input_surfaces) {
                     self.set_active_pages();
                 }
-                if self.mounts.sidebar().is_none() {
-                    if let Some(root) = &self.toolbar {
-                        self.sidebar.reset(&root.page, &self.output);
+                if let Some(root) = &mut self.toolbar {
+                    root.regions = regions;
+                    if self.mounts.sidebar().is_none() {
+                        root.reset_divider(&self.output);
                     }
                 }
-                self.input_regions = regions;
                 self.scene();
             }
-            Event::BrowserMessage(message) if toolbar => {
+            Event::BrowserMessage(message) => {
                 (self.output.notify)(UserEvent::BrowserMessage(message));
             }
             #[cfg(feature = "devtools-panel")]
-            Event::DevToolsReply { request, ready } if toolbar => {
+            Event::DevToolsReply { request, ready } => {
                 if let Err(error) = self.devtools.reply(request, ready, &self.cdp) {
                     self.output.message(error);
                 }
                 self.scene();
             }
-            Event::WebContents(owner, command) if toolbar => {
+            Event::WebContents(owner, command) => {
                 use chrome::web_contents::Command;
                 let tab = &self.tabs.active;
                 if owner != (tab.id, tab.contents.document_generation()) {
@@ -2199,7 +2000,7 @@ impl Controller {
                 }
             }
             Event::ControlActivated { target } => {
-                if toolbar && target.as_deref() == Some("address") {
+                if target.as_deref() == Some("address") {
                     // A recognized tap has no preceding native mouse-down.
                     // Select on first activation only, preserving later caret taps.
                     if !self.tabs.active.omnibox.focused {
@@ -2207,8 +2008,7 @@ impl Controller {
                     }
                 } else if let Some(action) = target {
                     let action = action.strip_prefix("panel-").unwrap_or(&action);
-                    let dismiss = !toolbar || (self.panel_open()
-                        && MenuKind::from_control(action).is_none());
+                    let dismiss = self.panel_open() && MenuKind::from_control(action).is_none();
                     if dismiss {
                         self.dismiss_popup();
                     }
@@ -2218,9 +2018,9 @@ impl Controller {
                     }
                 }
             }
-            Event::Chrome(ChromeAction::TabPressed(id)) if toolbar => self.activate(id),
-            Event::Chrome(ChromeAction::TabCloseRequested(id)) if toolbar => self.close(id)?,
-            Event::Chrome(ChromeAction::Omnibox(owner, action)) if toolbar => {
+            Event::Chrome(ChromeAction::TabPressed(id)) => self.activate(id),
+            Event::Chrome(ChromeAction::TabCloseRequested(id)) => self.close(id)?,
+            Event::Chrome(ChromeAction::Omnibox(owner, action)) => {
                 use chrome::omnibox::Action;
                 // This toolbar is shared by all WebContents. A queued edit
                 // belongs to the document displayed when it was dispatched.

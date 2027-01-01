@@ -21,7 +21,11 @@ fn toolbar(scale: f64) -> Page {
 }
 
 fn fixture(scale: f64, html: &str) -> Page {
-    let mut host = browser::CreatePageHostEnvironment(900, 86);
+    fixture_at(900, 86, scale, html)
+}
+
+fn fixture_at(width: u32, height: u32, scale: f64, html: &str) -> Page {
+    let mut host = browser::CreatePageHostEnvironment(width, height);
     host.environment.device_pixel_ratio = scale;
     host.environment.layout_zoom_factor = scale;
     let mut page = Page::Create(
@@ -125,6 +129,61 @@ fn native_input_regions_follow_the_bound_box_and_foreground_controls() {
                 let preview = find_id(&page, "preview").unwrap();
                 let unbound = input_regions(&page, scale, Some((preview, route.document)));
                 assert_eq!(unbound.content_at(Offset { x: 15., y: 16. }), None);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn long_menus_scroll_inside_the_controls_document() {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let mut tabs = Tabs::<()>::new();
+            for _ in 0..8 {
+                tabs.add_background();
+            }
+            for (layout, kind) in [
+                (BrowserLayout::MOBILE_TOP, MenuKind::Tabs),
+                (BrowserLayout::MOBILE, MenuKind::Browser),
+            ] {
+                let view = BrowserView::new(layout, &tabs);
+                let menu = view.menu(kind, &tabs).html();
+                let html = view.document().replace(
+                    r#"<div id="panel"></div>"#,
+                    &format!(r#"<div id="panel">{menu}</div>"#),
+                );
+                // Measure the settled menu without the bottom bar opening animation.
+                let html = html.replace("</style>", "#panel .bubble{animation:none}</style>");
+                let mut page = fixture_at(260, 190, 1., &html);
+                let panel = page.Query().ElementById("actions", None).unwrap();
+                let (_, bounds, visible) = page.Query().ElementBox(panel, 1.).unwrap();
+                assert!(visible && bounds.x() >= 8. && bounds.right() <= 252.);
+                assert!(bounds.y() >= layout.top_height() as f32);
+                assert!(bounds.bottom() <= if layout.navigation.at_bottom { 126. } else { 190. });
+                let point = Offset { x: 80., y: f64::from(bounds.y()) + 32. };
+                let regions = input_regions(&page, 1., None);
+                assert!(regions.overlay_at(point));
+                assert_eq!(regions.overlay_at(Offset { x: 3., y: point.y }), layout.navigation.at_bottom);
+                // Commit the scroll tree before sending input to the test presenter.
+                page.PaintInto(
+                    260, 190, 1., &mut vec![0; 260 * 190],
+                    platform::host::output::PixelFormat::Rgba8888, 260,
+                ).unwrap();
+                let first = page.HitTestNode(point).unwrap().unwrap();
+                for (phase, y) in [(WheelPhase::kBegan, 250.), (WheelPhase::kEnded, 0.)] {
+                    page.Dispatch(&InputEvent::Wheel(WheelEvent {
+                        phase,
+                        position: point,
+                        delta: Offset { x: 0., y },
+                        delta_units: ScrollGranularity::kScrollByPrecisePixel,
+                        ..Default::default()
+                    })).unwrap();
+                }
+                assert_ne!(page.HitTestNode(point).unwrap().unwrap(), first);
+                assert_eq!(page.Query().ElementBox(panel, 1.).unwrap().1, bounds);
             }
         })
         .unwrap()

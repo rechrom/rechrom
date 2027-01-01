@@ -64,8 +64,7 @@
 /* Keep the shadow at a constant raster scale so every frame can reuse its blur mask. */
 @keyframes show-controls{from{transform:translateY(9px)}to{transform:translateY(0px)}}
 
-#panel{position:absolute;z-index:2;left:0;right:0;top:0;pointer-events:none;font:15px system-ui,sans-serif;color:#17263d}
-#panel[hidden]{display:none}
+#panel{top:0;font:15px system-ui,sans-serif;color:#17263d}
 #panel button{font:inherit;color:inherit}
 #shade{position:absolute;left:0;top:0;width:100%;height:150%;background:rgba(18,29,48,.24);pointer-events:auto}
 .bubble{position:absolute;bottom:10px;right:10px;background:#f6f8fc;border:1px solid #fff;border-radius:24px;box-shadow:0 6px 24px rgba(20,36,62,.18);pointer-events:auto;overflow:hidden}
@@ -89,7 +88,7 @@
 .close-card{position:absolute;bottom:0;right:0;width:40px;height:44px;border-radius:50%}
 .close-card svg{width:18px;height:18px}
 .close-card path{stroke:currentColor;stroke-width:3}
-#actions{width:252px;max-width:94%;max-height:95%;overflow-y:auto;padding:6px}
+#actions{width:252px;max-width:calc(100% - 22px);overflow:visible;padding:6px}
 #actions.site-info{left:12px;right:auto;width:310px}
 #panel .action{width:100%;min-height:46px;justify-content:flex-start;padding:0 14px;border-radius:16px;text-align:left;overflow-wrap:anywhere}
 .action svg{margin-right:12px}

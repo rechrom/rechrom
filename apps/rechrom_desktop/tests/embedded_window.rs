@@ -732,17 +732,26 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         // The mounted document owns the editor selected by the first contact.
         // Detaching its slot returns input to the tab and preserves the editor.
         let sidebar = app
-            .mount(browser_app::PageOptions::new(
-                r#"<!doctype html><body style="margin:0;background:red">
-                   <input value="side" style="width:160px;height:64px">"#,
+            .mount(browser_app::PageOptions::sidebar(
+                r#"<!doctype html><style>
+                   section{height:180px;overflow:auto}
+                   button{display:block;width:100%;height:180px;border:0;background:red}
+                   button+button{background:blue}
+                   button.hovered{background:yellow}
+                   span{position:relative}</style>
+                   <body style="margin:0;background:red">
+                   <input value="side" style="width:160px;height:64px">
+                   <section><button><span>First row</span></button>
+                   <button><span>Second row</span></button></section>"#,
+                "Inspector",
+                || {},
             ))
             .unwrap();
-        let show_sidebar = |app: &mut Application| {
-            sidebar.show_in("sidebar").unwrap();
+        let edit_sidebar = |app: &mut Application| {
             wait_for_pixel(app, "sidebar displayed", &|p| p.search[3] == [255, 0, 0]);
             tap(app, 290., 82.);
         };
-        show_sidebar(&mut app);
+        edit_sidebar(&mut app);
         wait_for_editor(&mut app, "sidebar editor", |s| {
             String::from_utf16_lossy(&s.text) == "side"
         });
@@ -755,9 +764,52 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
         app.set_page("sidebar", None).unwrap();
         wait_for_pixel(&mut app, "sidebar detached", &|p| p.search[3] == [0, 255, 0]);
         assert!(client.cancellations.get() > before_detach);
-        show_sidebar(&mut app);
+        sidebar.show_in("sidebar").unwrap();
+        edit_sidebar(&mut app);
         wait_for_editor(&mut app, "sidebar restored", |s| {
             String::from_utf16_lossy(&s.text).contains('!')
+        });
+        // Both surfaces are below the toolbar. Crossing between them must
+        // still send a mouse leave to the previously hovered document.
+        let hover = |app: &mut Application, x| {
+            app.handle_event(
+                &window,
+                WindowEvent::Input(InputEvent::Mouse(MouseEvent {
+                    r#type: MouseEventType::kMove,
+                    position: Offset { x, y: 200. },
+                    ..Default::default()
+                })),
+            );
+        };
+        hover(&mut app, 290.);
+        wait_for_pixel(&mut app, "sidebar hover", &|p| p.search[3] == [255, 255, 0]);
+        hover(&mut app, 100.);
+        wait_for_pixel(&mut app, "sidebar leave", &|p| p.search[3] == [255, 0, 0]);
+        // Scroll the nested list and drag back over a positioned inline label.
+        for (phase, delta) in [(WheelPhase::kBegan, -180.), (WheelPhase::kEnded, 0.)] {
+            app.handle_event(
+                &window,
+                WindowEvent::Wheel(platform::host::wheel::WheelSample {
+                    position: Offset { x: 290., y: 210. },
+                    delta: Offset { x: 0., y: delta * f64::from(scale) },
+                    precise: true,
+                    phase,
+                    native: None,
+                    modifiers: EventModifiers::default(),
+                    scale: scale.into(),
+                    observed_at: Instant::now(),
+                }),
+            );
+        }
+        wait_for_pixel(&mut app, "sidebar wheel", &|p| p.search[3] == [0, 0, 255]);
+        touch(&mut app, TouchEventType::kStart, 290., 210.);
+        for y in [240., 270., 300., 330., 360.] {
+            std::thread::sleep(Duration::from_millis(16));
+            touch(&mut app, TouchEventType::kMove, 290., y);
+        }
+        touch(&mut app, TouchEventType::kEnd, 290., 360.);
+        wait_for_pixel(&mut app, "sidebar touch", &|p| {
+            p.search[3] == [255, 0, 0] && p.search[0] == [0, 255, 0]
         });
         drop(sidebar);
         wait_for_pixel(&mut app, "sidebar released", &|p| p.search[3] == [0, 255, 0]);

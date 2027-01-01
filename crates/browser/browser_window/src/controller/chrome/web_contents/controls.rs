@@ -11,9 +11,8 @@ pub(super) fn bind(
 ) -> impl FnOnce(&browser::native::Window) -> io::Result<()> {
     move |native| {
         let mut host = super::browser_host::BrowserHost::new(contents.events.clone());
-        let mut panel = super::PanelEvents::default();
-        install(Window { native, browser_host: &mut host }, &contents, &mut panel)?;
-        contents.script.replace(Some(super::ControlsScript { host, panel }));
+        install(Window { native, browser_host: &mut host }, &contents)?;
+        contents.script.replace(Some(super::ControlsScript { host, panel: Default::default() }));
         Ok(())
     }
 }
@@ -21,7 +20,6 @@ pub(super) fn bind(
 fn install(
     window: Window<'_>,
     contents: &Rc<WebContentsElement>,
-    panel_events: &mut super::PanelEvents,
 ) -> io::Result<()> {
     #[cfg(feature = "devtools-panel")]
     {
@@ -58,12 +56,7 @@ fn install(
     // Panel buttons can be replaced while the browser Page stays alive.
     let navigation = required("navigation")?;
     let address = required("address")?;
-    let panel = document.get_element_by_id("panel");
-    if panel.is_some() {
-        let mut view = crate::controller::views::PanelView::default();
-        panel_events.on_change(move |model| view.update(model));
-    }
-    for root in [Some(navigation), panel].into_iter().flatten() {
+    for root in [navigation, required("panel")?] {
         let contents = contents.clone();
         root.add_event_listener("click", move |event| {
             activate(event, &contents).expect("infallible browser navigation");

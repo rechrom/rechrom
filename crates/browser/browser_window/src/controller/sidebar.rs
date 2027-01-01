@@ -33,7 +33,7 @@ impl Divider {
         }
         self.last_percent = percent;
         root.patch(Patch::Attribute {
-            id: "sidebar".into(),
+            id: super::SIDEBAR.into(),
             name: "style".into(),
             value: percent.map(|p| format!("flex-basis:{p:.3}%")),
         });

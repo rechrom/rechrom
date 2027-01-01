@@ -128,12 +128,15 @@ Application
          │     ├─ primary Page handle         optional before the first commit
          │     └─ pending Page handle         optional during navigation
          ├─ BrowserRoot (when enabled)        BrowserView and the HTML toolbar Page
-         ├─ Overlays                          browser-owned HTML Pages
-         │  ├─ Popup                          top-bar menu
+         │  ├─ BrowserView → #panel           menus, site information and tab picker
+         │  ├─ InputRegions                   hit testing against published layout
+         │  └─ sidebar::Divider               pointer and touch resizing
+         ├─ Overlays                          form UI for the active document
          │  ├─ SelectPopup                    picker and its owning control
          │  └─ ValidationOverlay              non-interactive alert
          ├─ Mounts                            registered Pages and slot bindings
-         ├─ sidebar::Divider                  pointer and touch resizing
+         ├─ InputSurfaceRouting               input sequences and cursor ownership
+         ├─ touch_selection::Capture          selection handle drag ownership
          └─ frame channel → window_runtime    presentation for this output target
 ```
 
@@ -175,24 +178,41 @@ A press can focus the widget once its surface is embedded and the slot
 accepts input. Detaching a slot releases its input routes and focus while
 preserving the Page. Dropping the handle releases that Page.
 
+Memory and DevTools register through the same `PageOptions::sidebar` interface.
+The browser document owns one `<web-contents id="sidebar">` slot and one divider.
+Replacing a tool ends its session. Each client keeps its own message channel.
+Touch and wheel events reach the embedded document through the same input
+router and compositor as the active tab.
+
 The [sidebar divider](browser_window/src/controller/sidebar.rs) handles
 drags before the window dispatches input to either Page. The window uses
 the same focus owner for keyboard dispatch, selection handles and IME
 feedback. A mounted editor reports its caret relative to its own widget.
 The window translates it using the slot origin.
 
-[Overlays](browser_window/src/controller/overlays.rs) owns a separate HTML
-Page for each open menu, select picker or validation message. Scene composition
-and screenshots use the same child order. Only the menu and picker receive
-input, and closing either releases its input routes. A picker preserves the
-original list indices when skipping disabled options. Its reply identifies
-the owning Page generation, document and control.
+The trusted controls document owns a single [panel](browser_window/src/controller/views/panel.rs).
+The top bar uses an absolutely positioned HTML menu. CSS constrains its
+width and height, and long menus scroll inside the window. Only the visible
+menu box intercepts page input. The bottom bar uses the same element for
+actions and tab cards. The window routes keyboard input to the controls
+document while the menu is open. HTML buttons handle activation and Tab
+navigation. The menu uses the focused element for arrow keys and wrapping
+at the first and last row. CSS draws the keyboard focus ring.
+
+[Overlays](browser_window/src/controller/overlays.rs) keeps the select
+picker and validation message available even in a content-only window.
+Each has its own HTML Page. Only the picker receives input. Its reply
+identifies the owning Page generation, document and control and preserves
+the original list indices when skipping disabled options.
 
 The [input router](browser_window/src/controller/routing.rs) keeps document
 identities and surface origins across mouse capture, touch, gesture and
-wheel sequences. It translates coalesced and predicted samples with the
-same origin. A character paired with a key down follows the original
-document even if focus moved in between. The window resolves live Page
+wheel sequences. Only the hovered document can change the cursor. When the
+pointer crosses widgets or a live widget is hidden, the previous widget
+receives a mouse leave. A drag across the select picker stays with the
+widget where the press began. Coalesced and predicted samples use the same
+origin. A character paired with a key down follows the original document
+even if focus moved in between. The window resolves live Page
 handles and sends the events. A replaced document cannot pass its pending
 character to its successor.
 

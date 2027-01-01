@@ -4,10 +4,10 @@ use crate::controller::{
     viewport::Viewport,
     page_presentation::Document,
     page::{Event, EventSink, Patch},
-    views::Panel,
+    views::{Panel, PanelView},
 };
 use browser::page::{Page, PageHostInput};
-use interaction::input_events::Offset;
+use interaction::input_events::{KeyEvent, Offset};
 use std::{
     cell::{Cell, RefCell},
     io,
@@ -51,26 +51,9 @@ pub(crate) struct MountLayout {
     pub accepts_input: bool,
 }
 
-/// Private, document-scoped input to the controls script. No content
-/// Window binding or script-visible surface IDs.
-#[derive(Default)]
-pub(crate) struct PanelEvents {
-    listener: Option<Box<dyn FnMut(Arc<Panel>) -> Vec<Patch>>>,
-}
-
-impl PanelEvents {
-    fn on_change(&mut self, listener: impl FnMut(Arc<Panel>) -> Vec<Patch> + 'static) {
-        self.listener = Some(Box::new(listener));
-    }
-
-    pub fn changed(&mut self, panel: Arc<Panel>) -> Option<Vec<Patch>> {
-        Some((self.listener.as_mut()?)(panel))
-    }
-}
-
 struct ControlsScript {
     host: browser_host::BrowserHost,
-    panel: PanelEvents,
+    panel: PanelView,
 }
 
 pub(crate) struct WebContentsElement {
@@ -142,7 +125,15 @@ impl WebContentsElement {
     }
 
     pub fn panel_changed(&self, model: Arc<Panel>) -> Option<Vec<Patch>> {
-        self.script.borrow_mut().as_mut()?.panel.changed(model)
+        Some(self.script.borrow_mut().as_mut()?.panel.update(model))
+    }
+
+    pub fn menu_focus(&self, page: &Page, key: &KeyEvent) -> Option<u64> {
+        use crate::controller::page_dom::{control_id, find_id};
+        let script = self.script.borrow();
+        let menu = script.as_ref()?.panel.menu()?;
+        let focused = page.FocusedNodeId().and_then(|id| control_id(page, id));
+        find_id(page, &menu.focus_target(focused.as_deref(), key)?)
     }
 
     pub fn dispatch_pending(&self, messages: &mut Vec<browser_host::Input>) {
