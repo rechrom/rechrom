@@ -1,6 +1,7 @@
 //! Host-only font discovery protocol. FontEngine never invokes this service:
 //! its compute methods return requests, and the embedding completes them.
 use crate::resolver::FontFace;
+use crate::web_fonts::WebFontSearch;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FontContextVersion(pub u64);
@@ -134,6 +135,22 @@ impl FontQueryCollector {
         text: &[u16],
         fallback: bool,
     ) {
+        let characters = char::decode_utf16(text.iter().copied())
+            .map(|ch| ch.unwrap_or(char::REPLACEMENT_CHARACTER) as u32);
+        let search = if fallback {
+            WebFontSearch::Through(None)
+        } else {
+            WebFontSearch::Primary
+        };
+        self.RequestWebFontRanges(description, characters, search);
+    }
+
+    pub(crate) fn RequestWebFontRanges(
+        &self,
+        description: &crate::FontDescription,
+        characters: impl Iterator<Item = u32> + Clone,
+        search: WebFontSearch<'_>,
+    ) {
         let mut state = self.0.lock().expect("font query outbox poisoned");
         let FontQueryState {
             web_fonts,
@@ -149,7 +166,7 @@ impl FontQueryCollector {
         // Only a completed miss can skip the family. An outstanding query
         // might still yield a system face for this weight, style and locale.
         let locale = std::cell::OnceCell::new();
-        web_fonts.WillUse(description, text, fallback, |name, weight, italic| {
+        web_fonts.WillUse(description, characters, search, |name, weight, italic| {
             matches.iter().any(|(query, ids)| {
                 let SystemFontQuery::MatchFamily {
                     family,

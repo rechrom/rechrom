@@ -187,12 +187,12 @@ impl Font {
 
     pub fn WillUseFontData(&self, text: &[u16]) {
         if let Some(source) = &self.fallback_source_ {
-            source.WillUseFontData(text, false);
+            source.WillUseFontData(text);
         }
     }
-    pub(crate) fn WillUseFallbackFontData(&self, text: &[u16]) {
+    pub(crate) fn WillUseFallbackFontData(&self, index: usize, hints: &[u32]) {
         if let Some(source) = &self.fallback_source_ {
-            source.WillUseFontData(text, true);
+            source.WillUseFallbackFontData(index, hints);
         }
     }
 

@@ -15,6 +15,23 @@ pub struct WebFontFace {
     pub failed: bool,
 }
 
+impl WebFontFace {
+    fn Covers(&self, character: u32) -> bool {
+        self.unicode_ranges.is_empty()
+            || self
+                .unicode_ranges
+                .iter()
+                .any(|r| (r.start..=r.end).contains(&character))
+    }
+}
+
+pub(crate) enum WebFontSearch<'a> {
+    Primary,
+    // Include any unloaded unicode-range shards of the next available
+    // family. None means that only platform fallback remains.
+    Through(Option<&'a foundation::AtomicString>),
+}
+
 #[derive(Default)]
 pub(crate) struct WebFontRegistry {
     faces: Vec<WebFontFace>,
@@ -30,9 +47,8 @@ impl WebFontRegistry {
         if self.faces == faces {
             return false;
         }
-        self.segmented_faces = SegmentedFacesByFamily::new(
-            faces.iter().map(|face| face.family.as_str()),
-        );
+        self.segmented_faces =
+            SegmentedFacesByFamily::new(faces.iter().map(|face| face.family.as_str()));
         self.faces = faces;
         true
     }
@@ -40,17 +56,22 @@ impl WebFontRegistry {
     pub fn WillUse(
         &mut self,
         description: &FontDescription,
-        text: &[u16],
-        fallback: bool,
+        characters: impl Iterator<Item = u32> + Clone,
+        search: WebFontSearch<'_>,
         missing_family: impl Fn(&str, f64, bool) -> bool,
     ) {
         let weight = description.Weight().ToFloat() as f64;
         let italic = description.Style().ToFloat() != 0.;
+        let mut loading = std::collections::HashSet::new();
         let mut family = description.Family() as *const crate::FontFamily;
         while !family.is_null() {
             let entry = unsafe { &*family };
             let name = entry.FamilyName().Utf8();
-            let candidates = self.segmented_faces.Find(&name).iter().map(|&i| &self.faces[i]);
+            let candidates = self
+                .segmented_faces
+                .Find(&name)
+                .iter()
+                .map(|&i| &self.faces[i]);
             // FontSelectionAlgorithm picks a style/weight group before
             // CSSSegmentedFontFace matches the text's unicode ranges.
             let best = candidates.clone().min_by(|a, b| {
@@ -59,30 +80,39 @@ impl WebFontRegistry {
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
             if let Some(best) = best {
-                for character in char::decode_utf16(text.iter().copied()) {
-                    let character = character.unwrap_or(char::REPLACEMENT_CHARACTER) as u32;
+                for character in characters.clone() {
+                    // font_fallback_iterator.cc:46-65. The same missing
+                    // character must not start multiple pending downloads.
+                    if !loading.is_empty() && loading.contains(&character) {
+                        continue;
+                    }
                     // Later declarations override overlapping unicode ranges.
-                    if let Some(face) = candidates.clone().rev().find(|face| {
+                    let face = candidates.clone().rev().find(|face| {
                         face.weight == best.weight
                             && face.italic == best.italic
                             && !face.failed
-                            && (face.unicode_ranges.is_empty()
-                                || face
-                                    .unicode_ranges
-                                    .iter()
-                                    .any(|range| (range.start..=range.end).contains(&character)))
-                    }) {
-                        if !face.loaded && !self.requests.contains(&face.rule_id) {
+                            && face.Covers(character)
+                    });
+                    if let Some(face) = face.filter(|f| !f.loaded) {
+                        if !self.requests.contains(&face.rule_id) {
                             self.requests.push(face.rule_id);
+                        }
+                        if matches!(search, WebFontSearch::Through(_)) {
+                            loading.insert(character);
                         }
                     }
                 }
             }
             family = entry.Next();
-            if !fallback
-                && (family.is_null() || best.is_some() || !missing_family(&name, weight, italic))
-            {
-                break;
+            match search {
+                WebFontSearch::Primary => {
+                    if family.is_null() || best.is_some() || !missing_family(&name, weight, italic)
+                    {
+                        break;
+                    }
+                }
+                WebFontSearch::Through(Some(last)) if entry.FamilyName() == last => break,
+                WebFontSearch::Through(_) => {}
             }
         }
     }

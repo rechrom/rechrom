@@ -556,11 +556,30 @@ impl ResolvedFontSource {
         self.reported_missing.borrow().clone()
     }
 
-    pub(crate) fn WillUseFontData(&self, text: &[u16], fallback: bool) {
+    pub(crate) fn WillUseFontData(&self, text: &[u16]) {
         if let Some(queries) = self.queries.borrow().as_ref() {
-            queries.RequestWebFonts(&self.description, text, fallback);
+            queries.RequestWebFonts(&self.description, text, false);
         }
     }
+
+    // FontFallbackList::GetFontData, font_fallback_list.cc:148-187. The
+    // ordered catalog contains ready faces only. Consult the CSS families
+    // up to the next candidate before it can satisfy the missing clusters.
+    pub(crate) fn WillUseFallbackFontData(&self, index: usize, hints: &[u32]) {
+        let family = |i: usize| self.selections.get(i)?.requested_family.as_ref();
+        let next = family(index);
+        if index == 0 || family(index - 1) == next {
+            return;
+        }
+        if let Some(queries) = self.queries.borrow().as_ref() {
+            queries.RequestWebFontRanges(
+                &self.description,
+                hints.iter().copied(),
+                crate::web_fonts::WebFontSearch::Through(next),
+            );
+        }
+    }
+
     pub(crate) fn FontDataAt(&self, position: usize) -> *const SimpleFontData {
         self.fonts[position]
             .get_or_init(|| {
@@ -2326,6 +2345,52 @@ mod tests {
             2,
             "CSS-owned faces retain priority"
         );
+    }
+
+    #[test]
+    fn missing_clusters_activate_a_web_family_before_an_available_later_face() {
+        let _heap = foundation::LayoutHeapScope::new();
+        let faces = [
+            face("First", 'A' as u32, FontFallbackRole::kFamilyOnly),
+            face("Last", 'B' as u32, FontFallbackRole::kFamilyOnly),
+        ];
+        let mut resolver = FontResolver::new(&faces, None);
+        let queries = FontQueryCollector::default();
+        resolver.SetQueryCollector(Some(queries.clone()));
+        let web = |id: u64, family: &str, ch: char| crate::WebFontFace {
+            rule_id: id,
+            family: family.into(),
+            weight: FontSelectionRange::single(FontSelectionValue::from_int(400)),
+            italic: false,
+            unicode_ranges: vec![FontUnicodeRange { start: ch as u32, end: ch as u32 }],
+            loaded: false,
+            failed: false,
+        };
+        queries.RegisterWebFonts(vec![
+            web(1, "Middle", 'B'),
+            web(2, "Middle", 'C'),
+            web(3, "After", 'B'),
+            web(4, "Middle", 'A'),
+            web(5, "After", 'C'),
+        ]);
+        let shape = |font: &Font, text: &str| {
+            let shaper = crate::HarfBuzzShaper::new(foundation::String::from_utf16(
+                &text.encode_utf16().collect::<Vec<_>>(),
+            ));
+            let result = shaper.Shape(font, foundation::TextDirection::kLtr);
+            assert_eq!(unsafe { &*result }.NumGlyphs(), text.len() as u32);
+            queries.DrainWebFontRequests()
+        };
+        let families = ["First", "Middle", "Last", "After"].map(str::to_owned);
+        let font = resolver.Resolve(&request(&families));
+        assert!(shape(font, "A").is_empty());
+        assert_eq!(shape(font, "B"), vec![1]);
+        // A separates two missing ranges within a single Latin run.
+        assert_eq!(shape(font, "BAC"), vec![1, 2]);
+
+        let families = ["First", "Last", "Middle", "After"].map(str::to_owned);
+        let font = resolver.Resolve(&request(&families));
+        assert!(shape(font, "B").is_empty());
     }
 
     #[test]

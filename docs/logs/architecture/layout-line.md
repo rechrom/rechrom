@@ -112,11 +112,37 @@ including range widths and offsets for `abcαβγabc`. With the repository
 Roboto subset, the Greek range used a fallback. Chromium measured
 26.453125 px and Rechrom measured 28.359375 px. At 28 px the paragraph
 therefore took three and four lines respectively. The binary from
-`159df055d` produced the same difference before the move. A separate probe
-listed a second downloadable family after Roboto. Chromium requested its
-file for the Greek glyphs. Rechrom requested only the first file.
-The next check is when FontEngine advances from a loaded family with
-missing glyphs to a later web family. Current Wasm sizes are unmeasured.
+`159df055d` produced the same difference before the move.
+
+## Missing glyphs and the next CSS family
+
+In `3124c5395`, even an explicit second downloadable family after
+Roboto stayed idle if a later system face covered the Greek glyphs.
+The [fallback iterator](../../../crates/text/font_engine/src/fonts/font_fallback_iterator.rs)
+now checks CSS families when advancing between available families.
+It passes the missing character hints to the
+[resolved font](../../../crates/text/font_engine/src/resolver.rs).
+The [web font registry](../../../crates/text/font_engine/src/web_fonts.rs)
+checks weight, style and Unicode ranges up to the next available family.
+A pending face covers its matching hints before a later download can
+claim them. The document resource owner drains the resulting rule IDs.
+Inline and LineLayout continue to consume the selected font's shape data.
+
+This follows `platform/fonts/font_fallback_list.cc:148–187` and
+`platform/fonts/font_fallback_iterator.cc:46–65,166–229` at Chromium
+`6c1d401fcca5e1b0030563a90c2f2bba168e0c15`. The resolver regression uses two missing clusters separated by
+a character covered by the primary face. Moving the available family
+ahead of the dormant web font suppresses that download.
+
+With Roboto followed by downloadable Liberation Sans, all ten native cases
+match Chromium. Editing `abc` into `abcαβγabc`, deleting the Greek text
+and reinserting it gives heights of 20, 60, 20 and 60 px. Each selected
+font is fetched once and the third family stays unloaded.
+
+With only generic `sans-serif` after Roboto the original width difference
+remains. Chromium reports Liberation Sans. The Linux Rechrom trace shows
+OpenAI Sans candidates followed by Noto Serif. Check the host's generic
+family mapping separately. Current Wasm sizes are unmeasured.
 
 ## Historical measurements at `af06d5f3a`
 

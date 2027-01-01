@@ -89,9 +89,15 @@ impl<'a> FontFallbackIterator<'a> {
     }
 
     pub(crate) fn NeedsHintList(&self) -> bool {
-        if self.stage != FallbackStage::FontGroupFonts
-            || self.group_index >= self.font.FontGroupLength()
-        {
+        if self.stage != FallbackStage::FontGroupFonts {
+            return false;
+        }
+        // A later family can have pending unicode-range faces even if
+        // the next available face is unsegmented. Keep all missing hints.
+        if self.group_index > 0 {
+            return true;
+        }
+        if self.font.FontGroupLength() == 0 {
             return false;
         }
         let candidate = self.font.FontDataAt(self.group_index);
@@ -288,10 +294,10 @@ impl<'a> FontFallbackIterator<'a> {
             let candidate = match self.stage {
                 FallbackStage::OutOfLuck => return None,
                 FallbackStage::FontGroupFonts => {
+                    // font_fallback_iterator.cc:166-229. Activate CSS ranges
+                    // in family order, before accepting a later available face.
+                    self.font.WillUseFallbackFontData(self.group_index, hints);
                     if self.group_index == self.font.FontGroupLength() {
-                        // Remaining text has exhausted the available family
-                        // faces; activate CSS faces in later fallback families.
-                        self.font.WillUseFallbackFontData(text);
                         self.stage = if IsNonTextFallbackPriority(self.priority) {
                             FallbackStage::FallbackPriorityFonts
                         } else {
