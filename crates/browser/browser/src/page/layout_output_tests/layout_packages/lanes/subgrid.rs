@@ -314,3 +314,133 @@ fn grid_lanes_subgrid_resumes_in_the_assigned_row_area() {
         assert_eq!(pieces(&page, "c"), [[92., 0., 32., 60.]]);
     });
 }
+
+// Blink grid_lanes_layout_algorithm.cc:1662-1701,2917-2977.
+#[test]
+fn grid_lanes_subgrid_shares_baselines_when_only_a_peer_changes_size() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let grid = PackageProbe::observe(GridLayoutEngine);
+        let mut page = subgrid_page(
+            &context,
+            grid.clone(),
+            "grid-template-rows:60px;align-items:baseline",
+            r#"<div id="a" style="display:grid;grid-template-rows:subgrid;grid-row:1;align-items:baseline">
+            <div id="b" style="width:17px;height:14px"></div><div id="c" style="width:17px;height:27px"></div>
+            </div><div id="e" style="width:17px;height:34px"></div>"#,
+        );
+        assert!(grid.reads.load(Ordering::Relaxed) > 0);
+        assert_eq!(rect(&page, "a"), [0., 0., 17., 60.]);
+        assert_eq!(rect(&page, "b"), [0., 20., 17., 14.]);
+        assert_eq!(rect(&page, "c"), [0., 7., 17., 27.]);
+        foundation::CollectLayoutHeapForTesting();
+        restyle(&mut page, "e", "width:17px;height:41px");
+        assert_eq!(rect(&page, "a"), [0., 0., 17., 60.]);
+        assert_eq!(rect(&page, "b"), [0., 27., 17., 14.]);
+        restyle(&mut page, "e", "width:17px;height:9px");
+        assert_eq!(rect(&page, "c"), [0., 0., 17., 27.]);
+        assert_eq!(rect(&page, "e"), [21., 18., 17., 9.]);
+        drop(page);
+        assert_eq!(Arc::strong_count(&grid), 1);
+    });
+}
+
+#[test]
+fn grid_lanes_subgrid_baselines_follow_each_inherited_set_and_gutter() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let page = subgrid_page(
+            &context,
+            PackageProbe::observe(GridLayoutEngine),
+            "grid-template-rows:46px 60px;align-items:baseline",
+            r#"<div id="a" style="display:grid;grid-template-rows:subgrid;grid-row:1/3;align-items:baseline;row-gap:12px">
+            <div id="b" style="width:17px;height:14px"></div><div id="c" style="width:17px;height:27px"></div></div>
+            <div id="e" style="grid-row:1;width:17px;height:29px"></div>
+            <div id="f" style="grid-row:2;width:17px;height:38px"></div>"#,
+        );
+        assert_eq!(rect(&page, "b"), [0., 15., 17., 14.]);
+        assert_eq!(rect(&page, "c"), [0., 61., 17., 27.]);
+        assert_eq!(rect(&page, "f"), [21., 50., 17., 38.]);
+    });
+}
+
+#[test]
+fn grid_lanes_subgrid_inherits_last_column_baseline() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let page = subgrid_page(
+            &context,
+            PackageProbe::observe(GridLayoutEngine),
+            "grid-template-columns:60px;justify-items:last baseline",
+            r#"<div class="sub" id="a" style="grid-column:1;justify-items:last baseline">
+            <div id="b" style="width:14px;height:17px"></div><div id="c" style="width:27px;height:17px"></div>
+            </div><div id="e" style="width:34px;height:17px"></div>"#,
+        );
+        assert_eq!(rect(&page, "b"), [26., 0., 14., 17.]);
+        assert_eq!(rect(&page, "c"), [26., 17., 27., 17.]);
+        assert_eq!(rect(&page, "e"), [26., 38., 34., 17.]);
+    });
+}
+
+#[test]
+fn grid_lanes_subgrid_keeps_the_initial_baseline_when_auto_placement_moves_it() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = subgrid_page(
+            &context,
+            PackageProbe::observe(GridLayoutEngine),
+            "grid-template-rows:46px 60px;align-items:baseline",
+            r#"<div id="a" style="display:grid;grid-template-rows:subgrid;align-items:baseline">
+            <div id="b" style="width:17px;height:14px"></div><div id="c" style="width:17px;height:27px"></div>
+            </div><div id="e" style="order:-1;grid-row:1;width:17px;height:31px"></div>"#,
+        );
+        // Blink keeps the first row's baseline 31px into the second row.
+        assert_eq!(rect(&page, "a"), [0., 50., 17., 60.]);
+        assert_eq!(rect(&page, "b"), [0., 67., 17., 14.]);
+        assert_eq!(rect(&page, "c"), [0., 54., 17., 27.]);
+        restyle(&mut page, "e", "order:-1;grid-row:2;width:17px;height:31px");
+        assert_eq!(rect(&page, "a"), [0., 0., 17., 46.]);
+        assert_eq!(rect(&page, "b"), [0., 13., 17., 14.]);
+    });
+}
+
+#[test]
+fn grid_lanes_subgrid_measures_the_alignment_edge_for_intrinsic_tracks() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let page = subgrid_page(
+            &context,
+            PackageProbe::observe(GridLayoutEngine),
+            "grid-template-rows:max-content;align-items:baseline",
+            r#"<div id="a" style="display:grid;grid-template-rows:subgrid;grid-row:1;align-items:baseline;margin:5px 0 2px;padding:3px 0">
+            <div id="b" style="width:17px;height:14px"></div><div id="c" style="width:17px;height:27px"></div>
+            </div><div id="e" style="width:17px;height:9px"></div>"#,
+        );
+        assert_eq!(rect(&page, "a"), [0., 5., 17., 33.]);
+        assert_eq!(rect(&page, "c"), [0., 8., 17., 27.]);
+        assert_eq!(rect(&page, "e"), [21., 26., 17., 9.]);
+    });
+}
+
+#[test]
+fn grid_lanes_subgrid_uses_the_line_baseline_inside_a_fixed_height_item() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = subgrid_page(
+            &context,
+            PackageProbe::observe(GridLayoutEngine),
+            "grid-template-rows:60px;align-items:baseline;font-size:0;line-height:0",
+            r#"<div id="a" style="display:grid;grid-template-rows:subgrid;grid-row:1;align-items:baseline">
+            <div id="b" style="width:17px;height:23px"><i id="x" style="display:inline-block;width:9px;height:7px"></i></div>
+            <div id="c" style="width:17px;height:35px"><i style="display:inline-block;width:9px;height:24px"></i></div>
+            </div><div id="e" style="width:17px;height:25px"><i style="display:inline-block;width:9px;height:14px"></i></div>"#,
+        );
+        // The three inline boxes end 7, 24 and 14 pixels into their lines.
+        assert_eq!(rect(&page, "b"), [0., 17., 17., 23.]);
+        assert_eq!(rect(&page, "c"), [0., 0., 17., 35.]);
+        assert_eq!(rect(&page, "e"), [21., 10., 17., 25.]);
+        restyle(&mut page, "x", "display:inline-block;width:9px;height:18px");
+        assert_eq!(rect(&page, "b"), [0., 6., 17., 23.]);
+        assert_eq!(rect(&page, "x"), [0., 6., 9., 18.]);
+    });
+}

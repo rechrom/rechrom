@@ -310,12 +310,18 @@ pub trait IFlexLayoutEngine:
     ) -> usize;
 }
 
-/// An intrinsic measurement of an ordinary Grid child of Grid Lanes.
-/// The visitor receives each contributing descendant, its immediate
-/// parent's style, the projected span and the accumulated extra margin.
+/// Edge adjustments accumulated by Grid along the inherited axis.
+#[derive(Clone, Copy)]
+pub struct GridSubgridItemMargins {
+    pub contribution: foundation::LayoutUnit,
+    pub baseline: foundation::LayoutUnit,
+}
+
+/// The visitor receives each contributing descendant of a Grid child of
+/// Grid Lanes, its immediate parent's style, projected span and margins.
 pub struct GridSubgridItemsRequest<'a> {
     pub space: &'a ConstraintSpace,
-    pub visit: &'a mut dyn FnMut(&BlockNode, &ComputedStyle, GridSpan, foundation::LayoutUnit),
+    pub visit: &'a mut dyn FnMut(&BlockNode, &ComputedStyle, GridSpan, GridSubgridItemMargins),
 }
 
 // Kept: LayoutGrid, impl in grid_layout.
@@ -349,8 +355,8 @@ pub trait IGridLayoutEngine:
         padding: &layout_geometry::geometry::logical_rect::LogicalRect,
         query: &LayoutBox,
     ) -> layout_geometry::geometry::logical_rect::LogicalRect;
-    /// A Grid Lanes parent needs the positions of descendants for intrinsic
-    /// sizing. The selected Grid engine owns two-dimensional placement.
+    /// Grid Lanes needs descendant positions for track sizing and baselines.
+    /// The selected Grid engine owns two-dimensional placement.
     fn VisitSubgridItems(&self, _request: GridSubgridItemsRequest<'_>) {
         std::panic::panic_any(foundation::UnsupportedLayout::new("Grid subgrid item placement"))
     }

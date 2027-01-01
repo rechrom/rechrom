@@ -445,7 +445,9 @@ impl GridLayoutAlgorithm {
                 false,
             );
         }
-        if tree.HasBaselines() {
+        // A Grid Lanes parent owns the table for the inherited axis. A
+        // subtree with no standalone baseline groups still has to slice it.
+        if tree.HasBaselines() || self.HasParentBaselines() {
             self.CompleteFinalBaselineAlignment(&mut tree);
         }
         *items = tree.GetGridItems(0);
@@ -1262,6 +1264,15 @@ impl GridLayoutAlgorithm {
             }
         }
     }
+    fn HasParentBaselines(&self) -> bool {
+        let parent = self.ParentItem();
+        if !parent.IsPresent() {
+            return false;
+        }
+        let layout = unsafe { &*parent.ParentLayoutData() };
+        layout.HasBaselines(kForColumns) || layout.HasBaselines(kForRows)
+    }
+
     // cpp: layoutng_grid/grid_layout_algorithm.cc:1372-1378
     fn CompleteFinalBaselineAlignment(&self, tree: &mut GridSizingTree) {
         self.ComputeBaselineAlignment(

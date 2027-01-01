@@ -193,11 +193,22 @@ pub fn CreateSubgridBaselines(
     } else {
         item.Rows(None)
     };
-    let ranges = if columns {
-        &item.column_range_indices
+    let mut ranges = if columns {
+        item.column_range_indices
     } else {
-        &item.row_range_indices
+        item.row_range_indices
     };
+    // Blink grid_lanes_layout_algorithm.cc:1284-1317,2836-2881. Moving
+    // an automatic subgrid rebuilds its track geometry. Its baselines
+    // were already sliced at the initial position during track sizing.
+    if item.is_auto_placed {
+        let constraint = space.AlgorithmConstraint::<grid_tracks::lanes::GridLanesSubgrid>();
+        if let Some(lanes) = unsafe { constraint.as_ref() } {
+            let span = lanes.tracks.InitialSubgridSpan(item.Span(parent.Direction()).SpanSize());
+            ranges.begin = parent.RangeIndexFromGridLine(span.StartLine());
+            ranges.end = parent.RangeIndexFromGridLine(span.EndLine() - 1);
+        }
+    }
     parent.CreateSubgridBaselines(
         ranges.begin,
         ranges.end,

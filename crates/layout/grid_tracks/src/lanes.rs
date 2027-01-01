@@ -1,9 +1,13 @@
 //! Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:1379-1435,
 //! 2836-2875 and grid/grid_layout_utils.cc:856-886. A subgrid inherits
 //! the resolved span on the grid axis. Its other axis belongs to Grid.
-use crate::{items::GridItemData, lines::GridLineResolver, tracks::GridLayoutTrackCollection};
+use crate::{
+    items::GridItemData,
+    lines::GridLineResolver,
+    tracks::{GridLayoutTrackCollection, GridTrackBaselines},
+};
 use foundation::{MakeGarbageCollected, Member, Traceable, Visitor};
-use layout_style::style::computed_style::ComputedStyle;
+use layout_style::style::{computed_style::ComputedStyle, grid_area::GridSpan};
 use std::ops::Deref;
 
 // Share one finalized collection with the retained layout result and all
@@ -11,13 +15,19 @@ use std::ops::Deref;
 #[derive(Clone)]
 pub struct LaneTracks {
     pub collection: Member<GridLayoutTrackCollection>,
+    pub baselines: Member<GridTrackBaselines>,
     pub repetitions: u32,
+    pub start_offset: u32,
 }
 
 impl LaneTracks {
     // The sizing algorithm still owns its mutable sets. Only copy the
     // initial geometry once for all subgrids in this measurement pass.
-    pub fn ForMeasure(tracks: &GridLayoutTrackCollection, repetitions: u32) -> Self {
+    pub fn ForMeasure(
+        tracks: &GridLayoutTrackCollection,
+        repetitions: u32,
+        start_offset: u32,
+    ) -> Self {
         let mut result = GridLayoutTrackCollection::new(tracks.Direction());
         result.gutter_size_ = tracks.GutterSize();
         result.ranges_ = tracks.ranges_.clone();
@@ -25,16 +35,31 @@ impl LaneTracks {
         result.properties_ = tracks.properties_;
         result.last_indefinite_index_ = tracks.last_indefinite_index_.clone();
         result.collapsed_track_indexes_ = tracks.collapsed_track_indexes_.clone();
-        Self::new(result, repetitions)
+        Self::new(result, repetitions, start_offset)
     }
 
-    pub fn new(mut tracks: GridLayoutTrackCollection, repetitions: u32) -> Self {
+    pub fn new(mut tracks: GridLayoutTrackCollection, repetitions: u32, start_offset: u32) -> Self {
         // A detached base no longer has a GridSizingTrackCollection tail.
         tracks.is_for_sizing_ = false;
         Self {
             collection: Member::from_ptr(MakeGarbageCollected(tracks)),
+            baselines: Member::default(),
             repetitions,
+            start_offset,
         }
+    }
+
+    // Blink grid_lanes_node.cc:283-309. Auto placement starts at the
+    // explicit grid for sizing. Keep wide spans within the implicit grid.
+    pub fn InitialSubgridSpan(&self, width: u32) -> GridSpan {
+        let start = self
+            .start_offset
+            .min(self.EndLineOfImplicitGrid().saturating_sub(width));
+        GridSpan::TranslatedDefiniteGridSpan(start, start + width)
+    }
+
+    pub fn Baselines(&self) -> Option<&GridTrackBaselines> {
+        unsafe { self.baselines.Get().as_ref() }
     }
 }
 
@@ -48,6 +73,7 @@ impl Deref for LaneTracks {
 impl Traceable for LaneTracks {
     fn Trace(&self, visitor: &mut Visitor<'_>) {
         visitor.Trace(&self.collection);
+        visitor.Trace(&self.baselines);
     }
 }
 
@@ -88,8 +114,12 @@ impl PartialEq for GridLanesSubgrid {
     fn eq(&self, other: &Self) -> bool {
         self.style.Get() == other.style.Get()
             && self.tracks.repetitions == other.tracks.repetitions
+            && self.tracks.start_offset == other.tracks.start_offset
             && self.item.is_auto_placed == other.item.is_auto_placed
             && self.item.resolved_position == other.item.resolved_position
+            // A peer can change a baseline without resizing a fixed track.
+            && (self.tracks.baselines.Get() == other.tracks.baselines.Get()
+                || self.tracks.Baselines() == other.tracks.Baselines())
             && (self.tracks.collection.Get() == other.tracks.collection.Get()
                 || *self.tracks == *other.tracks)
     }

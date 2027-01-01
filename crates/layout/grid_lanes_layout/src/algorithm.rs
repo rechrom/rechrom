@@ -134,10 +134,7 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
             base,
             &mut items,
             tracks,
-            PlacementPhase::Layout {
-                baselines: sized.baselines.as_ref(),
-                children: &mut children,
-            },
+            PlacementPhase::Layout(&mut children),
         );
         let edges = *base.BorderScrollbarPadding();
         let mut content = if columns {
@@ -337,10 +334,7 @@ struct Child {
 
 enum PlacementPhase<'a> {
     CollectBaselines(&'a mut GridTrackBaselines),
-    Layout {
-        baselines: Option<&'a GridTrackBaselines>,
-        children: &'a mut Vec<Child>,
-    },
+    Layout(&'a mut Vec<Child>),
 }
 
 // Lines 2917-2977. The pass retains the assigned spans, never its running
@@ -370,8 +364,7 @@ fn PlaceItems(
     mut phase: PlacementPhase<'_>,
 ) -> RunningPositions {
     let axis = tracks.Direction();
-    let alignment =
-        matches!(phase, PlacementPhase::Layout { .. }) && items.HasStackingAxisAlignment();
+    let alignment = matches!(phase, PlacementPhase::Layout(_)) && items.HasStackingAxisAlignment();
     let mut positions = Positions(base, tracks, alignment);
     for index in 0..items.Size() {
         let item = items.At(index);
@@ -404,7 +397,7 @@ fn PlaceItems(
             )
         };
         let (start, nested) = positions.Place(index, item, tracks, start, outer_size);
-        let (baselines, children) = match &mut phase {
+        let children = match &mut phase {
             PlacementPhase::CollectBaselines(data) => {
                 if item.IsBaselineAligned(axis) {
                     let direction = item.BaselineWritingDirection(axis);
@@ -419,10 +412,7 @@ fn PlaceItems(
                 }
                 continue;
             }
-            PlacementPhase::Layout {
-                baselines,
-                children,
-            } => (*baselines, children),
+            PlacementPhase::Layout(children) => children,
         };
         let grid = tracks.GetSetOffset(item.SetIndices(axis).begin)
             + AlignmentOffset(
@@ -430,7 +420,7 @@ fn PlaceItems(
                 grid_size,
                 before,
                 after,
-                ComputeBaselineOffset(item, baselines, &fragment, axis, size),
+                ComputeBaselineOffset(item, tracks.Baselines(), &fragment, axis, size),
                 item.Alignment(axis),
                 item.IsOverflowSafe(axis),
             );

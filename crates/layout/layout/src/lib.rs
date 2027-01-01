@@ -108,7 +108,8 @@ pub mod registry {
         layout_object_factory_set::{
             AnonymousLayoutBlockFactory, IAnonymousLayoutBlockFactory, ILayoutObjectFactory,
             IAnonymousLayoutObjectFactory, ICustomLayoutObjectEngine,
-            IFieldsetLayoutEngine, IFlexLayoutEngine, IGridLayoutEngine, GridSubgridItemsRequest, IInnerEditorLayout,
+            IFieldsetLayoutEngine, IFlexLayoutEngine, IGridLayoutEngine, GridSubgridItemMargins,
+            GridSubgridItemsRequest, IInnerEditorLayout,
             ColumnBalancing, IInlineLayoutObjectEngine, IOutOfFlowLayoutEngine, ISvgLayoutTree, ITableLayoutObjectEngine,
             TextFragmentSelectionFacts,
             IFormLayoutEngine, IListLayoutEngine, IReplacedLayoutObjectFactory, ReplacedImageResourceFacts,

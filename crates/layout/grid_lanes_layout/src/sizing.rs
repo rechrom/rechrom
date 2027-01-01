@@ -24,7 +24,7 @@ use grid_tracks::{
         CalculateAutomaticRepetitions, ComputeAvailableSizes, GridRangeBuilderNew,
         GridSizingTrackCollectionBuildSets,
     },
-    tracks::{GridSizingTrackCollection, GridTrackBaselines},
+    tracks::GridSizingTrackCollection,
 };
 use layout_base::internal::length_utils::{ClampIntrinsicBlockSize, ComputeBlockSizeForFragment};
 use layout_geometry::geometry::logical_size::LogicalSize;
@@ -62,8 +62,6 @@ pub(super) fn Tolerance(style: &ComputedStyle, available: &LogicalSize) -> Layou
 
 pub(super) struct SizedTracks {
     pub tracks: LaneTracks,
-    pub start_offset: u32,
-    pub baselines: Option<GridTrackBaselines>,
     pub intrinsic_block_size: LayoutUnit,
 }
 
@@ -170,17 +168,30 @@ pub(super) fn SizeTracks(
     }
     // Blink grid_lanes_layout_algorithm.cc:2560-2579,2917-2977.
     // Collect only after the final geometry is known, including in Measure.
-    let tracks = LaneTracks::new(pass.tracks.base, repetitions);
-    let baselines = pass
-        .groups
-        .keys
-        .iter()
-        .any(|key| key.GetBaselineGroup().is_some())
-        .then(|| crate::algorithm::CollectTrackBaselines(base, items, &tracks));
+    let mut tracks = LaneTracks::new(pass.tracks.base, repetitions, pass.groups.offset);
+    let groups = &mut pass.groups;
+    // Definite tracks skip intrinsic measurement. Grid still resolves the
+    // positions of descendants that can contribute to the final baseline.
+    groups.CollectSubgriddedItems(base, &available, &tracks, false);
+    if !groups.baseline_items.is_empty()
+        || groups
+            .keys
+            .iter()
+            .any(|key| key.GetBaselineGroup().is_some())
+    {
+        let mut baselines = crate::algorithm::CollectTrackBaselines(base, items, &tracks);
+        crate::contributions::StoreSubgriddedItemBaselines(
+            base,
+            &available,
+            &tracks,
+            &groups.baseline_items,
+            &groups.extra_margins,
+            &mut baselines,
+        );
+        tracks.baselines = Member::from_ptr(MakeGarbageCollected(baselines));
+    }
     SizedTracks {
         tracks,
-        start_offset: pass.groups.offset,
-        baselines,
         intrinsic_block_size,
     }
 }
@@ -329,7 +340,11 @@ impl TrackSizing<'_> {
                 edges.block_start
             });
             let candidates = candidates.get_or_insert_with(|| {
-                groups.CollectSubgriddedItems(self.base, available, &tracks.base);
+                if !groups.subgrids.is_empty() {
+                    let initial =
+                        LaneTracks::ForMeasure(&tracks.base, groups.repetitions, groups.offset);
+                    groups.CollectSubgriddedItems(self.base, available, &initial, true);
+                }
                 groups.BuildVirtualItems(self.axis)
             });
             let items = unsafe { &mut *candidates.items.Get() };
@@ -368,11 +383,15 @@ fn Finalize(base: &Base, tracks: &mut GridSizingTrackCollection, available: &Log
 
 // Blink grid_lanes_node.cc:33-126. Keep group iteration in first-item
 // order. Each member refers to the original item, including dependency bits.
-pub(super) type SubgridMargins = std::collections::HashMap<*const GridItemData, LayoutUnit>;
+pub(super) type SubgridMargins = std::collections::HashMap<
+    *const GridItemData,
+    layout_base::internal::layout_object_factory_set::GridSubgridItemMargins,
+>;
 
 struct Groups {
     extra_margins: SubgridMargins,
     subgrids: Vec<Member<GridItemData>>,
+    baseline_items: Vec<Member<GridItemData>>,
     repetitions: u32,
     members: GridLanesItemGroupMap,
     keys: Vec<GridLanesItemGroupProperties>,
@@ -407,6 +426,7 @@ impl Groups {
         let mut groups = Self {
             extra_margins: SubgridMargins::default(),
             subgrids: Vec::new(),
+            baseline_items: Vec::new(),
             repetitions: resolver.AutoRepetitions(axis),
             members: GridLanesItemGroupMap::default(),
             keys: Vec::new(),
@@ -460,7 +480,8 @@ impl Groups {
         &mut self,
         base: &Base,
         available: &LogicalSize,
-        tracks: &grid_tracks::tracks::GridLayoutTrackCollection,
+        tracks: &LaneTracks,
+        for_sizing: bool,
     ) {
         use layout_base::internal::{
             constraint_space::LayoutResultCacheSlot,
@@ -476,7 +497,6 @@ impl Groups {
         };
         let axis = tracks.Direction();
         let columns = axis == kForColumns;
-        let tracks = LaneTracks::ForMeasure(tracks, self.repetitions);
         let mut containing = *available;
         if columns {
             containing.inline_size = kIndefiniteSize;
@@ -486,11 +506,11 @@ impl Groups {
         for member in std::mem::take(&mut self.subgrids) {
             let mut owner = unsafe { &*member.Get() }.clone();
             if owner.is_auto_placed {
-                let span = GridSpan::TranslatedDefiniteGridSpan(0, owner.Span(axis).SpanSize());
+                let span = tracks.InitialSubgridSpan(owner.Span(axis).SpanSize());
                 owner.resolved_position.SetSpan(&span, axis);
             }
-            GridItemDataComputeSetIndicesProvider(&mut owner, &tracks);
-            let space = ChildSpace::Tracks(&tracks).Build(
+            GridItemDataComputeSetIndicesProvider(&mut owner, tracks);
+            let space = ChildSpace::Tracks(tracks).Build(
                 base,
                 &owner,
                 containing,
@@ -510,9 +530,19 @@ impl Groups {
                     item.is_subgridded_to_parent_grid = true;
                     item.is_auto_placed = span.IsIndefinite();
                     item.resolved_position.SetSpan(&span, axis);
-                    let item = MakeGarbageCollected(item);
-                    self.extra_margins.insert(item, extra);
-                    self.Add(Member::from_ptr(item), span, axis);
+                    let baseline =
+                        item.IsBaselineSpecified(axis) && item.IsConsideredForSizing(axis);
+                    if !for_sizing && !baseline {
+                        return;
+                    }
+                    let member = Member::from_ptr(MakeGarbageCollected(item));
+                    self.extra_margins.insert(member.Get(), extra);
+                    if baseline {
+                        self.baseline_items.push(member);
+                    }
+                    if for_sizing {
+                        self.Add(member, span, axis);
+                    }
                 },
             });
         }

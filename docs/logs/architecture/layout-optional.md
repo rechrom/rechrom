@@ -533,8 +533,38 @@ The opposite direction has a separate boundary. At the pin,
 `grid/grid_item.cc:189-209` checks `IsGrid()` when identifying subgrids.
 A Grid Lanes box with no inherited span uses implicit tracks even when
 its own track list says `subgrid`. The two reverse callbacks on
-`IGridLanesLayoutEngine` still report an unsupported operation. Baseline
-alignment with inherited tracks needs further coverage.
+`IGridLanesLayoutEngine` still report an unsupported operation.
+
+#### Sharing track baselines with a Grid child
+
+At the pin, `grid_lanes_layout_algorithm.cc:1265-1276,1567-1596,1662-1701`
+collects direct item baselines in placement order. Ordinary items affect
+running positions even when they do not contribute a baseline. A subgrid
+container is skipped in this pass. Grid supplies its descendants' projected
+spans, including on fixed tracks that bypass intrinsic sizing. Grid Lanes
+measures the aligned descendants separately with the sizing pass's inline
+fallback. The contribution to a shared baseline includes the margin at
+the alignment edge (`grid_layout_utils.cc:144-181`).
+
+The finalized track collection and baseline table travel together in
+the whole-container constraint space. Grid maps the inherited table to
+the child's span, accounting for direction, gutters and outer edges. A
+change in a peer's baseline invalidates the child's cached constraint
+even if the track offsets and sizes stay the same.
+
+For an auto-placed child, `grid_lanes_node.cc:283-309` starts baseline
+collection at the beginning of the explicit grid. When placement moves
+the child, `grid_lanes_layout_algorithm.cc:1284-1317,2836-2881` rebuilds
+the inherited geometry and resizes the standalone axis. The baseline
+slice still comes from the initial position. With 46px and 60px rows,
+a 4px gap and an initial baseline of 31px, a 14px item moved to the
+second row starts at 67px.
+
+The Chromium 156 comparison covered 55 pages, 70 frames and 366 element
+rectangles, including line boxes, nested grids and live style changes.
+All coordinates and pixels matched in this set. A column subgrid with
+opposite text direction and last-baseline alignment put both descendants
+far outside the viewport in both engines. This remains an open issue.
 
 #### Continuing Grid Lanes across columns and pages
 

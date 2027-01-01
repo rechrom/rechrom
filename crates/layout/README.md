@@ -1215,10 +1215,11 @@ remaining space directly after the item in every track it spans. Only
 stretch on an automatically sized item requires another child layout.
 For grid-axis baseline alignment, [both engines](grid_tracks/src/baselines.rs)
 use the first or last set of a span according to the baseline group.
-After sizing, Grid Lanes places all in-flow items to collect the actual
-track baselines. This extra pass runs only when an item requests baseline
-alignment. Final placement retains those spans, starts with fresh running
-positions and publishes the container's own baselines separately.
+When an item requests baseline alignment, Grid Lanes places ordinary
+in-flow items on the sized tracks to collect baselines. It skips subgrid
+containers and [measures their contributing descendants](grid_lanes_layout/src/contributions.rs)
+separately. Final placement retains the assigned spans, starts with fresh
+running positions and publishes the container's own baselines separately.
 For [positioned descendants](grid_lanes_layout/src/positioned.rs),
 the result retains final geometry on the track axis. The selected engine
 uses the same [grid lines](grid_tracks/src/positioned.rs) for the static
@@ -1231,10 +1232,16 @@ When an ordinary Grid child uses `subgrid` on the Grid Lanes track axis,
 install both engines. Grid Lanes supplies the inherited span and the
 [parent track geometry](grid_tracks/src/lanes.rs) on the child's constraint
 space. [Grid](grid_layout/src/lanes.rs) resolves the other axis and lays
-out any nested grids. For intrinsic tracks, the host's
-`IGridLayoutEngine::VisitSubgridItems` supplies the positions and edge
-adjustments of contributing descendants. The default implementation of
-this hook reports an unsupported operation. A custom engine can delegate
+out any nested grids. The host's `IGridLayoutEngine::VisitSubgridItems`
+supplies descendant positions and edge adjustments for intrinsic sizing
+and baseline alignment. This includes fixed tracks. Intrinsic sizes use
+both edges. A shared baseline uses the edge of its alignment group.
+The child receives the final baseline table with the tracks, so changing
+a peer's baseline can invalidate layout at constant track size.
+An automatically placed child keeps its initial baseline slice when
+placement moves it to new tracks.
+The default implementation of this hook reports an unsupported
+operation. A custom engine can delegate
 to `GridLayoutEngine`. Hosts with only Grid Lanes can still lay out
 ordinary block items and implicit tracks.
 

@@ -1011,15 +1011,18 @@ internal.
   Track skipped space only for dense packing or stacking-axis alignment.
   When an ordinary Grid child inherits the Grid Lanes track axis, pass
   its resolved span and the retained tracks through the constraint space.
-  Ask the selected Grid engine for intrinsic contributions of descendants.
+  Ask the selected Grid engine for descendant spans and edge adjustments
+  for intrinsic sizing and baseline alignment, including on fixed tracks.
   Keep their two-dimensional placement in Grid. Only the direct child
   advances the Grid Lanes cursor. Follow Blink's separate constraint
   paths for whole-container placement and individual fragments. Both
   use the resolved area. A child fragment gets its current offset and
   lays out without an inherited Grid subtree.
   Grid and Grid Lanes share track baseline calculations in `grid_tracks`.
-  When a Grid Lanes item requests baseline alignment, place every in-flow
-  item on the final tracks to collect baselines. Retain the assigned spans
+  When collecting Grid Lanes baselines, place ordinary in-flow items on
+  the final tracks. Skip subgrid containers and measure their contributing
+  descendants separately. Include the shared baselines in the inherited
+  track data and in child cache comparisons. Retain the assigned spans
   and start with fresh running positions for final placement. Only the
   final pass adds children to the container fragment.
   Grid and Grid Lanes share the centers of gaps between non-collapsed

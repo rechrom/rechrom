@@ -20,7 +20,6 @@ use layout_style::style::{
 // final tracks and line translation, never the placement cursor or items.
 pub(super) struct GridLanesLayoutData {
     pub tracks: LaneTracks,
-    start_offset: u32,
 }
 
 impl Traceable for GridLanesLayoutData {
@@ -39,7 +38,6 @@ impl GridLanesLayoutData {
     pub fn new(sized: SizedTracks) -> *mut Self {
         MakeGarbageCollected(Self {
             tracks: sized.tracks,
-            start_offset: sized.start_offset,
         })
     }
 
@@ -51,7 +49,7 @@ impl GridLanesLayoutData {
     ) -> LogicalRect {
         let mut rect = padding;
         self.tracks
-            .ApplyOutOfFlowGridLines(resolver, self.start_offset, child, &mut rect);
+            .ApplyOutOfFlowGridLines(resolver, self.tracks.start_offset, child, &mut rect);
         rect
     }
 

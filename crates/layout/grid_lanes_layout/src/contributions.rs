@@ -1,14 +1,17 @@
 //! Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:1778-1828,
 //! 1968-2307,2336-2431. Measure each group before sizing its candidate spans.
 use crate::{algorithm::Base, space::ChildSpace};
-use foundation::{kIndefiniteSize, LayoutUnit, To};
+use foundation::{kIndefiniteSize, LayoutUnit, Member, To};
 use grid_tracks::{
     contributions::{
         CalculateIntrinsicMinimumContribution, ClampIntrinsicMinSize, GetLogicalBaseline,
         GetSynthesizedLogicalBaseline, LayoutGridItemForMeasure,
     },
     groups::GridLanesItemGroups,
-    items::{GridItemData, GridItemDataVirtualItemContributions, GridItems},
+    items::{
+        GridItemData, GridItemDataComputeSetIndicesProvider, GridItemDataVirtualItemContributions,
+        GridItems,
+    },
     track_sizing::{GridItemContributionType, SizingConstraint},
     tracks::{GridLayoutTrackCollection, GridTrackBaselines},
 };
@@ -35,7 +38,29 @@ struct Measurement<'a> {
     constraint: SizingConstraint,
 }
 
-impl Measurement<'_> {
+impl<'a> Measurement<'a> {
+    fn new(
+        base: &'a Base,
+        available: &LogicalSize,
+        constraint: SizingConstraint,
+        extra_margins: &'a crate::sizing::SubgridMargins,
+        axis: GridTrackSizingDirection,
+    ) -> Self {
+        let mut containing = *available;
+        if axis == kForColumns {
+            containing.inline_size = kIndefiniteSize;
+        } else {
+            containing.block_size = kIndefiniteSize;
+        }
+        Self {
+            base,
+            extra_margins,
+            axis,
+            containing,
+            constraint,
+        }
+    }
+
     // Lines 3267-3300. The stacking axis retains the available extent.
     fn Space(&self, item: &GridItemData, fixed_inline: Option<LayoutUnit>) -> ConstraintSpace {
         ChildSpace::Contribution.Build(
@@ -54,7 +79,7 @@ impl Measurement<'_> {
     // Lines 2336-2431. Row items and orthogonal column items contribute
     // a measured block extent. If necessary, first resolve max-content to
     // obtain a definite inline constraint in the child's writing mode.
-    fn Block(&self, item: &mut GridItemData, space: &ConstraintSpace) -> (LayoutUnit, LayoutUnit) {
+    fn Fragment(&self, item: &mut GridItemData, space: &ConstraintSpace) -> LogicalBoxFragment<'_> {
         let fallback;
         let space = if space.AvailableSize().inline_size == kIndefiniteSize {
             let sizes = ComputeMinAndMaxContentContributionForSelf(&item.node, space);
@@ -66,7 +91,11 @@ impl Measurement<'_> {
         };
         let result = LayoutGridItemForMeasure(item, space, self.constraint, false);
         let physical = unsafe { &*To::<PhysicalBoxFragment>((*result).GetPhysicalFragment()) };
-        let fragment = LogicalBoxFragment::new(item.BaselineWritingDirection(self.axis), physical);
+        LogicalBoxFragment::new(item.BaselineWritingDirection(self.axis), physical)
+    }
+
+    fn Block(&self, item: &mut GridItemData, space: &ConstraintSpace) -> (LayoutUnit, LayoutUnit) {
+        let fragment = self.Fragment(item, space);
         let baseline = GetLogicalBaseline(
             &fragment,
             item.parent_grid_font_baseline,
@@ -81,7 +110,12 @@ impl Measurement<'_> {
             item.node.Style(),
             item.BaselineWritingDirection(self.axis),
         );
-        item.BaselineMargin(self.axis, &margins)
+        let margin = item.BaselineMargin(self.axis, &margins);
+        if item.is_subgridded_to_parent_grid {
+            margin + self.extra_margins[&std::ptr::from_ref(item)].baseline
+        } else {
+            margin
+        }
     }
 
     fn Add(&self, item: &mut GridItemData, group: &mut GridItemDataVirtualItemContributions) {
@@ -99,7 +133,7 @@ impl Measurement<'_> {
             margins.BlockSum()
         };
         let margin = if item.is_subgridded_to_parent_grid {
-            margin + self.extra_margins[&std::ptr::from_ref(item)]
+            margin + self.extra_margins[&std::ptr::from_ref(item)].contribution
         } else {
             margin
         };
@@ -171,6 +205,39 @@ impl Measurement<'_> {
     }
 }
 
+// Blink grid_lanes_layout_algorithm.cc:1662-1701 and grid_lanes_node.cc:283-309.
+// Projected items share the track table but never advance running positions.
+pub(super) fn StoreSubgriddedItemBaselines(
+    base: &Base,
+    available: &LogicalSize,
+    tracks: &grid_tracks::lanes::LaneTracks,
+    items: &[Member<GridItemData>],
+    extra_margins: &crate::sizing::SubgridMargins,
+    baselines: &mut GridTrackBaselines,
+) {
+    let axis = tracks.Direction();
+    let measure = Measurement::new(
+        base,
+        available,
+        SizingConstraint::kLayout,
+        extra_margins,
+        axis,
+    );
+    for member in items {
+        let item = unsafe { &mut *member.Get() };
+        let span = item.Span(axis);
+        if span.IsIndefinite() {
+            let span = tracks.InitialSubgridSpan(span.SpanSize());
+            item.resolved_position.SetSpan(&span, axis);
+        }
+        GridItemDataComputeSetIndicesProvider(item, tracks);
+        let space = measure.Space(item, None);
+        let fragment = measure.Fragment(item, &space);
+        let extra = measure.BaselineMargin(item, &space);
+        baselines.StoreItemBaseline(item, axis, &fragment, extra);
+    }
+}
+
 pub(super) fn MeasureGroups(
     base: &Base,
     available: &LogicalSize,
@@ -181,19 +248,7 @@ pub(super) fn MeasureGroups(
     tracks: &GridLayoutTrackCollection,
 ) -> GridTrackBaselines {
     let axis = tracks.Direction();
-    let mut containing = *available;
-    if axis == kForColumns {
-        containing.inline_size = kIndefiniteSize;
-    } else {
-        containing.block_size = kIndefiniteSize;
-    }
-    let measure = Measurement {
-        base,
-        extra_margins,
-        axis,
-        containing,
-        constraint,
-    };
+    let measure = Measurement::new(base, available, constraint, extra_margins, axis);
     let mut baselines = GridTrackBaselines::default();
     for group in groups {
         let group = unsafe { &*group.Get() };

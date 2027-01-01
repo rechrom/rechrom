@@ -2,7 +2,10 @@ use crate::{
     lines::GridLineResolver,
     tree::{GridSizingTree, SubgriddedItemData},
 };
-use layout_base::internal::{block_node::BlockNode, constraint_space::ConstraintSpace};
+use layout_base::internal::{
+    block_node::BlockNode, constraint_space::ConstraintSpace,
+    layout_object_factory_set::GridSubgridItemMargins,
+};
 use layout_geometry::geometry::fragment_geometry::FragmentGeometry;
 use layout_style::style::{
     computed_style::ComputedStyle,
@@ -42,6 +45,7 @@ pub(super) fn ParentItem(space: &ConstraintSpace) -> SubgriddedItemData {
     };
     let mut layout = crate::geometry::GridLayoutData::default();
     layout.SetTrackCollection(parent.tracks.collection.Get());
+    layout.SetBaselines(parent.tracks.Direction(), parent.tracks.baselines.Get());
     SubgriddedItemData::new(
         &parent.item,
         foundation::MakeGarbageCollected(layout),
@@ -90,7 +94,7 @@ fn Visit(
     subtree: &crate::tree::GridSizingSubtree,
     owner: &crate::items::GridItemData,
     parent_axis: layout_style::style::grid_enums::GridTrackSizingDirection,
-    visit: &mut dyn FnMut(&BlockNode, &ComputedStyle, GridSpan, foundation::LayoutUnit),
+    visit: &mut dyn FnMut(&BlockNode, &ComputedStyle, GridSpan, GridSubgridItemMargins),
 ) {
     use crate::sizing::LargestAutoPlacedSubgridContribution;
     use layout_style::style::grid_enums::GridTrackSizingDirection::kForColumns;
@@ -142,7 +146,7 @@ fn Visit(
             continue;
         }
         // Blink grid_lanes_layout_algorithm.cc:2020-2051.
-        let extra = if child.is_auto_placed {
+        let contribution = if child.is_auto_placed {
             LargestAutoPlacedSubgridContribution(
                 tracks.StartExtraMarginDefault(),
                 tracks.EndExtraMarginDefault(),
@@ -153,6 +157,17 @@ fn Visit(
             let indices = child.SetIndices(axis);
             tracks.StartExtraMargin(indices.begin) + tracks.EndExtraMargin(indices.end)
         };
-        deliver(&child.node, owner.node.Style(), *child.Span(axis), extra);
+        // grid_layout_utils.cc:144-163. Only the shared edge participates
+        // in alignment. The item's own margin is resolved when measuring it.
+        let baseline = child.GetExtraMarginForBaseline(axis, &Default::default(), tracks);
+        deliver(
+            &child.node,
+            owner.node.Style(),
+            *child.Span(axis),
+            GridSubgridItemMargins {
+                contribution,
+                baseline,
+            },
+        );
     }
 }
