@@ -1,6 +1,6 @@
 use super::{frame, BrowserView, FrameLayout, MenuKind};
 use crate::layout::{BrowserLayout, NavigationButton::*, NavigationLayout};
-use crate::controller::{engine::Viewport, page::Patch, tabs::Tabs};
+use crate::controller::{viewport::Viewport, page::Patch, tabs::Tabs};
 
 #[test]
 fn initial_document_owns_the_first_tab_subtree() {

@@ -1,9 +1,9 @@
 //! Private WebIDL surface of the browser Page. Only the active content
 //! element has a command target. The host supplies this capability to the controls script.
 use crate::controller::{
-    engine::Viewport,
+    viewport::Viewport,
     page_presentation::Document,
-    page::{Event, Patch},
+    page::{Event, EventSink, Patch},
     views::Panel,
 };
 use browser::page::{Page, PageHostInput};
@@ -79,7 +79,7 @@ pub(crate) struct WebContentsElement {
     target: Cell<Target>,
     // The displayed producer can differ from the navigation target during paint holding.
     binding: Cell<Option<(Document, viz::adapter::SurfaceId)>>,
-    events: Arc<dyn Fn(Document, Event) + Send + Sync>,
+    events: EventSink,
 }
 
 impl WebContentsElement {
@@ -128,7 +128,7 @@ impl WebContentsElement {
         page: &mut Page,
         element: dom::Element,
         target: Target,
-        events: Arc<dyn Fn(Document, Event) + Send + Sync>,
+        events: EventSink,
     ) -> io::Result<Rc<Self>> {
         let contents = Rc::new(Self {
             script: RefCell::new(None),

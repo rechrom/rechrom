@@ -699,7 +699,7 @@ impl PageLifecycle<'_> {
                 // test presenter's PaintInto must not reuse the frame it
                 // presented before the update.
                 self.state.widget.InvalidatePreparedArtifact();
-                self.StartCompositorAnimations(main, &update.bindings)?;
+                self.state.StartCompositorAnimations(main, &update.bindings)?;
                 let lifecycle = main.engines.document.borrow().GetDocument().Lifecycle().clone();
                 CommitRetainedPaintLifecycle(&lifecycle);
                 main.engines.document.borrow_mut().DidCommitPaint();
@@ -806,9 +806,8 @@ impl PageLifecycle<'_> {
         if let (Some(frame), Some(artifact)) = (self.presentation.PresentedFrame(self.state), self.state.CurrentPaintArtifact()) {
             self.state.view_client.borrow_mut().DidPresentFrame(&frame, &artifact);
         }
-        // The artifact enters the compositor before its KeyframeModels.
-        for (doc, properties) in bindings {
-            self.StartCompositorAnimations(&doc, &properties)?;
+        if painted {
+            self.state.widget.SetAnimationBindings(bindings);
         }
         self.state.StartLinkHighlightAnimation()?;
         self.UpdateCursor();

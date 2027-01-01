@@ -21,6 +21,7 @@ pub(crate) struct REParseState {
     pub(crate) dotall: BOOL,
     pub(crate) group_name_scope: u8,
     pub(crate) capture_count: i32,
+    pub(crate) capture_encoding: CaptureEncoding,
     pub(crate) total_capture_count: i32,
     pub(crate) has_named_captures: i32,
     pub(crate) opaque: *mut c_void,
@@ -325,6 +326,25 @@ pub(crate) unsafe fn re_emit_op_u16(s: *mut REParseState, op: u8, val: u32) {
     dbuf_putc(&mut (*s).byte_code, op);
     dbuf_put_u16(&mut (*s).byte_code, val as u16);
 }
+
+unsafe fn re_emit_capture_op(s: *mut REParseState, op: u8, val: i32) {
+    re_emit_op(s, op);
+    (*s).capture_encoding.emit(&mut (*s).byte_code, val);
+}
+
+unsafe fn re_insert_capture_reset(s: *mut REParseState, pos: i32, first: i32) -> i32 {
+    let encoding = (*s).capture_encoding;
+    let len = 1 + 2 * encoding.width() as i32;
+    if dbuf_insert(&mut (*s).byte_code, pos, len) != 0 {
+        return re_parse_out_of_memory(s);
+    }
+    let op = (*s).byte_code.buf.add(pos as usize);
+    *op = REOP_save_reset;
+    encoding.write(op.add(1), first);
+    encoding.write(op.add(1 + encoding.width()), (*s).capture_count - 1);
+    len
+}
+
 pub(crate) unsafe fn re_parse_error(s: *mut REParseState, text: &str) -> i32 {
     let n = text.len().min(TMP_BUF_SIZE - 1);
     ptr::copy_nonoverlapping(text.as_ptr(), ptr::addr_of_mut!((*s).u.error_msg).cast(), n);
@@ -1016,26 +1036,41 @@ pub(crate) unsafe fn re_parse_char_class(s: *mut REParseState, pp: *mut *const u
     r
 }
 
+// Both bytecode walks must skip the same operands, including a variable
+// number of capture indices for a named back reference.
+unsafe fn re_opcode_len(pc: *const u8, encoding: CaptureEncoding) -> i32 {
+    let width = encoding.width();
+    match *pc {
+        REOP_save_start | REOP_save_end => (1 + width) as i32,
+        REOP_save_reset => (1 + 2 * width) as i32,
+        REOP_back_reference
+        | REOP_back_reference_i
+        | REOP_backward_back_reference
+        | REOP_backward_back_reference_i => (1 + width * (1 + encoding.read(pc.add(1)))) as i32,
+        REOP_range | REOP_range_i => {
+            reopcode_info[*pc as usize] as i32 + get_u16(pc.add(1)) as i32 * 4
+        }
+        REOP_range32 | REOP_range32_i => {
+            reopcode_info[*pc as usize] as i32 + get_u16(pc.add(1)) as i32 * 8
+        }
+        op => reopcode_info[op as usize] as i32,
+    }
+}
+
 pub(crate) unsafe fn re_need_check_adv_and_capture_init(
     pneed_capture_init: *mut BOOL,
     bc_buf: *const u8,
     bc_buf_len: i32,
+    encoding: CaptureEncoding,
 ) -> BOOL {
     let mut pos = 0;
     let mut adv = TRUE;
     let mut cap = FALSE;
     while pos < bc_buf_len {
         let op = *bc_buf.add(pos as usize);
-        let mut len = reopcode_info[op as usize] as i32;
+        let len = re_opcode_len(bc_buf.add(pos as usize), encoding);
         match op {
-            REOP_range | REOP_range_i => {
-                len += get_u16(bc_buf.add(pos as usize + 1)) as i32 * 4;
-                adv = FALSE;
-            }
-            REOP_range32 | REOP_range32_i => {
-                len += get_u16(bc_buf.add(pos as usize + 1)) as i32 * 8;
-                adv = FALSE;
-            }
+            REOP_range | REOP_range_i | REOP_range32 | REOP_range32_i => adv = FALSE,
             REOP_char | REOP_char_i | REOP_char32 | REOP_char32_i | REOP_dot | REOP_any
             | REOP_space | REOP_not_space => adv = FALSE,
             REOP_line_start
@@ -1056,7 +1091,6 @@ pub(crate) unsafe fn re_need_check_adv_and_capture_init(
             | REOP_back_reference_i
             | REOP_backward_back_reference
             | REOP_backward_back_reference_i => {
-                len += *bc_buf.add(pos as usize + 1) as i32;
                 cap = TRUE;
             }
             _ => {
@@ -1142,14 +1176,18 @@ pub(crate) unsafe fn re_parse_captures(
                     if cap {
                         *phas_named_captures = 1;
                         if !capture_name.is_null() {
-                            p = p.add(3);
-                            if re_parse_group_name(name.as_mut_ptr(), TMP_BUF_SIZE as i32, &mut p)
-                                == 0
+                            let mut group_name = p.add(3);
+                            if re_parse_group_name(
+                                name.as_mut_ptr(),
+                                TMP_BUF_SIZE as i32,
+                                &mut group_name,
+                            ) == 0
                                 && core::ffi::CStr::from_ptr(name.as_ptr())
                                     == core::ffi::CStr::from_ptr(capture_name)
                             {
                                 if emit_group_index != 0 {
-                                    dbuf_putc(&mut (*s).byte_code, capture_index as u8);
+                                    (*s).capture_encoding
+                                        .emit(&mut (*s).byte_code, capture_index);
                                 }
                                 n += 1;
                             }
@@ -1160,19 +1198,40 @@ pub(crate) unsafe fn re_parse_captures(
                 }
                 if cap {
                     capture_index += 1;
-                    if capture_index >= CAPTURE_COUNT_MAX {
+                    if capture_index >= (*s).capture_encoding.limit() {
                         break;
                     }
                 }
             }
-            b'\\' => p = p.add(1),
+            b'\\' => {
+                p = p.add(1);
+                if p == (*s).buf_end {
+                    break;
+                }
+            }
             b'[' => {
-                p = p.add(1 + (*p == b']') as usize);
-                while p < (*s).buf_end && *p != b']' {
+                // V8 regexp-parser.cc:1693-1765 ScanForCaptures skips
+                // nested classes in Unicode Sets mode, including escapes.
+                let mut depth = 0;
+                p = p.add(1);
+                while p < (*s).buf_end {
                     if *p == b'\\' {
                         p = p.add(1);
+                        if p == (*s).buf_end {
+                            break;
+                        }
+                    } else if *p == b'[' && (*s).unicode_sets != 0 {
+                        depth += 1;
+                    } else if *p == b']' {
+                        if depth == 0 {
+                            break;
+                        }
+                        depth -= 1;
                     }
                     p = p.add(1);
+                }
+                if p == (*s).buf_end {
+                    break;
                 }
             }
             _ => {}
@@ -1214,7 +1273,7 @@ pub(crate) unsafe fn find_group_name(
         let entry = core::ffi::CStr::from_ptr(p.cast()).to_bytes();
         if entry == name {
             if emit_group_index != 0 {
-                dbuf_putc(&mut (*s).byte_code, index);
+                (*s).capture_encoding.emit(&mut (*s).byte_code, index);
             }
             n += 1;
         }
@@ -1462,20 +1521,25 @@ pub(crate) unsafe fn re_parse_term(s: *mut REParseState, is_backward_dir: BOOL) 
                 capture = true;
             }
             if capture {
-                if (*s).capture_count >= CAPTURE_COUNT_MAX {
+                // A later named reference walks the entire name table, even
+                // the two-byte placeholders for earlier unnamed captures.
+                if dbuf_error(&(*s).group_names) != 0 {
+                    return re_parse_out_of_memory(s);
+                }
+                if (*s).capture_count >= (*s).capture_encoding.limit() {
                     return re_parse_error(s, "too many captures");
                 }
                 last_atom_start = (*s).byte_code.size as i32;
                 last_capture_count = (*s).capture_count;
                 let index = (*s).capture_count;
                 (*s).capture_count += 1;
-                re_emit_op_u8(s, REOP_save_start + is_backward_dir as u8, index as u32);
+                re_emit_capture_op(s, REOP_save_start + is_backward_dir as u8, index);
                 (*s).buf_ptr = p;
                 if re_parse_disjunction(s, is_backward_dir) != 0 {
                     return -1;
                 }
                 p = (*s).buf_ptr;
-                re_emit_op_u8(s, REOP_save_start + 1 - is_backward_dir as u8, index as u32);
+                re_emit_capture_op(s, REOP_save_start + 1 - is_backward_dir as u8, index);
                 if re_parse_expect(s, &mut p, b')') != 0 {
                     return -1;
                 }
@@ -1536,12 +1600,12 @@ pub(crate) unsafe fn re_parse_term(s: *mut REParseState, is_backward_dir: BOOL) 
                         }
                         last_atom_start = (*s).byte_code.size as i32;
                         last_capture_count = (*s).capture_count;
-                        re_emit_op_u8(
+                        re_emit_capture_op(
                             s,
                             REOP_back_reference
                                 + 2 * is_backward_dir as u8
                                 + (*s).ignore_case as u8,
-                            n as u32,
+                            n,
                         );
                         if forward {
                             re_parse_captures(s, &mut dummy, name, TRUE);
@@ -1605,14 +1669,14 @@ pub(crate) unsafe fn re_parse_term(s: *mut REParseState, is_backward_dir: BOOL) 
                     } else {
                         last_atom_start = (*s).byte_code.size as i32;
                         last_capture_count = (*s).capture_count;
-                        re_emit_op_u8(
+                        re_emit_capture_op(
                             s,
                             REOP_back_reference
                                 + 2 * is_backward_dir as u8
                                 + (*s).ignore_case as u8,
                             1,
                         );
-                        dbuf_putc(&mut (*s).byte_code, c as u8);
+                        (*s).capture_encoding.emit(&mut (*s).byte_code, c);
                     }
                 }
                 _ => parse_class_atom = true,
@@ -1725,6 +1789,9 @@ pub(crate) unsafe fn re_parse_term(s: *mut REParseState, is_backward_dir: BOOL) 
             _ => {}
         }
         if let Some((quant_min, quant_max)) = quant {
+            if dbuf_error(&(*s).byte_code) != 0 {
+                return re_parse_out_of_memory(s);
+            }
             let mut greedy = 1u8;
             if *p == b'?' {
                 p = p.add(1);
@@ -1735,29 +1802,21 @@ pub(crate) unsafe fn re_parse_term(s: *mut REParseState, is_backward_dir: BOOL) 
                 &mut need_capture_init,
                 (*s).byte_code.buf.add(last_atom_start as usize),
                 (*s).byte_code.size as i32 - last_atom_start,
+                (*s).capture_encoding,
             );
             if need_capture_init != 0 && last_capture_count != (*s).capture_count {
-                if dbuf_insert(&mut (*s).byte_code, last_atom_start, 3) != 0 {
-                    return re_parse_out_of_memory(s);
+                if re_insert_capture_reset(s, last_atom_start, last_capture_count) < 0 {
+                    return -1;
                 }
-                let pos = last_atom_start as usize;
-                *(*s).byte_code.buf.add(pos) = REOP_save_reset;
-                *(*s).byte_code.buf.add(pos + 1) = last_capture_count as u8;
-                *(*s).byte_code.buf.add(pos + 2) = ((*s).capture_count - 1) as u8;
             }
             let len = (*s).byte_code.size as i32 - last_atom_start;
             if quant_min == 0 {
                 if need_capture_init == 0 && last_capture_count != (*s).capture_count {
-                    if dbuf_insert(&mut (*s).byte_code, last_atom_start, 3) != 0 {
-                        return re_parse_out_of_memory(s);
+                    let reset = re_insert_capture_reset(s, last_atom_start, last_capture_count);
+                    if reset < 0 {
+                        return -1;
                     }
-                    *(*s).byte_code.buf.add(last_atom_start as usize) = REOP_save_reset;
-                    last_atom_start += 1;
-                    *(*s).byte_code.buf.add(last_atom_start as usize) = last_capture_count as u8;
-                    last_atom_start += 1;
-                    *(*s).byte_code.buf.add(last_atom_start as usize) =
-                        ((*s).capture_count - 1) as u8;
-                    last_atom_start += 1;
+                    last_atom_start += reset;
                 }
                 if quant_max == 0 {
                     (*s).byte_code.size = last_atom_start as usize;
@@ -1917,14 +1976,18 @@ pub(crate) unsafe fn re_parse_disjunction(s: *mut REParseState, is_backward_dir:
     }
     0
 }
-pub(crate) unsafe fn compute_register_count(bc_buf: *mut u8, bc_buf_len: i32) -> i32 {
-    let bc_buf = bc_buf.add(RE_HEADER_LEN);
-    let bc_buf_len = bc_buf_len - RE_HEADER_LEN as i32;
+pub(crate) unsafe fn compute_register_count(
+    bc_buf: *mut u8,
+    bc_buf_len: i32,
+    encoding: CaptureEncoding,
+) -> i32 {
+    let bc_buf = bc_buf.add(encoding.header_len());
+    let bc_buf_len = bc_buf_len - encoding.header_len() as i32;
     let (mut stack_size, mut stack_size_max, mut pos) = (0i32, 0, 0);
     while pos < bc_buf_len {
         let opcode = *bc_buf.add(pos as usize);
         assert!((opcode as usize) < REOP_COUNT);
-        let mut len = reopcode_info[opcode as usize] as i32;
+        let len = re_opcode_len(bc_buf.add(pos as usize), encoding);
         assert!(pos + len <= bc_buf_len);
         match opcode {
             REOP_set_i32 | REOP_set_char_pos => {
@@ -1950,14 +2013,6 @@ pub(crate) unsafe fn compute_register_count(bc_buf: *mut u8, bc_buf_len: i32) ->
                 stack_size -= 2;
                 *bc_buf.add(pos as usize + 1) = stack_size as u8;
             }
-            REOP_range | REOP_range_i => len += get_u16(bc_buf.add(pos as usize + 1)) as i32 * 4,
-            REOP_range32 | REOP_range32_i => {
-                len += get_u16(bc_buf.add(pos as usize + 1)) as i32 * 8
-            }
-            REOP_back_reference
-            | REOP_back_reference_i
-            | REOP_backward_back_reference
-            | REOP_backward_back_reference_i => len += *bc_buf.add(pos as usize + 1) as i32,
             _ => {}
         }
         pos += len;
@@ -1982,6 +2037,52 @@ pub unsafe fn lre_compile(
     re_flags: i32,
     opaque: *mut c_void,
 ) -> *mut u8 {
+    lre_compile_impl(
+        plen,
+        error_msg,
+        error_msg_size,
+        buf,
+        buf_len,
+        re_flags,
+        opaque,
+        CaptureEncoding::Compact,
+    )
+}
+
+/// ECMAScript entry shared by JavaScript RegExp and Blink ScriptRegexp.
+/// Same input, host and allocation contract as lre_compile. The standalone
+/// QuickJS entry above preserves the C library's capture limit and bytecode.
+pub unsafe fn lre_compile_for_browser(
+    plen: *mut i32,
+    error_msg: *mut c_char,
+    error_msg_size: i32,
+    buf: *const c_char,
+    buf_len: usize,
+    re_flags: i32,
+    opaque: *mut c_void,
+) -> *mut u8 {
+    lre_compile_impl(
+        plen,
+        error_msg,
+        error_msg_size,
+        buf,
+        buf_len,
+        re_flags,
+        opaque,
+        CaptureEncoding::Wide,
+    )
+}
+
+unsafe fn lre_compile_impl(
+    plen: *mut i32,
+    error_msg: *mut c_char,
+    error_msg_size: i32,
+    buf: *const c_char,
+    buf_len: usize,
+    re_flags: i32,
+    opaque: *mut c_void,
+    max_encoding: CaptureEncoding,
+) -> *mut u8 {
     let mut state: REParseState = core::mem::zeroed();
     let s = &mut state as *mut REParseState;
     (*s).opaque = opaque;
@@ -1997,23 +2098,35 @@ pub unsafe fn lre_compile(
     (*s).capture_count = 1;
     (*s).total_capture_count = -1;
     (*s).has_named_captures = -1;
+    // A group needs at least '(' and ')'. Only scan when the pattern can
+    // exceed the compact limit. Forward references reuse the cached count.
+    (*s).capture_encoding = max_encoding;
+    if max_encoding == CaptureEncoding::Wide
+        && (buf_len < 2 * CAPTURE_COUNT_MAX as usize || re_count_captures(s) <= CAPTURE_COUNT_MAX)
+    {
+        (*s).capture_encoding = CaptureEncoding::Compact;
+    }
+    let encoding = (*s).capture_encoding;
     dbuf_init2(&mut (*s).byte_code, opaque, Some(lre_bytecode_realloc));
     dbuf_init2(&mut (*s).group_names, opaque, Some(lre_realloc));
     dbuf_put_u16(&mut (*s).byte_code, re_flags as u16);
     dbuf_putc(&mut (*s).byte_code, 0);
     dbuf_putc(&mut (*s).byte_code, 0);
     dbuf_put_u32(&mut (*s).byte_code, 0);
+    if encoding == CaptureEncoding::Wide {
+        dbuf_put_u16(&mut (*s).byte_code, 0);
+    }
     if re_flags & LRE_FLAG_STICKY == 0 {
         re_emit_op_u32(s, REOP_split_goto_first, 6);
         re_emit_op(s, REOP_any);
         re_emit_op_u32(s, REOP_goto, (-11i32) as u32);
     }
-    re_emit_op_u8(s, REOP_save_start, 0);
+    re_emit_capture_op(s, REOP_save_start, 0);
     let ret = (|| {
         if re_parse_disjunction(s, FALSE) != 0 {
             return -1;
         }
-        re_emit_op_u8(s, REOP_save_end, 0);
+        re_emit_capture_op(s, REOP_save_end, 0);
         re_emit_op(s, REOP_match);
         if *(*s).buf_ptr != 0 {
             return re_parse_error(s, "extraneous characters at the end");
@@ -2021,22 +2134,30 @@ pub unsafe fn lre_compile(
         if dbuf_error(&(*s).byte_code) != 0 {
             return re_parse_out_of_memory(s);
         }
-        let registers = compute_register_count((*s).byte_code.buf, (*s).byte_code.size as i32);
+        let registers =
+            compute_register_count((*s).byte_code.buf, (*s).byte_code.size as i32, encoding);
         if registers < 0 {
             return re_parse_error(s, "too many imbricated quantifiers");
         }
-        *(*s).byte_code.buf.add(RE_HEADER_CAPTURE_COUNT) = (*s).capture_count as u8;
+        let count_offset = match encoding {
+            CaptureEncoding::Compact => RE_HEADER_CAPTURE_COUNT,
+            CaptureEncoding::Wide => RE_HEADER_LEN,
+        };
+        encoding.write((*s).byte_code.buf.add(count_offset), (*s).capture_count);
         *(*s).byte_code.buf.add(RE_HEADER_REGISTER_COUNT) = registers as u8;
         put_u32(
             (*s).byte_code.buf.add(RE_HEADER_BYTECODE_LEN),
-            ((*s).byte_code.size - RE_HEADER_LEN) as u32,
+            ((*s).byte_code.size - encoding.header_len()) as u32,
         );
         if (*s).group_names.size > ((*s).capture_count - 1) as usize * LRE_GROUP_NAME_TRAILER_LEN {
-            dbuf_put(
+            if dbuf_put(
                 &mut (*s).byte_code,
                 (*s).group_names.buf,
                 (*s).group_names.size,
-            );
+            ) != 0
+            {
+                return re_parse_out_of_memory(s);
+            }
             put_u16(
                 (*s).byte_code.buf.add(RE_HEADER_FLAGS),
                 (lre_get_flags((*s).byte_code.buf) | LRE_FLAG_NAMED_GROUPS) as u16,

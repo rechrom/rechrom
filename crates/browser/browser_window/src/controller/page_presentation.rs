@@ -1,5 +1,5 @@
 //! Page compositor output transported to the window-owned Viz service.
-use crate::controller::{chrome::DragRegion, engine::Viewport};
+use crate::controller::{chrome::DragRegion, viewport::Viewport};
 use browser::page::{PageChildCompositorFrame, PageCompositorFrame, PageReturnedResource};
 use std::{sync::Arc, time::Instant};
 pub(crate) type Document = (u64, u64);
@@ -154,7 +154,7 @@ pub struct BrowserRootFrame {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Scene {
     /// Focused, visible widget permitted to show and hit-test handles.
-    pub selection_target: Option<crate::controller::input_surface_routing::SurfaceRoute>,
+    pub selection_target: Option<crate::controller::routing::SurfaceRoute>,
     pub viewport: Viewport,
     /// BrowserView-owned pixels that exist independently of renderer-owned
     /// toolbar and WebContents Surfaces. Keeping them in the root frame makes

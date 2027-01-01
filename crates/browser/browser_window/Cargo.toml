@@ -15,7 +15,6 @@ detailed_input_tracing = []
 webgl_vertical_slice = ["browser/webgl_vertical_slice"]
 
 [dev-dependencies]
-event_loop = { path = "../../browser/event_loop" }
 image_decoders = { path = "../../loader/image_decoders" }
 browser_renderer = { path = "../browser_renderer", features = ["testing"] }
 browser = { path = "../../browser/browser", features = ["synchronous_presenter"] }

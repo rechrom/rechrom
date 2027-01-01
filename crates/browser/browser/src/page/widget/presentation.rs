@@ -196,7 +196,10 @@ impl LayerTreeViewDelegate for WebFrameWidget {
             )
     }
 
-    fn DidUpdatePaintArtifact(&self, records: Option<Arc<canvas::CanvasChildRecordPublication>>) {
+    fn DidUpdatePaintArtifact(
+        &self,
+        records: Option<Arc<canvas::CanvasChildRecordPublication>>,
+    ) -> io::Result<()> {
         if let Some(records) = records {
             if let Some(document) = self.LocalRoot().and_then(|frame| frame.CurrentDocument()) {
                 document
@@ -213,7 +216,15 @@ impl LayerTreeViewDelegate for WebFrameWidget {
             page.ApplyPageInteraction(
                 interaction::mutation::PageInteractionMutation::UpdateCompositorScrollAnimations,
             );
+            // LocalFrameView::RunPaintLifecyclePhase (local_frame_view.cc:2975-3005).
+            // Check this artifact's nodes before committing the new models.
+            for (doc, bindings) in self.pending_animation_bindings.take() {
+                if let Some(doc) = doc.upgrade().filter(|doc| doc.CurrentFrame().is_some()) {
+                    page.StartCompositorAnimations(&doc, &bindings)?;
+                }
+            }
         }
+        Ok(())
     }
 
     fn SubmitVideoFrame(

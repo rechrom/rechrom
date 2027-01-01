@@ -85,7 +85,7 @@ impl ButtonView {
             ),
             Reload if contents.status.loading => (Content::Stop, true),
             Reload => (Content::Reload, true),
-            TabCount => (Content::TabCount(1 + tabs.background.len()), true),
+            TabCount => (Content::TabCount(tabs.len()), true),
             NewTab => (Content::NewTab, true),
             Menu => (Content::Menu, true),
         };

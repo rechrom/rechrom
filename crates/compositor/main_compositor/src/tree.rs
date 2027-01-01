@@ -115,6 +115,7 @@ pub trait ILayerTreeView {
     fn IsVisible(&self) -> bool;
     fn InputScale(&self) -> f64;
     fn HasResidentPaintArtifact(&self) -> bool;
+    fn HasComposited(&self, element: foundation::CompositorElementId) -> bool;
     fn SetViewport(&self, viewport: CompositorViewportState) -> io::Result<()>;
     fn ApplyScrollbarPaint(
         &self,
@@ -591,6 +592,11 @@ impl ILayerTreeView for LayerTreeView {
             .is_some_and(|host| host.layerize.borrow().Query().HasResidentPaintArtifact())
     }
 
+    fn HasComposited(&self, element: foundation::CompositorElementId) -> bool {
+        let id = compositor_values::input_types::ElementId::new(element.GetInternalValue());
+        self.host.get().is_some_and(|host| host.layerize.borrow().Query().HasComposited(id))
+    }
+
     /// LayerTreeHost::SetViewportRectAndScale with the parent LocalSurfaceId
     /// and page scale limits (Blink applies VisualProperties on
     /// the main thread; layer_tree_host.cc:1477-1530).
@@ -765,7 +771,6 @@ impl ILayerTreeView for LayerTreeView {
         scale: f64,
     ) -> io::Result<()> {
         let records = self.UpdatePaintArtifact(artifact, width, height, scale)?;
-        client.DidUpdatePaintArtifact(records);
-        Ok(())
+        client.DidUpdatePaintArtifact(records)
     }
 }

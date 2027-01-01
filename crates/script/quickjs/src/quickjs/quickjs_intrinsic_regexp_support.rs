@@ -52,7 +52,7 @@ pub(crate) unsafe fn lre_compile(
         check_timeout: lre_check_timeout,
         realloc: lre_realloc,
     };
-    crate::libregexp::lre_compile(
+    crate::libregexp::lre_compile_for_browser(
         plen, error, error_size, text, text_len, flags,
         ptr::addr_of_mut!(host).cast(),
     )

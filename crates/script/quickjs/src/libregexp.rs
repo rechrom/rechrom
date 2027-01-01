@@ -16,6 +16,76 @@ const RE_HEADER_CAPTURE_COUNT: usize = 2;
 const RE_HEADER_REGISTER_COUNT: usize = 3;
 const RE_HEADER_BYTECODE_LEN: usize = 4;
 const RE_HEADER_LEN: usize = 8;
+
+// V8 96550751177d, src/regexp/regexp-macro-assembler.h:37-39 and
+// regexp-parser.cc:1666-1670. Each group takes two registers, including
+// the whole match. The last register index is UINT16_MAX.
+const BROWSER_CAPTURE_COUNT_MAX: i32 = (u16::MAX as i32 - 1) / 2 + 1;
+
+// V8's register operands are uint16_t (regexp-bytecodes.h:33,97-109).
+// Keep the QuickJS instruction set and the existing compact encoding up
+// to 254 user groups. A zero count is impossible in QuickJS (group 0 is
+// always present), so it can tag an extended count after the fixed header
+// without consuming any RegExp flags or changing ordinary bytecode.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum CaptureEncoding {
+    Compact = 0,
+    Wide = 1,
+}
+
+impl CaptureEncoding {
+    fn limit(self) -> i32 {
+        match self {
+            Self::Compact => CAPTURE_COUNT_MAX,
+            Self::Wide => BROWSER_CAPTURE_COUNT_MAX,
+        }
+    }
+
+    fn width(self) -> usize {
+        match self {
+            Self::Compact => 1,
+            Self::Wide => 2,
+        }
+    }
+
+    fn header_len(self) -> usize {
+        match self {
+            Self::Compact => RE_HEADER_LEN,
+            Self::Wide => RE_HEADER_LEN + 2,
+        }
+    }
+
+    unsafe fn from_bytecode(bc: *const u8) -> Self {
+        if *bc.add(RE_HEADER_CAPTURE_COUNT) == 0 {
+            Self::Wide
+        } else {
+            Self::Compact
+        }
+    }
+
+    unsafe fn read(self, p: *const u8) -> usize {
+        match self {
+            Self::Compact => *p as usize,
+            Self::Wide => get_u16(p) as usize,
+        }
+    }
+
+    unsafe fn write(self, p: *mut u8, index: i32) {
+        match self {
+            Self::Compact => *p = index as u8,
+            Self::Wide => put_u16(p, index as u16),
+        }
+    }
+
+    unsafe fn emit(self, buf: &mut DynBuf, index: i32) {
+        match self {
+            Self::Compact => dbuf_putc(buf, index as u8),
+            Self::Wide => dbuf_put_u16(buf, index as u16),
+        };
+    }
+}
+
 fn is_digit(c: i32) -> bool {
     c >= b'0' as i32 && c <= b'9' as i32
 }
@@ -117,10 +187,13 @@ pub unsafe fn lre_parse_escape(pp: *mut *const u8, allow_utf16: i32) -> i32 {
     c as i32
 }
 pub unsafe fn lre_get_alloc_count(bc_buf: *const u8) -> i32 {
-    *bc_buf.add(RE_HEADER_CAPTURE_COUNT) as i32 * 2 + *bc_buf.add(RE_HEADER_REGISTER_COUNT) as i32
+    lre_get_capture_count(bc_buf) * 2 + *bc_buf.add(RE_HEADER_REGISTER_COUNT) as i32
 }
 pub unsafe fn lre_get_capture_count(bc_buf: *const u8) -> i32 {
-    *bc_buf.add(RE_HEADER_CAPTURE_COUNT) as i32
+    match CaptureEncoding::from_bytecode(bc_buf) {
+        CaptureEncoding::Compact => *bc_buf.add(RE_HEADER_CAPTURE_COUNT) as i32,
+        CaptureEncoding::Wide => get_u16(bc_buf.add(RE_HEADER_LEN)) as i32,
+    }
 }
 pub unsafe fn lre_get_flags(bc_buf: *const u8) -> i32 {
     get_u16(bc_buf.add(RE_HEADER_FLAGS)) as i32
@@ -130,7 +203,9 @@ pub unsafe fn lre_get_groupnames(bc_buf: *const u8) -> *const c_char {
         return ptr::null();
     }
     let len = get_u32(bc_buf.add(RE_HEADER_BYTECODE_LEN));
-    bc_buf.add(RE_HEADER_LEN + len as usize).cast()
+    bc_buf
+        .add(CaptureEncoding::from_bytecode(bc_buf).header_len() + len as usize)
+        .cast()
 }
 fn is_line_terminator(c: u32) -> bool {
     c == b'\n' as u32 || c == b'\r' as u32 || c == CP_LS || c == CP_PS
@@ -216,6 +291,7 @@ struct REExecContext {
     cbuf_end: *const u8,
     cbuf_type: i32,
     capture_count: i32,
+    capture_encoding: CaptureEncoding,
     is_unicode: BOOL,
     interrupt_counter: i32,
     // Optional embedder backtrack limit; zero preserves official unlimited execution.
@@ -278,6 +354,7 @@ unsafe fn lre_exec_backtrack(
 ) -> isize {
     let cbuf_type = (*s).cbuf_type;
     let cbuf_end = (*s).cbuf_end;
+    let encoding = (*s).capture_encoding;
     let mut sp = (*s).stack_buf;
     let mut bp = (*s).stack_buf;
     let mut stack_end = (*s).stack_buf.add((*s).stack_size);
@@ -488,16 +565,16 @@ unsafe fn lre_exec_backtrack(
                 }
             }
             REOP_save_start | REOP_save_end => {
-                let val = *pc as usize;
-                pc = pc.add(1);
+                let val = encoding.read(pc);
+                pc = pc.add(encoding.width());
                 assert!(val < (*s).capture_count as usize);
                 let idx = 2 * val + (opcode - REOP_save_start) as usize;
                 SAVE_CAPTURE!(idx, cptr.cast_mut());
             }
             REOP_save_reset => {
-                let mut val = *pc as usize;
-                let val2 = *pc.add(1) as usize;
-                pc = pc.add(2);
+                let mut val = encoding.read(pc);
+                let val2 = encoding.read(pc.add(encoding.width()));
+                pc = pc.add(2 * encoding.width());
                 assert!(val2 < (*s).capture_count as usize);
                 CHECK_STACK_SPACE!(2 * (val2 - val + 1));
                 while val <= val2 {
@@ -617,12 +694,12 @@ unsafe fn lre_exec_backtrack(
             | REOP_back_reference_i
             | REOP_backward_back_reference
             | REOP_backward_back_reference_i => {
-                let n = *pc as usize;
-                pc = pc.add(1);
+                let n = encoding.read(pc);
+                pc = pc.add(encoding.width());
                 let pc1 = pc;
-                pc = pc.add(n);
+                pc = pc.add(n * encoding.width());
                 for i in 0..n {
-                    let val = *pc1.add(i) as usize;
+                    let val = encoding.read(pc1.add(i * encoding.width()));
                     if val >= (*s).capture_count as usize {
                         no_match!('dispatch);
                     }
@@ -756,7 +833,8 @@ pub unsafe fn lre_exec_with_backtrack_limit(
         cbuf,
         cbuf_end: cbuf.add((clen as usize) << cbuf_type),
         cbuf_type,
-        capture_count: *bc_buf.add(RE_HEADER_CAPTURE_COUNT) as i32,
+        capture_count: lre_get_capture_count(bc_buf),
+        capture_encoding: CaptureEncoding::from_bytecode(bc_buf),
         is_unicode,
         interrupt_counter: INTERRUPT_COUNTER_INIT,
         backtracks_remaining: backtrack_limit,
@@ -779,7 +857,8 @@ pub unsafe fn lre_exec_with_backtrack_limit(
             cptr = p.sub(1).cast();
         }
     }
-    let ret = lre_exec_backtrack(&mut s, capture, bc_buf.add(RE_HEADER_LEN), cptr) as i32;
+    let pc = bc_buf.add(s.capture_encoding.header_len());
+    let ret = lre_exec_backtrack(&mut s, capture, pc, cptr) as i32;
     if s.stack_buf != s.static_stack_buf.as_mut_ptr() {
         lre_realloc(s.opaque, s.stack_buf.cast(), 0);
     }

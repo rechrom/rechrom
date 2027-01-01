@@ -5,7 +5,8 @@
 pub mod engine;
 pub use animation_data::*;
 pub use compositor_animations::{
-    CompositorAnimationCandidate, CompositorPropertyCurve, CompositorTransformCurve,
+    CompositorAnimationCandidate, CompositorAnimationKey, CompositorPropertyCurve,
+    CompositorTransformCurve,
 };
 pub use css_animations::{
     compositor_planning as compositor_animations, objects as css_animation_objects,
@@ -27,7 +28,7 @@ pub mod embedder {
     pub use crate::{AnimationEngine, IAnimationEngine};
     pub use css_animations::compositor_planning::*;
     pub use css_animations::transitions::{
-        CSSTransitionEngine, CSSTransitionObject, ICSSTransitionEngine,
+        CSSTransitionEngine, CSSTransitionObject, ICSSTransitionEngine, TransitionSample,
     };
     pub use css_animations::{
         CSSAnimationContext, CSSAnimationEngine, CSSAnimationObjectState, CSSAnimationPlayback,

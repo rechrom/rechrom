@@ -2,7 +2,7 @@
 use animation_data::individual_transforms::{
     ParseAngleDegrees, ParseLengthPx, ParseNumber, ParseTranslationLength,
 };
-use animation_data::{CSSAnimationDefinition, CSSAnimationKey, CSSAnimationTiming};
+use animation_data::{CSSAnimationDefinition, CSSAnimationTiming};
 use compositor_animation::keyframed_animation_curve::{
     CanInterpolateTransformOperations, TransformOperation, TransformOperations,
 };
@@ -32,6 +32,18 @@ pub struct CompositorTransformCurve {
 }
 
 impl CompositorTransformCurve {
+    fn AddKeyframe(&mut self, offset: f64, value: &str) -> Option<()> {
+        let operations = ParseTransformOperations(value)?;
+        for operation in &operations {
+            if let KeyframeTransformOperation::Translate { x, y, .. } = operation {
+                self.depends_on_width |= x.MayHavePercentDependence();
+                self.depends_on_height |= y.MayHavePercentDependence();
+            }
+        }
+        self.keyframes.push((offset, operations));
+        Some(())
+    }
+
     // KeyframeEffect::UpdateBoxSizeAndCheckTransformAxisAlignment
     // (keyframe_effect.cc:615-656). Only a change on a dependent axis
     // requires a new compositor model. A missing box isn't a zero-size box.
@@ -74,10 +86,17 @@ impl CompositorTransformCurve {
     }
 }
 
+/// Animation::compositor_state_ belongs to the effect, independent of
+/// animation-list order. A CSSTransition has no animation-list slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CompositorAnimationKey {
+    pub node_id: u64,
+    pub effect_id: u64,
+}
+
 #[derive(Clone, Debug)]
 pub struct CompositorAnimationCandidate {
-    pub key: CSSAnimationKey,
-    pub effect_id: u64,
+    pub key: CompositorAnimationKey,
     /// Changes whenever an installed compositor model must be replaced even
     /// though the CSS animation-list slot retained its source identity.
     pub generation: u64,
@@ -189,6 +208,30 @@ fn TraceCompositorCurveRejection(
     );
 }
 
+/// Blink core/animation/css/css_animations.cc:2775-2805. Snapshot the
+/// computed endpoints of the TransitionKeyframeEffectModel at offsets 0, 1.
+/// Use the same transform conversion and interpolation limits as @keyframes.
+pub(crate) fn TransitionCurve(
+    property: &str,
+    from: &str,
+    to: &str,
+) -> Option<CompositorPropertyCurve> {
+    match property {
+        "opacity" => Some(CompositorPropertyCurve::Opacity(vec![
+            (0.0, from.parse().ok()?),
+            (1.0, to.parse().ok()?),
+        ])),
+        "transform" => {
+            let mut curve = CompositorTransformCurve::default();
+            curve.AddKeyframe(0.0, from)?;
+            curve.AddKeyframe(1.0, to)?;
+            CompatibleTransformKeyframes(&curve.Resolve(LayoutSize::default()))
+                .then_some(CompositorPropertyCurve::Transform(curve))
+        }
+        _ => None,
+    }
+}
+
 pub(crate) fn CompositorCurves(
     definition: &CSSAnimationDefinition,
 ) -> Option<Vec<CompositorPropertyCurve>> {
@@ -248,17 +291,10 @@ pub(crate) fn CompositorCurves(
                 };
                 // Never skip an unsupported intermediate transform and
                 // silently interpolate across the missing keyframe.
-                let Some(operations) = ParseTransformOperations(&value.value) else {
+                if curve.AddKeyframe(frame.offset, &value.value).is_none() {
                     TraceCompositorCurveRejection(definition, 4, 2, curve.keyframes.len(), 0, 0);
                     return None;
-                };
-                for operation in &operations {
-                    if let KeyframeTransformOperation::Translate { x, y, .. } = operation {
-                        curve.depends_on_width |= x.MayHavePercentDependence();
-                        curve.depends_on_height |= y.MayHavePercentDependence();
-                    }
                 }
-                curve.keyframes.push((frame.offset, operations));
             }
             if curve.keyframes.first().is_none_or(|value| value.0 != 0.0)
                 || curve.keyframes.last().is_none_or(|value| value.0 != 1.0)

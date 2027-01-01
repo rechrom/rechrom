@@ -2,8 +2,8 @@
 //! CompositorImpl::CreateLayerTreeHost (compositor_impl_android.cc:340-350)
 //! owns a slim tree independently of the embedded renderer producers.
 use crate::controller::{
-    engine::Viewport,
-    input_surface_routing::SurfaceRoute,
+    viewport::Viewport,
+    routing::SurfaceRoute,
     page_presentation::BrowserRootFrame,
     touch_selection::{self, Handles},
 };

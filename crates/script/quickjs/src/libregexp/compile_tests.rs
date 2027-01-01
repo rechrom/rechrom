@@ -212,3 +212,78 @@ fn failed_string_set_bytecode_allocation_returns_memory_error() {
         }
     }
 }
+
+#[test]
+fn browser_capture_format_changes_only_after_the_compact_limit() {
+    // The C oracle counts every callback, including free. Only nonzero
+    // allocation requests can fail in this test.
+    unsafe fn count_requests(o: *mut c_void, p: *mut c_void, n: usize) -> *mut c_void {
+        let result = realloc(o, p, n);
+        if n == 0 {
+            (*o.cast::<Host>()).calls -= 1;
+        }
+        result
+    }
+
+    for groups in [254, 255, 346] {
+        let pattern =
+            std::ffi::CString::new(format!(r"{}(?<last>a)\k<last>", "()".repeat(groups - 1)))
+                .unwrap();
+        // First compile normally, then fail each allocation in turn, including
+        // appending the group names to the finished instruction stream.
+        let mut allocations = 0;
+        for fail in 0.. {
+            let mut h = Host {
+                calls: 0,
+                fail,
+                stack_calls: 0,
+                stack_fail: 0,
+                allocs: Default::default(),
+            };
+            let mut host = LREHost {
+                opaque: (&mut h as *mut Host).cast(),
+                check_stack_overflow: stack_check,
+                check_timeout: timeout,
+                realloc: count_requests,
+            };
+            let mut error = [0 as c_char; 128];
+            let mut len = 0;
+            unsafe {
+                let bc = lre_compile_for_browser(
+                    &mut len,
+                    error.as_mut_ptr(),
+                    error.len() as i32,
+                    pattern.as_ptr(),
+                    pattern.as_bytes().len(),
+                    LRE_FLAG_UNICODE,
+                    (&mut host as *mut LREHost).cast(),
+                );
+                if fail == 0 {
+                    assert!(!bc.is_null());
+                    assert_eq!(lre_get_capture_count(bc), groups as i32 + 1);
+                    assert_eq!(lre_get_alloc_count(bc), (groups as i32 + 1) * 2);
+                    assert_eq!(
+                        CaptureEncoding::from_bytecode(bc) == CaptureEncoding::Wide,
+                        groups > 254
+                    );
+                    let name =
+                        lre_get_groupnames(bc).add((groups - 1) * LRE_GROUP_NAME_TRAILER_LEN);
+                    assert_eq!(core::ffi::CStr::from_ptr(name).to_bytes(), b"last");
+                    allocations = h.calls;
+                    lre_realloc((&mut host as *mut LREHost).cast(), bc.cast(), 0);
+                } else {
+                    assert!(bc.is_null(), "groups={groups}, allocation={fail}");
+                    assert_eq!(len, 0);
+                    assert_eq!(
+                        core::ffi::CStr::from_ptr(error.as_ptr()).to_bytes(),
+                        b"out of memory"
+                    );
+                }
+            }
+            assert!(h.allocs.is_empty());
+            if fail == allocations {
+                break;
+            }
+        }
+    }
+}

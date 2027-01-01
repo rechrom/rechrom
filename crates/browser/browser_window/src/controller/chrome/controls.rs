@@ -1,7 +1,7 @@
 //! Event targeting for the Page-backed toolbar and popup views.
 use super::omnibox;
 use crate::controller::{
-    input_surface_routing::SurfaceRoute,
+    routing::SurfaceRoute,
     page_dom::{chrome_hover_chain, control_id, set_control_highlight},
     page_presentation::Document,
 };

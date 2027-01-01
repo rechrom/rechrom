@@ -2,14 +2,14 @@
 //! on the owning Page's document sequence.
 use browser::page::PageHostInput;
 use super::{
-    page::{ErrorReporter, Event, FrameDemand, Params, Patch},
+    page::{ErrorReporter, Event, EventSink, FrameDemand, Params, Patch},
     widget::{CompositorThreadCommand, CompositorThreadTaskOf, ImplCommand},
 };
 use crate::controller::begin_frame_source::BeginFrame;
 use crate::controller::chrome::web_contents;
 #[cfg(feature = "cdp")]
 use crate::controller::devtools_host::document::DocumentTools;
-use crate::controller::engine::{PageInsets, ResizeRequest, Viewport};
+use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport};
 use crate::controller::page_dom::{control_id, find_id};
 use crate::controller::page_presentation::{ContentFrameProvenance, Document, ResizeProvenance};
 use ::web_contents::{HistoryEntry, PageStatus};
@@ -35,7 +35,7 @@ pub(super) struct Window {
     pub preferences: browser::PagePreferences,
     pub context: Arc<browser::BrowserContext>,
     pub services: Arc<platform::host::WindowServices>,
-    pub events: Arc<dyn Fn(Document, Event) + Send + Sync>,
+    pub events: EventSink,
 }
 
 impl Window {
@@ -190,6 +190,28 @@ pub(crate) enum Command {
     CollectJavaScriptHeap,
     Stop,
 }
+
+impl Command {
+    /// Complete every request that expects a reply even when the document
+    /// cannot receive it. Fire-and-forget notifications need no response.
+    pub(super) fn reject(self, error: String) {
+        match self {
+            #[cfg(feature = "cdp")]
+            Self::Inspect { reply, .. } => {
+                let _ = reply.send(Err(error));
+            }
+            #[cfg(feature = "cdp")]
+            Self::SetFileInputFiles { reply, .. } => {
+                let _ = reply.send(Err(error));
+            }
+            Self::EvaluateInAllFrames { reply, .. } => {
+                let _ = reply.send(Err(error));
+            }
+            _ => {}
+        }
+    }
+}
+
 impl DocumentCommand for Command {
     const ORDINARY: Self = Self::Task;
     const LAYOUT_COLLECTION: Self = Self::CollectLayoutHeap;
@@ -285,7 +307,7 @@ struct Client {
     accepts_load_drops: bool,
     services: Arc<platform::host::WindowServices>,
     document: Document,
-    events: Arc<dyn Fn(Document, Event) + Send + Sync>,
+    events: EventSink,
     reporter: ErrorReporter,
     /// DevTools' drag interception state shared with the document loop.
     #[cfg(feature = "cdp")]
@@ -977,7 +999,7 @@ pub(super) fn run(
         platform: Some(&page_services),
         size: layout_size(viewport, insets),
         scale: viewport.scale,
-        display: Some(crate::controller::engine::DisplayProperties {
+        display: Some(platform::display::DisplayProperties {
             screen: params.screen,
             safe_area: insets.safe_area,
         }),
@@ -1808,13 +1830,13 @@ pub(super) fn run(
         );
         // Keep the existing opt-in accounting on this Page's owner thread.
         // The independent host cannot synchronously inspect another Page's heaps.
-        if crate::controller::engine::memory_diagnostics_enabled()
+        if crate::controller::protocol::memory_diagnostics_enabled()
             && last_memory_report.is_none_or(|last| last.elapsed() >= Duration::from_secs(1))
         {
             last_memory_report = Some(Instant::now());
             eprintln!(
                 "page-memory time_ns={} tab={} generation={} usage={:?}",
-                crate::controller::engine::diagnostic_time_ns(),
+                crate::controller::protocol::diagnostic_time_ns(),
                 params.document.0,
                 params.document.1,
                 page.MemoryDiagnostics()
@@ -1846,6 +1868,26 @@ fn title(page: &Page) -> String {
 #[cfg(test)]
 mod queue_tests {
     use super::*;
+
+    #[cfg(feature = "cdp")]
+    #[test]
+    fn rejected_file_input_reports_the_page_error() {
+        let (reply, result) = mpsc::channel();
+        let command = Command::SetFileInputFiles {
+            request: crate::inspection::FileInputFiles {
+                files: Vec::new(),
+                backend_node_id: Some(1),
+                frame_id: None,
+                element_id: None,
+            },
+            reply,
+        };
+        command.reject("Page document executor disconnected".into());
+        assert_eq!(
+            result.try_recv().unwrap(),
+            Err("Page document executor disconnected".into())
+        );
+    }
 
     #[test]
     fn queued_input_precedes_gc_even_behind_transport_wakes() {

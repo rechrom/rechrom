@@ -6,12 +6,37 @@ use interaction::input_events::{
     InputEvent, KeyEvent, KeyEventType, MouseEvent, MouseEventType, Offset, PointerEvent, PointerEventType,
     TouchArbitration, TouchArbitrationChange, TouchEvent, TouchEventType, TouchPointState, WheelEvent,
 };
+use interaction::mutation::{DragOperation, DragTargetAction};
+use platform::host::drag::{Phase as DragPhase, Target};
+use std::sync::{atomic::Ordering, Arc};
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SurfaceRoute {
     pub document: Document,
     pub origin: Offset,
+}
+
+impl SurfaceRoute {
+    pub(super) fn local(&self, point: Offset) -> Offset {
+        Offset {
+            x: point.x - self.origin.x,
+            y: point.y - self.origin.y,
+        }
+    }
+
+    fn translate(self, input: &mut InputEvent) {
+        if self.origin == Offset::default() {
+            return;
+        }
+        match input {
+            InputEvent::Wheel(event) => event.position = self.local(event.position),
+            InputEvent::Pointer(event) => TranslatePointer(event, self.origin),
+            InputEvent::Touch(event) => TranslateTouch(event, self.origin),
+            InputEvent::Gesture(event) => TranslateGesture(event, self.origin),
+            _ => unreachable!(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -98,6 +123,25 @@ impl InputSurfaceRouting {
         }
     }
 
+    /// Resolve the target in window coordinates before localizing the
+    /// packet, including coalesced and predicted samples.
+    pub(super) fn Route(
+        &mut self,
+        input: &mut InputEvent,
+        hit: Option<SurfaceRoute>,
+    ) -> Option<(SurfaceRoute, Option<TouchArbitrationChange>)> {
+        let (target, initial) = match input {
+            InputEvent::Wheel(event) => (self.Wheel(event, hit), None),
+            InputEvent::Pointer(event) => (self.Pointer(event, hit), None),
+            InputEvent::Touch(event) => self.Touch(event, hit),
+            InputEvent::Gesture(event) => (self.Gesture(event, hit), None),
+            _ => return None,
+        };
+        let route = target?;
+        route.translate(input);
+        Some((route, initial))
+    }
+
     /// RawKeyDown and its native Char belong to the same originating widget,
     /// even if that key changes embedding focus. Retain only identity/time;
     /// the Page's WidgetKeyboardState owns all handled/keypress policy.
@@ -140,9 +184,19 @@ impl InputSurfaceRouting {
     // Source components/input/render_widget_host_input_event_router.cc and
     // SetMouseCaptureTargetValidation: capture is accepted only from the most
     // recent mouse-down target, and mouse-up synchronously clears both owners.
-    pub fn MouseDownTarget(&mut self, route: SurfaceRoute, buttons: u16) {
-        self.last_mouse_down_target = Some(route);
-        self.mouse_buttons = buttons;
+    pub(super) fn MouseCapture(
+        &mut self,
+        event: &MouseEvent,
+        hit: Option<SurfaceRoute>,
+    ) -> Option<SurfaceRoute> {
+        let captured = self.CapturedMouseTarget(event);
+        if event.r#type == MouseEventType::kDown {
+            if let Some(route) = captured.or(hit) {
+                self.last_mouse_down_target = Some(route);
+                self.mouse_buttons = event.buttons | event.button.ButtonsMask();
+            }
+        }
+        captured
     }
     pub fn CaptureMouseEventsToWidget(&mut self, route: SurfaceRoute, capture: bool) {
         if capture {
@@ -160,7 +214,7 @@ impl InputSurfaceRouting {
             self.widget_mouse_capture = None;
         }
     }
-    pub fn CapturedMouseTarget(&mut self, event: &MouseEvent) -> Option<SurfaceRoute> {
+    fn CapturedMouseTarget(&mut self, event: &MouseEvent) -> Option<SurfaceRoute> {
         if event.r#type == MouseEventType::kUp {
             self.mouse_buttons = event.buttons;
             self.last_mouse_down_target = None;
@@ -197,7 +251,7 @@ impl InputSurfaceRouting {
     }
 
     // Source render_widget_host_input_event_router.cc:769-828,1836-1856.
-    pub fn Wheel(&mut self, event: &WheelEvent, hit: Option<SurfaceRoute>) -> Option<SurfaceRoute> {
+    fn Wheel(&mut self, event: &WheelEvent, hit: Option<SurfaceRoute>) -> Option<SurfaceRoute> {
         // MouseWheelPhaseHandler has already normalized phase-less native
         // samples into the canonical Blink phase carried by `event.phase`.
         // Routing from the raw Cocoa phase loses that synthesized Began (the
@@ -247,7 +301,7 @@ impl InputSurfaceRouting {
             }
         }
     }
-    pub fn Pointer(
+    fn Pointer(
         &mut self,
         event: &PointerEvent,
         hit: Option<SurfaceRoute>,
@@ -307,7 +361,7 @@ impl InputSurfaceRouting {
 
     // Source components/input/render_widget_host_input_event_router.h:428,468;
     // .cc:902-1009. The initial hit owns the complete native touch sequence.
-    pub fn Touch(
+    fn Touch(
         &mut self,
         event: &TouchEvent,
         hit: Option<SurfaceRoute>,
@@ -356,7 +410,7 @@ impl InputSurfaceRouting {
     }
 
     // Source render_widget_host_input_event_router.cc:1655-1785,1805-1903.
-    pub fn Gesture(
+    fn Gesture(
         &mut self,
         event: &WebGestureEvent,
         hit: Option<SurfaceRoute>,
@@ -492,7 +546,7 @@ impl InputSurfaceRouting {
     }
 }
 
-pub(crate) fn TranslatePointer(event: &mut PointerEvent, origin: Offset) {
+fn TranslatePointer(event: &mut PointerEvent, origin: Offset) {
     event.position.x -= origin.x;
     event.position.y -= origin.y;
     for sample in &mut event.coalesced {
@@ -502,7 +556,7 @@ pub(crate) fn TranslatePointer(event: &mut PointerEvent, origin: Offset) {
         TranslatePointer(sample, origin);
     }
 }
-pub(crate) fn TranslateTouch(event: &mut TouchEvent, origin: Offset) {
+fn TranslateTouch(event: &mut TouchEvent, origin: Offset) {
     for point in &mut event.points {
         point.position.x -= origin.x;
         point.position.y -= origin.y;
@@ -514,13 +568,103 @@ pub(crate) fn TranslateTouch(event: &mut TouchEvent, origin: Offset) {
         TranslateTouch(sample, origin);
     }
 }
-pub(crate) fn TranslateGesture(event: &mut WebGestureEvent, origin: Offset) {
+fn TranslateGesture(event: &mut WebGestureEvent, origin: Offset) {
     let point = event.PositionInWidget();
     let scale = event.FrameScale();
     event.SetPositionInWidget(gfx::PointF::new(
         point.x() - origin.x as f32 * scale,
         point.y() - origin.y as f32 * scale,
     ));
+}
+
+/// One native drop session can cross several widgets. Retain the most
+/// recent packet so a replacement Enter can release the previous widget.
+pub(super) struct NativeDropRoute {
+    data: Arc<interaction::embedder::drag::WebDragData>,
+    route: Option<SurfaceRoute>,
+    last: Target,
+}
+
+impl NativeDropRoute {
+    pub fn dispatch(
+        previous: Option<Self>,
+        target: Target,
+        hit: Option<SurfaceRoute>,
+        send: impl Fn(Document, Target, DragTargetAction),
+    ) -> Option<Self> {
+        // Each request publishes a new feedback token before the Page sees it.
+        let dispatch = |route: SurfaceRoute, packet: Target, action| {
+            let mut packet = packet.for_request();
+            packet.position.0 -= route.origin.x as f32;
+            packet.position.1 -= route.origin.y as f32;
+            send(route.document, packet, action);
+        };
+        let (data, old) = match (target.phase, previous) {
+            (DragPhase::Enter, previous) => {
+                if let Some(Self {
+                    route: Some(route),
+                    last,
+                    ..
+                }) = previous
+                {
+                    dispatch(route, last, DragTargetAction::Leave);
+                }
+                let Some(data) = target.data.clone() else {
+                    target.operation.store(0, Ordering::Release);
+                    return None;
+                };
+                (data, None)
+            }
+            (_, Some(session)) => (session.data, session.route),
+            (_, None) => {
+                target.operation.store(0, Ordering::Release);
+                return None;
+            }
+        };
+        if target.phase == DragPhase::Leave {
+            if let Some(route) = old {
+                dispatch(route, target, DragTargetAction::Leave);
+            }
+            return None;
+        }
+        let source_operations = target.source_operations;
+        if old != hit {
+            if let Some(route) = old {
+                dispatch(route, target.clone(), DragTargetAction::Leave);
+            }
+            if let Some(route) = hit {
+                let enter = DragTargetAction::Enter {
+                    data: data.clone(),
+                    source_operations,
+                };
+                dispatch(route, target.clone(), enter);
+            }
+        } else if target.phase == DragPhase::Over {
+            if let Some(route) = hit {
+                dispatch(
+                    route,
+                    target.clone(),
+                    DragTargetAction::Update { source_operations },
+                );
+            }
+        }
+        if target.phase == DragPhase::Drop {
+            let route = hit?;
+            let operation = match target.operation.load(Ordering::Acquire) {
+                1 => DragOperation::Copy,
+                2 => DragOperation::Link,
+                16 => DragOperation::Move,
+                _ => DragOperation::None,
+            };
+            dispatch(route, target, DragTargetAction::Drop { operation });
+            return None;
+        }
+        Some(Self {
+            data,
+            route: hit,
+            last: target,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -588,8 +732,9 @@ mod tests {
             .predicted
             .push(sample(2.5, TouchEventType::kMove, TouchPointState::kMoved));
         assert_eq!(router.HitTestPoint(&InputEvent::Touch(moved.clone())), None);
-        assert_eq!(router.Touch(&moved, None).0, Some(target));
-        TranslateTouch(&mut moved, target.origin);
+        let mut input = InputEvent::Touch(moved);
+        assert_eq!(router.Route(&mut input, None).unwrap().0, target);
+        let InputEvent::Touch(moved) = input else { unreachable!() };
         for (point, time) in [
             (&moved, 2.),
             (&moved.coalesced[0], 1.5),
@@ -652,7 +797,10 @@ mod tests {
         };
         let mut routes = InputSurfaceRouting::default();
 
-        assert_eq!(routes.Wheel(&event, Some(route)), Some(route));
+        let mut input = InputEvent::Wheel(event);
+        assert_eq!(routes.Route(&mut input, Some(route)), Some((route, None)));
+        let InputEvent::Wheel(wheel) = input else { unreachable!() };
+        assert_eq!(wheel.position, Offset { x: -4.0, y: -8.0 });
     }
 
     #[test]
@@ -672,23 +820,21 @@ mod tests {
             buttons: 1,
             ..Default::default()
         };
-        assert_eq!(routes.CapturedMouseTarget(&down), None);
-        routes.MouseDownTarget(toolbar, down.buttons);
+        assert_eq!(routes.MouseCapture(&down, Some(toolbar)), None);
         routes.CaptureMouseEventsToWidget(toolbar, true);
 
         let up = MouseEvent {
             r#type: MouseEventType::kUp,
             ..Default::default()
         };
-        assert_eq!(routes.CapturedMouseTarget(&up), Some(toolbar));
+        assert_eq!(routes.MouseCapture(&up, None), Some(toolbar));
         assert!(routes.widget_mouse_capture.is_none());
 
         // The renderer effect can arrive after the raw up. It must not revive
         // capture and steal the next press from another Page surface.
         routes.CaptureMouseEventsToWidget(toolbar, true);
         assert!(routes.widget_mouse_capture.is_none());
-        assert_eq!(routes.CapturedMouseTarget(&down), None);
-        routes.MouseDownTarget(page, down.buttons);
+        assert_eq!(routes.MouseCapture(&down, Some(page)), None);
         // A capture effect from the prior toolbar sequence can arrive after
         // the next press, but it cannot capture a different document.
         routes.CaptureMouseEventsToWidget(toolbar, true);

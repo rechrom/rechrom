@@ -50,19 +50,42 @@ BrowserApp::new(session, renderer)
 └─ open_window(target)
    └─ BrowserWindow::new(context, renderer, options, target)
       └─ Connection::new
-         ├─ page::Host                         one per window
-         │  └─ Handle::new(&host, params)      toolbar, tab, popup or mounted view
-         │     ├─ document::run
-         │     │  └─ Page::new(PageConfig)     PageRendering::new with live children
-         │     └─ widget::run
-         │        └─ Widget::new               PageCompositor::new with the chosen impl
-         └─ window_runtime::spawn
-            └─ Display::New                    shared Viz, renderer and frame sink
+         ├─ frame_source.bind                 queue pulses behind input
+         ├─ FrameRoutes::connect              compositor phase
+         ├─ window_runtime::spawn             display phase
+         │  └─ Display::New                   shared Viz, renderer and frame sink
+         ├─ Inbox::connect                    commands and Page events
+         ├─ Tabs::new
+         ├─ page::Host                        shared by this window's Pages
+         ├─ BrowserRoot::new                  optional toolbar Page
+         └─ Controller::new                   browser sequence
+            └─ controller.run(address, inbox)
 ```
 
-The [host](browser_window/src/controller/page.rs) shares its renderer,
-routes and [document services](browser_window/src/controller/document.rs)
-with all Page producers. Only the host can supply the engine choices.
+The [connection](browser_window/src/controller/assembly.rs) binds the
+[ordered clock](browser_window/src/controller/begin_frame_source.rs)
+before starting the window. A pulse enters the command queue behind
+earlier input. The [inbox](browser_window/src/controller/protocol.rs)
+merges adjacent resize samples and preserves the first intervening
+message for the next turn. When the controller dispatches the pulse,
+the compositor phase posts to visible Pages before the display phase
+checks for outstanding damage.
+
+The toolbar, tabs, overlays and mounted views all use the same
+[Page host](browser_window/src/controller/page.rs). It connects each
+new Page to the selected renderer, frame routes and
+[document services](browser_window/src/controller/document.rs).
+
+```text
+pages.create(params)
+├─ renderer.queues(document.0, controls)
+├─ routes.attach                      starts hidden until placement
+├─ widget::run
+│  └─ Widget::new                      PageCompositor with the chosen impl
+└─ document::run
+   └─ Page::new(PageConfig)            PageRendering with live children
+```
+
 The [widget](browser_window/src/controller/widget.rs) sends input results,
 frame acknowledgements and presentation feedback through its own client.
 The [Page compositor](browser/src/presenter.rs) drives the impl engine,
@@ -96,29 +119,58 @@ Application
 │     ├─ CompositorScheduler            shared compositor thread
 │     └─ Arc<dyn Executor>              raster pool
 └─ BrowserWindow<Native>                native surface, geometry and IME
-   └─ Controller                        window policy, input, placement
-      ├─ page::Host                        shared connection for new Pages
-      ├─ Tabs → Tab                        selection, address bar, favicon
-      │  └─ WebContents<Handle, Metadata>  stable across Page replacements
-      │     ├─ NavigationController and session storage namespace
-      │     ├─ primary Page handle         optional before the first commit
-      │     └─ pending Page handle         optional during navigation
-      ├─ BrowserRoot (when enabled)        BrowserView and the HTML toolbar Page
-      ├─ popup and overlay Page handles    as needed
-      └─ frame channel → window_runtime    presentation for this output target
+   └─ Connection                        commands and window shutdown
+      └─ Controller                     window policy, input, placement
+         ├─ page::Host                        shared connection for new Pages
+         ├─ Tabs → Tab                        selection, address bar, favicon
+         │  └─ WebContents<Handle, Metadata>  stable across Page replacements
+         │     ├─ NavigationController and session storage namespace
+         │     ├─ primary Page handle         optional before the first commit
+         │     └─ pending Page handle         optional during navigation
+         ├─ BrowserRoot (when enabled)        BrowserView and the HTML toolbar Page
+         ├─ popup and overlay Page handles    as needed
+         └─ frame channel → window_runtime    presentation for this output target
 ```
 
 [`BrowserContext`](browser/src/browser_context.rs) supplies profile-scoped
-services. A [Tab](browser_window/src/controller/tabs.rs) owns its
+services. Each window observes the same discardable memory deadline.
+The context samples platform pressure when the pool is due for maintenance.
+A [Tab](browser_window/src/controller/tabs.rs) owns its
 [`WebContents`](web_contents/src/lib.rs), which can also be embedded
 without a tab strip. Each WebContents keeps the outgoing Page's state-save
 token, the request waiting for a viewport, and the status of both the primary
 and pending Pages. The window supplies the UI choices that accompany a
 navigation and updates the address bar when a visible address changes.
-The toolbar's HTML
-[`<web-contents>`](browser_window/src/controller/chrome/web_contents.rs) binds a Surface
-into a layout box. Creating another box for a thumbnail does not create a
-second browsing context.
+The tab strip reserves auxiliary navigation targets by request ID and
+source document. Closing either tab or replacing the source document
+retires the reservation. A delayed continuation cannot open a second tab.
+
+The [window controller](browser_window/src/controller/mod.rs) handles
+provisional commits before routing ordinary Page events to the current
+tab or browser controls. An outgoing Page can still save its history state
+and report errors. Its failure updates the saved status for that Page
+while the new address and loading indicator remain visible.
+
+The [browser root](browser_window/src/controller/root.rs) hosts the HTML toolbar
+and binds Page surfaces to its [`<web-contents>`](browser_window/src/controller/chrome/web_contents.rs)
+slots. During a same-tab navigation it can keep the previous frame visible
+until the new Page submits a frame or the paint holding deadline expires.
+Hit testing skips the replacement while the old frame is held. A thumbnail
+shares its tab's browsing context. Content-only windows place their child
+surfaces directly in the scene.
+
+[Top-bar menus, select pickers and validation messages](browser_window/src/controller/overlays.rs)
+each use a separate HTML Page. The window routes input and publishes the
+scene before showing those Pages. A picker keeps its owner's list indices
+when it skips disabled options during keyboard navigation.
+
+The [input router](browser_window/src/controller/routing.rs) keeps document
+identities and surface origins across mouse capture, touch, gesture and
+wheel sequences. It translates coalesced and predicted samples with the
+same origin. A character paired with a key down follows the original
+document even if focus moved in between. The window resolves live Page
+handles and sends the events. A replaced document cannot pass its pending
+character to its successor.
 
 ### Inside one Page
 

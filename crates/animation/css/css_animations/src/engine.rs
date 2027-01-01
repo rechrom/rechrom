@@ -1,9 +1,9 @@
 //! Blink core/animation/css/css_animations.cc:2277-2420.
 //! The style update selects changed elements. This base owns the ordering
 //! of keyframes, transitions and their common script notifications.
+use crate::scroll_timeline::ScrollTiming;
 use crate::{image::ImageAnimationSample, objects::CSSAnimationObjects, sampling::*};
 use animation_data::{interpolation::Phase, *};
-use crate::scroll_timeline::ScrollTiming;
 use compositor_planning::*;
 use cssom::CSSDeclaration;
 use playback::CSSAnimationObjectState;
@@ -11,7 +11,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     time::Instant,
 };
-use transitions::{CSSTransitionEngine, ICSSTransitionEngine};
+use transitions::{CSSTransitionEngine, CSSTransitionObject, ICSSTransitionEngine};
 use web_animations::{script_animation::ScriptAnimations, ScriptAnimationSlot};
 
 /// The document lends the same clock, event queue and in-progress paint batch
@@ -54,14 +54,14 @@ pub trait ICSSAnimationEngine {
     ) -> AnimationOutput;
     fn CompositorCandidates(&self, time: &DocumentTime) -> Vec<CompositorAnimationCandidate>;
     fn PlanCompositorAnimationStarts(
-        &self,
+        &mut self,
         time: &DocumentTime,
         bindings: &[CompositorAnimationBinding],
         time_ticks: &dyn Fn(Instant) -> TimeTicks,
     ) -> Vec<CompositorAnimationStart>;
     fn DidStartAnimationOnCompositor(
         &mut self,
-        key: CSSAnimationKey,
+        key: CompositorAnimationKey,
         property: CompositorTargetProperty,
         installation: CompositorAnimationInstallation,
     );
@@ -85,12 +85,20 @@ enum SampleTimelines {
     Scroll,
 }
 
+/// A transition's endpoints stay fixed for the lifetime of its effect.
+/// Retargeting creates a new effect, including on reversal.
+pub(crate) struct TransitionSnapshot {
+    curve: CompositorPropertyCurve,
+    pub(crate) generation: u64,
+}
+
 pub struct CSSAnimationEngine {
     pub(crate) css_animations: BTreeMap<CSSAnimationKey, RetainedCSSAnimation>,
     scroll_sources: Vec<ScrollTimelineSource>,
     scroll_snapshots: Vec<Option<ScrollTimelineSnapshot>>,
     pub(crate) published_property_flags: Vec<AnimationPropertyFlags>,
     pub(crate) transitions: Box<dyn ICSSTransitionEngine>,
+    pub(crate) transition_snapshots: BTreeMap<CompositorAnimationKey, TransitionSnapshot>,
     planner: Box<dyn ICompositorAnimationPlanningEngine>,
 }
 impl Default for CSSAnimationEngine {
@@ -119,7 +127,6 @@ pub(crate) struct RetainedCSSAnimation {
     /// (css_animations.cc:3524-3597).
     pub(crate) previous_phase: Phase,
     pub(crate) previous_iteration: Option<f64>,
-    pub(crate) compositor_driven: BTreeSet<String>,
     /// Compositor keyframe snapshot of `definition.keyframes`.
     pub(crate) compositor_curves: Option<Vec<CompositorPropertyCurve>>,
     /// The CSSAnimation's Animation state script sees
@@ -128,6 +135,26 @@ pub(crate) struct RetainedCSSAnimation {
 }
 
 impl RetainedCSSAnimation {
+    fn CompositorKey(&self) -> CompositorAnimationKey {
+        CompositorAnimationKey {
+            node_id: self.definition.key.node_id,
+            effect_id: self.effect_id,
+        }
+    }
+
+    fn CompositedPropertyCount(&self, planner: &dyn ICompositorAnimationPlanningEngine) -> usize {
+        self.compositor_curves
+            .iter()
+            .flatten()
+            .filter(|curve| {
+                planner.IsInstalled(
+                    self.CompositorKey(),
+                    CompositorTargetProperty::FromCurve(curve),
+                )
+            })
+            .count()
+    }
+
     /// Animation::CurrentTimeInternal on the CSS timeline at `now`: the
     /// hold time while paused or while the play is pending, else the
     /// timeline time since the start time.
@@ -156,8 +183,11 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
         snapshots: &[Option<ScrollTimelineSnapshot>],
     ) -> bool {
         assert_eq!(snapshots.len(), self.scroll_sources.len());
-        self.scroll_snapshots.iter().zip(snapshots).enumerate().any(
-            |(index, (last, current))| {
+        self.scroll_snapshots
+            .iter()
+            .zip(snapshots)
+            .enumerate()
+            .any(|(index, (last, current))| {
                 ScrollTiming::CurrentTime(*last) != ScrollTiming::CurrentTime(*current)
                     && self.css_animations.values().any(|effect| {
                         !effect.object.cancelled
@@ -165,8 +195,7 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
                                 CSSAnimationTimeline::Scroll { source, .. }
                                     if source == &self.scroll_sources[index])
                     })
-            },
-        )
+            })
     }
 
     // cpp: scroll_snapshot_timeline.cc:194-258. An unchanged snapshot does
@@ -190,18 +219,22 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
 
     fn BeginFrame(&mut self, context: &mut CSSAnimationContext<'_>) -> AnimationOutput {
         self.ResolvePendingCSSAnimationStartTimes(context);
+        self.transitions
+            .ResolvePendingStartTimes(context.timeline.Time().css_time, context.script);
         let mut output = self.SampleTimelines(
             context,
             SampleTimelines::Document,
             TimingUpdateReason::ForAnimationFrame,
         );
-        self.transitions
-            .ResolvePendingStartTimes(context.timeline.Time().css_time, context.script);
-        output.Merge(self.SampleTransitions(
+        let (samples, state) = self.SampleTransitions(
             context,
             TimingUpdateReason::ForAnimationFrame,
             AnimationOutput::default(),
-        ));
+        );
+        output.Merge(samples);
+        if state.in_effect_changed {
+            self.UpdateAnimationFlags(context.timeline.Time().css_time, &mut output);
+        }
         output
     }
     fn HasDocumentAnimations(&self) -> bool {
@@ -215,7 +248,10 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
         // the last scroll snapshot or the next frame's event conditions.
         let reason = TimingUpdateReason::OnDemand;
         let mut output = self.SampleTimelines(context, SampleTimelines::Document, reason);
-        output.Merge(self.SampleTransitions(context, reason, AnimationOutput::default()));
+        output.Merge(
+            self.SampleTransitions(context, reason, AnimationOutput::default())
+                .0,
+        );
         output
     }
     fn RunCSSAnimationObjects(
@@ -226,11 +262,15 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
         let (changed, mut output) = self.RunObjects(context, operation);
         if changed {
             output.Merge(self.SampleCSSAnimations(context));
-            output.Merge(self.SampleTransitions(
-                context,
-                TimingUpdateReason::ForAnimationFrame,
-                AnimationOutput::default(),
-            ));
+            output.Merge(
+                self.SampleTransitions(
+                    context,
+                    TimingUpdateReason::ForAnimationFrame,
+                    AnimationOutput::default(),
+                )
+                .0,
+            );
+            self.UpdateAnimationFlags(context.timeline.Time().css_time, &mut output);
             output.effects.push(AnimationEffect::RequestBeginFrame);
         }
         output
@@ -284,12 +324,17 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
                 time.CSSTimelineTime(),
                 &mut transition_output,
             );
-            output.Merge(self.SampleTransitions(
+            let (samples, state) = self.SampleTransitions(
                 context,
                 TimingUpdateReason::ForAnimationFrame,
                 transition_output,
-            ));
+            );
+            output.Merge(samples);
+            if state.active {
+                output.effects.push(AnimationEffect::RequestBeginFrame);
+            }
         }
+        self.UpdateAnimationFlags(context.timeline.Time().css_time, &mut output);
         // A CSSAnimation / CSSTransition the update cancelled settles its
         // promises and dispatches its cancel event with the next frame's
         // animation events (a style update outside a frame has no other
@@ -330,8 +375,7 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
                     CSSPlayState::Running
                 };
                 Some(CompositorAnimationCandidate {
-                    key: effect.definition.key,
-                    effect_id: effect.effect_id,
+                    key: effect.CompositorKey(),
                     generation: effect.compositor_generation,
                     timing,
                     local_time,
@@ -339,11 +383,17 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
                     curves,
                 })
             })
+            .chain(
+                self.transitions
+                    .Objects()
+                    .into_iter()
+                    .filter_map(|transition| self.TransitionCandidate(transition, time)),
+            )
             .collect()
     }
 
     fn PlanCompositorAnimationStarts(
-        &self,
+        &mut self,
         time: &DocumentTime,
         bindings: &[CompositorAnimationBinding],
         time_ticks: &dyn Fn(Instant) -> TimeTicks,
@@ -356,24 +406,19 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
     }
     fn DidStartAnimationOnCompositor(
         &mut self,
-        key: CSSAnimationKey,
+        key: CompositorAnimationKey,
         property: CompositorTargetProperty,
         installation: CompositorAnimationInstallation,
     ) {
-        if let Some(effect) = self.css_animations.get_mut(&key) {
-            effect
-                .compositor_driven
-                .insert(property.CSSPropertyName().to_owned());
-            self.planner
-                .DidStartAnimationOnCompositor(key, property, installation);
-        }
+        self.planner
+            .DidStartAnimationOnCompositor(key, property, installation);
     }
     fn UpdateCompositorAnimations(
         &mut self,
         time: &DocumentTime,
         time_ticks: &dyn Fn(Instant) -> TimeTicks,
     ) {
-        if self.planner.HasInstallations() {
+        if self.planner.HasCompositorState() {
             let candidates = self.CompositorCandidates(time);
             self.planner
                 .UpdateCompositorAnimations(&candidates, time_ticks);
@@ -403,28 +448,69 @@ impl CSSAnimationEngine {
             scroll_sources: Vec::new(),
             scroll_snapshots: Vec::new(),
             published_property_flags: Vec::new(),
+            transition_snapshots: BTreeMap::new(),
             transitions,
             planner,
         }
     }
+    // CSSAnimationUpdate::NewTransition (css_animations.cc:2775-2805)
+    // and CSSTransitionData::ConvertToTiming (css_transition_data.cc:22-28).
+    fn TransitionCandidate(
+        &self,
+        transition: CSSTransitionObject<'_>,
+        time: &DocumentTime,
+    ) -> Option<CompositorAnimationCandidate> {
+        let key = CompositorAnimationKey {
+            node_id: transition.node_id,
+            effect_id: transition.id,
+        };
+        let snapshot = self.transition_snapshots.get(&key)?;
+        if transition.Phase(time.css_time) == Phase::After {
+            return None;
+        }
+        let playback = transition.playback;
+        Some(CompositorAnimationCandidate {
+            key,
+            generation: snapshot.generation,
+            timing: CSSAnimationTiming {
+                delay: transition.timing.delay,
+                duration: transition.timing.duration,
+                iterations: 1.0,
+                direction: CSSPlaybackDirection::Normal,
+                fill: CSSFillMode::Backwards,
+                play_state: if playback.paused {
+                    CSSPlayState::Paused
+                } else {
+                    CSSPlayState::Running
+                },
+                easing: transition.timing.easing.clone(),
+            },
+            local_time: playback.LocalTime(time.css_time),
+            sample_time: if playback.Pending() {
+                None
+            } else {
+                time.frame_time
+            },
+            curves: vec![snapshot.curve.clone()],
+        })
+    }
+
     fn SampleTransitions(
         &mut self,
         context: &mut CSSAnimationContext<'_>,
         reason: TimingUpdateReason,
         mut output: AnimationOutput,
-    ) -> AnimationOutput {
+    ) -> (AnimationOutput, transitions::TransitionSample) {
         let time = context.timeline.Time();
-        if self.transitions.Sample(
+        let state = self.transitions.Sample(
             reason,
             time.css_time,
             context.script,
             time.CSSTimelineTime(),
             &mut output,
-        ) {
-            output.effects.push(AnimationEffect::RequestBeginFrame);
-        }
+        );
         context.paint.RecordDocumentSamples(&mut output);
-        output
+        (output, state)
     }
 
     /// Style supplies complete lists for the affected elements only.
@@ -496,14 +582,7 @@ impl CSSAnimationEngine {
                 if current.definition.name == definition.name {
                     retained += 1;
                     if current.definition.keyframes != definition.keyframes {
-                        let curves = self.planner.Curves(definition);
-                        current.compositor_driven.retain(|property| {
-                            curves.iter().flatten().any(|curve| {
-                                CompositorTargetProperty::FromCurve(curve).CSSPropertyName()
-                                    == property
-                            })
-                        });
-                        current.compositor_curves = curves;
+                        current.compositor_curves = self.planner.Curves(definition);
                         current.compositor_generation =
                             current.compositor_generation.wrapping_add(1).max(1);
                     }
@@ -559,7 +638,7 @@ impl CSSAnimationEngine {
                                 ),
                                 (
                                     "compositor_owned_properties",
-                                    current.compositor_driven.len() as f64,
+                                    current.CompositedPropertyCount(self.planner.as_ref()) as f64,
                                 ),
                                 (
                                     "compositor_curve_count",
@@ -589,7 +668,6 @@ impl CSSAnimationEngine {
                         current.scroll = None;
                         current.hold_time = 0.0;
                         current.start_time = start_time;
-                        current.compositor_driven.clear();
                     }
                     current.definition = definition.clone();
                     continue;
@@ -652,7 +730,6 @@ impl CSSAnimationEngine {
                     last_sample: Vec::new(),
                     previous_phase: Phase::None,
                     previous_iteration: None,
-                    compositor_driven: BTreeSet::new(),
                     compositor_curves,
                     object: CSSAnimationObjectState::default(),
                 },
@@ -666,29 +743,15 @@ impl CSSAnimationEngine {
             "compositor_owned",
             self.css_animations
                 .values()
-                .map(|effect| effect.compositor_driven.len())
+                .map(|effect| effect.CompositedPropertyCount(self.planner.as_ref()))
                 .sum::<usize>() as f64,
         );
-        let mut flags = BTreeMap::<u64, (bool, bool)>::new();
         let mut sources = BTreeMap::new();
         for effect in self.css_animations.values() {
             if let CSSAnimationTimeline::Scroll { source, .. } = &effect.definition.timeline {
                 let group = sources.entry(source.Key()).or_insert_with(Vec::new);
                 if !group.contains(&source) {
                     group.push(source);
-                }
-            }
-            for declaration in effect
-                .definition
-                .keyframes
-                .iter()
-                .flat_map(|keyframe| &keyframe.declarations)
-            {
-                let entry = flags.entry(effect.definition.key.node_id).or_default();
-                match declaration.property.as_str() {
-                    "transform" => entry.0 = true,
-                    "opacity" => entry.1 = true,
-                    _ => {}
                 }
             }
         }
@@ -704,6 +767,69 @@ impl CSSAnimationEngine {
                 })
                 .collect();
             self.scroll_sources = sources;
+        }
+        output.Merge(self.SampleCSSAnimations(context));
+        output
+    }
+
+    /// Blink core/animation/css/css_animations.cc:2139-2236. Publish the
+    /// union once, after both halves of a CSS update. Completed transitions
+    /// remain observable to script but no longer affect the property tree.
+    fn UpdateAnimationFlags(&mut self, now: f64, output: &mut AnimationOutput) {
+        let mut flags = BTreeMap::<u64, (bool, bool)>::new();
+        for effect in self
+            .css_animations
+            .values()
+            .filter(|effect| !effect.object.cancelled)
+        {
+            for declaration in effect
+                .definition
+                .keyframes
+                .iter()
+                .flat_map(|keyframe| &keyframe.declarations)
+            {
+                let entry = flags.entry(effect.definition.key.node_id).or_default();
+                match declaration.property.as_str() {
+                    "transform" => entry.0 = true,
+                    "opacity" => entry.1 = true,
+                    _ => {}
+                }
+            }
+        }
+        let mut previous = std::mem::take(&mut self.transition_snapshots);
+        for transition in self.transitions.Objects() {
+            if transition.Phase(now) == Phase::After {
+                continue;
+            }
+            match transition.property {
+                "transform" => flags.entry(transition.node_id).or_default().0 = true,
+                "opacity" => flags.entry(transition.node_id).or_default().1 = true,
+                _ => continue,
+            }
+            if transition.timing.duration <= 0.0 {
+                continue;
+            }
+            let key = CompositorAnimationKey {
+                node_id: transition.node_id,
+                effect_id: transition.id,
+            };
+            if let Some(snapshot) = previous.remove(&key) {
+                self.transition_snapshots.insert(key, snapshot);
+            } else if let Some(curve) =
+                self.planner
+                    .TransitionCurve(transition.property, transition.from, transition.to)
+            {
+                self.transition_snapshots.insert(
+                    key,
+                    TransitionSnapshot {
+                        curve,
+                        generation: 1,
+                    },
+                );
+            }
+        }
+        for key in previous.keys() {
+            self.planner.CancelEffect(*key);
         }
         let flags = flags
             .into_iter()
@@ -721,9 +847,6 @@ impl CSSAnimationEngine {
                 .document
                 .push(DocumentMutation::SetPropertyFlags(flags));
         }
-
-        output.Merge(self.SampleCSSAnimations(context));
-        output
     }
 
     /// PendingAnimations::Update -> Animation::NotifyReady(ready_time) ->
@@ -822,7 +945,9 @@ impl CSSAnimationEngine {
                 continue;
             }
             if for_frame && document {
-                effect.object.UpdateFinishHold(effect.Playback(), time.css_time);
+                effect
+                    .object
+                    .UpdateFinishHold(effect.Playback(), time.css_time);
             }
             let local_time = effect.LocalTime(time.css_time);
             // Blink core/animation at 6c1d401fcca5:
@@ -853,10 +978,16 @@ impl CSSAnimationEngine {
                     Some(local_time * 1000.0),
                     timeline_time,
                 );
-                let has_main_thread_property = sample
-                    .declarations
-                    .iter()
-                    .any(|declaration| !effect.compositor_driven.contains(&declaration.property));
+                let has_main_thread_property = sample.declarations.iter().any(|declaration| {
+                    let property = match declaration.property.as_str() {
+                        "transform" => CompositorTargetProperty::Transform,
+                        "opacity" => CompositorTargetProperty::Opacity,
+                        _ => return true,
+                    };
+                    !self
+                        .planner
+                        .CanSkipMainThread(effect.CompositorKey(), property)
+                });
                 active |=
                     document && sample.active && !effect.IsPaused() && has_main_thread_property;
                 // DocumentTimeline::ScheduleNextService's per-animation
@@ -887,6 +1018,41 @@ impl CSSAnimationEngine {
         }
 
         if for_frame && timelines != SampleTimelines::Scroll {
+            // Animation::TimeToEffectChange (animation.cc:3362-3385) and
+            // DocumentTimeline::ScheduleNextService (document_timeline.cc:111-144).
+            // One document deadline covers keyframes and transitions. A
+            // running transition needs its end event even when cc draws it.
+            for transition in self.transitions.Objects() {
+                if transition.playback.paused {
+                    continue;
+                }
+                let key = CompositorAnimationKey {
+                    node_id: transition.node_id,
+                    effect_id: transition.id,
+                };
+                let local = transition.playback.LocalTime(time.css_time);
+                let delay = match transition.Phase(time.css_time) {
+                    Phase::None | Phase::After => continue,
+                    _ if transition.playback.Pending() => 0.0,
+                    Phase::Before => transition.timing.delay - local,
+                    Phase::Active => {
+                        let skip_main =
+                            self.transition_snapshots.get(&key).is_some_and(|snapshot| {
+                                self.planner.CanSkipMainThread(
+                                    key,
+                                    CompositorTargetProperty::FromCurve(&snapshot.curve),
+                                )
+                            });
+                        if skip_main {
+                            transition.playback.effect_end - local
+                        } else {
+                            0.0
+                        }
+                    }
+                };
+                time_to_next_effect =
+                    Some(time_to_next_effect.map_or(delay, |next| next.min(delay)));
+            }
             active |= context.timeline.ScheduleNextService(time_to_next_effect);
         }
         context.paint.RecordDocumentSamples(&mut output);

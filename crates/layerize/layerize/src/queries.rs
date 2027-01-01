@@ -22,6 +22,10 @@ impl<'a> LayerizeQuery<'a> {
         self.engine.HasResidentPaintArtifact()
     }
 
+    pub fn HasComposited(&self, element: crate::commit::input_types::ElementId) -> bool {
+        self.engine.HasComposited(element)
+    }
+
     /// PaintLayerScrollableArea::ShouldScrollOnMainThread
     /// (paint_layer_scrollable_area.cc:2750-2774). Read the scroll node PAC
     /// installed for this element, including non-composited repaint reasons.

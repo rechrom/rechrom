@@ -165,7 +165,9 @@ impl super::lifecycle::PageLifecycle<'_> {
         }
         Ok(())
     }
+}
 
+impl super::PageState {
     /// CompositorAnimations::CheckCanStartAnimationOnCompositor and
     /// Animation::StartAnimationOnCompositor for the composited property
     /// bindings this Paint committed: the owning Document's AnimationEngine
@@ -173,7 +175,7 @@ impl super::lifecycle::PageLifecycle<'_> {
     /// this lifecycle task, so the same commit carries the property values
     /// and the models (animation_host.cc:485-518).
     pub(super) fn StartCompositorAnimations(
-        &mut self,
+        &self,
         doc: &FrameDocument,
         bindings: &[paint::artifact::CompositedAnimationPropertyBinding],
     ) -> io::Result<()> {
@@ -196,14 +198,23 @@ impl super::lifecycle::PageLifecycle<'_> {
                     }
                 },
                 element_id: binding.element_id.GetInternalValue(),
+                composited: self.widget.LayerTree()
+                    .is_some_and(|tree| tree.HasComposited(binding.element_id)),
                 reference_box: binding.reference_box,
             })
             .collect::<Vec<_>>();
-        let executor = self.state.compositor_executor.clone();
-        let starts = doc
-            .engines.animation
-            .borrow()
-            .PlanCompositorAnimationStarts(&bindings, &|time| executor.TimeTicks(time));
+        let executor = self.compositor_executor.clone();
+        let (starts, removals) = {
+            let mut animations = doc.engines.animation.borrow_mut();
+            let starts = animations.PlanCompositorAnimationStarts(
+                &bindings,
+                &|time| executor.TimeTicks(time),
+            );
+            (starts, animations.TakeCompositorAnimationRemovals())
+        };
+        for removal in removals {
+            self.widget.ApplySourcePropertyAnimation(removal)?;
+        }
         let mut started = Vec::with_capacity(starts.len());
         for CompositorAnimationStart {
             key,
@@ -212,14 +223,13 @@ impl super::lifecycle::PageLifecycle<'_> {
             mutation,
         } in starts
         {
-            if self.state.widget.ApplySourcePropertyAnimation(mutation)? {
+            if self.widget.ApplySourcePropertyAnimation(mutation)? {
                 started.push((key, property, installation));
             }
         }
         if started.is_empty() {
             return Ok(());
         }
-        self.state.widget.DidMutateMainCompositor()?;
         let mut animations = doc.engines.animation.borrow_mut();
         for (key, property, installation) in started {
             animations.DidStartAnimationOnCompositor(key, property, installation);

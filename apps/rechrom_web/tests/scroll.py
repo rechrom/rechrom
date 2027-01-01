@@ -2,6 +2,9 @@
 
 Start examples/browser-in-browser/server.mjs with --url pointing at a long
 document and pass its local URL here. The guest must be ready before replay.
+Use --trackpad for the recorded gesture or --rapid-step 96 for 18 seconds
+of uninterrupted back-and-forth input. canvasFps counts large Canvas
+updates delivered during input. It cannot measure monitor or video FPS.
 For frame diagnostics build the example with --scroll-probe and pass
 --trace scroll.json here. Inspect the same snapshot with scroll_trace.py.
 Use a regular build without tracing for throughput measurements.
@@ -28,6 +31,14 @@ def trackpad_events():
                        -item["host_delta_x"] / scale, -item["host_delta_y"] / scale,
                        item["momentum_phase"] != 0])
     return events
+
+
+def rapid_events(step):
+    """Alternate every 750 ms at 60 wheel inputs/s without a dwell at turns."""
+    return [
+        [1000 * i / 60, 743, 490, 0, step if (i // 45) % 2 == 0 else -step, False]
+        for i in range(24 * 45)
+    ]
 
 
 REPLAY = """async ({events, duration}) => {
@@ -68,9 +79,11 @@ REPLAY = """async ({events, duration}) => {
   const end = performance.now();
   const times = largeFrames.filter(t => t >= start && t < end);
   const gaps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
+  const maxGapMs = times.length
+    ? Math.max(times[0] - start, gaps.at(-1) ?? 0, end - times.at(-1)) : end - start;
   return { inputs: sent, hostHz: pulses * 1000 / (end - start),
            canvasFps: times.length * 1000 / (end - start),
-           p95ms: gaps[Math.floor(gaps.length * .95)], frames: times.length };
+           p95ms: gaps[Math.floor(gaps.length * .95)], maxGapMs, frames: times.length };
 }"""
 
 
@@ -79,7 +92,10 @@ def main():
     parser.add_argument("url")
     parser.add_argument("--chromium", default=os.environ.get("CHROMIUM"))
     parser.add_argument("--dpr", type=int, choices=(1, 2), default=2)
-    parser.add_argument("--trackpad", action="store_true", help="replay the recorded Mac gesture")
+    gesture = parser.add_mutually_exclusive_group()
+    gesture.add_argument("--trackpad", action="store_true", help="replay the recorded Mac gesture")
+    gesture.add_argument("--rapid-step", type=int, metavar="PX",
+                         help="reverse every 45 inputs, e.g. 96 or 144 CSS pixels per input")
     parser.add_argument("--settle", type=float, default=20, help="guest load time in seconds")
     parser.add_argument("--trace", type=Path, help="save the engine snapshot from a --scroll-probe build")
     parser.add_argument("--trace-category", action="append", default=[],
@@ -87,6 +103,11 @@ def main():
     args = parser.parse_args()
     if args.trace_category and not args.trace:
         parser.error("--trace-category requires --trace")
+    if args.rapid_step is not None and args.rapid_step <= 0:
+        parser.error("--rapid-step must be positive")
+    events = trackpad_events() if args.trackpad else None
+    if args.rapid_step:
+        events = rapid_events(args.rapid_step)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=args.chromium)
         try:
@@ -98,7 +119,9 @@ def main():
             page.wait_for_function("document.querySelector('output')?.hidden")
             page.wait_for_timeout(args.settle * 1000)
             assert page.locator("output").is_hidden(), page.locator("output").inner_text()
-            before = page.locator("canvas").screenshot()
+            # The rapid gesture has zero net displacement and can end on the
+            # initial pixels even when every intermediate frame was delivered.
+            before = None if args.rapid_step else page.locator("canvas").screenshot()
             if args.trace:
                 # The SDK starts the UI worker first. Other workers enter
                 # synchronous WASI thread functions and cannot service JS.
@@ -106,7 +129,7 @@ def main():
                 if not ui.evaluate("extra => self.startScrollTrace?.(extra)", args.trace_category):
                     raise RuntimeError("Build the Web example with --scroll-probe to enable tracing")
             result = page.evaluate(REPLAY, {
-                "events": trackpad_events() if args.trackpad else None, "duration": 4200,
+                "events": events, "duration": 4200,
             })
             page.wait_for_timeout(300)
             if args.trace:
@@ -122,7 +145,9 @@ def main():
                     raise RuntimeError("Missing input or acknowledged content in scroll trace")
             assert not errors, errors
             assert page.locator("output").is_hidden(), page.locator("output").inner_text()
-            assert result["frames"] > 1 and page.locator("canvas").screenshot() != before, (
+            assert result["frames"] > 1 and (
+                before is None or page.locator("canvas").screenshot() != before
+            ), (
                 "No sustained scroll updates. Check the guest page and load time."
             )
             print(page.title(), args.dpr, json.dumps(result))

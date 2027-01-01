@@ -82,6 +82,12 @@ pub struct WebFrameWidget {
     /// WebFrameWidgetImpl::local_root_: the widget's local root LocalFrame
     /// (the main frame), bound when the Page creates it.
     local_root: RefCell<Weak<local_frame::LocalFrame>>,
+    /// PrePaint records the targets. Only the subsequent artifact push
+    /// knows which property nodes survived layerization (local_frame_view.cc:2975-3005).
+    pending_animation_bindings: Cell<Vec<(
+        Weak<FrameDocument>,
+        Vec<paint::artifact::CompositedAnimationPropertyBinding>,
+    )>>,
     // The compositor clock and the raster workers WidgetBase hands cc
     // (WidgetBase::InitializeCompositing's task runners).
     compositor_executor: Arc<PageCompositorExecutor>,
@@ -141,6 +147,7 @@ impl WebFrameWidget {
             compositor: output,
             viewport_insets: Cell::default(),
             local_root: RefCell::new(Weak::new()),
+            pending_animation_bindings: Cell::default(),
             compositor_executor,
             compositor_raster_executor,
             task_runner: RefCell::new(CompositorTaskRunner::default()),
@@ -874,6 +881,15 @@ impl WebFrameWidget {
         if let Some(tree) = self.LayerTree() {
             tree.Apply(LayerTreeInput::ScrollAnimation(mutation));
         }
+    }
+
+    pub(super) fn SetAnimationBindings(
+        &self,
+        bindings: Vec<(Rc<FrameDocument>, Vec<paint::artifact::CompositedAnimationPropertyBinding>)>,
+    ) {
+        self.pending_animation_bindings.set(bindings.into_iter()
+            .map(|(doc, properties)| (Rc::downgrade(&doc), properties))
+            .collect());
     }
 
     pub(super) fn ApplySourcePropertyAnimation(

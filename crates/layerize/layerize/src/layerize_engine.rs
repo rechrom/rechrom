@@ -139,6 +139,11 @@ impl LayerizeEngine {
         self.previous_artifact.is_some()
     }
 
+    // PaintArtifactCompositor::HasComposited, paint_artifact_compositor.cc:672-682.
+    pub(crate) fn HasComposited(&self, element: ElementId) -> bool {
+        self.HasResidentPaintArtifact() && self.host.HasElement(element)
+    }
+
     pub(crate) fn ShouldScrollOnMainThread(&self, element: ElementId) -> bool {
         !self.HasResidentPaintArtifact() || self.host.ShouldScrollOnMainThread(element)
     }

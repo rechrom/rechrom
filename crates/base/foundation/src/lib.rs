@@ -62,6 +62,7 @@ pub mod graphics_enums;
 pub mod graphics_types;
 pub mod hanging_punctuation;
 pub mod hash_containers;
+pub mod hash_table;
 pub mod hash_functions;
 pub mod heap_hash_containers;
 pub mod heap_vector;

@@ -3,7 +3,7 @@
 use crate::controller::{
     begin_frame_source::{BeginFrame, LogicalBeginFrameSource},
     display::{self, Display},
-    engine::{Output, UserEvent},
+    protocol::{Output, UserEvent},
     assembly::{DisplayConfig, DisplayExecutor},
     window_surface::DisplayTarget,
 };
@@ -24,7 +24,7 @@ use std::{
 #[derive(Default)]
 struct SurfaceReadiness {
     scene: Option<crate::controller::page_presentation::Scene>,
-    viewports: FlatMap<crate::controller::page_presentation::Document, crate::controller::engine::Viewport>,
+    viewports: FlatMap<crate::controller::page_presentation::Document, crate::controller::viewport::Viewport>,
     local_surface_ids:
         FlatMap<crate::controller::page_presentation::Document, compositor::frame::LocalSurfaceId>,
     embedder_revisions: FlatMap<crate::controller::page_presentation::Document, u64>,
@@ -323,7 +323,7 @@ pub(crate) fn spawn(
                 target, output.clone(), source, receiver, reply,
             );
             if let Err(error) = result {
-                (output.notify)(UserEvent::Fatal(crate::controller::engine::FatalError::new(
+                (output.notify)(UserEvent::Fatal(crate::controller::protocol::FatalError::new(
                     "window-presentation",
                     error,
                 )));
@@ -473,7 +473,7 @@ fn run(
                             }
                         }
                         Err(error) => {
-                            (output.notify)(UserEvent::Fatal(crate::controller::engine::FatalError::new(
+                            (output.notify)(UserEvent::Fatal(crate::controller::protocol::FatalError::new(
                                 "display", error,
                             )));
                             break;
@@ -720,7 +720,7 @@ fn run(
 mod tests {
     use super::*;
     use crate::controller::{
-        engine::Viewport,
+        viewport::Viewport,
         page_presentation::{DeviceRect, Placement, Scene},
     };
 

@@ -8,10 +8,9 @@
 //! and builds the cc KeyframeModels in GetAnimationOnCompositor.
 //! Each document tracks installations and queues replacements or removals
 //! for the next protected commit. Clocks are supplied by the embedding.
-use crate::{CompositorAnimationCandidate, CompositorPropertyCurve};
+use crate::{CompositorAnimationCandidate, CompositorAnimationKey, CompositorPropertyCurve};
 use animation_data::{
-    CSSAnimationDefinition, CSSAnimationKey, CSSFillMode, CSSPlayState, CSSPlaybackDirection,
-    CSSTimingFunction,
+    CSSAnimationDefinition, CSSFillMode, CSSPlayState, CSSPlaybackDirection, CSSTimingFunction,
 };
 use compositor_animation::compositor_mutation::PropertyAnimationMutation;
 use compositor_animation::keyframe_model::{CompositorAnimationCurve, Direction, FillMode};
@@ -85,6 +84,8 @@ pub struct CompositorAnimationBinding {
     pub property: CompositorTargetProperty,
     pub element_id: u64,
     pub reference_box: Option<LayoutSize>,
+    /// PaintArtifactCompositor::HasComposited for this artifact.
+    pub composited: bool,
 }
 
 /// The installed cc KeyframeModel of one CSS animation property.
@@ -101,7 +102,7 @@ pub struct CompositorAnimationInstallation {
 /// `AnimationEngine::DidStartAnimationOnCompositor`.
 #[derive(Clone, Debug)]
 pub struct CompositorAnimationStart {
-    pub key: CSSAnimationKey,
+    pub key: CompositorAnimationKey,
     pub property: CompositorTargetProperty,
     pub installation: CompositorAnimationInstallation,
     pub mutation: PropertyAnimationMutation,
@@ -193,7 +194,7 @@ pub fn StartAnimationMutation(
         CSSFillMode::Both => FillMode::BOTH,
     };
     Some(PropertyAnimationMutation::Install {
-        identity: CompositorAnimationIdentity(candidate.effect_id, property),
+        identity: CompositorAnimationIdentity(candidate.key.effect_id, property),
         element: ElementId::new(element_id),
         curve,
         target_property: property.TargetProperty(),
@@ -225,11 +226,15 @@ fn CompositorStartTime(
 /// (Animation::compositor_state_ for each animation).
 #[derive(Default)]
 pub struct CompositorAnimationPlanningEngine {
-    installed:
-        BTreeMap<(CSSAnimationKey, CompositorTargetProperty), CompositorAnimationInstallation>,
+    installed: BTreeMap<
+        (CompositorAnimationKey, CompositorTargetProperty),
+        CompositorAnimationInstallation,
+    >,
     /// Animation::CancelAnimationOnCompositor, to run on the main
     /// AnimationHost in this lifecycle.
     pending_removals: BTreeSet<u64>,
+    /// Animation::animation_has_no_effect_ (animation.cc:860-865).
+    no_effect: BTreeSet<(CompositorAnimationKey, CompositorTargetProperty)>,
     /// Restarts of installed animations whose timing changed (Blink updates
     /// the KeyframeModel through Animation::UpdateCompositorAnimation...).
     pending_replacements: Vec<PropertyAnimationMutation>,
@@ -241,18 +246,31 @@ pub trait ICompositorAnimationPlanningEngine {
     fn for_document(&self) -> Box<dyn ICompositorAnimationPlanningEngine>;
     fn Curves(&self, definition: &CSSAnimationDefinition) -> Option<Vec<CompositorPropertyCurve>>;
     fn PlanCompositorAnimationStarts(
-        &self,
+        &mut self,
         candidates: &[CompositorAnimationCandidate],
         bindings: &[CompositorAnimationBinding],
         time_ticks: &dyn Fn(Instant) -> TimeTicks,
     ) -> Vec<CompositorAnimationStart>;
     fn DidStartAnimationOnCompositor(
         &mut self,
-        key: CSSAnimationKey,
+        key: CompositorAnimationKey,
         property: CompositorTargetProperty,
         installation: CompositorAnimationInstallation,
     );
-    fn HasInstallations(&self) -> bool;
+    fn TransitionCurve(
+        &self,
+        property: &str,
+        from: &str,
+        to: &str,
+    ) -> Option<CompositorPropertyCurve>;
+    fn CancelEffect(&mut self, key: CompositorAnimationKey);
+    fn IsInstalled(&self, key: CompositorAnimationKey, property: CompositorTargetProperty) -> bool;
+    fn CanSkipMainThread(
+        &self,
+        key: CompositorAnimationKey,
+        property: CompositorTargetProperty,
+    ) -> bool;
+    fn HasCompositorState(&self) -> bool;
     fn UpdateCompositorAnimations(
         &mut self,
         candidates: &[CompositorAnimationCandidate],
@@ -270,8 +288,38 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
     fn Curves(&self, definition: &CSSAnimationDefinition) -> Option<Vec<CompositorPropertyCurve>> {
         crate::curves::CompositorCurves(definition)
     }
-    fn HasInstallations(&self) -> bool {
-        !self.installed.is_empty()
+    fn TransitionCurve(
+        &self,
+        property: &str,
+        from: &str,
+        to: &str,
+    ) -> Option<CompositorPropertyCurve> {
+        crate::curves::TransitionCurve(property, from, to)
+    }
+    // Animation::Update, core/animation/animation.cc:3269-3306. A finished
+    // backwards-filled transition loses its model even without a style update.
+    fn CancelEffect(&mut self, key: CompositorAnimationKey) {
+        self.no_effect.retain(|(current, _)| *current != key);
+        self.installed.retain(|(current, _), installed| {
+            if *current == key {
+                self.pending_removals.insert(installed.identity);
+                return false;
+            }
+            true
+        });
+    }
+    fn IsInstalled(&self, key: CompositorAnimationKey, property: CompositorTargetProperty) -> bool {
+        self.installed.contains_key(&(key, property))
+    }
+    fn CanSkipMainThread(
+        &self,
+        key: CompositorAnimationKey,
+        property: CompositorTargetProperty,
+    ) -> bool {
+        self.IsInstalled(key, property) || self.no_effect.contains(&(key, property))
+    }
+    fn HasCompositorState(&self) -> bool {
+        !self.installed.is_empty() || !self.no_effect.is_empty()
     }
     /// CompositorAnimations::CheckCanStartAnimationOnCompositor and
     /// Animation::StartAnimationOnCompositor's planning, for the composited
@@ -281,7 +329,7 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
     /// animations target one property; until that owner is translated such a
     /// property stays on the document sequence.
     fn PlanCompositorAnimationStarts(
-        &self,
+        &mut self,
         candidates: &[CompositorAnimationCandidate],
         bindings: &[CompositorAnimationBinding],
         time_ticks: &dyn Fn(Instant) -> TimeTicks,
@@ -322,7 +370,20 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
                 unsupported_mutation += 1;
                 continue;
             };
-            let identity = CompositorAnimationIdentity(candidate.effect_id, property);
+            // CompositorPropertyAnimationsHaveNoEffect (compositor_animations.cc:
+            // 503-562). A Paint property may be optimized out of this artifact.
+            // Only otherwise supported, unambiguous curves can skip main ticks
+            // (animation.cc:860-865,3362-3385). Recheck on the next paint.
+            let key = (candidate.key, property);
+            if !binding.composited {
+                self.no_effect.insert(key);
+                if let Some(installed) = self.installed.remove(&key) {
+                    self.pending_removals.insert(installed.identity);
+                }
+                continue;
+            }
+            self.no_effect.remove(&key);
+            let identity = CompositorAnimationIdentity(candidate.key.effect_id, property);
             if self
                 .installed
                 .get(&(candidate.key, property))
@@ -359,12 +420,19 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
                 mutation,
             });
         }
-        trace.set("missing_candidate", missing_candidate as f64);
-        trace.set("ambiguous_candidate", ambiguous_candidate as f64);
-        trace.set("duplicate_binding", duplicate_binding as f64);
-        trace.set("already_installed", already_installed as f64);
-        trace.set("unsupported_mutation", unsupported_mutation as f64);
         trace.set("planned", starts.len() as f64);
+        trace.set("already_installed", already_installed as f64);
+        trace.set("no_effect", self.no_effect.len() as f64);
+        for (name, count) in [
+            ("missing_candidate", missing_candidate),
+            ("ambiguous_candidate", ambiguous_candidate),
+            ("duplicate_binding", duplicate_binding),
+            ("unsupported_mutation", unsupported_mutation),
+        ] {
+            if count != 0 {
+                trace.set(name, count as f64);
+            }
+        }
         starts
     }
 
@@ -372,7 +440,7 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
     /// model so later commits can reuse, replace or cancel it.
     fn DidStartAnimationOnCompositor(
         &mut self,
-        key: CSSAnimationKey,
+        key: CompositorAnimationKey,
         property: CompositorTargetProperty,
         installation: CompositorAnimationInstallation,
     ) {
@@ -389,8 +457,9 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
         candidates: &[CompositorAnimationCandidate],
         time_ticks: &dyn Fn(Instant) -> TimeTicks,
     ) {
-        let mut eligible =
-            BTreeMap::<(CSSAnimationKey, CompositorTargetProperty), Option<(u64, u64)>>::new();
+        // Check the entire target property stack, just as for new starts.
+        // A transition and an animation may target the same element.
+        let mut eligible = BTreeMap::new();
         for candidate in candidates {
             for property in candidate
                 .curves
@@ -398,35 +467,28 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
                 .map(CompositorTargetProperty::FromCurve)
             {
                 eligible
-                    .entry((candidate.key, property))
+                    .entry((candidate.key.node_id, property))
                     .and_modify(|value| *value = None)
-                    .or_insert(Some((candidate.effect_id, candidate.generation)));
+                    .or_insert(Some(candidate));
             }
         }
+        self.no_effect.retain(|(key, property)| {
+            matches!(eligible.get(&(key.node_id, *property)), Some(Some(candidate)) if candidate.key == *key)
+        });
         let removals = &mut self.pending_removals;
         let replacements = &mut self.pending_replacements;
         self.installed.retain(|(key, property), installed| {
-            let current = eligible
-                .get(&(*key, *property))
-                .and_then(|candidate| *candidate);
-            let Some((effect_id, generation)) = current else {
-                removals.insert(installed.identity);
-                return false;
-            };
-            if installed.identity != CompositorAnimationIdentity(effect_id, *property) {
-                removals.insert(installed.identity);
-                return false;
-            }
-            if installed.generation == generation {
-                return true;
-            }
-            let Some(candidate) = candidates
-                .iter()
-                .find(|candidate| candidate.key == *key && candidate.generation == generation)
+            let Some(candidate) = eligible
+                .get(&(key.node_id, *property))
+                .and_then(|candidate| *candidate)
+                .filter(|candidate| candidate.key == *key)
             else {
                 removals.insert(installed.identity);
                 return false;
             };
+            if installed.generation == candidate.generation {
+                return true;
+            }
             let start_time = CompositorStartTime(candidate, time_ticks);
             let Some(mutation) = StartAnimationMutation(
                 candidate,
@@ -439,7 +501,7 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
                 return false;
             };
             replacements.push(mutation);
-            installed.generation = generation;
+            installed.generation = candidate.generation;
             true
         });
     }
@@ -450,7 +512,9 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
     /// the Page's AnimationHost survives): the cc KeyframeModel identities
     /// the main AnimationHost must remove, the queued cancels included.
     fn HasCompositorAnimation(&self, node: u64, property: CompositorTargetProperty) -> bool {
-        self.installed.keys().any(|(key, target)| key.node_id == node && *target == property)
+        self.installed
+            .keys()
+            .any(|(key, target)| key.node_id == node && *target == property)
     }
     fn CancelAllCompositorAnimations(&mut self) -> Vec<u64> {
         let mut identities = std::mem::take(&mut self.pending_removals);
@@ -459,6 +523,7 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
                 .into_values()
                 .map(|installed| installed.identity),
         );
+        self.no_effect.clear();
         self.pending_replacements.clear();
         identities.into_iter().collect()
     }
