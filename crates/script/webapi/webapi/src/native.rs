@@ -15,10 +15,14 @@ enum Targets {
     Native(NativeEventListeners),
 }
 
+/// A precompiled, document-local entry supplied by the embedding.
+pub type Installer = Box<dyn FnOnce(&Window) -> io::Result<()>>;
+
 pub struct Scripts {
     owner: Weak<RefCell<DOM>>,
     targets: Targets,
     started: RefCell<HashSet<dom::Element>>,
+    pending: RefCell<Vec<(String, Installer)>>,
 }
 
 impl Scripts {
@@ -36,22 +40,52 @@ impl Scripts {
             owner: Rc::downgrade(owner),
             targets,
             started: RefCell::default(),
+            pending: RefCell::default(),
         })
     }
 
-    pub fn run(
-        self: &Rc<Self>,
-        id: &str,
-        script: impl FnOnce(&Window) -> io::Result<()>,
-    ) -> io::Result<()> {
+    /// A registration is consumed by the first matching element in this
+    /// Document. Markup cannot request a function from another Document.
+    pub fn register(self: &Rc<Self>, id: &str, install: Installer) -> io::Result<()> {
+        if id.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "empty native script id",
+            ));
+        }
+        if self.pending.borrow().iter().any(|(name, _)| name == id) {
+            return Ok(());
+        }
+        self.pending.borrow_mut().push((id.to_owned(), install));
+        self.run_ready()
+    }
+
+    /// Check only registered IDs through the live TreeScope index. Never
+    /// hold the queue or DOM borrow while an installer runs.
+    pub fn run_ready(self: &Rc<Self>) -> io::Result<()> {
+        if self.pending.borrow().is_empty() {
+            return Ok(());
+        }
         let document = Document(Rc::downgrade(self));
-        let entry = document
-            .get_element_by_id(id)
-            .filter(|element| element.is_script())
-            .ok_or_else(|| io::Error::other(format!("missing native script #{id}")))?;
-        // HTMLScriptElement's already started flag belongs to the element.
-        if self.started.borrow_mut().insert(entry.handle) {
-            script(&Window { document })?;
+        let mut index = 0;
+        while index < self.pending.borrow().len() {
+            let Some(entry) = document.get_element_by_id(&self.pending.borrow()[index].0) else {
+                index += 1;
+                continue;
+            };
+            let (_, install) = self.pending.borrow_mut().remove(index);
+            if !entry.is_script() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "invalid native script element",
+                ));
+            }
+            // HTMLScriptElement's already started flag belongs to the element.
+            if self.started.borrow_mut().insert(entry.handle) {
+                install(&Window {
+                    document: document.clone(),
+                })?;
+            }
         }
         Ok(())
     }

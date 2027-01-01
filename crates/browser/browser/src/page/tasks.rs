@@ -8,17 +8,11 @@ use script_runner::local_dom_window::EvaluationMode;
 
 /// Script evaluation and task turns.
 impl Page {
-    /// Run an embedder-supplied Rust script once for the named script
-    /// element in this Document. Markup alone cannot invoke a Rust function.
-    pub fn RunNativeScript(
-        &self,
-        id: &str,
-        script: impl FnOnce(&webapi::native::Window) -> io::Result<()>,
-    ) -> io::Result<()> {
+    pub(super) fn NativeScripts(&self) -> io::Result<Rc<webapi::native::Scripts>> {
         let frame = self.MainFrame();
         let main = self.MainDocument();
-        if let Some(scripts) = main.native_scripts.get() {
-            return scripts.run(id, script);
+        if let Some(scripts) = main.native_scripts.borrow().clone() {
+            return Ok(scripts);
         }
         let document = main.engines.document.Handle();
         let bindings = frame.EnsureDomWindow(&main)?.map(|window| {
@@ -29,9 +23,18 @@ impl Page {
             .ok_or_else(|| io::Error::other("detached frame"))?;
         let interaction = main.Interaction()
             .ok_or_else(|| io::Error::other("detached Document"))?;
-        main.native_scripts.get_or_init(|| {
-            webapi::native::Scripts::new(&document, bindings.as_ref(), registry, &interaction)
-        }).run(id, script)
+        let scripts = webapi::native::Scripts::new(&document, bindings.as_ref(), registry, &interaction);
+        main.native_scripts.replace(Some(scripts.clone()));
+        Ok(scripts)
+    }
+
+    pub(super) fn RunReadyNativeScripts(&self) -> io::Result<()> {
+        let scripts = self.state.MainFrame().CurrentDocument()
+            .and_then(|main| main.native_scripts.borrow().clone());
+        if let Some(scripts) = scripts {
+            scripts.run_ready()?;
+        }
+        Ok(())
     }
 
     pub fn Evaluate(&mut self, source: &str, source_name: &str) -> io::Result<JavaScriptResult> {
@@ -98,6 +101,7 @@ impl Page {
         };
         // An inspector evaluation reports its own direct exception.
         let result = window.Evaluate(source, source_name, mode)?;
+        self.RunReadyNativeScripts()?;
         self.Lifecycle()
             .UpdateFrameAndStartVisibleDeferredImages()?;
         Ok(result)
@@ -218,6 +222,7 @@ impl Page {
                 self.DidInstallNewDocument();
             }
             result?;
+            self.RunReadyNativeScripts()?;
             let tasks_done = started.map(|start| start.elapsed());
             self.Lifecycle()
                 .UpdateFrameAndStartVisibleDeferredImages()?;

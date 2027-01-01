@@ -1867,10 +1867,13 @@ created runtime and optional worker host directly.
 A trusted embedder can also bind a compiled Rust function to an inert HTML
 data block in a document it owns. For example, include
 `<script type="application/x-rechrom-rust" id="controls"></script>` in the
-built-in page and bind it after the DOM is ready.
+built-in page. Once that document has committed, register the function
+through the same Page input as other host operations.
 
 ```rust
-page.RunNativeScript("controls", |window| {
+use browser::page::PageHostInput;
+
+page.Apply(PageHostInput::RegisterNativeScript("controls", move |window| {
     let button = window.document().get_element_by_id("back")
         .ok_or_else(|| std::io::Error::other("missing back button"))?;
     button.add_event_listener("click", move |event| {
@@ -1879,14 +1882,17 @@ page.RunNativeScript("controls", |window| {
             go_back();
         }
     })
-})?;
+}))?;
 ```
 
-The ID selects a script element within this Document. The host supplies
-the function and its capabilities explicitly. There is no global lookup,
-source compilation or URL import. Each element starts at most once.
-Call this API only for documents the embedder trusts. A new Document needs
-a new binding. Normal websites cannot request the toolbar's private commands.
+The function runs immediately if the element is present. Otherwise the
+Document holds the first registration for that ID and checks for the
+element as parsing and DOM changes progress. The element must be a
+`script` of type `application/x-rechrom-rust` without `src`. Each element
+starts at most once. The host supplies the function and its capabilities
+explicitly. Only register for documents the embedder trusts. A new
+Document needs a new registration, even when it contains the same ID.
+Normal websites cannot request the toolbar's private commands.
 
 `Navigate` starts loading. `NavigateRequest` accepts a complete request.
 Both use the loader's default task budget. The host drives `RunTask` on

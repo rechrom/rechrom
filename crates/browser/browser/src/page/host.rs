@@ -13,6 +13,8 @@ pub use main_compositor::ViewportInsets;
 /// One host input to the Page. Each variant names the Blink or Chromium
 /// call the embedding makes.
 pub enum PageHostInput<'a> {
+    /// Register a precompiled entry for the current main document only.
+    NativeScript(&'a str, webapi::native::Installer),
     /// A patch to the embedded document. Borrow image storage across this
     /// synchronous call and keep the current document's element identity.
     DocumentMutation(dom::dom_mutation::DOMMutation),
@@ -111,6 +113,17 @@ pub enum PageHostInput<'a> {
     },
 }
 
+impl<'a> PageHostInput<'a> {
+    /// Bind a Rust function to a script in the current trusted document.
+    /// If parsing has not reached it, the document retains the function.
+    pub fn RegisterNativeScript(
+        id: &'a str,
+        install: impl FnOnce(&webapi::native::Window) -> io::Result<()> + 'static,
+    ) -> Self {
+        Self::NativeScript(id, Box::new(install))
+    }
+}
+
 impl From<platform::host::SystemCursorSize> for PageHostInput<'_> {
     fn from(size: platform::host::SystemCursorSize) -> Self {
         Self::SystemCursorSize {
@@ -124,6 +137,9 @@ impl Page {
     /// The Page's one host-input door.
     pub fn Apply(&mut self, mutation: PageHostInput<'_>) -> io::Result<()> {
         match mutation {
+            PageHostInput::NativeScript(id, install) => {
+                return self.NativeScripts()?.register(id, install);
+            }
             PageHostInput::DocumentMutation(change) => return self.ApplyDOMMutation(change),
             PageHostInput::EmbeddedImage(source, bitmap) => {
                 return self.SetEmbeddedImage(source, bitmap)

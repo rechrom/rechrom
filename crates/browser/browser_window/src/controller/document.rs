@@ -156,6 +156,7 @@ pub(crate) enum Command {
     Active(bool),
     Patch(Vec<(Option<u64>, Patch)>),
     BrowserHost(crate::controller::chrome::browser_host::Input),
+    MountedHostReady(u128),
     #[cfg(any(feature = "devtools-panel", feature = "memory-panel"))]
     HostMessage(String),
     StopLoading,
@@ -732,6 +733,7 @@ fn apply_patch(
     window: &Window,
     params: &Params,
     patch: &Patch,
+    wake: &TaskRunner<Command>,
 ) -> io::Result<bool> {
     let id: &str = match patch {
         Patch::SubtreeRetired => return Ok(true),
@@ -741,11 +743,14 @@ fn apply_patch(
             if params.document.0 != crate::mount::MOUNTED || !window.scripting(params) {
                 return Err(io::Error::other("mounted host requires scripting"));
             }
-            if find_id(page, "rechrom-host").is_none() {
+            // Never register against the initial empty document.
+            if !page.HasCommittedDocument() {
                 return Ok(false);
             }
             let host = host.clone();
-            page.RunNativeScript("rechrom-host", |window| {
+            let wake = wake.clone();
+            let document = page.Query().DocumentVersion().0;
+            page.Apply(PageHostInput::RegisterNativeScript("rechrom-host", move |window| {
                 let port = window
                     .document()
                     .get_element_by_id("rechrom-message")
@@ -755,22 +760,20 @@ fn apply_patch(
                     if let Some(message) = input.value() {
                         host(&message);
                     }
-                })
-            })?;
-            // A trusted tool can identify its own cost without guessing from
-            // the order of page allocations or changing the accounting tree.
-            let owner = page.memory_allocator().id().map(|id| id.to_string()).unwrap_or_default();
-            page.Evaluate(&format!("globalThis.RechromHost.ready({owner})"), "browser:host-ready")?;
+                })?;
+                wake.send(Command::MountedHostReady(document))
+                    .map_err(|_| io::Error::other("mounted document stopped"))
+            }))?;
             return Ok(true);
         }
         Patch::Panel(model) => {
             // Installation belongs to the trusted WebContents patch below.
             // Keep the script's DOM writes in this single root revision.
-            let Some(changes) = controls.panel_events.changed(model.clone()) else {
+            let Some(changes) = controls.contents.as_ref().and_then(|c| c.panel_changed(model.clone())) else {
                 return Ok(false);
             };
             for change in changes {
-                if !apply_patch(page, controls, window, params, &change)? {
+                if !apply_patch(page, controls, window, params, &change, wake)? {
                     return Err(io::Error::other("missing browser panel element"));
                 }
             }
@@ -781,28 +784,14 @@ fn apply_patch(
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, "not the browser Page"));
             }
             if controls.contents.is_none() {
-                // The parser may yield after <web-contents> but before the
-                // panel and its script. Retry this patch when the entry exists.
-                if crate::controller::page_dom::find_id(page, "controls").is_none() {
-                    return Ok(false);
-                }
                 let Some(element) = crate::controller::page_dom::find_web_contents(page, "content") else {
                     return Ok(false);
                 };
-                let mut host =
-                    crate::controller::chrome::browser_host::BrowserHost::new(window.events.clone());
                 controls.contents = Some(web_contents::WebContentsElement::install(
-                    page,
-                    element,
-                    &mut controls.panel_events,
-                    &mut host,
-                    *target,
-                    window.events.clone(),
+                    page, element, *target, window.events.clone(),
                 )?);
-                controls.browser_host = Some(host);
             }
-            controls.contents.as_ref().unwrap().update(page, *target, *binding)?;
-            return Ok(true);
+            return controls.contents.as_ref().unwrap().update(page, *target, *binding);
         }
         Patch::MountedSurface { element, page_id, surface } => {
             // An old surface publication can race a rebind. Only the root
@@ -1599,6 +1588,13 @@ pub(super) fn run(
                 }
             }
             Command::Patch(batch) => patches.extend(batch),
+            Command::MountedHostReady(document) => {
+                // An intervening navigation must not expose the previous host.
+                if page.Query().DocumentVersion().0 == document {
+                    let owner = page.memory_allocator().id().map(|id| id.to_string()).unwrap_or_default();
+                    page.Evaluate(&format!("globalThis.RechromHost.ready({owner})"), "browser:host-ready")?;
+                }
+            }
             Command::BrowserHost(input) => {
                 if params.controls && params.document == crate::controller::TOOLBAR {
                     host_inputs.push(input);
@@ -1641,7 +1637,7 @@ pub(super) fn run(
         let mut visual_change = false;
         for _ in 0..count {
             let (revision, patch) = patches.pop_front().unwrap();
-            if apply_patch(&mut page, &mut controls, &window, params, &patch)? {
+            if apply_patch(&mut page, &mut controls, &window, params, &patch, &wake)? {
                 if let Some(revision) = revision {
                     if matches!(patch, Patch::SubtreeRetired) {
                         retire_revision = retire_revision.max(Some(revision));
@@ -1656,10 +1652,8 @@ pub(super) fn run(
         }
         // A host can post as soon as the window attaches, before the parser
         // reaches the controls script. Deliver in order without forcing paint.
-        if let Some(host) = &mut controls.browser_host {
-            for input in host_inputs.drain(..) {
-                host.dispatch(input);
-            }
+        if let Some(contents) = &controls.contents {
+            contents.dispatch_pending(&mut host_inputs);
         }
         let previous_ready_embedder_revision = ready_embedder_revision;
         while completed_patch_revisions.remove(&(ready_embedder_revision + 1)) {

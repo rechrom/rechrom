@@ -32,7 +32,7 @@ pub(crate) struct FrameDocument {
     /// an iframe's, attached to the Page's InteractionEngine.
     pub(crate) interaction: RefCell<Option<interaction::Interaction<'static>>>,
     /// Created only for Documents with embedder-supplied Rust scripts.
-    pub(super) native_scripts: std::cell::OnceCell<Rc<webapi::native::Scripts>>,
+    pub(super) native_scripts: RefCell<Option<Rc<webapi::native::Scripts>>>,
     /// Document::GetFormController: the Document's FormController, created
     /// with the frame's Interaction (LocalFrame::DidAttachDocument).
     pub(crate) form_controller:
@@ -167,6 +167,9 @@ impl FrameDocument {
         }
         self.CancelImageEvents();
         self.CancelStyleSheetEvents();
+        // Pending host functions and native listeners belong to the outgoing
+        // Document, even when its Window is reused or a layout lease survives.
+        self.native_scripts.take();
         // Document::Shutdown: frame_->GetEventHandlerRegistry()
         // .DocumentDetached(*this). The local root's registry drops this
         // Document's node targets; the Window's stay with the Window.

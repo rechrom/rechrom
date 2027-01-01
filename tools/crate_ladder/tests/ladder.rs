@@ -921,7 +921,7 @@ fn window_controls_use_page_input_and_queries() {
             .collect();
         for bypass in [
             ".Document(", ".GetDocument(", ".GetLayoutEngine(", ".LeaseLayoutDocument(",
-            ".ApplyDOMMutation(", ".SetEmbeddedSurface(", ".SetEmbeddedImage(",
+            ".RunNativeScript(", ".ApplyDOMMutation(", ".SetEmbeddedSurface(", ".SetEmbeddedImage(",
             ".SetTextControlSelection(", ".QueueFrameInput(", ".QueueCanonicalFrameInput(",
             ".QueueBrowserGesture(", ".BindExternalCompositorPresentationClock(",
         ] {

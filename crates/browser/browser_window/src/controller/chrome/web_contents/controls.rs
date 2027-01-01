@@ -6,7 +6,19 @@ use browser::native::Event;
 use std::{io, rc::Rc};
 use webapi_bindings::idl::{DOMString, IDLResult};
 
-pub(super) fn install(
+pub(super) fn bind(
+    contents: Rc<WebContentsElement>,
+) -> impl FnOnce(&browser::native::Window) -> io::Result<()> {
+    move |native| {
+        let mut host = super::browser_host::BrowserHost::new(contents.events.clone());
+        let mut panel = super::PanelEvents::default();
+        install(Window { native, browser_host: &mut host }, &contents, &mut panel)?;
+        contents.script.replace(Some(super::ControlsScript { host, panel }));
+        Ok(())
+    }
+}
+
+fn install(
     window: Window<'_>,
     contents: &Rc<WebContentsElement>,
     panel_events: &mut super::PanelEvents,

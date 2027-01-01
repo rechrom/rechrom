@@ -1795,8 +1795,11 @@ host. No GPU playback backend exists yet.
   loads without a Window script agent. HTML validity checks still use
   the standalone ECMAScript matcher. The browser Page binds its own
   precompiled Rust controls script by element ID through
-  `Page::RunNativeScript`. Use the WebAPI EventTarget table and typed
-  WebIDL implementation. Markup alone cannot invoke native code.
+  `page.Apply(PageHostInput::RegisterNativeScript("controls", install))`.
+  Register once for each trusted Document. The Document waits for the
+  matching inline script and starts each element at most once. Use the
+  WebAPI EventTarget table and typed WebIDL implementation. Markup alone
+  cannot invoke native code.
   Unused installers and their separate IDL tables and bootstrap sources
   can drop at link time.
   An area borrows and mutates its upstream engines (`dom`,

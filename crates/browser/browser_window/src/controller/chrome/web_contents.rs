@@ -1,15 +1,19 @@
 //! Private WebIDL surface of the browser Page. Only the active content
 //! element has a command target. The host supplies this capability to the controls script.
-use browser::page::PageHostInput;
 use crate::controller::{
     engine::Viewport,
     page_presentation::Document,
     page::{Event, Patch},
     views::Panel,
 };
-use browser::page::Page;
+use browser::page::{Page, PageHostInput};
 use interaction::input_events::Offset;
-use std::{cell::Cell, io, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    io,
+    rc::Rc,
+    sync::Arc,
+};
 use webapi_bindings::idl::{DOMString, IDLResult};
 
 mod controls;
@@ -64,7 +68,13 @@ impl PanelEvents {
     }
 }
 
+struct ControlsScript {
+    host: browser_host::BrowserHost,
+    panel: PanelEvents,
+}
+
 pub(crate) struct WebContentsElement {
+    script: RefCell<Option<ControlsScript>>,
     element: dom::Element,
     target: Cell<Target>,
     // The displayed producer can differ from the navigation target during paint holding.
@@ -117,21 +127,30 @@ impl WebContentsElement {
     pub fn install(
         page: &mut Page,
         element: dom::Element,
-        panel_events: &mut PanelEvents,
-        browser_host: &mut browser_host::BrowserHost,
         target: Target,
         events: Arc<dyn Fn(Document, Event) + Send + Sync>,
     ) -> io::Result<Rc<Self>> {
         let contents = Rc::new(Self {
+            script: RefCell::new(None),
             element,
             target: Cell::new(target),
             binding: Cell::new(None),
             events,
         });
-        page.RunNativeScript("controls", |native| {
-            controls::install(browser_host::Window { native, browser_host }, &contents, panel_events)
-        })?;
+        page.Apply(PageHostInput::RegisterNativeScript("controls", controls::bind(contents.clone())))?;
         Ok(contents)
+    }
+
+    pub fn panel_changed(&self, model: Arc<Panel>) -> Option<Vec<Patch>> {
+        self.script.borrow_mut().as_mut()?.panel.changed(model)
+    }
+
+    pub fn dispatch_pending(&self, messages: &mut Vec<browser_host::Input>) {
+        if let Some(script) = self.script.borrow_mut().as_mut() {
+            for message in messages.drain(..) {
+                script.host.dispatch(message);
+            }
+        }
     }
 
     pub fn update(
@@ -139,13 +158,18 @@ impl WebContentsElement {
         page: &mut Page,
         target: Target,
         binding: Option<(Document, viz::adapter::SurfaceId)>,
-    ) -> io::Result<()> {
+    ) -> io::Result<bool> {
+        // Keep the embedding revision pending until the script has bound
+        // its listeners. The parser can yield after the content element.
+        if self.script.borrow().is_none() {
+            return Ok(false);
+        }
         if self.binding.get() != binding {
             page.Apply(PageHostInput::EmbeddedSurface(self.element, binding.map(|(_, surface)| surface)))?;
             self.binding.set(binding);
         }
         self.target.set(target);
-        Ok(())
+        Ok(true)
     }
 
     fn send(&self, command: Command) -> IDLResult<()> {
