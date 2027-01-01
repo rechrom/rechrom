@@ -1420,6 +1420,7 @@ impl Context {
         assert!(!ctx.is_null(), "QuickJS context allocation");
         assert!(JS_InstallBrowserFunctionToString(ctx) > 0, "Function.prototype.toString");
         assert!(JS_InstallLegacyFunctionCaller(ctx) > 0, "Function.prototype.caller");
+        JS_EnableBrowserArraySort(ctx);
         // V8 CompilationCache::LookupRegExp / PutRegExp: repeated RegExp
         // construction from the same source and flags reuses its bytecode.
         JS_EnableRegExpCompileCache(ctx, true);

@@ -1,6 +1,13 @@
 // Official quickjs.c 13658, 13670, 56744, 57131..57200. MIT.
 // Shared conversion and TypedArray bounds helpers used by Array methods.
 use super::*;
+
+/// Enable observable Array sort comparisons and stores in a browser realm.
+/// Set once during context setup, before running author code.
+pub unsafe fn JS_EnableBrowserArraySort(ctx: *mut JSContext) {
+    (*ctx).browser_array_sort = true;
+}
+
 pub(crate) unsafe fn JS_ToLocaleStringFree(ctx: *mut JSContext, val: JSValue) -> JSValue {
     if JS_IsUndefined(val) != 0 || JS_IsNull(val) != 0 {
         JS_ToStringFree(ctx, val)

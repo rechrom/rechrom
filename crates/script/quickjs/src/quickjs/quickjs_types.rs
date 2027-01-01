@@ -171,6 +171,8 @@ pub struct JSContext {
     pub(crate) rt: *mut JSRuntime,
     pub(crate) link: list_head,
     pub(crate) binary_object_count: u16,
+    // The standalone engine keeps the upstream QuickJS sort shortcuts.
+    pub(crate) browser_array_sort: bool,
     pub(crate) binary_object_size: i32,
     pub(crate) array_shape: *mut JSShape,
     pub(crate) arguments_shape: *mut JSShape,

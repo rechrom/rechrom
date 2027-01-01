@@ -5352,7 +5352,13 @@ vm_block = 3; continue;
 }
 // C line 43151
 18 => {
-vm_block = if ((!((js_array_memcmp(((core::ptr::addr_of_mut!((*(ap)).val)) as *const c_void), ((core::ptr::addr_of_mut!((*(bp)).val)) as *const c_void), (size_of::<JSValue>() as usize))) != 0) as i32)) != 0 { 17 } else { 16 }; continue;
+// V8 96550751 third_party/v8/builtins/array-sort.tq:80-87,402-414.
+// SortCompareUserFn calls user code even for two references to one object.
+vm_block = if (*ctx).browser_array_sort || js_array_memcmp(
+    core::ptr::addr_of!((*ap).val).cast(),
+    core::ptr::addr_of!((*bp).val).cast(),
+    size_of::<JSValue>(),
+) != 0 { 16 } else { 17 }; continue;
 }
 // C line 43183
 19 => {
@@ -5577,7 +5583,10 @@ vm_block = if ((((JS_SetPropertyInt64(ctx, obj, ((n) as i64), (*(array).offset((
 }
 // C line 43249
 26 => {
-vm_block = if (((((((*(array).offset((n) as isize)).pos) as u64)) == (((n) as u64))) as i32)) != 0 { 22 } else { 25 }; continue;
+// V8 array-sort.tq:1486-1524,1570-1579, CopyWorkArrayToReceiver.
+// Comparisons may have changed the receiver. Even an unchanged position
+// must perform Set (including a setter or a failed read-only write).
+vm_block = if (*ctx).browser_array_sort || (*array.add(n)).pos != n as i64 { 25 } else { 22 }; continue;
 }
 // C line 43248
 27 => {
