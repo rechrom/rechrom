@@ -56,6 +56,17 @@ still bound which services can be installed.
   Navigation and child frames call `for_document` recursively on the
   selected instances. Each new document starts with a fresh sequence,
   time origin, paint batch, installation map and script queue.
+* The selected document clock supplies both CSS and script time. The
+  renderer task observer advances the task number before each command and
+  each selected Window task, including that task's microtask checkpoint.
+  Each clock can sample at most once per task outside a rendering update.
+  Pending animation frame callbacks keep all Page clocks locked until the
+  next update. See `animation_clock.cc:37-87`, `page_animator.cc:360-374`.
+* Before the clean-style check, `engine.UpdateAnimationTimingIfNeeded(...)`
+  samples changed document times. A script read of the clock alone does
+  not mark effects as sampled. On-demand sampling leaves event conditions,
+  pending starts, scroll snapshots and scheduled frame service untouched
+  (`document_animations.cc:209-222`, `animation.cc:3269-3295`).
 * Style sends the affected elements. The CSS base lends the same clock,
   script slot and paint batch to work in that update. Transitions keep
   their own records. The shared playback view mutates those records in

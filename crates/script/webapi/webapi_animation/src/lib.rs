@@ -33,6 +33,7 @@
 #![allow(non_snake_case)]
 
 mod idl;
+pub use animation::NotifyAnimationTaskStart;
 pub mod bindings;
 pub mod doors;
 pub mod effect_input;

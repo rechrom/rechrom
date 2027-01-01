@@ -77,6 +77,7 @@ impl RunningTransition {
         CSSAnimationPlayback {
             start_time: self.start_time,
             hold_time: self.hold_time,
+            finish_hold_time: self.object.finish_hold_time,
             paused: self.object.IsPaused(CSSPlayState::Running),
             cancelled: self.object.cancelled,
             effect_end: (self.timing.delay + self.timing.duration.max(0.0)).max(0.0),
@@ -233,9 +234,11 @@ pub trait ICSSTransitionEngine {
         timeline_time: Option<f64>,
         output: &mut AnimationOutput,
     );
+    fn HasTransitions(&self) -> bool;
     fn ResolvePendingStartTimes(&mut self, now: f64, script: &mut ScriptAnimationSlot);
     fn Sample(
         &mut self,
+        reason: TimingUpdateReason,
         now: f64,
         script: &mut ScriptAnimationSlot,
         timeline_time: Option<f64>,
@@ -466,6 +469,9 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
         trace.set("cancelled", cancelled_count as f64);
     }
 
+    fn HasTransitions(&self) -> bool {
+        !self.transitions.is_empty()
+    }
     /// PendingAnimations::Update (pending_animations.cc) for the transitions
     /// a style update between frames played: their start time is the
     /// timeline time `now` of the first frame that renders them.
@@ -587,6 +593,7 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
     /// animation frames.
     fn Sample(
         &mut self,
+        reason: TimingUpdateReason,
         now: f64,
         script: &mut ScriptAnimationSlot,
         timeline_time: Option<f64>,
@@ -598,9 +605,11 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
         let mut active = false;
         let mut samples = Vec::new();
         for ((node_id, property), running) in self.transitions.iter_mut() {
+            if reason == TimingUpdateReason::ForAnimationFrame {
+                running.object.UpdateFinishHold(running.Playback(), now);
+            }
             let local_time = running.LocalTime(now);
             let phase = running.Phase(local_time);
-            running.OnEventCondition(*node_id, property, phase, local_time, &mut output.events);
             let declarations = running
                 .SampleValue(property, local_time)
                 .map(|value| {
@@ -611,22 +620,25 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
                     }]
                 })
                 .unwrap_or_default();
-            // A transition script paused holds its value and needs no
-            // frames (DocumentTimeline::ScheduleNextService).
-            let playback = running.Playback();
-            if phase != Phase::After && !playback.paused {
-                active = true;
+            if reason == TimingUpdateReason::ForAnimationFrame {
+                running.OnEventCondition(*node_id, property, phase, local_time, &mut output.events);
+                // A transition script paused holds its value and needs no
+                // frames (DocumentTimeline::ScheduleNextService).
+                let playback = running.Playback();
+                if phase != Phase::After && !playback.paused {
+                    active = true;
+                }
+                // Animation::UpdateFinishedState for the CSSTransition
+                // (animation.cc:2029-2133): its finished promise and finish
+                // event.
+                running.object.UpdateFinishedState(
+                    script,
+                    running.effect_id,
+                    playback.Finished(now),
+                    Some(local_time * 1000.0),
+                    timeline_time,
+                );
             }
-            // Animation::UpdateFinishedState for the CSSTransition
-            // (animation.cc:2029-2133): its finished promise and finish
-            // event.
-            running.object.UpdateFinishedState(
-                script,
-                running.effect_id,
-                playback.Finished(now),
-                Some(local_time * 1000.0),
-                timeline_time,
-            );
             if declarations != running.last_sample {
                 running.last_sample = declarations.clone();
                 samples.push(AnimationStyleSample {

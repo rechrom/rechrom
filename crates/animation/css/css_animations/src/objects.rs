@@ -60,6 +60,7 @@ impl RetainedCSSAnimation {
         CSSAnimationPlayback {
             start_time: self.start_time,
             hold_time: self.hold_time,
+            finish_hold_time: self.object.finish_hold_time,
             paused: self.IsPaused(),
             cancelled: self.object.cancelled,
             effect_end: self.EffectEnd(),

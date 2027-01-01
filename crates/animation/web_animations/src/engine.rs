@@ -13,7 +13,7 @@ pub trait IWebAnimationEngine {
     fn Objects(&self) -> Option<&ScriptAnimations>;
     fn Run(&mut self, now: f64, operation: &mut dyn FnMut(&mut ScriptAnimations));
     fn UpdateAnimationTimingForAnimationFrame(&mut self, time: f64);
-    fn PostAnimate(&mut self, pending_raf: bool);
+    fn UpdateAnimationTimingOnDemand(&mut self, time: f64);
     fn UpdatePendingAnimations(&mut self);
     fn Notify(&mut self, notification: ScriptAnimationNotification);
     fn NeedsAnimationFrame(&self) -> bool;
@@ -45,7 +45,7 @@ impl IWebAnimationEngine for WebAnimationEngine {
     fn Run(&mut self, now: f64, operation: &mut dyn FnMut(&mut ScriptAnimations)) {
         let objects = self.objects();
         if now.is_finite() {
-            objects.UpdateDynamicTime(now);
+            objects.UpdateTime(now);
         }
         operation(objects);
     }
@@ -54,8 +54,12 @@ impl IWebAnimationEngine for WebAnimationEngine {
         objects.UpdateTime(time);
         objects.UpdateAnimationTimingForAnimationFrame();
     }
-    fn PostAnimate(&mut self, pending_raf: bool) {
-        self.objects().PostAnimate(pending_raf);
+    fn UpdateAnimationTimingOnDemand(&mut self, time: f64) {
+        // animation.cc:3269-3295. Sample without running finished-state
+        // processing or committing pending play/pause tasks.
+        let objects = self.objects();
+        objects.UpdateTime(time);
+        objects.Sample();
     }
     fn UpdatePendingAnimations(&mut self) {
         self.objects().UpdatePendingAnimations();

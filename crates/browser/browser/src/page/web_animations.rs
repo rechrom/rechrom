@@ -62,6 +62,9 @@ impl webapi::AnimationHost for FrameAnimationHost {
         let Some(page) = frame.Page() else {
             return;
         };
+        // A retained Animation.currentTime can be read without a prior
+        // getAnimations() or computed style flush in this task.
+        page.UpdateAnimationTimingIfNeeded(&frame, &doc);
         let output = {
             let mut animations = doc.engines.animation.borrow_mut();
             let output = animations.RunCSSAnimationObjects(operation);

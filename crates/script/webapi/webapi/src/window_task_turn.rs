@@ -443,6 +443,10 @@ impl WindowJavaScriptBindings {
                 selected = window.borrow_mut().scope.TakeIdleTask(true).map(Task::Idle);
             }
             if let Some(task) = selected {
+                // BlinkInitializer::EndOfTaskRunner::WillProcessTask
+                // (blink_initializer.cc:104-110). A single outer turn can
+                // run several tasks, each including its microtask checkpoint.
+                webapi_animation::NotifyAnimationTaskStart();
                 ran += 1;
                 // PerformanceMonitor::WillProcessTask's start time.
                 let long_task_started = Instant::now();

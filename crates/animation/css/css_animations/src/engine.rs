@@ -36,6 +36,11 @@ pub trait ICSSAnimationEngine {
         snapshots: Vec<Option<ScrollTimelineSnapshot>>,
     ) -> AnimationOutput;
     fn BeginFrame(&mut self, context: &mut CSSAnimationContext<'_>) -> AnimationOutput;
+    fn HasDocumentAnimations(&self) -> bool;
+    fn UpdateAnimationTimingOnDemand(
+        &mut self,
+        context: &mut CSSAnimationContext<'_>,
+    ) -> AnimationOutput;
     fn ApplyUpdate(
         &mut self,
         context: &mut CSSAnimationContext<'_>,
@@ -176,15 +181,41 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
             return AnimationOutput::default();
         }
         self.scroll_snapshots = snapshots;
-        self.SampleTimelines(context, SampleTimelines::Scroll)
+        self.SampleTimelines(
+            context,
+            SampleTimelines::Scroll,
+            TimingUpdateReason::ForAnimationFrame,
+        )
     }
 
     fn BeginFrame(&mut self, context: &mut CSSAnimationContext<'_>) -> AnimationOutput {
         self.ResolvePendingCSSAnimationStartTimes(context);
-        let mut output = self.SampleTimelines(context, SampleTimelines::Document);
+        let mut output = self.SampleTimelines(
+            context,
+            SampleTimelines::Document,
+            TimingUpdateReason::ForAnimationFrame,
+        );
         self.transitions
             .ResolvePendingStartTimes(context.timeline.Time().css_time, context.script);
-        output.Merge(self.SampleTransitions(context, AnimationOutput::default()));
+        output.Merge(self.SampleTransitions(
+            context,
+            TimingUpdateReason::ForAnimationFrame,
+            AnimationOutput::default(),
+        ));
+        output
+    }
+    fn HasDocumentAnimations(&self) -> bool {
+        !self.css_animations.is_empty() || self.transitions.HasTransitions()
+    }
+    fn UpdateAnimationTimingOnDemand(
+        &mut self,
+        context: &mut CSSAnimationContext<'_>,
+    ) -> AnimationOutput {
+        // Only the document clock advanced. Do not touch pending starts,
+        // the last scroll snapshot or the next frame's event conditions.
+        let reason = TimingUpdateReason::OnDemand;
+        let mut output = self.SampleTimelines(context, SampleTimelines::Document, reason);
+        output.Merge(self.SampleTransitions(context, reason, AnimationOutput::default()));
         output
     }
     fn RunCSSAnimationObjects(
@@ -195,7 +226,11 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
         let (changed, mut output) = self.RunObjects(context, operation);
         if changed {
             output.Merge(self.SampleCSSAnimations(context));
-            output.Merge(self.SampleTransitions(context, AnimationOutput::default()));
+            output.Merge(self.SampleTransitions(
+                context,
+                TimingUpdateReason::ForAnimationFrame,
+                AnimationOutput::default(),
+            ));
             output.effects.push(AnimationEffect::RequestBeginFrame);
         }
         output
@@ -249,7 +284,11 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
                 time.CSSTimelineTime(),
                 &mut transition_output,
             );
-            output.Merge(self.SampleTransitions(context, transition_output));
+            output.Merge(self.SampleTransitions(
+                context,
+                TimingUpdateReason::ForAnimationFrame,
+                transition_output,
+            ));
         }
         // A CSSAnimation / CSSTransition the update cancelled settles its
         // promises and dispatches its cancel event with the next frame's
@@ -371,10 +410,12 @@ impl CSSAnimationEngine {
     fn SampleTransitions(
         &mut self,
         context: &mut CSSAnimationContext<'_>,
+        reason: TimingUpdateReason,
         mut output: AnimationOutput,
     ) -> AnimationOutput {
         let time = context.timeline.Time();
         if self.transitions.Sample(
+            reason,
             time.css_time,
             context.script,
             time.CSSTimelineTime(),
@@ -541,6 +582,10 @@ impl CSSAnimationEngine {
                             current.compositor_generation.wrapping_add(1).max(1);
                     }
                     if current.definition.timeline != definition.timeline {
+                        // Animation::setTimeline (animation.cc:1194-1299).
+                        // Realigning a running or finished effect must not
+                        // retain the previous document clock's end hold.
+                        current.object.ResetFinishHold();
                         current.scroll = None;
                         current.hold_time = 0.0;
                         current.start_time = start_time;
@@ -710,18 +755,24 @@ impl CSSAnimationEngine {
     }
 
     fn SampleCSSAnimations(&mut self, context: &mut CSSAnimationContext<'_>) -> AnimationOutput {
-        self.SampleTimelines(context, SampleTimelines::All)
+        self.SampleTimelines(
+            context,
+            SampleTimelines::All,
+            TimingUpdateReason::ForAnimationFrame,
+        )
     }
 
     fn SampleTimelines(
         &mut self,
         context: &mut CSSAnimationContext<'_>,
         timelines: SampleTimelines,
+        reason: TimingUpdateReason,
     ) -> AnimationOutput {
         let time = context.timeline.Time();
         let mut output = AnimationOutput::default();
         let mut active = false;
         let mut time_to_next_effect: Option<f64> = None;
+        let for_frame = reason == TimingUpdateReason::ForAnimationFrame;
 
         let timeline_time = time.CSSTimelineTime();
         for effect in self.css_animations.values_mut() {
@@ -770,26 +821,10 @@ impl CSSAnimationEngine {
                 }
                 continue;
             }
+            if for_frame && document {
+                effect.object.UpdateFinishHold(effect.Playback(), time.css_time);
+            }
             let local_time = effect.LocalTime(time.css_time);
-            // The timeline update's event conditions
-            // (AnimationEffect::UpdateInheritedTime -> EventDelegate::
-            // OnEventCondition).
-            let (phase, iteration) =
-                AnimationPhaseAndIteration(effect.Timing(), local_time, effect.EndAligned());
-            OnAnimationEventCondition(effect, phase, iteration, local_time, &mut output.events);
-            // Animation::Update -> UpdateFinishedState for the
-            // CSSAnimation (animation.cc:2029-2133): its finished promise
-            // and finish event.
-            let finished = effect
-                .Playback()
-                .Finished(effect.TimelineTime(time.css_time));
-            effect.object.UpdateFinishedState(
-                context.script,
-                effect.effect_id,
-                finished,
-                Some(local_time * 1000.0),
-                timeline_time,
-            );
             // Blink core/animation at 6c1d401fcca5:
             // Animation::Update (animation.cc:3269-3295) advances inherited
             // time even for a composited effect. On a change, UpdateInheritedTime
@@ -798,21 +833,43 @@ impl CSSAnimationEngine {
             // affects when to service the next frame (animation.cc:3362-3385),
             // not the style sample for the current frame.
             let sample = SampleCSSAnimation(effect, local_time, &mut output.unsupported);
-            let has_main_thread_property = sample
-                .declarations
-                .iter()
-                .any(|declaration| !effect.compositor_driven.contains(&declaration.property));
-            active |= document && sample.active && !effect.IsPaused() && has_main_thread_property;
-            // DocumentTimeline::ScheduleNextService's per-animation
-            // Animation::TimeToEffectChange: an animation whose properties
-            // all run on the compositor still needs the main thread at its
-            // next phase or iteration change, to queue its events and drop
-            // its effect.
-            if let Some(time) =
-                TimeToEffectChange(effect, phase, local_time, !has_main_thread_property)
-            {
-                time_to_next_effect =
-                    Some(time_to_next_effect.map_or(time, |next: f64| next.min(time)));
+            if for_frame {
+                // The timeline update's event conditions
+                // (AnimationEffect::UpdateInheritedTime -> EventDelegate::
+                // OnEventCondition).
+                let (phase, iteration) =
+                    AnimationPhaseAndIteration(effect.Timing(), local_time, effect.EndAligned());
+                OnAnimationEventCondition(effect, phase, iteration, local_time, &mut output.events);
+                // Animation::Update -> UpdateFinishedState for the
+                // CSSAnimation (animation.cc:2029-2133): its finished promise
+                // and finish event.
+                let finished = effect
+                    .Playback()
+                    .Finished(effect.TimelineTime(time.css_time));
+                effect.object.UpdateFinishedState(
+                    context.script,
+                    effect.effect_id,
+                    finished,
+                    Some(local_time * 1000.0),
+                    timeline_time,
+                );
+                let has_main_thread_property = sample
+                    .declarations
+                    .iter()
+                    .any(|declaration| !effect.compositor_driven.contains(&declaration.property));
+                active |=
+                    document && sample.active && !effect.IsPaused() && has_main_thread_property;
+                // DocumentTimeline::ScheduleNextService's per-animation
+                // Animation::TimeToEffectChange: an animation whose properties
+                // all run on the compositor still needs the main thread at its
+                // next phase or iteration change, to queue its events and drop
+                // its effect.
+                if let Some(time) =
+                    TimeToEffectChange(effect, phase, local_time, !has_main_thread_property)
+                {
+                    time_to_next_effect =
+                        Some(time_to_next_effect.map_or(time, |next: f64| next.min(time)));
+                }
             }
             if sample.declarations != effect.last_sample {
                 effect.last_sample = sample.declarations.clone();
@@ -829,7 +886,7 @@ impl CSSAnimationEngine {
             }
         }
 
-        if timelines != SampleTimelines::Scroll {
+        if for_frame && timelines != SampleTimelines::Scroll {
             active |= context.timeline.ScheduleNextService(time_to_next_effect);
         }
         context.paint.RecordDocumentSamples(&mut output);

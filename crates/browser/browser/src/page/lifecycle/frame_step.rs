@@ -34,6 +34,10 @@ impl PageState {
     /// that consumed a provisional font metric runs again once FontCache
     /// answered (CSSFontSelector::FontsNeedUpdate).
     pub(super) fn ResolveFrameStyle(&self, frame: &LocalFrame, doc: &FrameDocument) {
+        // Document::NeedsStyleAndLayoutTreeUpdate / UpdateStyle
+        // (document.cc:2457,2782). Even a clean tree can have a compositor
+        // animation whose document-side value was sampled on an older frame.
+        self.UpdateAnimationTimingIfNeeded(frame, doc);
         loop {
             if !self.UpdateFrameStyleOnce(frame, doc) {
                 return;

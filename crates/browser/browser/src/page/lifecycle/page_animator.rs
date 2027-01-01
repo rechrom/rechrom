@@ -179,25 +179,29 @@ impl PageAnimator<'_> {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
-            if animation::CSS_ANIMATIONS_ENABLED {
-                let _trace = browser_tracing::span("lifecycle", "Page.AnimateBeginFrame");
-                self.state.ApplyFrameAnimationMutation(
-                    frame,
-                    &doc,
-                    animation::AnimationMutation::BeginFrame {
-                        source_id: args.source_id,
-                        begin_frame_sequence: args.sequence_number,
-                        frame_time: args.frame_time,
-                    },
-                );
-            }
-            if animation::WEB_ANIMATIONS_ENABLED && doc.engines.animation.borrow().HasScriptAnimations() {
-                // The frame's own Window clock maps the frame time to its
-                // DOMHighResTimeStamp.
-                let timeline_time = frame
-                    .window_performance_timing
-                    .borrow()
-                    .MonotonicTimeToDOMHighResTimeStamp(args.frame_time);
+            if animation::DOCUMENT_ANIMATIONS_ENABLED {
+                // PageAnimator::ServiceScriptedAnimations (page_animator.cc:90-99).
+                // A navigation can commit after this BeginFrame was issued.
+                // Clamp to the new document's zero and apply the Window's
+                // time resolution once, before either kind of animation runs.
+                let (origin, timeline_time) = {
+                    let clock = frame.window_performance_timing.borrow();
+                    let time = clock.MonotonicTimeToDOMHighResTimeStamp(args.frame_time);
+                    (clock.MonotonicOrigin(), time.max(0.0))
+                };
+                if animation::CSS_ANIMATIONS_ENABLED {
+                    let _trace = browser_tracing::span("lifecycle", "Page.AnimateBeginFrame");
+                    let frame_time = origin + std::time::Duration::from_secs_f64(timeline_time * 0.001);
+                    self.state.ApplyFrameAnimationMutation(
+                        frame,
+                        &doc,
+                        animation::AnimationMutation::BeginFrame {
+                            source_id: args.source_id,
+                            begin_frame_sequence: args.sequence_number,
+                            frame_time,
+                        },
+                    );
+                }
                 self.state.ApplyFrameAnimationMutation(
                     frame,
                     &doc,
@@ -234,41 +238,33 @@ impl PageAnimator<'_> {
                 window.ServiceScriptedAnimations(args.frame_time);
             }
         }
-        if animation::WEB_ANIMATIONS_ENABLED {
+        if animation::DOCUMENT_ANIMATIONS_ENABLED {
             self.PostAnimate(frames);
         }
     }
 
     fn PostAnimate(&self, frames: &[Rc<LocalFrame>]) {
+        // PageAnimator::PostAnimate (page_animator.cc:334-374) keeps all
+        // document clocks locked if any controller has a pending callback.
+        let pending_raf = frames.iter().any(|frame| {
+            frame.DomWindow().is_some_and(|window| window.HasPendingAnimationFrames())
+        });
         for frame in frames {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
-            if !doc.engines.animation.borrow().HasScriptAnimations() {
-                continue;
-            }
-            // PendingAnimations::Update (pending_animations.cc:62-200):
-            // the script animations' pending play / pause tasks commit
-            // at this frame's timeline time; their ready promises settle
-            // in a posted task. PageAnimator::PostAnimate then unlocks
-            // the animation clock when no requestAnimationFrame waits.
-            let _trace = browser_tracing::span("lifecycle", "Page.UpdatePendingAnimations");
-            self.state.ApplyFrameAnimationMutation(
-                frame,
-                &doc,
-                animation::AnimationMutation::UpdatePendingAnimations,
-            );
-            let notified = doc
-                .engines.animation
-                .borrow()
-                .ScriptAnimations()
-                .HasNotifications();
-            let window = frame.DomWindow();
-            let pending_raf = window
-                .as_ref()
-                .is_some_and(|window| window.HasPendingAnimationFrames());
-            if let (Some(window), true) = (&window, notified) {
-                window.PostAnimationNotifications();
+            if doc.engines.animation.borrow().HasScriptAnimations() {
+                // PendingAnimations::Update (pending_animations.cc:62-200).
+                let _trace = browser_tracing::span("lifecycle", "Page.UpdatePendingAnimations");
+                self.state.ApplyFrameAnimationMutation(
+                    frame,
+                    &doc,
+                    animation::AnimationMutation::UpdatePendingAnimations,
+                );
+                let notified = doc.engines.animation.borrow().ScriptAnimations().HasNotifications();
+                if let (Some(window), true) = (frame.DomWindow(), notified) {
+                    window.PostAnimationNotifications();
+                }
             }
             self.state.ApplyFrameAnimationMutation(
                 frame,

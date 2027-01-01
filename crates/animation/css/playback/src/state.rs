@@ -20,6 +20,10 @@ pub struct CSSAnimationObjectState {
     /// Animation::ready_promise_ / finished_promise_.
     ready: PromiseSlot,
     finished: PromiseSlot,
+    /// Animation::hold_time_ at the end of continuous playback. Pending
+    /// play and pause have their own hold value in CSSPlaybackMut.
+    pub finish_hold_time: Option<f64>,
+    previous_current_time: Option<f64>,
     /// Animation::committed_finish_notification_.
     committed_finish_notification: bool,
     /// CSSAnimation::ignore_css_play_state_ (css_animation.cc:45-57) with
@@ -155,12 +159,40 @@ impl CSSAnimationObjectState {
             }
         }
         self.committed_finish_notification = false;
+        self.ResetFinishHold();
         script.Notify(ScriptAnimationNotification::QueueEvent {
             animation: id,
             kind: AnimationEventKind::Cancel,
             current_time: None,
             timeline_time,
         });
+    }
+
+    /// Drop the old continuous playback time on cancel, replay or a
+    /// timeline change. The new timeline computes its own aligned start.
+    pub fn ResetFinishHold(&mut self) {
+        self.finish_hold_time = None;
+        self.previous_current_time = None;
+    }
+
+    /// Animation::UpdateFinishedState (animation.cc:2029-2105), continuous
+    /// forward playback. CalculateCurrentTime ignores an existing hold,
+    /// while CurrentTimeInternal used by the effect and script observes it.
+    pub fn UpdateFinishHold(&mut self, playback: CSSAnimationPlayback, now: f64) {
+        let Some(start) = playback
+            .start_time
+            .filter(|_| !playback.paused && !playback.cancelled)
+        else {
+            return;
+        };
+        let current = now - start;
+        self.finish_hold_time =
+            (current >= playback.effect_end - TIME_TOLERANCE_SECONDS).then(|| {
+                self.previous_current_time
+                    .unwrap_or(playback.effect_end)
+                    .max(playback.effect_end)
+            });
+        self.previous_current_time = Some(self.finish_hold_time.unwrap_or(current));
     }
 
     /// Animation::UpdateFinishedState's notification half
@@ -206,6 +238,7 @@ impl CSSAnimationObjectState {
 pub struct CSSAnimationPlayback {
     pub start_time: Option<f64>,
     pub hold_time: f64,
+    pub finish_hold_time: Option<f64>,
     pub paused: bool,
     pub cancelled: bool,
     /// AnimationEffect's end time: delay plus active duration, at least 0.
@@ -214,11 +247,11 @@ pub struct CSSAnimationPlayback {
 
 impl CSSAnimationPlayback {
     /// Animation::CurrentTimeInternal (animation.cc:696-698): the hold time
-    /// while the play is pending or paused, else the timeline time since
+    /// while pending, paused or finished, else the timeline time since
     /// the start time.
     pub fn LocalTime(&self, now: f64) -> f64 {
         match self.start_time {
-            Some(start) if !self.paused => now - start,
+            Some(start) if !self.paused => self.finish_hold_time.unwrap_or(now - start),
             _ => self.hold_time,
         }
     }
@@ -272,6 +305,7 @@ impl CSSPlaybackMut<'_> {
         CSSAnimationPlayback {
             start_time: *self.start_time,
             hold_time: *self.hold_time,
+            finish_hold_time: self.object.finish_hold_time,
             paused: self.object.IsPaused(self.css_play_state),
             cancelled: self.object.cancelled,
             effect_end: self.effect_end,
@@ -331,6 +365,7 @@ impl CSSPlaybackMut<'_> {
         *self.start_time = None;
         self.object.cancelled = false;
         self.object.committed_finish_notification = false;
+        self.object.ResetFinishHold();
         if !view.Pending() {
             self.object.ResetPromise(AnimationPromiseKind::Ready);
         }
@@ -353,6 +388,8 @@ impl CSSPlaybackMut<'_> {
         let view = self.View();
         self.object.cancelled = false;
         *self.hold_time = self.effect_end;
+        self.object.finish_hold_time = Some(self.effect_end);
+        self.object.previous_current_time = Some(self.effect_end);
         if view.paused {
             *self.start_time = None;
         } else {

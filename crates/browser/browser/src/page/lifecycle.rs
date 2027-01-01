@@ -1011,6 +1011,16 @@ impl PageState {
         self.FrameTree().CollectPaintFrames()
     }
 
+    pub(super) fn UpdateAnimationTimingIfNeeded(&self, frame: &LocalFrame, doc: &FrameDocument) {
+        if !animation::DOCUMENT_ANIMATIONS_ENABLED {
+            return;
+        }
+        let output = doc.engines.animation.borrow_mut().UpdateAnimationTimingIfNeeded(
+            &|| frame.window_performance_timing.borrow().Now(),
+        );
+        self.ApplyFrameAnimationOutput(frame, doc, output);
+    }
+
     /// DocumentAnimations' `mutation` on `frame`'s Document `doc`.
     pub(super) fn ApplyFrameAnimationMutation(
         &self,

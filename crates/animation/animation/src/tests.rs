@@ -177,20 +177,8 @@ fn compositor_resolves_percentage_pivot_and_rebinds_on_resize() {
     assert!(!engine.HasCompositorAnimation(binding.node_id, binding.property));
 }
 
-#[test]
-fn composited_opacity_updates_document_samples_without_requesting_every_frame() {
-    use compositor_animations::{CompositorAnimationBinding, CompositorTargetProperty};
-    use scroll_animation::TimeTicks;
-    use std::time::Duration;
-
-    let mut engine = AnimationEngine::default();
-    let start = Instant::now();
-    let frame = |ms| AnimationMutation::BeginFrame {
-        source_id: 1,
-        begin_frame_sequence: ms,
-        frame_time: start + Duration::from_millis(ms),
-    };
-    let fade = CSSAnimationDefinition {
+fn fade_definition() -> CSSAnimationDefinition {
+    CSSAnimationDefinition {
         key: CSSAnimationKey {
             node_id: 7,
             list_index: 0,
@@ -217,8 +205,113 @@ fn composited_opacity_updates_document_samples_without_requesting_every_frame() 
                 }],
             })
             .collect(),
+    }
+}
+
+fn finish_rendering(engine: &mut AnimationEngine, time: f64, pending_raf: bool) {
+    engine
+        .ApplyMutation(AnimationMutation::UpdateAnimationTimingForAnimationFrame {
+            timeline_time: time,
+        })
+        .unwrap();
+    engine
+        .ApplyMutation(AnimationMutation::PostAnimate {
+            next_frame_has_pending_raf: pending_raf,
+        })
+        .unwrap();
+    engine
+        .ApplyMutation(AnimationMutation::RenderingUpdateFinished)
+        .unwrap();
+}
+
+#[test]
+fn style_read_samples_the_task_time_without_advancing_frame_events() {
+    use std::time::Duration;
+    let mut engine = AnimationEngine::default();
+    let start = Instant::now();
+    let frame = |ms| AnimationMutation::BeginFrame {
+        source_id: 1,
+        begin_frame_sequence: ms,
+        frame_time: start + Duration::from_millis(ms),
     };
-    install_effects(&mut engine, vec![fade]);
+    install_effects(&mut engine, vec![fade_definition()]);
+    engine.ApplyMutation(frame(0)).unwrap();
+    finish_rendering(&mut engine, 100., true);
+    NotifyAnimationTaskStart();
+    // An outstanding frame callback keeps the clock locked between tasks.
+    assert!(engine
+        .UpdateAnimationTimingIfNeeded(&|| panic!("pending rAF"))
+        .document
+        .is_empty());
+    engine.ApplyMutation(frame(100)).unwrap();
+    finish_rendering(&mut engine, 200., false);
+    let deadline = engine.NextServiceDeadline();
+
+    NotifyAnimationTaskStart();
+    // A document.timeline.currentTime read samples the clock, not the effect.
+    let mut observed = None;
+    engine.RunScriptAnimations(453., &mut |script| observed = script.TimelineCurrentTime(0));
+    if WEB_ANIMATIONS_ENABLED {
+        assert_eq!(observed, Some(449.99));
+    }
+    let output = engine.UpdateAnimationTimingIfNeeded(&|| 453.);
+    assert!(output.effects.is_empty() && output.events.is_empty());
+    let [DocumentMutation::ApplyStyleBatch(samples)] = output.document.as_slice() else {
+        panic!("missing on-demand fade")
+    };
+    let value = samples[0].declarations[0].value.parse::<f64>().unwrap();
+    assert!((value - 0.34999).abs() < 0.000001);
+    assert!(engine
+        .UpdateAnimationTimingIfNeeded(&|| panic!("same task"))
+        .document
+        .is_empty());
+    engine.RunScriptAnimations(789., &mut |script| {
+        assert_eq!(script.TimelineCurrentTime(0), observed);
+    });
+    // Servicing a delayed BeginFrame cannot rewind a predicted clock.
+    assert!(engine
+        .ApplyMutation(frame(300))
+        .unwrap()
+        .document
+        .is_empty());
+    finish_rendering(&mut engine, 400., false);
+    assert_eq!(engine.NextServiceDeadline(), deadline);
+
+    NotifyAnimationTaskStart();
+    let output = engine.UpdateAnimationTimingIfNeeded(&|| 1230.);
+    assert!(!output.document.is_empty());
+    assert!(output.events.is_empty() && output.effects.is_empty());
+    assert_eq!(engine.NextServiceDeadline(), deadline);
+    let end = engine.ApplyMutation(frame(1200)).unwrap();
+    assert_eq!(
+        end.events
+            .iter()
+            .filter(|e| e.event_type == "animationend")
+            .count(),
+        1
+    );
+    assert!(engine.ApplyMutation(frame(1300)).unwrap().events.is_empty());
+    engine.RunCSSAnimationObjects(&mut |objects| {
+        let id = objects.Objects()[0].id;
+        assert_eq!(objects.CurrentTime(id), Some(1000.));
+        assert_eq!(objects.StartTime(id), Some(100.));
+    });
+}
+
+#[test]
+fn composited_opacity_updates_document_samples_without_requesting_every_frame() {
+    use compositor_animations::{CompositorAnimationBinding, CompositorTargetProperty};
+    use scroll_animation::TimeTicks;
+    use std::time::Duration;
+
+    let mut engine = AnimationEngine::default();
+    let start = Instant::now();
+    let frame = |ms| AnimationMutation::BeginFrame {
+        source_id: 1,
+        begin_frame_sequence: ms,
+        frame_time: start + Duration::from_millis(ms),
+    };
+    install_effects(&mut engine, vec![fade_definition()]);
     engine.ApplyMutation(frame(0)).unwrap();
     let binding = CompositorAnimationBinding {
         node_id: 7,
@@ -283,6 +376,15 @@ fn transition_playback_and_window_observe_the_same_document() {
         ))
         .unwrap();
     let first = engine.ImageSample();
+    finish_rendering(&mut engine, 0., false);
+    NotifyAnimationTaskStart();
+    let sample = engine.UpdateAnimationTimingIfNeeded(&|| 251.);
+    assert!(sample.events.is_empty() && sample.effects.is_empty());
+    assert!(!engine.MatchesImageSample(&first));
+    engine.RunCSSAnimationObjects(&mut |objects| {
+        let id = objects.Objects()[0].id;
+        assert!((objects.CurrentTime(id).unwrap() - 249.99).abs() < 1e-9);
+    });
     engine.ApplyMutation(frame(500)).unwrap();
     assert!(!engine.MatchesImageSample(&first));
     let mut id = None;
