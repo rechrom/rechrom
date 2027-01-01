@@ -350,19 +350,30 @@ impl FontEngine {
         let SystemFontAnswer::Faces(candidates) = &response.answer else {
             return None;
         };
-        candidates.iter().find_map(|candidate| {
-            self.answers
-                .iter()
-                .find_map(|answer| match (&answer.request.query, &answer.answer) {
-                    (SystemFontQuery::OpenFace { id }, SystemFontAnswer::Face(face))
-                        if id == &candidate.id =>
-                    {
-                        Some(face.clone())
-                    }
-                    _ => None,
-                })
+        candidates.iter().find_map(|candidate| self.OpenedFace(&candidate.id).cloned())
+    }
+
+    fn OpenedFace(&self, requested: &SystemFontFaceId) -> Option<&FontFace> {
+        self.answers.iter().find_map(|answer| {
+            match (&answer.request.query, &answer.answer) {
+                (SystemFontQuery::OpenFace { id }, SystemFontAnswer::Face(face))
+                    if id == requested => Some(face),
+                _ => None,
+            }
         })
     }
+
+    /// A CSS alias and a contextual fallback can share an open typeface
+    /// while contributing distinct families and roles to FontFallbackList.
+    fn ResolvedDescriptor(&self, descriptor: &SystemFontFace) -> Option<FontFace> {
+        let opened = self.OpenedFace(&descriptor.id)?;
+        let mut face = descriptor.face.clone();
+        face.bytes = opened.bytes.clone();
+        face.face_index = opened.face_index;
+        face.variations = opened.variations.clone();
+        Some(face)
+    }
+
     pub(crate) fn ContextVersion(&self) -> FontContextVersion {
         self.context_version
     }
@@ -494,7 +505,21 @@ impl FontEngine {
                 }
                 let fallback_ranks_only =
                     matches!(&response.request.query, SystemFontQuery::Fallback { .. });
-                let catalog_changed = matches!(&response.answer, SystemFontAnswer::Face(_));
+                // The bytes may already be resident under a different CSS
+                // name. OpenCandidates will then skip OpenFace, so this is
+                // the only opportunity to publish the new descriptor.
+                let catalog_changed = match &response.answer {
+                    SystemFontAnswer::Face(_) => true,
+                    SystemFontAnswer::Faces(descriptors) => {
+                        self.resolved_faces.as_ref().is_some_and(|catalog| {
+                            descriptors.iter().any(|descriptor| {
+                                self.ResolvedDescriptor(descriptor)
+                                    .is_some_and(|face| !catalog.contains(&face))
+                            })
+                        })
+                    }
+                    _ => false,
+                };
                 if let (
                     Some(collector),
                     SystemFontQuery::OpenFace { id },
@@ -520,10 +545,9 @@ impl FontEngine {
                 self.pending.remove(index);
                 self.answers.push(response);
                 // ResolvedFontSource reads contextual fallback ranks from the
-                // shared collector at shaping time. Reusing a face that is
-                // already open therefore invalidates text shaping, but does
-                // not rebuild every element's primary Font binding. Family
-                // matches and newly opened faces still rebuild that binding.
+                // shared collector at shaping time. A rank change for an
+                // existing descriptor only invalidates shaping. A new role
+                // or family requires a new binding even for an open face.
                 if !fallback_ranks_only || catalog_changed {
                     self.resolver = None;
                 } else {
@@ -766,23 +790,10 @@ impl FontEngine {
                     collector.RegisterMatches(&response.request.query, descriptors);
                 }
                 for descriptor in descriptors {
-                    if let Some(opened) = self.answers.iter().find_map(|answer| {
-                        match (&answer.request.query, &answer.answer) {
-                            (SystemFontQuery::OpenFace { id }, SystemFontAnswer::Face(face))
-                                if *id == descriptor.id =>
-                            {
-                                Some(face)
-                            }
-                            _ => None,
-                        }
-                    }) {
+                    if let Some(face) = self.ResolvedDescriptor(descriptor) {
                         if let Some(collector) = &self.queries {
-                            collector.RegisterFace(opened, descriptor.id.clone());
+                            collector.RegisterFace(&face, descriptor.id.clone());
                         }
-                        let mut face = descriptor.face.clone();
-                        face.bytes = opened.bytes.clone();
-                        face.face_index = opened.face_index;
-                        face.variations = opened.variations.clone();
                         if !faces.contains(&face) {
                             faces.push(face);
                         }
@@ -1582,6 +1593,46 @@ mod tests {
         assert_eq!(resolved[0].family, "sans-serif");
         assert_eq!(replacement.FaceId(&resolved[0]), Some(id));
         assert_eq!(replacement.MatchRank(&query, &resolved[0]), Some(0));
+    }
+
+    #[test]
+    fn an_open_generic_can_become_a_contextual_fallback_without_reopening() {
+        let mut engine = FontEngine::new(FontContextVersion(0), Default::default());
+        let generic = SystemFontQuery::MatchGeneric {
+            generic: "system-ui".into(),
+            weight: 400.,
+            italic: false,
+            locale: "en".into(),
+        };
+        let mut alias = face();
+        alias.family = "system-ui".into();
+        let request = engine.PrepareSystemQuery(generic.clone()).system_queries.remove(0);
+        reply(&mut engine, request, SystemFontAnswer::Faces(vec![descriptor("shared", &alias)]));
+        let open = engine.PrepareSystemQuery(generic).system_queries.remove(0);
+        reply(&mut engine, open, SystemFontAnswer::Face(face()));
+        let initial = engine.ResolvedFaces();
+        let mut fallback = face();
+        fallback.fallback_role = crate::FontFallbackRole::kText;
+        for ch in ['A', 'B'] {
+            let query = SystemFontQuery::Fallback {
+                text: vec![ch as u16],
+                weight: 400.,
+                italic: false,
+                locale: "hi".into(),
+                presentation: FontPresentation::Text,
+                base_face: None,
+            };
+            let before = engine.ResolvedFaces();
+            let request = engine.PrepareSystemQuery(query.clone()).system_queries.remove(0);
+            reply(&mut engine, request, SystemFontAnswer::Faces(vec![descriptor("shared", &fallback)]));
+            assert!(engine.PrepareSystemQuery(query).system_queries.is_empty());
+            let after = engine.ResolvedFaces();
+            assert_eq!(before.ptr_eq(&after), ch == 'B', "only a new descriptor changes the catalog");
+            assert_eq!(after.len(), 2);
+            assert_eq!(after[1].fallback_role, crate::FontFallbackRole::kText);
+            assert!(crate::SharedFontBytes::ptr_eq(&after[0].bytes, &after[1].bytes));
+        }
+        assert_eq!(initial.len(), 1, "existing fragments retain their catalog");
     }
 
     #[test]

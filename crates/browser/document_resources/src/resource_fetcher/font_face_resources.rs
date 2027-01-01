@@ -681,6 +681,9 @@ impl DocumentResourceFetcher {
                     bytes,
                     font_feature_settings: face.metadata.font_feature_settings.clone(),
                     unicode_ranges: face.metadata.unicode_ranges.clone(),
+                    // A local source belongs to this CSS family only, even
+                    // when its platform face is eligible for general fallback.
+                    fallback_role: font_engine::description::FontFallbackRole::kFamilyOnly,
                     // local() keeps the provider's exact TTC index,
                     // variation coordinates and opened immutable bytes.
                     ..face.local_face.clone().unwrap_or_default()

@@ -6084,6 +6084,7 @@ version = "0.0.1"
 dependencies = [
  "font_engine",
  "platform",
+ "text_break",
  "x11rb",
 ]
 

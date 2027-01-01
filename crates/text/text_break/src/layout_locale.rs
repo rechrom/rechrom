@@ -1,7 +1,7 @@
 // C++: third_party/blink/renderer/platform/text/layout_locale.h/.cc
 // Partial mapping. The supplied source omits definitions for CaseMapLocale,
 // LocaleWithBreakKeyword, SetHyphenationForTesting, and
-// AcceptLanguagesChanged. The ICU UScriptCode type is also not connected.
+// AcceptLanguagesChanged.
 mod quotes;
 
 use std::ffi::{c_char, CString};
@@ -10,9 +10,9 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use foundation::{g_null_atom, AtomicString};
 
-
 use super::hyphenation::Hyphenation;
 use super::hyphenation_services::CurrentHyphenationResolver;
+use super::locale_to_script_mapping::{LocaleToScriptCodeForFontSelection, Script};
 
 // cpp: third_party/blink/renderer/platform/text/layout_locale.h:26-26
 #[repr(u8)]
@@ -25,16 +25,17 @@ pub enum LineBreakStrictness {
     kLoose,
 }
 
-// Raw values from icu/unicode/uscript.h. A typed UScriptCode connection
-// remains pending; the values are retained here only for source behavior.
-const USCRIPT_COMMON: i32 = 0;
-const USCRIPT_ARABIC: i32 = 2;
-const USCRIPT_HANGUL: i32 = 18;
-const USCRIPT_HEBREW: i32 = 19;
-const USCRIPT_LATIN: i32 = 25;
-const USCRIPT_KATAKANA_OR_HIRAGANA: i32 = 54;
-const USCRIPT_SIMPLIFIED_HAN: i32 = 73;
-const USCRIPT_TRADITIONAL_HAN: i32 = 74;
+// LayoutLocale and FontDescription still expose ICU4C script codes.
+#[allow(deprecated, reason = "ICU4X 2.3 has no replacement for the ICU4C conversion")]
+const fn UScriptCode(script: Script) -> i32 {
+    script.to_icu4c_value() as i32
+}
+
+const USCRIPT_COMMON: i32 = UScriptCode(Script::Common);
+const USCRIPT_HANGUL: i32 = UScriptCode(Script::Hangul);
+const USCRIPT_KATAKANA_OR_HIRAGANA: i32 = UScriptCode(Script::KatakanaOrHiragana);
+const USCRIPT_SIMPLIFIED_HAN: i32 = UScriptCode(Script::SimplifiedHan);
+const USCRIPT_TRADITIONAL_HAN: i32 = UScriptCode(Script::TraditionalHan);
 
 // cpp: third_party/blink/renderer/platform/text/layout_locale.cc:19-24
 fn LowerAscii(value: String) -> String {
@@ -45,34 +46,6 @@ fn LowerAscii(value: String) -> String {
 fn Language(locale: &str) -> String {
     let separator = locale.find(['-', '_']).unwrap_or(locale.len());
     LowerAscii(locale[..separator].to_owned())
-}
-
-// cpp: third_party/blink/renderer/platform/text/layout_locale.cc:31-49
-fn ScriptForLocale(locale: &str) -> i32 {
-    let lower = LowerAscii(locale.to_owned());
-    if lower.contains("hant") {
-        return USCRIPT_TRADITIONAL_HAN;
-    }
-    if lower.contains("hans") {
-        return USCRIPT_SIMPLIFIED_HAN;
-    }
-    let language = Language(&lower);
-    if language == "ja" {
-        return USCRIPT_KATAKANA_OR_HIRAGANA;
-    }
-    if language == "ko" {
-        return USCRIPT_HANGUL;
-    }
-    if language == "zh" || language == "cmn" || language == "yue" {
-        return USCRIPT_SIMPLIFIED_HAN;
-    }
-    if language == "ar" {
-        return USCRIPT_ARABIC;
-    }
-    if language == "he" || language == "iw" {
-        return USCRIPT_HEBREW;
-    }
-    USCRIPT_LATIN
 }
 
 // cpp: third_party/blink/renderer/platform/text/layout_locale.cc:51-60
@@ -104,7 +77,7 @@ impl LayoutLocale {
             quote_delimiters_: OnceLock::new(),
             string_for_sk_font_mgr_: OnceLock::new(),
             harfbuzz_language_: harfbuzz_language,
-            script_: ScriptForLocale(&ascii),
+            script_: UScriptCode(LocaleToScriptCodeForFontSelection(&ascii)),
             script_for_han_: AtomicI32::new(USCRIPT_COMMON),
             has_script_for_han_: AtomicBool::new(false),
             is_macrolanguage_chinese_computed_: AtomicBool::new(false),

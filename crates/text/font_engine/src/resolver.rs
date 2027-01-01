@@ -202,11 +202,10 @@ impl<'a> FontRequest<'a> {
     }
 }
 
-/// The user's preferred standard font (`-webkit-standard`, Settings'
-/// standard font family). Style expresses the standard setting as the
-/// generic serif family (style_builder.rs SetInitialStandardFontFamily), and
-/// the font host resolves it to the platform default.
-pub(crate) const STANDARD_FONT_FAMILY: &str = "serif";
+/// FontFallbackList::GetFontData appends the user's standard family after
+/// the CSS list. Keep this internal generic separate from an explicit serif
+/// request: the configured script preferences can differ.
+pub(crate) const STANDARD_FONT_FAMILY: &str = "-webkit-standard";
 
 // CSS family matching uses Unicode default case folding, like the Style-owned
 // feature-values registry. Keep the common ASCII comparison allocation-free.
@@ -1311,42 +1310,50 @@ fn OrderFontFaces(
         if indices.is_empty() {
             return;
         }
-        let query = FamilyQuery(family, request, locale);
-        let host_rank = |face: &InputFontFace| {
-            let Some(queries) = queries else {
-                return (0, 0);
-            };
-            if queries.FaceId(&face.source).is_none() {
-                // Caller/CSS-owned faces retain precedence over platform aliases.
-                (0, 0)
-            } else if let Some(rank) = queries.MatchRank(&query, &face.source) {
-                (1, rank)
-            } else {
-                (2, 0)
+        let query = if requested_family.is_none() && family == STANDARD_FONT_FAMILY {
+            SystemFontQuery::MatchGeneric {
+                generic: family.to_owned(),
+                weight: request.weight,
+                italic: request.italic,
+                locale: locale.to_owned(),
             }
+        } else {
+            FamilyQuery(family, request, locale)
         };
-        loop {
-            let mut best: Option<usize> = None;
-            for &index in indices {
-                if !selected[index] {
-                    let face = &faces[index];
-                    if best.is_none_or(|previous| {
-                        let previous_face = &faces[previous];
-                        host_rank(face)
-                            .cmp(&host_rank(previous_face))
-                            .then_with(|| matcher.map_or(std::cmp::Ordering::Equal, |matcher| {
-                                matcher.Compare(request, &face.source, &previous_face.source)
-                            }))
-                            .is_lt()
-                    }) {
-                        best = Some(index);
+        // FontFallbackList advances to the next CSS family after the
+        // selected platform face. Other locales and styles can share this
+        // alias in the catalog, but are not extra faces of this CSS family.
+        // Retain caller-owned unicode-range segments and provisional matches
+        // until the host has answered this exact query.
+        let mut candidates = Vec::with_capacity(indices.len());
+        for &index in indices {
+            if selected[index] {
+                continue;
+            }
+            let face = &faces[index].source;
+            let rank = match queries {
+                Some(queries) if queries.FaceId(face).is_some() => {
+                    match queries.MatchRank(&query, face) {
+                        Some(rank) => (1, rank),
+                        None => (2, 0),
                     }
                 }
-            }
-            let Some(best) = best else { break };
-            selected[best] = true;
+                _ => (0, 0),
+            };
+            candidates.push((index, rank));
+        }
+        if candidates.iter().any(|(_, rank)| rank.0 == 1) {
+            candidates.retain(|(_, rank)| rank.0 != 2);
+        }
+        candidates.sort_by(|&(left, a), &(right, b)| {
+            a.cmp(&b).then_with(|| matcher.map_or(std::cmp::Ordering::Equal, |matcher| {
+                matcher.Compare(request, &faces[left].source, &faces[right].source)
+            }))
+        });
+        for (index, _) in candidates {
+            selected[index] = true;
             order.push(FontFaceSelection {
-                face_index: best,
+                face_index: index,
                 requested_family: requested_family.map(|name| AtomicString::FromUtf8(name.as_bytes())),
             });
         }
@@ -1359,7 +1366,13 @@ fn OrderFontFaces(
     // (-webkit-standard) is the next font of the group: the primary font when
     // no listed family matched, and the first fallback otherwise.
     if !request.families.is_empty() {
-        append_best_face(STANDARD_FONT_FAMILY, None, &mut order, &mut selected);
+        let standard = if queries.is_none() && catalog.segmented_faces.Find(STANDARD_FONT_FAMILY).is_empty() {
+            // Static catalogs receive Style's initial serif directly.
+            "serif"
+        } else {
+            STANDARD_FONT_FAMILY
+        };
+        append_best_face(standard, None, &mut order, &mut selected);
     }
     if request.families.is_empty() && !faces[0].family.is_empty() {
         append_best_face(&faces[0].family, None, &mut order, &mut selected);
@@ -2327,12 +2340,10 @@ mod tests {
         for (locale, index) in [("ja", 1), ("en", 0)] {
             let mut request = request(&families);
             request.language = locale;
-            let primary = resolver.Resolve(&request).PrimaryFont();
-            assert_eq!(
-                resolver.FaceIndex(primary),
-                index,
-                "the exact locale.s platform answer wins"
-            );
+            let font = resolver.Resolve(&request);
+            assert_eq!(font.FontGroupLength(), 1, "another locale is not a fallback");
+            let primary = font.PrimaryFont();
+            assert_eq!(resolver.FaceIndex(primary), index, "the exact locale wins");
         }
         let css = face("sans-serif", 'C' as u32, FontFallbackRole::kFamilyOnly);
         let mut resolver = FontResolver::new(&[en, ja, css], None);

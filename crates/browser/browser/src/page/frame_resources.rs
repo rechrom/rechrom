@@ -95,6 +95,35 @@ impl FrameDocument {
             *self.resources.borrow_mut() = Some(resources);
             return;
         };
+        // LocalFontFaceSource (core/css/local_font_face_source.cc:43-109).
+        // Resolve local() only when the source is used. A detached Document
+        // must never ask the replacement Document's provider for a font.
+        let owner = Rc::downgrade(self);
+        resources.SetLocalFontResolver(Rc::new(move |name| {
+            let Some(doc) = owner.upgrade() else {
+                return Ok(None);
+            };
+            let Some(page) = doc.CurrentFrame().and_then(|frame| frame.Page()) else {
+                return Ok(None);
+            };
+            let Some(engine) = doc.FontEngine() else {
+                return Ok(None);
+            };
+            let query = font_engine::system::SystemFontQuery::MatchUniqueName {
+                name: name.to_owned(),
+            };
+            engine.with_mut(|engine| loop {
+                // Discovery and exact open can each need a host answer. Leave
+                // unrelated style and layout requests in their own collector.
+                let pending = engine.PrepareSystemQuery(query.clone());
+                if pending.system_queries.is_empty() {
+                    return Ok(engine.Query().ResolvedSystemMatch(&query));
+                }
+                engine
+                    .CompletePendingQueries(pending, &mut **page.system_fonts.borrow_mut())
+                    .map_err(std::io::Error::other)?;
+            })
+        }));
         let receiver = Rc::downgrade(self);
         resources.SetStyleSheetReceiver(Rc::new(move |document, sheet| {
             let Some(owner) = receiver.upgrade() else {

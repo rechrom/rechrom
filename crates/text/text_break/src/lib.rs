@@ -18,6 +18,7 @@ pub mod hyphenation;
 pub mod hyphenation_services;
 pub mod justification_opportunity;
 pub mod layout_locale;
+pub mod locale_to_script_mapping;
 pub mod line_break_rule_data;
 pub mod line_break_rule_engine;
 pub mod line_break_tailoring_data;

@@ -139,10 +139,111 @@ match Chromium. Editing `abc` into `abcαβγabc`, deleting the Greek text
 and reinserting it gives heights of 20, 60, 20 and 60 px. Each selected
 font is fetched once and the third family stays unloaded.
 
-With only generic `sans-serif` after Roboto the original width difference
-remains. Chromium reports Liberation Sans. The Linux Rechrom trace shows
-OpenAI Sans candidates followed by Noto Serif. Check the host's generic
-family mapping separately. Current Wasm sizes are unmeasured.
+## Linux generic families and item advances
+
+At `78ac04e74`, changing the second family from the downloadable face to
+`sans-serif` still produced four lines. The Linux host passed the generic
+name directly to Fontconfig. The Rechrom trace included OpenAI Sans and
+Noto Serif, while Chromium reported Liberation Sans for the Greek range.
+
+Chromium's `chrome/browser/ui/prefs/prefs_tab_helper.cc` selects defaults
+from `chrome/app/resources/locale_settings_linux.grd`. Blink's
+`platform/fonts/generic_font_family_settings.cc` looks up a family list
+by content script. In Rechrom, both LayoutLocale and the Linux host use
+[the same script lookup](../../../crates/text/text_break/src/locale_to_script_mapping.rs)
+from `platform/text/locale_to_script_mapping.cc`. It checks a full locale
+before removing suffixes. For example, `zh-HK` selects Traditional Han
+and `zh-Hans-HK` selects Simplified Han.
+
+The [Linux host](../../../crates/platform/platform_linux/src/system_font_provider.rs)
+applies [Chrome's Linux defaults](../../../crates/platform/platform_linux/src/system_font_provider/generic_font_family_settings.rs)
+for the English UI to `MatchGeneric`. Each candidate goes through the
+[family matcher](../../../crates/platform/platform_linux/src/system_font_provider/fontconfig_matching.rs).
+An empty result leaves the original generic available. The host returns
+the physical face under the requested CSS name. The shaping engine supplies
+its advances to line breaking.
+
+Chromium's `components/services/font/font_service_app.cc` calls
+`SkFontConfigInterfaceDirect::matchFamilyName` (Skia `cacf77bdba7ba7df8ea7236d7e14b08c658ff368`).
+Fontconfig can append strong bindings to a default family even when the
+specified name is absent. For example, this machine returned OpenAI Sans
+for the uninstalled Noto Sans JP. The direct interface checks names against
+the requested family, the first configured alias and Skia's metric
+equivalence classes. If the direct match fails that check, the matcher
+searches the sorted candidates. This lets the next preference, Noto Sans
+CJK JP, win. Only contextual fallback sends the content language to
+Fontconfig. The UI family follows `ui/linux/fallback_linux_ui.cc` for a
+host without a toolkit. It queries a normal 12 px face without specifying
+a family, then applies the requested weight and style to that family.
+
+### One platform answer per requested family
+
+[FontResolver](../../../crates/text/font_engine/src/resolver.rs) stores
+faces for many requests in a shared catalog. A primary match alone did
+not isolate the font group. In a Hindi paragraph, Noto Sans Devanagari
+won the first position, but the Latin letters then came from Liberation
+Sans admitted under the English `sans-serif` alias. After an exact host
+match the group keeps only platform faces belonging to that answer,
+alongside caller-owned faces such as CSS Unicode-range segments.
+A missing glyph continues to the next CSS family or contextual fallback.
+
+The standard family appended by `FontFallbackList::GetFontData` uses
+the internal `-webkit-standard` generic. In the Linux preferences,
+Devanagari and CJK have distinct standard and serif settings. The
+Windows and CoreText hosts map the internal name to their existing
+standard defaults. Android and Web already recognize it. Static catalogs
+without the internal generic retain Style's initial serif fallback.
+
+### Reusing an open face for a new role
+
+The [font engine](../../../crates/text/font_engine/src/engine.rs) can
+receive a contextual fallback with the same host ID as a previously
+opened generic. For example, the Linux UI font can supply Latin text
+missing from a Devanagari face. Discovery then produces no second open.
+If the new metadata adds a family or role, the response itself must
+invalidate the cached catalog and resolver. The new entry shares the
+opened bytes, collection index and variations. A later change of rank
+alone keeps the catalog. The regression test holds the original fragment
+catalog across both responses and checks that its single entry survives.
+
+### CSS local sources
+
+The Linux host test also looks the selected face up by its PostScript
+name. With Liberation Sans, the old `FcFontMatch` call returned the default
+face, which failed the name check. Like Chromium's
+`components/services/font/fontconfig_matching.cc`, the Linux host now
+filters with `FcFontList`, first by PostScript name and then by full name.
+The host keeps metadata for the matched face until the separate open.
+
+[FrameDocument::ConnectResources](../../../crates/browser/browser/src/page/frame_resources.rs)
+binds the document fetcher's existing local resolver. Following
+`core/css/local_font_face_source.cc:43–109`, it looks up a name when the
+source is used. It checks that the document still belongs to the frame,
+borrows the Page's current provider to complete that query and its exact
+open, and leaves other pending requests to their lifecycle phase.
+[The CSS face](../../../crates/browser/document_resources/src/resource_fetcher/font_face_resources.rs)
+retains the opened bytes, collection index and variations under the
+declared family. Only that family can select it. On a miss the fetcher
+continues with the next source.
+
+### Linux geometry after the changes
+
+The same Linux dev executable and headless Chromium 156 compared ten
+inline layouts and 27 max-content widths at device scale 1. With the
+repository Roboto and generic `sans-serif`, the Greek range now measures
+26.453125 px. The 28 px paragraph is 60 px high in both browsers. All ten
+inline cases match, including range offsets. The separate edit sequence
+still loads each used web font once. Two installed `local()` sources
+(LiberationSans and Liberation Serif) and a missing name generated one
+network request in each browser. Previously Rechrom fetched all three.
+
+Exact width matches increased from 7 to 23 of 27 relative to `78ac04e74`.
+Three monospace cases (ja, zh-Hans and zh-TW) are 1/64 px narrower.
+The Hindi serif sample measures 80.84375 px against 81.671875 px. The
+trace shows Noto Sans for its Latin letters where Chromium reports
+Noto Serif. Investigate fallback family selection and intrinsic width
+rounding separately. This comparison covers geometry and font requests.
+Wasm sizes, release performance and pixel output were not measured.
 
 ## Historical measurements at `af06d5f3a`
 

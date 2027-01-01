@@ -523,7 +523,7 @@ unsafe fn Generic(generic: &str, weight: f64, italic: bool, locale: &str) -> Vec
     // eagerly opened catalog. Each request still asks the installed font manager.
     // Chromium: chrome/app/resources/locale_settings_mac.grd.
     let family = match generic.as_str() {
-        "serif" | "ui-serif" => "Times",
+        "serif" | "ui-serif" | "-webkit-standard" => "Times",
         "sans-serif" => "Helvetica",
         "monospace" => "Menlo",
         "cursive" => "Apple Chancery",

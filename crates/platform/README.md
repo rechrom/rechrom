@@ -284,6 +284,12 @@ feedback separately reports the display timestamp or why it is unavailable.
   Skia typeface on the same handle. The worker measures glyphs and fills
   masks through Canvas 2D on demand. Both layout and raster use the same
   per-face mapping from Unicode scalars to glyph IDs.
+* On Linux, `BrowserSystemFontProvider` owns a `LinuxFontHost`. It resolves
+  `MatchGeneric` through Chrome's Linux family preferences for the content
+  script. The host and `LayoutLocale` share the script mapping in `text_break`.
+  Named families use Skia's direct Fontconfig matching rules. Local sources
+  match a PostScript or full name, and contextual fallback checks coverage
+  and language. `OpenFace` remains a separate request.
 * The compositor uses one configuration on the main and impl threads.
   `BrowserControlsMode` selects the controls metadata to send. Scroll curves,
   property trees and surface synchronization stay in the rendering pipeline.

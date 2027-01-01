@@ -503,7 +503,7 @@ fn DWriteStyle(weight: f64, italic: bool) -> (i32, i32) {
 /// FontCache::SystemFontFamily(), the menu font (font_cache_skia_win.cc).
 fn Generic(generic: &str) -> String {
     match generic {
-        "serif" | "ui-serif" | "standard" => "Times New Roman".into(),
+        "serif" | "ui-serif" | "-webkit-standard" | "standard" => "Times New Roman".into(),
         "sans-serif" | "ui-sans-serif" => "Arial".into(),
         "monospace" | "ui-monospace" => "Consolas".into(),
         "cursive" => "Comic Sans MS".into(),

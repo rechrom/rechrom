@@ -11,3 +11,4 @@ desktop = ["dep:x11rb"]
 x11rb = { version = "0.13", features = ["randr"], optional = true }
 platform = { path = "../platform" }
 font_engine = { path = "../../text/font_engine" }
+text_break = { path = "../../text/text_break" }

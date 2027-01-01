@@ -150,7 +150,10 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
         impl URLLoader for Loader {
             fn Load(&mut self, request: &URLRequest) -> io::Result<Box<dyn URLLoadOperation>> {
                 Ok(Box::new(Operation(Some(URLResponse { final_url: request.url.clone(), status_code: 200,
-                    mime_type: "text/html".into(), body: "<!doctype html><style>body{font:20px sans-serif}b{font-weight:700}</style><p>office <b>bold</b></p>".as_bytes().to_vec(),
+                    mime_type: "text/html".into(), body: b"<!doctype html><style>
+                        @font-face{font-family:Probe;src:local('Rechrom-Missing-Unique-Name-1580f7a8')}
+                        body{font:20px Probe,sans-serif}b{font-weight:700}
+                        </style><p>office <b>bold</b></p>".to_vec(),
                     ..Default::default() }))))
             }
         }
@@ -196,6 +199,7 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
         struct Injected {
             inner: BrowserSystemFontProvider,
             calls: Rc<RefCell<usize>>,
+            local_names: Rc<RefCell<Vec<String>>>,
         }
         impl SystemFontProvider for Injected {
             fn SetContextVersion(&mut self, version: FontContextVersion) {
@@ -203,12 +207,16 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
             }
             fn Resolve(&mut self, request: &SystemFontRequest) -> SystemFontAnswer {
                 *self.calls.borrow_mut() += 1;
+                if let SystemFontQuery::MatchUniqueName { name } = &request.query {
+                    self.local_names.borrow_mut().push(name.clone());
+                }
                 std::thread::sleep(std::time::Duration::from_millis(1));
                 self.inner.Resolve(request)
             }
         }
         let text_frames = Rc::new(RefCell::new(0));
         let calls = Rc::new(RefCell::new(0));
+        let local_names = Rc::new(RefCell::new(Vec::new()));
         let mut page = browser::page::Page::Create(
             Rc::new(RefCell::new(Loader)),
             Rc::new(RefCell::new(
@@ -226,6 +234,7 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
         page.Apply(browser::page::PageHostInput::SystemFontProvider(Box::new(Injected {
             inner: BrowserSystemFontProvider::default(),
             calls: calls.clone(),
+            local_names: local_names.clone(),
         }))).unwrap();
         page.Open("https://font-host.test/", 16384, 4096).unwrap();
         for _ in 0..100 {
@@ -273,6 +282,11 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
         assert!(
             *calls.borrow() > 0,
             "externally injected provider must be used"
+        );
+        assert_eq!(
+            local_names.borrow().as_slice(),
+            ["Rechrom-Missing-Unique-Name-1580f7a8"],
+            "a local() source must reach the injected provider before CSS falls back"
         );
         let old_snapshot = frame.fragments.clone();
         let before = *calls.borrow();
