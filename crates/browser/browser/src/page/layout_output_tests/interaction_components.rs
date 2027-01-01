@@ -4061,6 +4061,130 @@ fn reduced_interaction_reuses_components_across_document_turns() {
     });
 }
 
+// The native owners still exist when the installed source declines a bind.
+// Reaching around it would incorrectly dispatch the packet to those owners.
+#[derive(Default)]
+struct ScrollProbe {
+    source: std::cell::RefCell<Option<std::rc::Weak<dyn crate::IFrameScrollInput>>>,
+    bindings: Cell<usize>,
+    withheld: Cell<bool>,
+}
+
+struct ProbeSource {
+    native: Rc<dyn crate::IFrameScrollInput>,
+    probe: Rc<ScrollProbe>,
+}
+
+impl crate::IFrameScrollInput for ProbeSource {
+    fn Bind(&self) -> Option<Rc<crate::FrameScrollInput>> {
+        self.probe.bindings.set(self.probe.bindings.get() + 1);
+        if self.probe.withheld.get() {
+            return None;
+        }
+        self.native.Bind()
+    }
+}
+
+struct ProbeScrolling(crate::ScrollingEngine, Rc<ScrollProbe>);
+
+impl IScrollingEngine for ProbeScrolling {
+    fn Attach(&self, ctx: AttachedFrame<'_>) -> Option<Rc<dyn crate::IFrameScrollInput>> {
+        let native = self.0.Attach(ctx)?;
+        self.1.source.replace(Some(Rc::downgrade(&native)));
+        Some(Rc::new(ProbeSource {
+            native,
+            probe: self.1.clone(),
+        }))
+    }
+    fn Detach(&self, id: InteractionFrameId) {
+        self.0.Detach(id);
+    }
+    fn EnsureScrollOwners(&self, page: &crate::InteractionEngine) {
+        self.0.EnsureScrollOwners(page);
+    }
+    fn SetProgrammaticScrollOffset(
+        &self,
+        frame: InteractionFrameId,
+        node: u64,
+        offset: gfx::Vector2dF,
+        smooth: bool,
+        source: ScrollSourceType,
+    ) {
+        self.0
+            .SetProgrammaticScrollOffset(frame, node, offset, smooth, source);
+    }
+    fn AnimatorLiveness(&self, frame: InteractionFrameId) -> Option<Box<dyn Fn() -> bool>> {
+        self.0.AnimatorLiveness(frame)
+    }
+}
+
+#[test]
+fn key_scroll_command_keeps_the_viewport_bound_before_dom_dispatch() {
+    struct OnKey(Rc<ScrollProbe>);
+    impl IEventDispatchEngine for OnKey {
+        fn Dispatch(
+            &self,
+            turn: &crate::DispatchContext<'_, '_, '_>,
+            dispatch: crate::EventDispatch<'_>,
+        ) -> DispatchEventResult {
+            if dispatch.event.borrow().BaseEvent().r#type() == "keydown" {
+                self.0.withheld.set(true);
+            }
+            crate::EventDispatchEngine.Dispatch(turn, dispatch)
+        }
+    }
+
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::default();
+        let probe = Rc::new(ScrollProbe::default());
+        let engines = InteractionComponents {
+            events: Box::new(OnKey(probe.clone())),
+            scrolling: Some(Box::new(ProbeScrolling(
+                crate::ScrollingEngine::default(),
+                probe.clone(),
+            ))),
+            ..Default::default()
+        };
+        let mut config = PageConfig::new(
+            &context,
+            320.,
+            200.,
+            PageRendering::default_in(
+                &context.memory_allocator,
+                context.options.fonts.render,
+                Some(engines.into()),
+            ),
+        );
+        config.scripts = crate::page::ScriptConfig::Enabled;
+        let mut page = Page::new(config).unwrap();
+        page.Apply(crate::page::PageHostInput::ScrollAnimatorEnabled(false))
+            .unwrap();
+        page.ParseDocumentSource("<!doctype html><body style='height:2000px'>scroll</body>")
+            .unwrap();
+        page.RunTask().unwrap();
+        page.PaintInto(
+            320,
+            200,
+            1.,
+            &mut vec![0; 320 * 200],
+            PixelFormat::Rgba8888,
+            320,
+        )
+        .unwrap();
+        page.SetActive(true).unwrap();
+
+        // The injected source declines new bindings between keydown and
+        // the native default action. The in-flight command still owns its pair.
+        editor_commands::send(&mut page, "ScrollPageForward");
+        assert!(probe.withheld.replace(false));
+        page.RunTask().unwrap();
+        editor_commands::eval(
+            &mut page,
+            "if (!(document.documentElement.scrollTop > 0)) throw Error('page did not scroll')",
+        );
+    });
+}
+
 #[test]
 fn native_scroll_owners_work_without_focus_selection_or_editor() {
     struct WheelOnly;
@@ -4075,12 +4199,16 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
     }
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
+        let probe = Rc::new(ScrollProbe::default());
         let interaction = Some(
             InteractionComponents {
                 events: Box::new(crate::EventDispatchEngine),
                 handling: Some(Box::new(crate::WheelEventHandlingEngine::new(Box::new(WheelOnly)))),
                 hit_testing: Some(Box::new(crate::HitTestingEngine::default())),
-                scrolling: Some(Box::new(crate::ScrollingEngine::default())),
+                scrolling: Some(Box::new(ProbeScrolling(
+                    crate::ScrollingEngine::default(),
+                    probe.clone(),
+                ))),
                 focus: None,
                 selection: None,
                 editing: None,
@@ -4116,6 +4244,18 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
         wheel.position.y = 16.;
         wheel.delta.y = -64.;
         wheel.phase = interaction::input_events::WheelPhase::kBegan;
+        probe.withheld.set(true);
+        let failure = page
+            .Dispatch(&interaction::input_events::InputEvent::Wheel(wheel.clone()))
+            .err()
+            .expect("wheel input must use the installed source");
+        assert!(
+            failure
+                .to_string()
+                .contains("MouseWheelEventManager is not bound"),
+            "{failure}"
+        );
+        probe.withheld.set(false);
         let result = page.Dispatch(&interaction::input_events::InputEvent::Wheel(wheel.clone()))
             .unwrap();
         assert_eq!(
@@ -4164,6 +4304,23 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
             .unwrap()
             .Query()
             .HasRetainedWheelTarget());
+
+        // Reusing the root frame must not let its old source bind the new
+        // viewport. A turn that already acquired the pair may still finish.
+        let source = || probe.source.borrow().as_ref().unwrap().upgrade().unwrap();
+        let previous = source();
+        let pinned = previous.Bind().unwrap();
+        page.ParseDocumentSource("<!doctype html><div style='height:1000px'>new</div>")
+            .unwrap();
+        page.RunTask().unwrap();
+        page.PaintInto(320, 200, 1., &mut pixels, PixelFormat::Rgba8888, 320)
+            .unwrap();
+        page.EnsureInteractionScrollOwners();
+        assert_eq!(page.state.FrameTree().root, root);
+        assert!(previous.Bind().is_none());
+        assert!(!Rc::ptr_eq(&pinned, &source().Bind().unwrap()));
+        drop(pinned);
+        drop(previous);
         drop(page);
         assert_eq!(alive(), (false, false));
     });
@@ -4392,6 +4549,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         let mut context = crate::BrowserContext::with_script_provider(None);
         context.options.input.touch_drag_drop_enabled = true;
         context.options.input.drag_threshold = 4;
+        let probe = Rc::new(ScrollProbe::default());
         let interaction = Some(
             InteractionComponents {
                 events: Box::new(Observe(traversal.clone())),
@@ -4412,7 +4570,10 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
                     Box::new(crate::FragmentHitTestEngine),
                     Box::new(Observe(traversal.clone())),
                 ))),
-                scrolling: Some(Box::new(crate::ScrollingEngine::default())),
+                scrolling: Some(Box::new(ProbeScrolling(
+                    crate::ScrollingEngine::default(),
+                    probe.clone(),
+                ))),
                 focus: None,
                 selection: None,
                 editing: None,
@@ -4452,6 +4613,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             let tree = doc.GetDocument();
             tree.Node(tree.BodyElement().unwrap()).Id()
         };
+        let binds = probe.bindings.get();
         for kind in [KeyEventType::kDown, KeyEventType::kChar, KeyEventType::kUp] {
             let result = page
                 .Dispatch(&InputEvent::Key(KeyEvent {
@@ -4486,6 +4648,10 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             assert_eq!(result.target_node_id, Some(body));
             assert!(!result.default_prevented);
         }
+        assert!(
+            probe.bindings.get() > binds,
+            "keyboard must use the installed source"
+        );
         let button = {
             let doc = page.Document();
             let tree = doc.GetDocument();
@@ -4503,6 +4669,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             .unwrap();
         assert!(ids.contains(&button));
         assert!(traversal.page.get());
+        let binds = probe.bindings.get();
         traversal.mouse.set(false);
         for kind in [
             MouseEventType::kMove,
@@ -4537,6 +4704,10 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             }
             assert_eq!(result.target_node_id, Some(button), "{kind:?}");
         }
+        assert!(
+            probe.bindings.get() > binds,
+            "mouse must use the installed source"
+        );
         assert!(traversal.mouse.get());
         assert!(traversal.selections.get() > 0);
         assert!(matches!(page.Cursor(), crate::Cursor::Standard(crate::CursorType::kCross)));
@@ -4621,6 +4792,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         // can be consumed here while touch still runs the native path.
         use interaction::input_events::{PointerEvent, PointerType};
         assert_eq!(traversal.packets.get(), 0);
+        let binds = probe.bindings.get();
         let pen = page.Dispatch(&InputEvent::Pointer(PointerEvent {
             pointer_id: 7,
             pointer_type: PointerType::kPen,
@@ -4630,6 +4802,10 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         assert_eq!(
             pen.input_result,
             Some(interaction::output::WebInputEventResult::kHandledApplication)
+        );
+        assert!(
+            probe.bindings.get() > binds,
+            "pen must use the installed source"
         );
         for (kind, state, id) in [
             (TouchEventType::kStart, TouchPointState::kPressed, 1),

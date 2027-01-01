@@ -46,6 +46,11 @@ pub trait ITypeface: Any + Send + Sync {
     fn Table(&self, _tag: &[u8; 4]) -> Option<&[u8]> {
         None
     }
+    /// SkTypeface::getVariationDesignParameters, for an axis of a
+    /// variable typeface. Opaque platform faces may expose no design data.
+    fn VariationAxisRange(&self, _tag: u32) -> Option<crate::description::FontSelectionRange> {
+        None
+    }
     fn HasVariationAxis(&self, _tag: u32) -> bool {
         false
     }

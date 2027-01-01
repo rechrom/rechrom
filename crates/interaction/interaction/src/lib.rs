@@ -75,8 +75,6 @@ pub(crate) mod ownership {
         ReadNode,
     };
 }
-/// The ScrollingUnit's crate (`interaction_scrolling`), under its unit name.
-pub(crate) use interaction_scrolling as scroll;
 
 /// Canonical selected cursor values; native cursor construction belongs to the host.
 pub(crate) mod cursor {

@@ -9,10 +9,10 @@ use crate::{
     event::{EventListenerDispatcher, EventListenerInterestRef},
     event_dispatcher::EventDispatcher,
     input_event::*,
+    scrolling_unit::FrameScrolling,
     ownership::{InteractionDOMMutationEmitter, InteractionDocument, ReadNode},
 };
 use dom::InteractionStateMutation;
-use interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting;
 use std::{cell::RefCell, rc::Rc};
 
 // cpp: interaction/interaction_engine.cc:88-118
@@ -91,25 +91,12 @@ pub(crate) struct FrameUnits {
 /// navigation, owned by the unit's crate.
 pub(crate) use interaction_default::default_actions_unit::FrameDefaultActions;
 
-/// The frame's part of the ScrollingUnit: wheel routing and scroll managers.
-pub(crate) struct FrameScrolling {
-    pub(crate) native_wheel: Rc<RefCell<Option<Rc<EventHandlerScrollRouting>>>>,
-    pub(crate) native_scroll: Rc<RefCell<Option<Rc<crate::scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners>>>>,
-}
-
 pub use interaction_editing::{DOMSelectionSnapshot, TextControlSelectionSnapshot};
 /// A constructor continuation carries no DOM/Layout borrow and no navigation
 /// parameters. Page resumes it synchronously before the binding returns.
 pub enum FormDataCreation {
     Ready(Rc<interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject>),
     NeedsLifecycle(crate::input_type::FormSubmissionToken),
-}
-
-/// The frame's scrollbar controls the pointer managers drive. Hit testing
-/// reads the frame's `FrameView` (`FrameUnits::PointerGeometry`).
-#[derive(Clone)]
-pub(crate) struct PointerInputBinding {
-    pub(crate) controls: Rc<crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners>,
 }
 
 // Source: element.cc:10091-10131
@@ -175,10 +162,7 @@ impl<'a> Interaction<'a> {
                     components.default_actions.as_deref().and_then(|actions| actions.TemporalInput()),
                 ),
                 components,
-                scrolling: FrameScrolling {
-                    native_wheel: Rc::new(RefCell::new(None)),
-                    native_scroll: Rc::new(RefCell::new(None)),
-                },
+                scrolling: FrameScrolling::default(),
                 output: RefCell::new(None),
                 frame_host: RefCell::new(None),
                 frame_clients: RefCell::new(None),
@@ -289,19 +273,6 @@ impl<'a> Interaction<'a> {
     pub(crate) fn SetEventListenerInterest(&self, interest: Option<EventListenerInterestRef>) {
         *self.units.event_dispatch.listener_interest.borrow_mut() = interest;
     }
-    /// The frame's ScrollableArea scrollbar and resizer controls the pointer
-    /// managers drive (scrollbar.cc, paint_layer_scrollable_area.cc), over
-    /// the frame's doors (`InteractionEngine::Attach`).
-    pub(crate) fn BindPointerInput(&self) {
-        let controls = Rc::new(
-            crate::scrolling_unit::pointer_scroll_controls::PagePointerScrollControlOwners::new(
-                crate::scrolling_unit::pointer_scroll_controls::FrameScrollbarServices::new(
-                    Rc::downgrade(&self.units),
-                ),
-            ),
-        );
-        *self.units.event_handling.pointer_binding.borrow_mut() = Some(PointerInputBinding { controls });
-    }
     pub fn TakeUnbufferedInputRequest(&self) -> bool {
         self.units.event_handling.source_input
             .pointer_frame
@@ -321,10 +292,9 @@ impl<'a> Interaction<'a> {
         task: crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask,
     ) -> std::io::Result<()> {
         let controls = self
-            .units.event_handling.pointer_binding
-            .borrow()
-            .as_ref()
-            .map(|binding| binding.controls.clone())
+            .units
+            .scrolling
+            .Controls()
             .ok_or_else(|| std::io::Error::other("scrollbar timer input owner is detached"))?;
         controls.RunTimer(task)
     }
@@ -335,10 +305,9 @@ impl<'a> Interaction<'a> {
         >,
     ) -> std::io::Result<()> {
         let controls = self
-            .units.event_handling.pointer_binding
-            .borrow()
-            .as_ref()
-            .map(|binding| binding.controls.clone())
+            .units
+            .scrolling
+            .Controls()
             .ok_or_else(|| std::io::Error::other("scrollbar input owner is detached"))?;
         controls.HandleNativeActivities(activities)
     }
@@ -391,45 +360,19 @@ impl<'a> Interaction<'a> {
                 ));
             });
     }
-    /// Installs EventHandler's retained MouseWheelEventManager. The manager
-    /// owns target latching across wheel phases and retains the exact same
-    /// ScrollManager owner used by the remaining translated input managers.
-    pub(crate) fn SetNativeWheelEventHandler(&self, manager: Option<Rc<EventHandlerScrollRouting>>) {
-        *self.units.scrolling.native_wheel.borrow_mut() = manager;
-    }
     pub(crate) fn HasRetainedWheelTarget(&self) -> bool {
-        self.units.scrolling.native_wheel
-            .borrow()
-            .as_ref()
-            .is_some_and(|handler| handler.GetMouseWheelEventManager().HasWheelTarget())
+        self.units
+            .scrolling
+            .Input()
+            .is_some_and(|input| input.Routing().GetMouseWheelEventManager().HasWheelTarget())
     }
+
     pub(crate) fn ClearRetainedWheelTarget(&self) {
-        if let Some(handler) = self.units.scrolling.native_wheel.borrow().as_ref().cloned() {
-            handler.GetMouseWheelEventManager().Clear();
+        if let Some(input) = self.units.scrolling.Input() {
+            input.Routing().GetMouseWheelEventManager().Clear();
         }
     }
 
-    /// Connects the single Page ScrollManager to EventHandler's retained wheel
-    /// manager using this facade's canonical DOM target registry and mouse
-    /// state. The Document must be bound first (`InteractionEngine::
-    /// DidBindDocument`).
-    pub(crate) fn BindNativeWheelEventHandler(
-        &self,
-        scroll: Rc<crate::scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners>,
-        features: interaction_scrolling::core::input::mouse_wheel_event_manager::MouseWheelFeatures,
-    ) -> bool {
-        if self.units.event_dispatch.dispatch_state.borrow().is_none() {
-            return false;
-        }
-        let mouse = crate::scrolling_unit::FrameMouseScrollState::new(
-            scroll.clone(),
-            self.units.event_handling.source_input.mouse.clone(),
-        );
-        let handler = scroll.LocalRootWheelEventHandler(mouse, features);
-        *self.units.scrolling.native_scroll.borrow_mut() = Some(scroll);
-        self.SetNativeWheelEventHandler(Some(handler));
-        true
-    }
     /// EventHandler::BubblingScroll enters the parent's retained manager at
     /// the embedded frame owner, preserving the native ancestor traversal.
     pub fn BubbleLogicalScroll(
@@ -438,7 +381,7 @@ impl<'a> Interaction<'a> {
         granularity: interaction_scrolling::core::input::scroll_manager::ScrollGranularity,
         starting_node_id: Option<u64>,
     ) -> bool {
-        let Some(owners) = self.units.scrolling.native_scroll.borrow().clone() else {
+        let Some(owners) = self.units.scrolling.Input() else {
             return false;
         };
         owners.ScrollManager().BubblingScroll(
@@ -534,8 +477,8 @@ impl<'a> Interaction<'a> {
             .pointer_frame
             .unbuffered_requested
             .set(false);
-        if let Some(binding) = self.units.event_handling.pointer_binding.borrow().as_ref() {
-            binding.controls.Clear();
+        if let Some(controls) = self.units.scrolling.Controls() {
+            controls.Clear();
         }
         self.units.event_handling.source_input.event_handler.ClearMouseCapture();
         self.units.event_handling.source_input

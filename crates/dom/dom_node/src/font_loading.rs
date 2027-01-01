@@ -463,14 +463,14 @@ impl FontFaceSet {
     /// FontSelectionAlgorithm slope, then weight rank the font engine's
     /// FontFaceCache uses). Empty when the family has no face.
     pub fn SegmentedFontFace(&self, family: &str, weight: f64, italic: bool) -> Vec<Rc<FontFace>> {
-        use font_engine::system::{EqualFamilyName, FontWeightRank};
+        use font_engine::system::{EqualFamilyName, FontWeightRangeRank};
         let candidates: Vec<Rc<FontFace>> = self
             .Snapshot()
             .into_iter()
             .filter(|face| EqualFamilyName(&face.Family().Utf8(), family))
             .collect();
         let rank = |face: &Rc<FontFace>| {
-            let (order, distance) = FontWeightRank(face.SelectionWeight(), weight);
+            let (order, distance) = FontWeightRangeRank(face.SelectionWeight(), weight);
             (face.SelectionItalic() != italic, order, distance)
         };
         let Some(best) = candidates.iter().min_by(|a, b| {
@@ -765,27 +765,52 @@ impl FontFace {
             .0;
         Some(self.DescriptorText(id))
     }
-    /// The weight of FontFace::GetFontSelectionCapabilities (font_face.cc:
-    /// 666-760) the FontFaceCache keys this face's CSSSegmentedFontFace by:
-    /// the font-weight descriptor's (first) number, `bold` 700, otherwise
-    /// `normal` 400. The font engine's rule metadata uses the same value.
-    pub fn SelectionWeight(&self) -> f64 {
+    /// cpp: third_party/blink/renderer/core/css/font_face.cc:666-675,860-929
+    /// FontFace::GetFontSelectionCapabilities. An omitted or auto weight
+    /// matches as normal but leaves the design range to the variable font.
+    pub fn SelectionWeight(&self) -> font_engine::description::FontSelectionRange {
+        use font_engine::description::{
+            FontSelectionRange, FontSelectionValue, RangeType, kBoldWeightValue, kNormalWeightValue,
+        };
         use style_parser::css_value::CSSValuePayload as V;
-        fn FirstNumber(value: &Value) -> Option<f64> {
-            match value.Payload() {
-                V::kNumericLiteralClass(n) => Some(n.DoubleValue()),
-                V::kValueListClass(list) => list.values.first().and_then(|v| FirstNumber(v)),
-                _ => None,
-            }
+        use style_values::CSSValueID;
+        fn number(value: &Value) -> Option<FontSelectionValue> {
+            let value = match value.Payload() {
+                V::kNumericLiteralClass(n) => n.DoubleValue(),
+                V::kMathFunctionClass(math) => math.GetValueIfKnown()?,
+                _ => return None,
+            };
+            (1.0..=1000.0).contains(&value).then(|| FontSelectionValue::from_double(value))
         }
-        let weight = self.Descriptor(D::FontWeight);
-        weight
-            .as_ref()
-            .and_then(|value| FirstNumber(value))
-            .unwrap_or_else(|| match weight.as_ref().map(|value| value.Payload()) {
-                Some(V::kIdentifierClass(v)) if v.0 == style_values::CSSValueID::kBold => 700.0,
-                _ => 400.0,
-            })
+        let auto = FontSelectionRange::single(kNormalWeightValue);
+        let Some(weight) = self.Descriptor(D::FontWeight) else {
+            return auto;
+        };
+        let single = match weight.Payload() {
+            V::kIdentifierClass(v) => match v.0 {
+                CSSValueID::kNormal => kNormalWeightValue,
+                CSSValueID::kBold => kBoldWeightValue,
+                _ => return auto,
+            },
+            V::kValueListClass(list) => {
+                let [from, to] = list.values.as_slice() else {
+                    return auto;
+                };
+                let (Some(from), Some(to)) = (number(from), number(to)) else {
+                    return auto;
+                };
+                return FontSelectionRange::with_type(
+                    from.min(to),
+                    from.max(to),
+                    RangeType::kSetExplicitly,
+                );
+            }
+            _ => match number(&weight) {
+                Some(value) => value,
+                None => return auto,
+            },
+        };
+        FontSelectionRange::with_type(single, single, RangeType::kSetExplicitly)
     }
     /// The slope of FontFace::GetFontSelectionCapabilities: any font-style
     /// descriptor but `normal` / `auto` selects italic.

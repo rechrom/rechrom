@@ -47,7 +47,6 @@ pub use interaction_input::host::host_event_clock;
 /// `interaction::frame_aligned_input_queue`.
 pub use interaction_input::platform::widget::input::frame_aligned_input_queue;
 
-use crate::frame::PointerInputBinding;
 use crate::event_handling_unit::source_input_managers::ResidentCursorOwners;
 use interaction_event_handling::WidgetKeyboardState;
 use crate::event_handling_unit::event_handler_operations::PageEventHandlerOperations;
@@ -383,8 +382,6 @@ pub(crate) struct FrameEventHandling {
     /// (`EventHandlingUnit::AttachFrame`); a frame not yet attached to a
     /// Page's unit keeps its own.
     page: RefCell<Rc<PageInputControllers>>,
-    /// The frame's resident pointer geometry and scroll controls.
-    pub(crate) pointer_binding: Rc<RefCell<Option<PointerInputBinding>>>,
     /// The frame's LocalFrameView for the managers: its `FrameView` reads
     /// and the frame's upward doors, once the frame is attached
     /// ([`AttachEventHandler`]).
@@ -435,7 +432,6 @@ impl FrameEventHandling {
         Self {
             source_input: Default::default(),
             page: Default::default(),
-            pointer_binding: Rc::new(RefCell::new(None)),
             mouse_frame_geometry: Rc::new(RefCell::new(None)),
             layout_shift_tracker: RefCell::new(None),
             editing_state: RefCell::new(None),

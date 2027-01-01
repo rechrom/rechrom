@@ -183,7 +183,10 @@ pub use interaction_event_dispatch::core::dom::events::{
     event_dispatch_result::DispatchEventResult, event_dispatcher::EventDispatchHandlingStateRef,
 };
 pub use interaction_focus::core::dom::focus_params::FocusParams;
-pub use scrolling::{IScrollingEngine, ScrollAnimationCompletion, ScrollingEngine};
+pub use scrolling::{
+    FrameScrollInput, IFrameScrollInput, IScrollingEngine, ScrollAnimationCompletion,
+    ScrollingEngine,
+};
 
 /// The live document during LocalFrame::DidAttachDocument. Only the frame's
 /// identity should survive detach. The attachment lends the embedding services.

@@ -396,8 +396,13 @@ impl InteractionEngine {
         if let Some(hit) = &self.components.hit_testing {
             hit.Attach(ctx);
         }
-        if let Some(scroll) = &self.components.scrolling {
-            scroll.Attach(ctx);
+        if let Some(input) = self
+            .components
+            .scrolling
+            .as_ref()
+            .and_then(|scroll| scroll.Attach(ctx))
+        {
+            interaction.units.scrolling.Attach(input);
         }
         if let Some(actions) = &self.components.default_actions {
             actions.Attach(ctx);

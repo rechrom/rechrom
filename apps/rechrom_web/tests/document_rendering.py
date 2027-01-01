@@ -39,6 +39,7 @@ body { margin:0 }
 <div id=spectrum></div>
 <div id=generated></div>
 <div id=initial><span id=word>A</span></div>
+<table><tr><td id=cell background="  cells/paper.png  ">Cell</td></tr></table>
 <script>
 function report(event) {
   const byId = id => document.getElementById(id);
@@ -130,6 +131,17 @@ function report(event) {
   canvas.height = 240;
   canvasSizes.push(canvasSize());
   canvas.remove();
+  // The HTML background is a presentation hint. Removing an overriding
+  // declaration reveals the original URL until the attribute is removed.
+  const cell = byId('cell');
+  const background = () => getComputedStyle(cell).backgroundImage;
+  const backgrounds = [background()];
+  cell.style.backgroundImage = 'none';
+  backgrounds.push(background());
+  cell.style.removeProperty('background-image');
+  backgrounds.push(background());
+  cell.removeAttribute('background');
+  backgrounds.push(background());
   const result = [
     byId('large').parentElement.parentElement.tagName,
     getComputedStyle(byId('large')).fontSize,
@@ -143,7 +155,8 @@ function report(event) {
     new Date(2026, 2, 5).toLocaleString('default', {month: 'long'}),
     Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag,
     accessors, document.URL, parsed.documentURI, created.URL, domainError,
-    event.type, event.target.isConnected, event.target.naturalWidth, fontIteration, firstLetter, canvasSizes
+    event.type, event.target.isConnected, event.target.naturalWidth, fontIteration, firstLetter,
+    canvasSizes, backgrounds
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }
@@ -247,6 +260,7 @@ def check(browser, host):
         result = next(u for u in requests if "/result?" in u)
         metrics = json.loads(unquote(urlsplit(result).query))
         assert ORIGIN + "//icons/tile.png" in requests, requests
+        assert ORIGIN + "/cells/paper.png" in requests, requests
         assert ORIGIN + "/preload.png" in requests, requests
         assert ORIGIN + "/badge.png" not in requests, requests
         if host:

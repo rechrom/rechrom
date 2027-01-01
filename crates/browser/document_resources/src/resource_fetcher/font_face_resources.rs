@@ -21,7 +21,7 @@ use style_parser::{
 pub(super) struct FontFaceTransportMetadata {
     pub family: String,
     pub urls: Vec<String>,
-    pub weight: f64,
+    pub weight: font_engine::description::FontSelectionRange,
     pub italic: bool,
     pub font_feature_settings: Vec<font_engine::description::FontFeatureValue>,
     pub unicode_ranges: Vec<font_engine::description::FontUnicodeRange>,
@@ -674,7 +674,9 @@ impl DocumentResourceFetcher {
                 face.owner.Owner().0,
                 Some(FontFace {
                     family: face.metadata.family.clone(),
-                    weight: face.metadata.weight,
+                    weight: face.metadata.weight.minimum.ToFloat() as f64,
+                    weight_range: (!face.metadata.weight.IsRangeSetFromAuto())
+                        .then_some(face.metadata.weight),
                     italic: face.metadata.italic,
                     bytes,
                     font_feature_settings: face.metadata.font_feature_settings.clone(),

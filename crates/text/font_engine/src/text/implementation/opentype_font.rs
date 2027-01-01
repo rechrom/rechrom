@@ -204,16 +204,22 @@ impl OpenTypeFont {
         })
     }
 
-    pub fn HasVariationAxis(&self, tag: u32) -> bool {
-        if tag == 0 {
-            return false;
-        }
+    // cpp: platform/fonts/font_custom_platform_data.cc:138-153. Read the
+    // design bounds, not the coordinates of a particular sized instance.
+    fn VariationAxisRange(&self, tag: u32) -> Option<crate::description::FontSelectionRange> {
+        use crate::description::{FontSelectionRange, FontSelectionValue};
         let tag = Tag::from_u32(tag);
-        self.font
-            .tables()
-            .fvar()
-            .and_then(|fvar| fvar.axes())
-            .is_ok_and(|axes| axes.iter().any(|axis| axis.axis_tag() == tag))
+        let fvar = self.font.tables().fvar().ok()?;
+        let axis = fvar.axes().ok()?.iter().find(|axis| axis.axis_tag() == tag)?;
+        let range = FontSelectionRange::new(
+            FontSelectionValue::from_double(axis.min_value().to_f64()),
+            FontSelectionValue::from_double(axis.max_value().to_f64()),
+        );
+        range.IsValid().then_some(range)
+    }
+
+    pub fn HasVariationAxis(&self, tag: u32) -> bool {
+        tag != 0 && self.VariationAxisRange(tag).is_some()
     }
 
     pub fn UsesOpenTypeHorizontalAdvances(&self) -> bool {
@@ -526,6 +532,9 @@ impl ITypeface for OpenTypeFont {
     }
     fn VerticalAdvance(&self, glyph: u32) -> f64 {
         self.VerticalAdvance(glyph)
+    }
+    fn VariationAxisRange(&self, tag: u32) -> Option<crate::description::FontSelectionRange> {
+        self.VariationAxisRange(tag)
     }
     fn HasVariationAxis(&self, tag: u32) -> bool {
         self.HasVariationAxis(tag)

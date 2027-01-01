@@ -209,6 +209,59 @@ pub struct LocalFrameScrollOwners {
     root_frame_viewport: Rc<RootFrameViewport>,
 }
 
+/// One attachment to a LocalFrame document, independent of its reusable
+/// frame id. A frame without a LayoutView has no native input yet.
+pub trait IFrameScrollInput: 'static {
+    fn Bind(&self) -> Option<Rc<FrameScrollInput>>;
+}
+
+/// EventHandler's scroll members for one viewport (event_handler.cc:284).
+/// The latch always uses the same ScrollManager as keyboard and mouse. A
+/// turn keeps this pair alive across reentry without retaining a layout view.
+pub struct FrameScrollInput {
+    owners: Rc<LocalFrameScrollOwners>,
+    routing: Rc<EventHandlerScrollRouting>,
+}
+
+impl FrameScrollInput {
+    pub fn new(
+        owners: Rc<LocalFrameScrollOwners>,
+        mouse: Rc<dyn EventHandlerMouseScrollState>,
+        features: MouseWheelFeatures,
+    ) -> Self {
+        let routing = owners.LocalRootWheelEventHandler(mouse, features);
+        Self { owners, routing }
+    }
+
+    pub fn Routing(&self) -> &Rc<EventHandlerScrollRouting> {
+        &self.routing
+    }
+
+    pub fn ScrollManager(&self) -> Rc<ScrollManager> {
+        self.owners.ScrollManager()
+    }
+
+    pub fn KeyboardScrollNode(&self, node_id: u64) -> ScrollNodeRef {
+        self.owners.KeyboardScrollNode(node_id)
+    }
+
+    pub fn LayoutViewportIdentity(&self) -> usize {
+        self.owners.LayoutViewportIdentity()
+    }
+
+    pub fn Animators(&self) -> &Rc<UserScrollAnimatorRegistry> {
+        self.owners.Animators()
+    }
+
+    pub fn TickAnimations(&self, now: TimeTicks) -> bool {
+        self.owners.TickAnimations(now)
+    }
+
+    pub fn ProgrammaticScrollFinished(&self) {
+        self.owners.ProgrammaticScrollFinished();
+    }
+}
+
 struct FrameScrollOwner {
     doors: FrameScrollDoors,
     frame: Rc<dyn LocalFrameScrollFrame>,
@@ -1120,7 +1173,7 @@ impl LocalFrameScrollOwners {
     /// Assembles the source EventHandler-owned wheel manager for the frame.
     /// Target hit testing/dispatch remains call-scoped; only target identity,
     /// phase latching and scrollbar fade state are retained.
-    pub fn LocalRootWheelEventHandler(
+    fn LocalRootWheelEventHandler(
         &self,
         mouse: Rc<dyn EventHandlerMouseScrollState>,
         features: MouseWheelFeatures,

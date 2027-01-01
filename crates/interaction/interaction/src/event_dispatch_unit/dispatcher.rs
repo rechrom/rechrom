@@ -900,6 +900,13 @@ pub(crate) type SubmitFormContinuation<'listener> = Rc<
         ) + 'listener,
 >;
 
+/// A single native binding for this dispatch. DOM listeners can enter a
+/// new widget turn before the keyboard's default action runs.
+struct InputTurn<'frame> {
+    handler: std::rc::Weak<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
+    scroll: Rc<crate::engine::components::FrameScrollInput>,
+}
+
 /// The per-input part of event dispatch: what one input (or one script or
 /// embedding call) lends the frame's [`FrameEventDispatcher`] for its
 /// duration. Constructed at the start of the call and dropped at its end;
@@ -920,9 +927,7 @@ pub struct DispatchTurn<'listener, 'frame> {
     /// The input's accumulated DOM dispatch result (EventHandler entry points).
     pub(crate) input_dispatch_result: RefCell<Option<Rc<Cell<DispatchEventResult>>>>,
     /// The input's EventHandler turn, when this turn runs an input.
-    pub(crate) event_handler_turn: RefCell<
-        Option<std::rc::Weak<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>>,
-    >,
+    input_turn: std::cell::OnceCell<InputTurn<'frame>>,
     /// The listener scope outlives the turn's frame borrows.
     pub(crate) _scopes: std::marker::PhantomData<&'frame &'listener ()>,
 }
@@ -944,7 +949,7 @@ impl<'listener, 'frame> DispatchTurn<'listener, 'frame> {
             editing_geometry,
             editing_geometry_revision,
             input_dispatch_result: RefCell::new(None),
-            event_handler_turn: RefCell::new(None),
+            input_turn: Default::default(),
             _scopes: std::marker::PhantomData,
         }
     }
@@ -1101,8 +1106,12 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     pub(crate) fn InputFrame(&self) -> Option<Rc<crate::event_handling_unit::source_input_managers::PointerFrameInputState>> {
         Some(self.units.event_handling.source_input.pointer_frame.clone())
     }
-    pub(crate) fn EditorScroll(&self) -> Option<Rc<crate::scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners>> {
-        self.units.scrolling.native_scroll.borrow().clone()
+    pub(crate) fn ScrollInput(&self) -> Option<Rc<crate::engine::components::FrameScrollInput>> {
+        match self.turn.input_turn.get() {
+            Some(input) => Some(input.scroll.clone()),
+            // A standalone editor command has no native input turn.
+            None => self.units.scrolling.Input(),
+        }
     }
     pub(crate) fn EventTiming(
         &self,
@@ -1116,9 +1125,10 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
     /// Node::DefaultEventHandler reaches the frame's EventHandler directly.
     pub(crate) fn SetEventHandlerTurn(
         &self,
-        turn: std::rc::Weak<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
+        handler: std::rc::Weak<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
+        scroll: Rc<crate::engine::components::FrameScrollInput>,
     ) {
-        *self.turn.event_handler_turn.borrow_mut() = Some(turn);
+        assert!(self.turn.input_turn.set(InputTurn { handler, scroll }).is_ok());
     }
     /// LocalFrame::GetEventHandler() with the input's turn, when this turn
     /// runs an input (node.cc:3406-3437 `if (LocalFrame* frame = ...)`).
@@ -1128,7 +1138,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         Rc<crate::core::input::event_handler::EventHandler>,
         Rc<dyn crate::core::input::event_handler::EventHandlerTurn<'frame> + 'frame>,
     )> {
-        let turn = self.turn.event_handler_turn.borrow().as_ref()?.upgrade()?;
+        let turn = self.turn.input_turn.get()?.handler.upgrade()?;
         let handler = self.units.event_handling.CurrentEventHandler()?;
         Some((handler, turn))
     }

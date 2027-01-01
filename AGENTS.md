@@ -1627,6 +1627,11 @@ host. No GPU playback backend exists yet.
   EventHandlingEngine shares one injected `IAutoscrollEngine` per Page with
   ScrollManager, Layout destruction and Page animation. Each input turn lends
   its frame services. A wheel-only widget can bind scroll owners independently.
+  `IScrollingEngine::Attach` supplies the document's optional `IFrameScrollInput`.
+  The native handler binds one `FrameScrollInput` for a viewport, including
+  keyboard scrolling and the wheel latch. A child wheel dispatch must use
+  the pair it latched. Do not cache separate scroll owners in the facade
+  or resolve a completion against a replacement document by frame id.
   `interaction_output` provides chrome and frame client outputs.
   `interaction` is the Page-facing facade and synchronous transaction owner.
   It holds the per-frame binding

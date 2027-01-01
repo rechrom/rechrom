@@ -203,7 +203,39 @@ impl<'d> StyleResolver<'d, '_> {
         self.AddPresentationAttributeProperty(properties, property, &css_value);
     }
 
+    // cpp: html_body_element.cc:63-68, html_table_element.cc:345-346,
+    // html_table_part_element.cc:41-58, html_table_col_element.cc:46-60.
+    fn SupportsHTMLBackground(element_name: &str) -> bool {
+        matches!(
+            element_name,
+            "body" | "table" | "col" | "colgroup" | "thead" | "tbody" | "tfoot" | "tr" | "td" | "th"
+        )
+    }
+
+    // cpp: third_party/blink/renderer/core/html/html_element.cc:4131-4151.
+    // The attribute is a URL, not CSS source. Keep the authored URL beside
+    // the completed one for CSSOM and ordinary style image resolution.
+    fn AddHTMLBackgroundImageToStyle(
+        &self,
+        properties: &CSSPropertyValueSetRuleHandle,
+        value: &str,
+    ) {
+        let url = value.trim_ascii();
+        if url.is_empty() {
+            return;
+        }
+        let resolved = self.document.CompleteURLValue(url);
+        let image = css_values::image_from_url_data(css_values::CSSUrlData::new(
+            foundation::String::from(url),
+            css_values::KURL::FromString(resolved.AsStr()),
+        ));
+        self.SetProperty(properties, CSSPropertyID::kBackgroundImage, &image, false);
+    }
+
     fn HTMLPresentationAttributeApplies(element_name: &str, attribute_name: &str) -> bool {
+        if attribute_name == "background" {
+            return Self::SupportsHTMLBackground(element_name);
+        }
         if matches!(
             attribute_name,
             "align" | "contenteditable" | "hidden" | "lang" | "dir" | "draggable"
@@ -214,8 +246,7 @@ impl<'d> StyleResolver<'d, '_> {
             "br" => attribute_name == "clear",
             "body" => matches!(
                 attribute_name,
-                "background"
-                    | "marginwidth"
+                "marginwidth"
                     | "leftmargin"
                     | "marginheight"
                     | "topmargin"
@@ -227,7 +258,6 @@ impl<'d> StyleResolver<'d, '_> {
                 "width"
                     | "height"
                     | "bgcolor"
-                    | "background"
                     | "valign"
                     | "align"
                     | "cellspacing"
@@ -238,11 +268,11 @@ impl<'d> StyleResolver<'d, '_> {
             ),
             "thead" | "tbody" | "tfoot" | "tr" => matches!(
                 attribute_name,
-                "bgcolor" | "background" | "valign" | "align" | "height"
+                "bgcolor" | "valign" | "align" | "height"
             ),
             "td" | "th" => matches!(
                 attribute_name,
-                "bgcolor" | "background" | "valign" | "align" | "height" | "width" | "nowrap"
+                "bgcolor" | "valign" | "align" | "height" | "width" | "nowrap"
             ),
             "font" => matches!(attribute_name, "size" | "color" | "face"),
             "img" => matches!(
@@ -266,6 +296,10 @@ impl<'d> StyleResolver<'d, '_> {
         let length = |this: &Self, property, percentages, zero| {
             this.AddHTMLLengthPresentationAttribute(properties, property, value, percentages, zero)
         };
+        if attribute_name == "background" && Self::SupportsHTMLBackground(element_name) {
+            self.AddHTMLBackgroundImageToStyle(properties, value);
+            return;
+        }
         if attribute_name == "lang" {
             // html_element.cc:455-460, element.cc:12683-12715. Language is
             // an inherited CSS string. Empty explicitly resets the locale.
@@ -940,6 +974,16 @@ impl<'d> StyleResolver<'d, '_> {
             })
         {
             return None;
+        }
+        // cpp: core/dom/presentation_attribute_style.cc:112-121. A relative
+        // background URL depends on Document::BaseURL, outside the shared key.
+        if namespace == DOMNamespace::kHTML
+            && Self::SupportsHTMLBackground(node.Name())
+            && node.AttributesWithoutUpdate().iter().any(|attribute| {
+                attribute.namespace_uri.is_empty() && attribute.local_name == "background"
+            })
+        {
+            return self.CreatePresentationAttributeStyle(element);
         }
         // SVGElement::CollectStyleForPresentationAttribute reads the
         // synchronized attributes; HTML reads AttributesWithoutUpdate. Only

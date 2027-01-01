@@ -26,7 +26,7 @@ pub use crate::web_fonts::WebFontFace;
 /// FontFaceCache (core/css/font_face_cache.cc:203-254), which the Document's
 /// FontFaceSet::load / check select its faces with (dom's font_loading),
 /// as the engine selects the registered web fonts.
-pub use crate::resolver::{EqualFamilyName, FontWeightRank};
+pub use crate::resolver::{EqualFamilyName, FontWeightRangeRank, FontWeightRank};
 /// Platform font settings the embedding queries once (FontCache statics on
 /// Windows: menu/caption/status fonts, ANSI code page, antialias/LCD).
 /// Style reads the system fonts, Raster the text rendering flags.

@@ -30,10 +30,8 @@ pub fn SelectEventHandlerCursor(
     let manager = interaction
         .units
         .scrolling
-        .native_scroll
-        .borrow()
-        .as_ref()
-        .map(|scroll| scroll.ScrollManager());
+        .Input()
+        .map(|input| input.ScrollManager());
     let owners = interaction.SourceInputOwners();
     handling.SelectCursor(interaction_event_handling::CursorInput {
         location,

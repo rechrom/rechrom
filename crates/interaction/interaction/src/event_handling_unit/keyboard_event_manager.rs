@@ -31,7 +31,7 @@ use interaction_scrolling::core::input::scroll_manager::{ScrollManager, ScrollNo
 use crate::{
     interaction_contract::{InteractionDocument, ReadNode},
     event_dispatch_unit::dispatcher::EventDispatcher,
-    scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners,
+    engine::components::FrameScrollInput,
 };
 use crate::event_handling_unit::event_handler_binding::BindingRegistry;
 use crate::core::input::event_handler_managers::KeyboardEventManagerFrame;
@@ -52,11 +52,11 @@ pub use crate::core::input::keyboard_event_manager::{
 /// used by wheel and logical scroll. It retains neither DOM nodes nor layout
 /// cursors; each key transaction resolves the current target and LayoutObject.
 pub struct PageKeyboardScrollNodesForPage {
-    scroll: Rc<LocalFrameScrollOwners>,
+    scroll: Rc<FrameScrollInput>,
 }
 
 impl PageKeyboardScrollNodesForPage {
-    pub fn new(scroll: Rc<LocalFrameScrollOwners>) -> Rc<Self> {
+    pub fn new(scroll: Rc<FrameScrollInput>) -> Rc<Self> {
         Rc::new(Self { scroll })
     }
 }
@@ -282,24 +282,15 @@ impl PageKeyboardEventManagerFrameOwner {
         &'a self,
         turn: &'a BindingRegistry<'scope>,
     ) -> KeyboardCall<'a, 'scope> {
-        let services = crate::event_handling_unit::event_handler_operations::FrameCallServices::Bind(
-            turn,
-            &self.identity,
-        );
-        let dispatcher = services.dispatcher;
-        let scroll = dispatcher
-            .units
-            .scrolling
-            .native_scroll
-            .borrow()
-            .clone()
-            .expect("the input's turn binds the frame's ScrollManager");
+        let dispatcher = turn.InputDispatcher(&self.identity);
+        let input = dispatcher.ScrollInput().expect("bound EventHandler turn");
+        let scroll = input.ScrollManager();
         let targets = dispatcher.KeyboardTargets();
         let services_for_dispatch = Rc::new(PageKeyboardDocumentServicesForDispatch {
             dispatcher: dispatcher.clone(),
             error: self.error.clone(),
         });
-        let scroll_nodes = PageKeyboardScrollNodesForPage::new(scroll.clone());
+        let scroll_nodes = PageKeyboardScrollNodesForPage::new(input);
         let document = KeyboardDocument::new(
             dispatcher.KeyboardState(),
             targets,
@@ -319,7 +310,7 @@ impl PageKeyboardEventManagerFrameOwner {
             edit_commands: &self.edit_commands,
             dispatcher,
             frame,
-            scroll: scroll.ScrollManager(),
+            scroll,
         }
     }
 }

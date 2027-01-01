@@ -5,8 +5,6 @@
 //! [`EventHandlerManagersFinish`] before returning an input result.
 use std::rc::Rc;
 
-use crate::event_dispatch_unit::dispatcher::EventDispatcher;
-use crate::event_handling_unit::event_handler_binding::BindingRegistry;
 use crate::event_handling_unit::input_errors::InputErrors;
 use crate::native_interaction::InteractionError;
 
@@ -15,20 +13,6 @@ use crate::native_interaction::InteractionError;
 pub(crate) struct FrameManagerState {
     pub(crate) identity: Rc<()>,
     pub(crate) errors: InputErrors,
-}
-
-/// The frame's dispatcher bound to one call of the input's turn.
-pub(crate) struct FrameCallServices<'scope> {
-    pub(crate) dispatcher: EventDispatcher<'scope, 'scope>,
-}
-impl<'scope> FrameCallServices<'scope> {
-    /// The frame's services for this call. The turn bound the frame before
-    /// its EventHandler ran.
-    pub(crate) fn Bind(turn: &BindingRegistry<'scope>, identity: &Rc<()>) -> Self {
-        Self {
-            dispatcher: turn.InputDispatcher(identity),
-        }
-    }
 }
 
 /// The frame's facade owners of EventHandler's members: the shared frame
