@@ -83,9 +83,61 @@ def check(browser, url, dpr):
         context.close()
 
 
+TEXT = """<!doctype html><meta charset="utf-8">
+<style>body { margin:0; background:white }</style>
+<svg width="300" height="180">
+  <rect width="6" height="6" fill="#22c6ac"/>
+  <text x="10" y="40" style="font:24px sans-serif">A<tspan>B<tspan
+    fill="#ec184f" id="span" dx="0" dy="0">CD</tspan></tspan></text>
+</svg>
+<script>
+const moves = [["dy",45],["dy",0],["dx",65],["dx",0]];
+document.addEventListener("click", () =>
+  document.getElementById("span").setAttribute(...moves.shift()));
+</script>"""
+
+
+def check_text(browser, url, dpr):
+    # Compare displacements, since the two hosts may use different fonts.
+    # Double-applying zoom clips the initial glyphs against the SVG viewport
+    # and changes both their apparent displacement and their ink coverage.
+    context = browser.new_context(viewport={"width": 460, "height": 360},
+                                  device_scale_factor=dpr)
+    reference = context.new_page()
+    reference.set_content(TEXT)
+    page = context.new_page()
+    page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=TEXT))
+    position = """() => {
+      const p = document.getElementById("span").getStartPositionOfChar(0);
+      return [p.x, p.y];
+    }"""
+    try:
+        page.goto(url, wait_until="commit")
+        page.wait_for_function(
+            f"() => ({READ})()?.[1][4] > 0", timeout=60000, polling=100,
+        )
+        origin = reference.evaluate(position)
+        ink = page.evaluate(READ)[1]
+        for step in range(reference.evaluate("moves.length")):
+            reference.mouse.click(90, 130)
+            page.mouse.click(90, 130)
+            point = reference.evaluate(position)
+            expected = ink.copy()
+            for i in (0, 1):
+                expected[i] += round((point[i] - origin[i]) * dpr)
+            page.wait_for_function(
+                f"want => JSON.stringify(({READ})()[1]) === JSON.stringify(want)",
+                arg=expected, timeout=12000, polling=100,
+            )
+            print("SVG text", dpr, step, expected)
+    finally:
+        context.close()
+
+
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
         for dpr in (1, 3):
             check(browser, sys.argv[1], dpr)
+            check_text(browser, sys.argv[1], dpr)
         browser.close()
