@@ -609,14 +609,15 @@ pub use memory_allocator::ByteBuffer as PixelBuffer;
 
 /// Blink BitmapImage::CreatePaintImage (bitmap_image.cc:146-164) and
 /// DeferredImageDecoder::CreateGenerator (deferred_image_decoder.cc:119-167).
-/// The immutable producer survives a draw. Its decoded still frame lives
+/// The immutable producer survives a draw. Its default frame lives
 /// only as long as readers hold it, even when the document stays alive.
 pub struct PaintImageGenerator {
     allocator: memory_allocator::MemoryAllocator,
-    decode_into: Option<Box<dyn Fn(IntrinsicSize, &mut [u8]) -> io::Result<()> + Send + Sync>>,
+    frame_count: usize,
+    decode_into: Option<Box<dyn Fn(IntrinsicSize, usize, &mut [u8]) -> io::Result<()> + Send + Sync>>,
     full_size: IntrinsicSize,
     supported_sizes: Box<[IntrinsicSize]>,
-    decode: Box<dyn Fn(IntrinsicSize) -> io::Result<Arc<PixelBuffer>> + Send + Sync>,
+    decode: Box<dyn Fn(IntrinsicSize, usize) -> io::Result<Arc<PixelBuffer>> + Send + Sync>,
     pixels: std::sync::Mutex<std::sync::Weak<PixelBuffer>>,
     opaque: bool,
 }
@@ -626,10 +627,12 @@ impl PaintImageGenerator {
         opaque: bool,
         full_size: IntrinsicSize,
         supported_sizes: Vec<IntrinsicSize>,
-        decode: impl Fn(IntrinsicSize) -> io::Result<Arc<PixelBuffer>> + Send + Sync + 'static,
+        frame_count: usize,
+        decode: impl Fn(IntrinsicSize, usize) -> io::Result<Arc<PixelBuffer>> + Send + Sync + 'static,
     ) -> Self {
         Self {
             full_size,
+            frame_count,
             allocator: Default::default(),
             decode_into: None,
             supported_sizes: supported_sizes.into_boxed_slice(),
@@ -644,11 +647,15 @@ impl PaintImageGenerator {
     pub fn with_destination(
         mut self,
         allocator: memory_allocator::MemoryAllocator,
-        decode: impl Fn(IntrinsicSize, &mut [u8]) -> io::Result<()> + Send + Sync + 'static,
+        decode: impl Fn(IntrinsicSize, usize, &mut [u8]) -> io::Result<()> + Send + Sync + 'static,
     ) -> Self {
         self.allocator = allocator;
         self.decode_into = Some(Box::new(decode));
         self
+    }
+
+    pub fn FrameCount(&self) -> usize {
+        self.frame_count
     }
 
     pub fn allocator(&self) -> &memory_allocator::MemoryAllocator {
@@ -667,16 +674,16 @@ impl PaintImageGenerator {
     // Blink decoding_image_generator.cc:162-164. The compositor's per-size
     // DecodeSlot shares the reduced result. Never publish it as the original
     // frame seen by Canvas, layout, or another mip.
-    pub fn GetPixelsForSize(&self, size: IntrinsicSize) -> io::Result<Arc<PixelBuffer>> {
-        if size == self.full_size {
+    pub fn GetPixelsForSize(&self, size: IntrinsicSize, index: usize) -> io::Result<Arc<PixelBuffer>> {
+        self.CheckFrame(size, index)?;
+        if size == self.full_size && index == 0 {
             return self.GetPixels();
         }
-        self.CheckSize(size)?;
-        (self.decode)(size)
+        (self.decode)(size, index)
     }
 
-    fn CheckSize(&self, size: IntrinsicSize) -> io::Result<()> {
-        if size.width == 0 || size.height == 0
+    fn CheckFrame(&self, size: IntrinsicSize, index: usize) -> io::Result<()> {
+        if index >= self.frame_count || size.width == 0 || size.height == 0
             || size.width > self.full_size.width || size.height > self.full_size.height
             || (size != self.full_size && self.GetSupportedDecodeSize(size) != size)
         {
@@ -685,8 +692,8 @@ impl PaintImageGenerator {
         Ok(())
     }
 
-    pub fn GetPixelsInto(&self, size: IntrinsicSize, target: &mut [u8]) -> io::Result<()> {
-        self.CheckSize(size)?;
+    pub fn GetPixelsInto(&self, size: IntrinsicSize, index: usize, target: &mut [u8]) -> io::Result<()> {
+        self.CheckFrame(size, index)?;
         let bytes = (size.width as usize)
             .checked_mul(size.height as usize)
             .and_then(|n| n.checked_mul(4));
@@ -701,10 +708,10 @@ impl PaintImageGenerator {
             Ok(())
         };
         let Some(decode) = &self.decode_into else {
-            return copy(&self.GetPixelsForSize(size)?[..], target);
+            return copy(&self.GetPixelsForSize(size, index)?[..], target);
         };
-        if size != self.full_size {
-            return decode(size, target);
+        if size != self.full_size || index != 0 {
+            return decode(size, index, target);
         }
         // A Canvas reader may already have the original RGBA frame. Never
         // publish the caller's buffer here: cc converts it to native N32.
@@ -712,7 +719,7 @@ impl PaintImageGenerator {
         if let Some(frame) = pixels.upgrade() {
             return copy(&frame, target);
         }
-        decode(size, target)
+        decode(size, index, target)
     }
 
     // image_frame_generator.cc: DecodeAndScale. Serialize only readers of
@@ -722,7 +729,7 @@ impl PaintImageGenerator {
         if let Some(frame) = pixels.upgrade() {
             return Ok(frame);
         }
-        let frame = (self.decode)(self.full_size)?;
+        let frame = (self.decode)(self.full_size, 0)?;
         *pixels = Arc::downgrade(&frame);
         Ok(frame)
     }
@@ -741,13 +748,13 @@ impl PaintImageContent {
     }
 }
 
-/// One completely composited bitmap frame retained by the image producer.
+/// A received frame. Indexed generators provide its pixels on demand.
 /// Source: cc/paint/paint_image_generator.h: FrameMetadata/GetPixels and
 /// cc/paint/paint_image.cc: GetSkImageForFrame.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PaintImageFrame {
     pub duration: Duration,
-    pub pixels: Arc<PixelBuffer>,
+    pub pixels: Option<Arc<PixelBuffer>>,
 }
 
 impl Default for PaintImageContent {
@@ -948,7 +955,7 @@ impl PaintImage {
 
     pub fn BitmapFramePixels(&self, frame_index: usize) -> Option<&Arc<PixelBuffer>> {
         match &self.animation_frames {
-            Some(frames) => frames.get(frame_index).map(|frame| &frame.pixels),
+            Some(frames) => frames.get(frame_index)?.pixels.as_ref(),
             None if frame_index == 0 => self.BitmapPixels(),
             None => None,
         }
@@ -1040,7 +1047,7 @@ mod paint_image_animation_tests {
         let calls = Arc::new(AtomicI32::new(0));
         let decodes = calls.clone();
         let size = IntrinsicSize { width: 1, height: 1 };
-        let generator = PaintImageGenerator::new(true, size, Vec::new(), move |_| {
+        let generator = PaintImageGenerator::new(true, size, Vec::new(), 1, move |_, _| {
             decodes.fetch_add(1, Ordering::Relaxed);
             Ok(Arc::new(PixelBuffer::new_in(vec![1, 2, 3, 255], &pixels)))
         });
@@ -1076,21 +1083,21 @@ mod paint_image_animation_tests {
         let size = IntrinsicSize { width: 1, height: 1 };
         let calls = Arc::new(AtomicI32::new(0));
         let writes = calls.clone();
-        let generator = PaintImageGenerator::new(true, size, Vec::new(), |_| {
+        let generator = PaintImageGenerator::new(true, size, Vec::new(), 1, |_, _| {
             Ok(Arc::new(vec![1, 2, 3, 255].into()))
-        }).with_destination(owner.clone(), move |_, target| {
+        }).with_destination(owner.clone(), move |_, _, target| {
             writes.fetch_add(1, Ordering::Relaxed);
             target.copy_from_slice(&[1, 2, 3, 255]);
             Ok(())
         });
-        assert!(generator.GetPixelsInto(size, &mut [0; 3]).is_err());
+        assert!(generator.GetPixelsInto(size, 0, &mut [0; 3]).is_err());
         let mut target = PixelBuffer::try_zeroed_in(4, generator.allocator()).unwrap();
-        generator.GetPixelsInto(size, &mut target).unwrap();
+        generator.GetPixelsInto(size, 0, &mut target).unwrap();
         assert_eq!(target.as_slice(), &[1, 2, 3, 255]);
         target.swap(0, 2);
         let raw = generator.GetPixels().unwrap();
         assert_eq!(raw.as_slice(), &[1, 2, 3, 255]);
-        generator.GetPixelsInto(size, &mut target).unwrap();
+        generator.GetPixelsInto(size, 0, &mut target).unwrap();
         assert_eq!(target.as_slice(), raw.as_slice());
         assert_eq!(calls.load(Ordering::Relaxed), 1);
         assert_eq!(owner.stats().unwrap().live_bytes, 4);
@@ -1105,13 +1112,14 @@ mod paint_image_animation_tests {
             true,
             full,
             vec![size(4, 2), half],
-            |s| Ok(Arc::new(vec![0; (s.width * s.height * 4) as usize].into())),
+            1,
+            |s, _| Ok(Arc::new(vec![0; (s.width * s.height * 4) as usize].into())),
         );
         assert_eq!(generator.GetSupportedDecodeSize(size(4, 3)), half);
         assert_eq!(generator.GetSupportedDecodeSize(size(9, 4)), full);
-        assert!(generator.GetPixelsForSize(size(4, 3)).is_err());
+        assert!(generator.GetPixelsForSize(size(4, 3), 0).is_err());
         let original = generator.GetPixels().unwrap();
-        let reduced = generator.GetPixelsForSize(half).unwrap();
+        let reduced = generator.GetPixelsForSize(half, 0).unwrap();
         assert_eq!(reduced.len(), 8 * 4 * 4);
         assert_eq!(original.len(), 16 * 8 * 4);
         assert!(Arc::ptr_eq(&generator.GetPixels().unwrap(), &original));

@@ -6,7 +6,7 @@ use decode_contracts::{
     BitmapDecoderFactory, DecodeJob, DecodeWakeSlot, DecodedImageResource, DeferredImageDecoder,
     IBitmapDecodeEngine, ImageDecodeJob,
 };
-use image_codec::{DecodedImage, ImageDecodeInput, ImageDecoder, StaticImageMetadata};
+use image_codec::{DecodedImage, ImageDecodeInput, ImageDecoder, ImageFrameMetadata};
 use image_resource::{
     EncodedImageData, ImageId, IntrinsicSize, PaintImageAnimationInfo, PaintImageAnimationMetadata,
 };
@@ -114,7 +114,7 @@ impl IBitmapDecodeEngine for BitmapDecodeEngine {
         if frame.animation != still || !frame.animation_frames.is_empty() {
             return None;
         }
-        let metadata = StaticImageMetadata {
+        let metadata = ImageFrameMetadata {
             filename_extension: frame.filename_extension,
             size: IntrinsicSize {
                 width: frame.width,

@@ -484,13 +484,15 @@ share `ImageDecodeRequest`.
 `IDocumentImageEngine` children. Passing `DecodeServices` selects the default
 pair. The document engine installs accepted images synchronously. The bitmap
 engine selects deferred sources, explicit pixels and frame jobs. A factory
-allows header publication even without an executor. For complete static
-images with usable headers, the selected bitmap engine creates one
+allows header publication even without an executor. For complete images
+with usable headers, the selected bitmap engine creates one
 `decode_contracts::DeferredImageDecoder` per resource. It carries the shared
 encoded data, metadata, supported sizes and the selected codec factory.
-The context supplies the pixel allocator when creating the
-`PaintImageGenerator`. Keep the Page codec on its owner thread and the
-decoded-image cache in the compositor.
+An indexed codec can publish the frame durations, repetition count and
+an `ImageFrameDecoder` for the resource. The context supplies the pixel
+allocator when creating the `PaintImageGenerator`. The compositor's
+animation controller chooses the frame index. Its decode cache keys
+pixels by frame and size. Keep the Page codec on its owner thread.
 The Fetch and decode contracts may depend on `image_codec` and
 `web_font_base`. Keep bitmap codecs and the WOFF implementation out of their
 dependency trees. `image_decoders` and `web_font` expose the existing public

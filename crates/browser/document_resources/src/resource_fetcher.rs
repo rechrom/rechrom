@@ -1701,25 +1701,25 @@ impl DocumentResourceFetcher {
                     };
                     (resource_id, paint_image, true)
                 }
-                // Blink bitmap_image.cc:146-166,230-253. A complete static
+                // Blink bitmap_image.cc:146-166,230-253. A complete
                 // response can publish a generator before its first pixel read.
                 DecodedImageResource::DeferredBitmap { resource_id, decoder } => {
                     let metadata = decoder.Metadata();
                     let encoded_data = decoder.Data().clone();
+                    let animation = decoder.AnimationInfo();
+                    let animation_frames = decoder.AnimationFrames();
                     let content = self.engine.Context().DeferredBitmapContent(decoder);
                     image.content.SetDecodedMediaFacts(
                         metadata.filename_extension,
                         encoded_data.len() as u64,
-                        false,
+                        animation.should_animate(),
                         true,
                     );
                     let paint_image = PaintImage {
                         id: resource_id,
                         paint_image_id: image_resource::PaintImageId::allocate(),
                         compositor_metadata: Ok(image_resource::PaintImageMetadata {
-                            animation: image_resource::PaintImageAnimationMetadata::Known(
-                                image_resource::PaintImageAnimationInfo::confirmed_static(),
-                            ),
+                            animation: image_resource::PaintImageAnimationMetadata::Known(animation),
                             completion_state: image_resource::PaintImageCompletionState::Done,
                             is_multipart,
                         }),
@@ -1733,6 +1733,7 @@ impl DocumentResourceFetcher {
                         is_lazy_generated: true,
                         encoded_data: Some(encoded_data),
                         content,
+                        animation_frames,
                         ..Default::default()
                     };
                     (resource_id, paint_image, false)
@@ -1772,7 +1773,7 @@ impl DocumentResourceFetcher {
                                 .into_iter()
                                 .map(|frame| image_resource::PaintImageFrame {
                                     duration: frame.duration,
-                                    pixels: self.engine.Context().RetainImagePixels(frame.rgba8),
+                                    pixels: Some(self.engine.Context().RetainImagePixels(frame.rgba8)),
                                 })
                                 .collect(),
                         )

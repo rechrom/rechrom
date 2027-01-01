@@ -3,6 +3,7 @@
 
 pub mod admission;
 pub mod encoder;
+pub mod gif;
 mod icon;
 pub mod jpeg;
 pub mod png;

@@ -1,7 +1,7 @@
 //! Blink png_image_decoder.cc and skia_image_decoder_base.cc:66-111.
 //! OnSetData exposes the codec's image info before reading any pixels.
 use image::{codecs::png::PngDecoder, ImageDecoder as _};
-use image_codec::StaticImageMetadata;
+use image_codec::ImageFrameMetadata;
 use image_resource::{ImageOrientation, IntrinsicSize, PaintImageAlphaType};
 use std::io::Cursor;
 
@@ -14,7 +14,7 @@ pub(crate) fn Reader(bytes: &[u8]) -> image::ImageResult<PngDecoder<Cursor<&[u8]
 /// DeferredImageDecoder::ActivateLazyDecoding (deferred_image_decoder.cc:
 /// 333-355). Leave animation, incomplete data and orientation-dependent
 /// snapshots with the frame decoder that owns their presentation metadata.
-pub fn DecodeSize(bytes: &[u8]) -> Option<StaticImageMetadata> {
+pub fn DecodeSize(bytes: &[u8]) -> Option<ImageFrameMetadata> {
     if !bytes.ends_with(b"\0\0\0\0IEND\xae\x42\x60\x82") {
         return None;
     }
@@ -25,7 +25,7 @@ pub fn DecodeSize(bytes: &[u8]) -> Option<StaticImageMetadata> {
         return None;
     }
     let (width, height) = decoder.dimensions();
-    Some(StaticImageMetadata {
+    Some(ImageFrameMetadata {
         filename_extension: Some("png"),
         size: IntrinsicSize { width, height },
         orientation: ImageOrientation::kDefault,

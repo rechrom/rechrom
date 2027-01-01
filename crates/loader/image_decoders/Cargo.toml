@@ -10,6 +10,7 @@ image_codec = { path = "../decode/image_codec" }
 gfx = { path = "../../base/gfx" }
 image_resource = { path = "../../base/image_resource" }
 zune-jpeg = { version = "0.5.15", features = ["source_compat"] }
+gif = { version = "0.14.2", default-features = false, features = ["std"] }
 image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "webp"] }
 
 # The production bitmap decoder admits the documented, source-aligned SDR slice.

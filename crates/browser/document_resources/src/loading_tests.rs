@@ -281,7 +281,7 @@ fn dynamic_link_stylesheet_uses_stylesheet_resource_and_enters_document_cssom() 
 
 #[test]
 fn static_png_publishes_in_one_poll_without_an_executor_or_page_pixel_decode() {
-    use image_decoders::image_decoder::{DecodedImage, ImageDecodeInput, ImageDecoder, StaticImageMetadata};
+    use image_decoders::image_decoder::{DecodedImage, ImageDecodeInput, ImageDecoder, ImageFrameMetadata};
     use image_decoders::skia_image_decoder::SkiaImageDecoder;
     use image_resource::platform_resources::{PlatformImageResource, PlatformImageVariant, PlatformResourceScale};
 
@@ -290,7 +290,7 @@ fn static_png_publishes_in_one_poll_without_an_executor_or_page_pixel_decode() {
         fn BackgroundFactory(&self) -> Option<loader::fetch::decode::BitmapDecoderFactory> {
             SkiaImageDecoder.BackgroundFactory()
         }
-        fn DecodeSize(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<Option<StaticImageMetadata>> {
+        fn DecodeSize(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<Option<ImageFrameMetadata>> {
             SkiaImageDecoder.DecodeSize(input)
         }
         fn Decode(&mut self, _: &ImageDecodeInput<'_>) -> io::Result<DecodedImage> {

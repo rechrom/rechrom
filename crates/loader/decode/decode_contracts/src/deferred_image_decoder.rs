@@ -1,7 +1,7 @@
 //! Blink platform/graphics/deferred_image_decoder.cc. The loader currently
-//! delivers complete responses. Only confirmed stills enter this path.
+//! delivers complete responses with the received frame timeline.
 use crate::BitmapDecoderFactory;
-use image_codec::{ImageDecodeInput, ImageDecoder, StaticImageMetadata};
+use image_codec::{ImageAnimation, ImageDecodeInput, ImageDecoder, ImageFrameMetadata};
 use image_resource::{EncodedImageData, IntrinsicSize, PaintImageGenerator, PixelBuffer};
 use memory_allocator::MemoryAllocator;
 use std::{io, sync::Arc};
@@ -9,7 +9,8 @@ use std::{io, sync::Arc};
 /// Per-image state, independent of the Page's mutable metadata decoder.
 /// BitmapImage::CreatePaintImage transfers it to the immutable generator.
 pub struct DeferredImageDecoder {
-    metadata: StaticImageMetadata,
+    metadata: ImageFrameMetadata,
+    animation: Option<ImageAnimation>,
     supported_sizes: Vec<IntrinsicSize>,
     data: EncodedImageData,
     mime_type: String,
@@ -33,16 +34,25 @@ impl DeferredImageDecoder {
                 "image data has no recognized image signature",
             ));
         }
-        let Some(metadata) = decoder.DecodeSize(&ImageDecodeInput {
+        let input = ImageDecodeInput {
             bytes: data,
             mime_type,
-        })?
-        else {
+        };
+        let animation = decoder.DecodeAnimation(&input)?;
+        let (metadata, supported_sizes) = if let Some(track) = &animation {
+            if track.durations.len() < 2 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            (track.metadata, Vec::new())
+        } else if let Some(metadata) = decoder.DecodeSize(&input)? {
+            (metadata, decoder.GetSupportedDecodeSizes().to_vec())
+        } else {
             return Ok(None);
         };
         Ok(Some(Self {
             metadata,
-            supported_sizes: decoder.GetSupportedDecodeSizes().to_vec(),
+            animation,
+            supported_sizes,
             data: data.clone(),
             mime_type: mime_type.to_owned(),
             factory: factory.clone(),
@@ -53,12 +63,13 @@ impl DeferredImageDecoder {
     /// frame can regenerate that original size from the same encoded data.
     pub fn FromDecodedFrame(
         factory: BitmapDecoderFactory,
-        metadata: StaticImageMetadata,
+        metadata: ImageFrameMetadata,
         data: &EncodedImageData,
         mime_type: &str,
     ) -> Self {
         Self {
             metadata,
+            animation: None,
             supported_sizes: Vec::new(),
             data: data.clone(),
             mime_type: mime_type.to_owned(),
@@ -66,8 +77,41 @@ impl DeferredImageDecoder {
         }
     }
 
-    pub fn Metadata(&self) -> StaticImageMetadata {
+    pub fn Metadata(&self) -> ImageFrameMetadata {
         self.metadata
+    }
+
+    pub fn AnimationInfo(&self) -> image_resource::PaintImageAnimationInfo {
+        use image_resource::{PaintImageAnimationInfo, PaintImageAnimationType};
+        match &self.animation {
+            None => PaintImageAnimationInfo::confirmed_static(),
+            Some(track) => PaintImageAnimationInfo {
+                animation_type: PaintImageAnimationType::Animated,
+                frame_count: track.durations.len(),
+                repetition_count: track.repetition_count,
+            },
+        }
+    }
+
+    /// DeferredImageDecoder::FrameDurationAtIndex, cc:293-310. Only frame
+    /// timing crosses into cc before raster requests an actual frame.
+    pub fn AnimationFrames(&self) -> Option<Arc<Vec<image_resource::PaintImageFrame>>> {
+        use std::time::Duration;
+        let track = self.animation.as_ref()?;
+        Some(Arc::new(
+            track
+                .durations
+                .iter()
+                .map(|&duration| image_resource::PaintImageFrame {
+                    duration: if duration <= Duration::from_millis(10) {
+                        Duration::from_millis(100)
+                    } else {
+                        duration
+                    },
+                    pixels: None,
+                })
+                .collect(),
+        ))
     }
 
     pub fn Data(&self) -> &EncodedImageData {
@@ -87,11 +131,23 @@ impl DeferredImageDecoder {
     /// the metadata codec, a document, or a strong reference to decoded pixels.
     pub fn CreateGenerator(mut self, owner: &MemoryAllocator) -> PaintImageGenerator {
         let sizes = std::mem::take(&mut self.supported_sizes);
+        let count = self.AnimationInfo().frame_count;
         let source = Arc::new(self);
         let decode = {
             let source = source.clone();
             let owner = owner.clone();
-            move |size| {
+            move |size: IntrinsicSize, index| {
+                if let Some(animation) = &source.animation {
+                    let len = (size.width as usize)
+                        .checked_mul(size.height as usize)
+                        .and_then(|n| n.checked_mul(4))
+                        .ok_or(io::ErrorKind::InvalidInput)?;
+                    let mut pixels = PixelBuffer::try_zeroed_in(len, &owner)?;
+                    animation
+                        .decoder
+                        .DecodeFrame(&source.data, index, &mut pixels)?;
+                    return Ok(Arc::new(pixels));
+                }
                 let mut decoder = (source.factory)();
                 let frame = if size == source.metadata.size {
                     decoder.Decode(&source.Input())?
@@ -104,10 +160,19 @@ impl DeferredImageDecoder {
                 Ok(Arc::new(PixelBuffer::new_in(frame.rgba8, &owner)))
             }
         };
-        PaintImageGenerator::new(source.metadata.opaque, source.metadata.size, sizes, decode)
-            .with_destination(owner.clone(), move |size, target| {
-                (source.factory)().DecodeInto(&source.Input(), &source.metadata, size, target)
-            })
+        PaintImageGenerator::new(
+            source.metadata.opaque,
+            source.metadata.size,
+            sizes,
+            count,
+            decode,
+        )
+        .with_destination(owner.clone(), move |size, index, target| {
+            if let Some(animation) = &source.animation {
+                return animation.decoder.DecodeFrame(&source.data, index, target);
+            }
+            (source.factory)().DecodeInto(&source.Input(), &source.metadata, size, target)
+        })
     }
 }
 
@@ -128,14 +193,14 @@ mod tests {
         fn DecodeSize(
             &mut self,
             input: &ImageDecodeInput<'_>,
-        ) -> io::Result<Option<StaticImageMetadata>> {
+        ) -> io::Result<Option<ImageFrameMetadata>> {
             let width = u32::from(input.bytes[0]);
             self.sizes.clear();
             self.sizes.push(IntrinsicSize {
                 width: width / 2,
                 height: 1,
             });
-            Ok(Some(StaticImageMetadata {
+            Ok(Some(ImageFrameMetadata {
                 filename_extension: Some("jpg"),
                 size: IntrinsicSize { width, height: 2 },
                 orientation: Default::default(),
@@ -209,7 +274,7 @@ mod tests {
         );
         assert_eq!(second.GetSupportedDecodeSize(small), small);
         let mut target = [0; 8];
-        second.GetPixelsInto(small, &mut target).unwrap();
+        second.GetPixelsInto(small, 0, &mut target).unwrap();
         assert_eq!(target, [4, 0, 0, 255, 4, 0, 0, 255]);
         let pixels = first.GetPixels().unwrap();
         assert_eq!(&pixels[..4], &[8, 0, 0, 255]);

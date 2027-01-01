@@ -9,7 +9,7 @@ use std::{cell::RefCell, io, rc::Rc, sync::Arc};
 
 #[test]
 fn static_header_publishes_in_response_task_without_a_decode_wake() {
-    use image_codec::{DecodedImage, StaticImageMetadata};
+    use image_codec::{DecodedImage, ImageFrameMetadata};
     use image_resource::{ImageOrientation, IntrinsicSize, PaintImageAlphaType};
 
     struct HeaderDecoder;
@@ -21,8 +21,8 @@ fn static_header_publishes_in_response_task_without_a_decode_wake() {
         fn DecodeSize(
             &mut self,
             _: &ImageDecodeInput<'_>,
-        ) -> io::Result<Option<StaticImageMetadata>> {
-            Ok(Some(StaticImageMetadata {
+        ) -> io::Result<Option<ImageFrameMetadata>> {
+            Ok(Some(ImageFrameMetadata {
                 filename_extension: Some("jpg"),
                 size: IntrinsicSize {
                     width: 32,

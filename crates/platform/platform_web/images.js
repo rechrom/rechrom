@@ -52,6 +52,51 @@ function iconBlob(data, header) {
   return new Blob([data.subarray(0, header.length), payload], { type: 'image/x-icon' });
 }
 
+async function copyVideoFrame(frame, bytes) {
+  const { width, height } = frame.visibleRect;
+  if (width * height * 4 !== bytes.length) throw new RangeError('Image frame size changed');
+  try {
+    await frame.copyTo(bytes, { format: 'RGBA', colorSpace: 'srgb' });
+  } catch (error) {
+    // Some implementations cannot convert to RGBA in copyTo. Canvas
+    // draws in display orientation, so only use it for identity frames.
+    if (!canvas || frame.rotation || frame.flip) throw error;
+    snapshot(frame, bytes);
+  }
+}
+
+// Each port belongs to one raster worker. The generator can move between
+// workers, so its WebCodecs dependency state belongs to the shared codec
+// worker. Only the requested composited frame is copied into Wasm.
+const animations = new Map();
+async function decodeFrame({ id, bytes, index, width, height, count, target }) {
+  let decoder = animations.get(id);
+  if (!decoder) {
+    const data = bytes.slice();
+    decoder = new ImageDecoder({ type: 'image/gif', data, transfer: [data.buffer] });
+    animations.set(id, decoder);
+  }
+  try {
+    await decoder.tracks.ready;
+    if (decoder.tracks.selectedTrack?.frameCount !== count)
+      throw new RangeError('Unexpected GIF frame count');
+    const { image } = await decoder.decode({ frameIndex: index });
+    try {
+      if (image.visibleRect.width !== width || image.visibleRect.height !== height)
+        throw new RangeError('Unexpected GIF dimensions');
+      await copyVideoFrame(image, target);
+    } finally {
+      image.close();
+    }
+  } catch (error) {
+    if (animations.get(id) === decoder) {
+      animations.delete(id);
+      decoder.close();
+    }
+    throw error;
+  }
+}
+
 // A message that cannot be deserialized has no reply slot. Surface it to
 // the owner so it can terminate the waiting threads along with this Worker.
 self.onmessageerror = () => { throw new Error('Image Worker message failed'); };
@@ -130,16 +175,7 @@ self.onmessage = ({ data: port }) => {
   async function copy({ index, bytes, state }) {
     if (index) frame = (await decoder.decode({ frameIndex: index })).image;
     if (decoder) {
-      const { width, height } = frame.visibleRect;
-      if (width * height * 4 !== bytes.length) throw new RangeError('Image frame size changed');
-      try {
-        await frame.copyTo(bytes, { format: 'RGBA', colorSpace: 'srgb' });
-      } catch (error) {
-        // Some implementations cannot convert to RGBA in copyTo. Canvas
-        // draws in display orientation, so only use it for identity frames.
-        if (!canvas || frame.rotation || frame.flip) throw error;
-        snapshot(frame, bytes);
-      }
+      await copyVideoFrame(frame, bytes);
     } else {
       snapshot(frame, bytes);
     }
@@ -151,6 +187,11 @@ self.onmessage = ({ data: port }) => {
   port.onmessage = async ({ data: request }) => {
     const { op, state } = request;
     if (op === 'discard') return discard();
+    if (op === 'releaseAnimation') {
+      animations.get(request.id)?.close();
+      animations.delete(request.id);
+      return;
+    }
     let ok = false;
     try {
       if (op === 'encode') {
@@ -170,13 +211,14 @@ self.onmessage = ({ data: port }) => {
         state[1] = selected === 'codec' ? 2 : selected === 'canvas' ? 1 : 0;
         ok = !!selected;
       } else {
-        if (op === 'decode') await decode(request);
+        if (op === 'frame') await decodeFrame(request);
+        else if (op === 'decode') await decode(request);
         else await copy(request);
         ok = true;
       }
     } catch {
       // A malformed image must not leave its caller asleep.
-      if (op !== 'encode' && op !== 'takeEncoded') discard();
+      if (op === 'decode' || op === 'copy') discard();
     } finally {
       Atomics.store(state, 0, ok ? 1 : -1);
       Atomics.notify(state, 0, 1);

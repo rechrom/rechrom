@@ -3398,6 +3398,7 @@ dependencies = [
  "avif_decoder",
  "browser_tracing",
  "gfx",
+ "gif",
  "image",
  "image_codec",
  "image_resource",

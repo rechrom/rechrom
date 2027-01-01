@@ -116,24 +116,27 @@ const rechrom = {
 function codecChannel(type) {
   let port;
   const state = new Int32Array(new SharedArrayBuffer(8));
-  function call(op, request) {
+  function post(request) {
     if (!port) {
       const { port1, port2 } = new MessageChannel();
       send({ type, port: port2 }, [port2]);
       port = port1;
     }
+    port.postMessage(request);
+  }
+  function call(op, request) {
     Atomics.store(state, 0, 0);
-    port.postMessage({ op, state, ...request });
+    post({ op, state, ...request });
     // Never return borrowed memory to Rust while a copy could still write it.
     let result;
     while ((result = Atomics.load(state, 0)) === 0) Atomics.wait(state, 0, 0);
     return result === 1;
   }
-  return { call, state, discard: () => port.postMessage({ op: 'discard' }) };
+  return { call, state, post, discard: () => post({ op: 'discard' }) };
 }
 
 function imageImports() {
-  const { call, state, discard } = codecChannel('images');
+  const { call, state, post, discard } = codecChannel('images');
   return {
     supports(ptr, length) {
       return call('supports', { type: read(ptr, length) }) ? state[1] : 0;
@@ -154,6 +157,13 @@ function imageImports() {
     take_encoded(ptr, length) {
       return call('takeEncoded', { bytes: new Uint8Array(memory.buffer, ptr, length) });
     },
+    decode_frame(id, ptr, length, index, width, height, count, out, size) {
+      return call('frame', {
+        id, bytes: new Uint8Array(memory.buffer, ptr, length), index, width, height, count,
+        target: new Uint8Array(memory.buffer, out, size),
+      });
+    },
+    release_animation(id) { post({ op: 'releaseAnimation', id }); },
     copy_rgba(index, ptr, length) {
       const bytes = new Uint8Array(memory.buffer, ptr, length);
       return call('copy', { index, bytes }) ? state[1] >>> 0 : -1;

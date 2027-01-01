@@ -1,15 +1,15 @@
 //! Blink jpeg_image_decoder.cc:518-530,1086-1093. Read through the JPEG
 //! header and stop before starting pixel decompression.
-use image_codec::StaticImageMetadata;
+use image_codec::ImageFrameMetadata;
 use image_resource::{ImageOrientation, IntrinsicSize};
 use zune_jpeg::{zune_core::bytestream::ZCursor, JpegDecoder, SampleRatios};
 
-pub fn DecodeSize(bytes: &[u8]) -> Option<(StaticImageMetadata, Vec<IntrinsicSize>)> {
+pub fn DecodeSize(bytes: &[u8]) -> Option<(ImageFrameMetadata, Vec<IntrinsicSize>)> {
     let (metadata, sampling) = ReadHeader(bytes)?;
     Some((metadata, GetSupportedDecodeSizes(metadata.size, sampling)))
 }
 
-pub(crate) fn ReadHeader(bytes: &[u8]) -> Option<(StaticImageMetadata, SampleRatios)> {
+pub(crate) fn ReadHeader(bytes: &[u8]) -> Option<(ImageFrameMetadata, SampleRatios)> {
     // Keep incomplete responses on the codec's normal validation path.
     if !bytes.ends_with(&[0xff, 0xd9]) {
         return None;
@@ -28,7 +28,7 @@ pub(crate) fn ReadHeader(bytes: &[u8]) -> Option<(StaticImageMetadata, SampleRat
         width: info.width.into(),
         height: info.height.into(),
     };
-    let metadata = StaticImageMetadata {
+    let metadata = ImageFrameMetadata {
         size,
         orientation,
         filename_extension: Some("jpg"),

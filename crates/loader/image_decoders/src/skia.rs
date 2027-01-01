@@ -5,7 +5,7 @@ use std::io::{self, Cursor};
 
 use image::{AnimationDecoder as _, ImageDecoder as _};
 
-use image_codec::{DecodedImage, DecodedImageFrame, ImageDecodeInput, ImageDecoder, StaticImageMetadata};
+use image_codec::{DecodedImage, DecodedImageFrame, ImageDecodeInput, ImageDecoder, ImageFrameMetadata};
 
 // cpp: image_decoder/skia_image_decoder.h:9-13
 #[derive(Default)]
@@ -336,7 +336,7 @@ fn IntoDecodedImageWithAlphaType(
 // DeferredImageDecoder::ActivateLazyDecoding (deferred_image_decoder.cc:333-355).
 // The built-in codecs produce original-size RGBA only. JPEG reduced sizes
 // belong to providers that implement DecodeToSize.
-fn StaticHeader(bytes: &[u8]) -> Option<StaticImageMetadata> {
+fn StaticHeader(bytes: &[u8]) -> Option<ImageFrameMetadata> {
     use crate::admission::{ImageCodec, SniffImageCodec};
     let metadata = match SniffImageCodec(bytes, true)? {
         ImageCodec::Png => crate::png::DecodeSize(bytes)?,
@@ -364,7 +364,7 @@ impl ImageDecoder for SkiaImageDecoder {
         crate::admission::SniffImageCodec(bytes, true).is_some()
     }
 
-    fn DecodeSize(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<Option<StaticImageMetadata>> {
+    fn DecodeSize(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<Option<ImageFrameMetadata>> {
         Ok(StaticHeader(input.bytes))
     }
 
@@ -400,7 +400,7 @@ impl ImageDecoder for BitmapDecoder {
         }
     }
 
-    fn DecodeSize(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<Option<StaticImageMetadata>> {
+    fn DecodeSize(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<Option<ImageFrameMetadata>> {
         Ok(StaticHeader(input.bytes))
     }
 
