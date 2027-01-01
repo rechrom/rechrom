@@ -6826,10 +6826,18 @@ mod tests {
             shadow.x.Payload(),
             CSSValuePayload::kMathFunctionClass(_)
         ));
-        assert_eq!(
-            rejected(CSSPropertyID::kTextShadow, "0 0 hsl(0 100% 50%)").kind,
-            PropertyParseErrorKind::Unsupported
-        );
+        // cpp: css_parsing_utils.cc:5987, ConsumeShadow accepts a color.
+        let shadows = parse(CSSPropertyID::kTextShadow, "0 0 hsl(0 100% 50%)");
+        let CSSValuePayload::kValueListClass(list) = shadows[0].Value().Payload() else {
+            panic!("shadow list")
+        };
+        let CSSValuePayload::kShadowClass(shadow) = list.values[0].Payload() else {
+            panic!("shadow")
+        };
+        let CSSValuePayload::kColorClass(color) = shadow.color.as_ref().unwrap().Payload() else {
+            panic!("shadow color")
+        };
+        assert_eq!(color.0.Rgb(), 0xffff0000);
     }
     #[test]
     fn production_container_names_flags_and_shorthand_are_typed() {
@@ -8470,9 +8478,13 @@ mod tests {
                 "{value}"
             );
         }
-        let error = rejected(CSSPropertyID::kGridColumnStart, "sidebar");
-        assert_eq!(error.kind, PropertyParseErrorKind::Unsupported);
-        assert!(error.operation.contains("CSSCustomIdentValue"));
+        // cpp: css_parsing_utils.cc:7291-7344, ConsumeGridLine.
+        let named = parse(CSSPropertyID::kGridColumnStart, "sidebar");
+        assert!(matches!(
+            named[0].Value().Payload(),
+            CSSValuePayload::kCustomIdentClass(_)
+        ));
+        assert_eq!(named[0].Value().CssText().Utf8(), "sidebar");
     }
     #[test]
     fn overflow_clip_margin_normalizes_box_and_zero_and_stretch_percent_ranges() {
@@ -8566,7 +8578,7 @@ mod tests {
             ),
             CSSParserMode::kHTMLStandardMode,
         );
-        assert_eq!(parsed.properties.len(), 3);
+        assert_eq!(parsed.properties.len(), 4);
         assert_eq!(parsed.properties[0].PropertyID(), CSSPropertyID::kWidth);
         assert!(matches!(
             parsed.properties[0].Value().Payload(),
@@ -8575,21 +8587,17 @@ mod tests {
         assert_eq!(parsed.properties[1].PropertyID(), CSSPropertyID::kColor);
         assert_eq!(parsed.properties[2].PropertyID(), CSSPropertyID::kVariable);
         assert_eq!(parsed.properties[2].CustomPropertyName().Utf8(), "--x");
-        assert_eq!(parsed.errors.len(), 3);
+        assert_eq!(parsed.properties[3].PropertyID(), CSSPropertyID::kGridTemplateColumns);
+        let CSSValuePayload::kValueListClass(tracks) = parsed.properties[3].Value().Payload() else {
+            panic!("grid track list")
+        };
+        assert!(matches!(
+            tracks.values[0].Payload(),
+            CSSValuePayload::kGridAutoRepeatClass(_)
+        ));
+        assert_eq!(parsed.errors.len(), 2);
         assert_eq!(parsed.errors[0].kind, PropertyParseErrorKind::Invalid);
-        assert_eq!(parsed.errors[1].kind, PropertyParseErrorKind::Unsupported);
-        assert_eq!(
-            parsed.errors[1].property,
-            CSSPropertyID::kGridTemplateColumns
-        );
-        assert_eq!(
-            parsed.errors[1].source_file,
-            super::super::property_parser_metadata::ParserSourceFor(
-                CSSPropertyID::kGridTemplateColumns
-            )
-            .0
-        );
-        assert_eq!(parsed.errors[2].kind, PropertyParseErrorKind::Invalid);
+        assert_eq!(parsed.errors[1].kind, PropertyParseErrorKind::Invalid);
     }
     #[test]
     fn tokenizer_blocks_strings_comments_and_escaped_property_names() {
@@ -8807,13 +8815,13 @@ mod tests {
         assert_eq!(pair.second.CssText().Utf8(), "8px");
         let alias = parse(CSSPropertyID::kAliasWebkitBorderRadius, "2px 4px");
         assert_eq!(alias[0].Value().CssText().Utf8(), "2px 4px");
-        assert!(ParseProperty(
-            CSSPropertyID::kColor,
-            &String::from("rgb(1+2+3)"),
-            false,
-            CSSParserMode::kHTMLStandardMode
-        )
-        .is_err());
+        // cpp: css_color_function_parser.cc:547-567. Each signed number
+        // starts a new token, so no extra separator token is needed here.
+        let rgb = parse(CSSPropertyID::kColor, "rgb(1+2+3)");
+        let CSSValuePayload::kColorClass(color) = rgb[0].Value().Payload() else {
+            panic!("rgb color")
+        };
+        assert_eq!(color.0.Rgb(), 0xff010203);
         assert!(ParseProperty(
             CSSPropertyID::kColor,
             &String::from("rgb(1, 2%, 3)"),

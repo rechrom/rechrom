@@ -233,11 +233,19 @@ mod tests {
         ] {
             assert!(hidden(text).is_err(), "{text}");
         }
+        // cpp: css_parsing_utils.cc:7559-7576,7710-7748. The hidden
+        // shorthand uses the same track parser as the longhands.
         for text in ["repeat(2,10px)", "[a] 10px", "subgrid"] {
-            assert_eq!(
-                hidden(text).err().unwrap().kind,
-                PropertyParseErrorKind::Unsupported
-            );
+            let expanded = hidden(text).unwrap();
+            let columns = ParseProperty(
+                CSSPropertyID::kGridTemplateColumns,
+                &String::from(text),
+                false,
+                CSSParserMode::kHTMLStandardMode,
+            ).unwrap();
+            assert_eq!(expanded[1].PropertyID(), CSSPropertyID::kGridTemplateColumns);
+            assert_eq!(expanded[1].Value().CssText(), columns[0].Value().CssText());
+            assert_eq!(expanded[2].Value().CssText().Utf8(), "none");
         }
     }
     #[test]
