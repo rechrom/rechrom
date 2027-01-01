@@ -256,6 +256,34 @@ fn retained_svg_bounds_refresh_after_dy_mutation_and_preserve_old_artifact() {
     });
 }
 
+#[test]
+fn nested_text_position_changes_recollect_the_enclosing_text() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let markup = |dx, dy| format!(
+            r#"<svg width="300" height="180"><text id="text" x="10" y="40" style="font:24px SvgTextPathFixture">A<tspan>B<tspan id="span" dx="{dx}" dy="{dy}">CD</tspan></tspan></text></svg>"#
+        );
+        let mut page = fixture(&markup(0, 0));
+        let original = native(&page, "text") as *const LayoutObject;
+        let before = pixels(&page);
+        let after = pixels(&fixture(&markup(0, 45)));
+        assert!(before != after);
+        set_attribute(&mut page, "span", "dy", "45");
+        page.RunTask().unwrap();
+        assert_eq!(native(&page, "text") as *const LayoutObject, original);
+        assert!(pixels(&page) == after);
+        set_attribute(&mut page, "span", "dy", "0");
+        page.RunTask().unwrap();
+        assert!(pixels(&page) == before);
+
+        let shifted = pixels(&fixture(&markup(65, 0)));
+        assert!(before != shifted);
+        set_attribute(&mut page, "span", "dx", "65");
+        page.RunTask().unwrap();
+        assert!(pixels(&page) == shifted);
+    });
+}
+
 fn first_svg_data(
     node: PaintFragmentCursor<'_>,
 ) -> Option<std::sync::Arc<layout::result::SvgTextPaintData>> {

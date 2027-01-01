@@ -226,9 +226,7 @@ impl LayoutSVGResourceContainer {
 
     /// layout_svg_resource_container.cc:73-92.
     pub fn UpdateSVGLayout(&mut self, info: &SVGLayoutInfo) -> SVGLayoutResult {
-        // DCHECK(NeedsLayout()) does not hold here: Rechrom's
-        // SVGContentContainer::Layout (svg_container_layout.rs) visits every
-        // child, clean ones included.
+        debug_assert!(self.NeedsLayout());
         self.ClearInvalidationMask();
         let mut result = self.hidden.UpdateSVGLayout(info);
         // A paint server whose collection resolved userSpaceOnUse lengths

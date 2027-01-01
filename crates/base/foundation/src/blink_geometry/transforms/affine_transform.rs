@@ -34,6 +34,14 @@ impl AffineTransform {
     pub fn IsIdentityOrTranslation(&self) -> bool {
         self.transform_[..4] == [1.0, 0.0, 0.0, 1.0]
     }
+    // Source: platform/transforms/affine_transform.cc:48-58.
+    pub fn XScaleSquared(&self) -> f64 {
+        self.A() * self.A() + self.B() * self.B()
+    }
+    pub fn YScaleSquared(&self) -> f64 {
+        self.C() * self.C() + self.D() * self.D()
+    }
+
     pub fn A(&self) -> f64 {
         self.transform_[0]
     }

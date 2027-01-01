@@ -35,8 +35,9 @@ impl LayoutSVGGroup {
     pub(crate) fn ObjectBounds(&self) -> crate::svg_resources::SvgObjectBounds {
         self.object_bounds
     }
-    pub(crate) fn UpdateObjectBounds(&mut self) {
-        self.object_bounds = crate::svg_resources::CollectObjectBounds(self);
+    pub(crate) fn UpdateObjectBounds(&mut self) -> bool {
+        let bounds = crate::svg_resources::CollectObjectBounds(self);
+        self.object_bounds.Update(bounds)
     }
 
     // cpp: layoutng_svg/layout_svg_group.h:15-15
@@ -163,7 +164,16 @@ impl LayoutSVGGroup {
     pub fn UpdateSVGLayout(&mut self, info: &SVGLayoutInfo) -> SVGLayoutResult {
         let old_local_transform = self.local_transform;
         let relative = self.UpdateLocalTransform();
-        let mut result = crate::svg_container_layout::LayoutContainer(self, info, 0.0, 0.0);
+        // LayoutSVGContainer::UpdateSVGLayout (layout_svg_container.cc:59-74).
+        let child_info = SVGLayoutInfo {
+            scale_factor_changed: info.scale_factor_changed
+                || crate::svg_container_layout::ScaleFactorChanged(
+                    old_local_transform,
+                    self.local_transform,
+                ),
+            ..*info
+        };
+        let mut result = crate::svg_container_layout::LayoutContainer(self, &child_info, 0.0, 0.0);
         // TransformHelper reference-box dependent transforms commit after the
         // native SVGContentContainer has updated its child object bounds.
         if self.StyleRef().HasTransform()

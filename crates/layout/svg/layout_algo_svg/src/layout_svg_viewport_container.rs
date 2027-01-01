@@ -125,9 +125,17 @@ impl LayoutSVGViewportContainer {
         {
             self.SetNeedsPaintPropertyUpdate();
         }
+        // LayoutSVGViewportContainer::UpdateSVGLayout
+        // (layout_svg_viewport_container.cc:42-65) establishes a new
+        // viewport. Ancestor scale changes still reach its descendants
+        // (layout_svg_container.cc:69-74).
         let child_info = SVGLayoutInfo {
-            viewport_changed: true,
-            scale_factor_changed: true,
+            viewport_changed: self.SelfNeedsFullLayout(),
+            scale_factor_changed: info.scale_factor_changed
+                || crate::svg_container_layout::ScaleFactorChanged(
+                    old_local_to_parent_transform,
+                    self.local_to_parent_transform,
+                ),
             ..*info
         };
         let width = self.viewport.width();

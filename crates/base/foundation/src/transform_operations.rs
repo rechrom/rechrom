@@ -1,6 +1,25 @@
 use crate::{Length};
 use crate::{HeapVector, MakeGarbageCollected, Member, Traceable, TransformOperationType, Visitor, WtfSizeT};
 
+// Source: platform/transforms/transform_operation.h:120-131.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BoxSizeDependency(u8);
+
+impl BoxSizeDependency {
+    pub const kDependsNone: Self = Self(0);
+    pub const kDependsWidth: Self = Self(1);
+    pub const kDependsHeight: Self = Self(2);
+    pub const kDependsBoth: Self = Self(3);
+}
+
+impl std::ops::BitOr for BoxSizeDependency {
+    type Output = Self;
+
+    fn bitor(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+}
+
 // cpp: foundation/blink_geometry/transforms/transform_operation.h:37-123
 // The concrete operations belong to the remaining blink_geometry transform
 // translation. This virtual interface preserves the operation-kind and deep
@@ -10,6 +29,10 @@ pub trait TransformOperation {
     fn GetType(&self) -> TransformOperationType;
     fn IsEqualAssumingSameType(&self, other: &dyn TransformOperation) -> bool;
     fn Apply(&self, transform: &mut gfx::Transform, border_box_size: &gfx::SizeF);
+
+    fn BoxSizeDependencies(&self) -> BoxSizeDependency {
+        BoxSizeDependency::kDependsNone
+    }
 
     fn IsSameType(&self, other: &dyn TransformOperation) -> bool {
         self.GetType() == other.GetType()
@@ -250,6 +273,18 @@ impl Traceable for TranslateTransformOperation {
 }
 
 impl TransformOperation for TranslateTransformOperation {
+    // Source: platform/transforms/translate_transform_operation.h:51-55.
+    fn BoxSizeDependencies(&self) -> BoxSizeDependency {
+        let mut deps = BoxSizeDependency::kDependsNone;
+        if self.x_.HasPercent() {
+            deps = deps | BoxSizeDependency::kDependsWidth;
+        }
+        if self.y_.HasPercent() {
+            deps = deps | BoxSizeDependency::kDependsHeight;
+        }
+        deps
+    }
+
     fn GetType(&self) -> TransformOperationType {
         self.type_
     }
@@ -530,6 +565,16 @@ impl TransformOperations {
         self.operations_.clear();
     }
 
+    // Source: platform/transforms/transform_operations.cc:114-122.
+    pub fn BoxSizeDependencies(&self, start: WtfSizeT) -> BoxSizeDependency {
+        let mut deps = BoxSizeDependency::kDependsNone;
+        for i in start..self.size() {
+            let operation = self.at(i).expect("transform operation is null");
+            deps = deps | operation.BoxSizeDependencies();
+        }
+        deps
+    }
+
     pub fn Operations(&self) -> &HeapVector<Member<dyn TransformOperation>, 2> {
         &self.operations_
     }
@@ -619,6 +664,24 @@ impl PartialEq for TransformOperations {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn translation_dependencies_combine_axes_after_the_matching_prefix() {
+        let mut x = TranslateTransformOperation::new(
+            Length::Percent(25.), Length::Fixed(10.), 0., TransformOperationType::kTranslate,
+        );
+        let mut y = TranslateTransformOperation::new(
+            Length::Fixed(10.), Length::Percent(50.), 0., TransformOperationType::kTranslate,
+        );
+        let mut ops = TransformOperations::default();
+        for op in [&mut x, &mut y] {
+            ops.OperationsMut().push_back(Member::from_ptr(op as &mut dyn TransformOperation));
+        }
+        assert_eq!(x.BoxSizeDependencies(), BoxSizeDependency::kDependsWidth);
+        assert_eq!(ops.BoxSizeDependencies(0), BoxSizeDependency::kDependsBoth);
+        assert_eq!(ops.BoxSizeDependencies(1), BoxSizeDependency::kDependsHeight);
+        assert_eq!(ops.BoxSizeDependencies(2), BoxSizeDependency::kDependsNone);
+    }
 
     struct TestOperation {
         kind: TransformOperationType,

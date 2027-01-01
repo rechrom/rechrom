@@ -195,8 +195,13 @@ impl SvgTextLayoutAttributesBuilder {
                         character.y = 0.0;
                     }
                 }
+                // Chromium svg_text_layout_attributes_builder.cc:210-213,
+                // 373-387. A relative offset alone is a positioning update,
+                // even when this character does not start an anchored chunk.
                 if character.HasX()
                     || character.HasY()
+                    || character.HasDx()
+                    || character.HasDy()
                     || character.HasRotate()
                     || character.anchored_chunk
                 {

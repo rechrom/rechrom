@@ -110,18 +110,33 @@ impl LayoutSVGInlineText {
         }
     }
 
-    // cpp: layoutng_svg/svg_layout_objects.cc:174-197
+    // Chromium layout_svg_inline_text.cc:183-223. The style font already
+    // includes effective zoom. Compute the screen size from the specified
+    // size, including when geometricPrecision forces a scale of one.
     pub fn ComputeNewScaledFontForStyle(
         object: &LayoutObject,
         scaling_factor: &mut f32,
     ) -> *const Font {
         *scaling_factor = Self::ComputeFontScale(object);
         let style = object.StyleRef();
-        if *scaling_factor == 1.0 {
+        let description = style.GetFontDescription();
+        // FontSizeFunctions::GetComputedSizeFromSpecifiedSize with
+        // kDoNotApplyMinimumForFontSize (font_size_functions.cc:172-219).
+        let specified = description.SpecifiedSize();
+        let size = if specified.abs() < f32::EPSILON {
+            0.0
+        } else {
+            (specified * *scaling_factor)
+                .min(layout_style::style::computed_style_constants::kMaximumAllowedFontSize)
+        };
+        if size == description.ComputedSize() {
+            // Text decorations require a distinct Font even at the same size.
             return MakeGarbageCollected(unsafe { &*style.GetFont() }.clone());
         }
-        let description = style.GetFontDescription();
-        let factor = *scaling_factor as f64;
+        // The font resolver retains the base description and applies size
+        // adjustment against the resolved primary face. Style's spacing
+        // lengths already include zoom, independently of the font size.
+        let zoom = style.EffectiveZoom();
         let mut families = Vec::new();
         let mut family: *const font_engine::description::FontFamily = description.Family();
         while !family.is_null() && !unsafe { &*family }.FamilyName().IsNull() {
@@ -131,9 +146,9 @@ impl LayoutSVGInlineText {
         }
         let language = description.LocaleOrDefault().Ascii();
         let request = FontRequest::new_auto(
-            description.ComputedSize() as f64 * factor,
-            description.LetterSpacing() as f64 * factor,
-            description.WordSpacing() as f64 * factor,
+            f64::from(size),
+            f64::from(description.LetterSpacing() * *scaling_factor / zoom),
+            f64::from(description.WordSpacing() * *scaling_factor / zoom),
             PublicWritingMode(style.GetWritingMode()),
             &language,
             &families,

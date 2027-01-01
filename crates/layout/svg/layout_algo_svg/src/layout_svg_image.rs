@@ -133,15 +133,23 @@ impl LayoutSVGImage {
     }
 
     // cpp: layout_svg_image.cc:152-171
-    pub fn UpdateSVGLayout(&mut self, _info: &SVGLayoutInfo) -> SVGLayoutResult {
+    pub fn UpdateSVGLayout(&mut self, info: &SVGLayoutInfo) -> SVGLayoutResult {
         let bounds_changed = self.UpdateBoundingBox();
         if bounds_changed {
             // UpdateAfterSVGLayout (layout_svg_image.cc:173-195):
             // SetShouldDoFullPaintInvalidation for the changed bounds.
             self.SetShouldDoFullPaintInvalidation();
+            if self.EverHadLayout() {
+                crate::svg_resources::InvalidateEffects(self);
+            }
         }
+        // LayoutSVGImage::UpdateSVGLayout (layout_svg_image.cc:162-195).
+        let transform_depends_on_viewport = crate::svg_viewport::UpdateTransformForReferenceBox(
+            self, info.viewport_changed, bounds_changed,
+        );
         let style = self.StyleRef();
-        let has_viewport_dependence = style.Width().HasPercent()
+        let has_viewport_dependence = transform_depends_on_viewport
+            || style.Width().HasPercent()
             || style.Height().HasPercent()
             || style.X().HasPercent()
             || style.Y().HasPercent();

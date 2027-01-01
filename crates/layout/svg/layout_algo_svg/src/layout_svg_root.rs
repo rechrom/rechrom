@@ -20,6 +20,7 @@ pub struct LayoutSVGRoot {
     children: LayoutObjectChildList,
     object_bounds: crate::svg_resources::SvgObjectBounds,
     container_scale: gfx::Vector2dF,
+    container_scale_changed: bool,
     container_size: PhysicalSize,
     viewport: gfx::RectF,
     content_transform: foundation::blink_geometry::transforms::affine_transform::AffineTransform,
@@ -36,6 +37,7 @@ impl LayoutSVGRoot {
             children: LayoutObjectChildList::default(),
             object_bounds: Default::default(),
             container_scale: gfx::Vector2dF::new(1., 1.),
+            container_scale_changed: false,
             container_size: PhysicalSize::default(),
             viewport: Default::default(),
             content_transform: Default::default(),
@@ -47,7 +49,9 @@ impl LayoutSVGRoot {
     }
     pub fn SetContainerScale(&mut self, scale: gfx::Vector2dF) {
         if self.container_scale != scale {
+            // LayoutSVGRoot::SetContainerScale (layout_svg_root.cc:471-480).
             self.container_scale = scale;
+            self.container_scale_changed = true;
             self.SetNeedsLayoutAndFullPaintInvalidation(
                 &raw const layout_base::internal::layout_invalidation_reason::kSvgChanged,
             );
@@ -189,6 +193,8 @@ impl LayoutSVGRoot {
         rect
     }
     pub fn LayoutRoot(&mut self, content_rect: &PhysicalRect) {
+        let old_size = self.viewport.size();
+        let old_transform = self.content_transform;
         self.viewport = gfx::RectF::new(
             gfx::PointF::new(
                 content_rect.offset.left.ToFloat(),
@@ -232,19 +238,33 @@ impl LayoutSVGRoot {
             }
             object = unsafe { &*object }.Parent();
         }
+        // LayoutSVGRoot::LayoutRoot (core/layout/svg/layout_svg_root.cc:
+        // 165-195). A dirty descendant does not imply a new SVG viewport.
         let info = SVGLayoutInfo {
-            force_layout: true,
-            viewport_changed: true,
+            scale_factor_changed: crate::svg_container_layout::ScaleFactorChanged(
+                old_transform, self.content_transform,
+            ) || self.container_scale_changed,
+            viewport_changed: self.SelfNeedsFullLayout() || old_size != self.viewport.size(),
             ..SVGLayoutInfo::default()
         };
+        self.container_scale_changed = false;
         let mut child = self.FirstChild();
-        while !child.is_null() {
-            crate::svg_resources::LayoutMarkerResourcesIfNeeded(unsafe { &*child }, &info);
-            let result = unsafe { &mut *child }.UpdateSVGLayout(&info);
-            unsafe { &mut *child }.SetHasViewportDependence(result.has_viewport_dependence);
-            child = unsafe { &*child }.NextSibling();
+        while let Some(current) = unsafe { child.as_mut() } {
+            crate::svg_container_layout::LayoutChild(current, &info);
+            child = current.NextSibling();
         }
-        self.object_bounds = crate::svg_resources::CollectObjectBounds(self);
+        // LayoutSVGRoot::LayoutRoot (layout_svg_root.cc:195-212).
+        let bounds = crate::svg_resources::CollectObjectBounds(self);
+        if self.object_bounds.Update(bounds) {
+            self.SetNeedsPaintPropertyUpdate();
+        }
+        if old_transform != self.content_transform || info.viewport_changed {
+            self.SetSubtreeShouldCheckForPaintInvalidation();
+            self.SetNeedsPaintPropertyUpdate();
+            if let Some(layer) = unsafe { self.Layer().as_mut() } {
+                layer.SetNeedsCompositingInputsUpdate();
+            }
+        }
         self.AddSVGContentsVisualOverflow();
     }
 }
