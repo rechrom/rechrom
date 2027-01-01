@@ -480,6 +480,29 @@ across its lines. In `core/paint/box_fragment_painter.cc:1589-1606`,
 the rules use the scrolling contents clip even when the background
 of an `overflow: hidden` box paints in border-box space.
 
+The rule declarations follow Blink
+`6c1d401fcca5e1b0030563a90c2f2bba168e0c15`.
+The [parser](../../../crates/style/style_parser/src/property_parser/column_rule_parser.rs)
+uses the same count for each longhand in a repeated shorthand segment
+(`core/css/properties/css_parsing_utils.cc:5870-5985,7901-8069,8209-8266`).
+At most one segment in a list may use `auto`. The
+[style builder](../../../crates/style/resolve/style_builder/src/style_builder/column_rule_application.rs)
+resolves each pattern once and stores a count or `auto` in a
+`ValueRepeater` (`core/css/resolver/style_builder_converter.cc:2585-2692`).
+The list iterator and indexed accessor reserve space for fixed patterns
+on both sides before assigning any remaining gaps to `auto`.
+Neither allocates an entry per repetition.
+
+Computed shorthand readback follows
+`core/css/properties/computed_style_utils.cc:4245-4354,4671-4694`.
+Within a single axis, the three lists must have matching segments,
+counts and pattern lengths. Across axes, `CSSRepeatValue::Equals`
+compares count identity (`core/css/css_repeat_value.cc:48-50`).
+The numeric cache shares integers through 255
+(`core/css/css_value_pool.h:61`). The
+[row rule tests](../../../crates/style/style/tests/row_rule.rs)
+cover both sides of this boundary.
+
 The current scope includes definite, intrinsic and flexible tracks,
 integer repetition, auto-fill and auto-fit, order, named and negative
 lines, spans, margins, dense packing, stacking-axis alignment,
@@ -502,24 +525,26 @@ already matched. Every one of their 30 frames differed, with 18,319
 changed pixels in total. These cases include transparent spanning
 items so a painted-through rule stays visible to the comparison.
 
-The comparison at 320 × 200 and DPR 1 distinguishes the inputs supplied
-by the host from the ordinary author CSS path.
+The comparison at 320 × 200 and DPR 1 now reads every rule declaration
+from author CSS. Only the experimental Grid Lanes properties require
+values supplied by the host.
 
 | Input | Pages | Matching rectangles | Matching RGBA frames |
 |---|---:|---:|---:|
-| Grid Lanes with experimental values supplied, ordinary rule declarations | 215 | 1,619 / 1,619 | 347 / 347 |
-| Grid Lanes with a computed auto-repeat rule supplied as well | 1 | 11 / 11 | 1 / 1 |
-| Ordinary Grid | 25 | 199 / 199 | 54 / 54 |
-| Flex including reversed lines and reversed items | 4 | 36 / 36 | 4 / 4 |
-| Same auto-repeat example with only experimental Grid Lanes values supplied | 1 | 11 / 11 | 0 / 1 |
+| Grid Lanes | 225 | 1,875 / 1,875 | 361 / 361 |
+| Ordinary Grid | 32 | 408 / 408 | 65 / 65 |
+| Flex including reversed lines and reversed items | 8 | 84 / 84 | 8 / 8 |
 
-Both runs of the auto-repeat example use the same HTML.
-The first supplies the computed data for
-`row-rule: repeat(auto, 2px solid blue), 4px solid black`. The second
-leaves that declaration to the Style parser. It rejects `repeat()`
-for rule lists, as covered by the existing
-[row rule tests](../../../crates/style/style/tests/row_rule.rs).
-The earlier solid rule remains in effect and 812 pixels differ.
+At `a68cbd287` the parser rejected
+`row-rule: repeat(auto, 2px solid blue), 4px solid black`.
+The earlier solid rule remained in effect. All 11 rectangles matched
+but 812 pixels differed. The same HTML now matches in every pixel.
+Each lane ends with a black rule. Earlier gaps in that lane use blue.
+
+The parser agreed with Chromium's `CSS.supports` for 34 inputs across
+12 properties. Computed style readback matched the reference strings
+for all 111 accepted declarations. These checks cover the rule
+shorthands and their width, style and color properties.
 Playwright is only used to drive the external reference browser.
 The Rust tests use the Page and its compositor directly.
 
@@ -564,7 +589,7 @@ and pixels using `Page.captureScreenshot`.
 The native Layout client exported the same 13 methods in five builds.
 With Block, Inline and painting selected, adding Grid Lanes increased
 the stripped shared library by 529,984 bytes. With the default engines
-including Grid the increase was 242,624 bytes. These measurements use
+including Grid the increase was 242,640 bytes. These measurements use
 Linux dev dependencies and cover the client library alone.
 
 ### Text drawings and partial raster

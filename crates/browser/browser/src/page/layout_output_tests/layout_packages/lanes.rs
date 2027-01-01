@@ -342,6 +342,29 @@ fn paint_dense_lanes(context: &crate::BrowserContext, source: &str) -> Vec<u32> 
 }
 
 #[test]
+fn grid_lanes_resolves_author_rule_auto_repeat_against_each_lane() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let pixels = paint_dense_lanes(
+            &context,
+            r#"<!doctype html><style>body{margin:0}#lanes{background:white;
+            grid-template-columns:30px 30px;gap:4px;
+            row-rule:repeat(auto,2px solid blue),4px solid black}
+            #lanes>div{height:10px}</style><div id="lanes">
+            <div></div><div></div><div></div><div></div><div></div></div>"#,
+        );
+        let pixel = |x: usize, y: usize| pixels[y * 320 + x].to_ne_bytes();
+        // The trailing rule owns the only gap on the right. The left
+        // lane has one additional gap for the narrower repeated rule.
+        assert_eq!(pixel(15, 10), [255; 4]);
+        assert_eq!(pixel(15, 11), [0, 0, 255, 255]);
+        assert_eq!(pixel(15, 25), [0, 0, 0, 255]);
+        assert_eq!(pixel(48, 11), [0, 0, 0, 255]);
+        assert_eq!(pixel(48, 25), [255; 4]);
+    });
+}
+
+#[test]
 fn grid_lanes_gap_rules_follow_dense_items_and_stop_at_a_transparent_spanner() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

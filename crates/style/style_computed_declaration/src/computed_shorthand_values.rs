@@ -209,7 +209,23 @@ pub(crate) fn ShorthandValue(
         | P::kPlaceItems
         | P::kPlaceSelf => Pair(longhand(longhands[0])?, longhand(longhands[1])?, true),
         P::kBorderRadius => ValueForBorderRadiusShorthand(style),
-        P::kColumnRule => ValueForGapDecorationRuleShorthand(property, longhands, &longhand)?,
+        // Blink shorthands_custom.cc:1175-1221,6087-6102,6131-6210.
+        P::kColumnRule | P::kRowRule => {
+            ValueForGapDecorationRuleShorthand(property, longhands, &longhand)?
+        },
+        P::kRule | P::kRuleWidth | P::kRuleStyle | P::kRuleColor => {
+            let (column, row) = if property == P::kRule {
+                (longhand(P::kColumnRule)?, longhand(P::kRowRule)?)
+            } else {
+                (longhand(longhands[0])?, longhand(longhands[1])?)
+            };
+            // computed_style_utils.cc:4671-4694. CSSRepeatValue::Equals
+            // compares the counts by identity through the numeric pool.
+            if column != row {
+                return Err(no_value);
+            }
+            column
+        },
         P::kColumns => {
             let width = longhand(P::kColumnWidth)?;
             let count = longhand(P::kColumnCount)?;
@@ -568,7 +584,7 @@ fn GetValueListForGapRule(width_value: &ValueRef, style_value: &ValueRef, color_
 }
 
 // computed_style_utils.cc:4245-4354 ValueForGapDecorationRuleShorthand
-// (ColumnRule): the width, style and color lists zipped into <gap-rule>s,
+// The width, style and color lists zipped into <gap-rule>s,
 // rebuilding repeat() segments; nullptr when the lists do not align.
 fn ValueForGapDecorationRuleShorthand(
     property: P,

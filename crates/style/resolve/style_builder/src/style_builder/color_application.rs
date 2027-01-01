@@ -4,7 +4,6 @@
 #![allow(non_snake_case)]
 use super::*;
 use style_values::EInsideLink;
-use layout_style::style::gap_data_list::GapDataList;
 use CSSPropertyID::*;
 
 pub(super) fn IsProperty(id: CSSPropertyID) -> bool {
@@ -38,6 +37,8 @@ pub(super) fn Apply(
     parent: Option<&ComputedStyle>,
     v: &Value,
     document_text_color: Option<foundation::Color>,
+    root: f32,
+    media: &MediaValuesCachedData,
 ) -> Result {
     let inherit = v.IsInheritedValue() || v.IsUnsetValue() && CSSProperty::Get(id).IsInherited();
     // cpp: longhands_custom.cc:2377-2381,2400-2404. The document-root-only
@@ -128,26 +129,8 @@ pub(super) fn Apply(
             ComputedStyleInitialValues::InitialInternalVisitedColumnRuleColor()
         } else if let Some(p) = p {
             p.InternalVisitedColumnRuleColor().clone()
-        } else if let CSSValuePayload::kValueListClass(list) = v.Payload() {
-            if list.values.is_empty() {
-                return Err(LonghandApplicationError::InvalidValue(id));
-            }
-            if list.values.len() > 1 && b.InsideLink() != EInsideLink::kNotInsideLink {
-                GapDataList::DefaultGapColorDataList()
-            } else {
-                let values = list
-                    .values
-                    .iter()
-                    .map(|v| color_ui_application::ConvertStyleColorValue(id, b, v))
-                    .collect::<std::result::Result<Vec<_>, _>>()?;
-                let mut colors = GapDataList::default();
-                for color in values {
-                    colors.AddGapData(&layout_style::style::gap_data::GapData::from_value(color));
-                }
-                colors
-            }
         } else {
-            GapDataList::from_value(&color_ui_application::ConvertStyleColorValue(id, b, v)?)
+            column_rule_application::Colors(id, b, v, root, media)?
         };
         b.SetInternalVisitedColumnRuleColor(&colors);
     } else {

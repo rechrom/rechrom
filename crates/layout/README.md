@@ -1232,6 +1232,10 @@ stacking axis it finds each gutter from the start of the next item
 in that lane. A child that spans neighboring lanes interrupts the rule
 between them. The fragment retains the geometry for painting. Its
 cross-gap color, style and width lists start over for each lane.
+Style keeps author `repeat()` patterns in the computed rule lists.
+When a lane has three gaps, `row-rule: repeat(auto, 2px solid blue),
+4px solid black` paints two blue rules followed by one black rule.
+A lane with one gap paints only the black rule.
 The experimental display value still requires a computed style supplied by the host. The
 [browser tests](../browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
 exercise the selection and the default exposure guard. See the

@@ -2075,7 +2075,15 @@ fn ApplyResolved(
         // Font variants need the inherit and initial flags computed below.
     }, CSSLonghand::FontVariant | CSSLonghand::General);
     if color_application::IsProperty(id) {
-        return color_application::Apply(id, b, parent, v, length_context.document_text_color);
+        return color_application::Apply(
+            id,
+            b,
+            parent,
+            v,
+            length_context.document_text_color,
+            root,
+            media,
+        );
     }
     if color_ui_application::IsColorUIProperty(id) {
         return color_ui_application::Apply(

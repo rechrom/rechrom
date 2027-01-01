@@ -2,33 +2,76 @@
 //! Chromium column-rule converters into computed style GapDataList storage.
 #![allow(non_snake_case)]
 use super::*;
-use style_values::{EBorderStyle, EInsideLink};
 use layout_style::style::{
-    gap_data::{GapData, GapValue},
+    gap_data::{GapData, GapValue, ValueRepeater},
     gap_data_list::GapDataList,
 };
-fn Entries<'a>(
+use style_values::EInsideLink;
+// Blink css/resolver/style_builder_converter.cc:2585-2692. Only convert
+// the pattern here. The number of slots for auto is known at paint time.
+fn List<T: GapValue + 'static>(
     id: CSSPropertyID,
-    v: &'a Value,
-) -> std::result::Result<Vec<&'a Value>, LonghandApplicationError> {
-    match v.Payload() {
-        CSSValuePayload::kValueListClass(l)
-            if l.separator == crate::css_values::ListSeparator::Comma
-                && !l.values.is_empty() =>
-        {
-            Ok(l.values.iter().map(|v| v.as_ref()).collect())
+    b: &ComputedStyleBuilder,
+    v: &Value,
+    root: f32,
+    media: &MediaValuesCachedData,
+    convert: impl Fn(&Value) -> std::result::Result<T, LonghandApplicationError>,
+) -> std::result::Result<GapDataList<T>, LonghandApplicationError>
+where
+    T::VectorType: FromIterator<T>,
+{
+    let CSSValuePayload::kValueListClass(entries) = v.Payload() else {
+        return Ok(GapDataList::from_value(&convert(v)?));
+    };
+    if entries.separator != crate::css_values::ListSeparator::Comma || entries.values.is_empty() {
+        return Err(LonghandApplicationError::InvalidValue(id));
+    }
+    let mut result = GapDataList::with_capacity(entries.length() as u32);
+    for entry in &entries.values {
+        let data = if let CSSValuePayload::kRepeatClass(repeat) = entry.Payload() {
+            let values = repeat
+                .Values()
+                .values
+                .iter()
+                .map(|value| convert(value))
+                .collect::<std::result::Result<T::VectorType, _>>()?;
+            let count = if repeat.IsAutoRepeatValue() {
+                None
+            } else {
+                let (count, _) =
+                    effects_application::Number(id, repeat.Repetitions(), b, root, media)?;
+                Some((count as i32).max(1) as u32)
+            };
+            GapData::from_repeater(foundation::MakeGarbageCollected(ValueRepeater::new(
+                values, count,
+            )))
+        } else {
+            GapData::from_value(convert(entry)?)
+        };
+        result.AddGapData(&data);
+    }
+    Ok(result)
+}
+
+pub(super) fn Colors(
+    id: CSSPropertyID,
+    b: &ComputedStyleBuilder,
+    v: &Value,
+    root: f32,
+    media: &MediaValuesCachedData,
+) -> std::result::Result<GapDataList<StyleColor>, LonghandApplicationError> {
+    // Lines 2631-2642. A single repeater still exposes a list of colors.
+    if let CSSValuePayload::kValueListClass(list) = v.Payload() {
+        let single = list.values.len() == 1 && !list.values[0].IsRepeatValue();
+        if !single && b.InsideLink() != EInsideLink::kNotInsideLink {
+            return Ok(GapDataList::DefaultGapColorDataList());
         }
-        CSSValuePayload::kValueListClass(_) => Err(LonghandApplicationError::InvalidValue(id)),
-        _ => Ok(vec![v]),
     }
+    List(id, b, v, root, media, |value| {
+        color_ui_application::ConvertStyleColorValue(id, b, value)
+    })
 }
-fn List<T: GapValue>(values: Vec<T>) -> GapDataList<T> {
-    let mut list = GapDataList::default();
-    for v in values {
-        list.AddGapData(&GapData::from_value(v));
-    }
-    list
-}
+
 pub(super) fn Apply(
     id: CSSPropertyID,
     b: &mut ComputedStyleBuilder,
@@ -53,20 +96,7 @@ pub(super) fn Apply(
                     p.ColumnRuleColor().clone()
                 }
             } else {
-                let entries = Entries(id, v)?;
-                // converter.cc:2634-2641: use the real computed style InsideLink state
-                // when supplied. Document link-state/visited ownership remains
-                // explicit partial; no link state is inferred from CSS strings.
-                if entries.len() > 1 && b.InsideLink() != EInsideLink::kNotInsideLink {
-                    GapDataList::DefaultGapColorDataList()
-                } else {
-                    List(
-                        entries
-                            .iter()
-                            .map(|v| color_ui_application::ConvertStyleColorValue(id, b, v))
-                            .collect::<std::result::Result<Vec<StyleColor>, _>>()?,
-                    )
-                }
+                Colors(id, b, v, root, media)?
             };
             if row {
                 b.SetRowRuleColor(&colors);
@@ -85,12 +115,9 @@ pub(super) fn Apply(
                     p.ColumnRuleStyle().clone()
                 }
             } else {
-                List(
-                    Entries(id, v)?
-                        .iter()
-                        .map(|v| ConvertBorderStyle(id, Identifier(id, v)?))
-                        .collect::<std::result::Result<Vec<EBorderStyle>, _>>()?,
-                )
+                List(id, b, v, root, media, |value| {
+                    ConvertBorderStyle(id, Identifier(id, value)?)
+                })?
             };
             if row {
                 b.SetRowRuleStyle(&styles);
@@ -119,15 +146,10 @@ pub(super) fn Apply(
                     p.ColumnRuleWidth().clone()
                 }
             } else {
-                List(
-                    Entries(id, v)?
-                        .iter()
-                        .map(|v| {
-                            border_application::ConvertBorderWidthValue(id, b, v, root, media)
-                                .map(|width| width.min(u16::MAX as i32))
-                        })
-                        .collect::<std::result::Result<Vec<i32>, _>>()?,
-                )
+                List(id, b, v, root, media, |value| {
+                    border_application::ConvertBorderWidthValue(id, b, value, root, media)
+                        .map(|width| width.min(u16::MAX as i32))
+                })?
             };
             if row {
                 b.SetRowRuleWidth(&widths);

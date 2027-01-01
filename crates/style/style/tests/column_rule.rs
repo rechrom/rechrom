@@ -143,6 +143,13 @@ fn column_rule_invalid_partial_and_computed_style_zoom_color_boundaries() {
         (P::kColumnRuleWidth, "2"),
         (P::kColumnRuleStyle, "solid dotted"),
         (P::kColumnRuleStyle, "auto"),
+        (P::kColumnRuleColor, "repeat(2, solid)"),
+        (P::kColumnRuleWidth, "repeat(2, 4px,)"),
+        (
+            P::kColumnRuleStyle,
+            "repeat(auto, solid), repeat(auto, dotted)",
+        ),
+        (P::kColumnRule, "repeat(2, solid red blue)"),
         (P::kColumnRule, "1px 2px"),
         (P::kColumnRule, "red blue"),
         (P::kColumnRule, "solid double"),
@@ -165,24 +172,26 @@ fn column_rule_invalid_partial_and_computed_style_zoom_color_boundaries() {
             "{id:?} {text}"
         );
     }
-    for id in [
-        P::kColumnRule,
-        P::kColumnRuleColor,
-        P::kColumnRuleStyle,
-        P::kColumnRuleWidth,
+    for (id, pattern) in [
+        (P::kColumnRule, "2px solid red, dashed"),
+        (P::kColumnRuleColor, "red, blue"),
+        (P::kColumnRuleStyle, "solid, dashed"),
+        (P::kColumnRuleWidth, "2px, thin"),
     ] {
-        assert_eq!(
-            ParseProperty(
-                id,
-                &String::from("repeat(2, solid)"),
-                false,
-                CSSParserMode::kHTMLStandardMode
-            )
-            .err()
-            .unwrap()
-            .kind,
-            PropertyParseErrorKind::Unsupported
-        );
+        for count in ["2", "auto", "calc(1 + 2)"] {
+            let parsed = parse(id, &format!("repeat({count}, {pattern})"));
+            for property in parsed {
+                let CSSValuePayload::kValueListClass(list) = property.Value().Payload() else {
+                    panic!("expected a gap rule list");
+                };
+                assert_eq!(list.length(), 1);
+                let CSSValuePayload::kRepeatClass(repeat) = list.Item(0).Payload() else {
+                    panic!("expected a compact repeat");
+                };
+                assert_eq!(repeat.IsAutoRepeatValue(), count == "auto");
+                assert_eq!(repeat.Values().length(), 2);
+            }
+        }
     }
     assert!(ParseProperty(
         P::kColumnRuleWidth,

@@ -46,18 +46,17 @@ pub fn ComputeRegionSlotCounts<T: GapValue>(
         }
         let slots = gap_data.GetFixedSlotCount();
         if counts.auto_idx == NOT_FOUND {
-            counts.leading += slots;
+            counts.leading = counts.leading.saturating_add(slots);
             counts.leading_has_integer_repeaters |= is_integer_repeater;
         } else {
-            counts.trailing += slots;
+            counts.trailing = counts.trailing.saturating_add(slots);
             counts.trailing_has_integer_repeaters |= is_integer_repeater;
         }
     }
     if counts.auto_idx != NOT_FOUND {
-        let combined = counts.leading + counts.trailing;
-        if combined < gap_count {
-            counts.auto_repeat = gap_count - combined;
-        }
+        counts.auto_repeat = gap_count
+            .saturating_sub(counts.leading)
+            .saturating_sub(counts.trailing);
     }
     counts
 }
@@ -116,7 +115,11 @@ impl<T: GapValue> GapDataList<T> {
         for gap_data in self.gap_data_list_.iter() {
             if gap_data.IsRepeaterData() {
                 let repeater = gap_data.GetValueRepeater();
-                let _ = write!(result, "Repeater: {}, ", repeater.RepeatCount());
+                if repeater.IsAutoRepeater() {
+                    result.push_str("Repeater: auto, ");
+                } else {
+                    let _ = write!(result, "Repeater: {}, ", repeater.RepeatCount());
+                }
                 for i in 0..repeater.RepeatedValues().size() {
                     let _ = write!(result, "{} ", repeater.RepeatedValues().at(i));
                 }
@@ -235,6 +238,9 @@ impl<'a, T: GapValue> GapDataListIterator<'a, T> {
             repeats_left_: 0,
             repeated_value_idx_: 0,
         };
+        if gap_count == 0 {
+            return result;
+        }
         if counts.auto_idx == 0 {
             result.region_ = GapDataListRegion::Auto;
             result.current_region_slots_remaining_ = counts.auto_repeat;
@@ -487,9 +493,10 @@ impl<'a, T: GapValue> GapDataListValueAccessor<'a, T> {
             return region;
         }
         region.slot_ends.ReserveInitialCapacity(end - begin);
-        let mut running_total = 0;
+        let mut running_total: WtfSizeT = 0;
         for i in begin..end {
-            running_total += self.gap_data_list_.at(i).GetFixedSlotCount();
+            running_total =
+                running_total.saturating_add(self.gap_data_list_.at(i).GetFixedSlotCount());
             region.slot_ends.push_back(running_total);
         }
         assert_eq!(running_total, total_slots);

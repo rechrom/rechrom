@@ -210,28 +210,25 @@ fn row_rule_invalid_repeat_and_computed_style_context_boundaries_remain_typed() 
         )
         .is_err());
     }
-    for id in [
-        P::kRowRuleColor,
-        P::kRowRuleStyle,
-        P::kRowRuleWidth,
-        P::kRowRule,
-        P::kRule,
-        P::kRuleColor,
-        P::kRuleStyle,
-        P::kRuleWidth,
+    for (id, text) in [
+        (P::kRule, "repeat(0, solid)"),
+        (P::kRowRule, "repeat(1.2, solid)"),
+        (P::kRowRule, "repeat(2,)"),
+        (P::kRule, "repeat(2, repeat(auto, solid))"),
+        (P::kRule, "repeat(auto, solid), repeat(auto, dashed)"),
+        (P::kRowRuleWidth, "repeat(2, solid)"),
+        (P::kRuleColor, "repeat(2, solid)"),
+        (P::kRuleStyle, "repeat(2, solid,)"),
     ] {
-        assert_eq!(
-            ParseProperty(
-                id,
-                &String::from("repeat(2,solid)"),
-                false,
-                CSSParserMode::kHTMLStandardMode
-            )
-            .err()
-            .unwrap()
-            .kind,
-            PropertyParseErrorKind::Unsupported
-        );
+        let error = ParseProperty(
+            id,
+            &String::from(text),
+            false,
+            CSSParserMode::kHTMLStandardMode,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.kind, PropertyParseErrorKind::Invalid, "{id:?} {text}");
     }
     let initial = unsafe { &*ComputedStyle::GetInitialStyleSingleton() };
     let mut b = ComputedStyleBuilder::from_style(initial);
@@ -259,6 +256,17 @@ fn row_rule_invalid_repeat_and_computed_style_context_boundaries_remain_typed() 
     )
     .unwrap();
     assert!(b.RowRuleColor().GetSingleValue().IsCurrentColor());
+    let repeated = parse(P::kRowRuleColor, "repeat(auto, red)");
+    style::resolver::style_builder::Apply(
+        P::kRowRuleColor,
+        &mut b,
+        None,
+        repeated[0].Value(),
+        16.0,
+        &media,
+    )
+    .unwrap();
+    assert!(b.RowRuleColor().GetSingleValue().IsCurrentColor());
     let parent = unsafe { &*b.TakeStyle() };
     let mut child = ComputedStyleBuilder::from_style(initial);
     assert!(style::resolver::style_builder::Apply(
@@ -273,3 +281,89 @@ fn row_rule_invalid_repeat_and_computed_style_context_boundaries_remain_typed() 
 }
 
 use style::testing::StyleEngineTesting as _;
+
+#[test]
+fn bidirectional_gap_rule_readback_uses_the_shared_numeric_cache() {
+    use style::css_computed_style_declaration::CSSComputedStyleDeclaration;
+
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<div id=cached style='rule:repeat(255, solid)'></div>
+         <div id=uncached style='rule:repeat(256, solid)'></div>",
+    );
+    update(&mut owner);
+    // Blink css_repeat_value.cc:48-50 compares count identity, and
+    // css_value_pool.h:61 caches numeric values through 255.
+    for (id, count) in [("cached", 255), ("uncached", 256)] {
+        let style = computed_style(&owner, id);
+        let css = CSSComputedStyleDeclaration::new(Some(style), Default::default());
+        let row = css.GetPropertyValue(P::kRowRule, None);
+        assert_eq!(row, format!("repeat({count}, 3px solid rgb(0, 0, 0))"));
+        assert_eq!(row, css.GetPropertyValue(P::kColumnRule, None));
+        assert_eq!(css.GetPropertyValue(P::kRule, None).is_empty(), count > 255);
+        assert_eq!(
+            css.GetPropertyValue(P::kRuleStyle, None).is_empty(),
+            count > 255
+        );
+    }
+}
+
+#[test]
+fn repeated_rules_retain_patterns_until_the_gap_count_is_known() {
+    use layout_style::style::gap_data_list::{GapDataListIterator, GapDataListValueAccessor};
+    use style::css_computed_style_declaration::CSSComputedStyleDeclaration;
+
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<div id=p style='rule:repeat(calc(1.5), 1px solid red), repeat(auto, 2px dashed green, 3px solid blue), 4px solid black'>
+           <div id=c style='rule:inherit'></div>
+         </div>
+         <div id=huge style='row-rule-width:repeat(2147483647, 2px, 3px, 4px), repeat(4, 7px)'></div>
+         <div id=auto style='rule-width:repeat(auto, 2px);row-rule-style:repeat(calc(-1), dotted)'></div>",
+    );
+    update(&mut owner);
+    for style in [computed_style(&owner, "p"), computed_style(&owner, "c")] {
+        let css = CSSComputedStyleDeclaration::new(Some(style), Default::default());
+        assert_eq!(
+            css.GetPropertyValue(P::kRuleWidth, None),
+            "repeat(2, 1px), repeat(auto, 2px, 3px), 4px"
+        );
+        let both = css.GetPropertyValue(P::kRule, None);
+        assert!(
+            both.starts_with("repeat(2, 1px solid rgb(255, 0, 0))"),
+            "{both}"
+        );
+        assert_eq!(both, css.GetPropertyValue(P::kRowRule, None));
+        assert_eq!(both, css.GetPropertyValue(P::kColumnRule, None));
+        for widths in [style.RowRuleWidth(), style.ColumnRuleWidth()] {
+            let list = widths.GetGapDataList();
+            assert_eq!(list.size(), 3);
+            assert_eq!(list.at(0).GetValueRepeater().RepeatCount(), 2);
+            assert!(list.at(1).GetValueRepeater().IsAutoRepeater());
+            for expected in [&[1, 1, 2, 3, 2, 4][..], &[1, 1, 4], &[1]] {
+                let count = expected.len() as u32;
+                let mut cursor = GapDataListIterator::new(list, count);
+                let lookup = GapDataListValueAccessor::new(list, count);
+                for (i, &value) in expected.iter().enumerate() {
+                    assert_eq!(cursor.Next(), value);
+                    assert_eq!(lookup.ValueAt(i as u32), value);
+                }
+                assert!(!cursor.HasNext());
+            }
+        }
+    }
+    let huge = computed_style(&owner, "huge")
+        .RowRuleWidth()
+        .GetGapDataList();
+    assert_eq!(huge.size(), 2);
+    let lookup = GapDataListValueAccessor::new(huge, 5);
+    assert_eq!(lookup.ValueAt(4), 3);
+    let auto = computed_style(&owner, "auto");
+    assert!(!GapDataListIterator::new(auto.RowRuleWidth().GetGapDataList(), 0).HasNext());
+    let css = CSSComputedStyleDeclaration::new(Some(auto), Default::default());
+    assert_eq!(
+        css.GetPropertyValue(P::kRowRuleStyle, None),
+        "repeat(1, dotted)"
+    );
+    assert!(css.GetPropertyValue(P::kRuleStyle, None).is_empty());
+}

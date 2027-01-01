@@ -192,7 +192,12 @@ impl<T: GapValue> GapData<T> {
             return 1;
         }
         assert!(!self.GetValueRepeater().IsAutoRepeater());
-        self.GetValueRepeater().RepeatCount() * self.GetValueRepeater().RepeatedValues().size()
+        // Only u32 gap indices are addressable. An author can specify a
+        // larger pattern than that without materializing any of its slots.
+        let repeat = self.GetValueRepeater();
+        repeat
+            .RepeatCount()
+            .saturating_mul(repeat.RepeatedValues().size())
     }
 }
 
