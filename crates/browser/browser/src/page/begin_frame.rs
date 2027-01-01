@@ -383,6 +383,13 @@ impl super::input::WidgetInputHandler<'_, '_> {
         if self.queue.IsEmpty() {
             return Ok(());
         }
+        // MainThreadEventQueue::DispatchEvents (main_thread_event_queue.cc:
+        // 609-683) can run outside BeginMainFrame.
+        // Keep the same allocation scope as UpdateRendering and Dispatch so
+        // nested hit tests cannot synchronously collect the layout heap between
+        // samples. The document owner services allocation pressure after input.
+        let mut heap_scope = foundation::LayoutHeapScope::new();
+        heap_scope.DeferCollection();
         self.lifecycle.WithRenderingOpportunity(|cycle| {
             // Before the first frame, the queued input waits for geometry.
             if cycle.presentation.CurrentSequence().is_none() {
