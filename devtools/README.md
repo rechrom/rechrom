@@ -7,8 +7,12 @@ This directory contains two independent packages.
 | [devtools_client](client/src/lib.rs) | Bundle HTML, CSS and JavaScript into a document. No dependencies. |
 | [devtools_backend](backend/README.md) | `CDPBackend` owns the CDP attachment, session and domain agents. Each connection receives its own engine operations. |
 
-[The browser host](../crates/browser/browser_window/src/controller/devtools_host.rs) supplies the page
-queue, navigation, input, screenshots and native tracing. The desktop
+[CDPBackend](backend/src/target.rs) binds one target per connection and
+selects the available capabilities. It owns CDP dispatch, screenshot replies
+and native screencasts. [BrowserWindow](../crates/browser/browser_window/src/controller/cdp.rs)
+selects the active tab and supplies its existing queue. The
+[tab target](../crates/browser/browser_devtools/src/lib.rs) translates
+typed actions to window input, document tasks and frame reads. The desktop
 `cdp` feature enables `browser_app/cdp-diagnostics` for Rechrom performance
 reports. Embedders can use `browser_app/cdp` for standard Tracing alone.
 

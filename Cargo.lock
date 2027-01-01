@@ -510,10 +510,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser_devtools"
+version = "0.0.1"
+dependencies = [
+ "browser",
+ "browser_inspection",
+ "browser_tracing",
+ "devtools_backend",
+ "dom",
+ "interaction",
+ "javascript",
+ "platform",
+ "serde_json",
+ "url",
+ "window_compositor",
+]
+
+[[package]]
 name = "browser_inspection"
 version = "0.0.1"
 dependencies = [
  "bincode",
+ "png",
  "serde",
  "serde_json",
 ]
@@ -578,12 +596,11 @@ version = "0.0.1"
 dependencies = [
  "base_containers",
  "browser",
- "browser_inspection",
+ "browser_devtools",
  "browser_renderer",
  "browser_tracing",
  "browser_ui",
  "compositor",
- "devtools_backend",
  "devtools_client",
  "dom",
  "foundation",
@@ -595,7 +612,6 @@ dependencies = [
  "loader",
  "navigation_history",
  "platform",
- "png",
  "serde_json",
  "url",
  "web_contents",
@@ -1489,6 +1505,7 @@ version = "0.0.1"
 dependencies = [
  "base64 0.22.1",
  "browser_inspection",
+ "browser_tracing",
  "serde",
  "serde_json",
 ]

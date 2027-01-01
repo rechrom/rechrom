@@ -1,4 +1,3 @@
-use std::sync::Arc;
 /// Synthetic wheel input in window CSS coordinates, including the toolbar.
 /// Deltas are CSS pixels with the same sign as the dispatched DOM wheel event.
 #[derive(Clone, Debug, PartialEq)]
@@ -15,7 +14,6 @@ pub struct WheelInjection {
     pub momentum_phase: Option<u64>,
     pub scale_factor: Option<f64>,
 }
-pub type WheelHandler = Arc<dyn Fn(WheelInjection) -> Result<(), String> + Send + Sync>;
 
 /// CDP-shaped page-coordinate mouse input. The embedding maps it onto the
 /// same typed input queue used by the native window.
@@ -29,9 +27,7 @@ pub struct MouseInjection {
     pub button: String,
     pub click_count: u32,
 }
-pub type MouseHandler = Arc<dyn Fn(MouseInjection) -> Result<(), String> + Send + Sync>;
 
-pub type InsertTextHandler = Arc<dyn Fn(String) -> Result<(), String> + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
@@ -41,8 +37,6 @@ pub struct ImeCompositionInjection {
     pub selection_start: usize,
     pub selection_end: usize,
 }
-pub type ImeCompositionHandler =
-    Arc<dyn Fn(ImeCompositionInjection) -> Result<(), String> + Send + Sync>;
 
 /// CDP-shaped key input, dispatched to the currently focused host Page.
 /// The local transport preserves separate rawKeyDown/char/keyUp delivery.
@@ -63,7 +57,6 @@ pub struct KeyInjection {
     pub modifiers: u8,
     pub repeat: bool,
 }
-pub type KeyHandler = Arc<dyn Fn(KeyInjection) -> Result<(), String> + Send + Sync>;
 
 /// One touch point of a CDP `Input.dispatchTouchEvent` packet, in page CSS
 /// coordinates. `id` is the protocol's TouchPoint.id.
@@ -108,5 +101,3 @@ pub struct TouchInjection {
     pub event_type: TouchInjectionType,
     pub points: Vec<(TouchInjectionPointState, TouchPointInjection)>,
 }
-
-pub type TouchHandler = Arc<dyn Fn(TouchInjection) -> Result<(), String> + Send + Sync>;

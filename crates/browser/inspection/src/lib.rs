@@ -8,11 +8,32 @@ use std::{
         mpsc, Arc,
     },
 };
+#[cfg(feature = "capture")]
+pub mod capture;
 pub mod dom;
 pub mod input;
 pub mod page;
 pub use input::*;
 pub use page::*;
+
+/// Window operations have a single queueing result. Document replies and
+/// pixel readback have their own value types. A Picker never crosses the wire.
+pub enum TargetAction {
+    Reload,
+    Navigate(String),
+    Device(DeviceMetrics),
+    Mouse(MouseInjection),
+    Wheel(WheelInjection),
+    Key(KeyInjection),
+    Touch(TouchInjection),
+    Text(String),
+    Composition(ImeCompositionInjection),
+    AllFrames(String),
+    Files(FileInputFiles),
+    Highlight(Option<dom::Highlight>),
+    Pick(std::sync::Weak<dom::Picker>),
+}
+
 #[cfg(target_arch = "wasm32")]
 pub mod wire;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

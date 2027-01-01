@@ -892,7 +892,7 @@ impl Display {
         post_swap_ack: &Arc<dyn Fn(u64) + Send + Sync>,
     ) -> io::Result<bool> {
         let _frame = browser_tracing::scope(browser_tracing::Context {
-            target_id: 1,
+            target_id: crate::CONTENT_TRACE_TARGET,
             source_id: frame.source_id,
             frame_id: frame.sequence_number,
             ..Default::default()

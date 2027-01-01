@@ -1,4 +1,4 @@
-use crate::{CDPBackend, Inspector, MAX_BODY};
+use crate::{CDPBackend, Inspector, TargetAction, MAX_BODY};
 pub use browser_inspection::input::*;
 use serde_json::{json, Value};
 trait FromParams: Sized {
@@ -240,7 +240,8 @@ impl ScrollGesture {
         }
     }
 
-    fn run(&self, wheel: &WheelHandler) -> Result<(), String> {
+    fn run(&self, backend: &CDPBackend) -> Result<(), String> {
+        let wheel = |sample| backend.apply(TargetAction::Wheel(sample));
         let total = self.distance_x.hypot(self.distance_y);
         let duration = std::time::Duration::from_secs_f64(total / self.speed);
         // CDP distances are content movement: positive yDistance scrolls up,
@@ -511,22 +512,19 @@ pub(crate) fn dispatch(
     match method {
         "Input.dispatchWheel" => {
             let input = WheelInjection::from_params(params)?;
-            let wheel = backend.wheel_handler.as_ref().ok_or("No browser target")?;
-            wheel(input)?;
+            backend.apply(TargetAction::Wheel(input))?;
             // This acknowledges queueing, not completion or presentation.
             Ok(json!({}))
         }
         "Input.synthesizeScrollGesture" => {
             let gesture = ScrollGesture::from_params(params)?;
-            let wheel = backend.wheel_handler.as_ref().ok_or("No browser target")?;
             // Like CDP, respond once every event of the gesture has been queued.
-            gesture.run(wheel)?;
+            gesture.run(backend)?;
             Ok(json!({}))
         }
         "Input.dispatchMouseEvent" => {
             let input = MouseInjection::from_params(params)?;
-            let mouse = backend.mouse_handler.as_ref().ok_or("No browser target")?;
-            mouse(input)?;
+            backend.apply(TargetAction::Mouse(input))?;
             // This acknowledges queueing, not completion or presentation.
             Ok(json!({}))
         }
@@ -545,13 +543,13 @@ pub(crate) fn dispatch(
                 .and_then(Value::as_str)
                 .ok_or("type must be a string")?;
             let points = parse_touch_points(params)?;
-            let touch = backend.touch_handler.as_ref().ok_or("No browser target")?;
+            let target = backend.target()?;
             let packets = {
                 let mut active = inspector.active_touch_points.lock().unwrap();
                 touch_packets(target_id, kind, points, &mut active)?
             };
             for packet in packets {
-                touch(packet)?;
+                target.apply(TargetAction::Touch(packet))?;
             }
             // Acknowledges queueing, not dispatch.
             Ok(json!({}))
@@ -564,11 +562,7 @@ pub(crate) fn dispatch(
             if text.len() > MAX_BODY {
                 return Err("text exceeds 64 KiB".into());
             }
-            let insert = backend
-                .insert_text_handler
-                .as_ref()
-                .ok_or("No browser target")?;
-            insert(text.to_owned())?;
+            backend.apply(TargetAction::Text(text.to_owned()))?;
             // This acknowledges queueing, not completion or presentation.
             Ok(json!({}))
         }
@@ -594,17 +588,12 @@ pub(crate) fn dispatch(
                 selection_start: offset("selectionStart")?,
                 selection_end: offset("selectionEnd")?,
             };
-            let compose = backend
-                .ime_composition_handler
-                .as_ref()
-                .ok_or("No browser target")?;
-            compose(input)?;
+            backend.apply(TargetAction::Composition(input))?;
             Ok(json!({}))
         }
         "Input.dispatchKeyEvent" => {
             let input = KeyInjection::from_params(params)?;
-            let key = backend.key_handler.as_ref().ok_or("No browser target")?;
-            key(input)?;
+            backend.apply(TargetAction::Key(input))?;
             // This acknowledges queueing, not dispatch or navigation completion.
             Ok(json!({}))
         }

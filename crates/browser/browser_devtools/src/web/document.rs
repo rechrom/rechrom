@@ -2,6 +2,7 @@
 //! script object or reference to an engine ever leaves its owner thread.
 use super::{observations::Feed, DocumentCommand, Domain, Inspector};
 use browser::Page;
+use crate::DocumentTools;
 use browser_inspection::wire::{
     self, encode, Action, Handle, Metric, Node, Primitive, Probe,
 };
@@ -26,27 +27,27 @@ pub(crate) struct Call {
 }
 
 #[derive(Default)]
-pub(crate) struct DocumentTools {
+pub(crate) struct Agents {
     values: RefCell<HashMap<u64, (Weak<Feed>, JavaScriptValue)>>,
     observing: Cell<bool>,
 }
 impl DocumentTools {
     pub fn document_updated(&self, i: &Inspector) {
-        self.values.borrow_mut().clear();
-        self.observing.set(false);
+        self.agents.values.borrow_mut().clear();
+        self.agents.observing.set(false);
         i.push(Probe::Commit);
     }
     pub fn after_task(&self, page: &mut Page, i: &Arc<Inspector>) {
-        self.values
+        self.agents.values
             .borrow_mut()
             .retain(|_, (owner, _)| owner.strong_count() > 0);
         let active = i.enabled(Domain::Metrics);
-        if active == self.observing.get() {
+        if active == self.agents.observing.get() {
             return;
         }
         if !active {
             page.ObserveMetrics(None);
-            self.observing.set(false);
+            self.agents.observing.set(false);
             return;
         }
         let target = Arc::downgrade(i);
@@ -96,10 +97,10 @@ impl DocumentTools {
                 metric,
             ));
         })));
-        self.observing.set(installed)
+        self.agents.observing.set(installed)
     }
 
-    pub fn serve(&self, page: &mut Page, command: DocumentCommand) {
+    pub(crate) fn serve(&self, page: &mut Page, command: DocumentCommand) {
         let rx = command.lock().unwrap();
         while let Ok(call) = rx.recv_timeout(Duration::from_secs(2)) {
             if call
@@ -115,11 +116,11 @@ impl DocumentTools {
         let bind = |value: JavaScriptValue| {
             static NEXT: AtomicU64 = AtomicU64::new(1);
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            self.values.borrow_mut().insert(id, (owner.clone(), value));
+            self.agents.values.borrow_mut().insert(id, (owner.clone(), value));
             id
         };
         let value = |id: u64| {
-            self.values
+            self.agents.values
                 .borrow()
                 .get(&id)
                 .filter(|(o, _)| o.ptr_eq(owner))
@@ -145,7 +146,7 @@ impl DocumentTools {
             Action::Outer(h) => encode(&page.InspectorOuterHTML(resolve(h)?)?),
             Action::Edit(h, e) => {
                 let n = resolve(h)?;
-                super::super::edit(page, n, e)?;
+                crate::page::edit(page, n, e)?;
                 vec![]
             }
             Action::Sheet(id) => encode(&page.InspectorSheetText(id)?),
@@ -221,7 +222,7 @@ impl DocumentTools {
                 encode(&props)
             }
             Action::Release(ids) => {
-                let mut values = self.values.borrow_mut();
+                let mut values = self.agents.values.borrow_mut();
                 for id in ids {
                     if values.get(&id).is_some_and(|(o, _)| o.ptr_eq(owner)) {
                         values.remove(&id);

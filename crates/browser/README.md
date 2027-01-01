@@ -371,7 +371,17 @@ a post or the earliest deadline. A slow command can delay the next turn,
 so a producer waiting for input acknowledgement yields to the renderer.
 Stopping a producer retires only its own sequence.
 
-With `cdp-diagnostics` the [window tracing adapter](browser_window/src/controller/devtools_host/tracing.rs)
+With `cdp`, [CdpEndpoint](browser_window/src/controller/cdp.rs) supplies
+the active tab and one command queue to [InspectedWindow](browser_devtools/src/lib.rs).
+Each attachment binds one tab to [CDPBackend](../../devtools/backend/src/target.rs).
+The backend dispatches commands, prepares screenshot responses and controls
+native screencasts. The tab [translates input](browser_devtools/src/input.rs)
+and [reads completed frames](browser_devtools/src/capture.rs). Both the sender
+and window check the tab ID. The [document owner](browser_devtools/src/page.rs)
+serves inspection requests on the existing Page queue. Web builds use the
+[injected provider](browser_devtools/src/web.rs) with the inspection contract.
+
+With `cdp-diagnostics` the [DevTools tracing adapter](browser_devtools/src/tracing.rs)
 connects DevTools to the optional [performance](../base/tracing/src/performance.rs)
 and [smoothness](../base/tracing/src/smoothness.rs) reports in `browser_tracing`.
 Both reports operate on a recorded snapshot independently of the window.

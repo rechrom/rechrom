@@ -10,12 +10,10 @@ mod native;
 mod navigation;
 
 use browser_renderer::BrowserRenderer;
-#[cfg(all(feature = "cdp", target_arch = "wasm32"))]
-use controller::devtools_host::web as inspection;
+#[cfg(feature = "cdp")]
+use browser_devtools as inspection;
 #[cfg(feature = "devtools-ui")]
 pub use controller::tools_page::open as open_devtools;
-#[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
-use devtools_backend as inspection;
 use std::{io, sync::Arc};
 
 pub use browser_ui::BrowserMessage;
@@ -32,14 +30,12 @@ pub use window_compositor::{
 pub use crate::inspection::{CdpChannel, CdpError, CdpEvent, CdpTarget, TargetInfo};
 #[cfg(feature = "cdp-diagnostics")]
 pub use browser_tracing::analyze_snapshot;
-#[cfg(all(feature = "cdp", target_arch = "wasm32"))]
-pub use controller::devtools_host::web::InspectionHost;
 #[cfg(feature = "cdp")]
-pub use controller::devtools_host::CdpEndpoint;
+pub use browser_devtools::InspectionHost;
+#[cfg(feature = "cdp")]
+pub use controller::cdp::CdpEndpoint;
 #[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
-pub use devtools_backend::CDPBackend;
-#[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
-pub use CDPBackend as InspectionHost;
+pub use browser_devtools::CDPBackend;
 
 /// The choices made by the browser, independent of the platform surface.
 pub struct WindowOptions {

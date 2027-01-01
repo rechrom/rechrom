@@ -27,25 +27,26 @@ for updating a deployed Web build.
 
 ## Native embedding
 
-Keep one `Inspector` per target. Build `CDPBackend` for each connection and
-pass a weak reference to the inspector. Dropping the channel or the target
-ends the session and releases its recording. Callbacks run on the session
-thread. A domain does not need a separate thread.
+Keep one `Inspector` per target. Build a backend for each connection with
+`CDPBackend::new(target)`. An application that supplies a backend factory can
+call `factory().with_target(target)`. Pass a weak reference to the inspector
+when attaching. Dropping the channel or the target ends the session. The
+backend handles protocol dispatch and subscriptions on the session thread.
 
 ```rust
 use devtools_backend::{
     CDPBackend, CdpChannel, CdpError, CdpEvent, CdpTarget,
-    Inspector, InspectHandler, TargetInfo,
+    Inspector, Target, TargetInfo,
 };
 use std::sync::Arc;
 
 fn connect(
     inspector: &Arc<Inspector>,
     page: Arc<TargetInfo>,
-    inspect: InspectHandler,
+    target: impl Target,
     emit: impl FnMut(CdpEvent) + Send + 'static,
 ) -> Result<CdpChannel, CdpError> {
-    let backend = CDPBackend { inspect: Some(inspect), ..CDPBackend::default() };
+    let backend = CDPBackend::new(target);
     backend.attach(
         CdpTarget::Id(page.id),
         Arc::downgrade(inspector),
@@ -59,7 +60,18 @@ For a changing target, return current metadata from the page callback and
 return `None` when the target goes away. Send commands with `CdpChannel::send`.
 Replies and notifications arrive as `CdpEvent::Message`.
 
-- Forward `DocumentCommand` to the page queue. Keep a
+Implement the [target contract](src/target.rs) once per embedding.
+Embedders that used individual input, navigation or screenshot callback
+fields should move those operations into this implementation.
+
+- Route `TargetAction` through `apply` to the existing window queue. Use
+  `origin` for the embedding's URL origin rules.
+- Return an owned RGBA frame from `readback`. The backend encodes PNG after
+  readback. The Web provider compresses the frame before crossing the WASI
+  boundary and returns `Screenshot::Png` to avoid another raw pixel copy.
+- Opt in to native file capture with `supports_screencast` and feed completed
+  frames to `capture_frame`. The backend runs the writer.
+- In `inspect`, forward `DocumentCommand` to the page queue. Keep a
   [`DocumentAgent<NodeHandle, JsHandle>`](src/agents/document.rs) on the
   document thread. For each dispatch, lend it a page adapter implementing
   `dom::Access`, `css::Access`, `runtime::Access` and `performance::Access`.
@@ -68,13 +80,13 @@ Replies and notifications arrive as `CdpEvent::Message`.
 - Forward DOM mutations to `mutation`. Call `complete_promises` and
   `update_metrics` after page tasks. Call `document_updated` on document
   replacement to drop old bindings and pending evaluations.
-- Install a `TraceBackend` for Tracing. Supply events via `TraceOutput::write`.
+- Return a `TraceBackend` from `tracing` for Tracing. Supply events via `TraceOutput::write`.
   The agent batches events, tracks the recording owner and handles disconnects.
   When `inspect` is installed, handle `TraceFrameTree` before start returns.
 - Feed live notifications to the target's inspector. For example, a resource
   observer can supply transfer IDs and metadata to `NetworkAgent`.
 
-See [Rechrom's wiring](../../crates/browser/browser_window/src/controller/devtools_host.rs),
-[page adapter](../../crates/browser/browser_window/src/controller/devtools_host/document.rs),
-[script adapter](../../crates/browser/browser_window/src/controller/devtools_host/runtime.rs)
-and [tracing adapter](../../crates/browser/browser_window/src/controller/devtools_host/tracing.rs).
+See [Rechrom's wiring](../../crates/browser/browser_devtools/src/lib.rs),
+[page adapter](../../crates/browser/browser_devtools/src/document.rs),
+[script adapter](../../crates/browser/browser_devtools/src/runtime.rs)
+and [tracing adapter](../../crates/browser/browser_devtools/src/tracing.rs).

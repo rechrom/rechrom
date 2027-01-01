@@ -4,8 +4,14 @@ version = "0.0.1"
 edition = "2021"
 publish = false
 
+[features]
+browser-tracing = ["dep:browser_tracing"]
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+browser_tracing = { path = "../../crates/base/tracing", optional = true }
+
 [dependencies]
-browser_inspection = { path = "../../crates/browser/inspection" }
+browser_inspection = { path = "../../crates/browser/inspection", features = ["capture"] }
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 base64 = "0.22"

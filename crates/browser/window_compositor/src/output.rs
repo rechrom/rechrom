@@ -11,6 +11,19 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+// Trace targets describe window surfaces, independent of the active tab's PageId.
+pub const CONTENT_TRACE_TARGET: u64 = 1;
+pub const TOOLBAR_TRACE_TARGET: u64 = 2;
+
+pub fn memory_diagnostics_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var_os("RECHROM_MEMORY_DIAGNOSTICS").is_some())
+}
+pub fn diagnostic_time_ns() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+}
 /// Immutable RGBA readback used by screenshots and diagnostics. Presentation
 /// has already completed before this value is created; it carries no renderer,
 /// raster-engine or drawing-library capability.

@@ -12,15 +12,7 @@ use std::{
 use super::viewport::{ResizeRequest, Viewport};
 use platform::display::DisplayProperties;
 
-pub(crate) fn memory_diagnostics_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var_os("RECHROM_MEMORY_DIAGNOSTICS").is_some())
-}
-pub(crate) fn diagnostic_time_ns() -> u128 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos())
-}
+pub(crate) use window_compositor::{memory_diagnostics_enabled, diagnostic_time_ns};
 pub(crate) use window_compositor::{CopyOutputResult, CopyOutputTarget, FrameMailbox, WindowFrame};
 
 #[derive(Debug)]
@@ -94,11 +86,11 @@ pub(crate) enum Command {
     SetVisible(bool),
     Reload,
     #[cfg(feature = "cdp")]
-    Pick(std::sync::Weak<crate::inspection::dom::Picker>),
+    Pick(std::sync::Weak<crate::inspection::Picker>),
     #[cfg(feature = "cdp")]
-    Highlight(Option<crate::inspection::dom::Highlight>),
+    Highlight(Option<crate::inspection::Highlight>),
     #[cfg(feature = "cdp")]
-    Inspect(super::devtools_host::Inspection),
+    Inspect(browser_devtools::Inspection),
     /// Viz CopyOutputRequest equivalent for the last completed display frame.
     /// The browser host only routes the request; Display owns the render target
     /// and performs the RGBA readback on its presentation sequence.
@@ -271,7 +263,7 @@ impl window_compositor::DisplayClient for Output {
 
     #[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
     fn screencast(&self) -> Option<window_compositor::Screencast> {
-        Some(super::screencast::capture)
+        Some(browser_devtools::capture_frame)
     }
 
     fn offscreen_published(&self, sequence: u64, provenance: window_compositor::FrameProvenance) {

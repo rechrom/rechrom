@@ -23,6 +23,7 @@ use source::LogicalBeginFrameSource;
 
 pub use layers::{Handle, Handles};
 pub use output::{
+    diagnostic_time_ns, memory_diagnostics_enabled, CONTENT_TRACE_TARGET, TOOLBAR_TRACE_TARGET,
     CapturedSurface, CopyOutputResult, CopyOutputTarget, DisplayClient, DisplayTarget, FrameMailbox,
     MemoryOutput, Screencast, WindowFrame,
 };
@@ -126,7 +127,7 @@ impl WindowCompositor {
             .spawn(move || {
                 initialize();
                 let _scope = browser_tracing::scope(browser_tracing::Context {
-                    target_id: 1,
+                    target_id: CONTENT_TRACE_TARGET,
                     ..Default::default()
                 });
                 if let Err(error) = scheduler::run(

@@ -192,7 +192,7 @@ impl BrowserRoot {
     }
 
     #[cfg(feature = "cdp")]
-    pub fn highlight(&self, highlight: Option<crate::inspection::dom::Highlight>) {
+    pub fn highlight(&self, highlight: Option<crate::inspection::Highlight>) {
         // The workspace starts at the page viewport. Keep the overlay out
         // of content layout, hit testing and script.
         let style = highlight.map_or_else(

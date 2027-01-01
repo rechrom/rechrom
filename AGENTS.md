@@ -79,18 +79,25 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `drag/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
-| `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_ui`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop`, `task_queue` |
+| `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_ui`, `browser_devtools`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop`, `task_queue` |
 
 Engine owners write probes at the source through `browser_tracing`. The
 browser URLLoader shares a request ID with its optional resource observer.
 At the workspace root, `devtools/` holds two independent crates. `devtools_backend`
 owns CDP sessions and protocol agents. `devtools_client` bundles the HTML,
 CSS and JS frontend. Neither crate depends on engines or transports.
-With native `browser_app/cdp`, the window supplies per-attachment operations to
-`devtools_backend::CDPBackend` and adapts native tracing to `TraceBackend`.
-The existing page queue carries typed commands. Engine handles stay on
-their owner thread. The optional `devtools-panel` page is
-rendered by Rechrom outside the tab strip. Desktop `devtools-ui` embeds
+With `browser_app/cdp`, `browser_window` supplies the active tab and one
+command queue to `browser_devtools::InspectedWindow`. Bind one tab per
+connection through `CDPBackend::with_target`. Keep CDP capability selection,
+protocol dispatch, screenshot replies and native screencasts in
+`devtools_backend`. The browser target translates typed actions to platform
+input and window commands, reads completed frames and borrows document
+services on the existing Page queue. Check the tab before posting and
+again at dequeue. Keep engine handles on the owner thread. Native and
+standalone WASI backends implement the same `Target` contract through
+local calls and the Web provider respectively.
+Rechrom renders the optional `devtools-panel` page outside the tab strip.
+Desktop `devtools-ui` embeds
 the client. Web `--devtools-ui` uses the `browser_inspection` contract.
 The browser links neither DevTools crate. On first request the SDK loads
 the client and an independently built WASI backend with private memory.

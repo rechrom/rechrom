@@ -1,3 +1,4 @@
+use crate::TargetAction;
 use crate::{CDPBackend, Inspector, MAX_BODY};
 use base64::Engine;
 pub use browser_inspection::page::*;
@@ -174,8 +175,7 @@ fn permission_origin(backend: &CDPBackend, params: &Value) -> Result<Option<Stri
     let Some(origin) = params.get("origin").and_then(Value::as_str) else {
         return Ok(None);
     };
-    let parse = backend.parse_origin.ok_or("No origin parser")?;
-    parse(origin)
+    backend.target()?.origin(origin)
         .map(Some)
         .ok_or_else(|| "Invalid permission origin".to_owned())
 }
@@ -268,8 +268,7 @@ pub(crate) fn dispatch(
 ) -> Result<Value, String> {
     match method {
         "Page.reload" => {
-            let reload = backend.reload_handler.as_ref().ok_or("No browser target")?;
-            reload()?;
+            backend.apply(TargetAction::Reload)?;
             Ok(json!({}))
         }
         "Page.navigate" => {
@@ -278,11 +277,7 @@ pub(crate) fn dispatch(
                 .and_then(Value::as_str)
                 .filter(|url| !url.is_empty() && url.len() <= MAX_BODY)
                 .ok_or("url must be a non-empty string no larger than 64 KiB")?;
-            let navigate = backend
-                .navigate_handler
-                .as_ref()
-                .ok_or("No browser target")?;
-            navigate(url.to_owned())?;
+            backend.apply(TargetAction::Navigate(url.to_owned()))?;
             // Navigation is asynchronous. The target registry and tracing
             // events expose commit/progress; this acknowledges queueing only.
             Ok(json!({"frameId":inspector.main_frame().unwrap_or_else(|| "1".into())}))
@@ -297,11 +292,7 @@ pub(crate) fn dispatch(
                 })
                 .transpose()?
                 .unwrap_or(1);
-            let capture = backend
-                .screenshot_handler
-                .as_ref()
-                .ok_or("No browser target")?;
-            let png = capture(target_id)?;
+            let png = backend.screenshot(target_id)?;
             Ok(json!({"data":base64::engine::general_purpose::STANDARD.encode(png)}))
         }
         "Page.startScreencast" | "Page.stopScreencast" => {
@@ -648,13 +639,10 @@ pub(crate) fn dispatch(
                 identifier
             };
             if run_immediately {
-                let evaluate = backend
-                    .evaluate_in_all_frames_handler
-                    .as_ref()
-                    .ok_or("No browser target")?;
+                let target = backend.target()?;
                 // An exception of the script is reported by the page, not
                 // returned (EvaluateScriptOnNewDocument ignores the result).
-                if let Err(error) = evaluate(source) {
+                if let Err(error) = target.apply(TargetAction::AllFrames(source)) {
                     eprintln!("devtools: addScriptToEvaluateOnNewDocument runImmediately: {error}");
                 }
             }
@@ -695,15 +683,11 @@ pub(crate) fn dispatch(
                 .and_then(Value::as_f64)
                 .filter(|value| value.is_finite() && *value > 0.0 && *value <= 4.0)
                 .ok_or("deviceScaleFactor must be finite and in (0, 4]")?;
-            let resize = backend
-                .device_metrics_handler
-                .as_ref()
-                .ok_or("No browser target")?;
-            resize(DeviceMetrics {
+            backend.apply(TargetAction::Device(DeviceMetrics {
                 width,
                 height,
                 device_scale_factor,
-            })?;
+            }))?;
             Ok(json!({}))
         }
         _ => Err(format!("Unknown method: {method}")),

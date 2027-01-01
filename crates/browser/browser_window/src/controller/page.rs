@@ -17,8 +17,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Instant;
 
-// The trace context of ordinary WebContents, independent of a tab's PageId.
-pub(crate) const CONTENT_TRACE_TARGET: u64 = 1;
+pub(crate) use window_compositor::CONTENT_TRACE_TARGET;
 
 /// Bound at creation so a producer can only report its own document generation.
 pub(super) type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
@@ -408,7 +407,7 @@ impl Host {
         let engines = window.assembly;
         let font_render = window.context.options.fonts.render;
         let target_id = match document.0 {
-            0 => 2,
+            0 => window_compositor::TOOLBAR_TRACE_TARGET,
             crate::mount::MOUNTED => browser_tracing::UNTRACED_TARGET,
             _ => CONTENT_TRACE_TARGET,
         };
