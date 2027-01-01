@@ -7405,26 +7405,22 @@ impl PersistentDocument {
             invalid_argument("DOM insertion would create a cycle");
         }
         self.Remove(child);
-        let previous_last = self.arena[parent]
-            .children
-            .iter()
-            .rev()
-            .copied()
-            .find(|&index| self.arena[index].node_type == DOMNodeType::kElement);
-        let previous_same_type = (self.arena[child].node_type == DOMNodeType::kElement)
-            .then(|| {
-                self.arena[parent]
-                    .children
-                    .iter()
-                    .rev()
-                    .copied()
-                    .find(|&index| {
-                        self.arena[index].node_type == DOMNodeType::kElement
-                            && self.arena[index].name == self.arena[child].name
-                            && self.arena[index].namespace == self.arena[child].namespace
-                    })
-            })
-            .flatten();
+        // cpp: Element::ChildrenChanged (element.cc:8054-8076). Only
+        // non-parser element changes need a sibling invalidation boundary.
+        // CheckForSiblingStyleChanges uses the previous element, not a
+        // separate reverse search for an element with the same tag.
+        let previous_last = if !self.parser_child_insertion
+            && self.arena[child].node_type == DOMNodeType::kElement
+        {
+            self.arena[parent]
+                .children
+                .iter()
+                .rev()
+                .copied()
+                .find(|&index| self.arena[index].node_type == DOMNodeType::kElement)
+        } else {
+            None
+        };
         self.CaptureChildListMutation(
             parent,
             &[child],
@@ -7452,7 +7448,7 @@ impl PersistentDocument {
         self.UpdateDirectionalitySubtree(child);
         self.HTMLElementSubtreeInserted(child);
         self.StyleSheetConnectivityChanged(child);
-        self.RecordAppendChildrenChange(parent, child, previous_last, previous_same_type);
+        self.RecordAppendChildrenChange(parent, child, previous_last);
         let owner = if self.arena[parent].node_type == DOMNodeType::kDocument {
             Some(crate::Node {
                 arena_id: self.arena_id,
@@ -12167,7 +12163,6 @@ impl PersistentDocument {
         self.style_state.child_change_boundaries.clear();
         self.style_state.has_changed_children.clear();
         self.style_state.inserted_style_subtrees.clear();
-        self.style_state.append_affected_subtrees.clear();
         self.RequireLayoutTree("InvalidateAllStyles");
         self.style_state
             .impact
@@ -12587,15 +12582,12 @@ impl PersistentDocument {
         parent: usize,
         child: usize,
         previous_last: Option<usize>,
-        previous_same_type: Option<usize>,
     ) {
         self.RecordChildrenChange(parent);
         self.RecordChildrenBoundary(
             parent,
             Some(crate::style_state::ChildrenChangeBoundary {
-                before: (self.arena[child].node_type == DOMNodeType::kElement)
-                    .then_some(previous_last)
-                    .flatten(),
+                before: previous_last,
                 after: None,
             }),
         );
@@ -12608,9 +12600,6 @@ impl PersistentDocument {
         }
         if self.arena[child].node_type == DOMNodeType::kElement {
             self.style_state.inserted_style_subtrees.insert(child);
-        }
-        for node in [previous_last, previous_same_type].into_iter().flatten() {
-            self.style_state.append_affected_subtrees.insert(node);
         }
     }
     // cpp: StyleEngine::ClassChangedForElement / IdChangedForElement.

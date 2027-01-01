@@ -244,7 +244,6 @@ pub(super) fn FinishUpdate(
     state.child_change_boundaries.clear();
     state.has_changed_children.clear();
     state.inserted_style_subtrees.clear();
-    state.append_affected_subtrees.clear();
     state.stats = stats;
     if impact.layout {
         state.measurement_geometry_revision = state.measurement_geometry_revision.wrapping_add(1);
