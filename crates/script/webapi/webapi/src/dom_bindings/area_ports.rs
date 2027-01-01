@@ -1,7 +1,7 @@
 //! The ports the facade implements for the areas' generated members that
 //! reach outside their area (crates/script/webapi/README.md, store traits): the
-//! DOM area's `NodeBindingHost` (the Page's focus door, the paint_skia
-//! path value service and the CSS area's SelectorQuery, which the DOM area
+//! DOM area's `NodeBindingHost` (the Page's focus door and the
+//! CSS area's SelectorQuery, which the DOM area
 //! may not name, the facade's live collection table and the Window store's
 //! token lists, DOMImplementation and DOMSelection; its `NodeRequest`s
 //! run here once the document borrow is released), the canvas area's
@@ -23,30 +23,6 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
             .as_ref()
             .and_then(|read| read(document.RootHandle()))
             .is_some_and(|focus| focus.has_focus)
-    }
-
-    /// SVGGeometryElement::getTotalLength (core/svg/svg_geometry_element.cc)
-    /// -> Path::length() (platform/geometry/path.cc): the platform path
-    /// value service lives in the paint_skia value root.
-    fn PathLength(&self, path: &dom::svg_path_parser::ParsedSVGPath) -> Option<f32> {
-        if !crate::modules::SVGDOM::AVAILABLE {
-            return None;
-        }
-        paint_skia::path::PathLength(&path.commands)
-    }
-
-    /// SVGGeometryElement::getPointAtLength (svg_geometry_element.cc) ->
-    /// Path::PointAtLength (platform/geometry/path.cc) over the same path
-    /// value service.
-    fn PathPointAtLength(
-        &self,
-        path: &dom::svg_path_parser::ParsedSVGPath,
-        length: f32,
-    ) -> Option<(f32, f32)> {
-        if !crate::modules::SVGDOM::AVAILABLE {
-            return None;
-        }
-        paint_skia::path::PathPointAtLength(&path.commands, length)
     }
 
     /// An SVG element's animated property object (`dom_objects`,

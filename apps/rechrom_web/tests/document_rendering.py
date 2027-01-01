@@ -163,6 +163,18 @@ function report(event) {
     return punctuation.getBoundingClientRect().width;
   });
   lines.remove();
+  // SVGPathElement normalizes arcs and quadratics for length queries. A
+  // detached path also clamps distances and reflects mutations of d.
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  const pathMetrics = ['M10 0A10 10 0 0 1 0 10', 'M0 0Q20 40 24 2T62 8'].map(d => {
+    path.setAttribute('d', d);
+    const length = path.getTotalLength();
+    const round = v => Math.round(v * 100);
+    return [round(length), ...[-1, length / 2, length + 1].map(distance => {
+      const point = path.getPointAtLength(distance);
+      return [round(point.x), round(point.y)];
+    })];
+  });
   const result = [
     byId('large').parentElement.parentElement.tagName,
     getComputedStyle(byId('large')).fontSize,
@@ -177,7 +189,7 @@ function report(event) {
     Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag,
     accessors, document.URL, parsed.documentURI, created.URL, domainError,
     event.type, event.target.isConnected, event.target.naturalWidth, fontIteration, firstLetter,
-    canvasSizes, backgrounds, lineHeights, punctuationWidths
+    canvasSizes, backgrounds, lineHeights, punctuationWidths, pathMetrics
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }

@@ -9110,7 +9110,6 @@ dependencies = [
  "media",
  "memory_allocator",
  "navigation_history",
- "paint_skia",
  "skia",
  "style",
  "webapi_animation",

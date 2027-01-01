@@ -77,6 +77,7 @@ pub mod layout_hit_test;
 pub mod lifecycle_invalidation;
 pub mod math_transform;
 pub mod native_path;
+pub mod path_traversal_state;
 pub mod overlay_scrollbar_clip_behavior;
 pub mod paint_invalidation_reason;
 pub mod paint_property_update_reason;
