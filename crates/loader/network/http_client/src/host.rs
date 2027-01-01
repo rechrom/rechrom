@@ -177,7 +177,7 @@ impl Session {
                 Active {
                     body: start.incoming,
                     _slot: slot,
-                    pending: bytes::Bytes::new(),
+                    pending: WireBytes::new(),
                     requested: None,
                 },
                 start.response,
@@ -230,7 +230,7 @@ impl Wake for Signal {
 struct Active {
     body: Box<dyn HTTPTransfer>,
     _slot: ScheduledSlot,
-    pending: bytes::Bytes,
+    pending: WireBytes,
     requested: Option<usize>,
 }
 type Opening = Pin<Box<dyn Future<Output = io::Result<(Active, HTTPResponseData)>>>>;
@@ -260,18 +260,14 @@ impl Operation {
         self.signal.clone().wake();
         Ok(true)
     }
-    fn read(&mut self, max: usize) -> Poll<io::Result<Option<Vec<u8>>>> {
+    fn read(&mut self, max: usize) -> Poll<io::Result<Option<WireBytes>>> {
         let waker = Waker::from(self.signal.clone());
         let active = self.active.as_mut().unwrap();
         // The consumer can shrink its read buffer while a pull is pending.
         // Preserve the original budget and drain any remainder before reading again.
         if !active.pending.is_empty() {
-            return Poll::Ready(Ok(Some(
-                active
-                    .pending
-                    .split_to(max.min(active.pending.len()))
-                    .to_vec(),
-            )));
+            let count = max.min(active.pending.len());
+            return Poll::Ready(Ok(Some(active.pending.split_to(count))));
         }
         let budget = *active
             .requested
@@ -296,7 +292,7 @@ impl Operation {
                 if data.len() > max {
                     active.pending = data.split_off(max);
                 }
-                Poll::Ready(Ok(Some(data.into())))
+                Poll::Ready(Ok(Some(data)))
             }
             Ok(None) => {
                 self.active = None;
@@ -327,7 +323,7 @@ impl HTTPStreamOperation for Operation {
         match self.read(max.min(MAX_STREAM_CHUNK)) {
             Poll::Pending => Ok(None),
             Poll::Ready(chunk) => Ok(Some(match chunk? {
-                Some(bytes) => HTTPStreamEvent::Data(bytes, Instant::now()),
+                Some(bytes) => HTTPStreamEvent::Data(bytes.into(), Instant::now()),
                 None => HTTPStreamEvent::Finished(None, Instant::now()),
             })),
         }
@@ -357,7 +353,10 @@ impl HTTPRequestOperation for Operation {
                 Poll::Ready(chunk) => match chunk? {
                     Some(bytes) => {
                         budget -= bytes.len();
-                        self.response.as_mut().unwrap().body.extend(bytes);
+                        // ResourceLoader::DidReceiveDataImpl passes a span to
+                        // Resource::AppendData. Keep the wire owner alive for
+                        // the append, without first materializing another Vec.
+                        self.response.as_mut().unwrap().body.extend_from_slice(&bytes);
                     }
                     None => {
                         let mut response = self.response.take().unwrap();

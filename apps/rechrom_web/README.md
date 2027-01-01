@@ -1165,6 +1165,12 @@ drained, the adapter can report completion with the final bytes. A short
 read by itself never signals completion. The [response body test](tests/response_body.py)
 loads a script across a short read and multiple full views.
 
+The UI worker lends the transferred view to Fetch during the synchronous
+`resource` call. Fetch checks for a live request before copying the bytes
+directly into its own allocation. The worker drops the view on return,
+including when the request has been cancelled. Deploy `worker.js` and
+`rechrom.wasm` together.
+
 The Rust entry point uses `NetworkTransport::http` with the injected adapter.
 The [Node relay example](../../examples/browser-in-browser/README.md#node-relay)
 implements the JS interface without adding a server dependency to this package.

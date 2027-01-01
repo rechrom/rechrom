@@ -3,6 +3,8 @@ import { fontImports } from './fonts.js';
 import { nowMs, wasiImports } from './wasi.js';
 
 let api, memory, counters, timer;
+// Borrowed only during the synchronous resource export on the UI worker.
+let resourceData;
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
 const read = (ptr, size) => decoder.decode(new Uint8Array(memory.buffer, ptr, size).slice());
@@ -101,6 +103,11 @@ const rechrom = {
       headers: fields, body: bytes }, [fields.buffer, bytes.buffer]);
   },
   fetch_read(id, max) { send({ type: 'read', id, max }); },
+  fetch_copy(ptr, length) {
+    if (!(resourceData instanceof Uint8Array) || resourceData.byteLength !== length) return false;
+    new Uint8Array(memory.buffer, ptr, length).set(resourceData);
+    return true;
+  },
   fetch_cancel(id) { send({ type: 'cancel', id }); },
 };
 
@@ -364,8 +371,12 @@ self.onmessage = async ({ data: msg }) => {
         api.socket_event(msg.id, msg.kind, msg.code);
         break;
       case 'resource':
-        input(msg.data);
-        api.resource(msg.id, msg.kind);
+        resourceData = msg.data;
+        try {
+          api.resource(msg.id, msg.kind, resourceData.byteLength);
+        } finally {
+          resourceData = undefined;
+        }
         break;
       case 'ime':
         imeInput(msg.text, msg.formats);

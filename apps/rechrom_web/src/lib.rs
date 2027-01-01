@@ -552,8 +552,8 @@ pub extern "C" fn socket_event(id: u32, kind: u32, code: u32) {
     dispatch(|b| INPUT.with_borrow(|data| b.sockets.receive(id, kind, code, data)))
 }
 #[no_mangle]
-pub extern "C" fn resource(id: u32, kind: u32) {
-    dispatch(|b| INPUT.with_borrow(|data| b.fetch.receive(id, kind, data)))
+pub extern "C" fn resource(id: u32, kind: u32, len: usize) {
+    dispatch(|b| b.fetch.receive(id, kind, len))
 }
 #[no_mangle]
 pub extern "C" fn navigate() {

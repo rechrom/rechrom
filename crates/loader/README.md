@@ -395,7 +395,9 @@ backend keeps its own operation and cancellation state. The data path
 calls `data_url`, which the XHR adapter also uses.
 
 For a supplied HTTP transport, [the host operation](network/http_client/src/host.rs)
-drains at most 1 MiB of available body data per buffered poll, following
+appends directly from the transport's `WireBytes` slice to the buffered
+response. Only a streaming data event requires an owned `Vec<u8>`.
+The operation drains at most 1 MiB of available body data per buffered poll, following
 `ResponseBodyLoader::OnStateChange`. It wakes the caller when that budget
 is exhausted. A pending read still wakes through the transport. A streaming
 client requests its own chunk size up to 64 KiB. Both paths enforce the

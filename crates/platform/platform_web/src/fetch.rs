@@ -29,6 +29,7 @@ extern "C" {
         body_len: usize,
     );
     fn fetch_read(id: u32, max: usize);
+    fn fetch_copy(ptr: *mut u8, len: usize) -> bool;
     fn fetch_cancel(id: u32);
 }
 
@@ -57,11 +58,28 @@ impl std::fmt::Debug for Fetch {
     }
 }
 
-fn decode(status: u32, data: &[u8], allocator: &MemoryAllocator) -> io::Result<Reply> {
+fn decode(status: u32, len: usize, allocator: &MemoryAllocator) -> io::Result<Reply> {
+    if matches!(status, 1 | 3) && !(1..=RESPONSE_PIPE_CAPACITY).contains(&len) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    // Copy directly into the wire owner's allocation. The worker holds the
+    // transferred view only for this call, never a pointer into Wasm.
+    let mut data = Vec::new_in(allocator.clone());
+    data.try_reserve_exact(len).map_err(|_| io::ErrorKind::OutOfMemory)?;
+    if len != 0 {
+        // SAFETY: fetch_copy verifies the exact view length and writes all
+        // len bytes synchronously before returning true.
+        unsafe {
+            if !fetch_copy(data.as_mut_ptr(), len) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            data.set_len(len);
+        }
+    }
     match status {
-        0 => Err(io::Error::other(String::from_utf8_lossy(data).into_owned())),
+        0 => Err(io::Error::other(String::from_utf8_lossy(&data).into_owned())),
         1 | 3 => Ok(Reply::Data {
-            bytes: network_transport::WireBytes::from_owner(data.to_vec_in(allocator.clone())),
+            bytes: network_transport::WireBytes::from_owner(data),
             complete: status == 3,
         }),
         2 => Ok(Reply::End),
@@ -101,7 +119,9 @@ impl Fetch {
         Self(Default::default(), allocator)
     }
 
-    pub fn receive(&self, id: u32, kind: u32, data: &[u8]) {
+    /// Accept the current worker message. A cancelled request does not
+    /// allocate or copy its late payload.
+    pub fn receive(&self, id: u32, kind: u32, len: usize) {
         let Some(slot) = self
             .0
             .lock()
@@ -116,7 +136,7 @@ impl Fetch {
         s.reply = Some(if s.reply.is_some() {
             Err(io::ErrorKind::InvalidData.into())
         } else {
-            decode(kind, data, &self.1)
+            decode(kind, len, &self.1)
         });
         let waker = s.waker.take();
         drop(s);
