@@ -200,3 +200,36 @@ fn worker_constructor_uses_the_original_window_after_replacement() {
     "#,
     );
 }
+
+#[test]
+fn svg_root_factories_create_independent_mutable_values() {
+    if !SVGDOM::AVAILABLE {
+        return;
+    }
+    let mut runtime = QuickJsJavaScriptRuntime::new();
+    let (_engine, realm) = window(&mut runtime, WebApiFeatures::new().with(SVGDOM));
+    check(
+        &mut runtime,
+        &realm,
+        r#"
+        const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svg.setAttribute('viewBox', '1 2 30 40');
+        const r = svg.createSVGRect(), other = svg.createSVGRect();
+        check(r instanceof SVGRect && r !== other, 'fresh SVGRect');
+        check([r.x, r.y, r.width, r.height].every(n => n === 0), 'initial rect');
+        r.x = -1.25; r.y = 8; r.width = -7; r.height = 2.5;
+        check(r.x === -1.25 && r.y === 8 && r.width === -7 && r.height === 2.5, 'mutable rect');
+        check(other.x === 0 && other.width === 0, 'separate rect storage');
+        const p = svg.createSVGPoint();
+        check(p instanceof SVGPoint && p.x === 0 && p.y === 0, 'initial point');
+        p.x = 9;
+        check(p.x === 9 && svg.createSVGPoint().x === 0, 'separate point storage');
+        check(svg.getAttribute('viewBox') === '1 2 30 40', 'detached from viewBox');
+        svg.viewBox.baseVal.x = 3;
+        check(svg.getAttribute('viewBox') === '3 2 30 40' && r.x === -1.25, 'bound baseVal');
+        let error;
+        try { svg.viewBox.animVal.x = 4; } catch (e) { error = e.name; }
+        check(error === 'NoModificationAllowedError', 'read-only animVal');
+    "#,
+    );
+}

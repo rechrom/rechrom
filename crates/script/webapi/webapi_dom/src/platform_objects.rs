@@ -962,6 +962,12 @@ impl<'a, S: DOMObjectStore + ObserverHost> DOMArea<'a, S> {
         value(HostValue::Object(crate::svg_types::CreateDetachedPoint(store, x, y)))
     }
 
+    /// SVGRectTearOff::CreateDetached (svg_rect_tear_off.cc:83-90).
+    pub fn CreateSVGRect(&self) -> HostResult {
+        let store: &S = self.store;
+        value(HostValue::Object(crate::svg_types::CreateDetachedRect(store)))
+    }
+
     // ---- DOMStringMap (dataset_dom_string_map.cc) ----
 
     fn DatasetOf(&self, holder: u64) -> Option<Rc<DatasetDOMStringMap>> {

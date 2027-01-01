@@ -531,7 +531,10 @@ fn main() {
     {
         const SVG_ELEMENT_MEMBERS: &[(&str, &[&str])] = &[
             ("SVGAElement", &["target", "href"]),
-            ("SVGSVGElement", &["x", "y", "width", "height", "viewBox"]),
+            (
+                "SVGSVGElement",
+                &["x", "y", "width", "height", "viewBox", "createSVGPoint", "createSVGRect"],
+            ),
             ("SVGRectElement", &["x", "y", "width", "height", "rx", "ry"]),
             ("SVGCircleElement", &["cx", "cy", "r"]),
             ("SVGEllipseElement", &["cx", "cy", "rx", "ry"]),

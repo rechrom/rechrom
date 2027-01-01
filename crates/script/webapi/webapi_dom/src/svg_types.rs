@@ -122,11 +122,20 @@ pub struct SVGAnimatedRectNative {
     pub anim: Rc<SVGRectNative>,
 }
 
-/// SVGRectTearOff bound to an element's animated rect.
-pub struct SVGRectNative {
-    pub element: u64,
-    pub attribute: &'static str,
-    pub anim_val: bool,
+/// SVGRectTearOff (svg_rect_tear_off.cc:34-90). A detached rect has
+/// no animated-property binding and owns its mutable SVGRect.
+pub enum SVGRectNative {
+    Bound {
+        element: u64,
+        attribute: &'static str,
+        anim_val: bool,
+    },
+    Detached(Cell<[f32; 4]>),
+}
+
+/// SVGSVGElement::createSVGRect (svg_svg_element.cc:462-464).
+pub fn CreateDetachedRect(store: &dyn DOMWrapperStore) -> HostObjectRef {
+    store.Wrap("SVGRect", Rc::new(SVGRectNative::Detached(Cell::new([0.0; 4]))))
 }
 
 /// A detached SVGPointTearOff (SVGPointTearOff::CreateDetached): its own
@@ -169,7 +178,7 @@ pub fn CreateAnimatedProperty(
         }
         SVGAnimatedPropertyKind::Rect => {
             let tear_off = |anim_val| {
-                Rc::new(SVGRectNative {
+                Rc::new(SVGRectNative::Bound {
                     element,
                     attribute,
                     anim_val,
@@ -562,21 +571,32 @@ impl SVGTypeBinding<'_> {
     }
 
     fn RectValue(&self) -> IDLResult<[f32; 4]> {
-        let native = self.Rect()?;
-        let index = self.Element(native.element)?;
-        Ok(ParseRect(self.Attribute(index, "", native.attribute).as_deref()))
+        match &*self.Rect()? {
+            SVGRectNative::Detached(rect) => Ok(rect.get()),
+            SVGRectNative::Bound { element, attribute, .. } => {
+                let index = self.Element(*element)?;
+                Ok(ParseRect(self.Attribute(index, "", attribute).as_deref()))
+            }
+        }
     }
 
-    /// SVGRectTearOff::setX / setY / setWidth / setHeight: ThrowReadOnly
-    /// for an animVal, else the attribute takes SVGRect::ValueAsString.
+    // cpp: svg_rect_tear_off.cc:43-77. Only an animVal is immutable.
+    // CommitChange has no attribute to synchronize on a detached rect.
     fn SetRectComponent(&mut self, component: usize, value: f32) -> IDLResult<()> {
-        let native = self.Rect()?;
-        if native.anim_val {
-            return Err(ReadOnly());
+        match &*self.Rect()? {
+            SVGRectNative::Detached(target) => {
+                let mut rect = target.get();
+                rect[component] = value;
+                target.set(rect);
+                Ok(())
+            }
+            SVGRectNative::Bound { anim_val: true, .. } => Err(ReadOnly()),
+            SVGRectNative::Bound { element, attribute, .. } => {
+                let mut rect = self.RectValue()?;
+                rect[component] = value;
+                self.SetAttribute(*element, false, attribute, SerializeRect(rect))
+            }
         }
-        let mut rect = self.RectValue()?;
-        rect[component] = value;
-        self.SetAttribute(native.element, false, native.attribute, SerializeRect(rect))
     }
 
     // SVGPointTearOff.
