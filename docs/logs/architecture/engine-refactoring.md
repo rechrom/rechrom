@@ -351,6 +351,17 @@ renderer's compositor thread. [`BrowserRenderer::queues`](../../../crates/browse
 asks each for a queue. The two objects serve one purpose, and neither
 needs to know how the other manages its threads.
 
+**Review tip — check information density.** When you open a type, how
+quickly can you see what it decides, what it guarantees and what work it
+saves the caller? In `BrowserRenderer::queues`, two lines encode a useful
+rule. Reserve the document queue first so a failure leaves no compositor
+queue to clean up.
+
+Look for repeated forwarding, argument copying and comments that restate
+the code. Keep a short adapter when it fulfills a contract or protects an
+engine boundary. Remove boilerplate that adds no meaning. Keep the names,
+intermediate steps and comments that make a decision easy to understand.
+
 [`fetcher/src/engine.rs`](../../../crates/loader/fetch/fetcher/src/engine.rs)
 centers on `ResourceFetcher`. Its private `ResourceRequestKey` implements
 `From<&URLRequest>` to build keys for the fetcher's load map. Keeping
