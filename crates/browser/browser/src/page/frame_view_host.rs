@@ -42,9 +42,9 @@ impl FrameViewHost {
     }
 
     /// Script can reenter layout after the lifecycle update's scope has
-    /// closed. Both caret queries and scrolling a selection into view may
-    /// allocate inline mappings or shape results during the callback.
-    fn EnterLayoutHeap() -> foundation::LayoutHeapScope {
+    /// closed. Text, range and caret queries and scrolling a selection into
+    /// view may allocate inline mappings or shape results during the callback.
+    pub(super) fn EnterLayoutHeap() -> foundation::LayoutHeapScope {
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
         heap

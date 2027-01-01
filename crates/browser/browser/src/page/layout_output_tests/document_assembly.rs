@@ -641,3 +641,46 @@ fn layout_clamps_use_the_selected_scroll_policy_and_dispatch_in_the_window() {
         assert_eq!(Rc::strong_count(&calls), 1);
     });
 }
+
+#[test]
+fn window_text_queries_can_build_inline_mappings_after_layout() {
+    crate::test_thread::run(|| {
+        let mut page = scripted_page(&Rc::new(Calls::default()));
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>
+                #initial {font:16px/20px monospace}
+                #initial::first-letter {font-size:32px;line-height:40px}
+            </style><div id=initial><span id=word>A</span></div>"#,
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        // Leave the lifecycle scope before the Window requests its first
+        // mapping. A moved first letter makes the original node whole again.
+        let result = page
+            .Evaluate(
+                r#"(() => {
+                    const word = document.getElementById('word');
+                    function check(value) {
+                        if (word.innerText !== value) throw Error('wrong innerText for ' + value);
+                        const range = document.createRange();
+                        range.selectNodeContents(word.firstChild);
+                        const rects = range.getClientRects();
+                        if (!rects.length || !(range.getBoundingClientRect().width > 0))
+                            throw Error('missing text geometry for ' + value);
+                    }
+                    check('A');
+                    word.firstChild.data = 'ABC';
+                    check('ABC');
+                    const leading = document.createElement('span');
+                    leading.textContent = 'Z';
+                    word.parentNode.insertBefore(leading, word);
+                    check('ABC');
+                    word.firstChild.data = 'Changed';
+                    check('Changed');
+                })()"#,
+                "window-text-geometry",
+            )
+            .unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
+    });
+}

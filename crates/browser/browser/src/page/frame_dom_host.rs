@@ -510,6 +510,7 @@ pub(super) fn FrameWindowDOMHost(
             let doc = doc.clone();
             Box::new(move |element: dom::Element| {
                 UpdateStyleAndLayoutForNode(&doc, element.Id());
+                let _heap = super::frame_view_host::FrameViewHost::EnterLayoutHeap();
                 let layout = doc.Layout().borrow();
                 let owner = doc.engines.document.borrow();
                 let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
@@ -531,6 +532,7 @@ pub(super) fn FrameWindowDOMHost(
             Box::new(move |sources: &[webapi::dom_bindings::RangeQuadSource]| {
                 let lifecycle = doc.engines.document.borrow().GetDocument().Lifecycle().clone();
                 lifecycle.UpdateStyleAndLayout();
+                let _heap = super::frame_view_host::FrameViewHost::EnterLayoutHeap();
                 let standardized_browser_zoom = doc.engines
                     .document
                     .borrow()
