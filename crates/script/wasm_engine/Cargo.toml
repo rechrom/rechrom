@@ -9,15 +9,9 @@ description = "WebAssembly execution for the script runtime (V8 src/wasm's objec
 # binary format). `simd` (fixed-width and relaxed SIMD) and `memory64`
 # compile in the proposals V8 ships enabled at the pinned Chromium (M154);
 # `WasmiEngine::new` turns them on in the Config.
-wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "simd", "memory64"] }
-
-# The Web host already requires +tail-call for Skia. Use wasmi's explicit
-# `become` between instruction handlers, so the host stack stays bounded.
-# auto-dispatch keeps the loop in unoptimized and debug-assertions builds.
-[target.'cfg(all(target_arch = "wasm32", target_os = "wasi", target_feature = "tail-call"))'.dependencies]
-wasmi = { version = "2.0.6", default-features = false, features = ["auto-dispatch", "unstable"] }
-
-# Never rely on LLVM to elide ordinary calls. On Windows the search worker
-# at git-scm.com previously overflowed its stack on a long guest loop.
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "wasi", target_feature = "tail-call")))'.dependencies]
-wasmi = { version = "2.0.6", default-features = false, features = ["portable-dispatch"] }
+# `portable-dispatch`: the loop-based executor. Without `auto-dispatch` or
+# this feature wasmi uses tail-call dispatch unconditionally, and this
+# Windows build does not get sibling calls, so every executed instruction
+# took a stack frame and a long-running module (git-scm.com's search
+# worker) overflowed the worker thread's stack.
+wasmi = { version = "2.0.6", default-features = false, features = ["std", "validate", "portable-dispatch", "simd", "memory64"] }
