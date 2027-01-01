@@ -4,13 +4,14 @@
 
 use crate::event_handling_unit::event_handler_binding::BoundWidget;
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
-use interaction_input::public::common::input::web_input_event::WebInputEvent;
+use interaction_input::public::common::input::web_input_event::{WebInputEvent, WebInputEventPayload};
+use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
-use interaction_input::public::common::input::web_mouse_wheel_event::WebMouseWheelEvent;
+use interaction_input::public::common::input::web_touch_event::WebTouchEvent;
 use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
 
 use crate::frame_aligned_input_queue::BorrowedInputPacket;
-use crate::input_event::{ConvertedWebInputEvent, InputEvent, WebInputConversionError};
+use crate::input_event::{ConvertedWebInputEvent, InputEvent, WebGestureEvent, WebInputConversionError};
 
 /// An absent source path is an integration error, never a successful no-op.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +143,23 @@ impl WidgetInputView {
     }
 }
 
+/// Immediate keys have neither coalesced samples nor a queue latency owner.
+/// The registry and the handler borrow the same event through listener reentry.
+#[derive(Clone, Copy)]
+pub(crate) enum WidgetEvent<'a> {
+    Key(&'a WebKeyboardEvent),
+    Packet(BorrowedInputPacket<'a>),
+}
+
+impl<'a> WidgetEvent<'a> {
+    pub(crate) fn Payload(self) -> &'a dyn WebInputEventPayload {
+        match self {
+            Self::Key(key) => key,
+            Self::Packet(packet) => packet.Event(),
+        }
+    }
+}
+
 impl BoundWidget<'_, '_> {
     /// Dispatches the queue's canonical packet. In particular, do not round-trip
     /// queued timestamps, dispatch type, transformed coordinates or predicted
@@ -150,7 +168,7 @@ impl BoundWidget<'_, '_> {
         &self,
         engine: &interaction_event_handling::EventHandlingEngine,
         input: &InputEvent,
-        packet: BorrowedInputPacket<'_>,
+        event: WidgetEvent<'_>,
     ) -> Result<WebInputEventResult, InteractionError> {
         let owners = self;
         let turn = self.turn;
@@ -165,29 +183,32 @@ impl BoundWidget<'_, '_> {
         if let Some(target) = target {
             return Err(InteractionError::TargetedRawInput(target));
         }
-        let mut converted = ConvertedPacket(input, packet)?;
-        if matches!(converted, ConvertedWebInputEvent::Pointer(_) | ConvertedWebInputEvent::Touch(_)) {
-            // Keep the original widget input visible to nested script while
-            // the selected engine borrows the queue's actual packet.
-            let _current = EnterCurrentInputEvent(converted);
-            return engine.HandlePointerInput(
-                packet,
-                self.handler,
-                turn,
-                &|event| self.widget_source.NotifyInput(event),
-                &|| self.widget.RootConversionView().ok(),
-            ).map_err(InteractionError::InvalidPacket);
-        }
-        // Stamp both queued packets and direct dispatch before cloning the
-        // CurrentInputEvent. Reentrant listeners see the same widget facts
-        // as the default handler, even when focus moves to another frame.
-        let page = owners.widget_source.Input().Page();
-        if let ConvertedWebInputEvent::Keyboard(event) = &mut converted {
-            event.preferences = page.preferences.keyboard;
-        }
-        let _current_input = EnterCurrentInputEvent(converted.clone());
-        let result = match converted {
-            ConvertedWebInputEvent::Gesture(event) => {
+        let packet = match event {
+            WidgetEvent::Key(key) => return Ok(self.DispatchKey(engine, key.clone())),
+            WidgetEvent::Packet(packet) => packet,
+        };
+        let result = match input {
+            InputEvent::Key(_) => self.DispatchKey(engine, PacketEvent::<WebKeyboardEvent>(packet)?.clone()),
+            InputEvent::Pointer(_) | InputEvent::Touch(_) => {
+                // Nested script sees the original widget event. The pointer
+                // engine borrows the packet including all coalesced samples.
+                let current = if matches!(input, InputEvent::Pointer(_)) {
+                    ConvertedWebInputEvent::Pointer(PacketEvent::<WebPointerEvent>(packet)?.clone())
+                } else {
+                    ConvertedWebInputEvent::Touch(PacketEvent::<WebTouchEvent>(packet)?.clone())
+                };
+                let _current = EnterCurrentInputEvent(current);
+                engine.HandlePointerInput(
+                    packet,
+                    self.handler,
+                    turn,
+                    &|event| self.widget_source.NotifyInput(event),
+                    &|| self.widget.RootConversionView().ok(),
+                ).map_err(InteractionError::InvalidPacket)?
+            }
+            InputEvent::Gesture(_) => {
+                let event = PacketEvent::<WebGestureEvent>(packet)?.clone();
+                let _current = EnterCurrentInputEvent(ConvertedWebInputEvent::Gesture(event.clone()));
                 owners.widget_source.NotifyInput(&event);
                 let view = owners.widget.RootConversionView()?;
                 if event.IsScrollEvent() {
@@ -206,7 +227,10 @@ impl BoundWidget<'_, '_> {
                     &|| emit(InteractionOutput::Effect(Effect::FadeTapHighlight)),
                 )
             }
-            ConvertedWebInputEvent::Mouse(event) => {
+            InputEvent::Mouse(_) => {
+                let event = PacketEvent::<WebMouseEvent>(packet)?.clone();
+                let _current = EnterCurrentInputEvent(ConvertedWebInputEvent::Mouse(event.clone()));
+                let page = owners.widget_source.Input().Page();
                 owners.widget_source.NotifyInput(&event);
                 // WidgetEventHandler's touch-accessibility hover reaches the
                 // hit frame Document's ExistingAXObjectCache only when one
@@ -239,37 +263,31 @@ impl BoundWidget<'_, '_> {
                     page.preferences.control_click_context_menu,
                 ).map_err(InteractionError::InvalidPacket)?
             }
-            ConvertedWebInputEvent::Pointer(_) | ConvertedWebInputEvent::Touch(_) => {
-                unreachable!("pointer packets enter HandlePointerInput")
-            }
-            ConvertedWebInputEvent::Keyboard(event) => {
-                owners.widget_source.NotifyInput(&event);
-                engine.HandleKeyboardInput(
-                    &event,
-                    &owners.widget_source.Input().widget_keyboard,
-                    &page.preferences,
-                    owners,
-                )
-            }
-            ConvertedWebInputEvent::Wheel(_) => unreachable!("wheel packets enter DispatchWheel"),
+            _ => return Err(InteractionError::InvalidPacket("expected a widget input")),
         };
         Ok(result)
     }
+
+    fn DispatchKey(
+        &self,
+        engine: &interaction_event_handling::EventHandlingEngine,
+        mut key: WebKeyboardEvent,
+    ) -> WebInputEventResult {
+        let widget = self.widget_source.Input();
+        let page = widget.Page();
+        key.preferences = page.preferences.keyboard;
+        let _current = EnterCurrentInputEvent(ConvertedWebInputEvent::Keyboard(key.clone()));
+        self.widget_source.NotifyInput(&key);
+        engine.HandleKeyboardInput(&key, &widget.widget_keyboard, &page.preferences, self)
+    }
 }
 
-pub(crate) fn ConvertedPacket(
-    input: &InputEvent,
+/// Validate the host projection against the canonical packet without
+/// projecting or cloning payloads for unrelated input engines.
+pub(crate) fn PacketEvent<T: WebInputEventPayload + 'static>(
     packet: BorrowedInputPacket<'_>,
-) -> Result<ConvertedWebInputEvent, InteractionError> {
-    let payload = packet.Event().AsAny();
-    let invalid = || InteractionError::InvalidPacket("host input and canonical payload disagree");
-    Ok(match input {
-        InputEvent::Mouse(_) => ConvertedWebInputEvent::Mouse(payload.downcast_ref::<WebMouseEvent>().ok_or_else(invalid)?.clone()),
-        InputEvent::Pointer(_) => ConvertedWebInputEvent::Pointer(payload.downcast_ref::<WebPointerEvent>().ok_or_else(invalid)?.clone()),
-        InputEvent::Touch(_) => ConvertedWebInputEvent::Touch(payload.downcast_ref::<interaction_input::public::common::input::web_touch_event::WebTouchEvent>().ok_or_else(invalid)?.clone()),
-        InputEvent::Gesture(_) => ConvertedWebInputEvent::Gesture(payload.downcast_ref::<crate::input_event::WebGestureEvent>().ok_or_else(invalid)?.clone()),
-        InputEvent::Wheel(_) => ConvertedWebInputEvent::Wheel(payload.downcast_ref::<WebMouseWheelEvent>().ok_or_else(invalid)?.clone()),
-        InputEvent::Key(_) => ConvertedWebInputEvent::Keyboard(payload.downcast_ref::<interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent>().ok_or_else(invalid)?.clone()),
-        _ => return Err(InteractionError::InvalidPacket("host-only input has no raw packet")),
-    })
+) -> Result<&T, InteractionError> {
+    packet.Event().AsAny().downcast_ref::<T>().ok_or(
+        InteractionError::InvalidPacket("host input and canonical payload disagree"),
+    )
 }

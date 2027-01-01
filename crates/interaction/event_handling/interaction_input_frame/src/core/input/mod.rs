@@ -10,11 +10,11 @@ pub mod pointer_event_manager;
 pub mod pointer_event_manager_frame;
 pub mod touch_adjustment;
 pub mod touch_event_manager;
-pub mod widget_event_handler;
 
 pub mod gesture_manager;
 pub mod gesture_targeting;
 
-pub use interaction_drag as event_handler_drag;
+pub mod event_handler_drag;
+pub mod drag_source;
 pub mod mouse_drag_layout;
 pub mod mouse_drag_frame;

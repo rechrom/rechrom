@@ -1219,23 +1219,19 @@ impl FrameMouseEventManager {
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
         hover: &dyn interaction_hover::IHoverEngine,
-    ) {
+    ) -> Option<WebMouseEvent> {
         debug_assert!(turn.Frame(&self.frame_).IsLocalRoot());
         if !self.state_.TakeHoverStateDirty() {
-            return;
+            return None;
         }
         let dispatcher = turn.Dispatcher(&self.frame_);
-        let event = hover.RecomputeMouseHoverState(&interaction_hover::HoverInput {
+        hover.RecomputeMouseHoverState(&interaction_hover::HoverInput {
             view: &FrameMouseView::new(&*dispatcher),
             position: (!self.state_.IsMousePositionUnknown())
                 .then(|| self.state_.LastKnownMousePositionInViewport()),
             screen_position: self.state_.LastKnownMouseScreenPosition(),
             mouse_pressed: self.state_.MousePressed(),
-        });
-        if let Some(event) = event {
-            // Already in frame coordinates, without coalesced or predicted events.
-            turn.Frame(&self.frame_).Handler().HandleMouseMoveEvent(turn, &event, &[], &[]);
-        }
+        })
     }
     // Source: mouse_event_manager.cc:432-435
     pub fn MarkHoverStateDirty<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {

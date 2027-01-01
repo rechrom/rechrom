@@ -267,7 +267,9 @@ a pseudo-element) moves the target to the surviving ancestor and schedules
 one zero-delay update for a visible, known mouse. A real move cancels the
 pending timer. The frame owns timer generation and cancellation.
 
-The full constructor takes an `IDragTargetEngine`. The Page's DragController
+The widget sends each action to `IDragTargetEngine::HandleDrag`. Its default
+implementation enters the Page controller once and calls `HandleInput` on
+the installed instance for each target phase. The Page's DragController
 owns each transfer, its permissions and the accepted operation. It borrows
 two interfaces for the duration of the action.
 
@@ -313,7 +315,9 @@ and lends a `DragSourceInput` for each attempt. The default child resolves
 a draggable node at the press, checks per-axis distance for button drags,
 orders transfer preparation, `dragstart` and system drag initiation, and
 cleans up canceled attempts. Gesture drags use their gesture threshold.
-A canceled `dragstart` never reaches the system drag service.
+A canceled `dragstart` never reaches the system drag service. When a system
+drag finishes, the same engine receives `EndDrag`. The default child routes
+the end event before clearing the Page controller.
 
 The Page's DragController owns the source node, data and drag image.
 Selecting text or an editable image can use the frame's native selection.
@@ -340,35 +344,50 @@ the adjacent managers on the latched path. Canceling a wheel in a child
 releases the parent latch. The next packet can hit another element even
 if its phase is `Changed`.
 
-The widget borrows the queue's packet for one call. The default child in
-`event_handling/interaction_pointer_input` delivers each changed contact
-with its own coalesced and predicted samples. The parent reads the live
-frame geometry for each contact because a listener can change the view.
-It transforms that contact and its samples together. After the last
-contact the child asks the parent to dispatch buffered touch events once.
+The [widget](event_handling/interaction_event_handling/src/widget_event_handler.rs)
+routes borrowed packets. [InputFrame](event_handling/interaction_input_frame/src/lib.rs)
+pairs the local frame's retained EventHandler with the current listener turn.
+A child may consume an input without entering the default handler. The frame
+retains capture, focus and timer state across calls. The widget and frame
+never construct another device engine during dispatch.
 
-For a mouse move, the parent reads the root view once and applies the
-same transform to the event and its coalesced and predicted samples.
-The child in `event_handling/interaction_mouse_input` sends the resulting
-`MousePacket` to the appropriate handler through `IMouseInputClient`.
+The [pointer child](event_handling/interaction_pointer_input/src/routing.rs)
+notifies the widget and reads the live view for each changed contact because
+the preceding listener may have changed it. It transforms the contact and
+its coalesced and predicted samples in place, tracks implicit capture across
+local frames and flushes each contacted frame once after the last contact.
+
+The [mouse child](event_handling/interaction_mouse_input/src/widget_event_handler.rs)
+accepts `MouseInput::Widget` for physical packets and `MouseInput::Hover`
+for a post-layout move. Physical samples share one root transform. The
+synthetic move already has frame coordinates and no platform samples.
 A press or release can run script. Before sending a context menu the
 child queries the live widget again and skips the menu if it detached.
-The browser test in [interaction_components.rs](../browser/browser/src/page/layout_output_tests/interaction_components.rs)
-changes the move result while retaining the original DOM target.
+The [browser tests](../browser/browser/src/page/layout_output_tests/interaction_components.rs)
+check both paths through the same injected instance.
 
-The `event_handling/interaction_keyboard_input` child uses the local root's
-`WidgetKeyboardState`. A consumed keydown can suppress the next character
-across separate input calls. `IKeyboardInputClient::WithFocusedFrame`
-lends one frame for both access-key handling and character dispatch.
+The `event_handling/interaction_keyboard_input` child converts a borrowed
+host key through `IKeyboardInputEngine::ConvertKey`. It needs no pointer
+scale or frame queue packet. An existing canonical packet bypasses this
+conversion, so its native codes, modifiers and timestamp survive dispatch.
+The default converter and DOM event construction use the same
+[UI Events key tables](interaction_input/src/ui/events/keycodes/dom/keycode_data.rs).
+Names are sorted for lookup. A compile-time index maps numeric values
+back to those rows. A single Unicode scalar takes the direct path.
+
+Both paths use the local root's `WidgetKeyboardState`. A consumed keydown
+can suppress the next character across separate input calls.
+`IKeyboardInputClient::WithFocusedFrame` lends one frame for both
+access-key handling and character dispatch.
 A keyboard context menu resolves focus again after the key listener runs.
 Composition and committed text enter `IEditingEngine::Input` in the focused
 frame. The listener binding lends a dispatcher to the editor and combines
 the input method's result with any DOM cancellation in that turn.
 
 Page routes double tap to zoom and scroll gestures to the compositor.
-For the remaining gestures the widget resolves one adjusted target.
-The `event_handling/interaction_gesture_input` child uses that same
-`IGestureInputTarget` to update the highlight and dispatch the event.
+For the remaining gestures, the widget passes the event and live view to
+`event_handling/interaction_gesture_input`. The child transforms the gesture
+and resolves one adjusted target for both highlighting and DOM dispatch.
 
 `IEditingEngine::HandleKeyboardEvent` receives a borrowed `KeyboardEditContext`.
 Use `TakeEditCommands()` to consume the current key's commands once, before
@@ -1798,7 +1817,7 @@ old preedit uses its offsets or the text iterator directly
 
 The keyboard reads a text node's writing mode from
 its own layout object. Pointer selection checks suggestion markers at
-the flat-tree caret. The [keyboard menu](event_handling/interaction_event_handling/src/core/input/event_handler/nonlocated_context_menu.rs)
+the flat-tree caret. The [keyboard menu](event_handling/interaction_input_frame/src/core/input/event_handler/nonlocated_context_menu.rs)
 caches selection facts for one placement. Dragging an editable link
 uses the same ordered endpoints and DOM link lookup without computing
 caret rectangles (event_handler.cc:2239–2382, drag_controller.cc:1175–1188).
@@ -2205,7 +2224,7 @@ A collapsed caret and a request to show just the extent go through
 the current selection. The second borrows the visible focus resolved after
 layout. Neither commits the whole range. Missing geometry skips the scroll.
 
-For a [keyboard context menu](event_handling/interaction_event_handling/src/core/input/event_handler/nonlocated_context_menu.rs),
+For a [keyboard context menu](event_handling/interaction_input_frame/src/core/input/event_handler/nonlocated_context_menu.rs),
 EventHandler updates layout and requests `ContextMenuSelection` through
 the installed selection engine. The geometry child reads both endpoints
 in one frame view. Return `Some(NonLocatedSelection::default())` for an
@@ -2217,7 +2236,7 @@ and repeated menu requests.
 
 For pointer input the parent checks that the frame has a live selection
 and lends the installed pointer child alongside its frame client.
-[Mouse and gesture dispatch](event_handling/interaction_event_handling/src/core/input/mouse_selection_frame.rs)
+[Mouse and gesture dispatch](event_handling/interaction_input_frame/src/core/input/mouse_selection_frame.rs)
 binds one [FrameMouseSelection](editing/selection/pointer/pointer_selection_frame/src/lib.rs)
 for the call. The pointer parent and both children share that view. Its
 [live positions](editing/selection/pointer/pointer_selection_frame/src/positions.rs)
@@ -2279,7 +2298,7 @@ an existing range and a press over a selected subframe can request
 (selection_controller.cc:955–1024,1222–1265,1428–1453).
 
 For a trusted `contextmenu`, the [raw target default action](default_actions/interaction_default/src/default_actions_unit.rs)
-runs after listeners and respects cancellation. The [event handler](event_handling/interaction_event_handling/src/core/input/event_handler.rs)
+runs after listeners and respects cancellation. The [event handler](event_handling/interaction_input_frame/src/core/input/event_handler.rs)
 reads the mouse fields and drops the event borrow before a fresh
 read-only hit test. The hit frame binds its own pointer engine. The
 controller preserves an existing selection under the pointer and consults

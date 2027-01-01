@@ -96,7 +96,7 @@ impl PageEventHandlerSource {
     }
 }
 
-use crate::frame_aligned_input_queue::BorrowedInputPacket;
+use crate::native_interaction::WidgetEvent;
 use crate::input_event::InputEvent;
 use crate::native_interaction::InteractionError;
 use crate::{
@@ -108,7 +108,7 @@ use crate::event_handling_unit::event_handler_frame::{
     PageEventHandlerFrame, PageEventHandlerHitTest,
     RequiredEventHandlerPort,
 };
-use interaction_event_handling::{FocusedPluginKeyboardState, IKeyboardInputClient, IKeyboardInputFrame};
+use interaction_event_handling::{FocusedPluginKeyboardState, IKeyboardInputClient, InputFrame};
 use crate::core::input::event_handler::{
     EventHandler, EventHandlerFrame,
     EventHandlerTimerTask, EventHandlerTurn,
@@ -138,20 +138,6 @@ impl<'scope> BoundWidget<'_, 'scope> {
     }
 }
 
-struct KeyboardFrame<'call, 'scope> {
-    handler: &'call EventHandler,
-    turn: &'call BindingRegistry<'scope>,
-}
-
-impl IKeyboardInputFrame for KeyboardFrame<'_, '_> {
-    fn KeyEvent(&self, event: &WebKeyboardEvent) -> WebInputEventResult {
-        self.handler.KeyEvent(self.turn, event)
-    }
-    fn HandleAccessKey(&self, event: &WebKeyboardEvent) -> bool {
-        self.handler.HandleAccessKey(self.turn, event)
-    }
-}
-
 impl IKeyboardInputClient for BoundWidget<'_, '_> {
     /// WebFrameWidgetImpl::HandleKeyEvent / HandleCharEvent
     /// (web_frame_widget_impl.cc:1075-1086,1431-1435) hand a key to the
@@ -169,10 +155,10 @@ impl IKeyboardInputClient for BoundWidget<'_, '_> {
     }
     fn WithFocusedFrame(
         &self,
-        run: &dyn Fn(&dyn IKeyboardInputFrame) -> WebInputEventResult,
+        run: &dyn Fn(InputFrame<'_, '_>) -> WebInputEventResult,
     ) -> Option<WebInputEventResult> {
         let frame = self.FocusedCoreFrame()?;
-        Some(run(&KeyboardFrame {
+        Some(run(InputFrame {
             handler: frame.frame.GetEventHandler(),
             turn: self.turn,
         }))
@@ -238,7 +224,7 @@ pub(crate) struct BindingRegistry<'scope> {
     root: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
     input: Option<&'scope InputEvent>,
-    packet: Option<BorrowedInputPacket<'scope>>,
+    event: Option<&'scope dyn WebInputEventPayload>,
     result: Rc<Cell<DispatchEventResult>>,
     bindings: RefCell<HashMap<usize, Rc<BoundFrame<'scope>>>>,
     error: RefCell<Option<InteractionError>>,
@@ -387,14 +373,13 @@ impl<'scope> BindingRegistry<'scope> {
         self.Bound(identity).dispatcher.clone()
     }
     pub(crate) fn Modifiers(&self) -> i32 {
-        self.packet
-            .map_or(0, |packet| packet.Event().Event().GetModifiers())
+        self.event.map_or(0, |event| event.Event().GetModifiers())
     }
     pub(crate) fn CurrentKey(&self) -> Option<(&crate::input_event::KeyEvent, &WebKeyboardEvent)> {
         let InputEvent::Key(host) = self.input? else {
             return None;
         };
-        let key = self.packet?.Event().AsAny().downcast_ref::<WebKeyboardEvent>()?;
+        let key = self.event?.AsAny().downcast_ref::<WebKeyboardEvent>()?;
         Some((host, key))
     }
     /// FocusController::IsActive's Page focus (page.cc), read from the
@@ -461,12 +446,12 @@ pub(crate) fn DispatchPageInput<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
     input: &'scope InputEvent,
-    packet: BorrowedInputPacket<'scope>,
+    event: WidgetEvent<'scope>,
     script_invocation: Option<
         &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
     >,
 ) -> Result<InteractionResult, InteractionError> {
-    WithInputBinding(source, listeners, input, Some(packet), script_invocation, &|turn, binding| {
+    WithInputBinding(source, listeners, input, Some(event.Payload()), script_invocation, &|turn, binding| {
         let source = &turn.root;
         let domain = source.Domain()?;
         let root = domain.LocalFrameRootIdentity();
@@ -485,7 +470,7 @@ pub(crate) fn DispatchPageInput<'scope>(
             widget_source,
             widget: WidgetInputView::new(host),
         }
-        .DispatchPacket(engine, input, packet)
+        .DispatchPacket(engine, input, event)
         .map(Some)
     })
 }
@@ -519,7 +504,7 @@ fn WithInputBinding<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
     input: &'scope InputEvent,
-    packet: Option<BorrowedInputPacket<'scope>>,
+    event: Option<&'scope dyn WebInputEventPayload>,
     script_invocation: Option<
         &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
     >,
@@ -531,7 +516,7 @@ fn WithInputBinding<'scope>(
         root: source,
         listeners,
         input: Some(input),
-        packet,
+        event,
         result: Rc::new(Cell::new(Default::default())),
         bindings: Default::default(),
         error: Default::default(),
@@ -560,7 +545,7 @@ fn WithInputBinding<'scope>(
 /// the target frame's geometry only for the duration of the query.
 pub(crate) fn RecomputePageMouseHoverState<'scope>(
     source: Rc<PageEventHandlerSource>,
-    hover: &dyn interaction_event_handling::IHoverEngine,
+    engine: &interaction_event_handling::EventHandlingEngine,
     listeners: Option<EventListenerDispatcher<'scope>>,
     script_invocation: Option<
         &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
@@ -572,7 +557,7 @@ pub(crate) fn RecomputePageMouseHoverState<'scope>(
         root: source,
         listeners,
         input: None,
-        packet: None,
+        event: None,
         result: Rc::new(Cell::new(Default::default())),
         bindings: Default::default(),
         error: Default::default(),
@@ -580,7 +565,9 @@ pub(crate) fn RecomputePageMouseHoverState<'scope>(
     });
     let _cleanup = RegistryCleanup(registry.clone());
     let binding = registry.Bind(&identity)?;
-    binding.frame.GetEventHandler().RecomputeMouseHoverStateIfNeeded(&*registry, hover);
+    engine.RecomputeHover(InputFrame {
+        handler: binding.frame.GetEventHandler(), turn: &*registry,
+    }).map_err(|error| InteractionError::SourceInput(error.into()))?;
     registry.Finish()
 }
 
@@ -614,7 +601,7 @@ pub(crate) fn RunPageEventHandlerTimer<'scope>(
         root: source,
         listeners,
         input: None,
-        packet: None,
+        event: None,
         result: Rc::new(Cell::new(Default::default())),
         bindings: Default::default(),
         error: Default::default(),
@@ -643,7 +630,7 @@ fn RunWidgetTurn<'scope, T>(
         root: source,
         listeners,
         input: None,
-        packet: None,
+        event: None,
         result: Rc::new(Cell::new(Default::default())),
         bindings: Default::default(),
         error: Default::default(),
@@ -669,9 +656,9 @@ pub(crate) fn RunPageDragTarget<'scope>(
     engine: &dyn interaction_event_handling::IDragTargetEngine,
 ) -> Result<interaction_default::core::page::drag_controller::DragTargetOperation, InteractionError> {
     RunWidgetTurn(source, listeners, script_invocation, |turn, local_root| {
-        interaction_event_handling::core::frame::web_frame_widget_impl::DragTarget(
-            turn, local_root, action, event, engine,
-        )
+        engine.HandleDrag(interaction_event_handling::DragTargetTurn {
+            turn, local_root, action, event,
+        })
     })?
     .map_err(|leaf| InteractionError::SourceInput(format!("DragController {leaf}")))
 }
@@ -686,11 +673,12 @@ pub(crate) fn RunPageDragSourceEndedAt<'scope>(
     >,
     event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
     operation: interaction_event_dispatch::core::clipboard::data_transfer::DragOperation,
+    engine: &dyn interaction_event_handling::IDragSourceEngine,
 ) -> Result<(), InteractionError> {
     RunWidgetTurn(source, listeners, script_invocation, |turn, local_root| {
-        interaction_event_handling::core::frame::web_frame_widget_impl::DragSourceEndedAt(
+        engine.EndDrag(interaction_event_handling::DragSourceEnd {
             turn, local_root, event, operation,
-        );
+        });
     })
 }
 
@@ -713,7 +701,7 @@ pub(crate) fn RunPageAutoscrollAnimation<'scope>(
         root: source,
         listeners,
         input: None,
-        packet: None,
+        event: None,
         result: Rc::new(Cell::new(Default::default())),
         bindings: Default::default(),
         error: Default::default(),

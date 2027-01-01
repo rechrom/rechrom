@@ -49,8 +49,8 @@ use interaction_input::public::common::input::web_pointer_properties::{
     Button, PointF, PointerType,
 };
 
-pub use interaction_drag_source::{DragAndDropToolType, DragHandlingResult};
-use interaction_drag_source::{DragSourceInput, IDragSourceFrame};
+pub use super::drag_source::{DragAndDropToolType, DragHandlingResult};
+use super::drag_source::{DragSourceInput, IDragSourceFrame};
 
 /// The exact DOM relation subset consumed by NodeWillBeRemoved. Keeping this
 /// narrow lets Document notify the retained source mouse owner synchronously

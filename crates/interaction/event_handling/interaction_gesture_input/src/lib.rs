@@ -8,17 +8,21 @@ pub use web_frame_widget_impl::GestureInputEngine;
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
 use interaction_input::public::common::input::web_gesture_event::WebGestureEvent;
 
-// Kept: web_frame_widget_impl.cc:1311-1408. The widget holds the live
-// GestureEventWithHitTestResults for this call and owns the visual effects.
-pub trait IGestureInputTarget {
-    fn Event(&self) -> &WebGestureEvent;
-    fn EnableTapHighlight(&self);
-    fn FadeTapHighlight(&self);
-    fn Dispatch(&self) -> WebInputEventResult;
+use interaction_input_frame::{
+    core::events::web_input_event_conversion::LocalFrameRootView, InputFrame,
+};
+
+/// Gesture targeting, highlight and dispatch share a single adjusted hit.
+pub struct GestureInput<'a, 'scope> {
+    pub event: WebGestureEvent,
+    pub frame: InputFrame<'a, 'scope>,
+    pub view: &'a LocalFrameRootView,
+    pub highlight: &'a dyn Fn(Option<u64>),
+    pub fade: &'a dyn Fn(),
 }
 
-// Kept: web_frame_widget_impl.cc:1317-1408. Independently select the
-// widget's handling of a press, a tap or a cancellation.
+// Kept: WebFrameWidgetImpl::HandleGestureEvent (web_frame_widget_impl.cc:1274-1408).
+// GestureInputEngine owns targeting and dispatch of document gestures.
 pub trait IGestureInputEngine: 'static {
-    fn HandleInput(&self, target: &dyn IGestureInputTarget) -> WebInputEventResult;
+    fn HandleInput(&self, input: GestureInput<'_, '_>) -> WebInputEventResult;
 }

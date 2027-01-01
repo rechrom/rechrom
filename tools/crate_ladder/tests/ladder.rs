@@ -488,6 +488,7 @@ const ENGINES: &[Engine] = &[
             "interaction_mouse_input",
             "interaction_pointer_input",
             "interaction_wheel_input",
+            "interaction_input_frame",
             "interaction_event_handling",
         ],
         // Hit testing walks the live fragments and PaintLayers (Layout), and
@@ -3124,10 +3125,13 @@ const INTERACTION_LAYERS: &[&[&str]] = &[
     &[
         "interaction_autoscroll",
         "interaction_cursor",
+        "interaction_hover",
+    ],
+    &["interaction_input_frame"],
+    &[
         "interaction_drag",
         "interaction_drag_source",
         "interaction_gesture_input",
-        "interaction_hover",
         "interaction_keyboard_input",
         "interaction_mouse_input",
         "interaction_pointer_input",
@@ -3240,7 +3244,13 @@ fn interaction_three_doors() {
                 "interaction_hit_testing_core" if INTERACTION_HIT_TEST_ALGORITHMS.contains(&name.as_str()) => None,
                 "interaction_hit_testing_core" => Some("interaction_hit_testing"),
                 leaf if INTERACTION_HIT_TEST_ALGORITHMS.contains(&leaf) => Some("interaction_hit_testing"),
-                "interaction_autoscroll" | "interaction_cursor" | "interaction_drag" | "interaction_drag_source"
+                "interaction_autoscroll" | "interaction_cursor" | "interaction_hover"
+                    if name == "interaction_input_frame" => None,
+                "interaction_input_frame" if matches!(name.as_str(),
+                    "interaction_gesture_input" | "interaction_keyboard_input" |
+                    "interaction_mouse_input" | "interaction_pointer_input" |
+                    "interaction_drag" | "interaction_drag_source") => None,
+                "interaction_input_frame" | "interaction_autoscroll" | "interaction_cursor" | "interaction_drag" | "interaction_drag_source"
                 | "interaction_gesture_input" | "interaction_hover"
                 | "interaction_keyboard_input"
                 | "interaction_mouse_input" | "interaction_pointer_input"

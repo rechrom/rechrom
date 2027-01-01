@@ -30,21 +30,37 @@
 
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/frame/web_frame_widget_impl.cc:1311-1408
-use super::{IGestureInputEngine, IGestureInputTarget, WebInputEventResult};
+use super::{GestureInput, IGestureInputEngine, WebInputEventResult};
 use interaction_input::public::common::input::web_input_event::Type;
 
 pub struct GestureInputEngine;
 
 impl IGestureInputEngine for GestureInputEngine {
-    fn HandleInput(&self, target: &dyn IGestureInputTarget) -> WebInputEventResult {
-        match target.Event().GetType() {
-            Type::kGestureShowPress => target.EnableTapHighlight(),
+    fn HandleInput(&self, input: GestureInput<'_, '_>) -> WebInputEventResult {
+        use interaction_input_frame::core::input::event_handler_cursor_owners::BestTapNode;
+        let GestureInput {
+            mut event,
+            view,
+            frame,
+            highlight,
+            fade,
+        } = input;
+        debug_assert!(!event.IsScrollEvent());
+        event.SetFrameScale(view.input_events_scale_factor);
+        event.SetFrameTranslate(
+            view.visual_viewport_visible_rect_origin.OffsetFromOrigin() + view.elastic_overscroll,
+        );
+        let target = frame.handler.TargetGestureEvent(frame.turn, &event, false);
+        match target.event.GetType() {
+            Type::kGestureShowPress => highlight(BestTapNode(&target.result)),
             Type::kGestureTap
             | Type::kGestureTapCancel
             | Type::kGestureShortPress
-            | Type::kGestureLongPress => target.FadeTapHighlight(),
+            | Type::kGestureLongPress => fade(),
             _ => {}
         }
-        target.Dispatch()
+        frame
+            .handler
+            .HandleTargetedGestureEvent(frame.turn, &target)
     }
 }

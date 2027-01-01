@@ -13,8 +13,8 @@
 use std::rc::Rc;
 
 use super::event_handler::{EventHandler, EventHandlerTurn, HitTestResult, LocalFrameEventDispatch};
-use interaction_drag::{
-    DragTargetInput, DragTargetPhase, IDragTargetEngine, IDragTargetFrame,
+use super::event_handler_drag::{
+    DragTargetInput, DragTargetPhase, IDragTargetFrame,
 };
 use super::mouse_drag_layout;
 use super::mouse_event_manager::{MouseDragTransactionPorts, MouseEventManager};
@@ -76,7 +76,7 @@ impl<'d, 'scope> FrameMouseDrag<'d, 'scope> {
             selection,
         }
     }
-    pub fn SourceEngine(&self) -> Option<&dyn interaction_drag_source::IDragSourceEngine> {
+    pub fn SourceEngine(&self) -> Option<&dyn super::drag_source::IDragSourceEngine> {
         self.dispatcher.DragSourceEngine()
     }
     pub fn IsUserNodeDraggable(&self, node: &EventTargetRef) -> bool {
@@ -339,17 +339,17 @@ impl DragSourceContext for FrameMouseDrag<'_, '_> {
 
 /// The root binds the Page's DragController once. Every local frame lends
 /// its own EventHandler state to the same drag engine for this transaction.
-pub(crate) struct FrameDragTarget<'d, 'scope> {
+pub struct FrameDragTarget<'d, 'scope> {
     source: FrameMouseDrag<'d, 'scope>,
-    engine: &'d dyn IDragTargetEngine,
+    engine: &'d dyn Fn(&DragTargetInput<'_>) -> WebInputEventResult,
     handler: &'d EventHandler,
 }
 impl<'d, 'scope> FrameDragTarget<'d, 'scope> {
-    pub(crate) fn new(
+    pub fn new(
         turn: &'d dyn EventHandlerTurn<'scope>,
         dispatcher: &'d dyn LocalFrameEventDispatch<'scope>,
         handler: &'d EventHandler,
-        engine: &'d dyn IDragTargetEngine,
+        engine: &'d dyn Fn(&DragTargetInput<'_>) -> WebInputEventResult,
     ) -> Self {
         let selection = handler.MouseEventManager().SelectionState();
         Self {
@@ -362,7 +362,7 @@ impl<'d, 'scope> FrameDragTarget<'d, 'scope> {
     // The Page enters DragController once. DocumentAtPoint supplies the
     // destination frame for native defaults, while DOM dispatch starts at
     // the local root (drag_controller.cc:274-305,380-403).
-    pub(crate) fn HandleTargetDrag(
+    pub fn HandleTargetDrag(
         &self,
         drag: &DragController,
         action: &DragTargetAction,
@@ -392,7 +392,7 @@ impl<'d, 'scope> FrameDragTarget<'d, 'scope> {
     fn DispatchTarget(
         &self, phase: DragTargetPhase, event: &WebMouseEvent, data: &Rc<DataTransfer>,
     ) -> WebInputEventResult {
-        self.engine.HandleInput(&DragTargetInput {
+        (self.engine)(&DragTargetInput {
             phase,
             state: self.handler.DragState(),
             frame: self,

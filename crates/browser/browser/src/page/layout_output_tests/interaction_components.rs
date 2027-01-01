@@ -4608,6 +4608,9 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             selections: Cell<usize>,
             fail_selection: Cell<bool>,
             hover_positions: Cell<Option<(f32, f32)>>,
+            converted_keys: Cell<usize>,
+            packet_key_seen: Cell<bool>,
+            synthetic_moves: Cell<usize>,
             hover_timers: Cell<usize>,
             source_calls: std::cell::RefCell<Vec<crate::DragAndDropToolType>>,
             drag_starts: Cell<usize>,
@@ -4616,6 +4619,9 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         }
         struct Observe(Rc<ObservedTraversal>);
         impl crate::IDragSourceEngine for Observe {
+            fn EndDrag(&self, input: crate::DragSourceEnd<'_, '_>) {
+                crate::DragSourceEngine.EndDrag(input);
+            }
             fn HandleInput(&self, input: &crate::DragSourceInput<'_>) -> crate::DragHandlingResult {
                 self.0.source_calls.borrow_mut().push(input.initiator);
                 crate::DragSourceEngine.HandleInput(input)
@@ -4681,6 +4687,20 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             }
         }
         impl crate::IKeyboardInputEngine for Observe {
+            fn ConvertKey(
+                &self,
+                key: &interaction::input_events::KeyEvent,
+                time: interaction::events::TimeTicks,
+            ) -> Result<
+                interaction::input_events::web::WebKeyboardEvent,
+                interaction::input_events::WebInputConversionError,
+            > {
+                let mut event = crate::KeyboardInputEngine.ConvertKey(key, time)?;
+                self.0.converted_keys.set(self.0.converted_keys.get() + 1);
+                event.native_key_code = 0x1e; // physical A on a PC keyboard
+                Ok(event)
+            }
+
             fn HandleInput(
                 &self,
                 event: &interaction::input_events::web::WebKeyboardEvent,
@@ -4689,6 +4709,12 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
                 client: &dyn crate::IKeyboardInputClient,
             ) -> interaction::output::WebInputEventResult {
                 use interaction::input_events::web::Type;
+                if event.native_key_code == 0x30 {
+                    assert_eq!(event.TimeStamp(), interaction::events::TimeTicks::FromInternalValue(12345));
+                    self.0.packet_key_seen.set(true);
+                } else {
+                    assert_eq!(event.native_key_code, 0x1e);
+                }
                 // A consumed key suppresses exactly the next Char. The same
                 // widget must lend the bit across separate input turns.
                 assert_eq!(
@@ -4707,24 +4733,31 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         impl crate::IMouseInputEngine for Observe {
             fn HandleInput(
                 &self,
-                packet: crate::MousePacket,
-                client: &dyn crate::IMouseInputClient,
-            ) -> interaction::output::WebInputEventResult {
+                input: crate::MouseInput<'_>,
+                frame: crate::InputFrame<'_, '_>,
+            ) -> Result<interaction::output::WebInputEventResult, &'static str> {
                 use interaction::input_events::web::Type;
-                let moving = packet.event.GetType() == Type::kMouseMove;
-                let result = crate::MouseInputEngine.HandleInput(packet, client);
+                let moving = match &input {
+                    crate::MouseInput::Widget { event, .. } => event.GetType() == Type::kMouseMove,
+                    crate::MouseInput::Hover(event) => {
+                        assert_eq!(event.GetType(), Type::kMouseMove);
+                        self.0.synthetic_moves.set(self.0.synthetic_moves.get() + 1);
+                        false
+                    }
+                };
+                let result = crate::MouseInputEngine.HandleInput(input, frame)?;
                 if moving {
                     // Preserve the actual target and override the widget ack.
-                    return interaction::output::WebInputEventResult::kHandledApplication;
+                    return Ok(interaction::output::WebInputEventResult::kHandledApplication);
                 }
-                result
+                Ok(result)
             }
         }
         impl crate::IPointerInputEngine for Observe {
             fn HandleInput(
                 &self,
                 packet: interaction::input_events::BorrowedInputPacket<'_>,
-                client: &dyn crate::IPointerInputClient,
+                client: &crate::PointerInput<'_, '_>,
             ) -> Result<interaction::output::WebInputEventResult, &'static str> {
                 self.0.packets.set(self.0.packets.get() + 1);
                 if packet.Event().AsAny().is::<interaction::input_events::web::WebPointerEvent>() {
@@ -4895,6 +4928,29 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             assert_eq!(result.target_node_id, Some(body));
             assert!(!result.default_prevented);
         }
+        // A producer can also supply a canonical packet. Its native code
+        // and timestamp must survive even when the host projection lacks both.
+        let host = KeyEvent {
+            r#type: KeyEventType::kUp,
+            key: "b".into(),
+            code: "KeyB".into(),
+            key_code: 66,
+            ..Default::default()
+        };
+        let mut canonical = host
+            .ToWebEvent(interaction::events::TimeTicks::FromInternalValue(12345))
+            .unwrap();
+        canonical.native_key_code = 0x30;
+        let packet = interaction::input_events::OwnedInputPacket::FromCanonical(
+            interaction::input_events::ConvertedWebInputEvent::Keyboard(canonical),
+        );
+        page.Lifecycle()
+            .Input()
+            .unwrap()
+            .HandleInputEvent(&InputEvent::Key(host), Some(packet.Borrow()), false)
+            .unwrap();
+        assert!(traversal.packet_key_seen.get());
+        assert_eq!(traversal.converted_keys.get(), 3);
         assert!(
             probe.bindings.get() > binds,
             "keyboard must use the installed source"
@@ -4990,6 +5046,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         // A stationary pointer goes through the selected hover engine
         // during BeginFrame, without a physical widget packet.
         traversal.hover_positions.set(None);
+        let moves = traversal.synthetic_moves.get();
         assert!(engine.MayUpdateHoverWhenContentUnderMouseChanged(binding.frame));
         let now = std::time::Instant::now();
         page.UpdateRendering(foundation::begin_frame::BeginFrameArgs {
@@ -5001,6 +5058,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         })
         .unwrap();
         assert_eq!(traversal.hover_positions.get(), Some((16., 16.)));
+        assert_eq!(traversal.synthetic_moves.get(), moves + 1);
         // Detaching a hovered subtree posts the frame's own one-shot
         // timer during a DOM write. No listener or hit may run in that borrow.
         let frame = page.state.RootInteraction().unwrap();
@@ -5482,10 +5540,11 @@ fn nested_frame_and_svg_reenter_the_installed_hit_traversal() {
     impl crate::IGestureInputEngine for Gesture {
         fn HandleInput(
             &self,
-            target: &dyn crate::IGestureInputTarget,
+            target: crate::GestureInput<'_, '_>,
         ) -> interaction::output::WebInputEventResult {
-            assert!(self.0.adjusted_child.get());
+            assert!(!self.0.adjusted_child.get());
             crate::GestureInputEngine.HandleInput(target);
+            assert!(self.0.adjusted_child.get());
             interaction::output::WebInputEventResult::kHandledApplication
         }
     }

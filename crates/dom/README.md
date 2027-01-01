@@ -150,7 +150,7 @@ include imports and comments and are meant for sizing, not exactness.
 
 | Conversion | Where | Uses |
 |---|---|---|
-| `EventTargetForNode(&NodeRef)` / `NodeForEventTarget(&EventTargetRef)` | trait `event_handling/interaction_event_handling/src/core/input/event_handler.rs:952/955`; impls `interaction/src/event_dispatch_unit/dispatcher.rs:2066/2075`, `.../event_handler_binding/manager_dispatch.rs:74/77` | 29 / 13 |
+| `EventTargetForNode(&NodeRef)` / `NodeForEventTarget(&EventTargetRef)` | trait `event_handling/interaction_input_frame/src/core/input/event_handler.rs`; impls `interaction/src/event_dispatch_unit/dispatcher.rs:2066/2075`, `.../event_handler_binding/manager_dispatch.rs:74/77` | 29 / 13 |
 | `TargetNodeId` (target → u64) | `node_event_targets.rs:189`, `interaction_default/.../default_event.rs:63` | 44 in 23 files |
 | `DomEventTargets::ResolveTarget(u64)` / `Target(owner, id)` | `node_event_targets.rs` | 69 in 31 files |
 | `DOMNodeId()` (hit-test node → u64) | interaction_hit_testing `Node` | 39 |

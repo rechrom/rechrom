@@ -4,69 +4,112 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/input/widget_event_handler.cc:57-86
 // Source: third_party/blink/renderer/core/frame/web_frame_widget_impl.cc:1189-1271
-use super::{
-    IMouseInputClient, IMouseInputEngine, MousePacket, WebInputEventResult, WebMouseEvent,
-};
+use super::{IMouseInputEngine, MouseInput, WebInputEventResult, WebMouseEvent};
 use interaction_event_dispatch::core::events::pointer_event_factory::PointerEventFactory;
 use interaction_input::public::common::input::{
     web_input_event::{Type, WebInputEvent},
     web_pointer_properties::Button,
 };
 use interaction_input::ui::base::mojom::menu_source_type::MenuSourceType;
+use interaction_input_frame::{
+    core::events::web_input_event_conversion::{MousePacket, TransformMousePacket},
+    InputFrame,
+};
 
 pub struct MouseInputEngine;
 
 impl IMouseInputEngine for MouseInputEngine {
     fn HandleInput(
         &self,
-        packet: MousePacket,
-        client: &dyn IMouseInputClient,
-    ) -> WebInputEventResult {
+        input: MouseInput<'_>,
+        frame: InputFrame<'_, '_>,
+    ) -> Result<WebInputEventResult, &'static str> {
+        let (event, packet, view, control_click) = match input {
+            MouseInput::Hover(event) => {
+                frame
+                    .handler
+                    .HandleMouseMoveEvent(frame.turn, event, &[], &[]);
+                return Ok(WebInputEventResult::kHandledSystem);
+            }
+            MouseInput::Widget {
+                event,
+                packet,
+                view,
+                control_click,
+            } => (event, packet, view, control_click),
+        };
+        if event.GetType() == Type::kMouseEnter {
+            return Ok(WebInputEventResult::kNotHandled);
+        }
+        let Some(root) = view() else {
+            return Ok(WebInputEventResult::kHandledSuppressed);
+        };
+        if event.GetType() == Type::kMouseDown && IsDoubleAltClick(&event) {
+            frame.handler.CancelDelayedNavigationTask();
+        }
         let MousePacket {
             event,
             coalesced,
             predicted,
-        } = packet;
+        } = TransformMousePacket(&root, event, packet)?;
+        // Listeners may have detached the root or changed its settings.
+        let show_on_mouse_up = || {
+            view()?;
+            let dispatcher = frame.handler.Dispatcher(frame.turn);
+            let show = dispatcher
+                .GetPage()
+                .GetSettings()
+                .is_some_and(|settings| settings.show_context_menu_on_mouse_up);
+            Some(show)
+        };
+        let InputFrame { handler, turn } = frame;
         match event.GetType() {
-            Type::kMouseMove => client.HandleMouseMoveEvent(&event, &coalesced, &predicted),
-            Type::kMouseLeave => client.HandleMouseLeaveEvent(&event),
-            Type::kContextMenu => return client.SendContextMenuEvent(&event),
+            Type::kMouseMove => {
+                handler.HandleMouseMoveEvent(turn, &event, &coalesced, &predicted);
+            }
+            Type::kMouseLeave => handler.HandleMouseLeaveEvent(turn, &event),
+            Type::kContextMenu => return Ok(handler.SendContextMenuEvent(turn, &event, None)),
             Type::kMouseDown => {
-                client.HandleMousePressEvent(&event);
-                // WebFrameWidgetImpl::HandleMouseDown runs even if the
-                // press was swallowed. A listener may have changed the Page.
+                handler.HandleMousePressEvent(turn, &event);
                 let button = event.pointer_properties.button;
                 let control_left = button == Button::kLeft
                     && event.GetModifiers() & WebInputEvent::kControlKey != 0;
                 if (button == Button::kRight || control_left)
-                    && client.ContextMenuSettings().is_some_and(|settings| {
-                        !settings.show_on_mouse_up && (!control_left || settings.control_click)
-                    })
+                    && show_on_mouse_up() == Some(false)
+                    && (!control_left || control_click)
                 {
-                    MouseContextMenu(client, event);
+                    MouseContextMenu(frame, event);
                 }
             }
             Type::kMouseUp => {
-                let result = client.HandleMouseReleaseEvent(&event);
+                let result = handler.HandleMouseReleaseEvent(turn, &event);
                 if event.pointer_properties.button == Button::kRight
-                    && client
-                        .ContextMenuSettings()
-                        .is_some_and(|settings| settings.show_on_mouse_up)
+                    && show_on_mouse_up() == Some(true)
                 {
-                    MouseContextMenu(client, event);
+                    MouseContextMenu(frame, event);
                 }
-                return result;
+                return Ok(result);
             }
-            _ => return WebInputEventResult::kNotHandled,
+            _ => return Ok(WebInputEventResult::kNotHandled),
         }
-        WebInputEventResult::kHandledSystem
+        Ok(WebInputEventResult::kHandledSystem)
     }
 }
 
 // WebFrameWidgetImpl::MouseContextMenu uses the already transformed event.
 // Its dispatch is complete, so reuse this packet's owned copy.
-fn MouseContextMenu(client: &dyn IMouseInputClient, mut event: WebMouseEvent) {
+fn MouseContextMenu(frame: InputFrame<'_, '_>, mut event: WebMouseEvent) {
     event.menu_source_type = MenuSourceType::kMouse;
     event.pointer_properties.id = PointerEventFactory::kMouseId;
-    client.SendContextMenuEventToTargetFrame(&event);
+    frame
+        .handler
+        .SendContextMenuEventToTargetFrame(frame.turn, &event);
+}
+
+fn IsDoubleAltClick(mouse_event: &WebMouseEvent) -> bool {
+    let is_alt_pressed = mouse_event.GetModifiers() & WebInputEvent::kAltKey != 0;
+    if !is_alt_pressed {
+        return false;
+    }
+    mouse_event.click_count == 2
 }

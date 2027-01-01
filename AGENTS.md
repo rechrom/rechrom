@@ -1643,9 +1643,9 @@ host. No GPU playback backend exists yet.
   `popup/popover`, `popup/popover_invoker`, `popup/interest`, `popup/menu_triangle` and `popup/details_toggle`
   over shared `popup/popup_context` contracts) /
   `interaction_scrolling` (blocking wheel regions, main-thread scroll update) →
-  `event_handling/interaction_event_handling` (widget dispatch and EventHandler
-  managers, with autoscroll, cursor, drag source and target, hover, pointer,
-  mouse, keyboard, gesture and wheel engines as siblings under `event_handling/`).
+  `event_handling/interaction_input_frame` (retained EventHandler managers
+  and synchronous frame operations) → device and drag engines →
+  `event_handling/interaction_event_handling` (widget assembly and routing).
   EventHandlingEngine shares one injected `IAutoscrollEngine` per Page with
   ScrollManager, Layout destruction and Page animation. Each input turn lends
   its frame services. A wheel-only widget can bind scroll owners independently.
@@ -2099,10 +2099,14 @@ host. No GPU playback backend exists yet.
   available to style and script. The validation message child reads them
   through `ValidationMessageSource` and owns the Page's overlay and accessibility
   notifications, including when no focus engine is installed.
-  Only `interaction_event_handling` depends directly on
-  `interaction_autoscroll`, `interaction_cursor`, `interaction_drag`, `interaction_drag_source`,
-  `interaction_gesture_input`, `interaction_hover`, `interaction_keyboard_input`,
-  `interaction_mouse_input`, `interaction_pointer_input` or `interaction_wheel_input`.
+  Only `interaction_event_handling` assembles the device, drag, wheel,
+  hover, cursor and autoscroll engines. The widget and its device and drag
+  children may borrow `interaction_input_frame` operations. The frame
+  package can name cursor, hover and autoscroll contracts. It cannot import
+  the widget or any mouse, pointer, keyboard, gesture, wheel or drag engine
+  implementation. Keep device dispatch in the selected child. A parent
+  callback that runs default device handling retains it for every assembly.
+  Synthetic hover moves enter the selected mouse engine in frame coordinates.
   Interaction packages declare no adapter layer (`*Backend`,
   `*Family`, `*Adapter`, `Production*`, `Persistent*`, `adapter`
   modules). `tools/crate_ladder` (`interaction_three_doors`) enforces it.

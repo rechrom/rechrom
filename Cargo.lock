@@ -3614,8 +3614,10 @@ name = "interaction_drag"
 version = "0.0.1"
 dependencies = [
  "dom",
+ "interaction_default",
  "interaction_event_dispatch",
  "interaction_input",
+ "interaction_input_frame",
 ]
 
 [[package]]
@@ -3623,6 +3625,7 @@ name = "interaction_drag_source"
 version = "0.0.1"
 dependencies = [
  "interaction_input",
+ "interaction_input_frame",
 ]
 
 [[package]]
@@ -3699,28 +3702,19 @@ dependencies = [
 name = "interaction_event_handling"
 version = "0.0.1"
 dependencies = [
- "dom",
- "fileapi",
- "foundation",
- "gfx",
  "interaction_autoscroll",
  "interaction_cursor",
- "interaction_default",
  "interaction_drag",
  "interaction_drag_source",
- "interaction_editing",
  "interaction_event_dispatch",
  "interaction_gesture_input",
- "interaction_hit_testing",
  "interaction_hover",
  "interaction_input",
+ "interaction_input_frame",
  "interaction_keyboard_input",
  "interaction_mouse_input",
  "interaction_pointer_input",
- "interaction_scrolling",
  "interaction_wheel_input",
- "layout",
- "style_values",
 ]
 
 [[package]]
@@ -3790,6 +3784,7 @@ version = "0.0.1"
 dependencies = [
  "interaction_event_dispatch",
  "interaction_input",
+ "interaction_input_frame",
 ]
 
 [[package]]
@@ -3867,11 +3862,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "interaction_input_frame"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "fileapi",
+ "foundation",
+ "gfx",
+ "interaction_autoscroll",
+ "interaction_cursor",
+ "interaction_default",
+ "interaction_editing",
+ "interaction_event_dispatch",
+ "interaction_hit_testing",
+ "interaction_hover",
+ "interaction_input",
+ "interaction_scrolling",
+ "layout",
+ "style_values",
+]
+
+[[package]]
 name = "interaction_keyboard_input"
 version = "0.0.1"
 dependencies = [
  "interaction_event_dispatch",
  "interaction_input",
+ "interaction_input_frame",
 ]
 
 [[package]]
@@ -3880,6 +3897,7 @@ version = "0.0.1"
 dependencies = [
  "interaction_event_dispatch",
  "interaction_input",
+ "interaction_input_frame",
 ]
 
 [[package]]
@@ -3899,8 +3917,12 @@ dependencies = [
 name = "interaction_pointer_input"
 version = "0.0.1"
 dependencies = [
+ "foundation",
+ "gfx",
  "interaction_event_dispatch",
+ "interaction_hit_testing",
  "interaction_input",
+ "interaction_input_frame",
 ]
 
 [[package]]

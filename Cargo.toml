@@ -388,6 +388,7 @@ members = [
     "crates/interaction/event_handling/interaction_drag",
     "crates/interaction/event_handling/interaction_drag_source",
     "crates/interaction/event_handling/interaction_event_handling",
+    "crates/interaction/event_handling/interaction_input_frame",
     "crates/interaction/event_handling/interaction_gesture_input",
     "crates/interaction/event_handling/interaction_hover",
     "crates/interaction/event_handling/interaction_keyboard_input",

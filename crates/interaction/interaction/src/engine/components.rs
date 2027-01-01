@@ -18,16 +18,16 @@ pub use interaction_input::platform::widget::input::gesture_detection::{
     GestureTouchInput, IGestureDetectionEngine,
 };
 pub use interaction_event_handling::{
-    EventHandlingEngine, GestureInputEngine, IGestureInputEngine, IGestureInputTarget,
+    EventHandlingEngine, GestureInputEngine, IGestureInputEngine, GestureInput,
     autoscroll, AutoscrollEngine, IAutoscrollEngine,
-    DragAndDropToolType, DragHandlingResult, DragSourceEngine, DragSourceInput,
+    DragAndDropToolType, DragHandlingResult, DragSourceEngine, DragSourceEnd, DragSourceInput,
     IDragSourceEngine, IDragSourceFrame,
-    DragTargetEngine, DragTargetInput, DragTargetPhase, IDragTargetEngine, IDragTargetFrame,
+    DragTargetEngine, DragTargetTurn, DragTargetInput, DragTargetPhase, IDragTargetEngine, IDragTargetFrame,
     HoverEngine, HoverInput, IHoverEngine, IHoverTimerFrame, IHoverView,
-    FocusedPluginKeyboardState, IKeyboardInputClient, IKeyboardInputEngine, IKeyboardInputFrame,
+    FocusedPluginKeyboardState, IKeyboardInputClient, IKeyboardInputEngine, InputFrame,
     KeyboardInputEngine, WidgetKeyboardState,
-    IMouseInputClient, IMouseInputEngine, MouseContextMenuSettings, MouseInputEngine, MousePacket,
-    IPointerInputClient, IPointerInputEngine, PointerInputEngine, PointerPacket,
+    IMouseInputEngine, MouseInput, MouseInputEngine,
+    PointerInput, IPointerInputEngine, PointerInputEngine, PointerPacket,
     IWheelInputEngine, WheelInput, WheelInputEngine,
     Cursor, CursorEngine, CursorInput, CursorSelection, CursorType, ICursorEngine,
 };

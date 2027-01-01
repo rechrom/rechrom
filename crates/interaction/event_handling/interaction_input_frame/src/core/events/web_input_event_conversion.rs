@@ -124,9 +124,9 @@ fn ApplyPointerTransform(event: &mut WebPointerEvent, scale: f32, translation: V
 
 // web_input_event_conversion.cc:145-149,304-316. WidgetBaseInputHandler
 // already owns these typed vectors. Transform their elements in place.
-pub(crate) fn TransformPointerPacket(
+pub fn TransformPointerPacket(
     view: &LocalFrameRootView,
-    packet: &mut interaction_pointer_input::PointerPacket,
+    packet: &mut PointerPacket,
 ) {
     let scale = FrameScale(Some(view));
     let translation = FrameTranslation(Some(view));
@@ -161,11 +161,11 @@ fn ApplyMouseTransform(event: &mut WebMouseEvent, scale: f32, translation: Vecto
     event.SetFrameTranslate(translation);
 }
 
-pub(crate) fn TransformMousePacket(
+pub fn TransformMousePacket(
     view: &LocalFrameRootView,
     mut event: WebMouseEvent,
     packet: interaction_input::platform::widget::input::frame_aligned_input_queue::BorrowedInputPacket<'_>,
-) -> Result<interaction_mouse_input::MousePacket, &'static str> {
+) -> Result<MousePacket, &'static str> {
     let scale = FrameScale(Some(view));
     let translation = FrameTranslation(Some(view));
     ApplyMouseTransform(&mut event, scale, translation);
@@ -177,7 +177,7 @@ pub(crate) fn TransformMousePacket(
     } else {
         (Vec::new(), Vec::new())
     };
-    Ok(interaction_mouse_input::MousePacket {
+    Ok(MousePacket {
         event,
         coalesced,
         predicted,
@@ -303,4 +303,19 @@ impl DerefMut for WebKeyboardEventBuilder {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
+}
+
+/// WidgetEventHandler transforms these values in place. The queue keeps the
+/// original packet, its timestamps and its latency owner.
+pub struct PointerPacket {
+    pub event: WebPointerEvent,
+    pub coalesced: Vec<WebPointerEvent>,
+    pub predicted: Vec<WebPointerEvent>,
+}
+
+/// All three use the same root-frame transform. Only moves carry samples.
+pub struct MousePacket {
+    pub event: WebMouseEvent,
+    pub coalesced: Vec<WebMouseEvent>,
+    pub predicted: Vec<WebMouseEvent>,
 }

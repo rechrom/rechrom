@@ -295,7 +295,7 @@ impl IEventHandlingEngine for EventHandlingEngine {
         event: &WebMouseEvent,
         operation: DragOperation,
     ) -> Result<(), InteractionError> {
-        frame.DragSourceEndedAt(document, event, operation)
+        frame.DragSourceEndedAt(document, event, operation, EventHandlingEngine::DragSourceEngine(self))
     }
     fn CaptureMouse(&self, frame: &Interaction<'_>, capture: bool) {
         frame.CaptureMouseEventsToWidget(capture)
@@ -305,7 +305,7 @@ impl IEventHandlingEngine for EventHandlingEngine {
         frame: &Interaction<'_>,
         document: &InteractionDocument,
     ) -> Result<(), InteractionError> {
-        frame.RecomputeMouseHoverState(document, self.HoverEngine())
+        frame.RecomputeMouseHoverState(document, self)
     }
     fn Timer(
         &self,

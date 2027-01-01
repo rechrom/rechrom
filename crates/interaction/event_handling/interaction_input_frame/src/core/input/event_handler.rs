@@ -1085,7 +1085,7 @@ pub trait LocalFrameDOMDispatch {
 /// the input.
 // Kept: upward facet (managers -> the frame's event dispatcher in the facade). The one facet of its implementing type, over LocalFrameDOMDispatch (two impls).
 pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
-    fn DragSourceEngine(&self) -> Option<&dyn interaction_drag_source::IDragSourceEngine>;
+    fn DragSourceEngine(&self) -> Option<&dyn super::drag_source::IDragSourceEngine>;
     /// SelectionController requests a frame command after mouseup.
     fn ExecutePasteGlobalSelection(&self) -> Result<bool, &'static str>;
     fn ContextMenuSelection(&self) -> Option<interaction_editing::NonLocatedSelection>;
@@ -1652,24 +1652,6 @@ impl<'scope> EventHandler {
         result
     }
 
-    // Source: event_handler.cc:856-858. The local root's TouchEventManager::
-    // FlushEvents dispatches the touch event of every target; the touch
-    // points this local root routed to another local frame's manager
-    // (HandlePointerEvent) are flushed by that frame's manager.
-    pub fn DispatchBufferedTouchEvents(&self, turn: &dyn EventHandlerTurn<'scope>) -> WebInputEventResult {
-        let mut result = self.PointerEventManager().FlushEvents(turn);
-        let frames = std::mem::take(&mut *self.touch_flush_frames_.borrow_mut());
-        for identity in frames {
-            if let Some(frame) = turn.TryFrame(&identity) {
-                result = interaction_event_dispatch::core::input::event_handling_util::MergeEventResult(
-                    result,
-                    frame.Handler().PointerEventManager().FlushEvents(turn),
-                );
-            }
-        }
-        result
-    }
-
     // context_menu_controller.cc:231-241,463-506. The initial hit only
     // dispatches contextmenu. Listeners may move content or replace the frame.
     // No event borrow may span the new hit or a nested selectstart.
@@ -1751,44 +1733,40 @@ impl<'scope> EventHandler {
         self.SendContextMenuEvent(turn, event, None)
     }
 
-    // Source: event_handler.cc:860-866.
-    pub fn HandlePointerEvent(
-        &self, turn: &dyn EventHandlerTurn<'scope>,
-        event: &WebPointerEvent,
-        coalesced: &[WebPointerEvent],
-        predicted: &[WebPointerEvent],
-    ) -> WebInputEventResult {
-        if event.GetType() == Type::kPointerCausedUaAction {
-            // PointerEventManager::HandlePointerInterruption cancels every
-            // non-hovering pointer the local root's manager holds, those of
-            // child-frame targets included.
-            for frame in self.TouchPointerFrames() {
-                if let Some(frame) = turn.TryFrame(&frame) {
-                    frame.Handler().PointerEventManager().HandlePointerEvent(
-                        turn, event, coalesced, predicted,
-                    );
-                }
-            }
-            self.touch_pointer_frames_.borrow_mut().clear();
-        } else if let Some(frame) = self.TouchPointerTargetFrame(turn, event) {
-            {
-                let mut flush = self.touch_flush_frames_.borrow_mut();
-                if !flush.iter().any(|pending| Rc::ptr_eq(pending, &frame.Identity())) {
-                    flush.push(frame.Identity());
-                }
-            }
-            return frame
-                .Handler()
-                .PointerEventManager()
-                .HandlePointerEvent(turn, event, coalesced, predicted);
+    pub fn TakeTouchFlushFrames(&self) -> Vec<Rc<()>> {
+        std::mem::take(&mut *self.touch_flush_frames_.borrow_mut())
+    }
+
+    pub fn QueueTouchFlush(&self, frame: Rc<()>) {
+        let mut flush = self.touch_flush_frames_.borrow_mut();
+        if !flush.iter().any(|pending| Rc::ptr_eq(pending, &frame)) {
+            flush.push(frame);
         }
-        self.PointerEventManager()
-            .HandlePointerEvent(turn, event, coalesced, predicted)
+    }
+
+    pub fn ClearTouchPointerFrames(&self) {
+        self.touch_pointer_frames_.borrow_mut().clear();
+    }
+
+    pub fn TouchPointerFrame(&self, event: &WebPointerEvent) -> Option<Rc<()>> {
+        let pointer = &event.pointer_properties;
+        self.touch_pointer_frames_.borrow().iter()
+            .find(|(kind, id, _)| *kind == pointer.pointer_type && *id == pointer.id)
+            .map(|(_, _, frame)| frame.clone())
+    }
+
+    pub fn SetTouchPointerFrame(&self, event: &WebPointerEvent, frame: Option<Rc<()>>) {
+        let pointer = &event.pointer_properties;
+        let mut frames = self.touch_pointer_frames_.borrow_mut();
+        frames.retain(|(kind, id, _)| *kind != pointer.pointer_type || *id != pointer.id);
+        if let Some(frame) = frame {
+            frames.push((pointer.pointer_type, pointer.id, frame));
+        }
     }
 
     /// The other local frames holding a touch or pen pointer this local
     /// root routed to them.
-    fn TouchPointerFrames(&self) -> Vec<Rc<()>> {
+    pub fn TouchPointerFrames(&self) -> Vec<Rc<()>> {
         let mut frames: Vec<Rc<()>> = Vec::new();
         for (_, _, frame) in self.touch_pointer_frames_.borrow().iter() {
             if !Rc::ptr_eq(frame, &self.frame_identity_)
@@ -1798,101 +1776,6 @@ impl<'scope> EventHandler {
             }
         }
         frames
-    }
-
-    /// PointerEventManager::ComputePointerEventTarget's target frame for a
-    /// touch or pen pointer of the local root (pointer_event_manager.cc:
-    /// 567-604): a pointerdown, or a pointer without a pending capture,
-    /// hit-tests through EventHandler::HitTestResultAtLocation, which
-    /// descends into child frame content (event_handler.cc:444-447), and
-    /// the target's frame is target->GetDocument().GetFrame(); a captured
-    /// pointer stays with its capture target's frame. Blink's local root
-    /// manager then dispatches into that frame's Document directly; here
-    /// each frame's PointerEventManager and TouchEventManager dispatch only
-    /// into their own Document, so the pointer is handled by the target
-    /// frame's EventHandler, as PointerEventManager::HandlePointerEvent hands
-    /// a pointer-locked element's event to its frame (cc:731-741). Returns
-    /// None when this frame's own manager handles the event.
-    fn TouchPointerTargetFrame(
-        &self,
-        turn: &dyn EventHandlerTurn<'scope>,
-        event: &WebPointerEvent,
-    ) -> Option<Rc<dyn EventHandlerFrame<'scope> + 'scope>> {
-        use interaction_input::public::common::input::web_pointer_properties::PointerType;
-        let pointer_type = event.pointer_properties.pointer_type;
-        if !matches!(
-            pointer_type,
-            PointerType::kTouch | PointerType::kPen | PointerType::kEraser
-        ) || !matches!(
-            event.GetType(),
-            Type::kPointerDown | Type::kPointerMove | Type::kPointerUp | Type::kPointerCancel
-        ) {
-            return None;
-        }
-        let frame = self.Frame(turn);
-        if !frame.IsLocalRoot() {
-            return None;
-        }
-        let id = event.pointer_properties.id;
-        let ends = matches!(event.GetType(), Type::kPointerUp | Type::kPointerCancel)
-            && !event.hovering;
-        let captured = if event.GetType() == Type::kPointerDown {
-            None
-        } else {
-            self.touch_pointer_frames_
-                .borrow()
-                .iter()
-                .find(|(kind, pointer, _)| *kind == pointer_type && *pointer == id)
-                .map(|(_, _, frame)| frame.clone())
-        };
-        let target = match captured {
-            Some(identity) => {
-                if Rc::ptr_eq(&identity, &self.frame_identity_) {
-                    Some(frame.clone())
-                } else {
-                    turn.TryFrame(&identity)
-                }
-            }
-            None => {
-                // cc:579-593 (the local root's hit test of its frame).
-                let point = *event.WebPointerEventInRootFrame().pointer_properties.PositionInWidget();
-                let location = frame.HitTesting().ConvertLocationFromRoot(
-                    &HitTestLocation::FromPhysicalOffset(
-                        foundation::PhysicalOffset::FromPointFRound(&gfx::PointF::new(
-                            point.x(),
-                            point.y(),
-                        )),
-                    ),
-                );
-                let result = self.HitTestResultAtLocation(
-                    turn,
-                    &location,
-                    RequestType::kTouchEvent as u32
-                        | RequestType::kReadOnly as u32
-                        | RequestType::kActive as u32,
-                    false,
-                );
-                result
-                    .InnerElement()
-                    .map(|element| element.AsNode())
-                    .and_then(|node| frame.NodeFrame(turn, &node))
-            }
-        };
-        // The pointer's frame: its implicit touch capture (SendTouchPointerEvent,
-        // cc:659-670) keeps a down's frame until its up or cancel.
-        {
-            let mut frames = self.touch_pointer_frames_.borrow_mut();
-            if ends {
-                frames.retain(|(kind, pointer, _)| !(*kind == pointer_type && *pointer == id));
-            } else if event.GetType() == Type::kPointerDown && !event.hovering {
-                frames.retain(|(kind, pointer, _)| !(*kind == pointer_type && *pointer == id));
-                let identity = target
-                    .as_ref()
-                    .map_or_else(|| self.frame_identity_.clone(), |target| target.Identity());
-                frames.push((pointer_type, id, identity));
-            }
-        }
-        target.filter(|target| !Rc::ptr_eq(&target.Identity(), &self.frame_identity_))
     }
 
     // Source: event_handler.cc:868-1033.
@@ -2315,8 +2198,8 @@ impl<'scope> EventHandler {
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
         hover: &dyn interaction_hover::IHoverEngine,
-    ) {
-        self.MouseEventManager().RecomputeMouseHoverStateIfNeeded(turn, hover);
+    ) -> Option<WebMouseEvent> {
+        self.MouseEventManager().RecomputeMouseHoverStateIfNeeded(turn, hover)
     }
 
     // Source: event_handler.cc:1529-1531.
