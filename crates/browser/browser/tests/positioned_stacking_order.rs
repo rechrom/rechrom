@@ -373,3 +373,30 @@ fn descendant_z_index_stays_in_its_explicit_stacking_context() {
         );
     });
 }
+
+#[test]
+fn text_clip_includes_floats_except_at_self_painting_layer_boundaries() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        for (extra, visible) in [
+            ("", true),
+            ("position:relative", false),
+            ("position:relative;background:lime;background-clip:text", true),
+        ] {
+            let page = fixture(
+                &format!(
+                    "div{{height:64px;background:lime;background-clip:text;color:transparent}}
+                     span{{float:left;font-size:48px;{extra}}}"
+                ),
+                "<div><span>M</span></div>",
+            );
+            let pixels = browser::paint_artifact_raster::RasterizePaintArtifactTransparent(
+                &page.CurrentPaintArtifact().unwrap(),
+                640,
+                480,
+            );
+            let has_ink = pixels.chunks_exact(4).any(|p| p[1] > 192 && p[0] < 64 && p[2] < 64);
+            assert_eq!(has_ink, visible, "float style: {extra}");
+        }
+    });
+}

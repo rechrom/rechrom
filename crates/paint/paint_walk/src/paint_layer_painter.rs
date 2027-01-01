@@ -23,7 +23,6 @@
 use std::cell::{Cell, RefCell};
 
 use layout::result::FragmentKind;
-use layout::values::FloatSide;
 use layout::result::{FragmentPaintData, PaintFragmentCursor};
 use layout::queries::paint_layer::PaintLayer;
 
@@ -65,18 +64,6 @@ impl LocalFrameRoots for PrePaintTreeWalk {
         let view = self.LocalFrameView(owner_client)?;
         Some((view.Root(), view.CrossOriginToParent()))
     }
-}
-
-fn IsFloat(fragment: &FragmentPaintData) -> bool {
-    // FragmentItem::IsFloating / PhysicalFragment::IsFloating. A line
-    // shares its float's LayoutObject, but is not itself a floating box.
-    // Its text belongs in the float's foreground, not a second float pass.
-    if let Some(physical) = fragment.ResidentBoxFragment() {
-        return physical.IsFloating();
-    }
-    fragment.ViewKind() == FragmentKind::kBox
-        && fragment.paint.HasSource()
-        && fragment.paint.Floating() != FloatSide::kNone
 }
 
 // Source: core/paint/paint_layer_painter.cc:167-190
@@ -1153,7 +1140,7 @@ impl<'a, 'c, 'o> LayerWalk<'a, 'c, 'o> {
             // BoxFragmentPainter::PaintFragment / Paint read it
             // (box_fragment_painter.cc:636-651).
             let is_atomic = child_fragment.ViewPaintedAtomically();
-            let child_is_float = IsFloat(child_fragment);
+            let child_is_float = child_object.is_floating();
             match crate::phase::ClassifyChildPhase(phase, child_is_float, is_atomic) {
                 crate::phase::ChildPhaseAction::Skip => {}
                 crate::phase::ChildPhaseAction::PaintAtomically => {
