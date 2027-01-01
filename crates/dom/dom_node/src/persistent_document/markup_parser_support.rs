@@ -95,42 +95,32 @@ impl PersistentDocument {
             Some(name),
         );
     }
-    /// HTMLConstructionSite text coalescing, preserving WTF-16 in the same
-    /// CharacterData storage used by DOM, ranges, serialization and bindings.
-    pub fn AppendTextUTF16(&mut self, parent: usize, data: &[u16]) -> usize {
-        if let Some(&last) = self.arena[parent].children.last() {
-            if self.arena[last].node_type == DOMNodeType::kText
-                && !self.arena[last].IsCDATASection()
-            {
-                let _ =
-                    self.ReplaceDataUTF16(last, self.CharacterDataUTF16Slice(last).len(), 0, data);
-                return last;
+    /// cpp: ExecuteInsertTextTask and Insert (html_construction_site.cc:
+    /// 220-246,270-288). Both insertion locations use parser mutations.
+    /// The default keeps one Text run (runtime_enabled_features.json5:5895-5901).
+    pub fn ParserInsertTextUTF16(
+        &mut self,
+        parent: usize,
+        before: Option<usize>,
+        data: &[u16],
+    ) -> usize {
+        let previous = match before {
+            Some(next) => {
+                assert_eq!(self.arena[next].parent, Some(parent));
+                self.arena[next].previous_sibling
             }
+            None => self.arena[parent].children.last().copied(),
+        };
+        if let Some(text) = previous.filter(|&i| self.arena[i].node_type == DOMNodeType::kText) {
+            self.ParserAppendData(text, data);
+            return text;
         }
         let text = self.CreateTextUTF16(data);
-        self.AppendChild(parent, text);
-        text
-    }
-    pub fn InsertTextBeforeUTF16(&mut self, parent: usize, before: usize, data: &[u16]) -> usize {
-        let position = self.arena[parent]
-            .children
-            .iter()
-            .position(|c| *c == before)
-            .expect("parser insertion point is a child");
-        if position > 0 {
-            let previous = self.arena[parent].children[position - 1];
-            if self.arena[previous].node_type == DOMNodeType::kText {
-                let _ = self.ReplaceDataUTF16(
-                    previous,
-                    self.CharacterDataUTF16Slice(previous).len(),
-                    0,
-                    data,
-                );
-                return previous;
-            }
+        if let Some(next) = before {
+            self.ParserInsertBefore(parent, text, next);
+        } else {
+            self.ParserAppendChild(parent, text);
         }
-        let text = self.CreateTextUTF16(data);
-        self.InsertBefore(parent, text, before);
         text
     }
 }

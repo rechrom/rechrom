@@ -954,16 +954,12 @@ impl<'a> HTMLConstructionSite<'a> {
     }
     pub fn InsertTextUTF16(&mut self, data: &[u16]) -> usize {
         let parent = self.CurrentNode();
-        self.document_.AppendTextUTF16(parent, data)
+        self.document_.ParserInsertTextUTF16(parent, None, data)
     }
     pub fn InsertTextAtFosterParentUTF16(&mut self, data: &[u16]) -> usize {
         let location = self.FindFosterLocation();
-        if let Some(before) = location.before {
-            return self
-                .document_
-                .InsertTextBeforeUTF16(location.parent, before, data);
-        }
-        self.document_.AppendTextUTF16(location.parent, data)
+        self.document_
+            .ParserInsertTextUTF16(location.parent, location.before, data)
     }
 
     // cpp: html/parser/html_construction_site.h:57

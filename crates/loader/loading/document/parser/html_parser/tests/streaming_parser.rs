@@ -483,3 +483,76 @@ fn scripted_noscript_stays_raw_in_head_across_parser_turns() {
         .Children()
         .contains(&find(document, "p").unwrap()));
 }
+
+#[test]
+fn parser_text_preserves_mutations_without_api_edit_notifications() {
+    use dom::mutation_observers::{CapturedMutationData, MutationObserverOptions};
+    use dom::persistent_document::DocumentEditingMutation;
+
+    for (prefix, suffix) in [("", ""), ("<table>", "</table>")] {
+        let mut owner = DOM::new();
+        let doc = owner.GetDocumentMut();
+        let mut host = Host::default();
+        let mut parser = HTMLDocumentParserState::new(doc, &mut host);
+        parser.Append(&format!("<!doctype html><body><main id='host'>{prefix}"));
+        assert_eq!(
+            parser.Pump(doc, &mut host, usize::MAX).status,
+            HTMLParserStatus::kNeedMoreInput
+        );
+        let parent = find(doc, "host").unwrap();
+        doc.StyleStateMut().all_dirty = false;
+        let observer = doc.AllocateMutationObserverId();
+        assert!(doc.RegisterMutationObserver(
+            observer,
+            parent,
+            MutationObserverOptions {
+                character_data: true,
+                character_data_old_value: true,
+                child_list: true,
+                subtree: true,
+                attributes: false,
+                attribute_old_value: false,
+                attribute_filter: None,
+            }
+        ));
+        let capture = doc.BeginMutationRecordCapture();
+        for text in ["甲", "😀"] {
+            parser.Append(text);
+            assert_eq!(
+                parser.Pump(doc, &mut host, usize::MAX).status,
+                HTMLParserStatus::kNeedMoreInput
+            );
+        }
+        let text = doc.Node(parent).Children()[0];
+        assert_eq!(doc.Node(text).Data(), "甲😀");
+        assert!(doc.StyleState().child_change_boundaries[&parent]
+            .as_ref()
+            .unwrap()
+            .is_empty());
+        let records = capture.Finish();
+        assert_eq!(records.len(), 2);
+        assert!(matches!(
+            records[0].data,
+            CapturedMutationData::ChildList { .. }
+        ));
+        assert!(
+            matches!(&records[1].data, CapturedMutationData::CharacterData {
+            old_value: Some(value)
+        } if value.as_ref() == [0x7532])
+        );
+        let has_edit = |doc: &mut PersistentDocument| {
+            doc.TakeEditingMutations().iter().any(|change| {
+                matches!(
+                    change,
+                    DocumentEditingMutation::CharacterDataReplaced { .. }
+                )
+            })
+        };
+        assert!(!has_edit(doc));
+        doc.ReplaceDataUTF16(text, 3, 0, &[33]).unwrap();
+        assert!(has_edit(doc));
+        parser.Append(&format!("{suffix}</main>"));
+        parser.FinishInput();
+        finish(&mut parser, &mut owner, &mut host);
+    }
+}

@@ -20,6 +20,13 @@ use std::sync::OnceLock;
 pub type SharedUTF16 = Rc<[u16], MemoryAllocator>;
 pub type CharacterData = SharedUTF16;
 
+// cpp: CharacterData::UpdateSource (core/dom/character_data.h:110-114).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CharacterDataUpdateSource {
+    kUpdateFromParser,
+    kUpdateFromNonParser,
+}
+
 pub(crate) fn ShareUTF16(units: &[u16], owner: &MemoryAllocator) -> SharedUTF16 {
     let mut owned = Rc::<[u16], _>::new_uninit_slice_in(units.len(), owner.clone());
     Rc::get_mut(&mut owned).unwrap().write_copy_of_slice(units);
@@ -7379,23 +7386,12 @@ impl PersistentDocument {
         self.parser_child_insertion = previous;
     }
 
-    // HTMLConstructionSite::InsertTextNode (html_construction_site.cc): the
-    // text is merged into a preceding Text node or inserted through
-    // ParserAppendChild.
     pub fn ParserAppendText(&mut self, parent: usize, data: &str) -> usize {
-        let previous = std::mem::replace(&mut self.parser_child_insertion, true);
-        let text = self.AppendText(parent, data);
-        self.parser_child_insertion = previous;
-        text
+        self.ParserInsertTextUTF16(parent, None, &data.encode_utf16().collect::<Vec<_>>())
     }
 
-    // HTMLConstructionSite::InsertTextNode with a foster-parenting insertion
-    // point, inserted through ParserInsertBefore.
     pub fn ParserInsertTextBefore(&mut self, parent: usize, next_child: usize, data: &str) -> usize {
-        let previous = std::mem::replace(&mut self.parser_child_insertion, true);
-        let text = self.InsertTextBefore(parent, next_child, data);
-        self.parser_child_insertion = previous;
-        text
+        self.ParserInsertTextUTF16(parent, Some(next_child), &data.encode_utf16().collect::<Vec<_>>())
     }
 
     // cpp: dom/document.cc:164-175
@@ -8884,7 +8880,42 @@ impl PersistentDocument {
         count: usize,
         data: &[u16],
     ) -> Result<(), crate::range::DOMRangeError> {
+        self.SetDataAndUpdate(
+            node,
+            offset,
+            count,
+            data,
+            CharacterDataUpdateSource::kUpdateFromNonParser,
+        )
+    }
+
+    // cpp: CharacterData::ParserAppendData (core/dom/character_data.cc:77-83).
+    fn ParserAppendData(&mut self, node: usize, data: &[u16]) {
+        let offset = self.CharacterDataUTF16Slice(node).len();
+        self.SetDataAndUpdate(
+            node,
+            offset,
+            0,
+            data,
+            CharacterDataUpdateSource::kUpdateFromParser,
+        )
+        .expect("appending at the end of a parser text node");
+    }
+
+    // cpp: CharacterData::SetDataAndUpdate / DidModifyData
+    // (core/dom/character_data.cc:193-215,225-246). Parser appends update
+    // layout and enqueue mutation records, but skip the API's range fixup
+    // and Document::NotifyUpdateCharacterData (selection and markers).
+    fn SetDataAndUpdate(
+        &mut self,
+        node: usize,
+        offset: usize,
+        count: usize,
+        data: &[u16],
+        source: CharacterDataUpdateSource,
+    ) -> Result<(), crate::range::DOMRangeError> {
         use crate::range::DOMRangeError;
+        let by_parser = source == CharacterDataUpdateSource::kUpdateFromParser;
         if !matches!(
             self.arena[node].node_type,
             DOMNodeType::kText | DOMNodeType::kComment | DOMNodeType::kProcessingInstruction
@@ -8907,17 +8938,19 @@ impl PersistentDocument {
         self.RecordEditingNodeFactsChange(node);
         self.IncDOMTreeVersion();
         self.CaptureCharacterDataMutation(node);
-        self.RangeCharacterDataReplaced(node, offset, count, inserted.len());
+        if !by_parser {
+            self.RangeCharacterDataReplaced(node, offset, count, inserted.len());
+        }
         self.arena[node].data = AllocatedString::new_in(
             String::from_utf16_lossy(&replacement), &self.character_data_allocator,
         );
         self.character_data_utf16
             .insert(self.arena[node].id, self.ShareCharacterData(&replacement));
-        // CharacterData::DidModifyData -> Document::NotifyUpdateCharacterData
+        // CharacterData::SetDataAndUpdate -> Document::NotifyUpdateCharacterData
         // (SynchronousMutationObserver::DidUpdateCharacterData, which
         // SelectionEditor implements), after Range::DidReplaceText above and
         // the data change.
-        if self.IsConnectedToDocument(node) {
+        if !by_parser && self.IsConnectedToDocument(node) {
             let observer = self
                 .node_removal_observer
                 .as_ref()
@@ -8929,7 +8962,9 @@ impl PersistentDocument {
         if let Some(parent) = self.arena[node].parent {
             self.RecordCharacterDataChange(parent, was_empty, self.arena[node].data.is_empty());
         }
-        self.RecordEditingCharacterDataReplacement(node, offset, count, inserted.len());
+        if !by_parser {
+            self.RecordEditingCharacterDataReplacement(node, offset, count, inserted.len());
+        }
         Ok(())
     }
 
