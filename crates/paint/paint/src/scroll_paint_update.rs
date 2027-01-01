@@ -835,7 +835,7 @@ fn collect_current_fragments<'a>(
     if f.paint.DisplayItemClientId() != 0 {
         let owner = PaintPropertyOwner::Fragment {
             client: f.paint.DisplayItemClientId(),
-            fragment: f.ViewDisplayItemFragment(),
+            fragment: f.ViewPaintPropertyFragment(),
         };
         // ScrollTranslation and StickyTranslation are property values. Layout
         // can refresh them while the fragment's own dirty bits stay clean,
@@ -999,7 +999,7 @@ pub fn DirectlyUpdateCompositorScrollTranslations(
             let f = descendant.PaintData();
             let owner = PaintPropertyOwner::Fragment {
                 client: f.paint.DisplayItemClientId(),
-                fragment: f.ViewDisplayItemFragment(),
+                fragment: f.ViewPaintPropertyFragment(),
             };
             inputs.sticky.get(&owner).is_some_and(|(offset, constraint)| {
                 f.paint.StickyOffset() == *offset
@@ -1011,7 +1011,7 @@ pub fn DirectlyUpdateCompositorScrollTranslations(
         let f = cursor.PaintData();
         let owner = PaintPropertyOwner::Fragment {
             client: f.paint.DisplayItemClientId(),
-            fragment: f.ViewDisplayItemFragment(),
+            fragment: f.ViewPaintPropertyFragment(),
         };
         let Some(slot) = inputs.scroll.get_mut(&owner) else {
             return Err(PropertyChanged);

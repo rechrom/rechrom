@@ -1203,8 +1203,72 @@ visited the same physical fragment. Its paint offset moved from
 (92, −60) to (0, 0) as the remaining children arrived. The two links
 shared the resulting offset. The final DOM alone cannot identify the
 image to expect. The original run had no intermediate capture, so its
-exact delivery sequence is unknown. The four separate dynamic differences
-above remain open.
+exact delivery sequence is unknown.
+
+##### Fragmented clips and incremental repaint
+
+A box keeps one set of paint properties per FragmentData entry.
+`FragmentPaintData::ViewPaintPropertyFragment` uses the index from
+`LayoutBox::FragmentDataFromPhysicalFragment`. A column with a successor
+opens the display item scope of its outgoing break token plus one.
+The last column opens scope zero. When a fourth column appears, the
+third grid fragment keeps index 2 even as its drawing scope changes
+from 0 to 3. The same index now identifies a slot during creation,
+removal, direct updates and scroll updates.
+
+For a fragmented box with an overflow clip, the property builder
+compares the stitched border box with the previous size before the
+invalidator saves it. A change marks the object through the remaining
+fragments. A visit with unchanged size, paint offset and property
+ancestry can advance through the existing clip and inner radius.
+Scroll containers and replaced content keep their own geometry paths.
+This follows `SetNeedsPaintPropertyUpdateIfNeeded` and
+`UpdateOverflowClip` in `paint_property_tree_builder.cc`.
+
+| Change in one document | Stitched height | Physical heights | Clip heights with scrollbars hidden |
+|---|---:|---|---|
+| Start with 60 px columns | 139 | 60, 60, 19 | 60, 60, 19 |
+| Reduce column height to 47 px | 139 | 47, 47, 45 | 60, 60, 19 |
+| Grow first item from 84 to 103 px | 158 | 47, 47, 47, 17 | 47, 47, 47, 17 |
+| Increase column height to 77 px | 158 | 77, 77, 4 | 47, 47, 47 |
+| Restore both heights | 139 | 60, 60, 19 | 60, 60, 19 |
+
+The fourth column extends to x = 356 in a 320 px viewport. With
+overlay scrollbars, removing the horizontal scrollbar effect forces
+a property update through the subtree. The clips then become 77, 77
+and 4 px. `PagePreferences::hide_scrollbars` passes the embedder's
+choice to the layout viewport, following `WebPreferences` and
+`WebView::ApplyWebPreferences`. The default is false. Embedders
+using exhaustive struct literals must supply the new field.
+
+A second case shrinks the last fragment of a blue item from 21 to
+9 px. A layout-only field change now leaves paint invalidation to the
+visual diff and the geometry comparisons. Chromium's trace reports
+incremental invalidation. The Rust paint artifact contains three
+incrementally invalidated drawings with heights 47, 47 and 9 px.
+Their union still covers the same rectangle. The retained layer in
+both engines shows the previous 21 px drawing until another change
+damages that area. Repainting the enclosing background exposes the
+9 px drawing. A fresh page at the final size cannot test this sequence.
+
+An external Playwright client collected Chromium 156 screenshots,
+layout rectangles, hit targets and layer commands. A Rust host
+exercised the native Page. In 19 sequences the original native
+configuration matched 55 of 93 screenshots. The revised code matched
+83 with the platform overlay theme. All 93 matched with scrollbars
+hidden in both hosts, including 1,432 rectangles and 93 hit targets.
+The 10 differences between settings all followed removal of the
+fourth column. These sequences include the two original cases and
+are separate from the broader comparison totals.
+
+For the wider comparison the Rust host delivered each input in one
+batch and hid scrollbars. All 576 images and 9,501 rectangles on the
+228-page set matched. The 41-page extension matched all 216 frames,
+3,003 rectangles and 216 hits. In a separate run with unpinned load
+timing and the overlay theme, 575 and 214 images matched respectively.
+The initial frames of `balanced` and `bridge_8` differed in that run.
+Both matched on a separate retry with both load modes. That retry
+cannot recover the timing of the initial mismatch.
 
 #### Browser comparisons
 

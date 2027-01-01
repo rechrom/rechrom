@@ -1370,6 +1370,32 @@ impl FragmentPaintData {
         crate::internal::boundary::layout_boundary::PropertyFragmentUniqueId(object, fragment_data)
     }
 
+    /// ObjectPaintProperties belong to the box's FragmentData entry
+    /// (LayoutBox::FragmentDataFromPhysicalFragment, BoxFragmentIndex).
+    /// The enclosing column's ScopedDisplayItemFragment can change when
+    /// the last column gains a successor. That only renumbers drawings.
+    /// Inline items retain the FragmentId of their occurrence.
+    pub fn ViewPaintPropertyFragment(&self) -> u32 {
+        use crate::boundary_types::ResidentFragmentOwner;
+        if !matches!(self.resident_owner, ResidentFragmentOwner::Physical(_)) {
+            return self.ViewDisplayItemFragment();
+        }
+        let Some(box_fragment) = self.ResidentBoxFragment().filter(|fragment| {
+            fragment.IsCSSBox() && !fragment.IsInlineBox()
+        }) else {
+            return self.ViewDisplayItemFragment();
+        };
+        if box_fragment.IsFirstForNode() {
+            return 0;
+        }
+        if self.GetLayoutObject().is_some_and(|object| {
+            object.IsBox() && !object.WasDestroyedForTreeUpdate()
+        }) {
+            return crate::internal::fragmentation_utils::BoxFragmentIndex(box_fragment) as u32;
+        }
+        self.ViewDisplayItemFragment()
+    }
+
     /// Chromium identity of this fragment occurrence, read live from the
     /// resident owner (see `PhysicalFragmentInstanceId` /
     /// `InlineItemInstanceId`). A detached fixture without a resident owner

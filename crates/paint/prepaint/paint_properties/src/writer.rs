@@ -5,11 +5,12 @@ use prepaint_data::slots::PaintPropertySlotNodeRef;
 /// Only the current visit can register property slots or update their live nodes.
 /// The walk retains the lease, document state and both child engines.
 pub struct PropertyWriter<'a> {
+    /// The ancestor or this fragment's paint offset requires a full update.
+    pub force_update: bool,
     pub property_node_store: &'a mut PaintPropertyNodeStore,
     pub property_keys: &'a mut BTreeMap<u64, PaintPropertyKey, MemoryAllocator>,
     pub own_key_log: &'a mut Vec<(u64, PaintPropertyKey), MemoryAllocator>,
     pub own_change_log: &'a mut Vec<PaintPropertyChangeType, MemoryAllocator>,
-    pub display_item_fragment_scope: Option<u32>,
     pub own_key_start: usize,
     pub own_slot_nodes: &'a mut Vec<(ObjectPaintPropertySlot, PaintPropertySlotNodeRef)>,
     pub mask_suppresses_opacity: &'a mut bool,
@@ -67,6 +68,56 @@ impl PropertyWriter<'_> {
         node
     }
 
+    /// Advance the clip context past a fragment's existing nodes. Keep the
+    /// same slot references when the rest of this visit is published.
+    pub(crate) fn RetainOverflowClip(
+        &mut self,
+        fragment: &FragmentPaintData,
+        node: &mut PaintTreeNode<'_>,
+    ) -> bool {
+        let Some(properties) = node.FragmentData().and_then(|data| data.PaintProperties()) else {
+            return false;
+        };
+        let Some(clip) = properties.OverflowClip().cloned() else {
+            return false;
+        };
+        let inner = properties.InnerBorderRadiusClip().cloned();
+        let compatible = paint_artifact::property_cell::with_access(|a| {
+            let state = inner.as_ref().unwrap_or(&clip).state(a);
+            state.parent.as_ref().is_some_and(|p| Arc::ptr_eq(p, &node.properties.nodes.clip))
+                && Arc::ptr_eq(&state.local_transform_space, &node.properties.nodes.transform)
+        });
+        if !compatible || inner.is_some() != NeedsInnerBorderRadiusClip(fragment) {
+            return false;
+        }
+        let mut retain = |role, slot, clip: Arc<ClipPaintPropertyNode>| {
+            let id = self.RegisterProperty(fragment, role);
+            debug_assert_eq!(id, clip.id);
+            let geometry = paint_artifact::property_cell::with_access(|a| {
+                let state = clip.state(a);
+                (state.rect, state.radii)
+            });
+            self.own_slot_nodes.push((slot, PaintPropertySlotNodeRef::Clip(clip)));
+            geometry
+        };
+        if let Some(inner) = inner {
+            (node.local_inner_border_radius_clip, node.local_inner_border_radius_radii) = retain(
+                PaintPropertyRole::InnerBorderRadiusClip,
+                ObjectPaintPropertySlot::InnerBorderRadiusClip,
+                inner,
+            );
+        }
+        (node.local_clip, node.local_clip_radii) = retain(
+            PaintPropertyRole::OverflowClip,
+            ObjectPaintPropertySlot::OverflowClip,
+            clip.clone(),
+        );
+        node.properties.clip_id = clip.id;
+        node.properties.nodes.clip = clip;
+        node.applies_overflow_clip = true;
+        true
+    }
+
     pub(crate) fn UpdateClipProperty(
         &mut self,
         node: ClipPaintPropertyNode,
@@ -118,13 +169,9 @@ impl PropertyWriter<'_> {
         if client == 0 {
             return self.property_node_store.SlotId(None);
         }
-        // BuildNode runs while UpdateNode visits this fragment's node, so the
-        // walk's scope is the node's ScopedDisplayItemFragment.
         let owner = PaintPropertyOwner::Fragment {
             client,
-            fragment: self
-                .display_item_fragment_scope
-                .unwrap_or_else(|| fragment.ViewDisplayItemFragment()),
+            fragment: fragment.ViewPaintPropertyFragment(),
         };
         // Chromium client creation is the lifetime boundary, including
         // allocator address reuse. The owner key is the process-unique client

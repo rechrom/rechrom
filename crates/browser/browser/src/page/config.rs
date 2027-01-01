@@ -189,7 +189,7 @@ impl Page {
         host.environment.device_pixel_ratio = scale;
         host.environment.layout_zoom_factor = scale;
         host.environment.prefers_reduced_motion = preferences.prefers_reduced_motion;
-        // WebViewImpl::ApplyWebPreferences (web_view_impl.cc:1666).
+        // WebView::ApplyWebPreferences (web_view_impl.cc:1666).
         if let Some(viewport) = host.viewport.as_mut() {
             viewport.hide_scrollbars = preferences.hide_scrollbars;
         }

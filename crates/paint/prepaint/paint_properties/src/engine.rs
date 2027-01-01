@@ -236,6 +236,31 @@ impl<'visit, 'walk> PaintPropertyUpdate<'visit, 'walk> {
 }
 
 impl PropertyWriter<'_> {
+    // SetNeedsPaintPropertyUpdateIfNeeded and UpdateOverflowClip
+    // (paint_property_tree_builder.cc:4094-4116,3238-3242). Redistributing
+    // a box across columns can change every fragment's physical height
+    // without changing the box's size. The first invalidator saves that
+    // size, so keep a real change on the object for all later fragments.
+    fn NeedsFragmentedClipUpdate(&self, fragment: &FragmentPaintData) -> bool {
+        let Some(object) = fragment.GetLayoutObject().filter(|object| object.IsFragmented()) else {
+            return true;
+        };
+        if object.NeedsPaintPropertyUpdate() {
+            return true;
+        }
+        // SAFETY: the visit holds the layout result lease for the live box.
+        let Some(layout_box) =
+            (unsafe { foundation::DynamicTo::<layout::object::LayoutBox>(object).as_ref() })
+        else {
+            return true;
+        };
+        if layout_box.StitchedSize() != layout_box.PreviousSize() {
+            layout_box.GetMutableForPainting().SetOnlyThisNeedsPaintPropertyUpdate();
+            return true;
+        }
+        self.force_update
+    }
+
     fn UpdatePaintProperties(
         &mut self,
         fragment: &FragmentPaintData,
@@ -1327,7 +1352,13 @@ impl PropertyWriter<'_> {
         // Keep the Scroll and ScrollTranslation pair on the same read.
         let scroll_container = fragment.ViewScrollContainer();
         let mut scroll_node = None;
-        if ClipsOverflow(fragment) || scroll_container.is_some() {
+        let clips_overflow = ClipsOverflow(fragment);
+        let retained_clip = clips_overflow
+            && scroll_container.is_none()
+            && fragment.ViewReplacedContent().is_none()
+            && !self.NeedsFragmentedClipUpdate(fragment)
+            && self.RetainOverflowClip(fragment, node);
+        if !retained_clip && (clips_overflow || scroll_container.is_some()) {
             let mut clip_inset = IncludedBorderEdges(fragment);
             let replaced_always_clips = ReplacedElementAlwaysClipsToContentBox(fragment);
             if replaced_always_clips {

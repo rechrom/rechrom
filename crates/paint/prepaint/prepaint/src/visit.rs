@@ -25,6 +25,7 @@ pub(super) struct FragmentPaintPropertyTreeBuilder<'a> {
     /// exclusive one (`PropertyWriter::Update*Property`).
     walk: &'a mut PrePaintDocument,
     previous_paint_result: paint_artifact::PaintResult,
+    force_subtree_update: bool,
     // The node's offset in its paint-tree parent from its source cursor;
     // fixtures without a cursor use their recorded offset.
     link_offset: Option<Offset>,
@@ -53,6 +54,7 @@ impl<'a> FragmentPaintPropertyTreeBuilder<'a> {
             updater: walk.cull_rect_updater.as_ref(),
             walk: &mut walk.document,
             previous_paint_result: paint_artifact::PaintResult::kMayBeClippedByCullRect,
+            force_subtree_update: false,
             link_offset: None,
             parent_paint_offset: None,
             source_cursor: None,
@@ -140,7 +142,12 @@ impl<'a> FragmentPaintPropertyTreeBuilder<'a> {
         self
     }
 
-    pub(super) fn with_source(mut self, source: PaintFragmentSource<'a>) -> Self {
+    pub(super) fn with_source(
+        mut self,
+        source: PaintFragmentSource<'a>,
+        force_subtree_update: bool,
+    ) -> Self {
+        self.force_subtree_update = force_subtree_update;
         self.source_slot = source.PrePaintSlot();
         let cursor = source.Cursor();
         // Same opaque retained lifetime as the node's ResidentFragment: the
@@ -269,6 +276,7 @@ impl<'a> FragmentPaintPropertyTreeBuilder<'a> {
         let child_transform = if can_have_properties {
             let writer = self.walk.PropertyWriter(
                 fragment,
+                self.force_subtree_update || old_paint_offset != Some(geometry.paint_offset),
                 own_key_start,
                 &mut self.own_slot_nodes,
                 &mut self.mask_suppresses_opacity,

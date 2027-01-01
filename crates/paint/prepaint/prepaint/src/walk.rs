@@ -1724,7 +1724,7 @@ impl PrePaintTreeWalk {
             .with_previous_paint_result(old_previous_paint_result)
             .with_link_offset(cursor.ViewOffsetInContainer())
             .with_parent_paint_offset(inherited.paint_offset)
-            .with_source(fragment)
+            .with_source(fragment, ctx.force_subtree)
             .BuildNode(
                 &fragment,
                 inherited.cull,
@@ -1855,7 +1855,7 @@ impl PrePaintTreeWalk {
                     self.document.released_property_keys.push(PaintPropertyKey {
                         owner: PaintPropertyOwner::Fragment {
                             client,
-                            fragment: previous.record.display_item_fragment,
+                            fragment: fragment.ViewPaintPropertyFragment(),
                         },
                         role: *role,
                     });
@@ -3822,6 +3822,7 @@ impl PrePaintDocument {
     pub(crate) fn PropertyWriter<'a>(
         &'a mut self,
         fragment: &FragmentPaintData,
+        force_update: bool,
         own_key_start: usize,
         own_slot_nodes: &'a mut Vec<(ObjectPaintPropertySlot, PaintPropertySlotNodeRef)>,
         mask_suppresses_opacity: &'a mut bool,
@@ -3832,7 +3833,7 @@ impl PrePaintDocument {
             property_keys: &mut self.property_keys,
             own_key_log: &mut self.own_key_log,
             own_change_log: &mut self.own_change_log,
-            display_item_fragment_scope: self.display_item_fragment_scope,
+            force_update,
             own_key_start,
             own_slot_nodes,
             mask_suppresses_opacity,
@@ -4567,7 +4568,7 @@ impl PrePaintTreeWalk {
         let key = PaintPropertyKey {
             owner: PaintPropertyOwner::Fragment {
                 client,
-                fragment: record.display_item_fragment,
+                fragment: fragment.ViewPaintPropertyFragment(),
             },
             role: PaintPropertyRole::Transform,
         };
@@ -4825,7 +4826,7 @@ impl PrePaintTreeWalk {
             }
             let owner = PaintPropertyOwner::Fragment {
                 client,
-                fragment: data.WalkRecord().display_item_fragment,
+                fragment: fragment.ViewPaintPropertyFragment(),
             };
             // The LOCAL FragmentData::PaintOffset the builder resolved the
             // transform origin around (ResolveFragmentGeometry).

@@ -335,7 +335,7 @@ fn paint_dense_lanes(context: &crate::BrowserContext, source: &str) -> Vec<u32> 
 }
 
 fn dense_lanes_for_paint(context: &crate::BrowserContext, source: &str) -> Page {
-    lanes_for_paint(context, source, None, |builder| {
+    lanes_for_paint(context, source, None, Default::default(), |builder| {
         builder.SetGridLanesPack(style_values::EGridLanesPack::kDense);
     })
 }
@@ -344,6 +344,7 @@ fn lanes_for_paint(
     context: &crate::BrowserContext,
     source: &str,
     interaction: Option<crate::InteractionModule>,
+    preferences: crate::PagePreferences,
     configure: impl FnOnce(&mut ComputedStyleBuilder),
 ) -> Page {
     let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
@@ -356,8 +357,13 @@ fn lanes_for_paint(
         context.options.fonts.render,
         interaction,
     );
-    rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
-    let mut page = Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap();
+    rendering.initial.SetTestLayout(crate::layout_instances(
+        registry.clone(),
+        Default::default(),
+    ));
+    let mut config = PageConfig::new(context, 320., 200., rendering);
+    config.preferences = preferences;
+    let mut page = Page::new(config).unwrap();
     // Supply the experimental display before the first paint artifact
     // is recorded. ParseDocumentSource would already have painted it.
     page.ParseDocument(source, 16 * 1024, 4096).unwrap();
@@ -810,6 +816,7 @@ fn grid_lanes_keep_the_completed_items_paint_offset_on_column_reentry() {
             <section id="wrap"><div id="lanes"><div id="a"></div><div id="b"></div>
             <div id="c"></div><div id="d"></div></div></section>"#,
             Some(crate::InteractionModule::default()),
+            Default::default(),
             |_| {},
         );
         let sample = |page: &mut Page| paint_lanes(page)[10 * 320 + 50].to_ne_bytes();
@@ -867,6 +874,69 @@ fn grid_lanes_keep_the_completed_items_paint_offset_on_column_reentry() {
 }
 
 #[test]
+fn grid_lanes_clip_follows_the_stitched_box_across_column_changes() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let blue = [30, 66, 119, 255];
+        let grid = [200, 226, 219, 255];
+        // A fourth column overflows the viewport. Removing its overlay
+        // scrollbar effect forces a subtree update. With hidden scrollbars
+        // (the headless comparison) the existing 47px clips stay in place.
+        for (hide_scrollbars, final_color) in [(true, grid), (false, blue)] {
+            let mut page = lanes_for_paint(
+                &context,
+                r#"<!doctype html><style>body{margin:0}
+            #wrap{columns:3;column-gap:12px;column-fill:auto;width:264px;height:60px}
+            #lanes{grid-template-columns:36px 44px;overflow:clip;background:#c8e2db}
+            #a{grid-column:1;height:84px;background:#1e4277}
+            #b{grid-column:2;height:26px;background:#da603c}
+            #c{grid-column:1/3;height:36px;background:#3d854c}
+            #d{grid-column:2;height:19px}</style>
+            <section id="wrap"><div id="lanes"><div id="a"></div><div id="b"></div>
+            <div id="c"></div><div id="d"></div></div></section>"#,
+                None,
+                crate::PagePreferences {
+                    hide_scrollbars,
+                    overlay_scrollbars: Some(true),
+                    ..Default::default()
+                },
+                |_| {},
+            );
+            let samples = |page: &mut Page| {
+                let pixels = paint_lanes(page);
+                [(12, 55), (50, 10), (190, 23)].map(|(x, y)| pixels[y * 320 + x].to_ne_bytes())
+            };
+            let orange = [218, 96, 60, 255];
+            let green = [61, 133, 76, 255];
+            let white = [255; 4];
+            assert_eq!(samples(&mut page), [blue, grid, white]);
+            for (node, style, expected) in [
+                // The 139px box still owns the clips at 60, 60 and 19px.
+                ("wrap", "height:47px", [blue, orange, grid]),
+                // The box grows to 158px. Its third fragment keeps its property
+                // nodes when a fourth column takes over the last drawing scope.
+                ("a", "height:103px", [white, orange, green]),
+                ("wrap", "height:77px", [final_color, orange, white]),
+            ] {
+                page.ApplyDOMMutation(DOMMutation {
+                    mutation_type: DOMMutationType::kSetAttribute,
+                    target_node_id: id(&page.state, node),
+                    name: "style".into(),
+                    value: style.into(),
+                    ..Default::default()
+                })
+                .unwrap();
+                assert_eq!(
+                    samples(&mut page),
+                    expected,
+                    "{node} {style} hide_scrollbars={hide_scrollbars}"
+                );
+            }
+        }
+    });
+}
+
+#[test]
 fn grid_lanes_height_only_change_invalidates_fragment_drawings_incrementally() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
@@ -879,6 +949,7 @@ fn grid_lanes_height_only_change_invalidates_fragment_drawings_incrementally() {
             #b{grid-column:2;height:130px;background:red}</style>
             <section><div id="lanes"><div id="a"></div><div id="b"></div></div></section>"#,
             None,
+            Default::default(),
             |_| {},
         );
         page.Lifecycle().UpdateFrameIfNeeded().unwrap();
