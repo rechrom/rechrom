@@ -1104,7 +1104,10 @@ mod font_identity_tests {
         assert_ne!(old_face.bytes.as_ptr(), new_face.bytes.as_ptr());
     }
 
-    fn render_selected_source(bytes: font_engine::embedder::SharedFontBytes, face_index: u32) -> Vec<u8> {
+    fn text_artifact(
+        bytes: font_engine::embedder::SharedFontBytes,
+        face_index: u32,
+    ) -> PaintArtifact {
         use font_engine::embedder::{OpenTypeFont, TextDirection};
         let font = OpenTypeFont::new_shared(bytes.clone(), face_index, 24.0, &[]);
         let shaped = font.ShapeRun("Exact face", TextDirection::kLtr, "en", "Latn");
@@ -1130,7 +1133,7 @@ mod font_identity_tests {
                 })
                 .collect(),
         );
-        let artifact = PaintArtifact {
+        PaintArtifact {
             resources: Some(Arc::new(PaintResources {
                 fonts: vec![FontFace {
                     family: "CSS alias".into(),
@@ -1156,7 +1159,31 @@ mod font_identity_tests {
                 ..Default::default()
             }].into()),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn glyph_stroke_uses_the_recorded_width_at_a_fixed_font_size() {
+        let artifact = text_artifact(
+            include_bytes!("../../../../../../assets/fonts/Roboto-Regular.ttf").into(),
+            0,
+        );
+        let coverage = |width| {
+            let mut run = artifact.items[0].clone();
+            run.stroke_glyphs = true;
+            run.stroke_width = width;
+            crate::RasterizePaintOps(&[run], artifact.resources.as_deref(), 180, 48)
+                .chunks_exact(4)
+                .filter(|pixel| pixel[0] != 255)
+                .count()
         };
+        let thin = coverage(1.0);
+        assert!(thin > 0);
+        assert!(coverage(4.0) > thin);
+    }
+
+    fn render_selected_source(bytes: font_engine::embedder::SharedFontBytes, face_index: u32) -> Vec<u8> {
+        let artifact = text_artifact(bytes, face_index);
         let render = |artifact: &PaintArtifact| crate::RasterizePaintOps(&artifact.items, artifact.resources.as_deref(), 180, 48);
         let mislabeled = render(&artifact);
         assert!(mislabeled

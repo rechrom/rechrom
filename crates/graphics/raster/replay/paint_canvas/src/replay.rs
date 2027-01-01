@@ -6533,10 +6533,9 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                         fY: glyph.offset.y as f32,
                     })
                     .collect::<Vec<_>>();
-                let mut paint = command_paint(item, item.stroke_glyphs);
-                if item.stroke_glyphs {
-                    paint.setStrokeWidth((item.font_size as f32 * 0.03).max(0.5));
-                }
+                // Blink text_painter.cc:111-129 and graphics_context.cc:458-474.
+                // Paint already resolved the stroke thickness for this pass.
+                let paint = command_paint(item, item.stroke_glyphs);
                 let origin = SkPoint {
                     fX: item.text_blob_origin.x as f32,
                     fY: item.text_blob_origin.y as f32,
