@@ -14,7 +14,6 @@ pub(crate) mod network;
 pub(crate) mod runtime;
 pub(crate) mod tracing;
 
-use browser::page::PageHostInput;
 use crate::controller::engine::{Command, CopyOutputTarget, FrameMailbox, ResizeRequest, Viewport};
 use std::{
     sync::{mpsc, Arc, Mutex},
@@ -735,63 +734,6 @@ fn edit(
     node: dom::Node,
     edit: crate::inspection::dom::Edit,
 ) -> Result<(), String> {
-    use crate::inspection::dom::Edit as Action;
-    use dom::{
-        dom_mutation::{DOMMutation, DOMMutationType as Change},
-        DOMNodeType as Type,
-    };
-    let mut m = DOMMutation {
-        target_node_id: node.Id(),
-        ..Default::default()
-    };
-    {
-        let owner = page.Document();
-        let tree = owner.GetDocument();
-        let i = node.Index(tree).ok_or("Stale node")?;
-        let element = || {
-            node.IsElementNode(tree)
-                .then_some(())
-                .ok_or("Expected an element")
-        };
-        match edit {
-            Action::Attribute(mut name, value) => {
-                element()?;
-                if tree.Node(i).Namespace() == dom::DOMNamespace::kHTML && tree.IsInHTMLDocument(i)
-                {
-                    name.make_ascii_lowercase();
-                }
-                m.mutation_type = if value.is_some() {
-                    Change::kSetAttribute
-                } else {
-                    Change::kRemoveAttribute
-                };
-                m.name = name;
-                m.value = value.unwrap_or_default();
-            }
-            Action::Text(text) => {
-                if !matches!(tree.Node(i).Type(), Type::kText | Type::kComment) {
-                    return Err("Expected character data".into());
-                }
-                m.mutation_type = Change::kSetTextContent;
-                m.value = text;
-            }
-            Action::OuterHtml(html) => {
-                element()?;
-                let parent = tree.Node(i).Parent().ok_or("Detached node")?;
-                if tree.Node(parent).Type() == Type::kDocument {
-                    return Err("Cannot replace document element".into());
-                }
-                m.mutation_type = Change::kSetOuterHTML;
-                m.value = html;
-            }
-            Action::Remove => {
-                let parent = tree.Node(i).Parent().ok_or("Detached node")?;
-                m.mutation_type = Change::kRemoveChild;
-                m.target_node_id = tree.Node(parent).Id();
-                m.child_node_id = node.Id();
-            }
-        }
-    }
-    page.Apply(PageHostInput::DocumentMutation(m)).map_err(|e| e.to_string())?;
-    Ok(())
+    page.Apply(browser::page::PageHostInput::InspectorEdit(node, edit))
+        .map_err(|error| error.to_string())
 }

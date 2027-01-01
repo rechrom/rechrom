@@ -21,6 +21,7 @@ type Arena = RefCell<DOM>;
 struct Owner {
     inner: Rc<dyn IDocumentEngine>,
     commits: Rc<RefCell<Vec<Weak<Arena>>>>,
+    views: Rc<RefCell<Vec<(usize, bool)>>>,
     generation: usize,
 }
 
@@ -38,8 +39,18 @@ impl IDocumentEngine for Owner {
         Rc::new(Self {
             inner: self.inner.for_document(dom),
             commits: self.commits.clone(),
+            views: self.views.clone(),
             generation: self.generation + 1,
         })
+    }
+
+    fn Apply(&self, input: document::DocumentInput<'_>) {
+        match &input {
+            document::DocumentInput::AttachView => self.views.borrow_mut().push((self.generation, true)),
+            document::DocumentInput::RetireView { .. } => self.views.borrow_mut().push((self.generation, false)),
+            _ => {}
+        }
+        self.inner.Apply(input);
     }
 
     fn ApplyDOMMutationInTurn(
@@ -57,6 +68,11 @@ impl IDocumentEngine for Owner {
 
     forward! {
         fn arena() -> &Rc<Arena>;
+        fn Update(update: document::DocumentUpdate<'_>) -> bool;
+        fn AttachFrame(frame: Rc<dyn dom::content_frames::ContentFrameSource>) -> Result<(), dom::content_frames::FrameOwnerError>;
+        fn BeginForcedUpdate(node: u64, phase: dom::persistent_document::DisplayLockForcedPhase, include_self: bool) -> Option<dom::persistent_document::DisplayLockForcedScopeHandle>;
+        fn TakeDisplayLockObservations() -> Vec<(u64, bool)>;
+        fn TakeScrollMarkerUpdates() -> Vec<(u64, u64, bool)>;
         fn HasRenderableRoot() -> bool;
         fn AppendStyleSheetTo(tree: &mut Document, sheet: cssom::CSSStyleSheet) -> DocumentEffects;
         fn DidLoadSVGResourceDocument(url: &str, text: Option<String>) -> LifecycleInvalidation;
@@ -82,7 +98,9 @@ impl IDocumentEngine for Owner {
 fn page_uses_the_selected_owner_after_each_commit() {
     crate::test_thread::run(|| {
         let commits = Rc::new(RefCell::new(Vec::new()));
+        let views = Rc::new(RefCell::new(Vec::new()));
         let owner = Rc::new(Owner {
+            views: views.clone(),
             inner: Rc::new(DocumentEngine::default()),
             commits: commits.clone(),
             generation: 0,
@@ -129,6 +147,7 @@ fn page_uses_the_selected_owner_after_each_commit() {
                 format!("owner-{generation}")
             );
         }
+        assert_eq!(&*views.borrow(), &[(0, true), (0, false), (1, true), (1, false), (2, true)]);
         drop(page);
         assert_eq!(commits.borrow().len(), 2);
         assert_eq!(Rc::strong_count(&commits), 1);

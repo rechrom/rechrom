@@ -485,7 +485,7 @@ impl WebViewClient for Client {
                 ("tab_id", self.document.0 as f64),
                 ("document_generation", self.document.1 as f64),
                 ("content_sequence", frame.sequence as f64),
-                ("content_recording_revision", artifact.recording_revision as f64),
+                ("content_recording_revision", frame.recording_revision as f64),
                 ("display_items", artifact.items.len() as f64),
             ],
         );
@@ -642,7 +642,7 @@ impl WebLocalFrameClient for Client {
         self.reporter.console_message("network", "error", text, Some(url.into()));
     }
     #[cfg(feature = "cdp")]
-    fn DidChangeDOM(&self, document: &dom::Document, mutation: &dom::dom_mutation::DOMMutation) {
+    fn DidChangeDOM(&self, document: browser::page::inspector::InspectorTree<'_>, mutation: &dom::dom_mutation::DOMMutation) {
         if self.inspector.enabled(crate::inspection::Domain::Dom) {
             crate::controller::devtools_host::document::mutation(
                 &self.agents,
@@ -1160,13 +1160,13 @@ pub(super) fn run(
                 })?;
             }
             Command::DirectoryFilesChosen(result) => {
-                page.DirectoryFilesChosen(result)?;
+                page.Apply(PageHostInput::DirectoryFilesChosen(result))?;
             }
             Command::FileChooserCompleted(completion) => {
-                page.FileChooserCompleted(completion)?;
+                page.Apply(PageHostInput::FileChooserCompleted(completion))?;
             }
             Command::ColorChooserReplied(completion) => {
-                page.ColorChooserReplied(completion)?;
+                page.Apply(PageHostInput::ColorChooserReplied(completion))?;
             }
             #[cfg(feature = "cdp")]
             Command::SetFileInputFiles { request, reply } => {
@@ -1175,10 +1175,10 @@ pub(super) fn run(
                 let _ = reply.send(result);
             }
             Command::FileInputDirectoryFiles { frame, input, result } => {
-                page.SetFileInputDirectoryFiles(frame, input, result)?;
+                page.Apply(PageHostInput::SetFileInputDirectoryFiles(frame, input, result))?;
             }
             Command::PopupMenuDidClose { document, select, close } => {
-                page.PopupMenuDidClose(document, select, close)?;
+                page.Apply(PageHostInput::PopupMenuDidClose(document, select, close))?;
             }
             Command::SystemDragTarget { target, action } => {
                 let result = page.TargetSystemDrag(
@@ -1279,9 +1279,7 @@ pub(super) fn run(
                 if let Some(current) = page.CurrentFrame() {
                     let content = ContentFrameProvenance {
                         sequence: current.sequence,
-                        recording_revision: page
-                            .CurrentPaintArtifact()
-                            .map_or(0, |artifact| artifact.recording_revision),
+                        recording_revision: current.recording_revision,
                         main_frame_epoch: main_frame_count,
                         compositor_scroll_sequence: current.compositor_scroll_sequence,
                         embedder_revision: applied_embedder_revision,

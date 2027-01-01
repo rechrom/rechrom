@@ -18,9 +18,17 @@ pub enum PageHostInput<'a> {
     /// A patch to the embedded document. Borrow image storage across this
     /// synchronous call and keep the current document's element identity.
     DocumentMutation(dom::dom_mutation::DOMMutation),
+    #[cfg(feature = "inspector")]
+    InspectorEdit(dom::Node, browser_inspection::dom::Edit),
     EmbeddedImage(&'a str, &'a image_resource::ImmutableImageBitmap),
     EmbeddedSurface(dom::Element, Option<viz::adapter::SurfaceId>),
     TextControlSelection(u64, interaction::queries::TextControlSelectionSnapshot),
+    /// Replies to requests opened by the current document or one of its frames.
+    DirectoryFilesChosen(DirectoryEnumerationResult),
+    FileChooserCompleted(FileChooserCompletion),
+    ColorChooserReplied(ColorChooserCompletion),
+    SetFileInputDirectoryFiles(Option<u64>, u64, Option<interaction::embedder::file_chooser::FileChooserResult>),
+    PopupMenuDidClose(u128, u64, interaction::embedder::popup::PopupMenuClose),
     FrameInput(
         interaction::input_events::InputEvent,
         std::time::Instant,
@@ -137,8 +145,30 @@ impl Page {
     /// The Page's one host-input door.
     pub fn Apply(&mut self, mutation: PageHostInput<'_>) -> io::Result<()> {
         match mutation {
+            PageHostInput::DirectoryFilesChosen(result) => {
+                return self.DirectoryFilesChosen(result);
+            }
+            PageHostInput::FileChooserCompleted(completion) => {
+                return self.FileChooserCompleted(completion);
+            }
+            PageHostInput::ColorChooserReplied(completion) => {
+                return self.ColorChooserReplied(completion);
+            }
+            PageHostInput::SetFileInputDirectoryFiles(frame, input, result) => {
+                return self.SetFileInputDirectoryFiles(frame, input, result);
+            }
+            PageHostInput::PopupMenuDidClose(document, select, close) => {
+                return self.PopupMenuDidClose(document, select, close);
+            }
             PageHostInput::NativeScript(id, install) => {
                 return self.NativeScripts()?.register(id, install);
+            }
+            #[cfg(feature = "inspector")]
+            PageHostInput::InspectorEdit(node, edit) => {
+                // Release the tree before invoking script or updating layout.
+                let change = self.InspectTree(|tree| tree.edit(node, edit))
+                    .map_err(|msg| io::Error::new(io::ErrorKind::InvalidInput, msg))?;
+                return self.ApplyDOMMutation(change);
             }
             PageHostInput::DocumentMutation(change) => return self.ApplyDOMMutation(change),
             PageHostInput::EmbeddedImage(source, bitmap) => {

@@ -5,6 +5,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+weborigin = { path = "../../base/weborigin" }
 dom = { path = "../../dom/dom" }
 navigation_history = { path = "../../base/navigation_history" }
 document_state = { path = "../loading/document/document_state" }

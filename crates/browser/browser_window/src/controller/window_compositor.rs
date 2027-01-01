@@ -10,7 +10,7 @@ use crate::controller::{
 use compositor::frame::SelectionBoundType;
 use compositor::slim::{FrameSink, Layer, LayerTree};
 use std::io;
-use viz::adapter::{Color4f, DeviceRect, SurfaceId, SurfacePlacement, VizEngine};
+use viz::adapter::{Color4f, DeviceRect, SurfaceId, SurfacePlacement};
 
 fn color([red, green, blue, alpha]: [u8; 4]) -> Color4f {
     Color4f {
@@ -198,7 +198,7 @@ impl WindowCompositor {
                 .iter()
                 .map(|placement| Layer::Surface {
                     bounds: placement.destination,
-                    range: VizEngine::RuntimeSurfaceRange(placement.surface_id),
+                    range: placement.surface_id.RuntimeRange(),
                 })
                 .collect();
             self.tree.set_group(1, output, surfaces);

@@ -6,6 +6,29 @@
 use super::*;
 
 impl DocumentStyleEngine {
+    #[cfg(feature = "inspector")]
+    fn EditDeclarations(
+        document: &mut DOM,
+        sheet_id: u64,
+        range: [u32; 4],
+        text: &str,
+    ) -> Result<(usize, usize), &'static str> {
+        let tree = document.GetDocumentMut();
+        let root = tree.Root();
+        let (position, sheet) = tree.StyleSheetsForNodeMut(root)
+            .iter_mut()
+            .enumerate()
+            .find(|(_, sheet)| sheet.Identity() == sheet_id)
+            .ok_or("Unknown style sheet")?;
+        let index = crate::queries::InspectorDeclarationIndex(sheet, range)?;
+        let edit = crate::cssom_rules::SetDeclarations(sheet, &[index as u32], text)
+            .map_err(|_| "Could not edit declarations")?;
+        if edit.changed {
+            tree.MarkCSSOMEditsPending();
+        }
+        Ok((position, index))
+    }
+
     /// The single input door. Each variant calls the owner method Blink's
     /// Document/Page call on StyleEngine (see `StyleMutation`); the engine
     /// keeps the new value and reports only the lifecycle phases it dirtied.
@@ -22,6 +45,18 @@ impl DocumentStyleEngine {
             }
         };
         match mutation {
+            #[cfg(feature = "inspector")]
+            StyleMutation::InspectorDeclarations { sheet_id, range, text, result } => {
+                *result = Self::EditDeclarations(document, sheet_id, range, text);
+                if result.is_err() {
+                    return LifecycleInvalidation::NONE;
+                }
+                LifecycleInvalidation {
+                    style: true,
+                    active_style_sheets: true,
+                    ..LifecycleInvalidation::NONE
+                }
+            }
             StyleMutation::AttachFontEngine(fonts) => {
                 if self.font_selector.FontEngine().is_none() {
                     self.AttachFontEngine(fonts);

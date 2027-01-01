@@ -15,7 +15,8 @@ pub use document_animation::{
 };
 pub use document_contracts as engine;
 pub use document_contracts::{
-    ConnectedSubtreeRequest, DocumentEffects, IDocumentEngine, PendingScrollUpdate,
+    ConnectedSubtreeRequest, DocumentEffects, DocumentInput, DocumentUpdate, IDocumentEngine,
+    PendingScrollUpdate,
     PendingScrollUpdates, ResourceRequest, ScrollMutation, ViewportMutation,
 };
 pub use document_mutations::{

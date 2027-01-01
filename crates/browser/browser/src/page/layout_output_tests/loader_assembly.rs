@@ -21,6 +21,7 @@ pub(super) struct ObservedLoader {
 
 #[derive(Default)]
 pub(super) struct Calls {
+    pub admissions: Cell<usize>,
     pub frame_inits: Cell<usize>,
     pub commits: Cell<usize>,
     pub script_turns: Cell<usize>,

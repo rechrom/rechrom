@@ -244,7 +244,7 @@ fn surface_frame(
         child_rect,
         child_rect,
         true,
-        VizEngine::RuntimeSurfaceRange(child),
+        child.RuntimeRange(),
         Color4f {
             red: 0.25,
             green: 0.5,
@@ -481,7 +481,7 @@ fn retiring_embedded_surfaces_releases_active_and_pending_registrations() {
         pending
             .metadata
             .activation_dependencies
-            .push(VizEngine::RuntimeSurfaceId(next));
+            .push(next.RuntimeId());
         viz.SubmitFrame(parent, pending).unwrap();
         assert!(viz.HasActiveFrame(parent));
         let order = if parent_first {
@@ -519,7 +519,7 @@ fn active_video_surface_satisfies_parent_activation_dependency() {
     parent_frame
         .metadata
         .activation_dependencies
-        .push(VizEngine::RuntimeSurfaceId(child));
+        .push(child.RuntimeId());
     viz.SubmitFrame(parent, parent_frame).unwrap();
     assert!(viz.HasActiveFrame(parent));
     let output = viz

@@ -103,14 +103,7 @@ pub(super) fn BeginForcedUpdateForNode(
     node_id: u64,
     phase: DisplayLockForcedPhase,
 ) -> Option<ForcedUpdateScopes> {
-    let scope = {
-        let mut owner = doc.engines.document.borrow_mut();
-        let document = owner.GetDocumentMut();
-        let index = document
-            .FindNodeById(node_id)
-            .filter(|&index| document.IsActive() && document.IsConnectedToDocument(index))?;
-        document.BeginNodeDisplayLockForcedScope(Some(index), phase, false, false, true, false)
-    };
+    let scope = doc.engines.document.BeginForcedUpdate(node_id, phase, false)?;
     let mut scopes = vec![(Rc::clone(doc), scope)];
     // parent_frame_impl_ = Impl(owner_node, phase, /*include_self=*/true),
     // repeated up the frame chain by that Impl's own constructor.
@@ -119,13 +112,9 @@ pub(super) fn BeginForcedUpdateForNode(
         let Some(parent_doc) = parent.CurrentDocument() else {
             break;
         };
-        let scope = {
-            let mut owner = parent_doc.engines.document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            let Some(index) = document.FindNodeById(owner_element.Id()) else {
-                break;
-            };
-            document.BeginNodeDisplayLockForcedScope(Some(index), phase, true, false, true, false)
+        let Some(scope) = parent_doc.engines.document.BeginForcedUpdate(owner_element.Id(), phase, true)
+        else {
+            break;
         };
         scopes.push((Rc::clone(&parent_doc), scope));
         child = parent.Parent().zip(parent.state.Owner());
@@ -142,10 +131,10 @@ pub(super) fn BeginForcedUpdateForNode(
 #[allow(non_snake_case)]
 pub(super) fn EndForcedUpdate(frame: &LocalFrame, scopes: ForcedUpdateScopes) {
     for (doc, scope) in scopes.0 {
+        doc.engines.document.Apply(document::DocumentInput::EndForcedUpdate(scope));
         let (effects, rules) = {
-            let mut owner = doc.engines.document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            document.EndDisplayLockForcedUpdate(scope);
+            let owner = doc.engines.document.borrow();
+            let document = owner.GetDocument();
             (
                 document.TakeDisplayLockForcedEffects(),
                 document.ExistingDocumentSpeculationRules(),
@@ -276,12 +265,13 @@ impl FramePresentation {
         let sequence = self.CurrentSequence()?;
         let main = state.MainFrame().CurrentDocument()?;
         let fragments = main.Layout().borrow().GetLayoutResult()?.Handle().clone();
+        let artifact = state.CurrentPaintArtifact();
         Some(PageFrame {
             sequence,
+            recording_revision: artifact.as_ref().map_or(0, |a| a.recording_revision),
             compositor_scroll_sequence: state.widget.processed_compositor_scroll_sequence.get(),
             fragments,
-            document_image_records_complete: state
-                .CurrentPaintArtifact()
+            document_image_records_complete: artifact
                 .is_some_and(|artifact| artifact.HasExactDocumentImageContainerRecords()),
         })
     }

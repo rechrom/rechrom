@@ -149,7 +149,7 @@ impl super::lifecycle::PageLifecycle<'_> {
             removals.extend(
                 std::mem::take(&mut *doc.pending_property_animation_removals.borrow_mut())
                     .into_iter()
-                    .map(|identity| layerize::commit::animation::PropertyAnimationMutation::Remove {
+                    .map(|identity| animation::compositor_animations::PropertyAnimationMutation::Remove {
                         identity,
                     }),
             );

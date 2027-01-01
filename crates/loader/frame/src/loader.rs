@@ -437,43 +437,6 @@ impl FrameLoader {
         }
     }
 
-    /// FrameLoader::AllowRequestForThisFrame (frame_loader.cc:600-630) over
-    /// the requesting Document's origin: a javascript: URL needs the origin
-    /// Window's AllowInlineJavascriptUrl (its CSP over the decoded URL) and
-    /// an owner whose sandbox keeps the origin; then, as any other URL, it
-    /// must be displayable by the origin (SecurityOrigin::CanDisplay, with a
-    /// blob URL's registered origin).
-    pub fn AllowRequestForThisFrame(
-        origin: &SecurityOrigin,
-        url: &DocumentURLValue,
-        public_urls: &PublicURLManager,
-        origin_csp: &dyn weborigin::content_security_policy::CSPRequestPolicy,
-        owner_sandbox: weborigin::security::SandboxFlags,
-    ) -> bool {
-        let Some(url) = url.ParsedURL() else {
-            return true;
-        };
-        if url.scheme() == "javascript" {
-            // LocalDOMWindow::AllowInlineJavascriptUrl
-            // (local_dom_window.cc): the main world's CSP over the
-            // decoded URL.
-            if !origin_csp
-                .AllowInlineNavigation(
-                    &DecodeJavaScriptURL(url.as_str()),
-                    weborigin::content_security_policy::CSPWorld::Main,
-                    Default::default(),
-                )
-                .allowed
-            {
-                return false;
-            }
-            if owner_sandbox.Contains(weborigin::security::SandboxFlags::ORIGIN) {
-                return false;
-            }
-        }
-        origin.CanDisplay(url, public_urls.OriginForURL(url.as_str()).as_ref())
-    }
-
     /// One engine input; the cached DocumentLoader owners follow the engine
     /// (PrepareForDocumentNavigation installs a new DocumentLoader).
     fn Apply(&self, mutation: LoaderMutation) -> io::Result<Vec<LoaderEffect>> {
@@ -741,6 +704,44 @@ pub fn AboutDocumentSource(
 }
 
 impl IFrameLoaderEngine for FrameLoader {
+    /// FrameLoader::AllowRequestForThisFrame (frame_loader.cc:600-630) over
+    /// the requesting Document's origin: a javascript: URL needs the origin
+    /// Window's AllowInlineJavascriptUrl (its CSP over the decoded URL) and
+    /// an owner whose sandbox keeps the origin; then, as any other URL, it
+    /// must be displayable by the origin (SecurityOrigin::CanDisplay, with a
+    /// blob URL's registered origin).
+    fn AllowRequestForThisFrame(
+        &self,
+        origin: &SecurityOrigin,
+        url: &DocumentURLValue,
+        public_urls: &PublicURLManager,
+        origin_csp: &dyn weborigin::content_security_policy::CSPRequestPolicy,
+        owner_sandbox: weborigin::security::SandboxFlags,
+    ) -> bool {
+        let Some(url) = url.ParsedURL() else {
+            return true;
+        };
+        if url.scheme() == "javascript" {
+            // LocalDOMWindow::AllowInlineJavascriptUrl
+            // (local_dom_window.cc): the main world's CSP over the
+            // decoded URL.
+            if !origin_csp
+                .AllowInlineNavigation(
+                    &DecodeJavaScriptURL(url.as_str()),
+                    weborigin::content_security_policy::CSPWorld::Main,
+                    Default::default(),
+                )
+                .allowed
+            {
+                return false;
+            }
+            if owner_sandbox.Contains(weborigin::security::SandboxFlags::ORIGIN) {
+                return false;
+            }
+        }
+        origin.CanDisplay(url, public_urls.OriginForURL(url.as_str()).as_ref())
+    }
+
     fn InitializeLocalFrameDocument(
         &self,
         policy: Rc<dom::document_policy::DocumentPolicyFeatureState>,

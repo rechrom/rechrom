@@ -2,7 +2,7 @@
 use crate::{
     DocumentAnimationEngine, DocumentEffects, DocumentMutationEngine, DocumentScrollEngine,
     IDocumentAnimationEngine, IDocumentEngine, IDocumentMutationEngine, IDocumentScrollEngine,
-    PendingScrollUpdates,
+    DocumentInput, DocumentUpdate, PendingScrollUpdates,
 };
 use cssom::CSSStyleSheet;
 use dom::{
@@ -94,6 +94,154 @@ impl IDocumentEngine for DocumentEngine {
 
     fn arena(&self) -> &Rc<RefCell<DOM>> {
         &self.dom
+    }
+
+    fn Apply(&self, input: DocumentInput<'_>) {
+        use DocumentInput::*;
+        let mut owner = self.borrow_mut();
+        let tree = owner.GetDocumentMut();
+        match input {
+            InitialMain => {
+                tree.SetIsInitialEmptyDocument(true);
+                tree.SetDocumentURL("about:blank".into());
+                let origin = tree.SecurityContext().Origin().clone();
+                tree.InitializeSecurityContextForNavigation(origin, false);
+            }
+            InitialChild { parent, policy } => {
+                tree.InitializeInitialLocalFrameDocument(parent, policy);
+            }
+            ActivateWindow => {
+                tree.BindDOMWindow();
+                tree.SetLifecycleActive(true);
+            }
+            AttachView => tree.SetDisplayLockDocumentHasView(true),
+            RetireView { reuse_window } => {
+                tree.SetDisplayLockDocumentHasView(false);
+                // A reused Window outlives its former Document. Do not hold
+                // the exclusive borrow while shutting it down.
+                drop(owner);
+                let owner = self.borrow();
+                if reuse_window {
+                    owner.GetDocument().ShutdownForWindowReuse();
+                } else {
+                    owner.GetDocument().SetLifecycleActive(false);
+                }
+            }
+            DisconnectFrame(source) => {
+                let _ = tree.DisconnectFrameOwner(source);
+            }
+            CommitUrl(url) => tree.SetDocumentURL(url.to_owned()),
+            EnsureNavigationOrigin(url) => {
+                if !tree.HasNavigationSecurityContext() {
+                    let origin = dom::persistent_document::SecurityOrigin::CreateForNavigation(
+                        url,
+                        None,
+                        Rc::new(dom::persistent_document::SecurityOriginSchemeRegistry::default()),
+                    );
+                    tree.InitializeSecurityContextForNavigation(origin, false);
+                }
+            }
+            WillStartLifecycle => {
+                if tree.IsActive() {
+                    tree.WillStartDisplayLockLifecycleUpdate();
+                }
+            }
+            EndForcedUpdate(scope) => tree.EndDisplayLockForcedUpdate(scope),
+            PrepareStyle => {
+                tree.UpdateSVGUseInstances();
+            }
+            FocusedArea(id) => {
+                if tree.ImageMapAreaHasPotentialPath(id) {
+                    tree.InvalidateImageMapPaintOwnerForAreaId(id);
+                }
+            }
+            AfterLayout => {
+                if tree.HasScrollMarkerGroupData() {
+                    tree.UpdateScrollMarkersAfterLayout();
+                }
+            }
+            PaintedImages(images) => {
+                for id in images {
+                    if tree.ImageResourceMaybeAnimated(id)
+                        && tree.ImageResourceUsedByMultipleReplacedImages(id)
+                    {
+                        tree.CountUse(dom::WebFeature::kAnimatedImageUsedMoreThanOnce);
+                    }
+                }
+            }
+        }
+    }
+
+    fn Update(&self, update: DocumentUpdate<'_>) -> bool {
+        use DocumentUpdate::*;
+        let mut owner = self.borrow_mut();
+        let tree = owner.GetDocumentMut();
+        match update {
+            FinishTopLayer => tree.RemoveFinishedTopLayerElements(
+                foundation::RuntimeEnabledFeatures::OverlayPropertyEnabled(),
+            ),
+            ScrollMarkers(choices) => tree.ApplyScrollMarkerSnapshots(choices),
+            ResponsiveImages(widths) => {
+                let mut changed = false;
+                for &(node, width) in widths {
+                    changed |= tree.SetResponsiveImageAutoSize(node, width);
+                }
+                changed
+            }
+            DisplayLockIntersection { node, intersecting } => {
+                // A queued observation can outlive the element or its lock.
+                tree.IsActive() && tree.FindNodeById(node).is_some_and(|index| {
+                    tree.DisplayLockRequestedState(index).is_some()
+                        && tree.NotifyDisplayLockViewportIntersection(index, intersecting)
+                })
+            }
+            DraggedSubtree { node, dragged, has_layout } => {
+                let Some(root) = tree.FindNodeById(node) else {
+                    return false;
+                };
+                // NodeTraversal::InclusiveDescendantsOf (data_transfer.cc:94-104).
+                let mut current = Some(root);
+                while let Some(index) = current {
+                    tree.SetNodeDragged(index, dragged, has_layout(tree.Node(index).Id()));
+                    current = tree.NextNodeWithin(index, Some(root), false);
+                }
+                true
+            }
+        }
+    }
+
+    fn AttachFrame(
+        &self,
+        frame: Rc<dyn dom::content_frames::ContentFrameSource>,
+    ) -> Result<(), dom::content_frames::FrameOwnerError> {
+        self.borrow_mut().GetDocumentMut().InitializeFrame(frame).map(|_| ())
+    }
+
+    fn BeginForcedUpdate(
+        &self,
+        node: u64,
+        phase: dom::persistent_document::DisplayLockForcedPhase,
+        include_self: bool,
+    ) -> Option<dom::persistent_document::DisplayLockForcedScopeHandle> {
+        let mut owner = self.borrow_mut();
+        let tree = owner.GetDocumentMut();
+        let index = tree.FindNodeById(node)?;
+        // The initial target must be connected. Parent scopes start at the
+        // already resolved frame owner and include that element itself.
+        if !include_self && !(tree.IsActive() && tree.IsConnectedToDocument(index)) {
+            return None;
+        }
+        Some(tree.BeginNodeDisplayLockForcedScope(
+            Some(index), phase, include_self, false, true, false,
+        ))
+    }
+
+    fn TakeDisplayLockObservations(&self) -> Vec<(u64, bool)> {
+        self.borrow_mut().GetDocumentMut().TakeDisplayLockActivationObservationChanges()
+    }
+
+    fn TakeScrollMarkerUpdates(&self) -> Vec<(u64, u64, bool)> {
+        self.borrow_mut().GetDocumentMut().TakePendingScrollMarkerSelectionUpdates()
     }
 
     /// The document-side half of the initial rendering barrier. Navigation

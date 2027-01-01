@@ -258,6 +258,7 @@ pub trait ICompositorAnimationPlanningEngine {
         candidates: &[CompositorAnimationCandidate],
         time_ticks: &dyn Fn(Instant) -> TimeTicks,
     );
+    fn HasCompositorAnimation(&self, node: u64, property: CompositorTargetProperty) -> bool;
     fn CancelAllCompositorAnimations(&mut self) -> Vec<u64>;
     fn TakeCompositorAnimationRemovals(&mut self) -> Vec<PropertyAnimationMutation>;
     fn TakeCompositorAnimationReplacements(&mut self) -> Vec<PropertyAnimationMutation>;
@@ -450,6 +451,9 @@ impl ICompositorAnimationPlanningEngine for CompositorAnimationPlanningEngine {
     /// away with it (a main-frame navigation replaces the Document while
     /// the Page's AnimationHost survives): the cc KeyframeModel identities
     /// the main AnimationHost must remove, the queued cancels included.
+    fn HasCompositorAnimation(&self, node: u64, property: CompositorTargetProperty) -> bool {
+        self.installed.keys().any(|(key, target)| key.node_id == node && *target == property)
+    }
     fn CancelAllCompositorAnimations(&mut self) -> Vec<u64> {
         let mut identities = std::mem::take(&mut self.pending_removals);
         identities.extend(

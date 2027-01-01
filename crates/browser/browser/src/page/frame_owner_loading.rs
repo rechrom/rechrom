@@ -206,7 +206,7 @@ impl FrameOwnerLoadingServices for LocalFrameOwnerLoadingServices {
         }
         // A refused request is no navigation (html_frame_owner_element.cc
         // LoadOrRedirectSubframe returns false), not a load failure.
-        Ok(loader::FrameLoader::AllowRequestForThisFrame(
+        Ok(child.Loader().AllowRequestForThisFrame(
             &self.origin,
             &navigation.request.url,
             &self.public_urls,

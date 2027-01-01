@@ -420,6 +420,7 @@ version = "0.0.1"
 dependencies = [
  "animation",
  "browser",
+ "browser_inspection",
  "browser_tracing",
  "canvas",
  "cc_paint",
@@ -2427,6 +2428,7 @@ dependencies = [
  "navigation_history",
  "resources",
  "url_loader",
+ "weborigin",
 ]
 
 [[package]]

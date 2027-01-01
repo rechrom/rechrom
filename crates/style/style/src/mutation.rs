@@ -15,6 +15,15 @@ use dom::UserInteractionState;
 pub use crate::{InitializeUserAgentStyleSheets, ParseCSSIn, ParseCSSWithBaseIn};
 
 pub enum StyleMutation<'a> {
+    /// Edit a declaration block by inspector source range. Return the rule's
+    /// coordinates so the inspector can query the refreshed sheet afterwards.
+    #[cfg(feature = "inspector")]
+    InspectorDeclarations {
+        sheet_id: u64,
+        range: [u32; 4],
+        text: &'a str,
+        result: &'a mut Result<(usize, usize), &'static str>,
+    },
     /// Complete initial attachment of an injected engine using the Page's FontCache.
     AttachFontEngine(font_engine::FontEngineHandle),
     /// The media environment (viewport, DPR, preferred/forced color scheme,

@@ -183,7 +183,7 @@ impl super::input::WidgetInputHandler<'_, '_> {
     /// itself; the test presenter also runs the Proxy tasks it posted.
     pub(super) fn RouteMainCompositorMutation(
         &mut self,
-        mutation: layerize::mutation::LayerizeMutation<'_>,
+        mutation: main_compositor::ViewportMutation,
     ) -> io::Result<()> {
         let widget = &self.lifecycle.state.widget;
         widget.Mutate(mutation)?;

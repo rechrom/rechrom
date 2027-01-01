@@ -7,6 +7,20 @@ use viz_common::surfaces::{
     SurfaceId as RuntimeSurfaceIdValue, SurfaceRange as RuntimeSurfaceRangeValue,
 };
 
+impl SurfaceId {
+    /// A parent SurfaceDrawQuad uses the same identity as submission.
+    pub fn RuntimeId(self) -> RuntimeSurfaceIdValue {
+        RuntimeIdFromCore(CoreId(self))
+    }
+
+    pub fn RuntimeRange(self) -> RuntimeSurfaceRangeValue {
+        RuntimeSurfaceRangeValue {
+            start: None,
+            end: self.RuntimeId(),
+        }
+    }
+}
+
 pub fn CoreIdFromRuntime(id: &RuntimeSurfaceIdValue) -> CoreSurfaceId {
     CoreSurfaceId::new(
         CoreFrameSinkId::new(id.frame_sink_id.client_id, id.frame_sink_id.sink_id),

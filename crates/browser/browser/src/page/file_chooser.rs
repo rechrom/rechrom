@@ -37,7 +37,7 @@ impl Page {
     /// result (FilePickerEventsFix is stable), then DidCloseChooser's
     /// ChromeClientImpl::DidCompleteFileChooser, which shows the next queued
     /// chooser. A reply for a chooser that is not the shown one is ignored.
-    pub fn FileChooserCompleted(&mut self, completion: FileChooserCompletion) -> io::Result<()> {
+    pub(super) fn FileChooserCompleted(&mut self, completion: FileChooserCompletion) -> io::Result<()> {
         let chrome = self.state.ChromeClient();
         let Some(request) = chrome.ShownFileChooser(completion.request_id) else {
             return Ok(());
@@ -96,7 +96,7 @@ impl Page {
     /// input DOM.setFileInputFiles named (file_input_type.cc:522-530): the
     /// enumerated files under `base_directory`, through FilesChosen with the
     /// chooser connected (file_chooser.cc:95-124).
-    pub fn SetFileInputDirectoryFiles(
+    pub(super) fn SetFileInputDirectoryFiles(
         &mut self,
         frame: Option<u64>,
         input: u64,

@@ -359,7 +359,8 @@ impl DOMWindowFrame for LocalFrame {
             // Only the embedding client installs a DOM inspector probe.
             let client = self.WebClient();
             if let Ok(probe) = client.try_borrow() {
-                probe.DidChangeDOM(doc.engines.document.borrow().GetDocument(), mutation);
+                let owner = doc.engines.document.borrow();
+                probe.DidChangeDOM(super::inspector::InspectorTree(owner.GetDocument()), mutation);
             };
         }
         dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.engines.document.Handle());

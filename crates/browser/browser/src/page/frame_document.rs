@@ -64,16 +64,8 @@ pub(crate) struct FrameDocument {
     pub(super) discovered_style_image_revision: Cell<u64>,
     #[cfg(test)]
     pub(super) full_layout_lifecycles: Cell<usize>,
-    /// The Document's animations running on the compositor
-    /// (CompositorAnimations), keyed by animation and target property.
-    pub(super) compositor_driven_animations: RefCell<
-        BTreeMap<
-            (animation::CSSAnimationKey, super::CompositedPropertyKey),
-            super::CompositorAnimationInstallation,
-        >,
-    >,
-    pub(super) pending_property_animation_replacements:
-        RefCell<Vec<layerize::commit::animation::PropertyAnimationMutation>>,
+    /// Link highlights and cancelled animations from a retired document
+    /// still have to reach the next main frame commit.
     pub(super) pending_property_animation_removals: RefCell<std::collections::BTreeSet<u64>>,
     /// Installed after the frame has both the Window's interaction owners
     /// and a script agent. This does not create a Window or retain the Page.
@@ -105,8 +97,6 @@ impl FrameDocument {
             discovered_style_image_revision: Cell::new(0),
             #[cfg(test)]
             full_layout_lifecycles: Cell::new(0),
-            compositor_driven_animations: Default::default(),
-            pending_property_animation_replacements: Default::default(),
             pending_property_animation_removals: Default::default(),
             engines,
             editing: Rc::new(Default::default()),

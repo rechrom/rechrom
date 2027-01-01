@@ -144,7 +144,7 @@ impl Page {
                 CompositorColor4f { red, green, blue, alpha: 1.0 }
             });
             page.widget.Mutate(
-                layerize::mutation::LayerizeMutation::SetTopOverscrollColor(color),
+                main_compositor::ViewportMutation::TopOverscrollColor(color),
             )?;
             page.visual_viewport.top_fixed_color.set(next);
             page.view_client.borrow_mut().DidChangeTopFixedColor(next);
@@ -302,14 +302,14 @@ impl super::input::WidgetInputHandler<'_, '_> {
         // (cc/trees/layer_tree_host.cc:1627-1636).
         if let Some(animation) = animation {
             self.RouteMainCompositorMutation(
-                layerize::mutation::LayerizeMutation::StartPageScaleAnimation {
+                main_compositor::ViewportMutation::StartPageScaleAnimation {
                     target_offset: compositor_tree::geometry::Point::new(
                         animation.target_position.x(),
                         animation.target_position.y(),
                     ),
                     use_anchor: animation.use_anchor,
                     scale: animation.scale,
-                    duration: CompositorTimeDelta::Milliseconds(animation.duration_milliseconds),
+                    duration_milliseconds: animation.duration_milliseconds,
                 },
             )?;
         }

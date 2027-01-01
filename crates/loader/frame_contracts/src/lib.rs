@@ -38,6 +38,16 @@ pub trait IFrameAttachmentEngine {
 pub type FrameLoaderQuery<'a> = Ref<'a, dyn FrameLoaderQueries>;
 
 pub trait IFrameLoaderEngine: 'static {
+    /// Check the owner's origin, CSP and sandbox before starting a child
+    /// navigation. The parent frame supplies its own policy and URL store.
+    fn AllowRequestForThisFrame(
+        &self,
+        origin: &dom::persistent_document::SecurityOrigin,
+        url: &dom::document_base_url::DocumentURLValue,
+        public_urls: &dom::public_url_manager::PublicURLManager,
+        origin_csp: &dyn weborigin::content_security_policy::CSPRequestPolicy,
+        owner_sandbox: weborigin::security::SandboxFlags,
+    ) -> bool;
     fn InitializeLocalFrameDocument(
         &self,
         policy: Rc<dom::document_policy::DocumentPolicyFeatureState>,

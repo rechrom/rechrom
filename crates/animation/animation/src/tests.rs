@@ -167,10 +167,14 @@ fn compositor_resolves_percentage_pivot_and_rebinds_on_resize() {
             ]
         );
         engine.DidStartAnimationOnCompositor(start.key, start.property, start.installation);
+        assert!(engine.HasCompositorAnimation(binding.node_id, binding.property));
+        assert!(!engine.HasCompositorAnimation(binding.node_id, CompositorTargetProperty::Opacity));
         assert!(engine
             .PlanCompositorAnimationStarts(&[binding], &clock)
             .is_empty());
     }
+    engine.CancelAllCompositorAnimations();
+    assert!(!engine.HasCompositorAnimation(binding.node_id, binding.property));
 }
 
 #[test]

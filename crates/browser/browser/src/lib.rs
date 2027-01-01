@@ -17,7 +17,7 @@ pub use animation::embedder::{
 };
 pub use document::{
     CSSAnimationEventEngine, DOMParserEngine, DocumentAnimationEngine, DocumentComponents,
-    DocumentEngine, DocumentMutationEngine, DocumentScrollEngine, HTMLDocumentParserEngine,
+    DocumentEngine, DocumentInput, DocumentUpdate, DocumentMutationEngine, DocumentScrollEngine, HTMLDocumentParserEngine,
     HTMLFragmentParserEngine, ICSSAnimationEventEngine, IDOMParserEngine, IDocumentAnimationEngine,
     IDocumentEngine, IDocumentMutationEngine, IDocumentScrollEngine, IHTMLDocumentParserEngine,
     IHTMLFragmentParserEngine, IMarkupParserEngine, IScrollEventEngine, IXMLParserEngine,
