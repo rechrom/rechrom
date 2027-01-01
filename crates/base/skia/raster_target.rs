@@ -62,79 +62,112 @@ pub enum N32BlitMode {
     SrcOver,
 }
 
-/// Convert one tightly packed straight-alpha RGBA8888 image into Skia's
-/// premultiplied native N32 representation using the selected original SkOpts
-/// kernel. This is the PaintImage upload boundary; it owns the returned bytes.
-pub fn premultiply_n32_rgba8888(width: u32, height: u32, pixels: &[u8]) -> Option<Vec<u8>> {
+fn rgba8888_row_bytes(width: u32, height: u32, len: usize) -> Option<usize> {
     if width == 0 || height == 0 || width > (i32::MAX as u32) / 4 {
         return None;
     }
     let row_bytes = (width as usize).checked_mul(4)?;
     let length = row_bytes.checked_mul(height as usize)?;
-    if length > isize::MAX as usize || pixels.len() != length {
-        return None;
+    (length <= isize::MAX as usize && length == len).then_some(row_bytes)
+}
+
+/// Skia src/codec/SkSwizzler.cpp:488-506 and src/opts/SkSwizzler_opts.inc:
+/// 98-112, 208-235, 330-368. The same selected SkOpts kernels handle a
+/// borrowed source and a decoder's exclusive destination.
+fn convert_n32_rows(
+    row_bytes: usize,
+    output: &mut [u8],
+    source: Option<&[u8]>,
+    premultiplied: bool,
+) {
+    use crate::src::core::SkColorPriv::SK_PMCOLOR_IS_BGRA;
+    use crate::src::opts::SkSwizzler_opts::{RGBA_to_BGRA, RGBA_to_bgrA, RGBA_to_rgbA};
+
+    if premultiplied && !SK_PMCOLOR_IS_BGRA {
+        if let Some(src) = source {
+            output.copy_from_slice(src);
+        }
+        return;
     }
-    let mut output = vec![0; length];
-    for (dst, src) in output
-        .chunks_exact_mut(row_bytes)
-        .zip(pixels.chunks_exact(row_bytes))
-    {
+    let width = (row_bytes / 4) as i32;
+    for (y, row) in output.chunks_exact_mut(row_bytes).enumerate() {
+        let dst = row.as_mut_ptr().cast::<u32>();
+        let src = source.map_or(dst.cast_const(), |bytes| bytes[y * row_bytes..].as_ptr().cast());
+        // SAFETY: validated tight RGBA rows. The buffers are disjoint or
+        // identical. Each kernel loads its pixel/block before storing it.
         unsafe {
-            if crate::src::core::SkColorPriv::SK_PMCOLOR_IS_BGRA {
-                crate::src::opts::SkSwizzler_opts::RGBA_to_bgrA(
-                    dst.as_mut_ptr().cast(),
-                    src.as_ptr().cast(),
-                    width as i32,
-                );
+            if premultiplied {
+                RGBA_to_BGRA(dst, src, width);
+            } else if SK_PMCOLOR_IS_BGRA {
+                RGBA_to_bgrA(dst, src, width);
             } else {
-                crate::src::opts::SkSwizzler_opts::RGBA_to_rgbA(
-                    dst.as_mut_ptr().cast(),
-                    src.as_ptr().cast(),
-                    width as i32,
-                );
+                RGBA_to_rgbA(dst, src, width);
             }
         }
     }
+}
+
+/// Convert the decoder's exclusively owned RGBA pixels to native N32.
+/// No other observer may retain a view of the unconverted frame.
+pub fn convert_rgba8888_to_n32_in_place(
+    width: u32,
+    height: u32,
+    pixels: &mut [u8],
+    premultiplied: bool,
+) -> Option<()> {
+    let row_bytes = rgba8888_row_bytes(width, height, pixels.len())?;
+    convert_n32_rows(row_bytes, pixels, None, premultiplied);
+    Some(())
+}
+
+fn copy_n32_rgba8888(
+    width: u32,
+    height: u32,
+    pixels: &[u8],
+    premultiplied: bool,
+) -> Option<Vec<u8>> {
+    let row_bytes = rgba8888_row_bytes(width, height, pixels.len())?;
+    let mut output = Vec::new();
+    output.try_reserve_exact(pixels.len()).ok()?;
+    output.resize(pixels.len(), 0);
+    convert_n32_rows(row_bytes, &mut output, Some(pixels), premultiplied);
     Some(output)
 }
 
-/// Convert tightly packed premultiplied RGBA8888 pixels into Skia's native
-/// N32 byte order without applying alpha a second time. WebP's libwebp-backed
-/// decoder publishes this representation directly.
+/// Copy a shared straight-alpha RGBA8888 image into premultiplied native N32.
+pub fn premultiply_n32_rgba8888(width: u32, height: u32, pixels: &[u8]) -> Option<Vec<u8>> {
+    copy_n32_rgba8888(width, height, pixels, false)
+}
+
+/// Copy shared premultiplied RGBA8888 pixels in native N32 byte order
+/// without applying alpha a second time.
 pub fn native_n32_from_premultiplied_rgba8888(
     width: u32,
     height: u32,
     pixels: &[u8],
 ) -> Option<Vec<u8>> {
-    if width == 0 || height == 0 || width > (i32::MAX as u32) / 4 {
-        return None;
-    }
-    let row_bytes = (width as usize).checked_mul(4)?;
-    let length = row_bytes.checked_mul(height as usize)?;
-    if length > isize::MAX as usize || pixels.len() != length {
-        return None;
-    }
-    if !crate::src::core::SkColorPriv::SK_PMCOLOR_IS_BGRA {
-        return Some(pixels.to_vec());
-    }
-    let mut output = vec![0; length];
-    for (dst, src) in output
-        .chunks_exact_mut(row_bytes)
-        .zip(pixels.chunks_exact(row_bytes))
-    {
-        unsafe {
-            crate::src::opts::SkSwizzler_opts::RGBA_to_BGRA(
-                dst.as_mut_ptr().cast(),
-                src.as_ptr().cast(),
-                width as i32,
-            );
-        }
-    }
-    Some(output)
+    copy_n32_rgba8888(width, height, pixels, true)
 }
 
 #[cfg(test)]
 mod image_upload_tests {
+    #[test]
+    fn exclusive_decode_matches_shared_upload_across_rows_and_tails() {
+        for width in [1u32, 7, 8, 17, 33] {
+            let src: Vec<u8> = (0..width * 4 * 3).map(|i| (i * 57) as u8).collect();
+            for premultiplied in [false, true] {
+                let expected = super::copy_n32_rgba8888(width, 3, &src, premultiplied).unwrap();
+                let mut pixels = src.clone();
+                super::convert_rgba8888_to_n32_in_place(width, 3, &mut pixels, premultiplied)
+                    .unwrap();
+                assert_eq!(pixels, expected);
+            }
+        }
+        let mut short = [1, 2, 3];
+        assert!(super::convert_rgba8888_to_n32_in_place(1, 1, &mut short, false).is_none());
+        assert_eq!(short, [1, 2, 3]);
+    }
+
     #[test]
     fn premultiplied_upload_only_changes_native_channel_order() {
         let input = [10, 20, 30, 40, 50, 60, 70, 80];
