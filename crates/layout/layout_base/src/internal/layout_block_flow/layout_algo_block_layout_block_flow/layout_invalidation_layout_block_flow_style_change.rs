@@ -36,3 +36,38 @@ pub(super) fn LayoutBlockFlowStyleDidChange(
         }
     }
 }
+
+impl LayoutBlockFlow {
+    // Blink layout_block_flow.cc:707-744. Invalidate the display item
+    // clients and ink bounds of the first formatted line only. The new
+    // resolved line style already replaced the old attachment in SetStyle.
+    // Keep the originating element's canonical pseudo cache intact.
+    pub(crate) fn SetShouldDoFullPaintInvalidationForFirstLine(&mut self) {
+        self.CheckIsNotDestroyed();
+        debug_assert!(self.ChildrenInline());
+        for fragment in self.PhysicalFragments() {
+            let mut line = crate::inline_cursor::InlineCursor::from_fragment(fragment);
+            if line.IsNull() {
+                continue;
+            }
+            line.MoveToFirstLine();
+            if line.IsNull() || !line.Current().UsesFirstLineStyle() {
+                continue;
+            }
+            let mut descendants = line.CursorForDescendants();
+            while !descendants.IsNull() {
+                let item = unsafe { &*descendants.CurrentItem() };
+                if item.IsLayoutObjectDestroyedOrMoved() {
+                    descendants.MoveToNextSkippingChildren();
+                    continue;
+                }
+                let object = unsafe { &mut *item.GetMutableLayoutObject() };
+                item.GetMutableForPainting().InvalidateInkOverflow();
+                object.SetShouldDoFullPaintInvalidation();
+                descendants.MoveToNext();
+            }
+            self.SetShouldDoFullPaintInvalidation();
+            return;
+        }
+    }
+}

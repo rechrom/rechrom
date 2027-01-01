@@ -3,13 +3,13 @@ use super::{
     browser_host, omnibox, script::ControlsScript,
     web_contents::{self, Geometry, MountLayout, WebContentsElement},
 };
+use window_compositor::{Document, SurfaceId};
 use crate::controller::{
     routing::SurfaceRoute,
     page::{Event, EventSink, Patch},
     page_dom::find_web_contents,
     viewport::{ResizeRequest, Viewport},
     views::{MenuKind, Panel},
-    page_presentation::Document,
 };
 use browser::page::{Page, PageHostInput};
 use interaction::input_events::Offset;
@@ -111,7 +111,7 @@ impl Controls {
         &mut self,
         page: &mut Page,
         target: web_contents::Target,
-        binding: Option<(Document, viz::adapter::SurfaceId)>,
+        binding: Option<(Document, SurfaceId)>,
         events: &EventSink,
     ) -> io::Result<bool> {
         let script = match &self.script {

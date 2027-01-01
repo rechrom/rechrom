@@ -74,6 +74,10 @@ pub enum DocumentInput<'a> {
     PrepareStyle,
     FocusedArea(u64),
     AfterLayout,
+    /// Stable node ids from LayoutSelection. The document owns arena lookup.
+    InvalidateSelectionPseudo(Vec<u64>),
+    /// Image URLs from the current print page margins. Empty on leaving print.
+    PageImageSources(Vec<String>),
     PaintedImages(&'a mut dyn Iterator<Item = u64>),
 }
 

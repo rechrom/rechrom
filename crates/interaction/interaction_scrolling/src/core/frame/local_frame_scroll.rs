@@ -4,14 +4,13 @@
 // directly. Here one owner per LocalFrame holds those translated managers and
 // resolves their Node / LayoutBox / ScrollableArea members against the
 // frame's live LayoutEngine: read through the frame's borrowed FrameView, and
-// lent mutably by the frame's FrameHost only for the scroll sources that
-// change a ScrollableArea (`FrameHost::WithLayoutMut`). No containing-block
+// updated through FrameMutation. No containing-block
 // tree, offset or animator state is copied; each method enters the native
 // Layout scope once.
 //
 // What the managers produce is applied where Blink applies it, through the
 // frame's own doors: committed offsets go to ScrollableArea::SetScrollOffset
-// (`FrameHost::SetScrollOffset`), a ScrollAnimator's animation-frame request
+// (`FrameMutation::ScrollOffset`), a ScrollAnimator's animation-frame request
 // to ScrollAnimatorBase::RegisterAndScheduleAnimation
 // (`FrameScheduler::RequestAnimationFrame`), a snap position to the frame
 // view's ProgrammaticScrollAnimator (`SetProgrammaticScrollOffset`) and the
@@ -35,7 +34,7 @@ use layout::{
     queries::{NativeAutoscrollLayout, NativeLogicalScrollArea, NativeLogicalScrollingArea, NativeWheelScrollableArea},
     values::{NativeLayoutSnapPlan, NativeLogicalScrollBoxFacts, NativeLogicalScrollNodeFacts, NativeScrollCompletionMode, NativeScrollFinishedPlan, NativeSnapAnimationState, NativeUserScrollAnimationRequest, NativeUserScrollAnimationState, NativeUserScrollAreaFacts, NativeUserScrollGranularity, NativeUserScrollPlan},
 };
-use interaction_hit_testing::frame::{FrameHost, FrameScheduler, InteractionFrameId};
+use interaction_hit_testing::frame::{FrameHost, FrameMutation, FrameScheduler, InteractionFrameId, ScrollQuery};
 /// base::TimeTicks in the compositor clock domain the user ScrollAnimators
 /// tick in (scroll_animation::TimeTicks).
 pub use scroll_animation::TimeTicks;
@@ -84,16 +83,18 @@ impl FrameScrollDoors {
         (*self.host).ReadFrameView(self.frame, |view| query(view.layout)).ok()
     }
 
-    /// The frame's LayoutEngine lent mutably (scroll sources).
-    fn LayoutMut<T>(&self, query: impl FnOnce(&mut dyn layout::lifecycle::ILayoutEngine) -> T) -> Option<T> {
-        (*self.host).MutateLayout(self.frame, query)
+    fn Apply(&self, mutation: FrameMutation<'_>) {
+        self.host.Apply(self.frame, mutation);
+    }
+    fn ApplyScrollAnimation(&self, mutation: scroll_animation::compositor_mutation::ScrollAnimationMutation) {
+        self.Apply(FrameMutation::ScrollAnimation(mutation));
     }
 
     /// ScrollableArea::SetScrollOffset with PaintLayerScrollableArea::
     /// UpdateScrollOffset's scroll event (scrollable_area.cc,
     /// paint_layer_scrollable_area.cc).
     fn SetScrollOffset(&self, mutation: ScrollOffsetMutation) {
-        self.host.SetScrollOffset(self.frame, mutation);
+        self.Apply(FrameMutation::ScrollOffset(mutation));
     }
 
     /// ScrollAnimatorBase::RegisterAndScheduleAnimation's
@@ -127,15 +128,9 @@ pub fn SetProgrammaticScrollOffset(
     if !connected {
         return;
     }
-    let resident = doors.LayoutMut(|engine| {
-        let element = engine
-            .ScrollMut()
-            .NativeScrollSource(node_id)
-            .and_then(|mut source| source.ScrollElementIdentity())?;
-        let current = engine.Scroll().ScrollOffset(node_id).unwrap_or_default();
-        Some((element, gfx::Vector2dF::new(current.x as f32, current.y as f32)))
-    });
-    let Some((element, current_offset)) = resident.flatten() else {
+    let mut resident = None;
+    doors.host.QueryScroll(doors.frame, ScrollQuery::Offset { node: node_id, result: &mut resident });
+    let Some((element, current_offset)) = resident else {
         return;
     };
     // ScrollableArea::InitiateScrollAnimation (scrollable_area.cc:526-531).
@@ -153,7 +148,7 @@ pub fn SetProgrammaticScrollOffset(
         source_type,
     };
     // The lent LayoutEngine is released before the animator applies an
-    // offset through FrameHost::SetScrollOffset.
+    // offset through FrameMutation::ScrollOffset.
     // ScrollableArea::InitiateScrollAnimation (scrollable_area.cc:533-571):
     // the completion callback (OnScrollFinished) runs when the animation
     // ends, or at once after a scroll without animation.
@@ -293,32 +288,27 @@ impl FrameScrollOwner {
         self.doors.Layout(query)
     }
 
-    fn LayoutMut<T>(&self, query: impl FnOnce(&mut dyn layout::lifecycle::ILayoutEngine) -> T) -> Option<T> {
-        self.doors.LayoutMut(query)
-    }
-
     fn WithAutoscroll<T>(
         &self,
         layout: &NativeAutoscrollLayout,
         query: impl FnOnce(&layout::queries::NativeAutoscrollSource<'_>) -> T,
     ) -> Option<T> {
-        self.LayoutMut(|engine| {
-            let source = engine
-                .ScrollMut()
-                .NativeAutoscrollSource(layout, Default::default())?;
-            Some(query(&source))
-        })?
+        self.doors
+            .host
+            .ReadAutoscroll(self.doors.frame, layout, query)
     }
 
     fn WithUserScroll<T>(
         &self,
         area: &NativeLogicalScrollArea,
-        query: impl FnOnce(&mut layout::queries::NativeUserScrollSource<'_>) -> T,
+        query: impl FnOnce(&layout::queries::NativeUserScrollSource<'_>) -> T,
     ) -> Option<T> {
-        self.LayoutMut(|engine| {
-            let mut source = engine.ScrollMut().NativeUserScrollSource(area)?;
-            Some(query(&mut source))
-        })?
+        let mut result = None;
+        let mut query = Some(query);
+        self.doors.host.QueryScroll(self.doors.frame, ScrollQuery::User(area, &mut |source| {
+            result = query.take().map(|query| query(source));
+        }));
+        result
     }
 
     fn LayoutForNode(&self, node_id: u64) -> Option<NativeAutoscrollLayout> {
@@ -602,20 +592,17 @@ impl ProgrammaticScrollAnimatorSink for FrameProgrammaticScrollAnimatorSink {
         let Some(timeline) = host.ScrollAnimationTimeline(request.element) else {
             return false;
         };
-        let origin = self.doors.LayoutMut(|engine| {
-            let mut source = engine.ScrollMut().NativeScrollSource(request.node_id)?;
-            if source.ScrollElementIdentity()? != request.element {
-                return None;
-            }
-            source.ScrollOffsetToPosition(gfx::Vector2dF::default())
+        let mut origin = None;
+        host.QueryScroll(self.doors.frame, ScrollQuery::Origin {
+            node: request.node_id, element: request.element, result: &mut origin,
         });
-        let Some(Some(origin)) = origin else { return false };
+        let Some(origin) = origin else { return false };
         animation.curve.ApplyAdjustment(scroll_animation::Vector2dF::new(origin.x(), origin.y()));
         let token = animation.token;
         let element = scroll_snap::ElementId::new(request.element.GetInternalValue());
-        host.ApplyScrollAnimation(M::Create { animation: token.animation });
-        host.ApplyScrollAnimation(M::Attach { animation: token.animation, timeline, element });
-        host.ApplyScrollAnimation(M::AddKeyframeModel {
+        self.doors.ApplyScrollAnimation(M::Create { animation: token.animation });
+        self.doors.ApplyScrollAnimation(M::Attach { animation: token.animation, timeline, element });
+        self.doors.ApplyScrollAnimation(M::AddKeyframeModel {
             animation: token.animation,
             model: token.model,
             group: token.group,
@@ -639,13 +626,13 @@ impl ProgrammaticScrollAnimatorSink for FrameProgrammaticScrollAnimatorSink {
         token: ProgrammaticScrollAnimationToken,
     ) {
         use scroll_animation::compositor_mutation::ScrollAnimationMutation as M;
-        self.doors.host.ApplyScrollAnimation(M::RemoveKeyframeModel {
+        self.doors.ApplyScrollAnimation(M::RemoveKeyframeModel {
             animation: token.animation,
             model: token.model,
             element: scroll_snap::ElementId::new(element.GetInternalValue()),
             drop_scroll_delta_if_interrupted: true,
         });
-        self.doors.host.ApplyScrollAnimation(M::Dispose { animation: token.animation });
+        self.doors.ApplyScrollAnimation(M::Dispose { animation: token.animation });
     }
 
     // Source: ProgrammaticScrollAnimator::TickAnimation /
@@ -852,9 +839,16 @@ impl ScrollableArea for FrameScrollableArea {
         };
         let line_step = crate::cc::input::scroll_utils::kPixelsPerLineStep as f32;
         let animation = self.owner.SnapAnimationState(&self.area);
-        let Some((handled, plan)) = self.owner.WithUserScroll(&self.area, |source| {
-            source.PlanSnapForUserScroll(kind, direction, line_step, animation)
-        }) else {
+        let mut plan = None;
+        self.owner.doors.Apply(FrameMutation::Snap {
+            area: &self.area,
+            kind,
+            direction,
+            line_step,
+            animation,
+            plan: &mut plan,
+        });
+        let Some((handled, plan)) = plan else {
             return false;
         };
         self.owner.ApplySnapPlan(&self.area, plan);
@@ -868,9 +862,16 @@ impl ScrollableArea for FrameScrollableArea {
     ) -> ScrollConsumption {
         let granularity = NativeGranularity(request.granularity);
         let animation = self.owner.UserAnimationState(&self.area);
-        let Some(plan) = self.owner.WithUserScroll(&self.area, |source| {
-            source.UserScroll(granularity, request.delta, request.source_type, animation)
-        }) else {
+        let mut plan = None;
+        self.owner.doors.Apply(FrameMutation::UserScroll {
+            area: &self.area,
+            granularity,
+            delta: request.delta,
+            source: request.source_type,
+            animation,
+            plan: &mut plan,
+        });
+        let Some(plan) = plan else {
             completion(ScrollCompletionMode::kInterruptedByScroll);
             return ScrollConsumption::new(false, false, request.delta.x(), request.delta.y());
         };
@@ -919,11 +920,13 @@ impl ScrollableArea for FrameScrollableArea {
     }
 
     fn OnScrollFinished(&self, enqueue_scrollend: bool) {
-        let Some(plan) = self
-            .owner
-            .WithUserScroll(&self.area, |source| source.OnScrollFinished(enqueue_scrollend))
-            .flatten()
-        else {
+        let mut plan = None;
+        self.owner.doors.Apply(FrameMutation::ScrollFinished {
+            area: &self.area,
+            enqueue_scrollend,
+            plan: &mut plan,
+        });
+        let Some(plan) = plan else {
             return;
         };
         self.owner.ApplyScrollFinished(&plan);

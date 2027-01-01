@@ -564,7 +564,7 @@ fn CollectCompositedAnimationPropertyUpdate(
                     && self.seen_transform_bindings.insert(internal)
                 {
                     self.bindings
-                        .push(prepaint::CompositedAnimationPropertyBinding::Transform(
+                        .extend(prepaint::CompositedAnimationPropertyBinding::Transform(
                             node_id, element_id, cursor,
                         ));
                 }
@@ -617,6 +617,7 @@ fn CollectCompositedAnimationPropertyUpdate(
                             property: prepaint::CompositedAnimationProperty::Opacity,
                             element_id,
                             reference_box: None,
+                            is_for_svg_child: false,
                         });
                 }
                 match paint_artifact::property_cell::with_access(|a| node.lifecycle.node_changed(a)) {

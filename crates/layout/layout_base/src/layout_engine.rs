@@ -126,6 +126,13 @@ pub struct HTMLImageResourceUpdate {
 // cpp: layoutng/layout_engine.h:19-31
 /// Mutations of the engine-owned input tree.
 pub enum LayoutMutation<'a> {
+    /// LayoutObject::FirstLineStyleWithoutFallback (layout_object.cc:4497-4548)
+    /// after the attachment transaction has established block and inline parents.
+    ResolveFirstLineStyles(
+        &'a mut dyn FnMut(
+            layout_style::style::computed_style::FirstLineStyleRequest<'_>,
+        ) -> Option<foundation::Persistent<StyleComputedStyle>>,
+    ),
     /// LocalFrameView::SetLayoutSizeInternal (core/frame/local_frame_view.cc:
     /// 4075-4085), reached from LocalFrameView::Resize for the local root
     /// and LayoutEmbeddedContent::UpdateGeometry -> FrameView::SetFrameRect

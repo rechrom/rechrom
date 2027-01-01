@@ -227,11 +227,20 @@ impl LocalFrame {
             return;
         };
         match output {
+            O::Fragment(mutation) => document_fragments::DocumentFragmentEngine
+                .Apply(doc.engines.document.Cell(), mutation),
+            O::DocumentState { owner, mutation } => {
+                // A callback may have navigated while keeping the same frame token.
+                if std::ptr::eq(owner, doc.engines.document.Cell()) {
+                    owner.borrow_mut().ApplyInteraction(mutation);
+                }
+            }
+            O::FrameMutation(mutation) => local.ApplyFrameMutation(&doc, mutation),
             // The frame's DOM mutation through its resource clients
             // (ImageLoader, connected-subtree discovery, render blocking).
             O::DocumentMutation(mutation) => {
                 script_runner::local_dom_window::DOMWindowFrame::ApplyDOMMutation(
-                    &**local, &mutation, None,
+                    &**local, mutation, None,
                 )
                 .unwrap_or_else(|error| std::panic::panic_any(error));
             }

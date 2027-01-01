@@ -532,7 +532,10 @@ fn SvgPaintGeometry(
         LayoutObjectClass::SvgShape | LayoutObjectClass::SvgImage | LayoutObjectClass::SvgText => {
             let transform = SvgLocalToParentTransform(object);
             (
-                (!transform.IsIdentity()).then(|| crate::svg_viewport::Matrix(transform)),
+                // NeedsTransformForSVGChild (paint_property_tree_builder.cc:
+                // 1215-1228). A curve can start at the identity matrix.
+                (!transform.IsIdentity() || object.StyleRef().HasCurrentTransformAnimation())
+                    .then(|| crate::svg_viewport::Matrix(transform)),
                 None,
                 Some(crate::svg_resources::DecoratedBoundingBox(object)),
             )
@@ -685,6 +688,34 @@ impl ISvgGeometry for SvgLayoutEngine {
     }
     fn LocalToParentTransform(&self, object: &LayoutObject) -> AffineTransform {
         SvgLocalToParentTransform(object)
+    }
+    fn HasAdditionalTransform(&self, object: &LayoutObject) -> bool {
+        match object.RuntimeClass() {
+            LayoutObjectClass::SvgGroup => {
+                let group = unsafe { &*(object as *const LayoutObject).cast::<LayoutSVGGroup>() };
+                group.HasAdditionalTransform()
+            }
+            LayoutObjectClass::SvgViewportContainer => {
+                // layout_svg_viewport_container.h:64-67.
+                let viewport = unsafe {
+                    &*(object as *const LayoutObject).cast::<LayoutSVGViewportContainer>()
+                };
+                viewport.LocalToSVGParentTransform() != viewport.LocalSVGTransform()
+            }
+            _ => false,
+        }
+    }
+    fn TransformWithoutOrigin(
+        &self,
+        object: &LayoutObject,
+        reference: gfx::RectF,
+    ) -> layout_base::internal::layout_input::TransformMatrix {
+        use layout_style::style::style_transform::ApplyTransformOrigin;
+        crate::svg_viewport::Matrix(crate::svg_viewport::ComputeTransform(
+            object,
+            reference,
+            ApplyTransformOrigin::kExcludeTransformOrigin,
+        ))
     }
     fn PaintGeometry(&self, object: &LayoutObject) -> SvgPaintGeometry {
         SvgPaintGeometry(object)

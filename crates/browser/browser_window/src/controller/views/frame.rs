@@ -2,7 +2,7 @@
 //! Round the top inset once and assign every remaining row to WebContents.
 use super::BrowserView;
 use crate::layout::BrowserLayout;
-use crate::controller::{viewport::Viewport, page_presentation::{BrowserRootFrame, BrowserRootSolidColorQuad, DeviceRect}};
+use window_compositor::{BrowserRootFrame, BrowserRootSolidColorQuad, DeviceRect, Viewport};
 
 pub(crate) struct FrameLayout {
     pub root: DeviceRect,
@@ -18,15 +18,6 @@ impl FrameLayout {
             background: view.map_or_else(BrowserRootFrame::default, |view| {
                 background(viewport, view.layout)
             }),
-        }
-    }
-}
-
-impl Default for BrowserRootFrame {
-    fn default() -> Self {
-        Self {
-            background_color: NAVIGATION_BACKGROUND,
-            solid_color_quads: Vec::new(),
         }
     }
 }

@@ -2,10 +2,91 @@
 //! interaction owns coalescing, and Page owns dispatch and lifecycle ordering.
 use super::*;
 use foundation::begin_frame::BeginFrameArgs;
-use interaction::input_events::{WidgetInput, InputEvent};
+use interaction::input_events::{
+    web::{InputEventResultState, WebMouseWheelEvent},
+    ConvertedWebInputEvent, InputEvent, OwnedInputPacket, TouchDisposition, TouchEvent,
+    TouchEventType, WebGestureEvent, WheelEvent, WidgetInput,
+};
 use std::time::Instant;
 
+/// Owned messages from the impl sequence. Unlike general PageHostInput,
+/// these carry no borrowed or thread-affine objects across the mailbox.
+pub enum CompositorMessage {
+    Clock(PageCompositorClockMapping),
+    Swap { requests: Vec<u64>, frame_token: Option<u32>, at: Instant },
+    Presented(PageFramePresentationFeedback),
+    FindScrollTargets(Vec<FindScrollTargetRequest>),
+    Wheel {
+        document_generation: u64,
+        wheel: WheelEvent,
+        event: Option<WebMouseWheelEvent>,
+        queued_at: Instant,
+        samples: usize,
+        effects: Vec<FindScrollTargetRequest>,
+    },
+    Touch { touch: TouchEvent, packet: OwnedInputPacket, ack: TouchDisposition, queued_at: Instant },
+    Gesture { document_generation: u64, dispatch_id: u64, gesture: WebGestureEvent },
+}
+
 impl Page {
+    /// WidgetInputHandlerManager checks the receiving document, then queues
+    /// the packet or retires its callback on the bound compositor runner.
+    pub(super) fn ApplyCompositorMessage(&mut self, message: CompositorMessage) -> io::Result<()> {
+        use CompositorMessage::*;
+        match message {
+            Clock(clock) => self.BindExternalCompositorPresentationClock(clock),
+            Swap { requests, frame_token, at } => match frame_token {
+                Some(token) => self.EventTimingDidSwap(requests, token, at),
+                None => self.EventTimingDidNotSwap(requests, at),
+            },
+            Presented(feedback) => self.EventTimingDidPresent(feedback),
+            FindScrollTargets(effects) => self.FindScrollTargetsOnMainThread(effects)?,
+            Wheel { document_generation, wheel, event, queued_at, samples, effects } => {
+                if document_generation != self.InputDocumentGeneration() {
+                    return self.DiscardWheelForDetachedDocument(&wheel);
+                }
+                self.FindScrollTargetsOnMainThread(effects)?;
+                let packet = event.map(|event| OwnedInputPacket::FromCanonical(ConvertedWebInputEvent::Wheel(event)));
+                self.Lifecycle().Input()?.QueueFrameInputWithPacket(
+                    InputEvent::Wheel(wheel), packet, queued_at, samples, None,
+                )?;
+            }
+            Touch { touch, packet, mut ack, queued_at } => {
+                browser_tracing::instant("input", "Touch.Document", &[("id", ack.unique_touch_event_id as f64)]);
+                if ack.document_generation != self.InputDocumentGeneration() {
+                    return Ok(());
+                }
+                if !self.HasPresentedFrame() {
+                    // A suppressed blocking touch must still retire its packet.
+                    if !touch.compositor_nonblocking {
+                        ack.consumed = true;
+                        self.state.widget.PostCompositorTask(CompositorThreadTask::TouchEventAck(ack));
+                    }
+                    return Ok(());
+                }
+                if let (Some(request), TouchEventType::kStart, [point]) =
+                    (touch.text_input_request, touch.r#type, touch.points.as_slice())
+                {
+                    if let Some(target) = self.TextInputTargetAt(point.position) {
+                        self.state.view_client.borrow_mut().DidFindTouchTextInputTarget(request, target);
+                    }
+                }
+                self.QueueCanonicalFrameInput(InputEvent::Touch(touch), packet, queued_at, 1)?;
+            }
+            Gesture { document_generation, dispatch_id, gesture } => {
+                if document_generation == self.InputDocumentGeneration() {
+                    self.QueueBrowserGesture(gesture, dispatch_id, Instant::now())?;
+                } else {
+                    self.state.widget.PostCompositorTask(CompositorThreadTask::GestureEventAck {
+                        dispatch_id,
+                        result: InputEventResultState::kNoConsumerExists,
+                    });
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The widget's MainThreadEventQueue: WidgetInputHandlerManager's
     /// `input_event_queue_` (widget_input_handler_manager.cc:307-312), owned
     /// by the EventHandlingUnit; the Page only routes its inputs through it.

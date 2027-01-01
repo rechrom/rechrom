@@ -412,6 +412,18 @@ impl PageState {
                         );
                     }
                     document.UpdateLayoutTree(&mut *layout, &doc.interaction_state.borrow());
+                    // Blink layout_object.cc:4497-4548. Style supplies the
+                    // uncached cascade to Layout synchronously, after the
+                    // in-flow children and anonymous wrappers are known.
+                    let document = document.GetDocument();
+                    layout.Apply(document, LayoutMutation::ResolveFirstLineStyles(&mut |request| {
+                        let mut trace = browser_tracing::span("style", "StyleEngine.StyleForFirstLine");
+                        doc.Style().borrow_mut().StyleForFirstLine(document, request)
+                            .unwrap_or_else(|_| {
+                                trace.set("unresolved", 1.0);
+                                None
+                            })
+                    }));
                 }
                 dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.engines.document.Handle());
                 lifecycle.AdvanceTo(LifecycleState::InPerformLayout);
@@ -442,7 +454,7 @@ impl PageState {
                         (result, images)
                     };
                     if let Some(sources) = page_images {
-                        doc.engines.document.borrow_mut().GetDocumentMut().SetPageImageSources(sources);
+                        doc.engines.document.Apply(document::DocumentInput::PageImageSources(sources));
                     }
                     updated |= result.updated;
                     laid_out |= result.laid_out;

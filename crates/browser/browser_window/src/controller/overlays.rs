@@ -2,12 +2,12 @@
 use super::{
     browser_ui::{self, SelectPopupLayout},
     page::{Command, Handle, Host, Patch},
-    page_presentation::Document,
     routing::{InputSurfaceRouting, SurfaceRoute},
     tabs::Tabs,
     viewport::{Viewport, WindowGeometry},
     views::EMBEDDED_VIEWS,
 };
+use window_compositor::Document;
 use browser::page::{ValidationMessageRect, ValidationMessageUpdate};
 use interaction::{
     embedder::popup::{PopupMenuClose, PopupMenuItemType, PopupMenuRequest},

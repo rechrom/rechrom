@@ -10,7 +10,6 @@ use super::{
 use crate::controller::{
     page::{Event as PageEvent, EventSink},
     views::{MenuKind, PanelView},
-    TOOLBAR,
 };
 use browser::native::{Element, Event};
 use std::{
@@ -52,7 +51,7 @@ impl ControlsScript {
     }
 
     fn activate(&self, action: Action) {
-        (self.events)(TOOLBAR, PageEvent::BrowserUI(action));
+        (self.events)(PageEvent::BrowserUI(action));
     }
 
     fn edit(&self, action: Edit) {
@@ -82,7 +81,7 @@ impl ControlsScript {
             window.browser_host.on_message(move |message| {
                 let ready = match message.kind.as_str() {
                     "devtools.toggle" => {
-                        events(TOOLBAR, PageEvent::BrowserUI(Action::ToggleDevTools));
+                        events(PageEvent::BrowserUI(Action::ToggleDevTools));
                         return;
                     }
                     "devtools.ready" => true,
@@ -90,7 +89,7 @@ impl ControlsScript {
                     _ => return,
                 };
                 if let Ok(request) = message.payload.parse::<u64>() {
-                    events(TOOLBAR, PageEvent::DevToolsReply { request, ready });
+                    events(PageEvent::DevToolsReply { request, ready });
                 }
             });
         }

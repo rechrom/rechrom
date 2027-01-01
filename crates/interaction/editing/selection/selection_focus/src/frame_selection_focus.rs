@@ -123,11 +123,7 @@ impl SelectionFocusEffects<FrameSelectionValue> for SelectionFocusFrame {
             focused
         };
         if !focused.is_empty() {
-            let mut owner = self.host.DocumentOwner().borrow_mut();
-            let document = owner.GetDocumentMut();
-            for (node, has_layout) in focused {
-                document.InvalidateFocusStateStyle(node, has_layout);
-            }
+            dom::FocusMutation::InvalidateStyle(&focused).Emit(&self.host.DocumentOwner());
         }
         self.host.ScheduleVisualUpdate();
     }
@@ -140,25 +136,9 @@ impl SelectionFocusEffects<FrameSelectionValue> for SelectionFocusFrame {
     /// LayoutSelection::InvalidateStyleAndPaintForSelection, then the
     /// ::selection pseudo-state of each returned node.
     fn InvalidateStyleAndPaintForSelection(&self) {
-        let nodes = self
-            .host
+        self.host
             .Binding()
-            .MutateLayout(|layout| {
-                layout
-                    .SelectionMut()
-                    .InvalidateStyleAndPaintForSelection()
-                    .selection_pseudo_elements
-            })
-            .unwrap_or_default();
-        {
-            let mut owner = self.host.DocumentOwner().borrow_mut();
-            let document = owner.GetDocumentMut();
-            for node in nodes {
-                if let Some(node) = document.FindNodeById(node) {
-                    document.InvalidateSelectionPseudo(node);
-                }
-            }
-        }
+            .Apply(interaction_hit_testing::frame::FrameMutation::InvalidateSelection);
         self.host.ScheduleVisualUpdate();
     }
     fn DocumentLifecycle(&self) -> Rc<dom::document_lifecycle::DocumentLifecycle> {

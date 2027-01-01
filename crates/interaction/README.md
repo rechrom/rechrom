@@ -117,6 +117,62 @@ keeps its original queue. Outside a Page, construct the
 engine directly with `InteractionEngine::new(components)` and call
 `SetOutput` before attachment.
 
+### Synchronous output
+
+A Page installs one `Rc<dyn IInteractionOutput>` for all attached frames.
+`InteractionMutation` is input to the engine. The receiver's
+`Apply(OutputMutation<'_>)` handles changes leaving it. Existing frames use
+the latest receiver, so an embedder can wrap the installed sink to observe
+a turn and then restore it.
+
+```rust
+use interaction::output::{IInteractionOutput, OutputMutation, PageOutputSink};
+use std::rc::Rc;
+
+struct Trace(PageOutputSink);
+
+impl IInteractionOutput for Trace {
+    fn Apply(&self, change: OutputMutation<'_>) {
+        if let OutputMutation::Frame { frame, .. } = &change {
+            eprintln!("interaction frame {frame}");
+        }
+        self.0.Apply(change);
+    }
+}
+
+let original = engine.Output().unwrap();
+engine.SetOutput(Rc::new(Trace(original.clone())));
+// Run input and nested listener turns.
+engine.SetOutput(original);
+```
+
+| Output | Receiver and ownership |
+| --- | --- |
+| Frame / DocumentMutation | LocalFrame applies a borrowed tree mutation through DOMWindow and its resource clients. |
+| Frame / DocumentState | The current Document applies focus, user-action, control and popup changes. Check the original owner before writing after navigation. |
+| Frame / StateMutation | Document applies the hover, active and focus snapshot and publishes invalidation. |
+| Frame / FrameMutation | LocalFrame applies style, layout, scrolling and paint requests. The widget owns scroll animations even during frame detach. |
+| Frame / Effect | The original frame routes navigation, selection events and widget notifications. |
+| Host | The original document's clients apply navigation, downloads, drag, clipboard writes, choosers, popup menus, visual updates and compositor gesture injection. |
+| Editing | The current frame's LayoutEditingState applies selection, composition, caret and drag caret changes. |
+| Chrome, Cursor, Validation | Page delivers these to the embedder. |
+
+`InteractionEngine::Attach` wraps the frame services before calling the
+first component. A component retains the routed interface. The original
+host stays private to the adapter. A pending link target uses the receiver
+installed when navigation resumes.
+
+Forward a mutation once before returning, or consume it to suppress the
+write. A receiver may fill a borrowed reply synchronously. Consuming
+a request without a reply leaves the caller's declined result in place.
+No second call goes to the original host. A nested dispatch can
+read the new state immediately. Drop owner and receiver-slot borrows before
+forwarding. Scroll results reach the frame after the Layout lease ends.
+Outside a Page, an unbound Document applies its own state changes locally.
+Frame queries, scheduler tasks, input acknowledgements and internal state
+such as pending popup timers stay with their respective owners.
+
+
 ```rust
 let components = browser::InteractionComponents {
     gesture_detection: None,
@@ -373,7 +429,8 @@ or editor. Editable text needs a bound selection and an installed
 `IDragEditEngine`. DragController selects the drop document and caret,
 decides whether to copy or move, and offers HTML, a link or plain text in
 Chromium order (drag_controller.cc:175–218,599–767). The same installed
-child constructs each requested fragment in the drop document. Returning
+child requests each fragment from the drop document through the frame's
+mutation sink. Returning
 `None` lets the controller try the next representation before opening the
 undo group. HTML goes through the installed sanitizer and importer. Link
 titles stay text. Plain text uses the live drop caret. The controller
@@ -1344,7 +1401,7 @@ Page
       WidgetInput (borrowed) ──► frame-aligned input queue
           │ dispatch
           ▼
-      Apply(frame, mutation, TurnScope) ──► synchronous InteractionOutput
+      Apply(frame, mutation, TurnScope) ──► IInteractionOutput::Apply(OutputMutation)
           └─ window listener ──► ApplyInTurn (nested frame callback)
 ```
 
@@ -1924,6 +1981,20 @@ step may advance layout. It then reads focus and text input state for
 scheduler and the update predicate ask this same child for the next blink.
 An absent editing engine contributes no deadline.
 
+The injected `FrameHost` lends an
+[`IFrameQueryProvider`](hit_testing/interaction_hit_testing_core/src/frame/frame_query.rs)
+through `FrameHostBinding::Query()`. The provider answers page focus, active
+document, layout presence, text overflow owner and caret queries. A host
+without these services returns `None`. Callers never fall back to a full
+frame view when a provider declines a query.
+
+FrameSelection retains a document root handle at attachment. For insertion
+and drag it updates the lifecycle before querying geometry. The [browser provider](../browser/browser/src/page/frame_view_host/queries.rs)
+checks that root against the current document before using the published
+layout. The [geometry algorithms](editing/caret/interaction_caret/src/geometry.rs)
+resolve the position from the existing text fragments. A query borrows no
+paint engine, and returns a value before the child emits its mutation.
+
 When the selection revision or caret owner changes, the parent lends the
 current fragment cursor to [selection paint](editing/caret/selection_paint/src/lib.rs).
 It releases the view before invalidating the returned objects. A direct
@@ -2100,15 +2171,18 @@ lending its view. Plain text uses the shared range computation directly.
 [Clipboard tests](../browser/browser/src/page/layout_output_tests/interaction_components/clipboard_commands.rs)
 install one writer that delegates node output to the default engine and
 supplies its own range output. They check the value and UTF-16 end offset
-received by the clipboard host. XMLSerializer and the async Clipboard
-topic have no frame editing transaction and use the native algorithms
-through `interaction_editing`.
+received by the clipboard host. XMLSerializer uses the native writer directly.
 
 The [markup_import](editing/markup_import/src/lib.rs) child supplies
 `IMarkupImportEngine` to four editing paths. The [contract](editing/interaction_editing_core/src/core/editing/serializers/markup_import.rs)
-borrows the target document and UTF-16 source for a synchronous call. The
-dispatcher checks the returned fragment's owner and document identity.
-Only the default implementation depends on `html_parser` in the editing tree.
+lends the importer the UTF-16 input and source policy. The default importer
+requests a fragment through the frame's synchronous `InteractionOutput::Fragment`.
+The request carries the original document identity, borrowed inputs and a reply
+slot. The [document receiver](../browser/document/document_fragments/src/lib.rs)
+checks the active document before allocation. The reply contains only a
+`dom::Node` handle with its arena identity. The dispatcher resolves the handle
+against the live document and verifies the node type before insertion. A sink can decline by dropping
+the request. The Interaction crates have no dependency on `html_parser`.
 
 | Caller | Default import policy | When the importer returns `Ok(None)` |
 | --- | --- | --- |
@@ -2117,42 +2191,30 @@ Only the default implementation depends on `html_parser` in the editing tree.
 | Drop | Sanitize HTML with the drag's base URL | Continue with the URL or text |
 | Move a serialized paragraph | Sanitize the serialized range | Abort before deleting a nonempty source |
 
-The [staging loop](editing/markup_import/src/staging.rs) borrows the initial
-slice and owns the result of each serialization. The caller keeps selection,
-insertion and undo. The separate [async Clipboard topic](interaction/src/clipboard.rs)
-uses the default parser functions directly, independent of a frame editor.
+The [staging loop](../browser/document/document_fragments/src/staging.rs)
+borrows the initial slice and owns the result of each serialization. The caller
+keeps selection, insertion and undo. Plain text, images, horizontal rules and
+dropped links use the same output with typed sources, without HTML parsing.
+The async Clipboard reader and writer use the frame's `SystemClipboardHost`
+outside an editing transaction.
 
-An embedder can supply a parser-free policy for InsertHTML with
-`Box::new(TextOnly)` in the `MarkupImportEngine` slot above. This example
-treats the entire command value as literal text. It declines other sources
-so their callers can choose the fallback described above.
+For example, install `Box::new(InsertOnly)` in the importer slot to retain
+InsertHTML while declining clipboard, drop and paragraph imports. The caller
+chooses the next representation according to the table above.
 
 ```rust
-use interaction::embedder::{
-    components::{IMarkupImportEngine, MarkupImportContext, MarkupImportResult, MarkupSource},
-    editing::{FragmentError, RetainedFragment},
+use interaction::embedder::components::{
+    IMarkupImportEngine, MarkupImportContext, MarkupImportResult, MarkupSource,
 };
 
-pub struct TextOnly;
+pub struct InsertOnly;
 
-impl IMarkupImportEngine for TextOnly {
+impl IMarkupImportEngine for InsertOnly {
     fn Import(&self, ctx: &MarkupImportContext<'_>) -> MarkupImportResult {
-        if !matches!(ctx.source, MarkupSource::InsertHTML) || ctx.markup.is_empty() {
-            return Ok(None);
+        match ctx.source {
+            MarkupSource::InsertHTML => ctx.RequestFragment(),
+            _ => Ok(None),
         }
-        let mut owner = ctx.document.borrow_mut();
-        let doc = owner.GetDocumentMut();
-        if !doc.IsActive() {
-            return Err(FragmentError::DocumentChanged);
-        }
-        let root = doc.CreateDocumentFragment();
-        let text = doc.CreateTextUTF16(ctx.markup);
-        doc.AppendChild(root, text);
-        Ok(Some(RetainedFragment {
-            root: doc.Node(root).Id(),
-            document: ctx.document.clone(),
-            identity: doc.RootHandle().Identity(),
-        }))
     }
 }
 ```
@@ -2663,8 +2725,9 @@ exercise a replacement, cancellation, formatting and undo.
 The [fragment child](editing/commands/fragment_commands/src/lib.rs) receives
 the converted command value after the parent's event and document checks.
 HTML goes through the installed `IMarkupImportEngine`. Images and horizontal
-rules are constructed directly with an attribute. The frame inserts the resulting
-fragment through ReplaceSelection. The DOM command returns the apply
+rules use typed requests so that attribute values never pass through the parser.
+The document returns a `dom::Node` handle. The frame resolves it in the
+current arena and inserts the fragment through ReplaceSelection. The DOM command returns the apply
 result (insert_commands.cc:65–74). A replacement aborted by the child
 returns false before the frame publishes input or registers an undo step.
 A successful replacement may have no text payload. The

@@ -4,7 +4,7 @@
 //! view's ProgrammaticScrollAnimators are Interaction's (its ScrollingUnit,
 //! scrollable_area.cc:283-330 ProgrammaticScrollHelper); a request goes to
 //! the frame's animators and their offsets come back through
-//! `FrameHost::SetScrollOffset`.
+//! `FrameMutation::ScrollOffset`.
 use super::*;
 impl local_frame::LocalFrame {
     /// A frame's programmatic scroll, dropped once `runtime` is no longer

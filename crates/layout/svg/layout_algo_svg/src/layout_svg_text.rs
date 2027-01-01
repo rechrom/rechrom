@@ -161,6 +161,18 @@ impl LayoutSVGText {
             std::ptr::null(),
             std::ptr::null(),
         );
+        // layout_svg_text.cc:165-180,276. SVG text shares a single
+        // transform even when the non-scaling stroke belongs to a tspan.
+        let this = (self as *const Self).cast::<LayoutObject>();
+        let non_scaling = style_values::EVectorEffect::kNonScalingStroke;
+        let mut affects = self.StyleRef().VectorEffect() == non_scaling;
+        let mut child = self.FirstChild();
+        while !affects && !child.is_null() {
+            let descendant = unsafe { &*child };
+            affects = descendant.IsSVGInline() && descendant.StyleRef().VectorEffect() == non_scaling;
+            child = descendant.NextInPreOrder(this);
+        }
+        self.SetTransformAffectsVectorEffect(affects);
         SVGLayoutResult::new(true, true)
     }
 }

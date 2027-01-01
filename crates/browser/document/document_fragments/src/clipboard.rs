@@ -6,8 +6,9 @@
 //! string (text/html, or image/svg+xml) whose URL is the context Document's,
 //! then CreateMarkup(doc, kIncludeNode, ResolveUrls::kAll) serializes it with
 //! every URL attribute resolved. The DOMParser Document runs no script.
-use interaction_editing_core::core::editing::serializers::markup_export::{
-    IMarkupExportEngine, MarkupNodeContext, ResolveUrls,
+use interaction::embedder::{
+    components::{IMarkupExportEngine, MarkupNodeContext},
+    editing::ResolveUrls,
 };
 
 /// `svg`: image/svg+xml (an SVG XMLDocument), else text/html (an

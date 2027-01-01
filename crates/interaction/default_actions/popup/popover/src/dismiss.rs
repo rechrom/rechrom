@@ -133,7 +133,7 @@ impl PopoverInput<'_> {
     }
     fn SetPopoverPointerdownTarget(&self, target: Option<u64>) {
         self.frame
-            .Write(|d| d.PopupLifecycleStateMut().popover_pointerdown_target = target);
+            .UpdateState(|popup| popup.popover_pointerdown_target = target);
     }
     pub(super) fn HideAllPopoversUntil(
         &self,

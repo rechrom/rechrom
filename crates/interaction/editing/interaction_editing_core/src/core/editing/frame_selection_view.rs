@@ -38,6 +38,9 @@ use layout::values::{DOMSelection, SelectionState};
 /// This binding lives on the selection host. Whether a LayoutView exists
 /// is a property of each live read, independent of the installed traversal.
 pub struct FrameSelectionView {
+    /// A frame can outlive its Document. Keep only the arena-qualified root
+    /// from BindDocument, never a borrowed view or layout result.
+    pub document_root: dom::Node,
     pub host: FrameHostBinding,
     pub modifier: Rc<dyn super::selection_modifier::ISelectionModifierEngine>,
     pub traversal: Option<Rc<HitTestEngines>>,
@@ -52,9 +55,7 @@ impl FrameSelectionView {
     }
 
     pub fn HasLayoutView(&self) -> bool {
-        self.host
-            .ReadView(|view| view.view.has_view && view.LayoutOutput().is_some())
-            .unwrap_or(false)
+        self.host.Query().is_some_and(|query| query.HasLayoutView(self.host.frame))
     }
 
     pub fn ConvertFromRootFrame(&self, p: (f64, f64)) -> Option<(f64, f64)> {
@@ -89,12 +90,9 @@ impl FrameSelectionView {
 
     /// LocalFrame::GetDocument() is attached and active
     /// (FrameSelection::IsAvailable).
-    pub fn HasFrame(&self, document: &InteractionDocument) -> bool {
-        self.host
-            .ReadView(|view| {
-                Rc::ptr_eq(view.document, document) && view.dom.GetDocument().IsActive()
-            })
-            .unwrap_or(false)
+    pub fn HasFrame(&self) -> bool {
+        self.host.Query().and_then(|query| query.ActiveDocument(self.host.frame))
+            == Some(self.document_root)
     }
 
     /// LocalFrameView::ViewportToFrame for the WebLocalFrame entry points:
@@ -268,26 +266,19 @@ impl FrameSelectionView {
 
     /// Node::GetLayoutObject() is not null.
     pub fn HasLayoutObject(&self, node: u64) -> bool {
-        self.host
-            .ReadView(|view| {
-                view.layout
-                    .EventRegistry()
-                    .EventRegistryLayout(Some(node))
-                    .is_some()
-            })
-            .unwrap_or(false)
+        self.host.Query().is_some_and(|query| query.HasLayoutObject(self.host.frame, node))
     }
 
     /// SelectionEditor's text-overflow containing block of `node`
     /// (LayoutObject::ContainingBlockForTextOverflow) after the layout
     /// update.
     pub fn ContainingBlockForTextOverflow(&self, node: u64) -> Option<SelectionTextOverflowOwner> {
-        self.ReadAfterLayout(|view| {
-            view.layout
-                .Selection()
-                .SelectionTextOverflowOwnerIdentity(node)
-                .map(SelectionTextOverflowOwner)
-        })
+        let provider = self.host.Query()?;
+        let _ = self.host.UpdateLifecycle(LifecycleTarget::StyleAndLayout);
+        if provider.ActiveDocument(self.host.frame) != Some(self.document_root) {
+            return None;
+        }
+        provider.TextOverflowOwner(self.host.frame, node).map(SelectionTextOverflowOwner)
     }
 
     /// FrameSelection::AbsoluteCaretBounds / ComputeRectToScroll's caret

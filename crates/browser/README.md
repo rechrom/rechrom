@@ -50,11 +50,11 @@ BrowserApp::new(session, renderer)
 └─ open_window(target)
    └─ BrowserWindow::new(context, renderer, options, target)
       └─ Connection::new
+         ├─ Inbox::new                        one queue for commands and Page events
          ├─ frame_source.bind                 queue pulses behind input
-         ├─ FrameRoutes::connect              compositor phase
-         ├─ window_runtime::spawn             display phase
-         │  └─ Display::New                   shared Viz, renderer and frame sink
-         ├─ Inbox::connect                    commands and Page events
+         ├─ WindowCompositor::new
+         │  ├─ compositor phase               visible PageFrameSinks
+         │  └─ display phase                  DisplayScheduler → Display::New
          ├─ Tabs::new
          ├─ page::Host                        shared by this window's Pages
          ├─ BrowserRoot::new                  optional toolbar Page
@@ -62,28 +62,32 @@ BrowserApp::new(session, renderer)
             └─ controller.run(address, inbox)
 ```
 
-The [connection](browser_window/src/controller/assembly.rs) binds the
-[ordered clock](browser_window/src/controller/begin_frame_source.rs)
-before starting the window. A pulse enters the command queue behind
-earlier input. The [inbox](browser_window/src/controller/protocol.rs)
-merges adjacent resize samples and preserves the first intervening
-message for the next turn. When the controller dispatches the pulse,
-the compositor phase posts to visible Pages before the display phase
-checks for outstanding damage.
+The [connection](browser_window/src/controller/assembly.rs) creates one
+[inbox](browser_window/src/controller/protocol.rs) for the window. Native
+input, DevTools commands, [frame pulses](window_compositor/src/source.rs)
+and Page events post directly to it. The browser host thread consumes the
+queue. On Web each Rust thread requires a host Worker, so a forwarding
+thread would cost a Worker per window.
+
+The inbox merges adjacent resize samples and preserves the first intervening
+message for the next turn. A pulse follows previously queued input. When
+the controller dispatches it, the compositor phase posts to visible Pages
+before the display phase checks for outstanding damage.
 
 The toolbar, tabs, overlays and mounted views all use the same
 [Page host](browser_window/src/controller/page.rs). It connects each
-new Page to the selected renderer, frame routes and
+new Page to the selected renderer, window compositor and
 [document services](browser_window/src/controller/document.rs).
 
 ```text
-pages.create(params)
-├─ renderer.queues(document.0)
-├─ routes.attach                      starts hidden until placement
-├─ widget::run
-│  └─ Widget::new                      PageCompositor with the chosen impl
-└─ document::run
-   └─ Page::new(PageConfig)            PageRendering with live children
+page::Host::create(params, origin)
+└─ BrowserRenderer::start_page
+   ├─ connect(main, compositor)        one shared page::Endpoint
+   │  └─ WindowCompositor::attach      PageFrameSink starts hidden until placement
+   ├─ widget::run
+   │  └─ Widget::new                   PageCompositor with the chosen impl
+   └─ document::run
+      └─ Page::new(PageConfig)         PageRendering with live children
 ```
 
 All Pages follow the same main thread policy, frame input queue and
@@ -92,8 +96,18 @@ for every Page. The embedder supplies the viewport and background for
 each slot. A native script is registered on a specific document through
 `PageHostInput::RegisterNativeScript`, independently of the VM.
 
-The [widget](browser_window/src/controller/widget.rs) sends input results,
-frame acknowledgements and presentation feedback through its own client.
+The window handle, document and widget share one `Arc<page::Endpoint>`.
+The renderer supplies both task runners when it connects the Page. The
+event sink binds the document generation at creation, so late events from
+an old Page keep their original identity. Dropping the handle interrupts
+that Page's script and queues document shutdown. The renderer lets the last
+document turn finish before stopping the compositor queue.
+
+The [widget](browser_window/src/controller/widget.rs) posts owned
+[compositor messages](browser/src/page/begin_frame.rs) to the document
+sequence. `Page::Apply(PageHostInput::Compositor(message))` handles input
+generation checks, scroll hit tests and presentation timing. The Page
+returns acknowledgements through its bound compositor task runner.
 The [Page compositor](browser/src/presenter.rs) drives the impl engine,
 acknowledges submitted frames and holds new frames until their commit
 metadata arrives.
@@ -128,11 +142,15 @@ Application
    └─ Connection                        commands and window shutdown
       └─ Controller                     window policy, input, placement
          ├─ page::Host                        shared connection for new Pages
+         │  ├─ BrowserRenderer                shared by the application
+         │  └─ WindowCompositor               owned by this window
+         │     ├─ PageFrameSink               one per document
+         │     └─ Display                     Viz, slim layer tree and output device
          ├─ Tabs → Tab                        selection, address bar, favicon
          │  └─ WebContents<Handle, Metadata>  stable across Page replacements
          │     ├─ NavigationController and session storage namespace
          │     ├─ primary Page handle         optional before the first commit
-         │     └─ pending Page handle         optional during navigation
+         │     └─ pending navigation          request followed by provisional Page
          ├─ BrowserRoot (when enabled)        BrowserView and the HTML toolbar Page
          │  ├─ BrowserView → #panel           menus, site information and tab picker
          │  ├─ InputRegions                   hit testing against published layout
@@ -142,8 +160,7 @@ Application
          │  └─ ValidationOverlay              non-interactive alert
          ├─ Mounts                            registered Pages and slot bindings
          ├─ InputSurfaceRouting               input sequences and cursor ownership
-         ├─ touch_selection::Capture          selection handle drag ownership
-         └─ frame channel → window_runtime    presentation for this output target
+         └─ touch_selection::Capture          selection handle drag ownership
 ```
 
 [`BrowserContext`](browser/src/browser_context.rs) supplies profile-scoped
@@ -152,12 +169,15 @@ The context samples platform pressure when the pool is due for maintenance.
 A [Tab](browser_window/src/controller/tab.rs) owns its
 [`WebContents`](web_contents/src/lib.rs), which can also be embedded
 without a tab strip. Each WebContents keeps the outgoing Page's state-save
-token, the request waiting for a viewport, and the status of both the primary
-and pending Pages. The toolbar and menus ask the selected Tab which
-history directions are available. The Tab sends in-place traversals to
-its primary Page and asks the window for a new producer only for a load.
-The window supplies placement, updates the address bar and owns the
-system Back fallback when the tab has no earlier entry.
+token and the status of both the primary and pending Pages. It reserves each
+new request with its visible address. After publishing that address, the
+window supplies the content geometry as soon as layout is available. The Tab
+takes the request once and creates the provisional Page through `page::Host`.
+Cancelling or replacing a reservation also drops any request waiting for layout.
+
+The toolbar and menus ask the selected Tab which history directions are
+available. The Tab sends in-place traversals to its primary Page. The window
+owns the system Back fallback when the tab has no earlier entry.
 The [tab strip](browser_window/src/controller/tabs.rs) reserves auxiliary navigation targets by request ID and
 source document. Closing either tab or replacing the source document
 retires the reservation. A delayed continuation cannot open a second tab.
@@ -277,7 +297,7 @@ WindowCompositor → slim root frame referencing Surfaces ───────�
 ```
 
 `BeginFrame` is a scheduling signal. A `CompositorFrame` is one submitted
-rendering result. The [presentation module's `Document`](browser_window/src/controller/page_presentation.rs)
+rendering result. The [presentation module's `Document`](window_compositor/src/scene.rs)
 is a routing key, typically (tab ID, navigation generation). Many frames
 can use the same key.
 
@@ -293,7 +313,8 @@ starts a thread and creates a mailbox for the Page. Pages can share a
 thread, use dedicated threads or run on a fixed pool. Each Page keeps
 its own event loop even when several Pages share a thread.
 
-On the selected thread, [`TaskQueue::register_document`](browser_renderer/src/document.rs)
+[`BrowserRenderer::start_page`](browser_renderer/src/lib.rs) registers the compositor
+first. On the selected document thread it
 creates an [`EventLoopEngine`](event_loop/src/lib.rs) and injects it into
 `DocumentSequence`. Binding the Page moves the loop into the registered
 callback along with the Page, its deadline query and its command handler.
@@ -340,10 +361,20 @@ connects DevTools to the optional [performance](../base/tracing/src/performance.
 and [smoothness](../base/tracing/src/smoothness.rs) reports in `browser_tracing`.
 Both reports operate on a recorded snapshot independently of the window.
 
-[`window_runtime`](browser_window/src/controller/window_runtime.rs) schedules presentation.
-Its [Display](browser_window/src/controller/display.rs) owns the window's
-[`WindowCompositor`](browser_window/src/controller/window_compositor.rs) and VizEngine.
-The window can reuse its root frame when only a child Surface changes.
+[`WindowCompositor`](window_compositor/src/lib.rs) accepts the window's Scene,
+visibility changes, redraws and copy requests. Each Page receives a
+`PageFrameSink` bound to its document. The sink records expected damage
+before delivering a BeginFrame and returns frames and acknowledgements
+to the [scheduler](window_compositor/src/scheduler.rs). Detaching a sink
+stops delivery to that Page.
+
+[Display](window_compositor/src/display.rs) owns Viz, the
+[slim layer tree](window_compositor/src/layers.rs) and the output device.
+It can reuse the root frame when only a child Surface changes.
+Both display thread policies run the same code. Dropping the window
+compositor stops the scheduler even if a Page is still unwinding.
+Display releases its thumbnails and root and resolves outstanding copy
+requests on its owner thread.
 
 ## Embedding an independent Page
 
@@ -1753,7 +1784,11 @@ clients omit both the typeface engine and Style metrics.
 The matcher borrows two faces. The cache keeps family order and coverage
 checks. The shaper borrows a `FontRun` with the full UTF-16 context, active
 range, source, size, axes and optional strike. Its glyph clusters use
-offsets into that full text. The raster service borrows the selected face
+offsets into that full text. Caret and form control measurements call
+`IFontShapingEngine::TextWidth` on the resolved font's shaper. The default
+implementation segments the text and calls the selected run shaper for
+each face. A host can override the whole measurement.
+The raster service borrows the selected face
 to create a strike backend. The loader moves downloaded or script-supplied
 bytes into the decoder and validates the returned SFNT before admission.
 

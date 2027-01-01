@@ -87,6 +87,10 @@ pub mod editing {
         ISelectionFrameClient, EditingMarkupHost, FrameSelectionHost,
         FrameSelectionSettings, FrameSelectionValue, SelectionTextOverflowOwner,
     };
+    pub use interaction_editing::core::editing::{
+        editing_utilities::StringWithRebalancedWhitespace, editor::DefaultParagraphElementTag,
+        serializers::serialization::TextFragmentContext,
+    };
     pub use interaction_editing::core::editing::serializers::markup_export::ResolveUrls;
     pub use interaction_editing::core::editing::serializers::markup_sanitization::{
         MarkupSanitizationHost, MarkupSanitizationLifecycle,
@@ -143,8 +147,9 @@ pub mod events {
 /// frame_scheduler.h).
 pub mod frame {
     pub use crate::frame_host::{
+        CaretQuery, IFrameQueryProvider,
         AssertNoFrameViewOpen, ChromeClient, DragImageRequest, DragImageResult,
-        EditingStyleAnswer, EditingStyleQuery, FrameClients, FrameHost, FrameHostBinding,
+        EditingStyleAnswer, EditingStyleQuery, FrameClients, FrameHost, FrameHostBinding, FrameMutation, ScrollIntoView, ScrollQuery,
         FrameRef, FrameScheduler, FrameTask, FrameTaskHandle, FrameTaskType,
         FrameTreeChildFrames, FrameView, FrameViewError, FrameViewLifecycle,
         FrameViewProof, FrameViewScope, FrameViewState, InteractionFrameId, IsFrameViewOpen,

@@ -74,15 +74,20 @@ pub enum InteractionEffect {
     },
 }
 
-#[derive(Clone)]
-pub enum InteractionOutput {
-    DocumentMutation(DOMMutation),
+pub enum InteractionOutput<'a> {
+    Fragment(interaction_editing::FragmentMutation<'a>),
+    DocumentMutation(&'a DOMMutation),
+    DocumentState {
+        owner: &'a std::cell::RefCell<dom::DOM>,
+        mutation: dom::DocumentInteractionMutation<'a>,
+    },
+    FrameMutation(interaction_hit_testing::frame::FrameMutation<'a>),
     StateMutation(InteractionStateMutation),
     Effect(InteractionEffect),
 }
 
 /// Invocation is synchronous: DOM effects must finish before listener reentry.
-pub type InteractionOutputEmitter = Rc<dyn Fn(InteractionOutput)>;
+pub type InteractionOutputEmitter = Rc<dyn for<'a> Fn(InteractionOutput<'a>)>;
 
 /// A retained owner, never a copied tree or a node address held across
 /// callbacks; the live-node helpers belong to the DefaultActionsUnit.

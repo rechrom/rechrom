@@ -1,13 +1,12 @@
 //! The tab strip owns selection, ordering and auxiliary browsing contexts.
 use super::{
     page::Handle,
-    page_presentation::Document,
     tab::{PageCommit, Tab},
 };
+use window_compositor::Document;
 use base_containers::FlatMap;
 use browser::page::{NavigationHostMetadata, NavigationTarget};
 use foundation::StableSort;
-use loader::network::URLRequest;
 
 /// The host reserves an actual browsing context before the source anchor
 /// continuation resumes. A later navigation consumes this exact target;
@@ -192,10 +191,11 @@ impl<P> Tabs<P> {
 }
 
 impl Tabs<Handle> {
-    pub fn take_pending_requests(&mut self) -> Vec<(Document, URLRequest)> {
-        std::iter::once(&mut self.active)
-            .chain(&mut self.background)
-            .filter_map(Tab::take_pending_request)
+    pub fn waiting_for_layout(&self) -> Vec<u64> {
+        std::iter::once(&self.active)
+            .chain(&self.background)
+            .filter(|tab| tab.waiting_for_layout())
+            .map(|tab| tab.id)
             .collect()
     }
 

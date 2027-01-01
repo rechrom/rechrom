@@ -32,10 +32,13 @@ pub(super) enum PseudoStyleKind {
     /// (StyleRecalcContext::has_scroller_ancestor_with_scroll_marker_group_
     /// property).
     ScrollMarker,
+    // LayoutObject::FirstLineStyleWithoutFallback (layout_object.cc:4475-4508)
+    // consumes a cached style without creating a PseudoElement.
+    FirstLine,
 }
 
 impl PseudoStyleKind {
-    pub(super) const DIRECT: [Self; 9] = [
+    pub(super) const DIRECT: [Self; 10] = [
         Self::Before,
         Self::After,
         Self::FirstLetter,
@@ -45,8 +48,9 @@ impl PseudoStyleKind {
         Self::ScrollMarkerGroupBefore,
         Self::ScrollMarkerGroupAfter,
         Self::ScrollMarker,
+        Self::FirstLine,
     ];
-    pub(super) const MATCH_TARGETS: [Self; 11] = [
+    pub(super) const MATCH_TARGETS: [Self; 12] = [
         Self::Before,
         Self::After,
         Self::FirstLetter,
@@ -58,6 +62,7 @@ impl PseudoStyleKind {
         Self::ScrollMarkerGroupBefore,
         Self::ScrollMarkerGroupAfter,
         Self::ScrollMarker,
+        Self::FirstLine,
     ];
     /// The PseudoElement's own PseudoId (PseudoElement::GetPseudoId): the
     /// DOM owner's identity and CanGeneratePseudoElement's argument.
@@ -65,6 +70,7 @@ impl PseudoStyleKind {
         match self {
             Self::Before => PseudoId::kPseudoIdBefore,
             Self::After => PseudoId::kPseudoIdAfter,
+            Self::FirstLine => PseudoId::kPseudoIdFirstLine,
             Self::FirstLetter => PseudoId::kPseudoIdFirstLetter,
             Self::Placeholder => PseudoId::kPseudoIdPlaceholder,
             Self::Marker => PseudoId::kPseudoIdMarker,
@@ -578,7 +584,8 @@ impl DocumentStyleEngine {
                 // 826-870): a ::scroll-marker needs a box only when its
                 // content is not normal; a ::scroll-marker-group whenever it
                 // is displayed.
-                let needs_layout_object = !(computed_style.Display() == EDisplay::kNone
+                let needs_layout_object = !(kind == PseudoStyleKind::FirstLine
+                    || computed_style.Display() == EDisplay::kNone
                     || (kind == PseudoStyleKind::ScrollMarker
                         && computed_style.ContentBehavesAsNormal())
                     || (matches!(kind, PseudoStyleKind::Before | PseudoStyleKind::After)

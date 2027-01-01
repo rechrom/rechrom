@@ -3,15 +3,7 @@ use interaction::input_events::Offset;
 use platform::display::{DisplayProperties, SafeAreaInsets};
 use std::time::Instant;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Viewport {
-    /// Reserved logical height in the root viewport. Child surfaces have no inset.
-    pub toolbar_height: u32,
-    pub toolbar_at_bottom: bool,
-    pub width: u32,
-    pub height: u32,
-    pub scale: f64,
-}
+pub(crate) use window_compositor::Viewport;
 
 /// Insets in the receiving Page's coordinates. The widget's layout and
 /// visible viewports use device pixels. CSS env() values use logical pixels.
@@ -61,115 +53,6 @@ impl ResizeRequest {
         browser_tracing::instant_id(self.queued_at)
     }
 }
-impl Viewport {
-    /// A Page widget has no browser toolbar of its own.
-    pub(crate) fn widget(self) -> Self {
-        Self {
-            toolbar_height: 0,
-            toolbar_at_bottom: false,
-            ..self
-        }
-    }
-
-    /// Overlay widgets cover the page, including the area under floating controls.
-    pub(super) fn overlay(self) -> Self {
-        Self {
-            height: self.page_pixels(),
-            ..self.widget()
-        }
-    }
-
-    pub(super) fn overlay_origin(self) -> Offset {
-        Offset {
-            x: 0.,
-            y: self.content_top_dip(),
-        }
-    }
-
-    pub fn virtual_display(self) -> DisplayProperties {
-        let rect = platform::display::ScreenRect::new(
-            0,
-            0,
-            self.logical_width().round() as i32,
-            (f64::from(self.height) / self.scale).round() as i32,
-        );
-        DisplayProperties {
-            screen: platform::display::ScreenInfo::new(rect, self.scale),
-            safe_area: None,
-        }
-    }
-
-    /// CLI and DevTools sizes describe the content in CSS pixels. Round the
-    /// two surfaces separately so the content gets the exact requested size.
-    pub fn for_content(width: u32, height: u32, scale: f64, toolbar_height: u32) -> Self {
-        let mut root = Self {
-            width: (f64::from(width) * scale).round() as u32,
-            height: (f64::from(height) * scale).round() as u32,
-            scale,
-            toolbar_height,
-            toolbar_at_bottom: false,
-        };
-        root.height = root.height.saturating_add(root.toolbar_pixels());
-        root
-    }
-    pub fn toolbar_dip(self) -> f64 {
-        f64::from(self.toolbar_height)
-    }
-    pub fn toolbar_pixels(self) -> u32 {
-        (self.toolbar_dip() * self.scale).round() as u32
-    }
-    pub fn content_top(self) -> u32 {
-        if self.toolbar_at_bottom {
-            0
-        } else {
-            self.toolbar_pixels()
-        }
-    }
-    pub fn content_top_dip(self) -> f64 {
-        if self.toolbar_at_bottom {
-            0.0
-        } else {
-            self.toolbar_dip()
-        }
-    }
-    pub fn toolbar_top(self) -> u32 {
-        if self.toolbar_at_bottom {
-            self.content_pixels()
-        } else {
-            0
-        }
-    }
-    pub fn logical_width(self) -> f64 {
-        f64::from(self.width) / self.scale
-    }
-    pub fn content_pixels(self) -> u32 {
-        self.height.saturating_sub(self.toolbar_pixels()).max(1)
-    }
-    /// Bottom controls float over the document. Its frame extends under
-    /// the controls while the visible viewport stops above them.
-    pub fn page_pixels(self) -> u32 {
-        if self.toolbar_at_bottom {
-            self.height
-        } else {
-            self.content_pixels()
-        }
-    }
-    pub fn content_height(self) -> f64 {
-        f64::from(self.content_pixels()) / self.scale
-    }
-    pub(super) fn changes_visual_properties(self, current: Self) -> bool {
-        self.valid() && self != current
-    }
-
-    pub fn valid(self) -> bool {
-        self.width > 0
-            && self.height > self.toolbar_pixels()
-            && self.scale.is_finite()
-            && self.scale > 0.0
-            && u64::from(self.width) * u64::from(self.height) <= 64 * 1024 * 1024
-    }
-}
-
 /// The safe area and toolbar padding are logical units. The keyboard
 /// occlusion and the resulting dock position are in device pixels.
 pub(super) struct WindowGeometry {

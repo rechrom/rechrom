@@ -19,7 +19,7 @@ use interaction_editing_core::core::editing::{
     editing_position_context::resident_editing_positions::{
         QueryCaretPosition, QueryPositionForPoint,
     },
-    editing_position_context::CommitLayoutSelectionForFocus,
+    editing_position_context::WithLayoutSelection,
     frame_selection::RevealExtentOption,
     frame_selection_positions::SelectionPositionsError,
 };
@@ -171,12 +171,18 @@ impl ISelectionGeometryEngine for SelectionGeometryEngine {
             return None;
         }
         let selection = frame.Current();
-        binding.MutateLayout(|layout| {
-            {
-                let owner = frame.DocumentOwner().borrow();
-                CommitLayoutSelectionForFocus(owner.GetDocument(), layout, selection, false);
-            }
+        let owner = frame.DocumentOwner().borrow();
+        WithLayoutSelection(owner.GetDocument(), selection, |range| {
+            binding.ApplyLayout(layout::mutation::LayoutMutation::Selection(
+                layout::queries::selection::SelectionMutation::CommitLayoutSelection {
+                    range,
+                    hidden: false,
+                },
+            ));
+        });
+        drop(owner);
+        binding.host.ReadLayout(binding.frame, |_, layout| {
             layout.Query().AbsoluteLayoutSelectionBounds()
-        })
+        }).ok()
     }
 }

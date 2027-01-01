@@ -13,7 +13,7 @@ use interaction_editing_core::core::editing::{
     frame_editing::ReplaceSelectionWithFragment,
     local_frame_selection::PageFrameSelection,
     drag_caret::DragCaret,
-    serializers::{markup_import::MarkupSource, selection_markup::CreateFragmentFromText},
+    serializers::markup_import::{FragmentSource, MarkupSource},
 };
 use interaction_event_dispatch::core::{
     clipboard::data_transfer::DataTransfer, events::input_event::InputType,
@@ -101,43 +101,17 @@ impl IDragEditEngine for DragEditEngine {
                     )
                     .map_err(|_| "DragData HTML sanitization")
             }
-            DropContent::Link { url, label } => {
-                let document = ctx.Document();
-                let mut owner = document.borrow_mut();
-                let d = owner.GetDocumentMut();
-                let identity = d.RootHandle().Identity();
-                let root = d.CreateDocumentFragment();
-                let anchor = d.CreateElement(
-                    dom::DOMNamespace::kHTML,
-                    "a".into(),
-                    vec![dom::persistent_document::DOMAttribute {
-                        local_name: "href".into(),
-                        value: url,
-                        ..Default::default()
-                    }],
-                );
-                let text = d.CreateTextUTF16(label);
-                d.AppendChild(anchor, text);
-                d.AppendChild(root, anchor);
-                Ok(Some(DragFragment {
-                    root: d.Node(root).Id(),
-                    document: document.clone(),
-                    identity,
-                }))
-            }
+            DropContent::Link { url, label } => ctx.frame
+                .CreateFragment(ctx.Document(), FragmentSource::Link { url, label })
+                .map_err(|_| "DragData link fragment"),
             DropContent::Text { text, caret } => {
                 let selection = caret.Selection().ok_or("DragCaret disconnected selection")?;
                 let context = ctx.frame
                     .TextFragmentContext(selection)
                     .ok_or("DragData text fragment context")?;
-                CreateFragmentFromText(
-                    ctx.Document(),
-                    &ctx.frame.EditorCommandMutationEmitter(),
-                    &context,
-                    text,
-                )
-                .map(Some)
-                .map_err(|_| "DragData text fragment")
+                ctx.frame
+                    .CreateFragment(ctx.Document(), FragmentSource::Text { context: &context, text })
+                    .map_err(|_| "DragData text fragment")
             }
         }
     }

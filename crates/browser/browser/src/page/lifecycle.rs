@@ -960,7 +960,7 @@ impl PageState {
     /// LayoutSelection::Commit of `doc`'s pending selection
     /// (LocalFrameView::RunPrePaintLifecyclePhase).
     fn CommitFrameLayoutSelection(&self, doc: &FrameDocument) {
-        if !doc.editing.selections.layout_selection.borrow().HasPendingSelection() {
+        if !doc.editing.selections.LayoutSelection().HasPendingSelection() {
             return;
         }
         let owner = doc.engines.document.borrow();

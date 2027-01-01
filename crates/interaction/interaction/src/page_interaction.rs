@@ -408,8 +408,6 @@ impl<'listener> Interaction<'listener> {
             }
 
             InteractionBinding::GestureSettings(settings) => self.SetGestureSettings(settings),
-            InteractionBinding::FrameHost(host) => self.SetFrameHost(host),
-            InteractionBinding::FrameClients(clients) => self.SetFrameClients(clients),
         }
         true
     }

@@ -1,11 +1,11 @@
 //! Window commands, Page events and output. The inbox preserves input,
 //! display and document ordering across independent producers.
-use super::{page, page_presentation::Document};
-use crate::controller::begin_frame_source::BeginFrame;
+use super::page;
+use window_compositor::{BeginFrame, Document};
 use interaction::input_events::{InputEvent, TouchArbitrationChange};
 use std::{
     io,
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc},
     time::Instant,
 };
 
@@ -21,66 +21,8 @@ pub(crate) fn diagnostic_time_ns() -> u128 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos())
 }
-/// Immutable RGBA readback used by screenshots and diagnostics. Presentation
-/// has already completed before this value is created; it carries no renderer,
-/// raster-engine or drawing-library capability.
-pub struct CapturedSurface {
-    width: u32,
-    height: u32,
-    pixels: Vec<u8>,
-}
+pub(crate) use window_compositor::{CopyOutputResult, CopyOutputTarget, FrameMailbox, WindowFrame};
 
-impl CapturedSurface {
-    pub fn from_pixels(width: u32, height: u32, pixels: Vec<u8>) -> io::Result<Self> {
-        let expected = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|length| length.checked_mul(4))
-            .ok_or_else(|| io::Error::other("captured surface dimensions overflow"))?;
-        if pixels.len() != expected {
-            return Err(io::Error::other(
-                "captured surface pixels do not match its dimensions",
-            ));
-        }
-        Ok(Self {
-            width,
-            height,
-            pixels,
-        })
-    }
-
-    pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
-    }
-
-    pub fn pixels(&self) -> &[u8] {
-        &self.pixels
-    }
-}
-
-pub struct WindowFrame {
-    pub(crate) provenance: Option<crate::controller::page_presentation::FrameProvenance>,
-    pub viewport: Viewport,
-    pub toolbar: CapturedSurface,
-    pub content: CapturedSurface,
-}
-pub type FrameMailbox = Arc<Mutex<Option<WindowFrame>>>;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CopyOutputTarget {
-    Page,
-    Toolbar,
-    /// The completed BrowserView display root, including browser-owned
-    /// backdrops and every embedded child Surface.
-    Root,
-}
-
-#[derive(Debug)]
-pub struct CopyOutputResult {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) pixels: Vec<u8>,
-    pub(crate) provenance: Option<crate::controller::page_presentation::FrameProvenance>,
-}
 #[derive(Debug)]
 pub struct FatalError {
     pub source: &'static str,
@@ -123,8 +65,8 @@ pub enum UserEvent {
     },
 }
 
-#[derive(Clone)]
-pub enum Command {
+pub(crate) enum Command {
+    PageEvent(Document, page::Event),
     #[cfg(feature = "devtools-panel")]
     ToggleDevTools,
     #[cfg(feature = "devtools-panel")]
@@ -144,14 +86,9 @@ pub enum Command {
     },
     Redraw,
     TargetDrag(platform::host::drag::Target),
-    Input(InputEvent),
+    Input(InputEvent, Instant),
     TouchArbitrationChanged(TouchArbitrationChange),
     Wheel(platform::host::wheel::WheelSample),
-    QueuedInput {
-        input: InputEvent,
-        queued_at: Instant,
-        samples: usize,
-    },
     FocusAddress,
     SetActive(bool),
     SetVisible(bool),
@@ -161,22 +98,7 @@ pub enum Command {
     #[cfg(feature = "cdp")]
     Highlight(Option<crate::inspection::dom::Highlight>),
     #[cfg(feature = "cdp")]
-    Inspect {
-        command: crate::inspection::DocumentCommand,
-        reply: mpsc::Sender<Result<crate::controller::devtools_host::DocumentReply, String>>,
-    },
-    /// DevTools Page.addScriptToEvaluateOnNewDocument runImmediately: run
-    /// `source` in every frame of the active Page.
-    EvaluateInAllFrames {
-        source: String,
-        reply: mpsc::Sender<Result<(), String>>,
-    },
-    /// DevTools DOM.setFileInputFiles on the active Page.
-    #[cfg(feature = "cdp")]
-    SetFileInputFiles {
-        request: crate::inspection::FileInputFiles,
-        reply: mpsc::Sender<Result<(), String>>,
-    },
+    Inspect(super::devtools_host::Inspection),
     /// Viz CopyOutputRequest equivalent for the last completed display frame.
     /// The browser host only routes the request; Display owns the render target
     /// and performs the RGBA readback on its presentation sequence.
@@ -195,53 +117,21 @@ pub enum Command {
     BeginFrame(BeginFrame),
 }
 
-pub(super) enum Message {
-    Window(Command),
-    Page(Document, page::Event),
-}
-
 /// One ordered stream for window commands and Page events. A resize can
 /// consume the next message only when that message is another compatible
 /// resize. The first other message stays ahead of timers and later arrivals.
 pub(super) struct Inbox {
-    receiver: mpsc::Receiver<Message>,
-    pending: Option<Message>,
+    receiver: mpsc::Receiver<Command>,
+    pending: Option<Command>,
 }
 
 impl Inbox {
-    fn new(receiver: mpsc::Receiver<Message>) -> Self {
-        Self {
-            receiver,
-            pending: None,
-        }
+    pub fn new() -> (mpsc::Sender<Command>, Self) {
+        let (sender, receiver) = mpsc::channel();
+        (sender, Self { receiver, pending: None })
     }
 
-    pub fn connect(
-        commands: mpsc::Receiver<Command>,
-        initialize: platform::ThreadInitializer,
-    ) -> io::Result<(Self, page::EventSink)> {
-        let (messages, inbox) = mpsc::channel();
-        let pages = messages.clone();
-        let events = Arc::new(move |document, event| {
-            let _ = pages.send(Message::Page(document, event));
-        });
-        // Chromium starts the IO thread at kPresentation because its IPCs
-        // gate display work (browser_task_executor.cc:300-303).
-        std::thread::Builder::new()
-            .name("browser-host-input".into())
-            .spawn(move || {
-                initialize();
-                while let Ok(command) = commands.recv() {
-                    let stop = matches!(command, Command::Stop);
-                    if messages.send(Message::Window(command)).is_err() || stop {
-                        break;
-                    }
-                }
-            })?;
-        Ok((Self::new(inbox), events))
-    }
-
-    pub fn recv(&mut self, deadline: Option<Instant>) -> Result<Message, mpsc::RecvTimeoutError> {
+    pub fn recv(&mut self, deadline: Option<Instant>) -> Result<Command, mpsc::RecvTimeoutError> {
         let first = match (self.pending.take(), deadline) {
             (Some(message), _) => message,
             (None, Some(deadline)) => self
@@ -249,12 +139,12 @@ impl Inbox {
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))?,
             (None, None) => self.receiver.recv()?,
         };
-        let Message::Window(Command::Resize(mut resize)) = first else {
+        let Command::Resize(mut resize) = first else {
             return Ok(first);
         };
         while let Ok(message) = self.receiver.try_recv() {
             match message {
-                Message::Window(Command::Resize(next))
+                Command::Resize(next)
                     if !resize.viewport.valid() || next.viewport.valid() =>
                 {
                     resize.merge(next);
@@ -265,7 +155,7 @@ impl Inbox {
                 }
             }
         }
-        Ok(Message::Window(Command::Resize(resize)))
+        Ok(Command::Resize(resize))
     }
 }
 
@@ -345,7 +235,13 @@ impl Output {
         }
     }
 
-    pub(crate) fn publish(&self, frame: WindowFrame) {
+    pub(super) fn message(&self, error: impl std::fmt::Display) {
+        (self.notify)(UserEvent::Message(error.to_string()));
+    }
+}
+
+impl window_compositor::DisplayClient for Output {
+    fn publish(&self, frame: WindowFrame) {
         let mut trace = browser_tracing::span("present", "Display.PublishReadback");
         let waiting = Instant::now();
         let mut mailbox = self.mailbox.lock().unwrap();
@@ -354,26 +250,47 @@ impl Output {
         *mailbox = Some(frame);
         drop(mailbox);
         if wake {
-            (self.notify)(UserEvent::FrameReady);
+            self.frame_ready();
         }
     }
-    pub(super) fn message(&self, error: impl std::fmt::Display) {
-        (self.notify)(UserEvent::Message(error.to_string()));
+    fn frame_ready(&self) {
+        (self.notify)(UserEvent::FrameReady);
+    }
+
+    fn swap_completed(&self, viewport: Viewport) {
+        (self.notify)(UserEvent::FrameSwapCompleted(viewport));
+    }
+
+    fn drag_regions(&self, viewport: Viewport, frame_sequence: u64, regions: Vec<platform::host::window::DragRegion>) {
+        (self.notify)(UserEvent::WindowDragRegions { viewport, frame_sequence, regions });
+    }
+
+    fn fatal(&self, source: &'static str, error: io::Error) {
+        (self.notify)(UserEvent::Fatal(FatalError::new(source, error)));
+    }
+
+    #[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
+    fn screencast(&self) -> Option<window_compositor::Screencast> {
+        Some(super::screencast::capture)
+    }
+
+    fn offscreen_published(&self, sequence: u64, provenance: window_compositor::FrameProvenance) {
+        if memory_diagnostics_enabled() {
+            eprintln!("pipeline-offscreen-published time_ns={} present={} tab={} generation={} sequence={} revision={}",
+                diagnostic_time_ns(), sequence, provenance.document.0, provenance.document.1,
+                provenance.content.map_or(0, |c| c.sequence), provenance.content.map_or(0, |c| c.recording_revision));
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Inbox, Message, ResizeRequest, Viewport};
-    use std::{
-        sync::mpsc,
-        time::{Duration, Instant},
-    };
+    use super::{Command, Inbox, ResizeRequest, Viewport};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn host_coalesces_only_adjacent_resize_samples() {
-        let (sender, receiver) = mpsc::channel();
-        let mut inbox = Inbox::new(receiver);
+        let (sender, mut inbox) = Inbox::new();
         let queued_at = Instant::now();
         let request = |width, offset| {
             ResizeRequest::new(
@@ -387,22 +304,14 @@ mod tests {
                 queued_at + Duration::from_millis(offset),
             )
         };
-        sender
-            .send(Message::Window(Command::Resize(request(900, 0))))
-            .unwrap();
-        sender
-            .send(Message::Window(Command::Resize(request(901, 1))))
-            .unwrap();
-        sender
-            .send(Message::Window(Command::Resize(request(902, 2))))
-            .unwrap();
-        sender.send(Message::Window(Command::Redraw)).unwrap();
-        sender
-            .send(Message::Window(Command::Resize(request(903, 3))))
-            .unwrap();
+        sender.send(Command::Resize(request(900, 0))).unwrap();
+        sender.send(Command::Resize(request(901, 1))).unwrap();
+        sender.send(Command::Resize(request(902, 2))).unwrap();
+        sender.send(Command::Redraw).unwrap();
+        sender.send(Command::Resize(request(903, 3))).unwrap();
 
         let merged = inbox.recv(None).unwrap();
-        let Message::Window(Command::Resize(merged)) = merged else {
+        let Command::Resize(merged) = merged else {
             panic!("resize must remain a resize");
         };
         assert_eq!(merged.viewport.width, 902);
@@ -411,12 +320,12 @@ mod tests {
         assert_eq!(merged.samples, 3);
         assert!(matches!(
             inbox.recv(Some(Instant::now())).unwrap(),
-            Message::Window(Command::Redraw)
+            Command::Redraw
         ));
 
         // The resize after Redraw remains queued.  Coalescing cannot move a
         // visual-properties update across an observable host message.
-        let Message::Window(Command::Resize(next)) = inbox.recv(None).unwrap() else {
+        let Command::Resize(next) = inbox.recv(None).unwrap() else {
             panic!("resize after ordering boundary must remain queued");
         };
         assert_eq!(next.viewport.width, 903);
@@ -425,8 +334,7 @@ mod tests {
 
     #[test]
     fn display_binding_remains_an_ordering_boundary_for_duplicate_resize() {
-        let (sender, receiver) = mpsc::channel();
-        let mut inbox = Inbox::new(receiver);
+        let (sender, mut inbox) = Inbox::new();
         let viewport = Viewport {
             toolbar_height: 0,
             toolbar_at_bottom: false,
@@ -435,27 +343,19 @@ mod tests {
             scale: 2.0,
         };
         let request = ResizeRequest::new(viewport, Instant::now());
-        sender
-            .send(Message::Window(Command::Resize(request)))
-            .unwrap();
-        sender
-            .send(Message::Window(Command::DisplayChanged(
-                viewport.virtual_display(),
-            )))
-            .unwrap();
-        sender
-            .send(Message::Window(Command::Resize(request)))
-            .unwrap();
+        sender.send(Command::Resize(request)).unwrap();
+        sender.send(Command::DisplayChanged(viewport.virtual_display())).unwrap();
+        sender.send(Command::Resize(request)).unwrap();
 
         let resize = inbox.recv(None).unwrap();
-        assert!(matches!(resize, Message::Window(Command::Resize(_))));
+        assert!(matches!(resize, Command::Resize(_)));
         assert!(matches!(
             inbox.recv(None).unwrap(),
-            Message::Window(Command::DisplayChanged(_))
+            Command::DisplayChanged(_)
         ));
         assert!(matches!(
             inbox.recv(None).unwrap(),
-            Message::Window(Command::Resize(_))
+            Command::Resize(_)
         ));
     }
 }

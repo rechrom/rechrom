@@ -1,4 +1,5 @@
 use crate::*;
+use paint_artifact::paint_property_tree::TransformAnimationState;
 use prepaint_data::slots::PaintPropertySlotNodeRef;
 
 /// Only the current visit can register property slots or update their live nodes.
@@ -43,8 +44,22 @@ impl PropertyWriter<'_> {
         &mut self,
         node: TransformPaintPropertyNode,
     ) -> Arc<TransformPaintPropertyNode> {
+        self.UpdateTransformPropertyWithAnimationState(node, None)
+    }
+
+    pub(crate) fn UpdateTransformPropertyWithAnimationState(
+        &mut self,
+        node: TransformPaintPropertyNode,
+        animation_state: Option<TransformAnimationState>,
+    ) -> Arc<TransformPaintPropertyNode> {
+        let key = self.PropertySlotKey(node.id);
         let slot = self.OwnPropertySlot(node.id);
-        let node = self.WriteTransformProperty(node);
+        let (node, change) = paint_artifact::property_cell::with_writer(|writer| {
+            self.property_node_store.UpdateTransformWithAnimationState(
+                writer, key, node, animation_state,
+            )
+        });
+        self.own_change_log.push(change);
         if let Some(slot) = slot {
             self.own_slot_nodes
                 .push((slot, PaintPropertySlotNodeRef::Transform(node.clone())));
@@ -147,11 +162,6 @@ macro_rules! update_property {
         }
     };
 }
-update_property!(
-    WriteTransformProperty,
-    TransformPaintPropertyNode,
-    UpdateTransform
-);
 update_property!(WriteClipProperty, ClipPaintPropertyNode, UpdateClip);
 update_property!(WriteEffectProperty, EffectPaintPropertyNode, UpdateEffect);
 update_property!(WriteScrollProperty, ScrollPaintPropertyNode, UpdateScroll);

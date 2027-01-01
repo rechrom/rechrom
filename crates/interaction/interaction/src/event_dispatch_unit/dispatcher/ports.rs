@@ -432,7 +432,7 @@ impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
     fn ClearPopoverPickerPointerdown(&self, _: &EventTargetRef) {
         // event_dispatcher.cc:474. A mouseup can target another node or
         // have its default action canceled after the picker opened.
-        self.document.borrow_mut().GetDocumentMut().SetPopoverPickerPointerdown(None);
+        dom::UserActionMutation::ClearPickerPointerDown.Emit(&self.document);
     }
 }
 
@@ -1133,12 +1133,8 @@ impl SimulatedClickHost for PageEventDispatcher<'_, '_> {
         let Some(target) = node.ToNode() else {
             return;
         };
-        let mut document = self.document.borrow_mut();
-        let document = document.GetDocumentMut();
-        if let Some(index) = target.Index(document) {
-            if document.Node(index).Type() == dom::persistent_document::DOMNodeType::kElement {
-                document.SetElementActive(index, active);
-            }
-        }
+        dom::UserActionMutation::Active {
+            target, active,
+        }.Emit(&self.document);
     }
 }

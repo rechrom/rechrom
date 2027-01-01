@@ -12,8 +12,9 @@
 use std::{io, rc::Rc, time::Duration};
 
 pub use interaction_hit_testing::frame::{
+    CaretQuery, IFrameQueryProvider,
     AssertNoFrameViewOpen, DragImageRequest, DragImageResult, EditingStyleAnswer,
-    EditingStyleQuery, FrameHost, FrameRef, FrameTaskHandle, FrameTaskType,
+    EditingStyleQuery, FrameHost, FrameMutation, ScrollIntoView, ScrollQuery, FrameRef, FrameTaskHandle, FrameTaskType,
     FrameTreeChildFrames, FrameView, FrameViewError, FrameViewLifecycle,
     FrameViewProof, FrameViewScope, FrameViewState, InteractionFrameId, IsFrameViewOpen,
     LifecycleTarget, PageViewState, PaintedDragImage, ScrollOffsetMutation,
@@ -128,8 +129,7 @@ pub trait FrameScheduler {
     ) -> Option<interaction_scrolling::core::frame::local_frame_scroll::TimeTicks>;
 }
 
-/// What `InteractionBinding::FrameClients` hands a frame: the three
-/// outward clients.
+/// The routed frame services installed during attachment.
 #[derive(Clone)]
 pub struct FrameClients {
     pub chrome: Rc<dyn ChromeClient>,

@@ -682,6 +682,7 @@ pub struct LayoutObject {
 pub(crate) struct LayoutObjectAttachment {
     pub(crate) style_resources: std::sync::Arc<super::layout_input::StyleResourceData>,
     pub(crate) first_line_style: Member<ComputedStyle>,
+    pub(crate) inherited_first_line: Option<Box<InheritedFirstLineStyle>>,
     pub(crate) first_line_style_resources:
         Option<std::sync::Arc<super::layout_input::StyleResourceData>>,
     // The Font last resolved for this object's style, and whether it is still
@@ -700,9 +701,21 @@ pub(crate) struct LayoutObjectAttachment {
         Option<std::sync::Arc<super::boundary::layout_boundary::ReusableLayoutEnvironment>>,
 }
 
+/// The cached parent override and result of an uncached first-line request
+/// (layout_object.cc:4511-4548). Kept on the receiving object because its
+/// platform-bound StyleRef may be replaced independently of the DOM style.
+pub(crate) struct InheritedFirstLineStyle {
+    pub(crate) source: Member<ComputedStyle>,
+    pub(crate) style: Member<ComputedStyle>,
+}
+
 impl LayoutObjectAttachment {
     fn Trace(&self, visitor: &mut Visitor) {
         visitor.Trace(&self.first_line_style);
+        if let Some(line) = &self.inherited_first_line {
+            visitor.Trace(&line.source);
+            visitor.Trace(&line.style);
+        }
         visitor.Trace(&self.bound_font);
     }
 }

@@ -42,4 +42,5 @@ dom_values = { path = "../../../base/dom_values" }
 fileapi = { path = "../../../script/webapi/fileapi" }
 # FrameScheduler::AnimationTime: the compositor clock domain user
 # ScrollAnimators tick in (scroll_animation::TimeTicks).
+scroll_snap = { path = "../../../compositor/scroll_snap" }
 scroll_animation = { path = "../../../compositor/scroll_animation" }

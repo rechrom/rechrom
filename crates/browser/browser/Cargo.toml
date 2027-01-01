@@ -40,6 +40,7 @@ loader = { path = "../../loader/loader" }
 memory_allocator = { path = "../../base/memory_allocator" }
 discardable_memory = { path = "../../base/discardable_memory" }
 script_runner = { path = "../../script/script_runner" }
+document_fragments = { path = "../document/document_fragments" }
 interaction = { path = "../../interaction/interaction" }
 cssom = { path = "../../dom/cssom" }
 dom = { path = "../../dom/dom" }

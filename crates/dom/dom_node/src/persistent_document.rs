@@ -13054,6 +13054,7 @@ impl PersistentDocument {
 // cpp: dom/document.h:237-252
 // cpp: dom/document.cc:390-399
 pub struct DOM {
+    pub(crate) interaction_sink: Option<crate::DocumentInteractionSink>,
     document: PersistentDocument,
 }
 
@@ -13069,6 +13070,7 @@ impl DOM {
 
     pub fn new_in(allocator: memory_allocator::MemoryAllocator) -> Self {
         Self {
+            interaction_sink: None,
             document: PersistentDocument::new_in(allocator),
         }
     }

@@ -2,7 +2,7 @@
 //! rendering notifications and the compositor → main scroll reflection. The
 //! frame's ScrollManager, ScrollAnimators and ProgrammaticScrollAnimators
 //! live in Interaction (its ScrollingUnit) and reach the frame only through
-//! its doors (`FrameHost::SetScrollOffset`, `FrameHost::DidScroll`, the
+//! its doors (`FrameMutation::ScrollOffset`, `LocalFrame::ApplyNativeScrollResult`, the
 //! FrameScheduler).
 use super::local_frame::FrameTree;
 use super::*;

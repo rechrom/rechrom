@@ -143,6 +143,20 @@ pub struct FrameSelectionHost {
 }
 
 impl FrameSelectionHost {
+    /// Use the arena captured at attachment. Navigation may replace
+    /// a Document while retaining the same frame and local node numbers.
+    pub fn CaretGeometry(
+        &self,
+        query: interaction_hit_testing::frame::CaretQuery,
+    ) -> Option<layout::values::TextCaret> {
+        let binding = self.Binding();
+        let provider = binding.Query()?;
+        binding
+            .UpdateLifecycle(interaction_hit_testing::frame::LifecycleTarget::StyleAndLayout)
+            .ok()?;
+        provider.Caret(binding.frame, self.view.document_root, query)
+    }
+
     pub fn new(
         document: InteractionDocument,
         view: FrameSelectionView,
@@ -267,13 +281,15 @@ impl FrameSelectionHost {
     }
     // frame_caret.cc. Release the caret before calling the frame scheduler.
     pub fn SetCaretEnabled(&self, enabled: bool) {
-        let changed = self.editing.caret.borrow_mut().SetCaretEnabled(enabled);
+        let mut changed = false;
+        self.editing.Emit(layout::values::EditingMutation::EnableCaret(enabled, &mut changed));
         if changed {
             self.ScheduleVisualUpdate();
         }
     }
     fn StopCaretBlinkTimer(&self) {
-        let changed = self.editing.caret.borrow_mut().StopCaretBlinkTimer();
+        let mut changed = false;
+        self.editing.Emit(layout::values::EditingMutation::StopBlink(&mut changed));
         if changed {
             self.ScheduleVisualUpdate();
         }
@@ -292,14 +308,11 @@ impl PageFrameSelection {
     /// FrameSelection::NotifyDisplayLockForSelectionChange
     /// (frame_selection.cc:1184-1203). Release the Document before scheduling.
     pub(super) fn NotifyDisplayLock(&self, old: &FrameSelectionValue, new: &FrameSelectionValue) {
-        {
-            let mut document = self.DocumentOwner().borrow_mut();
-            crate::core::editing::editing_position_context::NotifyDisplayLockForSelectionChangeForFocus(
-                document.GetDocumentMut(),
-                old.0,
-                new.0,
-            );
-        }
+        crate::core::editing::editing_position_context::NotifyDisplayLockForSelectionChangeForFocus(
+            self.DocumentOwner(),
+            old.0,
+            new.0,
+        );
     }
     pub(super) fn ScheduleVisualUpdateForVisualOverflow(&self) {
         self.Host()
@@ -627,10 +640,13 @@ impl PageFrameSelection {
         &self,
         node: Option<u64>,
     ) -> layout::queries::SuppressScrollAnchorScope {
-        self.Host()
-            .Binding()
-            .MutateLayout(|layout| layout.Scroll().SuppressScrollAnchoringForNode(node))
-            .unwrap_or_else(|| layout::queries::SuppressScrollAnchorScope::new(None))
+        let binding = self.Host().Binding();
+        binding
+            .host
+            .ReadLayout(binding.frame, |_, layout| {
+                layout.Scroll().SuppressScrollAnchoringForNode(node)
+            })
+            .unwrap_or_else(|_| layout::queries::SuppressScrollAnchorScope::new(None))
     }
     pub fn SelectionIsDirectional(&self) -> bool {
         self.is_directional.get()
@@ -1095,11 +1111,7 @@ impl PageFrameSelection {
             .unwrap_or_default()
     }
     pub(crate) fn SetLayoutSelectionHasPendingSelection(&self) {
-        self.Host()
-            .Selections()
-            .layout_selection
-            .borrow_mut()
-            .SetHasPendingSelection();
+        self.Host().Selections().SetHasPendingSelection();
     }
     /// frame_selection.cc:1390-1402. A whole-range reveal uses the same
     /// geometry child as the widget. No bounds means no scroll.
@@ -1131,29 +1143,23 @@ impl PageFrameSelection {
             },
             SelectionAlignment::EdgeIfNeeded => ScrollAlignment::ToEdgeIfNeeded(),
         };
-        let result = frame
-            .host
-            .MutateLayout(|layout| {
-                layout.ScrollMut().NativeScrollSource(node).map(|mut source| {
-                    source.ScrollRectToVisible(
-                        layout::result::LayoutRect {
-                            x: rect.x() as f64,
-                            y: rect.y() as f64,
-                            width: rect.width() as f64,
-                            height: rect.height() as f64,
-                        },
-                        ScrollIntoViewParams {
-                            align_x: alignment,
-                            align_y: alignment,
-                            ..Default::default()
-                        },
-                    )
-                })
-            })
-            .flatten();
-        if let Some(result) = result {
-            frame.host.DidScroll(result);
-        }
+        use interaction_hit_testing::frame::{FrameMutation, ScrollIntoView};
+        frame.host.Apply(FrameMutation::ScrollIntoView {
+            node,
+            request: ScrollIntoView::Rect(
+                layout::result::LayoutRect {
+                    x: rect.x() as f64,
+                    y: rect.y() as f64,
+                    width: rect.width() as f64,
+                    height: rect.height() as f64,
+                },
+                ScrollIntoViewParams {
+                    align_x: alignment,
+                    align_y: alignment,
+                    ..Default::default()
+                },
+            ),
+        });
     }
 }
 

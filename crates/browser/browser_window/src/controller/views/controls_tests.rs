@@ -25,7 +25,7 @@ impl Toolbar {
         use crate::controller::page::{Event, EventSink};
         let mut controls = Controls::default();
         let (sender, actions) = std::sync::mpsc::channel();
-        let events: EventSink = std::sync::Arc::new(move |_, event| {
+        let events: EventSink = std::sync::Arc::new(move |event| {
             if let Event::BrowserUI(action) = event {
                 sender.send(action).unwrap();
             }

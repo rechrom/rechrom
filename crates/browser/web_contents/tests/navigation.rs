@@ -55,7 +55,8 @@ fn child_commits_keep_distinct_joint_entries_with_one_root_frame_item() {
         request.navigation.as_ref().unwrap().forward_entries[0].session_entry_id,
         second.session_entry_id
     );
-    let generation = tab.begin_navigation(&request, request.url.clone(), String::new());
+    let location = request.url.clone();
+    let generation = tab.begin_navigation(request, location, String::new());
     assert_eq!(tab.current_history_index(), 0);
     tab.discard_pending_navigation(generation);
 
@@ -177,8 +178,8 @@ fn committed_snapshots_preserve_identity_across_navigation_and_traversal() {
         ..Default::default()
     };
     tab.prepare_request(&mut new_navigation, FrameLoadType::Standard);
-    let generation =
-        tab.begin_navigation(&new_navigation, new_navigation.url.clone(), String::new());
+    let location = new_navigation.url.clone();
+    let generation = tab.begin_navigation(new_navigation, location, String::new());
     assert_eq!(generation, 1);
     tab.attach_pending_page(generation, Box::new("uncommitted new document".into()))
         .unwrap();
@@ -189,7 +190,7 @@ fn committed_snapshots_preserve_identity_across_navigation_and_traversal() {
 
     // Replacing a pending new URL with Back uses an existing entry index,
     // while retaining the original committed Page for cancellation.
-    let generation = tab.begin_navigation(&traversal, traversal.url.clone(), String::new());
+    let generation = tab.begin_navigation((*traversal).clone(), traversal.url.clone(), String::new());
     assert_eq!(generation, 2);
     // An outgoing producer can arrive after the next request. Neither
     // attaching it nor a premature commit may consume the new slot.
@@ -240,7 +241,7 @@ fn committed_snapshots_preserve_identity_across_navigation_and_traversal() {
     );
     assert_eq!(tab.history().len(), 2);
 
-    let generation = tab.begin_navigation(&traversal, traversal.url.clone(), String::new());
+    let generation = tab.begin_navigation(*traversal, first.url.clone(), String::new());
     assert_eq!(generation, 3);
     tab.attach_pending_page(generation, Box::new("first committed document".into()))
         .unwrap();
@@ -287,20 +288,18 @@ fn deferred_request_lives_only_as_long_as_its_page_reservation() {
         SessionStorageNamespace::new(),
     );
     let request = loader::network::URLRequest::default();
-    let first = tab.begin_navigation(&request, "first".into(), String::new());
-    assert!(tab.defer_pending_request(first, request.clone()).is_ok());
-    let second = tab.begin_navigation(&request, "second".into(), String::new());
-    assert!(tab.take_pending_request().is_none());
-    assert!(tab.defer_pending_request(first, request.clone()).is_err());
-    assert!(tab.defer_pending_request(second, request.clone()).is_ok());
+    let first = tab.begin_navigation(request.clone(), "first".into(), String::new());
+    assert!(tab.has_pending_request());
+    let second = tab.begin_navigation(request.clone(), "second".into(), String::new());
+    assert!(tab.attach_pending_page(first, 99).is_err());
     assert_eq!(tab.take_pending_request().unwrap().0, second);
+    assert!(!tab.has_pending_request());
     assert!(tab.take_pending_request().is_none());
     tab.attach_pending_page(second, 12).unwrap();
-    assert!(tab.defer_pending_request(second, request.clone()).is_err());
+    assert!(tab.attach_pending_page(second, 99).is_err());
     assert_eq!(tab.commit_pending_navigation(second), Some(11));
 
-    let third = tab.begin_navigation(&request, "third".into(), String::new());
-    assert!(tab.defer_pending_request(third, request).is_ok());
+    let third = tab.begin_navigation(request, "third".into(), String::new());
     assert!(tab.discard_pending_navigation(third));
     assert!(tab.take_pending_request().is_none());
     assert_eq!(tab.primary_page(), Some(&12));
@@ -334,7 +333,7 @@ fn outgoing_metadata_survives_cancel_without_overwriting_the_pending_address() {
     assert_eq!(tab.update_load_progress(25).unwrap().load_progress, 35);
 
     let request = loader::network::URLRequest::default();
-    let generation = tab.begin_navigation(&request, "https://new.test/".into(), "New".into());
+    let generation = tab.begin_navigation(request, "https://new.test/".into(), "New".into());
     assert_eq!(
         tab.update_primary_status("https://example.test/b".into(), "B".into(), false),
         StatusChange::Outgoing
@@ -364,7 +363,7 @@ fn reload_uses_the_visible_address_before_commit_and_keeps_internal_urls() {
         url: html.into(),
         ..Default::default()
     };
-    let generation = contents.begin_navigation(&request, "about:home".into(), "New tab".into());
+    let generation = contents.begin_navigation(request, "about:home".into(), "New tab".into());
     let HistoryNavigation::Load {
         request,
         cancel_pending,

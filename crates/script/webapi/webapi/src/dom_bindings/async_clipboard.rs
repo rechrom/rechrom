@@ -555,15 +555,10 @@ impl ClipboardWrite {
                         (ClipboardItemData::Text(text), None) => text.clone(),
                         (ClipboardItemData::Blob(_), None) => String::new(),
                     };
-                    let url = self
-                        .clipboard
-                        .as_ref()
-                        .map(|clipboard| clipboard.DocumentURL())
-                        .unwrap_or_default();
+                    let Some(clipboard) = &self.clipboard else { continue };
+                    let url = clipboard.DocumentURL();
                     let svg = kind == clipboard_item::MIME_TYPE_SVG;
-                    if let Some(markup) =
-                        interaction::clipboard::CreateClipboardWriterMarkup(&text, &url, svg)
-                    {
+                    if let Some(markup) = clipboard.CreateClipboardWriterMarkup(&text, &url, svg) {
                         if svg {
                             representations.svg = Some(markup);
                         } else {

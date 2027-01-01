@@ -4791,6 +4791,118 @@ fn production_pseudo_cache_retains_suppressed_attr_content_and_invalidates_it() 
 }
 
 #[test]
+fn first_line_resolves_the_receiving_block_and_inline_rules_against_the_override() {
+    use crate::{engine::IStyleEngine, FirstLineStyleRequest};
+    use layout_style::style::computed_style_constants::PseudoId;
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<style>
+         section { --ink:red; color:blue }
+         section::first-line { color:var(--ink); font-size:150% }
+         div { --ink:lime; font-size:20px }
+         .own { color:purple; font-size:50% }
+         </style><section id=a><div id=b><span id=c>Text</span><span id=d class=own>Own</span></div></section>",
+    );
+    let mut engine = StyleEngine::new(&owner, Default::default());
+    engine.Apply(&mut owner, crate::mutation::StyleMutation::MediaChanged(media()));
+    engine.Update(&mut owner).unwrap();
+    let document = owner.GetDocument();
+    let ancestor = node(&owner, "a");
+    let block = node(&owner, "b");
+    let line = engine.StyleForFirstLine(document, FirstLineStyleRequest::Block { ancestor, block })
+        .unwrap().unwrap();
+    let line_style = unsafe { &*line.Get() };
+    assert_eq!(line_style.StyleType(), PseudoId::kPseudoIdFirstLine);
+    assert_eq!(line_style.Color().GetColor(), Color::FromRGB(0, 255, 0));
+    assert_eq!(line_style.GetFontDescription().ComputedSize(), 30.0);
+    for (id, color, size) in [
+        ("c", Color::FromRGB(0, 255, 0), 30.0),
+        ("d", Color::FromRGB(128, 0, 128), 15.0),
+    ] {
+        let element = node(&owner, id);
+        let ordinary = document.ResolvedStyleHandle(element).unwrap();
+        let result = engine.StyleForFirstLine(document, FirstLineStyleRequest::Inherited {
+            element, parent: block, parent_style: line_style,
+        }).unwrap().unwrap();
+        let style = unsafe { &*result.Get() };
+        assert_eq!(style.StyleType(), PseudoId::kPseudoIdFirstLineInherited);
+        assert_eq!(style.Color().GetColor(), color);
+        assert_eq!(style.GetFontDescription().ComputedSize(), size);
+        assert!(std::sync::Arc::ptr_eq(&ordinary, &document.ResolvedStyleHandle(element).unwrap()));
+    }
+}
+
+#[test]
+fn first_line_inline_override_invalidates_even_when_ordinary_color_is_equal() {
+    // external/wpt/css/css-pseudo/first-line-change-inline-color.html
+    use crate::{engine::IStyleEngine, FirstLineStyleRequest};
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<style>p,.green{color:green}p::first-line{color:blue}</style>
+         <p id=p>Blue <span id=target>Green</span> Blue</p>",
+    );
+    let mut engine = StyleEngine::new(&owner, Default::default());
+    engine.Apply(&mut owner, crate::mutation::StyleMutation::MediaChanged(media()));
+    engine.Update(&mut owner).unwrap();
+    let parent = node(&owner, "p");
+    let element = node(&owner, "target");
+    let document = owner.GetDocument();
+    let block = document.ResolvedStyleFor(parent).unwrap();
+    let line = unsafe { &*block.computed_style_owner.Get() }.CachedFirstLineStyleForLayout().unwrap();
+    let ordinary = document.ResolvedStyleFor(element).unwrap();
+    let ordinary = unsafe { &*ordinary.computed_style_owner.Get() };
+    let inherited = engine.StyleForFirstLine(document, FirstLineStyleRequest::Inherited {
+        element, parent, parent_style: line,
+    }).unwrap().unwrap();
+    let inherited = unsafe { &*inherited.Get() };
+    assert_ne!(ordinary.Color().GetColor(), inherited.Color().GetColor());
+    ordinary.SetCachedInheritedFirstLineStyle(Some(inherited));
+    set_attribute(&mut owner, element, "class", "green");
+    let change = engine.Update(&mut owner).unwrap();
+    assert!(change.paint && !change.layout && !change.reattach, "{change:?}");
+}
+
+#[test]
+fn first_line_uses_the_originating_style_cache_and_invalidates_independently() {
+    use layout_style::style::computed_style_constants::PseudoId;
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<style>
+         div{display:block;font-size:16px;--size:24px}
+         .on:first-line{font-size:var(--size);width:13px}
+         .big::first-line{font-size:32px}
+         .tint::first-line{color:red}
+         </style><div id=target class=on>Text<br>more</div>",
+    );
+    let target = node(&owner, "target");
+    let mut engine = StyleEngine::new(&owner, Default::default());
+    let first_line_size = |owner: &dom::persistent_document::PersistentDocument| {
+        let resolved = owner.ResolvedStyleFor(target).unwrap();
+        let style = unsafe { &*resolved.computed_style_owner.Get() };
+        assert_eq!(style.GetFontDescription().ComputedSize(), 16.0);
+        assert!(resolved.first_letter.is_none());
+        let line = style.GetCachedPseudoElementStyleWithoutArgument(PseudoId::kPseudoIdFirstLine);
+        unsafe { line.as_ref() }.map(|line| {
+            assert_eq!(line.StyleType(), PseudoId::kPseudoIdFirstLine);
+            assert!(line.Width().IsAuto());
+            line.GetFontDescription().ComputedSize()
+        })
+    };
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    assert_eq!(first_line_size(owner.GetDocument()), Some(24.0));
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().IsEmpty());
+    set_attribute(&mut owner, target, "class", "big");
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().layout);
+    assert_eq!(first_line_size(owner.GetDocument()), Some(32.0));
+    set_attribute(&mut owner, target, "class", "big tint");
+    let change = engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    assert!(change.paint && !change.layout && !change.reattach, "{change:?}");
+    set_attribute(&mut owner, target, "class", "");
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().layout);
+    assert_eq!(first_line_size(owner.GetDocument()), None);
+}
+
+#[test]
 fn production_pseudo_generation_respects_contents_and_suppressed_ancestors() {
     use layout_style::style::computed_style_constants::PseudoId;
     let _heap = foundation::LayoutHeapScope::new();

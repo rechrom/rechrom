@@ -1,12 +1,13 @@
 //! The renderer owns the mailbox, the clock and the thread-affine executor.
 //! After draining the mailbox it obeys the single wake returned by NextTurn.
-use crate::{sequence::PanicHandler, Next, TaskQueue, TaskRunner};
+use crate::Next;
+#[cfg(any(test, feature = "testing"))]
+use {crate::TaskRunner, event_loop::EventLoopEngine};
 pub use event_loop::DocumentTask;
 use event_loop::{
-    EventLoopEngine, EventLoopExecutor, EventLoopMutation, ExecutionContextId, IEventLoopEngine,
+    EventLoopExecutor, EventLoopMutation, ExecutionContextId, IEventLoopEngine,
     TaskPriority, TurnFeedback, WakeRequest,
 };
-use memory_allocator::MemoryAllocator;
 use std::{io, sync::mpsc, time::Instant};
 
 pub trait DocumentCommand: Sized {
@@ -54,27 +55,6 @@ impl<S, C> TaskSource<S, C> {
 pub struct DocumentSequence<C> {
     receiver: mpsc::Receiver<C>,
     engine: Box<dyn IEventLoopEngine<C, C, io::Error>>,
-}
-
-impl<C: DocumentCommand + Send + 'static> TaskQueue<C> {
-    pub fn register_document<F: FnMut() -> io::Result<Next> + 'static>(
-        self,
-        target_id: u64,
-        owner: MemoryAllocator,
-        panic_error: PanicHandler,
-        create: impl FnOnce(DocumentSequence<C>, TaskRunner<C>) -> io::Result<F> + Send + 'static,
-        finished: impl FnOnce(io::Result<()>) + Send + 'static,
-    ) -> io::Result<()> {
-        self.register(
-            target_id,
-            panic_error,
-            move |receiver, runner| {
-                let engine = Box::new(EventLoopEngine::new_in(owner));
-                create(DocumentSequence::new(receiver, engine), runner)
-            },
-            finished,
-        )
-    }
 }
 
 impl<C: DocumentCommand + 'static> DocumentSequence<C> {

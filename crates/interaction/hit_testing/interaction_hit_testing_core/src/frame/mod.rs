@@ -29,6 +29,10 @@
 pub mod chrome_client;
 pub mod conversions;
 pub mod frame_host;
+mod frame_query;
+pub use frame_query::{CaretQuery, IFrameQueryProvider};
+mod frame_mutation;
+pub use frame_mutation::{FrameMutation, ScrollIntoView, ScrollQuery};
 pub mod frame_scheduler;
 pub mod frame_tree;
 pub mod frame_view;

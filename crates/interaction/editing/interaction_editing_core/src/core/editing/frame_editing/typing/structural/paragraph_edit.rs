@@ -61,7 +61,7 @@ impl MovingParagraphHost<'_, '_, '_> {
                 base_url: "",
             },
         ).map_err(|_| EditingAborted)?.ok_or(EditingAborted)?;
-        Ok(fragment.root)
+        Ok(fragment.root.Id())
     }
     pub fn InsertMovedFragment(
         &self,

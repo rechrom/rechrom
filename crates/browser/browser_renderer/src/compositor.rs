@@ -26,6 +26,7 @@ pub enum TaskKind {
 
 /// The renderer never needs the Page, its input events or its proxy types.
 pub trait CompositorCommand: Sized + Send + 'static {
+    const STOP: Self;
     fn kind(&self) -> TaskKind;
     fn pump() -> Self;
     fn task(due: Option<Instant>, task: ExecutorTask) -> Self;
@@ -283,6 +284,7 @@ mod tests {
     struct Job(TaskKind, u8, Option<ExecutorTask>);
 
     impl CompositorCommand for Job {
+        const STOP: Self = Self(Stop, 0, None);
         fn kind(&self) -> TaskKind {
             self.0
         }

@@ -1,0 +1,11 @@
+[package]
+name = "document_fragments"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction = { path = "../../../interaction/interaction" }
+dom = { path = "../../../dom/dom" }
+foundation = { path = "../../../base/foundation" }
+html_parser = { path = "../../../loader/loading/document/parser/html_parser" }

@@ -1,15 +1,15 @@
 //! Window presentation receives placement and already rendered Page surfaces.
 //! No document, paint artifact, Page compositor, or raster worker lives here.
-use crate::controller::{
-    begin_frame_source::{BeginFrame, LogicalBeginFrameSource},
+use crate::{
+    source::{BeginFrame, LogicalBeginFrameSource},
     display::{self, Display},
-    protocol::{Output, UserEvent},
-    assembly::{DisplayConfig, DisplayExecutor},
-    window_surface::DisplayTarget,
+    scene::{selected_surface, Document, Scene, SurfaceInfo},
+    Client,
+    DisplayConfig, DisplayExecutor,
+    output::DisplayTarget,
 };
 use base_containers::FlatMap;
 use foundation::begin_frame::BeginFrameSource;
-use platform::host::output::FrameCompletion;
 use std::{
     io,
     sync::{mpsc, Arc},
@@ -23,13 +23,10 @@ use std::{
 /// for their next frames. Browser-owned tab state still uses its revision fence.
 #[derive(Default)]
 struct SurfaceReadiness {
-    scene: Option<crate::controller::page_presentation::Scene>,
-    viewports: FlatMap<crate::controller::page_presentation::Document, crate::controller::viewport::Viewport>,
-    local_surface_ids:
-        FlatMap<crate::controller::page_presentation::Document, compositor::frame::LocalSurfaceId>,
-    embedder_revisions: FlatMap<crate::controller::page_presentation::Document, u64>,
+    scene: Option<Scene>,
+    surfaces: FlatMap<Document, SurfaceInfo>,
     /// DisplayDamageTracker::surface_states_, per Page producer.
-    begin_frame_states: FlatMap<crate::controller::page_presentation::Document, Producer>,
+    begin_frame_states: FlatMap<Document, Producer>,
     #[cfg_attr(not(test), allow(dead_code))]
     ready_damage: bool,
     interaction_damage: bool,
@@ -43,7 +40,7 @@ struct Producer {
 }
 
 impl SurfaceReadiness {
-    fn affects_current_scene(&self, document: crate::controller::page_presentation::Document) -> bool {
+    fn affects_current_scene(&self, document: Document) -> bool {
         self.scene.as_ref().is_some_and(|scene| {
             scene
                 .visible_documents()
@@ -52,6 +49,14 @@ impl SurfaceReadiness {
                 // tab view. A different tab id is unreachable from this root.
                 .any(|visible| visible.0 == document.0)
         })
+    }
+
+    fn prune(&mut self) {
+        if let Some(scene) = &self.scene {
+            for doc in scene.retired_surfaces(&self.surfaces, |info| info.revision.is_some()) {
+                self.surfaces.remove(&doc);
+            }
+        }
     }
 
     fn observe_page(&mut self, interaction: bool) -> bool {
@@ -75,6 +80,7 @@ impl SurfaceReadiness {
                 self.begin_frame_states
                     .retain(|document, _| scene.live_documents.contains(document));
                 self.scene = Some(scene.clone());
+                self.prune();
                 // A tab switch normally selects an already submitted Surface.
                 // Treat that retained surface as ready immediately, including
                 // during resize. The new child surface replaces its fallback
@@ -89,46 +95,21 @@ impl SurfaceReadiness {
             }
             display::Message::Prepare { submitted } => {
                 let document = submitted.provenance.document;
-                let local_surface_id = submitted.frame.local_surface_id;
-                let Some(parameters) = submitted
-                    .frame
-                    .frame
-                    .render_pass_list
-                    .last()
-                    .map(|pass| (pass.output_rect.width(), pass.output_rect.height()))
-                else {
-                    return None;
-                };
-                if let Some(current) = self.local_surface_ids.get(&document) {
-                    let same_embed = current.embed_token == local_surface_id.embed_token;
-                    if same_embed && !local_surface_id.IsSameOrNewerThan(current) {
-                        return None;
-                    }
-                    if *current == local_surface_id
-                        && self.viewports.get(&document).is_some_and(|viewport| {
-                            parameters != (viewport.width as i32, viewport.height as i32)
-                        })
-                    {
-                        return None;
-                    }
-                }
+                // The display owner reclaims rejected frames and reports errors.
+                let previous = self.surfaces.get(&document).copied();
+                let info = submitted.surface_info(previous).ok()??;
                 // RenderFrameMetadataProviderImpl::OnRenderFrameMetadataChanged
                 // (render_frame_metadata_provider_impl.cc:128-154) notifies
                 // RenderWidgetHostImpl::OnLocalSurfaceIdChanged (:2966-2984)
                 // before activation. Repeated frames of the old Surface cannot
                 // acknowledge a newer resize. Do not wait behind Display draws.
-                let previous = self.local_surface_ids.insert(document, local_surface_id);
-                if previous != Some(local_surface_id) {
+                self.surfaces.insert(document, info);
+                if previous.is_none_or(|old| old.revision.is_some() != info.revision.is_some()) {
+                    self.prune();
+                }
+                if previous.is_none_or(|old| old.id != info.id) {
                     (submitted.visual_properties_ack)();
                 }
-                self.viewports.insert(document, submitted.viewport);
-                self.embedder_revisions.insert(
-                    document,
-                    submitted
-                        .provenance
-                        .content
-                        .map_or(0, |content| content.embedder_revision),
-                );
                 self.affects_current_scene(document)
                     .then(|| self.observe_page(submitted.is_handling_interaction))
             }
@@ -149,8 +130,7 @@ impl SurfaceReadiness {
                 Some(all_ready)
             }
             display::Message::Submit { .. }
-            | display::Message::SwapAck(_)
-            | display::Message::Stop => None,
+            | display::Message::SwapAck(_) => None,
         }
     }
 
@@ -158,39 +138,14 @@ impl SurfaceReadiness {
         self.scene.as_ref().is_some_and(|scene| {
             !scene.placements.is_empty()
                 && scene.visible_documents().all(|requested| {
-                    let selected = self.viewports.get(&requested).or_else(|| {
-                        // DelegatedFrameHost keeps the previous document's
-                        // Surface in the same tab view until the new
-                        // document submits its first frame.
-                        self.viewports
-                            .iter()
-                            .rev()
-                            .find_map(|(document, viewport)| {
-                                (document.0 == requested.0).then_some(viewport)
-                            })
-                    });
-                    let surface_available = selected.is_some()
-                        || (selected.is_none()
-                            // The browser UI must itself have a frame before
-                            // a root can be presented. A newly selected content
-                            // view is different: before its first frame Chromium
-                            // draws the root with that child absent, exposing the
-                            // view background instead of retaining the old tab.
-                            && scene.active_document == Some(requested));
-                    let revision_ready = requested.0 != 0
-                        || self
-                            .embedder_revisions
-                            .get(&requested)
-                            .copied()
-                            .unwrap_or(0)
-                            == scene.root_revision;
-                    // BrowserView adopts new root bounds synchronously. Until
-                    // our Page-backed toolbar submits that size, its existing
-                    // Surface is the same zero-frame-deadline fallback used by
-                    // WebContents: retain its source dimensions and clip it,
-                    // never scale it. The browser-owned revision fence above
-                    // still prevents a tab-state mismatch.
-                    surface_available && revision_ready
+                    let selected = selected_surface(&self.surfaces, requested, |s| s.revision.is_some());
+                    // A new tab can expose its background before first paint.
+                    // A resized surface can be clipped at its old dimensions,
+                    // but the browser UI must match this root commit exactly.
+                    match selected {
+                        Some(doc) => scene.accepts_revision(requested, self.surfaces[&doc].revision.unwrap_or(0)),
+                        None => scene.active_document == Some(requested) && requested.0 != 0,
+                    }
                 })
         })
     }
@@ -216,7 +171,7 @@ impl SurfaceReadiness {
     /// SurfaceManager::SurfaceDamageExpected.
     fn surface_damage_expected(
         &mut self,
-        document: crate::controller::page_presentation::Document,
+        document: Document,
         frame_id: viz::BeginFrameId,
     ) {
         self.begin_frame_states
@@ -227,7 +182,7 @@ impl SurfaceReadiness {
 
     fn surface_acked(
         &mut self,
-        document: crate::controller::page_presentation::Document,
+        document: Document,
         frame_id: viz::BeginFrameId,
     ) -> bool {
         self.begin_frame_states
@@ -247,7 +202,7 @@ impl SurfaceReadiness {
         self.begin_frame_states.values().any(|producer| producer.frames.IsPending(current))
     }
 
-    fn late_deadline(&mut self, document: crate::controller::page_presentation::Document, frame_id: viz::BeginFrameId) {
+    fn late_deadline(&mut self, document: Document, frame_id: viz::BeginFrameId) {
         if let Some(state) = self.begin_frame_states.get_mut(&document) {
             if state.frames.IsPending(frame_id) {
                 state.late_deadline = Some(frame_id);
@@ -271,7 +226,8 @@ impl SurfaceReadiness {
     }
 }
 
-pub(crate) enum Command {
+pub(super) enum Command {
+    Stop,
     Display(display::Message),
     Tick(BeginFrame),
     SwapSkipped,
@@ -279,59 +235,12 @@ pub(crate) enum Command {
     /// SurfaceManager::SurfaceDamageExpected: a Page producer that needs
     /// BeginFrames was sent this one (CompositorFrameSinkSupport::OnBeginFrame).
     SurfaceDamageExpected {
-        document: crate::controller::page_presentation::Document,
+        document: Document,
         frame_id: viz::BeginFrameId,
     },
-    LateDeadline {
-        document: crate::controller::page_presentation::Document,
-        frame_id: viz::BeginFrameId,
-    },
-    /// CompositorFrameSinkSupport::DidNotProduceFrame: the producer
-    /// acknowledged this BeginFrame without a CompositorFrame.
-    DidNotProduceFrame {
-        document: crate::controller::page_presentation::Document,
-        frame_id: viz::BeginFrameId,
-    },
+    Signal { document: Document, signal: browser::FrameSignal },
 }
-pub(crate) fn spawn(
-    initialize_thread: platform::ThreadInitializer,
-    font_render: platform::font::FontRenderSettings,
-    raster: crate::MemoryAllocator,
-    config: DisplayConfig,
-    mut scheduler: crate::WindowScheduler,
-    target: DisplayTarget,
-    output: Output,
-    source: Arc<LogicalBeginFrameSource>,
-) -> io::Result<mpsc::Sender<Command>> {
-    let (sender, receiver) = mpsc::channel();
-    let ticks = sender.clone();
-    source.SetClient(Arc::new(move |frame| {
-        let _ = ticks.send(Command::Tick(frame));
-    }))?;
-    let reply = sender.clone();
-    std::thread::Builder::new()
-        .name("window-presentation".into())
-        .stack_size(browser_renderer::stack::RENDER)
-        .spawn(move || {
-            initialize_thread();
-            let _scope = browser_tracing::scope(browser_tracing::Context {
-                target_id: 1,
-                ..Default::default()
-            });
-            let result = run(
-                initialize_thread, font_render, raster, config, scheduler.as_mut(),
-                target, output.clone(), source, receiver, reply,
-            );
-            if let Err(error) = result {
-                (output.notify)(UserEvent::Fatal(crate::controller::protocol::FatalError::new(
-                    "window-presentation",
-                    error,
-                )));
-            }
-        })?;
-    Ok(sender)
-}
-pub(crate) enum DisplayWork {
+enum DisplayWork {
     Command(display::Message),
     SwapAckReady,
 }
@@ -385,45 +294,14 @@ fn release_swap_slot(
         && scheduler.CanDrawAndSwap()
 }
 
-fn apply_display_work(
-    display: &mut Display,
-    acks: &mpsc::Receiver<u64>,
-    work: DisplayWork,
-    completion: Option<&FrameCompletion>,
-    post_swap_skipped: &Arc<dyn Fn() + Send + Sync>,
-    post_ack: &Arc<dyn Fn(u64) + Send + Sync>,
-) -> io::Result<Vec<display::Effect>> {
-    // Completion tokens have their own queue and are consumed by the Display
-    // owner before any queued draw, exactly as in the previous executor.
-    let mut effects = Vec::new();
-    while let Ok(id) = acks.try_recv() {
-        effects.extend(display.Handle(
-            display::Message::SwapAck(id),
-            post_swap_skipped,
-            post_ack,
-        )?);
-    }
-    if let DisplayWork::Command(message) = work {
-        let tick = match &message {
-            display::Message::Submit { frame } => Some(frame.frame_time),
-            _ => None,
-        };
-        let result = display.Handle(message, post_swap_skipped, post_ack);
-        if let (Some(done), Some(time)) = (completion, tick) {
-            done(time);
-        }
-        effects.extend(result?);
-    }
-    Ok(effects)
-}
-fn run(
+pub(super) fn run(
     initialize_thread: platform::ThreadInitializer,
     font_render: platform::font::FontRenderSettings,
-    raster: crate::MemoryAllocator,
+    raster: browser::MemoryAllocator,
     config: DisplayConfig,
     scheduler: &mut dyn viz::IDisplaySchedulerEngine<BeginFrame>,
     mut target: DisplayTarget,
-    output: Output,
+    client: Client,
     source: Arc<LogicalBeginFrameSource>,
     receiver: mpsc::Receiver<Command>,
     reply: mpsc::Sender<Command>,
@@ -439,72 +317,53 @@ fn run(
             let _ = reply.send(Command::Ack(id));
         }
     });
-    let mut local = None;
-    let mut remote = None;
-    if config.display_executor == DisplayExecutor::DedicatedThread {
-        let (sender, receiver) = mpsc::channel();
-        remote = Some(sender);
-        let source = source.clone();
-        let post_swap_skipped = post_swap_skipped.clone();
-        let post_ack = post_ack.clone();
-        let completion = completion.clone();
-        std::thread::Builder::new()
-            .name("window-display".into())
-            .stack_size(browser_renderer::stack::RENDER)
-            .spawn(move || {
-                initialize_thread();
-                let mut display = Display::New(target, output.clone(), config, font_render, raster);
-                while let Ok(work) = receiver.recv() {
-                    if matches!(work, DisplayWork::Command(display::Message::Stop)) {
-                        break;
-                    }
-                    let result = apply_display_work(
-                        &mut display,
-                        &ack_receiver,
-                        work,
-                        completion.as_ref(),
-                        &post_swap_skipped,
-                        &post_ack,
-                    );
-                    match result {
-                        Ok(effects) => {
-                            for _ in effects {
-                                source.request_begin_frame();
-                            }
-                        }
-                        Err(error) => {
-                            (output.notify)(UserEvent::Fatal(crate::controller::protocol::FatalError::new(
-                                "display", error,
-                            )));
+    let display_client = client.clone();
+    let on_frame = completion.clone();
+    let display_source = source.clone();
+    let create_display = move || {
+        let mut display = Display::New(target, display_client, config, font_render, raster);
+        move |work: DisplayWork| -> io::Result<()> {
+            // Completion tokens precede any queued draw on the Display owner.
+            while let Ok(id) = ack_receiver.try_recv() {
+                if display.Handle(display::Message::SwapAck(id), &post_swap_skipped, &post_ack)? {
+                    display_source.request_begin_frame();
+                }
+            }
+            if let DisplayWork::Command(message) = work {
+                let tick = match &message {
+                    display::Message::Submit { frame } => Some(frame.frame_time),
+                    _ => None,
+                };
+                let result = display.Handle(message, &post_swap_skipped, &post_ack);
+                if let (Some(done), Some(time)) = (&on_frame, tick) {
+                    done(time);
+                }
+                if result? {
+                    display_source.request_begin_frame();
+                }
+            }
+            Ok(())
+        }
+    };
+    let mut dispatch: Box<dyn FnMut(DisplayWork) -> io::Result<()>> = match config.display_executor {
+        DisplayExecutor::CompositorThread => Box::new(create_display()),
+        DisplayExecutor::DedicatedThread => {
+            let (sender, work) = mpsc::channel();
+            std::thread::Builder::new()
+                .name("window-display".into())
+                .stack_size(browser_renderer::stack::RENDER)
+                .spawn(move || {
+                    initialize_thread();
+                    let mut handle = create_display();
+                    for message in work {
+                        if let Err(error) = handle(message) {
+                            client.fatal("display", error);
                             break;
                         }
                     }
-                }
-            })?;
-    } else {
-        local = Some((
-            Display::New(target, output, config, font_render, raster),
-            ack_receiver,
-        ));
-    }
-    let mut dispatch = |work| -> io::Result<()> {
-        if let Some(sender) = &remote {
-            sender
-                .send(work)
-                .map_err(|_| io::Error::other("Display stopped"))?;
-        } else if let Some((display, acks)) = &mut local {
-            for _ in apply_display_work(
-                display,
-                acks,
-                work,
-                completion.as_ref(),
-                &post_swap_skipped,
-                &post_ack,
-            )? {
-                source.request_begin_frame();
-            }
+                })?;
+            Box::new(move |message| sender.send(message).map_err(|_| io::Error::other("Display stopped")))
         }
-        Ok(())
     };
     let mut surfaces = SurfaceReadiness::default();
     // DisplayScheduler::current_begin_frame_args_ (its frame id).
@@ -517,11 +376,7 @@ fn run(
                 t.saturating_duration_since(Instant::now())
             });
         match receiver.recv_timeout(timeout) {
-            Ok(Command::Display(display::Message::Stop))
-            | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                dispatch(DisplayWork::Command(display::Message::Stop))?;
-                return Ok(());
-            }
+            Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
             Ok(Command::SurfaceDamageExpected { document, frame_id }) => {
                 browser_tracing::instant(
                     "compositor",
@@ -539,10 +394,10 @@ fn run(
                 // deadline interval the next OnBeginFrame recomputes it.
                 scheduler.OnPendingSurfacesChanged(surfaces.has_pending_surfaces(current_begin_frame));
             }
-            Ok(Command::LateDeadline { document, frame_id }) => {
+            Ok(Command::Signal { document, signal: browser::FrameSignal::LateDeadline(frame_id) }) => {
                 surfaces.late_deadline(document, frame_id);
             }
-            Ok(Command::DidNotProduceFrame { document, frame_id }) => {
+            Ok(Command::Signal { document, signal: browser::FrameSignal::DidNotProduce(frame_id) }) => {
                 browser_tracing::instant(
                     "compositor",
                     "Window.Empty",
@@ -719,9 +574,9 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::controller::{
-        viewport::Viewport,
-        page_presentation::{DeviceRect, Placement, Scene},
+    use crate::{
+        scene::Viewport,
+        scene::{DeviceRect, Placement},
     };
 
     #[test]
@@ -837,6 +692,20 @@ mod tests {
         assert!(scheduler.CanDrawAndSwap());
     }
 
+    fn surface(width: u32, height: u32) -> SurfaceInfo {
+        SurfaceInfo {
+            id: Default::default(),
+            viewport: Viewport {
+                toolbar_height: 0,
+                toolbar_at_bottom: false,
+                width,
+                height,
+                scale: 1.0,
+            },
+            revision: Some(0),
+        }
+    }
+
     #[test]
     fn resize_damage_uses_available_fallback_surfaces() {
         let toolbar = (0, 0);
@@ -865,43 +734,16 @@ mod tests {
             root_revision: 0,
         }));
 
-        state.viewports.insert(
-            toolbar,
-            Viewport {
-                toolbar_height: 0,
-                toolbar_at_bottom: false,
-                width: 1000,
-                height: 700,
-                scale: 1.0,
-            },
-        );
+        state.surfaces.insert(toolbar, surface(1000, 700));
         assert!(state.affects_current_scene(content));
         assert!(!state.affects_current_scene((2, 1)));
         assert!(state.observe_page(true));
         assert!(state.has_ready_damage());
         assert!(state.has_interaction_damage());
-        state.viewports.insert(
-            content,
-            Viewport {
-                toolbar_height: 0,
-                toolbar_at_bottom: false,
-                width: 900,
-                height: 614,
-                scale: 1.0,
-            },
-        );
+        state.surfaces.insert(content, surface(900, 614));
         assert!(state.observe_page(false));
         assert!(state.has_ready_damage());
-        state.viewports.insert(
-            content,
-            Viewport {
-                toolbar_height: 0,
-                toolbar_at_bottom: false,
-                width: 1000,
-                height: 614,
-                scale: 1.0,
-            },
-        );
+        state.surfaces.insert(content, surface(1000, 614));
         assert!(state.observe_page(false));
         assert!(state.has_ready_damage());
         assert!(state.has_interaction_damage());
@@ -913,7 +755,7 @@ mod tests {
         // A toolbar Page may finish the next browser mutation before the host
         // Scene message reaches Display. The newer toolbar must wait for its
         // matching root commit instead of appearing over the previous tab.
-        state.embedder_revisions.insert(toolbar, 1);
+        state.surfaces.get_mut(&toolbar).unwrap().revision = Some(1);
         assert!(!state.observe_page(false));
         assert!(!state.has_ready_damage());
         let mut next_toolbar_scene = state.scene.clone().unwrap();
@@ -925,6 +767,8 @@ mod tests {
         state.did_schedule_draw();
 
         let next_content = (1, 2);
+        let closed = (2, 1);
+        state.surfaces.insert(closed, surface(900, 614));
         assert_eq!(
             state.observe(&display::Message::Scene(Scene {
                 viewport: Viewport {
@@ -951,6 +795,15 @@ mod tests {
             Some(true),
             "the previous document surface keeps a same-tab navigation drawable"
         );
+        assert!(!state.surfaces.contains_key(&closed));
+        assert!(state.surfaces.contains_key(&content));
+        let mut next = state.scene.clone().unwrap();
+        next.embedded[0].0 = next_content;
+        assert_eq!(state.observe(&display::Message::Scene(next)), Some(true));
+        assert!(state.surfaces.contains_key(&content));
+        state.surfaces.insert(next_content, surface(1000, 614));
+        state.prune();
+        assert!(!state.surfaces.contains_key(&content));
         assert!(state.has_ready_damage());
         assert!(!state.has_interaction_damage());
     }
@@ -960,26 +813,8 @@ mod tests {
         let toolbar = (0, 0);
         let content = (1, 1);
         let mut state = SurfaceReadiness::default();
-        state.viewports.insert(
-            toolbar,
-            Viewport {
-                toolbar_height: 0,
-                toolbar_at_bottom: false,
-                width: 1000,
-                height: 700,
-                scale: 1.0,
-            },
-        );
-        state.viewports.insert(
-            content,
-            Viewport {
-                toolbar_height: 0,
-                toolbar_at_bottom: false,
-                width: 1000,
-                height: 614,
-                scale: 1.0,
-            },
-        );
+        state.surfaces.insert(toolbar, surface(1000, 700));
+        state.surfaces.insert(content, surface(1000, 614));
         let resized = Scene {
             viewport: Viewport {
                 toolbar_height: 86,
@@ -1014,16 +849,7 @@ mod tests {
         assert!(state.has_ready_damage());
         assert!(state.has_interaction_damage());
 
-        state.viewports.insert(
-            toolbar,
-            Viewport {
-                toolbar_height: 0,
-                toolbar_at_bottom: false,
-                width: 1100,
-                height: 700,
-                scale: 1.0,
-            },
-        );
+        state.surfaces.insert(toolbar, surface(1100, 700));
         assert!(state.observe_page(false));
         assert!(state.has_ready_damage());
         assert!(state.has_interaction_damage());

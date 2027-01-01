@@ -200,18 +200,10 @@ fn IsSVGDocumentWithZoomAndPan(document: &DomEventTargets) -> bool {
     })
 }
 fn StartSVGPan(document: &DomEventTargets, point: PointF) {
-    document
-        .DocumentOwner()
-        .borrow_mut()
-        .GetDocumentMut()
-        .StartSVGPan([point.x(), point.y()]);
+    dom::UserActionMutation::StartPan([point.x(), point.y()]).Emit(&document.DocumentOwner());
 }
 fn UpdateSVGPan(document: &DomEventTargets, point: PointF) {
-    document
-        .DocumentOwner()
-        .borrow_mut()
-        .GetDocumentMut()
-        .UpdateSVGPan([point.x(), point.y()]);
+    dom::UserActionMutation::UpdatePan([point.x(), point.y()]).Emit(&document.DocumentOwner());
 }
 
 // Source: mouse_event_manager.cc:541-639,727,811-815

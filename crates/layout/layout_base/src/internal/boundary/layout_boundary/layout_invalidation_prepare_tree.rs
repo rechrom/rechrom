@@ -439,24 +439,19 @@ pub(super) fn prepare_layout_object_tree(
     }
 
     let root_ptr: *mut LayoutObject = root;
-    let has_first_line_styles = if relations_dirty {
-        let mut has_first_line_styles = false;
-        let mut object = root_ptr;
-        while !object.is_null() {
-            let current = unsafe { &*object };
-            has_first_line_styles |= !current.AttachedFirstLineStyle().is_null();
-            object = current.NextInPreOrder(root_ptr);
-        }
-        has_first_line_styles
-    } else {
-        root.DocumentLayoutFacts().has_first_line_styles
-    };
+    // Reuse the existing relations pass for the document flag. The
+    // parent-before-child walk now resolves the variants before font binding.
+    let mut has_first_line_styles =
+        !relations_dirty && root.DocumentLayoutFacts().has_first_line_styles;
     if relations_dirty || shape_image_inputs_dirty || document_image_container_dirty {
         let _phase =
             crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::RefreshImageInputs);
         let mut object = root_ptr;
         while !object.is_null() {
             let current = unsafe { &*object };
+            if relations_dirty && !has_first_line_styles {
+                has_first_line_styles = !current.AttachedFirstLineStyle().is_null();
+            }
             if relations_dirty || shape_image_inputs_dirty {
                 let box_ptr = DynamicTo::<LayoutBox>(object);
                 if !box_ptr.is_null() {

@@ -192,7 +192,7 @@ impl FragmentPreparationContext<'_, '_, '_> {
             .commands
             .dispatcher
             .CreatePasteTextFragment(text)
-            .map(|f| f.root)
+            .map(|f| f.root.Id())
             .map_err(|_| EditingAborted)
     }
     pub fn TestRenderingText(&self, holder: u64) -> EditResult<Vec<u16>> {

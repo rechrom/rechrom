@@ -617,6 +617,10 @@ pub fn SvgShapeStyleDidChange(
     {
         shape.stroke_path_cache.get_mut().take();
     }
+    // layout_svg_shape.cc:128-132.
+    shape.SetTransformAffectsVectorEffect(
+        new.VectorEffect() == style_values::EVectorEffect::kNonScalingStroke,
+    );
     // LayoutSVGModelObject::StyleDidChange (layout_svg_model_object.cc:
     // 198-199): a shape inside a clipPath / mask / pattern drops its
     // resource's cached content.

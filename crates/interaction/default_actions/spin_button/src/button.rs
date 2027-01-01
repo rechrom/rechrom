@@ -171,17 +171,8 @@ impl<'a> SpinButtonElement<'a> {
     /// (spin_button_element.cc:252-256): the theme paints the pressed or
     /// hovered half from this state (theme_painter_default.cc:733-736).
     fn SetUpDownState(&self, state: UpDownState) {
-        let mut owner = self.input.document.borrow_mut();
-        let changed = {
-            let document = owner.GetDocumentMut();
-            let Some(index) = document.FindNodeById(self.node) else {
-                return;
-            };
-            document.SetSpinButtonUpDownStateIsUp(index, state == UpDownState::kUp)
-        };
-        if changed {
-            owner.InvalidatePaintForNode(self.node);
-        }
+        dom::control_mutation::ControlMutation::SpinButtonUp(state == UpDownState::kUp)
+            .Emit(&self.input.document, self.node);
     }
 
     /// spin_button_owner_: the constructing input's TextFieldInputType

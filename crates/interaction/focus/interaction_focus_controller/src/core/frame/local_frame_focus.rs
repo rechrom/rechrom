@@ -140,13 +140,6 @@ impl LocalFrameFocus {
             .flatten()
     }
 
-    /// LocalFrameView's LayoutView lent mutably for one change, through the
-    /// frame's FrameHost Layout door.
-    fn Write<T>(&self, write: impl FnOnce(&mut dyn layout::lifecycle::ILayoutEngine) -> T) -> Option<T> {
-        let host = self.Host()?;
-        (*host).MutateLayout(self.frame.Id(), write)
-    }
-
     // --- Layout reads at the synchronous focus lifecycle barrier. ---
 
     /// Document::UpdateStyleAndLayout(kFocus) before focus traversal.
@@ -257,17 +250,11 @@ impl LocalFrameFocus {
     /// NativeScrollSource::ScrollFocusIntoView(true), then the frame's
     /// scroll owner applies the result.
     pub fn ScrollBoundingBoxForFocusIntoView(&self, node_id: u64) {
-        let result = self
-            .Write(|engine| {
-                engine
-                    .ScrollMut()
-                    .NativeScrollSource(node_id)
-                    .map(|mut source| source.ScrollFocusIntoView(true))
-            })
-            .flatten();
-        if let (Some(result), Some(host)) = (result, self.Host()) {
-            interaction_hit_testing::frame::AssertNoFrameViewOpen("FrameHost::DidScroll");
-            host.DidScroll(self.frame.Id(), result);
+        use interaction_hit_testing::frame::{FrameMutation, ScrollIntoView};
+        if let Some(host) = self.Host() {
+            host.Apply(self.frame.Id(), FrameMutation::ScrollIntoView {
+                node: node_id, request: ScrollIntoView::Focus,
+            });
         }
     }
 
@@ -278,14 +265,11 @@ impl LocalFrameFocus {
         // Layout reads the focused element's editing facts on the live node
         // (Node::IsEditable / CanStartSelection), so only the snap containers
         // are updated here.
-        let snap_container_candidates = update.snap_container_candidates;
-        self.Write(|layout| {
-            for node_id in snap_container_candidates {
-                if let Some(mut source) = layout.ScrollMut().NativeScrollSource(node_id) {
-                    source.UpdateFocusDataForSnapAreas();
-                }
-            }
-        });
+        if let Some(host) = self.Host() {
+            host.Apply(self.frame.Id(), interaction_hit_testing::frame::FrameMutation::FocusSnapAreas(
+                &update.snap_container_candidates,
+            ));
+        }
     }
 
     /// Document::NotifyFocusedElementChanged (document.cc:6120-6157): the

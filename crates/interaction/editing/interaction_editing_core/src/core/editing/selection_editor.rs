@@ -122,15 +122,12 @@ impl SelectionEditor {
     /// selection_editor.cc:172-212. During hit testing we can change the flag
     /// but must defer invalidating the block and its cached child layouts.
     fn SetContainsSelectionFocus(&self, owner: SelectionTextOverflowOwner, contains_focus: bool) {
-        let node = self
-            .host
-            .Binding()
-            .MutateLayout(|layout| {
-                layout
-                    .SelectionMut()
-                    .SetContainsSelectionFocusByIdentity(owner.0, contains_focus)
-            })
-            .flatten();
+        let mut node = None;
+        self.host.Binding().Apply(interaction_hit_testing::frame::FrameMutation::SelectionFocus {
+            owner: owner.0,
+            contains: contains_focus,
+            changed: &mut node,
+        });
         let Some(node_id) = node else { return };
         let Some(client) = self.host.Client() else {
             return;
@@ -156,17 +153,12 @@ impl SelectionEditor {
         ))
     }
     pub(super) fn DocumentIdentity(&self) -> u128 {
-        self.host
-            .DocumentOwner()
-            .borrow()
-            .GetDocument()
-            .RootHandle()
-            .Identity()
+        self.host.view.document_root.Identity()
     }
     pub(super) fn IsAvailable(&self) -> bool {
         // frame_selection.cc:156,839-854. A replacement Document can be
         // active on this frame while the old selection is still on the stack.
-        self.host.view.HasFrame(self.host.DocumentOwner())
+        self.host.view.HasFrame()
     }
     fn ContainingBlockForTextOverflow(&self, node: u64) -> Option<SelectionTextOverflowOwner> {
         self.host.view.ContainingBlockForTextOverflow(node)

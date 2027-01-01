@@ -38,9 +38,8 @@ pub use interaction_hit_testing::frame::FrameTaskHandle;
 pub use crate::frame_attachment::{FrameAttachment, PageOutputSink};
 /// The script runtime a turn lends (`TurnScope::script`).
 pub use interaction_event_dispatch::bindings::script_invocation::ScriptInvocation;
-/// The construction values of `InteractionBinding::FrameHost` and
-/// `InteractionBinding::FrameClients`.
-pub use crate::frame_host::{FrameClients, FrameHostBinding};
+/// A borrowed frame view and mutation route, created at frame attachment.
+pub use crate::frame_host::FrameHostBinding;
 
 pub use interaction_editing::SelectionEdit;
 
@@ -269,17 +268,7 @@ pub enum InteractionBinding {
     KillRing(Rc<dyn interaction_editing::core::editing::kill_ring::KillRingPlatform>),
     /// GestureManager's settings (gesture_manager.cc, from Settings).
     GestureSettings(GestureSettings),
-    /// The LocalFrame's identity and its frame tree's owner doors: the
-    /// lifecycle (Document::UpdateStyleAndLayout*, LocalFrameView::
-    /// UpdateLifecycleToPrePaintClean), the borrowed LocalFrameView, Layout
-    /// mutation, scroll routing, editing style and drag-image paint, and the
-    /// FrameTree (LocalFrame / LocalFrameView members in Blink).
-    FrameHost(FrameHostBinding),
-    /// The frame's ChromeClient (Page::GetChromeClient), LocalFrameClient
-    /// (LocalFrame::Client) and FrameScheduler (LocalFrame::GetFrameScheduler).
-    FrameClients(FrameClients),
 }
-
 
 /// Services shared by all LocalFrames in a Page. Install these before
 /// attaching the initial document. A frame's own services use InteractionBinding.
@@ -289,9 +278,6 @@ pub enum PageBinding {
         clock: std::sync::Arc<dyn crate::host_event_clock::HostInputClock>,
         preferences: crate::embedder::InputPreferences,
     },
-    Cursor(crate::hit_testing_unit::CursorSink),
-    Chrome(interaction_output::ChromeEffectSink),
-    Validation(crate::embedder::validation::ValidationMessageSink),
     MarkupHost(Rc<dyn crate::embedder::editing::EditingMarkupHost>),
 }
 

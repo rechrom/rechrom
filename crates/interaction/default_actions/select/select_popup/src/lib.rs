@@ -406,18 +406,8 @@ impl SelectPopupInput<'_> {
         .unwrap_or(false)
     }
     fn RememberPickerPress(&self, location: (f32, f32), protect_release: bool) {
-        let mut owner = self.document.borrow_mut();
-        let d = owner.GetDocumentMut();
-        let Some(select) = d.FindNodeById(self.node) else {
-            return;
-        };
-        let Some(picker) = d.SelectPickerElement(select) else {
-            return;
-        };
-        if protect_release {
-            d.SetPopoverPointerdownTarget(Some(d.Node(picker).Id()));
-        }
-        d.SetPopoverPickerPointerdown(Some((d.NodeHandle(select), location)));
+        dom::control_mutation::SelectMutation::PickerPress { location, protect_release }
+            .Emit(&self.document, self.node);
     }
     fn PopupDocumentIdentity(&self) -> u128 {
         self.document.borrow().GetDocument().RootHandle().Identity()
@@ -452,17 +442,8 @@ fn NativePopupIsVisible(document: &RefCell<dom::DOM>, id: u64) -> bool {
 /// MenuListSelectType::SetNativePopupIsVisible over the Document's select
 /// owner (select_type.cc:892-899).
 fn SetNativeSelectPopupIsVisible(document: &RefCell<dom::DOM>, id: u64, visible: bool) {
-    let Ok(mut owner) = document.try_borrow_mut() else {
-        return;
-    };
-    let document = owner.GetDocumentMut();
-    let Some(select) = document.FindNodeById(id) else {
-        return;
-    };
-    if !document.Node(select).IsHTMLElement("select")
-        || document.SelectNativePopupIsVisible(select) == visible
-    {
+    if document.try_borrow_mut().is_err() {
         return;
     }
-    document.SetSelectNativePopupIsVisible(select, visible);
+    dom::control_mutation::SelectMutation::NativePopup(visible).Emit(document, id);
 }

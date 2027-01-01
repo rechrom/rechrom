@@ -337,11 +337,7 @@ impl Document {
                 }
             }
             // moveBefore keeps focus; the selection UI catches up after layout.
-            Step::UpdateSelectionAfterLayout => self
-                .dom
-                .borrow_mut()
-                .GetDocumentMut()
-                .SetShouldUpdateSelectionAfterLayout(true),
+            Step::UpdateSelectionAfterLayout => dom::FocusMutation::SelectionAfterLayout(true).Emit(&self.dom),
             // Document::ClearFocusedElement(omit_blur_events),
             // document.cc:6122-6127.
             Step::ClearFocusedElement => {
@@ -392,10 +388,7 @@ impl Document {
             .map(|index| FocusNavigationNode(document.Node(index).Id()))
     }
     pub fn ClearSequentialFocusNavigationStartingPoint(&self) {
-        self.dom
-            .borrow_mut()
-            .GetDocumentMut()
-            .SetSequentialFocusNavigationStartingPoint(None)
+        dom::FocusMutation::SequentialStart(None).Emit(&self.dom)
     }
     pub fn UpdateStyleAndLayoutForFocus(&self) {
         self.Host().UpdateStyleAndLayoutForFocus()

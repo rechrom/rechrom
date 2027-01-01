@@ -3,11 +3,11 @@
 use super::{
     browser_ui::web_contents::{Geometry, MountLayout},
     page::{Command, Event, Handle, Host, Patch},
-    page_presentation::Document,
     routing::{InputSurfaceRouting, SurfaceRoute},
     viewport::{PageInsets, ResizeRequest, WindowGeometry},
     Output,
 };
+use window_compositor::Document;
 use crate::{
     mount::{Action, Request},
     PageId,
@@ -15,7 +15,7 @@ use crate::{
 use base_containers::FlatMap;
 use interaction::input_events::Offset;
 use std::io;
-use viz::adapter::SurfaceId;
+use window_compositor::SurfaceId;
 
 #[derive(Default)]
 pub(super) struct Mounts {

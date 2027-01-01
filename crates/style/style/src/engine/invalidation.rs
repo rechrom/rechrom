@@ -52,7 +52,7 @@ impl RuleCandidateBuckets {
 }
 
 pub(super) struct RuleCandidateIndex {
-    pub(super) targets: [RuleCandidateBuckets; 12],
+    pub(super) targets: [RuleCandidateBuckets; 1 + PseudoStyleKind::MATCH_TARGETS.len()],
     // Source order is one-based in retained match signatures.
     pub(super) locations: Vec<(usize, usize)>,
     // Scope/container queries may emit diagnostics at matching time. Ordinary
@@ -130,6 +130,7 @@ impl RuleCandidateIndex {
             Some(PseudoStyleKind::ScrollMarkerGroupBefore) => 9,
             Some(PseudoStyleKind::ScrollMarkerGroupAfter) => 10,
             Some(PseudoStyleKind::ScrollMarker) => 11,
+            Some(PseudoStyleKind::FirstLine) => 12,
         }
     }
 }
@@ -722,6 +723,7 @@ impl DocumentStyleEngine {
                         match simple[*position].GetPseudoType() {
                             PseudoType::kPseudoBefore => Some(PseudoStyleKind::Before),
                             PseudoType::kPseudoAfter => Some(PseudoStyleKind::After),
+                            PseudoType::kPseudoFirstLine => Some(PseudoStyleKind::FirstLine),
                             PseudoType::kPseudoFirstLetter => Some(PseudoStyleKind::FirstLetter),
                             PseudoType::kPseudoPlaceholder => Some(PseudoStyleKind::Placeholder),
                             PseudoType::kPseudoMarker => Some(PseudoStyleKind::Marker),

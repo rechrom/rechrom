@@ -256,6 +256,43 @@ pub fn TransformPayloadForRole(
     }
 }
 
+// CompositorAnimations::CanStartTransformAnimationOnCompositorForSVG
+// (compositor_animations.cc:210-219,1165-1216). Both the node builder and
+// the keyframe binding need the same eligibility and SVG reference space.
+pub fn SvgTransformAnimationReferenceBox(object: &LayoutObject) -> Option<gfx::RectF> {
+    let svg = object.SvgLayout()?;
+    if object.StyleRef().EffectiveZoom() != 1.0
+        || svg.HasAdditionalTransform(object)
+        || object.TransformAffectsVectorEffect()
+    {
+        return None;
+    }
+    let mut current = Some(object);
+    while let Some(ancestor) = current {
+        if ancestor.IsSVGResourceContainer() {
+            return None;
+        }
+        current = unsafe { ancestor.Parent().as_ref() };
+    }
+    Some(svg.TransformReferenceBox(object))
+}
+
+// paint_property_tree_builder.cc:1230-1257 and transform_helper.cc:173-184.
+// The layout matrix already includes its pivot. Only split it for an
+// eligible animation, whose samples replace the matrix but keep the pivot.
+pub(crate) fn TransformAndOriginForSVGChild(
+    object: &LayoutObject,
+) -> Option<(TransformMatrix, [f64; 3])> {
+    let reference = SvgTransformAnimationReferenceBox(object)?;
+    let origin = object.StyleRef().GetTransformOrigin();
+    let x = foundation::FloatValueForLength(origin.X(), reference.width()) + reference.x();
+    let y = foundation::FloatValueForLength(origin.Y(), reference.height()) + reference.y();
+    Some((
+        object.SvgLayout()?.TransformWithoutOrigin(object, reference),
+        [f64::from(x), f64::from(y), 0.0],
+    ))
+}
+
 // paint_property_tree_builder.cc:1310-1323,1440. The property node owns
 // its pivot separately: cc replaces only the local matrix on each sample.
 // Flat geometry consumers still need the matrix with its pivot applied.

@@ -726,26 +726,20 @@ impl PageState {
     /// The Page's ValidationMessageClient overlay reaches the embedder's
     /// validation bubble and AXObjectCache notification (ChromeClient's
     /// validation-message popup).
-    pub(super) fn InstallValidationMessageSink(
-        page: &Rc<Self, crate::MemoryAllocator>,
-        engine: &dyn interaction::embedder::IInteractionEngine,
+    pub(super) fn ApplyValidationMessage(
+        &self,
+        output: interaction::embedder::validation::ValidationMessageOutput,
     ) {
-        let state = Rc::downgrade(page);
-        engine.Bind(interaction::mutation::PageBinding::Validation(Rc::new(move |output: interaction::embedder::validation::ValidationMessageOutput| {
-                let Some(state) = state.upgrade() else {
-                    return;
-                };
-                match output {
-                    interaction::embedder::validation::ValidationMessageOutput::Update(update) => {
-                        state.view_client.borrow_mut().DidChangeValidationMessage(update)
-                    }
-                    interaction::embedder::validation::ValidationMessageOutput::Visibility(event) => {
-                        state
-                            .view_client
-                            .borrow_mut()
-                            .DidChangeValidationMessageVisibility(event)
-                    }
-                }
-            })));
+        use interaction::embedder::validation::ValidationMessageOutput as M;
+        match output {
+            M::Update(update) => self
+                .view_client
+                .borrow_mut()
+                .DidChangeValidationMessage(update),
+            M::Visibility(event) => self
+                .view_client
+                .borrow_mut()
+                .DidChangeValidationMessageVisibility(event),
+        }
     }
 }

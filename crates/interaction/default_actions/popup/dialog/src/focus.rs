@@ -21,8 +21,8 @@ impl DialogInput<'_> {
     // writes run between the reads.
     // dialog->previously_focused_element_ = document.FocusedElement().
     fn SetDialogPreviouslyFocusedElement(&self, dialog: u64, focused: Option<u64>) {
-        self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            popup
                 .dialogs
                 .entry(dialog)
                 .or_default()
@@ -85,8 +85,8 @@ impl DialogInput<'_> {
         self.frame.FinalizeAutofocusIfActive();
     }
     pub(super) fn TakePreviousFocus(&self, node: u64) -> Option<u64> {
-        self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            popup
                 .dialogs
                 .get_mut(&node)
                 .and_then(|data| data.previously_focused_element.take())

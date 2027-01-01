@@ -17,6 +17,12 @@ pub mod media_element;
 pub mod select_content_types;
 #[cfg(test)]
 extern crate layout as _;
+pub mod control_mutation;
+mod popup_mutation;
+pub use popup_mutation::PopupMutation;
+mod interaction_mutation;
+pub use interaction_mutation::{DocumentInteractionMutation, DocumentInteractionSink};
+pub use interaction_mutation::{FocusMutation, UserActionMutation};
 pub mod user_interaction_state;
 pub use user_interaction_state::{InteractionStateMutation, UserInteractionState};
 pub mod use_counter;

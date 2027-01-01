@@ -111,10 +111,10 @@ pub struct ScrollableAreaFacts {
 
 // The receiving scroll owner computes and commits its own native scroll state
 // and applies it through the frame's doors where Blink applies it
-// (FrameHost::SetScrollOffset for ScrollableArea::SetScrollOffset,
+// (FrameMutation::ScrollOffset for ScrollableArea::SetScrollOffset,
 // FrameScheduler::RequestAnimationFrame for ScrollAnimatorBase::
 // RegisterAndScheduleAnimation); the manager never reads or retains a second
-// scroll-offset store. The value is the one `FrameHost::SetScrollOffset` takes.
+// scroll-offset store. The value is the one `FrameMutation::ScrollOffset` takes.
 pub use interaction_hit_testing::frame::ScrollOffsetMutation;
 
 // Source: scrollable_area.h:97-104; scroll_manager.cc:275-314.

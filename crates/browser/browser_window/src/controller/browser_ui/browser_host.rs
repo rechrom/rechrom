@@ -1,7 +1,6 @@
 //! A capability of the trusted browser document. Its native script owns the
 //! subscriptions. Tab and mounted-page Windows never receive this object.
 use super::idl::BrowserHostImpl;
-use crate::controller::TOOLBAR;
 use crate::controller::page::{Event, EventSink};
 use webapi_bindings::idl::{DOMString, IDLResult};
 
@@ -60,13 +59,10 @@ impl BrowserHost {
 
 impl BrowserHostImpl for BrowserHost {
     fn send(&mut self, r#type: DOMString, payload: DOMString) -> IDLResult<()> {
-        (self.events)(
-            TOOLBAR,
-            Event::BrowserMessage(BrowserMessage {
-                kind: r#type.ToText(),
-                payload: payload.ToText(),
-            }),
-        );
+        (self.events)(Event::BrowserMessage(BrowserMessage {
+            kind: r#type.ToText(),
+            payload: payload.ToText(),
+        }));
         Ok(())
     }
 }

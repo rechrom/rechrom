@@ -46,12 +46,14 @@ pub(crate) fn LayoutContainer(
     builder.SetIsNewFormattingContext(true);
     let mut child = object.SlowFirstChild();
     let mut viewport_dependence = false;
+    let mut affects_vector_effect = false;
     while let Some(child_object) = unsafe { child.as_mut() } {
         viewport_dependence |=
             crate::svg_resources::LayoutMarkerResourcesIfNeeded(child_object, info);
         let result = child_object.UpdateSVGLayout(info);
         child_object.SetHasViewportDependence(result.has_viewport_dependence);
         viewport_dependence |= result.has_viewport_dependence;
+        affects_vector_effect |= child_object.TransformAffectsVectorEffect();
         child = child_object.NextSibling();
     }
     // SVGContentContainer::Layout updates retained bounds after all children.
@@ -62,6 +64,10 @@ pub(crate) fn LayoutContainer(
     let result = builder.ToBoxFragment();
     unsafe { &mut *(object as *mut LayoutObject).cast::<LayoutBox>() }
         .SetCachedLayoutResult(result, 0);
+    // layout_svg_container.cc:115-120. Fold the flag into the child walk.
+    if !object.IsSVGHiddenContainer() {
+        object.SetTransformAffectsVectorEffect(affects_vector_effect);
+    }
     object.ClearNeedsLayout();
     SVGLayoutResult::new(true, viewport_dependence)
 }

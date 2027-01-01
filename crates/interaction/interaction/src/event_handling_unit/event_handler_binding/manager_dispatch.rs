@@ -295,12 +295,13 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
         let Some(node) = target.ToNode() else {
             return;
         };
-        let changed = {
-            let mut owner = self.dispatcher.document.borrow_mut();
-            let d = owner.GetDocumentMut();
-            node.Index(d)
-                .is_some_and(|node| d.SetFileInputCanReceiveDroppedFiles(node, value))
-        };
+        let mut changed = false;
+        dom::UserActionMutation::FileDrop {
+            target: node,
+            accepts: value,
+            changed: &mut changed,
+        }
+        .Emit(&self.dispatcher.document);
         if changed {
             if let Some(frame) = self.FrameGeometry() {
                 frame.DragTargetStateChanged();

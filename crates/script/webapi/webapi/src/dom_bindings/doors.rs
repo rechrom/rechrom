@@ -117,6 +117,8 @@ pub trait SystemClipboardHost {
     /// ReadSvg over the clipboard's current contents; None when the frame has
     /// no SystemClipboard.
     fn ReadRepresentations(&self) -> Option<ClipboardReadRepresentations>;
+    /// ClipboardHtmlWriter / ClipboardSvgWriter serialize an inert document.
+    fn CreateClipboardWriterMarkup(&self, text: &str, url: &str, svg: bool) -> Option<String>;
     /// CreateStrictlyProcessedMarkupWithContext(frame Document, markup,
     /// fragment_start, fragment_end, url, kIncludeNode, ResolveUrls::kAll), the
     /// ClipboardHtmlReader / ClipboardSvgReader sanitization; None when the

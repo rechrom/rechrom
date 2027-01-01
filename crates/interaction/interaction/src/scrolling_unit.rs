@@ -287,12 +287,11 @@ impl ScrollingUnit {
         }
         // Page::GetAutoscrollController() for the frame's LayoutObjects.
         if let Some(autoscroll) = autoscroll {
-            state.doors.host.ApplyLayout(
-                frame,
+            state.doors.host.Apply(frame, crate::frame_host::FrameMutation::Layout(
                 layout::mutation::LayoutMutation::Scroll(
                     layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll.clone()),
                 ),
-            );
+            ));
         }
         let animators = Rc::new(LocalFrameScrollOwners::UserScrollAnimators(
             state.doors.clone(),

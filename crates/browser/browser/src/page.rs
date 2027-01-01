@@ -302,7 +302,10 @@ pub enum CompositorThreadTask {
         result: interaction::input_events::web::InputEventResultState,
     },
     /// DidHandleInputEventSentToMain of a browser-dispatched gesture.
-    GestureEventAck { dispatch_id: u64, consumed: bool },
+    GestureEventAck {
+        dispatch_id: u64,
+        result: interaction::input_events::web::InputEventResultState,
+    },
     /// DidHandleInputEventSentToMain of a blocking touch;
     /// the compositor thread runs the browser's DispatchEventCallback
     /// (CallCallback, widget_input_handler_manager.cc:1209-1218).
@@ -350,7 +353,11 @@ fn PostMainThreadEventAck(
         MainThreadEventAck::BrowserGesture(disposition) => {
             let _ = runner.PostTask(CompositorThreadTask::GestureEventAck {
                 dispatch_id: disposition.dispatch_id,
-                consumed: disposition.consumed,
+                result: if disposition.consumed {
+                    InputEventResultState::kConsumed
+                } else {
+                    InputEventResultState::kNotConsumed
+                },
             });
         }
         MainThreadEventAck::Touch(disposition) => {
@@ -551,6 +558,10 @@ pub trait WebViewClient {
     /// chrome_client.h: the ChromeClient effects ChromeClientImpl forwards
     /// (`SetToolTip`, `OpenPopupMenu`, `ShowPopup`, ...).
     fn DidEventHandlerChromeEffect(&mut self, effect: EventHandlerChromeEffect);
+
+    /// Report the text client under an initial touch before dispatch, without
+    /// moving focus. The widget retains responsibility for showing the IME.
+    fn DidFindTouchTextInputTarget(&mut self, _request: u32, _target: interaction::queries::TextInputTarget) {}
 
     /// The widget's current keyboard modifier state (Blink reads it from the
     /// widget's input events; chrome_client.h is the page-level widget host).
@@ -1243,7 +1254,14 @@ impl PageState {
         frame: interaction::embedder::frame::InteractionFrameId,
         output: interaction::output::InteractionOutput,
     ) {
-        if let Some(local) = self.FrameTree().FrameOrMain(frame) {
+        // The widget still owns the animation as a subframe detaches,
+        // including the interval when the frame has no current Document.
+        if let interaction::output::InteractionOutput::FrameMutation(
+            interaction::embedder::frame::FrameMutation::ScrollAnimation(mutation),
+        ) = output
+        {
+            self.widget.ApplyScrollAnimation(mutation);
+        } else if let Some(local) = self.FrameTree().FrameOrMain(frame) {
             local.ApplyInteractionOutput(output);
         }
     }
@@ -1298,6 +1316,7 @@ pub use interaction::embedder::validation::{
 };
 
 mod begin_frame;
+pub use begin_frame::CompositorMessage;
 mod drag_image;
 mod event_timing;
 mod paint_timing;

@@ -65,6 +65,7 @@ pub use style_sheet_projection::{
 };
 pub use vision_deficiency::{CreateVisionDeficiencyFilterUrl, VisionDeficiency};
 
+pub use layout_style::style::computed_style::FirstLineStyleRequest;
 pub mod engine;
 // Preserve the document module path for callers of the concrete implementation.
 pub use engine as document_style_engine;

@@ -106,11 +106,8 @@ pub(super) fn Recheck(
 
 impl MenuTriangleInput<'_> {
     fn OwningMenuIsList(&self, invoker: u64) -> bool {
-        self.frame.Write(|d| {
-            if let Some(node) = d.FindNodeById(invoker) {
-                d.EnsureMenuItemAncestorCache(node);
-            }
-        });
+        self.frame
+            .Apply(popup_context::PopupMutation::EnsureMenuAncestors(invoker));
         self.frame.Read(|d| {
             d.PopupLifecycleState()
                 .menu_item_owners

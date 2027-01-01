@@ -29,6 +29,27 @@ pub(crate) type DocumentReply = serde_json::Value;
 #[cfg(target_arch = "wasm32")]
 pub(crate) type DocumentReply = ();
 
+type Reply<T> = mpsc::Sender<Result<T, String>>;
+
+/// One request and reply channel from the target to the document owner.
+/// The window checks the target without unpacking the inspector payload.
+pub(crate) enum Inspection {
+    Document(crate::inspection::DocumentCommand, Reply<DocumentReply>),
+    EvaluateInAllFrames(String, Reply<()>),
+    SetFileInputFiles(crate::inspection::FileInputFiles, Reply<()>),
+}
+
+impl Inspection {
+    pub(super) fn reject(self, error: String) {
+        match self {
+            Self::Document(_, reply) => { let _ = reply.send(Err(error)); }
+            Self::EvaluateInAllFrames(_, reply) | Self::SetFileInputFiles(_, reply) => {
+                let _ = reply.send(Err(error));
+            }
+        }
+    }
+}
+
 struct ActiveTarget {
     factory: Option<fn() -> InspectionHost>,
     info: Arc<TargetInfo>,
@@ -208,6 +229,22 @@ struct TargetCommands {
     active: Arc<Mutex<ActiveTarget>>,
 }
 impl TargetCommands {
+    fn request<I: 'static, R: 'static>(
+        &self,
+        make: fn(I, Reply<R>) -> Inspection,
+    ) -> Arc<dyn Fn(I) -> Result<R, String> + Send + Sync> {
+        let target = self.clone();
+        Arc::new(move |input| {
+            let (reply, result) = mpsc::channel();
+            target.send(Command::Inspect(make(input, reply)))?;
+            result.recv_timeout(Duration::from_secs(10)).map_err(|e| e.to_string())?
+        })
+    }
+
+    fn input(&self, event: interaction::input_events::InputEvent, queued_at: Instant) -> Result<(), String> {
+        self.send(Command::Input(event, queued_at)).map_err(str::to_owned)
+    }
+
     fn send(&self, command: Command) -> Result<(), &'static str> {
         if self.active.lock().unwrap().info.id != self.tab {
             return Err("Target is not active");
@@ -288,7 +325,7 @@ fn copy_screenshot(
         u32,
         u32,
         Vec<u8>,
-        Option<crate::controller::page_presentation::FrameProvenance>,
+        Option<window_compositor::FrameProvenance>,
     ),
     String,
 > {
@@ -334,7 +371,7 @@ fn encode_screenshot(
         u32,
         u32,
         Vec<u8>,
-        Option<crate::controller::page_presentation::FrameProvenance>,
+        Option<window_compositor::FrameProvenance>,
     ),
     target_id: u64,
 ) -> Result<Vec<u8>, String> {
@@ -422,36 +459,9 @@ fn attach_commands(
     backend.highlight = Some(Arc::new(move |highlight| {
         overlay_commands.send(Command::Highlight(highlight)).map_err(str::to_owned)
     }));
-    let inspect_commands = commands.clone();
-    backend.inspect = Some(Arc::new(move |command| {
-        let (reply, result) = mpsc::channel();
-        inspect_commands
-            .send(Command::Inspect { command, reply })
-            .map_err(|error| error.to_string())?;
-        result
-            .recv_timeout(Duration::from_secs(10))
-            .map_err(|error| error.to_string())?
-    }));
-    let all_frames_commands = commands.clone();
-    backend.evaluate_in_all_frames_handler = Some(Arc::new(move |source| {
-        let (reply, result) = mpsc::channel();
-        all_frames_commands
-            .send(Command::EvaluateInAllFrames { source, reply })
-            .map_err(|error| error.to_string())?;
-        result
-            .recv_timeout(Duration::from_secs(10))
-            .map_err(|error| error.to_string())?
-    }));
-    let file_input_commands = commands.clone();
-    backend.file_input_files_handler = Some(Arc::new(move |request| {
-        let (reply, result) = mpsc::channel();
-        file_input_commands
-            .send(Command::SetFileInputFiles { request, reply })
-            .map_err(|error| error.to_string())?;
-        result
-            .recv_timeout(Duration::from_secs(10))
-            .map_err(|error| error.to_string())?
-    }));
+    backend.inspect = Some(commands.request(Inspection::Document));
+    backend.evaluate_in_all_frames_handler = Some(commands.request(Inspection::EvaluateInAllFrames));
+    backend.file_input_files_handler = Some(commands.request(Inspection::SetFileInputFiles));
     let wheel_commands = commands.clone();
     backend.wheel_handler = Some(Arc::new(move |wheel| {
         use interaction::input_events::EventModifiers;
@@ -516,48 +526,25 @@ fn attach_commands(
             "middle" => MouseButton::kMiddle,
             _ => return Err("Unsupported mouse button".into()),
         };
-        let kinds: &[MouseEventType] = match mouse.event_type.as_str() {
-            "mouseMoved" => &[MouseEventType::kMove],
-            "mousePressed" => &[MouseEventType::kDown],
-            "mouseReleased" => &[MouseEventType::kUp],
+        let kind = match mouse.event_type.as_str() {
+            "mouseMoved" => MouseEventType::kMove,
+            "mousePressed" => MouseEventType::kDown,
+            "mouseReleased" => MouseEventType::kUp,
             _ => return Err("Unsupported mouse event type".into()),
         };
-        let queued_at = Instant::now();
-        for &kind in kinds {
-            mouse_commands
-                .send(Command::QueuedInput {
-                    input: InputEvent::Mouse(MouseEvent {
-                        r#type: kind,
-                        button: if kind == MouseEventType::kMove {
-                            MouseButton::kNone
-                        } else {
-                            button
-                        },
-                        click_count: i32::try_from(mouse.click_count).unwrap_or(i32::MAX),
-                        // CDP mouseMoved keeps `button` at none while
-                        // `buttons` carries the currently depressed buttons.
-                        // Preserve that distinction so headless input can
-                        // exercise the native drag/selection path.
-                        buttons: if matches!(kind, MouseEventType::kDown | MouseEventType::kMove) {
-                            button.ButtonsMask()
-                        } else {
-                            0
-                        },
-                        // Both Page targets use local CSS coordinates. The
-                        // native queue uses full-window CSS coordinates.
-                        position: Offset {
-                            x: mouse.x,
-                            y: mouse.y
-                                + target_top(*mouse_viewport.lock().unwrap(), mouse.target_id),
-                        },
-                        ..Default::default()
-                    }),
-                    queued_at,
-                    samples: 1,
-                })
-                .map_err(|error| error.to_string())?;
-        }
-        Ok(())
+        // Mouse moves report pressed buttons independently of the changed button.
+        let event = MouseEvent {
+            r#type: kind,
+            button: if kind == MouseEventType::kMove { MouseButton::kNone } else { button },
+            click_count: i32::try_from(mouse.click_count).unwrap_or(i32::MAX),
+            buttons: if kind == MouseEventType::kUp { 0 } else { button.ButtonsMask() },
+            position: Offset {
+                x: mouse.x,
+                y: mouse.y + target_top(*mouse_viewport.lock().unwrap(), mouse.target_id),
+            },
+            ..Default::default()
+        };
+        mouse_commands.input(InputEvent::Mouse(event), Instant::now())
     }));
     let touch_commands = commands.clone();
     backend.touch_handler = Some(Arc::new(move |touch| {
@@ -603,36 +590,26 @@ fn attach_commands(
             })
             .collect();
         let now = Instant::now();
-        touch_commands
-            .send(Command::QueuedInput {
-                input: InputEvent::Touch(TouchEvent {
-                    r#type: kind,
-                    points,
-                    timestamp: Some(now),
-                    touch_start_or_first_touch_move: kind == TouchEventType::kStart,
-                    unique_touch_event_id: NEXT_ID
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-                        .max(0x8000_0000),
-                    ..Default::default()
-                }),
-                queued_at: now,
-                samples: 1,
-            })
-            .map_err(|error| error.to_string())
+        let event = TouchEvent {
+            r#type: kind,
+            points,
+            timestamp: Some(now),
+            touch_start_or_first_touch_move: kind == TouchEventType::kStart,
+            unique_touch_event_id: NEXT_ID
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                .max(0x8000_0000),
+            ..Default::default()
+        };
+        touch_commands.input(InputEvent::Touch(event), now)
     }));
     let text_commands = commands.clone();
     backend.insert_text_handler = Some(Arc::new(move |text| {
         use interaction::input_events::{InputEvent, TextInputEvent};
-        text_commands
-            .send(Command::QueuedInput {
-                input: InputEvent::TextInput(TextInputEvent {
-                    text,
-                    ..Default::default()
-                }),
-                queued_at: Instant::now(),
-                samples: 1,
-            })
-            .map_err(|error| error.to_string())
+        let event = TextInputEvent {
+            text,
+            ..Default::default()
+        };
+        text_commands.input(InputEvent::TextInput(event), Instant::now())
     }));
     let composition_commands = commands.clone();
     backend.ime_composition_handler = Some(Arc::new(move |composition| {
@@ -640,18 +617,13 @@ fn attach_commands(
 
         // CDP already uses Blink's UTF-16 composition-selection contract.
         let selection = Some((composition.selection_start, composition.selection_end));
-        composition_commands
-            .send(Command::QueuedInput {
-                input: InputEvent::Composition(CompositionEvent {
-                    r#type: CompositionEventType::kUpdate,
-                    data: composition.text,
-                    selection,
-                    ..Default::default()
-                }),
-                queued_at: Instant::now(),
-                samples: 1,
-            })
-            .map_err(|error| error.to_string())
+        let event = CompositionEvent {
+            r#type: CompositionEventType::kUpdate,
+            data: composition.text,
+            selection,
+            ..Default::default()
+        };
+        composition_commands.input(InputEvent::Composition(event), Instant::now())
     }));
     let key_commands = commands.clone();
     backend.key_handler = Some(Arc::new(move |key| {
@@ -710,21 +682,9 @@ fn attach_commands(
             event.edit_commands.clear();
             event
         });
-        key_commands
-            .send(Command::QueuedInput {
-                input: InputEvent::Key(input),
-                queued_at,
-                samples: 1,
-            })
-            .map_err(|error| error.to_string())?;
+        key_commands.input(InputEvent::Key(input), queued_at)?;
         if let Some(character) = character {
-            key_commands
-                .send(Command::QueuedInput {
-                    input: InputEvent::Key(character),
-                    queued_at,
-                    samples: 1,
-                })
-                .map_err(|error| error.to_string())?;
+            key_commands.input(InputEvent::Key(character), queued_at)?;
         }
         Ok(())
     }));

@@ -169,8 +169,7 @@ impl IDragEditEngine for Observe {
         ctx: &DragEditContext<'_>,
         insertion: DropInsertion<'_>,
     ) -> Result<(), &'static str> {
-        assert!(insertion.fragment.IsCurrent());
-        assert!(Rc::ptr_eq(ctx.Document(), &insertion.fragment.document));
+        assert!(insertion.fragment.IsCurrent(ctx.Document()));
         assert!(insertion.plain);
         self.0.insertions.set(self.0.insertions.get() + 1);
         Ok(())

@@ -190,20 +190,20 @@ impl PopoverInput<'_> {
         })
     }
     fn StackPop(&self, hint: bool) -> Option<u64> {
-        self.frame.Write(|d| {
+        self.frame.UpdateState(|popup| {
             if hint {
-                d.PopupLifecycleStateMut().hint_stack.pop()
+                popup.hint_stack.pop()
             } else {
-                d.PopupLifecycleStateMut().auto_stack.pop()
+                popup.auto_stack.pop()
             }
         })
     }
     fn StackPush(&self, hint: bool, node: u64) {
-        self.frame.Write(|d| {
+        self.frame.UpdateState(|popup| {
             if hint {
-                d.PopupLifecycleStateMut().hint_stack.push(node)
+                popup.hint_stack.push(node)
             } else {
-                d.PopupLifecycleStateMut().auto_stack.push(node)
+                popup.auto_stack.push(node)
             }
         });
     }
@@ -213,7 +213,7 @@ impl PopoverInput<'_> {
     }
     pub(super) fn SetHintParent(&self, node: Option<u64>) {
         self.frame
-            .Write(|d| d.PopupLifecycleStateMut().hint_stack_parent = node);
+            .UpdateState(|popup| popup.hint_stack_parent = node);
     }
 
     // Rank a candidate in the requested stack. No script runs during

@@ -153,4 +153,11 @@ impl FontRun<'_> {
 /// Blink retains ownership of fallback, cluster repair and shape caching.
 pub trait IFontShapingEngine: Send + Sync {
     fn Shape(&self, run: &FontRun<'_>) -> Utf16Run;
+
+    /// Measure a complete string with its resolved font. The default follows
+    /// Blink's segmentation and fallback, invoking Shape for each selected run.
+    /// A host can instead provide the width directly for caret and control sizing.
+    fn TextWidth(&self, text: &foundation::StringView, font: &crate::description::Font) -> f32 {
+        crate::fonts::shaping::text_width::MeasureWithFallback(text, font)
+    }
 }

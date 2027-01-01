@@ -253,6 +253,13 @@ impl IStyleEngine for Traced<style::StyleEngine> {
     ) -> Option<Box<dyn crate::IPageStyleResolver + 'a>> {
         self.0.PrintPageStyles(document)
     }
+    fn StyleForFirstLine(
+        &mut self,
+        document: &dom::Document,
+        request: style::FirstLineStyleRequest<'_>,
+    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
+        self.0.StyleForFirstLine(document, request)
+    }
     fn StyleForScrollbarPart(
         &mut self,
         document: &mut DOM,

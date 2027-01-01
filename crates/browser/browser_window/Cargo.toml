@@ -20,21 +20,19 @@ browser_renderer = { path = "../browser_renderer", features = ["testing"] }
 browser = { path = "../../browser/browser", features = ["synchronous_presenter"] }
 
 [dependencies]
+window_compositor = { path = "../window_compositor" }
 browser_renderer = { path = "../browser_renderer" }
 web_contents = { path = "../web_contents" }
 base_containers = { path = "../../base/containers" }
 platform = { path = "../../platform/platform" }
 gfx = { path = "../../base/gfx" }
 loader = { path = "../../loader/loader" }
-bytemuck = "1.24"
 browser_tracing = { path = "../../base/tracing" }
 devtools_client = { path = "../../../devtools/client", optional = true }
 foundation = { path = "../../base/foundation" }
 browser = { path = "../../browser/browser" }
 navigation_history = { path = "../../base/navigation_history" }
 compositor = { path = "../../compositor/compositor" }
-renderer = { path = "../../renderer/renderer" }
-viz = { path = "../../viz/viz" }
 interaction = { path = "../../interaction/interaction" }
 dom = { path = "../../dom/dom" }
 image_resource = { path = "../../base/image_resource" }

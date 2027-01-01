@@ -259,13 +259,7 @@ impl IFormSubmissionFrame for SubmissionFrame<'_, '_> {
         }
     }
     fn ForceUserValid(&self, control: u64) {
-        let mut owner = self.c.document.borrow_mut();
-        let document = owner.GetDocumentMut();
-        if let Some(index) = document.FindNodeById(control) {
-            if document.ClassSupportsFormStateRestore(index) {
-                document.ForceControlUserValid(index);
-            }
-        }
+        dom::control_mutation::ControlMutation::ForceUserValid.Emit(&self.c.document, control);
     }
     fn SkipValidation(&self, submitter: Option<u64>) -> bool {
         HasAttribute(&self.c.document, self.form, "novalidate")

@@ -76,10 +76,10 @@ impl ITextPasteEngine for TextPasteEngine {
         {
             return Ok(true);
         }
-        let result = if fragment.IsCurrent() {
+        let result = if fragment.IsCurrent(dispatch.Document()) {
             ReplaceFragmentWithOptions(
                 ctx.commands,
-                fragment.root,
+                fragment.root.Id(),
                 ReplaceSelectionOptions {
                     prevent_nesting: true,
                     sanitize_fragment: true,

@@ -266,9 +266,9 @@ impl PageInputControllers {
         // Scrollbar::MouseDown / MouseUp / MouseMoved activity the Layout
         // ScrollableArea recorded (scrollbar.cc) reaches the frame's
         // scrollbar controls first.
-        if let Some(activities) = (*host.host).MutateLayout(root, |layout| {
-            layout.ScrollMut().TakeNativeScrollbarActivities()
-        }) {
+        let mut activities = None;
+        host.host.Apply(root, crate::frame_host::FrameMutation::TakeScrollbarActivities(&mut activities));
+        if let Some(activities) = activities {
             if let Some(scroll) = frame.units.ScrollingEngine() {
                 if let Err(error) = scroll.Activities(frame, activities) {
                     std::panic::panic_any(error);

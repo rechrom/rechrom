@@ -86,6 +86,22 @@ impl LayoutEngine {
         // routes; they run before any retained bookkeeping is cleared so their
         // side effects match the direct call exactly.
         let mutation = match mutation {
+            LayoutMutation::ResolveFirstLineStyles(resolve) => {
+                // A targeted SetStyle rejects objects with first-line
+                // variants. Only an attachment can change their parentage
+                // or the styles the variants were resolved against.
+                if !self.tree_relations_dirty_ {
+                    return false;
+                }
+                let Some(tree) = self.tree_.as_mut() else { return false };
+                if !tree.HasRoot() || !tree.MayHaveFirstLineStyles() {
+                    return false;
+                }
+                let mut heap = LayoutHeapScope::new();
+                heap.DeferCollection();
+                let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
+                return tree.ResolveFirstLineStyles(resolve);
+            }
             LayoutMutation::FormControl(mutation) => {
                 return self.ApplyFormControlMutation(mutation);
             }
@@ -509,6 +525,7 @@ impl LayoutEngine {
             | LayoutMutation::EditingState(_)
             | LayoutMutation::Pointer(_)
             | LayoutMutation::SVGResourceInvalidation(_)
+            | LayoutMutation::ResolveFirstLineStyles(_)
             | LayoutMutation::CustomScrollbarStyles { .. } => {
                 unreachable!("Wave E command mutations return before bookkeeping")
             }

@@ -72,14 +72,12 @@ pub(super) fn update_node_input(
     let new_style: *const StyleComputedStyle = style;
     let shared_resources = Arc::new(resources.ToData(None));
     let mut inputs: Vec<(InputKey, NodeInputRestyle, NodeInputObjectUpdate)> = Vec::new();
-    let has_first_line_styles = unsafe { storage.root.Get().as_ref() }
-        .is_some_and(|root| root.DocumentLayoutFacts().has_first_line_styles);
     // Form controls rebuild their UA parts through the attachment
     // transaction.
     let form_control = crate::layout_engine::document_lease::LeasedDocument()
         .and_then(|document| document.FindNodeById(id).map(|index| document.LiveNodeAt(index)))
         .is_some_and(|node| node.IsFormControlElement());
-    if has_first_line_styles || form_control {
+    if style.CachedFirstLineStyleForLayout().is_some() || form_control {
         return None;
     }
     for key in &keys {
@@ -92,6 +90,7 @@ pub(super) fn update_node_input(
         if record.input.style_generated
             || unsafe { &*record.object }.IsSVG()
             || unsafe { &*record.object }.WasDestroyedForTreeUpdate()
+            || !unsafe { &*record.object }.AttachedFirstLineStyle().is_null()
             || record.input.identity != identity
         {
             return None;

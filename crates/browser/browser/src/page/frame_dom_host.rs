@@ -819,11 +819,17 @@ impl webapi::dom_bindings::SystemClipboardHost for FrameSystemClipboard {
             svg: snapshot.svg,
         })
     }
+    fn CreateClipboardWriterMarkup(&self, text: &str, url: &str, svg: bool) -> Option<String> {
+        document_fragments::CreateClipboardWriterMarkup(
+            &interaction::embedder::components::MarkupExportEngine, text, url, svg,
+        )
+    }
     fn CreateStrictlyProcessedMarkup(&self, markup: &str, start: usize, end: usize, url: &str) -> Option<String> {
         let units: Vec<u16> = markup.encode_utf16().collect();
         let end = end.min(units.len());
         let start = start.min(end);
-        interaction::clipboard::CreateStrictlyProcessedMarkupWithContext(
+        document_fragments::CreateStrictlyProcessedMarkupWithContext(
+            &interaction::embedder::components::MarkupExportEngine,
             &crate::markup_sanitization::BrowserMarkupSanitizationHost(
                 self.document.upgrade()?.Frame()?.Page()?.FrameEnvironment().font_components.clone(),
             ),

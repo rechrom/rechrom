@@ -73,8 +73,7 @@ impl<E> ICloseWatcherEngine<E> for CloseWatcherEngine {
         if !input.HasWindow() || !input.IsDocumentActive() {
             return None;
         }
-        let native = input.Write(|document| {
-            let state = document.PopupLifecycleStateMut();
+        let native = input.UpdateState(|state| {
             let watcher = state.CreateCloseWatcher(CloseWatcherOwner::Script);
             let native = Rc::new(NativeCloseWatcher {
                 watcher,

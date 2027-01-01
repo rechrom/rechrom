@@ -15,6 +15,7 @@ pub struct LayoutSVGGroup {
     pub(crate) effect_bounds: crate::svg_effect_bounds::SvgEffectBoundsCache,
     object_bounds: crate::svg_resources::SvgObjectBounds,
     local_transform: foundation::blink_geometry::transforms::affine_transform::AffineTransform,
+    additional_translation: gfx::Vector2dF,
 }
 
 impl LayoutSVGGroup {
@@ -27,6 +28,7 @@ impl LayoutSVGGroup {
             effect_bounds: Default::default(),
             object_bounds: Default::default(),
             local_transform: Default::default(),
+            additional_translation: Default::default(),
         }
     }
 
@@ -103,6 +105,11 @@ impl LayoutSVGGroup {
     ) -> foundation::blink_geometry::transforms::affine_transform::AffineTransform {
         self.local_transform
     }
+    // layout_svg_transformable_container.h:50-53. A <use> offset lives
+    // outside the CSS transform replaced by a compositor sample.
+    pub(crate) fn HasAdditionalTransform(&self) -> bool {
+        !self.additional_translation.IsZero()
+    }
     fn UpdateLocalTransform(&mut self) -> bool {
         self.local_transform = crate::svg_viewport::LocalTransform(self);
         // IsA<SVGUseElement>(GetNode()) and its live instance status.
@@ -111,6 +118,7 @@ impl LayoutSVGGroup {
             .filter(|node| node.IsSVGElement() && node.LocalName() == "use")
             .map(|node| node.SVGUseInstanceStatus());
         let mut relative = false;
+        self.additional_translation = gfx::Vector2dF::default();
         if let Some(use_status) = use_status {
             use layout_base::internal::layout_input::SVGUseInstanceStatus;
             match use_status {
@@ -146,6 +154,7 @@ impl LayoutSVGGroup {
                 &viewport,
             );
             relative = style.X().HasPercent() || style.Y().HasPercent();
+            self.additional_translation = offset;
             self.local_transform
                 .Translate(f64::from(offset.x()), f64::from(offset.y()));
         }

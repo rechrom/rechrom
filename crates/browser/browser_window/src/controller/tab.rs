@@ -2,12 +2,11 @@
 //! address edit, favicon and Page handles across changes in selection.
 use super::{
     browser_ui,
-    page::{Command, Event, Handle, Params, TabServices},
-    page_presentation::Document,
+    page::{Command, Event, Handle, Host, Params, TabServices},
     viewport::{ResizeRequest, Viewport, WindowGeometry},
 };
+use window_compositor::Document;
 use browser::page::NavigationHostMetadata;
-use interaction::input_events::Offset;
 use loader::network::URLRequest;
 use navigation_history::FrameLoadType;
 use std::io;
@@ -180,20 +179,14 @@ impl Tab<Handle> {
         mut request: URLRequest,
         intent: NavigationIntent,
         expandable: bool,
-        viewport: Option<Viewport>,
-    ) -> io::Result<Option<(Document, Viewport, URLRequest)>> {
+    ) {
         let load = if intent.record {
             FrameLoadType::Standard
         } else {
             FrameLoadType::ReplaceCurrentItem
         };
         self.contents.prepare_request(&mut request, load);
-        let generation = self.contents.begin_navigation(
-            &request,
-            request.url.clone(),
-            location_title(&request.url),
-        );
-        self.omnibox.reset(intent.focus_address);
+        let location = request.url.clone();
         match request.url.as_str() {
             "about:home" => request.url = browser_ui::home_url(!expandable),
             "about:blank" => {
@@ -201,20 +194,13 @@ impl Tab<Handle> {
             }
             _ => {}
         }
-        if let Some(viewport) = viewport {
-            return Ok(Some(((self.id, generation), viewport, request)));
-        }
-        // The reservation owns the request until the first layout. Closing
-        // the tab or cancelling that generation also releases the request.
-        self.contents
-            .defer_pending_request(generation, request)
-            .map_err(|_| io::Error::other("navigation no longer pending"))?;
-        Ok(None)
+        let title = location_title(&location);
+        self.contents.begin_navigation(request, location, title);
+        self.omnibox.reset(intent.focus_address);
     }
 
-    pub(super) fn take_pending_request(&mut self) -> Option<(Document, URLRequest)> {
-        let (generation, request) = self.contents.take_pending_request()?;
-        Some(((self.id, generation), request))
+    pub(super) fn waiting_for_layout(&self) -> bool {
+        self.contents.has_pending_request()
     }
 
     pub(super) fn is_pending(&self, generation: u64) -> bool {
@@ -222,22 +208,24 @@ impl Tab<Handle> {
     }
 
     /// Each navigation inherits this WebContents' session storage and inspector.
-    pub(super) fn pending_page_params(
-        &self,
-        generation: u64,
-        request: URLRequest,
-        viewport: Viewport,
-        origin: Offset,
+    pub(super) fn start_pending(
+        &mut self,
+        pages: &Host,
         geometry: &WindowGeometry,
-        preferences: browser::PagePreferences,
-    ) -> Params {
-        Params {
+        content: browser_ui::web_contents::Geometry,
+        active: bool,
+    ) -> io::Result<()> {
+        let Some((generation, request)) = self.contents.take_pending_request() else {
+            return Ok(());
+        };
+        let browser_ui::web_contents::Geometry { viewport, origin } = content;
+        let params = Params {
             tab: Some(TabServices {
                 session_storage: self.contents.session_storage().clone(),
                 #[cfg(feature = "cdp")]
                 inspector: self.inspector.clone(),
             }),
-            preferences,
+            preferences: pages.window.preferences,
             document: (self.id, generation),
             url: self.contents.status.location.clone(),
             initial_title: self.contents.status.title.clone(),
@@ -246,23 +234,15 @@ impl Tab<Handle> {
             screen: geometry.display.screen,
             insets: geometry.tab_insets(viewport, origin),
             transparent: std::env::var("RECHROM_TRANSPARENT_BACKGROUND").as_deref() == Ok("1"),
-        }
-    }
-
-    pub fn attach_pending(
-        &mut self,
-        generation: u64,
-        page: Handle,
-        viewport: Viewport,
-        active: bool,
-    ) -> std::io::Result<()> {
+        };
+        let page = pages.create(params, origin)?;
         if !active {
             page.visible(false);
             page.send(Command::Active(false));
         }
         self.contents
             .attach_pending_page(generation, page)
-            .map_err(|_| std::io::Error::other("navigation no longer pending"))?;
+            .map_err(|_| io::Error::other("navigation no longer pending"))?;
         self.viewport = Some(viewport);
         Ok(())
     }
@@ -478,10 +458,8 @@ mod tests {
                 .navigate(*effect.load.unwrap(), intent)
                 .unwrap()
                 .unwrap();
-            assert!(tab
-                .begin_navigation(request, intent, false, None)
-                .unwrap()
-                .is_none());
+            tab.begin_navigation(request, intent, false);
+            assert!(tab.waiting_for_layout());
             assert_eq!(tab.status().location, "https://first.test/");
             assert!(!tab.can_go_back());
             assert!(tab.can_go_forward());
@@ -501,7 +479,7 @@ mod tests {
         assert!(tab.stop_loading());
         assert!(!tab.status().loading);
         assert_eq!(tab.status().location, "https://second.test/");
-        assert!(tabs.take_pending_requests().is_empty());
+        assert!(tabs.waiting_for_layout().is_empty());
     }
 
     #[test]
@@ -515,14 +493,12 @@ mod tests {
             url: "https://next.test/".into(),
             ..Default::default()
         };
-        tab.begin_navigation(request(), intent, false, None)
-            .unwrap();
+        tab.begin_navigation(request(), intent, false);
         let token = tab.contents.prepare_navigation(0, request(), intent);
         assert!(tab.discard_pending());
         assert!(tab.resume_navigation(0, Some(token)).is_some());
 
-        tab.begin_navigation(request(), intent, false, None)
-            .unwrap();
+        tab.begin_navigation(request(), intent, false);
         let token = tab.contents.prepare_navigation(0, request(), intent);
         assert!(tab.stop_loading());
         assert!(tab.resume_navigation(0, Some(token)).is_none());
@@ -534,12 +510,12 @@ mod tests {
         let request = URLRequest::default();
         let first = tab
             .contents
-            .begin_navigation(&request, "about:blank".into(), "First".into());
+            .begin_navigation(request.clone(), "about:blank".into(), "First".into());
         tab.contents.attach_pending_page(first, ()).unwrap();
         tab.contents.commit_pending_navigation(first);
         let next =
             tab.contents
-                .begin_navigation(&request, "https://next.test/".into(), "Next".into());
+                .begin_navigation(request, "https://next.test/".into(), "Next".into());
 
         tab.mark_page_failed();
         assert_eq!(tab.contents.status.title, "Next");

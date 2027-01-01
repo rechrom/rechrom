@@ -72,6 +72,12 @@ pub trait ISvgGeometry {
     fn IsObjectBoundingBoxValid(&self, object: &LayoutObject) -> bool;
     fn ResizeObserverBBoxDiagnostics(&self, object: &LayoutObject) -> (bool, bool);
     fn LocalToParentTransform(&self, object: &LayoutObject) -> AffineTransform;
+    fn HasAdditionalTransform(&self, object: &LayoutObject) -> bool;
+    fn TransformWithoutOrigin(
+        &self,
+        object: &LayoutObject,
+        reference: gfx::RectF,
+    ) -> super::layout_input::TransformMatrix;
     fn PaintGeometry(&self, object: &LayoutObject) -> SvgPaintGeometry;
     fn ImagePaintData(&self, object: &LayoutObject) -> Option<SvgImagePaintData>;
     fn ViewportSize(&self, object: &LayoutObject) -> gfx::SizeF;

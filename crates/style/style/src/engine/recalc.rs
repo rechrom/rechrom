@@ -1231,6 +1231,7 @@ impl DocumentStyleEngine {
                                             resolved.after = Some(output.pseudo);
                                         }
                                     }
+                                    PseudoStyleKind::FirstLine => debug_assert!(output.is_none()),
                                     PseudoStyleKind::FirstLetter => {
                                         resolved.first_letter = output.map(|output| output.pseudo)
                                     }

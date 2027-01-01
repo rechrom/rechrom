@@ -90,6 +90,19 @@ pub struct ComputedStyleBuilder {
     pub(crate) has_own_transitions_: Cell<bool>,
 }
 
+/// StyleRequest parent overrides made by LayoutObject::FirstLineStyleWithoutFallback
+/// (Blink layout_object.cc:4497-4548). Indices name live document elements.
+pub enum FirstLineStyleRequest<'a> {
+    /// Match the ancestor's ::first-line against the receiving block's style.
+    Block { ancestor: usize, block: usize },
+    /// Re-resolve the inline's own rules with its parent's first-line style.
+    Inherited {
+        element: usize,
+        parent: usize,
+        parent_style: &'a ComputedStyle,
+    },
+}
+
 // C++ nests this enum in ComputedStyle; Rust keeps the owner in its name.
 // cpp: layoutng_style/style/computed_style.h:375-409
 #[repr(i32)]
@@ -759,6 +772,46 @@ impl ComputedStyle {
         self.GetCachedPseudoElementStyle(pseudo_id, &g_null_atom)
     }
 
+    // Blink layout_object.cc:4469-4484. An ensured CSSOM style is not the
+    // style for laying out the first formatted line.
+    pub fn CachedFirstLineStyleForLayout(&self) -> Option<&Self> {
+        if !self.HasPseudoElementStyle(PseudoId::kPseudoIdFirstLine)
+            || !self.IsDisplayBlockContainer()
+            || self.StyleType() == PseudoId::kPseudoIdMarker
+        {
+            return None;
+        }
+        let style = self.GetCachedPseudoElementStyleWithoutArgument(PseudoId::kPseudoIdFirstLine);
+        unsafe { style.as_ref() }.filter(|style| !style.IsEnsuredInDisplayNone())
+    }
+
+    // LayoutObject::ApplyFirstLineChanges (layout_object.cc:3511-3556).
+    // Compare the canonical styles before layout installs platform fonts.
+    // A missing side requires both layout and paint. With both present the
+    // line's own field diff decides whether its geometry can be retained.
+    pub fn FirstLineStyleDifference(&self, other: &Self) -> super::style_difference::StyleDifference {
+        use super::style_difference::StyleDifference;
+        let mut diff = StyleDifference::default();
+        match (self.CachedFirstLineStyleForLayout(), other.CachedFirstLineStyleForLayout()) {
+            (None, None) => {}
+            (Some(old), Some(new)) if std::ptr::eq(old, new) => {}
+            (Some(old), Some(new)) => {
+                let fields = ComputedStyleBase::FieldInvalidationDiff(old, new);
+                if old.VisualInvalidationDiffNeedsLayout(new, fields) {
+                    diff.SetNeedsFullLayout();
+                }
+                if fields != 0 || diff.NeedsFullLayout() || old.HighlightData() != new.HighlightData() {
+                    diff.SetNeedsNormalPaintInvalidation();
+                }
+            }
+            _ => {
+                diff.SetNeedsFullLayout();
+                diff.SetNeedsNormalPaintInvalidation();
+            }
+        }
+        diff
+    }
+
     // cpp: layoutng_style/style/computed_style.h:439-441
     pub fn AddCachedPseudoElementStyle(
         &self,
@@ -805,6 +858,23 @@ impl ComputedStyle {
             }
         }
         self.AddCachedPseudoElementStyle(pseudo_style, pseudo_id, pseudo_argument)
+    }
+
+    // LayoutObject::FirstLineStyleWithoutFallback (layout_object.cc:4522-4548)
+    // caches the inherited result on the inline's style for the next
+    // ComputeDifference. A retained receiver may acquire a different layout
+    // parent without replacing its ordinary style. Only this entry expires.
+    pub fn SetCachedInheritedFirstLineStyle(&self, style: Option<&Self>) {
+        let pseudo_id = PseudoId::kPseudoIdFirstLineInherited;
+        if let Some(cache) = unsafe { self.GetPseudoElementStyleCache().as_mut() } {
+            cache.erase(&super::style_cached_data::PseudoElementStyleCacheKey {
+                pseudo_type: pseudo_id,
+                pseudo_argument: g_null_atom.clone(),
+            });
+        }
+        if let Some(style) = style {
+            self.AddCachedPseudoElementStyle(style, pseudo_id, &g_null_atom);
+        }
     }
 
     // cpp: layoutng_style/style/computed_style.h:446

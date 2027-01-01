@@ -104,8 +104,8 @@ impl IDialogEngine for DialogEngine {
                 new_open,
                 source,
             } => {
-                e.frame.Write(|d| {
-                    if let Some(data) = d.PopupLifecycleStateMut().dialogs.get_mut(&node) {
+                e.frame.UpdateState(|popup| {
+                    if let Some(data) = popup.dialogs.get_mut(&node) {
                         data.pending_toggle_event_task = None;
                         data.pending_toggle_event = None;
                     }
@@ -194,8 +194,8 @@ impl DialogInput<'_> {
             )
         });
         Close(self, node, value.as_deref(), source, false)?;
-        self.frame.Write(|d| {
-            if let Some(dialog) = d.PopupLifecycleStateMut().dialogs.get_mut(&node) {
+        self.frame.UpdateState(|popup| {
+            if let Some(dialog) = popup.dialogs.get_mut(&node) {
                 dialog.request_close_source_element = None;
             }
         });
@@ -311,8 +311,7 @@ impl DialogInput<'_> {
             return;
         }
         self.frame
-            .Write(|d| {
-                let s = d.PopupLifecycleStateMut();
+            .UpdateState(|s| {
                 if !s.all_open_dialogs.contains(&node) {
                     s.all_open_dialogs.push(node);
                 }
@@ -359,8 +358,8 @@ impl DialogInput<'_> {
         })
     }
     fn BeginClose(&self, node: u64) -> bool {
-        self.frame.Write(|d| {
-            let data = d.PopupLifecycleStateMut().dialogs.entry(node).or_default();
+        self.frame.UpdateState(|popup| {
+            let data = popup.dialogs.entry(node).or_default();
             if data.is_closing {
                 return false;
             }
@@ -369,8 +368,8 @@ impl DialogInput<'_> {
         })
     }
     fn EndClose(&self, node: u64) {
-        self.frame.Write(|d| {
-            if let Some(data) = d.PopupLifecycleStateMut().dialogs.get_mut(&node) {
+        self.frame.UpdateState(|popup| {
+            if let Some(data) = popup.dialogs.get_mut(&node) {
                 data.is_closing = false;
             }
         });
@@ -395,8 +394,8 @@ impl DialogInput<'_> {
             return Ok(false);
         }
         let services = self.frame.Services()?;
-        let (old_open, pending) = self.frame.Write(|d| {
-            let data = d.PopupLifecycleStateMut().dialogs.entry(node).or_default();
+        let (old_open, pending) = self.frame.UpdateState(|popup| {
+            let data = popup.dialogs.entry(node).or_default();
             let old = data
                 .pending_toggle_event
                 .map_or(!opening, |event| event.old_open);
@@ -423,8 +422,8 @@ impl DialogInput<'_> {
                 dialog: true,
             },
         );
-        self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            popup
                 .dialogs
                 .entry(node)
                 .or_default()
@@ -441,38 +440,27 @@ impl DialogInput<'_> {
         });
     }
     fn SetModal(&self, node: u64, modal: bool) {
-        self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
-                .dialogs
-                .entry(node)
-                .or_default()
-                .is_modal = modal;
-            if let Some(index) = d.FindNodeById(node) {
-                d.InvalidateNodeStyle(index);
-            }
-        });
+        self.frame
+            .Apply(popup_context::PopupMutation::Modal { node, modal });
     }
     fn EraseOpenDialog(&self, node: u64) {
-        self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            popup
                 .all_open_dialogs
                 .retain(|&id| id != node)
         });
     }
     fn ScheduleDialogForTopLayerRemoval(&self, node: u64) {
-        self.frame.Write(|d| {
-            if let Some(node) = d.FindNodeById(node) {
-                d.ScheduleForTopLayerRemoval(node, PopupTopLayerReason::Dialog);
-            }
-        });
+        self.frame.Apply(popup_context::PopupMutation::ScheduleRemoval { node, reason: PopupTopLayerReason::Dialog });
     }
     fn InertSubtreesChanged(&self) {
-        self.frame.Write(|d| d.InvalidateAllStyles());
+        self.frame
+            .Apply(popup_context::PopupMutation::InvalidateStyles);
     }
     fn SetReturnValue(&self, node: u64, value: Option<&[u16]>) {
         if let Some(value) = value {
-            self.frame.Write(|d| {
-                d.PopupLifecycleStateMut()
+            self.frame.UpdateState(|popup| {
+                popup
                     .dialogs
                     .entry(node)
                     .or_default()
@@ -490,8 +478,8 @@ impl DialogInput<'_> {
         Ok(())
     }
     fn DestroyCloseWatcher(&self, node: u64) {
-        let watcher = self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        let watcher = self.frame.UpdateState(|popup| {
+            popup
                 .dialogs
                 .get_mut(&node)
                 .and_then(|data| data.close_watcher.take())
@@ -501,11 +489,8 @@ impl DialogInput<'_> {
         }
     }
     fn AddToTopLayer(&self, node: u64) {
-        self.frame.Write(|d| {
-            if let Some(node) = d.FindNodeById(node) {
-                d.AddToTopLayer(node);
-            }
-        });
+        self.frame
+            .Apply(popup_context::PopupMutation::AddToTopLayer(node));
     }
     fn AddOpenAttribute(&self, node: u64) {
         (self.frame.emit_mutation)(&DOMMutation {
@@ -533,8 +518,8 @@ impl DialogInput<'_> {
         PointerDomError::Lifecycle(message.into())
     }
     fn SetRequestClose(&self, node: u64, value: Option<&[u16]>, source: Option<u64>) {
-        let watcher = self.frame.Write(|d| {
-            let data = d.PopupLifecycleStateMut().dialogs.entry(node).or_default();
+        let watcher = self.frame.UpdateState(|popup| {
+            let data = popup.dialogs.entry(node).or_default();
             data.request_close_return_value = value.map(|value| value.to_vec());
             data.request_close_source_element = source;
             data.close_watcher

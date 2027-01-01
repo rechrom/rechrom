@@ -58,7 +58,9 @@ impl IInterestEngine for InterestEngine {
     }
     fn SuppressNextFocus(&self, input: &InterestInput<'_>, invoker: u64, target: u64) {
         if input.InterestForElement(invoker) == Some(target) {
-            input.frame.Write(|d| d.SuppressNextFocusInterest(invoker));
+            input
+                .frame
+                .Apply(popup_context::PopupMutation::SuppressFocusInterest(invoker));
         }
     }
     fn Handle(
@@ -327,8 +329,7 @@ impl InterestInput<'_> {
         } else {
             self.Cancel(invoker, true);
         }
-        self.frame.Write(|d| {
-            let s = d.PopupLifecycleStateMut();
+        self.frame.UpdateState(|s| {
             let data = s.interest_invokers.entry(invoker).or_default();
             if state == InterestState::NoInterest {
                 s.elements_with_interest.retain(|&n| n != invoker);
@@ -348,8 +349,8 @@ impl InterestInput<'_> {
         }
     }
     fn SetSourceInterestInvoker(&self, target: u64, invoker: u64) {
-        self.frame.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.frame.UpdateState(|popup| {
+            popup
                 .interest_targets
                 .insert(target, invoker);
         });

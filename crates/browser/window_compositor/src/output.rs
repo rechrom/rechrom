@@ -1,5 +1,5 @@
 //! Display capture and memory output. The native device is supplied by the host.
-use crate::controller::{protocol, viewport::Viewport};
+use crate::{FrameProvenance, Viewport};
 #[cfg(test)]
 use platform::host::output::OutputSize;
 use platform::host::output::{
@@ -10,6 +10,80 @@ use std::{
     io,
     sync::{Arc, Mutex},
 };
+
+/// Immutable RGBA readback used by screenshots and diagnostics. Presentation
+/// has already completed before this value is created; it carries no renderer,
+/// raster-engine or drawing-library capability.
+pub struct CapturedSurface {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+}
+
+impl CapturedSurface {
+    pub fn from_pixels(width: u32, height: u32, pixels: Vec<u8>) -> io::Result<Self> {
+        let expected = (width as usize)
+            .checked_mul(height as usize)
+            .and_then(|length| length.checked_mul(4))
+            .ok_or_else(|| io::Error::other("captured surface dimensions overflow"))?;
+        if pixels.len() != expected {
+            return Err(io::Error::other(
+                "captured surface pixels do not match its dimensions",
+            ));
+        }
+        Ok(Self {
+            width,
+            height,
+            pixels,
+        })
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    pub fn pixels(&self) -> &[u8] {
+        &self.pixels
+    }
+}
+
+pub struct WindowFrame {
+    pub provenance: Option<FrameProvenance>,
+    pub viewport: Viewport,
+    pub toolbar: CapturedSurface,
+    pub content: CapturedSurface,
+}
+pub type FrameMailbox = Arc<Mutex<Option<WindowFrame>>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CopyOutputTarget {
+    Page,
+    Toolbar,
+    /// The completed BrowserView display root, including browser-owned
+    /// backdrops and every embedded child Surface.
+    Root,
+}
+
+#[derive(Debug)]
+pub struct CopyOutputResult {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+    pub provenance: Option<FrameProvenance>,
+}
+
+pub type Screencast = fn(u64, &[u32], usize, u32, u32, u32);
+
+/// The embedding owns notification delivery and any optional diagnostics.
+pub trait DisplayClient: Send + Sync {
+    fn frame_ready(&self);
+    fn swap_completed(&self, viewport: Viewport);
+    fn drag_regions(&self, viewport: Viewport, sequence: u64, regions: Vec<platform::host::window::DragRegion>);
+    fn fatal(&self, source: &'static str, error: io::Error);
+    fn publish(&self, _frame: WindowFrame) {}
+    fn offscreen_published(&self, _sequence: u64, _provenance: FrameProvenance) {}
+    fn screencast(&self) -> Option<Screencast> { None }
+}
 
 pub enum DisplayTarget {
     Window(Box<SoftwareOutputDevice>),
@@ -83,7 +157,7 @@ pub(crate) fn readback_frame(
     buffer: &dyn PixelBuffer,
     viewport: Viewport,
     readback: browser::DisplayReadback,
-) -> io::Result<protocol::WindowFrame> {
+) -> io::Result<WindowFrame> {
     readback_pixels(
         buffer.pixels(),
         buffer.row_stride(),
@@ -127,15 +201,14 @@ impl DisplayTarget {
 
     /// Sample the completed memory target's page region for an active
     /// DevTools screencast.
-    #[cfg(all(feature = "cdp",not(target_arch = "wasm32")))]
-    pub(crate) fn screencast(&self, viewport: Viewport, sequence: u64) {
+    pub(crate) fn screencast(&self, viewport: Viewport, sequence: u64, capture: Screencast) {
         if let Self::Offscreen(device) = self {
             let last = device.last.lock().unwrap();
             let Some(buffer) = last.as_ref() else { return };
             let pixels = buffer.pixels();
             let toolbar_height = viewport.toolbar_pixels();
             if pixels.len() >= viewport.width as usize * viewport.height as usize {
-                crate::controller::screencast::capture(
+                capture(
                     sequence,
                     pixels,
                     viewport.width as usize,
@@ -154,9 +227,9 @@ impl DisplayTarget {
     pub(crate) fn copy_output_rgba(
         &self,
         viewport: Viewport,
-        target: protocol::CopyOutputTarget,
+        target: CopyOutputTarget,
         readback: browser::DisplayReadback,
-    ) -> io::Result<protocol::CopyOutputResult> {
+    ) -> io::Result<CopyOutputResult> {
         match self {
             Self::Offscreen(device) => {
                 let last = device.last.lock().unwrap();
@@ -165,16 +238,16 @@ impl DisplayTarget {
                     .ok_or_else(|| io::Error::other("no completed frame"))?;
                 let toolbar_height = viewport.toolbar_pixels();
                 let (start_y, height) = match target {
-                    protocol::CopyOutputTarget::Page => (
+                    CopyOutputTarget::Page => (
                         viewport.content_top(),
                         viewport.height.saturating_sub(toolbar_height),
                     ),
-                    protocol::CopyOutputTarget::Toolbar => {
+                    CopyOutputTarget::Toolbar => {
                         (viewport.toolbar_top(), toolbar_height)
                     }
-                    protocol::CopyOutputTarget::Root => (0, viewport.height),
+                    CopyOutputTarget::Root => (0, viewport.height),
                 };
-                Ok(protocol::CopyOutputResult {
+                Ok(CopyOutputResult {
                     width: viewport.width,
                     height,
                     pixels: readback(
@@ -203,7 +276,7 @@ struct TestPagePixels {
 
 #[cfg(test)]
 fn draw_page_surfaces(
-    pages: &[(&TestPagePixels, crate::controller::page_presentation::DeviceRect)],
+    pages: &[(&TestPagePixels, crate::scene::DeviceRect)],
     pixels: &mut [u32],
     stride: usize,
     viewport: Viewport,
@@ -264,7 +337,7 @@ fn draw_page_surfaces(
 
 #[cfg(test)]
 fn placements_cover_viewport(
-    pages: &[(&TestPagePixels, crate::controller::page_presentation::DeviceRect)],
+    pages: &[(&TestPagePixels, crate::scene::DeviceRect)],
     viewport: Viewport,
 ) -> bool {
     let width = viewport.width as i64;
@@ -316,7 +389,7 @@ fn placements_cover_viewport(
 
 #[cfg(test)]
 pub struct SurfaceLayer<'a> {
-    pub surface: &'a protocol::CapturedSurface,
+    pub surface: &'a CapturedSurface,
     pub x: u32,
     pub y: u32,
 }
@@ -327,9 +400,9 @@ fn readback_pixels(
     format: PixelFormat,
     viewport: Viewport,
     readback: browser::DisplayReadback,
-) -> io::Result<protocol::WindowFrame> {
+) -> io::Result<WindowFrame> {
     let rows = |start_y: u32, height: u32| {
-        protocol::CapturedSurface::from_pixels(
+        CapturedSurface::from_pixels(
             viewport.width,
             height,
             readback(
@@ -343,7 +416,7 @@ fn readback_pixels(
         )
     };
     let toolbar_height = viewport.toolbar_pixels();
-    Ok(protocol::WindowFrame {
+    Ok(WindowFrame {
         provenance: None,
         viewport,
         toolbar: rows(viewport.toolbar_top(), toolbar_height)?,
@@ -544,7 +617,7 @@ mod tests {
     #[test]
     fn stale_resize_surface_keeps_source_size_and_exposes_gutter() {
         let frame = page_frame(2, 2, vec![1, 2, 3, 4]);
-        let placement = crate::controller::page_presentation::DeviceRect::new(0, 0, 4, 2);
+        let placement = crate::scene::DeviceRect::new(0, 0, 4, 2);
         let viewport = Viewport {
             toolbar_height: 0,
             toolbar_at_bottom: false,
@@ -610,13 +683,13 @@ mod tests {
         let target = DisplayTarget::with_pixels(viewport.width, &pixels);
 
         let toolbar = target
-            .copy_output_rgba(viewport, protocol::CopyOutputTarget::Toolbar, readback)
+            .copy_output_rgba(viewport, CopyOutputTarget::Toolbar, readback)
             .unwrap();
         let page = target
-            .copy_output_rgba(viewport, protocol::CopyOutputTarget::Page, readback)
+            .copy_output_rgba(viewport, CopyOutputTarget::Page, readback)
             .unwrap();
         let root = target
-            .copy_output_rgba(viewport, protocol::CopyOutputTarget::Root, readback)
+            .copy_output_rgba(viewport, CopyOutputTarget::Root, readback)
             .unwrap();
 
         assert_eq!(
@@ -646,10 +719,10 @@ mod tests {
         // A toolbar request does not inspect or convert the page rows.
         let toolbar_only = DisplayTarget::with_pixels(viewport.width, &pixels[..toolbar_pixels]);
         assert!(toolbar_only
-            .copy_output_rgba(viewport, protocol::CopyOutputTarget::Toolbar, readback)
+            .copy_output_rgba(viewport, CopyOutputTarget::Toolbar, readback)
             .is_ok());
         assert!(toolbar_only
-            .copy_output_rgba(viewport, protocol::CopyOutputTarget::Page, readback)
+            .copy_output_rgba(viewport, CopyOutputTarget::Page, readback)
             .is_err());
     }
 
@@ -782,7 +855,7 @@ mod tests {
                 for y in 0..=6 {
                     let src: Vec<u8> = (0..11 * 4 * 4).map(|i| (i * 17) as u8).collect();
                     let surface =
-                        protocol::CapturedSurface::from_pixels(11, 4, src.clone()).unwrap();
+                        CapturedSurface::from_pixels(11, 4, src.clone()).unwrap();
                     let mut actual = vec![0; width as usize * 5];
                     compose_layers(
                         &mut actual,

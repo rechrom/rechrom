@@ -16,9 +16,9 @@ impl<E> CloseWatcherInput<'_, E> {
         let owner = self.document.borrow();
         read(owner.GetDocument())
     }
-    pub(super) fn Write<T>(&self, write: impl FnOnce(&mut dom::Document) -> T) -> T {
+    pub(super) fn UpdateState<T>(&self, write: impl FnOnce(&mut dom::popup_state::PopupLifecycleState) -> T) -> T {
         let mut owner = self.document.borrow_mut();
-        write(owner.GetDocumentMut())
+        write(owner.GetDocumentMut().PopupLifecycleStateMut())
     }
     fn IsHistoryUserActivationActive(&self) -> bool {
         self.history_activation.borrow().IsActive()
@@ -27,10 +27,9 @@ impl<E> CloseWatcherInput<'_, E> {
         self.Read(|d| read(&d.PopupLifecycleState().close_watcher_stack.watcher_groups))
     }
     fn WriteGroups<T>(&self, write: impl FnOnce(&mut Vec<Vec<CloseWatcherId>>) -> T) -> T {
-        self.Write(|d| {
+        self.UpdateState(|popup| {
             write(
-                &mut d
-                    .PopupLifecycleStateMut()
+                &mut popup
                     .close_watcher_stack
                     .watcher_groups,
             )
@@ -40,8 +39,8 @@ impl<E> CloseWatcherInput<'_, E> {
         self.Read(|d| d.PopupLifecycleState().close_watcher_stack.allowed_groups)
     }
     pub(super) fn SetAllowedGroups(&self, count: usize) {
-        self.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.UpdateState(|popup| {
+            popup
                 .close_watcher_stack
                 .allowed_groups = count
         });
@@ -54,8 +53,8 @@ impl<E> CloseWatcherInput<'_, E> {
         })
     }
     fn SetNextUserInteractionCreatesANewAllowedGroup(&self, value: bool) {
-        self.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.UpdateState(|popup| {
+            popup
                 .close_watcher_stack
                 .next_user_interaction_creates_a_new_allowed_group = value
         });
@@ -75,8 +74,8 @@ impl<E> CloseWatcherInput<'_, E> {
         })
     }
     pub(super) fn SetDispatchingCancel(&self, watcher: CloseWatcherId, value: bool) {
-        self.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.UpdateState(|popup| {
+            popup
                 .close_watchers
                 .get_mut(&watcher)
                 .expect("canonical CloseWatcher identity")
@@ -84,8 +83,8 @@ impl<E> CloseWatcherInput<'_, E> {
         });
     }
     pub(super) fn SetEnabledState(&self, watcher: CloseWatcherId, enabled: bool) {
-        self.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.UpdateState(|popup| {
+            popup
                 .close_watchers
                 .get_mut(&watcher)
                 .expect("canonical watcher")
@@ -93,8 +92,8 @@ impl<E> CloseWatcherInput<'_, E> {
         });
     }
     pub(super) fn BindCloseListener(&self) {
-        self.Write(|d| {
-            let stack = &mut d.PopupLifecycleStateMut().close_watcher_stack;
+        self.UpdateState(|popup| {
+            let stack = &mut popup.close_watcher_stack;
             stack.close_listener = Some(
                 stack
                     .close_signal_host
@@ -104,16 +103,15 @@ impl<E> CloseWatcherInput<'_, E> {
         });
     }
     fn ResetCloseListener(&self) {
-        self.Write(|d| {
-            d.PopupLifecycleStateMut()
+        self.UpdateState(|popup| {
+            popup
                 .close_watcher_stack
                 .close_listener = None
         });
     }
     pub(super) fn SetClosedAndClearAbortAlgorithm(&self, watcher: CloseWatcherId) {
-        let owner = self.Write(|d| {
-            let w = d
-                .PopupLifecycleStateMut()
+        let owner = self.UpdateState(|popup| {
+            let w = popup
                 .close_watchers
                 .get_mut(&watcher)
                 .expect("canonical CloseWatcher identity");

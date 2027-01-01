@@ -195,3 +195,40 @@ fn drag_child_observes_the_current_editable_drop_target_and_exit() {
         })
     });
 }
+
+#[test]
+fn frame_queries_use_resident_geometry_without_borrowing_paint() {
+    use interaction::embedder::frame::{CaretQuery, LifecycleTarget};
+    crate::test_thread::run(|| {
+        with_caret(|page, _| {
+            eval(
+                page,
+                "const field = document.getElementById('edit');
+                 field.focus();
+                 getSelection().collapse(field.firstChild, 1);",
+            );
+            let binding = crate::page::frame_view_host::FrameViewHost::Binding(page.state.MainFrame())
+                .unwrap();
+            binding.UpdateLifecycle(LifecycleTarget::StyleAndLayout).unwrap();
+            let node = super::id(&page.state, "edit");
+            let doc = page.MainDocument();
+            let focused = {
+                let owner = doc.engines.document.borrow();
+                let native = owner.GetDocument();
+                native.NodeHandle(native.FindNodeById(node).unwrap()).AsElement(native).unwrap()
+            };
+            let frame = binding.frame;
+            let query = binding.Query().unwrap();
+            let root = query.ActiveDocument(frame).unwrap();
+            let insertion = || CaretQuery::Insertion { focused: Some(focused) };
+            let _paint = page.state.PaintEngine().borrow_mut();
+            assert!(query.HasLayoutView(frame));
+            assert!(query.HasLayoutObject(frame, node));
+            let caret = query.Caret(frame, root, insertion()).unwrap();
+            assert_eq!(caret.utf16_offset, 1);
+            assert!(caret.native.is_some());
+            assert!(query.Caret(frame, focused.AsNode(), insertion()).is_none());
+            assert!(query.ActiveDocument(u64::MAX).is_none());
+        });
+    });
+}

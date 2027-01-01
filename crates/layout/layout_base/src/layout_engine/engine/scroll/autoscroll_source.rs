@@ -227,7 +227,7 @@ impl NativeAutoscrollSource<'_> {
         );
         (delta.left.ToDouble(), delta.top.ToDouble())
     }
-    pub fn Autoscroll(&self, point: (f64, f64)) -> NativeScrollResult {
+    pub fn Autoscroll(&mut self, point: (f64, f64)) -> NativeScrollResult {
         let Some(box_) = self.Box() else {
             return NativeScrollResult::default();
         };

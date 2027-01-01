@@ -15,7 +15,7 @@ use platform::host::window::{
 use std::{
     io,
     rc::Rc,
-    sync::{mpsc, Arc},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -125,7 +125,7 @@ impl BrowserWindow<Native> {
             .commands()
             .connect(move |command, sequence| {
                 if let Some(sender) = target.upgrade() {
-                    Self::enqueue(&sender, Command::Input(command.into_input(sequence)));
+                    let _ = sender.send(Command::Input(command.into_input(sequence), Instant::now()));
                 }
             })?;
         self.update_metrics(metrics, true);
@@ -211,35 +211,18 @@ impl BrowserWindow<Native> {
                 | Command::Forward
                 | Command::FocusAddress
                 | Command::SetActive(false)
-        ) || matches!(&command, Command::Input(InputEvent::Mouse(event))
+        ) || matches!(&command, Command::Input(InputEvent::Mouse(event), _)
         if event.r#type == MouseEventType::kDown && {
             let v = self.host.viewport;
             let y = event.position.y - f64::from(v.toolbar_top()) / v.scale;
             y >= 0. && y < v.toolbar_dip()
-        }) || matches!(&command, Command::Input(InputEvent::Key(event)) if event.key == "Enter");
+        }) || matches!(&command, Command::Input(InputEvent::Key(event), _) if event.key == "Enter");
         if changes_browser_ui {
             self.host.controls.clear_caption();
         }
-        Self::enqueue(self.controller.commands(), command);
+        let _ = self.controller.commands().send(command);
     }
 
-    fn enqueue(sender: &mpsc::Sender<Command>, command: Command) {
-        let command = match command {
-            Command::Input(input)
-                if std::env::var_os("BROWSER_APP_TRACE_INPUT").is_some()
-                    || browser_tracing::profile_input()
-                    || browser_tracing::enabled() =>
-            {
-                Command::QueuedInput {
-                    input,
-                    queued_at: Instant::now(),
-                    samples: 1,
-                }
-            }
-            command => command,
-        };
-        let _ = sender.send(command);
-    }
     fn open_urls(&mut self, urls: Vec<String>) {
         let mut opened = 0;
         for raw in urls {
@@ -371,11 +354,11 @@ impl BrowserWindow<Native> {
             WindowEvent::Keyboard(key) => {
                 if !key.can_accelerate() || !self.accelerator(&key.key) {
                     for event in key.into_events() {
-                        self.send(Command::Input(event));
+                        self.send(Command::Input(event, Instant::now()));
                     }
                 }
             }
-            WindowEvent::Input(input) => self.send(Command::Input(input)),
+            WindowEvent::Input(input) => self.send(Command::Input(input, Instant::now())),
             WindowEvent::TouchArbitrationChanged(change) => {
                 self.send(Command::TouchArbitrationChanged(change))
             }

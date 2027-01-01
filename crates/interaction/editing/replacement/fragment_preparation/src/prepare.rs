@@ -118,7 +118,7 @@ fn UpdateFragmentForTextArea(
         let destination = match replacement {
             Some(fragment) => fragment,
             None => {
-                let destination = c.GetDocument().CreateDocumentFragment();
+                let destination = c.GetDocument().CreateDocumentFragment()?;
                 while let Some(first) = fragment
                     .FirstChild(c.GetDocument())
                     .filter(|n| *n != current)

@@ -29,6 +29,8 @@ pub enum PageHostInput<'a> {
     ColorChooserReplied(ColorChooserCompletion),
     SetFileInputDirectoryFiles(Option<u64>, u64, Option<interaction::embedder::file_chooser::FileChooserResult>),
     PopupMenuDidClose(u128, u64, interaction::embedder::popup::PopupMenuClose),
+    /// Owned input and feedback posted by this Page's compositor.
+    Compositor(CompositorMessage),
     FrameInput(
         interaction::input_events::InputEvent,
         std::time::Instant,
@@ -180,6 +182,7 @@ impl Page {
             PageHostInput::TextControlSelection(id, range) => {
                 return self.SetTextControlSelection(id, range)
             }
+            PageHostInput::Compositor(message) => return self.ApplyCompositorMessage(message),
             PageHostInput::FrameInput(event, queued_at, samples) => {
                 return self.QueueFrameInput(event, queued_at, samples);
             }

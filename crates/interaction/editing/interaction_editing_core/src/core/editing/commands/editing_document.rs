@@ -451,21 +451,31 @@ impl EditingDocument {
         })
         .flatten()
     }
-    /// DocumentFragment::Create(document): a detached node, not a mutation.
-    pub fn CreateDocumentFragment(&self) -> u64 {
-        let mut owner = self.owner.borrow_mut();
-        let d = owner.GetDocumentMut();
-        let node = d.CreateDocumentFragment();
-        d.Node(node).Id()
+    /// UpdateFragmentForTextArea builds detached nodes outside undo history.
+    /// A declined allocation must not feed a reserved id into the next edit.
+    pub fn CreateDocumentFragment(&self) -> EditResult<u64> {
+        let node = self.FreshId();
+        let applied = self.Mutation(DOMMutation {
+            mutation_type: DOMMutationType::kCreateFragment,
+            target_node_id: self.DocumentId(),
+            child_node_id: node,
+            ..Default::default()
+        });
+        (applied && self.Read(node, |_, n, _| n.Type() == DOMNodeType::kDocumentFragment) == Some(true))
+            .then_some(node)
+            .ok_or(EditingAborted)
     }
-    /// The AppendTextOrBR step of UpdateFragmentForTextArea on the detached
-    /// replacement fragment.
     pub fn AppendTextOrBr(&self, text: &[u16], fragment: u64) -> EditResult {
-        let mut owner = self.owner.borrow_mut();
-        let d = owner.GetDocumentMut();
-        let node = d.FindNodeById(fragment).ok_or(EditingAborted)?;
-        d.AppendTextOrBrUTF16(node, text);
-        Ok(())
+        let before = self.ChildCount(&fragment);
+        let applied = self.Mutation(DOMMutation {
+            mutation_type: DOMMutationType::kAppendTextOrBr,
+            target_node_id: fragment,
+            utf16_value: Some(Rc::from(text)),
+            ..Default::default()
+        });
+        (applied && (text.is_empty() || self.ChildCount(&fragment) > before))
+            .then_some(())
+            .ok_or(EditingAborted)
     }
 
     // ReplacementFragment (replace_selection_command.cc:117-128,426-454).
@@ -474,19 +484,12 @@ impl EditingDocument {
         self.HasHTMLTag(node, "br")
             && self.AttributeEquals(node, "class", "Apple-interchange-newline")
     }
-    /// ReplacementFragment::RemoveNode: `parent->RemoveChild(node)`. While the
-    /// fragment sits in the connected test-rendering holder this is the live
-    /// DOM's synchronous mutation; the detached fragment's nodes are removed
-    /// from the fragment in place.
+    /// ReplacementFragment::RemoveNode uses parent->RemoveChild for both
+    /// the detached fragment and the connected test-rendering holder.
     pub fn RemoveFragmentNode(&self, node: u64) -> EditResult {
-        if self.IsConnected(&node) {
-            return self.Remove(&node).then_some(()).ok_or(EditingAborted);
-        }
-        let mut owner = self.owner.borrow_mut();
-        let d = owner.GetDocumentMut();
-        let index = d.FindNodeById(node).ok_or(EditingAborted)?;
-        d.Remove(index);
-        Ok(())
+        (self.Exists(node) && self.Remove(&node) && self.Parent(&node).is_none())
+            .then_some(())
+            .ok_or(EditingAborted)
     }
 }
 

@@ -480,10 +480,25 @@ impl PropertyWriter<'_> {
                         fragment.Padding(),
                     );
                     TransformAndOrigin(fragment, style, *role, geometry.paint_offset, reference)
+                } else if *role == PaintPropertyRole::SvgLocalTransform
+                    && reasons.Has(foundation::CompositingReason::kActiveTransformAnimation)
+                {
+                    source_object
+                        .and_then(TransformAndOriginForSVGChild)
+                        .unwrap_or((property_matrix, [0.0; 3]))
                 } else {
                     (property_matrix, [0.0; 3])
                 };
-                let transform_node = self.UpdateTransformProperty(TransformPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::TransformPaintPropertyNodeState {
+                // paint_property_tree_builder.cc:1290-1296. The active
+                // reason alone does not mean cc took over an SVG transform.
+                let animation_state = compositor.is_for_svg_child.then(|| {
+                    paint_artifact::paint_property_tree::TransformAnimationState {
+                        is_running_animation_on_compositor: style.is_some_and(|style| {
+                            style.IsRunningTransformAnimationOnCompositor()
+                        }),
+                    }
+                });
+                let transform = TransformPaintPropertyNode::new(Default::default(), id, paint_artifact::paint_property_tree::TransformPaintPropertyNodeState {
                     compositor,
                     scroll_parent_scroll_translation,
                     parent: Some(parent_transform),
@@ -495,7 +510,9 @@ impl PropertyWriter<'_> {
                     scroll: None,
                     sticky_constraint,
                     direct_compositing_reasons: reasons,
-                }));
+                });
+                let transform_node =
+                    self.UpdateTransformPropertyWithAnimationState(transform, animation_state);
                 node.properties.transform_id = id;
                 if *role == PaintPropertyRole::PaintOffsetTranslation {
                     node.paint_offset_translation = Some(transform_node.clone());

@@ -441,7 +441,7 @@ pub mod values {
     pub use layout_base::caret::{CaretPaintState, TextCaret};
     pub use layout_base::editing_state::{
         DocumentCompositionMarker, DocumentSelection, DocumentSelectionPosition, DOMSelection, EditingPaintState,
-        LayoutEditingState, Selection, SelectionState, TextControlSelectionPaintState,
+        CaretUpdate, EditingMutation, EditingOutput, LayoutEditingState, Selection, SelectionMutation, SelectionState, TextControlSelectionPaintState,
     };
     pub use layout_base::layout_engine::{
         EditingBidiRangeAdjustment, EditingInlineContentsBlockIdentity, EditingLinePositionResult,

@@ -23,6 +23,7 @@ type ObjectMap<K, V> = HashMap<K, V, std::hash::RandomState, MemoryAllocator>;
 type InputKeys = Vec<InputKey, MemoryAllocator>;
 
 mod layout_algo_inline_collapsible_whitespace;
+mod first_line_style;
 mod layout_commit_output_node_lookup;
 mod layout_fragment_paint_input;
 mod layout_fragment_scroll_input;
@@ -267,6 +268,7 @@ pub struct LayoutObjectTreeStorage {
     updating: bool,
     // A local projection can change a counter read by a retained sibling.
     counters_changed: bool,
+    may_have_first_line_styles: bool,
     reattach: std::collections::HashSet<u64>,
     stats: LayoutTreeUpdateStats,
     editing: std::rc::Rc<crate::editing_state::LayoutEditingState>,
@@ -302,6 +304,7 @@ impl LayoutObjectTreeStorage {
             attachment_children: HashMap::new_in(owner.clone()),
             updating: false,
             counters_changed: false,
+            may_have_first_line_styles: false,
             reattach: Default::default(),
             stats: LayoutTreeUpdateStats::default(),
             editing: std::rc::Rc::new(Default::default()),
