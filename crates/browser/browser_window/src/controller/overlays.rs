@@ -2,24 +2,275 @@
 //! layout and interaction state for as long as the window displays it.
 use super::{
     chrome::{self, SelectPopupLayout},
-    page::{Handle, Patch},
+    page::{Command, Handle, Host, Patch},
     page_presentation::Document,
-    viewport::Viewport,
-    views::{BrowserView, Menu, MenuKind},
+    routing::{InputSurfaceRouting, SurfaceRoute},
+    tabs::Tabs,
+    viewport::{ResizeRequest, Viewport, WindowGeometry},
+    views::{BrowserView, Menu, MenuKind, EMBEDDED_VIEWS},
 };
-use browser::page::ValidationMessageRect;
+use browser::page::{ValidationMessageRect, ValidationMessageUpdate};
 use interaction::{
     embedder::popup::{PopupMenuClose, PopupMenuItemType, PopupMenuRequest},
     input_events::{KeyEvent, MouseEvent, MouseEventType, Offset},
 };
 use std::{
+    io,
     sync::Arc,
     time::{Duration, Instant},
 };
 
+const MENU: u64 = u64::MAX;
+pub(super) const VALIDATION: u64 = u64::MAX - 1;
+const SELECT: u64 = u64::MAX - 2;
+
+/// Child Pages outlive individual input events. Keep generation counters after
+/// dismissal so that late document messages cannot target a reopened widget.
+#[derive(Default)]
+pub(super) struct Overlays {
+    menu: Option<Popup>,
+    select: Option<SelectPopup>,
+    validation: Option<ValidationOverlay>,
+    menu_generation: u64,
+    select_generation: u64,
+    validation_generation: u64,
+}
+
+impl Overlays {
+    /// BrowserView paint order, also used for copy fences. A content popup
+    /// can only be embedded alongside the document that requested it.
+    pub fn child_views<'a>(
+        &'a self,
+        active: Option<&'a Handle>,
+    ) -> [Option<&'a Handle>; EMBEDDED_VIEWS.len()] {
+        let owner = active.map(|page| page.document);
+        [
+            active,
+            self.menu().map(|p| &p.page),
+            self.select()
+                .filter(|p| Some(p.client.owner) == owner)
+                .map(|p| &p.page),
+            self.validation
+                .as_ref()
+                .filter(|p| Some(p.owner) == owner)
+                .map(|p| &p.page),
+        ]
+    }
+
+    pub fn pages(&self) -> impl Iterator<Item = &Handle> {
+        [
+            self.menu().map(|p| &p.page),
+            self.select().map(|p| &p.page),
+            self.validation.as_ref().map(|p| &p.page),
+        ]
+        .into_iter()
+        .flatten()
+    }
+
+    // Borrow the live widgets for input. Removing one must release its routes.
+    pub fn menu(&self) -> Option<&Popup> {
+        self.menu.as_ref()
+    }
+
+    pub fn menu_mut(&mut self) -> Option<&mut Popup> {
+        self.menu.as_mut()
+    }
+
+    pub fn select(&self) -> Option<&SelectPopup> {
+        self.select.as_ref()
+    }
+
+    pub fn select_mut(&mut self) -> Option<&mut SelectPopup> {
+        self.select.as_mut()
+    }
+
+    pub fn has_popup(&self) -> bool {
+        self.menu.is_some() || self.select.is_some()
+    }
+
+    // Validation bubbles never participate in hit testing or input capture.
+    pub fn input_page(&self, document: Document) -> Option<&Handle> {
+        let page = match document.0 {
+            MENU => &self.menu()?.page,
+            SELECT => &self.select()?.page,
+            _ => return None,
+        };
+        (page.document == document).then_some(page)
+    }
+
+    pub fn route(&self, point: Offset, viewport: Viewport) -> Option<SurfaceRoute> {
+        let page = if let Some(select) = self.select().filter(|p| p.contains(point, viewport)) {
+            &select.page
+        } else {
+            &self.menu().filter(|p| p.contains(point, viewport))?.page
+        };
+        Some(SurfaceRoute {
+            document: page.document,
+            origin: viewport.overlay_origin(),
+        })
+    }
+
+    pub fn open_menu(
+        &mut self,
+        pages: &Host,
+        geometry: &WindowGeometry,
+        kind: MenuKind,
+        menu: Menu,
+    ) -> io::Result<()> {
+        self.menu_generation += 1;
+        let page = pages.create_child(
+            geometry,
+            (MENU, self.menu_generation),
+            "browser://popup",
+            match kind {
+                MenuKind::Browser => "Browser menu",
+                MenuKind::Tabs => "Tab menu",
+                MenuKind::Site => "Site information",
+            },
+            &chrome::popup_document(&menu.rows, menu.width, menu.x, menu.row_height),
+        )?;
+        self.menu = Some(Popup::new(page, kind, menu));
+        Ok(())
+    }
+
+    pub fn dismiss_menu(&mut self, input: &mut InputSurfaceRouting) -> bool {
+        let Some(popup) = self.menu.take() else {
+            return false;
+        };
+        input.SurfaceRemoved(popup.page.document);
+        true
+    }
+
+    pub fn open_select(
+        &mut self,
+        pages: &Host,
+        geometry: &WindowGeometry,
+        client: SelectClient,
+        request: &PopupMenuRequest,
+    ) -> io::Result<()> {
+        let layout = chrome::select_popup_layout(
+            request,
+            geometry.root.logical_width(),
+            geometry.root.content_height(),
+        );
+        self.select_generation += 1;
+        let page = pages.create_child(
+            geometry,
+            (SELECT, self.select_generation),
+            "browser://select-popup",
+            "Select menu",
+            &chrome::select_popup_document(request, &layout),
+        )?;
+        self.select = Some(SelectPopup::new(client, page, request, layout));
+        Ok(())
+    }
+
+    pub fn dismiss_select(&mut self, input: &mut InputSurfaceRouting) -> Option<SelectClient> {
+        let popup = self.select.take()?;
+        input.SurfaceRemoved(popup.page.document);
+        Some(popup.client)
+    }
+
+    pub fn resize(
+        &mut self,
+        view: Option<&BrowserView>,
+        geometry: &WindowGeometry,
+        resize: ResizeRequest,
+    ) {
+        if let (Some(view), Some(menu)) = (view, &mut self.menu) {
+            menu.reposition(view, geometry.root);
+        }
+        for page in self.pages() {
+            page.resize(geometry.resize_overlay(resize));
+        }
+    }
+
+    pub fn validation_deadline(&self) -> Option<Instant> {
+        self.validation.as_ref()?.hiding_deadline
+    }
+
+    pub fn dismiss_validation(&mut self) -> bool {
+        self.validation.take().is_some()
+    }
+
+    pub fn dismiss_failed_validation(&mut self, document: Document) -> bool {
+        self.validation
+            .take_if(|overlay| overlay.owner == document || overlay.page.document == document)
+            .is_some()
+    }
+
+    pub fn validation_measured(
+        &mut self,
+        document: Document,
+        size: (f64, f64),
+        viewport: Viewport,
+    ) {
+        if let Some(overlay) = &mut self.validation {
+            overlay.measured(document, size, viewport);
+        }
+    }
+
+    /// A delayed hide keeps its Page in the scene through the CSS transition.
+    /// Return true when the window must publish a scene immediately.
+    pub fn validation_message(
+        &mut self,
+        pages: &Host,
+        geometry: &WindowGeometry,
+        document: Document,
+        update: ValidationMessageUpdate,
+    ) -> io::Result<bool> {
+        let viewport = geometry.root.overlay();
+        match update {
+            ValidationMessageUpdate::Hide { control, immediate } => {
+                let Some(overlay) = self
+                    .validation
+                    .as_mut()
+                    .filter(|overlay| overlay.matches(document, control))
+                else {
+                    return Ok(false);
+                };
+                if immediate {
+                    return Ok(self.dismiss_validation());
+                }
+                overlay.start_hiding(viewport);
+                Ok(false)
+            }
+            ValidationMessageUpdate::Show {
+                control,
+                anchor,
+                message,
+            } => {
+                if self.validation_deadline().is_some() {
+                    self.dismiss_validation();
+                }
+                if let Some(overlay) = self
+                    .validation
+                    .as_mut()
+                    .filter(|overlay| overlay.matches(document, control))
+                {
+                    overlay.update(anchor, message, viewport);
+                } else {
+                    self.validation_generation += 1;
+                    let page = pages.create_child(
+                        geometry,
+                        (VALIDATION, self.validation_generation),
+                        "browser://validation-message",
+                        "Validation message",
+                        &chrome::validation_bubble_document(&message),
+                    )?;
+                    self.validation = Some(ValidationOverlay::new(
+                        document, page, control, anchor, message,
+                    ));
+                }
+                Ok(true)
+            }
+        }
+    }
+}
+
 pub(super) struct Popup {
     pub page: Handle,
-    kind: MenuKind,
+    pub kind: MenuKind,
     x: f64,
     width: f64,
     height: f64,
@@ -28,7 +279,7 @@ pub(super) struct Popup {
 }
 
 impl Popup {
-    pub fn new(page: Handle, kind: MenuKind, menu: Menu) -> Self {
+    fn new(page: Handle, kind: MenuKind, menu: Menu) -> Self {
         Self {
             page,
             kind,
@@ -41,7 +292,7 @@ impl Popup {
     }
 
     /// Move the existing menu with its hit region, preserving focus and scroll.
-    pub fn reposition(&mut self, view: &BrowserView, viewport: Viewport) {
+    fn reposition(&mut self, view: &BrowserView, viewport: Viewport) {
         let (x, width) = view.menu_bounds(self.kind, viewport.logical_width());
         if (self.x, self.width) != (x, width) {
             self.x = x;
@@ -91,12 +342,30 @@ impl Popup {
     }
 }
 
-/// WebPagePopupImpl for an InternalPopupMenu. The owner's document and
-/// select identities travel back with Command::PopupMenuDidClose.
-pub(super) struct SelectPopup {
+/// A control can be replaced within a Page, or its whole Page can navigate.
+/// Match all three identities before closing a picker on the owner's behalf.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct SelectClient {
     pub owner: Document,
     pub document: u128,
     pub select: u64,
+}
+
+impl SelectClient {
+    pub fn notify(self, tabs: &Tabs<Handle>, close: PopupMenuClose) {
+        if let Some(page) = tabs.primary_page(self.owner) {
+            page.send(Command::PopupMenuDidClose {
+                document: self.document,
+                select: self.select,
+                close,
+            });
+        }
+    }
+}
+
+/// WebPagePopupImpl for an InternalPopupMenu.
+pub(super) struct SelectPopup {
+    pub client: SelectClient,
     pub page: Handle,
     layout: SelectPopupLayout,
     // Indices in the owner's list, in keyboard traversal order. Disabled rows,
@@ -107,8 +376,8 @@ pub(super) struct SelectPopup {
 }
 
 impl SelectPopup {
-    pub fn new(
-        owner: Document,
+    fn new(
+        client: SelectClient,
         page: Handle,
         request: &PopupMenuRequest,
         layout: SelectPopupLayout,
@@ -123,9 +392,7 @@ impl SelectPopup {
             .iter()
             .position(|&index| index == request.selected_index);
         let mut popup = Self {
-            owner,
-            document: request.document,
-            select: request.select,
+            client,
             page,
             layout,
             options,
@@ -202,18 +469,18 @@ impl SelectPopup {
 
 /// Non-interactive browser UI. Its independent Page never receives author
 /// input or shares DOM state with the anchored document.
-pub(super) struct ValidationOverlay {
-    pub owner: Document,
+struct ValidationOverlay {
+    owner: Document,
     control: u64,
     anchor: ValidationMessageRect,
     size: Option<(f64, f64)>,
-    pub hiding_deadline: Option<Instant>,
+    hiding_deadline: Option<Instant>,
     message: Arc<[u16]>,
-    pub page: Handle,
+    page: Handle,
 }
 
 impl ValidationOverlay {
-    pub fn new(
+    fn new(
         owner: Document,
         page: Handle,
         control: u64,
@@ -231,16 +498,11 @@ impl ValidationOverlay {
         }
     }
 
-    pub fn matches(&self, document: Document, control: u64) -> bool {
+    fn matches(&self, document: Document, control: u64) -> bool {
         self.owner == document && self.control == control
     }
 
-    pub fn update(
-        &mut self,
-        anchor: ValidationMessageRect,
-        message: Arc<[u16]>,
-        viewport: Viewport,
-    ) {
+    fn update(&mut self, anchor: ValidationMessageRect, message: Arc<[u16]>, viewport: Viewport) {
         self.anchor = anchor;
         let mut patches = self.size.map_or_else(Vec::new, |size| {
             chrome::validation_bubble_position(anchor, size, viewport)
@@ -255,7 +517,7 @@ impl ValidationOverlay {
         self.page.patches(patches);
     }
 
-    pub fn measured(&mut self, document: Document, size: (f64, f64), viewport: Viewport) {
+    fn measured(&mut self, document: Document, size: (f64, f64), viewport: Viewport) {
         if self.page.document != document || self.hiding_deadline.is_some() {
             return;
         }
@@ -267,7 +529,7 @@ impl ValidationOverlay {
         ));
     }
 
-    pub fn start_hiding(&mut self, viewport: Viewport) {
+    fn start_hiding(&mut self, viewport: Viewport) {
         if self.hiding_deadline.is_some() {
             return;
         }

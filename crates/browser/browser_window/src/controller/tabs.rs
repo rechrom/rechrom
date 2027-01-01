@@ -2,13 +2,14 @@
 //! also be used independently of browser chrome.
 use super::{
     chrome,
-    page::{Command, Handle},
+    page::{Command, Handle, Params},
     page_presentation::Document,
-    viewport::{ResizeRequest, Viewport},
+    viewport::{ResizeRequest, Viewport, WindowGeometry},
 };
 use base_containers::FlatMap;
 use browser::page::{NavigationHostMetadata, NavigationTarget};
 use foundation::StableSort;
+use interaction::input_events::Offset;
 use loader::network::URLRequest;
 use navigation_history::FrameLoadType;
 use web_contents::{NavigationController, PageStatus, SessionStorageNamespace, WebContents};
@@ -125,6 +126,31 @@ impl Tab<Handle> {
             _ => location.to_owned(),
         };
         (self.id, generation)
+    }
+
+    /// Each navigation inherits this WebContents' session storage and inspector.
+    pub(super) fn pending_page_params(
+        &self,
+        generation: u64,
+        request: URLRequest,
+        viewport: Viewport,
+        origin: Offset,
+        geometry: &WindowGeometry,
+    ) -> Params {
+        Params {
+            #[cfg(feature = "cdp")]
+            inspector: self.inspector.clone(),
+            document: (self.id, generation),
+            url: self.contents.status.location.clone(),
+            initial_title: self.contents.status.title.clone(),
+            viewport,
+            request,
+            screen: geometry.display.screen,
+            insets: geometry.tab_insets(viewport, origin),
+            session_storage: Some(self.contents.session_storage().clone()),
+            transparent: std::env::var("RECHROM_TRANSPARENT_BACKGROUND").as_deref() == Ok("1"),
+            controls: false,
+        }
     }
 
     pub fn attach_pending(
@@ -360,6 +386,13 @@ impl<P> Tabs<P> {
                 Some(((tab.id, generation), request))
             })
             .collect()
+    }
+
+    /// Window-wide updates visit both committed and provisional Pages.
+    pub fn pages(&self) -> impl Iterator<Item = &P> {
+        self.active
+            .pages()
+            .chain(self.background.iter().flat_map(Tab::pages))
     }
 
     pub fn ordered(&self) -> Vec<&Tab<P>> {

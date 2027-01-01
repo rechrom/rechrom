@@ -174,7 +174,7 @@ impl Viewport {
 /// occlusion and the resulting dock position are in device pixels.
 pub(super) struct WindowGeometry {
     pub root: Viewport,
-    pub safe_area: Option<SafeAreaInsets>,
+    pub display: DisplayProperties,
     pub toolbar_padding: u32,
     pub keyboard: u32,
 }
@@ -186,7 +186,7 @@ impl WindowGeometry {
 
     // The row already includes padding, which becomes the gap above a docked keyboard.
     fn resting_dock_bottom(&self) -> u32 {
-        let bottom = self.safe_area.map_or(0, |safe| safe.bottom);
+        let bottom = self.display.safe_area.map_or(0, |safe| safe.bottom);
         self.pixels(bottom.saturating_sub(self.toolbar_padding))
     }
 
@@ -199,7 +199,7 @@ impl WindowGeometry {
         if self.root.toolbar_at_bottom {
             let toolbar = self.root.toolbar_pixels();
             let resting = self.resting_dock_bottom();
-            reserved.top = self.pixels(self.safe_area.map_or(0, |safe| safe.top));
+            reserved.top = self.pixels(self.display.safe_area.map_or(0, |safe| safe.top));
             reserved.bottom = resting.saturating_add(toolbar);
             reserved.occluded = self
                 .keyboard
@@ -209,7 +209,7 @@ impl WindowGeometry {
         } else {
             reserved.occluded = self.keyboard;
         }
-        embedded_insets(self.root, child, origin, reserved, self.safe_area)
+        embedded_insets(self.root, child, origin, reserved, self.display.safe_area)
     }
 
     pub fn overlay_insets(&self) -> PageInsets {
@@ -218,7 +218,7 @@ impl WindowGeometry {
             self.root.overlay(),
             self.root.overlay_origin(),
             Default::default(),
-            self.safe_area,
+            self.display.safe_area,
         )
     }
 

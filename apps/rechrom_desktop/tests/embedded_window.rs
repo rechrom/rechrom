@@ -26,6 +26,7 @@ struct TextInput {
     commands: ImeCommands,
     state: Rc<Cell<Option<TextInputState>>>,
     cancellations: Rc<Cell<usize>>,
+    prepared_touch: Rc<Cell<Option<u32>>>,
 }
 
 impl TextInputProvider for TextInput {
@@ -36,6 +37,9 @@ impl TextInputProvider for TextInput {
         self.state.set(state);
     }
     fn update_geometry(&self, _: Option<CaretRect>) {}
+    fn prepare_touch(&self, request: u32, _: platform::text_input::TextInputTarget) {
+        self.prepared_touch.set(Some(request));
+    }
     fn cancel_composition(&self) {
         self.cancellations.set(self.cancellations.get() + 1);
     }
@@ -680,6 +684,7 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
                     r#type: kind,
                     points,
                     unique_touch_event_id: sequence.get(),
+                    text_input_request: (kind == TouchEventType::kStart).then_some(sequence.get()),
                     touch_start_or_first_touch_move: kind == TouchEventType::kStart,
                     ..Default::default()
                 })),
@@ -724,6 +729,39 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
                     }
                 }
             };
+        // The mounted document owns the editor selected by the first contact.
+        // Detaching its slot returns input to the tab and preserves the editor.
+        let sidebar = app
+            .mount(browser_app::PageOptions::new(
+                r#"<!doctype html><body style="margin:0;background:red">
+                   <input value="side" style="width:160px;height:64px">"#,
+            ))
+            .unwrap();
+        let show_sidebar = |app: &mut Application| {
+            sidebar.show_in("sidebar").unwrap();
+            wait_for_pixel(app, "sidebar displayed", &|p| p.search[3] == [255, 0, 0]);
+            tap(app, 290., 82.);
+        };
+        show_sidebar(&mut app);
+        wait_for_editor(&mut app, "sidebar editor", |s| {
+            String::from_utf16_lossy(&s.text) == "side"
+        });
+        assert_eq!(client.prepared_touch.take(), Some(sequence.get() - 1));
+        ime.send(ImeCommand::CommitText("!".into()));
+        wait_for_editor(&mut app, "sidebar edit", |s| {
+            String::from_utf16_lossy(&s.text).contains('!')
+        });
+        let before_detach = client.cancellations.get();
+        app.set_page("sidebar", None).unwrap();
+        wait_for_pixel(&mut app, "sidebar detached", &|p| p.search[3] == [0, 255, 0]);
+        assert!(client.cancellations.get() > before_detach);
+        show_sidebar(&mut app);
+        wait_for_editor(&mut app, "sidebar restored", |s| {
+            String::from_utf16_lossy(&s.text).contains('!')
+        });
+        drop(sidebar);
+        wait_for_pixel(&mut app, "sidebar released", &|p| p.search[3] == [0, 255, 0]);
+
         let edit_address = |app: &mut Application| {
             tap(app, 120., 26.);
             wait_for_editor(app, "selected address", |s| {
@@ -880,6 +918,11 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
                 p.menu == [255; 3] && p.top == background
             });
         };
+        open_picker(&mut app);
+        // A second tap on the trigger closes the picker. Its release must
+        // not reopen it before the next intentional tap.
+        tap(&mut app, 320., 26.);
+        wait_for_pixel(&mut app, "picker closed", &|p| p.menu == [0, 255, 255]);
         open_picker(&mut app);
         tap(&mut app, 175., 87.); // New tab
         wait_for_pixel(&mut app, "inset search field", &|p| {

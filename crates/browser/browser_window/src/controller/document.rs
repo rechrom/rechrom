@@ -1120,7 +1120,8 @@ pub(super) fn run(
     let mut status = PageStatus { loading: true, load_progress: 10, ..Default::default() };
     // (Document identity, DOM tree version) of the last reported title.
     let mut status_title_key: Option<(u128, u64)> = None;
-    let mut favicon = params.load_favicon.then(crate::controller::favicon::FaviconHandler::default);
+    // Only tab WebContents install ContentFaviconDriver.
+    let mut favicon = (!params.controls).then(crate::controller::favicon::FaviconHandler::default);
     let mut caret_feedback = None;
     let mut text_input_feedback = None;
     let mut last_memory_report: Option<Instant> = None;
@@ -1730,7 +1731,7 @@ pub(super) fn run(
                 ],
             );
         }
-        if params.document.0 == u64::MAX - 1 {
+        if params.document.0 == super::overlays::VALIDATION {
             // Browser UI reads only its own resident Layout result. The
             // embedding routes this small immutable size back to the overlay
             // owner; neither document reaches into the other's engine.

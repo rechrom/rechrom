@@ -1,7 +1,8 @@
 //! Compose the window scene and bind browser-owned HTML slots to Page surfaces.
 //! A window without browser controls presents the child surfaces directly.
 use super::{
-    chrome, mounted_pages,
+    chrome,
+    mounts::{self, Mounts},
     page::{self, Handle, Patch},
     page_presentation::{Document, Placement, Scene, SurfaceUpdate, Thumbnail},
     tabs::Tabs,
@@ -45,31 +46,19 @@ impl BrowserRoot {
         display: &DisplayProperties,
     ) -> io::Result<Self> {
         let view = BrowserView::new(layout, tabs);
-        let toolbar_document = view.document();
-        let page = pages.create(page::Params {
-            #[cfg(feature = "cdp")]
-            inspector: Default::default(),
-            document: TOOLBAR,
-            url: "browser://toolbar".into(),
-            initial_title: "Browser controls".into(),
-            viewport: viewport.widget(),
-            request: loader::network::URLRequest {
-                url: chrome::data_url(&toolbar_document),
-                ..Default::default()
-            },
-            screen: display.screen,
-            insets: PageInsets {
+        let toolbar = page::Params::controls(
+            TOOLBAR,
+            "browser://toolbar",
+            "Browser controls",
+            &view.document(),
+            viewport.widget(),
+            display.screen,
+            PageInsets {
                 safe_area: display.safe_area,
                 ..Default::default()
             },
-            session_storage: None,
-            load_favicon: false,
-            // BrowserView owns the tab-strip/navigation backdrops in the root Viz
-            // frame. The BrowserView Page draws controls and embeds remote
-            // views above those quads, so its own background must preserve alpha.
-            transparent: true,
-            controls: true,
-        })?;
+        );
+        let page = pages.create(toolbar, Default::default())?;
         Ok(Self {
             page,
             view,
@@ -207,7 +196,7 @@ impl BrowserRoot {
     fn embed(
         &mut self,
         documents: [Option<Document>; EMBEDDED_VIEWS.len()],
-        mounted: &mut FlatMap<crate::PageId, mounted_pages::Entry>,
+        mounts: &mut Mounts,
         tabs: &Tabs<Handle>,
         geometry: &WindowGeometry,
         live_documents: &[Document],
@@ -260,7 +249,7 @@ impl BrowserRoot {
                 // holding still shows its predecessor or it has no frame yet.
                 let tab = &tabs.active;
                 if self.target.map(|t| t.page_id) != Some(tab.page_id) {
-                    patches.push(mounted_pages::attribute("content", Some(tab.page_id)));
+                    patches.push(mounts::attribute("content", Some(tab.page_id)));
                 }
                 let target = chrome::web_contents::Target {
                     page_id: tab.page_id,
@@ -282,18 +271,7 @@ impl BrowserRoot {
             }
             *binding = next;
         }
-        for (&page_id, entry) in mounted.iter_mut() {
-            let Some(layout) = entry.layout else { continue };
-            let surface = self.surfaces.get(&entry.page.document).copied();
-            if surface != entry.surface {
-                entry.surface = surface;
-                patches.push(Patch::MountedSurface {
-                    element: layout.element,
-                    page_id,
-                    surface,
-                });
-            }
-        }
+        mounts.embed(&self.surfaces, &mut patches);
         // Follow the surface that is actually shown, including paint holding.
         let shown = self.shown_document();
         if viewport.toolbar_at_bottom && shown != previous_document {
@@ -317,7 +295,7 @@ pub(super) fn compose(
     geometry: WindowGeometry,
     toolbar: Option<&mut BrowserRoot>,
     tabs: &Tabs<Handle>,
-    mounted: &mut FlatMap<crate::PageId, mounted_pages::Entry>,
+    mounts: &mut Mounts,
     children: [Option<Document>; EMBEDDED_VIEWS.len()],
     metadata: &[chrome::DragRegion],
 ) -> Scene {
@@ -348,12 +326,7 @@ pub(super) fn compose(
         }
     }
     live_documents.extend(children.iter().skip(1).flatten().copied());
-    for entry in mounted.values() {
-        live_documents.push(entry.page.document);
-        if entry.layout.is_none() {
-            background_documents.push(entry.page.document);
-        }
-    }
+    mounts.collect_documents(&mut live_documents, &mut background_documents);
     let mut placements = Vec::new();
     let mut embedded = Vec::new();
     let mut root_revision = 0;
@@ -367,11 +340,8 @@ pub(super) fn compose(
             document,
             destination: root,
         });
-        root_revision = chrome.embed(children, mounted, tabs, &geometry, &live_documents);
-        embedded.extend(mounted.values().filter_map(|entry| {
-            entry.layout?;
-            Some((entry.page.document, entry.surface?))
-        }));
+        root_revision = chrome.embed(children, mounts, tabs, &geometry, &live_documents);
+        embedded.extend(mounts.embedded());
         embedded.extend(chrome.bindings.iter().flatten().copied());
     } else {
         // Content-only windows have no BrowserView Page to embed into.

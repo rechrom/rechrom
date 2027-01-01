@@ -128,7 +128,12 @@ Application
          │     ├─ primary Page handle         optional before the first commit
          │     └─ pending Page handle         optional during navigation
          ├─ BrowserRoot (when enabled)        BrowserView and the HTML toolbar Page
-         ├─ popup and overlay Page handles    as needed
+         ├─ Overlays                          browser-owned HTML Pages
+         │  ├─ Popup                          top-bar menu
+         │  ├─ SelectPopup                    picker and its owning control
+         │  └─ ValidationOverlay              non-interactive alert
+         ├─ Mounts                            registered Pages and slot bindings
+         ├─ sidebar::Divider                  pointer and touch resizing
          └─ frame channel → window_runtime    presentation for this output target
 ```
 
@@ -159,10 +164,29 @@ Hit testing skips the replacement while the old frame is held. A thumbnail
 shares its tab's browsing context. Content-only windows place their child
 surfaces directly in the scene.
 
-[Top-bar menus, select pickers and validation messages](browser_window/src/controller/overlays.rs)
-each use a separate HTML Page. The window routes input and publishes the
-scene before showing those Pages. A picker keeps its owner's list indices
-when it skips disabled options during keyboard navigation.
+The [Page host](browser_window/src/controller/page.rs) creates both tab
+content and browser-owned HTML. Only a tab supplies its inspector and
+session storage namespace.
+
+[Mounts](browser_window/src/controller/mounts.rs) keeps registered Pages
+alive across changes to the HTML slots in the toolbar. A binding becomes
+visible when the root reports a layout for the matching slot and Page ID.
+A press can focus the widget once its surface is embedded and the slot
+accepts input. Detaching a slot releases its input routes and focus while
+preserving the Page. Dropping the handle releases that Page.
+
+The [sidebar divider](browser_window/src/controller/sidebar.rs) handles
+drags before the window dispatches input to either Page. The window uses
+the same focus owner for keyboard dispatch, selection handles and IME
+feedback. A mounted editor reports its caret relative to its own widget.
+The window translates it using the slot origin.
+
+[Overlays](browser_window/src/controller/overlays.rs) owns a separate HTML
+Page for each open menu, select picker or validation message. Scene composition
+and screenshots use the same child order. Only the menu and picker receive
+input, and closing either releases its input routes. A picker preserves the
+original list indices when skipping disabled options. Its reply identifies
+the owning Page generation, document and control.
 
 The [input router](browser_window/src/controller/routing.rs) keeps document
 identities and surface origins across mouse capture, touch, gesture and

@@ -4,6 +4,7 @@ use crate::controller::{
     routing::SurfaceRoute,
     page_dom::{chrome_hover_chain, control_id, set_control_highlight},
     page_presentation::Document,
+    views::MenuKind,
 };
 use browser::page::Page;
 use interaction::input_events::*;
@@ -16,6 +17,7 @@ pub(crate) struct InputRegions {
     pub drag: Vec<super::DragRegion>,
     content: Option<(gfx::RectF, Document)>,
     overlays: Vec<gfx::RectF>,
+    menu_buttons: Vec<(MenuKind, gfx::RectF)>,
 }
 
 impl InputRegions {
@@ -24,24 +26,26 @@ impl InputRegions {
     // identifies the producer across successive surface sizes.
     pub fn content_at(&self, point: Offset) -> Option<SurfaceRoute> {
         let (bounds, document) = self.content?;
-        let contains = |rect: &gfx::RectF| {
-            point.x >= f64::from(rect.x())
-                && point.x < f64::from(rect.right())
-                && point.y >= f64::from(rect.y())
-                && point.y < f64::from(rect.bottom())
-        };
-        (contains(&bounds) && !self.overlay_at(point)).then_some(SurfaceRoute {
+        (contains(&bounds, point) && !self.overlay_at(point)).then_some(SurfaceRoute {
             document,
             origin: Offset { x: bounds.x().into(), y: bounds.y().into() },
         })
     }
 
     pub fn overlay_at(&self, point: Offset) -> bool {
-        self.overlays.iter().any(|rect| {
-            point.x >= f64::from(rect.x()) && point.x < f64::from(rect.right())
-                && point.y >= f64::from(rect.y()) && point.y < f64::from(rect.bottom())
-        })
+        self.overlays.iter().any(|rect| contains(rect, point))
     }
+
+    pub fn menu_button_at(&self, point: Offset) -> Option<MenuKind> {
+        self.menu_buttons.iter()
+            .find(|(_, rect)| contains(rect, point))
+            .map(|(kind, _)| *kind)
+    }
+}
+
+fn contains(rect: &gfx::RectF, point: Offset) -> bool {
+    point.x >= f64::from(rect.x()) && point.x < f64::from(rect.right())
+        && point.y >= f64::from(rect.y()) && point.y < f64::from(rect.bottom())
 }
 
 // BrowserView::NonClientHitTest (browser_view.cc:4710-4720). Use the
@@ -56,11 +60,13 @@ pub(crate) fn input_regions(
         let drag = node.Attribute("data-window-drag").is_some();
         let overlay = node.Attribute("data-input-overlay").is_some();
         let producer = binding.filter(|(id, _)| *id == node.Id()).map(|(_, doc)| doc);
-        if !drag && !overlay && producer.is_none() {
+        let menu = node.Attribute("id").and_then(MenuKind::from_control);
+        if !drag && !overlay && producer.is_none() && menu.is_none() {
             return None;
         }
-        Some((drag, overlay, producer.filter(|_| node.Attribute("native-input").is_some())))
-    }, |(drag, overlay, producer), bounds, visible| {
+        let content = producer.filter(|_| node.Attribute("native-input").is_some());
+        Some((drag, overlay, content, menu))
+    }, |(drag, overlay, producer, menu), bounds, visible| {
         if drag {
             regions.drag.push(super::DragRegion {
                 x: bounds.x().into(),
@@ -70,6 +76,9 @@ pub(crate) fn input_regions(
             });
         }
         if visible {
+            if let Some(kind) = menu {
+                regions.menu_buttons.push((kind, bounds));
+            }
             if overlay {
                 regions.overlays.push(bounds);
             } else if let Some(doc) = producer {

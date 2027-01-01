@@ -6,8 +6,8 @@ use super::{
     widget::{self, ImplCommand},
 };
 use crate::controller::begin_frame_source::{BeginFrame, LogicalBeginFrameSource};
-use crate::controller::chrome::web_contents;
-use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport};
+use crate::controller::chrome::{self, web_contents};
+use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport, WindowGeometry};
 use crate::controller::page_error::{error_kind, panic_error, ConsoleMessage, PageError};
 use crate::controller::page_presentation::Document;
 use crate::controller::window_runtime;
@@ -501,14 +501,14 @@ impl Drop for Handle {
         // the WebLocalFrame before destroying its owning renderer objects.
     }
 }
-/// Set up once per window. A new Page can choose its content and geometry,
-/// but always uses this window's renderer, frame sink and engine selection.
+/// All Pages use the window's renderer, frame sink and engine selection.
 pub(super) struct Host {
     pub renderer: BrowserRenderer,
     pub routes: FrameRoutes,
     pub source: Arc<LogicalBeginFrameSource>,
     pub frames: mpsc::Sender<window_runtime::Command>,
     pub window: document::Window,
+    pub widget_screen_origin: Option<(i32, i32, f64)>,
 }
 
 pub(super) struct Params {
@@ -525,14 +525,84 @@ pub(super) struct Params {
     /// the WebContents), shared by every Page of the tab; None for Pages
     /// outside a tab.
     pub session_storage: Option<Arc<browser::page::SessionStorageNamespace>>,
-    /// ContentFaviconDriver is installed for tab WebContents only.
-    pub load_favicon: bool,
     pub transparent: bool,
     pub controls: bool,
 }
 
+impl Params {
+    /// Browser-owned HTML never inherits a tab's inspector or storage namespace.
+    pub fn controls(
+        document: Document,
+        url: impl Into<String>,
+        title: impl Into<String>,
+        html: &str,
+        viewport: Viewport,
+        screen: platform::display::ScreenInfo,
+        insets: PageInsets,
+    ) -> Self {
+        Self {
+            #[cfg(feature = "cdp")]
+            inspector: Default::default(),
+            document,
+            url: url.into(),
+            initial_title: title.into(),
+            viewport,
+            request: loader::network::URLRequest {
+                url: chrome::data_url(html),
+                ..Default::default()
+            },
+            screen,
+            insets,
+            session_storage: None,
+            // BrowserView paints the backdrop below the toolbar and overlays.
+            // A mounted Page paints its own background inside its slot.
+            transparent: document.0 != crate::mount::MOUNTED,
+            controls: true,
+        }
+    }
+}
+
 impl Host {
-    pub(super) fn create(&self, params: Params) -> io::Result<Handle> {
+    pub fn send_widget_geometry(&self, page: &Handle, origin: Offset) {
+        let Some((x, y, scale)) = self.widget_screen_origin else {
+            return;
+        };
+        page.send(Command::ContextMenuWidgetGeometry(
+            interaction::embedder::event_handler::NativeContextMenuWidgetGeometry {
+                screen_origin_dip: gfx::Point::new(
+                    x.saturating_add(origin.x.round() as i32),
+                    y.saturating_add(origin.y.round() as i32),
+                ),
+                blink_to_dip_scale: (1.0 / scale) as f32,
+            },
+        ));
+    }
+
+    /// Popups and hidden mounts start in the window's overlay viewport.
+    pub fn create_child(
+        &self,
+        geometry: &WindowGeometry,
+        document: Document,
+        url: impl Into<String>,
+        title: impl Into<String>,
+        html: &str,
+    ) -> io::Result<Handle> {
+        self.create(
+            Params::controls(
+                document,
+                url,
+                title,
+                html,
+                geometry.root.overlay(),
+                geometry.display.screen,
+                geometry.overlay_insets(),
+            ),
+            geometry.root.overlay_origin(),
+        )
+    }
+
+    pub fn create(&self, params: Params, origin: Offset) -> io::Result<Handle> {
+        let _trace = browser_tracing::span("browser", "Host.CreatePage");
         let window = self.window.clone();
         let page_services = window.services.page_services()?;
         let document = params.document;
@@ -668,7 +738,7 @@ impl Host {
                 error
             })?;
         source.request_begin_frame();
-        Ok(Handle {
+        let page = Handle {
             terminate_script,
             selection: Default::default(),
             subscription,
@@ -683,7 +753,9 @@ impl Host {
             surface_evicted: std::cell::Cell::new(false),
             next_patch_revision: AtomicU64::new(0),
             visual_properties,
-        })
+        };
+        self.send_widget_geometry(&page, origin);
+        Ok(page)
     }
 }
 

@@ -182,6 +182,7 @@ impl Connection {
             cdp: Some(cdp.clone()),
         };
         let pages = page::Host {
+            widget_screen_origin: None,
             renderer,
             routes,
             source: sources.compositor,
