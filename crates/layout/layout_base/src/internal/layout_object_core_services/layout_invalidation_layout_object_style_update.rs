@@ -602,6 +602,20 @@ pub(super) fn LayoutObjectSetStyleWithChanges(
             );
         }
     }
+    // PaintLayer::StyleDidChange (paint_layer.cc:2455-2461,359-377).
+    // A style change can alter a scroller's compositing eligibility. Read
+    // ScrollsOverflow after UpdateAfterStyleChange, and use the full visual
+    // diff here, even when the projected diff needed only layout.
+    if object.HasLayer() && visual_difference.HasDifference() {
+        // SAFETY: StyleDidChange has updated this object's own layer and
+        // its scrollable area. Neither is detached during this read.
+        if let Some(layer) = unsafe { object.EnclosingLayer().as_mut() } {
+            let area = layer.GetLayoutObject().GetScrollableArea();
+            if unsafe { area.as_ref() }.is_some_and(|area| area.ScrollsOverflow()) {
+                layer.SetNeedsCompositingInputsUpdate();
+            }
+        }
+    }
     // Source: core/paint/paint_layer.cc:2463-2473 (PaintLayer::StyleDidChange).
     // A change of only the `transform` property schedules the deferred
     // transform node update instead of a full paint-property update; PrePaint

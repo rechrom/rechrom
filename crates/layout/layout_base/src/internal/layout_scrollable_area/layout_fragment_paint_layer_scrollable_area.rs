@@ -11,6 +11,7 @@ use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
 use layout_geometry::geometry::physical_rect::PhysicalRectExt;
 use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::computed_style_constants::ScrollbarGutter;
+use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 
 use super::super::layout_box::LayoutBox;
 use super::super::layout_input_types::ScrollbarColors;
@@ -637,11 +638,7 @@ impl PaintLayerScrollableArea {
     // The FrameView owns scroll events, intersection-observer deltas and the
     // remaining host notifications; the source owner still performs the
     // source early return, property invalidation and offset commit here.
-    pub(crate) fn UpdateScrollOffset(
-        &mut self,
-        offset: ScrollOffset,
-        scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
-    ) {
+    pub(crate) fn UpdateScrollOffset(&mut self, offset: ScrollOffset, scroll_type: ScrollType) {
         if self.has_been_disposed_ || self.scroll_offset_ == offset {
             return;
         }
@@ -669,10 +666,7 @@ impl PaintLayerScrollableArea {
         // next lifecycle (LocalFrameView::SetNeedsEnqueueScrollEvent); an
         // explicit scroll's event is enqueued by the Page's Document where the
         // scroll enters (EnqueueScrollEventIfNeeded).
-        if scroll_type == layout_style::style::scroll_enums::mojom::blink::ScrollType::kClamping
-            || scroll_type
-                == layout_style::style::scroll_enums::mojom::blink::ScrollType::kAnchoring
-        {
+        if matches!(scroll_type, ScrollType::kClamping | ScrollType::kAnchoring) {
             // The LayoutView's area queues under the document element, the
             // scroller the Page fires viewport scroll events from.
             if let (Some(node), Some(view)) = (
@@ -682,6 +676,23 @@ impl PaintLayerScrollableArea {
                 view.SetNeedsEnqueueScrollEvent(node.Id(), old_offset);
             }
         }
+        self.NotifyScrollbarsOfOffsetChange(scroll_type);
+        if matches!(
+            scroll_type,
+            ScrollType::kUser | ScrollType::kProgrammatic | ScrollType::kCompositor
+        ) {
+            self.DidChangeUserVisibleScrollOffset(ScrollOffset::new(
+                offset.x() - old_offset.x(),
+                offset.y() - old_offset.y(),
+            ));
+        }
+    }
+
+    // ScrollableArea::ScrollOffsetChanged (scrollable_area.cc:617-646).
+    // A thumb tracks the position relative to the minimum, which can move
+    // even when the content's scroll offset stays fixed.
+    fn NotifyScrollbarsOfOffsetChange(&mut self, scroll_type: ScrollType) {
+        let offset = self.GetScrollOffset();
         let minimum = self.MinimumScrollOffset();
         let horizontal = self.HorizontalScrollbar();
         if !horizontal.is_null() {
@@ -692,18 +703,6 @@ impl PaintLayerScrollableArea {
         if !vertical.is_null() {
             unsafe { &mut *vertical }
                 .OffsetDidChangeWithType(offset.y() - minimum.y(), scroll_type);
-        }
-        let explicit = scroll_type
-            == layout_style::style::scroll_enums::mojom::blink::ScrollType::kUser
-            || scroll_type
-                == layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic
-            || scroll_type
-                == layout_style::style::scroll_enums::mojom::blink::ScrollType::kCompositor;
-        if explicit {
-            self.DidChangeUserVisibleScrollOffset(ScrollOffset::new(
-                offset.x() - old_offset.x(),
-                offset.y() - old_offset.y(),
-            ));
         }
     }
 
@@ -814,10 +813,7 @@ impl PaintLayerScrollableArea {
     // real ScrollableArea offset change on this, its only owner; the
     // kAnchoring update queues the scroll event for the next lifecycle.
     pub(crate) fn SetScrollOffsetFromAnchoring(&mut self, offset: ScrollOffset) {
-        self.UpdateScrollOffset(
-            offset,
-            layout_style::style::scroll_enums::mojom::blink::ScrollType::kAnchoring,
-        );
+        self.UpdateScrollOffset(offset, ScrollType::kAnchoring);
     }
 
     pub fn GetScrollElementId(&self) -> CompositorElementId {
@@ -2121,18 +2117,17 @@ impl PaintLayerScrollableArea {
         self.UpdateScrollDimensions();
         let before = self.GetScrollOffset();
         let offset = self.ClampScrollOffset(&before);
-        let geometry_changed = offset != before || self.ScrollOriginChanged();
-        // Chromium always enters one of its SetScrollOffset paths here, even
-        // when clamping leaves the numeric offset unchanged; a changed offset
-        // queues its scroll event (kClamping). Property invalidation needs the
-        // stronger geometry-change gate (an origin change alone).
-        // cpp: paint_layer_scrollable_area.cc:1238-1250
-        self.UpdateScrollOffset(
-            offset,
-            layout_style::style::scroll_enums::mojom::blink::ScrollType::kClamping,
-        );
-        if geometry_changed {
-            unsafe { &mut *self.GetLayoutBox() }.SetNeedsPaintPropertyUpdate();
+        // PaintLayerScrollableArea::ClampScrollOffsetAfterOverflowChangeInternal
+        // (paint_layer_scrollable_area.cc:1238-1254,1001-1007,427-449).
+        // An origin change alone reaches the scrollbars through
+        // SetScrollOffsetUnconditionally. UpdateScrollOffset returns before
+        // dirtying paint properties or queuing a scroll in that case.
+        if offset != before {
+            self.UpdateScrollOffset(offset, ScrollType::kClamping);
+        } else if self.ScrollOriginChanged() {
+            // Default ScrollType of SetScrollOffsetUnconditionally
+            // (paint_layer_scrollable_area.h:384-386).
+            self.NotifyScrollbarsOfOffsetChange(ScrollType::kProgrammatic);
         }
         self.SetNeedsScrollOffsetClamp(false);
         self.ResetScrollOriginChanged();

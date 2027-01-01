@@ -148,6 +148,63 @@ fn positioned_grid_child_follows_scroll_translation_and_clip_changes() {
     });
 }
 
+#[test]
+fn scroll_origin_change_keeps_the_translation_until_the_offset_moves() {
+    test_thread::run(|| {
+        let scroller = |style: &str| {
+            fixture(
+                &format!(
+                    "#box{{display:flex;flex-direction:row-reverse;width:100px;height:60px;{style}}}\
+                     #box>div{{flex:none;width:60px;height:50px}}\
+                     #first{{background:blue}}#second{{background:red}}#third{{background:green}}"
+                ),
+                "<section id=box><div id=first></div><div id=second></div><div id=third></div></section>",
+                true,
+            )
+        };
+        let blue = [0, 0, 255, 255];
+        let red = [255, 0, 0, 255];
+        let green = [0, 128, 0, 255];
+        let flip = "document.getElementById('box').style.direction='rtl'";
+        for dx in [0, 5] {
+            let mut page = scroller(if dx == 0 {
+                "overflow:hidden"
+            } else {
+                "overflow:hidden;transform:translateX(5px)"
+            });
+            let sample = |page: &mut Page| {
+                let image = pixels(page);
+                [10, 55, 59].map(|x| image[20 * 300 + dx + x].to_ne_bytes())
+            };
+            assert_eq!(sample(&mut page), [red, blue, blue]);
+            // Layout sees the new origin, but the existing ScrollTranslation
+            // still contributes -80px (paint_property_tree_builder.cc:3516-3561).
+            check(&mut page, flip);
+            check(
+                &mut page,
+                &format!(
+                    "if(document.getElementById('box').scrollLeft!==0 || \
+                     document.getElementById('first').getBoundingClientRect().x!=={dx}) throw Error('geometry')"
+                ),
+            );
+            assert_eq!(sample(&mut page), [red, green, green]);
+            check(&mut page, "document.getElementById('box').scrollLeft=0");
+            assert_eq!(sample(&mut page), [red, green, green]);
+            check(&mut page, "document.getElementById('box').scrollLeft=1");
+            assert_eq!(sample(&mut page), [blue, blue, red]);
+            check(&mut page, "document.getElementById('box').scrollLeft=0");
+            assert_eq!(sample(&mut page), [blue, blue, blue]);
+        }
+
+        // A style change on a layer that scrolls overflow also invalidates
+        // compositing inputs (paint_layer.cc:2455-2461).
+        let mut page = scroller("overflow:auto");
+        assert_eq!(pixels(&mut page)[20 * 300 + 10].to_ne_bytes(), red);
+        check(&mut page, flip);
+        assert_eq!(pixels(&mut page)[20 * 300 + 10].to_ne_bytes(), blue);
+    });
+}
+
 /// The scroll offset and last cull-rect scroll position of the first
 /// scrolling fragment, read under the Document lease. Scroll and border-box
 /// sizes are the resident box's (`ViewScrollSize` / `ViewSize`); the slot's

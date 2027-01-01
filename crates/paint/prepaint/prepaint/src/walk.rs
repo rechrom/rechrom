@@ -190,6 +190,21 @@ impl<'a> std::ops::Deref for PaintFragmentSource<'a> {
 }
 use paint_artifact::PaintRect;
 
+/// PaintLayer::PreviousPaintResult (paint_layer.h:400-405), written by
+/// PaintLayerPainter::Paint (paint_layer_painter.cc:589-596). Only a
+/// painting layer has a previous result for its own cull decision.
+fn PreviousPaintResult(
+    cursor: PaintFragmentCursor<'_>,
+    is_paint_layer: bool,
+) -> paint_artifact::PaintResult {
+    if is_paint_layer {
+        if let Some(layer) = cursor.OwnPaintLayer() {
+            return layer.PreviousPaintResult();
+        }
+    }
+    paint_artifact::PaintResult::kMayBeClippedByCullRect
+}
+
 /// Source: `cull_rect_updater.cc:44-48,51-64`.
 ///
 /// A changed cull rect exposes potentially unrecorded pixels only when the
@@ -1701,16 +1716,10 @@ impl PrePaintTreeWalk {
         let old_paint_offset = previous.as_ref().map(|previous| previous.paint_offset);
         let old_self_cull_rect = previous.as_ref().map(|previous| previous.self_cull_rect);
         let old_contents_cull_rect = previous.as_ref().map(|previous| previous.contents_cull_rect);
-        // PaintLayer::PreviousPaintResult (paint_layer.h:400-405), written by
-        // PaintLayerPainter::Paint (paint_layer_painter.cc:589-596); only a
-        // painting-layer object has one.
-        let old_previous_paint_result = previous
-            .as_ref()
-            .filter(|previous| previous.record.is_paint_layer)
-            .and_then(|_| cursor.OwnPaintLayer())
-            .map_or(paint_artifact::PaintResult::kMayBeClippedByCullRect, |layer| {
-                layer.PreviousPaintResult()
-            });
+        let old_previous_paint_result = PreviousPaintResult(
+            cursor,
+            previous.as_ref().is_some_and(|previous| previous.record.is_paint_layer),
+        );
         let mut invalidation_context = ctx.invalidation;
         let should_run_invalidation =
             self.paint_invalidator.UpdateContext(&fragment, &mut invalidation_context);
@@ -2722,8 +2731,7 @@ impl PrePaintTreeWalk {
     /// advances the context past its existing nodes. The conditions are those
     /// under which the walk would skip the object's whole subtree
     /// (CanSkipSubtree), except the descendant and paint-check bits, plus the
-    /// inputs a build reads beside the context: the previous paint result of
-    /// a non-composited transform (ShouldUseInfiniteCullRect), the composited
+    /// inputs a build reads beside the context: the composited
     /// container's subpixel movement, which a rebuild of an unmoved object
     /// resets, and a property value changed in place outside the walk, which
     /// the stored cull rects were mapped through.
@@ -2768,8 +2776,11 @@ impl PrePaintTreeWalk {
             return Err(CLEAN_REJECT_OWN_PROPERTY);
         }
         let is_box = fragment.ViewKind() == FragmentKind::kBox && fragment.paint.HasSource();
-        if invalidation.subtree_should_check_for_paint_invalidation
-            || invalidation.subtree_should_do_full_paint_invalidation
+        // A subtree invalidation check still visits the children through
+        // WalkCleanObject. For example, UpdateScrollOrigin changes their
+        // paint offset while UpdateScrollAndScrollTranslation advances past
+        // the existing nodes (paint_property_tree_builder.cc:3516-3561).
+        if invalidation.subtree_should_do_full_paint_invalidation
             || (invalidation.should_check_layout_for_paint_invalidation && !is_box)
         {
             return Err(CLEAN_REJECT_OWN_LAYOUT);
@@ -2796,9 +2807,6 @@ impl PrePaintTreeWalk {
             || record.size != fragment.ViewSize()
             || record.display_item_fragment != display_item_fragment
             || record.fragmentainer != fragmentainer
-            // has_non_composited_transform: the infinite-cull decision reads
-            // the PaintLayer's previous paint result.
-            || record.cull_decision_inputs[3]
         {
             return Err(CLEAN_REJECT_RECORD_GEOMETRY);
         }
@@ -2865,6 +2873,7 @@ impl PrePaintTreeWalk {
         data: &PrePaintFragmentData,
         inherited: &InheritedContext,
         inside: bool,
+        subtree_should_use_infinite_cull_rect: bool,
     ) -> ChildContext {
         let slots = data.PaintProperties();
         let has_scroll_translation =
@@ -2898,15 +2907,6 @@ impl PrePaintTreeWalk {
             should_flatten = true;
             rendering_context_id = 0;
         }
-        let record = data.WalkRecord();
-        let inputs = record.cull_decision_inputs.into();
-        let subtree_should_use_infinite_cull_rect = self.cull_rect_updater.ShouldUseInfiniteCullRect(
-            fragment,
-            inherited.subtree_should_use_infinite_cull_rect,
-            inputs,
-            paint_artifact::PaintResult::kMayBeClippedByCullRect,
-        )
-        .subtree_should_use_infinite;
         ChildContext {
             inside_blocking_wheel_event_handler: inside,
             blocking_wheel_event_handler_changed: inherited.blocking_wheel_event_handler_changed,
@@ -2938,17 +2938,20 @@ impl PrePaintTreeWalk {
     /// Source: cull_rect_updater.cc:393-541 (CullRectUpdater::UpdateForSelf
     /// with ComputeFragmentCullRect / ComputeFragmentContentsCullRect and
     /// SetFragmentCullRect / SetFragmentContentsCullRect, cc:44-90) for an
-    /// object CleanVisitChildContext admitted whose paint parent's contents
-    /// cull rect moved (force_update_children): the object's cull rects are
+    /// object whose parent cull rect or previous paint result can affect
+    /// its culling. The object's cull rects are
     /// mapped again from the new parent cull rect through its unchanged
     /// LocalBorderBoxProperties and ContentsProperties, as the builder maps
     /// them, without a paint property update. A changed rect of a layer the
     /// last paint may have clipped repaints it
-    /// (SetLayerNeedsRepaintOnCullRectChange, cc:44-49). The infinite-cull
-    /// decision reads the inputs of the last build: the context besides the
-    /// cull rect is unchanged and a non-composited transform, whose decision
-    /// reads the previous paint result, is never admitted clean.
-    fn UpdateCullRectsForCleanVisit(&mut self, fragment: &PaintFragmentSource<'_>, ctx: &WalkContext) {
+    /// (SetLayerNeedsRepaintOnCullRectChange, cc:44-49).
+    fn UpdateCullRectsForCleanVisit(
+        &mut self,
+        fragment: &PaintFragmentSource<'_>,
+        ctx: &WalkContext,
+        use_infinite: bool,
+        own_previous_paint_result: paint_artifact::PaintResult,
+    ) {
         let cursor = fragment.Cursor();
         let Some(slot) = fragment.PrePaintSlot() else {
             return;
@@ -2969,14 +2972,7 @@ impl PrePaintTreeWalk {
                 data.ContentsProperties(),
             )
         };
-        let inputs = record.cull_decision_inputs.into();
-        let infinite = self.cull_rect_updater.ShouldUseInfiniteCullRect(
-            fragment,
-            ctx.inherited.subtree_should_use_infinite_cull_rect,
-            inputs,
-            paint_artifact::PaintResult::kMayBeClippedByCullRect,
-        );
-        let (new_self, new_contents, expanded) = if infinite.use_infinite || self.document.IsUnclippedLayoutView(fragment) {
+        let (new_self, new_contents, expanded) = if use_infinite || self.document.IsUnclippedLayoutView(fragment) {
             (None, None, (false, false))
         } else {
             let expansion_ratio = self.cull_rect_updater.ExpansionRatio(
@@ -3012,15 +3008,6 @@ impl PrePaintTreeWalk {
         }
         // As WalkObject: the own layer's previous paint result, else the
         // painting layer's.
-        let own_previous_paint_result = if record.is_paint_layer {
-            cursor
-                .OwnPaintLayer()
-                .map_or(paint_artifact::PaintResult::kMayBeClippedByCullRect, |layer| {
-                    layer.PreviousPaintResult()
-                })
-        } else {
-            paint_artifact::PaintResult::kMayBeClippedByCullRect
-        };
         let cull_repaint_result = if cursor.OwnPaintLayer().is_some() {
             own_previous_paint_result
         } else {
@@ -3089,8 +3076,8 @@ impl PrePaintTreeWalk {
     /// Source: PrePaintTreeWalk::WalkInternal and WalkChildren
     /// (pre_paint_tree_walk.cc:650-760,1517-1582) for an object admitted by
     /// CleanVisitChildContext: the builder's context-only path. No property
-    /// node, PaintOffset, LocalBorderBoxProperties or cull rect of the object
-    /// changes and no PaintTreeNode is built; the painting layer is updated,
+    /// node, PaintOffset or LocalBorderBoxProperties change. The layer's
+    /// cull rects can still change without building a PaintTreeNode.
     /// PaintInvalidator::InvalidatePaint runs on the unchanged PaintOffset
     /// when `invalidate` (UpdateContext admitted it), and the children are
     /// walked with the context DeriveChildContext reads from the
@@ -3121,20 +3108,30 @@ impl PrePaintTreeWalk {
         fragment
             .paint
             .UpdateSourcePaintLayerDescendantDependentFlags();
-        // The previous contents cull rect, the children's old parent cull.
-        let old_children_contents_cull = Some(
-            StoredCullRects(
-                fragment
-                    .PrePaintData()
-                    .expect("a clean visit has FragmentData"),
-                ctx.old_parent_contents_cull,
-            )
-            .1,
-        );
-        if ctx.cull_changed {
-            self.UpdateCullRectsForCleanVisit(&fragment, &ctx);
-        }
+        let data = fragment.PrePaintData().expect("a clean visit has FragmentData");
+        let old_children_contents_cull = Some(StoredCullRects(data, ctx.old_parent_contents_cull).1);
+        let record = data.WalkRecord();
+        let inputs = prepaint_data::cull::CullRectDecisionInputs::from(record.cull_decision_inputs);
         let has_children = OrdinaryPaintSourceChildren(fragment).next().is_some();
+        // CullRectUpdater::ShouldUseInfiniteCullRect (cull_rect_updater.cc:
+        // 164-178) depends on the layer's previous paint result for a
+        // non-composited transform. Re-evaluate culling independently of
+        // whether any property node needs updating.
+        let update_cull = ctx.cull_changed || inputs.has_non_composited_transform;
+        let mut subtree_infinite = false;
+        if has_children || update_cull {
+            let previous = PreviousPaintResult(cursor, record.is_paint_layer);
+            let decision = self.cull_rect_updater.ShouldUseInfiniteCullRect(
+                &fragment,
+                ctx.inherited.subtree_should_use_infinite_cull_rect,
+                inputs,
+                previous,
+            );
+            subtree_infinite = decision.subtree_should_use_infinite;
+            if update_cull {
+                self.UpdateCullRectsForCleanVisit(&fragment, &ctx, decision.use_infinite, previous);
+            }
+        }
         let (record, local_paint_offset, old_gap_rules, base) = {
             let data = fragment
                 .PrePaintData()
@@ -3148,8 +3145,9 @@ impl PrePaintTreeWalk {
                     None
                 },
                 // A leaf hands no child a context.
-                has_children
-                    .then(|| self.DeriveChildContext(&fragment, data, &ctx.inherited, inside)),
+                has_children.then(|| {
+                    self.DeriveChildContext(&fragment, data, &ctx.inherited, inside, subtree_infinite)
+                }),
             )
         };
         // NeedsTreeBuilderContextUpdate: the derived context is the one the
@@ -4665,15 +4663,7 @@ impl PrePaintTreeWalk {
                 .PrePaintData::<PrePaintFragmentData>()
                 .ok_or(8u8)?;
             let (old_self, old_contents) = StoredCullRects(data, Some(parent_cull));
-            let previous_paint_result = if record.is_paint_layer {
-                cursor
-                    .OwnPaintLayer()
-                    .map_or(paint_artifact::PaintResult::kMayBeClippedByCullRect, |layer| {
-                        layer.PreviousPaintResult()
-                    })
-            } else {
-                paint_artifact::PaintResult::kMayBeClippedByCullRect
-            };
+            let previous_paint_result = PreviousPaintResult(cursor, record.is_paint_layer);
             let inputs = record.cull_decision_inputs.into();
             let infinite = self.cull_rect_updater.ShouldUseInfiniteCullRect(
                 fragment,

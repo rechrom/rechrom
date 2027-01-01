@@ -1444,8 +1444,9 @@ change and its reversal. A 1 px scroll followed by a return to zero
 matched a fresh RTL load in both engines. This accounts for 36 of the
 37 differences in the direction set. The other occurs when returning
 to LTR in a normal Flex row. Chromium again reported zero while its
-pixels matched the opposite end. The comparison keeps these differences
-and the five earlier ones visible.
+pixels matched the opposite end. The table records these earlier results.
+[The scroll origin comparison](#changing-a-scroll-origin-without-moving-the-offset)
+replays both sets after the change to property updates.
 
 The 13 group cases cover both axes with intrinsic, flexible, capped,
 auto-fill, auto-fit and baseline-aligned tracks, plus a percentage row
@@ -1557,6 +1558,75 @@ for the min-content width of two 34 px and 23 px inline boxes separated
 by `<wbr>`, including under `white-space: nowrap`. Without the explicit
 break the width was 57 px. All six control frames matched in geometry
 and pixels using `Page.captureScreenshot`.
+
+##### Changing a scroll origin without moving the offset
+
+The scroll origin is the position corresponding to offset zero. In a
+100 px wide reversed Flex row with three 60 px children, the left
+overflow is 80 px. Changing direction moves the origin from 80 to 0.
+Both before and after, the CSS scroll offset is zero.
+
+1. `PaintLayerScrollableArea::UpdateScrollOrigin` requests a subtree
+   invalidation check. At clamping, the scrollbar thumbs follow the
+   position relative to the new minimum. The offset owner updates
+   paint properties and queues scroll notifications only for a change
+   to the actual offset. See `paint_layer_scrollable_area.cc` lines
+   427–453, 935–961, 1001–1007 and 1217–1254, and
+   `scrollable_area.cc` lines 617–646.
+2. `PrePaintTreeWalk::WalkCleanObject` can run the invalidator, then
+   pass that check to the children with their new paint offset. The
+   box invalidator compares content geometry only for users of the
+   saved content box (`box_paint_invalidator.cc` lines 429–445).
+   The size of the scrollable overflow matters for the scroll node.
+   Background invalidation still compares the whole rectangle.
+3. `UpdateScrollAndScrollTranslation` in
+   `paint_property_tree_builder.cc` lines 3516–3561 checks whether
+   paint properties need an update before deciding whether to create or
+   remove the pair. The builder adds the current origin to the child
+   offset when advancing past an existing translation.
+
+Two independent decisions affect this path. When the layer scrolls
+overflow, a style difference can change whether the scroller is
+composited. `PaintLayer::StyleDidChange` marks the ancestor chain
+for a flag update (`paint_layer.cc` lines 2455–2461 and 359–377).
+This check uses the visual difference after updating the area. For
+a non-composited transform, the cull updater can use an infinite
+rectangle if the layer was fully painted last time
+(`cull_rect_updater.cc` lines 164–178). A clean visit reads the
+previous layer result and applies that cull decision independently
+of the property builder.
+
+The earlier comparison above used native Page and external Chromium
+156.0.8078.79 screenshots. Replaying the same inputs with scrollbars
+hidden, a 320 by 200 viewport, scale 1 and a single input batch gave
+the following results. The first Rust build was `ad0642543`. The new
+build includes upstream changes through `4706d4369`. The final two
+columns count exact RGBA matches.
+
+| Cases | Pages | Frames | Matching rectangles | Before | After |
+|---|---:|---:|---:|---:|---:|
+| Direction changes and fresh RTL loads | 22 | 187 | 1,224 | 150 | 187 |
+| Reversed tracks and Flex | 25 | 150 | 936 | 145 | 150 |
+| Overflow controls | 40 | 240 | 1,080 | 240 | 240 |
+| Descendant layers, scrolling and clipping | 24 | 156 | 836 | 156 | 156 |
+| New origin changes and controls | 14 | 114 | 912 | 95 | 113 |
+
+For the direction set, each step sampled `elementFromPoint` across
+the client width at y = 41.5 px. All 20,223 points matched, including
+1,220 earlier mismatches in positioned descendants. The new controls
+sampled eight points per state and matched all 912. The tests compare
+hit targets and rendered pixels separately. In the Flex example the
+first child can be hit at x = 10 even while the retained translation
+puts the second child's pixels there.
+
+In the single differing frame, a 1 px scroll in an `overflow: auto`
+Flex row yielded `scrollLeft == 1` and first-child x = −1 in both
+engines. The first Chromium screenshot matched the previous frame
+exactly. Rust painted a 59 px wide visible portion of the child
+instead of 60 px, a difference of 50 pixels. On four immediate
+replays and four after two animation frames, Chromium also painted
+59 px. The same two schedules matched on `scroll` and `hidden`.
+The first capture remains in the table. Its timing is unknown.
 
 #### Cost of the Grid sizing boundary
 

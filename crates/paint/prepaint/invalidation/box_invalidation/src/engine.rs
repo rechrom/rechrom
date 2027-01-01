@@ -508,24 +508,29 @@ pub(crate) fn PreviousGeometry(
     })
 }
 
-/// Whether the box's current geometry is the one its last paint invalidation
-/// saved on the LayoutBox (SavePreviousBoxGeometriesIfNeeded,
-/// box_paint_invalidator.cc:416-427): the values every comparison of
-/// ComputePaintInvalidationReason and ComputeBackgroundInvalidation reads
-/// (size, content box, self visual overflow, scrollable overflow, replaced
-/// content rect). False for an object without a LayoutBox.
+/// Whether PrePaint can advance past the existing property nodes. The
+/// invalidator still compares the full scrollable overflow for backgrounds.
+/// Moving its origin alone changes the children's paint offset, while a
+/// size change invalidates the scroll node (PaintLayerScrollableArea::
+/// UpdateScrollDimensions, paint_layer_scrollable_area.cc:946-961).
 pub(crate) fn BoxGeometryMatchesPrevious(fragment: &FragmentPaintData) -> bool {
     let Some(previous) = fragment.paint.PreviousBoxGeometry() else {
         return false;
     };
+    // NeedsToSavePreviousContentBoxRect (box_paint_invalidator.cc:429-445)
+    // otherwise leaves the border box as the previous content box.
+    let uses_content_box = fragment.GetLayoutObject().is_some_and(LayoutObject::IsLayoutReplaced)
+        || BackgroundUsesContentBox(fragment)
+        || MaskUsesContentBox(fragment);
     previous.size == StitchedSize(fragment)
-        && (previous.content_box.offset, previous.content_box.size)
-            == PhysicalContentBoxSignature(fragment)
+        && (!uses_content_box
+            || (previous.content_box.offset, previous.content_box.size)
+                == PhysicalContentBoxSignature(fragment))
         && previous.self_visual_overflow == SelfVisualOverflow(fragment)
         && fragment
             .GetLayoutObject()
             .and_then(LayoutObject::PaintScrollableOverflow)
-            .is_none_or(|current| current == previous.scrollable_overflow)
+            .is_none_or(|current| current.size == previous.scrollable_overflow.size)
         && fragment.ViewReplacedContent().is_none_or(|current| {
             previous.replaced_content
                 == Some(FragmentPaintRect {

@@ -2215,8 +2215,15 @@ decides whether the fragment needs a local Scroll and ScrollTranslation.
 `ViewHasScrollContainer()`, `ViewScrollOrigin()` and `ViewScrollPosition()`
 read the same decision without projecting scrollbar or background data.
 The position includes the scroll origin. A zero position with a nonzero
-offset still needs a pair. An absent position tells Paint to drop an
-existing pair through the ordinary PrePaint walk.
+offset still needs a pair. An absent position rules out a direct
+translation update. When the builder needs to update properties, it
+removes the pair. When only the origin changes, the [scrollable
+area](layout_base/src/internal/layout_scrollable_area/layout_fragment_paint_layer_scrollable_area.rs)
+updates scrollbar positions and requests a subtree invalidation check.
+[PrePaint](../paint/prepaint/prepaint/src/walk.rs) can visit the
+children with the new origin while retaining the existing translation.
+The [frame lifecycle test](../browser/browser/tests/scroll_frame_lifecycle.rs)
+covers a direction change followed by a one-pixel scroll.
 
 For text, `FragmentPaintData::ViewTextLineGeometry()` reads the line
 top relative to the item and the line height from the resident inline
