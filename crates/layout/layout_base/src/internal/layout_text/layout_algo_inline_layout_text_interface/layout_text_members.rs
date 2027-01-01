@@ -60,12 +60,6 @@ pub fn LayoutTextTrace(this: &LayoutText, visitor: &mut Visitor<'_>) {
     LayoutObject::Trace(this, visitor);
 }
 
-// cpp: layoutng_inline/layout_text.cc:52-55
-pub fn LayoutTextIsWordBreak(this: &LayoutText) -> bool {
-    this.CheckIsNotDestroyed();
-    false
-}
-
 // cpp: layoutng_inline/layout_text.cc:57-81
 pub fn LayoutTextStyleDidChange(
     this: &mut LayoutText,

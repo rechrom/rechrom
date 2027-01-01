@@ -31,21 +31,16 @@ impl LayoutWordBreak {
     // cpp: layoutng_inline/layout_word_break.h:38
     // cpp: layoutng_inline/layout_word_break.cc:33-34
     pub fn new(node: Option<dom_node::Node>) -> Self {
-        Self {
-            text_: LayoutText::new(node, String::from("")),
-        }
+        let mut text = LayoutText::new(node, String::from(""));
+        // cpp: layoutng_inline/layout_word_break.cc:36-39
+        text.is_word_break_ = true;
+        Self { text_: text }
     }
 
     // cpp: layoutng_inline/layout_word_break.h:40-43
     pub fn GetName(&self) -> &'static str {
         self.CheckIsNotDestroyed();
         "LayoutWordBreak"
-    }
-
-    // cpp: layoutng_inline/layout_word_break.cc:36-39
-    pub fn IsWordBreak(&self) -> bool {
-        self.CheckIsNotDestroyed();
-        true
     }
 }
 

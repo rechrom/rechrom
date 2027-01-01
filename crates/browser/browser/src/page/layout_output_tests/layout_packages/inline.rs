@@ -594,6 +594,29 @@ fn retained_edits_reach_the_selected_formatter_before_reattachment() {
 }
 
 #[test]
+fn inline_min_content_keeps_explicit_word_breaks_under_nowrap() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let calls = Arc::new(Calls::default());
+        let mut page = inline_page(&context, &calls, Level::Formatting, 0);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>
+            div {width:min-content;white-space:nowrap}
+            span {display:inline-block;width:34px;height:9px}
+            span:last-child {width:23px}
+            </style>
+            <div id="explicit"><span></span><wbr><span></span></div>
+            <div id="joined"><span></span><span></span></div>"#,
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let width = |name| geometry(&page.state, id(&page.state, name))[0].width;
+        assert_eq!(width("explicit"), 34.);
+        assert_eq!(width("joined"), 57.);
+    });
+}
+
+#[test]
 fn expanding_uppercase_matches_fresh_layout_after_an_edit() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

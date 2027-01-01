@@ -36,7 +36,6 @@ pub mod layout_text_members;
 use self::layout_text_members::{
     LayoutTextNew,
     LayoutTextTrace,
-    LayoutTextIsWordBreak,
     LayoutTextOriginalText,
     LayoutTextOriginalTextLength,
     LayoutTextHasInlineFragments,
@@ -78,7 +77,6 @@ use self::layout_text_members::{
 unsafe extern "Rust" {
     fn LayoutTextNew(node: Option<dom_node::Node>, text: String) -> LayoutText;
     fn LayoutTextTrace(this: &LayoutText, visitor: &mut Visitor);
-    fn LayoutTextIsWordBreak(this: &LayoutText) -> bool;
     fn LayoutTextOriginalText(this: &LayoutText) -> String;
     fn LayoutTextOriginalTextLength(this: &LayoutText) -> u32;
     fn LayoutTextHasInlineFragments(this: &LayoutText) -> bool;
@@ -266,6 +264,7 @@ pub struct LayoutText {
     pub has_bidi_control_items_: bool,
     pub(crate) is_text_fragment_: bool,
     pub(crate) is_counter_: bool,
+    pub(crate) is_word_break_: bool,
     pub has_abstract_inline_text_box_: bool,
     pub has_variable_length_transform_: bool,
     ignore_whitespace_for_accessibility_: Cell<bool>,
@@ -302,6 +301,7 @@ impl LayoutText {
             has_bidi_control_items_: false,
             is_text_fragment_: false,
             is_counter_: false,
+            is_word_break_: false,
             has_abstract_inline_text_box_: false,
             has_variable_length_transform_: false,
             ignore_whitespace_for_accessibility_: Cell::new(false),
@@ -341,8 +341,11 @@ impl LayoutText {
     pub fn SetIsTextFragmentForDerived(&mut self) {
         self.is_text_fragment_ = true;
     }
+    // LayoutText and LayoutWordBreak share the same inline item builder.
+    // Preserve the derived answer through a LayoutText reference.
     pub fn IsWordBreak(&self) -> bool {
-        unsafe { LayoutTextIsWordBreak(self) }
+        self.CheckIsNotDestroyed();
+        self.is_word_break_
     }
     pub fn ScaledFont(&self) -> &Font {
         if self.RuntimeClass() == super::super::layout_object::LayoutObjectClass::SvgInlineText {

@@ -407,7 +407,11 @@ old `layoutng_*` source-package names at the repository boundary.
   the `core/layout/*.cc` object model (LayoutText, LayoutInline,
   LayoutTextCombine, LayoutBR, LayoutWordBreak, LayoutCounter,
   LayoutRubyAsBlock and their member bodies) is base code in
-  `layout_base/src/inline/`; the `core/layout/inline/*` algorithms (InlineNode
+  `layout_base/src/` and its `internal/` modules. The
+  [LayoutWordBreak constructor](layout_base/src/layout_word_break.rs)
+  sets the subtype on LayoutText so the inline item builder recognizes
+  an explicit `<wbr>` even under `white-space: nowrap`.
+  The `core/layout/inline/*` algorithms (InlineNode
   preparation, item building, segmentation, shaping, line breaking, inline
   layout) live under `inline/`. The parent owns the paragraph and calls
   item preparation and horizontal line breaking directly. Object creation and
