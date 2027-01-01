@@ -156,6 +156,13 @@ impl CounterStyle {
         assert!(self.fallback.set(Member::from_ptr(target.Get())).is_ok());
     }
 
+    // longhands_custom.cc:6677-6695 and ConsumeCounterStyleNameInPrelude.
+    pub fn IsOverridableName(name: &AtomicString) -> bool {
+        use foundation::keywords::*;
+        ![&*kDecimal, &*kDisc, &*kSquare, &*kCircle, &*kDisclosureOpen, &*kDisclosureClosed]
+            .contains(&name)
+    }
+
     // CSS2.1 also accepts none. An unresolved name falls back to decimal.
     pub fn Resolve(name: &str) -> Option<Self> {
         if name == "none" {

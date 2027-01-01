@@ -57,7 +57,6 @@ untranslated!(
     ContentDataConcatenateAltText,
     ContentDataHasAltCounterContent,
     CounterContentDataConstruct,
-    CounterContentDataResolveCounterStyle,
     CountersAttachmentContextCalculateInitialValueForReversed,
     CountersAttachmentContextDeepClone,
     CountersAttachmentContextElementGeneratesListItemCounter,

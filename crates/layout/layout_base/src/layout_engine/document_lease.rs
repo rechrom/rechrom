@@ -35,7 +35,11 @@
 
 use dom_node::{LiveNode, Node, PersistentDocument};
 use foundation::{AtomicString, Persistent};
-use layout_style::style::{computed_style::ComputedStyle, page_style::{IPageStyleResolver, PageMarginsStyle}};
+use layout_style::style::{
+    computed_style::ComputedStyle,
+    counter_style::CounterStyle,
+    page_style::{IPageStyleResolver, PageMarginsStyle},
+};
 use std::cell::{Ref, RefCell};
 use std::marker::PhantomData;
 
@@ -209,6 +213,10 @@ pub fn StyleForPageMargins(
     page: &Persistent<ComputedStyle>,
 ) -> Option<PageMarginsStyle> {
     WithPageResolver(|styles| styles.StyleForPageMargins(index, name, page))
+}
+
+pub(crate) fn CounterStyleForPage(name: &AtomicString) -> Option<Persistent<CounterStyle>> {
+    WithPageResolver(|styles| styles.FindCounterStyle(name)).flatten()
 }
 
 fn WithPageResolver<R>(resolve: impl FnOnce(&dyn IPageStyleResolver) -> R) -> Option<R> {

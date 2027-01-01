@@ -150,6 +150,20 @@ impl ScopedRuleCollection {
     }
 }
 
+impl ScopedRuleCollectionCache {
+    // Page rules and their named counters share the document's active author
+    // collection. Shadow-root rules are not visible to page margin boxes.
+    pub fn FindDocumentCounterStyle(
+        self: &Rc<Self>,
+        author: &Rc<Vec<ActiveStyleSheetRuleSet>>,
+        root: usize,
+        name: &AtomicString,
+    ) -> Option<Persistent<CounterStyle>> {
+        let collection = ScopedRules(Some(self), author, root, root)?;
+        collection.CounterStyles(None).Find(name).cloned()
+    }
+}
+
 impl StyleResolver<'_, '_> {
     fn CounterStylesFor(&self, element: usize) -> Option<Rc<CounterStyleMap>> {
         let mut collections = Vec::new();

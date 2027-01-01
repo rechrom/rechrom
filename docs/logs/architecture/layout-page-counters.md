@@ -17,7 +17,8 @@ Paths are relative to `crates/layout`. No new package is needed.
 | Generated children | `paged/paged_layout/src/margins.rs` | Borrows the document's selected inline factory. The enclosing anonymous block owns the text children. |
 | Text creation | `inline/inline_layout/src/objects.rs` | The same inline engine creates ordinary text and counters and routes the resulting paragraph to the selected formatting and line engines. |
 | Object lifetime | `layout_base/src/layout_counter.rs` | A counter is a text object. It traces its content and view because page boxes have no parent chain to the view. Creation and destruction update the view's counter count. |
-| Representations | `layout_style/src/style/counter_style.rs` | Shared predefined values. `list_markers/src/marker.rs` also requests the suffix. The list engine owns ordinal lookup. |
+| Named styles | `../style/style/src/engine/page.rs` | The document lends its active rules to `PrintPageStyles`. It looks up an author definition in the same document-scope map used by lists. |
+| Representations | `layout_style/src/style/content_data.rs` and `counter_style.rs` | Resolve one style per counter stack. The list service separately owns ordinal lookup and adds marker affixes. |
 
 The style builder accepts the implemented predefined list styles.
 The resolver excludes overridable names from its matched properties cache.
@@ -28,6 +29,24 @@ The [page style resolver](layout-page-margins.md) supplies styles through
 the current document lease. The root consumes those values synchronously.
 The view retains the anonymous objects across clean frames and releases
 them on the next full layout or detach.
+
+## Author counter styles
+
+A page header with `counter(page, Sheet) "/" counter(pages, Sheet)`
+can change when a separate sheet defines or replaces `Sheet`. The print
+lifecycle already sends `PageStyleChanged` after a style update. On both
+passes, `LayoutCounter` asks the current document lease for the name.
+The [resolver's counter map](../../../crates/style/resolve/resolver/src/style_resolver/match_rules/counter_style_map.rs)
+selects definitions by layer and source order and resolves
+[`extends` and `fallback`](layout-lists.md#author-counter-styles).
+Page margin boxes see document rules. Definitions inside a shadow root
+stay in that root.
+
+The resolved style stays rooted while `LayoutCounter::GenerateCounterText`
+formats the values. For example, a fixed style with symbols A, B, C,
+prefix `[` and suffix `]` prints `A/C` on the first of three pages.
+Marker affixes only appear on list items. The anonymous text keeps its
+content data and the resulting string. It never stores the borrowed resolver.
 
 ## Sequencing
 
@@ -59,6 +78,13 @@ a `LayoutCounter` for `Some(CounterCreation { content, view })`.
 `LayoutCounter::GenerateCounterText` takes `Option<&CounterStyle>`.
 `None` suppresses the representation. Unresolved names in generated counters use decimal.
 
+`CounterContentData::ResolveCounterStyle` replaces the unimplemented
+`&StyleEngine` entry point with a name lookup and a formatting callback.
+The lookup returns `Option<Persistent<CounterStyle>>`. The callback receives
+`Option<&CounterStyle>` for the duration of formatting. A host that supplies
+author rules implements `IPageStyleResolver::FindCounterStyle`. Its default
+returns no author definition, preserving predefined numbering.
+
 ## Evidence and limits
 
 The [pagination tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/paged.rs)
@@ -76,10 +102,18 @@ repository Roboto font and checks the position and width of the inline
 box following each of six ordinal markers. The resolver tests verify
 that decimal and circle can be cached and overridable names are excluded.
 
-This covers page and margin scopes. [List markers](layout-lists.md#author-counter-styles)
-resolve author definitions from active stylesheets. Page counters still
-use predefined names. Nested document counters, language-specific numbering
-systems and generated images remain open.
+`page_counters_resolve_author_rules_across_stylesheet_edits` checks
+the resulting margin text against Chromium 156 PDF text on 35 pages
+across 12 cases. Eight states keep the same page declarations and flow.
+Only the sheet defining `Sheet` changes. They cover missing names, fixed
+symbols, inheritance, fallback, cycles, layer order, case and removal.
+Four more cases cover `counters()`, overriding `decimal-leading-zero`,
+a named page and pages added during positioning. The Linux dev comparison
+checks text after layout. It does not compare print pixels.
+
+This covers page and margin scopes. Ordinary document pseudo-elements,
+inline `symbols()` in the content builder, user stylesheets, additional
+language-specific numbering systems and generated images remain open.
 [Generated quotes](layout-page-quotes.md) share the same inline engine. Rechrom reads the
 resident fragments. The reference PDF comes from Chromium.
 
@@ -91,7 +125,8 @@ Revision `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` under
 - `layout/paginated_root_layout_algorithm.cc` lines 42–49, 107–190
 - `layout/page_container_layout_algorithm.cc` lines 226–263, 471–533
 - `css/counters_attachment_context.cc` lines 56–111, 207–288, 341–480
-- `style/content_data.cc` lines 116–126 and `layout/layout_counter.cc` lines 53–156
+- `style/content_data.cc` lines 116–126 and 162–170 and `layout/layout_counter.cc` lines 53–156
+- `css/style_engine.cc` lines 4765–4789
 - `css/counter_style.cc` lines 149–219, 983–1081 and `css/ua_counter_style_map.cc` lines 32–470
 - `layout/list/list_marker.cc` lines 159–215
 - `css/properties/longhands/longhands_custom.cc` lines 6654–6695

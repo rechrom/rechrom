@@ -103,13 +103,9 @@ impl ListStyleTypeData {
         self.type_ == ListStyleType::kCounterStyle && self.name_or_string_value_.empty()
     }
 
-    // longhands_custom.cc:6677-6695. Keep in sync with the protected
-    // names in ConsumeCounterStyleNameInPrelude.
     pub fn IsOverridableCounterStyle(&self) -> bool {
-        use foundation::keywords::*;
         self.IsCounterStyle() && !self.IsSymbolsFunction()
-            && ![&*kDecimal, &*kDisc, &*kSquare, &*kCircle, &*kDisclosureOpen, &*kDisclosureClosed]
-                .contains(&self.GetCounterStyleName())
+            && CounterStyle::IsOverridableName(self.GetCounterStyleName())
     }
 
     pub fn CounterStyleReference(&self) -> *mut CounterStyle {

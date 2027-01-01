@@ -172,9 +172,10 @@ line breaking path.
 [CounterStyle](../../../crates/layout/layout_style/src/style/counter_style.rs)
 handles string and identifier symbols for cyclic, fixed, symbolic, numeric,
 alphabetic and additive numbering. Padding counts grapheme clusters.
-Author definitions in generated `counter()` content and page counters,
-and references originating in a different scope through `::part` or
-`::slotted` still need work.
+[Page margin counters](layout-page-counters.md#author-counter-styles)
+use the same document map and omit marker affixes. Ordinary document
+pseudo-elements and references originating in a different scope through
+`::part` or `::slotted` still need work.
 
 The relevant Blink sources are `core/css/parser/at_rule_counter_style_descriptor_parser.cc`
 lines 19–357, `core/css/counter_style_map.cc` lines 70–195 and 254–348,

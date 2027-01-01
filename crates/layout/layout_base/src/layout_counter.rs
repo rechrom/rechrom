@@ -29,6 +29,7 @@ use crate::internal::layout_object::LayoutObject;
 use crate::internal::layout_object_factory_set::CounterCreation;
 use crate::internal::layout_text::LayoutText;
 use crate::internal::layout_view::LayoutView;
+use crate::layout_engine::document_lease::CounterStyleForPage;
 use foundation::{
     g_null_atom, keywords, AtomicString, DowncastFrom, DynamicTo, Member, String, Traceable,
     Vector, Visitor,
@@ -117,8 +118,9 @@ impl LayoutCounter {
     pub fn UpdateCounter(&mut self, values: Vector<i32>) {
         self.CheckIsNotDestroyed();
         let data = unsafe { &*self.counter_.Get() };
-        let style = CounterStyle::Resolve(&data.ListStyle().Utf8());
-        let text = Self::GenerateCounterText(values, style.as_ref(), self.Separator());
+        let text = data.ResolveCounterStyle(CounterStyleForPage, |style| {
+            Self::GenerateCounterText(values, style, data.Separator())
+        });
         self.text_.SetTextIfNeeded(text);
     }
 

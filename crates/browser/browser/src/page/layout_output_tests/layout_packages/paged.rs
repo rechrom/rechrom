@@ -1699,6 +1699,105 @@ fn margin_content_tracks_page_names_sheet_edits_and_positioned_continuations() {
 const COUNTER_SHEET: &str = "@page{margin:12px 20px 16px 24px;font:8px/10px sans-serif}";
 
 #[test]
+fn page_counters_resolve_author_rules_across_stylesheet_edits() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        // Change only the definitions. The page declarations and flow stay put.
+        let pages = "@page{@top-center{content:counter(page,Sheet) '/' counter(pages,Sheet)}}";
+        page.ParseDocumentSource(&format!(
+            r#"<!doctype html><style>body{{margin:0}}{COUNTER_SHEET}{pages}</style>
+               <style id=rules></style><div style="height:138px"></div>"#
+        ))
+        .unwrap();
+        page.SetPrintPageArea(Some(Size {
+            width: 160.,
+            height: 88.,
+        }))
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(margin_texts(&page), ["1/3", "2/3", "3/3"]);
+
+        for (rules, expected) in [
+            (
+                "@counter-style Sheet{system:fixed;symbols:'A' 'B' 'C';prefix:'[';suffix:'] '}",
+                ["A/C", "B/C", "C/C"],
+            ),
+            (
+                "@counter-style Sheet{system:extends Bits;pad:3 '0';suffix:'! '}\
+                 @counter-style Bits{system:numeric;symbols:'O' 'I';prefix:'T'}",
+                ["00I/0II", "0IO/0II", "0II/0II"],
+            ),
+            (
+                "@counter-style Sheet{system:fixed;symbols:'One';fallback:Spare} \
+                 @counter-style Spare{system:extends upper-alpha;prefix:'ignored'}",
+                ["One/C", "B/C", "C/C"],
+            ),
+            (
+                "@counter-style Sheet{system:fixed;symbols:'One';fallback:Spare} \
+                 @counter-style Spare{system:fixed 2;symbols:'Two';fallback:Sheet}",
+                ["One/3", "Two/3", "3/3"],
+            ),
+            (
+                "@layer low,high; \
+                 @layer high{@counter-style Sheet{system:cyclic;symbols:'x' 'y'}} \
+                 @layer low{@counter-style Sheet{system:cyclic;symbols:'low'}} \
+                 @counter-style Sheet{system:numeric;symbols:bad}",
+                ["x/x", "y/x", "x/x"],
+            ),
+            (
+                "@counter-style sheet{system:cyclic;symbols:'lower'}",
+                ["1/3", "2/3", "3/3"],
+            ),
+            ("", ["1/3", "2/3", "3/3"]),
+        ] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetTextContent,
+                target_node_id: id(&page.state, "rules"),
+                value: rules.to_owned(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            foundation::CollectLayoutHeapForTesting();
+            assert_eq!(margin_texts(&page), expected, "{rules}");
+        }
+
+        for (rules, flow, expected) in [
+            (
+                "@counter-style Label{system:alphabetic;symbols:a b;prefix:start;suffix:end}\
+                 @page{counter-increment:chapter 1;@top-center{content:counters(chapter,'.',Label) '-' counter(missing, Label)}}",
+                "height:138px",
+                &["a-0", "b-0", "aa-0"][..],
+            ),
+            (
+                "@counter-style decimal-leading-zero{system:cyclic;symbols:'Y' 'N'}\
+                 @page{@top-center{content:counter(page,decimal-leading-zero) '-' counter(pages,decimal-leading-zero)}}",
+                "height:138px",
+                &["Y-Y", "N-Y", "Y-Y"],
+            ),
+            (
+                "@counter-style Sheet{system:cyclic;symbols:aa bb cc}\
+                 @page Cover{@top-center{content:counter(page,Sheet) '/' counter(pages,Sheet)}}",
+                "page:Cover;height:78px",
+                &["aa/bb", "bb/bb"],
+            ),
+            (
+                "@counter-style Sheet{system:extends lower-roman;prefix:'!';suffix:'~'}\
+                 @page{@top-center{content:counter(page,Sheet) '/' counter(pages,Sheet)}}",
+                "position:absolute;top:135px;height:3px;width:3px",
+                &["i/iii", "ii/iii", "iii/iii"],
+            ),
+        ] {
+            let css = format!("{COUNTER_SHEET}{rules}");
+            let page = page_with_margins(&context, &css, flow);
+            foundation::CollectLayoutHeapForTesting();
+            assert_eq!(margin_texts(&page), expected, "{rules}");
+        }
+    });
+}
+
+#[test]
 fn page_counters_preserve_scope_and_predefined_representations() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

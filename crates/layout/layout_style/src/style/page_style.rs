@@ -6,7 +6,7 @@
 // third_party/blink/renderer/core/css/page_margins_style.h:15-55.
 //! Computed page styles for one print layout. The selected resolver borrows
 //! the active rule sets and inherited style for the duration of the call.
-use super::computed_style::ComputedStyle;
+use super::{computed_style::ComputedStyle, counter_style::CounterStyle};
 use foundation::{AtomicString, Persistent};
 
 /// Physical page positions, independent of the document's writing mode.
@@ -51,6 +51,12 @@ impl PageMarginsStyle {
 /// the zero-based page index and the name resolved from the content.
 pub trait IPageStyleResolver {
     fn StyleForPage(&self, index: usize, name: &AtomicString) -> Persistent<ComputedStyle>;
+
+    /// Author definitions in the document scope of this print pass. A host
+    /// without author sheets leaves predefined numbering to CounterContentData.
+    fn FindCounterStyle(&self, _name: &AtomicString) -> Option<Persistent<CounterStyle>> {
+        None
+    }
 
     /// Resolve margin boxes only for the accepted page and inherit its style.
     fn StyleForPageMargins(

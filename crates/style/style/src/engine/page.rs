@@ -5,6 +5,7 @@ use ::resolver::style_cascade::StyleCascadeInputs;
 use ::resolver::style_resolver::{
     InitialStyleForDocument, PageStyleRequest, ScopedRuleCollectionCache,
 };
+use layout_style::style::counter_style::CounterStyle;
 use layout_style::style::page_style::{IPageStyleResolver, PageMarginSlot, PageMarginsStyle};
 
 impl DocumentStyleEngine {
@@ -109,6 +110,11 @@ impl IPageStyleResolver for PrintPageStyles<'_> {
     // inherits from the root. The host has zero default page margins.
     fn StyleForPage(&self, index: usize, name: &AtomicString) -> Persistent<ComputedStyle> {
         self.Resolve(index, name, &self.parent, None)
+    }
+
+    // core/css/style_engine.cc:4765-4789. @page uses the document scope.
+    fn FindCounterStyle(&self, name: &AtomicString) -> Option<Persistent<CounterStyle>> {
+        self.cache.FindDocumentCounterStyle(&self.rules.author, self.document.Root(), name)
     }
 
     // Blink style_resolver.cc:2272-2336. Margin boxes inherit the

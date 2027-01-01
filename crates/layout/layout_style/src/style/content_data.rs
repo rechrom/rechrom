@@ -470,10 +470,28 @@ impl CounterContentData {
         self.counter_data_.symbols_counter_style.Get()
     }
 
-    // cpp: layoutng_style/style/content_data.h:265-266
-    // No definition is supplied in this package.
-    pub fn ResolveCounterStyle(&self, style_engine: &StyleEngine) -> &CounterStyle {
-        unsafe { &*CounterContentDataResolveCounterStyle(self, style_engine) }
+    // core/style/content_data.cc:162-170. Resolve at use time. A shared
+    // content declaration must not retain the document's print resolver.
+    // Keep the selected GC root (or a local predefined style) alive until
+    // the caller finishes formatting the entire counter stack.
+    pub fn ResolveCounterStyle<R>(
+        &self,
+        lookup: impl FnOnce(&AtomicString) -> Option<foundation::Persistent<CounterStyle>>,
+        format: impl FnOnce(Option<&CounterStyle>) -> R,
+    ) -> R {
+        if let Some(symbols) = unsafe { self.GetSymbolsCounterStyle().as_ref() } {
+            return format(Some(symbols));
+        }
+        let name = self.ListStyle();
+        if *name == *foundation::keywords::kNone {
+            return format(None);
+        }
+        if CounterStyle::IsOverridableName(name) {
+            if let Some(style) = lookup(name) {
+                return format(unsafe { style.Get().as_ref() });
+            }
+        }
+        format(CounterStyle::Resolve(&name.Utf8()).as_ref())
     }
 
     // cpp: layoutng_style/style/content_data.h:278
@@ -774,8 +792,6 @@ impl ContentData for NoneContentData {
 // cpp: layoutng_style/style/content_data.h:48-83,109-130,150-170,180-200,239-275,290-318,331-351,363-377
 // GarbageCollected<T> dispatches to each class's virtual Trace method in C++.
 // Keep that dispatch when these concrete values enter the Rust layout heap.
-// Concrete content nodes retain Chromium's virtual Trace dispatch in the heap.
-// Image resource/layout and counter-style resolution collaborators remain external.
 macro_rules! impl_content_data_traceable {
     ($($type:ty),+ $(,)?) => {$ (
         impl foundation::Traceable for $type {
@@ -806,10 +822,6 @@ unsafe extern "Rust" {
         tree_scope: *const TreeScope,
         symbols: *const CSSSymbolsValue,
     ) -> CounterContentData;
-    fn CounterContentDataResolveCounterStyle(
-        value: &CounterContentData,
-        engine: &StyleEngine,
-    ) -> *const CounterStyle;
     fn AltCounterContentDataUpdateText(
         value: &mut AltCounterContentData,
         context: &mut CountersAttachmentContext,
