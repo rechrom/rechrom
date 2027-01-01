@@ -26,7 +26,7 @@ parent uses the page style service lent for this document update. The
 resolver, its cache and the rule sets stay with Style. LayoutView traces
 the anonymous boxes until the next full layout or detach. An ordinary
 screen or a layout without the selected pagination service does not need
-a page box. No new service, public method or package is required.
+a page box. Reading a sheet uses the existing Layout query interface.
 
 ## From sheet to content
 
@@ -52,6 +52,27 @@ a page box. No new service, public method or package is required.
    snapped box position with its content inset. Stitched queries use the
    previous break token's consumed block size.
 
+## Reading an accepted page
+
+On the resident `LayoutOutput` borrowed through `Query().Output()`,
+`GetPageDescription(i)` returns a `layout::result::PrintPageDescription`
+for a zero-based page index. It returns `None` on screen or outside the
+page sequence. The query reads the accepted container after any named
+page retry or total-page pass. It needs no new style resolution or layout.
+
+- `size` is the physical sheet in CSS pixels before output rotation.
+  `page_size_type` records the CSS size choice. For example, `size: portrait`
+  can swap the default sheet dimensions before fragmentation.
+- `orientation` records the separate `page-orientation` descriptor.
+  With `size: 144px 80px` and `page-orientation: rotate-left`, layout
+  still uses 144 by 80. A print backend would rotate the finished page
+  onto an 80 by 144 surface.
+- `margins` records the space available for browser headers and footers.
+  Layout measures from the physical sheet edges to the snapped border-box
+  origin and its unrounded far edges. Each strip intersected by a generated
+  margin box is reported as zero. A corner box can suppress two edges.
+  To read the actual content area, use `StitchedPageContentRect(i)`.
+
 ## Checks and limits
 
 [Browser tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/paged.rs)
@@ -67,8 +88,8 @@ It does not validate a Rechrom PDF writer or printed border rasterization.
 The snapped border box defines the space for
 [generated margin text](layout-margin-boxes.md). The
 [total-page pass](layout-page-counters.md) keeps this border box and
-its page area. Hardware fitting, safety insets and post-layout page
-rotation remain open.
+its page area. Hardware fitting, safety insets and applying the rotation
+to a print canvas remain open.
 
 ## Source correspondence
 
@@ -79,6 +100,10 @@ Chromium `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` under
   `frame/local_frame_view.cc:942-1009` for page styles and initial zoom.
 - `layout/pagination_utils.cc:83-124,150-206,284-313` for the desired size,
   the two logical axes, auto margins and source-size output.
+- `css/parser/css_parser_fast_paths.cc:1323-1326` for the orientation
+  keywords and `layout/pagination_utils.cc:490-544` for the description.
+  The consumer applies the transform in Chromium's
+  `printing/metafile_skia.cc:136-164`.
 - `layout/paginated_root_layout_algorithm.cc:55-80,196-292` for retries,
   unusable page styles and over-constrained sheets.
 - `layout/page_container_layout_algorithm.cc:25-43,205-225,279-308` for

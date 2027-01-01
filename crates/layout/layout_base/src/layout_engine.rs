@@ -50,6 +50,7 @@ pub use self::engine::scroll::scroll_anchor_suppression::SuppressScrollAnchorSco
 pub use self::engine::selection::document_markers::DocumentMarkerInvalidationType;
 
 mod layout_output;
+pub use crate::internal::pagination_utils::PrintPageDescription;
 #[cfg(feature = "translation_in_progress")]
 pub use layout_output::EditingBidiRangeAdjustment;
 pub use layout_output::EditingInlineContentsBlockIdentity;

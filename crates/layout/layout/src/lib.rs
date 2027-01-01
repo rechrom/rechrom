@@ -285,7 +285,8 @@ pub mod result {
         ContainerQuerySizeSnapshot, EditingTextRunCursor, FragmentCursor,
         LayoutFocusNavigationFacts, LayoutMetric, LayoutNode, LayoutOutput, LayoutPaintOutput,
         LayoutRect, NativeIntersectionFrames, NativeIntersectionRoot,
-        PaintFragmentCursor, PaintFragmentLease, PaintLayoutObjectIdentity, TableFocusgroupCursor,
+        PaintFragmentCursor, PaintFragmentLease, PaintLayoutObjectIdentity, PrintPageDescription,
+        TableFocusgroupCursor,
     };
     // Fragment views and fragment-local Paint sidecars. Read by browser,
     // paint, paint_walk, prepaint, the painter families and rechrom_app.

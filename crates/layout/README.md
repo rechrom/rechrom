@@ -1633,7 +1633,10 @@ For an extra page the positioning service calls the same root's `EmptyPage`
 and lends its simplified algorithm through `EmptyPageParams.layout_area`.
 Existing hosts that construct these parameters must supply this callback.
 A bare registry or an explicit `paged: None` leaves screen layout and
-non-paginated print media available.
+non-paginated print media available. For a smaller link, build the registry
+or the options explicitly. Using `paged: None, ..Default::default()`
+constructs the default pagination service before dropping it and can keep
+both pagination implementations in the binary.
 
 Call `Page::SetPrintPageArea(Some(size))` with the default sheet size in CSS pixels
 before the next layout. The root frame uses that size and child frames keep
@@ -1641,7 +1644,7 @@ their viewport sizes. Passing `None` restores the screen viewport.
 Each page container has one border box and one page area. The content
 continues across page areas. An element's CSS `page` value can force a
 break and name the following page. After layout, borrow `Query().Output()`
-to read `PageCount()`, `NamedPageAtIndex(index)` or
+to read `PageCount()`, `NamedPageAtIndex(index)`, `GetPageDescription(index)` or
 `StitchedPageContentRect(index)` from the current fragments. Indices start
 at zero. Screen layout has zero pages.
 
@@ -1672,7 +1675,10 @@ representations. Only list markers request the suffix.
 use the selected inline engine for object creation and text updates.
 Each margin has its own nesting depth. The font locale supplies the
 default pairs when the page has no explicit quotation style.
-Fitting to printer hardware and PDF output remain open.
+After layout, [GetPageDescription](../../docs/logs/architecture/layout-page-boxes.md#reading-an-accepted-page)
+reports each sheet's size, size type, orientation and available header
+and footer margins. Applying the rotation, fitting to printer hardware
+and PDF output remain open.
 See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs),
 [named pages](../../docs/logs/architecture/layout-named-pages.md)
 and [fragment repetition](../../docs/logs/architecture/layout-fragment-repetition.md).

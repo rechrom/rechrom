@@ -1567,6 +1567,121 @@ fn page_with_margins(context: &crate::BrowserContext, css: &str, flow: &str) -> 
     page
 }
 
+fn print_descriptions(page: &Page) -> Vec<layout::result::PrintPageDescription> {
+    let doc = page.MainDocument();
+    let layout = doc.Layout().borrow();
+    let output = layout.Query().Output().unwrap();
+    assert_eq!(output.GetPageDescription(output.PageCount()), None);
+    assert_eq!(output.GetPageDescription(usize::MAX), None);
+    (0..output.PageCount())
+        .map(|i| output.GetPageDescription(i).unwrap())
+        .collect()
+}
+
+#[test]
+fn print_descriptions_follow_named_pages_and_orientation_only_edits() {
+    use layout_style::style::{
+        page_orientation::PageOrientation::{kRotateLeft, kRotateRight, kUpright},
+        page_size_type::PageSizeType,
+    };
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let rules = "@page Cover{size:144px 80px;margin:10px 12px}
+            @page Cover:first{page-orientation:rotate-left;page-orientation:landscape}
+            @page Cover:left{page-orientation:rotate-right}";
+        let mut page = page_with_margins(&context, rules, "page:Cover;height:130px");
+        let rects = [[0, 0, 120, 60], [0, 60, 120, 60], [0, 120, 120, 60]];
+        assert_eq!(stitched_pages(&page), rects);
+        let sheets = print_descriptions(&page);
+        assert_eq!(sheets.len(), 3);
+        for (sheet, orientation) in sheets.iter().zip([kRotateLeft, kRotateRight, kUpright]) {
+            assert_eq!(sheet.orientation, orientation);
+            assert_eq!(sheet.page_size_type, PageSizeType::kFixed);
+            assert_eq!(
+                (sheet.size.width.ToInt(), sheet.size.height.ToInt()),
+                (144, 80)
+            );
+        }
+        page.ApplyDOMMutation(DOMMutation {
+            mutation_type: DOMMutationType::kSetTextContent,
+            target_node_id: id(&page.state, "sheet"),
+            value: rules.replace("rotate-left", "upright").into(),
+            ..Default::default()
+        })
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        foundation::CollectLayoutHeapForTesting();
+        let revised = print_descriptions(&page);
+        assert_eq!(revised[0].orientation, kUpright);
+        assert_eq!(revised[1..], sheets[1..]);
+        assert_eq!(stitched_pages(&page), rects);
+        page.ParseDocumentSource("<!doctype html><body>").unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let blank = print_descriptions(&page);
+        assert_eq!(blank.len(), 1);
+        assert_eq!(blank[0].orientation, kUpright);
+        assert_eq!(blank[0].page_size_type, PageSizeType::kAuto);
+        page.SetPrintPageArea(None).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert!(print_descriptions(&page).is_empty());
+    });
+}
+
+#[test]
+fn print_descriptions_suppress_only_edges_occupied_by_author_margin_boxes() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let page = page_with_margins(
+            &context,
+            "@page{margin:12px 20px 16px 24px;font:8px/10px sans-serif}
+             @page :first{@top-center{content:counter(pages);width:32px}}
+             @page :left{@bottom-right-corner{content:'B'}}",
+            "height:126px",
+        );
+        assert_eq!(
+            stitched_pages(&page),
+            [[0, 0, 116, 60], [0, 60, 116, 60], [0, 120, 116, 60]]
+        );
+        let sheets = print_descriptions(&page);
+        let edges: Vec<_> = sheets
+            .iter()
+            .map(|sheet| {
+                let m = sheet.margins;
+                [m.top, m.right, m.bottom, m.left].map(|v| v.ToInt())
+            })
+            .collect();
+        assert_eq!(edges, [[0, 20, 16, 24], [12, 0, 0, 24], [12, 20, 16, 24]]);
+    });
+}
+
+#[test]
+fn print_descriptions_measure_the_border_box_on_the_physical_sheet() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let page = page_with_margins(
+            &context,
+            "@page{size:portrait;margin:4.25px 6.25px 8.25px 10.25px;
+                   padding:3px;border:2px solid blue}",
+            "height:5px",
+        );
+        let sheet = print_descriptions(&page)[0];
+        assert_eq!(
+            sheet.page_size_type,
+            layout_style::style::page_size_type::PageSizeType::kPortrait
+        );
+        assert_eq!(
+            (sheet.size.width.ToInt(), sheet.size.height.ToInt()),
+            (88, 160)
+        );
+        let m = sheet.margins;
+        assert_eq!(
+            [m.top, m.right, m.bottom, m.left].map(|v| v.ToFloat()),
+            [4., 6.5, 8.5, 10.]
+        );
+        assert_eq!(stitched_pages(&page), [[0, 0, 62, 138]]);
+    });
+}
+
 #[test]
 fn page_margin_images_use_the_selected_replaced_engine_and_release_their_sources() {
     crate::test_thread::run(|| {

@@ -2479,6 +2479,12 @@ impl<'a> LayoutOutput<'a> {
         self.PageView().map_or(0, |view| view.PageCount())
     }
 
+    /// The accepted sheet at this zero-based index, before output rotation.
+    /// Screen layout and out-of-range indices have no print description.
+    pub fn GetPageDescription(self, index: usize) -> Option<PrintPageDescription> {
+        self.PageView()?.GetPageDescription(index)
+    }
+
     /// Blink core/layout/layout_view.cc:784-801. Zero-based page number.
     /// The null atom represents an unnamed or absent page.
     pub fn NamedPageAtIndex(self, index: usize) -> foundation::AtomicString {

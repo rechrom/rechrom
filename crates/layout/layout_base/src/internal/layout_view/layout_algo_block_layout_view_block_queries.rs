@@ -5,7 +5,10 @@
 //! from being attributed to the generic LayoutView record.
 
 use super::*;
-use crate::internal::pagination_utils::{GetPageArea, GetPageBorderBox, StitchedPageContentRect};
+use crate::internal::pagination_utils::{
+    GetPageArea, GetPageBorderBox, GetPageDescriptionFromLayout, PrintPageDescription,
+    StitchedPageContentRect,
+};
 use crate::physical_box_fragment::PhysicalBoxFragment;
 use crate::physical_fragment::BoxType;
 
@@ -80,6 +83,11 @@ impl LayoutView {
         }
         // Page containers are box fragments retained by this view's root.
         unsafe { link.get().cast::<PhysicalBoxFragment>().as_ref() }
+    }
+
+    pub(crate) fn GetPageDescription(&self, index: usize) -> Option<PrintPageDescription> {
+        self.PageContainerAtIndex(index)
+            .map(GetPageDescriptionFromLayout)
     }
 
     // Blink core/layout/layout_view.cc:784-801. Read the actual name

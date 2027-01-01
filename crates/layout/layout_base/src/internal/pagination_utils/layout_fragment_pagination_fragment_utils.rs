@@ -3,6 +3,66 @@
 // type cycle is removed.
 
 use super::*;
+use foundation::{LayoutUnit, PhysicalSize};
+use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
+use layout_style::style::{page_orientation::PageOrientation, page_size_type::PageSizeType};
+
+/// Blink public/web/web_print_page_description.h. Physical CSS pixels
+/// before the print backend applies the page-orientation transform.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PrintPageDescription {
+    pub size: PhysicalSize,
+    /// Space for browser headers and footers. An author margin box can
+    /// suppress an edge without changing the page's content area.
+    pub margins: PhysicalBoxStrut,
+    pub orientation: PageOrientation,
+    pub page_size_type: PageSizeType,
+}
+
+// Blink core/layout/pagination_utils.cc:490-544 (6c1d401fcca5).
+// Source-size printing uses TargetScaleForPage == 1. Read the accepted
+// border box at its snapped offset, including its fractional dimensions.
+pub(crate) fn GetPageDescriptionFromLayout(
+    page_container: &PhysicalBoxFragment,
+) -> PrintPageDescription {
+    let size = page_container.Size();
+    let style = page_container.Style();
+    let link = GetPageBorderBoxLink(page_container);
+    let border = PhysicalRect::new(link.offset, link.Size());
+    let mut margins = PhysicalBoxStrut::from_size_and_inner(&size, &border);
+
+    // A corner box may occupy two edges. Keep the four strips fixed as
+    // we clear the reported margins for intersecting boxes.
+    let zero = LayoutUnit::default();
+    let top = PhysicalRect::from_units(zero, zero, size.width, margins.top);
+    let right = PhysicalRect::from_units(border.Right(), zero, margins.right, size.height);
+    let bottom = PhysicalRect::from_units(zero, border.Bottom(), size.width, margins.bottom);
+    let left = PhysicalRect::from_units(zero, zero, margins.left, size.height);
+    for child in page_container.Children() {
+        if child.GetBoxType() != BoxType::kPageMargin {
+            continue;
+        }
+        let rect = PhysicalRect::new(child.offset, child.Size());
+        if rect.Intersects(&top) {
+            margins.top = zero;
+        }
+        if rect.Intersects(&right) {
+            margins.right = zero;
+        }
+        if rect.Intersects(&bottom) {
+            margins.bottom = zero;
+        }
+        if rect.Intersects(&left) {
+            margins.left = zero;
+        }
+    }
+    PrintPageDescription {
+        size,
+        margins,
+        orientation: style.GetPageOrientation(),
+        page_size_type: style.GetPageSizeType(),
+    }
+}
 
 #[inline(never)]
 pub fn GetPageBorderBoxLink(page_container: &PhysicalBoxFragment) -> &PhysicalFragmentLink {
