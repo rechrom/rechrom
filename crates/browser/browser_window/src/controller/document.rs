@@ -1,19 +1,19 @@
 //! The window's document client. Commands and callbacks are executed
 //! on the owning Page's document sequence.
-use browser::page::PageHostInput;
 use super::{
-    page::{ErrorReporter, Event, EventSink, FrameDemand, Params, Patch, TabServices},
-    widget::{CompositorThreadCommand, CompositorThreadTaskOf, ImplCommand},
+    page::{ErrorReporter, Event, EventSink, Params, Patch, TabServices},
+    widget::ImplCommand,
 };
-use crate::controller::begin_frame_source::BeginFrame;
 use crate::controller::browser_ui::controls;
 #[cfg(feature = "cdp")]
 use crate::controller::devtools_host::document::DocumentTools;
 use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport};
 use crate::controller::page_dom::{control_id, find_id, Patches};
-use crate::controller::page_presentation::{ContentFrameProvenance, Document, ResizeProvenance};
+use window_compositor::{BeginFrame, ContentFrameProvenance, Document, ResizeProvenance};
 use ::web_contents::{HistoryEntry, PageStatus};
-use browser::page::{FindScrollTargetRequest, Page, WebLocalFrameClient, WebViewClient};
+use browser::page::{
+    CompositorThreadTask, FindScrollTargetRequest, Page, PageHostInput, WebLocalFrameClient, WebViewClient,
+};
 use browser_renderer::{DocumentCommand, DocumentSequence, DocumentTask, Next, OwnerTask, TaskRunner, TaskSource};
 use foundation::begin_frame::BeginFrameSource;
 use interaction::input_events::web::{InputEventResultState, WebMouseWheelEvent};
@@ -22,7 +22,7 @@ use std::cell::RefCell;
 use std::io;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
 /// Only the selected services cross to the document. The renderer and
@@ -88,16 +88,10 @@ pub(crate) enum Command {
     },
     ExternalWheel {
         document_generation: u64,
+        event: Option<WebMouseWheelEvent>,
         wheel: WheelEvent,
         queued_at: Instant,
         samples: usize,
-        effects: Vec<FindScrollTargetRequest>,
-    },
-    ExternalCanonicalWheel {
-        document_generation: u64,
-        event: WebMouseWheelEvent,
-        wheel: WheelEvent,
-        queued_at: Instant,
         effects: Vec<FindScrollTargetRequest>,
     },
     ExternalTouch {
@@ -664,7 +658,6 @@ pub(super) fn run(
     params: Params,
     sequence: DocumentSequence<Command>,
     wake: TaskRunner<Command>,
-    source: Arc<FrameDemand>,
     reporter: ErrorReporter,
     impl_sender: TaskRunner<ImplCommand>,
 ) -> io::Result<impl FnMut() -> io::Result<Next>> {
@@ -689,6 +682,7 @@ pub(super) fn run(
         crate::controller::devtools_drag::DevToolsDragController::new(devtools_drag_shared.clone());
     #[cfg(feature = "cdp")]
     let agents = Rc::new(DocumentTools::default());
+    let source = reporter.sink.clone();
     let client = Rc::new(RefCell::new(Client {
         document_sender: wake.clone(),
         tab: params.tab.clone(),
@@ -762,9 +756,9 @@ pub(super) fn run(
     // (proxy_main.cc:898-914). Never wait here while holding a lock the
     // compositor thread needs.
     let to_impl = {
-        let sender = Mutex::new(impl_sender.clone());
+        let sender = impl_sender.clone();
         browser::page::MainToImplQueue::Posting(Arc::new(move |task| {
-            sender.lock().unwrap().send(ImplCommand::Proxy(task)).map_err(|mpsc::SendError(command)| {
+            sender.send(ImplCommand::Proxy(task)).map_err(|mpsc::SendError(command)| {
                 match command {
                     ImplCommand::Proxy(task) => task,
                     _ => unreachable!("posted Proxy task"),
@@ -772,36 +766,15 @@ pub(super) fn run(
             })
         }))
     };
-    // The document thread posts to this Page's compositor sequence. The
-    // input-queue tasks enter the same ordered queue as ProxyMain's, at the
-    // point Blink posts them (WidgetInputHandlerManager posting to the
-    // compositor thread's default task runner, which LayerTreeHost was
-    // created with: widget_base.cc:239-245, widget_input_handler_manager.cc:
-    // 1250-1260).
-    let compositor_task_runner = {
-        let sender = Mutex::new(impl_sender.clone());
+    // Both runners cross the same mailbox. Only the compositor chooses
+    // priority (NonMainThreadSchedulerHelper, input-blocking queue).
+    let runner = |blocking| {
+        let sender = impl_sender.clone();
         browser::page::CompositorTaskRunner::Posting(Arc::new(move |task| {
-            sender
-                .lock()
-                .unwrap()
-                .send(CompositorThreadCommand(task))
-                .map_err(|mpsc::SendError(command)| CompositorThreadTaskOf(command))
-        }))
-    };
-    // The compositor thread's input-blocking runner
-    // (CompositorThreadScheduler::InputTaskRunner(), kHighestPriority:
-    // non_main_thread_scheduler_helper.cc:27-33). Its tasks cross the same
-    // channel and enter the impl runner's input-blocking queue, which the
-    // runner selects before its default queue.
-    let compositor_input_blocking_task_runner = {
-        let sender = Mutex::new(impl_sender.clone());
-        browser::page::CompositorInputBlockingTaskRunner::Posting(Arc::new(move |task| {
-            sender.lock().unwrap().send(ImplCommand::InputBlocking(task)).map_err(
-                |mpsc::SendError(command)| match command {
-                    ImplCommand::InputBlocking(task) => task,
-                    _ => unreachable!("posted input-blocking task"),
-                },
-            )
+            sender.send(ImplCommand::page_task(task, blocking)).map_err(|mpsc::SendError(command)| {
+                let ImplCommand::PageTask { task, .. } = command else { unreachable!("posted Page task") };
+                task
+            })
         }))
     };
     page.StartExternalCompositor(
@@ -809,10 +782,10 @@ pub(super) fn run(
         viewport.height,
         viewport.scale,
         to_impl,
-        compositor_task_runner,
-        compositor_input_blocking_task_runner,
+        runner(false),
+        runner(true),
     )?;
-    *source.animate.lock().unwrap() = page.CompositorAnimateRequests();
+    source.bind_animation(page.CompositorAnimateRequests());
     page.Apply(PageHostInput::BeginFrameSource(Some(source.clone())))
         .expect("page host input");
     // LayerTreeHost's first commit request.
@@ -1099,23 +1072,19 @@ pub(super) fn run(
                     turn.input_response = Some(Instant::now());
                 }
             }
-            Command::ExternalWheel { document_generation, wheel, queued_at, samples, effects } => {
+            Command::ExternalWheel { document_generation, event, wheel, queued_at, samples, effects } => {
                 if document_generation != page.InputDocumentGeneration() {
                     page.DiscardWheelForDetachedDocument(&wheel)?;
                 } else {
                     page.FindScrollTargetsOnMainThread(effects)?;
-                    page.Apply(PageHostInput::FrameInput(InputEvent::Wheel(wheel), queued_at, samples))?;
-                }
-            }
-            Command::ExternalCanonicalWheel { document_generation, event, wheel, queued_at, effects } => {
-                if document_generation != page.InputDocumentGeneration() {
-                    page.DiscardWheelForDetachedDocument(&wheel)?;
-                } else {
-                    page.FindScrollTargetsOnMainThread(effects)?;
-                    let packet = interaction::input_events::OwnedInputPacket::FromCanonical(
-                        ConvertedWebInputEvent::Wheel(event),
-                    );
-                    page.Apply(PageHostInput::CanonicalFrameInput(InputEvent::Wheel(wheel), packet, queued_at, 1))?;
+                    let input = InputEvent::Wheel(wheel);
+                    page.Apply(match event {
+                        Some(event) => {
+                            let packet = OwnedInputPacket::FromCanonical(ConvertedWebInputEvent::Wheel(event));
+                            PageHostInput::CanonicalFrameInput(input, packet, queued_at, samples)
+                        }
+                        None => PageHostInput::FrameInput(input, queued_at, samples),
+                    })?;
                 }
             }
             Command::ExternalTouch { touch, packet, mut ack, queued_at, samples } => {
@@ -1137,7 +1106,8 @@ pub(super) fn run(
                     } else if !touch.compositor_nonblocking {
                         // Suppressed input must still retire its gesture packet.
                         ack.consumed = true;
-                        let _ = impl_sender.send(ImplCommand::TouchAck(ack));
+                        let task = CompositorThreadTask::TouchEventAck(ack);
+                        let _ = impl_sender.send(ImplCommand::page_task(task, false));
                     }
                 }
             }
@@ -1145,10 +1115,11 @@ pub(super) fn run(
                 if document_generation == page.InputDocumentGeneration() {
                     page.Apply(PageHostInput::BrowserGesture(gesture, dispatch_id, Instant::now()))?;
                 } else {
-                    let _ = impl_sender.send(ImplCommand::GestureAck {
+                    let ack = CompositorThreadTask::GestureEventAck {
                         dispatch_id,
                         result: InputEventResultState::kNoConsumerExists,
-                    });
+                    };
+                    let _ = impl_sender.send(ImplCommand::page_task(ack, false));
                 }
             }
             Command::CompositorEffects { effects } => {

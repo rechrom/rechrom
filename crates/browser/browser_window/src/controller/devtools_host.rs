@@ -288,7 +288,7 @@ fn copy_screenshot(
         u32,
         u32,
         Vec<u8>,
-        Option<crate::controller::page_presentation::FrameProvenance>,
+        Option<window_compositor::FrameProvenance>,
     ),
     String,
 > {
@@ -334,7 +334,7 @@ fn encode_screenshot(
         u32,
         u32,
         Vec<u8>,
-        Option<crate::controller::page_presentation::FrameProvenance>,
+        Option<window_compositor::FrameProvenance>,
     ),
     target_id: u64,
 ) -> Result<Vec<u8>, String> {

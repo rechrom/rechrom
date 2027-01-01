@@ -1,0 +1,22 @@
+[package]
+name = "window_compositor"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+browser = { path = "../browser" }
+browser_renderer = { path = "../browser_renderer" }
+browser_tracing = { path = "../../base/tracing" }
+base_containers = { path = "../../base/containers" }
+foundation = { path = "../../base/foundation" }
+gfx = { path = "../../base/gfx" }
+platform = { path = "../../platform/platform" }
+interaction = { path = "../../interaction/interaction" }
+compositor = { path = "../../compositor/compositor" }
+viz = { path = "../../viz/viz" }
+renderer = { path = "../../renderer/renderer" }
+bytemuck = "1.24"
+
+[dev-dependencies]
+browser = { path = "../browser", features = ["synchronous_presenter"] }

@@ -18,19 +18,15 @@ pub use controller::tools_page::open as open_devtools;
 use devtools_backend as inspection;
 use std::{io, sync::Arc};
 
-use browser::MemoryAllocator;
 pub use controller::browser_ui::browser_host::BrowserMessage;
 pub use headless::{Headless, Offscreen};
 pub use mount::{MountedPage, PageId, PageOptions};
 pub use native::{Native, UserEvent, WindowAction};
 pub use navigation::normalize_address;
-pub use browser::begin_frame_source::BeginFrame;
-pub use viz::{
-    BeginFrameId, DisplaySchedulerEngine, FrameTiming, IDisplaySchedulerEngine, PendingSwapParams,
+pub use window_compositor::{
+    BeginFrame, BeginFrameId, DisplaySchedulerEngine, FrameTiming, IDisplaySchedulerEngine,
+    PendingSwapParams, WindowScheduler,
 };
-
-/// The live scheduler moves to the display sequence with the window.
-pub type WindowScheduler = Box<dyn IDisplaySchedulerEngine<BeginFrame> + Send>;
 
 #[cfg(feature = "cdp")]
 pub use crate::inspection::{CdpChannel, CdpError, CdpEvent, CdpTarget, TargetInfo};

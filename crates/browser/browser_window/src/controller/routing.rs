@@ -1,6 +1,6 @@
 //! Window placement routing for typed input. Pages remain independent domains;
 //! retained targets are document identities, never Page/DOM/rendering owners.
-use crate::controller::page_presentation::Document;
+use window_compositor::Document;
 use interaction::input_events::web::{GestureDevice, WebGestureEvent, Type, Phase};
 use interaction::input_events::{
     InputEvent, KeyEvent, KeyEventType, MouseEvent, MouseEventType, Offset, PointerEvent, PointerEventType,
@@ -11,33 +11,7 @@ use platform::host::drag::{Phase as DragPhase, Target};
 use std::sync::{atomic::Ordering, Arc};
 use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct SurfaceRoute {
-    pub document: Document,
-    pub origin: Offset,
-}
-
-impl SurfaceRoute {
-    pub(super) fn local(&self, point: Offset) -> Offset {
-        Offset {
-            x: point.x - self.origin.x,
-            y: point.y - self.origin.y,
-        }
-    }
-
-    fn translate(self, input: &mut InputEvent) {
-        if self.origin == Offset::default() {
-            return;
-        }
-        match input {
-            InputEvent::Wheel(event) => event.position = self.local(event.position),
-            InputEvent::Pointer(event) => TranslatePointer(event, self.origin),
-            InputEvent::Touch(event) => TranslateTouch(event, self.origin),
-            InputEvent::Gesture(event) => TranslateGesture(event, self.origin),
-            _ => unreachable!(),
-        }
-    }
-}
+pub(super) use window_compositor::SurfaceRoute;
 
 #[derive(Default)]
 pub(crate) struct InputSurfaceRouting {
@@ -140,7 +114,15 @@ impl InputSurfaceRouting {
             _ => return None,
         };
         let route = target?;
-        route.translate(input);
+        if route.origin != Offset::default() {
+            match input {
+                InputEvent::Wheel(event) => event.position = route.local(event.position),
+                InputEvent::Pointer(event) => TranslatePointer(event, route.origin),
+                InputEvent::Touch(event) => TranslateTouch(event, route.origin),
+                InputEvent::Gesture(event) => TranslateGesture(event, route.origin),
+                _ => unreachable!(),
+            }
+        }
         Some((route, initial))
     }
 

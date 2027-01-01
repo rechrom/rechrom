@@ -302,7 +302,10 @@ pub enum CompositorThreadTask {
         result: interaction::input_events::web::InputEventResultState,
     },
     /// DidHandleInputEventSentToMain of a browser-dispatched gesture.
-    GestureEventAck { dispatch_id: u64, consumed: bool },
+    GestureEventAck {
+        dispatch_id: u64,
+        result: interaction::input_events::web::InputEventResultState,
+    },
     /// DidHandleInputEventSentToMain of a blocking touch;
     /// the compositor thread runs the browser's DispatchEventCallback
     /// (CallCallback, widget_input_handler_manager.cc:1209-1218).
@@ -350,7 +353,11 @@ fn PostMainThreadEventAck(
         MainThreadEventAck::BrowserGesture(disposition) => {
             let _ = runner.PostTask(CompositorThreadTask::GestureEventAck {
                 dispatch_id: disposition.dispatch_id,
-                consumed: disposition.consumed,
+                result: if disposition.consumed {
+                    InputEventResultState::kConsumed
+                } else {
+                    InputEventResultState::kNotConsumed
+                },
             });
         }
         MainThreadEventAck::Touch(disposition) => {

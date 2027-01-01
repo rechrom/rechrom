@@ -1,11 +1,11 @@
 //! Window commands, Page events and output. The inbox preserves input,
 //! display and document ordering across independent producers.
-use super::{page, page_presentation::Document};
-use crate::controller::begin_frame_source::BeginFrame;
+use super::page;
+use window_compositor::{BeginFrame, Document};
 use interaction::input_events::{InputEvent, TouchArbitrationChange};
 use std::{
     io,
-    sync::{mpsc, Arc, Mutex},
+    sync::{mpsc, Arc},
     time::Instant,
 };
 
@@ -21,66 +21,8 @@ pub(crate) fn diagnostic_time_ns() -> u128 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos())
 }
-/// Immutable RGBA readback used by screenshots and diagnostics. Presentation
-/// has already completed before this value is created; it carries no renderer,
-/// raster-engine or drawing-library capability.
-pub struct CapturedSurface {
-    width: u32,
-    height: u32,
-    pixels: Vec<u8>,
-}
+pub(crate) use window_compositor::{CopyOutputResult, CopyOutputTarget, FrameMailbox, WindowFrame};
 
-impl CapturedSurface {
-    pub fn from_pixels(width: u32, height: u32, pixels: Vec<u8>) -> io::Result<Self> {
-        let expected = (width as usize)
-            .checked_mul(height as usize)
-            .and_then(|length| length.checked_mul(4))
-            .ok_or_else(|| io::Error::other("captured surface dimensions overflow"))?;
-        if pixels.len() != expected {
-            return Err(io::Error::other(
-                "captured surface pixels do not match its dimensions",
-            ));
-        }
-        Ok(Self {
-            width,
-            height,
-            pixels,
-        })
-    }
-
-    pub fn size(&self) -> (u32, u32) {
-        (self.width, self.height)
-    }
-
-    pub fn pixels(&self) -> &[u8] {
-        &self.pixels
-    }
-}
-
-pub struct WindowFrame {
-    pub(crate) provenance: Option<crate::controller::page_presentation::FrameProvenance>,
-    pub viewport: Viewport,
-    pub toolbar: CapturedSurface,
-    pub content: CapturedSurface,
-}
-pub type FrameMailbox = Arc<Mutex<Option<WindowFrame>>>;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CopyOutputTarget {
-    Page,
-    Toolbar,
-    /// The completed BrowserView display root, including browser-owned
-    /// backdrops and every embedded child Surface.
-    Root,
-}
-
-#[derive(Debug)]
-pub struct CopyOutputResult {
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) pixels: Vec<u8>,
-    pub(crate) provenance: Option<crate::controller::page_presentation::FrameProvenance>,
-}
 #[derive(Debug)]
 pub struct FatalError {
     pub source: &'static str,
@@ -345,7 +287,13 @@ impl Output {
         }
     }
 
-    pub(crate) fn publish(&self, frame: WindowFrame) {
+    pub(super) fn message(&self, error: impl std::fmt::Display) {
+        (self.notify)(UserEvent::Message(error.to_string()));
+    }
+}
+
+impl window_compositor::DisplayClient for Output {
+    fn publish(&self, frame: WindowFrame) {
         let mut trace = browser_tracing::span("present", "Display.PublishReadback");
         let waiting = Instant::now();
         let mut mailbox = self.mailbox.lock().unwrap();
@@ -354,11 +302,36 @@ impl Output {
         *mailbox = Some(frame);
         drop(mailbox);
         if wake {
-            (self.notify)(UserEvent::FrameReady);
+            self.frame_ready();
         }
     }
-    pub(super) fn message(&self, error: impl std::fmt::Display) {
-        (self.notify)(UserEvent::Message(error.to_string()));
+    fn frame_ready(&self) {
+        (self.notify)(UserEvent::FrameReady);
+    }
+
+    fn swap_completed(&self, viewport: Viewport) {
+        (self.notify)(UserEvent::FrameSwapCompleted(viewport));
+    }
+
+    fn drag_regions(&self, viewport: Viewport, frame_sequence: u64, regions: Vec<platform::host::window::DragRegion>) {
+        (self.notify)(UserEvent::WindowDragRegions { viewport, frame_sequence, regions });
+    }
+
+    fn fatal(&self, source: &'static str, error: io::Error) {
+        (self.notify)(UserEvent::Fatal(FatalError::new(source, error)));
+    }
+
+    #[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
+    fn screencast(&self) -> Option<window_compositor::Screencast> {
+        Some(super::screencast::capture)
+    }
+
+    fn offscreen_published(&self, sequence: u64, provenance: window_compositor::FrameProvenance) {
+        if memory_diagnostics_enabled() {
+            eprintln!("pipeline-offscreen-published time_ns={} present={} tab={} generation={} sequence={} revision={}",
+                diagnostic_time_ns(), sequence, provenance.document.0, provenance.document.1,
+                provenance.content.map_or(0, |c| c.sequence), provenance.content.map_or(0, |c| c.recording_revision));
+        }
     }
 }
 

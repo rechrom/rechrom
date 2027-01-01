@@ -69,9 +69,9 @@ pub struct OrderedBeginFrameSource {
 }
 
 /// Both clients observe the same physical pulse, in compositor then display order.
-pub(super) struct WindowFrameSources {
-    pub compositor: Arc<LogicalBeginFrameSource>,
-    pub display: Arc<LogicalBeginFrameSource>,
+pub struct WindowFrameSources {
+    pub(super) compositor: Arc<LogicalBeginFrameSource>,
+    pub(super) display: Arc<LogicalBeginFrameSource>,
 }
 
 impl OrderedBeginFrameSource {
@@ -90,7 +90,7 @@ impl OrderedBeginFrameSource {
 
     /// The clock posts to the input FIFO so a pulse cannot overtake a
     /// previously queued command. All phases run when the host dequeues it.
-    pub(super) fn bind(self, post: QueuedFrameNotify) -> io::Result<WindowFrameSources> {
+    pub fn bind(self, post: QueuedFrameNotify) -> io::Result<WindowFrameSources> {
         self.dispatch
             .input_queue
             .set(post)
@@ -135,7 +135,7 @@ pub struct LogicalBeginFrameSource {
 }
 
 impl LogicalBeginFrameSource {
-    pub(crate) fn dispatch_queued(&self, frame: BeginFrame) {
+    pub fn dispatch_queued(&self, frame: BeginFrame) {
         self.dispatch.dispatch(frame);
     }
 

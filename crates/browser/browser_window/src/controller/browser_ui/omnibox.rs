@@ -1,6 +1,7 @@
 //! The browser keeps the edit model with each tab. The toolbar's one Page
 //! supplies the text field, hit testing, caret, word selection and IME.
-use crate::controller::{page_dom::find_id, page_presentation::Document};
+use crate::controller::page_dom::find_id;
+use window_compositor::Document;
 use browser::{
     native::Element,
     page::{Page, PageHostInput},

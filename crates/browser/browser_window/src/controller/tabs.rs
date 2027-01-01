@@ -1,9 +1,9 @@
 //! The tab strip owns selection, ordering and auxiliary browsing contexts.
 use super::{
     page::Handle,
-    page_presentation::Document,
     tab::{PageCommit, Tab},
 };
+use window_compositor::Document;
 use base_containers::FlatMap;
 use browser::page::{NavigationHostMetadata, NavigationTarget};
 use foundation::StableSort;

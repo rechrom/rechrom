@@ -3,9 +3,9 @@
 use super::{
     browser_ui,
     page::{Command, Event, Handle, Params, TabServices},
-    page_presentation::Document,
     viewport::{ResizeRequest, Viewport, WindowGeometry},
 };
+use window_compositor::Document;
 use browser::page::NavigationHostMetadata;
 use interaction::input_events::Offset;
 use loader::network::URLRequest;

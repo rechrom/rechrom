@@ -2,9 +2,9 @@
 //! element has a command target. The host supplies this capability to the controls script.
 use crate::controller::{
     viewport::Viewport,
-    page_presentation::Document,
     page::{Event, EventSink},
 };
+use window_compositor::{Document, SurfaceId};
 use browser::page::{Page, PageHostInput};
 use interaction::input_events::Offset;
 use std::{cell::Cell, io};
@@ -47,7 +47,7 @@ pub(crate) struct WebContentsElement {
     element: dom::Element,
     target: Cell<Target>,
     // The displayed producer can differ from the navigation target during paint holding.
-    binding: Cell<Option<(Document, viz::adapter::SurfaceId)>>,
+    binding: Cell<Option<(Document, SurfaceId)>>,
     events: EventSink,
 }
 
@@ -101,7 +101,7 @@ impl WebContentsElement {
         &self,
         page: &mut Page,
         target: Target,
-        binding: Option<(Document, viz::adapter::SurfaceId)>,
+        binding: Option<(Document, SurfaceId)>,
     ) -> io::Result<bool> {
         if self.binding.get() != binding {
             page.Apply(PageHostInput::EmbeddedSurface(self.element, binding.map(|(_, surface)| surface)))?;

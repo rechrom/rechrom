@@ -2,11 +2,11 @@
 //! embeds only independent thumbnail surfaces. A card never
 //! keeps the original WebContents frame or its delegated children alive.
 use base_containers::FlatMap;
+use window_compositor::{Document, Thumbnail};
 use super::{menu::Menu, navigation::site_label, BrowserView, MenuKind};
 use crate::controller::{
     browser_ui::escape,
     viewport::Viewport,
-    page_presentation::{Document, Thumbnail},
     page::{Handle, Patch},
     tabs::Tabs,
 };
@@ -191,7 +191,7 @@ impl BrowserView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use viz::adapter::SurfaceId;
+    use window_compositor::SurfaceId;
 
     fn cards(surface: Option<u64>, device_scale: f64) -> Panel {
         let mut panel = Panel {

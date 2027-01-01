@@ -2,9 +2,9 @@
 use super::{
     browser_ui::{controls::Controls, omnibox, web_contents},
     page::{Command, EventSink},
-    page_presentation::Document,
     views::Panel,
 };
+use window_compositor::{Document, SurfaceId};
 use browser::page::{Page, PageHostInput};
 use browser_renderer::TaskRunner;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
@@ -39,16 +39,16 @@ pub(crate) enum Patch {
     Panel(Arc<Panel>),
     WebContents {
         target: web_contents::Target,
-        binding: Option<(Document, viz::adapter::SurfaceId)>,
+        binding: Option<(Document, SurfaceId)>,
     },
     MountedSurface {
         element: &'static str,
         page_id: crate::PageId,
-        surface: Option<viz::adapter::SurfaceId>,
+        surface: Option<SurfaceId>,
     },
     Embed {
         id: String,
-        surface: Option<viz::adapter::SurfaceId>,
+        surface: Option<SurfaceId>,
     },
     Image {
         id: String,

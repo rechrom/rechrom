@@ -557,7 +557,6 @@ dependencies = [
  "browser_inspection",
  "browser_renderer",
  "browser_tracing",
- "bytemuck",
  "compositor",
  "devtools_backend",
  "devtools_client",
@@ -573,13 +572,12 @@ dependencies = [
  "navigation_history",
  "platform",
  "png",
- "renderer",
  "serde_json",
  "url",
- "viz",
  "web_contents",
  "webapi_bindings",
  "webidl_codegen",
+ "window_compositor",
 ]
 
 [[package]]
@@ -9559,6 +9557,24 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "window_compositor"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "browser",
+ "browser_renderer",
+ "browser_tracing",
+ "bytemuck",
+ "compositor",
+ "foundation",
+ "gfx",
+ "interaction",
+ "platform",
+ "renderer",
+ "viz",
 ]
 
 [[package]]

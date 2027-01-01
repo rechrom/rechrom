@@ -1,14 +1,12 @@
 //! One window controller owns its tabs, focus, input routing and
 //! Surface bindings; it never calls DOM, JS, lifecycle, paint or raster.
 mod assembly;
-mod begin_frame_source;
 pub(super) mod browser_ui;
 mod color_chooser;
 #[cfg(feature = "cdp")]
 mod devtools_drag;
 #[cfg(feature = "cdp")]
 pub(super) mod devtools_host;
-mod display;
 mod document;
 mod favicon;
 mod file_chooser;
@@ -17,7 +15,6 @@ mod overlays;
 mod page;
 mod page_dom;
 mod page_error;
-mod page_presentation;
 mod protocol;
 mod root;
 mod routing;
@@ -30,29 +27,25 @@ mod touch_selection;
 mod viewport;
 mod views;
 mod widget;
-mod window_compositor;
-mod window_runtime;
-mod window_surface;
 
 #[cfg(feature = "devtools-panel")]
 pub(super) mod tools_page;
 pub(super) use assembly::{Connection, Surface};
-pub(super) use begin_frame_source::OrderedBeginFrameSource;
 #[cfg(test)]
 pub(super) use page_error::PageError;
-pub(super) use page_presentation::Document as DocumentId;
 pub(super) use platform::display::DisplayProperties;
 pub(super) use protocol::{Command, FatalError, Output, UserEvent};
 pub(super) use viewport::{ResizeRequest, Viewport};
 pub(super) use views::{MOUNT_POINTS, SIDEBAR};
-pub(super) use window_surface::DisplayTarget;
+pub(super) use window_compositor::{DisplayTarget, Document as DocumentId, OrderedBeginFrameSource};
+pub(crate) use window_compositor::BROWSER_ROOT as TOOLBAR;
+use window_compositor::{Document, SurfaceUpdate};
 
 use self::{
     browser_ui::{controls::Action as BrowserUIAction, omnibox::Action as AddressEdit},
     mounts::Mounts,
     overlays::{Overlays, SelectClient},
     page::{Event, Handle},
-    page_presentation::{Document, SurfaceUpdate},
     protocol::{Inbox, Message},
     root::BrowserRoot,
     routing::{InputSurfaceRouting, NativeDropRoute, SurfaceRoute},
@@ -69,7 +62,6 @@ use std::{
     time::Instant,
 };
 
-pub(crate) const TOOLBAR: Document = (0, 0);
 
 /// Lives on the browser sequence. The UI loop owns the corresponding
 /// BrowserWindow and keeps the native PlatformWindow on the UI sequence.
@@ -96,8 +88,6 @@ pub(crate) struct Controller {
     text_input_owner: Option<Document>,
     active: bool,
     visible: bool,
-    source: Arc<begin_frame_source::LogicalBeginFrameSource>,
-    frames: mpsc::Sender<window_runtime::Command>,
     services: Arc<platform::host::WindowServices>,
     wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler,
 }
@@ -124,8 +114,6 @@ impl Controller {
         let context = pages.window.context.clone();
         let scroll = context.options.input.scroll;
         let services = pages.window.services.clone();
-        let source = pages.source.clone();
-        let frames = pages.frames.clone();
         Self {
             pages,
             context,
@@ -149,8 +137,6 @@ impl Controller {
             text_input_owner: None,
             active: true,
             visible: true,
-            source,
-            frames,
             wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler::new(scroll),
             services,
         }
@@ -209,9 +195,6 @@ impl Controller {
                 self.output.message(error);
             }
         }
-        let _ = self
-            .frames
-            .send(window_runtime::Command::Display(display::Message::Stop));
     }
 
     fn publish_widget_screen_geometry(&self) {
@@ -274,7 +257,7 @@ impl Controller {
                 page.selection.cancel();
             }
         }
-        let _ = self.frames.send(window_runtime::Command::Display(display::Message::Scene(scene)));
+        self.pages.compositor.set_scene(scene);
         // Cross-thread frame delivery starts only after embedding metadata is
         // enqueued, so a fast new producer cannot be pruned as an orphan.
         self.mounts.visible(self.visible);
@@ -822,16 +805,8 @@ impl Controller {
         if visible {
             // WasHidden drops any unacknowledged widget resize.
             self.sync_tab_geometry();
-        } else {
-            self.source.set_paused(true);
         }
-        let _ = self.frames.send(window_runtime::Command::Display(
-            display::Message::Visibility(visible),
-        ));
-        self.scene();
-        if visible {
-            self.source.set_paused(false);
-        }
+        self.pages.compositor.set_visible(visible);
     }
 
     fn set_active(&mut self, active: bool) -> io::Result<()> {
@@ -873,7 +848,7 @@ impl Controller {
         if previous.display_id != next.screen.display_id
             || previous.refresh_rate_millihertz != next.screen.refresh_rate_millihertz
         {
-            self.source.update_display(next.screen);
+            self.pages.compositor.update_display(next.screen);
         }
         // Screen characteristics are global. Local viewport geometry
         // follows the active slot, including the provisional Page.
@@ -927,16 +902,9 @@ impl Controller {
         // advance. The window-runtime channel therefore observes this
         // barrier before the resulting CompositorFrames, even though
         // each Page producer remains independently sequenced.
-        self.frames
-            .send(window_runtime::Command::Display(
-                display::Message::CopyOutput {
-                    expected_viewport,
-                    target,
-                    fresh_documents: pages.iter().map(|p| p.document).collect(),
-                    reply,
-                },
-            ))
-            .map_err(|_| io::Error::other("Display stopped"))?;
+        self.pages.compositor.copy_output(
+            expected_viewport, target, pages.iter().map(|p| p.document).collect(), reply,
+        )?;
         for page in pages {
             page.copy_output_fence();
         }
@@ -1040,9 +1008,7 @@ impl Controller {
             Command::DisplayChanged(next) => self.display_changed(next),
             Command::Redraw => {
                 // Exposure reuses the existing child surfaces.
-                let _ = self
-                    .frames
-                    .send(window_runtime::Command::Display(display::Message::Redraw));
+                self.pages.compositor.redraw();
             }
             #[cfg(feature = "cdp")]
             Command::Pick(picker) => {
@@ -1096,7 +1062,7 @@ impl Controller {
                 queued_at,
                 samples,
             } => self.input(input, queued_at, samples)?,
-            Command::BeginFrame(frame) => self.source.dispatch_queued(frame),
+            Command::BeginFrame(frame) => self.pages.compositor.dispatch_queued(frame),
             Command::Stop => {}
         }
         Ok(())

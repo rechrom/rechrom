@@ -1,16 +1,120 @@
 //! Browser compositor on the window presentation sequence. Chromium's
 //! CompositorImpl::CreateLayerTreeHost (compositor_impl_android.cc:340-350)
 //! owns a slim tree independently of the embedded renderer producers.
-use crate::controller::{
-    viewport::Viewport,
-    routing::SurfaceRoute,
-    page_presentation::BrowserRootFrame,
-    touch_selection::{self, Handles},
-};
-use compositor::frame::SelectionBoundType;
+use crate::{BrowserRootFrame, SurfaceRoute, Viewport};
+use compositor::frame::{Selection, SelectionBound, SelectionBoundType, SelectionBoundType as Kind};
+use interaction::input_events::Offset;
 use compositor::slim::{FrameSink, Layer, LayerTree};
 use std::io;
 use viz::adapter::{Color4f, DeviceRect, SurfaceId, SurfacePlacement};
+
+const DIAMETER: f64 = 18.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Handle {
+    pub kind: Kind,
+    pub visible: bool,
+    tip: Offset,
+    pub line: Offset,
+}
+
+impl Handle {
+    fn from_bound(bound: &SelectionBound, to_dip: f64) -> Self {
+        let tip = Offset {
+            x: f64::from(bound.edge_end.x()) * to_dip,
+            y: f64::from(bound.edge_end.y()) * to_dip,
+        };
+        let line = Offset {
+            x: (tip.x + f64::from(bound.edge_start.x()) * to_dip) * 0.5,
+            y: (tip.y + f64::from(bound.edge_start.y()) * to_dip) * 0.5,
+        };
+        Self {
+            kind: bound.kind,
+            visible: bound.visible,
+            tip,
+            line,
+        }
+    }
+
+    pub fn origin(self) -> Offset {
+        let inset = match self.kind {
+            Kind::LEFT => DIAMETER,
+            Kind::RIGHT => 0.,
+            _ => DIAMETER * 0.5,
+        };
+        Offset {
+            x: self.tip.x - inset,
+            y: self.tip.y,
+        }
+    }
+
+    // touch_handle.cc:177-193. Never steal a down in the text line above
+    // the drawable. The contact ellipse can extend the hit area elsewhere.
+    pub fn hit(self, point: Offset, radius: f64) -> bool {
+        let origin = self.origin();
+        let dx = (point.x - origin.x - DIAMETER * 0.5).abs() - DIAMETER * 0.5;
+        let dy = point.y - origin.y - DIAMETER;
+        point.y >= origin.y && dx.max(0.).hypot(dy.max(0.)) <= radius
+    }
+
+    pub fn distance(self, point: Offset) -> f64 {
+        let origin = self.origin();
+        (point.x - origin.x - DIAMETER * 0.5).hypot(point.y - origin.y - DIAMETER * 0.5)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Handles(pub [Option<Handle>; 2]);
+
+impl Handles {
+    // GetViewportSelection divides screen pixels by the cc raster scale.
+    // Page::widget's artifact viewport has already folded layout zoom into
+    // Paint, so that scale can differ from the window's physical DPR.
+    pub fn from_selection(
+        bounds: &Selection<SelectionBound>,
+        raster_scale: f64,
+        window_scale: f64,
+    ) -> Self {
+        let to_dip = raster_scale / window_scale;
+        match bounds.start.kind {
+            Kind::LEFT | Kind::RIGHT if matches!(bounds.end.kind, Kind::LEFT | Kind::RIGHT) => {
+                Self([
+                    Some(Handle::from_bound(&bounds.start, to_dip)),
+                    Some(Handle::from_bound(&bounds.end, to_dip)),
+                ])
+            }
+            Kind::CENTER => Self([Some(Handle::from_bound(&bounds.start, to_dip)), None]),
+            _ => Self::default(),
+        }
+    }
+}
+
+// Android uses themed drawables (HandleViewResources.java:76-113). The
+// portable embedder supplies a premultiplied teardrop at the device scale.
+fn bitmap(kind: Kind, scale: f64) -> (gfx::geometry::Size, Vec<u8>) {
+    let n = (DIAMETER * scale).round().clamp(1., 512.) as i32;
+    let radius = n as f64 * 0.5;
+    let mut pixels = Vec::with_capacity((n * n * 4) as usize);
+    for y in 0..n {
+        for x in 0..n {
+            let dx = x as f64 + 0.5 - radius;
+            let dy = y as f64 + 0.5 - radius;
+            let corner = dy < 0.
+                && match kind {
+                    Kind::LEFT => dx > 0.,
+                    Kind::RIGHT => dx < 0.,
+                    _ => false,
+                };
+            let coverage = if corner {
+                1.
+            } else {
+                (radius + 0.5 - dx.hypot(dy)).clamp(0., 1.)
+            };
+            pixels.extend([232., 106., 26., 255.].map(|v| (v * coverage).round() as u8));
+        }
+    }
+    (gfx::geometry::Size::new(n, n), pixels)
+}
 
 fn color([red, green, blue, alpha]: [u8; 4]) -> Color4f {
     Color4f {
@@ -21,7 +125,7 @@ fn color([red, green, blue, alpha]: [u8; 4]) -> Color4f {
     }
 }
 
-pub(crate) struct WindowCompositor {
+pub(crate) struct WindowLayers {
     tree: LayerTree,
     sink: FrameSink,
     root: Option<(SurfacePlacement, f32)>,
@@ -37,7 +141,7 @@ pub(crate) struct WindowCompositor {
     )>,
 }
 
-impl WindowCompositor {
+impl WindowLayers {
     pub fn new(raster: std::sync::Arc<dyn browser::IRasterEngine>) -> Self {
         Self {
             tree: LayerTree::default(),
@@ -64,7 +168,7 @@ impl WindowCompositor {
         let mut layers = Vec::new();
         if let Some((route, handles)) = self.selection {
             let scale = viewport.scale;
-            if route.document != crate::controller::TOOLBAR {
+            if route.document != crate::BROWSER_ROOT {
                 clip = DeviceRect::FromXYWH(
                     0,
                     viewport.content_top() as i32,
@@ -80,7 +184,7 @@ impl WindowCompositor {
                 {
                     Some(index) => index,
                     None => {
-                        let (size, bitmap) = touch_selection::bitmap(handle.kind, scale);
+                        let (size, bitmap) = bitmap(handle.kind, scale);
                         let resource = self.sink.create_ui_resource(size, &bitmap)?;
                         self.images.push((handle.kind, size, resource));
                         self.images.len() - 1
@@ -117,7 +221,7 @@ impl WindowCompositor {
     pub fn submit_thumbnail(
         &mut self,
         viz: &mut dyn viz::adapter::engine::IVizEngine,
-        thumbnail: crate::controller::page_presentation::Thumbnail,
+        thumbnail: crate::scene::Thumbnail,
         pixels: &[u32],
     ) -> io::Result<()> {
         let bounds = DeviceRect::FromXYWH(0, 0, thumbnail.width as i32, thumbnail.height as i32);
@@ -228,7 +332,7 @@ impl WindowCompositor {
 
 #[test]
 fn window_thumbnails_use_the_supplied_raster_and_release_it() {
-    use crate::controller::page_presentation::Thumbnail;
+    use crate::scene::Thumbnail;
     use std::sync::Arc;
     let mut display = browser::DisplayEngines::new(Default::default());
     let bounds = DeviceRect::FromXYWH(0, 0, 2, 2);
@@ -240,7 +344,7 @@ fn window_thumbnails_use_the_supplied_raster_and_release_it() {
             Default::default(),
         ));
         let owner = Arc::downgrade(&engine);
-        let mut window = WindowCompositor::new(engine);
+        let mut window = WindowLayers::new(engine);
         let surface = SurfaceId(command_buffer);
         window
             .submit_thumbnail(

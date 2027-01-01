@@ -679,6 +679,7 @@ const ASSEMBLY: &[&str] = &[
     "browser_app",
     "browser_profile",
     "browser_window",
+    "window_compositor",
     "browser_renderer",
     "web_contents",
     "rechrom_ios",
@@ -949,12 +950,19 @@ fn graph() -> BTreeMap<String, BTreeSet<String>> {
 /// may use those choices, never the convenience defaults for standalone Pages.
 #[test]
 fn window_page_paths_do_not_reselect_engines() {
-    let dir = root().join("crates/browser/browser_window/src");
-    assert!(!parse_manifest(dir.parent().unwrap()).deps.iter().any(|dep| {
-        dep.ends_with("software_renderer")
-    }), "the window consumes renderer targets and the selected display readback");
+    let deps = graph();
+    let window = &deps["browser_window"];
+    assert!(window.contains("window_compositor"));
+    assert!(!window.contains("viz") && !window.contains("renderer"),
+        "the window submits through WindowCompositor");
     let mut paths = Vec::new();
-    rust_files(&dir, &mut paths);
+    for package in ["browser_window", "window_compositor"] {
+        let dir = root().join("crates/browser").join(package);
+        assert!(!parse_manifest(&dir).deps.iter().any(|dep| {
+            dep.ends_with("software_renderer")
+        }), "{package} consumes the selected display readback");
+        rust_files(&dir.join("src"), &mut paths);
+    }
     for path in paths {
         if declared_under_cfg_test(&path) {
             continue;
@@ -1050,6 +1058,7 @@ fn runtime_consumers_use_injected_platform_services() {
     for dir in [
         "crates/interaction", "crates/browser/browser/src", "crates/browser/browser_app/src",
         "crates/browser/browser_window/src", "crates/browser/browser_renderer/src",
+        "crates/browser/window_compositor/src",
         "crates/browser/web_contents/src", "crates/browser/browser_profile/src",
         "crates/browser/document_engines/src",
         "crates/style", "crates/layout", "crates/paint", "crates/layerize",
@@ -1093,7 +1102,8 @@ fn runtime_consumers_use_injected_platform_services() {
         "crates/browser/browser_renderer/src/lib.rs",
         "crates/browser/browser_renderer/src/sequence.rs",
         "crates/browser/browser_renderer/src/scheduler.rs",
-        "crates/browser/browser_window/src/controller/display.rs",
+        "crates/browser/window_compositor/src/lib.rs",
+        "crates/browser/window_compositor/src/display.rs",
         "crates/browser/browser_window/src/controller/protocol.rs",
         "crates/browser/browser_window/src/controller/assembly.rs",
         "crates/browser/browser_window/src/controller/page.rs",
@@ -1102,7 +1112,7 @@ fn runtime_consumers_use_injected_platform_services() {
         "crates/browser/browser_renderer/src/compositor.rs",
         "crates/browser/browser_renderer/src/document.rs",
         "crates/browser/browser/src/presenter.rs",
-        "crates/browser/browser_window/src/controller/window_runtime.rs",
+        "crates/browser/window_compositor/src/scheduler.rs",
         "crates/browser/browser_app/src/web_modules.rs",
         "crates/browser/browser/src/lib.rs",
         "crates/browser/browser/src/browser_context.rs",
@@ -1163,6 +1173,7 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
         "crates/browser/browser_app".to_owned(),
         "crates/browser/browser_profile".to_owned(),
         "crates/browser/browser_window".to_owned(),
+        "crates/browser/window_compositor".to_owned(),
         "crates/browser/browser_renderer".to_owned(),
         "crates/browser/web_contents".to_owned(),
         "apps/rechrom_ios".to_owned(),
@@ -1173,7 +1184,7 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
     ];
     for library in ["platform", "platform_system", "platform_desktop"].into_iter().chain(providers) {
         let deps = &graph[library];
-        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_app") && !deps.contains("browser_profile") && !deps.contains("browser_renderer") && !deps.contains("browser_window") && !deps.contains("web_contents") && !deps.contains("rechrom_ios") && !deps.contains("rechrom_android") && !deps.contains("rechrom_web"),
+        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_app") && !deps.contains("browser_profile") && !deps.contains("browser_renderer") && !deps.contains("browser_window") && !deps.contains("window_compositor") && !deps.contains("web_contents") && !deps.contains("rechrom_ios") && !deps.contains("rechrom_android") && !deps.contains("rechrom_web"),
             "{library} calls back into the browser or application");
         if library != "platform_desktop" {
             assert!(!deps.contains("platform_desktop"), "{library} owns a desktop backend");

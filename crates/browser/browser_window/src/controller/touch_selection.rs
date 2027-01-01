@@ -1,94 +1,14 @@
 //! Touch handles for one renderer widget. Coordinates here are widget DIPs,
 //! including during a drag. Window translation and input scaling happen once
 //! at their respective boundaries.
-use super::{
-    page, page_presentation::Document, routing::SurfaceRoute, viewport::Viewport, TOOLBAR,
-};
-use compositor::frame::{Selection, SelectionBound, SelectionBoundType as Kind};
+use super::{page, TOOLBAR};
+use compositor::frame::SelectionBoundType as Kind;
 use interaction::input_events::{Offset, TouchEvent, TouchEventType, TouchPointState};
 use interaction::mutation::SelectionEdit;
 use std::cell::Cell;
 
-const DIAMETER: f64 = 18.;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Handle {
-    pub kind: Kind,
-    pub visible: bool,
-    tip: Offset,
-    line: Offset,
-}
-
-impl Handle {
-    fn from_bound(bound: &SelectionBound, to_dip: f64) -> Self {
-        let tip = Offset {
-            x: f64::from(bound.edge_end.x()) * to_dip,
-            y: f64::from(bound.edge_end.y()) * to_dip,
-        };
-        let line = Offset {
-            x: (tip.x + f64::from(bound.edge_start.x()) * to_dip) * 0.5,
-            y: (tip.y + f64::from(bound.edge_start.y()) * to_dip) * 0.5,
-        };
-        Self {
-            kind: bound.kind,
-            visible: bound.visible,
-            tip,
-            line,
-        }
-    }
-
-    pub fn origin(self) -> Offset {
-        let inset = match self.kind {
-            Kind::LEFT => DIAMETER,
-            Kind::RIGHT => 0.,
-            _ => DIAMETER * 0.5,
-        };
-        Offset {
-            x: self.tip.x - inset,
-            y: self.tip.y,
-        }
-    }
-
-    // touch_handle.cc:177-193. Never steal a down in the text line above
-    // the drawable. The contact ellipse can extend the hit area elsewhere.
-    fn hit(self, point: Offset, radius: f64) -> bool {
-        let origin = self.origin();
-        let dx = (point.x - origin.x - DIAMETER * 0.5).abs() - DIAMETER * 0.5;
-        let dy = point.y - origin.y - DIAMETER;
-        point.y >= origin.y && dx.max(0.).hypot(dy.max(0.)) <= radius
-    }
-
-    fn distance(self, point: Offset) -> f64 {
-        let origin = self.origin();
-        (point.x - origin.x - DIAMETER * 0.5).hypot(point.y - origin.y - DIAMETER * 0.5)
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub(crate) struct Handles(pub [Option<Handle>; 2]);
-
-impl Handles {
-    // GetViewportSelection divides screen pixels by the cc raster scale.
-    // Page::widget's artifact viewport has already folded layout zoom into
-    // Paint, so that scale can differ from the window's physical DPR.
-    pub fn from_selection(
-        bounds: &Selection<SelectionBound>,
-        raster_scale: f64,
-        window_scale: f64,
-    ) -> Self {
-        let to_dip = raster_scale / window_scale;
-        match bounds.start.kind {
-            Kind::LEFT | Kind::RIGHT if matches!(bounds.end.kind, Kind::LEFT | Kind::RIGHT) => {
-                Self([
-                    Some(Handle::from_bound(&bounds.start, to_dip)),
-                    Some(Handle::from_bound(&bounds.end, to_dip)),
-                ])
-            }
-            Kind::CENTER => Self([Some(Handle::from_bound(&bounds.start, to_dip)), None]),
-            _ => Self::default(),
-        }
-    }
-}
+use window_compositor::{Document, SurfaceRoute, Viewport};
+pub(super) use window_compositor::Handles;
 
 /// Window ownership of the native touch sequence. A widget owns its handles
 /// and drag geometry. The window only retains the captured document identity.
@@ -268,31 +188,4 @@ fn widget_point(point: Offset, scale: f64) -> (i32, i32) {
         (point.x * scale).round() as i32,
         (point.y * scale).round() as i32,
     )
-}
-
-// Android uses themed drawables (HandleViewResources.java:76-113). The
-// portable embedder supplies a premultiplied teardrop at the device scale.
-pub fn bitmap(kind: Kind, scale: f64) -> (gfx::geometry::Size, Vec<u8>) {
-    let n = (DIAMETER * scale).round().clamp(1., 512.) as i32;
-    let radius = n as f64 * 0.5;
-    let mut pixels = Vec::with_capacity((n * n * 4) as usize);
-    for y in 0..n {
-        for x in 0..n {
-            let dx = x as f64 + 0.5 - radius;
-            let dy = y as f64 + 0.5 - radius;
-            let corner = dy < 0.
-                && match kind {
-                    Kind::LEFT => dx > 0.,
-                    Kind::RIGHT => dx < 0.,
-                    _ => false,
-                };
-            let coverage = if corner {
-                1.
-            } else {
-                (radius + 0.5 - dx.hypot(dy)).clamp(0., 1.)
-            };
-            pixels.extend([232., 106., 26., 255.].map(|v| (v * coverage).round() as u8));
-        }
-    }
-    (gfx::geometry::Size::new(n, n), pixels)
 }

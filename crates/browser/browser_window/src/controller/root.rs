@@ -4,7 +4,6 @@ use super::{
     browser_ui,
     mounts::{self, Mounts},
     page::{self, Handle, Patch},
-    page_presentation::{Document, Placement, Scene, SurfaceUpdate, Thumbnail},
     routing::SurfaceRoute,
     sidebar::Divider,
     tabs::Tabs,
@@ -12,6 +11,7 @@ use super::{
     views::{BrowserView, FrameLayout, MenuKind, Panel, EMBEDDED_VIEWS},
     DisplayProperties, Output, TOOLBAR,
 };
+use window_compositor::{Document, Placement, Scene, SurfaceId, SurfaceUpdate, Thumbnail};
 use crate::layout::BrowserLayout;
 use base_containers::FlatMap;
 use interaction::input_events::{InputEvent, Offset};
@@ -26,7 +26,7 @@ pub(super) struct BrowserRoot {
     view: BrowserView,
     pub(super) regions: browser_ui::controls::InputRegions,
     divider: Divider,
-    surfaces: FlatMap<Document, viz::adapter::SurfaceId>,
+    surfaces: FlatMap<Document, SurfaceId>,
     thumbnails: FlatMap<Document, Thumbnail>,
     menu: Option<MenuKind>,
     panel: Arc<Panel>,
@@ -39,7 +39,7 @@ pub(super) struct BrowserRoot {
     // Page, independently of which tab currently supplies its pixels.
     pub(super) content_geometry: Option<browser_ui::web_contents::Geometry>,
     target: Option<browser_ui::web_contents::Target>,
-    bindings: [Option<(Document, viz::adapter::SurfaceId)>; EMBEDDED_VIEWS.len()],
+    bindings: [Option<(Document, SurfaceId)>; EMBEDDED_VIEWS.len()],
 }
 
 impl BrowserRoot {

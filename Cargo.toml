@@ -428,6 +428,7 @@ members = [
     "crates/browser/browser_app",
     "crates/browser/browser_profile",
     "crates/browser/browser_window",
+    "crates/browser/window_compositor",
     "crates/browser/browser_renderer",
     "crates/browser/web_contents",
     "apps/rechrom_ios",

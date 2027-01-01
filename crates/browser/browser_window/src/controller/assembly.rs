@@ -1,69 +1,18 @@
 //! Connect one native or offscreen surface to the selected renderer.
 //! The UI owns shutdown. Each Page creates live engines on its own sequences.
 use super::{
-    begin_frame_source::OrderedBeginFrameSource, document, page, protocol::Inbox,
-    root::BrowserRoot, tabs::Tabs, window_runtime, Command, Controller, DisplayProperties,
+    document, page, protocol::Inbox,
+    root::BrowserRoot, tabs::Tabs, Command, Controller, DisplayProperties,
     DisplayTarget, Output, Viewport,
 };
 use crate::WindowOptions;
-use browser::RasterFactory;
+use window_compositor::{DisplayConfig, OrderedBeginFrameSource, WindowCompositor};
 use browser_renderer::BrowserRenderer;
 use std::{
     io,
     rc::{Rc, Weak},
     sync::{mpsc, Arc},
 };
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum DisplayExecutor {
-    #[default]
-    DedicatedThread,
-    CompositorThread,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DisplayConfig {
-    pub raster: RasterFactory,
-    pub display: fn(platform::font::FontRenderSettings) -> browser::DisplayEngines,
-    pub display_executor: DisplayExecutor,
-    pub capture_frames: bool,
-    pub max_saved_frames: usize,
-}
-
-impl DisplayConfig {
-    pub(crate) fn new(
-        target: &DisplayTarget,
-        raster: RasterFactory,
-        display: fn(platform::font::FontRenderSettings) -> browser::DisplayEngines,
-        max_saved_frames: usize,
-    ) -> Self {
-        Self {
-            display_executor: if std::env::var_os("RUST_AI_DISPLAY_WITH_COMPOSITOR").is_some() {
-                DisplayExecutor::CompositorThread
-            } else {
-                DisplayExecutor::DedicatedThread
-            },
-            capture_frames: matches!(target, DisplayTarget::Offscreen(_))
-                || std::env::var_os("RECHROM_CAPTURE_FRAMES").is_some(),
-            display,
-            raster,
-            max_saved_frames,
-        }
-    }
-}
-
-#[cfg(test)]
-impl Default for DisplayConfig {
-    fn default() -> Self {
-        Self {
-            display_executor: DisplayExecutor::DedicatedThread,
-            capture_frames: false,
-            display: browser::DisplayEngines::new,
-            raster: browser::default_raster,
-            max_saved_frames: 0,
-        }
-    }
-}
 
 /// A native binding or offscreen target, prepared on its owning sequence.
 /// The frame source, output and event receiver always travel together.
@@ -150,19 +99,18 @@ impl Connection {
         let sources = frame_source.bind(Arc::new(move |frame| {
             let _ = queue.send(Command::BeginFrame(frame));
         }))?;
-        let routes = page::FrameRoutes::connect(&sources.compositor)?;
         let initialize = context.options.presentation_thread.clone();
         #[cfg(feature = "cdp")]
         let mailbox = matches!(target, DisplayTarget::Window(_)).then(|| output.mailbox.clone());
-        let frames = window_runtime::spawn(
+        let compositor = WindowCompositor::new(
             initialize.clone(),
             context.options.fonts.render,
             context.memory_allocator.child("WindowRaster"),
             config,
             scheduler,
             target,
-            output.clone(),
-            sources.display,
+            Arc::new(output.clone()),
+            sources,
         )?;
         let (inbox, events) = Inbox::connect(commands, initialize.clone())?;
         // The initial tab must exist when BrowserRoot builds the toolbar HTML.
@@ -184,9 +132,7 @@ impl Connection {
         let pages = page::Host {
             widget_screen_origin: None,
             renderer,
-            routes,
-            source: sources.compositor,
-            frames,
+            compositor,
             window: document::Window {
                 assembly: pages,
                 preferences,

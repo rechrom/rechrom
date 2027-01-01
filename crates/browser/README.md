@@ -51,9 +51,9 @@ BrowserApp::new(session, renderer)
    └─ BrowserWindow::new(context, renderer, options, target)
       └─ Connection::new
          ├─ frame_source.bind                 queue pulses behind input
-         ├─ FrameRoutes::connect              compositor phase
-         ├─ window_runtime::spawn             display phase
-         │  └─ Display::New                   shared Viz, renderer and frame sink
+         ├─ WindowCompositor::new
+         │  ├─ compositor phase               visible PageFrameSinks
+         │  └─ display phase                  DisplayScheduler → Display::New
          ├─ Inbox::connect                    commands and Page events
          ├─ Tabs::new
          ├─ page::Host                        shared by this window's Pages
@@ -63,7 +63,7 @@ BrowserApp::new(session, renderer)
 ```
 
 The [connection](browser_window/src/controller/assembly.rs) binds the
-[ordered clock](browser_window/src/controller/begin_frame_source.rs)
+[ordered clock](window_compositor/src/source.rs)
 before starting the window. A pulse enters the command queue behind
 earlier input. The [inbox](browser_window/src/controller/protocol.rs)
 merges adjacent resize samples and preserves the first intervening
@@ -73,17 +73,18 @@ checks for outstanding damage.
 
 The toolbar, tabs, overlays and mounted views all use the same
 [Page host](browser_window/src/controller/page.rs). It connects each
-new Page to the selected renderer, frame routes and
+new Page to the selected renderer, window compositor and
 [document services](browser_window/src/controller/document.rs).
 
 ```text
 pages.create(params)
-├─ renderer.queues(document.0)
-├─ routes.attach                      starts hidden until placement
-├─ widget::run
-│  └─ Widget::new                      PageCompositor with the chosen impl
-└─ document::run
-   └─ Page::new(PageConfig)            PageRendering with live children
+├─ renderer.page(document.0)
+├─ compositor.attach(document, tick)   PageFrameSink starts hidden until placement
+└─ PageQueues::start
+   ├─ widget::run
+   │  └─ Widget::new                   PageCompositor with the chosen impl
+   └─ document::run
+      └─ Page::new(PageConfig)         PageRendering with live children
 ```
 
 All Pages follow the same main thread policy, frame input queue and
@@ -128,6 +129,10 @@ Application
    └─ Connection                        commands and window shutdown
       └─ Controller                     window policy, input, placement
          ├─ page::Host                        shared connection for new Pages
+         │  ├─ BrowserRenderer                shared by the application
+         │  └─ WindowCompositor               owned by this window
+         │     ├─ PageFrameSink               one per document
+         │     └─ Display                     Viz, slim layer tree and output device
          ├─ Tabs → Tab                        selection, address bar, favicon
          │  └─ WebContents<Handle, Metadata>  stable across Page replacements
          │     ├─ NavigationController and session storage namespace
@@ -142,8 +147,7 @@ Application
          │  └─ ValidationOverlay              non-interactive alert
          ├─ Mounts                            registered Pages and slot bindings
          ├─ InputSurfaceRouting               input sequences and cursor ownership
-         ├─ touch_selection::Capture          selection handle drag ownership
-         └─ frame channel → window_runtime    presentation for this output target
+         └─ touch_selection::Capture          selection handle drag ownership
 ```
 
 [`BrowserContext`](browser/src/browser_context.rs) supplies profile-scoped
@@ -277,7 +281,7 @@ WindowCompositor → slim root frame referencing Surfaces ───────�
 ```
 
 `BeginFrame` is a scheduling signal. A `CompositorFrame` is one submitted
-rendering result. The [presentation module's `Document`](browser_window/src/controller/page_presentation.rs)
+rendering result. The [presentation module's `Document`](window_compositor/src/scene.rs)
 is a routing key, typically (tab ID, navigation generation). Many frames
 can use the same key.
 
@@ -293,7 +297,8 @@ starts a thread and creates a mailbox for the Page. Pages can share a
 thread, use dedicated threads or run on a fixed pool. Each Page keeps
 its own event loop even when several Pages share a thread.
 
-On the selected thread, [`TaskQueue::register_document`](browser_renderer/src/document.rs)
+[`PageQueues::start`](browser_renderer/src/lib.rs) registers the compositor
+first. On the selected document thread it
 creates an [`EventLoopEngine`](event_loop/src/lib.rs) and injects it into
 `DocumentSequence`. Binding the Page moves the loop into the registered
 callback along with the Page, its deadline query and its command handler.
@@ -340,10 +345,20 @@ connects DevTools to the optional [performance](../base/tracing/src/performance.
 and [smoothness](../base/tracing/src/smoothness.rs) reports in `browser_tracing`.
 Both reports operate on a recorded snapshot independently of the window.
 
-[`window_runtime`](browser_window/src/controller/window_runtime.rs) schedules presentation.
-Its [Display](browser_window/src/controller/display.rs) owns the window's
-[`WindowCompositor`](browser_window/src/controller/window_compositor.rs) and VizEngine.
-The window can reuse its root frame when only a child Surface changes.
+[`WindowCompositor`](window_compositor/src/lib.rs) accepts the window's Scene,
+visibility changes, redraws and copy requests. Each Page receives a
+`PageFrameSink` bound to its document. The sink records expected damage
+before delivering a BeginFrame and returns frames and acknowledgements
+to the [scheduler](window_compositor/src/scheduler.rs). Detaching a sink
+stops delivery to that Page.
+
+[Display](window_compositor/src/display.rs) owns Viz, the
+[slim layer tree](window_compositor/src/layers.rs) and the output device.
+It can reuse the root frame when only a child Surface changes.
+Both display thread policies run the same code. Dropping the window
+compositor stops the scheduler even if a Page is still unwinding.
+Display releases its thumbnails and root and resolves outstanding copy
+requests on its owner thread.
 
 ## Embedding an independent Page
 
