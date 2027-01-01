@@ -8,7 +8,7 @@ use crate::{
 };
 use font_engine::shaping::StretchAxis;
 use foundation::{LayoutUnit, ValueForLength};
-use layout_base::internal::block_node::BlockNode;
+use layout_base::internal::{block_node::BlockNode, mathml_node_metadata::MathScriptType};
 
 // ElementTraversal uses DOM siblings, including hidden and positioned
 // elements. The in-flow layout siblings below serve a different purpose.
@@ -59,6 +59,7 @@ pub(super) struct Operator {
     pub stretchy: bool,
     pub symmetric: bool,
     pub large: bool,
+    pub movable_limits: bool,
 }
 
 impl Operator {
@@ -94,6 +95,7 @@ impl Operator {
             stretchy: property("stretchy", category.Stretchy()),
             symmetric: property("symmetric", category.Symmetric()),
             large: property("largeop", category.LargeOp()),
+            movable_limits: property("movablelimits", category == Category::J),
         }
     }
 
@@ -112,11 +114,15 @@ impl Operator {
 
 // math_layout_utils.cc:427-431. A group can inherit its core's stretch
 // direction even when the operator uses the ordinary token algorithm.
-pub(super) fn StretchDirection(node: &BlockNode) -> Option<StretchAxis> {
+pub(super) fn Core(node: &BlockNode) -> Option<Operator> {
     let Role::Operator(core) = Classify(node) else {
         return None;
     };
-    let op = Operator::Resolve(&core);
+    Some(Operator::Resolve(&core))
+}
+
+pub(super) fn StretchDirection(node: &BlockNode) -> Option<StretchAxis> {
+    let op = Core(node)?;
     op.stretchy.then_some(op.axis)
 }
 
@@ -139,10 +145,7 @@ fn Classify(node: &BlockNode) -> Role {
     match tag {
         Some("mtext" | "mspace") => return Role::SpaceLike,
         Some("mo") => return Role::Operator(node.clone()),
-        Some(
-            "mfrac" | "msub" | "msup" | "msubsup" | "munder" | "mover" | "munderover"
-            | "mmultiscripts",
-        ) => {
+        Some(tag) if tag == "mfrac" || MathScriptType::FromTag(tag).is_some() => {
             return match Children(node).find(|child| !child.IsOutOfFlowPositioned()) {
                 Some(child) => match Classify(&child) {
                     op @ Role::Operator(_) => op,

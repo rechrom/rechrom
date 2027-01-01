@@ -7,8 +7,10 @@ mod dictionary;
 mod metrics;
 mod operator;
 mod radical;
+mod scripts;
 mod stretch;
 mod token;
+mod under_over;
 
 use algorithm::MathLayoutAlgorithm;
 use foundation::{LayoutUnit, MakeGarbageCollected};
@@ -23,6 +25,7 @@ use layout_base::internal::{
     layout_object_factory_set::{
         IAnonymousLayoutBlockFactory, ILayoutObjectFactory, LayoutObjectCreation,
     },
+    mathml_node_metadata::MathScriptType,
     min_max_sizes::MinMaxSizesResult,
 };
 use layout_base::layout_result::LayoutResult;
@@ -30,7 +33,7 @@ use layout_style::style::computed_style::ComputedStyle;
 use metrics::MathMetrics;
 use style_values::EDisplay;
 
-/// Supports rows, spaces, fractions, radicals, text and operators. Other specialized
+/// Supports rows, spaces, fractions, radicals, scripts, text and operators. Other specialized
 /// content reports UnsupportedLayout when selected.
 #[derive(Default)]
 pub struct MathMLLayoutEngine;
@@ -114,6 +117,15 @@ impl IMathMLLayoutEngine for MathMLLayoutEngine {
             parent.AddChildBase(row, std::ptr::null_mut());
         }
         unsafe { &mut *row }.AddChild(child, before);
+    }
+
+    // Blink core/layout/mathml/layout_mathml_block.cc:32-45.
+    fn NeedsLayoutOnMathStyleChange(&self, block: &LayoutBlock) -> bool {
+        block
+            .GetNode()
+            .filter(|element| element.IsMathMLElement())
+            .and_then(|element| MathScriptType::FromTag(element.LocalName()))
+            .is_some_and(MathScriptType::IsUnderOver)
     }
 
     fn AxisHeight(&self, style: &ComputedStyle) -> LayoutUnit {

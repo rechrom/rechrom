@@ -1,5 +1,3 @@
-// Only the complete value type needed by the block-node boundary is mapped
-// here. MathML node construction and algorithms remain untranslated.
 // cpp: layoutng_mathml/mathml_node_metadata.h:113-115
 #[repr(i32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,4 +9,24 @@ pub enum MathScriptType {
     kUnder = 4,
     kOver = 5,
     kUnderOver = 6,
+}
+
+impl MathScriptType {
+    // Blink core/mathml/mathml_scripts_element.cc:9-28.
+    pub fn FromTag(tag: &str) -> Option<Self> {
+        Some(match tag {
+            "msub" => Self::kSub,
+            "msup" => Self::kSuper,
+            "msubsup" => Self::kSubSup,
+            "mmultiscripts" => Self::kMultiscripts,
+            "munder" => Self::kUnder,
+            "mover" => Self::kOver,
+            "munderover" => Self::kUnderOver,
+            _ => return None,
+        })
+    }
+
+    pub fn IsUnderOver(self) -> bool {
+        matches!(self, Self::kUnder | Self::kOver | Self::kUnderOver)
+    }
 }

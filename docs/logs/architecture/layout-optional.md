@@ -3,7 +3,8 @@
 A host can select either block family independently and have the same
 engine construct its objects, measure their intrinsic widths and lay
 them out. Both default to absent. The layout facade also offers an
-opt-in implementation for math rows, spaces, fractions and text tokens. See the
+opt-in implementation for rows, spaces, fractions, radicals, scripts,
+text tokens and operators. See the
 [host example](../../../crates/layout/README.md#host-supplied-grid-lanes-and-mathml)
 and the [page test](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/optional.rs).
 
@@ -83,6 +84,8 @@ normal block cache and fragment tree retain the result.
 | Row | Sum in-flow contributions, margins and operator spaces. Clamp negative widths to zero. | Apply operator spaces in logical order and align children on the highest baseline. Center the display math root if space permits. |
 | Fraction | Take the larger contribution from two in-flow children. | Center numerator and denominator independently. Use fraction shifts for a visible bar and stack shifts for a zero bar. Publish the fraction flag, baseline and child results. |
 | Radical | Add the radicand, the widest possible root glyph and the degree with its kerning. | Stretch the glyph over the radicand, align the degree and publish the glyph and bar geometry. |
+| Side scripts | Add the base width and the running maximum width of each pair with script spacing. | Align prescripts to the end of each column. Place the base, delimiter and postscripts. Shift lower postscripts by the base's italic correction. |
+| Stacked limits | Take the widest in-flow contribution. | Stretch horizontal operators and center each margin box. Position the limits around the base baseline. |
 
 The [selector](../../../crates/layout/mathml_layout/src/algorithm.rs) and
 [child constraints](../../../crates/layout/mathml_layout/src/child.rs)
@@ -101,6 +104,39 @@ the fallback from `math_layout_utils.h:48-71`,
 `math_fraction_layout_algorithm.cc:16-116`. The layout pass and the
 fraction painter use the same rule thickness and axis height.
 Root layout and painting share the vertical gap and rule thickness.
+
+### Side scripts and stacked limits
+
+The [script parser](../../../crates/layout/mathml_layout/src/scripts.rs)
+groups the in-flow children once per algorithm call. `msub`, `msup`,
+`munder` and `mover` take one script. `msubsup` and `munderover` take
+two. An `mmultiscripts` base accepts complete pairs on either side
+of at most one `mprescripts` delimiter. An explicit `none` occupies
+a slot. Invalid input uses row layout. The parser and selector follow
+`math_layout_utils.cc:96-140,226-235`.
+
+The [stack algorithm](../../../crates/layout/mathml_layout/src/under_over.rs)
+uses `math_under_over_layout_algorithm.cc:18-429`. A horizontal
+stretch target comes from the widest non-stretching child. If all
+children stretch, it measures them with a zero target, skipping a
+base that inherits its constraint. Large operators, stretch stacks
+and ordinary bars use different MATH constants. Accent attributes
+affect the ordinary bar gaps.
+
+In compact math, the embellished operator's `movablelimits` property
+selects side placement. Category J supplies the default. The shared
+block asks the document's installed engine
+`NeedsLayoutOnMathStyleChange` after the base block style update.
+The default trait method returns false. The bundled implementation
+requests layout, intrinsic width recalculation and paint invalidation
+for under/over elements (`layout_mathml_block.cc:32-45`).
+
+Side placement follows `math_scripts_layout_algorithm.cc:24-501`.
+The intrinsic pass carries the widest pair across columns. Placement
+advances by each actual pair width. The layout pass reads italic
+correction from the base result. All pairs share the largest shifts.
+Each pair first raises the superscript within its limit and then
+lowers the subscript if the gap is still too small.
 
 ### Square roots and indexed roots
 
@@ -268,11 +304,57 @@ out of sync after a `displaystyle` change.
   checks compact and normal sizes with an explicit denominator font
   size, and confirms release after a clean update.
 
-Padded elements and scripts still need specialized algorithms.
-Selecting one with this engine reports
-`UnsupportedLayout`. Under/over invalidation, Grid Lanes placement,
-its invalidation, reversed overflow and recursive subgrid operations
-remain open.
+Padded elements still report `UnsupportedLayout`. Grid Lanes placement,
+its invalidation, reversed overflow and recursive subgrid operations remain open.
+
+### Native checks for scripts and limits
+
+The host supplied a decorator through `LayoutOptions.mathml`. On
+math-style changes it requested remeasurement for a named `mrow`.
+On the first change the decorator increased that row's intrinsic
+contribution by 13 px. The row and outer formula both grew by 13 px,
+and the three measured siblings and children kept their widths.
+The next change restored the original widths. Both changes reached
+Measure and Layout. Clean updates repeated neither call. Dropping
+the page released the instance.
+
+The Linux dev comparison used Chromium 156.0.8078.79 at 320 × 200,
+device scale 1. With Latin Modern Math at 24 px, switching a wrapped
+sum to compact math changed the formula width from 54.640625 px to
+89.5625 px. The upper and lower limits moved to the same inline start.
+
+| Content | Matching rectangles | Matching frames with successive edits |
+|---|---:|---:|
+| Subscript and superscript pairs | 95/95 | 19/19 |
+| Single scripts and integral italic correction | 65/65 | 13/13 |
+| Multiscripts, missing slots and delimiters | 95/95 | 19/19 |
+| Movable limits, explicit values and style changes | 90/90 | 18/18 |
+| Accents and margins | 80/80 | 16/16 |
+| Arrows above and below a base | 65/65 | 3/13 |
+| Stacked and nested stretch constraints | 60/60 | 9/12 |
+| Earlier pages | 1,260/1,260 | 252/252 |
+
+Blink centers operator ink using division in LayoutUnit
+(`core/paint/mathml_painter.cc:72-99`). Converting to floating point
+before halving an odd raw width changed the subpixel phase. Keeping
+the division in LayoutUnit fixed seven frames, including two with
+98 different pixels each.
+
+The remaining 13 frames differed by 1 to 10 pixels each. Repeating
+Chromium with its default settings reproduced every reference frame.
+For the 25 arrow states the host also replayed the edits in a new
+page per state, running layout after each edit and painting only
+the target state. All 25 matched Chromium with partial raster disabled.
+Successive paints on the same page remain an open difference.
+
+| Linux dev shared library | Without MathML | With MathML | Difference |
+|---|---:|---:|---:|
+| External registry | 9,912,472 | — | — |
+| Block, Inline and Paint | 14,663,800 | 14,929,896 | +266,096 |
+| Default | 17,589,400 | 17,853,912 | +264,512 |
+
+These are stripped bytes from the same five clients used below.
+Only the two opted-in clients retained the MathML implementation.
 
 ### Native checks for radicals
 
@@ -345,7 +427,8 @@ A separate FontEngine probe compared 40 shapes with the font's MATH
 tables at five target sizes. It checked 26 single glyphs and 14 assemblies,
 including horizontal arrows and overbraces, mirrored parentheses,
 extender order and italic corrections. This check exercises horizontal
-shaping directly. Layout of under- and overscripts remains open.
+shaping directly. The later stacked limit checks above exercise the
+same shaper through layout.
 
 The Linux dev host repeated the earlier Chromium comparison with 61
 additional states, including nested rows, edits and cloned elements.

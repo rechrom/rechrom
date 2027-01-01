@@ -286,6 +286,11 @@ pub trait IMathMLLayoutEngine:
         parent.AddChildBase(child, before);
     }
 
+    /// Called after the normal block style update when math-style changed.
+    fn NeedsLayoutOnMathStyleChange(&self, _block: &LayoutBlock) -> bool {
+        false
+    }
+
     fn AxisHeight(&self, style: &ComputedStyle) -> LayoutUnit;
     fn FractionRuleThickness(&self, style: &ComputedStyle) -> LayoutUnit;
     fn RadicalMetrics(&self, style: &ComputedStyle, has_index: bool) -> (LayoutUnit, LayoutUnit);

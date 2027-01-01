@@ -5,7 +5,7 @@ use crate::{
     child::{self, AddPositioned, Child, Children, InFlow, Target},
     metrics::MathMetrics,
     operator::{self, Operator},
-    radical, stretch,
+    radical, scripts, stretch, under_over,
 };
 use font_engine::shaping::StretchAxis;
 use foundation::{kIndefiniteSize, LayoutUnit, UnsupportedLayout, ValueForLength};
@@ -19,6 +19,7 @@ use layout_base::{
         layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams},
         layout_input_node::MinMaxSizesFloatInput,
         length_utils::{CalculateMinMaxSizesIgnoringChildren, ComputeBlockSizeForFragment},
+        mathml_node_metadata::MathScriptType,
         min_max_sizes::MinMaxSizesResult,
     },
     layout_result::LayoutResult,
@@ -28,17 +29,18 @@ use style_values::EDisplay;
 
 pub(super) type Base = LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>;
 
-#[derive(PartialEq, Eq)]
 enum Kind {
     Row,
     Space,
     Fraction,
     Radical,
+    Scripts(scripts::Scripts),
+    UnderOver(scripts::Scripts),
     Token,
     Operator(Operator),
 }
 
-// math_layout_utils.cc:68-94,142-145. Invalid pairs use ordinary row layout.
+// math_layout_utils.cc:68-145,226-235. Invalid children use ordinary row layout.
 // Unsupported specialized content must not silently lose its text or glyphs.
 fn Select(node: &BlockNode) -> Kind {
     if node.IsBlockFlow() {
@@ -50,13 +52,22 @@ fn Select(node: &BlockNode) -> Kind {
     match element.LocalName() {
         "mspace" => Kind::Space,
         "mfrac" if child::HasPair(node) => Kind::Fraction,
-        "mroot" if child::HasPair(node) => Kind::Radical,
-        "msqrt" => Kind::Radical,
-        "mpadded" | "msub" | "msup" | "msubsup" | "munder" | "mover" | "munderover"
-        | "mmultiscripts" => std::panic::panic_any(UnsupportedLayout::new(
-            "mathml padded elements and scripts require specialized layout",
+        "msqrt" | "mroot" if !node.HasIndex() || child::HasPair(node) => Kind::Radical,
+        "mpadded" => std::panic::panic_any(UnsupportedLayout::new(
+            "mathml padded elements require specialized layout",
         )),
-        _ => Kind::Row,
+        tag => {
+            let Some(scripts) =
+                MathScriptType::FromTag(tag).and_then(|kind| scripts::Scripts::Parse(node, kind))
+            else {
+                return Kind::Row;
+            };
+            if scripts.Stacked(node) {
+                Kind::UnderOver(scripts)
+            } else {
+                Kind::Scripts(scripts)
+            }
+        }
     }
 }
 
@@ -72,7 +83,7 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
     fn new(params: &LayoutAlgorithmParams) -> Self {
         let kind = Select(&params.node);
         let mut base = Base::from_params(params);
-        if kind == Kind::Fraction {
+        if matches!(kind, Kind::Fraction) {
             base.container_builder_.SetIsMathMLFraction();
         } else if matches!(kind, Kind::Token | Kind::Operator(_)) {
             base.container_builder_.SetIsInlineFormattingContext(true);
@@ -84,9 +95,11 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
     // math_fraction_layout_algorithm.cc:274-298 and math_layout_utils.cc:47-66.
     fn compute_min_max_sizes(&mut self, _: &MinMaxSizesFloatInput) -> MinMaxSizesResult {
         let base = &self.base;
-        match self.kind {
+        match &self.kind {
             Kind::Radical => return radical::Measure(base),
-            Kind::Operator(op) => return stretch::Measure(base, op),
+            Kind::Scripts(scripts) => return scripts::Measure(base, scripts),
+            Kind::Fraction | Kind::UnderOver(_) => return child::MeasureStack(base),
+            Kind::Operator(op) => return stretch::Measure(base, *op),
             Kind::Token => return crate::token::Measure(base),
             _ => {}
         }
@@ -94,18 +107,14 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
         if let Some(result) = CalculateMinMaxSizesIgnoringChildren(base.Node(), edges) {
             return result;
         }
-        let add_space = self.kind == Kind::Row && operator::ShouldAddSpace(base.Node());
+        let add_space = matches!(self.kind, Kind::Row) && operator::ShouldAddSpace(base.Node());
         let mut result = MinMaxSizesResult::default();
         for child in InFlow(base.Node()) {
             let contribution = child::Measure(base, &child);
-            if self.kind == Kind::Fraction {
-                result.sizes.Encompass(&contribution.sizes);
-            } else {
-                result.sizes += contribution.sizes;
-                if add_space {
-                    let (leading, trailing) = operator::Spacing(&child);
-                    result.sizes += leading + trailing;
-                }
+            result.sizes += contribution.sizes;
+            if add_space {
+                let (leading, trailing) = operator::Spacing(&child);
+                result.sizes += leading + trailing;
             }
             result.depends_on_block_constraints |= contribution.depends_on_block_constraints;
         }
@@ -116,7 +125,12 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
 
     fn layout(&mut self) -> *const LayoutResult {
         let base = &mut self.base;
-        let (baseline, intrinsic) = match self.kind {
+        if matches!(self.kind, Kind::Scripts(_) | Kind::UnderOver(_)) {
+            for node in Children(base.Node()).filter(|node| node.IsOutOfFlowPositioned()) {
+                AddPositioned(base, &node);
+            }
+        }
+        let (baseline, intrinsic) = match &self.kind {
             // math_space_layout_algorithm.cc:18-33. The mspace presentation
             // attributes already supplied the CSS dimensions and baseline.
             Kind::Space => {
@@ -128,12 +142,14 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
                 )
             }
             Kind::Token => return crate::token::Layout(base, None),
-            Kind::Operator(op) => return crate::token::Layout(base, Some(op)),
+            Kind::Operator(op) => return crate::token::Layout(base, Some(*op)),
             Kind::Row => LayoutRow(base),
             Kind::Fraction => LayoutFraction(base),
             Kind::Radical => radical::Layout(base),
+            Kind::Scripts(scripts) => scripts::Layout(base, scripts),
+            Kind::UnderOver(scripts) => under_over::Layout(base, scripts),
         };
-        Finish(base, baseline, intrinsic, self.kind != Kind::Space)
+        Finish(base, baseline, intrinsic, !matches!(self.kind, Kind::Space))
     }
 }
 
@@ -167,12 +183,9 @@ pub(super) fn Finish(
 // use the children themselves with a zero target. Inherited constraints
 // already describe the outer row's target.
 fn RowTarget(base: &Base) -> Target {
-    let parent = base.GetConstraintSpace();
-    if let Some(sizes) = parent.TargetStretchBlockSizes() {
-        return Target::Block(sizes);
-    }
-    if parent.HasTargetStretchInlineSize() {
-        return Target::Inline(parent.TargetStretchInlineSize());
+    let inherited = Target::Inherited(base);
+    if !matches!(inherited, Target::None) {
+        return inherited;
     }
     let children = || InFlow(base.Node());
     let stretches =
@@ -263,8 +276,8 @@ fn LayoutFraction(base: &mut Base) -> (LayoutUnit, LayoutUnit) {
     let [Some(numerator), Some(denominator)] = child::LayoutPair(base) else {
         unreachable!("validated fraction")
     };
-    let upper_descent = numerator.OuterHeight() - numerator.ascent;
-    let lower_descent = denominator.OuterHeight() - denominator.ascent;
+    let upper_descent = numerator.Descent();
+    let lower_descent = denominator.Descent();
     let (up, down) =
         MathMetrics::new(base.Style()).FractionShifts(upper_descent, denominator.ascent);
     let edges = *base.BorderScrollbarPadding();
@@ -277,15 +290,9 @@ fn LayoutFraction(base: &mut Base) -> (LayoutUnit, LayoutUnit) {
         .ClampNegativeToZero()
         + edges.block_end;
     for (child, shift) in [(numerator, -up), (denominator, down)] {
-        let margins = child.margins;
-        let center =
-            (base.ChildAvailableSize().inline_size - (child.width + margins.InlineSum())) / 2;
-        child.Place(
+        child.PlaceCentered(
             base,
-            LogicalOffset::new(
-                edges.inline_start + margins.inline_start + center,
-                margins.block_start + ascent + shift - child.ascent,
-            ),
+            child.margins.block_start + ascent + shift - child.ascent,
         );
     }
     (ascent, ascent + descent)

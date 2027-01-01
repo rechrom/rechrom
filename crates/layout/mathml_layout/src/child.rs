@@ -1,4 +1,4 @@
-//! Shared child constraints for MathML rows, fractions and radicals.
+//! Shared MathML child constraints and fragment metrics.
 //! Blink core/layout/mathml/math_layout_utils.cc:20-94,427-431.
 use crate::{algorithm::Base, operator};
 use font_engine::shaping::StretchAxis;
@@ -10,7 +10,10 @@ use layout_base::{
         constraint_space_builder::ConstraintSpaceBuilder,
         constraint_space_builder_style::MinMaxConstraintSpaceBuilder,
         layout_input_node::MinMaxSizesFloatInput,
-        length_utils::{ComputeMarginsFor, ComputeMinAndMaxContentContribution},
+        length_utils::{
+            CalculateMinMaxSizesIgnoringChildren, ComputeMarginsFor,
+            ComputeMinAndMaxContentContribution,
+        },
         min_max_sizes::MinMaxSizesResult,
         space_utils::SetOrthogonalFallbackInlineSizeIfNeeded,
     },
@@ -57,6 +60,23 @@ pub(super) fn Measure(base: &Base, child: &BlockNode) -> MinMaxSizesResult {
     );
     contribution.sizes += ComputeMarginsFor(&space, child.Style(), parent).InlineSum();
     contribution
+}
+
+// math_fraction_layout_algorithm.cc:274-298 and
+// math_under_over_layout_algorithm.cc:403-429. Both use the widest contribution.
+pub(super) fn MeasureStack(base: &Base) -> MinMaxSizesResult {
+    let edges = base.BorderScrollbarPadding();
+    if let Some(result) = CalculateMinMaxSizesIgnoringChildren(base.Node(), edges) {
+        return result;
+    }
+    let mut result = MinMaxSizesResult::default();
+    for node in InFlow(base.Node()) {
+        let contribution = Measure(base, &node);
+        result.sizes.Encompass(&contribution.sizes);
+        result.depends_on_block_constraints |= contribution.depends_on_block_constraints;
+    }
+    result.sizes += edges.InlineSum();
+    result
 }
 
 // Keep the child result alive in the layout scope until the row baseline or
@@ -109,6 +129,26 @@ impl Child {
         self.height + self.margins.BlockSum()
     }
 
+    pub(super) fn Descent(&self) -> LayoutUnit {
+        self.OuterHeight() - self.ascent
+    }
+
+    pub(super) fn ItalicCorrection(&self) -> LayoutUnit {
+        unsafe { &*self.result }.MathItalicCorrection()
+    }
+
+    pub(super) fn PlaceCentered(&self, base: &mut Base, top: LayoutUnit) {
+        let center =
+            (base.ChildAvailableSize().inline_size - (self.width + self.margins.InlineSum())) / 2;
+        self.Place(
+            base,
+            LogicalOffset::new(
+                base.BorderScrollbarPadding().inline_start + self.margins.inline_start + center,
+                top,
+            ),
+        );
+    }
+
     pub(super) fn Place(&self, base: &mut Base, offset: LogicalOffset) {
         base.container_builder_.AddResult(
             unsafe { &*self.result },
@@ -134,6 +174,17 @@ pub(super) enum Target {
 }
 
 impl Target {
+    pub(super) fn Inherited(base: &Base) -> Self {
+        let space = base.GetConstraintSpace();
+        if let Some(sizes) = space.TargetStretchBlockSizes() {
+            Self::Block(sizes)
+        } else if space.HasTargetStretchInlineSize() {
+            Self::Inline(space.TargetStretchInlineSize())
+        } else {
+            Self::None
+        }
+    }
+
     pub(super) fn ForChild(self, node: &BlockNode) -> Self {
         let axis = match self {
             Self::Block(_) => StretchAxis::Vertical,

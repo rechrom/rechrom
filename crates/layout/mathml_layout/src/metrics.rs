@@ -47,13 +47,13 @@ impl<'a> MathMetrics<'a> {
         LayoutUnit::from_f32(self.Constant(key).unwrap_or(fallback))
     }
 
-    fn RuleThicknessFallback(&self) -> f32 {
+    pub(super) fn RuleThicknessFallback(&self) -> f32 {
         self.font
             .and_then(|f| f.GetFontMetrics().UnderlineThickness())
             .unwrap_or_default()
     }
 
-    fn XHeight(&self) -> f32 {
+    pub(super) fn XHeight(&self) -> f32 {
         self.font.map_or(0., |f| f.GetFontMetrics().XHeight())
     }
 

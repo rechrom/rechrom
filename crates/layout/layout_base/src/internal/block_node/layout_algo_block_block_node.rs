@@ -97,8 +97,6 @@ const _: () = assert!(std::mem::offset_of!(BlockNode, base) == 0);
 unsafe extern "Rust" {
     fn BlockNodeIsCustomLayoutLoadedFromCustom(node: &BlockNode) -> bool;
     fn BlockNodeGetCustomLayoutDefinitionFromCustom(node: &BlockNode) -> *mut CSSLayoutDefinition;
-    fn BlockNodeScriptTypeFromMathML(node: &BlockNode) -> MathScriptType;
-    fn BlockNodeHasIndexFromMathML(node: &BlockNode) -> bool;
 }
 
 #[cfg(debug_assertions)]
@@ -208,13 +206,16 @@ impl BlockNode {
     }
 
     // cpp: layoutng/internal/block_node.h:189,192
-    // Bodies: //src/layoutng_mathml/mathml_node_metadata.cc.
     pub fn ScriptType(&self) -> MathScriptType {
-        unsafe { BlockNodeScriptTypeFromMathML(self) }
+        self.GetDOMNode()
+            .filter(|element| element.IsMathMLElement())
+            .and_then(|element| MathScriptType::FromTag(element.LocalName()))
+            .expect("MathML scripts element")
     }
 
     pub fn HasIndex(&self) -> bool {
-        unsafe { BlockNodeHasIndexFromMathML(self) }
+        self.GetDOMNode()
+            .is_some_and(|element| element.IsMathMLElement() && element.LocalName() == "mroot")
     }
 
     // Blink core/layout/block_node.cc:1241-1250. The detached page box

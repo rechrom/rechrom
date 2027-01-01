@@ -2007,13 +2007,25 @@ pub extern "Rust" fn DispatchLayoutObjectStyleDidChange(
             unsafe { &mut *object.cast::<LayoutBlockFlow>() }
                 .StyleDidChange(difference, old_style, new_style, context)
         }
+        LayoutObjectClass::MathMLBlock => {
+            let block = unsafe { &mut *object.cast::<LayoutBlock>() };
+            block.StyleDidChange(difference, old_style, new_style, context);
+            if unsafe { old_style.as_ref() }
+                .is_some_and(|old| old.MathStyle() != new_style.MathStyle())
+                && block
+                    .ObjectEngines()
+                    .MathML()
+                    .NeedsLayoutOnMathStyleChange(block)
+            {
+                block.SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
+                    &raw const crate::internal::layout_invalidation_reason::kAttributeChanged,
+                );
+            }
+        }
         LayoutObjectClass::Block
         | LayoutObjectClass::GridLanes
-        | LayoutObjectClass::MathMLBlock
-        | LayoutObjectClass::FlexibleBox => {
-            unsafe { &mut *object.cast::<LayoutBlock>() }
-                .StyleDidChange(difference, old_style, new_style, context)
-        }
+        | LayoutObjectClass::FlexibleBox => unsafe { &mut *object.cast::<LayoutBlock>() }
+            .StyleDidChange(difference, old_style, new_style, context),
         LayoutObjectClass::Replaced if unsafe { &*object }.IsVideo() => {
             crate::internal::layout_replaced::layout_video::StyleDidChange(
                 unsafe { &mut *object.cast::<LayoutVideo>() },

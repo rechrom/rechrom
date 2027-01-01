@@ -1187,7 +1187,7 @@ leaves both absent. Layout reports `foundation::UnsupportedLayout` on a
 request for an uninstalled family. Style owns the experimental CSS gate
 for Grid Lanes.
 
-For math rows, spaces, fractions, radicals, text and operators, select
+For math rows, spaces, fractions, radicals, scripts, text and operators, select
 `mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine))`.
 The [MathML package](mathml_layout/src/lib.rs) uses the same registry
 entry as a host engine. Its [token algorithm](mathml_layout/src/token.rs)
@@ -1208,7 +1208,16 @@ The document's `IMathMLLayoutEngine::AddChild` groups the contents of
 `msqrt` in an anonymous row in the bundled engine. The default trait
 method keeps direct insertion for hosts that supply their own engine.
 An `mroot` needs two in-flow children. Otherwise it uses row layout.
-Scripts and padded elements report `UnsupportedLayout` on demand.
+
+The [script algorithm](mathml_layout/src/scripts.rs) pairs subscripts
+and superscripts, including the prescripts of `mmultiscripts`. Invalid
+groups use row layout. The [under/over algorithm](mathml_layout/src/under_over.rs)
+centers limits and supplies horizontal stretch targets. In compact math,
+a core operator with movable limits uses side scripts instead.
+The block asks the document's engine whether a math-style change
+requires layout through `NeedsLayoutOnMathStyleChange`. The default
+answer is false. The bundled engine opts in for under/over elements.
+Padded elements still report `UnsupportedLayout` on demand.
 
 ```rust
 use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};

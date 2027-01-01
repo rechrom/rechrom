@@ -601,3 +601,77 @@ fn math_radicals_keep_the_row_and_reselect_after_degree_changes() {
         assert_eq!(Arc::strong_count(&math), 1);
     });
 }
+
+#[test]
+fn math_multiscripts_share_baselines_and_recover_after_a_missing_slot() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine)),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><math display="block" style="width:max-content;font-size:20px">
+            <mmultiscripts id="box"><mspace id="base" width="12px" height="8px"/>
+            <mspace id="sub" width="4px" height="6px"/><mspace id="sup" width="7px" height="3px"/>
+            <mprescripts/><mspace id="pre" width="9px" height="13px"/><none id="slot"/>
+            </mmultiscripts></math>"#,
+        )
+        .unwrap();
+        let rect = |page: &Page, name| geometry(&page.state, id(&page.state, name))[0].clone();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let base = rect(&page, "base");
+        let pre = rect(&page, "pre");
+        let sub = rect(&page, "sub");
+        let sup = rect(&page, "sup");
+        assert_eq!(pre.x + pre.width, base.x);
+        assert_eq!(sub.x, base.x + base.width);
+        assert_eq!(sup.x, sub.x);
+        assert_eq!(pre.y + pre.height, sub.y + sub.height);
+        assert!(sup.y + sup.height <= sub.y);
+        let width = rect(&page, "box").width;
+        set(&mut page, "slot", "style", "display:none");
+        assert_eq!(rect(&page, "box").width, 32.);
+        assert!(rect(&page, "pre").x > rect(&page, "sup").x);
+        set(&mut page, "slot", "style", "");
+        assert_eq!(rect(&page, "box").width, width);
+        assert_eq!(rect(&page, "pre").x, pre.x);
+    });
+}
+
+#[test]
+fn math_movable_limits_reselect_on_an_inherited_math_style_change() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine)),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><math id="root" display="block" style="width:max-content;font-size:20px">
+            <munderover id="box"><mrow><mo id="op" movablelimits="true">+</mo></mrow>
+            <mspace id="under" width="30px" height="5px"/><mspace id="over" width="10px" height="4px"/>
+            </munderover></math>"#,
+        ).unwrap();
+        let rect = |page: &Page, name| geometry(&page.state, id(&page.state, name))[0].clone();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let width = rect(&page, "root").width;
+        assert_eq!(rect(&page, "box").width, 30.);
+        assert_eq!(rect(&page, "over").x, rect(&page, "under").x + 10.);
+        set(&mut page, "root", "displaystyle", "false");
+        assert!(rect(&page, "root").width > width);
+        assert_eq!(rect(&page, "over").x, rect(&page, "under").x);
+        set(&mut page, "op", "movablelimits", "false");
+        assert_eq!(rect(&page, "root").width, width);
+        set(&mut page, "op", "movablelimits", "TRUE");
+        assert!(rect(&page, "root").width > width);
+        set(&mut page, "root", "displaystyle", "true");
+        assert_eq!(rect(&page, "root").width, width);
+    });
+}
