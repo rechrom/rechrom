@@ -60,7 +60,7 @@ pub use cc_raster::raster_buffer_provider::CompositorRasterProvider;
 pub struct CompositorServices {
     pub compositor: Arc<dyn CompositorExecutor>,
     pub raster: Arc<dyn CompositorExecutor>,
-    pub discardable_memory: Option<memory_allocator::DiscardableMemoryAllocator>,
+    pub discardable_memory: Option<discardable_memory::DiscardableMemoryAllocator>,
     pub raster_provider: Arc<dyn CompositorRasterProvider>,
     /// UI bitmap/surface drawing is an independent capability even when the
     /// embedding supplies the same RasterEngine for both roles.

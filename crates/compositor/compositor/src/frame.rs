@@ -29,7 +29,7 @@ pub mod image_decode {
         pub caps: &'a RasterCapabilities,
         pub scaler: Arc<dyn IImageScaler>,
         pub budget_bytes: usize,
-        pub discardable_memory: Option<memory_allocator::DiscardableMemoryAllocator>,
+        pub discardable_memory: Option<discardable_memory::DiscardableMemoryAllocator>,
         pub failure: Arc<EngineRasterFailure>,
         pub values: Arc<dyn CpuPaintValueServices>,
     }

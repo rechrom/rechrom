@@ -281,6 +281,50 @@ impl PaintImageLease {
         crate::geometry::Size::new(size.width as i32, size.height as i32)
     }
 
+    /// Each producer retains its own allocation domain. A discardable
+    /// block and a regular decode use the same injected pixel allocator.
+    pub fn PixelAllocator(&self, frame: usize) -> std::io::Result<&memory_allocator::MemoryAllocator> {
+        let input = self.image();
+        match &input.content {
+            image_resource::PaintImageContent::Generated(generator) if frame == 0 => {
+                Ok(generator.allocator())
+            }
+            _ => input.BitmapFramePixels(frame)
+                .map(|pixels| pixels.allocator())
+                .ok_or_else(|| std::io::Error::other("missing bitmap frame")),
+        }
+    }
+
+    // cc/paint/paint_image.cc:279-302 and Blink decoding_image_generator.cc:153-206.
+    // Fill the supplied storage. Only this private destination becomes N32.
+    pub fn DecodeInto(
+        &self,
+        size: crate::geometry::Size,
+        frame_index: usize,
+        target: &mut [u8],
+    ) -> std::io::Result<()> {
+        if size.width() <= 0 || size.height() <= 0 || self.GetSupportedDecodeSize(size) != size {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        let input = self.image();
+        let width = size.width() as u32;
+        let height = size.height() as u32;
+        match &input.content {
+            image_resource::PaintImageContent::Generated(generator) if frame_index == 0 => {
+                generator.GetPixelsInto(image_resource::IntrinsicSize { width, height }, target)?;
+            }
+            _ => {
+                let pixels = input.BitmapFramePixels(frame_index)
+                    .filter(|pixels| pixels.len() == target.len())
+                    .ok_or_else(|| std::io::Error::other("invalid bitmap frame"))?;
+                target.copy_from_slice(pixels);
+            }
+        }
+        let premultiplied = input.alpha_type == image_resource::PaintImageAlphaType::Premultiplied;
+        skia::raster_target::convert_rgba8888_to_n32_in_place(width, height, target, premultiplied)
+            .ok_or_else(|| std::io::Error::other("invalid software image bitmap allocation"))
+    }
+
     // cc/paint/paint_image.cc:279-302. Decode into the requested dimensions
     // without modifying the image's natural size or full-size upload.
     pub fn Decode(

@@ -3,6 +3,7 @@ members = [
     "crates/base/containers",
     "crates/base/executor",
     "crates/base/memory_allocator",
+    "crates/base/discardable_memory",
     "crates/base/tracing",
     "crates/browser/event_loop",
     "devtools/backend",

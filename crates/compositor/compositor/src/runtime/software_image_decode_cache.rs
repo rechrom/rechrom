@@ -13,7 +13,8 @@ use crate::cc::raster::tile_task::TileTaskRef;
 use crate::cc::tiles::tile_manager::RasterCompletion;
 use compositor_resource::resource_types::SharedImageFormat;
 use compositor_tile::tile_manager_services::ImageTracingInfo;
-use memory_allocator::{DiscardableMemory, DiscardableMemoryAllocator};
+use discardable_memory::{DiscardableMemory, DiscardableMemoryAllocator};
+use memory_allocator::MemoryAllocator;
 use std::{
     collections::{BTreeMap, HashMap},
     io,
@@ -229,7 +230,7 @@ impl DecodeKey {
 
 enum DecodedPixels {
     Transient(Arc<image_resource::PixelBuffer>),
-    Discardable(DiscardableMemory<image_resource::PixelBuffer>),
+    Discardable(DiscardableMemory),
 }
 
 impl DecodedPixels {
@@ -252,30 +253,35 @@ struct DecodeSlot {
 impl DecodeSlot {
     fn pixels(
         &self,
-        find_candidate: impl FnOnce() -> Option<CachedCandidate>,
-        decode: impl FnOnce(Option<CachedCandidate>) -> io::Result<Arc<image_resource::PixelBuffer>>,
+        decode: impl FnOnce(&Self) -> io::Result<DecodedPixels>,
     ) -> io::Result<Arc<image_resource::PixelBuffer>> {
         // Only sibling tiles for this exact frame/scale wait for the codec.
         let mut slot = self.block.lock().unwrap();
         if let Some(block) = &*slot {
             return Ok(block.data().clone());
         }
-        // cc/tiles/software_image_decode_cache.cc:388-470. Pin a candidate
-        // before allocating the target, which can evict unlocked sources.
-        let candidate = find_candidate();
-        // cc/tiles/software_image_decode_cache_utils.cc:68-96. The producer
-        // owns the actual PixelBuffer allocation in both modes.
-        let block = match &self.memory {
-            Some(memory) => DecodedPixels::Discardable(memory.allocate_locked(self.bytes, || {
-                let frame = decode(candidate)?;
-                let bytes = frame.capacity();
-                Ok::<_, io::Error>((frame, bytes))
-            })?),
-            None => DecodedPixels::Transient(decode(candidate)?),
-        };
+        let block = decode(self)?;
         let frame = block.data().clone();
         *slot = Some(block);
         Ok(frame)
+    }
+
+    // cc/tiles/software_image_decode_cache_utils.cc:68-108. Allocate the
+    // final target before decoding. Only a complete image is published.
+    fn produce(
+        &self,
+        allocator: &MemoryAllocator,
+        write: impl FnOnce(&mut [u8]) -> io::Result<()>,
+    ) -> io::Result<DecodedPixels> {
+        if let Some(memory) = &self.memory {
+            let mut block = memory.allocate_locked_in(self.bytes, allocator)?;
+            write(block.data_mut().expect("new block is exclusive"))?;
+            Ok(DecodedPixels::Discardable(block))
+        } else {
+            let mut target = image_resource::PixelBuffer::try_zeroed_in(self.bytes, allocator)?;
+            write(&mut target)?;
+            Ok(DecodedPixels::Transient(Arc::new(target)))
+        }
     }
 
     // cc/tiles/software_image_decode_cache_utils.cc:496-517. Only the
@@ -458,12 +464,13 @@ impl DecodedImages {
 
 // Source: cc/tiles/software_image_decode_cache_utils.cc:189-263.
 fn GenerateScaledImage(
+    slot: &DecodeSlot,
     scaler: &dyn IImageScaler,
     source: &image_resource::PixelBuffer,
     source_size: Size,
     source_rect: layerize_commit::geometry::Rect,
     target_size: Size,
-) -> io::Result<Arc<image_resource::PixelBuffer>> {
+) -> io::Result<DecodedPixels> {
     if target_size.width() <= 0 || target_size.height() <= 0 {
         return Err(io::Error::other("empty scaled image"));
     }
@@ -472,9 +479,12 @@ fn GenerateScaledImage(
         .and_then(|area| area.checked_mul(4))
         .filter(|&len| len <= isize::MAX as usize)
         .ok_or_else(|| io::Error::other("invalid scaled image dimensions"))?;
-    let mut target = source.derived(vec![0; target_len]);
-    scaler.ScaleImage(source, source_size, source_rect, &mut target, target_size)?;
-    Ok(Arc::new(target))
+    if target_len != slot.bytes {
+        return Err(io::Error::other("scaled image size does not match decode slot"));
+    }
+    slot.produce(source.allocator(), |target| {
+        scaler.ScaleImage(source, source_size, source_rect, target, target_size)
+    })
 }
 
 impl IImageDecodeCache for SoftwareImages {
@@ -601,39 +611,47 @@ impl SoftwareImages {
         });
         // cc/tiles/software_image_decode_cache.cc:388-470. Prefer a live
         // candidate. Only a whole-image draw may decode directly to a mip.
-        let find_candidate = || match plan {
-            SoftwareRasterPlan::Original => None,
-            SoftwareRasterPlan::SubrectAndScale { .. } => DrawRef::FindCachedCandidate(
-                &self.decodes, key.expect("scaled image has a cache key"),
-            ),
-        };
-        let decode = |candidate: Option<CachedCandidate>| {
+        let decode = |slot: &DecodeSlot| {
+            let direct = |size| {
+                if slot.memory.is_none() {
+                    // Owning codecs can lend their existing allocation.
+                    return paint.Decode(size, image.frame_index).map(DecodedPixels::Transient);
+                }
+                slot.produce(paint.PixelAllocator(image.frame_index)?, |target| {
+                    paint.DecodeInto(size, image.frame_index, target)
+                })
+            };
             let SoftwareRasterPlan::SubrectAndScale {
                 source_rect,
                 target_size,
                 ..
             } = plan else {
-                return paint.GetSwSkImage(image.frame_index);
+                return direct(paint.size());
             };
+            // Pin the candidate before allocating a target that could
+            // otherwise evict the source.
+            let candidate = DrawRef::FindCachedCandidate(
+                &self.decodes, key.expect("scaled image has a cache key"),
+            );
             if let Some((size, pixels, _source_draw)) = candidate {
                 let rect =
                     layerize_commit::geometry::Rect::FromXYWH(0, 0, size.width(), size.height());
-                return GenerateScaledImage(&*self.scaler, &pixels, size, rect, target_size);
+                return GenerateScaledImage(slot, &*self.scaler, &pixels, size, rect, target_size);
             }
             if source_rect.size() == paint.size()
                 && paint.GetSupportedDecodeSize(target_size) == target_size
             {
-                match paint.Decode(target_size, image.frame_index) {
+                match direct(target_size) {
                     Err(e) if e.kind() == io::ErrorKind::Unsupported => {}
                     result => return result,
                 }
             }
             let pixels = paint.GetSwSkImage(image.frame_index)?;
-            GenerateScaledImage(&*self.scaler, &pixels, paint.size(), source_rect, target_size)
+            GenerateScaledImage(slot, &*self.scaler, &pixels, paint.size(), source_rect, target_size)
         };
         let pixels = match &draw {
-            Some(draw) => draw.slot.pixels(find_candidate, decode)?,
-            None => decode(None)?,
+            Some(draw) => draw.slot.pixels(decode)?,
+            None => paint.GetSwSkImage(image.frame_index)?,
         };
         let (size, scale_adjustment, src_rect_offset) = match plan {
             SoftwareRasterPlan::Original => {
@@ -671,6 +689,13 @@ mod tests {
         weak
     }
 
+    fn fill(slot: &DecodeSlot, value: u8) -> io::Result<DecodedPixels> {
+        slot.produce(&Default::default(), |pixels| {
+            pixels.fill(value);
+            Ok(())
+        })
+    }
+
     fn test_key() -> DecodeKey {
         DecodeKey {
             stable_id: image_resource::PaintImageId::allocate(),
@@ -694,13 +719,13 @@ mod tests {
         let key = test_key();
         cache.Ref(key, DecodeUse::Task, source).unwrap();
         let slot = cache.Ref(key, DecodeUse::Draw, source).unwrap();
-        let first = slot.pixels(|| None, |_| Ok(Arc::new(vec![0; 4].into()))).unwrap();
+        let first = slot.pixels(|slot| fill(slot, 0)).unwrap();
         let weak = Arc::downgrade(&first);
         drop(first);
         drop(slot);
         cache.Unref(key);
         let slot = cache.Ref(key, DecodeUse::Draw, source).unwrap();
-        slot.pixels(|| None, |_| panic!("overlapping draw decoded twice")).unwrap();
+        slot.pixels(|_| panic!("overlapping draw decoded twice")).unwrap();
         drop(slot);
         cache.Unref(key);
         assert!(weak.upgrade().is_some());
@@ -708,7 +733,7 @@ mod tests {
         assert!(weak.upgrade().is_none());
         assert!(cache.entries.is_empty());
         let slot = cache.Ref(key, DecodeUse::Draw, source).unwrap();
-        let fresh = slot.pixels(|| None, |_| Ok(Arc::new(vec![1; 4].into()))).unwrap();
+        let fresh = slot.pixels(|slot| fill(slot, 1)).unwrap();
         assert_eq!(fresh.as_slice(), &[1; 4]);
         cache.Unref(key);
     }
@@ -732,17 +757,16 @@ mod tests {
         assert!(cache.Ref(other, DecodeUse::Task, source).is_none());
         let draw = cache.entries[&key]
             .slot
-            .pixels(|| None, |_| {
-                Ok(Arc::new(image_resource::PixelBuffer::from(vec![
-                    1, 2, 3, 255,
-                ])))
-            })
+            .pixels(|slot| slot.produce(&Default::default(), |pixels| {
+                pixels.copy_from_slice(&[1, 2, 3, 255]);
+                Ok(())
+            }))
             .unwrap();
         let weak = Arc::downgrade(&draw);
         cache.Unref(key);
         let second = cache.entries[&key]
             .slot
-            .pixels(|| None, |_| panic!("duplicate decode"))
+            .pixels(|_| panic!("duplicate decode"))
             .unwrap();
         assert!(Arc::ptr_eq(&draw, &second));
         drop(second);
@@ -750,7 +774,7 @@ mod tests {
         assert_eq!(cache.budgeted_bytes, 0);
         drop(draw);
         let slot = cache.Ref(key, DecodeUse::Draw, source).unwrap();
-        let draw = slot.pixels(|| None, |_| panic!("decoded the same frame again")).unwrap();
+        let draw = slot.pixels(|_| panic!("decoded the same frame again")).unwrap();
         assert!(Arc::ptr_eq(&draw, &weak.upgrade().unwrap()));
         drop(slot);
         cache.ReduceCacheUsageUntilWithinLimit(0);
@@ -761,7 +785,7 @@ mod tests {
         // an unlocked decode. A draw may still lock and reuse it.
         drop(draw);
         let slot = cache.Ref(key, DecodeUse::Draw, source).unwrap();
-        let draw = slot.pixels(|| None, |_| panic!("reservation discarded idle image")).unwrap();
+        let draw = slot.pixels(|_| panic!("reservation discarded idle image")).unwrap();
         memory.purge_unlocked_memory();
         assert_eq!(draw.as_slice(), &[1, 2, 3, 255]);
         drop(draw);
@@ -773,7 +797,10 @@ mod tests {
         assert!(cache.entries.contains_key(&key));
         cache.Unref(other);
         let slot = cache.Ref(key, DecodeUse::Draw, source).unwrap();
-        let fresh = slot.pixels(|| None, |_| Ok(Arc::new(vec![4, 5, 6, 255].into()))).unwrap();
+        let fresh = slot.pixels(|slot| slot.produce(&Default::default(), |pixels| {
+            pixels.copy_from_slice(&[4, 5, 6, 255]);
+            Ok(())
+        })).unwrap();
         assert_eq!(fresh.as_slice(), &[4, 5, 6, 255]);
         cache.Unref(key);
         drop(slot);
@@ -806,9 +833,7 @@ mod tests {
         for side in [8, 4] {
             let larger = DecodeKey { target_width: side, target_height: side, ..key };
             assert!(cache.Ref(larger, DecodeUse::Task, source).is_some());
-            cache.entries[&larger].slot.pixels(|| None, |_| {
-                Ok(Arc::new(vec![0; larger.locked_bytes()].into()))
-            }).unwrap();
+            cache.entries[&larger].slot.pixels(|slot| fill(slot, 0)).unwrap();
         }
         let cache = Arc::new(Mutex::new(cache));
         let candidate = |key| DrawRef::FindCachedCandidate(&cache, key);
@@ -911,10 +936,45 @@ mod tests {
                 Ok(())
             }
         }
-        let src = image_resource::PixelBuffer::from(vec![0; 32]);
-        let result = GenerateScaledImage(
-            &Scaler(&src), &src, Size::new(4, 2), Rect::FromXYWH(2, 0, 2, 2), Size::new(1, 1),
-        ).unwrap();
+        let owner = MemoryAllocator::new("ImagePixels");
+        let src = image_resource::PixelBuffer::new_in(vec![0; 32], &owner);
+        let slot = DecodeSlot {
+            memory: Some(DiscardableMemoryAllocator::new(4)),
+            bytes: 4,
+            block: Mutex::new(None),
+        };
+        let result = slot.pixels(|slot| GenerateScaledImage(
+            slot, &Scaler(&src), &src, Size::new(4, 2), Rect::FromXYWH(2, 0, 2, 2), Size::new(1, 1),
+        )).unwrap();
         assert_eq!(result.as_slice(), &[1, 2, 3, 255]);
+        assert_eq!(owner.stats().unwrap().live_bytes, 36);
+    }
+
+    #[test]
+    fn producer_writes_final_storage_and_failure_rolls_back() {
+        let memory = DiscardableMemoryAllocator::new(4);
+        let owner = MemoryAllocator::new("ImagePixels");
+        let slot = DecodeSlot {
+            memory: Some(memory.clone()),
+            bytes: 4,
+            block: Mutex::new(None),
+        };
+        let failed = slot.pixels(|slot| slot.produce(&owner, |pixels| {
+            pixels.fill(7);
+            Err(io::ErrorKind::InvalidData.into())
+        }));
+        assert!(failed.is_err());
+        assert_eq!(memory.bytes_allocated(), 0);
+        assert_eq!(owner.stats().unwrap().live_bytes, 0);
+        let mut address = std::ptr::null();
+        let published = slot.pixels(|slot| slot.produce(&owner, |pixels| {
+            address = pixels.as_ptr();
+            assert_eq!(owner.stats().unwrap().live_bytes, 4);
+            assert_eq!(memory.bytes_allocated(), 4);
+            pixels.fill(9);
+            Ok(())
+        })).unwrap();
+        assert_eq!(address, published.as_ptr());
+        assert_eq!(published.as_slice(), &[9; 4]);
     }
 }

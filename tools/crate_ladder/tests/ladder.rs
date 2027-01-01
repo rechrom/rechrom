@@ -46,6 +46,7 @@ const ROOTS: &[(&str, Root)] = &[
     ("gfx", Root::Base),
     ("browser_tracing", Root::Base),
     ("memory_allocator", Root::Base),
+    ("discardable_memory", Root::Base),
     ("executor", Root::Base),
     ("skia", Root::Base),
     ("icu", Root::Base),

@@ -1,7 +1,8 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 #![feature(allocator_api)]
 
-pub use memory_allocator::{CapturedHeap, DiscardableMemoryAllocator, HeapUsage, MemoryAllocator, MemoryStats};
+pub use discardable_memory::DiscardableMemoryAllocator;
+pub use memory_allocator::{CapturedHeap, HeapUsage, MemoryAllocator, MemoryStats};
 pub use style::mutation::InitializeUserAgentStyleSheets;
 
 use font_engine::description::FontFaceCatalog;

@@ -1942,6 +1942,14 @@ allocator unless the host supplies a different one. Pass a raw allocator to
 only once. The iOS and Android factories accept a handle through
 `create_application_with_allocator`.
 
+A host can independently set `Options::discardable_memory` to
+`Some(DiscardableMemoryAllocator::new(limit_bytes))`. Clone the pool handle
+to share its reclamation budget across windows, even when their allocation
+backends differ. With `None`, overlapping draws and tasks still share a
+decode, and the last reference releases it. With a pool, that release unlocks
+the block. A subsequent request can lock it again until the pool reclaims it.
+The image task working-set budget is separate from the pool limit.
+
 Each `BrowserContext::page_environment` creates a new Page node. When
 assembling a module, pass it a named child of the Page allocator. For
 example, a module can construct its backing buffer with
@@ -2034,10 +2042,12 @@ tables. `EncodedImages` owns the retained response buffer shared by the
 image resource, decode job and paint generator until their last reference
 drops. `ImagePixels` adopts decoded RGBA buffers at publication,
 including animation frames and video fallback images. Converted software
-frames and scaled bitmaps inherit the original pixel allocator. The shared pixel
-buffer keeps the owner until its last lease is released. The default backend
-adopts the existing capacity in place. An injected backend moves the bytes
-into its own allocation. Temporary decoder storage, independent canvas and
+frames and scaled bitmaps inherit the original pixel allocator. For a
+discardable block, the pool reserves its budget and allocates the destination
+through this allocator. The Web still-image decoder and scaler can write
+directly into it. For already owned buffers the default backend adopts
+existing capacity in place and an injected backend moves the bytes into
+its own allocation. The buffer keeps its owner until the storage is freed. Temporary decoder storage, independent canvas and
 Skia conversions, CSS value objects and plain URL or script copies can
 still fall outside these branches.
 

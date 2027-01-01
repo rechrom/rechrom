@@ -2,22 +2,15 @@
 //! discardable_memory_allocator.h:35-70. The host shares one allocator across
 //! clients. An unlocked allocation can lose its contents without a callback
 //! into the client. Its original allocator still owns and accounts the bytes.
+#![cfg_attr(test, feature(allocator_api))]
+
+use memory_allocator::{ByteBuffer, MemoryAllocator, MemoryPressure};
 use std::{
-    any::Any,
     collections::BTreeMap,
+    io,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-
-/// Only report an explicit host signal. A large heap alone says nothing
-/// about system pressure or the allocator's reusable free blocks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum MemoryPressure {
-    Normal,
-    Warning,
-    Critical,
-}
 
 // components/discardable_memory/client/client_discardable_shared_memory_manager.h:91-99
 const PURGE_INTERVAL: Duration = Duration::from_secs(60);
@@ -29,18 +22,12 @@ const ENFORCE_DELAY: Duration = Duration::from_secs(1);
 pub struct DiscardableMemoryAllocator(Arc<Mutex<Pool>>);
 
 type Key = (Instant, u64);
-struct Unlocked {
-    bytes: usize,
-    // Only the typed handle which deposited this value holds the key.
-    data: Arc<dyn Any + Send + Sync>,
-}
-
 struct Pool {
     max_bytes: usize,
     limit: usize,
     allocated: usize,
     serial: u64,
-    unlocked: BTreeMap<Key, Unlocked>,
+    unlocked: BTreeMap<Key, Arc<ByteBuffer>>,
     next_purge: Option<Instant>,
     enforce: Option<Instant>,
 }
@@ -49,7 +36,7 @@ impl Pool {
     // components/discardable_memory/service/discardable_shared_memory_manager.cc:558-622.
     // Locked blocks aren't in the queue. Drop payloads after releasing the
     // pool mutex, including on the allocation path before invoking the codec.
-    fn reduce(&mut self, target: usize, expired: Option<Instant>) -> Vec<Unlocked> {
+    fn reduce(&mut self, target: usize, expired: Option<Instant>) -> Vec<Arc<ByteBuffer>> {
         let mut removed = Vec::new();
         while let Some((&(since, _), _)) = self.unlocked.first_key_value() {
             if self.allocated <= target
@@ -58,7 +45,7 @@ impl Pool {
                 break;
             }
             let (_, block) = self.unlocked.pop_first().unwrap();
-            self.allocated -= block.bytes;
+            self.allocated -= block.capacity();
             removed.push(block);
         }
         removed
@@ -121,24 +108,40 @@ impl DiscardableMemoryAllocator {
         })))
     }
 
-    /// Reserve space before calling the producer, then adopt the result and
-    /// its actual capacity without copying. Failure releases the reservation.
+    /// Allocate a locked block in the caller's allocation domain. The
+    /// budget is shared even when different clients use different backends.
     // components/discardable_memory/service/discardable_shared_memory_manager.cc:487-532.
-    pub fn allocate_locked<T: Send + Sync + 'static, E>(
+    pub fn allocate_locked_in(
         &self,
-        requested: usize,
-        produce: impl FnOnce() -> Result<(Arc<T>, usize), E>,
-    ) -> Result<DiscardableMemory<T>, E> {
+        bytes: usize,
+        allocator: &MemoryAllocator,
+    ) -> io::Result<DiscardableMemory> {
+        if bytes == 0 || bytes > isize::MAX as usize {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut pool = self.0.lock().unwrap();
+        let target = pool.limit.saturating_sub(bytes);
+        let removed = pool.reduce(target, None);
+        let Some(total) = pool.allocated.checked_add(bytes) else {
+            drop(pool);
+            return Err(io::ErrorKind::OutOfMemory.into());
+        };
+        pool.allocated = total;
+        pool.schedule(Instant::now());
+        drop(pool);
+        // The block owns the reservation before any backend code runs.
+        // On failure its Drop releases the charge. Never invoke a backend
+        // with the budget mutex held.
         let mut block = DiscardableMemory {
             owner: self.clone(),
-            bytes: 0,
+            bytes,
             data: None,
             key: None,
         };
-        block.resize(requested);
-        let (data, capacity) = produce()?;
-        block.resize(capacity);
-        block.data = Some(data);
+        drop(removed);
+        let storage = ByteBuffer::try_zeroed_in(bytes, allocator)?;
+        debug_assert_eq!(storage.capacity(), bytes);
+        block.data = Some(Arc::new(storage));
         Ok(block)
     }
 
@@ -201,34 +204,22 @@ impl DiscardableMemoryAllocator {
 
 /// Only a locked block lends data. Unlock transfers its reference to the
 /// pool. A failed re-lock leaves an empty handle for the client to replace.
-pub struct DiscardableMemory<T: Send + Sync + 'static> {
+pub struct DiscardableMemory {
     owner: DiscardableMemoryAllocator,
     bytes: usize,
-    data: Option<Arc<T>>,
+    data: Option<Arc<ByteBuffer>>,
     key: Option<Key>,
 }
 
-impl<T: Send + Sync + 'static> DiscardableMemory<T> {
-    fn resize(&mut self, bytes: usize) {
-        if self.bytes == bytes {
-            return;
-        }
-        let mut pool = self.owner.0.lock().unwrap();
-        pool.allocated -= self.bytes;
-        let target = pool.limit.saturating_sub(bytes);
-        let removed = pool.reduce(target, None);
-        pool.allocated = pool
-            .allocated
-            .checked_add(bytes)
-            .expect("discardable allocation overflow");
-        self.bytes = bytes;
-        pool.schedule(Instant::now());
-        drop(pool);
-        drop(removed);
+impl DiscardableMemory {
+    pub fn data(&self) -> &Arc<ByteBuffer> {
+        self.data.as_ref().expect("unlocked discardable memory")
     }
 
-    pub fn data(&self) -> &Arc<T> {
-        self.data.as_ref().expect("unlocked discardable memory")
+    /// Only a locked, exclusively held block can be written. A published
+    /// reader never observes a subsequent producer modifying its bytes.
+    pub fn data_mut(&mut self) -> Option<&mut [u8]> {
+        Arc::get_mut(self.data.as_mut()?).map(|data| &mut data[..])
     }
 
     // components/discardable_memory/client/client_discardable_shared_memory_manager.cc:108-167.
@@ -237,13 +228,7 @@ impl<T: Send + Sync + 'static> DiscardableMemory<T> {
         let mut pool = self.owner.0.lock().unwrap();
         pool.serial += 1;
         let key = (Instant::now(), pool.serial);
-        pool.unlocked.insert(
-            key,
-            Unlocked {
-                bytes: self.bytes,
-                data,
-            },
-        );
+        pool.unlocked.insert(key, data);
         self.key = Some(key);
     }
 
@@ -253,12 +238,12 @@ impl<T: Send + Sync + 'static> DiscardableMemory<T> {
             return false;
         };
         self.key = None;
-        self.data = Some(block.data.downcast().expect("discardable handle type"));
+        self.data = Some(block);
         true
     }
 }
 
-impl<T: Send + Sync + 'static> Drop for DiscardableMemory<T> {
+impl Drop for DiscardableMemory {
     fn drop(&mut self) {
         let mut pool = self.owner.0.lock().unwrap();
         let unlocked = self.key.and_then(|key| pool.unlocked.remove(&key));
@@ -274,8 +259,8 @@ impl<T: Send + Sync + 'static> Drop for DiscardableMemory<T> {
 mod tests {
     use super::*;
 
-    fn block(pool: &DiscardableMemoryAllocator, size: usize) -> DiscardableMemory<Vec<u8>> {
-        pool.allocate_locked(size, || Ok::<_, ()>((Arc::new(vec![1; size]), size)))
+    fn block(pool: &DiscardableMemoryAllocator, size: usize) -> DiscardableMemory {
+        pool.allocate_locked_in(size, &MemoryAllocator::default())
             .unwrap()
     }
 
@@ -290,13 +275,8 @@ mod tests {
         b.unlock();
         assert!(a.lock());
         a.unlock();
-        let d = pool
-            .clone()
-            .allocate_locked(4, || {
-                assert!(weak.upgrade().is_none());
-                Ok::<_, ()>((Arc::new(42u32), 4))
-            })
-            .unwrap();
+        let d = block(&pool, 4);
+        assert!(weak.upgrade().is_none());
         assert!(!b.lock());
         assert!(a.lock());
         assert_eq!(c.data().len(), 4);
@@ -343,17 +323,84 @@ mod tests {
         assert!(c.lock());
     }
 
+    struct Backend {
+        pool: DiscardableMemoryAllocator,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+        fail: bool,
+    }
+
+    // SAFETY: every successful allocation and its matching release use Global.
+    unsafe impl std::alloc::Allocator for Backend {
+        fn allocate(
+            &self,
+            layout: std::alloc::Layout,
+        ) -> Result<std::ptr::NonNull<[u8]>, std::alloc::AllocError> {
+            // A backend can query the budget and must see the reservation.
+            assert_eq!(self.pool.bytes_allocated(), layout.size());
+            self.calls
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if self.fail {
+                return Err(std::alloc::AllocError);
+            }
+            std::alloc::Global.allocate(layout)
+        }
+
+        unsafe fn deallocate(&self, ptr: std::ptr::NonNull<u8>, layout: std::alloc::Layout) {
+            let _ = self.pool.bytes_allocated();
+            self.calls
+                .fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+            unsafe {
+                std::alloc::Global.deallocate(ptr, layout);
+            }
+        }
+    }
+
     #[test]
-    fn failure_and_actual_capacity_balance_reserved_bytes() {
+    fn clients_share_budget_but_supply_independent_storage() {
+        use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
         let pool = DiscardableMemoryAllocator::new(8);
-        assert!(pool.allocate_locked::<u8, _>(4, || Err(())).is_err());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let a = MemoryAllocator::with_backend(
+            "A",
+            Backend {
+                pool: pool.clone(),
+                calls: calls.clone(),
+                fail: false,
+            },
+        );
+        let b = MemoryAllocator::new("B");
+        let mut first = pool.allocate_locked_in(8, &a).unwrap();
+        assert_eq!(calls.load(Relaxed), 1);
+        first.data_mut().unwrap()[7] = 91;
+        first.unlock();
+        assert_eq!(a.stats().unwrap().live_bytes, 8);
+        assert!(first.lock());
+        assert_eq!(first.data()[7], 91);
+        first.unlock();
+        let second = pool.allocate_locked_in(8, &b).unwrap();
+        assert!(!first.lock());
+        assert_eq!(calls.load(Relaxed), 0);
+        assert_eq!(a.stats().unwrap().live_bytes, 0);
+        assert_eq!(b.stats().unwrap().live_bytes, 8);
+        drop((first, second));
         assert_eq!(pool.bytes_allocated(), 0);
-        let mut a = pool
-            .allocate_locked(4, || Ok::<_, ()>((Arc::new([0u8; 8]), 8)))
-            .unwrap();
-        assert_eq!(pool.bytes_allocated(), 8);
-        a.unlock();
-        drop(a);
+        assert_eq!(b.stats().unwrap().live_bytes, 0);
+    }
+
+    #[test]
+    fn backend_failure_releases_reservation() {
+        let pool = DiscardableMemoryAllocator::new(8);
+        let owner = MemoryAllocator::with_backend(
+            "failure",
+            Backend {
+                pool: pool.clone(),
+                calls: Arc::default(),
+                fail: true,
+            },
+        );
+        let result = pool.allocate_locked_in(8, &owner);
+        assert_eq!(result.err().unwrap().kind(), io::ErrorKind::OutOfMemory);
         assert_eq!(pool.bytes_allocated(), 0);
+        assert_eq!(owner.stats().unwrap().live_bytes, 0);
     }
 }

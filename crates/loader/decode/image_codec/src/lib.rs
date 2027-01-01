@@ -22,12 +22,32 @@ pub struct ImageDecodeInput<'a> {
 
 /// Blink deferred_image_decoder.cc:338-355. A known static bitmap can
 /// publish its natural dimensions without materializing a pixel buffer.
+#[derive(Clone, Copy)]
 pub struct StaticImageMetadata {
     pub filename_extension: Option<&'static str>,
     pub size: IntrinsicSize,
     pub orientation: image_resource::ImageOrientation,
     pub alpha_type: image_resource::PaintImageAlphaType,
     pub opaque: bool,
+}
+
+impl StaticImageMetadata {
+    /// A deferred decode must reproduce the admitted still image, including
+    /// alpha and orientation. The target may be a supported smaller size.
+    pub fn ValidateFrame(&self, frame: &DecodedImage, size: IntrinsicSize, len: usize) -> io::Result<()> {
+        use image_resource::{PaintImageAnimationInfo, PaintImageAnimationMetadata};
+        let still = PaintImageAnimationMetadata::Known(PaintImageAnimationInfo::confirmed_static());
+        let bytes = (size.width as usize)
+            .checked_mul(size.height as usize)
+            .and_then(|n| n.checked_mul(4));
+        if (frame.width, frame.height, frame.alpha_type, frame.orientation)
+            != (size.width, size.height, self.alpha_type, self.orientation)
+            || bytes != Some(len) || frame.animation != still || !frame.animation_frames.is_empty()
+        {
+            return Err(io::Error::other("regenerated bitmap changed frame metadata"));
+        }
+        Ok(())
+    }
 }
 
 // cpp: image_decoder/image_decoder.h:19-23
@@ -94,6 +114,29 @@ pub trait ImageDecoder {
         _desired_size: IntrinsicSize,
     ) -> io::Result<DecodedImage> {
         Err(io::ErrorKind::Unsupported.into())
+    }
+
+    /// Blink platform/graphics/decoding_image_generator.cc:153-206.
+    /// Providers with destination support can write straight into the
+    /// caller's storage. Owning codecs keep their existing decode contract.
+    fn DecodeInto(
+        &mut self,
+        input: &ImageDecodeInput<'_>,
+        metadata: &StaticImageMetadata,
+        size: IntrinsicSize,
+        pixels: &mut [u8],
+    ) -> io::Result<()> {
+        let frame = if size == metadata.size {
+            self.Decode(input)?
+        } else {
+            self.DecodeToSize(input, size)?
+        };
+        metadata.ValidateFrame(&frame, size, frame.rgba8.len())?;
+        if pixels.len() != frame.rgba8.len() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        pixels.copy_from_slice(&frame.rgba8);
+        Ok(())
     }
 
     fn Decode(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<DecodedImage>;

@@ -66,7 +66,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 
 | Folder | Packages |
 |---|---|
-| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
+| `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `discardable_memory`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
 | `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
@@ -247,7 +247,10 @@ hooks. Never add process or linear memory to an instance's live bytes.
 The host can inject a pool through `Options::discardable_memory`. Without
 one, the last task or draw releases its decoded pixels. BrowserContext
 shares an injected discardable allocator across sinks through
-CompositorServices. The original named allocator accounts the storage.
+CompositorServices. The independent `discardable_memory` package owns
+budgeting, locking and reclamation. Its caller supplies the named
+`MemoryAllocator` separately for each allocation. Decode and scale into
+that storage. Keep backend selection and accounting in `memory_allocator`.
 The pool may reclaim unlocked storage independently of the image cache's
 entry count and its working-set budget for referenced tasks. Hosts drive
 the pool deadline and supply explicit memory pressure when available.

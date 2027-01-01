@@ -428,6 +428,7 @@ dependencies = [
  "compositor_tree",
  "compositor_values",
  "cssom",
+ "discardable_memory",
  "document",
  "document_engines",
  "document_image",
@@ -915,6 +916,7 @@ dependencies = [
  "compositor_tree",
  "compositor_trees",
  "compositor_values",
+ "discardable_memory",
  "foundation",
  "gfx",
  "image_resource",
@@ -1501,6 +1503,13 @@ dependencies = [
  "render_pass_planning",
  "viz",
  "viz_common",
+]
+
+[[package]]
+name = "discardable_memory"
+version = "0.0.1"
+dependencies = [
+ "memory_allocator",
 ]
 
 [[package]]

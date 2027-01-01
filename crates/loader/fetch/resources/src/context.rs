@@ -373,47 +373,32 @@ impl ResourceFetchContext {
         mime_type: &str,
     ) -> image_resource::PaintImageContent {
         use image_codec::ImageDecodeInput;
-        use image_resource::{
-            PaintImageAnimationInfo, PaintImageAnimationMetadata, PaintImageContent,
-            PaintImageGenerator, PixelBuffer,
-        };
-        let full_size = metadata.size;
-        let alpha = metadata.alpha_type;
-        let orientation = metadata.orientation;
-        let still = PaintImageAnimationMetadata::Known(PaintImageAnimationInfo::confirmed_static());
+        use image_resource::{PaintImageContent, PaintImageGenerator, PixelBuffer};
+        let metadata = *metadata;
         let owner = self.image_pixels.clone();
         let encoded = encoded.clone();
         let mime_type = mime_type.to_owned();
-        let decode = move |size: image_resource::IntrinsicSize| {
-            let input = ImageDecodeInput {
-                bytes: &encoded,
-                mime_type: &mime_type,
-            };
-            let frame = if size == full_size {
-                factory().Decode(&input)?
-            } else {
-                factory().DecodeToSize(&input, size)?
-            };
-            let expected_len = (size.width as usize)
-                .checked_mul(size.height as usize)
-                .and_then(|n| n.checked_mul(4));
-            if (
-                frame.width,
-                frame.height,
-                frame.alpha_type,
-                frame.orientation,
-            ) != (size.width, size.height, alpha, orientation)
-                || Some(frame.rgba8.len()) != expected_len
-                || frame.animation != still
-                || !frame.animation_frames.is_empty()
-            {
-                return Err(io::Error::other(
-                    "regenerated bitmap changed frame metadata",
-                ));
+        let decode = {
+            let factory = factory.clone();
+            let owner = owner.clone();
+            let encoded = encoded.clone();
+            let mime_type = mime_type.clone();
+            move |size: image_resource::IntrinsicSize| {
+                let input = ImageDecodeInput { bytes: &encoded, mime_type: &mime_type };
+                let frame = if size == metadata.size {
+                    factory().Decode(&input)?
+                } else {
+                    factory().DecodeToSize(&input, size)?
+                };
+                metadata.ValidateFrame(&frame, size, frame.rgba8.len())?;
+                Ok(Arc::new(PixelBuffer::new_in(frame.rgba8, &owner)))
             }
-            Ok(Arc::new(PixelBuffer::new_in(frame.rgba8, &owner)))
         };
-        let generator = PaintImageGenerator::new(metadata.opaque, full_size, sizes, decode);
+        let generator = PaintImageGenerator::new(metadata.opaque, metadata.size, sizes, decode)
+            .with_destination(owner, move |size, target| {
+                let input = ImageDecodeInput { bytes: &encoded, mime_type: &mime_type };
+                factory().DecodeInto(&input, &metadata, size, target)
+            });
         PaintImageContent::Generated(Arc::new(generator))
     }
 
