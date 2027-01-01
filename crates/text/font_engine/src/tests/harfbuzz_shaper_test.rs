@@ -319,3 +319,113 @@ fn SingleClusterFeatureKeepsItsExclusiveEnd() {
     assert_eq!(run.glyphs[2].cluster, 2);
     assert_eq!(run.glyphs[2].id, u32::from(kRobotoFiGlyph));
 }
+
+// platform/fonts/shaping/harfbuzz_shaper_test.cc:585-619 (RangeShapeSmallCaps).
+#[test]
+fn RangeShapeSmallCaps() {
+    use crate::fonts::font_description::FontVariantCaps;
+    let _heap = LayoutHeapScope::new();
+    let mut description = FontDescription::default();
+    description.SetVariantCaps(FontVariantCaps::kSmallCaps);
+    description.SetComputedSize(kFontSize);
+    let face = Roboto();
+    let font = FontWithDescription(description, &[face]);
+    for (text, start, end) in [
+        ("a aa", 2, 3),
+        ("aa a", 3, 4),
+        ("a aa", 1, 2),
+        ("a aa", 0, 4),
+    ] {
+        let shaper = HarfBuzzShaper::new(Text(text));
+        let result =
+            unsafe { &*shaper.ShapeRangeWithSegmentation(&font, TextDirection::kLtr, start, end) };
+        assert_eq!(result.NumCharacters(), end - start);
+        let glyphs = Glyphs(result);
+        assert_eq!(glyphs.len(), (end - start) as usize);
+        for (offset, glyph) in glyphs.iter().enumerate() {
+            let index = start + offset as u32;
+            assert_eq!(glyph.character_index, index);
+            let ch = text.as_bytes()[index as usize];
+            let data = unsafe { &*glyph.font };
+            let expected = if ch == b' ' { kFontSize } else { 11.0 };
+            assert_eq!(data.PlatformData().size(), expected);
+            assert_eq!(
+                data.PlatformData()
+                    .RawFont()
+                    .GlyphForCharacter(ch.to_ascii_uppercase() as u32),
+                Some(glyph.glyph as u32)
+            );
+        }
+    }
+}
+
+#[test]
+fn SmallCapsKeepSourceClustersAndRespectSynthesis() {
+    use crate::fonts::font_description::{FontSynthesisSmallCaps, FontVariantCaps};
+    let _heap = LayoutHeapScope::new();
+    let mut description = FontDescription::default();
+    description.SetComputedSize(kFontSize);
+    description.SetVariantCaps(FontVariantCaps::kSmallCaps);
+    let face = Roboto();
+    let font = FontWithDescription(description.clone(), &[face]);
+    let result = Shape(&font, "aBßd", TextDirection::kLtr);
+    let glyphs = Glyphs(result);
+    assert_eq!(result.NumCharacters(), 4);
+    assert_eq!(
+        glyphs.iter().map(|g| g.character_index).collect::<Vec<_>>(),
+        [0, 1, 2, 2, 3]
+    );
+    assert_eq!(glyphs[1].font, face);
+    assert_ne!(glyphs[0].font, face);
+    assert_eq!(glyphs[0].font, glyphs[2].font);
+    let normal = FontWith(&[face]);
+    let expected = Glyphs(Shape(&normal, "ABSSD", TextDirection::kLtr));
+    for (actual, expected) in glyphs.iter().zip(expected) {
+        assert_eq!(actual.glyph, expected.glyph);
+    }
+
+    description.SetFontSynthesisSmallCaps(FontSynthesisSmallCaps::kNoneFontSynthesisSmallCaps);
+    let disabled = FontWithDescription(description, &[face]);
+    assert_eq!(
+        Glyphs(Shape(&disabled, "aB", TextDirection::kLtr)),
+        Glyphs(Shape(&normal, "aB", TextDirection::kLtr))
+    );
+}
+
+#[test]
+fn NativeSmallCapsFeaturesAreScopedAndCanBeOverridden() {
+    use crate::description::{FontFeature, FontSettings, FontVariantCaps};
+    use std::sync::Arc;
+    let _heap = LayoutHeapScope::new();
+    // Reuse Roboto's Latin fi substitution as a detectable smcp lookup.
+    // Keep the coverage and script associations of the existing feature.
+    let mut bytes = kRoboto.to_vec();
+    let gsub = read_fonts::FontRef::new(&bytes)
+        .unwrap()
+        .table_data(harfrust::Tag::new(b"GSUB"))
+        .unwrap();
+    let start = gsub.as_bytes().as_ptr() as usize - bytes.as_ptr() as usize;
+    let limit = start + gsub.as_bytes().len();
+    for index in start..limit - 3 {
+        if &bytes[index..index + 4] == b"liga" {
+            bytes[index..index + 4].copy_from_slice(b"smcp");
+        }
+    }
+    let face = CreateFace(&bytes);
+    let mut description = FontDescription::default();
+    description.SetComputedSize(kFontSize);
+    for variant in [FontVariantCaps::kSmallCaps, FontVariantCaps::kPetiteCaps] {
+        description.SetVariantCaps(variant);
+        let font = FontWithDescription(description.clone(), &[face]);
+        let result = Glyphs(Shape(&font, "fi", TextDirection::kLtr));
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].glyph, kRobotoFiGlyph);
+        assert_eq!(result[0].font, face);
+    }
+    let mut settings = FontSettings::default();
+    settings.Append(FontFeature::new(u32::from_be_bytes(*b"smcp"), 0));
+    description.SetFeatureSettings(Some(Arc::new(settings)));
+    let font = FontWithDescription(description, &[face]);
+    assert_eq!(Shape(&font, "fi", TextDirection::kLtr).NumGlyphs(), 2);
+    assert_eq!(Shape(&FontWith(&[face]), "fi", TextDirection::kLtr).NumGlyphs(), 2);
+}
