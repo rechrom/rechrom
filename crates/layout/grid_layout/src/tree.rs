@@ -5,7 +5,9 @@ use foundation::{
     Visitor, WritingMode,
 };
 use crate::items::{GridItemData, GridItems};
-use crate::tracks::{GridLayoutTrackCollection, GridSizingTrackCollection};
+use crate::tracks::{GridLayoutTrackCollection, GridSizingTrackCollection, GridTrackBaselines};
+use grid_tracks::lanes::GridLanesSubgrid;
+use layout_style::style::grid_area::GridSpan;
 use layout_base::internal::{
     block_node::BlockNode,
     layout_box::LayoutBox,
@@ -13,81 +15,113 @@ use layout_base::internal::{
 use layout_style::style::grid_enums::GridTrackSizingDirection::{self, *};
 use std::ops::Deref;
 
-// cpp: layoutng_grid/grid_sizing_tree.h:23-81
-#[derive(Clone, Copy)]
-pub struct SubgriddedItemData {
-    item_data_in_parent_: *const GridItemData,
-    parent_layout_data_: *const GridLayoutData,
-    parent_writing_mode_: WritingMode,
+// Blink core/layout/grid/grid_sizing_tree.h:23-81. During a layout pass
+// the sizing tree owns ordinary Grid items. A Grid Lanes constraint already
+// retains the item and the finalized parent axis, including its baselines.
+#[derive(Clone, Copy, Default)]
+pub enum SubgriddedItemData {
+    #[default]
+    Absent,
+    Grid {
+        item: *const GridItemData,
+        layout: *const GridLayoutData,
+        mode: WritingMode,
+    },
+    Lanes(*const GridLanesSubgrid),
 }
-impl Default for SubgriddedItemData {
-    fn default() -> Self {
-        kNoSubgriddedItemData
-    }
-}
+
 impl SubgriddedItemData {
-    // cpp: layoutng_grid/grid_sizing_tree.h:29-34
     pub fn new(item: &GridItemData, layout: *const GridLayoutData, mode: WritingMode) -> Self {
-        Self {
-            item_data_in_parent_: item,
-            parent_layout_data_: layout,
-            parent_writing_mode_: mode,
-        }
+        Self::Grid { item, layout, mode }
     }
-    // cpp: layoutng_grid/grid_sizing_tree.h:36-46
+
     pub fn IsPresent(&self) -> bool {
-        !self.item_data_in_parent_.is_null()
+        !matches!(self, Self::Absent)
     }
+
     pub fn IsSubgrid(&self) -> bool {
         self.IsPresent() && self.deref().IsSubgrid()
     }
-    // cpp: layoutng_grid/grid_sizing_tree.h:48-58
+
+    // Resolve the requested axis once for both writing modes.
+    fn Tracks(
+        &self,
+        direction: GridTrackSizingDirection,
+        mode: Option<WritingMode>,
+    ) -> &GridLayoutTrackCollection {
+        let columns = |parent_mode| {
+            let parallel = mode.is_none_or(|mode| IsParallelWritingMode(mode, parent_mode));
+            parallel == (direction == kForColumns)
+        };
+        match *self {
+            Self::Grid { layout, mode, .. } => {
+                let parent = unsafe { &*layout };
+                let tracks = if columns(mode) {
+                    parent.Columns()
+                } else {
+                    parent.Rows()
+                };
+                unsafe { &*tracks }
+            }
+            Self::Lanes(parent) => {
+                let parent = unsafe { &*parent };
+                debug_assert_eq!(
+                    columns(parent.Style().GetWritingMode()),
+                    parent.tracks.Direction() == kForColumns
+                );
+                &parent.tracks
+            }
+            Self::Absent => unreachable!("a parent is required for inherited tracks"),
+        }
+    }
+
     pub fn Columns(&self, mode: Option<WritingMode>) -> &GridLayoutTrackCollection {
-        debug_assert!(!self.parent_layout_data_.is_null());
-        let parent = unsafe { &*self.parent_layout_data_ };
-        unsafe {
-            &*if mode.map_or(true, |mode| {
-                IsParallelWritingMode(mode, self.parent_writing_mode_)
-            }) {
-                parent.Columns()
-            } else {
-                parent.Rows()
-            }
-        }
+        self.Tracks(kForColumns, mode)
     }
-    // cpp: layoutng_grid/grid_sizing_tree.h:60-70
+
     pub fn Rows(&self, mode: Option<WritingMode>) -> &GridLayoutTrackCollection {
-        debug_assert!(!self.parent_layout_data_.is_null());
-        let parent = unsafe { &*self.parent_layout_data_ };
-        unsafe {
-            &*if mode.map_or(true, |mode| {
-                IsParallelWritingMode(mode, self.parent_writing_mode_)
-            }) {
-                parent.Rows()
-            } else {
-                parent.Columns()
+        self.Tracks(kForRows, mode)
+    }
+
+    pub fn ParentBaselines(
+        &self,
+        direction: GridTrackSizingDirection,
+    ) -> Option<&GridTrackBaselines> {
+        match *self {
+            Self::Absent => None,
+            Self::Grid { layout, .. } => unsafe { &*layout }.GetBaselines(direction),
+            Self::Lanes(parent) => {
+                let tracks = unsafe { &(*parent).tracks };
+                if direction == tracks.Direction() {
+                    tracks.Baselines()
+                } else {
+                    None
+                }
             }
         }
     }
-    // cpp: layoutng_grid/grid_sizing_tree.h:72-72
-    pub fn ParentLayoutData(&self) -> *const GridLayoutData {
-        self.parent_layout_data_
+
+    // Blink grid_lanes_layout_algorithm.cc:1284-1317,2836-2881.
+    pub fn InitialBaselineSpan(&self) -> Option<GridSpan> {
+        let Self::Lanes(parent) = *self else {
+            return None;
+        };
+        let tracks = unsafe { &(*parent).tracks };
+        self.is_auto_placed
+            .then(|| tracks.InitialSubgridSpan(self.Span(tracks.Direction()).SpanSize()))
     }
 }
+
 impl Deref for SubgriddedItemData {
     type Target = GridItemData;
-    // cpp: layoutng_grid/grid_sizing_tree.h:38-43
     fn deref(&self) -> &Self::Target {
-        debug_assert!(self.IsPresent());
-        unsafe { &*self.item_data_in_parent_ }
+        match *self {
+            Self::Grid { item, .. } => unsafe { &*item },
+            Self::Lanes(parent) => unsafe { &(*parent).item },
+            Self::Absent => unreachable!("missing subgridded item"),
+        }
     }
 }
-// cpp: layoutng_grid/grid_sizing_tree.h:81-81
-pub const kNoSubgriddedItemData: SubgriddedItemData = SubgriddedItemData {
-    item_data_in_parent_: std::ptr::null(),
-    parent_layout_data_: std::ptr::null(),
-    parent_writing_mode_: WritingMode::kHorizontalTb,
-};
 
 // cpp: layoutng_grid/grid_sizing_tree.h:90-110
 pub struct GridTreeNode {

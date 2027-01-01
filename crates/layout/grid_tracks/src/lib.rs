@@ -14,6 +14,7 @@ pub mod positioned;
 mod names;
 mod ranges;
 mod sets;
+mod subgrid;
 pub mod track_sizing;
 pub mod track_style;
 pub mod tracks;

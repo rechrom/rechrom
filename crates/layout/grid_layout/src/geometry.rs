@@ -223,9 +223,9 @@ impl GridLayoutData {
     pub fn SetBaselines(
         &mut self,
         direction: GridTrackSizingDirection,
-        baselines: *mut GridTrackBaselines,
+        baselines: GridTrackBaselines,
     ) {
-        *self.baselines_slot(direction) = Member::from_ptr(baselines);
+        *self.baselines_slot(direction) = Member::from_ptr(MakeGarbageCollected(baselines));
     }
 
     // cpp: layoutng/internal/grid_layout_data.h:196-201

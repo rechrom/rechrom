@@ -6,22 +6,14 @@ use layout_base::internal::{
 use layout_style::style::{computed_style::ComputedStyle, grid_area::GridSpan};
 
 // Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:2836-2875,
-// grid/grid_layout_utils.cc:776-795,856-886. Convert the resolved parent
-// axis to Grid's normal subgrid input. Grid owns the standalone axis and
-// recurses into its descendants through the existing sizing tree.
+// grid/grid_layout_utils.cc:1077-1140. The constraint retains the resolved
+// axis. Grid owns the standalone axis and its descendants' sizing tree.
 pub(super) fn ParentItem(space: &ConstraintSpace) -> SubgriddedItemData {
     let constraint = space.AlgorithmConstraint::<grid_tracks::lanes::GridLanesSubgrid>();
     let Some(parent) = (unsafe { constraint.as_ref() }) else {
         return SubgriddedItemData::default();
     };
-    let mut layout = crate::geometry::GridLayoutData::default();
-    layout.SetTrackCollection(parent.tracks.collection.Get());
-    layout.SetBaselines(parent.tracks.Direction(), parent.tracks.baselines.Get());
-    SubgriddedItemData::new(
-        &parent.item,
-        foundation::MakeGarbageCollected(layout),
-        parent.Style().GetWritingMode(),
-    )
+    SubgriddedItemData::Lanes(parent)
 }
 
 // Blink grid_sizing_tree_builder_impl.h:45-108 and

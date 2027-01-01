@@ -12,7 +12,6 @@ use crate::{
 };
 use foundation::{kIndefiniteSize, LayoutUnit, To};
 use grid_tracks::{
-    baselines::ComputeBaselineOffset,
     contributions::HasBlockSizeDependentGridItem,
     items::{AlignmentOffset, GridItemData, GridItems},
     lanes::LaneTracks,
@@ -423,7 +422,7 @@ fn PlaceItems(
                 grid_size,
                 before,
                 after,
-                ComputeBaselineOffset(item, tracks.Baselines(), &fragment, axis, size),
+                item.ComputeBaselineOffset(tracks.Baselines(), &fragment, axis, size),
                 item.Alignment(axis),
                 item.IsOverflowSafe(axis),
             );

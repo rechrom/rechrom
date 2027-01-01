@@ -1,30 +1,95 @@
 use crate::contributions::GetLogicalBaseline;
 use crate::items::GridItemData;
-use crate::tracks::{GridLayoutTrackCollection, GridTrackBaselines};
+use crate::tracks::GridLayoutTrackCollection;
 use font_engine::description::FontBaseline;
-use foundation::LayoutUnit;
+use foundation::{LayoutUnit, Vector, Visitor};
 use layout_base::internal::baseline_utils::BaselineGroup;
 use layout_base::logical_box_fragment::LogicalBoxFragment;
 use layout_geometry::geometry::box_strut::BoxStrut;
 use layout_style::style::grid_area::GridArea;
 use layout_style::style::grid_enums::GridTrackSizingDirection::{self, kForColumns, kForRows};
 
-// Blink core/layout/grid/grid_layout_utils.cc:102-181. A spanning item
-// shares the first set of its span for the major group and the last set
-// for the minor group. Sizing and final placement use different tables.
+// Blink core/layout/grid/grid_track_collection.h:87-108. Both groups
+// have the same set domain and are always reset or projected together.
+#[derive(Clone, Copy, PartialEq)]
+struct SetBaselines {
+    major: LayoutUnit,
+    minor: LayoutUnit,
+}
+
+impl Default for SetBaselines {
+    fn default() -> Self {
+        Self {
+            major: LayoutUnit::Min(),
+            minor: LayoutUnit::Min(),
+        }
+    }
+}
+
+#[derive(Clone, Default, PartialEq)]
+pub struct GridTrackBaselines {
+    sets: Vector<SetBaselines>,
+}
+
+impl foundation::Traceable for GridTrackBaselines {
+    fn Trace(&self, _visitor: &mut Visitor<'_>) {}
+}
+
 impl GridTrackBaselines {
+    pub fn Reset(&mut self, set_count: u32) {
+        self.sets.clear();
+        self.sets
+            .resize(set_count as usize, SetBaselines::default());
+    }
+
+    pub fn IsEmpty(&self) -> bool {
+        self.sets.is_empty()
+    }
+
+    // Blink grid_track_collection.cc:863-927. Read in child order. Exchanging
+    // the groups first lets both adjustments stay in the child's coordinates.
+    pub(crate) fn Project(
+        &self,
+        indices: impl ExactSizeIterator<Item = usize>,
+        opposite: bool,
+        start: LayoutUnit,
+        end: LayoutUnit,
+        half_delta: LayoutUnit,
+    ) -> Self {
+        let count = indices.len();
+        let sets = indices
+            .enumerate()
+            .map(|(i, index)| {
+                let SetBaselines {
+                    mut major,
+                    mut minor,
+                } = self.sets[index];
+                if opposite {
+                    std::mem::swap(&mut major, &mut minor);
+                }
+                // Blink subtracts even from a missing baseline. Keep LayoutUnit's
+                // saturating arithmetic for reversed spans and negative margins.
+                major -= if i == 0 { start } else { half_delta };
+                minor -= if i + 1 == count { end } else { half_delta };
+                SetBaselines { major, minor }
+            })
+            .collect();
+        Self { sets }
+    }
+
+    // Blink grid_layout_utils.cc:102-143. A spanning item shares the first
+    // set for the major group and the last set for the minor group.
     pub fn GetTrackBaseline(
         &self,
         item: &GridItemData,
         direction: GridTrackSizingDirection,
     ) -> LayoutUnit {
-        let indices = item.SetIndices(direction);
-        let value = if item.BaselineGroup(direction) == BaselineGroup::kMajor {
-            self.major.get(indices.begin as usize)
-        } else {
-            self.minor.get(indices.end.wrapping_sub(1) as usize)
-        };
-        value.copied().unwrap_or_else(LayoutUnit::Min)
+        let (index, group) = item.BaselineSet(direction);
+        let entry = self.sets.get(index).copied().unwrap_or_default();
+        match group {
+            BaselineGroup::kMajor => entry.major,
+            BaselineGroup::kMinor => entry.minor,
+        }
     }
 
     pub fn SetTrackBaseline(
@@ -33,15 +98,15 @@ impl GridTrackBaselines {
         direction: GridTrackSizingDirection,
         candidate: LayoutUnit,
     ) {
-        let indices = item.SetIndices(direction);
-        let value = if item.BaselineGroup(direction) == BaselineGroup::kMajor {
-            &mut self.major[indices.begin as usize]
-        } else {
-            &mut self.minor[(indices.end - 1) as usize]
+        let (index, group) = item.BaselineSet(direction);
+        let value = match group {
+            BaselineGroup::kMajor => &mut self.sets[index].major,
+            BaselineGroup::kMinor => &mut self.sets[index].minor,
         };
         *value = (*value).max(candidate);
     }
 
+    // Blink grid_layout_utils.cc:164-181.
     pub fn StoreItemBaseline(
         &mut self,
         item: &mut GridItemData,
@@ -60,6 +125,16 @@ impl GridTrackBaselines {
 }
 
 impl GridItemData {
+    fn BaselineSet(&self, direction: GridTrackSizingDirection) -> (usize, BaselineGroup) {
+        let indices = self.SetIndices(direction);
+        let group = self.BaselineGroup(direction);
+        let index = match group {
+            BaselineGroup::kMajor => indices.begin,
+            BaselineGroup::kMinor => indices.end.wrapping_sub(1),
+        };
+        (index as usize, group)
+    }
+
     pub fn BaselineMargin(
         &self,
         direction: GridTrackSizingDirection,
@@ -87,40 +162,39 @@ impl GridItemData {
         };
         extra + self.BaselineMargin(direction, margins)
     }
-}
-
-// Blink core/layout/grid/grid_layout_utils.cc:210-237. Read the baseline
-// in the item's baseline writing direction, the extent in its parent's.
-pub fn ComputeBaselineOffset(
-    item: &GridItemData,
-    baselines: Option<&GridTrackBaselines>,
-    fragment: &LogicalBoxFragment,
-    direction: GridTrackSizingDirection,
-    available: LayoutUnit,
-) -> LayoutUnit {
-    if !item.IsBaselineAligned(direction) {
-        return LayoutUnit::default();
-    }
-    let logical = LogicalBoxFragment::new(
-        item.BaselineWritingDirection(direction),
-        fragment.GetPhysicalBoxFragment(),
-    );
-    let track = baselines.map_or_else(LayoutUnit::Min, |b| b.GetTrackBaseline(item, direction));
-    let delta = track
-        - GetLogicalBaseline(
-            &logical,
-            item.parent_grid_font_baseline,
-            item.IsLastBaselineSpecified(direction),
+    // Blink core/layout/grid/grid_layout_utils.cc:210-237. Read the baseline
+    // in the item's baseline writing direction, the extent in its parent's.
+    pub fn ComputeBaselineOffset(
+        &self,
+        baselines: Option<&GridTrackBaselines>,
+        fragment: &LogicalBoxFragment,
+        direction: GridTrackSizingDirection,
+        available: LayoutUnit,
+    ) -> LayoutUnit {
+        if !self.IsBaselineAligned(direction) {
+            return LayoutUnit::default();
+        }
+        let logical = LogicalBoxFragment::new(
+            self.BaselineWritingDirection(direction),
+            fragment.GetPhysicalBoxFragment(),
         );
-    if item.BaselineGroup(direction) == BaselineGroup::kMajor {
-        return delta;
+        let track = baselines.map_or_else(LayoutUnit::Min, |b| b.GetTrackBaseline(self, direction));
+        let delta = track
+            - GetLogicalBaseline(
+                &logical,
+                self.parent_grid_font_baseline,
+                self.IsLastBaselineSpecified(direction),
+            );
+        if self.BaselineGroup(direction) == BaselineGroup::kMajor {
+            return delta;
+        }
+        let size = if direction == kForColumns {
+            fragment.InlineSize()
+        } else {
+            fragment.BlockSize()
+        };
+        available - delta - size
     }
-    let size = if direction == kForColumns {
-        fragment.InlineSize()
-    } else {
-        fragment.BlockSize()
-    };
-    available - delta - size
 }
 
 // cpp: layoutng_grid/grid_baseline_accumulator.h:158-170
@@ -229,7 +303,7 @@ impl GridBaselineAccumulator {
     ) {
         for i in 0..rows.GetSetCount() {
             let set_offset = rows.GetSetOffset(i);
-            let major_baseline = baselines.major[i as usize];
+            let major_baseline = baselines.sets[i as usize].major;
             if major_baseline != LayoutUnit::Min() {
                 let baseline_offset = set_offset + major_baseline;
                 if self.first_major_baseline_.is_none() {
@@ -243,7 +317,7 @@ impl GridBaselineAccumulator {
                     baseline: baseline_offset,
                 });
             }
-            let minor_baseline = baselines.minor[i as usize];
+            let minor_baseline = baselines.sets[i as usize].minor;
             if minor_baseline != LayoutUnit::Min() {
                 let baseline_offset =
                     set_offset + rows.CalculateSetSpanSizeRange(i, i + 1) - minor_baseline;

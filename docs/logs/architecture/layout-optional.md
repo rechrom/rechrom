@@ -610,7 +610,8 @@ axis. The host selects the two engines independently through `LayoutOptions`.
 |---|---|---|
 | Split ranges | `ranges.rs`, `track_style.rs` | Borrow the explicit and implicit track lists. Include named areas, repeaters and covered spans. Finalization consumes the builder and returns the ranges. |
 | Size sets | `sets.rs`, `track_sizing.rs` | Store the sets in track order. Distribute each item's contribution through indices into this collection. |
-| Read geometry | `tracks.rs` | Map lines to ranges, read offsets and project the selected span and baselines into a subgrid. |
+| Read geometry | `tracks.rs` | Map lines to ranges and read the final offsets. |
+| Inherit an axis | `subgrid.rs`, `baselines.rs` | Read the selected sets in child order. Project geometry and the two baseline groups for each set. |
 
 In Blink's `core/layout/grid/grid_track_collection.cc:74-399` the starts
 and ends of spans are sorted separately. Ordinary Grid lends both fields
@@ -625,6 +626,21 @@ distribution keeps its own span order. Weighted distribution and track
 maximization stop after the first pass. Flexible sizing reads the entire
 collection or the item's span as a slice (`1124-1251`).
 
+`SubgridAxis` borrows the parent's collection and converts inclusive
+range endpoints to a half-open interval of sets. The first offset marks
+the start of the child. Each later boundary carries the preceding set's
+track count. Reversing a set takes its offset from the parent's start
+boundary and its count from the end boundary. The same walk records
+which sets still have indefinite sizes
+(`grid_track_collection.cc:626-861`).
+
+Each set has one pair of baselines. On a reversed axis the child
+exchanges the two values before subtracting its own edge adjustments
+and half the gutter difference. Blink exchanges the adjustments first
+and the values last (`grid_track_collection.cc:863-927`). Both the
+reader and the writer select the first set of the span for the major
+group and the last set for the minor group (`grid_layout_utils.cc:102-143`).
+
 #### Sharing track baselines with a Grid child
 
 At the pin, `grid_lanes_layout_algorithm.cc:1265-1276,1567-1596,1662-1701`
@@ -637,8 +653,10 @@ fallback. The contribution to a shared baseline includes the margin at
 the alignment edge (`grid_layout_utils.cc:144-181`).
 
 The finalized track collection and baseline table travel together in
-the whole-container constraint space. Grid maps the inherited table to
-the child's span, accounting for direction, gutters and outer edges. A
+the whole-container constraint space. Grid borrows this single axis
+directly. An ordinary Grid parent supplies both axes through its sizing
+tree. Both paths map the inherited table to the child's span, accounting
+for direction, gutters and outer edges (`grid_layout_utils.cc:1077-1140`). A
 change in a peer's baseline invalidates the child's cached constraint
 even if the track offsets and sizes stay the same.
 
@@ -659,6 +677,25 @@ the issue for first and last baselines with either Grid or Grid Lanes
 as the parent. Matching the directions again restores both descendants
 without replacing the document. The comparison records this behavior
 separately from the check for equal rendering.
+
+Eight additional pages reverse the child, then keep it reversed while
+a peer switches to the other baseline group. In every case both
+descendants return to the viewport. Removing the peer's contribution
+moves them out again. Each page has two out-of-view frames, one after
+reversing the child and one after removing the contribution.
+
+For example, a 60px column with last-baseline alignment has a parent
+minor baseline of 27px and no major baseline. The reversed child
+inherits 27px in its major group. Its first item still reads the minor
+group. A trace of the Rust implementation shows `LayoutUnit::Min()`
+for that group and zero for the item's own baseline. In units of 1/64px,
+subtracting the difference from 3,840 saturates at 2,147,483,647.
+Subtracting the item's width of 896 leaves 2,147,482,751
+(`grid_layout_utils.cc:210-237`). Both browsers report an x coordinate
+of −33,554,372px. Giving the peer first-baseline alignment supplies the
+missing zero baseline and moves the item to x = 0. The trace describes
+the Rust calculation. The Chromium comparison observes rectangles and
+pixels.
 
 #### Continuing Grid Lanes across columns and pages
 
@@ -756,6 +793,7 @@ values supplied by the host.
 | Grid Lanes with subgrids and controls | 73 | 533 / 535 | 110 / 111 |
 | Grid Lanes with subgrids and controls in multi-column containers | 37 | 779 / 779 | 51 / 51 |
 | Grid and Grid Lanes with subgrid baselines and controls | 73 | 496 / 496 | 96 / 96 |
+| Subgrid peer alignment and asymmetric track spans in Grid and Grid Lanes | 16 | 480 / 480 | 96 / 96 |
 | Grid Lanes as a child of Grid and controls | 40 | 216 / 216 | 54 / 54 |
 | Ordinary Grid | 32 | 408 / 408 | 65 / 65 |
 | Ordinary Grid with changing widths and overlapping track spans | 12 | 432 / 432 | 72 / 72 |
@@ -944,6 +982,22 @@ Adding Grid Lanes to the minimal client cost 589,440 bytes in this
 build, compared with 597,984 previously. The default client grew by
 20,512 bytes overall. This comparison does not isolate the contribution
 of the upstream changes.
+
+After the subgrid projection change, the two baseline groups share one
+vector. On Linux x86-64, the baseline table itself decreased from 48 to
+24 bytes, excluding heap storage. The item and collection stayed at 120
+and 32 bytes. All five clients still exported 13 Layout methods. The
+minimal client with Grid Lanes still omitted the ordinary Grid factory
+and algorithm. The build also includes the upstream change to reuse
+resolved fonts during animation.
+
+| Linux client, stripped bytes | `3fdc7dfa9` | Child-order projection | Change |
+|---|---:|---:|---:|
+| External registry | 9,976,616 | 9,976,824 | +208 |
+| Block, Inline and painting | 14,731,448 | 14,731,608 | +160 |
+| Block, Inline, painting and Grid Lanes | 15,320,888 | 15,323,752 | +2,864 |
+| Default | 17,692,552 | 17,698,376 | +5,824 |
+| Default and Grid Lanes | 17,995,720 | 18,002,152 | +6,432 |
 
 ### Text drawings and partial raster
 

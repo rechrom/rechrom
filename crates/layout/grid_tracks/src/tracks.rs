@@ -3,27 +3,11 @@ pub use crate::ranges::{
     GridRange, GridRangeBuilder, GridRangeVector, PropertyId, TrackSpanProperties,
 };
 pub use crate::sets::{GridSet, GridSizingTrackCollection};
-use foundation::{kIndefiniteSize, LayoutUnit, MakeGarbageCollected, Vector, Visitor};
-use layout_geometry::geometry::box_strut::BoxStrut;
-use layout_style::style::grid_enums::GridTrackSizingDirection::{self, *};
+use foundation::{kIndefiniteSize, LayoutUnit, Vector, Visitor};
+use layout_style::style::grid_enums::GridTrackSizingDirection;
 
-// cpp: layoutng/internal/grid_track_collection.h:116-140
-#[derive(Clone, Default, PartialEq)]
-pub struct GridTrackBaselines {
-    pub major: Vector<LayoutUnit>,
-    pub minor: Vector<LayoutUnit>,
-}
-
-impl GridTrackBaselines {
-    pub fn Reset(&mut self, set_count: u32) {
-        self.major.resize(set_count as usize, LayoutUnit::Min());
-        self.minor.resize(set_count as usize, LayoutUnit::Min());
-        self.major.fill(LayoutUnit::Min());
-        self.minor.fill(LayoutUnit::Min());
-    }
-
-    pub fn Trace(&self, _visitor: &mut Visitor) {}
-}
+pub use crate::baselines::GridTrackBaselines;
+pub use crate::subgrid::SubgridAxis;
 
 // cpp: layoutng/internal/grid_track_collection.h:185-190
 #[repr(C)]
@@ -239,191 +223,6 @@ impl GridLayoutTrackCollection {
             .ClampNegativeToZero()
     }
 
-    // cpp: layoutng_grid/grid_track_collection.cc:581-817
-    pub fn CreateSubgridTrackCollection(
-        &self,
-        begin_range: u32,
-        end_range: u32,
-        gutter: LayoutUnit,
-        margin: &BoxStrut,
-        bsp: &BoxStrut,
-        direction: GridTrackSizingDirection,
-        opposite: bool,
-        auto_placed: bool,
-    ) -> *mut GridLayoutTrackCollection {
-        debug_assert!(begin_range <= end_range);
-        debug_assert!((end_range as usize) < self.ranges_.len());
-        let mut sub = GridLayoutTrackCollection::new(direction);
-        let begin = self.ranges_[begin_range as usize].begin_set_index;
-        let end = self.ranges_[end_range as usize].begin_set_index
-            + self.ranges_[end_range as usize].set_count;
-        debug_assert!((end as usize) < self.sets_geometry_.len());
-        debug_assert!(begin < end);
-        let range_count = end_range - begin_range;
-        let mut current_set = 0;
-        let mut current_line = 0;
-        sub.ranges_.reserve(range_count as usize + 1);
-        for i in 0..=range_count {
-            let index = if opposite {
-                end_range - i
-            } else {
-                begin_range + i
-            };
-            let mut range = self.ranges_[index as usize];
-            range.begin_set_index = current_set;
-            current_set += range.set_count;
-            range.start_line = current_line;
-            current_line += range.track_count;
-            sub.properties_ |= &range.properties;
-            sub.ranges_.push(range);
-        }
-        let span = end - begin;
-        let gutter_delta = gutter - self.gutter_size_;
-        let columns = direction == kForColumns;
-        let margin_start = if columns {
-            margin.inline_start
-        } else {
-            margin.block_start
-        };
-        let bsp_start = if columns {
-            bsp.inline_start
-        } else {
-            bsp.block_start
-        };
-        let edge_start = margin_start + bsp_start;
-        let edge_end = if columns {
-            margin.inline_end + bsp.inline_end
-        } else {
-            margin.block_end + bsp.block_end
-        };
-        sub.accumulated_gutter_size_delta_ = gutter_delta + self.accumulated_gutter_size_delta_;
-        sub.sets_geometry_.reserve(span as usize + 1);
-        sub.sets_geometry_.push(SetGeometry::new(bsp_start, 0));
-        let (parent_start, parent_end) =
-            ExtraMarginsFromParent(self, &sub, begin, end, auto_placed);
-        sub.accumulated_start_extra_margin_ =
-            edge_start + if opposite { parent_end } else { parent_start };
-        sub.accumulated_end_extra_margin_ =
-            edge_end + if opposite { parent_start } else { parent_end };
-        let first = if opposite { end } else { begin };
-        let mut first_offset = self.sets_geometry_[first as usize].offset;
-        if opposite {
-            first_offset -= margin_start;
-        } else {
-            first_offset += margin_start;
-        }
-        for i in 1..span {
-            let index = if opposite { end - i } else { begin + i };
-            let mut set = self.sets_geometry_[index as usize];
-            if opposite {
-                set.offset = first_offset - set.offset;
-                set.track_count = self.sets_geometry_[index as usize + 1].track_count;
-            } else {
-                set.offset -= first_offset;
-            }
-            debug_assert!(set.track_count > 0);
-            set.offset += gutter_delta / 2;
-            sub.sets_geometry_.push(set);
-        }
-        let last = if opposite { begin } else { end };
-        let mut set = self.sets_geometry_[last as usize];
-        if opposite {
-            set.offset = first_offset - set.offset;
-            set.track_count = self.sets_geometry_[last as usize + 1].track_count;
-        } else {
-            set.offset -= first_offset;
-        }
-        set.offset += gutter_delta - edge_end;
-        debug_assert!(set.track_count > 0);
-        sub.sets_geometry_.push(set);
-        if !self.last_indefinite_index_.is_empty() {
-            sub.last_indefinite_index_.reserve(span as usize + 1);
-            sub.last_indefinite_index_.push(u32::MAX);
-            let mut last_indefinite = u32::MAX;
-            for i in 0..span {
-                let index = if opposite { end - i - 1 } else { begin + i } as usize;
-                if self.last_indefinite_index_[index + 1] != self.last_indefinite_index_[index] {
-                    last_indefinite = i;
-                }
-                sub.last_indefinite_index_.push(last_indefinite);
-            }
-        }
-        sub.gutter_size_ = gutter;
-        MakeGarbageCollected(sub)
-    }
-
-    pub fn CreateSubgridTrackCollectionDefaultPlacement(
-        &self,
-        begin_range_index: u32,
-        end_range_index: u32,
-        gutter_size: LayoutUnit,
-        margin: &BoxStrut,
-        border_scrollbar_padding: &BoxStrut,
-        direction: GridTrackSizingDirection,
-        opposite_direction: bool,
-    ) -> *mut GridLayoutTrackCollection {
-        self.CreateSubgridTrackCollection(
-            begin_range_index,
-            end_range_index,
-            gutter_size,
-            margin,
-            border_scrollbar_padding,
-            direction,
-            opposite_direction,
-            false,
-        )
-    }
-
-    // cpp: layoutng_grid/grid_track_collection.cc:819-882
-    pub fn CreateSubgridBaselines(
-        &self,
-        begin_range: u32,
-        end_range: u32,
-        gutter: LayoutUnit,
-        margin: &BoxStrut,
-        bsp: &BoxStrut,
-        direction: GridTrackSizingDirection,
-        opposite: bool,
-        parent: &GridTrackBaselines,
-    ) -> *mut GridTrackBaselines {
-        debug_assert!(begin_range <= end_range);
-        let begin = self.ranges_[begin_range as usize].begin_set_index;
-        let end = self.ranges_[end_range as usize].begin_set_index
-            + self.ranges_[end_range as usize].set_count;
-        debug_assert!(begin < end);
-        debug_assert!((end as usize) <= parent.major.len() && (end as usize) <= parent.minor.len());
-        let span = end - begin;
-        let delta = gutter - self.gutter_size_;
-        let columns = direction == kForColumns;
-        let edge_start = if columns {
-            margin.inline_start + bsp.inline_start
-        } else {
-            margin.block_start + bsp.block_start
-        };
-        let edge_end = if columns {
-            margin.inline_end + bsp.inline_end
-        } else {
-            margin.block_end + bsp.block_end
-        };
-        let mut sub = GridTrackBaselines::default();
-        sub.major.reserve(span as usize);
-        sub.minor.reserve(span as usize);
-        for i in 0..span {
-            let mut major = if i == 0 { edge_start } else { delta / 2 };
-            let mut minor = if i == span - 1 { edge_end } else { delta / 2 };
-            if opposite {
-                std::mem::swap(&mut major, &mut minor);
-            }
-            let index = if opposite { end - i - 1 } else { begin + i } as usize;
-            sub.major.push(parent.major[index] - major);
-            sub.minor.push(parent.minor[index] - minor);
-        }
-        if opposite {
-            std::mem::swap(&mut sub.major, &mut sub.minor);
-        }
-        MakeGarbageCollected(sub)
-    }
-
     // cpp: layoutng/internal/grid_track_collection.h:290-291
     pub fn Direction(&self) -> GridTrackSizingDirection {
         self.track_direction_
@@ -515,37 +314,6 @@ impl PartialEq for GridLayoutTrackCollection {
     }
 }
 
-// cpp: layoutng_grid/grid_track_collection.cc:657-721
-fn ExtraMarginsFromParent(
-    parent: &GridLayoutTrackCollection,
-    sub: &GridLayoutTrackCollection,
-    begin: u32,
-    end: u32,
-    auto_placed: bool,
-) -> (LayoutUnit, LayoutUnit) {
-    if !auto_placed {
-        return (parent.StartExtraMargin(begin), parent.EndExtraMargin(end));
-    }
-    let mut start = parent.accumulated_start_extra_margin_;
-    let mut finish = parent.accumulated_end_extra_margin_;
-    let parent_count = parent.EndLineOfImplicitGrid();
-    let child_count = sub.EndLineOfImplicitGrid();
-    if parent_count == child_count {
-        return (start, finish);
-    }
-    debug_assert!(child_count < parent_count);
-    let half = parent.accumulated_gutter_size_delta_ / 2;
-    if parent_count - child_count == 1 {
-        if start >= finish {
-            finish = half;
-        } else {
-            start = half;
-        }
-        return (start, finish);
-    }
-    (start.max(half), finish.max(half))
-}
-
 impl GridLayoutTrackCollection {
     // cpp: layoutng_grid/layout_grid.cc:331-365
     pub fn ComputeTrackSizeRepeaterForRange(&self, index: u32) -> Vec<LayoutUnit> {
@@ -595,12 +363,6 @@ impl GridLayoutTrackCollection {
 }
 
 impl foundation::Traceable for GridLayoutTrackCollection {
-    fn Trace(&self, visitor: &mut Visitor<'_>) {
-        Self::Trace(self, visitor);
-    }
-}
-
-impl foundation::Traceable for GridTrackBaselines {
     fn Trace(&self, visitor: &mut Visitor<'_>) {
         Self::Trace(self, visitor);
     }

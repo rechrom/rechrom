@@ -8,7 +8,7 @@ use crate::{
     space::ChildSpace,
     Unsupported,
 };
-use foundation::{kIndefiniteSize, HashInts, LayoutUnit, MakeGarbageCollected, Member};
+use foundation::{kIndefiniteSize, HashInts, LayoutUnit};
 use grid_tracks::{
     items::{GridItemData, GridItems},
     lanes::LaneTracks,
@@ -415,12 +415,12 @@ impl<'a> Groups<'a> {
         let measure = Measurement::new(base, available, constraint, axis);
         let mut baselines = GridTrackBaselines::default();
         for group in &mut self.ordered {
-            if group.key.baseline.is_some() && baselines.major.is_empty() {
+            if group.key.baseline.is_some() && baselines.IsEmpty() {
                 baselines.Reset(tracks.base.GetSetCount());
             }
             group.Measure(&measure, &mut self.sources);
         }
-        if !baselines.major.is_empty() {
+        if !baselines.IsEmpty() {
             for (item, &group) in items.DirectItems().zip(groups.iter()) {
                 let Some(group) = group else {
                     continue;
@@ -471,6 +471,6 @@ impl<'a> Groups<'a> {
         for child in projected {
             measure.StoreBaseline(&mut child.item, child.margins, tracks, &mut baselines);
         }
-        tracks.baselines = Member::from_ptr(MakeGarbageCollected(baselines));
+        tracks.SetBaselines(baselines);
     }
 }

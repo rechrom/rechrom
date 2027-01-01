@@ -7,9 +7,8 @@ use crate::{
 use foundation::LayoutUnit;
 use foundation::WritingMode;
 use crate::items::GridItemData;
-use crate::tracks::GridLayoutTrackCollection;
 use layout_base::logical_box_fragment::LogicalBoxFragment;
-use crate::tracks::{GridSizingTrackCollection, GridTrackBaselines};
+use crate::tracks::{GridSizingTrackCollection, SubgridAxis};
 use layout_base::{
     internal::{
         block_node::BlockNode,
@@ -127,108 +126,69 @@ pub fn CalculateInitialFragmentGeometryForSubgrid(
     }
     geometry
 }
-// cpp: layoutng_grid/grid_layout_utils.cc:856-886
-pub fn CreateSubgridTrackCollection(
-    item: &SubgriddedItemData,
-    style: &ComputedStyle,
-    space: &ConstraintSpace,
-    bsp: &BoxStrut,
-    available: LogicalSize,
-    direction: GridTrackSizingDirection,
-) -> *mut GridLayoutTrackCollection {
-    debug_assert!(item.IsSubgrid());
-    let columns = if item.is_parallel_with_root_grid {
-        direction == kForColumns
-    } else {
-        direction == kForRows
-    };
-    let parent = if columns {
-        item.Columns(None)
-    } else {
-        item.Rows(None)
-    };
-    let ranges = if columns {
-        &item.column_range_indices
-    } else {
-        &item.row_range_indices
-    };
-    parent.CreateSubgridTrackCollection(
-        ranges.begin,
-        ranges.end,
-        GridTrackSizingAlgorithm::CalculateGutterSizeWithParent(
+// Blink core/layout/grid/grid_layout_utils.cc:1077-1140. An orthogonal
+// child exchanges parent axes for both the tracks and their baselines.
+impl SubgriddedItemData {
+    fn InheritedAxis(
+        &self,
+        style: &ComputedStyle,
+        space: &ConstraintSpace,
+        bsp: &BoxStrut,
+        available: LogicalSize,
+        direction: GridTrackSizingDirection,
+    ) -> SubgridAxis<'_> {
+        let parent = match self.RelativeDirectionInSubgrid(direction) {
+            kForColumns => self.Columns(None),
+            kForRows => self.Rows(None),
+        };
+        let gutter = GridTrackSizingAlgorithm::CalculateGutterSizeWithParent(
             style,
             &available,
             direction,
             parent.GutterSize(),
-        ),
-        &ComputeMarginsForSelf(space, style),
-        bsp,
-        direction,
-        if columns {
-            item.is_opposite_direction_in_root_grid_columns
-        } else {
-            item.is_opposite_direction_in_root_grid_rows
-        },
-        item.is_auto_placed,
-    )
-}
-// cpp: layoutng_grid/grid_layout_utils.cc:888-919
-pub fn CreateSubgridBaselines(
-    item: &SubgriddedItemData,
-    style: &ComputedStyle,
-    space: &ConstraintSpace,
-    bsp: &BoxStrut,
-    available: LogicalSize,
-    direction: GridTrackSizingDirection,
-    baselines: &GridTrackBaselines,
-) -> *mut GridTrackBaselines {
-    debug_assert!(item.IsSubgrid());
-    let columns = if item.is_parallel_with_root_grid {
-        direction == kForColumns
-    } else {
-        direction == kForRows
-    };
-    let parent = if columns {
-        item.Columns(None)
-    } else {
-        item.Rows(None)
-    };
-    let mut ranges = if columns {
-        item.column_range_indices
-    } else {
-        item.row_range_indices
-    };
-    // Blink grid_lanes_layout_algorithm.cc:1284-1317,2836-2881. Moving
-    // an automatic subgrid rebuilds its track geometry. Its baselines
-    // were already sliced at the initial position during track sizing.
-    if item.is_auto_placed {
-        let constraint = space.AlgorithmConstraint::<grid_tracks::lanes::GridLanesSubgrid>();
-        if let Some(lanes) = unsafe { constraint.as_ref() } {
-            let span = lanes.tracks.InitialSubgridSpan(item.Span(parent.Direction()).SpanSize());
-            ranges.begin = parent.RangeIndexFromGridLine(span.StartLine());
-            ranges.end = parent.RangeIndexFromGridLine(span.EndLine() - 1);
+        );
+        SubgridAxis::new(
+            parent,
+            self,
+            direction,
+            gutter,
+            &ComputeMarginsForSelf(space, style),
+            bsp,
+        )
+    }
+
+    pub fn InheritTracks(
+        &self,
+        style: &ComputedStyle,
+        space: &ConstraintSpace,
+        bsp: &BoxStrut,
+        available: LogicalSize,
+        direction: GridTrackSizingDirection,
+        layout: &mut GridLayoutData,
+    ) {
+        let axis = self.InheritedAxis(style, space, bsp, available, direction);
+        layout.SetTrackCollection(foundation::MakeGarbageCollected(axis.Tracks()));
+    }
+
+    pub fn InheritBaselines(
+        &self,
+        style: &ComputedStyle,
+        space: &ConstraintSpace,
+        bsp: &BoxStrut,
+        available: LogicalSize,
+        direction: GridTrackSizingDirection,
+        layout: &mut GridLayoutData,
+    ) {
+        if let Some(parent) = self.ParentBaselines(self.RelativeDirectionInSubgrid(direction)) {
+            let axis = self.InheritedAxis(style, space, bsp, available, direction);
+            layout.SetBaselines(
+                direction,
+                axis.Baselines(parent, self.InitialBaselineSpan()),
+            );
         }
     }
-    parent.CreateSubgridBaselines(
-        ranges.begin,
-        ranges.end,
-        GridTrackSizingAlgorithm::CalculateGutterSizeWithParent(
-            style,
-            &available,
-            direction,
-            parent.GutterSize(),
-        ),
-        &ComputeMarginsForSelf(space, style),
-        bsp,
-        direction,
-        if columns {
-            item.is_opposite_direction_in_root_grid_columns
-        } else {
-            item.is_opposite_direction_in_root_grid_rows
-        },
-        baselines,
-    )
 }
+
 // cpp: layoutng_grid/grid_layout_utils.cc:921-941
 pub fn InitializeTrackCollection(
     item: &SubgriddedItemData,
@@ -241,9 +201,7 @@ pub fn InitializeTrackCollection(
 ) {
     if layout.HasSubgriddedAxis(direction) {
         debug_assert!(item.IsSubgrid());
-        layout.SetTrackCollection(CreateSubgridTrackCollection(
-            item, style, space, bsp, available, direction,
-        ));
+        item.InheritTracks(style, space, bsp, available, direction, layout);
         return;
     }
     unsafe { &mut *layout.SizingCollection(direction) }.BuildSets(style, &available);

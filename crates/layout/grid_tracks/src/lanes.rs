@@ -14,8 +14,8 @@ use std::ops::Deref;
 // children. The sizing pass can be gone when a cached space is compared.
 #[derive(Clone)]
 pub struct LaneTracks {
-    pub collection: Member<GridLayoutTrackCollection>,
-    pub baselines: Member<GridTrackBaselines>,
+    collection: Member<GridLayoutTrackCollection>,
+    baselines: Member<GridTrackBaselines>,
     pub repetitions: u32,
     pub start_offset: u32,
 }
@@ -56,6 +56,11 @@ impl LaneTracks {
             .start_offset
             .min(self.EndLineOfImplicitGrid().saturating_sub(width));
         GridSpan::TranslatedDefiniteGridSpan(start, start + width)
+    }
+
+    pub fn SetBaselines(&mut self, baselines: GridTrackBaselines) {
+        debug_assert!(self.baselines.Get().is_null());
+        self.baselines = Member::from_ptr(MakeGarbageCollected(baselines));
     }
 
     pub fn Baselines(&self) -> Option<&GridTrackBaselines> {

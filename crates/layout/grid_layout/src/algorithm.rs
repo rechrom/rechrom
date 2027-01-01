@@ -2,7 +2,7 @@ use grid_tracks::contributions::{
     CalculateIntrinsicMinimumContribution, ClampIntrinsicMinSize, GetLogicalBaseline,
     GetSynthesizedLogicalBaseline, LayoutGridItemForMeasure, NeedsAdditionalLayoutPass,
 };
-use grid_tracks::baselines::{ComputeBaselineOffset, GridBaselineAccumulator};
+use grid_tracks::baselines::GridBaselineAccumulator;
 use grid_tracks::gaps::{BuildGridTrackGapData, GridTrackGapData, GridTrackGapType};
 use grid_tracks::track_style::{CalculateAutomaticRepetitions, ComputeAvailableSizes};
 use crate::gaps::GapSegmentStateAggregator;
@@ -1078,14 +1078,14 @@ impl GridLayoutAlgorithm {
         if non_definite {
             if unsafe { &*layout }.HasSubgriddedAxis(direction) {
                 debug_assert!(data.IsSubgrid());
-                unsafe { &mut *layout }.SetTrackCollection(CreateSubgridTrackCollection(
-                    data,
+                data.InheritTracks(
                     style,
                     self.GetConstraintSpace(),
                     bsp,
                     self.GetGridAvailableSize(),
                     direction,
-                ));
+                    unsafe { &mut *layout },
+                );
             } else {
                 self.ComputeUsedTrackSizes(subtree, direction, constraint);
                 let check = !columns && !additional.is_null() && !unsafe { *additional };
@@ -1168,26 +1168,14 @@ impl GridLayoutAlgorithm {
         for d in direction.map_or_else(|| vec![kForColumns, kForRows], |d| vec![d]) {
             if unsafe { &*layout }.HasSubgriddedAxis(d) {
                 debug_assert!(data.IsSubgrid());
-                let columns = if data.is_parallel_with_root_grid {
-                    d == kForColumns
-                } else {
-                    d == kForRows
-                };
-                let baseline_direction = if columns { kForColumns } else { kForRows };
-                if let Some(parent) = unsafe { &*data.ParentLayoutData() }.GetBaselines(baseline_direction) {
-                    unsafe { &mut *layout }.SetBaselines(
-                        d,
-                        CreateSubgridBaselines(
-                            data,
-                            self.Style(),
-                            self.GetConstraintSpace(),
-                            self.BorderScrollbarPadding(),
-                            self.GetGridAvailableSize(),
-                            d,
-                            parent,
-                        ),
-                    );
-                }
+                data.InheritBaselines(
+                    self.Style(),
+                    self.GetConstraintSpace(),
+                    self.BorderScrollbarPadding(),
+                    self.GetGridAvailableSize(),
+                    d,
+                    unsafe { &mut *layout },
+                );
             } else {
                 self.ComputeGridItemBaselines(
                     tree,
@@ -1241,11 +1229,7 @@ impl GridLayoutAlgorithm {
     }
     fn HasParentBaselines(&self) -> bool {
         let parent = self.ParentItem();
-        if !parent.IsPresent() {
-            return false;
-        }
-        let layout = unsafe { &*parent.ParentLayoutData() };
-        layout.HasBaselines(kForColumns) || layout.HasBaselines(kForRows)
+        parent.ParentBaselines(kForColumns).is_some() || parent.ParentBaselines(kForRows).is_some()
     }
 
     // cpp: layoutng_grid/grid_layout_algorithm.cc:1372-1378
@@ -1680,15 +1664,13 @@ impl GridLayoutAlgorithm {
             let physical =
                 unsafe { &*To::<PhysicalBoxFragment>((&*result).GetPhysicalFragment()) };
             let fragment = LogicalBoxFragment::new(direction, physical);
-            let inline_baseline = ComputeBaselineOffset(
-                item,
+            let inline_baseline = item.ComputeBaselineOffset(
                 data.GetBaselines(kForColumns),
                 &fragment,
                 kForColumns,
                 area.size.inline_size,
             );
-            let block_baseline = ComputeBaselineOffset(
-                item,
+            let block_baseline = item.ComputeBaselineOffset(
                 data.GetBaselines(kForRows),
                 &fragment,
                 kForRows,

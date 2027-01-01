@@ -514,7 +514,10 @@ old `layoutng_*` source-package names at the repository boundary.
   positions without writing them back. Each [sizing collection](grid_tracks/src/sets.rs)
   owns its sets in track order. [Free-space distribution](grid_tracks/src/track_sizing.rs)
   sorts indices into that collection. Both engines read the resulting
-  [geometry and subgrid baselines](grid_tracks/src/tracks.rs).
+  [geometry](grid_tracks/src/tracks.rs). For each inherited axis,
+  [SubgridAxis](grid_tracks/src/subgrid.rs) borrows the parent tracks.
+  It projects geometry and [baseline pairs](grid_tracks/src/baselines.rs)
+  in child order, exchanging the two groups when the axis reverses.
   A Grid Lanes sizing pass borrows its direct items. It owns the
   [groups and virtual items](grid_lanes_layout/src/groups.rs) and stores
   each projected descendant with the two margin adjustments supplied by
@@ -1254,10 +1257,14 @@ out any nested grids. The host's `IGridLayoutEngine::VisitSubgridItems`
 supplies descendant positions and edge adjustments for intrinsic sizing
 and baseline alignment. This includes fixed tracks. Intrinsic sizes use
 both edges. A shared baseline uses the edge of its alignment group.
-The child receives the final baseline table with the tracks, so changing
-a peer's baseline can invalidate layout at constant track size.
-An automatically placed child keeps its initial baseline slice when
-placement moves it to new tracks.
+Grid reads the parent's single axis directly from the constraint.
+Changing a peer's baseline can invalidate layout at constant track size.
+For an automatically placed child, geometry follows the final span and
+the baseline slice follows the initial span. A reversed column subgrid
+can select a missing baseline and place descendants outside the viewport.
+The [comparison with Chromium](../../docs/logs/architecture/layout-optional.md#sharing-track-baselines-with-a-grid-child)
+includes a case that changes only the peer's alignment.
+
 The default implementation of this hook reports an unsupported
 operation. A custom engine can delegate
 to `GridLayoutEngine`. Hosts with only Grid Lanes can still lay out
