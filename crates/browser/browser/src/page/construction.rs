@@ -143,6 +143,7 @@ impl PageState {
         let loader::PageLoading { fetcher: resource_engine, frames } = rendering.loader.start(services)?;
         let crate::PageHostEnvironment {
             memory_allocator,
+            discardable_memory,
             code_cache,
             web_api,
             environment,
@@ -225,8 +226,8 @@ impl PageState {
         let engines = rendering.initial;
         let timing_allocator = memory_allocator.child("EventTiming");
         // LocalFrame::LocalFrame creates one EventHandlerRegistry per
-        // interactive local root. All child frames consult that root.
-        let registry = interaction.as_ref().map(|_| Rc::new(
+        // local root with listeners. All child frames consult that root.
+        let registry = (interaction.is_some() || window_agent.is_some()).then(|| Rc::new(
             interaction::events::EventHandlerRegistryTargets::default(),
         ));
         let state = Rc::new_cyclic_in(|page: &frame_api::WeakPage| Self {
@@ -236,6 +237,7 @@ impl PageState {
             // frame's Document.
             local_frames: local_frame::FrameTree::new(page.clone(), registry),
             window_agent,
+            document_events: rendering.document_events.map(Into::into).unwrap_or_default(),
             code_cache_host,
             widget: widget::WebFrameWidget::new(
                 compositor_executor.clone(),
@@ -294,6 +296,7 @@ impl PageState {
             font_data_factory: font_services.create_from_data,
             font_settings: font_services.settings,
             font_render: font_services.render,
+            discardable_memory,
             media,
             paint_resources_dirty: Cell::new(false),
             animation_begin_frame_requested: Cell::new(false),

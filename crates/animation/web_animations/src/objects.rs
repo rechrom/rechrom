@@ -175,8 +175,6 @@ pub struct ScriptAnimations {
     /// AnimationClock time of the document timeline (milliseconds since the
     /// time origin), once known.
     clock_time: Option<f64>,
-    /// AnimationClock::can_dynamically_update_time_.
-    can_dynamically_update_time: bool,
     /// Timeline id -> origin time (DocumentTimelineOptions.originTime); 0 is
     /// the document's default timeline.
     timelines: BTreeMap<u64, f64>,
@@ -194,7 +192,6 @@ impl Default for ScriptAnimations {
         timelines.insert(0, 0.0);
         Self {
             clock_time: None,
-            can_dynamically_update_time: true,
             timelines,
             next_timeline: 1,
             effects: BTreeMap::new(),
@@ -216,30 +213,10 @@ fn LessThanOrEqualTo(left: Option<f64>, right: f64) -> bool {
 impl ScriptAnimations {
     // ---------------------------------------------------------- clock
 
-    /// AnimationClock::UpdateTime at a rendering opportunity
-    /// (PageAnimator::ServiceScriptedAnimations): the frame time locks the
-    /// clock until PostAnimate.
-    pub fn UpdateTime(&mut self, frame_time: f64) {
-        if self.clock_time.is_none_or(|time| frame_time > time) {
-            self.clock_time = Some(frame_time);
-        }
-        self.can_dynamically_update_time = false;
-    }
-
-    /// PageAnimator::PostAnimate: without a pending requestAnimationFrame
-    /// the clock may follow the current time outside frames.
-    pub fn PostAnimate(&mut self, next_frame_has_pending_raf: bool) {
-        if !next_frame_has_pending_raf {
-            self.can_dynamically_update_time = true;
-        }
-    }
-
-    /// AnimationClock::CurrentTime's dynamic update for a script read at
-    /// `now` (milliseconds since the time origin).
-    pub fn UpdateDynamicTime(&mut self, now: f64) {
-        if self.can_dynamically_update_time && self.clock_time.is_none_or(|time| now > time) {
-            self.clock_time = Some(now);
-        }
+    /// The selected document clock already resolved the frame/task time.
+    /// Every script timeline derives its time from this one sample.
+    pub fn UpdateTime(&mut self, time: f64) {
+        self.clock_time = Some(time);
     }
 
     /// DocumentTimeline::CurrentTime of `timeline`.
@@ -1464,6 +1441,10 @@ impl ScriptAnimations {
         self.Sample();
     }
 
+    pub fn HasAnimations(&self) -> bool {
+        !self.animations.is_empty()
+    }
+
     /// Whether the next frame must service an animation
     /// (DocumentTimeline::ScheduleNextService): a pending task, or a
     /// running animation of an active timeline.
@@ -1500,7 +1481,7 @@ impl ScriptAnimations {
     /// Sample every animation's effect at its current time (KeyframeEffect
     /// UpdateInheritedTime -> the target's animation style), queueing the
     /// changed samples for the Animation cascade bucket.
-    fn Sample(&mut self) {
+    pub(crate) fn Sample(&mut self) {
         let ids = self.animations.keys().copied().collect::<Vec<_>>();
         for id in ids {
             let owner = &self.animations[&id];

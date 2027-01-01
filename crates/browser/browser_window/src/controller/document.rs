@@ -1119,6 +1119,8 @@ pub(super) fn run(
             Ok(command) => command,
             Err(next) => return Ok(next),
         };
+        // Blink controller/blink_initializer.cc:104-110, WillProcessTask.
+        browser::document_animation::NotifyAnimationTaskStart();
         // A drag DevTools intercepted during the previous turn starts once
         // that turn has returned (the StartDragging message arrives after the
         // renderer's input turn), before any later protocol input.

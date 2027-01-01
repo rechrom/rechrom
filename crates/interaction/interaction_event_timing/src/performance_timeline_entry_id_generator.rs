@@ -1,20 +1,6 @@
 //! Chromium performance_timeline_entry_id_generator.h:19-109, .cc:16-37.
 use std::{cell::Cell, rc::Rc};
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PerformanceTimelineEntryIdInfo {
-    pub web_exposed_id: u64,
-    pub non_web_exposed_id: u64,
-}
-impl PerformanceTimelineEntryIdInfo {
-    pub const NONE: Self = Self {
-        web_exposed_id: 0,
-        non_web_exposed_id: 0,
-    };
-    pub const MIN_ID: u64 = 100;
-    pub const MAX_ID: u64 = (1 << 53) - 1;
-    pub const MAX_ID_FOR_RESET: u64 = 10000;
-    pub const ID_INCREMENT: u64 = 7;
-}
+pub use interaction_event_dispatch::timing::PerformanceTimelineEntryIdInfo;
 // Kept: Blink base::RandInt of PerformanceTimelineEntryIdGenerator, impl in webapi_window.
 pub trait PerformanceRandom {
     fn RandIntInclusive(&self, min: u64, max: u64) -> u64;

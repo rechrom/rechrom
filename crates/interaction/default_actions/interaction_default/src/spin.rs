@@ -17,7 +17,6 @@ impl InputTypeContext<'_> {
             use_system_repeat_timing: self
                 .default_action_state
                 .input_preferences
-                .get()
                 .use_system_repeat_timing,
         }
     }

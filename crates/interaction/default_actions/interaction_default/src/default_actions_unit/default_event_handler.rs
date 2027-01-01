@@ -15,7 +15,6 @@ use super::{
 };
 use crate::core::html::forms::html_input_element::HTMLInputElement;
 use crate::{
-    core::dom::node,
     core::html::forms::text_control_inner_elements::SearchFieldCancelButtonElement,
     core::html::html_element_class::HTMLElementClass,
 };
@@ -57,16 +56,6 @@ impl<'a> DefaultEventHandler<'a> {
     /// default actions below match on it in place of Blink's virtual calls.
     fn ClassOf(&self, id: u64) -> HTMLElementClass {
         super::input_types::ElementClass(&self.context, id)
-    }
-    /// TextControlInnerEditorElement's OwnerShadowHost: the text control
-    /// whose inner editor `id` is; None for any other node.
-    fn TextControlInnerEditorHost(&self, id: u64) -> Option<u64> {
-        ReadNode(&self.context.document, id, |document, _, index| {
-            document
-                .TextControlInnerEditorHost(index)
-                .map(|host| document.Node(host).Id())
-        })
-        .flatten()
     }
     fn SearchCancelButtonHost(&self, id: u64) -> Option<u64> {
         ReadNode(&self.context.document, id, |document, _, index| {
@@ -168,18 +157,6 @@ impl<'a> DefaultEventHandler<'a> {
                 self.context.HandleSpinMouse(node, event);
             }
             HTMLElementClass::Other => {
-                // TextControlInnerEditorElement::DefaultEventHandler
-                // (text_control_inner_elements.cc:97-106): the text control's
-                // scroller is its UA-shadow inner editor, whose non-composed
-                // scroll / scrollend event stops at the shadow root
-                // (Document::EnqueueScrollEventForNode, document.cc:
-                // 6609-6628), so the same event is dispatched again at the
-                // shadow host for the page to hear; the handler continues.
-                if event.IsType("scroll") || event.IsType("scrollend") {
-                    if let Some(host) = self.TextControlInnerEditorHost(node) {
-                        let _ = self.context.DispatchEvent(host, event.Native().clone());
-                    }
-                }
                 // cpp: SearchFieldCancelButtonElement::DefaultEventHandler. The
                 // retained UA-shadow cancel button of <input type=search> clears
                 // its host on a primary click, dispatches the SetValueForUser
@@ -203,15 +180,7 @@ impl<'a> DefaultEventHandler<'a> {
             }
             _ => {}
         }
-        if !event.DefaultHandled()
-            && event.IsType("click")
-            && event.TargetNodeId() == node
-        {
-            if node::HandleClickDefaultAction(|| {
-                self.context.host.DispatchDOMActivate(node, event.Native())
-            }) {
-                event.SetDefaultHandled();
-            }
-        }
+        // The element override fell through to the Document's Node defaults.
+        self.context.host.DocumentDefaultEventHandler(node, event.Native());
     }
 }

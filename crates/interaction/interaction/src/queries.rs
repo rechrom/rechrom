@@ -52,7 +52,7 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
     /// The frame's LayoutShiftTracker input state, once the frame is
     /// attached.
     pub fn LayoutShiftInput(&self) -> Option<LayoutShiftInputState> {
-        let tracker = self.frame.units.event_handling.LayoutShiftTracker()?;
+        let tracker = self.frame.units.Input()?.LayoutShiftTracker()?;
         // The tracker is not timestamp-based (its 500 ms timer answers
         // HasRecentInput), so the current task start is not read.
         let has_recent_input =
@@ -78,17 +78,17 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
         document: &InteractionDocument,
         hit: u64,
     ) -> Option<TextInputTarget> {
-        self.frame.units.components.editing.as_ref()?.TextInputTarget(document, hit)
+        self.frame.units.EditingEngine()?.TextInputTarget(document, hit)
     }
     /// WebFrameWidgetImpl::GetTextInputInfo for a focused text control
     /// (web_frame_widget_impl.cc): value, selection and composition in
     /// UTF-16 code units.
     pub fn TextInputState(&self, document: &InteractionDocument) -> Option<TextInputState> {
-        self.frame.units.components.editing.as_ref()?.TextInputState(self.frame, document)
+        self.frame.units.EditingEngine()?.TextInputState(self.frame, document)
     }
     /// Whether the focused control owns an active selection, without reading its value.
     pub fn HasTextInputState(&self, document: &InteractionDocument) -> bool {
-        self.frame.units.components.editing.as_ref().is_some_and(|e| e.HasTextInputState(self.frame,document))
+        self.frame.units.EditingEngine().is_some_and(|e| e.HasTextInputState(self.frame,document))
     }
     /// TreeScope::AdjustedFocusedElement / Document::activeElement
     /// (tree_scope.cc, document.cc) as a node id.
@@ -122,7 +122,7 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
         self.frame.CurrentTouchActionForGesture()
     }
     pub fn NextCaretBlinkDeadline(&self) -> Option<std::time::Instant> {
-        self.frame.units.components.editing.as_ref()?.NextCaretBlinkDeadline(self.frame)
+        self.frame.units.EditingEngine()?.NextCaretBlinkDeadline(self.frame)
     }
 
     /// DragController's DragCaret selection while connected (drag_caret.cc).
@@ -145,7 +145,7 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
         &self,
         document: &InteractionDocument,
     ) -> Option<DOMSelectionSnapshot> {
-        self.frame.units.components.selection.as_ref()?.Snapshot(self.frame,document)
+        self.frame.units.SelectionEngine()?.Snapshot(self.frame,document)
     }
     /// DomSelection::PrimaryRangeOrNull's endpoints (dom_selection.cc:
     /// 587-609): the cached Selection API range, or the visible selection.
@@ -153,11 +153,11 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
         &self,
         document: &InteractionDocument,
     ) -> Option<DOMSelectionSnapshot> {
-        self.frame.units.components.selection.as_ref()?.RangeSnapshot(self.frame,document)
+        self.frame.units.SelectionEngine()?.RangeSnapshot(self.frame,document)
     }
     /// DOMSelection::toString (dom_selection.cc).
     pub fn DOMSelectionText(&self) -> Vec<u16> {
-        self.frame.units.components.selection.as_ref().map_or_else(Vec::new, |s|s.Text(self.frame))
+        self.frame.units.SelectionEngine().map_or_else(Vec::new, |s|s.Text(self.frame))
     }
     /// TextControlElement::selectionStart / selectionEnd /
     /// selectionDirection (text_control_element.cc).
@@ -166,7 +166,7 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
         document: &InteractionDocument,
         id: u64,
     ) -> Option<TextControlSelectionSnapshot> {
-        self.frame.units.components.selection.as_ref()?.ControlSnapshot(self.frame,document,id)
+        self.frame.units.SelectionEngine()?.ControlSnapshot(self.frame,document,id)
     }
     /// The frame's EventDispatchUnit clock (Event::timeStamp's base).
     pub fn EventClock(
@@ -179,7 +179,7 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
         &self,
         document: &InteractionDocument,
     ) -> crate::events::MouseCoordinateContext {
-        self.frame.units.event_handling.MouseCoordinateContext(&self.DOMEventTargets(document))
+        self.frame.units.MouseCoordinateContext(&self.DOMEventTargets(document))
     }
     /// The Document's EventTarget registry, for an embedder that resolves a
     /// node's EventTarget (EventTarget identity for a DOM node).
@@ -212,20 +212,24 @@ impl InteractionQuery<'_, '_> {
     /// Refresh the same live control validity used by the Window before
     /// matching validity pseudo-classes during style recalc.
     pub fn RefreshControlValidity(&self, document: &InteractionDocument) -> Result<(), crate::forms::ValidationRequired> {
-        self.frame.units.components.default_actions.as_ref().map_or(Ok(()), |actions|actions.RefreshValidity(self.frame,document))
+        self.frame.units.DefaultActionsEngine().map_or(Ok(()), |actions|actions.RefreshValidity(self.frame,document))
     }
 
     /// Native drag completion can arrive without one or both coordinates.
     pub fn LastKnownMousePositionInViewport(&self) -> gfx::PointF {
-        self.frame.units.event_handling.source_input.mouse.LastKnownMousePositionInViewport()
+        self.frame.units.Input()
+            .map(|input| input.source_input.mouse.LastKnownMousePositionInViewport())
+            .unwrap_or_default()
     }
 
     pub fn LastKnownMouseScreenPosition(&self) -> gfx::PointF {
-        self.frame.units.event_handling.source_input.mouse.LastKnownMouseScreenPosition()
+        self.frame.units.Input()
+            .map(|input| input.source_input.mouse.LastKnownMouseScreenPosition())
+            .unwrap_or_default()
     }
 
     pub fn CurrentSelection(&self, document: &dom::Document) -> Option<layout::values::DOMSelection> {
-        self.frame.units.components.selection.as_ref()?.CurrentSelection(self.frame, document)
+        self.frame.units.SelectionEngine()?.CurrentSelection(self.frame, document)
     }
 
     pub fn WithLayoutSelection(
@@ -233,7 +237,7 @@ impl InteractionQuery<'_, '_> {
         document: &dom::Document,
         read: &mut crate::engine::components::LayoutSelectionVisitor<'_>,
     ) {
-        match &self.frame.units.components.selection {
+        match self.frame.units.SelectionEngine() {
             Some(selection) => selection.WithLayoutSelection(self.frame, document, read),
             None => read(None),
         }

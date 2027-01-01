@@ -24,6 +24,8 @@ pub trait IAnimationEngine {
     fn EnableScriptAnimations(&mut self);
     fn HasScriptAnimations(&self) -> bool;
     fn ScriptAnimations(&self) -> &ScriptAnimations;
+    /// DocumentAnimations::UpdateAnimationTimingIfNeeded before style reads.
+    fn UpdateAnimationTimingIfNeeded(&mut self, now: &dyn Fn() -> f64) -> AnimationOutput;
     fn RunScriptAnimations(
         &mut self,
         now: f64,
@@ -60,6 +62,9 @@ pub struct AnimationEngine {
     css: style_values::css_module_storage!(Animations, Option<Box<dyn ICSSAnimationEngine>>),
     script: ScriptAnimationSlot,
     paint: PaintBatch,
+    // AnimationTimeline::last_current_time_ is the time serviced by the
+    // effects, which may lag a read of document.timeline.currentTime.
+    last_current_time: Option<f64>,
 }
 
 impl Default for AnimationEngine {
@@ -82,6 +87,7 @@ impl AnimationEngine {
             css: std::array::from_fn(|_| css.take()),
             script: ScriptAnimationSlot::new(web),
             paint: PaintBatch::default(),
+            last_current_time: None,
         }
     }
 
@@ -243,11 +249,7 @@ impl IAnimationEngine for AnimationEngine {
                     ..Default::default()
                 })
             }
-            AnimationMutation::UpdateAnimationTimingForAnimationFrame { .. }
-            | AnimationMutation::PostAnimate { .. }
-            | AnimationMutation::UpdatePendingAnimations
-                if !WEB_ANIMATIONS_ENABLED =>
-            {
+            AnimationMutation::UpdatePendingAnimations if !WEB_ANIMATIONS_ENABLED => {
                 Ok(AnimationOutput::default())
             }
             AnimationMutation::UpdateAnimationTimingForAnimationFrame { timeline_time } => {
@@ -258,7 +260,8 @@ impl IAnimationEngine for AnimationEngine {
                     "animation",
                     "Animation.UpdateAnimationTimingForAnimationFrame",
                 );
-                self.timeline.SetTimelineTime(timeline_time);
+                let timeline_time = self.timeline.SetTimelineTime(timeline_time);
+                self.last_current_time = Some(timeline_time);
                 let Some(script) = self.script.GetMut() else {
                     return Ok(AnimationOutput::default());
                 };
@@ -268,9 +271,7 @@ impl IAnimationEngine for AnimationEngine {
             AnimationMutation::PostAnimate {
                 next_frame_has_pending_raf,
             } => {
-                if let Some(script) = self.script.GetMut() {
-                    script.PostAnimate(next_frame_has_pending_raf);
-                }
+                self.timeline.PostAnimate(next_frame_has_pending_raf);
                 Ok(AnimationOutput::default())
             }
             AnimationMutation::UpdatePendingAnimations => {
@@ -287,6 +288,41 @@ impl IAnimationEngine for AnimationEngine {
         }
     }
 
+    // document_animations.cc:209-222 and animation_timeline.cc:100-131.
+    // Service a changed document timeline before the clean-style shortcut.
+    // Pending starts, playback notifications and scheduling stay on the
+    // rendering path. A mere time read must not mark effects as serviced.
+    fn UpdateAnimationTimingIfNeeded(&mut self, now: &dyn Fn() -> f64) -> AnimationOutput {
+        let mut output = AnimationOutput::default();
+        if self.timeline.Time().in_rendering_update || self.last_current_time.is_none() {
+            return output;
+        }
+        let css = self.css().is_some_and(|css| css.HasDocumentAnimations());
+        let web = self
+            .script
+            .Get()
+            .is_some_and(ScriptAnimations::HasAnimations);
+        if !css && !web {
+            return output;
+        }
+        let time = self.timeline.CurrentTime(now);
+        if self.last_current_time == Some(time) {
+            return output;
+        }
+        self.last_current_time = Some(time);
+        if css {
+            let (css, mut context) = self.css_update().unwrap();
+            output.Merge(css.UpdateAnimationTimingOnDemand(&mut context));
+        }
+        if web {
+            let script = self.script.GetMut().unwrap();
+            script.UpdateAnimationTimingOnDemand(time);
+            let samples = script.TakeSamples();
+            output.Merge(self.SampleOutput(samples, false));
+        }
+        output
+    }
+
     fn RunScriptAnimations(
         &mut self,
         now: f64,
@@ -295,7 +331,7 @@ impl IAnimationEngine for AnimationEngine {
         let Some(script) = self.script.GetMut() else {
             return AnimationOutput::default();
         };
-        script.Run(now, operation);
+        script.Run(self.timeline.CurrentTime(&|| now), operation);
         self.ScriptOutput()
     }
     fn RunCSSAnimationObjects(

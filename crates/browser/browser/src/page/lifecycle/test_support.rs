@@ -24,6 +24,7 @@ use webapi::dom_bindings::DOMBindingsHost;
 pub(crate) fn BareFixtureHost(width: f64, height: f64) -> PageHostEnvironment {
     PageHostEnvironment {
         memory_allocator: Default::default(),
+        discardable_memory: Default::default(),
         code_cache: None,
         web_api: Default::default(),
         word_break: Arc::new(icu::intl::UnicodeWordBreakProvider),

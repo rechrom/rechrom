@@ -37,12 +37,12 @@ pub(crate) fn Bind(
         actions: ctx.actions,
         client: Rc::downgrade(units) as std::rc::Weak<dyn ISelectionFrameClient>,
     };
-    units.editing.BindSelection(engine, binding)
+    units.AttachedEditing().BindSelection(engine, binding)
 }
 
 impl FrameUnits {
     fn SelectionFrame(&self, frame: InteractionFrameId) -> Option<Interaction<'static>> {
-        let frames = self.focus.PageFrames().upgrade()?;
+        let frames = self.Focus()?.PageFrames().upgrade()?;
         let frames = frames.borrow();
         frames
             .iter()
@@ -57,67 +57,58 @@ impl ISelectionFrameClient for FrameUnits {
         source: &PageFrameSelection,
         query: CaretBoundsQuery<'_>,
     ) -> Option<gfx::Rect> {
-        if !self.editing.IsCurrentSelection(source) {
+        if !self.AttachedEditing().IsCurrentSelection(source) {
             return None;
         }
-        self.components.selection.as_ref()?.CaretBounds(source, query)
+        self.SelectionEngine()?.CaretBounds(source, query)
     }
 
     fn AbsoluteSelectionBounds(&self, source: &PageFrameSelection) -> Option<gfx::Rect> {
         // The lifecycle update before ComputeRectToScroll can replace the
         // Document. Never ask the replacement for the previous range.
-        if !self.editing.IsCurrentSelection(source) {
+        if !self.AttachedEditing().IsCurrentSelection(source) {
             return None;
         }
         self.QuerySelectionBounds()
     }
 
     fn NotifySelectionController(&self, source: &PageFrameSelection, value: &FrameSelectionValue) {
-        let Some(engine) = &self.components.selection else {
+        let Some(engine) = self.SelectionEngine() else {
             return;
         };
         // A focus listener may have replaced the Document on this frame.
         // A stale notification must never change the new drag state.
-        if self.editing.IsCurrentSelection(source) {
-            engine.NotifySelectionController(
-                self.event_handling.source_input.SelectionController(),
-                value,
-            );
+        if self.AttachedEditing().IsCurrentSelection(source) {
+            if let Some(input) = self.Input() {
+                engine.NotifySelectionController(input.source_input.SelectionController(), value);
+            }
         }
     }
 
     fn NotifyEditor(&self, source: &PageFrameSelection, change: SelectionChange) {
-        let Some(engine) = &self.components.editing else {
+        let Some(engine) = self.EditingEngine() else {
             return;
         };
         // A previous Document can finish dispatch after a reentrant bind.
-        if !self.editing.IsCurrentSelection(source) {
+        if !self.AttachedEditing().IsCurrentSelection(source) {
             return;
         }
         engine.SelectionChanged(
             &SelectionChangeContext {
                 id: source.Host().Frame(),
                 document: source.DocumentOwner(),
-                editing: &self.editing,
+                editing: self.AttachedEditing(),
             },
             change,
         );
     }
 
     fn PageOverlapLimit(&self) -> Option<u32> {
-        self.event_handling
-            .Page()
-            .preferences
-            .scroll
-            .page_overlap_limit
+        self.InputPreferences().scroll.page_overlap_limit
     }
 
     fn SmartReplaceUsesMacCharacterSets(&self) -> bool {
-        self.event_handling
-            .Page()
-            .preferences
-            .keyboard
-            .smart_replace_character_sets
+        self.InputPreferences().keyboard.smart_replace_character_sets
     }
 
     fn FrameDocument(&self, frame: InteractionFrameId) -> Option<InteractionDocument> {
@@ -144,7 +135,7 @@ impl ISelectionFrameClient for FrameUnits {
 
     fn DocumentEvents(&self, identity: u128) -> Option<Rc<dyn FocusEventDispatch>> {
         Some(
-            crate::focus_unit::PageDocumentEvents(&self.focus.PageFrames(), identity)?
+            crate::focus_unit::PageDocumentEvents(&self.Focus()?.PageFrames(), identity)?
                 .FocusEvents(),
         )
     }
@@ -162,10 +153,9 @@ impl ISelectionFrameClient for FrameUnits {
     }
 
     fn SetPointerCursor(&self) {
-        self.event_handling
-            .Page()
-            .hit_testing
-            .SetCursor(crate::cursor::Cursor::default());
+        if let Some(input) = self.Input() {
+            input.Page().hit_testing.SetCursor(crate::cursor::Cursor::default());
+        }
     }
 
     fn ScheduleSelectionchange(&self, target: u64) {

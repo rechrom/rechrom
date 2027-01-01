@@ -435,16 +435,16 @@ pub struct EventHandlerTimerTask {
 // once (EventHandlerTimers).
 // The managers (selection, mouse, keyboard, pointer with its touch manager,
 // gesture, and EventHandler's gesture-targeting leaves) are the frame's own,
-// constructed once with its EventHandlingUnit entry ([`EventHandlerManagers`]);
+// constructed on first binding ([`EventHandlerManagers`]);
 // each call takes the input's turn.
-pub struct EventHandlerMembers {
+pub struct EventHandlerMembers<'a> {
     pub frame_identity: Rc<()>,
     pub timers: Rc<EventHandlerTimers>,
     pub scroll_manager: Rc<ScrollManager>,
     /// EventHandler's scroll slice (interaction_scrolling), which owns
     /// mouse_wheel_event_manager_ over the same ScrollManager.
     pub scroll_routing: Rc<EventHandlerScrollRouting>,
-    pub managers: EventHandlerManagers,
+    pub managers: &'a EventHandlerManagers,
 }
 
 /// EventHandler's manager members (`event_handler_managers`).
@@ -1278,7 +1278,7 @@ impl EventHandler {
         &self.frame_identity_
     }
     /// Whether this EventHandler was constructed over these owners.
-    pub fn IsConstructedWith(&self, members: &EventHandlerMembers) -> bool {
+    pub fn IsConstructedWith(&self, members: &EventHandlerMembers<'_>) -> bool {
         Rc::ptr_eq(&self.hover_timer_, &members.timers.hover)
             && Rc::ptr_eq(&self.scroll_manager_, &members.scroll_manager)
             && Rc::ptr_eq(&self.scroll_routing_, &members.scroll_routing)
@@ -1443,7 +1443,7 @@ impl<'scope> EventHandler {
     // Source: event_handler.cc:269-302. Binds the frame's members to its
     // retained EventHandler identity; `state` and `members.timers` are the
     // frame's own, constructed once by the EventHandlingUnit.
-    pub fn WithState(members: EventHandlerMembers, state: Rc<EventHandlerState>) -> Self {
+    pub fn WithState(members: EventHandlerMembers<'_>, state: Rc<EventHandlerState>) -> Self {
         let EventHandlerMembers {
             frame_identity,
             timers,
@@ -1454,18 +1454,18 @@ impl<'scope> EventHandler {
         Self {
             state_: state,
             frame_identity_: frame_identity,
-            selection_controller_: managers.selection_controller,
+            selection_controller_: managers.selection_controller.clone(),
             hover_timer_: timers.hover.clone(),
             cursor_update_timer_: timers.cursor_update.clone(),
             scroll_manager_: scroll_manager,
-            mouse_event_manager_: managers.mouse_event_manager,
+            mouse_event_manager_: managers.mouse_event_manager.clone(),
             scroll_routing_: scroll_routing,
-            keyboard_event_manager_: managers.keyboard_event_manager,
-            pointer_event_manager_: managers.pointer_event_manager,
-            gesture_manager_: managers.gesture_manager,
-            gesture_targeting_: managers.gesture_targeting,
+            keyboard_event_manager_: managers.keyboard_event_manager.clone(),
+            pointer_event_manager_: managers.pointer_event_manager.clone(),
+            gesture_manager_: managers.gesture_manager.clone(),
+            gesture_targeting_: managers.gesture_targeting.clone(),
             active_interval_timer_: timers.active_interval.clone(),
-            drag_state_: managers.drag_state,
+            drag_state_: managers.drag_state.clone(),
         }
     }
 

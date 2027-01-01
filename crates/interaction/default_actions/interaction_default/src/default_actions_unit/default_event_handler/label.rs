@@ -148,10 +148,7 @@ impl ILabelActivationFrame for LabelFrame<'_, '_> {
     }
 
     fn MouseDownWasSingleClickInSelection(&self) -> bool {
-        self.handler
-            .context
-            .selection_controller_state
-            .MouseDownWasSingleClickInSelection()
+        self.handler.context.host.MouseDownWasSingleClickInSelection()
     }
 
     fn TargetCanStartSelection(&self, target: u64) -> bool {

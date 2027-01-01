@@ -262,7 +262,7 @@
             let layer_impl = tree.unwrap().LayerByIdMutable(tile.layer_id()).unwrap();
             if self
                 .settings_
-                .TreesInVizInClientProcess(context.services.SettingsFeatures())
+                .TreesInVizInClientProcess(context.Core().SettingsFeatures())
                 && !layer_impl
                     .AsPictureLayer()
                     .unwrap()
@@ -285,7 +285,7 @@
                 );
             }
             if set_needs_redraw
-                && !context.services.DelegateIsInsideDraw(self.delegate_)
+                && !context.Core().DelegateIsInsideDraw(self.delegate_)
                 && tile.required_for_draw()
             {
                 self.SetNeedsRedraw(false, false, context);
@@ -297,7 +297,7 @@
             policy: &ManagedMemoryPolicy,
             context: &mut HostImplContext<'_>,
         ) {
-            debug_assert!(context.services.IsImplThread(self.task_runner_provider_));
+            debug_assert!(context.Core().IsImplThread(self.task_runner_provider_));
             self.SetMemoryPolicyImpl(policy, context);
             if policy.bytes_limit_when_visible == 0
                 && self.resource_pool_.is_some()
@@ -316,7 +316,7 @@
             callback: Option<compositor_values::task_runner::RepeatingClosure>,
             context: &mut HostImplContext<'_>,
         ) {
-            debug_assert!(context.services.IsImplThread(self.task_runner_provider_));
+            debug_assert!(context.Core().IsImplThread(self.task_runner_provider_));
             self.tree_activation_callback_ = callback;
         }
         // Source: cc/trees/layer_tree_host_impl.cc:2139-2170.

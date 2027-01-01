@@ -632,7 +632,7 @@ pub(super) fn FrameWindowDOMHost(
                 let page = frame.Page()?;
                 // Blink: local_dom_window.cc:1746-1749 GetViewportSize: only the
                 // main frame's viewport depends on the page scale.
-                if !frame.IsMainFrame() || page.visual_viewport.constraints.borrow().widget.is_none() {
+                if !frame.IsMainFrame() || page.visual_viewport.WidgetSize().is_none() {
                     return None;
                 }
                 let lifecycle = doc.engines.document.borrow().GetDocument().Lifecycle().clone();

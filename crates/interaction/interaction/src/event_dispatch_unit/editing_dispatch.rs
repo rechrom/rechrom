@@ -34,7 +34,7 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
         &self.document
     }
     fn BoundFrameSelection(&self) -> Option<&Rc<PageFrameSelection>> {
-        self.frame_selection.as_ref()
+        self.BoundSelection()
     }
     fn SelectionContains(
         &self,
@@ -42,7 +42,7 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
         point: &foundation::PhysicalOffset,
     ) -> interaction_editing::SelectionContainmentResult {
         let (Some(engine), Some(frame)) = (
-            self.units.components.selection.as_deref(),
+            self.units.SelectionEngine(),
             self.BoundFrameSelection(),
         ) else {
             return Ok(false);
@@ -54,16 +54,16 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
         )
     }
     fn EditingSelectionState(&self) -> Rc<SelectionState> {
-        self.units.editing.Selections().clone()
+        self.units.selections.clone()
     }
     fn EditingOwners(&self) -> Rc<PageEditingOwners> {
         self.units.Editor().clone()
     }
     fn ExistingEditingOwners(&self) -> Option<&PageEditingOwners> {
-        self.units.editing.ExistingEditor()
+        self.units.Editing()?.ExistingEditor()
     }
     fn GetActiveEditContext(&self) -> Option<Rc<dyn ActiveEditContext>> {
-        self.units.editing.GetActiveEditContext()
+        self.units.Editing()?.GetActiveEditContext()
     }
     fn KeyboardTargets(&self) -> Rc<DomEventTargets> {
         self.targets.clone()
@@ -87,13 +87,7 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
         // Source clipboard_commands.cc:135-148. KeyboardEventManager activates
         // the frame before dispatch; listeners can also consume that
         // activation, so the live state is read at the call.
-        let frame = EventDispatcher::InputFrame(self)
-            .expect("clipboard activation permission requires its LocalFrame input owner");
-        let active = frame
-            .activation
-            .borrow()
-            .IsActive(self.units.event_dispatch.clock.Now());
-        active
+        self.units.HasTransientUserActivation()
     }
     fn HasAttributeEventListener(&self, node: u64, event_type: &str) -> bool {
         EventDispatcher::HasAttributeEventListener(self, node, event_type)
@@ -164,7 +158,7 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
     }
 
     fn SelectAllSelectControl(&self, node: u64) -> bool {
-        self.units.components.default_actions.as_ref().is_some_and(|actions| {
+        self.units.DefaultActionsEngine().is_some_and(|actions| {
             actions.SelectAllSelectControl(&crate::engine::components::DispatchContext(self), node)
         })
     }
@@ -225,48 +219,42 @@ impl EditingEventDispatch for EventDispatcher<'_, '_> {
             direction,
             granularity,
             None,
-            self.units
-                .event_handling
-                .source_input
-                .mouse
-                .MousePressNode()
+            self.units.Input()
+                .and_then(|input| input.source_input.mouse.MousePressNode())
                 .and_then(|node| node.ToNode().map(|node| node.Id()))
                 .map(|node| scroll.KeyboardScrollNode(node)),
             false,
         ))
     }
     fn TypingEngine(&self) -> Option<&dyn interaction_editing::ITypingEngine> {
-        self.units.components.editing.as_deref()?.TypingEngine()
+        self.units.EditingEngine()?.TypingEngine()
     }
     fn ParagraphBreakEngine(&self) -> Option<&dyn interaction_editing::IParagraphBreakEngine> {
-        self.units.components.editing.as_deref()?.ParagraphBreakEngine()
+        self.units.EditingEngine()?.ParagraphBreakEngine()
     }
     fn WhitespaceRebalanceEngine(&self) -> Option<&dyn interaction_editing::IWhitespaceRebalanceEngine> {
-        self.units.components.editing.as_deref()?.WhitespaceRebalanceEngine()
+        self.units.EditingEngine()?.WhitespaceRebalanceEngine()
     }
     fn MarkupExportEngine(&self) -> Option<&dyn interaction_editing::IMarkupExportEngine> {
-        self.units.components.editing.as_deref()?.MarkupExportEngine()
+        self.units.EditingEngine()?.MarkupExportEngine()
     }
     fn MarkupImportEngine(&self) -> Option<&dyn interaction_editing::IMarkupImportEngine> {
-        self.units.components.editing.as_deref()?.MarkupImportEngine()
+        self.units.EditingEngine()?.MarkupImportEngine()
     }
     fn ParagraphMoveEngine(&self) -> Option<&dyn interaction_editing::IParagraphMoveEngine> {
-        self.units.components.editing.as_deref()?.ParagraphMoveEngine()
+        self.units.EditingEngine()?.ParagraphMoveEngine()
     }
     fn ApplyStyleEngine(&self) -> Option<&dyn interaction_editing::IApplyStyleEngine> {
-        self.units.components.editing.as_deref()?.ApplyStyleEngine()
+        self.units.EditingEngine()?.ApplyStyleEngine()
     }
     fn SelectionDeletionEngine(&self) -> Option<&dyn interaction_editing::ISelectionDeletionEngine> {
-        self.units
-            .components
-            .editing
-            .as_deref()?
+        self.units.EditingEngine()?
             .SelectionDeletionEngine()
     }
     fn SelectionReplacementEngine(&self) -> Option<&dyn interaction_editing::ISelectionReplacementEngine> {
-        self.units.components.editing.as_deref()?.SelectionReplacementEngine()
+        self.units.EditingEngine()?.SelectionReplacementEngine()
     }
     fn ControlInsertionEngine(&self) -> Option<&dyn interaction_editing::IControlInsertionEngine> {
-        self.units.components.editing.as_deref()?.ControlInsertionEngine()
+        self.units.EditingEngine()?.ControlInsertionEngine()
     }
 }

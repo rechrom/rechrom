@@ -204,9 +204,7 @@ impl FramePointerGeometry {
 
 impl crate::frame::FrameUnits {
     pub(crate) fn HitTestTraversal(&self) -> Option<Rc<HitTestEngines>> {
-        self.components
-            .hit_testing
-            .as_ref()
+        self.HitTestingEngine()
             .map(|engine| engine.Traversal().clone())
     }
 

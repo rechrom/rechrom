@@ -69,6 +69,9 @@ pub struct Options {
     pub display: fn(platform::font::FontRenderSettings) -> browser::DisplayEngines,
     /// This application's allocator. Pass a fresh root or a child of a host group.
     pub memory_allocator: browser::MemoryAllocator,
+    /// Optional pool shared by all Pages. Without one, the last task or
+    /// draw releases its decoded pixels immediately.
+    pub discardable_memory: Option<browser::DiscardableMemoryAllocator>,
     /// Shared factory, never a shared VM. None runs pages without scripts.
     pub script: Option<std::sync::Arc<dyn browser::ScriptRuntimeProvider>>,
     /// Called once per profile. The empty set still installs the core DOM.
@@ -155,6 +158,7 @@ impl Options {
             display: browser::DisplayEngines::new,
             display_scheduler: None,
             memory_allocator: Default::default(),
+            discardable_memory: None,
             script: None,
             features: crate::web_modules::minimal,
             wasm: None,

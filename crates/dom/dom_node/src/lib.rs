@@ -28,6 +28,7 @@ pub mod document_base_url;
 mod http_refresh;
 pub mod document_lifecycle;
 pub mod document_metadata;
+mod supplementable;
 pub mod document_mutation;
 pub mod document_policy;
 pub mod dom_mutation;

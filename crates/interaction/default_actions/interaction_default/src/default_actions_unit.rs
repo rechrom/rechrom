@@ -21,7 +21,9 @@ pub use default_event::DefaultEvent;
 pub use default_event_handler::DefaultEventHandler;
 pub use input_types::DefaultActionState;
 
-use crate::core::html::forms::input_type::EventQueueScope;
+use crate::core::html::forms::{
+    base_text_input_type::ScriptRegexpFactory, input_type::EventQueueScope,
+};
 use dom::{
     dom_mutation::DOMMutation,
     persistent_document::{DOMNamespace, DOMNode},
@@ -79,36 +81,77 @@ pub fn HasAttribute(document: &InteractionDocument, id: u64, name: &str) -> bool
     ReadNode(document, id, |_, node, _| node.FindAttribute(name).is_some()).unwrap_or(false)
 }
 
-/// The frame's part of the DefaultActionsUnit: the control, form, select,
-/// label, anchor and validation state (`DefaultActionState`) the default
-/// actions of every dispatch in this frame share, and LocalFrame's history
-/// user activation
-/// (local_frame.h `history_user_activation_state_`), which the popup
-/// lifecycle's CloseWatcher stack reads (`popup`).
+/// LocalFrame's history activation is also used without control actions.
+/// The document sanitizer, dispatch turns and explicit validity queries all
+/// use the same control state once one of them requests it.
+#[derive(Default)]
 pub struct FrameDefaultActions {
-    pub default_action_state: Rc<DefaultActionState>,
+    pending_engines: std::cell::Cell<Option<Rc<crate::ControlEngines>>>,
+    controls: std::cell::OnceCell<Rc<DefaultActionState>>,
+    pending_patterns: std::cell::Cell<Option<Rc<dyn ScriptRegexpFactory>>>,
+    pending_locale: std::cell::Cell<Option<Rc<temporal_input_locale::TemporalInputLocaleData>>>,
     pub history_activation: Rc<
         RefCell<
             interaction_input::public::common::frame::history_user_activation_state::HistoryUserActivationState,
         >,
     >,
 }
+
 impl FrameDefaultActions {
-    /// A new Document gets fresh state and keeps the Page's chosen
-    /// controls across synchronous script reentry and deferred work.
     pub fn new(engine: Option<&crate::DefaultActionEngine>) -> Self {
-        let state = DefaultActionState::new(
-            engine.map(|e| e.temporal_input.as_ref()),
-            engine.map(|e| e.controls.clone()),
-        );
         Self {
-            default_action_state: Rc::new(state),
-            history_activation: Rc::new(RefCell::new(Default::default())),
+            pending_engines: std::cell::Cell::new(engine.map(|e| e.controls.clone())),
+            ..Self::default()
+        }
+    }
+
+    pub fn Controls(&self) -> Option<&Rc<DefaultActionState>> {
+        self.controls.get()
+    }
+
+    pub fn BindControls(
+        &self,
+        preferences: interaction_input::host::input_preferences::InputPreferences,
+    ) -> &Rc<DefaultActionState> {
+        let state = self.controls.get_or_init(|| {
+            let engines = self.pending_engines.take();
+            let temporal = engines.as_ref().map(|e| e.temporal_input.as_ref());
+            let mut state = DefaultActionState::new(temporal, preferences);
+            state.controls = engines;
+            Rc::new(state)
+        });
+        if let Some(patterns) = self.pending_patterns.take() {
+            state.SetValidationPatternEngine(patterns);
+        }
+        // Publish the state before notifying the injected temporal session.
+        if let Some(locale) = self.pending_locale.take() {
+            state.SetTemporalInputLocale(locale);
+        }
+        state
+    }
+
+    /// Window bindings can arrive before the first control or validity query.
+    pub fn SetValidationPatternEngine(&self, patterns: Rc<dyn ScriptRegexpFactory>) {
+        if let Some(state) = self.Controls() {
+            state.SetValidationPatternEngine(patterns);
+        } else {
+            self.pending_patterns.set(Some(patterns));
+        }
+    }
+
+    pub fn SetTemporalInputLocale(
+        &self,
+        locale: Rc<temporal_input_locale::TemporalInputLocaleData>,
+    ) {
+        if let Some(state) = self.Controls() {
+            state.SetTemporalInputLocale(locale);
+        } else {
+            self.pending_locale.set(Some(locale));
         }
     }
 
     pub fn ListItemsChanged(&self, select: u64, removed_option: Option<u64>) {
-        let state = &self.default_action_state;
+        let Some(state) = self.Controls() else { return };
         if let Some(controls) = &state.controls {
             controls.select.ListItemsChanged(&state.select_controls, select, removed_option);
         }
@@ -132,8 +175,13 @@ pub trait DefaultActionsHost: crate::ISpinButtonFrame + crate::select::IListBoxA
     /// Element::DispatchSimulatedClick(nullptr): a simulated click the user
     /// agent creates with no underlying event.
     fn DispatchSimulatedClickWithoutEvent(&self, target: u64);
-    /// Node::DispatchDOMActivateEvent through the frame's scoped event queue.
-    fn DispatchDOMActivate(&self, target: u64, underlying: &EventRef) -> DispatchEventResult;
+    /// Continue at the Document's registered Node defaults.
+    fn DocumentDefaultEventHandler(&self, target: u64, event: &EventRef);
+    /// Resume this listener turn after validation or entry-list preparation.
+    fn ContinueFormSubmission(
+        &self,
+        result: Result<Option<input_types::PrepareFormEntryListResult>, input_types::FormDataAdmission>,
+    );
     /// FormDataEvent dispatch retaining the mutable FormData owner.
     fn DispatchFormData(&self, target: u64, data: Rc<FormDataObject>);
     /// EventQueueScope over the frame's ScopedEventQueue.
@@ -188,6 +236,8 @@ pub trait DefaultActionsHost: crate::ISpinButtonFrame + crate::select::IListBoxA
     // EditingUnit.
     /// FrameSelection::ComputeVisibleSelectionInDOMTree().IsRange().
     fn DocumentSelectionIsRange(&self) -> bool;
+    /// HTMLLabelElement asks for this live fact only during click handling.
+    fn MouseDownWasSingleClickInSelection(&self) -> bool;
     /// TextControlElement's selection update after a value reset.
     fn DidResetControlValue(&self, node: u64);
 
@@ -237,20 +287,8 @@ pub struct InputTypeContext<'a> {
     pub script_invocation: Option<&'a dyn ScriptInvocation>,
     pub document: InteractionDocument,
     pub default_action_state: Rc<DefaultActionState>,
-    pub selection_controller_state:
-        Rc<interaction_editing::core::editing::selection_controller::SelectionControllerState>,
     pub emit_mutation: InteractionDOMMutationEmitter,
     pub interaction_state: Rc<RefCell<UserInteractionState>>,
-    pub submit_form: Option<
-        Rc<
-            dyn Fn(
-                    Result<
-                        Option<input_types::PrepareFormEntryListResult>,
-                        input_types::FormDataAdmission,
-                    >,
-                ) + 'a,
-        >,
-    >,
     /// The frame's EventDispatchUnit clock: an Event takes its timestamp from
     /// it, as Blink's Event constructor reads base::TimeTicks::Now().
     pub clock: Rc<dyn EventClock>,

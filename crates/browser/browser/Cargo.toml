@@ -38,6 +38,7 @@ document = { path = "../document/document" }
 document_engines = { path = "../document_engines" }
 loader = { path = "../../loader/loader" }
 memory_allocator = { path = "../../base/memory_allocator" }
+discardable_memory = { path = "../../base/discardable_memory" }
 script_runner = { path = "../../script/script_runner" }
 interaction = { path = "../../interaction/interaction" }
 cssom = { path = "../../dom/cssom" }

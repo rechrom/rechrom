@@ -1,3 +1,4 @@
+use crate::event_handling_unit::event_handler_binding::frame_handler::{FrameEventHandler, IFrameEventHandler};
 use super::*;
 use crate::event_handling_unit::CursorUpdate;
 use crate::hit_testing_unit::cursor::ResidentCursorImageFailure;
@@ -5,28 +6,6 @@ use crate::input_events::{BorrowedInputPacket, InputEvent};
 use crate::mutation::{DragOperation, DragTargetAction, DragTargetOperation};
 use crate::mutation::EventHandlerTimerTask;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
-
-// Kept: the embedder can replace Node and Window delivery independently
-// of the input managers and the frame's registration lifecycle.
-pub trait IEventDispatchEngine: 'static {
-    fn Attach(&self, _frame: AttachedFrame<'_>) {}
-    fn Detach(&self, _id: InteractionFrameId) {}
-    fn Dispatch(
-        &self,
-        turn: &DispatchContext<'_, '_, '_>,
-        dispatch: EventDispatch<'_>,
-    ) -> DispatchEventResult;
-}
-
-impl IEventDispatchEngine for EventDispatchEngine {
-    fn Dispatch(
-        &self,
-        _turn: &DispatchContext<'_, '_, '_>,
-        dispatch: EventDispatch<'_>,
-    ) -> DispatchEventResult {
-        self.DispatchEvent(dispatch)
-    }
-}
 
 /// A registration is retained only by the attached Document. The frame's
 /// native handlers hold weak references, including during listener reentry.
@@ -40,11 +19,58 @@ impl HandlerRegistration {
     }
 }
 
+/// One lifecycle update. Only the installed handler decides whether this
+/// widget needs a cursor hit test or just its pending scrollbar activities.
+pub struct CursorUpdateRequest<'a> {
+    pub(in crate::engine) controllers: &'a crate::event_handling_unit::PageInputControllers,
+    pub root: InteractionFrameId,
+    pub force: bool,
+    pub failures: &'a mut Vec<ResidentCursorImageFailure>,
+}
+
+impl CursorUpdateRequest<'_> {
+    pub fn Refresh(self) -> CursorUpdate {
+        self.controllers.UpdateCursor(
+            self.root,
+            crate::event_handling_unit::CursorRefresh::Lifecycle { force: self.force },
+            self.failures,
+        )
+    }
+
+    pub fn FlushScrollbarActivities(self) {
+        self.controllers.FlushScrollbarActivities(self.root);
+    }
+}
+
+/// Bind the selected autoscroll engine to its local root once. The host
+/// holds the input controllers weakly so that the widget can be released.
+pub struct AutoscrollBinding<'a> {
+    pub(in crate::engine) host: Rc<dyn crate::frame_host::FrameHost>,
+    pub(in crate::engine) controllers: &'a Rc<crate::event_handling_unit::PageInputControllers>,
+    pub(in crate::engine) output: &'a interaction_output::OutputUnit,
+}
+
+impl AutoscrollBinding<'_> {
+    pub fn Install(self, engine: Rc<dyn IAutoscrollEngine>) {
+        let root = crate::frame_host::FrameHostBinding {
+            frame: self.host.Root(),
+            host: self.host,
+        };
+        let stop = crate::event_handling_unit::event_handler_frame::PageAutoscrollHost(
+            root,
+            self.controllers,
+            Some(self.output.Emitter()),
+        );
+        // Root lookup may have reentered and installed the shared owner.
+        self.controllers.autoscroll_services.borrow_mut().get_or_insert_with(|| {
+            crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll::new(engine, stop)
+        });
+    }
+}
+
 // Kept: widget event handling can be supplied independently of DOM dispatch.
 pub trait IEventHandlingEngine: 'static {
-    fn AutoscrollEngine(&self) -> Option<Rc<dyn IAutoscrollEngine>> {
-        None
-    }
+    fn BindAutoscroll(&self, _binding: AutoscrollBinding<'_>) {}
     fn DragSourceEngine(&self) -> Option<&dyn interaction_event_handling::IDragSourceEngine> {
         None
     }
@@ -108,28 +134,22 @@ pub trait IEventHandlingEngine: 'static {
     ) -> Result<(), InteractionError> {
         Ok(())
     }
-    fn UpdateCursor(
-        &self,
-        _page: &crate::InteractionEngine,
-        _root: InteractionFrameId,
-        _force: bool,
-        _failures: &mut Vec<ResidentCursorImageFailure>,
-    ) -> CursorUpdate {
+    fn UpdateCursor(&self, _request: CursorUpdateRequest<'_>) -> CursorUpdate {
         CursorUpdate::NotReady
     }
 }
 
-fn AttachWidget(ctx: AttachedFrame<'_>) -> Option<HandlerRegistration> {
-    ctx.frame
-        .units
-        .scrolling
-        .BindWidget(Rc::downgrade(&ctx.frame.units));
+fn AttachWidget(
+    ctx: AttachedFrame<'_>,
+    handler: Option<Box<dyn IFrameEventHandler>>,
+) -> Option<HandlerRegistration> {
     Some(HandlerRegistration::new(
         crate::event_handling_unit::AttachEventHandler(
             ctx.frame,
             ctx.id,
             ctx.document,
             ctx.services,
+            handler,
         ),
     ))
 }
@@ -154,7 +174,11 @@ impl Default for WheelEventHandlingEngine {
 
 impl IEventHandlingEngine for WheelEventHandlingEngine {
     fn Attach(&self, ctx: AttachedFrame<'_>) -> Option<HandlerRegistration> {
-        AttachWidget(ctx)
+        ctx.frame
+            .units
+            .scrolling
+            .BindScrollbars(Rc::downgrade(&ctx.frame.units));
+        AttachWidget(ctx, None)
     }
     fn Input(
         &self,
@@ -167,22 +191,15 @@ impl IEventHandlingEngine for WheelEventHandlingEngine {
             self.wheel.as_ref(), frame, document, input, packet,
         )
     }
-    fn UpdateCursor(
-        &self,
-        page: &crate::InteractionEngine,
-        root: InteractionFrameId,
-        _force: bool,
-        _failures: &mut Vec<ResidentCursorImageFailure>,
-    ) -> CursorUpdate {
-        page.EnsureScrollOwners();
-        page.event_handling().Page().FlushScrollbarActivities(root);
+    fn UpdateCursor(&self, request: CursorUpdateRequest<'_>) -> CursorUpdate {
+        request.FlushScrollbarActivities();
         CursorUpdate::Coalesced
     }
 }
 
 impl IEventHandlingEngine for EventHandlingEngine {
-    fn AutoscrollEngine(&self) -> Option<Rc<dyn IAutoscrollEngine>> {
-        Some(EventHandlingEngine::AutoscrollEngine(self))
+    fn BindAutoscroll(&self, binding: AutoscrollBinding<'_>) {
+        binding.Install(self.AutoscrollEngine());
     }
     fn DragSourceEngine(&self) -> Option<&dyn interaction_event_handling::IDragSourceEngine> {
         Some(EventHandlingEngine::DragSourceEngine(self))
@@ -196,7 +213,8 @@ impl IEventHandlingEngine for EventHandlingEngine {
             .is_some_and(|frame| frame.caret_browsing_enabled.get())
     }
     fn NodeWillBeRemoved(&self, ctx: &ObservedDocument<'_>, node: usize) {
-        let input = &ctx.units.event_handling.source_input;
+        let Some(frame) = ctx.units.Input() else { return };
+        let input = &frame.source_input;
         let target = ctx.targets.Target(ctx.document.NodeHandle(node));
         let relations = crate::event_dispatcher::MouseRemovalRelations {
             document: ctx.document,
@@ -206,25 +224,23 @@ impl IEventHandlingEngine for EventHandlingEngine {
             foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled();
         crate::core::input::mouse_event_manager::MouseEventManager::WithState(input.mouse.clone())
             .NodeWillBeRemovedWithRelations(&relations, track, &target);
-        input
-            .pointer
-            .NodeWillBeRemovedWithRelations(&relations, track, &target);
+        if let Some(pointer) = frame.PointerState() {
+            pointer.NodeWillBeRemovedWithRelations(&relations, track, &target);
+        }
     }
     fn HoveredElementDetached(&self, ctx: &ObservedDocument<'_>) {
-        let frame = &ctx.units.event_handling;
+        let Some(frame) = ctx.units.Input() else { return };
         if frame.Page().IsCursorVisible() {
-            if let Some(handler) = frame.CurrentEventHandler() {
+            if let Some(handler) = frame.Handler() {
                 handler.ScheduleHoverStateUpdate();
             }
         }
     }
     fn ElementRemoved(&self, ctx: &ObservedDocument<'_>, node: usize) {
-        let target = ctx.targets.Target(ctx.document.NodeHandle(node));
-        ctx.units
-            .event_handling
-            .source_input
-            .pointer
-            .ElementRemoved(&target);
+        if let Some(pointer) = ctx.units.Input().and_then(|input| input.PointerState()) {
+            let target = ctx.targets.Target(ctx.document.NodeHandle(node));
+            pointer.ElementRemoved(&target);
+        }
     }
     fn ValidateInput(
         &self,
@@ -243,7 +259,11 @@ impl IEventHandlingEngine for EventHandlingEngine {
         Ok(())
     }
     fn Attach(&self, ctx: AttachedFrame<'_>) -> Option<HandlerRegistration> {
-        AttachWidget(ctx)
+        ctx.frame
+            .units
+            .scrolling
+            .BindPointerControls(&ctx.frame.units);
+        AttachWidget(ctx, Some(Box::new(FrameEventHandler::default())))
     }
     fn Input(
         &self,
@@ -294,18 +314,7 @@ impl IEventHandlingEngine for EventHandlingEngine {
     ) -> Result<(), InteractionError> {
         frame.RunEventHandlerTimer(task, self.HoverEngine())
     }
-    fn UpdateCursor(
-        &self,
-        page: &crate::InteractionEngine,
-        root: InteractionFrameId,
-        force: bool,
-        failures: &mut Vec<ResidentCursorImageFailure>,
-    ) -> CursorUpdate {
-        page.EnsureScrollOwners();
-        page.event_handling().Page().UpdateCursor(
-            root,
-            crate::event_handling_unit::CursorRefresh::Lifecycle { force },
-            failures,
-        )
+    fn UpdateCursor(&self, request: CursorUpdateRequest<'_>) -> CursorUpdate {
+        request.Refresh()
     }
 }

@@ -10,6 +10,5 @@ pub mod page;
 
 pub mod navigation_api;
 
-pub mod timing;
 
 pub mod exported;

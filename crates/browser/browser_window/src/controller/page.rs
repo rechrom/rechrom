@@ -562,6 +562,7 @@ impl Handle {
         let impl_raster_executor = host.renderer.raster_executor();
         let page_allocator = window.context.memory_allocator.child_with_title("Page", &params.initial_title);
         let raster_allocator = page_allocator.child("CompositorRaster");
+        let discardable_memory = window.context.discardable_memory.clone();
         let panic_reporter = reporter.clone();
         let engines = window.assembly;
         let font_render = window.context.options.fonts.render;
@@ -579,6 +580,7 @@ impl Handle {
                         widget,
                         engines,
                         raster_allocator,
+                        discardable_memory,
                         font_render,
                         impl_raster_executor,
                         impl_receiver,

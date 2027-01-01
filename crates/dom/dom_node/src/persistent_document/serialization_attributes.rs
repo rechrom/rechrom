@@ -20,8 +20,19 @@ use style_parser::{
     css_property_value_set::{CSSPropertyValueSetRuleHandle, MutableCSSPropertyValueSet},
 };
 
-#[derive(Clone)]
-pub(super) struct SerializationAttributeValues {
+impl crate::supplementable::Supplement<DOMNode> for SerializationAttributeValues {}
+
+impl DOMNode {
+    // The parser below reads only null-namespace attribute equivalents.
+    // A removed attribute must invalidate the same values as a replacement.
+    pub(super) fn InvalidateSerializationAttributeValues(&mut self, name: &str, namespace: &str) {
+        if namespace.is_empty() && matches!(name, "color" | "face" | "size" | "dir" | "background") {
+            self.supplements.Remove::<SerializationAttributeValues>();
+        }
+    }
+}
+
+struct SerializationAttributeValues {
     secure: bool,
     implicit: Option<RulePropertySetRef>,
     background: Option<ValueRef>,
@@ -64,16 +75,17 @@ pub fn CssValueFromFontSizeNumber<T: Copy + Into<u16>>(units: &[T]) -> Option<CS
 }
 
 impl PersistentDocument {
-    fn EnsureSerializationAttributeValues(&self, element: usize) -> Result<(), PropertyParseError> {
+    fn EnsureSerializationAttributeValues(
+        &self,
+        element: usize,
+    ) -> Result<Rc<SerializationAttributeValues>, PropertyParseError> {
         let node = &self.arena[element];
         let secure = self.SecurityContext().IsSecureContext();
-        if node
-            .serialization_attribute_values
-            .borrow()
-            .as_ref()
-            .is_some_and(|values| values.secure == secure)
-        {
-            return Ok(());
+        if let Some(values) = node.supplements.Get::<SerializationAttributeValues>() {
+            if values.secure == secure {
+                return Ok(values);
+            }
+            node.supplements.Remove::<SerializationAttributeValues>();
         }
         let context = CSSParserContext::FromMode(
             CSSParserMode::kHTMLQuirksMode,
@@ -183,14 +195,15 @@ impl PersistentDocument {
         let implicit = (!implicit.Properties().is_empty()).then(|| {
             CSSPropertyValueSetRuleHandle::FromMutable(implicit.IntoShared())
         });
-        *node.serialization_attribute_values.borrow_mut() = Some(SerializationAttributeValues {
+        let values = Rc::new(SerializationAttributeValues {
             secure,
             implicit,
             background,
             direction,
             unicode_bidi,
         });
-        Ok(())
+        node.supplements.Provide(values.clone());
+        Ok(values)
     }
     pub fn ImplicitSerializationStyle(
         &self,
@@ -199,27 +212,13 @@ impl PersistentDocument {
         Option<RulePropertySetRef>,
         PropertyParseError,
     > {
-        self.EnsureSerializationAttributeValues(element)?;
-        Ok(self.arena[element]
-            .serialization_attribute_values
-            .borrow()
-            .as_ref()
-            .unwrap()
-            .implicit
-            .clone())
+        Ok(self.EnsureSerializationAttributeValues(element)?.implicit.clone())
     }
     pub fn BackgroundAttributeImage(
         &self,
         element: usize,
     ) -> Result<Option<ValueRef>, PropertyParseError> {
-        self.EnsureSerializationAttributeValues(element)?;
-        Ok(self.arena[element]
-            .serialization_attribute_values
-            .borrow()
-            .as_ref()
-            .unwrap()
-            .background
-            .clone())
+        Ok(self.EnsureSerializationAttributeValues(element)?.background.clone())
     }
     /// editing_style.cc:337-416. Reuses the original attribute mutation's
     /// compiled CSSValue (including HTMLFontElement's legacy size parser).
@@ -228,9 +227,7 @@ impl PersistentDocument {
         element: usize,
         property: CSSPropertyID,
     ) -> Result<Option<ValueRef>, PropertyParseError> {
-        self.EnsureSerializationAttributeValues(element)?;
-        let values = self.arena[element].serialization_attribute_values.borrow();
-        let values = values.as_ref().unwrap();
+        let values = self.EnsureSerializationAttributeValues(element)?;
         Ok(match property {
             CSSPropertyID::kDirection => values.direction.clone(),
             CSSPropertyID::kUnicodeBidi => values.unicode_bidi.clone(),
@@ -259,5 +256,76 @@ impl PersistentDocument {
                         && attribute.value == other.value
                 })
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn attribute(name: &str, value: &str) -> DOMAttribute {
+        DOMAttribute {
+            local_name: name.into(),
+            value: value.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn direction_changes_invalidate_only_serialization_values() {
+        let mut dom = DOM::new();
+        let doc = dom.GetDocumentMut();
+        let node = doc.CreateElementDefault(DOMNamespace::kHTML, "div".into());
+        let resize = doc.EnsureResizeObserverData(node);
+        let intersection = doc.EnsureIntersectionObserverData(node);
+        let direction = |d: &PersistentDocument| {
+            d.EditingStyleAttributeCSSValue(node, CSSPropertyID::kDirection).unwrap()
+        };
+
+        assert!(direction(doc).is_none());
+        doc.SetAttribute(node, attribute("dir", "ltr"));
+        let first = direction(doc).unwrap();
+        doc.SetAttribute(node, attribute("title", "unrelated"));
+        assert!(Rc::ptr_eq(&first, &direction(doc).unwrap()));
+        doc.SetAttribute(node, attribute("dir", "rtl"));
+        assert!(matches!(
+            direction(doc).unwrap().Payload(),
+            style_parser::css_value::CSSValuePayload::kIdentifierClass(id) if id.0 == CSSValueID::kRtl
+        ));
+        assert!(matches!(
+            first.Payload(),
+            style_parser::css_value::CSSValuePayload::kIdentifierClass(id) if id.0 == CSSValueID::kLtr
+        ));
+        doc.RemoveAttributeDefault(node, "dir");
+        assert!(direction(doc).is_none());
+        assert!(Rc::ptr_eq(&resize, &doc.EnsureResizeObserverData(node)));
+        assert!(Rc::ptr_eq(&intersection, &doc.EnsureIntersectionObserverData(node)));
+    }
+
+    #[test]
+    fn removing_a_font_attribute_rebuilds_the_retained_property_set() {
+        let mut dom = DOM::new();
+        let doc = dom.GetDocumentMut();
+        let node = doc.CreateElementDefault(DOMNamespace::kHTML, "font".into());
+        doc.SetAttribute(node, attribute("size", "4"));
+        let first = doc.ImplicitSerializationStyle(node).unwrap().unwrap();
+        assert!(Rc::ptr_eq(&first, &doc.ImplicitSerializationStyle(node).unwrap().unwrap()));
+        doc.RemoveAttributeDefault(node, "size");
+        assert!(doc.ImplicitSerializationStyle(node).unwrap().is_none());
+        assert!(first.WithPropertySet(|style| style.GetPropertyValueRef(CSSPropertyID::kFontSize)).is_some());
+    }
+
+    #[test]
+    fn font_loading_follows_the_document_through_parser_handoff() {
+        let owner = Rc::new(RefCell::new(DOM::new()));
+        let original = owner.borrow().GetDocument().FontLoading();
+        let mut parser = DOM::new();
+        let replacement = parser.GetDocument().FontLoading();
+        assert!(!Rc::ptr_eq(&original, &replacement));
+        DOM::WithDocument(&owner, parser.GetDocumentMut(), || {
+            assert!(Rc::ptr_eq(&replacement, &owner.borrow().GetDocument().FontLoading()));
+        });
+        assert!(Rc::ptr_eq(&original, &owner.borrow().GetDocument().FontLoading()));
+        assert!(Rc::ptr_eq(&replacement, &parser.GetDocument().FontLoading()));
     }
 }

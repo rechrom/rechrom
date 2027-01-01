@@ -29,11 +29,7 @@ pub(super) fn Handle(
         },
         view: PageWheelFrameView {
             frame: dispatcher
-                .units
-                .event_handling
-                .mouse_frame_geometry
-                .borrow()
-                .clone(),
+                .units.MouseFrameGeometry(),
         },
         subframes,
     };
@@ -60,11 +56,7 @@ struct PageWheelDocumentQuery<'scope, 'listener, 'frame> {
 impl PageWheelDocumentQuery<'_, '_, '_> {
     fn FrameGeometry(&self) -> Option<MouseFrameGeometryRef> {
         self.dispatcher
-            .units
-            .event_handling
-            .mouse_frame_geometry
-            .borrow()
-            .clone()
+            .units.MouseFrameGeometry()
     }
 }
 

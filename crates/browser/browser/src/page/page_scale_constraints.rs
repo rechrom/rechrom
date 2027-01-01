@@ -121,8 +121,8 @@ impl PageScaleConstraints {
 pub(super) struct PageScaleConstraintsSet {
     // Only present when ViewportEnabled. A desktop widget is already
     // represented by LocalFrameView's layout size.
-    pub(super) widget: Option<Size>,
-    pub(super) viewport_meta_enabled: bool,
+    widget: Option<Size>,
+    viewport_meta_enabled: bool,
     pub(super) touch_zoom: bool,
     pub(super) resolved: Option<PageScaleConstraints>,
     generation: Option<u64>,
@@ -135,10 +135,20 @@ impl PageScaleConstraintsSet {
     pub(super) fn EnableViewport(&mut self, widget: Size, meta: bool, touch_zoom: bool) {
         self.viewport_meta_enabled = meta;
         self.touch_zoom = touch_zoom;
-        self.Resize(widget);
+        self.SetWidgetSize(widget);
+    }
+
+    pub(super) fn WidgetSize(&self) -> Option<Size> {
+        self.widget
     }
 
     pub(super) fn Resize(&mut self, widget: Size) {
+        if self.widget.is_some() {
+            self.SetWidgetSize(widget);
+        }
+    }
+
+    fn SetWidgetSize(&mut self, widget: Size) {
         if self.widget != Some(widget) {
             self.widget = Some(widget);
             self.resolved = None;
@@ -148,9 +158,14 @@ impl PageScaleConstraintsSet {
     pub(super) fn UpdatePageDefinedConstraints(
         &mut self,
         generation: u64,
-        meta: Option<Rc<str>>,
+        read_meta: impl FnOnce() -> Option<Rc<str>>,
     ) -> Option<Size> {
         let widget = self.widget?;
+        let meta = if self.viewport_meta_enabled {
+            read_meta()
+        } else {
+            None
+        };
         if widget.width <= 0. || widget.height <= 0. {
             return None;
         }

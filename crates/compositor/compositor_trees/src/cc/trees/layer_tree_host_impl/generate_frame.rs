@@ -119,7 +119,7 @@
             !self
                 .host
                 .settings_
-                .TreesInVizInClientProcess(self.context.services.SettingsFeatures())
+                .TreesInVizInClientProcess(self.context.Core().SettingsFeatures())
         }
 
         fn prepare_embedded_requests(&mut self) {
@@ -309,8 +309,7 @@
         fn populate_activity_fields(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
             metadata.is_handling_interaction = self.host.IsHandlingInteraction(self.context);
             let active_types = self
-                .context
-                .services
+                .context.CoreMut()
                 .FrameSequenceTrackerActiveTypes(&mut self.host.frame_trackers_);
             metadata.is_handling_animation = self.context.services.HasMainThreadAnimation(&active_types)
                     || self
@@ -446,7 +445,7 @@
         fn trees_in_viz_client_process(&mut self) -> bool {
             self.host
                 .settings_
-                .TreesInVizInClientProcess(self.context.services.SettingsFeatures())
+                .TreesInVizInClientProcess(self.context.Core().SettingsFeatures())
         }
 
         fn clear_screenshot_destination(&mut self) {
@@ -1005,7 +1004,7 @@
         }
 
         fn annotate_latency(&mut self, metadata: &mut viz_common::compositor_frame_metadata::CompositorFrameMetadata<viz_common::SoftwareMetadataValues>) {
-            let time = self.context.services.MonotonicTimeNow();
+            let time = self.context.Core().MonotonicTimeNow();
             self.host.ApplyFirstScrollTracking(
                 &metadata.latency_info[0],
                 metadata.frame_token,
@@ -1030,7 +1029,7 @@
             assert!(!self
                 .host
                 .settings_
-                .TreesInVizInClientProcess(self.context.services.SettingsFeatures()));
+                .TreesInVizInClientProcess(self.context.Core().SettingsFeatures()));
             assert!(self.host.settings_.enable_unbounded_element);
             let mut unbounded = crate::runtime::host_types::CpuFrame::default();
             let mut unbounded_metadata = self
@@ -1235,7 +1234,7 @@
         fn uses_external_display_tree(&mut self) -> bool {
             self.host
                 .settings_
-                .TreesInVizInClientProcess(self.context.services.SettingsFeatures())
+                .TreesInVizInClientProcess(self.context.Core().SettingsFeatures())
         }
 
         fn update_external_display_tree_without_damage(&mut self) {
@@ -1276,8 +1275,7 @@
                     .TakeRasterEventsMetrics(),
             );
             drop(
-                self.context
-                    .services
+                self.context.CoreMut()
                     .TakeSavedEventsMetrics(&mut self.host.events_metrics_manager_),
             );
         }
@@ -1333,7 +1331,7 @@
                     self.compositor_frame.as_ref().unwrap(),
                     self.host
                         .settings_
-                        .TreesInVizInClientProcess(self.context.services.SettingsFeatures()),
+                        .TreesInVizInClientProcess(self.context.Core().SettingsFeatures()),
                     self.host.settings_.trees_in_viz_in_viz_process,
                     self.frame_token,
                 );
@@ -1377,8 +1375,7 @@
                 .unwrap()
                 .TakeEventsMetrics();
             let saved_events = self
-                .context
-                .services
+                .context.CoreMut()
                 .TakeSavedEventsMetrics(&mut self.host.events_metrics_manager_);
             let raster_events = self
                 .host
@@ -1432,7 +1429,7 @@
         }
 
         fn submit_external_display_tree(&mut self) {
-            self.submit_time = self.context.services.MonotonicTimeNow();
+            self.submit_time = self.context.Core().MonotonicTimeNow();
             let compositor_frame = self.compositor_frame.as_mut().unwrap();
             self.host.send_frame_token_to_embedder_ =
                 compositor_frame.metadata.send_frame_token_to_embedder;
@@ -1447,7 +1444,7 @@
         }
 
         fn submit_to_frame_sink(&mut self) {
-            self.submit_time = self.context.services.MonotonicTimeNow();
+            self.submit_time = self.context.Core().MonotonicTimeNow();
             let mut compositor_frame = self.compositor_frame.take().unwrap();
             self.context.services.TraceSubmitCompositorFrame(
                 self.host.CurrentBeginFrameArgs().trace_id,
@@ -1637,8 +1634,7 @@
 
         fn update_checkerboard_priority(&mut self) {
             if !self
-                .context
-                .services
+                .context.Core()
                 .NewContentForCheckerboardedScrollsEnabled()
             {
                 return;
@@ -1822,7 +1818,7 @@
         ) -> TimeTicks {
             debug_assert!(self
                 .settings_
-                .TreesInVizInClientProcess(context.services.SettingsFeatures()));
+                .TreesInVizInClientProcess(context.Core().SettingsFeatures()));
             debug_assert!(self.layer_context_.is_some());
             let interface = context
                 .services
@@ -1843,7 +1839,7 @@
         pub fn FlushDisplayTree(&mut self, context: &mut HostImplContext<'_>) {
             assert!(self
                 .settings_
-                .TreesInVizInClientProcess(context.services.SettingsFeatures()));
+                .TreesInVizInClientProcess(context.Core().SettingsFeatures()));
             assert!(self.layer_context_.is_some());
             let mut frame = FrameData::default();
             frame.origin_begin_main_frame_args =

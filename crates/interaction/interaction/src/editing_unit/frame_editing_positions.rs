@@ -31,11 +31,11 @@ impl ISelectionGeometry for SelectionGeometry<'_> {
     }
 
     fn FrameSelection(&self) -> Option<Rc<PageFrameSelection>> {
-        self.0.editing.FrameSelection()
+        self.0.Editing()?.FrameSelection()
     }
 
     fn Endpoints(&self) -> &layout::values::SelectionState {
-        self.0.editing.Selections()
+        &self.0.selections
     }
 }
 
@@ -55,7 +55,7 @@ impl FrameEditingPositions {
     ) -> Option<T> {
         let units = self.0.upgrade()?;
         Some(read(
-            units.components.selection.as_deref()?,
+            units.SelectionEngine()?,
             &SelectionGeometry(&units),
         ))
     }

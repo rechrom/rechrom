@@ -26,6 +26,12 @@ pub struct TouchHandlingResult {
 #[derive(Clone, Default)]
 pub struct GestureTouchActionFilterHandle(Arc<Mutex<TouchActionFilter>>);
 impl GestureTouchActionFilterHandle {
+    pub fn SetTouchAction(&self, action: TouchAction) {
+        self.0.lock().unwrap().SetTouchAction(action);
+    }
+    pub(crate) fn Reset(&self) {
+        *self.0.lock().unwrap() = TouchActionFilter::default();
+    }
     pub fn FilterGeneratedGesture(&self, event: &mut WebGestureEvent) -> bool {
         self.0.lock().unwrap().Filter(event)
     }
@@ -50,12 +56,17 @@ impl FilteredGestureProvider {
             moved_beyond_slop_region: false,
         }
     }
+    /// Apply widget preferences before the first touch, retaining the filter
+    /// shared with the compositor for the widget's lifetime.
+    pub fn BindWidget(&mut self, scroll: crate::host::input_preferences::ScrollPreferences) {
+        self.provider = GestureProvider::new(GestureProviderConfig::ForWidget(scroll));
+    }
     /// Called with the target chain's canonical, intersected touch-action before
     /// acknowledging that touch; pending gesture packets remain source ordered.
     pub fn SetTouchAction(&mut self, action: TouchAction) {
-        self.action.0.lock().unwrap().SetTouchAction(action);
+        self.action.SetTouchAction(action);
     }
-    pub(crate) fn SetDisplaySize(&mut self, width: i32, height: i32) {
+    pub fn SetDisplaySize(&mut self, width: i32, height: i32) {
         self.provider.config.display_size = (width, height);
         self.provider.snap_scroll.SetDisplaySize(width, height);
     }
@@ -65,7 +76,7 @@ impl FilteredGestureProvider {
     // ui/events/velocity_tracker/velocity_tracker.cc:359-373. Historical
     // positions feed velocity only. GesturePacket and its ACK belong to the
     // current event, and predicted positions must never enter the tracker.
-    pub(crate) fn AddHistoricalMovement(&mut self, e: &WebTouchEvent) {
+    pub fn AddHistoricalMovement(&mut self, e: &WebTouchEvent) {
         // A coalesced point is not a separate pan action. Keep it in the
         // original input packet even when this gesture uses delivery cadence.
         if self.provider.scroll_view.is_some() && self.provider.config.velocity_from_deliveries {
@@ -79,7 +90,7 @@ impl FilteredGestureProvider {
     }
     // A decision has no sample, DOM disposition or gesture packet of its own.
     // A late pending hint must never interrupt a pan that already started.
-    pub(crate) fn TouchArbitrationChanged(&mut self, change: TouchArbitrationChange) {
+    pub fn TouchArbitrationChanged(&mut self, change: TouchArbitrationChange) {
         if change.start_id == 0
             || self.provider.PrimaryTouchId() != change.start_id
             || self.provider.scrolling
@@ -118,7 +129,7 @@ impl FilteredGestureProvider {
             moved_beyond_slop_region: self.moved_beyond_slop_region,
         }
     }
-    pub(crate) fn TakePendingFlingCancel(&mut self) -> Option<WebGestureEvent> {
+    pub fn TakePendingFlingCancel(&mut self) -> Option<WebGestureEvent> {
         let cancel = self.filter.TakePendingFlingCancel()?;
         // This explicit take runs on down only while the compositor
         // is still decelerating. A queued DOM cancel alone is not a catch.
@@ -180,7 +191,7 @@ impl FilteredGestureProvider {
     pub fn ResetForDocumentCommit(&mut self) {
         self.provider = GestureProvider::new(self.provider.config.clone());
         self.filter = TouchDispositionGestureFilter::default();
-        *self.action.0.lock().unwrap() = TouchActionFilter::default();
+        self.action.Reset();
         self.moved_beyond_slop_region = false;
     }
     pub fn NextDeadline(&self) -> Option<TimeTicks> {

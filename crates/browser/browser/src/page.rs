@@ -949,6 +949,9 @@ struct PageState {
     /// The Agent every Window of the Page runs in (WindowAgent with the
     /// Agent's ScriptController); None for a scriptless Page.
     window_agent: Option<Scripted<Rc<script_runner::window_agent::WindowAgent>>>,
+    /// Only a scripted preview installs this owner. An interactive Page
+    /// dispatches both native and script events through its existing engine.
+    document_events: std::cell::OnceCell<crate::DocumentEventEngine>,
     /// The Page's CodeCacheHost over the process's script code cache,
     /// partitioned by the main frame's site; None for a scriptless Page.
     code_cache_host: Option<Arc<code_cache_host::PageCodeCacheHost>>,
@@ -968,6 +971,7 @@ struct PageState {
     font_data_factory: Option<Arc<font_engine::embedder::FontDataFactory>>,
     font_settings: font_engine::system::SystemFontSettings,
     font_render: raster::FontRenderSettings,
+    discardable_memory: Option<crate::DiscardableMemoryAllocator>,
     media: platform::MediaServices,
     /// The Page's ChromeClient (chrome_client.h, `Page::GetChromeClient`).
     view_client: Rc<RefCell<dyn WebViewClient>>,
@@ -1872,15 +1876,13 @@ impl Page {
             self.state.NativeThemeChanged();
             self.state.MainFrame().InvalidateStyle();
         }
-        if self.state.visual_viewport.constraints.borrow().widget.is_some() {
-            self.state.visual_viewport.constraints.borrow_mut().Resize(layout::values::Size { width, height });
-        }
+        let size = layout::values::Size { width, height };
+        self.state.visual_viewport.Resize(size);
         if let Some(window) = self.state.MainFrame().DomWindow() {
             window.ResizeViewport(width, height, device_scale);
         }
-        self.state.ResizeLayoutViewport(document::ViewportMutation {
-            size: layout::values::Size { width, height },
-        });
+        self.state
+            .ResizeLayoutViewport(document::ViewportMutation { size });
         self.FinishInputTask()
     }
     /// Page::MainFrame()->GetDocument(): the host doors' one read of the
@@ -2001,6 +2003,9 @@ impl Drop for Page {
         // Document shuts down (Document::Shutdown), as a detached child's.
         self.state.MainFrameLoader().StopAllLoaders();
         if let Some(main) = self.state.MainFrame().CurrentDocument() {
+            if let Some(engine) = self.state.InteractionEngine() {
+                engine.DetachFrame(&self.state.FrameTree().root);
+            }
             main.Shutdown();
             main.engines.document
                 .borrow()

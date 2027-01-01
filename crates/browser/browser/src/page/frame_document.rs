@@ -31,6 +31,9 @@ pub(crate) struct FrameDocument {
     /// DidAttachDocument): one `Interaction` per frame, the main frame's as
     /// an iframe's, attached to the Page's InteractionEngine.
     pub(crate) interaction: RefCell<Option<interaction::Interaction<'static>>>,
+    /// A scripted preview has event targets without widget input. Keep its
+    /// attachment separate so input, focus and editing queries stay absent.
+    pub(super) document_events: RefCell<Option<interaction::embedder::DocumentEvents>>,
     /// Created only for Documents with embedder-supplied Rust scripts.
     pub(super) native_scripts: RefCell<Option<Rc<webapi::native::Scripts>>>,
     /// Document::GetFormController: the Document's FormController, created
@@ -85,6 +88,19 @@ pub(crate) struct FrameDocument {
 pub(crate) use script_runner::local_dom_window::LocalDOMWindow;
 
 impl FrameDocument {
+    pub(super) fn RegisterEvents(
+        &self,
+        engine: &crate::DocumentEventEngine,
+        interaction: Option<&dyn interaction::embedder::IInteractionEngine>,
+    ) -> interaction::embedder::DocumentEventRegistration {
+        engine.RegisterDefaultActions(|registry| {
+            self.engines.document.RegisterDefaultActions(registry);
+            if let Some(interaction) = interaction {
+                interaction.RegisterDefaultActions(registry);
+            }
+        })
+    }
+
     pub(super) fn new(
         engines: DocumentEngines,
         view: Rc<super::local_frame::LocalFrameView>,
@@ -108,6 +124,7 @@ impl FrameDocument {
             hit_test: Default::default(),
             compositor_scroll_pending: Default::default(),
             interaction: Default::default(),
+            document_events: Default::default(),
             native_scripts: Default::default(),
             form_controller: Default::default(),
             events: Default::default(),
@@ -128,6 +145,12 @@ impl FrameDocument {
     /// The frame's Interaction for this Document, once attached.
     pub(super) fn Interaction(&self) -> Option<interaction::Interaction<'static>> {
         self.interaction.borrow().clone()
+    }
+    /// Both native and JS listeners for this Document use the same targets.
+    pub(super) fn EventFrame(&self) -> Option<interaction::Interaction<'static>> {
+        self.Interaction().or_else(|| {
+            self.document_events.borrow().as_ref().map(|events| events.Frame().clone())
+        })
     }
     /// The Document's Window, once installed.
     pub(crate) fn Window(&self) -> Option<Rc<LocalDOMWindow>> {
@@ -160,6 +183,8 @@ impl FrameDocument {
         // Pending host functions and native listeners belong to the outgoing
         // Document, even when its Window is reused or a layout lease survives.
         self.native_scripts.take();
+        // Remove membership before an injected dispatcher's Detach can reenter.
+        drop(self.document_events.take());
         // Document::Shutdown: frame_->GetEventHandlerRegistry()
         // .DocumentDetached(*this). The local root's registry drops this
         // Document's node targets; the Window's stay with the Window.

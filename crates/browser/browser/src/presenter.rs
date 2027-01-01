@@ -39,10 +39,11 @@ impl crate::PageAssembly {
         raster: std::sync::Arc<dyn executor::Executor>,
         fonts: raster::FontRenderSettings,
         allocator: crate::MemoryAllocator,
+        discardable_memory: Option<crate::DiscardableMemoryAllocator>,
         signal: impl Fn(FrameSignal) + 'static,
     ) -> (PageCompositor, PageCompositorClockMapping) {
         let (services, clock) = crate::page::CompositorServices(
-            compositor, raster, (self.compositor.raster)(fonts, allocator),
+            compositor, raster, (self.compositor.raster)(fonts, allocator), discardable_memory,
         );
         let engine = (self.compositor.compositor)();
         (PageCompositor::new(engine, services, clock, signal), clock)

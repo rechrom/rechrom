@@ -118,6 +118,7 @@ fn page_uses_the_selected_owner_after_each_commit() {
             None,
             None,
             None,
+            None,
         );
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         assert!(std::ptr::addr_eq(

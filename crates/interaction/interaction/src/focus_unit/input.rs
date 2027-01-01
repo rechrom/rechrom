@@ -21,16 +21,13 @@ use std::rc::Rc;
 
 impl EventDispatcher<'_, '_> {
     pub(crate) fn InputFocus(&self) -> Option<&dyn IInputFocus> {
-        self.units
-            .components
-            .focus
-            .as_ref()?
+        self.units.FocusEngine()?
             .BindInput(DispatchContext(self))
     }
 
     fn InputDocumentFocus(&self) -> &DocumentFocus {
-        self.focus_services
-            .as_deref()
+        self.BoundFocus()
+            .map(Rc::as_ref)
             .expect("FocusEngine binds a live DocumentFocus")
     }
 
@@ -44,7 +41,7 @@ impl EventDispatcher<'_, '_> {
 
 impl IInputFocus for EventDispatcher<'_, '_> {
     fn IsFocusedOrMainFrame(&self) -> bool {
-        self.units.focus.Navigation().is_some_and(|navigation| {
+        self.units.Navigation().is_some_and(|navigation| {
             navigation
                 .Controller()
                 .FocusedOrMainFrame()
@@ -53,14 +50,13 @@ impl IInputFocus for EventDispatcher<'_, '_> {
     }
 
     fn AdvanceFocus(&self, direction: FocusType, capabilities: InputDeviceCapabilitiesRef) -> bool {
-        self.units.focus.Navigation().is_some_and(|navigation| {
+        self.units.Navigation().is_some_and(|navigation| {
             navigation.AdvanceFocus(direction, capabilities, &self.InputFocusScope())
         })
     }
 
     fn HandleFocusgroupKeyboardEvent(&self, event: &KeyboardEventRef) -> bool {
         self.units
-            .focus
             .Navigation()
             .is_some_and(|navigation| navigation.HandleFocusgroupKeyboardEvent(self, event))
     }
@@ -97,7 +93,7 @@ impl IInputFocus for EventDispatcher<'_, '_> {
     }
 
     fn FocusDocumentView(&self) {
-        if let Some(navigation) = self.units.focus.Navigation() {
+        if let Some(navigation) = self.units.Navigation() {
             navigation.Controller().FocusDocumentViewWithScope(
                 Some(navigation.Frame()),
                 true,
@@ -142,7 +138,7 @@ impl IInputFocus for EventDispatcher<'_, '_> {
 
     fn GetFocusableArea(&self, node: u64) -> Option<u64> {
         self.InputDocumentFocus()
-            .GetFocusableArea(node, self.units.focus.Navigation()?.as_ref())
+            .GetFocusableArea(node, self.units.Navigation()?.as_ref())
     }
 
     fn FocusDelegatedTargetWithMouseAndResetSelection(&self, node: u64) {

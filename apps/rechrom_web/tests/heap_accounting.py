@@ -63,6 +63,7 @@ def check(browser, url):
                     '<a href="#target" style="position:fixed;inset:0;display:block">Link</a>' +
                     '<p id="target">Heap accounting</p><script>' +
                     '(async () => { const el = document.getElementById("target");' +
+                    'if (document.styleSheets[0].cssRules[0].selectorText !== "p") throw Error("CSS rule");' +
                     'const box = document.createElement("div"); box.hidden = true; document.body.appendChild(box);' +
                     'box.textContent = "held"; const held = box.firstChild; box.textContent = "held";' +
                     'if (box.firstChild !== held) throw new Error("identical unobserved text");' +
@@ -142,10 +143,10 @@ def check(browser, url):
                 other.bytes + instance.liveBytes !== heap.liveBytes) throw new Error('Host capture');
             if (wasi.totalBytes !== wasiHeap.usableBytes || rust.totalBytes !== heap.liveBytes ||
                 browser.totalBytes !== instance.liveBytes) throw new Error('Unexpected memory totals');
-            const bytes = name => {
-                const c = browser.children.find(c => c.name === name);
-                return c?.bytes ?? c?.totalBytes;
-            };
+            // Multiple renderer sequences can own identically named
+            // arenas. Only count direct children, excluding Page workers.
+            const bytes = name => browser.children.filter(c => c.name === name)
+                .reduce((total, c) => total + (c.bytes ?? c.totalBytes), 0);
             const owned = (node, name) => node.name === name ? node.bytes ?? node.totalBytes :
                 (node.children ?? []).reduce((total, child) => total + owned(child, name), 0);
             const owners = browser.children.filter(c => c.name === 'Page').map(p => ({
@@ -183,7 +184,7 @@ def check(browser, url):
         page.wait_for_function("""ids => last.cache > 0 && last.pages.length === 3 &&
             last.owners.some(p => !ids.includes(p.id) && p.text >= 32768 * 3 &&
                 p.body >= 262144 && p.source >= 262144 &&
-                p.rules > 0 && p.strings > 0 && p.projection > 0 &&
+                p.rules > 0 && p.strings > 0 &&
                 p.objects > 0 && p.prePaint > 0 && p.fragments > 0 &&
                 p.bindings > 0 && p.html >= 32768 && p.modules >= 131072 &&
                 p.graph > 0 && p.domBindings > 0 && p.paint > 0 && p.attrs > 0 && p.styles > 0 && p.updates > 0 &&
@@ -202,6 +203,9 @@ def check(browser, url):
         loaded = page.evaluate("sample()")
         content, = [p for p in loaded["owners"] if p["id"] not in before["pages"]]
         assert content["title"] == "Heap fixture", content
+        # CSSStyleSheet::item reads a single typed rule. Its parsed sheet
+        # stays charged to ParsedRules without serializing a CSSOM array.
+        assert content["rules"] > 0 and content["projection"] == 0, content
         # Anchor default actions cache their target and document. A sanitizer
         # owned by the document must not keep those actions alive on close.
         page.mouse.move(320, 250)

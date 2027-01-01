@@ -52,6 +52,8 @@ pub mod web {
     };
     pub use interaction_input::public::common::input::web_pointer_event::WebPointerEvent;
     pub use interaction_input::public::common::input::web_pointer_properties::{Button, PointF};
+    pub use interaction_input::public::common::input::web_touch_event::WebTouchEvent;
+    pub use interaction_input::ui::events::event_latency_metadata::EventLatencyMetadata;
     pub use interaction_input::public::mojom::input::input_event_result::{
         InputEventResultSource, InputEventResultState,
     };

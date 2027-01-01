@@ -1,15 +1,15 @@
 //! ◆ EventDispatchUnit (`crates/interaction/README.md`, "Units"), step C3b:
 //! each frame's event dispatch owners. Blink dispatches through the Document's
-//! EventTargets and its frame's EventQueue; here the unit keeps one
-//! [`FrameEventDispatch`] per attached frame, and the frame's turn scope
-//! (`FrameUnits::event_dispatch`) shares it.
+//! EventTargets and its frame's EventQueue. The frame owns one
+//! [`FrameEventDispatch`] directly. Listener scopes share the frame and
+//! borrow its dispatcher for a single turn.
 //!
 //! The frame's dispatcher (`FrameEventDispatcher`: the Document's
 //! `PageDispatchState` with its EventTargets, event paths and scoped event
 //! queue, the DOM mutation emitter, the Document's focus owner and FrameSelection) is
 //! constructed once per Document and kept here. A call borrows it with that
 //! input's `DispatchTurn` (listener scope, script invocation, editing
-//! geometry, form-submission continuation and the input result). Each
+//! geometry, optional native input binding and the input result). Each
 //! delivery lends its own FrameDispatch to the installed event engine.
 //! Propagation and activation state end with that call.
 
@@ -26,19 +26,110 @@ pub mod dom_event;
 /// `interaction::event`.
 pub mod event;
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use crate::event::EventListenerInterestRef;
 use crate::event_dispatcher::{FrameEventDispatcher, PageDispatchState};
 use crate::ownership::InteractionDocument;
 use crate::InteractionFrameId;
+use crate::engine::components::{
+    DispatchContext, DispatchEventResult, EventDispatch, EventDispatchEngine, IDefaultActionEngine,
+};
+use dom::default_actions::{DocumentDefaultActionRegistry, IDocumentDefaultActionEngine};
+
+// Kept: the embedder can replace Node and Window delivery independently
+// of the input managers and the frame's registration lifecycle.
+pub trait IEventDispatchEngine: 'static {
+    /// DOM event delivery also serves Documents without widget services.
+    fn Attach(&self, _id: InteractionFrameId, _document: &InteractionDocument) {}
+    fn Detach(&self, _id: InteractionFrameId) {}
+    fn Dispatch(
+        &self,
+        turn: &DispatchContext<'_, '_, '_>,
+        dispatch: EventDispatch<'_>,
+    ) -> DispatchEventResult;
+}
+
+impl IEventDispatchEngine for EventDispatchEngine {
+    fn Dispatch(
+        &self,
+        _turn: &DispatchContext<'_, '_, '_>,
+        dispatch: EventDispatch<'_>,
+    ) -> DispatchEventResult {
+        self.DispatchEvent(dispatch)
+    }
+}
+
+/// The Page's single Node and Window dispatcher. A navigation registers a
+/// new Document, and an optional interaction client, against this instance.
+pub struct DocumentEventEngine {
+    dispatcher: Rc<dyn IEventDispatchEngine>,
+}
+
+impl Default for DocumentEventEngine {
+    fn default() -> Self {
+        Self::new(Box::new(EventDispatchEngine))
+    }
+}
+
+impl DocumentEventEngine {
+    pub fn new(dispatcher: Box<dyn IEventDispatchEngine>) -> Self {
+        Self { dispatcher: dispatcher.into() }
+    }
+
+    /// Open a registration scope for one Document. Providers share this
+    /// scope, never a mutable table on the Page or the previous Document.
+    pub fn RegisterDefaultActions(
+        &self,
+        register: impl FnOnce(&mut DocumentDefaultActions),
+    ) -> DocumentEventRegistration {
+        let mut defaults = DocumentDefaultActions { document: None, interaction: None };
+        register(&mut defaults);
+        DocumentEventRegistration { dispatcher: self.dispatcher.clone(), defaults }
+    }
+}
+
+/// Each provider can register one implementation. The event turn calls
+/// element overrides first. They may consume the event or call Node's base.
+pub struct DocumentDefaultActions {
+    document: Option<Rc<dyn IDocumentDefaultActionEngine>>,
+    interaction: Option<Rc<dyn IDefaultActionEngine>>,
+}
+
+impl DocumentDefaultActionRegistry for DocumentDefaultActions {
+    fn RegisterDocumentActions(&mut self, actions: Rc<dyn IDocumentDefaultActionEngine>) {
+        assert!(self.document.is_none(), "duplicate document defaults");
+        self.document = Some(actions);
+    }
+}
+
+impl DocumentDefaultActions {
+    pub fn RegisterInteractionActions(&mut self, actions: Rc<dyn IDefaultActionEngine>) {
+        assert!(self.interaction.is_none(), "duplicate interaction defaults");
+        self.interaction = Some(actions);
+    }
+}
+
+/// The immutable registration is transferred to a single attached frame.
+pub struct DocumentEventRegistration {
+    dispatcher: Rc<dyn IEventDispatchEngine>,
+    defaults: DocumentDefaultActions,
+}
+
+impl DocumentEventRegistration {
+    pub(crate) fn Bind(
+        self,
+        clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
+    ) -> FrameEventDispatch {
+        FrameEventDispatch::new(self, clock)
+    }
+}
 
 /// One LocalFrame's event dispatch owners.
 pub(crate) struct FrameEventDispatch {
+    pub(crate) registration: DocumentEventRegistration,
     pub(crate) clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
-    pub(crate) event_timing: Rc<
-        RefCell<Option<Rc<interaction_default::core::timing::window_performance::WindowPerformance>>>,
-    >,
+    event_timing: RefCell<Option<Rc<dyn crate::performance::IEventTimingEngine>>>,
     pub(crate) listener_interest: Rc<RefCell<Option<EventListenerInterestRef>>>,
     /// The current Document's dispatcher state.
     pub(crate) dispatch_state: Rc<RefCell<Option<Rc<PageDispatchState>>>>,
@@ -50,10 +141,20 @@ pub(crate) struct FrameEventDispatch {
 }
 
 impl FrameEventDispatch {
-    pub(crate) fn new(
+    pub(crate) fn BindWindowPerformance(&self, engine: Rc<dyn crate::performance::IEventTimingEngine>) {
+        self.event_timing.replace(Some(engine));
+    }
+
+    pub(crate) fn EventTimingEngine(&self) -> Option<Rc<dyn crate::performance::IEventTimingEngine>> {
+        self.event_timing.borrow().clone()
+    }
+
+    fn new(
+        registration: DocumentEventRegistration,
         clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
     ) -> Self {
         Self {
+            registration,
             clock,
             event_timing: Default::default(),
             listener_interest: Rc::new(RefCell::new(None)),
@@ -61,6 +162,26 @@ impl FrameEventDispatch {
             dispatcher: RefCell::new(None),
             node_removal_observer: Rc::new(RefCell::new(None)),
         }
+    }
+
+    pub(crate) fn InteractionActions(&self) -> Option<&dyn IDefaultActionEngine> {
+        self.registration.defaults.interaction.as_deref()
+    }
+
+    pub(crate) fn Attach(&self, id: InteractionFrameId, document: &InteractionDocument) {
+        self.registration.dispatcher.Attach(id, document);
+    }
+
+    pub(crate) fn Detach(&self, id: InteractionFrameId) {
+        self.registration.dispatcher.Detach(id);
+    }
+
+    pub(crate) fn Dispatch(
+        &self,
+        turn: &DispatchContext<'_, '_, '_>,
+        event: EventDispatch<'_>,
+    ) -> DispatchEventResult {
+        self.registration.dispatcher.Dispatch(turn, event)
     }
 
     /// The frame's dispatcher state for `document`: the one already
@@ -80,32 +201,54 @@ impl FrameEventDispatch {
         &self,
         document: &InteractionDocument,
         output: &crate::interaction_contract::InteractionOutputEmitter,
-        document_focus: Option<Rc<interaction_focus::core::dom::document_focus::DocumentFocus>>,
-        frame_selection: Option<Rc<crate::editing_unit::frame_selection::PageFrameSelection>>,
+        interaction: Option<&dyn crate::frame::IFrameInteraction>,
     ) -> Rc<FrameEventDispatcher> {
         FrameEventDispatcher::ForDocument(
             &self.dispatcher,
             self.DispatchState(document),
             output,
-            document_focus,
-            frame_selection,
+            interaction,
         )
     }
 }
 
-#[derive(Default)]
-pub(crate) struct EventDispatchUnit {
-    frames: RefCell<HashMap<InteractionFrameId, Rc<FrameEventDispatch>>>,
+impl DocumentEventRegistration {
+    /// A scripted Document without a widget uses the same dispatch machinery
+    /// with no interaction client, input controllers or node removal observer.
+    pub fn Attach(
+        self,
+        id: InteractionFrameId,
+        document: &InteractionDocument,
+        emit: crate::interaction_contract::InteractionOutputEmitter,
+        selections: Rc<layout::values::SelectionState>,
+        clock: Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock>,
+    ) -> DocumentEvents {
+        let frame = crate::Interaction::from_components(
+            None, emit, None, selections, self.Bind(clock),
+        );
+        frame.BindDocumentOutput(document);
+        frame.units.event_dispatch.DispatchState(document);
+        frame.units.event_dispatch.Attach(id, document);
+        DocumentEvents { id, frame }
+    }
 }
 
-impl EventDispatchUnit {
-    /// LocalFrame::Init: the frame's dispatch owners join the unit.
-    pub(crate) fn AttachFrame(&self, frame: InteractionFrameId, dispatch: Rc<FrameEventDispatch>) {
-        self.frames.borrow_mut().insert(frame, dispatch);
-    }
+/// A Window can retain its frame past shutdown, but cannot keep its
+/// registration or its posted tasks alive.
+pub struct DocumentEvents {
+    id: InteractionFrameId,
+    frame: crate::Interaction<'static>,
+}
 
-    /// LocalFrame::Detach drops the frame's dispatch owners.
-    pub(crate) fn DetachFrame(&self, frame: InteractionFrameId) {
-        self.frames.borrow_mut().remove(&frame);
+impl DocumentEvents {
+    pub fn Frame(&self) -> &crate::Interaction<'static> {
+        &self.frame
+    }
+}
+
+impl Drop for DocumentEvents {
+    fn drop(&mut self) {
+        self.frame.Tasks().Clear();
+        self.frame.units.event_dispatch.Detach(self.id);
     }
 }

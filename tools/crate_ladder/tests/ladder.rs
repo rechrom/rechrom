@@ -46,6 +46,7 @@ const ROOTS: &[(&str, Root)] = &[
     ("gfx", Root::Base),
     ("browser_tracing", Root::Base),
     ("memory_allocator", Root::Base),
+    ("discardable_memory", Root::Base),
     ("executor", Root::Base),
     ("skia", Root::Base),
     ("icu", Root::Base),
@@ -365,12 +366,14 @@ const ENGINES: &[Engine] = &[
         facades: &["interaction"],
         internals: &[
             "interaction_input",
+            "interaction_gesture_detection",
             "interaction_hit_testing_core",
             "interaction_fragment_hit_testing",
             "interaction_hit_test_traversal",
             "interaction_touch_adjustment",
             "interaction_hit_testing",
             "interaction_event_dispatch",
+            "interaction_event_timing",
             "interaction_editing_core",
             "interaction_caret",
             "frame_caret",
@@ -3094,11 +3097,12 @@ const INTERACTION_HIT_TEST_ALGORITHMS: &[&str] = &[
 /// (core/input) drive every unit; the facade owns the frame.
 const INTERACTION_LAYERS: &[&[&str]] = &[
     &["interaction_input", "interaction_output"],
+    &["interaction_gesture_detection"],
     &["interaction_hit_testing_core"],
     INTERACTION_HIT_TEST_ALGORITHMS,
     &["interaction_hit_testing"],
     &["interaction_event_dispatch"],
-    &["interaction_focus_controller", "interaction_scrolling"],
+    &["interaction_event_timing", "interaction_focus_controller", "interaction_scrolling"],
     &["interaction_focus"],
     &["interaction_editing_core"],
     &["pointer_selection_frame"],
@@ -3229,6 +3233,7 @@ fn interaction_three_doors() {
         let layer = layer_of(&name);
         for to in deps.iter().filter_map(|dep| family.get(dep)) {
             let branch = match to.as_str() {
+                "interaction_gesture_detection" => Some("interaction"),
                 "interaction_hit_testing_core" if INTERACTION_HIT_TEST_ALGORITHMS.contains(&name.as_str()) => None,
                 "interaction_hit_testing_core" => Some("interaction_hit_testing"),
                 leaf if INTERACTION_HIT_TEST_ALGORITHMS.contains(&leaf) => Some("interaction_hit_testing"),

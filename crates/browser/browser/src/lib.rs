@@ -1,6 +1,7 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 #![feature(allocator_api)]
 
+pub use discardable_memory::DiscardableMemoryAllocator;
 pub use memory_allocator::{CapturedHeap, HeapUsage, MemoryAllocator, MemoryStats};
 pub use style::mutation::InitializeUserAgentStyleSheets;
 
@@ -31,11 +32,12 @@ pub use loader::{
     FrameAttachmentEngine, IFrameAttachmentEngine, IFrameLoaderEngine, ILoaderEngine,
     PageLoadServices, PageLoading,
 };
-pub use interaction::{embedder::{IInteractionEngine, PageInteractionQueries}, InteractionEngine};
+pub use interaction::{embedder::{DocumentEventEngine, IInteractionEngine, PageInteractionQueries}, InteractionEngine};
 pub use interaction::embedder::validation;
 pub use interaction::embedder::components::{
     InteractionComponents, IEventDispatchEngine, EventDispatchEngine, EventDispatch, EventDispatchMode, DispatchContext,
-    IEventHandlingEngine, EventHandlingEngine, WheelEventHandlingEngine, IHitTestingEngine, HitTestingEngine,
+    AutoscrollBinding, CursorUpdateRequest, IEventHandlingEngine, EventHandlingEngine, WheelEventHandlingEngine, IHitTestingEngine, HitTestingEngine,
+    GestureDetectionEngine, IGestureDetectionEngine, GestureTouchInput,
     GestureInputEngine, IGestureInputEngine, IGestureInputTarget,
     autoscroll, AutoscrollEngine, IAutoscrollEngine,
     DragAndDropToolType, DragHandlingResult, DragSourceEngine, DragSourceInput,
@@ -51,7 +53,7 @@ pub use interaction::embedder::components::{
     IHitTestTraversalEngine, HitTestTraversalEngine, HitTestTraversal, HitTestEngines,
     IFragmentHitTestEngine, FragmentHitTestEngine, FragmentHitTest, FragmentEntry,
     ITouchAdjustmentEngine, TouchAdjustmentEngine, TouchAdjustmentQuery,
-    FrameScrollInput, IFrameScrollInput, IScrollingEngine, ScrollingEngine,
+    FrameScrollInput, IFrameScrollInput, IScrollingEngine, ScrollFrame, ScrollingEngine,
     IFocusEngine, FocusEngine, IInputFocus, FocusContext, FocusParams,
     ISelectionFocus, SelectionFocusContext, IPointerSelection, PointerSelectionBinding, PointerSelectionContext,
     ControlSelectionContext, ControlSelectionSource,
@@ -533,6 +535,7 @@ pub fn UpdateWebNativeThemeScrollbarPartSizes(environment: &mut FrameEnvironment
 pub struct PageHostEnvironment {
     /// This Page's allocator. Modules create named children when assembled.
     pub memory_allocator: MemoryAllocator,
+    pub discardable_memory: Option<DiscardableMemoryAllocator>,
     /// Shared across this profile's Pages. None uses the standalone cache.
     pub code_cache: Option<std::sync::Arc<crate::page::GeneratedCodeCache>>,
     pub web_api: WebApiFeatures,
@@ -616,7 +619,7 @@ pub fn CreatePageHostEnvironmentWithOptions(
 ) -> PageHostEnvironment {
     // Standalone Page constructors preserve the standard Web Crypto and media backends.
     // BrowserContext supplies the embedding's selection independently.
-    let mut host = page_environment(width, height, options, None);
+    let mut host = page_environment(width, height, options, None, None);
     host.web_api.register(foundation::WEB_MODULES.api);
     host.web_api.crypto = Some(std::sync::Arc::new(DefaultCryptoProvider));
     host.web_api.images = Some(std::sync::Arc::new(DefaultImageProvider));
@@ -629,9 +632,11 @@ fn page_environment(
     height: u32,
     options: &platform::ContextOptions,
     intl: Option<&IntlProvider>,
+    discardable_memory: Option<DiscardableMemoryAllocator>,
 ) -> PageHostEnvironment {
     PageHostEnvironment {
         memory_allocator: Default::default(),
+        discardable_memory,
         code_cache: None,
         web_api: WebApiFeatures::new(),
         word_break: intl.map_or_else(

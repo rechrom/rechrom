@@ -245,11 +245,22 @@ let mut page = browser::Page::new(browser::PageConfig::new(&context, 800.0, 600.
 page.Navigate(url)?;
 ```
 
-Drive loading, task turns and rendering as for other Pages. A preview has
+Drive loading, task turns and rendering as for other Pages. This static preview has
 no script Window, widget input queue or frame interaction controllers.
 `TouchInput()` returns `None`, hit testing returns no target, and direct
 and queued input return `io::ErrorKind::Unsupported`. Pages that rely on
 script or form validation to determine their appearance may render differently.
+
+To run scripts without widget input, use a context with a script provider,
+keep `rendering.interaction = None` and set `config.scripts = ScriptConfig::Enabled`.
+The [scripted preview](../interaction/README.md#preview-with-and-without-script)
+installs the Document's event targets and shares a dispatcher across frames.
+The Page owns the dispatcher in both modes. The document and optional
+interaction engine register their defaults in one scope on
+`DocumentEventEngine`. Native input and script share the resulting event targets.
+The last two arguments of `PageRendering::new` are the optional interaction
+module and the optional `DocumentEventEngine`. An omitted dispatcher is
+created on first use. See [the registration model](../interaction/README.md#preview-with-and-without-script).
 
 ### Assembling the engines
 
@@ -304,7 +315,9 @@ loader, parser, fetch, decode and transport slots.
 | `├─ IPageLoaderEngine` | `loader/page_contracts/src/lib.rs` | `loader/page/src/browser.rs` | `BrowserLoader` |
 | `├─ IPaintEngine` | `paint/paint/src/paint_engine/engine_lifecycle.rs` | `paint/paint/src/paint_engine.rs` | `PaintEngine` |
 | `├─ ICompositorEngine` | `compositor/main_compositor/src/lib.rs` | `compositor/main_compositor/src/lib.rs` | `MainCompositor` |
-| `└─ IInteractionEngine` | `interaction/interaction/src/engine/lifecycle.rs` | `interaction/interaction/src/engine.rs` | `InteractionEngine` |
+| `├─ IInteractionEngine` | `interaction/interaction/src/engine/lifecycle.rs` | `interaction/interaction/src/engine.rs` | `InteractionEngine` |
+| `└─ DocumentEventEngine` | `—` | `interaction/interaction/src/event_dispatch_unit.rs` | `DocumentEventEngine` |
+| `   └─ IEventDispatchEngine` | `interaction/interaction/src/event_dispatch_unit.rs` | `interaction/interaction_event_dispatch/src/dispatch.rs` | `EventDispatchEngine` |
 
 `page_engine_modules_follow_the_assembly_tree` checks these files and declarations.
 `page_engine_slots_keep_supplied_instances` checks the constructor arguments
@@ -377,6 +390,7 @@ let rendering = PageRendering::new(
     Some(browser::default_page_paint(&allocator, components)),
     Some(Box::new(default_page_compositor(&allocator, context.options.fonts.render))),
     Some(InteractionModule::new(Box::new(InteractionEngine::default()))),
+    Some(browser::DocumentEventEngine::new(Box::new(browser::EventDispatchEngine))),
 );
 ```
 
@@ -781,6 +795,7 @@ fn rendering(
         Box::new(browser::BrowserLoader::default()),
         Some(browser::default_page_paint(allocator, components)),
         Some(Box::new(browser::default_page_compositor(allocator, fonts))),
+        None,
         None,
     )
 }
@@ -1252,6 +1267,7 @@ let rendering = browser::PageRendering::new(
     Some(browser::default_page_paint(&context.memory_allocator, components)),
     Some(Box::new(output)),
     None,
+    None,
 ).with_synchronous_engines(browser::SynchronousEngines {
     compositor: Box::new(compositor),
     display: browser::DisplayEngines::new(fonts),
@@ -1429,7 +1445,8 @@ can retain all those dependencies.
 
 A live Page requires a loader. Layout requires style, paint requires layout,
 and a compositor requires paint. Interaction requires an output that supports input,
-and scripted Windows require interaction. Invalid combinations return
+and scripted Windows require a compositor. Scripted and interactive Pages
+accept a custom `document_events` engine. Invalid combinations return
 `InvalidInput`. `PageRendering::default_in(&allocator, fonts, None)` creates a preview with
 the standard visual engines.
 
@@ -1450,6 +1467,7 @@ let rendering = browser::PageRendering::new(
         Box::new(browser::AnimationEngine::WithoutScript()),
     ),
     Box::new(browser::BrowserLoader::default()),
+    None,
     None,
     None,
     None,
@@ -1518,6 +1536,7 @@ let rendering = browser::PageRendering::new(
         Box::new(browser::AnimationEngine::WithoutScript()),
     ),
     Box::new(browser::BrowserLoader::default()),
+    None,
     None,
     None,
     None,
@@ -1639,6 +1658,7 @@ let rendering = browser::PageRendering::new(
     Some(Rc::new(RefCell::new(paint))),
     Some(Box::new(browser::SnapshotCompositor)),
     None,
+    None,
 );
 let config = browser::PageConfig::new(&context, 800.0, 600.0, rendering);
 let mut page = browser::Page::new(config)?;
@@ -1740,6 +1760,7 @@ let rendering = browser::PageRendering::new(
     Box::new(browser::BrowserLoader::default()),
     Some(Rc::new(RefCell::new(paint))),
     Some(Box::new(browser::SnapshotCompositor)),
+    None,
     None,
 );
 let page = browser::Page::new(browser::PageConfig::new(&context, 96.0, 64.0, rendering))?;
@@ -1942,6 +1963,14 @@ allocator unless the host supplies a different one. Pass a raw allocator to
 only once. The iOS and Android factories accept a handle through
 `create_application_with_allocator`.
 
+A host can independently set `Options::discardable_memory` to
+`Some(DiscardableMemoryAllocator::new(limit_bytes))`. Clone the pool handle
+to share its reclamation budget across windows, even when their allocation
+backends differ. With `None`, overlapping draws and tasks still share a
+decode, and the last reference releases it. With a pool, that release unlocks
+the block. A subsequent request can lock it again until the pool reclaims it.
+The image task working-set budget is separate from the pool limit.
+
 Each `BrowserContext::page_environment` creates a new Page node. When
 assembling a module, pass it a named child of the Page allocator. For
 example, a module can construct its backing buffer with
@@ -2034,10 +2063,12 @@ tables. `EncodedImages` owns the retained response buffer shared by the
 image resource, decode job and paint generator until their last reference
 drops. `ImagePixels` adopts decoded RGBA buffers at publication,
 including animation frames and video fallback images. Converted software
-frames and scaled bitmaps inherit the original pixel allocator. The shared pixel
-buffer keeps the owner until its last lease is released. The default backend
-adopts the existing capacity in place. An injected backend moves the bytes
-into its own allocation. Temporary decoder storage, independent canvas and
+frames and scaled bitmaps inherit the original pixel allocator. For a
+discardable block, the pool reserves its budget and allocates the destination
+through this allocator. The Web still-image decoder and scaler can write
+directly into it. For already owned buffers the default backend adopts
+existing capacity in place and an injected backend moves the bytes into
+its own allocation. The buffer keeps its owner until the storage is freed. Temporary decoder storage, independent canvas and
 Skia conversions, CSS value objects and plain URL or script copies can
 still fall outside these branches.
 

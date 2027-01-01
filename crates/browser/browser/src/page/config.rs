@@ -199,6 +199,12 @@ impl Page {
         let scripting = scripts.create(context, &host.memory_allocator, platform, wake.as_ref(), console)
             .zip(bindings);
         let interactive = rendering.interaction.is_some();
+        if !interactive && bindings.is_some() && scripting.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "scripted preview requires a script provider",
+            ));
+        }
         let mut page = context.assemble_page(host, client, scripting, rendering)?;
         page.state.settings.main_frame_clips_content.set(preferences.main_frame_clips_content);
         // Blink web_preferences.h:163-164,320-331 and web_view_impl.cc:

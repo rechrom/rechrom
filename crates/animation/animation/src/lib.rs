@@ -12,6 +12,7 @@ pub use css_animations::{
     transitions as css_transitions, CSSAnimationObjectAccess, CSSAnimationObjectInfo,
     CSSAnimationObjectKind, CSSAnimationObjects, ImageAnimationSample,
 };
+pub use document_timeline::NotifyAnimationTaskStart;
 pub use engine::{AnimationEngine, IAnimationEngine};
 pub use web_animations::{script_animation, WEB_ANIMATIONS_ENABLED};
 /// Only stylesheet-driven effects need the CSS animation state and the

@@ -13,6 +13,10 @@ mod focus;
 mod hit_testing;
 mod scrolling;
 
+pub use interaction_gesture_detection::GestureDetectionEngine;
+pub use interaction_input::platform::widget::input::gesture_detection::{
+    GestureTouchInput, IGestureDetectionEngine,
+};
 pub use interaction_event_handling::{
     EventHandlingEngine, GestureInputEngine, IGestureInputEngine, IGestureInputTarget,
     autoscroll, AutoscrollEngine, IAutoscrollEngine,
@@ -119,9 +123,10 @@ pub use interaction_default::default_actions_unit::FrameDefaultActions;
 pub use actions::{
     IDefaultActionEngine, NodeActionContext, PendingFormEntryList, ValidationInput,
 };
+pub use crate::event_dispatch_unit::IEventDispatchEngine;
 pub use dispatch::{
-    HandlerRegistration, IEventDispatchEngine,
-    IEventHandlingEngine, WheelEventHandlingEngine,
+    HandlerRegistration,
+    AutoscrollBinding, CursorUpdateRequest, IEventHandlingEngine, WheelEventHandlingEngine,
 };
 pub use crate::core::input::event_handler_managers::{IPointerSelection, PointerSelectionBinding};
 pub use crate::core::input::input_focus::IInputFocus;
@@ -186,7 +191,7 @@ pub use interaction_event_dispatch::core::dom::events::{
 };
 pub use interaction_focus::core::dom::focus_params::FocusParams;
 pub use scrolling::{
-    FrameScrollInput, IFrameScrollInput, IScrollingEngine, ScrollAnimationCompletion,
+    FrameScrollInput, IFrameScrollInput, IScrollingEngine, ScrollFrame, ScrollAnimationCompletion,
     ScrollingEngine,
 };
 
@@ -228,32 +233,41 @@ pub type InputResult = Result<InteractionResult, InteractionError>;
 /// Default constructs the complete browser graph. A reduced build should
 /// instantiate only its chosen engines.
 pub struct InteractionComponents {
-    pub events: Box<dyn IEventDispatchEngine>,
+    /// Widget touch recognition runs before dispatch and is independent of
+    /// the frame's gesture handler. The first widget binding takes ownership.
+    pub gesture_detection: Option<Box<dyn IGestureDetectionEngine>>,
     pub handling: Option<Box<dyn IEventHandlingEngine>>,
     pub hit_testing: Option<Box<dyn IHitTestingEngine>>,
     pub scrolling: Option<Box<dyn IScrollingEngine>>,
     pub focus: Option<Box<dyn IFocusEngine>>,
     pub selection: Option<Box<dyn ISelectionEngine>>,
     pub editing: Option<Box<dyn IEditingEngine>>,
-    pub default_actions: Option<Box<dyn IDefaultActionEngine>>,
+    /// The same service is registered with each Document's event engine.
+    pub default_actions: Option<Rc<dyn IDefaultActionEngine>>,
 }
 
 impl Default for InteractionComponents {
     fn default() -> Self {
         Self {
-            events: Box::new(EventDispatchEngine),
+            gesture_detection: Some(Box::new(GestureDetectionEngine::default())),
             handling: Some(Box::new(EventHandlingEngine::default())),
             hit_testing: Some(Box::new(HitTestingEngine::default())),
             scrolling: Some(Box::new(ScrollingEngine::default())),
             focus: Some(Box::new(FocusEngine::default())),
             selection: Some(Box::new(SelectionEngine::default())),
             editing: Some(Box::new(EditingEngine::default())),
-            default_actions: Some(Box::new(DefaultActionEngine::default())),
+            default_actions: Some(Rc::new(DefaultActionEngine::default())),
         }
     }
 }
 
 impl InteractionComponents {
+    pub(crate) fn RegisterDefaultActions(&self, registry: &mut crate::embedder::DocumentDefaultActions) {
+        if let Some(actions) = &self.default_actions {
+            registry.RegisterInteractionActions(actions.clone());
+        }
+    }
+
     pub(crate) fn ApplyValidation(&self, input: ValidationInput<'_>) {
         if let Some(actions) = &self.default_actions {
             actions.ApplyValidation(input);
@@ -261,10 +275,6 @@ impl InteractionComponents {
     }
 
     pub(crate) fn Detach(&self, id: InteractionFrameId) {
-        if let Some(engine) = &self.handling {
-            engine.Detach(id);
-        }
-        self.events.Detach(id);
         if let Some(engine) = &self.editing {
             engine.Detach(id);
         }

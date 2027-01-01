@@ -213,11 +213,22 @@ impl ImageDecoder for WebImageDecoder {
         input: &ImageDecodeInput<'_>,
         desired_size: IntrinsicSize,
     ) -> io::Result<DecodedImage> {
-        self.decode_image(input, Some(desired_size))
+        self.decode_image(input, Some(desired_size), None)
+    }
+
+    fn DecodeInto(
+        &mut self,
+        input: &ImageDecodeInput<'_>,
+        metadata: &StaticImageMetadata,
+        size: IntrinsicSize,
+        pixels: &mut [u8],
+    ) -> io::Result<()> {
+        let desired = (size != metadata.size).then_some(size);
+        self.decode_image(input, desired, Some((metadata, pixels))).map(drop)
     }
 
     fn Decode(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<DecodedImage> {
-        self.decode_image(input, None)
+        self.decode_image(input, None, None)
     }
 }
 
@@ -226,6 +237,7 @@ impl WebImageDecoder {
         &self,
         input: &ImageDecodeInput<'_>,
         desired_size: Option<IntrinsicSize>,
+        destination: Option<(&StaticImageMetadata, &mut [u8])>,
     ) -> io::Result<DecodedImage> {
         let bytes = input.bytes;
         let codec = self.codec(bytes).ok_or_else(invalid)?;
@@ -299,7 +311,6 @@ impl WebImageDecoder {
             height,
             orientation: ImageOrientation::from_exif(orientation as u8),
             hot_spot: icon.and_then(|frame| frame.hot_spot),
-            rgba8: pixels(len)?,
             ..Default::default()
         };
         let copy_frame = |index, dest: &mut [u8]| {
@@ -309,6 +320,19 @@ impl WebImageDecoder {
             }
             Ok(Duration::from_micros(micros as u64))
         };
+        if let Some((metadata, target)) = destination {
+            if count != 1 {
+                return Err(invalid());
+            }
+            image.animation =
+                PaintImageAnimationMetadata::Known(PaintImageAnimationInfo::confirmed_static());
+            metadata.ValidateFrame(&image, desired_size.unwrap_or(metadata.size), target.len())?;
+            // copy_rgba writes the final Wasm allocation supplied by cc.
+            // Only the validated metadata returns to DecodeInto.
+            copy_frame(0, target)?;
+            return Ok(image);
+        }
+        image.rgba8 = pixels(len)?;
         if count > 1 {
             image
                 .animation_frames

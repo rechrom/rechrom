@@ -239,7 +239,7 @@ impl InputDispatch<'_> {
                         self.proxy
                             .input_client
                             .RouteUpdate(data, gesture.event_timestamp, || {
-                                context.services.MonotonicTimeNow()
+                                context.Core().MonotonicTimeNow()
                             })
                     };
                     match route {

@@ -287,7 +287,9 @@ mod tests {
     fn repeated_wheel_motion_coalesces_and_ends_once() {
         let now = Instant::now();
         let mut state = MouseWheelPhaseHandler::default();
-        let mut queue = FrameAlignedInputQueue::default();
+        let mut queue = FrameAlignedInputQueue::new(
+            std::sync::Arc::new(HostEventClock), Default::default(), None,
+        );
         for _ in 0..2 {
             let motion = sample(
                 WheelPhase::kChanged,

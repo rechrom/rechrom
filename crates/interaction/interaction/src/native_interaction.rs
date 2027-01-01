@@ -181,7 +181,7 @@ impl BoundWidget<'_, '_> {
         // Stamp both queued packets and direct dispatch before cloning the
         // CurrentInputEvent. Reentrant listeners see the same widget facts
         // as the default handler, even when focus moves to another frame.
-        let page = owners.widget_source.interaction.units.event_handling.Page();
+        let page = owners.widget_source.Input().Page();
         if let ConvertedWebInputEvent::Keyboard(event) = &mut converted {
             event.preferences = page.preferences.keyboard;
         }
@@ -246,7 +246,7 @@ impl BoundWidget<'_, '_> {
                 owners.widget_source.NotifyInput(&event);
                 engine.HandleKeyboardInput(
                     &event,
-                    &owners.widget_source.interaction.units.event_handling.widget_keyboard,
+                    &owners.widget_source.Input().widget_keyboard,
                     &page.preferences,
                     owners,
                 )

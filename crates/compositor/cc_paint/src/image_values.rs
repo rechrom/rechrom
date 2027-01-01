@@ -224,22 +224,33 @@ impl CpuPaintImage {
 }
 // Source: cc/paint/paint_image.h.
 impl PaintImageLease {
-    // cc/paint/paint_image.h FrameKey. A playback lease is transient, but
-    // its immutable bitmap is shared across tile playbacks of this frame.
-    pub fn BitmapFrameIdentity(&self, frame_index: usize) -> Option<(usize, bool)> {
+    // cc/paint/paint_image.cc:349-352. A cache key can outlive the
+    // DrawImage. Keep the allocation identity without retaining the
+    // generator, source pixels or originating PaintRecord.
+    pub fn BitmapFrameAllocation(
+        &self,
+        frame_index: usize,
+    ) -> Option<std::sync::Weak<dyn Send + Sync>> {
         let input = self.image();
-        // The DrawImage retained by ImageController keeps this identity alive
-        // until UnrefImage. Regenerating a frame must not change its cache key.
-        let identity = match &input.content {
+        let identity: std::sync::Weak<dyn Send + Sync> = match &input.content {
             image_resource::PaintImageContent::Generated(generator) if frame_index == 0 => {
-                Arc::as_ptr(generator) as usize
+                let weak = Arc::downgrade(generator);
+                weak
             }
-            _ => Arc::as_ptr(input.BitmapFramePixels(frame_index)?) as usize,
+            _ => {
+                let weak = Arc::downgrade(input.BitmapFramePixels(frame_index)?);
+                weak
+            }
         };
+        Some(identity)
+    }
+
+    pub fn BitmapFrameIdentity(&self, frame_index: usize) -> Option<(usize, bool)> {
+        let source = self.BitmapFrameAllocation(frame_index)?;
         Some((
-            identity,
+            source.as_ptr().cast::<()>() as usize,
             matches!(
-                input.alpha_type,
+                self.image().alpha_type,
                 image_resource::PaintImageAlphaType::Premultiplied
             ),
         ))
@@ -268,6 +279,50 @@ impl PaintImageLease {
             height: requested.height() as u32,
         });
         crate::geometry::Size::new(size.width as i32, size.height as i32)
+    }
+
+    /// Each producer retains its own allocation domain. A discardable
+    /// block and a regular decode use the same injected pixel allocator.
+    pub fn PixelAllocator(&self, frame: usize) -> std::io::Result<&memory_allocator::MemoryAllocator> {
+        let input = self.image();
+        match &input.content {
+            image_resource::PaintImageContent::Generated(generator) if frame == 0 => {
+                Ok(generator.allocator())
+            }
+            _ => input.BitmapFramePixels(frame)
+                .map(|pixels| pixels.allocator())
+                .ok_or_else(|| std::io::Error::other("missing bitmap frame")),
+        }
+    }
+
+    // cc/paint/paint_image.cc:279-302 and Blink decoding_image_generator.cc:153-206.
+    // Fill the supplied storage. Only this private destination becomes N32.
+    pub fn DecodeInto(
+        &self,
+        size: crate::geometry::Size,
+        frame_index: usize,
+        target: &mut [u8],
+    ) -> std::io::Result<()> {
+        if size.width() <= 0 || size.height() <= 0 || self.GetSupportedDecodeSize(size) != size {
+            return Err(std::io::ErrorKind::Unsupported.into());
+        }
+        let input = self.image();
+        let width = size.width() as u32;
+        let height = size.height() as u32;
+        match &input.content {
+            image_resource::PaintImageContent::Generated(generator) if frame_index == 0 => {
+                generator.GetPixelsInto(image_resource::IntrinsicSize { width, height }, target)?;
+            }
+            _ => {
+                let pixels = input.BitmapFramePixels(frame_index)
+                    .filter(|pixels| pixels.len() == target.len())
+                    .ok_or_else(|| std::io::Error::other("invalid bitmap frame"))?;
+                target.copy_from_slice(pixels);
+            }
+        }
+        let premultiplied = input.alpha_type == image_resource::PaintImageAlphaType::Premultiplied;
+        skia::raster_target::convert_rgba8888_to_n32_in_place(width, height, target, premultiplied)
+            .ok_or_else(|| std::io::Error::other("invalid software image bitmap allocation"))
     }
 
     // cc/paint/paint_image.cc:279-302. Decode into the requested dimensions

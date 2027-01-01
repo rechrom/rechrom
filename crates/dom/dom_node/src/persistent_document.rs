@@ -6,7 +6,6 @@ use cssom::{CSSDeclaration, CSSOMAdoptionError, CSSOMEvent, CSSOMMutation, CSSSt
 use text_break::bidi_paragraph::BidiParagraph;
 use foundation::{Persistent, TrustedIdMap, TrustedIdentityBuildHasher, TrustedIdentityHashMap, TrustedIdentityHashSet};
 use foundation::{StringView, TextDirection};
-use paint_input_types::layout_input::TrackedElementSubRect;
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -34,6 +33,7 @@ pub(crate) fn ShareUTF16(units: &[u16], owner: &MemoryAllocator) -> SharedUTF16 
     unsafe { owned.assume_init() }
 }
 
+mod element_tracking;
 mod svg_document_extensions;
 mod svg_use_instances;
 pub use svg_use_instances::SVGUseInstanceStatus;
@@ -670,9 +670,31 @@ struct ElementStyleSlot {
     /// and LayoutObject (no reattach). Cleared when a new style is installed
     /// or the style is removed.
     resource_invalidated_style: Option<std::sync::Arc<ResolvedNodeStyle, MemoryAllocator>>,
-    resources: ResolvedStyleResources,
+    // Only nodes with nonempty style resources need an owned record.
+    resources: Option<Box<ResolvedStyleResources>>,
     // cpp: NodeRareData's scrollbar_pseudo_element_styles_depend_on_font_metrics.
     scrollbar_pseudo_element_styles_depend_on_font_metrics: bool,
+}
+
+impl ElementStyleSlot {
+    fn Resources(&self) -> &ResolvedStyleResources {
+        static EMPTY: ResolvedStyleResources = ResolvedStyleResources {
+            svg_length_container_sizes: None,
+            svg_marker_resolved_lengths: None,
+            svg_region_resolved_lengths: None,
+        };
+        self.resources.as_deref().unwrap_or(&EMPTY)
+    }
+
+    fn SetResources(&mut self, resources: ResolvedStyleResources) {
+        if resources == ResolvedStyleResources::default() {
+            self.resources = None;
+        } else if let Some(current) = self.resources.as_deref_mut() {
+            *current = resources;
+        } else {
+            self.resources = Some(Box::new(resources));
+        }
+    }
 }
 
 impl std::fmt::Debug for ElementStyleSlot {
@@ -690,9 +712,7 @@ pub struct DOMNode {
     node_type: DOMNodeType,
     class: DOMNodeClass,
     svg_element_kind: Option<svg_element_kind::SVGElementKind>,
-    resize_observer: RefCell<Option<Rc<resize_observer_data::ElementResizeObserverState>>>,
-    intersection_observer:
-        RefCell<Option<Rc<intersection_observer_data::ElementIntersectionObserverState>>>,
+    supplements: crate::supplementable::Supplementable<Self>,
     // HTMLInputElement/HTMLOptionElement nearest select/select-child members.
     // Used only by the FilterableSelect source lifecycle, never a tree mirror.
     select_related_parts: Option<html_select_shadow::SelectRelatedParts>,
@@ -709,7 +729,9 @@ pub struct DOMNode {
     // post-insertion callbacks by the existing ContainerNode lifecycle walk.
     select_owner: Option<usize>,
     edit_context: Option<Rc<dyn dom_values::focus::ElementEditContextFocus>>,
-    display_lock_context: RefCell<Option<DisplayLockContext>>,
+    // Element::GetDisplayLockContext. Ordinary nodes carry only a pointer.
+    // The context and its borrow state live together for this element's lifetime.
+    display_lock_context: std::cell::OnceCell<Box<RefCell<DisplayLockContext>>>,
     scroll_marker_group_data: Option<Box<scroll_marker_group_data::ScrollMarkerGroupData>>,
     // ScrollMarkerPseudoElement::scroll_marker_group_ /
     // Element::GetScrollTargetGroupContainerData: the node owning the
@@ -727,8 +749,6 @@ pub struct DOMNode {
     // ElementRareData::IsValue, set at creation and preserved by clone;
     // subsequent mutations of the is attribute do not alter this owner.
     is_value: Option<Rc<[u16]>>,
-    serialization_attribute_values:
-        RefCell<Option<serialization_attributes::SerializationAttributeValues>>,
     name: String,
     data: AllocatedString,
     attributes: Vec<DOMAttribute, MemoryAllocator>,
@@ -757,22 +777,17 @@ pub struct DOMNode {
     // SVGAnimatedLength owns the compiled CSS value, retained across unrelated
     // style/layout updates and replaced only by its authored attribute change.
     svg_marker_lengths:
-        RefCell<Option<std::sync::Arc<style_parser::svg_length_parser::SVGMarkerLengthInputs>>>,
+        std::cell::OnceCell<std::sync::Arc<style_parser::svg_length_parser::SVGMarkerLengthInputs>>,
     // The x/y/width/height SVGAnimatedLengths of a <filter> element or a
     // filter primitive, with the same lifetime as `svg_marker_lengths`.
     svg_region_lengths:
-        RefCell<Option<std::sync::Arc<style_parser::svg_length_parser::SVGRegionLengthInputs>>>,
+        std::cell::OnceCell<std::sync::Arc<style_parser::svg_length_parser::SVGRegionLengthInputs>>,
     // Chromium stores the canonical ComputedStyle on Element. Keep the same
     // element-local lifetime and O(1) arena lookup instead of a document-wide
     // NodeId hash table. The Arc roots the immutable boundary record while
     // Layout retains the canonical traced ComputedStyle owner inside it.
     resolved_style: ElementStyleSlot,
-    /// Source: Element/NodeRareData RegionCaptureCropId. This is a one-shot,
-    /// non-null token installed by the CropTarget API.
-    region_capture_crop_id: Option<[u64; 2]>,
-    /// Source: Element/NodeRareData TrackedElementSubRects. Chromium stores a
-    /// flat_map keyed by feature; this vector is kept sorted by that key.
-    tracked_element_sub_rects: Vec<TrackedElementSubRect>,
+    tracking: Option<Box<element_tracking::ElementTrackingData>>,
     owner_document_handle: Option<crate::Node>,
     // Node::tree_scope_ is retained independently of parentNode. Removing a
     // node does not move it out of its Document/ShadowRoot TreeScope; only
@@ -974,28 +989,42 @@ impl DOMNode {
     pub(crate) fn AttributeStorageWillChange(&mut self) {
         self.synchronized_attributes.take();
     }
-    pub fn RegionCaptureCropId(&self) -> Option<[u64; 2]> {
-        self.region_capture_crop_id
+    // SVGAnimatedLength listens to attributes in the null namespace.
+    // A prefixed attribute with the same local name must not seed the cache.
+    fn SVGLengthAttribute(&self, name: &str) -> Option<String> {
+        self.AttributesWithoutUpdate()
+            .iter()
+            .find(|attr| attr.namespace_uri.is_empty() && attr.local_name == name)
+            .map(|attr| attr.value.clone())
     }
-    pub fn TrackedElementSubRects(&self) -> &[TrackedElementSubRect] {
-        &self.tracked_element_sub_rects
+
+    // SVGAnimatedLength retains the authored value across style changes.
+    // Both attribute replacement and removal invalidate the same input group.
+    fn InvalidateSVGLengthInputs(&mut self, name: &str) {
+        match name {
+            "markerWidth" | "markerHeight" | "refX" | "refY" => {
+                self.svg_marker_lengths.take();
+            }
+            "x" | "y" | "width" | "height" => {
+                self.svg_region_lengths.take();
+            }
+            _ => {}
+        }
     }
 
     pub fn SVGLengthContainerSizes(
         &self,
     ) -> Option<layout_style::css::css_to_length_conversion_data::ContainerSizes> {
-        self.resolved_style.resources.svg_length_container_sizes
+        self.resolved_style.Resources().svg_length_container_sizes
     }
     pub fn SVGMarkerLengthInputs(
         &self,
     ) -> std::sync::Arc<style_parser::svg_length_parser::SVGMarkerLengthInputs> {
         self.svg_marker_lengths
-            .borrow_mut()
-            .get_or_insert_with(|| {
+            .get_or_init(|| {
                 std::sync::Arc::new(
                     style_parser::svg_length_parser::SVGMarkerLengthInputs::Parse(|name| {
-                        self.FindAttribute(name)
-                            .map(|attribute| attribute.value.clone())
+                        self.SVGLengthAttribute(name)
                     }),
                 )
             })
@@ -1005,7 +1034,7 @@ impl DOMNode {
         &self,
     ) -> std::sync::Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues> {
         self.resolved_style
-            .resources
+            .Resources()
             .svg_marker_resolved_lengths
             .clone()
             .unwrap_or_else(|| self.SVGMarkerLengthInputs().Fallback())
@@ -1023,15 +1052,11 @@ impl DOMNode {
             style_parser::svg_length_parser::SVGFilterRegionElementKind(self.name.as_str())?;
         Some(
             self.svg_region_lengths
-                .borrow_mut()
-                .get_or_insert_with(|| {
+                .get_or_init(|| {
                     std::sync::Arc::new(
                         style_parser::svg_length_parser::SVGRegionLengthInputs::Parse(
                             filter_element,
-                            |name| {
-                                self.FindAttribute(name)
-                                    .map(|attribute| attribute.value.clone())
-                            },
+                            |name| self.SVGLengthAttribute(name),
                         ),
                     )
                 })
@@ -1046,7 +1071,7 @@ impl DOMNode {
         let inputs = self.SVGRegionLengthInputs()?;
         Some(
             self.resolved_style
-                .resources
+                .Resources()
                 .svg_region_resolved_lengths
                 .clone()
                 .unwrap_or_else(|| inputs.Fallback()),
@@ -3523,8 +3548,7 @@ impl PersistentDocument {
             svg_element_kind: (foundation::WEB_MODULES.svg.is_some() && node_type == DOMNodeType::kElement
                 && namespace == DOMNamespace::kSVG)
                 .then(|| svg_element_kind::SVGElementKind::FromFactoryName(&name)),
-            resize_observer: RefCell::new(None),
-            intersection_observer: RefCell::new(None),
+            supplements: Default::default(),
             select_related_parts: None,
             content_frame: None,
             frame_element_loading: None,
@@ -3534,7 +3558,7 @@ impl PersistentDocument {
             is_in_canvas_subtree: false,
             select_owner: None,
             edit_context: None,
-            display_lock_context: RefCell::new(None),
+            display_lock_context: Default::default(),
             scroll_marker_group_data: None,
             scroll_marker_group_owner: None,
             scroll_marker_is_selected: false,
@@ -3545,7 +3569,6 @@ impl PersistentDocument {
             tag_qname,
             attribute_utf16,
             is_value: None,
-            serialization_attribute_values: RefCell::new(None),
             name,
             data: AllocatedString::new_in(data, &self.character_data_allocator),
             attributes,
@@ -3558,11 +3581,10 @@ impl PersistentDocument {
             inline_style: RefCell::new(None),
             style_attribute_needs_sync: false,
             synchronized_attributes: std::cell::OnceCell::new(),
-            svg_marker_lengths: RefCell::new(None),
-            svg_region_lengths: RefCell::new(None),
+            svg_marker_lengths: Default::default(),
+            svg_region_lengths: Default::default(),
             resolved_style: Default::default(),
-            region_capture_crop_id: None,
-            tracked_element_sub_rects: Vec::new(),
+            tracking: None,
             owner_document_handle,
             tree_scope_root: if node_type == DOMNodeType::kDocument {
                 index
@@ -7924,20 +7946,8 @@ impl PersistentDocument {
         {
             self.MediaElementState(element).muted.set(true);
         }
-        if attribute.namespace_uri.is_empty()
-            && matches!(
-                attribute.local_name.as_str(),
-                "markerWidth" | "markerHeight" | "refX" | "refY"
-            )
-        {
-            self.arena[element].svg_marker_lengths.get_mut().take();
-        }
-        if attribute.namespace_uri.is_empty()
-            && matches!(attribute.local_name.as_str(), "x" | "y" | "width" | "height")
-        {
-            self.arena[element].svg_region_lengths.get_mut().take();
-        }
         if attribute.namespace_uri.is_empty() {
+            self.arena[element].InvalidateSVGLengthInputs(&attribute.local_name);
             self.explicitly_set_element_attributes
                 .remove(&(element, attribute.local_name.clone()));
         }
@@ -8226,17 +8236,9 @@ impl PersistentDocument {
             reason,
             was_connected: self.IsConnectedToDocument(element),
         };
-        if attribute.namespace_uri.is_empty()
-            && matches!(
-                attribute.local_name.as_str(),
-                "color" | "face" | "size" | "background"
-            )
-        {
-            self.arena[element]
-                .serialization_attribute_values
-                .get_mut()
-                .take();
-        }
+        self.arena[element].InvalidateSerializationAttributeValues(
+            &attribute.local_name, &attribute.namespace_uri,
+        );
         self.arena[element].AttributeStorageWillChange();
         if let Some(index) = existing {
             self.arena[element].attributes[index] = attribute;
@@ -8586,13 +8588,8 @@ impl PersistentDocument {
             );
         }
         self.CaptureAttributeMutation(element, local_name, namespace_uri);
-        if namespace_uri.is_empty()
-            && matches!(local_name, "markerWidth" | "markerHeight" | "refX" | "refY")
-        {
-            self.arena[element].svg_marker_lengths.get_mut().take();
-        }
-        if namespace_uri.is_empty() && matches!(local_name, "x" | "y" | "width" | "height") {
-            self.arena[element].svg_region_lengths.get_mut().take();
+        if namespace_uri.is_empty() {
+            self.arena[element].InvalidateSVGLengthInputs(local_name);
         }
         if namespace_uri.is_empty() && local_name == "style" {
             self.arena[element].inline_style.get_mut().take();
@@ -8708,6 +8705,7 @@ impl PersistentDocument {
             reason,
             was_connected: self.IsConnectedToDocument(element),
         };
+        self.arena[element].InvalidateSerializationAttributeValues(local_name, namespace_uri);
         self.arena[element].AttributeStorageWillChange();
         self.arena[element].attributes.remove(attribute_index);
         self.arena[element].attribute_utf16.remove(attribute_index);
@@ -11904,103 +11902,6 @@ impl PersistentDocument {
         }
         geometry_changed
     }
-    /// Source: Element::SetRegionCaptureCropId/GetRegionCaptureCropId.
-    /// The token is installed at most once and causes a full paint update so
-    /// the capture ID crosses the immutable Layout/Paint boundary.
-    pub fn SetRegionCaptureCropId(&mut self, node_id: u64, crop_id: [u64; 2]) -> bool {
-        if crop_id == [0; 2] {
-            invalid_argument("region capture crop id must be non-null");
-        }
-        let node = self
-            .FindNodeById(node_id)
-            .unwrap_or_else(|| invalid_argument("region capture element is missing"));
-        if self.arena[node].Type() != DOMNodeType::kElement {
-            invalid_argument("region capture target must be an element");
-        }
-        if self.arena[node].region_capture_crop_id.is_some() {
-            invalid_argument("region capture crop id is already installed");
-        }
-        self.arena[node].region_capture_crop_id = Some(crop_id);
-        self.style_state.paint_style_nodes.insert(node_id);
-        // Element::SetRegionCaptureCropId (element.cc:7389-7402): the
-        // LayoutObject takes SetShouldDoFullPaintInvalidation so the crop ID
-        // reaches PaintController::RecordRegionCaptureData. The ComputedStyle
-        // is unchanged (a SetStyle with the same style invalidates nothing,
-        // and SVG paint-only fast paths reject generic SVG objects), so the
-        // element is delivered as element state its LayoutObject reads
-        // (LayoutMutation::UpdateFromElement).
-        self.style_state.geometry_input_nodes.insert(node_id);
-        self.style_state.paint_style_requires_export = true;
-        self.style_state
-            .impact
-            .Merge(crate::style_state::StyleUpdateImpact {
-                paint: true,
-                ..Default::default()
-            });
-        true
-    }
-    /// Source: Element::SetTrackedElementSubRect. The descriptor is retained
-    /// on the Element, sorted by feature, and forces a fresh fragment/paint
-    /// export. Layout admission remains authoritative for inline-box creation.
-    pub fn SetTrackedElementSubRect(
-        &mut self,
-        node_id: u64,
-        tracked: TrackedElementSubRect,
-    ) -> bool {
-        if tracked.id == [0; 2] {
-            invalid_argument("tracked element id must be non-null");
-        }
-        if let Some(relative) = tracked.sub_rect {
-            if relative.width < 0 || relative.height < 0 {
-                invalid_argument("tracked element sub-rect size must be nonnegative");
-            }
-        }
-        let node = self
-            .FindNodeById(node_id)
-            .unwrap_or_else(|| invalid_argument("tracked element is missing"));
-        if self.arena[node].Type() != DOMNodeType::kElement {
-            invalid_argument("tracked element target must be an element");
-        }
-        let rects = &mut self.arena[node].tracked_element_sub_rects;
-        match rects.binary_search_by_key(&tracked.feature, |current| current.feature) {
-            Ok(_) => invalid_argument("tracked element feature is already installed"),
-            Err(index) => rects.insert(index, tracked),
-        }
-        self.ScheduleElementTrackingUpdate(node_id);
-        true
-    }
-    /// Source: Element::ClearTrackedElementSubRect.
-    pub fn ClearTrackedElementSubRect(&mut self, node_id: u64, feature: i32) -> bool {
-        let Some(node) = self.FindNodeById(node_id) else {
-            return false;
-        };
-        let previous = self.arena[node].tracked_element_sub_rects.len();
-        self.arena[node]
-            .tracked_element_sub_rects
-            .retain(|current| current.feature != feature);
-        if self.arena[node].tracked_element_sub_rects.len() == previous {
-            return false;
-        }
-        self.ScheduleElementTrackingUpdate(node_id);
-        true
-    }
-    /// Element::SetTrackedElementSubRect / ClearTrackedElementSubRect
-    /// (element.cc:7412-7452): the element's LayoutObject takes
-    /// SetShouldDoFullPaintInvalidation and a LayoutInline re-evaluates
-    /// UpdateShouldCreateBoxFragment. The ComputedStyle is unchanged, so the
-    /// element is delivered as element state its LayoutObject reads
-    /// (LayoutMutation::UpdateFromElement), not as a SetStyle.
-    fn ScheduleElementTrackingUpdate(&mut self, node_id: u64) {
-        self.style_state.paint_style_nodes.insert(node_id);
-        self.style_state.geometry_input_nodes.insert(node_id);
-        self.style_state.paint_style_requires_export = true;
-        self.style_state
-            .impact
-            .Merge(crate::style_state::StyleUpdateImpact {
-                paint: true,
-                ..Default::default()
-            });
-    }
     pub fn VideoFrameMetadataFor(&self, node_id: u64) -> Option<VideoFrameMetadata> {
         self.video_frames.get(&node_id).copied()
     }
@@ -12213,7 +12114,7 @@ impl PersistentDocument {
     }
 
     pub fn ResolvedStyleResourcesFor(&self, node: usize) -> &ResolvedStyleResources {
-        &self.arena[node].resolved_style.resources
+        self.arena[node].resolved_style.Resources()
     }
     /// Borrow the canonical resolved output without traversing allocation
     /// history or materializing a second style collection.
@@ -12854,7 +12755,7 @@ impl PersistentDocument {
             .is_some_and(|source| source.IsEnsuredInDisplayNone())
         {
             debug_assert!(!style.generates_box);
-            self.arena[node].resolved_style.resources = Default::default();
+            self.arena[node].resolved_style.resources = None;
             self.arena[node].resolved_style.resource_invalidated_style = None;
             self.arena[node].resolved_style.style = Some(std::sync::Arc::new_in(style, self.style_allocator.clone()));
             return;
@@ -12935,7 +12836,7 @@ impl PersistentDocument {
                     .insert(node);
             }
         }
-        self.arena[node].resolved_style.resources = Default::default();
+        self.arena[node].resolved_style.resources = None;
         self.arena[node].resolved_style.resource_invalidated_style = None;
         self.arena[node].resolved_style.style = Some(std::sync::Arc::new_in(style, self.style_allocator.clone()));
         self.VTTNodeDidRecalcStyle(node);
@@ -12952,33 +12853,20 @@ impl PersistentDocument {
         }
     }
     pub fn SetResolvedStyleResources(&mut self, node: usize, resources: ResolvedStyleResources) {
-        if self.arena[node].resolved_style.resources == resources {
+        let current = self.arena[node].resolved_style.Resources();
+        if *current == resources {
             return;
         }
-        if self.arena[node]
-            .resolved_style
-            .resources
-            .svg_length_container_sizes
-            != resources.svg_length_container_sizes
-            || self.arena[node]
-                .resolved_style
-                .resources
-                .svg_marker_resolved_lengths
-                != resources.svg_marker_resolved_lengths
-        {
-            self.style_state
-                .geometry_input_nodes
-                .insert(self.arena[node].id);
-        }
-        let region_lengths_changed = self.arena[node]
-            .resolved_style
-            .resources
-            .svg_region_resolved_lengths
+        let sizes_changed = current.svg_length_container_sizes != resources.svg_length_container_sizes;
+        let region_lengths_changed = current.svg_region_resolved_lengths
             != resources.svg_region_resolved_lengths
-            || (self.arena[node].resolved_style.resources.svg_length_container_sizes
-                != resources.svg_length_container_sizes
-                && self.arena[node].SVGRegionLengthInputs().is_some());
-        self.arena[node].resolved_style.resources = resources;
+            || (sizes_changed && self.arena[node].SVGRegionLengthInputs().is_some());
+        if sizes_changed
+            || current.svg_marker_resolved_lengths != resources.svg_marker_resolved_lengths
+        {
+            self.style_state.geometry_input_nodes.insert(self.arena[node].id);
+        }
+        self.arena[node].resolved_style.SetResources(resources);
         if region_lengths_changed {
             // SVGFilterElement::SvgAttributeChanged / SVGFilterPrimitive
             // StandardAttributes::SvgAttributeChanged: a changed region length
@@ -13004,7 +12892,7 @@ impl PersistentDocument {
             .is_some_and(|style| style.IsEnsuredInDisplayNone())
         {
             self.arena[node].resolved_style.style = None;
-            self.arena[node].resolved_style.resources = Default::default();
+            self.arena[node].resolved_style.resources = None;
             return;
         }
         // Element::RebuildLayoutTree (element.cc:6096-6116) distinguishes
@@ -13074,7 +12962,7 @@ impl PersistentDocument {
         // every dependency of this stale snapshot must continue to notify the
         // same node. RemoveResolvedStyle cleans these retained registrations
         // before the replacement is registered.
-        self.arena[node].resolved_style.resources = Default::default();
+        self.arena[node].resolved_style.resources = None;
         self.resolved_style_revision = self.resolved_style_revision.saturating_add(1);
     }
     fn RemoveResolvedStyle(&mut self, node: usize) {
@@ -13091,7 +12979,7 @@ impl PersistentDocument {
             });
             return;
         };
-        self.arena[node].resolved_style.resources = Default::default();
+        self.arena[node].resolved_style.resources = None;
         self.resolved_style_revision = self.resolved_style_revision.saturating_add(1);
         for source in style.referenced_style_image_sources.iter() {
             if let Some(consumers) = self.style_image_consumers.get_mut(source) {
@@ -13294,6 +13182,97 @@ impl DOM {
 }
 
 #[cfg(test)]
+mod svg_resource_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn svg_lengths_ignore_foreign_attributes_even_before_the_cache_is_filled() {
+        let mut doc = PersistentDocument::new();
+        for (tag, name) in [("marker", "markerWidth"), ("filter", "width")] {
+            let node = doc.CreateElementDefault(DOMNamespace::kSVG, tag.into());
+            let initial = doc.CreateElementDefault(DOMNamespace::kSVG, tag.into());
+            let width = |doc: &PersistentDocument, index| {
+                if tag == "marker" {
+                    Some(doc.Node(index).SVGMarkerLengthValues().width.clone())
+                } else {
+                    doc.Node(index).SVGRegionLengthValues().unwrap().width.clone()
+                }
+            };
+            doc.SetAttribute(node, DOMAttribute {
+                prefix: "other".into(),
+                namespace_uri: "urn:other".into(),
+                local_name: name.into(),
+                value: "91".into(),
+            });
+            assert_eq!(width(&doc, node), width(&doc, initial));
+            doc.SetAttribute(node, DOMAttribute {
+                local_name: name.into(),
+                value: "17".into(),
+                ..Default::default()
+            });
+            let authored = width(&doc, node).unwrap();
+            assert_eq!(authored.DoubleValue(), 17.);
+            doc.RemoveAttribute(node, name, "urn:other");
+            assert!(Arc::ptr_eq(&authored, &width(&doc, node).unwrap()));
+            doc.RemoveAttributeDefault(node, name);
+            assert_eq!(width(&doc, node), width(&doc, initial));
+        }
+    }
+
+    #[test]
+    fn authored_svg_inputs_follow_only_their_own_attribute_group() {
+        let mut doc = PersistentDocument::new();
+        let filter = doc.CreateElementDefault(DOMNamespace::kSVG, "filter".into());
+        let old = doc.Node(filter).SVGRegionLengthInputs().unwrap();
+        let attr = |name: &str, value: &str| DOMAttribute {
+            local_name: name.into(),
+            value: value.into(),
+            ..Default::default()
+        };
+        doc.SetAttribute(filter, attr("refX", "5"));
+        assert!(Arc::ptr_eq(&old, &doc.Node(filter).SVGRegionLengthInputs().unwrap()));
+        let snapshot = doc.Node(filter).clone();
+        doc.SetAttribute(filter, attr("width", "30%"));
+        let changed = doc.Node(filter).SVGRegionLengthInputs().unwrap();
+        assert!(!Arc::ptr_eq(&old, &changed));
+        assert!(Arc::ptr_eq(&old, &snapshot.SVGRegionLengthInputs().unwrap()));
+        doc.RemoveAttributeDefault(filter, "width");
+        assert!(!Arc::ptr_eq(&changed, &doc.Node(filter).SVGRegionLengthInputs().unwrap()));
+    }
+
+    #[test]
+    fn svg_resources_are_sparse_and_independent_of_authored_lengths() {
+        let mut doc = PersistentDocument::new();
+        let marker = doc.CreateElementDefault(DOMNamespace::kSVG, "marker".into());
+        let inputs = doc.Node(marker).SVGMarkerLengthInputs();
+        let initial = doc.resolved_style_revision;
+        doc.SetResolvedStyleResources(marker, Default::default());
+        assert_eq!(initial, doc.resolved_style_revision);
+        assert!(doc.Node(marker).resolved_style.resources.is_none());
+
+        let mut resources = ResolvedStyleResources {
+            svg_marker_resolved_lengths: Some(inputs.Fallback()),
+            ..Default::default()
+        };
+        doc.SetResolvedStyleResources(marker, resources.clone());
+        let first = std::ptr::from_ref(doc.ResolvedStyleResourcesFor(marker));
+        doc.SetResolvedStyleResources(marker, resources.clone());
+        assert_eq!(initial + 1, doc.resolved_style_revision);
+        resources.svg_length_container_sizes = Some(Default::default());
+        doc.SetResolvedStyleResources(marker, resources);
+        assert!(std::ptr::eq(first, doc.ResolvedStyleResourcesFor(marker)));
+        assert!(doc.Node(marker).SVGLengthContainerSizes().is_some());
+
+        doc.SetResolvedStyleResources(marker, Default::default());
+        assert!(doc.Node(marker).resolved_style.resources.is_none());
+        assert!(doc.Node(marker).SVGLengthContainerSizes().is_none());
+        assert!(Arc::ptr_eq(&inputs, &doc.Node(marker).SVGMarkerLengthInputs()));
+        assert_eq!(initial + 3, doc.resolved_style_revision);
+    }
+}
+
+#[cfg(test)]
 mod task_ownership_tests {
     use super::*;
 
@@ -13399,6 +13378,7 @@ mod task_ownership_tests {
             let state = document.StyleStateMut();
             state.all_dirty = false;
             state.changes.clear();
+            state.geometry_input_nodes.clear();
             state.impact = Default::default();
         }
         let mut document = PersistentDocument::new();
@@ -13406,7 +13386,19 @@ mod task_ownership_tests {
         let parent = document.CreateElementDefault(DOMNamespace::kHTML, "div".into());
         let second = document.CreateElementDefault(DOMNamespace::kHTML, "div".into());
         let unrelated = document.CreateElementDefault(DOMNamespace::kHTML, "img".into());
-        for node in [first, parent, unrelated] {
+        // layout_image.cc:139-153. Only an attached LayoutImage observing
+        // this source receives a geometry update. Decoration clients use
+        // the independent StyleChange::Resource path.
+        let image = document.CreateElement(
+            DOMNamespace::kHTML,
+            "img".into(),
+            vec![DOMAttribute {
+                local_name: "src".into(),
+                value: "shared".into(),
+                ..Default::default()
+            }],
+        );
+        for node in [first, parent, unrelated, image] {
             document.AppendChild(document.Root(), node);
         }
         document.AppendChild(parent, second);
@@ -13422,6 +13414,10 @@ mod task_ownership_tests {
         style.referenced_style_image_sources = vec!["shared".to_owned()].into();
         document.SetResolvedStyle(second, style);
         document.SetResolvedStyle(unrelated, Default::default());
+        document.SetResolvedStyle(image, ResolvedNodeStyle {
+            generates_box: true,
+            ..Default::default()
+        });
         reset(&mut document);
         document.SetImageResource("shared".into(), Default::default());
         assert_eq!(
@@ -13430,10 +13426,19 @@ mod task_ownership_tests {
                 .into_iter()
                 .collect()
         );
-        assert!(document.StyleState().impact.layout); // Preserve replaced-image geometry invalidation.
+        assert!(document.StyleState().impact.layout);
+        assert_eq!(document.StyleState().geometry_input_nodes.len(), 1);
+        assert!(document.StyleState().geometry_input_nodes.contains(&document.Node(image).Id()));
+        for node in [first, second] {
+            assert!(document.ResolvedStyleFor(node).is_none());
+            assert!(document.ResourceInvalidatedStyleFor(node).is_some());
+        }
+        assert!(document.ResolvedStyleFor(unrelated).is_some());
         for source in ["before", "after", "first-letter", "placeholder"] {
             reset(&mut document);
             document.SetImageResource(source.into(), Default::default());
+            assert!(!document.StyleState().impact.layout);
+            assert!(document.StyleState().geometry_input_nodes.is_empty());
             assert_eq!(
                 document.StyleState().changes.iter().copied().collect::<std::collections::HashSet<_>>(),
                 [StyleChange::Resource(first)].into_iter().collect()
@@ -13453,7 +13458,9 @@ mod task_ownership_tests {
         reset(&mut document);
         document.SetImageResource("unreferenced".into(), Default::default());
         assert!(document.StyleState().changes.is_empty());
-        assert!(document.StyleState().impact.layout);
+        assert!(!document.StyleState().impact.layout);
+        assert!(document.StyleState().geometry_input_nodes.is_empty());
+        assert!(document.ResolvedStyleFor(first).is_some());
         reset(&mut document);
         document.SetImageResource("replacement".into(), Default::default());
         assert_eq!(
@@ -13469,6 +13476,7 @@ mod task_ownership_tests {
             let state = document.StyleStateMut();
             state.all_dirty = false;
             state.changes.clear();
+            state.geometry_input_nodes.clear();
             state.impact = Default::default();
         }
         let mut document = PersistentDocument::new();
@@ -13491,7 +13499,11 @@ mod task_ownership_tests {
             document.StyleState().changes.iter().copied().collect::<std::collections::HashSet<_>>(),
             [StyleChange::Resource(consumer)].into_iter().collect()
         );
-        assert!(document.StyleState().impact.layout);
+        assert!(!document.StyleState().impact.layout);
+        assert!(document.StyleState().geometry_input_nodes.is_empty());
+        assert!(document.ResolvedStyleFor(consumer).is_none());
+        assert!(document.ResourceInvalidatedStyleFor(consumer).is_some());
+        assert!(document.ResolvedStyleFor(unrelated).is_some());
         assert!(!document.ImageResourceFailedFor("mask.svg"));
         reset(&mut document);
         assert!(!document.SetImageResourceFailed("mask.svg#icon".into()));
@@ -13524,16 +13536,28 @@ mod task_ownership_tests {
                 .natural_width,
             40.0
         );
-        let duplicate = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            document.SetImageResource("mask.svg#icon".into(), Default::default());
-        }));
-        assert!(duplicate.is_err(), "loaded source publication stays unique");
-        assert_eq!(document.ImageResourceFor("mask.svg#icon").unwrap().id, 7);
         reset(&mut document);
         assert!(!document.SetImageResourceFailed("mask.svg#icon".into()));
         assert!(!document.ImageResourceFailedFor("mask.svg#icon"));
         assert_eq!(document.ImageResourceFor("mask.svg#icon").unwrap().id, 7);
         assert!(document.StyleState().changes.is_empty());
+        assert!(!document.StyleState().impact.layout);
+
+        // AddImageResourceWithContent checks image IDs for uniqueness. A
+        // later response with a different ID may rebind the same URL.
+        let old = document.ImageResourceContentFor("mask.svg#icon").unwrap();
+        document.SetImageResource(
+            "mask.svg#icon".into(),
+            ImageResourceMetadata { id: 8, ..Default::default() },
+        );
+        let current = document.ImageResourceContentFor("mask.svg#icon").unwrap();
+        assert!(!Rc::ptr_eq(&old, &current));
+        assert_eq!(old.Metadata().unwrap().id, 7);
+        assert_eq!(current.Metadata().unwrap().id, 8);
+        assert_eq!(document.ImageResourceFor("mask.svg#icon").unwrap().id, 8);
+        assert!(!document.SetImageResourceFailed("mask.svg#icon".into()));
+        assert!(!document.ImageResourceFailedFor("mask.svg#icon"));
+        assert_eq!(document.StyleState().changes.iter().copied().collect::<Vec<_>>(), [StyleChange::Resource(consumer)]);
         assert!(!document.StyleState().impact.layout);
     }
 

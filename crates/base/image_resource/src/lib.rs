@@ -603,62 +603,17 @@ impl std::ops::Deref for EncodedImageData {
     }
 }
 
-/// Immutable RGBA backing shared by the producer and downstream leases.
-/// Keep the allocator on the buffer, not on the PaintImage or its cache
-/// entry: the last frame, canvas or raster lease releases the bytes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PixelBuffer(Vec<u8, memory_allocator::MemoryAllocator>);
-
-impl PixelBuffer {
-    pub fn new_in(bytes: Vec<u8>, owner: &memory_allocator::MemoryAllocator) -> Self {
-        Self(owner.adopt_vec(bytes))
-    }
-
-    /// A derived bitmap is a separate allocation in the source's pixel pool.
-    pub fn derived(&self, bytes: Vec<u8>) -> Self {
-        Self::new_in(bytes, self.0.allocator())
-    }
-
-    pub fn as_slice(&self) -> &[u8] {
-        &self.0
-    }
-
-    pub fn capacity(&self) -> usize {
-        self.0.capacity()
-    }
-}
-
-impl From<Vec<u8>> for PixelBuffer {
-    fn from(bytes: Vec<u8>) -> Self {
-        Self::new_in(bytes, &Default::default())
-    }
-}
-
-impl Default for PixelBuffer {
-    fn default() -> Self {
-        Vec::new().into()
-    }
-}
-
-impl std::ops::Deref for PixelBuffer {
-    type Target = [u8];
-
-    fn deref(&self) -> &[u8] {
-        self.as_slice()
-    }
-}
-
-impl std::ops::DerefMut for PixelBuffer {
-    fn deref_mut(&mut self) -> &mut [u8] {
-        &mut self.0
-    }
-}
+/// Pixel storage retains its original owner through decode, raster and
+/// discardable-memory leases.
+pub use memory_allocator::ByteBuffer as PixelBuffer;
 
 /// Blink BitmapImage::CreatePaintImage (bitmap_image.cc:146-164) and
 /// DeferredImageDecoder::CreateGenerator (deferred_image_decoder.cc:119-167).
 /// The immutable producer survives a draw. Its decoded still frame lives
 /// only as long as readers hold it, even when the document stays alive.
 pub struct PaintImageGenerator {
+    allocator: memory_allocator::MemoryAllocator,
+    decode_into: Option<Box<dyn Fn(IntrinsicSize, &mut [u8]) -> io::Result<()> + Send + Sync>>,
     full_size: IntrinsicSize,
     supported_sizes: Box<[IntrinsicSize]>,
     decode: Box<dyn Fn(IntrinsicSize) -> io::Result<Arc<PixelBuffer>> + Send + Sync>,
@@ -675,11 +630,29 @@ impl PaintImageGenerator {
     ) -> Self {
         Self {
             full_size,
+            allocator: Default::default(),
+            decode_into: None,
             supported_sizes: supported_sizes.into_boxed_slice(),
             decode: Box::new(decode),
             pixels: Default::default(),
             opaque,
         }
+    }
+
+    /// Blink decoding_image_generator.cc:153-206. The resource supplies
+    /// its storage owner independently of any cache using the generator.
+    pub fn with_destination(
+        mut self,
+        allocator: memory_allocator::MemoryAllocator,
+        decode: impl Fn(IntrinsicSize, &mut [u8]) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.allocator = allocator;
+        self.decode_into = Some(Box::new(decode));
+        self
+    }
+
+    pub fn allocator(&self) -> &memory_allocator::MemoryAllocator {
+        &self.allocator
     }
 
     // Blink image_frame_generator.cc:318-327. Both axes must fit.
@@ -698,15 +671,48 @@ impl PaintImageGenerator {
         if size == self.full_size {
             return self.GetPixels();
         }
-        if size.width == 0
-            || size.height == 0
-            || size.width > self.full_size.width
-            || size.height > self.full_size.height
-            || self.GetSupportedDecodeSize(size) != size
+        self.CheckSize(size)?;
+        (self.decode)(size)
+    }
+
+    fn CheckSize(&self, size: IntrinsicSize) -> io::Result<()> {
+        if size.width == 0 || size.height == 0
+            || size.width > self.full_size.width || size.height > self.full_size.height
+            || (size != self.full_size && self.GetSupportedDecodeSize(size) != size)
         {
             return Err(io::ErrorKind::Unsupported.into());
         }
-        (self.decode)(size)
+        Ok(())
+    }
+
+    pub fn GetPixelsInto(&self, size: IntrinsicSize, target: &mut [u8]) -> io::Result<()> {
+        self.CheckSize(size)?;
+        let bytes = (size.width as usize)
+            .checked_mul(size.height as usize)
+            .and_then(|n| n.checked_mul(4));
+        if bytes != Some(target.len()) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let copy = |source: &[u8], dst: &mut [u8]| {
+            if source.len() != dst.len() {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            dst.copy_from_slice(source);
+            Ok(())
+        };
+        let Some(decode) = &self.decode_into else {
+            return copy(&self.GetPixelsForSize(size)?[..], target);
+        };
+        if size != self.full_size {
+            return decode(size, target);
+        }
+        // A Canvas reader may already have the original RGBA frame. Never
+        // publish the caller's buffer here: cc converts it to native N32.
+        let pixels = self.pixels.lock().unwrap();
+        if let Some(frame) = pixels.upgrade() {
+            return copy(&frame, target);
+        }
+        decode(size, target)
     }
 
     // image_frame_generator.cc: DecodeAndScale. Serialize only readers of
@@ -1062,6 +1068,32 @@ mod paint_image_animation_tests {
         );
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         assert_eq!(owner.stats().unwrap().live_bytes, 0);
+    }
+
+    #[test]
+    fn destination_decode_never_publishes_the_n32_target_as_raw_rgba() {
+        let owner = memory_allocator::MemoryAllocator::new("ImagePixels");
+        let size = IntrinsicSize { width: 1, height: 1 };
+        let calls = Arc::new(AtomicI32::new(0));
+        let writes = calls.clone();
+        let generator = PaintImageGenerator::new(true, size, Vec::new(), |_| {
+            Ok(Arc::new(vec![1, 2, 3, 255].into()))
+        }).with_destination(owner.clone(), move |_, target| {
+            writes.fetch_add(1, Ordering::Relaxed);
+            target.copy_from_slice(&[1, 2, 3, 255]);
+            Ok(())
+        });
+        assert!(generator.GetPixelsInto(size, &mut [0; 3]).is_err());
+        let mut target = PixelBuffer::try_zeroed_in(4, generator.allocator()).unwrap();
+        generator.GetPixelsInto(size, &mut target).unwrap();
+        assert_eq!(target.as_slice(), &[1, 2, 3, 255]);
+        target.swap(0, 2);
+        let raw = generator.GetPixels().unwrap();
+        assert_eq!(raw.as_slice(), &[1, 2, 3, 255]);
+        generator.GetPixelsInto(size, &mut target).unwrap();
+        assert_eq!(target.as_slice(), raw.as_slice());
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(owner.stats().unwrap().live_bytes, 4);
     }
 
     #[test]

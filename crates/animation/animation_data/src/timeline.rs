@@ -26,6 +26,13 @@ impl DocumentTime {
     }
 }
 
+/// Blink animation.cc:3269-3295, animation_effect.cc:321-375.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TimingUpdateReason {
+    ForAnimationFrame,
+    OnDemand,
+}
+
 /// A fresh instance preserves the embedding's clock selection across navigation.
 // Kept: DocumentTimeline and AnimationClock embedder service, impl in document_timeline.
 pub trait IAnimationTimelineEngine {
@@ -44,7 +51,11 @@ pub trait IAnimationTimelineEngine {
         monotonic_time: f64,
     ) -> Result<(), AnimationError>;
     fn LastTime(&self) -> f64;
-    fn SetTimelineTime(&mut self, milliseconds: f64);
+    fn SetTimelineTime(&mut self, milliseconds: f64) -> f64;
+    /// Use the Window's time origin. Read the clock only on the first
+    /// query of a task outside rendering, without a pending rAF.
+    fn CurrentTime(&mut self, now: &dyn Fn() -> f64) -> f64;
+    fn PostAnimate(&mut self, pending_raf: bool);
     fn RenderingUpdateFinished(&mut self);
     /// True requests service on the next animation frame.
     fn ScheduleNextService(&mut self, delay: Option<f64>) -> bool;

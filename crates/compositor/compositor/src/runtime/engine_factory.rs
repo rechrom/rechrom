@@ -143,8 +143,9 @@ impl ILayerTreeHostImpl for PendingScheduler {
     }
 
     fn ToSchedulerSettings(&self) -> SchedulerSettings {
-        let host = self.core.host.as_ref().expect("new impl host");
-        host.Base().settings().ToSchedulerSettings(self.core.services.SettingsFeatures())
+        let EngineCore { host, services, .. } = &self.core;
+        let host = host.as_ref().expect("new impl host").Base();
+        host.settings().ToSchedulerSettings(services.core.SettingsFeatures())
     }
 
     fn CreateScheduler(
@@ -326,6 +327,7 @@ fn CreateLayerTreeHostImpl(init: LayerTreeHostInit) -> PendingScheduler {
             shared_images,
             buffers,
             injected.raster_provider,
+            injected.discardable_memory,
             Arc::new(super::raster_resources::EngineRasterFailure::new(commands.clone())),
             impl_paint.PaintValues(),
         )),

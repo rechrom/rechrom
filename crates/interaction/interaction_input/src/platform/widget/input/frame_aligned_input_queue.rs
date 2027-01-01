@@ -3,6 +3,7 @@
 //! Admission, filtering, the dispatch snapshot and acknowledgements belong to
 //! `interaction_input`. Page supplies a synchronous borrowed dispatch port.
 
+use super::gesture_detection::{GestureTouchInput, IGestureDetectionEngine};
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -32,7 +33,7 @@ use crate::public::common::input::web_pointer_event::{TouchState, WebPointerEven
 use crate::public::common::input::web_touch_event::WebTouchEvent;
 use crate::ui::events::event_latency_metadata::EventLatencyMetadata;
 use crate::ui::events::gesture_detection::filtered_gesture_provider::{
-    FilteredGestureProvider, GestureProviderConfig, GestureTouchActionFilterHandle, TouchAction,
+    GestureTouchActionFilterHandle, TouchAction,
 };
 use crate::ui::events::types::event_type::EventType;
 
@@ -269,6 +270,11 @@ pub struct TouchDisposition {
     pub unique_touch_event_id: u32,
     pub consumed: bool,
 }
+impl TouchDisposition {
+    pub fn Latency(&self) -> Option<EventLatencyMetadata> {
+        self.latency
+    }
+}
 #[derive(Clone, Debug)]
 pub struct WheelDisposition {
     pub document_generation: u64,
@@ -406,22 +412,15 @@ impl WidgetInput<'_> {
     }
 }
 
-impl Default for FrameAlignedInputQueue {
-    fn default() -> Self {
-        Self::new(Arc::new(crate::host::host_event_clock::HostEventClock))
-    }
-}
-
 impl FrameAlignedInputQueue {
-    pub fn new(clock: Arc<dyn crate::host::host_event_clock::HostInputClock>) -> Self {
-        Self::ForWidget(clock, ScrollPreferences::default())
-    }
-    // widget_input_handler_manager.cc:284-312. Bind the input clock and
-    // gesture configuration once, before admission and coalescing.
-    pub fn ForWidget(
+    // widget_input_handler_manager.cc:284-312. Bind the clock and the
+    // installed detector once, before either input sequence sees the queue.
+    pub fn new(
         clock: Arc<dyn crate::host::host_event_clock::HostInputClock>,
         scroll: ScrollPreferences,
+        mut detector: Option<Box<dyn IGestureDetectionEngine>>,
     ) -> Self {
+        let action = detector.as_mut().map(|engine| engine.BindWidget(scroll)).unwrap_or_default();
         let ports = Arc::new(HostPorts {
             needs_main_frame: AtomicBool::new(false),
             owner_thread: std::thread::current().id(),
@@ -429,12 +428,9 @@ impl FrameAlignedInputQueue {
             widget_scale: AtomicU32::new(1.0f32.to_bits()),
             clock: Mutex::new(clock),
             did_handle_input_event_sent_to_main: Mutex::new(None),
-            recognizer: Mutex::new(FilteredGestureProvider::new(
-                GestureProviderConfig::ForWidget(scroll),
-            )),
+            touch: Mutex::new(TouchStream { detector, action, last: None, past_slop: false }),
             document_generation: AtomicU64::new(1),
             generated_gestures: Mutex::new(Vec::new()),
-            touch_admission: Mutex::new((None, false)),
         });
         // The Page rendering-opportunity owner guarantees delivery, or drains
         // immediately when no BeginFrame source is attached. It does not use a
@@ -459,7 +455,9 @@ impl FrameAlignedInputQueue {
         *self.ports.clock.lock().unwrap() = clock;
     }
     pub fn SetGestureDisplaySize(&self, width: i32, height: i32) {
-        self.ports.recognizer.lock().unwrap().SetDisplaySize(width, height);
+        if let Some(engine) = &mut self.ports.touch.lock().unwrap().detector {
+            engine.SetDisplaySize(width, height);
+        }
     }
     pub fn SetWidgetScale(&self, scale: f32) {
         assert!(scale.is_finite() && scale > 0.0);
@@ -489,7 +487,7 @@ impl FrameAlignedInputQueue {
         self.ports.document_generation.load(Ordering::Acquire)
     }
     pub fn SetTouchAction(&self, action: TouchAction) {
-        self.ports.recognizer.lock().unwrap().SetTouchAction(action);
+        self.ports.touch.lock().unwrap().action.SetTouchAction(action);
     }
     pub fn TouchRouter(&self) -> TouchInputRouter {
         TouchInputRouter {
@@ -501,46 +499,48 @@ impl FrameAlignedInputQueue {
         }
     }
     pub fn TouchActionFilterHandle(&self) -> GestureTouchActionFilterHandle {
-        self.ports
-            .recognizer
-            .lock()
-            .unwrap()
-            .TouchActionFilterHandle()
+        self.ports.touch.lock().unwrap().action.clone()
     }
     pub fn TakeGeneratedGestures(&self) -> Vec<WebGestureEvent> {
         std::mem::take(&mut *self.ports.generated_gestures.lock().unwrap())
     }
     pub fn RunGestureTimeouts(&self) {
         let (generation, events) = {
-            let mut recognizer = self.ports.recognizer.lock().unwrap();
+            let mut touch = self.ports.touch.lock().unwrap();
+            let Some(engine) = &mut touch.detector else { return };
             (
                 self.ports.document_generation.load(Ordering::Acquire),
-                recognizer.OnTimeout(self.ports.Now()),
+                engine.OnTimeout(self.ports.Now()),
             )
         };
         self.ports.PublishGeneratedGestures(generation, events);
     }
     pub fn ResetGestureDetection(&self) {
         let (generation, events) = {
-            let mut recognizer = self.ports.recognizer.lock().unwrap();
+            let mut touch = self.ports.touch.lock().unwrap();
+            touch.ResetAdmission();
+            let Some(engine) = &mut touch.detector else { return };
             (
                 self.ports.document_generation.load(Ordering::Acquire),
-                recognizer.ResetDetection(self.ports.Now()),
+                engine.ResetDetection(self.ports.Now()),
             )
         };
-        *self.ports.touch_admission.lock().unwrap() = (None, false);
         self.ports.PublishGeneratedGestures(generation, events);
     }
     /// Commit detaches the old document client. Original source callbacks
     /// still complete, but their generations cannot mutate the new detector
     /// or deliver old input/timeout output to its DOM.
     pub fn ResetGestureDetectionForDocumentCommit(&self) -> u64 {
-        let mut recognizer = self.ports.recognizer.lock().unwrap();
+        let mut touch = self.ports.touch.lock().unwrap();
         self.ports
             .document_generation
             .fetch_add(1, Ordering::AcqRel);
-        recognizer.ResetForDocumentCommit();
-        *self.ports.touch_admission.lock().unwrap() = (None, false);
+        touch.ResetAdmission();
+        if let Some(engine) = &mut touch.detector {
+            engine.ResetForDocumentCommit();
+        } else {
+            touch.action.Reset();
+        }
         self.ports.generated_gestures.lock().unwrap().clear();
         // Already completed ACK effects retain their original ids. Pending
         // ACK packets were detached above; stale callbacks below only finish
@@ -548,7 +548,7 @@ impl FrameAlignedInputQueue {
         self.ports.document_generation.load(Ordering::Acquire)
     }
     pub fn NextGestureDeadlineDelay(&self) -> Option<Duration> {
-        let deadline = self.ports.recognizer.lock().unwrap().NextDeadline()?;
+        let deadline = self.ports.touch.lock().unwrap().detector.as_ref()?.NextDeadline()?;
         Some(Duration::from_micros(
             deadline
                 .ToInternalValue()
@@ -1056,6 +1056,22 @@ impl FrameMetrics {
     pub(crate) fn CoalesceWith(&mut self, _: &Self) {}
 }
 
+// Admission and detection share the generation lock. A raw touch stream
+// still tracks the first move when no recognizer is installed.
+struct TouchStream {
+    detector: Option<Box<dyn IGestureDetectionEngine>>,
+    action: GestureTouchActionFilterHandle,
+    last: Option<Type>,
+    past_slop: bool,
+}
+
+impl TouchStream {
+    fn ResetAdmission(&mut self) {
+        self.last = None;
+        self.past_slop = false;
+    }
+}
+
 pub struct HostPorts {
     document_generation: AtomicU64,
     needs_main_frame: AtomicBool,
@@ -1064,9 +1080,8 @@ pub struct HostPorts {
     widget_scale: AtomicU32,
     clock: Mutex<Arc<dyn crate::host::host_event_clock::HostInputClock>>,
     did_handle_input_event_sent_to_main: Mutex<Option<DidHandleInputEventSentToMain>>,
-    recognizer: Mutex<FilteredGestureProvider>,
+    touch: Mutex<TouchStream>,
     generated_gestures: Mutex<Vec<WebGestureEvent>>,
-    touch_admission: Mutex<(Option<Type>, bool)>,
 }
 /// PassthroughTouchEventQueue (components/input/passthrough_touch_event_queue.cc:
 /// 197-207,329-352,438-442). The external input sequence owns scroll
@@ -1107,7 +1122,7 @@ impl TouchInputRouter {
         self.nonblocking_start = eligible;
         if eligible {
             if start {
-                self.ports.recognizer.lock().unwrap().SetTouchAction(TouchAction::kAuto);
+                self.ports.touch.lock().unwrap().action.SetTouchAction(TouchAction::kAuto);
             }
             touch.dispatch_type = InputDispatchType::kNonBlocking;
             touch.compositor_nonblocking = true;
@@ -1120,9 +1135,11 @@ impl TouchInputRouter {
         self.nonblocking_start = false;
     }
     pub fn TouchArbitrationChanged(&self, change: TouchArbitrationChange, generation: u64) {
-        let mut recognizer = self.ports.recognizer.lock().unwrap();
+        let mut touch = self.ports.touch.lock().unwrap();
         if self.ports.document_generation.load(Ordering::Acquire) == generation {
-            recognizer.TouchArbitrationChanged(change);
+            if let Some(engine) = &mut touch.detector {
+                engine.TouchArbitrationChanged(change);
+            }
         }
     }
 
@@ -1177,11 +1194,11 @@ impl TouchInputRouter {
         ))
     }
     pub fn TakePendingFlingCancel(&self, generation: u64, scale: f32) -> Option<WebGestureEvent> {
-        let mut recognizer = self.ports.recognizer.lock().unwrap();
+        let mut touch = self.ports.touch.lock().unwrap();
         if self.ports.document_generation.load(Ordering::Acquire) != generation {
             return None;
         }
-        let mut cancel = recognizer.TakePendingFlingCancel()?;
+        let mut cancel = touch.detector.as_mut()?.TakePendingFlingCancel()?;
         cancel.SetFrameScale(1. / scale);
         cancel.SetFrameTranslate(Default::default());
         Some(cancel)
@@ -1197,16 +1214,11 @@ impl TouchInputRouter {
 }
 impl HostPorts {
     fn AckTouch(&self, ack: TouchDisposition) -> Vec<WebGestureEvent> {
-        let mut recognizer = self.recognizer.lock().unwrap();
+        let mut stream = self.touch.lock().unwrap();
         if self.document_generation.load(Ordering::Acquire) != ack.document_generation {
             return Vec::new();
         }
-        recognizer.OnTouchEventAckWithLatency(
-            ack.unique_touch_event_id,
-            ack.consumed,
-            ack.consumed,
-            ack.latency,
-        )
+        stream.detector.as_mut().map_or_else(Vec::new, |engine| engine.OnTouchEventAck(ack))
     }
     fn AdmitTouch(&self, touch: &mut TouchEvent, packet: &mut OwnedInputPacket, scale: f32) -> u64 {
         let raw = packet
@@ -1217,18 +1229,7 @@ impl HostPorts {
         if raw.GetType() == Type::kTouchScrollStarted {
             return self.document_generation.load(Ordering::Acquire);
         }
-        let in_dips = |event: &WebTouchEvent| {
-            let mut dip = event.FlattenTransform();
-            for point in &mut dip.touches[..dip.touches_length] {
-                let mut position = *point.pointer_properties.PositionInWidget();
-                position.ScaleUniform(1. / scale);
-                point.pointer_properties.SetPositionInWidget(position);
-                point.radius_x /= scale;
-                point.radius_y /= scale;
-            }
-            dip
-        };
-        let mut recognizer = self.recognizer.lock().unwrap();
+        let mut stream = self.touch.lock().unwrap();
         let generation = self.document_generation.load(Ordering::Acquire);
         if packet
             .touch_generation
@@ -1236,33 +1237,25 @@ impl HostPorts {
         {
             return generation;
         }
-        if raw.GetType() == Type::kTouchMove {
-            for sample in &packet.coalesced {
-                if let Some(point) = sample.AsAny().downcast_ref::<WebTouchEvent>() {
-                    if point.TimeStamp() < raw.TimeStamp()
-                        || point.sample_time.zip(raw.sample_time).is_some_and(|(a, b)| a < b)
-                    {
-                        recognizer.AddHistoricalMovement(&in_dips(point));
-                    }
-                }
-            }
+        if let Some(engine) = &mut stream.detector {
+            raw.moved_beyond_slop_region = engine.OnTouchEvent(GestureTouchInput {
+                event: raw,
+                widget_scale: scale,
+                coalesced: &packet.coalesced,
+            });
         }
-        raw.moved_beyond_slop_region = recognizer
-            .OnTouchEvent(&in_dips(raw))
-            .moved_beyond_slop_region;
-        let mut admission = self.touch_admission.lock().unwrap();
         raw.touch_start_or_first_touch_move = false;
         if raw.GetType() == Type::kTouchStart {
             raw.touch_start_or_first_touch_move = true;
-            admission.1 = false;
+            stream.past_slop = false;
         } else if raw.GetType() == Type::kTouchMove
-            && (admission.0 == Some(Type::kTouchStart)
-                || (admission.0 == Some(Type::kTouchMove) && !admission.1))
+            && (stream.last == Some(Type::kTouchStart)
+                || (stream.last == Some(Type::kTouchMove) && !stream.past_slop))
         {
             raw.touch_start_or_first_touch_move = true;
-            admission.1 |= raw.moved_beyond_slop_region;
+            stream.past_slop |= raw.moved_beyond_slop_region;
         }
-        admission.0 = Some(raw.GetType());
+        stream.last = Some(raw.GetType());
         touch.moved_beyond_slop_region = raw.moved_beyond_slop_region;
         touch.touch_start_or_first_touch_move = raw.touch_start_or_first_touch_move;
         generation
@@ -1483,10 +1476,18 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    fn raw_queue() -> FrameAlignedInputQueue {
+        FrameAlignedInputQueue::new(
+            Arc::new(crate::host::host_event_clock::HostEventClock),
+            ScrollPreferences::default(),
+            None,
+        )
+    }
+
     #[test]
     fn queue_admission_preserves_conversion_limits_and_immediate_keys() {
         use crate::host::input_event::{KeyEvent, PointerEventType, TouchPoint, WheelMetadata};
-        let queue = FrameAlignedInputQueue::default();
+        let queue = raw_queue();
         let key = InputEvent::Key(KeyEvent { key: "Enter".into(), ..Default::default() });
         assert!(!FrameAlignedInputQueue::IsQueueInput(&key));
         let packet = OwnedInputPacket::FromInput(&key, TimeTicks::new(), 1.).unwrap();
@@ -1513,7 +1514,7 @@ mod tests {
     #[test]
     fn widget_input_admits_only_browser_routed_scroll_and_defers_reentrant_input() {
         use crate::public::common::input::web_gesture_event::GestureDevice;
-        let queue = FrameAlignedInputQueue::default();
+        let queue = raw_queue();
         let stream = queue.WidgetInput();
         let gesture = InputEvent::Gesture(WebGestureEvent::new(
             Type::kGestureScrollUpdate,
@@ -1548,77 +1549,36 @@ mod tests {
     }
 
     #[test]
-    fn touch_batch_preserves_timing_and_requires_scroll_ack_before_async_dispatch() {
-        use crate::host::input_event::{TouchPoint, TouchPointState};
-        let queue = FrameAlignedInputQueue::default();
+    fn raw_touch_keeps_admission_and_document_generation_without_a_detector() {
+        use crate::host::input_event::TouchPoint;
+        let queue = raw_queue();
         let mut router = queue.TouchRouter();
-        let now = Instant::now();
-        let touch = |id, kind, ms, x| TouchEvent {
-            timestamp: Some(now + Duration::from_millis(ms)),
-            unique_touch_event_id: id,
-            r#type: kind,
-            points: vec![TouchPoint {
-                position: crate::host::input_event::Offset { x, y: 40. },
-                state: match kind {
-                    TouchEventType::kStart => TouchPointState::kPressed,
-                    TouchEventType::kEnd => TouchPointState::kReleased,
-                    _ => TouchPointState::kMoved,
-                },
-                radius_x: 5.,
-                radius_y: 5.,
-                ..Default::default()
-            }],
+        let mut event = TouchEvent {
+            unique_touch_event_id: 4,
+            r#type: TouchEventType::kStart,
+            points: vec![TouchPoint::default()],
             ..Default::default()
         };
-        // A stale router cannot consume the caller's native contact.
-        let mut stale = touch(9, TouchEventType::kStart, 0, 0.);
-        assert!(router.Admit(&mut stale, now, 2., 0).is_none());
-        assert_eq!(stale.unique_touch_event_id, 9);
-        assert_eq!(stale.points.len(), 1);
-
-        let mut down = touch(1, TouchEventType::kStart, 0, 0.);
-        let mut first = touch(2, TouchEventType::kMove, 10, 40.);
-        let (_, start_ack) = router.Admit(&mut down, now, 2., 1).unwrap();
-        let (_, first_ack) = router.Admit(&mut first, now, 2., 1).unwrap();
-        assert!(!first.compositor_nonblocking);
-        assert!(router.Ack(first_ack, 2.).is_empty());
-        let gestures = router.Ack(start_ack, 2.);
-        let update = gestures.last().unwrap();
-        assert_eq!(update.GetType(), Type::kGestureScrollUpdate);
-        router.OnGestureAck(update, true);
-        let mut batch = touch(3, TouchEventType::kMove, 50, 81.);
-        batch.coalesced = vec![
-            touch(3, TouchEventType::kMove, 20, 60.),
-            touch(3, TouchEventType::kMove, 40, 80.),
-        ];
-        let (packet, ack) = router.Admit(&mut batch, now, 2., 1).unwrap();
-        assert!(batch.compositor_nonblocking);
-        assert_eq!(packet.coalesced.len(), 3);
-        let updates = router.Ack(ack, 2.);
-        assert_eq!(updates.len(), 1);
-        assert_eq!(updates[0].data.scroll_update.delta_x, 41.);
-        let mut up = touch(4, TouchEventType::kEnd, 55, 81.);
-        let (_, ack) = router.Admit(&mut up, now, 2., 1).unwrap();
-        let release = router.Ack(ack, 2.);
-        let fling = release.last().unwrap();
-        assert_eq!(fling.GetType(), Type::kGestureFlingStart);
-        assert!((fling.data.fling_start.velocity_x - 1555.).abs() < 0.1);
-        let mut down = touch(5, TouchEventType::kStart, 200, 0.);
-        let (_, old) = router.Admit(&mut down, now, 2., 1).unwrap();
-        router.OnGestureAck(update, true);
-        assert!(!router.asynchronous);
-        assert!(!down.compositor_nonblocking);
-        let brake = router.TakePendingFlingCancel(1, 2.).unwrap();
-        assert_eq!(brake.GetType(), Type::kGestureFlingCancel);
-        assert_eq!(brake.unique_touch_event_id, 5);
-        assert!(router.TakePendingFlingCancel(1, 2.).is_none());
-        queue.ResetGestureDetectionForDocumentCommit();
-        assert!(router.Ack(old, 2.).is_empty());
+        let generation = queue.InputDocumentGeneration();
+        let (packet, ack) = router.Admit(&mut event, Instant::now(), 1., generation).unwrap();
+        assert_eq!(packet.Borrow().Event().Event().GetType(), Type::kTouchStart);
+        assert!(ack.notify_start);
+        assert!(router.Ack(ack, 1.).is_empty());
+        event.r#type = TouchEventType::kMove;
+        event.moved_beyond_slop_region = true;
+        event.unique_touch_event_id += 1;
+        let (_, pending) = router.Admit(&mut event, Instant::now(), 1., generation).unwrap();
+        assert!(pending.notify_start && event.moved_beyond_slop_region);
+        assert_eq!(queue.NextGestureDeadlineDelay(), None);
+        assert_eq!(queue.ResetGestureDetectionForDocumentCommit(), generation + 1);
+        assert!(router.Ack(pending, 1.).is_empty());
+        assert!(router.Admit(&mut event, Instant::now(), 1., generation).is_none());
+        assert!(queue.TakeGeneratedGestures().is_empty());
     }
 
     #[test]
     fn source_queue_preserves_synthetic_phase_samples_and_dispatch_snapshot() {
-        let mut queue = FrameAlignedInputQueue::default();
+        let mut queue = raw_queue();
         let first_time = Instant::now();
         let later_time = first_time + Duration::from_millis(1);
         let wheel = |phase, delta| {

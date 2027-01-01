@@ -79,9 +79,8 @@ pub struct EventPathNodeFacts {
 // (HandleClicked, cc:401-402) are absent in this embedding.
 // Kept: Blink Node virtual default actions + Document/LocalDOMWindow, impl in interaction (FrameDispatch).
 pub trait LocalEventDispatch {
-    /// EventDispatcher.cc:195-198. The returned stack scope performs source
-    /// processing-end bookkeeping after listener/default action reentry.
-    fn BeginUIEventTiming(&self, event: &EventRef) -> Box<dyn std::any::Any>;
+    /// EventDispatcher.cc:195-198. Resolve the active Window before listener reentry.
+    fn EventTimingEngine(&self) -> Option<Rc<dyn crate::timing::IEventTimingEngine>>;
     fn IsMainSequence(&self) -> bool;
     fn HasCaptureListener(&self, node: &EventTargetRef) -> bool;
     fn SkipEventCaptureEnabled(&self) -> bool;

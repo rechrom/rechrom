@@ -34,6 +34,14 @@ impl VisualViewport {
         }
     }
 
+    pub(super) fn Resize(&self, size: layout::values::Size) {
+        self.constraints.borrow_mut().Resize(size);
+    }
+
+    pub(super) fn WidgetSize(&self) -> Option<layout::values::Size> {
+        self.constraints.borrow().WidgetSize()
+    }
+
     // WebViewImpl::ResetScrollAndScaleState (web_view_impl.cc:3438-3444)
     // and VisualViewport::Reset (visual_viewport.cc:422-424). A new main
     // document must not inherit the previous document's pan or pinch.

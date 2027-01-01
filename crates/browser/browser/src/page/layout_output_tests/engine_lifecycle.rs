@@ -43,7 +43,9 @@ pub(super) fn with_frame_log(frames: Rc<RefCell<Vec<(u64, u64)>>>) -> Box<dyn cr
         }
         fn Time(&self) -> &DocumentTime { self.0.Time() }
         fn LastTime(&self) -> f64 { self.0.LastTime() }
-        fn SetTimelineTime(&mut self, ms: f64) { self.0.SetTimelineTime(ms) }
+        fn SetTimelineTime(&mut self, ms: f64) -> f64 { self.0.SetTimelineTime(ms) }
+        fn CurrentTime(&mut self, now: &dyn Fn() -> f64) -> f64 { self.0.CurrentTime(now) }
+        fn PostAnimate(&mut self, pending_raf: bool) { self.0.PostAnimate(pending_raf) }
         fn RenderingUpdateFinished(&mut self) { self.0.RenderingUpdateFinished() }
         fn ScheduleNextService(&mut self, delay: Option<f64>) -> bool {
             self.0.ScheduleNextService(delay)
@@ -1056,6 +1058,7 @@ fn injected_engines_drive_updates_after_navigation() {
             loader_assembly::with_parser(parser.clone()),
             Some(paint.clone()),
             Some(Box::new(TestOutput(draws.clone()))),
+            None,
             None,
         );
         let mut page = Page::new(PageConfig::new(&context, 96., 64., rendering)).unwrap();

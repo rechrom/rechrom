@@ -5,6 +5,8 @@
 //! Only a snapshot visits children and adds up their live bytes.
 #![feature(allocator_api)]
 
+mod byte_buffer;
+pub use byte_buffer::ByteBuffer;
 mod global;
 pub use global::{GlobalHeap, GlobalUsage};
 use serde::Serialize;
@@ -16,6 +18,16 @@ use std::{
         Arc, Mutex, Weak,
     },
 };
+
+/// Only report an explicit host signal. A large heap alone says nothing
+/// about system pressure or the allocator's reusable free blocks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MemoryPressure {
+    Normal,
+    Warning,
+    Critical,
+}
 
 struct Counters {
     live: AtomicUsize,

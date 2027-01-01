@@ -1,7 +1,7 @@
 //! Lend a live link, its event and dispatcher to the Page's anchor engine.
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 //! Source: html_anchor_element.cc:137-206,366-430,441-531, node.cc:3407-3426.
-use super::{node, DefaultEvent, InputTypeContext, ReadNode};
+use super::{DefaultEvent, InputTypeContext, ReadNode};
 use crate::{AnchorInput, IAnchorActions, IAnchorEngine};
 
 /// Activation and default dispatch consult the same installed policy.
@@ -53,7 +53,6 @@ pub(super) fn HandleDefaultEvent(
         meta_accelerator: context
             .default_action_state
             .input_preferences
-            .get()
             .keyboard
             .meta_accelerator,
     });
@@ -71,20 +70,7 @@ impl IAnchorActions for DefaultActions<'_, '_> {
             .DispatchSimulatedClick(self.node, self.event.Native());
     }
     fn BaseDefaultEventHandler(&self) {
-        // Node::DefaultEventHandler only runs the click default for RawTarget.
-        if self.event.IsType("click") && self.event.TargetNodeId() == self.node {
-            if node::HandleClickDefaultAction(|| {
-                self.context
-                    .host
-                    .DispatchDOMActivate(self.node, self.event.Native())
-            }) {
-                self.event
-                    .Native()
-                    .borrow_mut()
-                    .BaseEventMut()
-                    .SetDefaultHandled();
-            }
-        }
+        self.context.host.DocumentDefaultEventHandler(self.node, self.event.Native());
     }
     fn ServerMapPoint(&self) -> Option<(f32, f32, f32)> {
         let (target, point) = {

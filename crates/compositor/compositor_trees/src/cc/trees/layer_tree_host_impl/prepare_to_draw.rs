@@ -1144,7 +1144,7 @@
             self.output_frame_data = !self
                 .host
                 .settings_
-                .TreesInVizInClientProcess(self.context.services.SettingsFeatures())
+                .TreesInVizInClientProcess(self.context.Core().SettingsFeatures())
                 || self.host.dump_compositor_frame_;
         }
 
@@ -1317,7 +1317,7 @@
             if self
                 .host
                 .settings_
-                .TreesInVizInClientProcess(self.context.services.SettingsFeatures())
+                .TreesInVizInClientProcess(self.context.Core().SettingsFeatures())
             {
                 self.context
                     .services
@@ -1544,7 +1544,7 @@
             let page_scale = tree.SharedPageScaleFactor();
             let top_controls = tree.SharedTopControlsShownRatio();
             let bottom_controls = tree.SharedBottomControlsShownRatio();
-            let (id, property_owner) = context.services.AllocateLayerTreeIdentity();
+            let (id, property_owner) = context.CoreMut().AllocateLayerTreeIdentity();
             let replacement = Box::new(LayerTreeImpl::new(
                 id,
                 property_owner,
@@ -1560,7 +1560,7 @@
                 tree.ShutdownWithHost(
                     self.owner_id_,
                     |other| other == id,
-                    || context.services.MonotonicTimeNow(),
+                    || context.Core().MonotonicTimeNow(),
                     drop,
                 );
             }
@@ -1581,7 +1581,7 @@
                 tree.ShutdownWithHost(
                     self.owner_id_,
                     |other| other == id,
-                    || context.services.MonotonicTimeNow(),
+                    || context.Core().MonotonicTimeNow(),
                     drop,
                 );
             }
@@ -1592,7 +1592,7 @@
                 tree.ShutdownWithHost(
                     self.owner_id_,
                     |other| other == id,
-                    || context.services.MonotonicTimeNow(),
+                    || context.Core().MonotonicTimeNow(),
                     drop,
                 );
             }

@@ -183,12 +183,25 @@ impl Browser {
         } else {
             None
         };
-        // Older hosts omit one or both optional fields.
-        let (mode, user_agent) = match optional {
-            [] => ("", None),
-            [mode] => (mode.as_str(), None),
-            [mode, agent] => (mode.as_str(), (!agent.is_empty()).then(|| agent.clone())),
-            _ => return Err(io::ErrorKind::InvalidInput.into()),
+        // Older hosts omit trailing settings. A missing provider keeps
+        // only live task/draw references. The Web host opts in per instance.
+        if optional.len() > 3 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mode = optional.first().map_or("", String::as_str);
+        let user_agent = optional.get(1).filter(|agent| !agent.is_empty()).cloned();
+        let discardable_memory = match optional.get(2).map(String::as_str) {
+            None | Some("0") => None,
+            Some("auto") => Some(browser_app::DiscardableMemoryAllocator::for_system_memory(
+                (context_options.memory)().physical_bytes,
+            )),
+            Some(size) => {
+                let bytes = size.parse::<usize>().ok()
+                    .and_then(|mib| mib.checked_mul(1024 * 1024))
+                    .filter(|&bytes| bytes != 0 && bytes / 65536 <= maximum_pages as usize)
+                    .ok_or(io::ErrorKind::InvalidInput)?;
+                Some(browser_app::DiscardableMemoryAllocator::new(bytes))
+            }
         };
         // A host-script document owns its Worker and host JS microtasks.
         let main_thread_policy = match mode {
@@ -203,6 +216,7 @@ impl Browser {
         };
         let mut options = Options {
             memory_allocator: allocator,
+            discardable_memory,
             main_thread_policy,
             layout: Some(BrowserLayout::DESKTOP),
             fonts: Some(Arc::new(platform_web::WebFontProvider)),

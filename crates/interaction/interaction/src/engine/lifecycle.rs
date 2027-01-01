@@ -116,10 +116,13 @@ pub trait IInteractionEngine: 'static {
     ) -> crate::event_handling_unit::CursorUpdate;
     fn LastKnownMousePosition(&self, frame: InteractionFrameId) -> Option<gfx::PointF>;
     fn DetachFrame(&self, frame: &InteractionFrameId);
+    /// Called once per Document in the Page dispatcher's registration scope.
+    fn RegisterDefaultActions(&self, registry: &mut crate::embedder::DocumentDefaultActions);
     fn Attach(
         &self,
         frame: InteractionFrameId,
         document: &InteractionDocument,
+        events: crate::embedder::DocumentEventRegistration,
         attachment: FrameAttachment,
     ) -> Interaction<'static>;
     fn ApplyInTurn(
@@ -200,14 +203,18 @@ impl IInteractionEngine for NativeInteractionEngine {
     fn DetachFrame(&self, frame: &InteractionFrameId) {
         NativeInteractionEngine::DetachFrame(self, frame)
     }
+    fn RegisterDefaultActions(&self, registry: &mut crate::embedder::DocumentDefaultActions) {
+        self.components.RegisterDefaultActions(registry);
+    }
     #[inline]
     fn Attach(
         &self,
         frame: InteractionFrameId,
         document: &InteractionDocument,
+        events: crate::embedder::DocumentEventRegistration,
         attachment: FrameAttachment,
     ) -> Interaction<'static> {
-        NativeInteractionEngine::Attach(self, frame, document, attachment)
+        NativeInteractionEngine::Attach(self, frame, document, events, attachment)
     }
     #[inline]
     fn ApplyInTurn(

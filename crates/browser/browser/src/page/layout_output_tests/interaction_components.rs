@@ -49,6 +49,116 @@ impl IEventDispatchEngine for Dispatch {
 }
 
 #[test]
+fn scripted_page_without_user_input_still_dispatches_dom_events() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::default();
+        let config = || {
+            let mut config = PageConfig::new(
+                &context,
+                320.,
+                200.,
+                PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None),
+            );
+            config.scripts = ScriptConfig::Enabled;
+            config
+        };
+
+        struct Events(Rc<Calls>);
+        impl IEventDispatchEngine for Events {
+            fn Attach(&self, _: InteractionFrameId, _: &InteractionDocument) {
+                self.0.attached.set(self.0.attached.get() + 1);
+            }
+            fn Detach(&self, _: InteractionFrameId) {
+                self.0.detached.set(self.0.detached.get() + 1);
+            }
+            fn Dispatch(
+                &self,
+                turn: &crate::DispatchContext<'_, '_, '_>,
+                dispatch: crate::EventDispatch<'_>,
+            ) -> DispatchEventResult {
+                if dispatch.event.borrow().BaseEvent().r#type() == "preview-ready" {
+                    self.0.events.set(self.0.events.get() + 1);
+                }
+                crate::EventDispatchEngine.Dispatch(turn, dispatch)
+            }
+        }
+
+        let calls = Rc::new(Calls::default());
+        let mut custom = config();
+        custom.rendering.document_events = Some(crate::DocumentEventEngine::new(
+            Box::new(Events(calls.clone())),
+        ));
+        let mut preview = Page::new(custom).unwrap();
+        let mut standard = Page::new(config()).unwrap();
+        let mut full = config();
+        full.rendering.interaction = Some(InteractionModule::default());
+        let mut reference = Page::new(full).unwrap();
+        let mut last = None;
+        for (count, color) in [(1, "red"), (2, "blue")] {
+            let old = preview.MainDocument();
+            let html = r#"<!doctype html><body><div id="status">waiting</div>
+                <script>
+                document.addEventListener('DOMContentLoaded', () => {
+                    const status = document.getElementById('status');
+                    document.addEventListener('preview-ready', e => {
+                        e.target.textContent = 'ready';
+                        e.target.style.backgroundColor = 'COLOR';
+                        e.preventDefault();
+                    });
+                    const accepted = status.dispatchEvent(
+                        new Event('preview-ready', {bubbles:true, cancelable:true}));
+                    if (!accepted) status.setAttribute('data-canceled', 'yes');
+                    let activations = 0;
+                    status.addEventListener('DOMActivate', () => ++activations);
+                    const click = () => status.dispatchEvent(
+                        new MouseEvent('click', {bubbles:true, cancelable:true}));
+                    click();
+                    status.setAttribute('data-active', String(activations));
+                    status.addEventListener('click', e => e.preventDefault());
+                    click();
+                    status.setAttribute('data-after', String(activations));
+                });
+                </script>"#.replace("COLOR", color);
+            for page in [&mut preview, &mut standard, &mut reference] {
+                page.ParseDocumentSource(&html).unwrap();
+                page.RunTask().unwrap();
+                let check = page.Evaluate(
+                    r#"const statusNode = document.getElementById('status');
+                       if (statusNode.getAttribute('data-active') !== '1' ||
+                           statusNode.getAttribute('data-after') !== '1')
+                           throw Error('unexpected activation counts ' + statusNode.getAttribute('data-active') +
+                               '/' + statusNode.getAttribute('data-after'));
+                       if (statusNode.textContent !== 'ready' || statusNode.getAttribute('data-canceled') !== 'yes')
+                           throw Error('script event did not update the DOM: ' + statusNode.textContent);"#,
+                    "test:scripted-preview",
+                ).unwrap();
+                assert!(check.Succeeded(), "{:?}", check.exception);
+            }
+            assert!(old.EventFrame().is_none());
+            assert_eq!(calls.events.get(), count);
+            assert_eq!(calls.attached.get(), calls.detached.get() + 1);
+            let expected = crate::RenderPagePng(&mut reference, 320, 200).unwrap();
+            for page in [&mut preview, &mut standard] {
+                assert!(page.state.InteractionEngine().is_none());
+                assert!(page.state.RootInteraction().is_none());
+                assert!(page.TouchInput().is_none());
+                assert!(page.MainDocument().form_controller.get().is_none());
+                assert!(page.MainFrame().GetEventHandlerRegistry().is_some());
+                let timing = page.state.MainWindowPerformanceTiming().EventTimingSource();
+                assert_eq!(timing.EventCount("click"), 0);
+                assert!(timing.GetTopMostEventTimingEntry().is_none());
+                assert!(expected == crate::RenderPagePng(page, 320, 200).unwrap());
+            }
+            if let Some(previous) = last.replace(expected) {
+                assert!(last.as_ref() != Some(&previous));
+            }
+        }
+        drop(preview);
+        assert_eq!(calls.attached.get(), calls.detached.get());
+    });
+}
+
+#[test]
 fn native_key_and_nested_script_event_use_the_installed_dispatcher() {
     crate::test_thread::run(|| {
         use interaction::input_events::{InputEvent, KeyEvent};
@@ -106,13 +216,10 @@ fn native_key_and_nested_script_event_use_the_installed_dispatcher() {
             PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None),
         );
         config.scripts = ScriptConfig::Enabled;
-        config.rendering.interaction = Some(
-            InteractionComponents {
-                events: Box::new(Events(calls.clone())),
-                ..Default::default()
-            }
-            .into(),
-        );
+        config.rendering.interaction = Some(InteractionModule::default());
+        config.rendering.document_events = Some(crate::DocumentEventEngine::new(
+            Box::new(Events(calls.clone())),
+        ));
         let mut page = Page::new(config).unwrap();
         page.ParseDocumentSource("<!doctype html><body>keys</body>")
             .unwrap();
@@ -130,6 +237,8 @@ fn native_key_and_nested_script_event_use_the_installed_dispatcher() {
             )
             .unwrap();
         assert!(setup.Succeeded(), "{:?}", setup.exception);
+        let timing = page.state.MainWindowPerformanceTiming().EventTimingSource();
+        let before = timing.EventCount("keydown");
         let result = page
             .Dispatch(&InputEvent::Key(KeyEvent {
                 key: "a".into(),
@@ -138,6 +247,8 @@ fn native_key_and_nested_script_event_use_the_installed_dispatcher() {
                 ..Default::default()
             }))
             .unwrap();
+        assert_eq!(timing.EventCount("keydown"), before + 1);
+        assert!(timing.GetTopMostEventTimingEntry().is_none());
         assert_eq!(calls.nested.get(), 1);
         assert_eq!(calls.key.get(), None);
         assert!(result.default_prevented);
@@ -177,7 +288,7 @@ fn actions_page(
     config.scripts = ScriptConfig::Enabled;
     config.rendering.interaction = Some(
         InteractionComponents {
-            default_actions: Some(Box::new(crate::DefaultActionEngine::new(
+            default_actions: Some(Rc::new(crate::DefaultActionEngine::new(
                 Box::new(crate::ActivationEngine::default()),
                 Box::new(crate::FormValidationEngine),
                 Box::new(crate::FormSubmissionEngine),
@@ -1259,7 +1370,7 @@ fn picker_policy_routes_click_script_chooser_replies_and_directory_results() {
         config.scripts = ScriptConfig::Enabled;
         config.rendering.interaction = Some(
             InteractionComponents {
-                default_actions: Some(Box::new(crate::DefaultActionEngine::new(
+                default_actions: Some(Rc::new(crate::DefaultActionEngine::new(
                     Box::new(crate::ActivationEngine::default()),
                     Box::new(crate::FormValidationEngine),
                     Box::new(crate::FormSubmissionEngine),
@@ -2422,7 +2533,7 @@ fn select_popup_policy_owns_native_open_reply_cancel_and_blur() {
         config.scripts = ScriptConfig::Enabled;
         config.rendering.interaction = Some(
             InteractionComponents {
-                default_actions: Some(Box::new(crate::DefaultActionEngine::new(
+                default_actions: Some(Rc::new(crate::DefaultActionEngine::new(
                     Box::new(crate::ActivationEngine::default()),
                     Box::new(crate::FormValidationEngine),
                     Box::new(crate::FormSubmissionEngine),
@@ -2722,7 +2833,7 @@ fn list_box_selection_uses_the_installed_child_for_ranges_and_type_ahead() {
         config.scripts = ScriptConfig::Enabled;
         config.rendering.interaction = Some(
             InteractionComponents {
-                default_actions: Some(Box::new(crate::DefaultActionEngine::new(
+                default_actions: Some(Rc::new(crate::DefaultActionEngine::new(
                     Box::new(crate::ActivationEngine::default()),
                     Box::new(crate::FormValidationEngine),
                     Box::new(crate::FormSubmissionEngine),
@@ -3089,7 +3200,7 @@ fn select_control_routes_keys_blur_reset_and_history_through_the_installed_engin
             config.scripts = ScriptConfig::Enabled;
             config.rendering.interaction = Some(
                 InteractionComponents {
-                    default_actions: Some(Box::new(crate::DefaultActionEngine::new(
+                    default_actions: Some(Rc::new(crate::DefaultActionEngine::new(
                         Box::new(crate::ActivationEngine::default()),
                         Box::new(crate::FormValidationEngine),
                         Box::new(crate::FormSubmissionEngine),
@@ -3277,7 +3388,7 @@ fn summary_activation_and_details_toggle_share_the_live_document() {
         config.scripts = ScriptConfig::Enabled;
         config.rendering.interaction = Some(
             InteractionComponents {
-                default_actions: Some(Box::new(crate::DefaultActionEngine::new(
+                default_actions: Some(Rc::new(crate::DefaultActionEngine::new(
                     Box::new(crate::ActivationEngine::new(
                         Box::new(crate::CheckableActivationEngine),
                         Box::new(crate::LabelActivationEngine),
@@ -3549,7 +3660,7 @@ fn activation_retains_each_click_and_handles_text_input_before_listeners() {
         );
         config.scripts = ScriptConfig::Enabled;
         config.rendering.interaction = Some(InteractionComponents {
-            default_actions: Some(Box::new(crate::DefaultActionEngine::new(
+            default_actions: Some(Rc::new(crate::DefaultActionEngine::new(
                 Box::new(Activation(trace.clone(), ActivationEngine::new(
                     Box::new(Checks(trace.clone())),
                     Box::new(Labels(trace.clone())),
@@ -3783,7 +3894,7 @@ fn request_submit_reports_the_installed_engines_decision_to_script() {
         );
         config.scripts = ScriptConfig::Enabled;
         config.rendering.interaction = Some(InteractionComponents {
-            default_actions: Some(Box::new(crate::DefaultActionEngine::new(
+            default_actions: Some(Rc::new(crate::DefaultActionEngine::new(
                 Box::new(crate::ActivationEngine::default()),
                 Box::new(crate::FormValidationEngine),
                 Box::new(Submissions(calls.clone())),
@@ -3930,12 +4041,84 @@ impl IScrollingEngine for Scroll {
 }
 
 #[test]
+fn reduced_interaction_binds_patterns_before_and_after_a_validity_query() {
+    use interaction::forms::{ScriptRegexp, ScriptRegexpFactory};
+    use interaction::mutation::InteractionBinding;
+
+    // A compiled pattern captures its engine's decision. Replacing the engine
+    // must invalidate cached patterns even for a retained Window query.
+    struct Pattern(bool);
+    impl ScriptRegexp for Pattern {
+        fn IsValid(&self) -> bool {
+            true
+        }
+        fn ExceptionMessage(&self) -> String {
+            String::new()
+        }
+        fn Match(&self, value: &[u16], _: usize) -> (i32, usize) {
+            if self.0 { (0, value.len()) } else { (-1, 0) }
+        }
+    }
+    impl ScriptRegexpFactory for Pattern {
+        fn CreateUnicodeSetsCaseSensitive(&self, _: &[u16]) -> Rc<dyn ScriptRegexp> {
+            Rc::new(Pattern(self.0))
+        }
+        fn InvalidPatternConsoleMessage(&self, _: &[u16], _: &str) {
+            panic!("expected a valid pattern");
+        }
+        fn EnsureEmailRegexp(&self) -> Rc<dyn ScriptRegexp> {
+            panic!("text input must not compile an email pattern");
+        }
+    }
+
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let components = InteractionComponents {
+            gesture_detection: None,
+            handling: None,
+            hit_testing: None,
+            scrolling: None,
+            focus: None,
+            selection: None,
+            editing: None,
+            default_actions: None,
+        };
+        let config = PageConfig::new(
+            &context,
+            320.,
+            200.,
+            PageRendering::default_in(
+                &context.memory_allocator,
+                context.options.fonts.render,
+                Some(components.into()),
+            ),
+        );
+        let mut page = Page::new(config).unwrap();
+        page.ParseDocumentSource("<!doctype html><input id=code pattern=x value=x>").unwrap();
+        page.RunTask().unwrap();
+        let frame = page.state.RootInteraction().unwrap();
+        let document = page.MainDocument().engines.document.Handle();
+        let input = id(&page.state, "code");
+        let bind = |accept| {
+            assert!(frame.Bind(InteractionBinding::ValidationPatternEngine(Rc::new(Pattern(accept)))));
+        };
+        bind(false);
+        let query = frame.Query().FormValidation();
+        let mismatch = || query.ControlValidity(&document, input).unwrap().validity.pattern_mismatch;
+        assert!(mismatch());
+        bind(true);
+        assert!(!mismatch());
+        assert!(page.MainDocument().form_controller.get().is_none());
+    });
+}
+
+#[test]
 fn reduced_interaction_reuses_components_across_document_turns() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let calls = Rc::new(Calls::default());
         let components = InteractionComponents {
-            events: Box::new(Dispatch(calls.clone())),
+            gesture_detection: None,
             handling: None,
             hit_testing: Some(Box::new(crate::HitTestingEngine::default())),
             scrolling: Some(Box::new(Scroll(calls.clone()))),
@@ -3944,12 +4127,15 @@ fn reduced_interaction_reuses_components_across_document_turns() {
             editing: None,
             default_actions: None,
         };
-        let config = PageConfig::new(
+        let mut config = PageConfig::new(
             &context,
             320.,
             200.,
             PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, Some(components.into())),
         );
+        config.rendering.document_events = Some(crate::DocumentEventEngine::new(
+            Box::new(Dispatch(calls.clone())),
+        ));
         let mut page = Page::new(config).unwrap();
         for color in ["red", "blue"] {
             let previous = calls.attached.get();
@@ -4079,17 +4265,18 @@ struct ProbeScrolling(crate::ScrollingEngine, Rc<ScrollProbe>);
 impl IScrollingEngine for ProbeScrolling {
     fn Attach(&self, ctx: AttachedFrame<'_>) -> Option<Rc<dyn crate::IFrameScrollInput>> {
         let native = self.0.Attach(ctx)?;
-        self.1.source.replace(Some(Rc::downgrade(&native)));
-        Some(Rc::new(ProbeSource {
+        let source: Rc<dyn crate::IFrameScrollInput> = Rc::new(ProbeSource {
             native,
             probe: self.1.clone(),
-        }))
+        });
+        self.1.source.replace(Some(Rc::downgrade(&source)));
+        Some(source)
     }
     fn Detach(&self, id: InteractionFrameId) {
         self.0.Detach(id);
     }
-    fn EnsureScrollOwners(&self, page: &crate::InteractionEngine) {
-        self.0.EnsureScrollOwners(page);
+    fn EnsureFrameScroll(&self, frame: crate::ScrollFrame<'_>) {
+        self.0.EnsureFrameScroll(frame);
     }
     fn SetProgrammaticScrollOffset(
         &self,
@@ -4127,7 +4314,6 @@ fn key_scroll_command_keeps_the_viewport_bound_before_dom_dispatch() {
         let context = crate::BrowserContext::default();
         let probe = Rc::new(ScrollProbe::default());
         let engines = InteractionComponents {
-            events: Box::new(OnKey(probe.clone())),
             scrolling: Some(Box::new(ProbeScrolling(
                 crate::ScrollingEngine::default(),
                 probe.clone(),
@@ -4145,6 +4331,9 @@ fn key_scroll_command_keeps_the_viewport_bound_before_dom_dispatch() {
             ),
         );
         config.scripts = crate::page::ScriptConfig::Enabled;
+        config.rendering.document_events = Some(crate::DocumentEventEngine::new(
+            Box::new(OnKey(probe.clone())),
+        ));
         let mut page = Page::new(config).unwrap();
         page.Apply(crate::page::PageHostInput::ScrollAnimatorEnabled(false))
             .unwrap();
@@ -4236,7 +4425,7 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
         let probe = Rc::new(ScrollProbe::default());
         let interaction = Some(
             InteractionComponents {
-                events: Box::new(crate::EventDispatchEngine),
+                gesture_detection: None,
                 handling: Some(Box::new(crate::WheelEventHandlingEngine::new(Box::new(WheelOnly)))),
                 hit_testing: Some(Box::new(crate::HitTestingEngine::default())),
                 scrolling: Some(Box::new(ProbeScrolling(
@@ -4273,6 +4462,15 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
             .ControllerLivenessForTesting(root)
             .expect("scroll owners");
         assert_eq!(alive(), (true, true));
+        // Capture must reject inactive pointers before resolving an element.
+        {
+            let frame = page.state.RootInteraction().unwrap();
+            let document = page.MainDocument().engines.document.Handle();
+            let inactive = Err(interaction::pointer::PointerCaptureError::NoActivePointer);
+            assert_eq!(frame.SetPointerCapture(&document, 1, 0), inactive);
+            assert_eq!(frame.ReleasePointerCapture(&document, 1, 0), inactive);
+            assert!(!frame.Query().HasPointerCapture(&document, 1, 0));
+        }
         let mut wheel = interaction::input_events::WheelEvent::default();
         wheel.position.x = 16.;
         wheel.position.y = 16.;
@@ -4297,6 +4495,19 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
             Some(interaction::output::WebInputEventResult::kHandledApplication)
         );
         let frame = page.state.RootInteraction().unwrap();
+        assert!(frame.Query().HasRetainedWheelTarget());
+        // Withholding a viewport must hide the latch and leave it intact.
+        // Restoring the binding exposes the same target to query and clear.
+        let source = || probe.source.borrow().as_ref().unwrap().upgrade().unwrap();
+        probe.withheld.set(true);
+        assert!(!frame.Query().HasRetainedWheelTarget());
+        source().ClearRetainedWheelTarget();
+        probe.withheld.set(false);
+        assert!(frame.Query().HasRetainedWheelTarget());
+        source().ClearRetainedWheelTarget();
+        assert!(!frame.Query().HasRetainedWheelTarget());
+        page.Dispatch(&interaction::input_events::InputEvent::Wheel(wheel.clone()))
+            .unwrap();
         assert!(frame.Query().HasRetainedWheelTarget());
         let binding =
             crate::page::frame_view_host::FrameViewHost::Binding(page.state.MainFrame()).unwrap();
@@ -4341,7 +4552,6 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
 
         // Reusing the root frame must not let its old source bind the new
         // viewport. A turn that already acquired the pair may still finish.
-        let source = || probe.source.borrow().as_ref().unwrap().upgrade().unwrap();
         let previous = source();
         let pinned = previous.Bind().unwrap();
         page.ParseDocumentSource("<!doctype html><div style='height:1000px'>new</div>")
@@ -4586,7 +4796,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         let probe = Rc::new(ScrollProbe::default());
         let interaction = Some(
             InteractionComponents {
-                events: Box::new(Observe(traversal.clone())),
+                gesture_detection: None,
                 handling: Some(Box::new(crate::EventHandlingEngine::new(
                     Box::new(Observe(traversal.clone())),
                     Box::new(Observe(traversal.clone())),
@@ -4615,12 +4825,15 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             }
             .into(),
         );
-        let config = PageConfig::new(
+        let mut config = PageConfig::new(
             &context,
             320.,
             200.,
             PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, interaction),
         );
+        config.rendering.document_events = Some(crate::DocumentEventEngine::new(
+            Box::new(Observe(traversal.clone())),
+        ));
         let mut page = Page::new(config).unwrap();
         page.SetSystemCursorSize(0., 0.).unwrap();
         page.ParseDocumentSource(concat!(
@@ -4946,7 +5159,7 @@ fn focus_works_without_widget_input_selection_editor_or_default_actions() {
         let context = crate::BrowserContext::with_script_provider(None);
         let interaction = Some(
             InteractionComponents {
-                events: Box::new(crate::EventDispatchEngine),
+                gesture_detection: None,
                 handling: None,
                 hit_testing: None,
                 scrolling: None,
@@ -5393,7 +5606,6 @@ fn nested_frame_and_svg_reenter_the_installed_hit_traversal() {
                     Box::new(crate::DragSourceEngine),
                     Box::new(DragAutoscroll::default()),
                 ))),
-                events: Box::new(FrameInput(walk.clone())),
                 hit_testing: Some(Box::new(crate::HitTestingEngine::new(
                     Box::new(Layers(walk.clone())),
                     Box::new(Fragments(walk.clone())),
@@ -5403,6 +5615,9 @@ fn nested_frame_and_svg_reenter_the_installed_hit_traversal() {
             }
             .into(),
         );
+        config.rendering.document_events = Some(crate::DocumentEventEngine::new(
+            Box::new(FrameInput(walk.clone())),
+        ));
         let mut page = Page::new(config).unwrap();
         crate::test_thread::InstallInteractionTextSettings(&mut page);
         page.Navigate(concat!(
@@ -5787,7 +6002,7 @@ fn control_binding_and_spin_button_reach_the_installed_selection_engine() {
         config.rendering.interaction = Some(
             InteractionComponents {
                 selection: Some(Box::new(Selection(calls.clone()))),
-                default_actions: Some(Box::new(crate::DefaultActionEngine::new(
+                default_actions: Some(Rc::new(crate::DefaultActionEngine::new(
                     Box::new(crate::ActivationEngine::default()),
                     Box::new(Forms(forms.clone())),
                     Box::new(Forms(forms.clone())),

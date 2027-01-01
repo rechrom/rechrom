@@ -4,15 +4,7 @@ use std::sync::Arc;
 
 pub type MemoryProvider = Arc<dyn Fn() -> MemoryInfo + Send + Sync>;
 
-/// Only report an explicit host signal. A large heap alone says nothing
-/// about system pressure or the allocator's reusable free blocks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum MemoryPressure {
-    Normal,
-    Warning,
-    Critical,
-}
+pub use memory_allocator::MemoryPressure;
 
 /// Independent views of memory, never additive. None means unavailable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]

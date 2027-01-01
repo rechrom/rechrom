@@ -1011,6 +1011,16 @@ impl PageState {
         self.FrameTree().CollectPaintFrames()
     }
 
+    pub(super) fn UpdateAnimationTimingIfNeeded(&self, frame: &LocalFrame, doc: &FrameDocument) {
+        if !animation::DOCUMENT_ANIMATIONS_ENABLED {
+            return;
+        }
+        let output = doc.engines.animation.borrow_mut().UpdateAnimationTimingIfNeeded(
+            &|| frame.window_performance_timing.borrow().Now(),
+        );
+        self.ApplyFrameAnimationOutput(frame, doc, output);
+    }
+
     /// DocumentAnimations' `mutation` on `frame`'s Document `doc`.
     pub(super) fn ApplyFrameAnimationMutation(
         &self,
@@ -1423,19 +1433,20 @@ impl PageState {
         frame: &local_frame::LocalFrame,
         doc: &FrameDocument,
     ) -> bool {
-        let mut set = self.visual_viewport.constraints.borrow_mut();
-        if set.widget.is_none() {
+        let size = self
+            .visual_viewport
+            .constraints
+            .borrow_mut()
+            .UpdatePageDefinedConstraints(frame.generation.get(), || {
+                doc.engines
+                    .document
+                    .borrow()
+                    .GetDocument()
+                    .ViewportMetaContent()
+            });
+        let Some(size) = size else {
             return false;
-        }
-        let meta = if set.viewport_meta_enabled {
-            doc.engines.document.borrow().GetDocument().ViewportMetaContent()
-        } else {
-            None
         };
-        let Some(size) = set.UpdatePageDefinedConstraints(frame.generation.get(), meta) else {
-            return false;
-        };
-        drop(set);
         if doc.view.layout_size.get() != size {
             if let Some(window) = doc.Window() {
                 window.ResizeViewport(

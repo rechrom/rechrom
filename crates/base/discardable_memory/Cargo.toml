@@ -1,0 +1,8 @@
+[package]
+name = "discardable_memory"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+memory_allocator = { path = "../memory_allocator" }

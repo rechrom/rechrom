@@ -178,6 +178,16 @@ pub struct PipelineParams {
     pub video: Option<VideoPipelineParams>,
 }
 
+impl PipelineParams {
+    fn OpenDemuxer(&self) -> Result<Demuxer, PipelineStatus> {
+        Demuxer::Open(
+            &self.source,
+            self.audio.as_deref(),
+            self.video.as_ref().map(|video| &video.decoders),
+        )
+    }
+}
+
 /// Pipeline::Start: the media thread for one player.
 pub fn StartPipeline(params: PipelineParams) -> Option<JoinHandle<()>> {
     let notifications = params.notifications.clone();
@@ -673,6 +683,19 @@ impl Demuxer {
         })
     }
 
+    // If the container cannot seek, reopen it and let the renderers drop
+    // what precedes the target. Keep the existing video stream selection.
+    fn SeekOrReopen(&mut self, time: f64, reopen: impl FnOnce() -> Result<Self, PipelineStatus>) {
+        if self.Seek(time) {
+            return;
+        }
+        if let Ok(reopened) = reopen() {
+            if reopened.video.is_some() == self.video.is_some() {
+                *self = reopened;
+            }
+        }
+    }
+
     /// FFmpegDemuxer::Seek; false when the container cannot seek. With a
     /// video stream the position moves back to a keyframe at or before
     /// `time` (FFmpeg's AVSEEK_FLAG_BACKWARD); the renderers drop what
@@ -932,8 +955,7 @@ impl PipelineThread {
     // PipelineImpl::RendererWrapper::Start -> InitializeDemuxer ->
     // InitializeRenderer -> ReportMetadata -> StartPlayback.
     fn Run(mut self) {
-        let selection = self.params.video.as_ref().map(|video| video.decoders.clone());
-        let mut demuxer = match Demuxer::Open(&self.params.source, self.params.audio.as_deref(), selection.as_ref()) {
+        let mut demuxer = match self.params.OpenDemuxer() {
             Ok(demuxer) => demuxer,
             Err(status) => {
                 self.Post(PipelineNotification::Error(status));
@@ -971,7 +993,7 @@ impl PipelineThread {
                     PipelineCommand::SetVolume(volume) => self.params.renderer.SetVolume(volume),
                     PipelineCommand::SetPreservesPitch(preserves) => self.params.renderer.SetPreservesPitch(preserves),
                     PipelineCommand::Seek(time) => {
-                        demuxer = self.Seek(demuxer, time, video_renderer.as_ref());
+                        self.Seek(&mut demuxer, time, video_renderer.as_ref());
                     }
                     PipelineCommand::Stop => {
                         self.SetSinkRunning(false);
@@ -1075,22 +1097,17 @@ impl PipelineThread {
 
     // PipelineImpl::RendererWrapper::Seek: flush the renderers, seek the
     // demuxer, restart reading from the target.
-    fn Seek(&mut self, mut demuxer: Demuxer, time: f64, video_renderer: Option<&Arc<VideoRendererImpl>>) -> Demuxer {
+    fn Seek(
+        &mut self,
+        demuxer: &mut Demuxer,
+        time: f64,
+        video_renderer: Option<&Arc<VideoRendererImpl>>,
+    ) {
         self.params.renderer.Flush();
         if let Some(renderer) = video_renderer {
             renderer.Flush();
         }
-        if !demuxer.Seek(time) {
-            // The container cannot seek: reopen it and let the renderers
-            // drop what precedes the target.
-            let selection = self.params.video.as_ref().map(|video| video.decoders.clone());
-            if let Ok(reopened) = Demuxer::Open(&self.params.source, self.params.audio.as_deref(), selection.as_ref()) {
-                // The reopened demuxer keeps the stream selection.
-                if reopened.video.is_some() == demuxer.video.is_some() {
-                    demuxer = reopened;
-                }
-            }
-        }
+        demuxer.SeekOrReopen(time, || self.params.OpenDemuxer());
         self.end_of_stream = false;
         self.video_end_of_stream = false;
         self.params.renderer.StartPlayingFrom(time);
@@ -1098,7 +1115,6 @@ impl PipelineThread {
             renderer.StartPlayingFrom(time);
         }
         self.Post(PipelineNotification::Seeked);
-        demuxer
     }
 
     // AudioRendererImpl::StartRendering_Locked / StopRendering_Locked: the

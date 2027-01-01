@@ -5,11 +5,11 @@
 //! 960-1005,1102-1108,1220-1308.
 #![allow(non_snake_case)]
 use super::editing_node::DOMNodeClass;
-use super::{DOMNamespace, DOMNodeType, PersistentDocument};
+use super::{DOMNamespace, DOMNode, DOMNodeType, PersistentDocument};
 use foundation::{Persistent};
 use style_values::{EContentVisibility};
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
-use std::cell::RefMut;
+use std::cell::{Ref, RefCell, RefMut};
 use std::collections::HashSet;
 
 mod forced_scope;
@@ -172,6 +172,23 @@ pub(super) struct DisplayLockContext {
     /// it through the same notification; DidLayoutChildren clears it.
     layout_object_needs_layout: bool,
 }
+
+impl DOMNode {
+    // An unlocked element can still own a context. Presence checks and
+    // read-only layout/paint walks must never create or register one.
+    fn HasDisplayLockContext(&self) -> bool {
+        self.display_lock_context.get().is_some()
+    }
+
+    pub(super) fn GetDisplayLockContext(&self) -> Option<Ref<'_, DisplayLockContext>> {
+        Some(self.display_lock_context.get()?.borrow())
+    }
+
+    fn GetDisplayLockContextMut(&self) -> Option<RefMut<'_, DisplayLockContext>> {
+        Some(self.display_lock_context.get()?.borrow_mut())
+    }
+}
+
 impl Default for DisplayLockContext {
     fn default() -> Self {
         Self {
@@ -239,7 +256,7 @@ impl DisplayLockContext {
         debug_assert!(!result || self.ShouldLayoutChildren(env));
         result
     }
-    pub(super) fn ShouldPaintChildren(&self) -> bool {
+    fn ShouldPaintChildren(&self) -> bool {
         !self.is_locked
     }
     fn RecomputeLockedState(&mut self) {
@@ -398,7 +415,7 @@ impl PersistentDocument {
         let mut result = Vec::new();
         let mut next = Some(node);
         while let Some(node) = next {
-            if self.arena[node].display_lock_context.borrow().is_some() {
+            if self.arena[node].HasDisplayLockContext() {
                 result.push(self.arena[node].id);
             }
             next = self.FlatTreeParent(node);
@@ -455,21 +472,22 @@ impl PersistentDocument {
         &self,
         element: usize,
     ) -> RefMut<'_, DisplayLockContext> {
-        assert_eq!(self.arena[element].node_type, DOMNodeType::kElement);
-        if self.arena[element].display_lock_context.borrow().is_none() {
-            let mut context = DisplayLockContext::default();
-            context.subtree_has_focus = self.DisplayLockSubtreeHasFocus(element);
-            context.subtree_has_top_layer = self.DisplayLockSubtreeHasTopLayer(element);
-            *self.arena[element].display_lock_context.borrow_mut() = Some(context);
-            self.display_lock_document_state
-                .borrow_mut()
-                .contexts
-                .insert(element);
-        }
-        RefMut::map(
-            self.arena[element].display_lock_context.borrow_mut(),
-            |context| context.as_mut().expect("display lock created"),
-        )
+        let node = &self.arena[element];
+        assert_eq!(node.node_type, DOMNodeType::kElement);
+        node.display_lock_context
+            .get_or_init(|| {
+                let context = DisplayLockContext {
+                    subtree_has_focus: self.DisplayLockSubtreeHasFocus(element),
+                    subtree_has_top_layer: self.DisplayLockSubtreeHasTopLayer(element),
+                    ..Default::default()
+                };
+                self.display_lock_document_state
+                    .borrow_mut()
+                    .contexts
+                    .insert(element);
+                Box::new(RefCell::new(context))
+            })
+            .borrow_mut()
     }
     /// Element::RecalcOwnStyle, element.cc:5104-5117. The unchanged style owner
     /// is retained unless the original AdjustElementStyle COW branch is needed.
@@ -480,7 +498,7 @@ impl PersistentDocument {
         has_scroller_ancestor: bool,
     ) -> Persistent<ComputedStyle> {
         let source = unsafe { &*style.Get() };
-        if self.arena[element].display_lock_context.borrow().is_none()
+        if !self.arena[element].HasDisplayLockContext()
             && source.IsContentVisibilityVisible()
         {
             return style;
@@ -519,9 +537,7 @@ impl PersistentDocument {
         element: usize,
     ) -> Option<crate::node_layout_facts::ContentLockState> {
         self.arena[element]
-            .display_lock_context
-            .borrow()
-            .as_ref()
+            .GetDisplayLockContext()
             .map(|context| context.ContentLockState(self.DisplayLockEnvironment(element)))
     }
     pub fn DisplayLockIsActivatable(
@@ -530,25 +546,19 @@ impl PersistentDocument {
         reason: DisplayLockActivationReason,
     ) -> bool {
         self.arena[element]
-            .display_lock_context
-            .borrow()
-            .as_ref()
+            .GetDisplayLockContext()
             .is_some_and(|context| context.IsActivatable(reason))
     }
     pub fn DisplayLockShouldLayoutChildren(&self, element: usize) -> bool {
         self.arena[element]
-            .display_lock_context
-            .borrow()
-            .as_ref()
+            .GetDisplayLockContext()
             .is_none_or(|context| {
                 context.ShouldLayoutChildren(self.DisplayLockEnvironment(element))
             })
     }
     pub fn DisplayLockAllowsSelectionTraversalForEditing(&self, node: usize) -> bool {
         self.arena[node]
-            .display_lock_context
-            .borrow()
-            .as_ref()
+            .GetDisplayLockContext()
             .is_none_or(|context| {
                 !context.is_locked || context.IsActivatable(DisplayLockActivationReason::Selection)
             })
@@ -614,15 +624,13 @@ impl PersistentDocument {
         }
     }
     pub fn SetDisplayLockRequestedState(&mut self, element: usize, state: EContentVisibility) {
-        let old_state = self.EnsureDisplayLockContext(element).state;
-        if old_state == state {
-            return;
-        }
-        let previous_scope = self
-            .EnsureDisplayLockContext(element)
-            .set_requested_state_scope;
-        self.EnsureDisplayLockContext(element)
-            .set_requested_state_scope = true;
+        let previous_scope = {
+            let mut context = self.EnsureDisplayLockContext(element);
+            if context.state == state {
+                return;
+            }
+            std::mem::replace(&mut context.set_requested_state_scope, true)
+        };
         let (observation, change) =
             self.ChangeDisplayLock(element, |context, env| context.SetRequestedState(state, env));
         self.QueueDisplayLockActivationObservation(element, observation);
@@ -722,9 +730,7 @@ impl PersistentDocument {
         let contexts: Vec<_> = state.contexts.iter().copied().collect();
         for element in contexts {
             if self.arena[element]
-                .display_lock_context
-                .borrow()
-                .as_ref()
+                .GetDisplayLockContext()
                 .is_some_and(|context| {
                     context.is_locked && context.IsActivatable(DisplayLockActivationReason::Any)
                 })
@@ -745,9 +751,7 @@ impl PersistentDocument {
         let contexts: Vec<_> = state.contexts.iter().copied().collect();
         for element in contexts {
             if self.arena[element]
-                .display_lock_context
-                .borrow()
-                .as_ref()
+                .GetDisplayLockContext()
                 .is_some_and(|context| {
                     context.is_locked && context.IsActivatable(DisplayLockActivationReason::Any)
                 })
@@ -820,9 +824,7 @@ impl PersistentDocument {
     ) {
         let should = self.DisplayLockEnvironment(element).connected_to_view
             && self.arena[element]
-                .display_lock_context
-                .borrow()
-                .as_ref()
+                .GetDisplayLockContext()
                 .is_some_and(|context| context.is_locked && context.IsActivatable(reason));
         if should {
             let (_, change) =
@@ -879,9 +881,7 @@ impl PersistentDocument {
             .collect();
         for element in contexts {
             let work = self.arena[element]
-                .display_lock_context
-                .borrow()
-                .as_ref()
+                .GetDisplayLockContext()
                 .map(|context| {
                     (
                         context.needs_deferred_not_intersecting_signal,
@@ -952,7 +952,7 @@ impl PersistentDocument {
     /// the context's own cell. No scroll offset is stashed in Rechrom, so
     /// RestoreScrollOffsetIfStashed has nothing to restore.
     pub fn DidLayoutDisplayLockChildren(&self, element: usize) {
-        if let Some(context) = self.arena[element].display_lock_context.borrow_mut().as_mut() {
+        if let Some(mut context) = self.arena[element].GetDisplayLockContextMut() {
             context.child_layout_was_blocked = false;
             context.layout_object_needs_layout = false;
             context.had_lifecycle_since_unlock = true;
@@ -964,7 +964,7 @@ impl PersistentDocument {
     /// (display_lock_context.h:200); true means the child dirty bits stayed,
     /// so the LayoutObject still NeedsLayout().
     pub fn NotifyDisplayLockChildLayoutWasBlocked(&self, element: usize, children_need_layout: bool) {
-        if let Some(context) = self.arena[element].display_lock_context.borrow_mut().as_mut() {
+        if let Some(mut context) = self.arena[element].GetDisplayLockContextMut() {
             if children_need_layout {
                 context.layout_object_needs_layout = true;
             } else {
@@ -981,9 +981,7 @@ impl PersistentDocument {
         self.DirtyForStyleRecalc(element)
             || self.style_state.child_needs_style_recalc.contains(&element)
             || self.arena[element]
-                .display_lock_context
-                .borrow()
-                .as_ref()
+                .GetDisplayLockContext()
                 .is_some_and(|context| context.subtree_has_top_layer)
     }
     /// DisplayLockContext::IsElementDirtyForLayout (display_lock_context.cc:
@@ -991,9 +989,7 @@ impl PersistentDocument {
     /// whose child layout was blocked. No scroll offset is stashed.
     fn IsDisplayLockElementDirtyForLayout(&self, element: usize) -> bool {
         self.arena[element]
-            .display_lock_context
-            .borrow()
-            .as_ref()
+            .GetDisplayLockContext()
             .is_some_and(|context| context.child_layout_was_blocked || context.layout_object_needs_layout)
     }
     /// DisplayLockContext::MarkForStyleRecalcIfNeeded (display_lock_context.
@@ -1027,19 +1023,19 @@ impl PersistentDocument {
         if !self.IsDisplayLockElementDirtyForLayout(element) {
             return false;
         }
-        if let Some(context) = self.arena[element].display_lock_context.borrow_mut().as_mut() {
+        if let Some(mut context) = self.arena[element].GetDisplayLockContextMut() {
             context.child_layout_was_blocked = false;
         }
         self.RecordDisplayLockLayoutInput(element);
         true
     }
     pub fn SetDisplayLockHiddenUntilFound(&mut self, element: usize, flag: bool) {
-        if flag || self.arena[element].display_lock_context.borrow().is_some() {
+        if flag || self.arena[element].HasDisplayLockContext() {
             self.EnsureDisplayLockContext(element).is_hidden_until_found = flag;
         }
     }
     pub(super) fn DisplayLockElementDisconnected(&mut self, element: usize) {
-        if self.arena[element].display_lock_context.borrow().is_some() {
+        if self.arena[element].HasDisplayLockContext() {
             self.SetDisplayLockRequestedState(element, EContentVisibility::kVisible);
         }
     }
@@ -1082,7 +1078,7 @@ impl PersistentDocument {
             || style.IsNonAtomicInlineDisplayType()
     }
     pub fn DisplayLockDidStyleSelf(&self, element: usize) {
-        if self.arena[element].display_lock_context.borrow().is_none() {
+        if !self.arena[element].HasDisplayLockContext() {
             return;
         }
         let style = self
@@ -1157,16 +1153,14 @@ impl PersistentDocument {
     /// (display_lock_context.h). `None` when `element` has no context.
     pub fn DisplayLockHadAnyViewportIntersectionNotifications(&self, element: usize) -> Option<bool> {
         self.arena[element]
-            .display_lock_context
-            .borrow()
-            .as_ref()
+            .GetDisplayLockContext()
             .map(|context| context.had_viewport_notification)
     }
     pub(super) fn RefreshDisplayLockFocusAncestors(&mut self, node: usize) {
         let mut current = Some(node);
         while let Some(element) = current {
             current = self.FlatTreeParent(element);
-            if self.arena[element].display_lock_context.borrow().is_none() {
+            if !self.arena[element].HasDisplayLockContext() {
                 continue;
             }
             let flag = self.DisplayLockSubtreeHasFocus(element);
@@ -1181,12 +1175,10 @@ impl PersistentDocument {
         let mut current = Some(node);
         while let Some(element) = current {
             current = self.FlatTreeParent(element);
-            if self.arena[element].display_lock_context.borrow().is_none() {
-                continue;
-            }
-            {
-                let mut context = self.EnsureDisplayLockContext(element);
+            if let Some(mut context) = self.arena[element].GetDisplayLockContextMut() {
                 context.pending_clear_top_layer = false;
+            } else {
+                continue;
             }
             self.SetDisplayLockRenderAffectingState(
                 element,
@@ -1199,11 +1191,7 @@ impl PersistentDocument {
         let mut current = Some(node);
         while let Some(element) = current {
             current = self.FlatTreeParent(element);
-            if let Some(context) = self.arena[element]
-                .display_lock_context
-                .borrow_mut()
-                .as_mut()
-            {
+            if let Some(mut context) = self.arena[element].GetDisplayLockContextMut() {
                 context.pending_top_layer_check = true;
             }
         }
@@ -1211,11 +1199,7 @@ impl PersistentDocument {
     pub(super) fn DisplayLockElementConnected(&self, element: usize) {
         // Called within the existing shadow-including node insertion walk.
         // Source ElementConnected defers focus/selection/top-layer checks.
-        if let Some(context) = self.arena[element]
-            .display_lock_context
-            .borrow_mut()
-            .as_mut()
-        {
+        if let Some(mut context) = self.arena[element].GetDisplayLockContextMut() {
             context.pending_subtree_checks = true;
         }
     }
@@ -1298,38 +1282,28 @@ impl PersistentDocument {
             .iter()
             .any(|&element| {
                 self.arena[element]
-                    .display_lock_context
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(DisplayLockContext::NeedsLifecycleNotifications)
+                    .GetDisplayLockContext()
+                    .is_some_and(|context| context.NeedsLifecycleNotifications())
             })
     }
     pub fn DisplayLockRequestedState(&self, element: usize) -> Option<EContentVisibility> {
         self.arena[element]
-            .display_lock_context
-            .borrow()
-            .as_ref()
+            .GetDisplayLockContext()
             .map(|context| context.state)
     }
     pub fn DisplayLockIsLocked(&self, element: usize) -> bool {
         self.arena[element]
-            .display_lock_context
-            .borrow()
-            .as_ref()
+            .GetDisplayLockContext()
             .is_some_and(|context| context.is_locked)
     }
     pub fn DisplayLockShouldStyleChildren(&self, element: usize) -> bool {
         self.arena[element]
-            .display_lock_context
-            .borrow()
-            .as_ref()
+            .GetDisplayLockContext()
             .is_none_or(|context| context.ShouldStyleChildren(self.DisplayLockEnvironment(element)))
     }
     pub fn DisplayLockShouldPrePaintChildren(&self, element: usize) -> bool {
         self.arena[element]
-            .display_lock_context
-            .borrow()
-            .as_ref()
+            .GetDisplayLockContext()
             .is_none_or(|context| {
                 context.ShouldPrePaintChildren(self.DisplayLockEnvironment(element))
             })
@@ -1343,17 +1317,13 @@ impl PersistentDocument {
         reason: DisplayLockActivationReason,
     ) -> bool {
         self.arena[element]
-            .display_lock_context
-            .borrow()
-            .as_ref()
+            .GetDisplayLockContext()
             .is_some_and(|context| context.is_locked && context.IsActivatable(reason))
     }
     pub fn DisplayLockShouldPaintChildren(&self, element: usize) -> bool {
         self.arena[element]
-            .display_lock_context
-            .borrow()
-            .as_ref()
-            .is_none_or(DisplayLockContext::ShouldPaintChildren)
+            .GetDisplayLockContext()
+            .is_none_or(|context| context.ShouldPaintChildren())
     }
     pub fn DisplayLockBlockingAllActivationCount(&self) -> u32 {
         self.display_lock_document_state
@@ -1364,7 +1334,7 @@ impl PersistentDocument {
 
 impl PersistentDocument {
     pub fn NotifyDisplayLockSubtreeGainedSelection(&mut self, element: usize) {
-        if self.arena[element].display_lock_context.borrow().is_some() {
+        if self.arena[element].HasDisplayLockContext() {
             self.SetDisplayLockRenderAffectingState(
                 element,
                 DisplayLockRenderAffectingState::SubtreeHasSelection,
@@ -1373,7 +1343,7 @@ impl PersistentDocument {
         }
     }
     pub fn NotifyDisplayLockSubtreeLostSelection(&mut self, element: usize) {
-        if self.arena[element].display_lock_context.borrow().is_some() {
+        if self.arena[element].HasDisplayLockContext() {
             self.SetDisplayLockRenderAffectingState(
                 element,
                 DisplayLockRenderAffectingState::SubtreeHasSelection,
@@ -1386,6 +1356,65 @@ impl PersistentDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ordinary_traversal_does_not_install_a_display_lock() {
+        let mut doc = PersistentDocument::new();
+        let node = doc.CreateElementDefault(DOMNamespace::kHTML, "div".into());
+        doc.SetDisplayLockHiddenUntilFound(node, false);
+        doc.DisplayLockElementConnected(node);
+        doc.ScheduleDisplayLockTopLayerCheck(node);
+        doc.NotifyDisplayLockChildLayoutWasBlocked(node, true);
+        doc.DidLayoutDisplayLockChildren(node);
+        assert!(doc.DisplayLockContentState(node).is_none());
+        assert!(doc.DisplayLockShouldStyleChildren(node));
+        assert!(doc.DisplayLockShouldLayoutChildren(node));
+        assert!(doc.DisplayLockShouldPrePaintChildren(node));
+        assert!(doc.DisplayLockShouldPaintChildren(node));
+        assert!(doc.DisplayLockSelectionAncestors(node).is_empty());
+        assert!(!doc.IsDetailsSlotElement(node));
+        doc.DisplayLockElementDisconnected(node);
+        assert!(!doc.Node(node).HasDisplayLockContext());
+        assert_eq!(doc.DisplayLockCount(), 0);
+    }
+
+    #[test]
+    fn display_lock_context_survives_unlock_and_node_copies_are_independent() {
+        let mut doc = PersistentDocument::new();
+        let node = doc.CreateElementDefault(DOMNamespace::kHTML, "div".into());
+        doc.SetDisplayLockHiddenUntilFound(node, true);
+        doc.SetDisplayLockRequestedState(node, EContentVisibility::kHidden);
+        let snapshot = doc.Node(node).clone();
+        let original = std::ptr::from_ref(&*doc.Node(node).GetDisplayLockContext().unwrap());
+        doc.DisplayLockElementDisconnected(node);
+        assert_eq!(doc.DisplayLockLockedCount(), 0);
+        assert!(snapshot.GetDisplayLockContext().unwrap().is_locked);
+        assert!(!doc.DisplayLockIsLocked(node));
+        doc.DisplayLockElementConnected(node);
+        doc.SetDisplayLockRequestedState(node, EContentVisibility::kHidden);
+        assert!(doc.DisplayLockIsActivatable(node, DisplayLockActivationReason::FindInPage));
+        assert_eq!(doc.DisplayLockCount(), 1);
+        assert_eq!(doc.DisplayLockLockedCount(), 1);
+        let current = doc.Node(node).GetDisplayLockContext().unwrap();
+        assert!(std::ptr::eq(original, &*current));
+        assert!(current.pending_subtree_checks);
+    }
+
+    #[test]
+    fn a_scope_started_before_the_first_lock_forces_layout_but_not_paint() {
+        let mut doc = PersistentDocument::new();
+        let node = doc.CreateElementDefault(DOMNamespace::kHTML, "div".into());
+        let scope = doc.BeginNodeDisplayLockForcedScope(
+            Some(node), DisplayLockForcedPhase::Layout, true, false, false, false,
+        );
+        assert_eq!(doc.DisplayLockCount(), 0);
+        doc.SetDisplayLockRequestedState(node, EContentVisibility::kHidden);
+        assert!(doc.DisplayLockShouldLayoutChildren(node));
+        assert!(!doc.DisplayLockShouldPaintChildren(node));
+        doc.EndDisplayLockForcedUpdate(scope);
+        assert!(!doc.DisplayLockShouldLayoutChildren(node));
+        assert_eq!(doc.DisplayLockCount(), 1);
+    }
+
     #[test]
     fn selection_activation_and_nested_forcing_keep_paint_locked() {
         // Source hidden details locks permit find-in-page, not selection.
@@ -1459,7 +1488,7 @@ impl PersistentDocument {
         let mut ancestor = Some(element);
         while let Some(node) = ancestor {
             ancestor = self.FlatTreeParent(node);
-            if self.arena[node].display_lock_context.borrow().is_some() {
+            if self.arena[node].HasDisplayLockContext() {
                 self.SetDisplayLockRenderAffectingState(
                     node,
                     DisplayLockRenderAffectingState::SubtreeHasFocus,
@@ -1496,7 +1525,7 @@ impl PersistentDocument {
         let mut ancestor = Some(element);
         while let Some(node) = ancestor {
             ancestor = self.FlatTreeParent(node);
-            if let Some(context) = self.arena[node].display_lock_context.borrow().as_ref() {
+            if let Some(context) = self.arena[node].GetDisplayLockContext() {
                 if context.is_locked && !context.IsActivatable(reason) {
                     return false;
                 }

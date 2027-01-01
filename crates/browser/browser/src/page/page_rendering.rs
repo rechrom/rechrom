@@ -54,6 +54,7 @@ impl PageAssembly {
             Some((self.page.paint)(allocator, style)),
             Some(main),
             Some((self.page.interaction)()),
+            None,
         )
     }
 }
@@ -102,6 +103,9 @@ pub struct PageRendering {
     pub paint: Option<Rc<dyn PagePaint>>,
     pub compositor: Option<Box<dyn ICompositorEngine>>,
     pub interaction: Option<InteractionModule>,
+    /// Shared by scripts and input. When omitted, the first event client
+    /// installs the default dispatcher for the Page.
+    pub document_events: Option<crate::DocumentEventEngine>,
     /// The in-process display, when an embedder supplies its own engines.
     pub synchronous: Option<crate::SynchronousEngines>,
 }
@@ -131,6 +135,7 @@ impl PageRendering {
         paint: Option<Rc<dyn PagePaint>>,
         compositor: Option<Box<dyn ICompositorEngine>>,
         interaction: Option<InteractionModule>,
+        document_events: Option<crate::DocumentEventEngine>,
     ) -> Self {
         Self {
             initial,
@@ -138,6 +143,7 @@ impl PageRendering {
             paint,
             compositor,
             interaction,
+            document_events,
             synchronous: None,
         }
     }
@@ -172,6 +178,7 @@ impl PageRendering {
             Some(default_page_paint(allocator, components)),
             Some(compositor),
             interaction,
+            None,
         )
     }
 
@@ -213,10 +220,16 @@ impl PageRendering {
                 "interaction requires a composited Page",
             ));
         }
-        if !interaction && scripted {
+        if scripted && self.compositor.is_none() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
-                "scripted Windows require an interaction module",
+                "scripted Windows require a composited Page",
+            ));
+        }
+        if self.document_events.is_some() && !interaction && !scripted {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "document events require a scripted or interactive Page",
             ));
         }
         Ok(())

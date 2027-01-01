@@ -1,9 +1,9 @@
 //! ◆ EventHandlingUnit (`crates/interaction/README.md`, "Units"), step C8b:
 //! each frame's EventHandler owners. Blink keeps them on LocalFrame
 //! (`local_frame.h`: `event_handler_`, created in `LocalFrame::LocalFrame`,
-//! local_frame.cc) and on its WebFrameWidgetImpl; here the unit keeps one
-//! [`FrameEventHandling`] per attached frame, and the frame's turn scope
-//! (`FrameUnits::event_handling`) shares it.
+//! local_frame.cc) and on its WebFrameWidgetImpl. Each frame owns its
+//! [`FrameEventHandling`]. PageInputControllers holds a weak index for
+//! cross-frame input routing.
 //!
 //! Constructed once per frame: EventHandler's retained identity
 //! (`EventHandlerState`), the manager states it binds (mouse, keyboard,
@@ -34,7 +34,11 @@ pub(crate) mod event_handler_operations;
 pub mod input_errors;
 pub use interaction_event_handling::event_handling_unit::source_input_managers;
 
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
 
 /// The widget's host input values (the embedding's side of the browser's
 /// WebInputEvent IPC, `interaction_input::host`); re-exported as
@@ -49,17 +53,13 @@ pub use interaction_input::platform::widget::input::frame_aligned_input_queue;
 
 use crate::event_handling_unit::source_input_managers::ResidentCursorOwners;
 use interaction_event_handling::WidgetKeyboardState;
-use crate::event_handling_unit::event_handler_operations::PageEventHandlerOperations;
-use crate::core::input::event_handler_managers::EventHandlerManagerStates;
+use event_handler_binding::frame_handler::IFrameEventHandler;
+use crate::core::input::pointer_event_manager::PointerEventManagerState;
 use crate::core::input::event_handler::{
-    EventHandler, EventHandlerManagers, EventHandlerMembers, EventHandlerTimerTask,
-    EventHandlerTimers,
+    EventHandlerTimerTask, EventHandlerTimers,
 };
 use interaction_default::core::layout::layout_shift_tracker::LayoutShiftInputTracker;
 use interaction_hit_testing::frame::FrameTaskHandle;
-use crate::event_handling_unit::event_handler_frame::{
-    PageEventHandlerFrame, PageEventHandlerFrameOwners, RequiredEventHandlerPort,
-};
 use crate::InteractionFrameId;
 
 /// The Page's input controllers (page.h `drag_controller_`,
@@ -262,7 +262,7 @@ impl PageInputControllers {
         if let Some(activities) = (*host.host).MutateLayout(root, |layout| {
             layout.ScrollMut().TakeNativeScrollbarActivities()
         }) {
-            if let Some(scroll) = &frame.units.components.scrolling {
+            if let Some(scroll) = frame.units.ScrollingEngine() {
                 if let Err(error) = scroll.Activities(frame, activities) {
                     std::panic::panic_any(error);
                 }
@@ -297,7 +297,7 @@ impl PageInputControllers {
         if self.CursorOverridden() {
             return CursorUpdate::Overridden;
         }
-        let mouse = &source.interaction.units.event_handling.source_input.mouse;
+        let mouse = &source.Input().source_input.mouse;
         // WebFrameWidgetImpl's cursor over a widget the mouse left is the
         // default pointer.
         if mouse.IsMousePositionUnknown() {
@@ -378,10 +378,9 @@ impl PageInputControllers {
 pub(crate) struct FrameEventHandling {
     /// EventHandler's retained state and the manager states it binds.
     pub(crate) source_input: ResidentCursorOwners,
-    /// LocalFrame::GetPage()'s input controllers: the attaching unit's
-    /// (`EventHandlingUnit::AttachFrame`); a frame not yet attached to a
-    /// Page's unit keeps its own.
-    page: RefCell<Rc<PageInputControllers>>,
+    /// LocalFrame::GetPage() is fixed at construction. A standalone frame
+    /// receives its own controllers.
+    page: Rc<PageInputControllers>,
     /// The frame's LocalFrameView for the managers: its `FrameView` reads
     /// and the frame's upward doors, once the frame is attached
     /// ([`AttachEventHandler`]).
@@ -407,41 +406,26 @@ pub(crate) struct FrameEventHandling {
     /// (event_handler.cc:273-276,299-302), bound to the frame's task runner
     /// when its embedding binds.
     timers: RefCell<Option<Rc<EventHandlerTimers>>>,
-    /// LocalFrame's EventHandler (local_frame.h event_handler_), constructed
-    /// once over the frame's owners and replaced only with one of them (a
-    /// new Document's timers or ScrollManager).
-    handler: RefCell<Option<Rc<EventHandler>>>,
-    /// EventHandler's managers (selection, mouse, keyboard, pointer with
-    /// touch, gesture, gesture targeting), constructed once for the frame
-    /// (event_handler.cc:269-302) and kept across EventHandler rebuilds.
-    managers: RefCell<Option<EventHandlerManagers>>,
-    /// The frame dispatcher's operations those members still run on, with
-    /// their per-input failure sinks; constructed once with the members.
-    operations: RefCell<Option<Rc<PageEventHandlerOperations>>>,
-    /// EventHandler's LocalFrame (its `EventHandlerFrame` and
-    /// `EventHandlerHitTest`), constructed once per frame Document and
-    /// replaced only with one of its owners.
-    local_frame: RefCell<Option<Rc<PageEventHandlerFrame>>>,
+    /// Only the full widget installs a LocalFrame input handler. DOM events,
+    /// cursor queries and wheel-only input keep the shared frame state above.
+    handler: OnceCell<Box<dyn IFrameEventHandler>>,
     /// The frame's EventHandler source, once the frame attached
     /// ([`AttachEventHandler`]; the frame's Interaction owns it).
     source: RefCell<std::rc::Weak<event_handler_binding::PageEventHandlerSource>>,
 }
 
 impl FrameEventHandling {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(page: Rc<PageInputControllers>) -> Self {
         Self {
             source_input: Default::default(),
-            page: Default::default(),
+            page,
             mouse_frame_geometry: Rc::new(RefCell::new(None)),
             layout_shift_tracker: RefCell::new(None),
             editing_state: RefCell::new(None),
             widget_cursor_control: Default::default(),
             widget_keyboard: Default::default(),
             timers: RefCell::new(None),
-            handler: RefCell::new(None),
-            managers: RefCell::new(None),
-            operations: RefCell::new(None),
-            local_frame: RefCell::new(None),
+            handler: OnceCell::new(),
             source: RefCell::new(std::rc::Weak::new()),
         }
     }
@@ -458,21 +442,21 @@ impl FrameEventHandling {
 
     /// LocalFrame::GetPage()'s input controllers.
     pub(crate) fn Page(&self) -> Rc<PageInputControllers> {
-        self.page.borrow().clone()
+        self.page.clone()
     }
 
     /// Page::GetDragController().
     pub(crate) fn DragController(
         &self,
     ) -> Rc<interaction_default::core::page::drag_controller::DragController> {
-        self.page.borrow().drag_controller.clone()
+        self.page.drag_controller.clone()
     }
 
     /// The Page's AutoscrollController host, once the embedding set it.
     pub(crate) fn AutoscrollServices(
         &self,
     ) -> Option<Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>> {
-        self.page.borrow().autoscroll_services.borrow().clone()
+        self.page.autoscroll_services.borrow().clone()
     }
 
     /// The key DragController observes this frame's Document by
@@ -480,22 +464,6 @@ impl FrameEventHandling {
     /// the frame's EventHandler identity.
     pub(crate) fn ExecutionContextKey(&self) -> usize {
         Rc::as_ptr(&self.source_input.pointer_frame.identity) as *const () as usize
-    }
-
-    /// The frame's LocalFrame over these owners: the one already
-    /// constructed when they are the same, else a new one.
-    pub(crate) fn LocalFrame(
-        &self,
-        owners: PageEventHandlerFrameOwners,
-    ) -> Result<Rc<PageEventHandlerFrame>, RequiredEventHandlerPort> {
-        if let Some(frame) = self.local_frame.borrow().as_ref() {
-            if frame.IsConstructedWith(&owners) {
-                return Ok(frame.clone());
-            }
-        }
-        let frame = PageEventHandlerFrame::new(owners)?;
-        *self.local_frame.borrow_mut() = Some(frame.clone());
-        Ok(frame)
     }
 
     /// LocalFrame::LocalFrame / DidAttachDocument for the frame's EventHandler
@@ -569,69 +537,23 @@ impl FrameEventHandling {
         self.layout_shift_tracker.borrow().clone()
     }
 
-    /// The frame's EventHandler managers, constructed on first use over the
-    /// frame's retained manager states.
-    pub(crate) fn Managers(&self, identity: &Rc<()>) -> EventHandlerManagers {
-        self.managers
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                EventHandlerManagers::new(
-                    identity.clone(),
-                    EventHandlerManagerStates {
-                        selection: self.source_input.SelectionController().clone(),
-                        mouse: self.source_input.mouse.clone(),
-                        keyboard: self.source_input.keyboard.clone(),
-                        pointer: self.source_input.pointer.clone(),
-                        touch: self.source_input.touch.clone(),
-                        gesture: self.source_input.gesture.clone(),
-                        drag_state: self.source_input.drag_target.clone(),
-                    },
-                )
-            })
-            .clone()
+    pub(crate) fn Handler(&self) -> Option<&dyn IFrameEventHandler> {
+        self.handler.get().map(Box::as_ref)
     }
 
-    /// The frame dispatcher's operations for the members, constructed on
-    /// first use.
-    pub(crate) fn Operations(&self, identity: &Rc<()>) -> Rc<PageEventHandlerOperations> {
-        self.operations
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                Rc::new(PageEventHandlerOperations::new(identity.clone()))
-            })
-            .clone()
+    /// Capture queries and node removal never create an input manager.
+    pub(crate) fn PointerState(&self) -> Option<&PointerEventManagerState> {
+        self.Handler()?.PointerState()
     }
 
-    /// LocalFrame::GetEventHandler(): the frame's EventHandler, once
-    /// constructed.
-    pub(crate) fn CurrentEventHandler(&self) -> Option<Rc<EventHandler>> {
-        self.handler.borrow().clone()
-    }
-
-    /// The frame's EventHandler over these owners: the one already
-    /// constructed when they are the same, else a new one sharing the
-    /// frame's retained EventHandlerState.
-    pub(crate) fn EventHandler(&self, members: EventHandlerMembers) -> Rc<EventHandler> {
-        {
-            let existing = self.handler.borrow();
-            if let Some(handler) = existing.as_ref() {
-                if handler.IsConstructedWith(&members) {
-                    return handler.clone();
-                }
-            }
+    pub(crate) fn ClearPointerAndGestureState(&self) {
+        if let Some(handler) = self.Handler() {
+            handler.ClearPointerAndGestureState();
         }
-        let handler = Rc::new(EventHandler::WithState(
-            members,
-            self.source_input.EventHandlerState(),
-        ));
-        *self.handler.borrow_mut() = Some(handler.clone());
-        handler
     }
 }
 
-#[derive(Default)]
 pub(crate) struct EventHandlingUnit {
-    frames: RefCell<HashMap<InteractionFrameId, Rc<FrameEventHandling>>>,
     /// The Page's DragController and AutoscrollController, constructed once
     /// with the Page (page.cc Page::Page).
     page: Rc<PageInputControllers>,
@@ -648,17 +570,18 @@ impl EventHandlingUnit {
     pub fn new(
         input_clock: std::sync::Arc<dyn host_event_clock::HostInputClock>,
         preferences: crate::embedder::InputPreferences,
+        detector: Option<Box<dyn crate::engine::components::IGestureDetectionEngine>>,
     ) -> Self {
         Self {
-            frames: Default::default(),
             page: Rc::new(PageInputControllers {
                 drag_controller: Rc::new(interaction_default::core::page::drag_controller::DragController::new(preferences.drag)),
                 preferences,
                 ..Default::default()
             }),
-            main_thread_event_queue: frame_aligned_input_queue::FrameAlignedInputQueue::ForWidget(
+            main_thread_event_queue: frame_aligned_input_queue::FrameAlignedInputQueue::new(
                 input_clock,
                 preferences.scroll,
+                detector,
             ),
         }
     }
@@ -669,10 +592,8 @@ impl EventHandlingUnit {
         &self.main_thread_event_queue
     }
 
-    /// LocalFrame::Init: the frame's EventHandler owners join the unit, and
-    /// the frame's GetPage() is this unit's Page.
-    pub(crate) fn AttachFrame(&self, frame: InteractionFrameId, handling: Rc<FrameEventHandling>) {
-        *handling.page.borrow_mut() = self.page.clone();
+    /// LocalFrame::Init publishes the frame to its Page's other input handlers.
+    pub(crate) fn AttachFrame(&self, frame: InteractionFrameId, handling: &Rc<FrameEventHandling>) {
         // WebViewImpl::ApplyWebPreferences (web_view_impl.cc:1884).
         // Install defaults for each new frame before receiving input.
         let input = &handling.source_input;
@@ -684,24 +605,23 @@ impl EventHandlingUnit {
         settings.text_fragment_tap_opens_context_menu = self.page.preferences.text_fragment_tap_opens_context_menu;
         input.frame_view.settings.set(settings);
         input.mouse.SetInputPreferences(self.page.preferences);
-        self.page
-            .frames
-            .borrow_mut()
-            .insert(frame, Rc::downgrade(&handling));
-        self.frames.borrow_mut().insert(frame, handling);
+        self.page.frames.borrow_mut().insert(frame, Rc::downgrade(handling));
     }
 
-    /// LocalFrame::Detach drops the frame's EventHandler owners; the
-    /// destruction of its Document reaches DragController when DragController
-    /// observes it (DragController::ContextDestroyed, drag_controller.cc).
-    pub(crate) fn DetachFrame(&self, frame: InteractionFrameId) {
-        let handling = self.frames.borrow_mut().remove(&frame);
-        self.page.frames.borrow_mut().remove(&frame);
-        if let Some(handling) = handling {
-            let drag = handling.DragController();
-            if drag.ObservesExecutionContext(handling.ExecutionContextKey()) {
-                drag.ContextDestroyed();
+    /// LocalFrame::Detach can run after another Document has already
+    /// registered the same id. Only unregister the outgoing binding.
+    pub(crate) fn DetachFrame(&self, frame: InteractionFrameId, handling: &FrameEventHandling) {
+        {
+            let mut frames = self.page.frames.borrow_mut();
+            if frames.get(&frame).is_some_and(|entry| std::ptr::eq(entry.as_ptr(), handling)) {
+                frames.remove(&frame);
             }
+        }
+        // DragController::ContextDestroyed (drag_controller.cc) can reenter
+        // the Page. It observes the execution context, not the reusable id.
+        let drag = handling.DragController();
+        if drag.ObservesExecutionContext(handling.ExecutionContextKey()) {
+            drag.ContextDestroyed();
         }
     }
 
@@ -723,8 +643,12 @@ pub(crate) fn AttachEventHandler(
     frame: InteractionFrameId,
     document: &crate::InteractionDocument,
     attachment: &crate::frame_attachment::FrameAttachment,
+    handler: Option<Box<dyn IFrameEventHandler>>,
 ) -> Rc<event_handler_binding::PageEventHandlerSource> {
-    let handling = &interaction.units.event_handling;
+    let handling = interaction.units.AttachedInput();
+    if let Some(handler) = handler {
+        assert!(handling.handler.set(handler).is_ok(), "duplicate LocalFrame input handler");
+    }
     handling.BindFrame(frame, attachment);
     let source = Rc::new(event_handler_binding::PageEventHandlerSource {
         interaction: interaction.clone(),

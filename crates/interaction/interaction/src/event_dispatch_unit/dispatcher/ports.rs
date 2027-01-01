@@ -82,11 +82,11 @@ fn DispatchNative(
     let frame = FrameDispatch {
         frame: dispatcher,
         propagation_stopped: Cell::new(false),
-        defaults: dispatcher.units.components.default_actions.as_deref().map(|engine| {
+        defaults: dispatcher.units.event_dispatch.InteractionActions().map(|engine| {
             (engine, NodeActionContext::new(dispatcher))
         }),
     };
-    let native = dispatcher.units.components.events.Dispatch(
+    let native = dispatcher.units.event_dispatch.Dispatch(
         &DispatchContext(dispatcher),
         EventDispatch {
             event,
@@ -293,6 +293,39 @@ pub(crate) fn DispatchSimulatedWithoutUnderlying(
     )
 }
 
+impl PageEventDispatcher<'_, '_> {
+    /// Node::DefaultEventHandler (node.cc:3398-3437). The canonical
+    /// EventDispatcher already admitted this default phase. An element
+    /// override may have handled or canceled it before calling its base.
+    pub(crate) fn RunDocumentDefault(&self, node: u64, event: &EventRef) {
+        use dom::default_actions::DocumentDefaultAction;
+        let Some(actions) = &self.units.event_dispatch.registration.defaults.document else { return };
+        let action = {
+            let owner = event.borrow();
+            let base = owner.BaseEvent();
+            if base.DefaultHandled() || base.defaultPrevented() {
+                return;
+            }
+            actions.Action(&self.document, node, base.r#type(), base.target().as_ref().and_then(HostTargetId))
+        };
+        // Dispatch may enter JS, cancel the event or replace this Document.
+        // Neither the Event nor the DOM may remain borrowed at this point.
+        match action {
+            Some(DocumentDefaultAction::Activate) => {
+                if DispatchDOMActivate(self, node, event) != NativeResult::kNotCanceled {
+                    event.borrow_mut().BaseEventMut().SetDefaultHandled();
+                }
+            }
+            Some(DocumentDefaultAction::RedispatchAt(host)) => {
+                if let Some(target) = self.targets.ResolveTarget(host) {
+                    DispatchCanonical(self, event.clone(), &target);
+                }
+            }
+            None => {}
+        }
+    }
+}
+
 /// Node::DispatchDOMActivateEvent (`interaction_event_dispatch` Node) at
 /// `target` through the frame's scoped event queue.
 pub(crate) fn DispatchDOMActivate(
@@ -365,22 +398,14 @@ impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
     fn DidFinishEvent(&self, _: &EventRef) {}
     // The Document facts EventDispatcher reads (event_dispatcher.cc:76,161,
     // 195-198,300-301,433-434,474).
-    fn BeginUIEventTiming(&self, event: &EventRef) -> Box<dyn std::any::Any> {
-        use interaction_default::core::timing::event_timing::UIEventTiming;
+    fn EventTimingEngine(&self) -> Option<Rc<dyn crate::performance::IEventTimingEngine>> {
         // A retired Document may retain its dispatcher after its initial
         // Window was reused. Resolve frame availability on that Document,
         // before consulting the retained Window's now-current environment.
-        let performance = self
-            .document
-            .borrow()
-            .GetDocument()
-            .IsActive()
-            .then(|| self.EventTiming())
-            .flatten();
-        Box::new(match performance {
-            Some(performance) => UIEventTiming::new(performance, event.clone()),
-            None => UIEventTiming::ForAbsentFrame(),
-        })
+        if !self.document.borrow().GetDocument().IsActive() {
+            return None;
+        }
+        self.units.event_dispatch.EventTimingEngine()
     }
     fn IsMainSequence(&self) -> bool {
         true
@@ -413,8 +438,8 @@ struct FrameDispatch<'dispatch, 'listener, 'frame> {
     defaults: Option<(&'dispatch dyn IDefaultActionEngine, NodeActionContext<'dispatch, 'listener, 'frame>)>,
 }
 impl LocalEventDispatch for FrameDispatch<'_, '_, '_> {
-    fn BeginUIEventTiming(&self, event: &EventRef) -> Box<dyn std::any::Any> {
-        self.frame.BeginUIEventTiming(event)
+    fn EventTimingEngine(&self) -> Option<Rc<dyn crate::performance::IEventTimingEngine>> {
+        self.frame.EventTimingEngine()
     }
     fn IsMainSequence(&self) -> bool {
         self.frame.IsMainSequence()
@@ -463,6 +488,8 @@ impl LocalEventDispatch for FrameDispatch<'_, '_, '_> {
     ) {
         if let Some((actions, ctx)) = &self.defaults {
             actions.DefaultEventHandler(ctx, node, event, invocation);
+        } else if let Some(id) = HostTargetId(node) {
+            self.frame.DocumentDefaultEventHandler(id, event);
         }
     }
     fn DispatchWindowEvent(&self, window: &EventTargetRef, event: &EventRef) -> NativeResult {
@@ -511,8 +538,8 @@ impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
             emit_mutation: self.emit.as_ref(),
             interaction_state: &self.units.state,
             history_activation: &self.units.default_actions.history_activation,
-            focus: self.focus_services.as_deref(),
-            navigation: self.units.focus.Navigation(),
+            focus: self.BoundFocus().map(Rc::as_ref),
+            navigation: self.units.Navigation(),
             services: interaction_default::action_tasks::DocumentTasks::Get(&self.document)
                 .map(|tasks| tasks as Rc<dyn IPopupServices>),
         }
@@ -539,7 +566,7 @@ impl IPopupFrame for PageEventDispatcher<'_, '_> {
         }
     }
     fn LastKnownMousePositionInViewport(&self) -> Option<gfx::PointF> {
-        let mouse = &self.units.event_handling.source_input.mouse;
+        let mouse = &self.units.Input()?.source_input.mouse;
         if mouse.IsMousePositionUnknown() {
             return None;
         }
@@ -600,8 +627,14 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
             interaction_event_dispatch::core::dom::events::simulated_click_options::SimulatedClickCreationScope::kFromUserAgent,
         );
     }
-    fn DispatchDOMActivate(&self, target: u64, underlying: &EventRef) -> NativeResult {
-        DispatchDOMActivate(self, target, underlying)
+    fn DocumentDefaultEventHandler(&self, node: u64, event: &EventRef) {
+        self.RunDocumentDefault(node, event);
+    }
+    fn ContinueFormSubmission(
+        &self,
+        result: Result<Option<crate::input_type::PrepareFormEntryListResult>, crate::input_type::FormDataAdmission>,
+    ) {
+        self.FrameForTurn().ContinueFormSubmission(&self.document, result);
     }
     fn DispatchFormData(
         &self,
@@ -643,13 +676,7 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     // UserActivationState (user_activation_state.cc:48-58) at the event
     // clock's now.
     fn HasTransientUserActivation(&self) -> bool {
-        self.units
-            .event_handling
-            .source_input
-            .pointer_frame
-            .activation
-            .borrow()
-            .IsActive(self.units.event_dispatch.clock.Now())
+        self.units.HasTransientUserActivation()
     }
     // LocalFrame::ConsumeTransientUserActivation (local_frame.cc) →
     // UserActivationState::ConsumeIfActive (user_activation_state.cc:60-65).
@@ -657,14 +684,10 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     // (Frame::ConsumeTransientUserActivationInFrameTree); only this frame's
     // state is consumed here.
     fn ConsumeTransientUserActivation(&self) -> bool {
-        let now = self.units.event_dispatch.clock.Now();
-        self.units
-            .event_handling
-            .source_input
-            .pointer_frame
-            .activation
-            .borrow_mut()
-            .ConsumeIfActive(now)
+        self.units.Input().is_some_and(|input| {
+            let now = self.units.event_dispatch.clock.Now();
+            input.source_input.pointer_frame.activation.borrow_mut().ConsumeIfActive(now)
+        })
     }
     fn FileChooserOpened(
         &self,
@@ -672,7 +695,7 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         multiple: bool,
     ) -> interaction_output::core::page::file_chooser::FileChooserProbe {
         let document = self.document.borrow().GetDocument().RootHandle().Identity();
-        let frame = self.units.event_handling.mouse_frame_geometry.borrow().clone();
+        let frame = self.units.MouseFrameGeometry();
         frame
             .map(|frame| frame.FileChooserOpened(document, input, multiple))
             .unwrap_or_default()
@@ -681,14 +704,14 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         &self,
         request: interaction_output::core::page::file_chooser::FileChooserRequest,
     ) -> bool {
-        let frame = self.units.event_handling.mouse_frame_geometry.borrow().clone();
+        let frame = self.units.MouseFrameGeometry();
         frame.is_some_and(|frame| frame.OpenFileChooser(request))
     }
     fn OpenColorChooser(
         &self,
         request: interaction_output::core::page::color_chooser::ColorChooserRequest,
     ) -> bool {
-        let frame = self.units.event_handling.mouse_frame_geometry.borrow().clone();
+        let frame = self.units.MouseFrameGeometry();
         frame.is_some_and(|frame| frame.OpenColorChooser(request))
     }
     fn Focus(&self, node: u64, focus_visible: bool) {
@@ -722,8 +745,13 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     fn DocumentSelectionIsRange(&self) -> bool {
         DispatchContext(self).SelectionIsRange()
     }
+    fn MouseDownWasSingleClickInSelection(&self) -> bool {
+        self.units.Input().is_some_and(|input| {
+            input.source_input.SelectionController().MouseDownWasSingleClickInSelection()
+        })
+    }
     fn DidResetControlValue(&self, node: u64) {
-        if let Some(selection) = &self.units.components.selection {
+        if let Some(selection) = self.units.SelectionEngine() {
             selection.DidResetControlValue(&DispatchContext(self), node);
         }
     }
@@ -746,7 +774,7 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
             .is_some_and(|geometry| geometry.HasLayoutObject(node))
     }
     fn CanStartSelection(&self, node: u64) -> bool {
-        self.units.components.selection.as_ref().is_some_and(|selection| {
+        self.units.SelectionEngine().is_some_and(|selection| {
             selection.CanStartSelection(&DispatchContext(self), node)
         })
     }
@@ -783,7 +811,7 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         pointer
             .PrepareLifecycleExceptPaint()
             .unwrap_or_else(|error| fail(format!("middle-click lifecycle: {error:?}")));
-        let Some(frame_geometry) = self.units.event_handling.mouse_frame_geometry.borrow().clone()
+        let Some(frame_geometry) = self.units.MouseFrameGeometry()
         else {
             fail("middle-click requires native FrameView geometry".into())
         };
@@ -882,10 +910,13 @@ impl interaction_default::ISpinButtonFrame for PageEventDispatcher<'_, '_> {
         // Source: event_handler.cc SetPointerCapture ->
         // PointerEventManager::SetPointerCapture (pointer_event_manager.cc:
         // 1436-1443), which declines a pointer not in active-buttons state.
+        let Some(pointer) = self.units.Input().and_then(|input| input.PointerState()) else {
+            return;
+        };
         let Some(target) = self.targets.ResolveTarget(node) else {
             return;
         };
-        self.units.event_handling.source_input.pointer.SetPointerCapture(
+        pointer.SetPointerCapture(
             interaction_event_dispatch::core::events::pointer_event_factory::PointerEventFactory::kMouseId,
             target,
         );
@@ -894,10 +925,13 @@ impl interaction_default::ISpinButtonFrame for PageEventDispatcher<'_, '_> {
         // Source: event_handler.cc ReleasePointerCapture ->
         // PointerEventManager::ReleasePointerCapture (pointer_event_manager.cc:
         // 1445-1459): only a capture `node` holds is released.
+        let Some(pointer) = self.units.Input().and_then(|input| input.PointerState()) else {
+            return;
+        };
         let Some(target) = self.targets.ResolveTarget(node) else {
             return;
         };
-        self.units.event_handling.source_input.pointer.ReleasePointerCapture(
+        pointer.ReleasePointerCapture(
             interaction_event_dispatch::core::events::pointer_event_factory::PointerEventFactory::kMouseId,
             &target,
         );
@@ -908,7 +942,7 @@ impl interaction_default::ISpinButtonFrame for PageEventDispatcher<'_, '_> {
         // attached with). A frame not attached yet has no registry
         // (`if (!frame) return;`).
         use interaction_event_handling::core::frame::event_handler_registry::EventHandlerClass;
-        let Some(source) = self.units.event_handling.Source() else {
+        let Some(source) = self.units.Input().and_then(|input| input.Source()) else {
             return;
         };
         let Some(target) = self.targets.ResolveTarget(node) else {
@@ -1000,10 +1034,7 @@ fn AccessibilityCoordinates(
     }
     // Clone the provider before querying: no facade RefCell borrow crosses
     // the owner query or a subsequent synchronous event dispatch.
-    let frame = dispatcher
-        .units.event_handling.mouse_frame_geometry
-        .borrow()
-        .clone()
+    let frame = dispatcher.units.MouseFrameGeometry()
         .ok_or(RequiredSimulatedEventInput::AccessibilityCoordinates)?;
     interaction_event_dispatch::core::events::simulated_event_util::PrepareAccessibilityCoordinates(
         frame.SimulatedClickRootFrameCenter(id),

@@ -12,7 +12,7 @@ use std::{cell::Cell, rc::Rc, sync::Arc};
 
 pub use crate::event_handling_unit::event_handler_services::EventHandlerTimerTask;
 pub use crate::interaction_contract::InteractionDocument;
-pub use crate::scrolling_unit::pointer_scroll_controls::ScrollbarTimerTask;
+pub use interaction_scrolling::core::scroll::frame_scrollbars::ScrollbarTimerTask;
 pub use interaction_default::core::page::drag_controller::{DragTargetAction, DragTargetOperation};
 pub use interaction_default::popup::PopupTask;
 pub use interaction_event_dispatch::core::clipboard::data_transfer::DragOperation;
@@ -250,7 +250,7 @@ pub enum InteractionBinding {
 
     /// LocalDOMWindow::performance_ (local_dom_window.h), the event-timing
     /// owner EventTiming reports to (core/timing/event_timing.cc).
-    WindowPerformance(Rc<interaction_default::core::timing::window_performance::WindowPerformance>),
+    WindowPerformance(Rc<dyn crate::performance::IEventTimingEngine>),
     /// The EventTarget listener-map owner (EventTarget::GetEventListeners,
     /// event_target.cc) boundary dispatch re-queries after listener changes.
     EventListenerInterest(Option<EventListenerInterestRef>),

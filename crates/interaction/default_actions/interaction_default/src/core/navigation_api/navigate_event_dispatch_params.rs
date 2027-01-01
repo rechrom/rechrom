@@ -14,7 +14,7 @@ pub enum NavigateEventType {
     CrossDocument,
     PrerenderNoVarySearchActivation,
 }
-pub use crate::core::timing::performance_timeline_entry_id_generator::PerformanceTimelineEntryIdInfo;
+pub use interaction_event_dispatch::timing::PerformanceTimelineEntryIdInfo;
 pub use navigation_history::FrameLoadType;
 pub use navigation_history::UserNavigationInvolvement;
 pub struct NavigateEventDispatchParams {

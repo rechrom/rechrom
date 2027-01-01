@@ -195,6 +195,16 @@ struct BoundDocument {
 }
 
 impl DocumentFocusOwners {
+    /// Compare the dispatcher's pinned owner without extending the borrow
+    /// across event delivery. An unbound frame also has a stable identity.
+    pub fn MatchesFocus(&self, bound: Option<&Rc<DocumentFocus>>) -> bool {
+        match (self.0.borrow().as_ref(), bound) {
+            (Some(current), Some(owner)) => Rc::ptr_eq(&current.focus, owner),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+
     pub fn DocumentFocus(&self) -> Option<Rc<DocumentFocus>> {
         Some(self.0.borrow().as_ref()?.focus.clone())
     }

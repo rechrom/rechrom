@@ -96,13 +96,7 @@ impl IFileSelection for FileSelection<'_, '_, '_> {
     ) -> Result<(), &'static str> {
         // Release the binding borrow before the host can synchronously
         // deliver a directory result or change the frame.
-        let frame = self
-            .dispatcher
-            .units
-            .event_handling
-            .mouse_frame_geometry
-            .borrow()
-            .clone();
+        let frame = self.dispatcher.units.MouseFrameGeometry();
         if frame.is_some_and(|frame| frame.EnumerateDroppedDirectory(self.node, directory)) {
             Ok(())
         } else {
