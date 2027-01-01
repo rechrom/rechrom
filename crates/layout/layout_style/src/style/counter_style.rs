@@ -31,16 +31,18 @@
 //! 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 #![allow(non_snake_case)]
 
-use foundation::{Traceable, Visitor};
+use foundation::{AtomicString, Member, Persistent, Traceable, Visitor};
 use std::borrow::Cow;
+use std::{cell::OnceCell, collections::HashSet, rc::Rc};
 
 const COUNTER_LENGTH_LIMIT: usize = 120;
 
 // A predefined alphabet is packed as Unicode scalars. Each author symbol
 // is a whole string, including empty strings and multi-grapheme symbols.
+#[derive(Clone)]
 enum Symbols {
     Characters(&'static str),
-    Strings(Vec<String>),
+    Strings(Rc<[String]>),
 }
 
 impl Symbols {
@@ -62,6 +64,7 @@ impl Symbols {
     }
 }
 
+#[derive(Clone)]
 pub enum CounterStyleSystem {
     Numeric,
     DecimalLeadingZero,
@@ -84,10 +87,16 @@ pub struct CounterStyle {
     pub negative: Option<(String, String)>,
     pub pad: Option<(usize, String)>,
     pub ranges: Vec<(i32, i32)>,
+    fallback_name: Option<AtomicString>,
+    fallback: OnceCell<Member<CounterStyle>>,
 }
 
 impl Traceable for CounterStyle {
-    fn Trace(&self, _: &mut Visitor<'_>) {}
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        if let Some(style) = self.fallback.get() {
+            visitor.Trace(style);
+        }
+    }
 }
 
 impl CounterStyle {
@@ -100,6 +109,8 @@ impl CounterStyle {
             negative: None,
             pad: None,
             ranges: Vec::new(),
+            fallback_name: None,
+            fallback: OnceCell::new(),
         }
     }
 
@@ -113,7 +124,36 @@ impl CounterStyle {
             Additive(weights) => !weights.is_empty() && weights.len() == symbols.len(),
             _ => false,
         };
-        valid.then(|| Self::new(system, Symbols::Strings(symbols), ". "))
+        valid.then(|| Self::new(system, Symbols::Strings(symbols.into()), ". "))
+    }
+
+    // core/css/counter_style.cc:855-899. Share the immutable alphabet.
+    // Fallback names are looked up again in the extending rule's scope.
+    pub fn Extended(&self) -> Self {
+        Self {
+            system: self.system.clone(),
+            symbols: self.symbols.clone(),
+            prefix: self.prefix.clone(),
+            suffix: self.suffix.clone(),
+            negative: self.negative.clone(),
+            pad: self.pad.clone(),
+            ranges: self.ranges.clone(),
+            fallback_name: self.fallback_name.clone(),
+            fallback: OnceCell::new(),
+        }
+    }
+
+    pub fn SetFallbackName(&mut self, name: AtomicString) {
+        self.fallback_name = Some(name);
+        self.fallback.take();
+    }
+
+    pub fn FallbackName(&self) -> Option<&AtomicString> {
+        self.fallback_name.as_ref()
+    }
+
+    pub fn ResolveFallback(&self, target: &Persistent<Self>) {
+        assert!(self.fallback.set(Member::from_ptr(target.Get())).is_ok());
     }
 
     // CSS2.1 also accepts none. An unresolved name falls back to decimal.
@@ -128,7 +168,7 @@ impl CounterStyle {
         use System::*;
         let (system, symbols) = match name {
             "decimal" => (Numeric, "0123456789"),
-            "decimal-leading-zero" => (DecimalLeadingZero, ""),
+            "decimal-leading-zero" => (DecimalLeadingZero, "0123456789"),
             "cjk-decimal" => (CjkDecimal, ""),
             "arabic-indic" => (Numeric, "٠١٢٣٤٥٦٧٨٩"),
             "bengali" => (Numeric, "০১২৩৪৫৬৭৮৯"),
@@ -181,7 +221,17 @@ impl CounterStyle {
             },
             _ => ". ",
         };
-        Some(Self::new(system, Symbols::Characters(symbols), suffix))
+        let mut style = Self::new(system, Symbols::Characters(symbols), suffix);
+        // core/css/ua_counter_style_map.cc:38-41,302-316. These are
+        // descriptors. An extending author definition may replace either.
+        match name {
+            "decimal-leading-zero" => style.pad = Some((2, "0".into())),
+            "cjk-earthly-branch" | "cjk-heavenly-stem" => {
+                style.SetFallbackName(AtomicString::from_str("cjk-decimal"));
+            }
+            _ => {}
+        }
+        Some(style)
     }
 
     pub fn IsCyclic(&self) -> bool {
@@ -198,21 +248,44 @@ impl CounterStyle {
     // core/css/counter_style.cc:905-1017. Fallback replaces the representation
     // alone. The marker always keeps the original style's prefix and suffix.
     pub fn GenerateRepresentation(&self, value: i32) -> String {
+        let mut style = self;
+        let mut visited = None;
+        loop {
+            if let Some(result) = style.TryGenerateRepresentation(value) {
+                return result;
+            }
+            // Blink guards recursion with is_in_fallback_. Use identities
+            // on this walk so long authored chains do not grow the stack.
+            let Some(target) = style.fallback.get() else {
+                // A standalone predefined style has no scoped map.
+                if style
+                    .FallbackName()
+                    .is_some_and(|name| name.Utf8() == "cjk-decimal")
+                {
+                    return Self::CjkDecimal(value);
+                }
+                return value.to_string();
+            };
+            if !visited
+                .get_or_insert_with(HashSet::new)
+                .insert(std::ptr::from_ref(style))
+            {
+                return value.to_string();
+            }
+            // The originating list type roots the chain via Trace.
+            style = unsafe { &*target.Get() };
+        }
+    }
+
+    fn TryGenerateRepresentation(&self, value: i32) -> Option<String> {
         if self
             .pad
             .as_ref()
             .is_some_and(|(count, _)| *count > COUNTER_LENGTH_LIMIT)
         {
-            return value.to_string();
+            return None;
         }
-        let Some(initial) = self.GenerateInitialRepresentation(value) else {
-            if matches!(self.symbols, Symbols::Characters(_))
-                && matches!(self.system, System::Fixed(_))
-            {
-                return Self::CjkDecimal(value);
-            }
-            return value.to_string();
-        };
+        let initial = self.GenerateInitialRepresentation(value)?;
         let negative = value < 0 && !matches!(self.system, System::Cyclic | System::Fixed(_));
         let (prefix, suffix) = if negative {
             self.negative
@@ -222,7 +295,7 @@ impl CounterStyle {
             ("", "")
         };
         if self.pad.is_none() && !negative {
-            return initial;
+            return Some(initial);
         }
         let mut result = prefix.to_owned();
         if let Some((count, symbol)) = &self.pad {
@@ -236,7 +309,7 @@ impl CounterStyle {
         }
         result.push_str(&initial);
         result.push_str(suffix);
-        result
+        Some(result)
     }
 
     // core/css/counter_style.cc:124-225, 1019-1086. Work in unsigned
@@ -259,14 +332,11 @@ impl CounterStyle {
         let mut n = value.unsigned_abs() as usize;
         let count = self.symbols.len();
         match &self.system {
-            Numeric if matches!(self.symbols, Symbols::Characters("0123456789")) => {
+            DecimalLeadingZero | Numeric
+                if matches!(self.symbols, Symbols::Characters("0123456789")) =>
+            {
                 Some(n.to_string())
             }
-            DecimalLeadingZero => Some(format!(
-                "{:0width$}",
-                n,
-                width = if value < 0 { 1 } else { 2 }
-            )),
             CjkDecimal => Some(Self::CjkDecimal(value)),
             Fixed(first) => self
                 .symbols

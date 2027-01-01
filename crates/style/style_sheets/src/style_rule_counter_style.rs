@@ -29,6 +29,51 @@ fn Integer(value: &CSSValue) -> i32 {
 }
 
 impl StyleRuleCounterStyle {
+    pub fn ExtendsName(&self) -> Option<&AtomicString> {
+        let Payload::kValuePairClass(pair) = self
+            .properties
+            .GetPropertyCSSValue(CSSPropertyID::kSystem)?
+            .Payload()
+        else {
+            return None;
+        };
+        match pair.second.Payload() {
+            Payload::kCustomIdentClass(name) => Some(&name.name),
+            _ => None,
+        }
+    }
+
+    pub fn FallbackName(&self) -> Option<&AtomicString> {
+        match self
+            .properties
+            .GetPropertyCSSValue(CSSPropertyID::kFallback)?
+            .Payload()
+        {
+            Payload::kCustomIdentClass(name) => Some(&name.name),
+            _ => None,
+        }
+    }
+
+    // core/css/style_rule_counter_style.cc:93-119. An extends rule must
+    // inherit all its symbols, even if the extended name cannot be found.
+    pub fn IsValidExtension(&self) -> bool {
+        self.ExtendsName().is_some()
+            && self
+                .properties
+                .GetPropertyCSSValue(CSSPropertyID::kSymbols)
+                .is_none()
+            && self
+                .properties
+                .GetPropertyCSSValue(CSSPropertyID::kAdditiveSymbols)
+                .is_none()
+    }
+
+    pub fn Extend(&self, base: &CounterStyle) -> CounterStyle {
+        let mut style = base.Extended();
+        self.ApplyDescriptors(&mut style);
+        style
+    }
+
     // Only the active RuleSet creates a representation. In particular a rule
     // in an inactive @media block cannot shadow a definition in the same layer.
     pub fn CreateCounterStyle(&self) -> Option<CounterStyle> {
@@ -65,7 +110,6 @@ impl StyleRuleCounterStyle {
             Some(Payload::kValuePairClass(pair)) if matches!(pair.first.Payload(), Payload::kIdentifierClass(id) if id.0 == CSSValueID::kFixed) => {
                 System::Fixed(Integer(&pair.second))
             }
-            // An unresolved extends rule needs the counter style reference graph.
             _ => return None,
         };
         if !matches!(system, System::Additive(_)) {
@@ -75,6 +119,20 @@ impl StyleRuleCounterStyle {
             symbols.extend(list.values.iter().map(|value| Symbol(value)));
         }
         let mut style = CounterStyle::Create(system, symbols)?;
+        self.ApplyDescriptors(&mut style);
+        Some(style)
+    }
+
+    fn ApplyDescriptors(&self, style: &mut CounterStyle) {
+        use CSSPropertyID::*;
+        let descriptor = |id: CSSPropertyID| {
+            self.properties
+                .GetPropertyCSSValue(id)
+                .map(CSSValue::Payload)
+        };
+        if let Some(fallback) = self.FallbackName() {
+            style.SetFallbackName(fallback.clone());
+        }
         if let Some(value) = self.properties.GetPropertyCSSValue(kPrefix) {
             style.prefix = Symbol(value);
         }
@@ -90,7 +148,12 @@ impl StyleRuleCounterStyle {
         if let Some(Payload::kValuePairClass(pair)) = descriptor(kPad) {
             style.pad = Some((Integer(&pair.first) as usize, Symbol(&pair.second)));
         }
-        if let Some(Payload::kValueListClass(list)) = descriptor(kRange) {
+        // Explicit auto drops an inherited range. An absent descriptor keeps it.
+        let Some(range) = descriptor(kRange) else {
+            return;
+        };
+        style.ranges.clear();
+        if let Payload::kValueListClass(list) = range {
             let bound = |value: &CSSValue, infinite| {
                 if value.IsIdentifierValue() {
                     infinite
@@ -100,13 +163,12 @@ impl StyleRuleCounterStyle {
             };
             for item in &list.values {
                 let Payload::kValuePairClass(pair) = item.Payload() else {
-                    return None;
+                    unreachable!("counter range grammar")
                 };
                 style
                     .ranges
                     .push((bound(&pair.first, i32::MIN), bound(&pair.second, i32::MAX)));
             }
         }
-        Some(style)
     }
 }

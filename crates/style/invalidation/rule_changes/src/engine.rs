@@ -298,12 +298,36 @@ impl RuleSetInvalidationEngine {
             .filter_map(|((sheet, _), rules)| Some((sheet, rules.as_ref()?)));
         let current = context.sheets.active_sheets.iter()
             .filter_map(|(sheet, _)| Some((sheet, context.sheets.rules.RuleSetForSheet(sheet)?)));
-        let names: HashSet<_> = previous.chain(current)
+        let sheets = previous.chain(current);
+        let mut names: HashSet<_> = sheets.clone()
             .filter(|(sheet, _)| changed.contains(&(sheet.Identity(), sheet.Revision())))
             .flat_map(|(_, rules)| rules.CounterStyleRules())
             .map(|entry| &entry.value.name)
             .collect();
         if names.is_empty() { return; }
+
+        // CounterStyleMap::MarkAllDirtyCounterStyles. Rules in unchanged
+        // sheets can extend or fall back to a changed name, including one
+        // that previously had no definition. Follow both generations.
+        let mut dependents = HashMap::new();
+        for (_, rules) in sheets {
+            for entry in rules.CounterStyleRules() {
+                let rule = &entry.value;
+                for target in [rule.ExtendsName(), rule.FallbackName()].into_iter().flatten() {
+                    dependents.entry(target).or_insert_with(Vec::new).push(&rule.name);
+                }
+            }
+        }
+        let mut pending = names.iter().copied().collect::<Vec<_>>();
+        while let Some(target) = pending.pop() {
+            if let Some(users) = dependents.remove(target) {
+                for name in users {
+                    if names.insert(name) {
+                        pending.push(name);
+                    }
+                }
+            }
+        }
         for &index in elements {
             let Some(style) = context.document.ResolvedStyleFor(index)
                 .and_then(|style| unsafe { style.computed_style_owner.Get().as_ref() })

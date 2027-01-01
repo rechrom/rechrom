@@ -85,7 +85,7 @@ pub(super) struct ScopedRuleCollection {
     inputs: Vec<ActiveStyleSheetRuleSet>,
     groups: Vec<RuleSetGroup>,
     resolver: ScopedStyleResolver,
-    counter_styles: CounterStyleMap,
+    counter_styles: RefCell<Option<Rc<CounterStyleMap>>>,
 }
 
 impl ScopedRuleCollection {
@@ -117,9 +117,7 @@ impl ScopedRuleCollection {
             origin,
             inputs: inputs.to_vec(),
             groups,
-            counter_styles: layers.as_deref()
-                .map(|layers| CounterStyleMap::new(inputs, layers))
-                .unwrap_or_default(),
+            counter_styles: RefCell::default(),
             resolver: ScopedStyleResolver::new(layers, implicit_roots),
         }
     }

@@ -1263,6 +1263,35 @@ fn list_marker_uses_the_active_counter_style_and_retains_its_affixes_on_fallback
 }
 
 #[test]
+fn list_marker_counter_references_survive_collection_and_stop_at_cycles() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let media = MediaValuesCachedData::default();
+    let owner = html_parser::html_parser::ParseHTML("<!doctype html><li id=target>Item</li>");
+    let target = element_with_id(owner.GetDocument(), "target");
+    let author = rule_set(r#"
+        @counter-style Label { system: extends Start; suffix: "] " }
+        @counter-style Start { system: extends Loop; prefix: "["; range: 1 1; fallback: Pair }
+        @counter-style Loop { system: extends Start; pad: 5 "X" }
+        @counter-style Pair { system: fixed 2; symbols: "II"; fallback: Three }
+        @counter-style Three { system: fixed 3; symbols: "III"; fallback: Pair }
+        #target { list-style-type: Label }
+    "#, &media);
+    let output = StyleResolver::ResolveStyleForElement(BaseStyleInputs {
+        matching: matching_inputs(owner.GetDocument(), target, &media, rule_set("", &media), vec![author]),
+        parent: Some(InitialStyleForDocument(&media, ColorSchemeSettings::default())),
+        collaborators: StyleResolverInputs::ordinary(media.em_size),
+    }).unwrap();
+    drop(_heap);
+    foundation::CollectLayoutHeapForTesting();
+    let style = unsafe { &*output.style.Get() };
+    let kind = unsafe { style.ListStyleType().Get().as_ref() }.unwrap();
+    let counter = unsafe { kind.CounterStyleReference().as_ref() }.unwrap();
+    for (ordinal, marker) in [(1, "[1] "), (2, "[II] "), (3, "[III] "), (4, "[4] ")] {
+        assert_eq!(counter.GenerateRepresentationWithPrefixAndSuffix(ordinal), marker);
+    }
+}
+
+#[test]
 fn translated_match_all_rules_applies_ordinary_author_rules() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData {

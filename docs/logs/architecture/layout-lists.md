@@ -146,10 +146,24 @@ scopes. Inheritance retains the parent's binding. The map roots the selected
 `CounterStyle` and `ListStyleTypeData` traces the same value. Overridable
 names stay out of the matched properties cache.
 
+Each active scope builds its map after resolving the nearest ancestor
+that contains counter definitions. The map is reused while both its local
+collection and the ancestor map remain current. A sheet in a shadow root can
+keep its own rules while a replacement document sheet changes their targets.
+
+| Operation | Owner | Behavior |
+|---|---|---|
+| Choose a definition | `CounterStyleMap::Build` | Apply layer and source order. Reject an `extends` definition with its own symbols. |
+| Resolve `extends` | `ResolveExtendsFor` | Walk pending names until reaching a known system. Each cycle member extends decimal separately. Walk the remaining chain backward. |
+| Apply explicit descriptors | `StyleRuleCounterStyle::Extend` | Share the base alphabet. An omitted range is inherited. Explicit `range: auto` restores the system default. |
+| Bind `fallback` | `ResolveFallbacks` | Resolve the inherited name in the extending rule's scope. Trace the target from the computed style, including cycles. |
+| Format an ordinal | `CounterStyle::GenerateRepresentation` | Try each style until the ordinal is representable. Missing targets and cycles use decimal. Keep the original marker's prefix and suffix. |
+
 Replacing just a rule can change the marker's advance. The
 [rule change pass](../../../crates/style/invalidation/rule_changes/src/engine.rs)
-checks names in both generations of the changed sheets against the old list
-types. Replacing a binding changes the computed list type even if its name
+starts with the changed names and follows reverse `extends` and `fallback`
+edges from both sheet generations. This reaches consumers of a removed rule
+and of a previously unknown name. Replacing a binding changes the computed list type even if its name
 is unchanged. The selected list service regenerates the marker from the
 attached item's ordinal. A cyclic author style also needs that ordinal.
 The inline engine measures the resulting text with its ordinary font and
@@ -158,13 +172,12 @@ line breaking path.
 [CounterStyle](../../../crates/layout/layout_style/src/style/counter_style.rs)
 handles string and identifier symbols for cyclic, fixed, symbolic, numeric,
 alphabetic and additive numbering. Padding counts grapheme clusters.
-Decimal fallback retains the marker's prefix and suffix. Cross-rule
-`extends` and named `fallback`, generated `counter()` content, page counters
-using author definitions, and references originating in a different scope
-through `::part` or `::slotted` still need work.
+Author definitions in generated `counter()` content and page counters,
+and references originating in a different scope through `::part` or
+`::slotted` still need work.
 
 The relevant Blink sources are `core/css/parser/at_rule_counter_style_descriptor_parser.cc`
-lines 19–357, `core/css/counter_style_map.cc` lines 70–138,
+lines 19–357, `core/css/counter_style_map.cc` lines 70–195 and 254–348,
 `core/css/counter_style.cc` lines 124–225 and 751–1086, and
 `core/layout/list/list_marker.cc` lines 159–215.
 
@@ -182,6 +195,27 @@ during edits. Both Chromium runs produced identical reference frames.
 The resolver regression `list_marker_uses_the_active_counter_style_and_retains_its_affixes_on_fallback`
 checks a multi-character symbol, the out-of-range representation, and a
 negative value. Wasm size and release performance were not measured.
+
+### Counter style reference comparison
+
+The reference tests used the same Linux settings as above. The baseline
+was the first author-style build, `c83e9e011`, before its rebase to
+`c2e496b81`. Chromium produced the same geometry and pixels in both runs.
+Each of the 28 states had a pixel difference before the change. All 28
+matched afterward.
+
+| Definitions and mutations | States | Rectangles before | Rectangles after | Differing RGB pixels before | Differing RGB pixels after |
+|---|---:|---:|---:|---:|---:|
+| Forward references, inherited fallback, range reset, replacement | 8 | 9/96 | 96/96 | 35,281 | 0 |
+| Missing targets, cyclic inheritance and conditional fallback | 8 | 21/96 | 96/96 | 24,569 | 0 |
+| Predefined alphabets, decimal padding and Roman fallback | 8 | 0/96 | 96/96 | 27,047 | 0 |
+| Shadow-local fallback and document ancestor replacement | 4 | 0/48 | 48/48 | 25,939 | 0 |
+
+The resolver regression
+`list_marker_counter_references_survive_collection_and_stop_at_cycles`
+drops the heap scope and forces collection. The computed list type still
+reaches both fallback targets. Ordinals 2 and 3 select different targets.
+Ordinal 4 exhausts the cycle and uses decimal.
 
 ### Dynamic list comparison
 

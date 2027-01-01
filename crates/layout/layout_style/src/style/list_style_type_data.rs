@@ -116,6 +116,24 @@ impl ListStyleTypeData {
         self.counter_style_.borrow().Get()
     }
 
+    // The old value may still be shared by inherited styles and a retained
+    // marker. Publish a replacement only when the binding itself changes.
+    pub fn RebindCounterStyle(
+        &self,
+        target: Option<&foundation::Persistent<CounterStyle>>,
+    ) -> Option<Member<Self>> {
+        debug_assert!(self.IsOverridableCounterStyle());
+        let pointer = target.map_or(std::ptr::null_mut(), |style| style.Get());
+        (pointer != self.CounterStyleReference()).then(|| {
+            Member::from_ptr(MakeGarbageCollected(Self::new(
+                self.type_,
+                self.name_or_string_value_.clone(),
+                self.GetTreeScope(),
+                pointer,
+            )))
+        })
+    }
+
     // cpp: layoutng_style/style/list_style_type_data.h:55-58
     pub fn GetCounterStyleName(&self) -> &AtomicString {
         assert!(self.type_ == ListStyleType::kCounterStyle);

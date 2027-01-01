@@ -1816,14 +1816,8 @@ impl CSSParserImpl<'_> {
             return;
         }
         if rule == RuleType::kCounterStyle {
-            use crate::parser::at_rule_descriptors::{AtRuleDescriptorID, AtRuleDescriptorIDAsCSSPropertyID};
+            use crate::parser::at_rule_descriptors::AtRuleDescriptorIDAsCSSPropertyID;
             if let Some(value) = style_parser::property_parser::ParseAtCounterStyleDescriptor(id, stream, context) {
-                if id == AtRuleDescriptorID::Fallback || matches!(value.Payload(),
-                    CSSValuePayload::kValuePairClass(pair) if matches!(pair.first.Payload(),
-                        CSSValuePayload::kIdentifierClass(id) if id.0 == CSSValueID::kExtends))
-                {
-                    ValueDiagnostic(DiagnosticKind::Unsupported, start, "CounterStyleMap::ResolveReferences", 310);
-                }
                 properties.push(CSSPropertyValue::new(
                     &crate::css_property_name::CSSPropertyName::new(AtRuleDescriptorIDAsCSSPropertyID(id)),
                     value, false, false, -1, false,
