@@ -1,5 +1,5 @@
 use crate::contributions::GetLogicalBaseline;
-use crate::items::{GridItemData, GridItemDataSetAlignmentFallbackProvider};
+use crate::items::GridItemData;
 use crate::tracks::{GridLayoutTrackCollection, GridTrackBaselines};
 use font_engine::description::FontBaseline;
 use foundation::LayoutUnit;
@@ -49,11 +49,7 @@ impl GridTrackBaselines {
         fragment: &LogicalBoxFragment,
         extra: LayoutUnit,
     ) {
-        GridItemDataSetAlignmentFallbackProvider(
-            item,
-            direction,
-            fragment.FirstBaseline().is_none(),
-        );
+        item.SetAlignmentFallback(direction, fragment.FirstBaseline().is_none());
         let baseline = GetLogicalBaseline(
             fragment,
             item.parent_grid_font_baseline,

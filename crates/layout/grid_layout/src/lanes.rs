@@ -88,11 +88,7 @@ fn Visit(
         visit(child, container, local, extra);
     };
     let items = unsafe { &*subtree.GetGridItems() };
-    let mut it = items.begin_const();
-    let end = items.end_const();
-    while it.NotEqual(&end) {
-        let child = unsafe { &*it.Get() };
-        it.Advance();
+    for child in items.DirectItems() {
         // Grid's own sizing flags describe standalone axes. Here the
         // parent is asking for contributions on the inherited axis.
         let inherits = if axis == kForColumns {

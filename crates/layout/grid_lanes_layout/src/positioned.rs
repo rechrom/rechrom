@@ -2,7 +2,7 @@
 //! 1701-1776 and 3381-3426.
 use crate::{algorithm::Base, sizing::SizedTracks};
 use foundation::{LayoutUnit, MakeGarbageCollected, Traceable, Visitor};
-use grid_tracks::{items::GridItemDataNewProvider, lanes::LaneTracks, lines::GridLineResolver};
+use grid_tracks::{items::GridItemData, lanes::LaneTracks, lines::GridLineResolver};
 use layout_base::{
     algorithm_data::{ILayoutAlgorithmData, LayoutAlgorithmData, SimplifiedLayoutReuse},
     internal::{
@@ -90,7 +90,7 @@ impl GridLanesLayoutData {
             } else {
                 content
             };
-            let item = GridItemDataNewProvider(child, style, style, false, false);
+            let item = GridItemData::new(child, style, style, false, false);
             let mut pos = item.OutOfFlowStaticPosition(area);
             // Fill reversal affects only the static edge on the stacking axis.
             if style.IsReverseGridLanesFillDirection() {

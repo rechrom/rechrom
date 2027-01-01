@@ -59,7 +59,7 @@ pub fn MeasureAndStoreItemBaseline(
     let fragment = LogicalBoxFragment::new(item.BaselineWritingDirection(direction), unsafe {
         &*physical
     });
-    crate::items::GridItemDataSetAlignmentFallbackProvider(item, direction, fragment.FirstBaseline().is_none());
+    item.SetAlignmentFallback(direction, fragment.FirstBaseline().is_none());
     if !item.IsBaselineAligned(direction) {
         return;
     }
@@ -259,11 +259,7 @@ pub fn ValidateMinMaxSizesCache(
     let mut child = subtree.FirstChild();
     if child.IsPresent() {
         let items = unsafe { &*subtree.GetGridItems() };
-        let mut it = items.begin_const();
-        let end = items.end_const();
-        while it.NotEqual(&end) {
-            let item = unsafe { &*it.Get() };
-            it.Advance();
+        for item in items.DirectItems() {
             if !item.IsSubgrid() {
                 continue;
             }
@@ -312,12 +308,7 @@ pub fn AccommodateSubgridExtraMargins(
     direction: GridTrackSizingDirection,
 ) {
     let items = unsafe { &*subtree.GetGridItems() };
-    let range = items.IncludeSubgriddedItemsConst();
-    let mut it = range.begin();
-    let end = range.end();
-    while it.NotEqual(&end) {
-        let item = unsafe { &*it.Get() };
-        it.Advance();
+    for item in items.IncludeSubgriddedItems() {
         if !item.MustConsiderGridItemsForSizing(direction) {
             continue;
         }

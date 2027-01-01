@@ -12,9 +12,7 @@ use foundation::{
 };
 use grid_tracks::{
     contributions::NeedsAdditionalLayoutPass,
-    items::{
-        GridItemData, GridItemDataComputeSetIndicesProvider, GridItemDataNewProvider, GridItems,
-    },
+    items::{GridItemData, GridItems},
     lanes::LaneTracks,
     lines::GridLineResolver,
     track_sizing::{GridTrackSizingAlgorithm, SizingConstraint},
@@ -437,7 +435,7 @@ impl Groups {
             };
             groups.end = groups.end.max(end);
             let subgrid = item.IsSubgrid();
-            let member = *items.GetMember(index);
+            let member = items.GetMember(index);
             if subgrid {
                 groups.subgrids.push(member);
             }
@@ -499,7 +497,7 @@ impl Groups {
                 let span = tracks.InitialSubgridSpan(owner.Span(axis).SpanSize());
                 owner.resolved_position.SetSpan(&span, axis);
             }
-            GridItemDataComputeSetIndicesProvider(&mut owner, tracks);
+            owner.ComputeSetIndices(tracks);
             let space = ChildSpace::Tracks(tracks).Build(
                 base,
                 &owner,
@@ -510,7 +508,7 @@ impl Groups {
             grid.VisitSubgridItems(GridSubgridItemsRequest {
                 space: &space,
                 visit: &mut |node, parent, span, extra| {
-                    let mut item = GridItemDataNewProvider(
+                    let mut item = GridItemData::new(
                         node.clone(),
                         parent,
                         base.Style(),
@@ -570,7 +568,7 @@ impl Groups {
                     &GridSpan::TranslatedDefiniteGridSpan(start, start + 1),
                     axis,
                 );
-                virtual_items.AppendItem(MakeGarbageCollected(item));
+                virtual_items.AppendItem(item);
             }
         }
         for &key in &self.keys {
@@ -586,7 +584,7 @@ impl Groups {
                     ..GridItemData::default()
                 };
                 item.resolved_position.SetSpan(&span, axis);
-                virtual_items.AppendItem(MakeGarbageCollected(item));
+                virtual_items.AppendItem(item);
             }
             result.groups.push(group);
         }

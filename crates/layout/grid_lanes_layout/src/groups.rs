@@ -1,8 +1,8 @@
 //! Blink core/layout/grid_lanes/grid_lanes_item_group.h:22-125.
 //! A sizing pass owns its candidate spans and the original items grouped
 //! for measurement. Every candidate for a group reads the same contribution.
-use foundation::{HashInts, HeapHashMap, MakeGarbageCollected, Member};
-use grid_tracks::items::{GridItemDataVector, GridItemDataVirtualItemContributions, GridItems};
+use foundation::{HashInts, HeapHashMap, HeapVector, MakeGarbageCollected, Member};
+use grid_tracks::items::{GridItemData, GridItemDataVirtualItemContributions, GridItems};
 use layout_base::internal::baseline_utils::BaselineGroup;
 use layout_style::style::grid_area::GridSpan;
 use std::hash::{Hash, Hasher};
@@ -24,16 +24,17 @@ impl Hash for GroupKey {
     }
 }
 
-pub(super) type GroupMembers = HeapHashMap<GroupKey, GridItemDataVector>;
+type GroupItems = HeapVector<Member<GridItemData>>;
+pub(super) type GroupMembers = HeapHashMap<GroupKey, GroupItems>;
 
 pub(super) struct ItemGroup {
-    pub items: GridItemDataVector,
+    pub items: GroupItems,
     pub key: GroupKey,
     pub contribution_sizes: Member<GridItemDataVirtualItemContributions>,
 }
 
 impl ItemGroup {
-    pub fn new(items: GridItemDataVector, key: GroupKey) -> Self {
+    pub fn new(items: GroupItems, key: GroupKey) -> Self {
         Self {
             items,
             key,

@@ -437,10 +437,8 @@ impl GridPlacement {
             .reserve(items.Size() as usize);
         self.placement_data_.column_start_offset = 0;
         self.placement_data_.row_start_offset = 0;
-        let mut it = items.begin_const();
-        let end = items.end_const();
-        while it.NotEqual(&end) {
-            let style = it.Current().node.Style();
+        for item in items.DirectItems() {
+            let style = item.node.Style();
             let resolver = &self.placement_data_.line_resolver;
             let mut position = GridArea::default();
             position.columns = resolver.ResolveGridPositionsFromStyle(style, kForColumns);
@@ -458,7 +456,6 @@ impl GridPlacement {
                         .max(-position.rows.UntranslatedStartLine()) as u32;
             }
             self.placement_data_.grid_item_positions.push(position);
-            it.Advance();
         }
         self.minor_max_end_line_ = self.IntrinsicEndLine(self.minor_direction_);
         let subgrid = !self

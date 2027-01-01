@@ -507,13 +507,14 @@ fn ComputeBlockSizeForSubgrid(
     )
 }
 
-// Source local contribution lambdas share this stack context. Raw item access
-// preserves their mutation contract without overlapping Rust mutable borrows.
+// All intrinsic contribution callbacks read the same item. Accumulate the
+// dependency while measuring and write it back once the callbacks return.
 // cpp: layoutng_grid/grid_layout_algorithm.cc:575-707
 struct ContributionContext<'a> {
     algorithm: &'a GridLayoutAlgorithm,
     subtree: &'a GridSizingSubtree,
-    item: *mut GridItemData,
+    item: &'a GridItemData,
+    depends_on_block_size: Cell<bool>,
     node: BlockNode,
     space: ConstraintSpace,
     subgridded: SubgriddedItemData,
@@ -526,7 +527,7 @@ struct ContributionContext<'a> {
 impl ContributionContext<'_> {
     // cpp: layoutng_grid/grid_layout_algorithm.cc:603-620
     fn CalculateBaselineShim(&self, baseline: LayoutUnit) {
-        let item = unsafe { &*self.item };
+        let item = self.item;
         let track = unsafe { &*self.subtree.LayoutData() }
             .GetBaselines(self.direction)
             .map_or_else(LayoutUnit::Min, |b| b.GetTrackBaseline(item, self.direction));
@@ -547,9 +548,9 @@ impl ContributionContext<'_> {
     }
     // cpp: layoutng_grid/grid_layout_algorithm.cc:622-629
     fn MinMaxSizesFunc(&self, kind: SizeType) -> MinMaxSizesResult {
-        if unsafe { &*self.item }.IsSubgrid() {
+        if self.item.IsSubgrid() {
             GridNode::new(self.node.GetLayoutBox()).ComputeSubgridMinMaxSizes(
-                &self.subtree.SubgridSizingSubtree(unsafe { &*self.item }),
+                &self.subtree.SubgridSizingSubtree(self.item),
                 &self.space,
             )
         } else {
@@ -568,9 +569,9 @@ impl ContributionContext<'_> {
             &self.space,
             &|kind| self.MinMaxSizesFunc(kind),
         );
-        if unsafe { &*self.item }.is_parallel_with_root_grid && result.depends_on_block_constraints
+        if self.item.is_parallel_with_root_grid && result.depends_on_block_constraints
         {
-            unsafe { &mut *self.item }.is_sizing_dependent_on_block_size = true;
+            self.depends_on_block_size.set(true);
             self.subtree.SetHasBlockSizeDependentGridItem();
         }
         let content = if min {
@@ -578,9 +579,9 @@ impl ContributionContext<'_> {
         } else {
             result.sizes.max_size
         };
-        if unsafe { &*self.item }.IsBaselineAligned(self.direction) {
+        if self.item.IsBaselineAligned(self.direction) {
             self.CalculateBaselineShim(GetSynthesizedLogicalBaseline(
-                unsafe { &*self.item },
+                self.item,
                 content,
                 self.direction,
             ));
@@ -590,15 +591,15 @@ impl ContributionContext<'_> {
     // cpp: layoutng_grid/grid_layout_algorithm.cc:675-710
     fn BlockContributionSize(&self) -> LayoutUnit {
         debug_assert!(!self.parallel);
-        if unsafe { &*self.item }.IsSubgrid() {
+        if self.item.IsSubgrid() {
             return ComputeBlockSizeForSubgrid(
-                &self.subtree.SubgridSizingSubtree(unsafe { &*self.item }),
-                unsafe { &*self.item },
+                &self.subtree.SubgridSizingSubtree(self.item),
+                self.item,
                 &self.space,
             );
         }
         if self.columns {
-            unsafe { &mut *self.item }.is_sizing_dependent_on_block_size = true;
+            self.depends_on_block_size.set(true);
             self.subtree.SetHasBlockSizeDependentGridItem();
         }
         let result = if self.space.AvailableSize().inline_size == kIndefiniteSize {
@@ -607,11 +608,11 @@ impl ContributionContext<'_> {
                 self.direction,
                 Some(self.MinOrMaxContentSize(false)),
             );
-            LayoutGridItemForMeasure(unsafe { &*self.item }, &fallback, self.constraint, false)
+            LayoutGridItemForMeasure(self.item, &fallback, self.constraint, false)
         } else {
-            LayoutGridItemForMeasure(unsafe { &*self.item }, &self.space, self.constraint, false)
+            LayoutGridItemForMeasure(self.item, &self.space, self.constraint, false)
         };
-        let item = unsafe { &*self.item };
+        let item = self.item;
         let fragment =
             LogicalBoxFragment::new(item.BaselineWritingDirection(self.direction), unsafe {
                 &*To::<PhysicalBoxFragment>((&*result).GetPhysicalFragment())
@@ -666,6 +667,7 @@ impl GridLayoutAlgorithm {
             parallel,
             columns,
             shim: Cell::new(LayoutUnit::default()),
+            depends_on_block_size: Cell::new(false),
         };
         let tracks = if columns {
             subgridded.Columns(Some(mode))
@@ -684,18 +686,18 @@ impl GridLayoutAlgorithm {
             kForContentBasedMinimums | kForIntrinsicMaximums => ctx.ContentContribution(true),
             kForMaxContentMinimums | kForMaxContentMaximums => ctx.ContentContribution(false),
             kForIntrinsicMinimums => {
-                let special = !unsafe { &*ctx.item }.IsSpanningAutoMinimumTrack(direction)
-                    || (unsafe { &*ctx.item }.IsSpanningFlexibleTrack(direction)
-                        && unsafe { &*ctx.item }.SpanSize(direction) > 1);
+                let special = !ctx.item.IsSpanningAutoMinimumTrack(direction)
+                    || (ctx.item.IsSpanningFlexibleTrack(direction)
+                        && ctx.item.SpanSize(direction) > 1);
                 let mut clamp = false;
                 let mut value = CalculateIntrinsicMinimumContribution(
                     parallel,
                     special,
-                    &mut || ctx.ContentContribution(true),
-                    &mut || ctx.ContentContribution(false),
-                    &mut || {
-                        assert!(unsafe { &*ctx.item }.IsSubgrid());
-                        let child = subtree.SubgridSizingSubtree(unsafe { &*ctx.item });
+                    &|| ctx.ContentContribution(true),
+                    &|| ctx.ContentContribution(false),
+                    &|| {
+                        assert!(ctx.item.IsSubgrid());
+                        let child = subtree.SubgridSizingSubtree(ctx.item);
                         if unsafe { &*child.LayoutData() }.IsSubgridWithStandaloneAxis(kForColumns)
                         {
                             GridNode::new(ctx.node.GetLayoutBox())
@@ -727,6 +729,7 @@ impl GridLayoutAlgorithm {
             }
             kForFreeSpace => unreachable!("free space is only distributed by maximize/stretch"),
         };
+        item.is_sizing_dependent_on_block_size |= ctx.depends_on_block_size.get();
         contribution += margin;
         contribution.ClampNegativeToZero()
     }
@@ -750,12 +753,7 @@ impl GridLayoutAlgorithm {
             offset,
         );
         let mut baselines = false;
-        let range = items.IncludeSubgriddedItems();
-        let mut it = range.begin();
-        let end = range.end();
-        while it.NotEqual(&end) {
-            let item = unsafe { &mut *it.Get() };
-            it.Advance();
+        for item in items.IncludeSubgriddedItemsMut() {
             if item.IsConsideredForSizing(direction) {
                 baselines |= item.IsBaselineSpecified(direction);
             }
@@ -895,12 +893,7 @@ impl GridLayoutAlgorithm {
             unsafe { &mut *layout }
                 .ResetBaselines(direction, unsafe { &*tracks }.base.GetSetCount());
         }
-        let range = unsafe { &mut *subtree.GetGridItems() }.IncludeSubgriddedItems();
-        let mut it = range.begin();
-        let end = range.end();
-        while it.NotEqual(&end) {
-            let item = unsafe { &mut *it.Get() };
-            it.Advance();
+        for item in unsafe { &mut *subtree.GetGridItems() }.IncludeSubgriddedItemsMut() {
             if !item.IsBaselineSpecified(direction) || !item.IsConsideredForSizing(direction) {
                 continue;
             }
@@ -988,11 +981,8 @@ impl GridLayoutAlgorithm {
                         (*layout).Rows()
                     }
                 };
-                let mut it = unsafe { &mut *items }.begin();
-                let end = unsafe { &mut *items }.end();
-                while it.NotEqual(&end) {
-                    crate::items::GridItemDataComputeSetIndicesProvider(unsafe { &mut *it.Get() }, tracks);
-                    it.Advance();
+                for item in unsafe { &mut *items }.DirectItemsMut() {
+                    item.ComputeSetIndices(tracks);
                 }
             } else {
                 let tracks = unsafe { &mut *(*layout).SizingCollection(d) };
@@ -1297,11 +1287,7 @@ fn BlockSizeDependentGridItems(
 ) -> Vec<BlockSizeDependentGridItem> {
     debug_assert_eq!(tracks.base.Direction(), kForRows);
     let mut dependent = Vec::with_capacity(items.Size() as usize);
-    let mut it = items.begin_const();
-    let end = items.end_const();
-    while it.NotEqual(&end) {
-        let item = unsafe { &*it.Get() };
-        it.Advance();
+    for item in items.DirectItems() {
         if !item.is_sizing_dependent_on_block_size {
             continue;
         }
@@ -1402,8 +1388,8 @@ impl GridLayoutAlgorithm {
         let mut inline = LayoutUnit::default();
         let mut block = LayoutUnit::default();
         let mut area = LogicalSize::new(
-            crate::items::GridItemDataCalculateAvailableSizeProvider(item, item.Columns(Some(mode)), &mut inline),
-            crate::items::GridItemDataCalculateAvailableSizeProvider(item, item.Rows(Some(mode)), &mut block),
+            item.CalculateAvailableSize(item.Columns(Some(mode)), Some(&mut inline)),
+            item.CalculateAvailableSize(item.Rows(Some(mode)), Some(&mut block)),
         );
         if let Some(out) = area_out {
             out.offset = LogicalOffset::new(inline, block);
@@ -1457,10 +1443,10 @@ impl GridLayoutAlgorithm {
         let mode = self.GetConstraintSpace().GetWritingMode();
         if direction == kForColumns {
             area.block_size =
-                crate::items::GridItemDataCalculateAvailableSizeProvider(item, item.Rows(Some(mode)), std::ptr::null_mut());
+                item.CalculateAvailableSize(item.Rows(Some(mode)), None);
         } else {
             area.inline_size =
-                crate::items::GridItemDataCalculateAvailableSizeProvider(item, item.Columns(Some(mode)), std::ptr::null_mut());
+                item.CalculateAvailableSize(item.Columns(Some(mode)), None);
         }
         let mut fixed = if item.IsSubgrid() {
             ShrinkLogicalSize(
@@ -1666,11 +1652,7 @@ impl GridLayoutAlgorithm {
         } else {
             None
         };
-        let mut it = items.begin_const();
-        let end = items.end_const();
-        while it.NotEqual(&end) {
-            let item = unsafe { &*it.Get() };
-            it.Advance();
+        for item in items.DirectItems() {
             let mut child = std::ptr::null();
             if item.IsSubgrid() {
                 debug_assert!(!next.is_null());
@@ -1875,14 +1857,8 @@ impl GridLayoutAlgorithm {
         };
         let mut token_index = 0;
         let data = unsafe { &*subtree.LayoutData() };
-        let mut it = items.begin_const();
-        let end = items.end_const();
-        let mut index = 0;
-        while it.NotEqual(&end) {
-            let item = unsafe { &*it.Get() };
-            it.Advance();
-            let placement = &placements[index];
-            index += 1;
+        debug_assert_eq!(items.DirectItems().len(), placements.len());
+        for (item, placement) in items.DirectItems().zip(placements.iter()) {
             let mut token: *const BlockBreakToken = std::ptr::null();
             if token_index < tokens.len() {
                 let child = To::<BlockBreakToken>(tokens[token_index].Get());
@@ -2058,10 +2034,9 @@ impl GridLayoutAlgorithm {
         delta: LayoutUnit,
         exact: bool,
     ) {
-        let mut it = items.begin_const();
-        for placement in placements {
-            let current_row = it.Current().SetIndices(kForRows).begin;
-            it.Advance();
+        debug_assert_eq!(items.DirectItems().len(), placements.len());
+        for (item, placement) in items.DirectItems().zip(placements) {
+            let current_row = item.SetIndices(kForRows).begin;
             if if exact {
                 current_row == row
             } else {
@@ -2304,7 +2279,7 @@ impl GridLayoutAlgorithm {
             ShrinkLogicalSize(total_size, &border_scrollbar),
         );
         for child in oofs {
-            let item = crate::items::GridItemDataNewProvider(
+            let item = GridItemData::new(
                 BlockNode::new(child.Get()),
                 style,
                 style,
@@ -2341,29 +2316,22 @@ impl GridLayoutAlgorithm {
         ) {
             return;
         }
-        let mut nodes = Vec::with_capacity(items.Size() as usize);
-        let mut reordered: Vec<*const GridItemData> = Vec::with_capacity(items.Size() as usize);
-        let mut it = items.begin_const();
-        let end = items.end_const();
-        while it.NotEqual(&end) {
-            reordered.push(it.Get());
-            it.Advance();
-        }
+        let mut reordered: Vec<_> = items.DirectItems().collect();
+        let mut nodes = Vec::with_capacity(reordered.len());
         if flow == EReadingFlow::kGridRows || flow == EReadingFlow::kGridColumns {
             let (first, second) = if flow == EReadingFlow::kGridColumns {
                 (kForColumns, kForRows)
             } else {
                 (kForRows, kForColumns)
             };
-            reordered.stable_sort_by_key(|p| {
-                let item = unsafe { &**p };
+            reordered.stable_sort_by_key(|item| {
                 (item.SetIndices(first).begin, item.SetIndices(second).begin)
             });
         }
         // `grid_item->node.GetDOMNode()`: the real DOM node of the item's
         // LayoutBox (None for an anonymous item).
-        for pointer in reordered {
-            let box_ = unsafe { &*pointer }.node.GetLayoutBox();
+        for item in reordered {
+            let box_ = item.node.GetLayoutBox();
             if let Some(dom) = unsafe { box_.as_ref() }.and_then(|box_| box_.DOMNodeHandle()) {
                 nodes.push(dom);
             }

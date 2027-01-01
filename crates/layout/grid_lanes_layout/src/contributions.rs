@@ -8,7 +8,7 @@ use grid_tracks::{
         GetSynthesizedLogicalBaseline, LayoutGridItemForMeasure,
     },
     items::{
-        GridItemData, GridItemDataComputeSetIndicesProvider, GridItemDataVirtualItemContributions,
+        GridItemData, GridItemDataVirtualItemContributions,
         GridItems,
     },
     track_sizing::{GridItemContributionType, SizingConstraint},
@@ -171,9 +171,9 @@ impl<'a> Measurement<'a> {
             outer(CalculateIntrinsicMinimumContribution(
                 inline,
                 special,
-                &mut || sizes.min_size,
-                &mut || sizes.max_size,
-                &mut Default::default,
+                &|| sizes.min_size,
+                &|| sizes.max_size,
+                &Default::default,
                 &space,
                 item,
                 clamp,
@@ -229,7 +229,7 @@ pub(super) fn StoreSubgriddedItemBaselines(
             let span = tracks.InitialSubgridSpan(span.SpanSize());
             item.resolved_position.SetSpan(&span, axis);
         }
-        GridItemDataComputeSetIndicesProvider(item, tracks);
+        item.ComputeSetIndices(tracks);
         let space = measure.Space(item, None);
         let fragment = measure.Fragment(item, &space);
         let extra = measure.BaselineMargin(item, &space);

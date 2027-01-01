@@ -3,7 +3,7 @@
 use crate::openings::{Openings, Placement};
 use foundation::LayoutUnit;
 use grid_tracks::{
-    items::{GridItemData, GridItemDataUpdateSpanProvider, GridItems},
+    items::{GridItemData, GridItems},
     tracks::GridLayoutTrackCollection,
 };
 use layout_style::style::grid_area::GridSpan;
@@ -133,7 +133,7 @@ impl RunningPositions {
                 openings.Pack(&mut self.ends, &placement, self.reverse, self.tolerance)
             {
                 // The chosen span already uses translated track indices.
-                GridItemDataUpdateSpanProvider(item, &packed, axis, 0, tracks);
+                item.UpdateSpan(&packed, axis, 0, tracks);
                 return (offset, nested);
             }
             openings.Record(&self.ends, &placement);

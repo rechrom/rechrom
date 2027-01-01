@@ -4,10 +4,7 @@
 use crate::algorithm::Base;
 use foundation::{kIndefiniteSize, LayoutUnit, MakeGarbageCollected};
 use grid_tracks::{
-    items::{
-        GridItemData, GridItemDataCalculateAvailableSizeProvider,
-        GridItemDataComputeSetIndicesProvider,
-    },
+    items::GridItemData,
     lanes::{GridLanesSubgrid, LaneTracks},
     tracks::GridLayoutTrackCollection,
 };
@@ -26,7 +23,7 @@ fn GridArea(
     item: &GridItemData,
     tracks: &GridLayoutTrackCollection,
 ) -> (LogicalSize, LayoutUnit) {
-    let size = GridItemDataCalculateAvailableSizeProvider(item, tracks, std::ptr::null_mut());
+    let size = item.CalculateAvailableSize(tracks, None);
     let mut available = *base.ChildAvailableSize();
     if tracks.Direction() == kForColumns {
         available.inline_size = size;
@@ -42,7 +39,7 @@ pub(super) fn ForPlacement(
     tracks: &LaneTracks,
     slot: LayoutResultCacheSlot,
 ) -> (ConstraintSpace, LayoutUnit) {
-    GridItemDataComputeSetIndicesProvider(item, tracks);
+    item.ComputeSetIndices(tracks);
     let (available, size) = GridArea(base, item, tracks);
     // Lines 1321-1339,3217-3242. Keep the same max-content constraint
     // used in track sizing if the child's inline axis is the indefinite

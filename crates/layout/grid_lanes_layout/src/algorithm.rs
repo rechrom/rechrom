@@ -10,13 +10,11 @@ use crate::{
     positioned::{FinishPlacement, GridLanesLayoutData},
     sizing::{SizeTracks, Tolerance},
 };
-use foundation::{kIndefiniteSize, LayoutUnit, MakeGarbageCollected, To};
+use foundation::{kIndefiniteSize, LayoutUnit, To};
 use grid_tracks::{
     baselines::ComputeBaselineOffset,
     contributions::HasBlockSizeDependentGridItem,
-    items::{
-        AlignmentOffset, GridItemDataNewProvider, GridItems, GridItemsSortByOrderPropertyProvider,
-    },
+    items::{AlignmentOffset, GridItemData, GridItems},
     lanes::LaneTracks,
     track_sizing::{GridTrackSizingAlgorithm, SizingConstraint},
     tracks::{GridLayoutTrackCollection, GridTrackBaselines},
@@ -289,7 +287,7 @@ fn Collect(base: &Base, mut positioned: Option<&mut Vec<BlockNode>>) -> GridItem
                 out.push(node);
             }
         } else {
-            let item = GridItemDataNewProvider(node, style, style, columns, !columns);
+            let item = GridItemData::new(node, style, style, columns, !columns);
             if positioned.is_some()
                 && !items.HasStackingAxisAlignment()
                 && alignment::ItemHasAlignment(item.node.Style(), columns)
@@ -297,12 +295,12 @@ fn Collect(base: &Base, mut positioned: Option<&mut Vec<BlockNode>>) -> GridItem
                 items.SetHasStackingAxisAlignment();
             }
             needs_sort |= item.node.Style().Order() != 0;
-            items.AppendItem(MakeGarbageCollected(item));
+            items.AppendItem(item);
         }
         child = next;
     }
     if needs_sort {
-        GridItemsSortByOrderPropertyProvider(&mut items);
+        items.SortByOrderProperty();
     }
     items
 }

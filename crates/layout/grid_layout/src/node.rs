@@ -107,7 +107,7 @@ impl GridNode {
         oof: Option<&mut HeapVector<Member<LayoutBox>>>,
         nested: Option<&mut bool>,
     ) -> *mut GridItems {
-        self.ConstructGridItemsWithStyles(
+        MakeGarbageCollected(self.ConstructGridItemsWithStyles(
             resolver,
             self.Style(),
             self.Style(),
@@ -117,7 +117,7 @@ impl GridNode {
             parent_auto,
             oof,
             nested,
-        )
+        ))
     }
     // cpp: layoutng_grid/grid_node.cc:57-166
     pub fn ConstructGridItemsWithStyles(
@@ -131,12 +131,11 @@ impl GridNode {
         parent_auto: bool,
         mut oof: Option<&mut HeapVector<Member<LayoutBox>>>,
         mut nested: Option<&mut bool>,
-    ) -> *mut GridItems {
+    ) -> GridItems {
         if let Some(flag) = nested.as_deref_mut() {
             *flag = false;
         }
-        let items_ptr = MakeGarbageCollected(GridItems::default());
-        let items = unsafe { &mut *items_ptr };
+        let mut items = GridItems::default();
         let grid = self.LayoutGrid();
         let mut cached: *const GridPlacementData = std::ptr::null();
         if unsafe { &*grid }.HasCachedPlacementData() {
@@ -159,47 +158,43 @@ impl GridNode {
                 continue;
             }
             debug_assert!(child.IsBlock());
-            let item = MakeGarbageCollected(crate::items::GridItemDataNewProvider(
+            let mut item = GridItemData::new(
                 BlockNode::new(child.GetLayoutBox()),
                 parent,
                 root,
                 consider_columns,
                 consider_rows,
-            ));
+            );
             if parent_auto {
-                unsafe { &mut *item }.is_auto_placed = true;
+                item.is_auto_placed = true;
             }
             sort |= child.Style().Order() != initial_order;
             if let Some(flag) = nested.as_deref_mut() {
-                *flag |= unsafe { &*item }.IsSubgrid();
+                *flag |= item.IsSubgrid();
             }
             items.AppendItem(item);
             child = child.NextSibling();
         }
         if sort {
-            crate::items::GridItemsSortByOrderPropertyProvider(items);
+            items.SortByOrderProperty();
         }
         #[cfg(debug_assertions)]
         if !cached.is_null() {
             let actual =
-                GridPlacement::new(self.Style(), resolver).RunAutoPlacementAlgorithm(items);
+                GridPlacement::new(self.Style(), resolver).RunAutoPlacementAlgorithm(&items);
             debug_assert!(unsafe { &*cached } == &actual);
         }
         if cached.is_null() {
-            let data = GridPlacement::new(self.Style(), resolver).RunAutoPlacementAlgorithm(items);
+            let data = GridPlacement::new(self.Style(), resolver).RunAutoPlacementAlgorithm(&items);
             unsafe { &mut *grid }.SetCachedPlacementData(data);
             cached = unsafe { &*grid }.CachedPlacementData();
         }
         let positions = &unsafe { &*cached }.grid_item_positions;
-        let mut it = items.begin();
-        let end = items.end();
-        let mut index = 0;
-        while it.NotEqual(&end) {
-            unsafe { &mut *it.Get() }.resolved_position = positions[index].clone();
-            index += 1;
-            it.Advance();
+        debug_assert_eq!(items.DirectItems().len(), positions.len());
+        for (item, position) in items.DirectItemsMut().zip(positions) {
+            item.resolved_position = *position;
         }
-        items_ptr
+        items
     }
     // cpp: layoutng_grid/grid_node.cc:168-200
     pub fn AdjustSubgriddedItemSpan(&self, subgrid: &GridItemData, item: &mut GridItemData) {
@@ -215,8 +210,8 @@ impl GridNode {
         item: &mut GridItemData,
         layout: &mut GridLayoutData,
     ) {
-        crate::items::GridItemDataComputeSetIndicesProvider(item, unsafe { &*layout.Columns() });
-        crate::items::GridItemDataComputeSetIndicesProvider(item, unsafe { &*layout.Rows() });
+        item.ComputeSetIndices(unsafe { &*layout.Columns() });
+        item.ComputeSetIndices(unsafe { &*layout.Rows() });
     }
     // cpp: layoutng_grid/grid_node.cc:208-228
     pub fn ComputeSubgridMinMaxSizes(

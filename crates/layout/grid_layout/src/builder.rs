@@ -11,7 +11,7 @@ use crate::{
     track_sizing::SizingConstraint,
 };
 use foundation::{HeapVector, MakeGarbageCollected, Member};
-use crate::items::{GridItemData, GridItems};
+use crate::items::GridItems;
 use layout_base::internal::{
     layout_algorithm::LayoutAlgorithmParams,
     layout_box::LayoutBox,
@@ -26,9 +26,8 @@ pub fn AppendSubgriddedItems(node: &GridNode, items: &mut GridItems) {
     let root = node.Style();
     let mut i = 0;
     while i < items.Size() {
-        let current = items.At(i) as *mut GridItemData;
+        let item = items.AtConst(i);
         i += 1;
-        let item = unsafe { &*current };
         if !item.must_consider_grid_items_for_column_sizing
             && !item.must_consider_grid_items_for_row_sizing
         {
@@ -37,7 +36,7 @@ pub fn AppendSubgriddedItems(node: &GridNode, items: &mut GridItems) {
         debug_assert!(item.node.IsGrid());
         let mut invalidate = false;
         let grid = GridNode::new(item.node.GetLayoutBox());
-        let sub = grid.ConstructGridItemsWithStyles(
+        let mut child = grid.ConstructGridItemsWithStyles(
             grid.CachedLineResolver(),
             root,
             grid.Style(),
@@ -52,12 +51,7 @@ pub fn AppendSubgriddedItems(node: &GridNode, items: &mut GridItems) {
             !invalidate,
             "cached line resolver must produce the same placement"
         );
-        let child = unsafe { &mut *sub };
-        let mut it = child.begin();
-        let end = child.end();
-        while it.NotEqual(&end) {
-            let subitem = unsafe { &mut *it.Get() };
-            it.Advance();
+        for subitem in child.DirectItemsMut() {
             subitem.is_subgridded_to_parent_grid = true;
             if !item.is_parallel_with_root_grid {
                 std::mem::swap(
@@ -67,7 +61,7 @@ pub fn AppendSubgriddedItems(node: &GridNode, items: &mut GridItems) {
             }
             node.AdjustSubgriddedItemSpan(item, subitem);
         }
-        crate::items::GridItemsAppendProvider(items, sub);
+        items.AppendSubgriddedItems(child);
     }
 }
 
@@ -130,12 +124,7 @@ fn BuildGridSizingSubtree(
             unsafe { &mut *(*layout).SizingCollection(direction) }.CacheDefiniteSetsGeometry();
         }
     }
-    let mut it = unsafe { &mut *items }.begin();
-    let end = unsafe { &mut *items }.end();
-    // The source mutating range and const end cover the same direct-item bound.
-    while it.NotEqual(&end) {
-        let item = unsafe { &mut *it.Get() };
-        it.Advance();
+    for item in unsafe { &mut *items }.DirectItemsMut() {
         if !item.IsSubgrid() {
             continue;
         }
@@ -216,11 +205,7 @@ pub fn ForEachSubgrid(
     }
     let layout = subtree.LayoutData();
     let items = unsafe { &*subtree.GetGridItems() };
-    let mut it = items.begin_const();
-    let end = items.end_const();
-    while it.NotEqual(&end) {
-        let item = unsafe { &*it.Get() };
-        it.Advance();
+    for item in items.DirectItems() {
         if !item.IsSubgrid() {
             continue;
         }

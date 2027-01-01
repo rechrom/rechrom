@@ -349,7 +349,8 @@ positioned descendants. Simplified layout retains the same heap edge.
 | Operation | Owner and data flow |
 |---|---|
 | Choose the family | `layout/src/lib.rs` registers the host's Arc for the two factories and the algorithm. Both default slots for Grid Lanes stay empty. |
-| Resolve lines and size tracks | `grid_tracks/src/{lines,names,track_style,track_sizing,tracks,track_data}.rs` supplies shared line and sizing operations. `items.rs`, `item_data.rs` and `baselines.rs` provide item geometry and row baselines. |
+| Resolve lines and size tracks | `grid_tracks/src/{lines,names,ranges,sets,track_style,track_sizing,tracks}.rs` supplies shared line and sizing operations. |
+| Collect and align items | `grid_tracks/src/{item,items,alignment,baselines}.rs` owns per-item geometry, stable order, alignment and track baselines. |
 | Place a two-dimensional grid | `grid_layout/src/{algorithm,placement,positioned,builder,tree}.rs` retains the ordinary grid's placement, sizing tree and recursive calls. |
 | Size a single track axis | `grid_lanes_layout/src/sizing.rs` resolves the explicit grid, implicit start offset and candidate spans. Definite tracks need only the range boundaries of the virtual items. |
 | Measure grouped children | `grid_lanes_layout/src/groups.rs` owns groups and virtual items during track sizing. `grid_lanes_layout/src/contributions.rs` measures the original items and shares one set of contributions across all candidate positions of the group. |
@@ -510,6 +511,46 @@ lines, spans, margins, dense packing, stacking-axis alignment,
 track baseline alignment, reversed directions, gap decorations and
 block fragmentation. An unresolved intrinsic track outside an automatic
 repeat still reports `UnsupportedLayout`.
+
+#### Direct items and projected descendants
+
+Blink's `core/layout/grid/grid_node.cc:72-136` separates positioned children
+and stably sorts the direct items by CSS order before resolving placement.
+Each direct item receives one entry from the placement cache. In
+`grid_item.h:487-533` and `grid_item.cc:465-478` the collection keeps that
+prefix intact when it appends projected descendants.
+
+The shared [collection](../../../crates/layout/grid_tracks/src/items.rs)
+allocates each item on the layout heap. The Grid tree builder projects a
+fresh child collection into the parent's axes and transfers its traced
+members to the end of the parent collection. A scan by index visits newly
+appended subgrids too. Each later pass borrows the range it needs.
+
+| Pass in `grid_layout_algorithm.cc` | Borrowed range | Reason |
+|---|---|---|
+| Track coverage and baseline collection (823, 964) | Direct items and projections | Descendants contribute to an inherited axis. |
+| Placement, fragmentation and row adjustment (1772, 2033, 2263) | Direct items | Keep positions and break tokens paired with the originating boxes. |
+| Reading flow (2628–2684) | Direct items | Sort a separate list of references without changing placement order. |
+
+Intrinsic measurement borrows one item across the minimum, maximum and
+subgrid callbacks. The measurement records whether the block constraint
+affected the result. The caller merges this flag into the item after the
+callbacks return, preserving any dependency found on an earlier pass.
+
+The ordering comparison used 4, 20, 21 and 33 direct items in each
+engine, covering both paths of the shared stable sort. It changed CSS
+order, moved a DOM sibling, hid and restored an item, then reset the
+original order. Four additional cases changed order and width inside one
+or two levels of subgrid. All twelve returned to their initial rectangles
+and pixels.
+
+Reading flow also has a non-visual result. On three ordinary Grid pages
+(plain, nested subgrid and RTL), a Page probe read `ReadingFlowNodes()`
+under a document lease, released the lease and dispatched Tab key pairs.
+All 21 focus sequences matched Chromium 156. Each visit started just
+before the grid, traversed five items and reached the following element.
+The 18 custom lists agreed with the visited items. The three `normal`
+states cleared the list and restored DOM order.
 
 #### Grid children inheriting a Grid Lanes axis
 
@@ -700,6 +741,7 @@ values supplied by the host.
 | Grid Lanes as a child of Grid and controls | 40 | 216 / 216 | 54 / 54 |
 | Ordinary Grid | 32 | 408 / 408 | 65 / 65 |
 | Ordinary Grid with changing widths and overlapping track spans | 12 | 432 / 432 | 72 / 72 |
+| Grid and Grid Lanes with order changes and subgrid projections | 12 | 2,836 / 2,836 | 84 / 84 |
 | Flex including reversed lines and reversed items | 8 | 84 / 84 | 8 / 8 |
 
 The 41 column and 18 row cases also read `getClientRects()` for
@@ -841,6 +883,19 @@ registries each created and released the engine twice.
 | Block, Inline, painting and Grid Lanes | 15,315,656 | 15,307,864 | −7,792 |
 | Default | 17,676,232 | 17,668,600 | −7,632 |
 | Default and Grid Lanes | 17,990,072 | 17,982,728 | −7,344 |
+
+After moving item operations into the shared types, the same clients
+still had 13 Layout methods each. The following comparison also includes
+the intervening DOM change for `display: contents` pseudo-elements. It
+measures the two builds as a whole.
+
+| Linux client, stripped bytes | `d0c700010` | Shared item methods | Change |
+|---|---:|---:|---:|
+| External registry | 9,955,896 | 9,956,392 | +496 |
+| Block, Inline and painting | 14,707,960 | 14,708,456 | +496 |
+| Block, Inline, painting and Grid Lanes | 15,307,864 | 15,306,440 | −1,424 |
+| Default | 17,668,600 | 17,672,040 | +3,440 |
+| Default and Grid Lanes | 17,982,728 | 17,986,392 | +3,664 |
 
 ### Text drawings and partial raster
 

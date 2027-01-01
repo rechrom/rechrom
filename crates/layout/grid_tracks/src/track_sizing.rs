@@ -62,18 +62,13 @@ impl GridTrackSizingAlgorithm {
     }
     // cpp: layoutng_grid/grid_track_sizing_algorithm.cc:27-133
     pub fn CacheGridItemsProperties(tracks: &GridLayoutTrackCollection, items: &mut GridItems) {
-        let mut multiple: Vec<*mut GridItemData> = Vec::new();
+        let mut multiple = Vec::new();
         let direction = tracks.Direction();
-        let range = items.IncludeSubgriddedItems();
-        let mut it = range.begin();
-        let end = range.end();
-        while it.NotEqual(&end) {
-            let item = unsafe { &mut *it.Get() };
-            it.Advance();
+        for item in items.IncludeSubgriddedItemsMut() {
             if !item.MustCachePlacementIndices(direction) {
                 continue;
             }
-            crate::items::GridItemDataComputeSetIndicesProvider(item, tracks);
+            item.ComputeSetIndices(tracks);
             let indices = *item.RangeIndices(direction);
             let properties = if direction == kForColumns {
                 &mut item.column_span_properties
@@ -90,7 +85,7 @@ impl GridTrackSizingAlgorithm {
         if multiple.is_empty() {
             return;
         }
-        multiple.stable_sort_by_key(|p| unsafe { &**p }.StartLine(direction));
+        multiple.stable_sort_by_key(|item| item.StartLine(direction));
         for property in [
             PropertyId::kHasFlexibleTrack,
             PropertyId::kHasIntrinsicTrack,
@@ -100,8 +95,7 @@ impl GridTrackSizingAlgorithm {
         ] {
             let mut index = 0;
             let count = tracks.RangeCount();
-            for pointer in &multiple {
-                let item = unsafe { &mut **pointer };
+            for item in &mut multiple {
                 while index < count
                     && (tracks.RangeEndLine(index) <= item.StartLine(direction)
                         || !tracks.RangeProperties(index).HasProperty(property))
@@ -123,12 +117,7 @@ impl GridTrackSizingAlgorithm {
         items: &mut GridItems,
         direction: GridTrackSizingDirection,
     ) {
-        let range = items.IncludeSubgriddedItems();
-        let mut it = range.begin();
-        let end = range.end();
-        while it.NotEqual(&end) {
-            let item = unsafe { &mut *it.Get() };
-            it.Advance();
+        for item in items.IncludeSubgriddedItemsMut() {
             if !item.IsSubgrid() {
                 continue;
             }
@@ -631,7 +620,7 @@ impl GridTrackSizingAlgorithm {
     fn IncreaseTrackSizesToAccommodateGridItems(
         &self,
         contribution: &mut ContributionSizeFunctionRef<'_>,
-        group: &[*mut GridItemData],
+        group: &mut [&mut GridItemData],
         kind: GridItemContributionType,
         spanning_flex: bool,
         tracks: &mut GridSizingTrackCollection,
@@ -642,8 +631,7 @@ impl GridTrackSizingAlgorithm {
         let mut sets = Vec::new();
         let mut beyond = Vec::new();
         let direction = tracks.base.Direction();
-        for pointer in group {
-            let item = unsafe { &mut **pointer };
+        for item in group {
             debug_assert!(item.IsSpanningIntrinsicTrack(direction));
             sets.clear();
             beyond.clear();
@@ -719,20 +707,13 @@ impl GridTrackSizingAlgorithm {
         items: &mut GridItems,
     ) {
         let direction = tracks.base.Direction();
-        let mut reordered: Vec<*mut GridItemData> = Vec::with_capacity(items.Size() as usize);
-        let range = items.IncludeSubgriddedItems();
-        let mut it = range.begin();
-        let end = range.end();
-        while it.NotEqual(&end) {
-            let item = unsafe { &mut *it.Get() };
-            it.Advance();
+        let mut reordered: Vec<&mut GridItemData> = Vec::with_capacity(items.Size() as usize);
+        for item in items.IncludeSubgriddedItemsMut() {
             if item.IsSpanningIntrinsicTrack(direction) && item.IsConsideredForSizing(direction) {
                 reordered.push(item);
             }
         }
         reordered.stable_sort_by(|a, b| {
-            let a = unsafe { &**a };
-            let b = unsafe { &**b };
             let af = a.IsSpanningFlexibleTrack(direction);
             let bf = b.IsSpanningFlexibleTrack(direction);
             if af || bf {
@@ -742,17 +723,15 @@ impl GridTrackSizingAlgorithm {
             }
         });
         let mut begin = 0;
-        while begin < reordered.len()
-            && !unsafe { &*reordered[begin] }.IsSpanningFlexibleTrack(direction)
-        {
-            let span = unsafe { &*reordered[begin] }.SpanSize(direction);
+        while begin < reordered.len() && !reordered[begin].IsSpanningFlexibleTrack(direction) {
+            let span = reordered[begin].SpanSize(direction);
             let mut end = begin;
             loop {
-                debug_assert!(!unsafe { &*reordered[end] }.IsSpanningFlexibleTrack(direction));
+                debug_assert!(!reordered[end].IsSpanningFlexibleTrack(direction));
                 end += 1;
                 if end == reordered.len()
-                    || unsafe { &*reordered[end] }.IsSpanningFlexibleTrack(direction)
-                    || unsafe { &*reordered[end] }.SpanSize(direction) != span
+                    || reordered[end].IsSpanningFlexibleTrack(direction)
+                    || reordered[end].SpanSize(direction) != span
                 {
                     break;
                 }
@@ -766,7 +745,7 @@ impl GridTrackSizingAlgorithm {
             ] {
                 self.IncreaseTrackSizesToAccommodateGridItems(
                     contribution,
-                    &reordered[begin..end],
+                    &mut reordered[begin..end],
                     kind,
                     false,
                     tracks,
@@ -776,7 +755,7 @@ impl GridTrackSizingAlgorithm {
         }
         debug_assert!(reordered[begin..]
             .iter()
-            .all(|p| unsafe { &**p }.IsSpanningFlexibleTrack(direction)));
+            .all(|item| item.IsSpanningFlexibleTrack(direction)));
         if begin != reordered.len() {
             for kind in [
                 kForIntrinsicMinimums,
@@ -785,7 +764,7 @@ impl GridTrackSizingAlgorithm {
             ] {
                 self.IncreaseTrackSizesToAccommodateGridItems(
                     contribution,
-                    &reordered[begin..],
+                    &mut reordered[begin..],
                     kind,
                     true,
                     tracks,
@@ -889,12 +868,7 @@ impl GridTrackSizingAlgorithm {
                 &mut flexible,
             );
         } else {
-            let range = items.IncludeSubgriddedItems();
-            let mut it = range.begin();
-            let end = range.end();
-            while it.NotEqual(&end) {
-                let item = unsafe { &mut *it.Get() };
-                it.Advance();
+            for item in items.IncludeSubgriddedItemsMut() {
                 if !item.IsSpanningFlexibleTrack(direction)
                     || !item.IsConsideredForSizing(direction)
                 {

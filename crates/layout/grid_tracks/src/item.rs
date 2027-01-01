@@ -1,29 +1,22 @@
-#![allow(non_snake_case)]
-
+//! Placement and sizing state for one real or virtual grid item.
+use crate::alignment::{AxisEdge, AxisEdgeFromItemPosition};
+use crate::tracks::{GridLayoutTrackCollection, PropertyId, TrackSpanProperties};
 use font_engine::description::FontBaseline;
 use foundation::{
-    HeapVector, LayoutUnit, MakeGarbageCollected, Member, TextDirection, Visitor,
-    WritingDirectionMode, WritingMode,
+    IsParallelWritingMode, LayoutUnit, LogicalToLogical, MakeGarbageCollected, Member,
+    TextDirection, Visitor, WritingDirectionMode, WritingMode,
 };
-use layout_style::style::grid_area::{GridArea, GridSpan};
-use layout_style::style::grid_enums::GridTrackSizingDirection::{self, kForColumns, kForRows};
-
-use layout_base::internal::baseline_utils::BaselineGroup;
-use layout_base::internal::block_node::BlockNode;
-use layout_base::internal::constraint_space::AutoSizeBehavior;
-use crate::tracks::{PropertyId, TrackSpanProperties};
-use layout_base::internal::min_max_sizes::MinMaxSizes;
-
-// cpp: layoutng/internal/grid_item.h:20-20
-#[repr(i32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AxisEdge {
-    kStart,
-    kCenter,
-    kEnd,
-    kFirstBaseline,
-    kLastBaseline,
-}
+use layout_base::internal::{
+    baseline_utils::{BaselineGroup, DetermineBaselineGroupDefault, DetermineBaselineWritingMode},
+    block_node::BlockNode,
+    constraint_space::AutoSizeBehavior,
+    min_max_sizes::MinMaxSizes,
+};
+use layout_style::style::{
+    computed_style::ComputedStyle,
+    grid_area::{GridArea, GridSpan},
+    grid_enums::GridTrackSizingDirection::{self, kForColumns, kForRows},
+};
 
 // Blink's wtf_size_t is an unsigned 32-bit index in this standalone input.
 // cpp: layoutng/internal/grid_item.h:22-25
@@ -87,6 +80,7 @@ impl GridItemDataVirtualItemContributions {
 }
 
 // cpp: layoutng/internal/grid_item.h:32-42,271-319,417-418
+#[derive(Clone)]
 pub struct GridItemData {
     pub node: BlockNode,
     pub resolved_position: GridArea,
@@ -168,53 +162,211 @@ impl Default for GridItemData {
     }
 }
 
-impl Clone for GridItemData {
-    // cpp: layoutng/internal/grid_item.h:34-35
-    fn clone(&self) -> Self {
-        Self {
-            node: self.node.clone(),
-            resolved_position: self.resolved_position,
-            has_subgridded_columns: self.has_subgridded_columns,
-            has_subgridded_rows: self.has_subgridded_rows,
-            is_auto_placed: self.is_auto_placed,
-            is_considered_for_column_sizing: self.is_considered_for_column_sizing,
-            is_considered_for_row_sizing: self.is_considered_for_row_sizing,
-            is_opposite_direction_in_root_grid_columns: self
-                .is_opposite_direction_in_root_grid_columns,
-            is_opposite_direction_in_root_grid_rows: self.is_opposite_direction_in_root_grid_rows,
-            is_overflow_safe_for_columns: self.is_overflow_safe_for_columns,
-            is_overflow_safe_for_rows: self.is_overflow_safe_for_rows,
-            is_parallel_with_root_grid: self.is_parallel_with_root_grid,
-            is_sizing_dependent_on_block_size: self.is_sizing_dependent_on_block_size,
-            is_subgridded_to_parent_grid: self.is_subgridded_to_parent_grid,
-            must_consider_grid_items_for_column_sizing: self
-                .must_consider_grid_items_for_column_sizing,
-            must_consider_grid_items_for_row_sizing: self.must_consider_grid_items_for_row_sizing,
-            parent_grid_font_baseline: self.parent_grid_font_baseline,
-            column_alignment: self.column_alignment,
-            row_alignment: self.row_alignment,
-            column_fallback_alignment: self.column_fallback_alignment,
-            row_fallback_alignment: self.row_fallback_alignment,
-            column_auto_behavior: self.column_auto_behavior,
-            row_auto_behavior: self.row_auto_behavior,
-            column_baseline_group: self.column_baseline_group,
-            row_baseline_group: self.row_baseline_group,
-            column_baseline_writing_mode: self.column_baseline_writing_mode,
-            row_baseline_writing_mode: self.row_baseline_writing_mode,
-            column_span_properties: self.column_span_properties,
-            row_span_properties: self.row_span_properties,
-            column_set_indices: self.column_set_indices,
-            row_set_indices: self.row_set_indices,
-            column_range_indices: self.column_range_indices,
-            row_range_indices: self.row_range_indices,
-            contribution_sizes: Member::from_ptr(self.contribution_sizes.Get()),
+impl GridItemData {
+    // cpp: layoutng_grid/grid_item.cc:159-271
+    pub fn new(
+        node: BlockNode,
+        parent: &ComputedStyle,
+        root: &ComputedStyle,
+        consider_columns: bool,
+        consider_rows: bool,
+    ) -> Self {
+        let mut item = Self {
+            node,
+            is_considered_for_column_sizing: false,
+            is_considered_for_row_sizing: false,
+            parent_grid_font_baseline: parent.GetFontBaseline(),
+            ..Self::default()
+        };
+        let style = item.node.Style();
+        let root_direction = root.GetWritingDirection();
+        let mode = style.GetWritingMode();
+        item.is_parallel_with_root_grid =
+            IsParallelWritingMode(root_direction.GetWritingMode(), mode);
+        item.column_baseline_writing_mode =
+            DetermineBaselineWritingMode(root_direction, mode, false);
+        item.row_baseline_writing_mode = DetermineBaselineWritingMode(root_direction, mode, true);
+        if item.node.IsGrid()
+            && !item.node.ShouldApplyLayoutContainment()
+            && !item.node.ShouldApplyPaintContainment()
+            && !style.IsContainerForSizeContainerQueries()
+        {
+            item.has_subgridded_columns = if item.is_parallel_with_root_grid {
+                style.GridTemplateColumns().IsSubgriddedAxis()
+            } else {
+                style.GridTemplateRows().IsSubgriddedAxis()
+            };
+            item.has_subgridded_rows = if item.is_parallel_with_root_grid {
+                style.GridTemplateRows().IsSubgriddedAxis()
+            } else {
+                style.GridTemplateColumns().IsSubgriddedAxis()
+            };
+            if parent.IsDisplayGridLanes() {
+                if parent.GridLanesTrackSizingDirection() == kForColumns {
+                    item.has_subgridded_rows = false;
+                } else {
+                    item.has_subgridded_columns = false;
+                }
+            }
+        }
+        let out_of_flow = item.node.IsOutOfFlowPositioned();
+        let replaced = item.node.IsReplaced();
+        let mut safe = false;
+        item.column_alignment = AxisEdgeFromItemPosition(
+            kForColumns,
+            item.has_subgridded_columns,
+            replaced,
+            out_of_flow,
+            style,
+            parent,
+            root,
+            &mut item.column_auto_behavior,
+            &mut safe,
+        );
+        item.is_overflow_safe_for_columns = safe;
+        item.column_baseline_group = DetermineBaselineGroupDefault(
+            root_direction,
+            item.column_baseline_writing_mode,
+            false,
+            item.column_alignment == AxisEdge::kLastBaseline,
+        );
+        item.row_alignment = AxisEdgeFromItemPosition(
+            kForRows,
+            item.has_subgridded_rows,
+            replaced,
+            out_of_flow,
+            style,
+            parent,
+            root,
+            &mut item.row_auto_behavior,
+            &mut safe,
+        );
+        item.is_overflow_safe_for_rows = safe;
+        item.row_baseline_group = DetermineBaselineGroupDefault(
+            root_direction,
+            item.row_baseline_writing_mode,
+            true,
+            item.row_alignment == AxisEdge::kLastBaseline,
+        );
+        let converter = LogicalToLogical::new(
+            style.GetWritingDirection(),
+            root_direction,
+            false,
+            true,
+            false,
+            true,
+        );
+        item.is_opposite_direction_in_root_grid_columns = converter.InlineStart();
+        item.is_opposite_direction_in_root_grid_rows = converter.BlockStart();
+        if consider_columns {
+            item.must_consider_grid_items_for_column_sizing = item.has_subgridded_columns;
+            item.is_considered_for_column_sizing = !item.has_subgridded_columns;
+        }
+        if consider_rows {
+            item.must_consider_grid_items_for_row_sizing = item.has_subgridded_rows;
+            item.is_considered_for_row_sizing = !item.has_subgridded_rows;
+        }
+        item
+    }
+
+    // cpp: layoutng_grid/grid_item.cc:273-328
+    pub fn SetAlignmentFallback(&mut self, direction: GridTrackSizingDirection, synthesized: bool) {
+        if !self.IsBaselineSpecified(direction) {
+            return;
+        }
+        let can_participate = if synthesized
+            && (self.IsSpanningIntrinsicTrack(direction) || self.IsSpanningFlexibleTrack(direction))
+        {
+            let style = self.node.Style();
+            let parallel = self.is_parallel_with_root_grid == (direction == kForRows);
+            if parallel {
+                !style.LogicalHeight().HasPercentOrStretch()
+                    && !style.LogicalMinHeight().HasPercentOrStretch()
+                    && !style.LogicalMaxHeight().HasPercentOrStretch()
+            } else {
+                !style.LogicalWidth().HasPercentOrStretch()
+                    && !style.LogicalMinWidth().HasPercentOrStretch()
+                    && !style.LogicalMaxWidth().HasPercentOrStretch()
+            }
+        } else {
+            true
+        };
+        let fallback = if can_participate {
+            None
+        } else {
+            Some(if self.BaselineGroup(direction) == BaselineGroup::kMajor {
+                AxisEdge::kStart
+            } else {
+                AxisEdge::kEnd
+            })
+        };
+        if direction == kForColumns {
+            self.column_fallback_alignment = fallback;
+        } else {
+            self.row_fallback_alignment = fallback;
         }
     }
-}
-
-impl GridItemData {
-    // Shared operations from grid_item.h:37-107 live in grid_tracks::items.
-    // Grid's out-of-flow placement stays in grid_layout::positioned.
+    // cpp: layoutng_grid/grid_item.cc:330-339
+    pub fn UpdateSpan(
+        &mut self,
+        span: &GridSpan,
+        direction: GridTrackSizingDirection,
+        start_offset: u32,
+        tracks: &GridLayoutTrackCollection,
+    ) {
+        self.resolved_position.SetSpan(span, direction);
+        self.MaybeTranslateSpan(start_offset, direction);
+        self.ResetPlacementIndices();
+        self.ComputeSetIndices(tracks);
+    }
+    // cpp: layoutng_grid/grid_item.cc:341-381
+    pub fn ComputeSetIndices(&mut self, tracks: &GridLayoutTrackCollection) {
+        debug_assert!(!self.IsOutOfFlow());
+        let direction = tracks.Direction();
+        debug_assert!(self.MustCachePlacementIndices(direction));
+        let start = self.StartLine(direction);
+        let end = self.EndLine(direction);
+        let range = self.RangeIndices(direction);
+        if cfg!(debug_assertions) && range.begin != u32::MAX {
+            debug_assert_eq!(tracks.RangeIndexFromGridLine(start), range.begin);
+            debug_assert_eq!(tracks.RangeIndexFromGridLine(end - 1), range.end);
+        }
+        if range.begin == u32::MAX {
+            debug_assert_eq!(range.end, u32::MAX);
+            range.begin = tracks.RangeIndexFromGridLine(start);
+            range.end = tracks.RangeIndexFromGridLine(end - 1);
+        }
+        debug_assert!(range.end < tracks.RangeCount());
+        debug_assert!(range.begin <= range.end);
+        let begin = tracks.RangeBeginSetIndex(range.begin);
+        let end = tracks.RangeBeginSetIndex(range.end) + tracks.RangeSetCount(range.end);
+        let set = if direction == kForColumns {
+            &mut self.column_set_indices
+        } else {
+            &mut self.row_set_indices
+        };
+        set.begin = begin;
+        set.end = end;
+    }
+    // cpp: layoutng_grid/grid_item.cc:454-469
+    pub fn CalculateAvailableSize(
+        &self,
+        tracks: &GridLayoutTrackCollection,
+        start_offset: Option<&mut LayoutUnit>,
+    ) -> LayoutUnit {
+        debug_assert!(!self.is_subgridded_to_parent_grid);
+        debug_assert!(!self.IsOutOfFlow());
+        let indices = self.SetIndices(tracks.Direction());
+        if let Some(offset) = start_offset {
+            *offset = tracks.GetSetOffset(indices.begin);
+        }
+        let available = tracks.CalculateSetSpanSizeRange(indices.begin, indices.end);
+        if available.MightBeSaturated() {
+            LayoutUnit::default()
+        } else {
+            available
+        }
+    }
 
     // cpp: layoutng/internal/grid_item.h:58-87
     pub fn Alignment(&self, direction: GridTrackSizingDirection) -> AxisEdge {
@@ -442,196 +594,6 @@ impl GridItemData {
     }
 }
 
-// The C++ HeapVector's inline capacity is an allocation detail.
-// cpp: layoutng/internal/grid_item.h:420-422
-pub type GridItemDataVector = HeapVector<Member<GridItemData>>;
-
-// cpp: layoutng/internal/grid_item.h:424-469
-#[derive(Clone, Copy)]
-pub struct GridItemIterator<const IS_CONST: bool> {
-    current_index_: u32,
-    item_data_: *mut GridItemDataVector,
-}
-
-impl<const IS_CONST: bool> GridItemIterator<IS_CONST> {
-    pub fn new(item_data: *mut GridItemDataVector, current_index: u32) -> Self {
-        debug_assert!(!item_data.is_null());
-        debug_assert!(current_index as usize <= unsafe { &*item_data }.len());
-        Self {
-            current_index_: current_index,
-            item_data_: item_data,
-        }
-    }
-
-    pub fn NotEqual(&self, other: &Self) -> bool {
-        self.current_index_ != other.current_index_ || self.item_data_ != other.item_data_
-    }
-
-    pub fn Advance(&mut self) -> &mut Self {
-        self.current_index_ += 1;
-        self
-    }
-
-    pub fn AdvancePostfix(&mut self) -> Self {
-        let previous = *self;
-        self.Advance();
-        previous
-    }
-
-    pub fn Get(&self) -> *mut GridItemData {
-        let data = unsafe { &*self.item_data_ };
-        debug_assert!((self.current_index_ as usize) < data.len());
-        data[self.current_index_ as usize].Get()
-    }
-
-    // cpp: layoutng/internal/grid_item.h:464-464
-    pub fn Current(&self) -> &GridItemData {
-        unsafe { &*self.Get() }
-    }
-}
-
-impl GridItemIterator<false> {
-    pub fn CurrentMut(&mut self) -> &mut GridItemData {
-        unsafe { &mut *self.Get() }
-    }
-}
-
-// cpp: layoutng/internal/grid_item.h:471-485
-pub struct GridItemRange<const IS_CONST: bool> {
-    begin_: GridItemIterator<IS_CONST>,
-    end_: GridItemIterator<IS_CONST>,
-}
-
-impl<const IS_CONST: bool> GridItemRange<IS_CONST> {
-    pub fn new(begin: GridItemIterator<IS_CONST>, end: GridItemIterator<IS_CONST>) -> Self {
-        Self {
-            begin_: begin,
-            end_: end,
-        }
-    }
-    pub fn begin(&self) -> GridItemIterator<IS_CONST> {
-        self.begin_
-    }
-    pub fn end(&self) -> GridItemIterator<IS_CONST> {
-        self.end_
-    }
-}
-
-// cpp: layoutng/internal/grid_item.h:420-422,487-492,563-575
-#[derive(Default)]
-pub struct GridItems {
-    first_subgridded_item_index_: u32,
-    has_stacking_axis_alignment_: bool,
-    item_data_: GridItemDataVector,
-}
-
-impl GridItems {
-    // Non-inline implementation access for the owning layoutng_grid package.
-    pub fn GridPackageItemsMut(&mut self) -> &mut GridItemDataVector {
-        &mut self.item_data_
-    }
-    // cpp: layoutng/internal/grid_item.h:494-518
-    pub fn begin(&mut self) -> GridItemIterator<false> {
-        GridItemIterator::new(&mut self.item_data_, 0)
-    }
-    pub fn end(&mut self) -> GridItemIterator<false> {
-        GridItemIterator::new(&mut self.item_data_, self.first_subgridded_item_index_)
-    }
-    pub fn IncludeSubgriddedItems(&mut self) -> GridItemRange<false> {
-        let end = GridItemIterator::new(&mut self.item_data_, self.item_data_.len() as u32);
-        GridItemRange::new(self.begin(), end)
-    }
-    pub fn ItemsSubgriddedToParent(&mut self) -> GridItemRange<false> {
-        GridItemRange::new(
-            GridItemIterator::new(&mut self.item_data_, self.first_subgridded_item_index_),
-            GridItemIterator::new(&mut self.item_data_, self.item_data_.len() as u32),
-        )
-    }
-    pub fn begin_const(&self) -> GridItemIterator<true> {
-        GridItemIterator::new(&self.item_data_ as *const _ as *mut _, 0)
-    }
-    pub fn end_const(&self) -> GridItemIterator<true> {
-        GridItemIterator::new(
-            &self.item_data_ as *const _ as *mut _,
-            self.first_subgridded_item_index_,
-        )
-    }
-    pub fn IncludeSubgriddedItemsConst(&self) -> GridItemRange<true> {
-        GridItemRange::new(
-            self.begin_const(),
-            GridItemIterator::new(
-                &self.item_data_ as *const _ as *mut _,
-                self.item_data_.len() as u32,
-            ),
-        )
-    }
-    pub fn ItemsSubgriddedToParentConst(&self) -> GridItemRange<true> {
-        GridItemRange::new(
-            self.end_const(),
-            GridItemIterator::new(
-                &self.item_data_ as *const _ as *mut _,
-                self.item_data_.len() as u32,
-            ),
-        )
-    }
-
-    // cpp: layoutng/internal/grid_item.h:520-524
-    pub fn IsEmpty(&self) -> bool {
-        self.item_data_.is_empty()
-    }
-    pub fn Size(&self) -> u32 {
-        self.item_data_.len() as u32
-    }
-    // Append and SortByOrderProperty (grid_item.cc:471-480) are grid
-    // algorithms: the `GridItems*Provider` functions of `grid_tracks::items`.
-
-    // cpp: layoutng/internal/grid_item.h:526-535
-    pub fn AppendItem(&mut self, new_item_data: *mut GridItemData) {
-        assert!(!new_item_data.is_null());
-        if !unsafe { &*new_item_data }.is_subgridded_to_parent_grid {
-            debug_assert_eq!(
-                self.first_subgridded_item_index_ as usize,
-                self.item_data_.len()
-            );
-            self.first_subgridded_item_index_ += 1;
-        }
-        self.item_data_.push(Member::from_ptr(new_item_data));
-    }
-
-    // cpp: layoutng/internal/grid_item.h:537-552
-    pub fn At(&mut self, index: u32) -> &mut GridItemData {
-        debug_assert!((index as usize) < self.item_data_.len());
-        let item = self.item_data_[index as usize].Get();
-        debug_assert!(!item.is_null());
-        unsafe { &mut *item }
-    }
-    pub fn AtConst(&self, index: u32) -> &GridItemData {
-        debug_assert!((index as usize) < self.item_data_.len());
-        let item = self.item_data_[index as usize].Get();
-        debug_assert!(!item.is_null());
-        unsafe { &*item }
-    }
-    pub fn GetMember(&self, index: u32) -> &Member<GridItemData> {
-        debug_assert!((index as usize) < self.item_data_.len());
-        &self.item_data_[index as usize]
-    }
-
-    // cpp: layoutng/internal/grid_item.h:554-561
-    pub fn ReserveInitialCapacity(&mut self, capacity: u32) {
-        let additional = (capacity as usize).saturating_sub(self.item_data_.len());
-        self.item_data_.reserve(additional);
-    }
-    pub fn SetHasStackingAxisAlignment(&mut self) {
-        self.has_stacking_axis_alignment_ = true;
-    }
-    pub fn HasStackingAxisAlignment(&self) -> bool {
-        self.has_stacking_axis_alignment_
-    }
-    pub fn Trace(&self, visitor: &mut Visitor) {
-        visitor.Trace(&self.item_data_);
-    }
-}
-
 impl foundation::Traceable for GridItemData {
     fn Trace(&self, visitor: &mut Visitor<'_>) {
         Self::Trace(self, visitor);
@@ -639,12 +601,6 @@ impl foundation::Traceable for GridItemData {
 }
 
 impl foundation::Traceable for GridItemDataVirtualItemContributions {
-    fn Trace(&self, visitor: &mut Visitor<'_>) {
-        Self::Trace(self, visitor);
-    }
-}
-
-impl foundation::Traceable for GridItems {
     fn Trace(&self, visitor: &mut Visitor<'_>) {
         Self::Trace(self, visitor);
     }

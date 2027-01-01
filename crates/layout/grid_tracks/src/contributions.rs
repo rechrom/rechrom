@@ -62,17 +62,15 @@ pub fn LayoutGridItemForMeasure(
 pub fn CalculateIntrinsicMinimumContribution(
     parallel: bool,
     special: bool,
-    min_content: &mut dyn FnMut() -> LayoutUnit,
-    max_content: &mut dyn FnMut() -> LayoutUnit,
-    subgrid_minmax: &mut dyn FnMut() -> MinMaxSizesResult,
+    min_content: &dyn Fn() -> LayoutUnit,
+    max_content: &dyn Fn() -> LayoutUnit,
+    subgrid_minmax: &dyn Fn() -> MinMaxSizesResult,
     space: &ConstraintSpace,
-    item: *const GridItemData,
+    item: &GridItemData,
     maybe_clamp: &mut bool,
 ) -> LayoutUnit {
-    let (node, is_subgrid) = {
-        let item = unsafe { &*item };
-        (item.node.clone(), item.IsSubgrid())
-    };
+    let node = &item.node;
+    let is_subgrid = item.IsSubgrid();
     let style = node.Style();
     *maybe_clamp = false;
     let main = if parallel {
@@ -91,7 +89,7 @@ pub fn CalculateIntrinsicMinimumContribution(
         | LengthType::kStretch
         | LengthType::kPercent
         | LengthType::kCalculated => {
-            let bp = ComputeBorders(space, &node) + ComputePadding(space, style);
+            let bp = ComputeBorders(space, node) + ComputePadding(space, style);
             let scroll = if parallel {
                 style.IsOverflowValueScrollableInline()
             } else {
@@ -99,10 +97,9 @@ pub fn CalculateIntrinsicMinimumContribution(
             };
             if !min.HasAuto() || scroll || special {
                 if parallel {
-                    let callback = std::cell::RefCell::new(subgrid_minmax);
                     let sizes = |kind| {
                         if is_subgrid {
-                            (callback.borrow_mut())()
+                            subgrid_minmax()
                         } else {
                             node.ComputeMinMaxSizes(
                                 style.GetWritingMode(),
@@ -187,14 +184,7 @@ pub fn GetSynthesizedLogicalBaseline(
 
 // cpp: layoutng_grid/grid_layout_utils.cc:943-950
 pub fn HasBlockSizeDependentGridItem(items: &GridItems) -> bool {
-    let range = items.IncludeSubgriddedItemsConst();
-    let mut it = range.begin();
-    let end = range.end();
-    while it.NotEqual(&end) {
-        if unsafe { &*it.Get() }.is_sizing_dependent_on_block_size {
-            return true;
-        }
-        it.Advance();
-    }
-    false
+    items
+        .IncludeSubgriddedItems()
+        .any(|item| item.is_sizing_dependent_on_block_size)
 }

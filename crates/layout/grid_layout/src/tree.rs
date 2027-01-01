@@ -157,11 +157,7 @@ impl GridSizingTree {
         let standalone_rows = !data.HasSubgriddedAxis(kForRows);
         let node_index = self.LookupSubgridIndex(node);
         let mut child_index = node_index + 1;
-        let mut current_item_index = 0;
-        let mut it = items_ref.begin_const();
-        let end = items_ref.end_const();
-        while it.NotEqual(&end) {
-            let item = it.Current();
+        for (index, item) in items_ref.DirectItems().enumerate() {
             if item.IsSubgrid() {
                 debug_assert_eq!(child_index, self.LookupSubgridIndex(&item.node));
                 let size = self.SubtreeSize(child_index);
@@ -171,19 +167,15 @@ impl GridSizingTree {
             if (standalone_columns || item.has_subgridded_columns)
                 && (standalone_rows || item.has_subgridded_rows)
             {
-                current_item_index += 1;
-                it.Advance();
                 continue;
             }
             let key = Member::from_ptr(item.node.GetLayoutBox());
             let indices = SubgriddedItemIndices {
-                item_index_in_parent: current_item_index,
+                item_index_in_parent: index as u32,
                 parent_grid_index: node_index,
             };
-            current_item_index += 1;
             debug_assert!(!self.subgridded_item_data_lookup_map_.contains_key(&key));
             self.subgridded_item_data_lookup_map_.insert(key, indices);
-            it.Advance();
         }
         let tree_node = self.AtMut(node_index);
         tree_node.grid_items = Member::from_ptr(items);

@@ -502,7 +502,13 @@ old `layoutng_*` source-package names at the repository boundary.
   placement and gap aggregation. The [grid_tracks](grid_tracks/src/lib.rs)
   package owns line resolution, item data, contribution rules,
   track sizes, expanded line positions and baseline storage.
-  Both Grid and Grid Lanes use it. The [range builder](grid_tracks/src/ranges.rs)
+  Both Grid and Grid Lanes use it. Each [item](grid_tracks/src/item.rs)
+  resolves its [alignment](grid_tracks/src/alignment.rs) and caches its
+  track indices. The [collection](grid_tracks/src/items.rs) keeps directly
+  placed items in stable CSS order before projected subgrid descendants.
+  Placement, reading flow and resuming a fragment use `DirectItems()`.
+  Track sizing includes projections with `IncludeSubgriddedItems()`.
+  The [range builder](grid_tracks/src/ranges.rs)
   borrows the track lists until it finalizes one axis. Ordinary Grid lends
   each item's placement indices to that pass. Grid Lanes covers candidate
   positions without writing them back. Each [sizing collection](grid_tracks/src/sets.rs)
