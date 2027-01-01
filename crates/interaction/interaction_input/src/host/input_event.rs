@@ -777,6 +777,12 @@ fn ButtonFromButtons(buttons: u16) -> Button {
 }
 
 impl MouseEvent {
+    /// The sampled keyboard and button state, also used for local drag updates.
+    pub fn ToWebModifiers(&self) -> i32 {
+        self.modifiers.ToWebModifiers() | ButtonsModifiers(self.buttons)
+    }
+
+
     pub(crate) fn WebType(&self) -> Result<WebEventType, WebInputConversionError> {
         let event_type = match self.r#type {
             MouseEventType::kMove => WebEventType::kMouseMove,
@@ -813,7 +819,7 @@ impl MouseEvent {
         widget_scale: f32,
     ) -> Result<WebMouseEvent, WebInputConversionError> {
         let event_type = self.WebType()?;
-        let mut modifiers = self.modifiers.ToWebModifiers() | ButtonsModifiers(self.buttons);
+        let mut modifiers = self.ToWebModifiers();
         if self.r#type == MouseEventType::kDown {
             modifiers |= self.button.DownModifier();
         }

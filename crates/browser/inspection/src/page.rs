@@ -1,5 +1,14 @@
 use std::sync::Arc;
 
+/// A completed display surface. The numeric IDs are also used by capture diagnostics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
+pub enum ScreenshotTarget {
+    Page = 1,
+    Toolbar = 2,
+    Root = 3,
+}
+
 /// CDP device metrics in CSS pixels. The browser embedding remains responsible
 /// for converting them into its device-pixel viewport and chrome placement.
 #[derive(Clone, Copy, Debug, PartialEq)]

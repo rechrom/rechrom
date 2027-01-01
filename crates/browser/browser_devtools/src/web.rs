@@ -138,23 +138,12 @@ impl Binding {
                 vec![]
             }
             Origin(s) => encode(&host.parse_origin(&s)),
-            Reload => encode(&host.dispatch(TargetAction::Reload)?),
-            Navigate(v) => encode(&host.dispatch(TargetAction::Navigate(v))?),
+            Apply(action) => encode(&host.dispatch(action)?),
             Screenshot(v) => {
                 let frame = host.read_frame(v)?;
                 let _encode = browser_tracing::span("devtools", "Screenshot.Encode");
                 encode(&frame.into_png()?)
             }
-            Mouse(v) => encode(&host.dispatch(TargetAction::Mouse(v))?),
-            Wheel(v) => encode(&host.dispatch(TargetAction::Wheel(v))?),
-            Device(v) => encode(&host.dispatch(TargetAction::Device(v))?),
-            Touch(v) => encode(&host.dispatch(TargetAction::Touch(v))?),
-            Text(v) => encode(&host.dispatch(TargetAction::Text(v))?),
-            Composition(v) => encode(&host.dispatch(TargetAction::Composition(v))?),
-            Key(v) => encode(&host.dispatch(TargetAction::Key(v))?),
-            AllFrames(v) => encode(&host.dispatch(TargetAction::AllFrames(v))?),
-            Files(v) => encode(&host.dispatch(TargetAction::Files(v))?),
-            Highlight(v) => encode(&host.dispatch(TargetAction::Highlight(v))?),
             Pick(enable) => {
                 self.picker = enable.then(Default::default);
                 if let Some(p) = &self.picker {

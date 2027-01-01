@@ -177,6 +177,8 @@ impl DocumentCommand for Command {
 struct Client {
     #[cfg(feature = "cdp")]
     agents: Rc<DocumentTools>,
+    #[cfg(feature = "cdp")]
+    drag: Option<Rc<browser::page::LocalDrag>>,
     endpoint: Arc<Endpoint>,
     tab: Option<TabServices>,
     services: Arc<platform::host::WindowServices>,
@@ -336,7 +338,7 @@ impl WebViewClient for Client {
             return support;
         }
         #[cfg(feature = "cdp")]
-        if self.agents.intercept_drag(request) {
+        if self.drag.as_ref().is_some_and(|drag| drag.intercept(request)) {
             return SystemDragSupport::Supported;
         }
         SystemDragSupport::Unsupported
@@ -592,13 +594,17 @@ pub(super) fn run(
         page_services.cursor_size,
     );
     #[cfg(feature = "cdp")]
-    let agents = Rc::new(DocumentTools::new(window.services.drag_support.is_none()));
+    let agents = Rc::new(DocumentTools::default());
+    #[cfg(feature = "cdp")]
+    let local_drag = window.services.drag_support.is_none().then(Rc::default);
     let client = Rc::new(RefCell::new(Client {
         endpoint: endpoint.clone(),
         tab: params.tab.clone(),
         services: window.services.clone(),
         #[cfg(feature = "cdp")]
         agents: agents.clone(),
+        #[cfg(feature = "cdp")]
+        drag: local_drag.clone(),
     }));
     // Workers and loading completions post to the same document sequence.
     let document_wake = loading_wake_callback(endpoint.main.clone());
@@ -742,7 +748,9 @@ pub(super) fn run(
         // that turn has returned (the StartDragging message arrives after the
         // renderer's input turn), before any later protocol input.
         #[cfg(feature = "cdp")]
-        agents.before_task(page)?;
+        if let Some(drag) = &local_drag {
+            drag.begin(page)?;
+        }
         let processing_main_frame = matches!(&command, Command::BeginMainFrame { .. });
         let frame_context = match &command {
             Command::BeginMainFrame { frame, .. } => browser_tracing::Context {
@@ -915,8 +923,10 @@ pub(super) fn run(
             }
             Command::Input { input, queued_at } => {
                 #[cfg(feature = "cdp")]
-                if agents.handle_input(page, &input, queued_at)? {
-                    return Ok(());
+                if let Some(drag) = &local_drag {
+                    if drag.handle(page, &input, queued_at)? {
+                        return Ok(());
+                    }
                 }
                 // WidgetInputHandlerManager::HandleInputEvent
                 // (widget_input_handler_manager.cc:686-695) suppresses input

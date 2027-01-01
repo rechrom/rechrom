@@ -1334,6 +1334,7 @@ mod local_frame_scroll;
 mod local_frame_window;
 mod javascript_url;
 mod native_drag;
+pub use native_drag::LocalDrag;
 pub use interaction::output::ChromeEffect as EventHandlerChromeEffect;
 pub use script_runner::navigation_window::RestoreHistoryRequest;
 mod page_scale_constraints;

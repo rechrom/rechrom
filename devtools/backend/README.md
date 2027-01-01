@@ -19,7 +19,11 @@ The resulting `target/web/devtools/backend.wasm` exports its own memory,
 `_initialize` and `run_session`. It imports WASI and two synchronous byte
 operations, `engine.request` and `engine.read`. The [adapter](src/wasm.rs)
 constructs `CDPBackend` from those operations. A [private wire format](../../crates/browser/inspection/src/wire.rs)
-passes observations, values and opaque IDs. A document task holds the
+passes typed `TargetAction` values, observations and opaque IDs. Picking
+sends an enable flag because the picker belongs to the host. Build the
+browser WASM and backend together when updating this contract, including
+when migrating from individual input requests to `Request::Apply`.
+A document task holds the
 live page on its owner sequence while the agent reads or edits it. The
 host releases the task on completion or disconnect. The backend pulls trace
 events in batches of up to 256. See [SDK packaging](../../apps/rechrom_web/README.md#on-demand-devtools)
@@ -64,9 +68,12 @@ Implement the [target contract](src/target.rs) once per embedding.
 Embedders that used individual input, navigation or screenshot callback
 fields should move those operations into this implementation.
 
-- Route `TargetAction` through `apply` to the existing window queue. Use
-  `origin` for the embedding's URL origin rules.
-- Return an owned RGBA frame from `readback`. The backend encodes PNG after
+- Route `TargetAction` through `apply` to the existing window queue. The
+  backend resolves key, mouse and wheel names and validates native wheel
+  timing as a unit. Preserve the supplied precision flag. Use `origin` for
+  the embedding's URL origin rules.
+- Implement `readback` with a `ScreenshotTarget` argument for the page,
+  toolbar or window root. Return an owned RGBA frame. The backend encodes PNG after
   readback. The Web provider compresses the frame before crossing the WASI
   boundary and returns `Screenshot::Png` to avoid another raw pixel copy.
 - Opt in to native file capture with `supports_screencast` and feed completed

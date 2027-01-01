@@ -1,6 +1,6 @@
 //! The attachment owns the CDP agent state. The selected target only
 //! supplies access to a window and its document owner.
-use crate::{CDPBackend, DocumentCommand};
+use crate::{CDPBackend, DocumentCommand, ScreenshotTarget};
 pub use browser_inspection::TargetAction;
 use serde_json::Value;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ pub trait Target: Send + Sync + 'static {
     fn apply(&self, action: TargetAction) -> Result<(), String>;
     fn inspect(&self, command: DocumentCommand) -> Result<Value, String>;
     fn origin(&self, url: &str) -> Option<String>;
-    fn readback(&self, target_id: u64) -> Result<Screenshot, String>;
+    fn readback(&self, surface: ScreenshotTarget) -> Result<Screenshot, String>;
     fn supports_screencast(&self) -> bool {
         false
     }
@@ -54,12 +54,17 @@ impl CDPBackend {
     }
 
     pub(crate) fn screenshot(&self, target_id: u64) -> Result<Vec<u8>, String> {
-        if !matches!(target_id, 1..=3) {
-            return Err(
-                "target_id must be 1 (page), 2 (browser toolbar), or 3 (browser root)".into(),
-            );
-        }
-        match self.target()?.readback(target_id)? {
+        let surface = match target_id {
+            1 => ScreenshotTarget::Page,
+            2 => ScreenshotTarget::Toolbar,
+            3 => ScreenshotTarget::Root,
+            _ => {
+                return Err(
+                    "target_id must be 1 (page), 2 (browser toolbar), or 3 (browser root)".into(),
+                )
+            }
+        };
+        match self.target()?.readback(surface)? {
             Screenshot::Frame(frame) => {
                 #[cfg(all(feature = "browser-tracing", not(target_arch = "wasm32")))]
                 let _encode = browser_tracing::span("devtools", "Screenshot.Encode");

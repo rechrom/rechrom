@@ -375,8 +375,12 @@ With `cdp`, [CdpEndpoint](browser_window/src/controller/cdp.rs) supplies
 the active tab and one command queue to [InspectedWindow](browser_devtools/src/lib.rs).
 Each attachment binds one tab to [CDPBackend](../../devtools/backend/src/target.rs).
 The backend dispatches commands, prepares screenshot responses and controls
-native screencasts. The tab [translates input](browser_devtools/src/input.rs)
-and [reads completed frames](browser_devtools/src/capture.rs). Both the sender
+native screencasts. The tab [translates typed input](browser_devtools/src/input.rs)
+and [requests readback](browser_devtools/src/capture.rs). The compositor's
+[WindowFrame](window_compositor/src/output.rs) copies pixels from one completed
+presentation. When OS drag support is absent, the document owner binds
+[LocalDrag](browser/src/page/native_drag.rs) to the Page. It starts the target
+after the initiating turn and drops at the last dragover position. Both the sender
 and window check the tab ID. The [document owner](browser_devtools/src/page.rs)
 serves inspection requests on the existing Page queue. Web builds use the
 [injected provider](browser_devtools/src/web.rs) with the inspection contract.

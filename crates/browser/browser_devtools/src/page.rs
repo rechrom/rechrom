@@ -1,12 +1,10 @@
 //! Commands and probes restricted to the inspected Page's owner sequence.
 use crate::{
-    document, drag::DragController, inspection, network, runtime, Command, FileInputFiles,
-    Inspector, Reply, TabTarget,
+    document, inspection, network, runtime, Command, FileInputFiles, Inspector, Reply, TabTarget,
 };
-use interaction::{embedder::drag::SystemDragRequest, input_events::InputEvent};
 use std::{
     sync::{mpsc, Arc},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 impl TabTarget {
@@ -104,46 +102,13 @@ impl Inspection {
     }
 }
 
-/// Kept by the Page client and its turn loop. Only a host without native
-/// drag support needs to emulate protocol-driven drags on this document.
+/// Per-document inspection agents, shared by the Page client and its task loop.
+#[derive(Default)]
 pub struct DocumentTools {
     pub(crate) agents: document::Agents,
-    drag: Option<DragController>,
 }
 
 impl DocumentTools {
-    pub fn new(emulate_drag: bool) -> Self {
-        Self {
-            agents: Default::default(),
-            drag: emulate_drag.then(DragController::default),
-        }
-    }
-
-    pub fn intercept_drag(&self, request: SystemDragRequest) -> bool {
-        self.drag
-            .as_ref()
-            .is_some_and(|drag| drag.Intercept(request))
-    }
-
-    pub fn before_task(&self, page: &mut browser::Page) -> std::io::Result<()> {
-        if let Some(drag) = &self.drag {
-            drag.StartInterceptedDrag(page)?;
-        }
-        Ok(())
-    }
-
-    pub fn handle_input(
-        &self,
-        page: &mut browser::Page,
-        input: &InputEvent,
-        at: Instant,
-    ) -> std::io::Result<bool> {
-        match (&self.drag, input) {
-            (Some(drag), InputEvent::Mouse(event)) => drag.HandleMouseEvent(page, event, at),
-            _ => Ok(false),
-        }
-    }
-
     pub fn mutation(
         &self,
         inspector: &Inspector,

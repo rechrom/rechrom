@@ -51,6 +51,10 @@ impl CapturedSurface {
         })
     }
 
+    fn copy_pixels(&self) -> (u32, u32, Vec<u8>) {
+        (self.width, self.height, self.pixels.clone())
+    }
+
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)
     }
@@ -66,6 +70,33 @@ pub struct WindowFrame {
     pub toolbar: CapturedSurface,
     pub content: CapturedSurface,
 }
+impl WindowFrame {
+    /// Read a single presentation. Both child surfaces and their placement
+    /// belong to this frame, even if the window has since been resized.
+    pub fn copy_output(&self, target: CopyOutputTarget) -> Result<CopyOutputResult, String> {
+        let (width, height, pixels) = match target {
+            CopyOutputTarget::Page => self.content.copy_pixels(),
+            CopyOutputTarget::Toolbar if self.toolbar.height == 0 => {
+                return Err("no toolbar in this window".into());
+            }
+            CopyOutputTarget::Toolbar => self.toolbar.copy_pixels(),
+            CopyOutputTarget::Root => {
+                let (top, bottom) = if self.viewport.toolbar_at_bottom {
+                    (&self.content, &self.toolbar)
+                } else {
+                    (&self.toolbar, &self.content)
+                };
+                if top.width != bottom.width {
+                    return Err("browser root child widths do not match".into());
+                }
+                let pixels = [top.pixels(), bottom.pixels()].concat();
+                (top.width, top.height + bottom.height, pixels)
+            }
+        };
+        Ok(CopyOutputResult { width, height, pixels, provenance: self.provenance })
+    }
+}
+
 pub type FrameMailbox = Arc<Mutex<Option<WindowFrame>>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

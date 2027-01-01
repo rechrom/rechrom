@@ -18,6 +18,7 @@ pub use page::*;
 
 /// Window operations have a single queueing result. Document replies and
 /// pixel readback have their own value types. A Picker never crosses the wire.
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
 pub enum TargetAction {
     Reload,
     Navigate(String),
@@ -31,6 +32,7 @@ pub enum TargetAction {
     AllFrames(String),
     Files(FileInputFiles),
     Highlight(Option<dom::Highlight>),
+    #[cfg_attr(target_arch = "wasm32", serde(skip))]
     Pick(std::sync::Weak<dom::Picker>),
 }
 

@@ -80,21 +80,9 @@ struct Engine(Arc<Inspector>);
 
 impl crate::Target for Engine {
     fn apply(&self, action: crate::TargetAction) -> Result<(), String> {
-        use crate::TargetAction::*;
         call(match action {
-            Reload => Request::Reload,
-            Navigate(v) => Request::Navigate(v),
-            Device(v) => Request::Device(v),
-            Mouse(v) => Request::Mouse(v),
-            Wheel(v) => Request::Wheel(v),
-            Touch(v) => Request::Touch(v),
-            Text(v) => Request::Text(v),
-            Composition(v) => Request::Composition(v),
-            Key(v) => Request::Key(v),
-            AllFrames(v) => Request::AllFrames(v),
-            Files(v) => Request::Files(v),
-            Highlight(v) => Request::Highlight(v),
-            Pick(_) => Request::Pick(true),
+            crate::TargetAction::Pick(_) => Request::Pick(true),
+            action => Request::Apply(action),
         })
     }
 
@@ -110,8 +98,8 @@ impl crate::Target for Engine {
         Some(Arc::new(Tracing))
     }
 
-    fn readback(&self, id: u64) -> Result<crate::Screenshot, String> {
-        call(Request::Screenshot(id)).map(crate::Screenshot::Png)
+    fn readback(&self, surface: crate::ScreenshotTarget) -> Result<crate::Screenshot, String> {
+        call(Request::Screenshot(surface)).map(crate::Screenshot::Png)
     }
 }
 

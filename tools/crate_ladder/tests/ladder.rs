@@ -1006,7 +1006,7 @@ fn window_controls_use_page_input_and_queries() {
         "browser_ui/src/script.rs", "browser_ui/src/contents.rs", "browser_ui/src/host.rs",
         "browser_window/src/controller/document.rs", "browser_window/src/controller/cdp.rs",
         "browser_devtools/src/lib.rs", "browser_devtools/src/input.rs",
-        "browser_devtools/src/page.rs", "browser_devtools/src/document.rs", "browser_devtools/src/drag.rs",
+        "browser_devtools/src/page.rs", "browser_devtools/src/document.rs",
         "browser_devtools/src/web/document.rs",
     ] {
         let source = std::fs::read_to_string(dir.join(name)).unwrap();

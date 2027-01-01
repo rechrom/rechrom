@@ -6,11 +6,13 @@ trait FromParams: Sized {
 }
 impl FromParams for KeyInjection {
     fn from_params(params: &Value) -> Result<Self, String> {
-        let event_type = params
-            .get("type")
-            .and_then(Value::as_str)
-            .filter(|t| matches!(*t, "rawKeyDown" | "keyDown" | "char" | "keyUp"))
-            .ok_or("type must be rawKeyDown, keyDown, char or keyUp")?;
+        let event_type = match params.get("type").and_then(Value::as_str) {
+            Some("rawKeyDown") => KeyAction::Down,
+            Some("keyDown") => KeyAction::DownWithChar,
+            Some("char") => KeyAction::Char,
+            Some("keyUp") => KeyAction::Up,
+            _ => return Err("type must be rawKeyDown, keyDown, char or keyUp".into()),
+        };
         let key = params
             .get("key")
             .map(|v| v.as_str().ok_or("key must be a string"))
@@ -91,7 +93,7 @@ impl FromParams for KeyInjection {
             .map(|v| v.as_bool().ok_or("autoRepeat must be a boolean"))
             .transpose()?
             .unwrap_or(false);
-        let commands = params
+        let mut commands = params
             .get("commands")
             .map(|value| {
                 value
@@ -108,9 +110,12 @@ impl FromParams for KeyInjection {
             })
             .transpose()?
             .unwrap_or_default();
+        if event_type == KeyAction::Char {
+            commands.clear();
+        }
         Ok(Self {
             commands,
-            event_type: event_type.into(),
+            event_type,
             key: key.into(),
             code: code.into(),
             text: text.into(),
@@ -136,13 +141,17 @@ impl FromParams for WheelInjection {
                 .filter(|value| value.is_finite() && (minimum..=1_000_000.0).contains(value))
                 .ok_or_else(|| format!("{name} must be finite and in [{minimum}, 1000000]"))
         };
-        let phase = match params.get("phase") {
-            None => "changed",
-            Some(value) => value.as_str().ok_or("phase must be a string")?,
+        let phase = match params
+            .get("phase")
+            .map(|v| v.as_str().ok_or("phase must be a string"))
+            .transpose()?
+        {
+            None | Some("changed" | "none") => ScrollPhase::Changed,
+            Some("began") => ScrollPhase::Began,
+            Some("ended") => ScrollPhase::Ended,
+            Some("cancelled") => ScrollPhase::Cancelled,
+            _ => return Err("phase must be began, changed, ended, cancelled or none".into()),
         };
-        if !matches!(phase, "began" | "changed" | "ended" | "cancelled" | "none") {
-            return Err("phase must be began, changed, ended, cancelled or none".into());
-        }
         let precise = match params.get("precise") {
             None => true,
             Some(value) => value.as_bool().ok_or("precise must be a boolean")?,
@@ -168,16 +177,31 @@ impl FromParams for WheelInjection {
                 })
                 .transpose()
         };
+        let native = match (
+            optional_number("timestamp_seconds")?,
+            optional_u64("platform_phase")?,
+            optional_u64("momentum_phase")?,
+        ) {
+            (Some(timestamp_seconds), Some(phase), Some(momentum_phase)) => Some(WheelTiming {
+                timestamp_seconds,
+                phase,
+                momentum_phase,
+            }),
+            (None, None, None) => None,
+            _ => {
+                return Err(
+                    "platform timestamp, phase and momentum phase must be provided together".into(),
+                )
+            }
+        };
         Ok(Self {
             x: number("x", 0.0)?,
             y: number("y", 0.0)?,
             delta_x: number("delta_x", -1_000_000.0)?,
             delta_y: number("delta_y", -1_000_000.0)?,
-            phase: phase.into(),
+            phase,
             precise,
-            timestamp_seconds: optional_number("timestamp_seconds")?,
-            platform_phase: optional_u64("platform_phase")?,
-            momentum_phase: optional_u64("momentum_phase")?,
+            native,
             scale_factor: optional_number("scale_factor")?,
         })
     }
@@ -225,17 +249,15 @@ impl ScrollGesture {
         })
     }
 
-    fn event(&self, delta_x: f64, delta_y: f64, phase: &str) -> WheelInjection {
+    fn event(&self, delta_x: f64, delta_y: f64, phase: ScrollPhase) -> WheelInjection {
         WheelInjection {
             x: self.x,
             y: self.y,
             delta_x,
             delta_y,
-            phase: phase.into(),
+            phase,
             precise: true,
-            timestamp_seconds: None,
-            platform_phase: None,
-            momentum_phase: None,
+            native: None,
             scale_factor: None,
         }
     }
@@ -278,16 +300,16 @@ impl ScrollGesture {
             let delta = progress - sent;
             if delta > 0.0 {
                 let phase = if needs_scroll_begin {
-                    "began"
+                    ScrollPhase::Began
                 } else {
-                    "changed"
+                    ScrollPhase::Changed
                 };
                 wheel(self.event(unit_x * delta, unit_y * delta, phase))?;
                 needs_scroll_begin = false;
                 sent = progress;
             }
         }
-        wheel(self.event(0.0, 0.0, "ended"))
+        wheel(self.event(0.0, 0.0, ScrollPhase::Ended))
     }
 }
 
@@ -309,25 +331,21 @@ impl FromParams for MouseInjection {
                 .filter(|value| value.is_finite() && (0.0..=1_000_000.0).contains(value))
                 .ok_or_else(|| format!("{name} must be finite and in [0, 1000000]"))
         };
-        let event_type = params
-            .get("type")
-            .and_then(Value::as_str)
-            .ok_or("type must be a string")?;
-        if !matches!(event_type, "mouseMoved" | "mousePressed" | "mouseReleased") {
-            return Err("type must be mouseMoved, mousePressed or mouseReleased".into());
-        }
-        let button =
-            params
-                .get("button")
-                .and_then(Value::as_str)
-                .unwrap_or(if event_type == "mouseMoved" {
-                    "none"
-                } else {
-                    "left"
-                });
-        if !matches!(button, "none" | "left" | "right" | "middle") {
-            return Err("button must be none, left, right or middle".into());
-        }
+        let event_type = match params.get("type").and_then(Value::as_str) {
+            Some("mouseMoved") => MouseAction::Move,
+            Some("mousePressed") => MouseAction::Down,
+            Some("mouseReleased") => MouseAction::Up,
+            None => return Err("type must be a string".into()),
+            _ => return Err("type must be mouseMoved, mousePressed or mouseReleased".into()),
+        };
+        let button = match params.get("button").and_then(Value::as_str) {
+            None if event_type == MouseAction::Move => PointerButton::None,
+            None | Some("left") => PointerButton::Left,
+            Some("none") => PointerButton::None,
+            Some("right") => PointerButton::Right,
+            Some("middle") => PointerButton::Middle,
+            _ => return Err("button must be none, left, right or middle".into()),
+        };
         let click_count = params
             .get("clickCount")
             .map(|value| {
@@ -343,11 +361,11 @@ impl FromParams for MouseInjection {
         let click_count = u32::try_from(click_count).map_err(|_| "clickCount is too large")?;
         Ok(Self {
             target_id,
-            event_type: event_type.into(),
+            event_type,
             x: number("x")?,
             y: number("y")?,
-            button: button.into(),
-            click_count: click_count as u32,
+            button,
+            click_count: i32::try_from(click_count).unwrap_or(i32::MAX),
         })
     }
 }
@@ -609,7 +627,7 @@ mod tests {
         let wheel = WheelInjection::from_params(&params).unwrap();
         assert_eq!(wheel.delta_x, -0.625);
         assert_eq!(wheel.delta_y, 12.25);
-        assert_eq!(wheel.phase, "changed");
+        assert_eq!(wheel.phase, ScrollPhase::Changed);
         assert!(wheel.precise);
         for (field, invalid) in [
             ("x", json!(-1)),
@@ -634,7 +652,7 @@ mod tests {
         assert_eq!(key.key, "Enter");
         assert_eq!(key.modifiers, 0);
         let character = KeyInjection::from_params(&json!({"type":"char", "text":"a", "unmodifiedText":"a", "nativeVirtualKeyCode":0, "isSystemKey":false})).unwrap();
-        assert_eq!(character.event_type, "char");
+        assert_eq!(character.event_type, KeyAction::Char);
         assert_eq!(character.text, "a");
         assert_eq!(character.unmodified_text, "a");
         assert!(

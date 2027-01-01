@@ -3,7 +3,6 @@
 #![allow(non_snake_case)]
 
 mod capture;
-mod drag;
 mod input;
 mod page;
 mod tracing;
@@ -276,8 +275,8 @@ impl Target for TabTarget {
         self.document(command)
     }
 
-    fn readback(&self, id: u64) -> Result<inspection::Screenshot, String> {
-        self.read_frame(id).map(inspection::Screenshot::Frame)
+    fn readback(&self, surface: inspection::ScreenshotTarget) -> Result<inspection::Screenshot, String> {
+        self.read_frame(surface).map(inspection::Screenshot::Frame)
     }
 
     fn tracing(&self) -> Option<Arc<dyn inspection::TraceBackend>> {

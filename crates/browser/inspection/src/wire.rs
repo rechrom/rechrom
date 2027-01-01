@@ -1,7 +1,7 @@
 //! Private binary engine calls and observations for a WASI provider. Each
 //! side owns its heap. No Rust pointers, object layouts or vtables cross it.
 use super::*;
-use dom::{Edit, Highlight, Pick};
+use dom::{Edit, Pick};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -18,19 +18,8 @@ pub enum Request {
     Poll(bool),
     Emit(String),
     Origin(String),
-    Reload,
-    Navigate(String),
-    Screenshot(u64),
-    Device(DeviceMetrics),
-    Mouse(MouseInjection),
-    Wheel(WheelInjection),
-    Key(KeyInjection),
-    Touch(TouchInjection),
-    Text(String),
-    Composition(ImeCompositionInjection),
-    AllFrames(String),
-    Files(FileInputFiles),
-    Highlight(Option<Highlight>),
+    Apply(TargetAction),
+    Screenshot(ScreenshotTarget),
     Pick(bool),
     Observe(Watch),
     ClearHistory { log: bool },

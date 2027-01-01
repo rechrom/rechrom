@@ -89,10 +89,13 @@ CSS and JS frontend. Neither crate depends on engines or transports.
 With `browser_app/cdp`, `browser_window` supplies the active tab and one
 command queue to `browser_devtools::InspectedWindow`. Bind one tab per
 connection through `CDPBackend::with_target`. Keep CDP capability selection,
-protocol dispatch, screenshot replies and native screencasts in
-`devtools_backend`. The browser target translates typed actions to platform
-input and window commands, reads completed frames and borrows document
-services on the existing Page queue. Check the tab before posting and
+input parsing, screenshot replies and native screencasts in
+`devtools_backend`. Send the same typed `TargetAction` to the local target
+and across the Web provider boundary. Picker handles stay local. The target
+translates actions to platform input and window commands and borrows services
+on the existing Page queue. Where OS drag support is absent, the document
+owner connects `LocalDrag` to the Page's drag source and target. Keep surface
+assembly inside `window_compositor`. Check the tab before posting and
 again at dequeue. Keep engine handles on the owner thread. Native and
 standalone WASI backends implement the same `Target` contract through
 local calls and the Web provider respectively.
