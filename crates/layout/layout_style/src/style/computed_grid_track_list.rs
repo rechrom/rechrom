@@ -4,6 +4,16 @@ use super::grid_track_list::{AutoRepeatType, GridAxisType, GridTrackList};
 use super::named_grid_lines_map::NamedGridLinesMap;
 use super::ordered_named_grid_lines::OrderedNamedGridLines;
 
+/// Used values for one CSSOM axis after layout. Sizes are in unzoomed
+/// CSS pixels. The line names themselves remain on ComputedGridTrackList.
+#[derive(Clone, Debug, Default)]
+pub struct UsedGridTracks {
+    pub sizes: Vec<f64>,
+    pub start_offset: u32,
+    pub auto_repeat_tracks: u32,
+    pub subgrid_span: Option<u32>,
+}
+
 impl foundation::Traceable for ComputedGridTrackList {
     fn Trace(&self, visitor: &mut Visitor<'_>) {
         ComputedGridTrackList::Trace(self, Some(visitor));

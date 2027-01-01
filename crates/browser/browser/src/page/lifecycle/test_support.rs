@@ -457,6 +457,7 @@ pub(crate) fn CreateLayoutBindingsHost(
     let resolve_constraints = constraints.clone();
     let geometry_document = document.clone();
     let metric_document = document.clone();
+    let grid_document = document.clone();
     let geometry_constraints = constraints.clone();
     let engine = Rc::new(RefCell::new(crate::LayoutEngine::new(
         &crate::CreateLayoutRegistry(),
@@ -477,6 +478,7 @@ pub(crate) fn CreateLayoutBindingsHost(
         engine.clone()
     });
     let geometry = measure.clone();
+    let grid = measure.clone();
     DOMBindingsHost {
         update_style: Some(Box::new(move |node: dom::Node| {
             let mut document = resolve_document.borrow_mut();
@@ -488,6 +490,13 @@ pub(crate) fn CreateLayoutBindingsHost(
                     .UpdateForElement(&mut document, element)
                     .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
             }
+        })),
+        read_grid_tracks: Some(Box::new(move |element, direction| {
+            let layout = grid();
+            let _lease = layout::lifecycle::HeldDocumentLease::TryNew(&grid_document);
+            let layout = layout.borrow();
+            let output = layout.Query().Output()?;
+            output.Node(element.Id())?.GridTracksForComputedStyle(direction)
         })),
         read_metric: Some(Box::new(move |element: dom::Element, name: &str| {
             let id = element.Id();

@@ -79,6 +79,7 @@ impl webapi_animation::AnimationStore for WindowWrapperStore {
                     None,
                     None,
                     None,
+                    None,
                 )?;
                 match result.value {
                     HostValue::String(value) if !value.is_empty() => Some(cssom::CSSDeclaration {

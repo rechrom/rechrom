@@ -14,6 +14,7 @@ use foundation::{IsLtr, UnicodeBidi};
 use style_values::{ETextTransform};
 use style_values::{CSSPropertyID as P, CSSValueID as V, EDisplay, EFloat, ETextAlign, ETextDecorationStyle, TextWrapMode};
 use layout_style::{
+    style::computed_grid_track_list::UsedGridTracks,
     css::{style_color::StyleColor, white_space::WhiteSpaceCollapse},
     style::{computed_style::ComputedStyle, computed_style_constants::EVerticalAlign},
 };
@@ -60,14 +61,14 @@ fn List(items: Vec<ValueRef>) -> ValueRef {
 /// requests the corresponding axis. An absent axis has no layout result.
 #[derive(Clone, Debug, Default)]
 pub struct GridTracks {
-    pub columns: Option<Vec<f64>>,
-    pub rows: Option<Vec<f64>>,
+    pub columns: Option<UsedGridTracks>,
+    pub rows: Option<UsedGridTracks>,
 }
 
 impl ComputedStyleLayoutObject {
-    pub(crate) fn GridTrackSizes(&self, columns: bool) -> Option<&[f64]> {
+    pub(crate) fn GridTracks(&self, columns: bool) -> Option<&UsedGridTracks> {
         let tracks = self.grid_tracks.first()?;
-        if columns { tracks.columns.as_deref() } else { tracks.rows.as_deref() }
+        if columns { tracks.columns.as_ref() } else { tracks.rows.as_ref() }
     }
 }
 
@@ -957,47 +958,6 @@ fn BoxModelValue(
             match used {
                 Some(inset) => UnzoomedPixels(inset),
                 None => utils::ZoomAdjustedPixelValueForLength(length, style),
-            }
-        },
-        // GridTemplateColumns/Rows::CSSValueFromComputedStyleInternal;
-        // computed_style_utils.cc:2121-2246 ValueForGridTrackList. A grid
-        // container's resolved value is its used track sizes in px. The
-        // named-line collectors, subgrid listing and the computed-value
-        // serialization are not translated yet: those stay unsupported.
-        P::kGridTemplateColumns | P::kGridTemplateRows => {
-            let columns = property == P::kGridTemplateColumns;
-            let computed = if columns {
-                style.GridTemplateColumns()
-            } else {
-                style.GridTemplateRows()
-            };
-            let container_tracks = layout_object.and_then(|object| object.GridTrackSizes(columns));
-            let track_list = computed.GetTrackList();
-            if computed.IsSubgriddedAxis() {
-                return Err(ComputedStyleValueError::UnsupportedProperty(property));
-            }
-            // Blink computed_style_utils.cc:2131-2140,2175-2179. An
-            // empty grid axis has one grid line. The stacking axis has
-            // no grid lines and serializes as an empty list.
-            use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
-            let direction = if columns { kForColumns } else { kForRows };
-            let is_track_list_empty = track_list.RepeaterCount() == 0
-                && container_tracks.is_none_or(|tracks| tracks.is_empty())
-                && (!style.IsDisplayGridLanes() || style.HasGridTrackAxis(direction));
-            if is_track_list_empty
-                || (!style.IsDisplayGridLanes() && track_list.HasIntrinsicSizedRepeater())
-            {
-                Ident(V::kNone)
-            } else {
-                match container_tracks {
-                    Some(tracks)
-                        if computed.GetOrderedNamedGridLines().empty()
-                            && computed.GetOrderedAutoRepeatNamedGridLines().empty() =>
-                    {
-                        List(tracks.iter().map(|&size| UnzoomedPixels(size)).collect())
-                    }
-                    _ => return Err(ComputedStyleValueError::UnsupportedProperty(property)),
-                }
             }
         },
         // longhands_custom.cc:12710-12720.

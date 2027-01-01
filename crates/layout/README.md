@@ -1269,22 +1269,23 @@ Custom engines with their own track geometry implement
 `IGridLanesLayoutEngine::AdjustAnchorContainingBlock`. Its default keeps
 the supplied padding box.
 
-For `grid-template-columns` and `grid-template-rows`, LayoutBox calls
-`TrackMetricsForComputedStyle(result, direction, index)` on the same
-Grid or Grid Lanes instance that created the box. The result is a
-borrow of the last completed fragment. The engine returns
-`Option<layout::registry::GridTrackMetrics>`. A host without geometry
-returns `None`, keeping the computed value. A count request passes
-`index: None`. Size requests use zero-based indices. A collapsed
-track has size `Some(0)` and an out-of-bounds index has size `None`.
-The Grid Lanes stacking axis has count zero. Ordinary Grid hosts
-previously implementing `TrackSizesForComputedStyle` need to forward
-the new method to their selected engine.
+For `grid-template-columns` and `grid-template-rows`, LayoutBox lends the
+last completed result to the Grid or Grid Lanes instance that created
+the box. Its `TrackMetricsForComputedStyle(result, direction)` returns
+`Option<layout::registry::GridTrackMetrics>`. Hosts with no retained
+geometry can return `None` to keep the computed value. A collapsed
+track has size zero. The Grid Lanes stacking axis has an empty list.
 
-The shared [collection](grid_tracks/src/tracks.rs) finds the range
-containing the index and reads one set from its repeating pattern.
-This keeps the CSSOM scalar reads independent of the total size of the
-expanded list. Layout output divides by the effective zoom once.
+The shared [collection](grid_tracks/src/tracks.rs) expands the ranges
+once per axis. Ordinary Grid also reads its cached placement. Grid Lanes
+uses the start offset and repetition count on its retained tracks.
+`LayoutNode::GridTracksForComputedStyle` divides sizes by the effective
+zoom and returns an owned `layout::result::UsedGridTracks`. It replaces
+the scalar `GridTrackCount` and `GridTrackSize` metrics. Hosts migrating
+a decorator should forward the result and direction together, then
+read the `sizes` array. The axis also carries `start_offset`,
+`auto_repeat_tracks` and `subgrid_span`. The Page releases its document
+lease before Style serializes track sizes and bracketed line names.
 
 When an ordinary Grid child uses `subgrid` on the Grid Lanes track axis,
 install both engines. Grid Lanes supplies the inherited span and the

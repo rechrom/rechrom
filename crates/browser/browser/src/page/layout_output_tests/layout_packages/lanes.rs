@@ -5,7 +5,6 @@ mod subgrid;
 use super::optional::{enable_grid_lanes, host_page};
 use super::*;
 use layout::registry::{GridLanesLayoutEngine, IGridLanesLayoutEngine};
-use layout::result::LayoutMetric;
 use layout_style::style::{
     flow_tolerance::FlowTolerance,
     grid_lanes_direction::{GridLanesDirection, GridLanesOrientation},
@@ -20,10 +19,9 @@ impl IGridLanesLayoutEngine for PackageProbe<GridLanesLayoutEngine, GridLanesLay
         &self,
         result: &LayoutResult,
         direction: GridTrackSizingDirection,
-        index: Option<usize>,
     ) -> Option<GridTrackMetrics> {
         self.reads.fetch_add(1, Ordering::Relaxed);
-        self.factory.TrackMetricsForComputedStyle(result, direction, index)
+        self.factory.TrackMetricsForComputedStyle(result, direction)
     }
 
     fn AdjustAnchorContainingBlock(
@@ -75,12 +73,15 @@ fn grid_lanes_measure_place_and_reflow_without_grid() {
             let output = query.Output().unwrap();
             let node = output.Node(id(&page.state, "lanes")).unwrap();
             let reads = lanes.reads.load(Ordering::Relaxed);
-            assert_eq!(node.Metric(LayoutMetric::GridTrackCount { columns: true }), Some(2.));
-            assert_eq!(node.Metric(LayoutMetric::GridTrackCount { columns: false }), Some(0.));
-            for (index, size) in [Some(40.), Some(20.), None].into_iter().enumerate() {
-                assert_eq!(node.Metric(LayoutMetric::GridTrackSize { columns: true, index }), size);
-            }
-            assert_eq!(lanes.reads.load(Ordering::Relaxed), reads + 5);
+            let columns = node
+                .GridTracksForComputedStyle(GridTrackSizingDirection::kForColumns)
+                .unwrap();
+            let rows = node
+                .GridTracksForComputedStyle(GridTrackSizingDirection::kForRows)
+                .unwrap();
+            assert_eq!(columns.sizes, [40., 20.]);
+            assert!(rows.sizes.is_empty());
+            assert_eq!(lanes.reads.load(Ordering::Relaxed), reads + 2);
         };
         check_tracks(&page);
         assert_eq!(rect(&page, "lanes"), [0., 0., 64., 43.]);

@@ -311,7 +311,6 @@ pub trait IGridLanesLayoutEngine:
         &self,
         _result: &LayoutResult,
         _direction: layout_style::style::grid_enums::GridTrackSizingDirection,
-        _index: Option<usize>,
     ) -> Option<super::layout_object_factory_set::GridTrackMetrics> {
         None
     }

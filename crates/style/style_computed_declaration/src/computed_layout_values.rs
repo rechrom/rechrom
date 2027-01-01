@@ -47,7 +47,8 @@ use crate::{
 };
 use foundation::{AtomicString, LayoutUnit, Length};
 use layout_style::style::{
-    computed_grid_track_list::ComputedGridTrackList,
+    computed_grid_track_list::UsedGridTracks,
+    grid_enums::GridTrackSizingDirection::{kForColumns, kForRows},
     computed_style::ComputedStyle,
     computed_style_constants::{
         EPaintOrder, EPaintOrderType, GridAutoFlow, PositionVisibility, TextEmphasisPosition,
@@ -142,23 +143,8 @@ pub(crate) fn LayoutValue(
             )),
             None => Ident(V::kNone),
         },
-        // computed_style_utils.cc:2121-2246 ValueForGridTrackList without a
-        // LayoutGrid container (the computed value). A laid-out grid
-        // container (its used track sizes) stays with the box-model dispatch.
         P::kGridTemplateColumns | P::kGridTemplateRows => {
-            let columns = property == P::kGridTemplateColumns;
-            let container = layout_object.is_some_and(|object| object.GridTrackSizes(columns).is_some());
-            if container {
-                return None;
-            }
-            ValueForGridTrackListWithoutContainer(
-                if columns {
-                    style.GridTemplateColumns()
-                } else {
-                    style.GridTemplateRows()
-                },
-                style,
-            )
+            ValueForGridTrackList(property == P::kGridTemplateColumns, style, layout_object, false)
         },
 
         // ---- SVG paint ----
@@ -805,15 +791,24 @@ enum NamedLinesType {
     kAutoRepeatNamedLines,
 }
 
-// computed_style_utils.cc:1670-1768 OrderedNamedLinesCollector for an
-// element that is not a layout grid (is_layout_grid_ false, insertion
-// point 0): only CollectLineNamesForIndex's base form runs.
+// computed_style_utils.cc:1672-1768. Computed lists preserve the repeat()
+// syntax. Only a used listing indexes the expanded auto-repeat pattern.
 struct OrderedNamedLinesCollector<'a> {
     ordered_named_grid_lines: &'a OrderedNamedGridLines,
     ordered_named_auto_repeat_grid_lines: &'a OrderedNamedGridLines,
     is_subgridded_axis: bool,
+    is_layout_grid: bool,
+    insertion_point: u32,
+    auto_repeat_total_tracks: u32,
+    auto_repeat_track_list_length: u32,
+    used: bool,
 }
 impl OrderedNamedLinesCollector<'_> {
+    fn HasCollapsedAutoRepeatNamedLines(&self) -> bool {
+        self.is_layout_grid && self.is_subgridded_axis
+            && self.AutoRepeatNamedLinesCount() > 0 && self.auto_repeat_total_tracks == 0
+    }
+
     fn IsEmpty(&self) -> bool {
         self.ordered_named_grid_lines.is_empty()
             && self.ordered_named_auto_repeat_grid_lines.is_empty()
@@ -821,9 +816,8 @@ impl OrderedNamedLinesCollector<'_> {
     fn AutoRepeatNamedLinesCount(&self) -> u32 {
         self.ordered_named_auto_repeat_grid_lines.len() as u32
     }
-    // computed_style_utils.cc:1770-1800 AppendLines; 1802-1809
-    // CollectLineNamesForIndex.
-    fn CollectLineNamesForIndex(
+    // computed_style_utils.cc:1770-1798.
+    fn AppendLines(
         &self,
         line_names: &mut Vec<ValueRef>,
         index: u32,
@@ -844,9 +838,45 @@ impl OrderedNamedLinesCollector<'_> {
             // repeat.
             let is_not_in_repeat = !is_in_repeat && !named_grid_line.is_in_repeat;
             let is_valid_repeat_line = is_in_repeat && named_grid_line.is_first_repeat;
-            if is_not_in_repeat || is_valid_repeat_line {
+            if self.is_layout_grid || is_not_in_repeat || is_valid_repeat_line {
                 line_names.push(CustomIdent(&named_grid_line.line_name));
             }
+        }
+    }
+
+    // computed_style_utils.cc:1800-1857. A boundary between two repeated
+    // groups contains the end names of one and the start names of the next.
+    fn CollectLineNamesForIndex(
+        &self,
+        names: &mut Vec<ValueRef>,
+        i: u32,
+        kind: NamedLinesType,
+        in_repeat: bool,
+    ) {
+        use NamedLinesType::{kAutoRepeatNamedLines as Auto, kNamedLines as Named};
+        if !self.used {
+            self.AppendLines(names, i, kind, in_repeat);
+            return;
+        }
+        let start = self.insertion_point;
+        let count = self.auto_repeat_total_tracks;
+        let width = self.auto_repeat_track_list_length;
+        if count == 0 || i < start {
+            self.AppendLines(names, i, Named, false);
+        } else if i > start + count {
+            self.AppendLines(names, i - count + 1, Named, false);
+        } else if i == start {
+            self.AppendLines(names, i, Named, false);
+            self.AppendLines(names, 0, Auto, false);
+        } else if i == start + count {
+            self.AppendLines(names, width, Auto, false);
+            self.AppendLines(names, start + 1, Named, false);
+        } else {
+            let offset = (i - start) % width;
+            if offset == 0 {
+                self.AppendLines(names, width, Auto, false);
+            }
+            self.AppendLines(names, offset, Auto, false);
         }
     }
 }
@@ -859,7 +889,9 @@ fn AddValuesForNamedGridLinesAtIndex(
     kind: NamedLinesType,
     is_in_repeat: bool,
 ) {
-    // A non-layout grid has no collapsed auto-repeat lines.
+    if index == collector.insertion_point && collector.HasCollapsedAutoRepeatNamedLines() {
+        return;
+    }
     if !collector.is_subgridded_axis && collector.IsEmpty() {
         return;
     }
@@ -1049,82 +1081,82 @@ fn PopulateGridTrackListComputedValues(
     }
 }
 
-// computed_style_utils.cc:2121-2246 ValueForGridTrackList<LayoutGrid> with
-// no LayoutGrid container: the computed track listing.
-fn ValueForGridTrackListWithoutContainer(
-    computed: &ComputedGridTrackList,
-    style: &ComputedStyle,
-) -> ValueRef {
-    let track_list = computed.GetTrackList();
-    let is_track_list_empty = track_list.RepeaterCount() == 0;
-    let is_subgrid_specified = computed.IsSubgriddedAxis();
-    let mut list = Vec::new();
-    if is_subgrid_specified {
-        // Specifying `subgrid` on a non-grid computes to `subgrid` syntax.
-        list.push(Ident(V::kSubgrid));
-    } else if is_track_list_empty {
-        return Ident(V::kNone);
-    }
-    // Treat repeat(auto-fill, <intrinsic-track-size>) as none in Grid.
-    if !style.IsDisplayGridLanes() && track_list.HasIntrinsicSizedRepeater() {
-        return Ident(V::kNone);
-    }
-    let collector = OrderedNamedLinesCollector {
-        ordered_named_grid_lines: computed.GetOrderedNamedGridLines(),
-        ordered_named_auto_repeat_grid_lines: computed.GetOrderedAutoRepeatNamedGridLines(),
-        is_subgridded_axis: is_subgrid_specified,
+// computed_style_utils.cc:1902-1940. The last grid line has no following
+// track. Only explicit lines have names and only standalone axes have sizes.
+fn PopulateGridTrackListUsedValues(
+    list: &mut Vec<ValueRef>,
+    collector: &OrderedNamedLinesCollector<'_>,
+    tracks: &UsedGridTracks,
+) {
+    let append = |i, list: &mut Vec<ValueRef>| {
+        AddValuesForNamedGridLinesAtIndex(collector, i, list, NamedLinesType::kNamedLines, false);
     };
-    PopulateGridTrackListComputedValues(&mut list, &collector, track_list, style);
-    SpaceList(list)
+    if let Some(span) = tracks.subgrid_span.filter(|_| collector.is_subgridded_axis) {
+        let mut end = span + 1;
+        if collector.HasCollapsedAutoRepeatNamedLines() && collector.insertion_point < end {
+            end += 1;
+        }
+        for i in 0..end {
+            append(i, list);
+        }
+        return;
+    }
+    for (i, &size) in tracks.sizes.iter().enumerate() {
+        if let Some(line) = (i as u32).checked_sub(tracks.start_offset) {
+            append(line, list);
+        }
+        list.push(values::numeric(size, UnitType::kPixels));
+    }
+    if let Some(end) = (tracks.sizes.len() as u32).checked_sub(tracks.start_offset) {
+        append(end, list);
+    }
 }
 
-/// computed_style_utils.cc:2121-2246 ValueForGridTrackList with
-/// `force_computed_value` (ValuesForGridTemplateShorthand, cc:4501-4506):
-/// the computed track listing even for a laid-out grid container. A
-/// container's subgrid validity (CachedPlacementData) and the in-layout
-/// named-line collector (OrderedNamedLinesCollector with is_layout_grid)
-/// are not carried by ComputedStyleLayoutObject: those stay unsupported.
-pub(crate) fn GridTrackListForGridTemplate(
+// computed_style_utils.cc:2121-2259. Only the grid-template shorthand
+// forces the computed syntax when there is a layout container.
+pub(crate) fn ValueForGridTrackList(
     columns: bool,
     style: &ComputedStyle,
     layout_object: Option<&ComputedStyleLayoutObject>,
-    property: P,
-) -> Result<ValueRef, ComputedStyleValueError> {
-    let computed = if columns {
-        style.GridTemplateColumns()
-    } else {
-        style.GridTemplateRows()
-    };
-    let container_tracks = layout_object.and_then(|object| object.GridTrackSizes(columns));
-    let Some(tracks) = container_tracks else {
-        return Ok(ValueForGridTrackListWithoutContainer(computed, style));
-    };
+    force_computed_value: bool,
+) -> ValueRef {
+    let direction = if columns { kForColumns } else { kForRows };
+    let computed = style.TemplateTracks(direction);
     let track_list = computed.GetTrackList();
-    // An empty grid has a sole grid line per axis (no used tracks).
-    let is_track_list_empty = track_list.RepeaterCount() == 0 && tracks.is_empty();
+    let container = layout_object.and_then(|object| object.GridTracks(columns));
+    let mut list = Vec::new();
     if computed.IsSubgriddedAxis() {
-        return Err(ComputedStyleValueError::UnsupportedProperty(property));
+        if container.is_some_and(|tracks| tracks.subgrid_span.is_none()) {
+            return Ident(V::kNone);
+        }
+        list.push(Ident(V::kSubgrid));
+    } else if track_list.RepeaterCount() == 0 && container.is_none_or(|tracks| {
+        // An empty grid axis has one grid line. The Grid Lanes stacking
+        // axis has no lines and serializes as an empty list.
+        tracks.sizes.is_empty() && (!style.IsDisplayGridLanes() || style.HasGridTrackAxis(direction))
+    }) {
+        return Ident(V::kNone);
     }
-    if is_track_list_empty {
-        return Ok(Ident(V::kNone));
-    }
-    // Treat repeat(auto-fill, <intrinsic-track-size>) as none in Grid.
     if !style.IsDisplayGridLanes() && track_list.HasIntrinsicSizedRepeater() {
-        return Ok(Ident(V::kNone));
+        return Ident(V::kNone);
     }
-    if !computed.GetOrderedNamedGridLines().empty()
-        || !computed.GetOrderedAutoRepeatNamedGridLines().empty()
-    {
-        return Err(ComputedStyleValueError::UnsupportedProperty(property));
-    }
+    let used = container.filter(|_| !force_computed_value);
     let collector = OrderedNamedLinesCollector {
         ordered_named_grid_lines: computed.GetOrderedNamedGridLines(),
         ordered_named_auto_repeat_grid_lines: computed.GetOrderedAutoRepeatNamedGridLines(),
-        is_subgridded_axis: false,
+        is_subgridded_axis: computed.IsSubgriddedAxis(),
+        is_layout_grid: container.is_some(),
+        insertion_point: used.map_or(0, |_| computed.GetAutoRepeatInsertionPoint()),
+        auto_repeat_total_tracks: used.map_or(0, |tracks| tracks.auto_repeat_tracks),
+        auto_repeat_track_list_length: track_list.AutoRepeatTrackCount(),
+        used: used.is_some(),
     };
-    let mut list = Vec::new();
-    PopulateGridTrackListComputedValues(&mut list, &collector, track_list, style);
-    Ok(SpaceList(list))
+    if let Some(tracks) = used {
+        PopulateGridTrackListUsedValues(&mut list, &collector, tracks);
+    } else {
+        PopulateGridTrackListComputedValues(&mut list, &collector, track_list, style);
+    }
+    SpaceList(list)
 }
 
 // computed_style_utils.cc:5027-5092 PositionAreaSpanToCSSValueID;

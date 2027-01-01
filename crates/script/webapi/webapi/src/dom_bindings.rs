@@ -90,9 +90,9 @@ mod tree_scope_queries;
 /// Range::GetBorderAndTextQuads' layout sources, which the Page's range
 /// geometry door answers.
 pub use webapi_dom::doors::RangeQuadSource;
-/// The Page's FontFace / FontFaceSet door and the constructor source it
-/// receives (`webapi_css::doors`).
-pub use webapi_css::doors::{FontFaceHost, FontFaceSourceInit};
+/// CSS callbacks supplied by Page for FontFace / FontFaceSet and
+/// grid track queries, plus the source passed to the FontFace constructor.
+pub use webapi_css::doors::{FontFaceHost, FontFaceSourceInit, ReadGridTracks};
 // The Document's parser door the script runner installs
 // (`DOMJavaScriptBindings::SetDocumentParser`).
 pub use webapi_dom::doors::DocumentParserDoor;

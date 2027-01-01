@@ -8,6 +8,9 @@ pub use crate::css_computed_style_declaration::{
     CSSComputedStyleDeclaration, ComputedStyleLayoutObject, ComputedStyleValueOptions,
     LayoutObjectFacts,
 };
+pub use layout_style::style::{
+    computed_grid_track_list::UsedGridTracks, grid_enums::GridTrackSizingDirection,
+};
 pub use crate::CSSInlineDeclarationMutation;
 pub use crate::document_style_engine::IStyleEngine;
 pub use crate::cssom_execution_context::DocumentCSSOMSource;

@@ -17,8 +17,6 @@ mod sizing;
 mod space;
 
 use algorithm::GridLanesLayoutAlgorithm;
-use layout_base::internal::layout_object_factory_set::GridTrackMetrics;
-use layout_style::style::grid_enums::GridTrackSizingDirection;
 use foundation::{MakeGarbageCollected, UnsupportedLayout};
 use layout_base::internal::{
     algorithm_entry::{MeasureAlgorithm, RunAlgorithm},
@@ -28,13 +26,14 @@ use layout_base::internal::{
     layout_block::LayoutBlock,
     layout_object::{LayoutObject, LayoutObjectClass},
     layout_object_factory_set::{
-        IAnonymousLayoutBlockFactory, ILayoutObjectFactory, LayoutObjectCreation,
+        GridTrackMetrics, IAnonymousLayoutBlockFactory, ILayoutObjectFactory, LayoutObjectCreation,
     },
     min_max_sizes::MinMaxSizesResult,
 };
 use layout_base::layout_result::LayoutResult;
 use layout_geometry::geometry::box_sides::LogicalBoxSides;
 use layout_style::style::computed_style::ComputedStyle;
+use layout_style::style::grid_enums::GridTrackSizingDirection;
 
 #[derive(Default)]
 pub struct GridLanesLayoutEngine;
@@ -96,13 +95,19 @@ impl IGridLanesLayoutEngine for GridLanesLayoutEngine {
         &self,
         result: &LayoutResult,
         direction: GridTrackSizingDirection,
-        index: Option<usize>,
     ) -> Option<GridTrackMetrics> {
         let tracks = &result.AlgorithmDataAs::<geometry::GridLanesLayoutData>()?.tracks;
         if tracks.Direction() != direction {
             return Some(GridTrackMetrics::default());
         }
-        Some(tracks.TrackMetricsForComputedStyle(index))
+        let object = unsafe { result.GetPhysicalFragment().GetLayoutObject().as_ref()? };
+        let list = object.StyleRef().TemplateTracks(direction).GetTrackList();
+        Some(GridTrackMetrics {
+            sizes: tracks.TrackSizesForComputedStyle(),
+            start_offset: tracks.start_offset,
+            auto_repeat_tracks: tracks.repetitions * list.AutoRepeatTrackCount(),
+            subgrid_span: None,
+        })
     }
 
     fn AdjustAnchorContainingBlock(

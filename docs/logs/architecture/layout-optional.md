@@ -747,23 +747,30 @@ pixels.
 
 Blink's `computed_style_utils.cc:2121-2259` asks the layout container
 for its used track sizes. `layout_grid_lanes.cc:181-189` returns an
-empty list on the stacking axis. The two engines in Rechrom implement
-`TrackMetricsForComputedStyle` on the instance selected by the host.
-LayoutBox lends that instance its final fragment result. Each engine
-checks its own retained data type. A count query reads the end line
-of the implicit grid. An indexed query finds the range, selects the
-set modulo the range's set count and subtracts gutters before dividing
-by the set's track count. A collapsed range contributes zero for each
-track. The same arithmetic drives expanded positions.
+empty list on the stacking axis. In Rechrom, Page supplies the same
+`ReadGridTracks` callback to the CSS binding and inspector. After one
+lifecycle update, it asks the output node for one axis. LayoutBox lends
+the last completed fragment result to its selected engine's
+`TrackMetricsForComputedStyle`. The engine checks the retained data
+type. The shared track collection expands its ranges in order. A
+collapsed range contributes zero for each track. Grid takes the start
+offset, auto-repeat count and subgrid validity from the placement cache.
+Grid Lanes uses the offsets and repetitions on its own retained tracks.
 
-The script binding reads one scalar per call. A count followed by
-all sizes takes one binary search per track and no expanded list per
-query. The result contains no pointers. Layout output removes zoom,
-and Style serializes used sizes in CSS pixels. A host without retained
-track geometry can leave the computed value in place. A Grid Lanes
-stacking axis serializes as an empty string. An empty track axis with
-no declared tracks serializes as `none`. Named lines and subgrid
-serialization are separate work.
+Layout output divides sizes by effective zoom. No fragment or document
+borrow crosses back to Style. At `590f87978`, the script binding asked
+Page to update layout for the count and then once per track. The
+whole-axis query replaces those scalar callbacks. It leaves the
+computed value intact when a host supplies no geometry.
+
+Style's ordered line collector follows `computed_style_utils.cc:1672-1940`.
+A leading implicit track shifts the first explicit line. Where two
+repetitions meet, the closing names precede the next opening names in
+one bracketed list. Subgrids list every line within the resolved span,
+including empty brackets, and skip a collapsed auto-fill group. An
+invalid subgrid axis on a grid container resolves to `none`. The
+`grid-template` shorthand retains computed repeat syntax and uses the
+resolved longhand when the computed list contains only implicit tracks.
 
 #### Overflow sides and scrollable tracks
 
@@ -1039,6 +1046,30 @@ rectangles did not change. Neither the ordinary Grid nor the block
 control invoked the wrapper. These probes use a host-supplied
 experimental display. Author CSS exposure stays disabled.
 
+A separate set of 60 pages used named lines, leading and trailing
+implicit tracks, repeated groups and valid and invalid subgrids.
+Each page ran through four states, including a template replacement
+or a change in subgrid span. The two longhands expose used values.
+The `grid-template` shorthand retains the computed repeat syntax.
+When a Grid Lanes stacking axis serializes to empty text,
+`core/css/css_value_list.cc:156-181` inserts a separator only if the
+output already contains text. An empty first axis contributes no
+leading slash. An empty second axis keeps the trailing separator.
+
+| Chromium 156.0.8078.79 comparison | Matching longhands | Matching shorthands | Matching rectangles | Matching RGBA frames |
+|---|---:|---:|---:|---:|
+| Indexed queries at `590f87978` | 168 / 480 | 8 / 240 | 800 / 800 | 240 / 240 |
+| Whole-axis queries | 480 / 480 | 240 / 240 | 800 / 800 | 240 / 240 |
+
+The 28 earlier pages retained all 224 longhands, 284 rectangles and
+112 frames. Reading both longhands over four states of each flexible
+track case reduced calls to the selected Grid Lanes engine from 18
+to 8 per case. A wrapper that added 7 px only to the reported sizes
+changed the requested longhand in all 20 Grid Lanes states without
+moving any boxes. The three named cases also read the shorthand
+through named script properties. Their shorthands stayed unchanged.
+Ordinary Grid and block controls never called the Grid Lanes wrapper.
+
 The 13 group cases cover both axes with intrinsic, flexible, capped,
 auto-fill, auto-fit and baseline-aligned tracks, plus a percentage row
 case. Each page first changes the order of two items, then moves one
@@ -1295,6 +1326,21 @@ ordinary Grid. All five exposed 13 Layout methods.
 | Block, Inline, painting and Grid Lanes | 30,069,224 | 15,347,368 | 6,507,335 |
 | Default | 33,989,808 | 17,697,256 | 7,368,681 |
 | Default and Grid Lanes | 34,590,568 | 18,023,032 | 7,490,834 |
+
+The five native clients with whole-axis reads and ordered line names
+retained 13 Layout methods each. Each client with an installed layout
+ran two creation and teardown cycles. The minimal client with Grid
+Lanes linked its factory and algorithm without the ordinary Grid
+implementation. These are Linux test libraries compressed with
+`gzip -1`.
+
+| Linux test client | Raw bytes | Stripped bytes | gzip bytes |
+|---|---:|---:|---:|
+| External registry | 21,066,336 | 9,976,824 | 4,626,850 |
+| Block, Inline and painting | 28,978,112 | 14,727,624 | 6,279,220 |
+| Block, Inline, painting and Grid Lanes | 30,076,184 | 15,350,024 | 6,509,698 |
+| Default | 34,000,168 | 17,701,000 | 7,371,376 |
+| Default and Grid Lanes | 34,600,864 | 18,027,224 | 7,493,727 |
 
 ### Text drawings and partial raster
 

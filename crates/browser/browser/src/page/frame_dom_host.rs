@@ -65,6 +65,21 @@ pub(super) fn HitTestPoint(doc:&Rc<FrameDocument>, x:f64, y:f64, list_based:bool
         .ok()
 }
 
+/// Update once per requested grid axis, then return only owned CSSOM values.
+pub(super) fn ReadGridTracks(doc: Rc<FrameDocument>) -> webapi::dom_bindings::ReadGridTracks {
+    Box::new(move |element, direction| {
+        doc.engines.layout.as_ref()?;
+        let id = element.Id();
+        if !UpdateStyleAndLayoutForNode(&doc, id) {
+            return None;
+        }
+        let _lease = LeaseLayoutDocument(&doc.engines.document);
+        let layout = doc.Layout().borrow();
+        let output = layout.Query().Output()?;
+        output.Node(id)?.GridTracksForComputedStyle(direction)
+    })
+}
+
 /// Used-value reads shared by CSSOM and the inspector.
 pub(super) fn ReadMetric(doc: Rc<FrameDocument>) -> Box<dyn FnMut(dom::Element, &str) -> Option<f64>> {
     Box::new(move |element: dom::Element, name: &str| {
@@ -447,6 +462,7 @@ pub(super) fn FrameWindowDOMHost(
             })
         }),
         read_metric: Some(ReadMetric(doc.clone())),
+        read_grid_tracks: Some(ReadGridTracks(doc.clone())),
         // HTMLElement::unclosedOffsetParent (html_element.cc:4378-4387):
         // UpdateStyleAndLayoutForNode, then LayoutObject::OffsetParent(this)
         // over the element's resident LayoutObject; null without one.

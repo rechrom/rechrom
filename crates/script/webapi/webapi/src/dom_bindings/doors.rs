@@ -229,6 +229,7 @@ pub struct DOMBindingsHost {
     /// None means this used metric is not applicable (for example CSS width
     /// on a non-replaced inline); CSSOM then serializes the computed value.
     pub read_metric: Option<webapi_dom::doors::ReadUsedMetric>,
+    pub read_grid_tracks: Option<webapi_css::doors::ReadGridTracks>,
     /// LocalDOMWindow::GetViewportSize after updating the mobile frame.
     pub read_viewport_size: Option<Box<dyn Fn() -> Option<(i32, i32)>>>,
     /// The outermost main frame's VisualViewport. Subframes use their own layout size.

@@ -23,6 +23,13 @@ pub type UpdateStyleForNode = Box<dyn FnMut(dom::Node)>;
 /// CSSOM then serializes the computed value.
 pub type ReadUsedMetric = Box<dyn FnMut(dom::Element, &str) -> Option<f64>>;
 
+/// One completed axis of grid-template-rows or grid-template-columns.
+/// The host releases its layout lease before Style serializes the values.
+pub type ReadGridTracks = Box<
+    dyn FnMut(dom::Element, style::queries::GridTrackSizingDirection)
+        -> Option<style::queries::UsedGridTracks>,
+>;
+
 /// CSSComputedStyleDeclaration::GetPropertyCSSValue of a custom property
 /// (CustomProperty::CSSValueFromComputedStyleInternal): the element's
 /// computed value of `--name`, serialized; `None` when it has none. Blink

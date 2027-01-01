@@ -2183,14 +2183,16 @@ impl CSSValueSubclass for CSSValueList {
             ListSeparator::Comma => ", ",
             ListSeparator::Slash => " / ",
         };
-        String::from(
-            self.values
-                .iter()
-                .map(|value| value.CssText().Utf8())
-                .collect::<Vec<_>>()
-                .join(separator)
-                .as_str(),
-        )
+        // Blink css_value_list.cc, CSSValueList::CustomCSSText. A child can
+        // serialize to empty text, including the stacking axis of Grid Lanes.
+        let mut result = std::string::String::new();
+        for value in &self.values {
+            if !result.is_empty() {
+                result.push_str(separator);
+            }
+            result.push_str(&value.CssText().Utf8());
+        }
+        String::from(result.as_str())
     }
     fn Equals(&self, other: &Self) -> bool {
         self.separator == other.separator && self.values == other.values

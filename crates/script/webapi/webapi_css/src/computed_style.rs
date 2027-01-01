@@ -17,7 +17,7 @@ use webapi_bindings::idl::{DOMString, IDLException, IDLResult};
 use crate::bindings::CSSBindingServices;
 use crate::idl::CSSStyleDeclarationImpl;
 
-use crate::doors::{ReadComputedCustomProperty, ReadUsedMetric, UpdateStyleForNode};
+use crate::doors::{ReadComputedCustomProperty, ReadGridTracks, ReadUsedMetric, UpdateStyleForNode};
 
 /// CSSComputedStyleDeclaration::pseudo_element_specifier_, as
 /// CSSSelectorParser::ParsePseudoElement (css_selector_parser.cc:1014-1121)
@@ -146,6 +146,7 @@ pub fn GetPropertyValue(
     property: &str,
     update_style: Option<&mut UpdateStyleForNode>,
     read_metric: Option<&mut ReadUsedMetric>,
+    read_grid_tracks: Option<&mut ReadGridTracks>,
     read_custom_property: Option<&mut ReadComputedCustomProperty>,
 ) -> Option<HostResult> {
     use style::queries::{
@@ -229,8 +230,11 @@ pub fn GetPropertyValue(
         // Element::IsInTopLayer, read before any reentrant measurement.
         let in_top_layer =
             facts.top_layer && document_owner.borrow().GetDocument().IsInTopLayer(node);
-        if let (true, Some(read), Some(element)) = (has_box, read_metric, element) {
-            let mut read = |name: &str| read(element, name);
+        let can_read = read_metric.is_some()
+            || (facts.grid_columns || facts.grid_rows) && read_grid_tracks.is_some();
+        if let (true, Some(element)) = (has_box && can_read, element) {
+            let mut read_metric = read_metric;
+            let mut read = |name: &str| read_metric.as_deref_mut()?(element, name);
             let mut object = ComputedStyleLayoutObject::default();
             object.in_top_layer = in_top_layer;
             if facts.border_box {
@@ -274,17 +278,13 @@ pub fn GetPropertyValue(
                 object.position_offsets = ["insetTop", "insetRight", "insetBottom", "insetLeft"]
                     .map(|name| read(name));
             }
-            if let Some(grid) = object.grid_tracks.first_mut() {
-                // LayoutGrid::TrackSizesForComputedStyle, one track per read.
-                let mut tracks = |axis: &str| -> Option<Vec<f64>> {
-                    let count = read(format!("{axis}Count").as_str())? as usize;
-                    (0..count).map(|index| read(format!("{axis}:{index}").as_str())).collect()
-                };
+            if let (Some(grid), Some(read_axis)) = (object.grid_tracks.first_mut(), read_grid_tracks) {
+                use style::queries::GridTrackSizingDirection::{kForColumns, kForRows};
                 if facts.grid_columns {
-                    grid.columns = tracks("gridColumnTrack");
+                    grid.columns = read_axis(element, kForColumns);
                 }
                 if facts.grid_rows {
-                    grid.rows = tracks("gridRowTrack");
+                    grid.rows = read_axis(element, kForRows);
                 }
             }
             layout_object = Some(object);
@@ -337,6 +337,7 @@ impl<'s, 'a> ComputedStyleDeclarationBinding<'s, 'a> {
             property,
             doors.update_style.as_deref_mut(),
             doors.read_metric.as_deref_mut(),
+            doors.read_grid_tracks.as_deref_mut(),
             doors.read_custom_property.as_deref_mut(),
         )
         .map(|result| result.value)
@@ -420,6 +421,7 @@ pub fn ComputedStyleNamedProperty(
     exception: &dyn Fn(&str, &str) -> HostValue,
     update_style: Option<&mut UpdateStyleForNode>,
     read_metric: Option<&mut ReadUsedMetric>,
+    read_grid_tracks: Option<&mut ReadGridTracks>,
 ) -> HostResult {
     let unhandled = webapi_bindings::host_result::unhandled;
     let key = match arguments.first() {
@@ -455,6 +457,7 @@ pub fn ComputedStyleNamedProperty(
                 &property.name,
                 update_style,
                 read_metric,
+                read_grid_tracks,
                 // Named properties never name a custom property.
                 None,
             )

@@ -260,6 +260,9 @@ pub mod lifecycle {
 /// and the borrowed cursors that walk it, and the fragment-local Paint
 /// sidecars those cursors lend out. Nothing here copies the tree.
 pub mod result {
+    pub use layout_style::style::{
+        computed_grid_track_list::UsedGridTracks, grid_enums::GridTrackSizingDirection,
+    };
     pub use crate::fragment_tree::FragmentTree;
     pub use layout_base::layout_engine::{FragmentFacts, FragmentId, FragmentPaintAccess, FragmentWalk, PaintFragmentChildren};
     pub use layout_base::internal::layout_algorithm_set::LayoutAlgorithmSet;

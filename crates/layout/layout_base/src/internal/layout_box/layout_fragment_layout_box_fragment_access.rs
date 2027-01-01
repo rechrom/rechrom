@@ -22,15 +22,14 @@ impl LayoutBox {
     pub(crate) fn GridTrackMetricsForComputedStyle(
         &self,
         direction: layout_style::style::grid_enums::GridTrackSizingDirection,
-        index: Option<usize>,
     ) -> Option<crate::internal::layout_object_factory_set::GridTrackMetrics> {
         let last = self.PhysicalFragmentCount().checked_sub(1)?;
         let result = unsafe { self.GetLayoutResult(last).as_ref()? };
         match self.RuntimeClass() {
             LayoutObjectClass::Grid => self.ObjectEngines().Grid()
-                .TrackMetricsForComputedStyle(result, direction, index),
+                .TrackMetricsForComputedStyle(result, direction),
             LayoutObjectClass::GridLanes => self.ObjectEngines().GridLanes()
-                .TrackMetricsForComputedStyle(result, direction, index),
+                .TrackMetricsForComputedStyle(result, direction),
             _ => None,
         }
     }

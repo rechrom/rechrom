@@ -318,19 +318,9 @@ pub(crate) fn ShorthandValue(
         // ValuesForGridTemplateShorthand: the computed track lists (not the
         // used ones), falling back to the longhand value for implicit tracks.
         P::kGridTemplate => {
-            let template_rows_computed = crate::computed_layout_values::GridTrackListForGridTemplate(
-                false,
-                style,
-                layout_object,
-                property,
-            )?;
-            let template_columns_computed =
-                crate::computed_layout_values::GridTrackListForGridTemplate(
-                    true,
-                    style,
-                    layout_object,
-                    property,
-                )?;
+            use crate::computed_layout_values::ValueForGridTrackList;
+            let template_rows_computed = ValueForGridTrackList(false, style, layout_object, true);
+            let template_columns_computed = ValueForGridTrackList(true, style, layout_object, true);
             let template_row_values = longhand(longhands[0])?;
             let template_column_values = longhand(longhands[1])?;
             let template_area_values = longhand(longhands[2])?;

@@ -2469,30 +2469,12 @@ pub enum LayoutMetric {
     InsetRight,
     InsetBottom,
     InsetLeft,
-    /// LayoutGrid and LayoutGridLanes supply the used track sizes
-    /// grid-template-columns/rows resolve to (computed_style_utils.cc:
-    /// 2121-2246): their count ("gridColumnTrackCount", "gridRowTrackCount";
-    /// `None` when the box is not a laid-out grid container) and one size,
-    /// unzoomed ("gridColumnTrack:<index>", "gridRowTrack:<index>").
-    GridTrackCount { columns: bool },
-    GridTrackSize { columns: bool, index: usize },
 }
 impl TryFrom<&str> for LayoutMetric {
     type Error = ();
     fn try_from(name: &str) -> Result<Self, ()> {
         use LayoutMetric::*;
-        if let Some((axis, index)) = name.split_once(':') {
-            let columns = match axis {
-                "gridColumnTrack" => true,
-                "gridRowTrack" => false,
-                _ => return Err(()),
-            };
-            let index = index.parse().map_err(|_| ())?;
-            return Ok(GridTrackSize { columns, index });
-        }
         Ok(match name {
-            "gridColumnTrackCount" => GridTrackCount { columns: true },
-            "gridRowTrackCount" => GridTrackCount { columns: false },
             "offsetWidth" => OffsetWidth,
             "offsetHeight" => OffsetHeight,
             "offsetLeft" => OffsetLeft,
@@ -3072,6 +3054,14 @@ impl<'a> LayoutNode<'a> {
     pub fn NativeOffsetWidth(&self) -> Option<foundation::LayoutUnit> {
         layout_fragment_layout_metrics::native_offset_width(self)
     }
+    /// A single read of a completed axis for CSSOM and the inspector.
+    pub fn GridTracksForComputedStyle(
+        &self,
+        direction: layout_style::style::grid_enums::GridTrackSizingDirection,
+    ) -> Option<layout_style::style::computed_grid_track_list::UsedGridTracks> {
+        layout_fragment_layout_metrics::grid_tracks(self, direction)
+    }
+
     pub fn Metric(&self, metric: LayoutMetric) -> Option<f64> {
         layout_fragment_layout_metrics::metric(self, metric)
     }

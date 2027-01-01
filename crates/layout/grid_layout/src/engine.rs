@@ -1,6 +1,4 @@
 use crate::{algorithm::GridLayoutAlgorithm, object::LayoutGrid};
-use layout_base::internal::layout_object_factory_set::GridTrackMetrics;
-use layout_style::style::grid_enums::GridTrackSizingDirection;
 use foundation::MakeGarbageCollected;
 use layout_base::internal::layout_object::StyleChangeContext;
 use layout_base::{
@@ -8,7 +6,8 @@ use layout_base::{
         algorithm_entry::{MeasureAlgorithm, RunAlgorithm},
         layout_algorithm_set::{BlockLayoutParams, BlockMeasureParams, ILayoutAlgorithmEngine},
         layout_object_factory_set::{
-            IAnonymousLayoutBlockFactory, IGridLayoutEngine, GridSubgridItemsRequest, ILayoutObjectFactory,
+            GridSubgridItemsRequest, GridTrackMetrics, IAnonymousLayoutBlockFactory,
+            IGridLayoutEngine, ILayoutObjectFactory,
         },
         min_max_sizes::MinMaxSizesResult,
     },
@@ -22,6 +21,7 @@ use layout_base::{
     layout_registry::LayoutRegistry,
 };
 use layout_style::style::computed_style::ComputedStyle;
+use layout_style::style::grid_enums::GridTrackSizingDirection;
 use layout_style::style::style_difference::StyleDifference;
 use std::sync::Arc;
 
@@ -111,10 +111,23 @@ impl IGridLayoutEngine for GridLayoutEngine {
         &self,
         result: &LayoutResult,
         direction: GridTrackSizingDirection,
-        index: Option<usize>,
     ) -> Option<GridTrackMetrics> {
         let data = result.AlgorithmDataAs::<crate::geometry::GridLayoutData>()?;
-        Some(data.Tracks(direction).TrackMetricsForComputedStyle(index))
+        let object = result.GetPhysicalFragment().GetLayoutObject();
+        // The algorithm data and the Grid class identify a live LayoutGrid.
+        if !unsafe { object.as_ref()? }.IsLayoutGrid() {
+            return None;
+        }
+        let grid = unsafe { &*object.cast::<LayoutGrid>() };
+        let subgrid_span = grid.HasCachedPlacementData()
+            .then(|| grid.CachedPlacementData().SubgridSpanSize(direction))
+            .filter(|&span| span != u32::MAX);
+        Some(GridTrackMetrics {
+            sizes: data.Tracks(direction).TrackSizesForComputedStyle(),
+            start_offset: grid.ExplicitGridStartForDirection(direction),
+            auto_repeat_tracks: grid.AutoRepeatCountForDirection(direction),
+            subgrid_span,
+        })
     }
 }
 // cpp: layoutng_grid/assembly.h:3-3

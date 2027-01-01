@@ -340,6 +340,7 @@ impl Page {
         // Serializing grid defaults can allocate managed track lists even then.
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
+        let mut tracks = frame_dom_host::ReadGridTracks(doc.clone());
         let mut metric = frame_dom_host::ReadMetric(doc);
         // Use the active CSS registry and the same used-value path as
         // getComputedStyle. Reduced builds omit unregistered longhands.
@@ -352,6 +353,7 @@ impl Page {
                     name,
                     None,
                     Some(&mut metric),
+                    Some(&mut tracks),
                     None,
                 )?;
                 match result.value {

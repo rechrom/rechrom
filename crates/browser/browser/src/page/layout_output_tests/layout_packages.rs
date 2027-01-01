@@ -217,10 +217,9 @@ impl IGridLayoutEngine for PackageProbe<GridLayoutEngine, GridLayoutEngine> {
         &self,
         result: &LayoutResult,
         direction: GridTrackSizingDirection,
-        index: Option<usize>,
     ) -> Option<GridTrackMetrics> {
         self.reads.fetch_add(1, Ordering::Relaxed);
-        self.factory.TrackMetricsForComputedStyle(result, direction, index)
+        self.factory.TrackMetricsForComputedStyle(result, direction)
     }
 }
 #[cfg(feature = "inline_layout")]
@@ -326,11 +325,11 @@ fn injected_grid_and_flex_engines_follow_the_page_across_documents() {
             assert_eq!(container.Metric(LayoutMetric::OffsetWidth), Some(width + 17.));
             let child = output.Node(id(&page.state, "grid")).unwrap();
             let reads = grid.reads.load(Ordering::Relaxed);
-            for (index, size) in [width, 13.].into_iter().enumerate() {
-                let metric = LayoutMetric::GridTrackSize { columns: true, index };
-                assert_eq!(child.Metric(metric), Some(size));
-            }
-            assert_eq!(grid.reads.load(Ordering::Relaxed), reads + 2);
+            let tracks = child
+                .GridTracksForComputedStyle(GridTrackSizingDirection::kForColumns)
+                .unwrap();
+            assert_eq!(tracks.sizes, [width, 13.]);
+            assert_eq!(grid.reads.load(Ordering::Relaxed), reads + 1);
             // Only the two frozen slots and this test own each engine.
             assert_eq!(Arc::strong_count(&flex), 3);
             assert_eq!(Arc::strong_count(&grid), 3);
@@ -464,7 +463,7 @@ impl<'a> ILayoutAlgorithmEngine<layout::registry::BlockLayoutParams<'a>, layout:
 #[test]
 fn published_grid_tracks_and_table_geometry_survive_layout_heap_collection() {
     use layout::registry::{BlockAlgorithm, TableLayoutEngine, TableRowEngine, TableSectionEngine};
-    use layout::result::{LayoutMetric, PhysicalBoxFragment};
+    use layout::result::PhysicalBoxFragment;
 
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
@@ -517,10 +516,10 @@ fn published_grid_tracks_and_table_geometry_survive_layout_heap_collection() {
         let query = engine.Query();
         let output = query.Output().unwrap();
         let node = output.Node(grid).unwrap();
-        for (index, width) in [40., 80.].into_iter().enumerate() {
-            let metric = LayoutMetric::GridTrackSize { columns: true, index };
-            assert_eq!(node.Metric(metric), Some(width));
-        }
+        let tracks = node
+            .GridTracksForComputedStyle(GridTrackSizingDirection::kForColumns)
+            .unwrap();
+        assert_eq!(tracks.sizes, [40., 80.]);
 
         engine.WithPaintInput(|result| {
             let mut walk = vec![result.FragmentCursor()];

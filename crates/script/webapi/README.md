@@ -1761,8 +1761,12 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
   KeyframeEffect bindings stay bootstrap script in `webapi_bindings`).
   Its Page callbacks are the doors in `doors` (UpdateStyleForNode and
   ReadUsedMetric, the same callback types as `webapi_dom`'s, plus
-  InvalidateStyle, EmitStyleSheet, SampleAnimation, ReadFontLoading),
-  which `DOMBindingsHost` carries. It depends on `webapi_bindings`,
+  ReadGridTracks, InvalidateStyle, EmitStyleSheet, SampleAnimation and
+  ReadFontLoading). `DOMBindingsHost` carries these callbacks. The
+  script binding and inspector use the same `ReadGridTracks` callback
+  for a whole axis. Page updates layout once for that request and
+  returns owned lengths and placement facts. Style resolves the names
+  and the computed or used representation. The area depends on `webapi_bindings`,
   `javascript`, `dom`, `cssom`, `style`, `css_parser` and value roots.
   The facade keeps the host-call dispatch, the per-Document
   `SelectorDocumentState` owner and the static NodeList wrapper of

@@ -331,12 +331,14 @@ pub struct GridSubgridItemsRequest<'a> {
     pub visit: &'a mut dyn FnMut(&BlockNode, &ComputedStyle, GridSpan, GridSubgridItemMargins),
 }
 
-/// One CSSOM read from the retained track collection. A count-only
-/// query and an out-of-range index both leave the size absent.
-#[derive(Clone, Copy, Default)]
+/// Used values for one axis. The selected engine supplies sizes in layout
+/// units and the placement facts needed to index the style's line names.
+#[derive(Default)]
 pub struct GridTrackMetrics {
-    pub count: usize,
-    pub size: Option<foundation::LayoutUnit>,
+    pub sizes: Vec<foundation::LayoutUnit>,
+    pub start_offset: u32,
+    pub auto_repeat_tracks: u32,
+    pub subgrid_span: Option<u32>,
 }
 
 // Kept: LayoutGrid, impl in grid_layout.
@@ -379,7 +381,6 @@ pub trait IGridLayoutEngine:
         &self,
         result: &crate::layout_result::LayoutResult,
         direction: layout_style::style::grid_enums::GridTrackSizingDirection,
-        index: Option<usize>,
     ) -> Option<GridTrackMetrics>;
 }
 

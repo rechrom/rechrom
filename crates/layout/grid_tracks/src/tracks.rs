@@ -4,7 +4,6 @@ pub use crate::ranges::{
 };
 pub use crate::sets::{GridSet, GridSizingTrackCollection};
 use foundation::{kIndefiniteSize, LayoutUnit, Vector, Visitor};
-use layout_base::internal::layout_object_factory_set::GridTrackMetrics;
 use layout_style::style::grid_enums::GridTrackSizingDirection;
 
 pub use crate::baselines::GridTrackBaselines;
@@ -316,26 +315,21 @@ impl PartialEq for GridLayoutTrackCollection {
 }
 
 impl GridLayoutTrackCollection {
-    // Blink layout_grid.cc:288-365. CSSOM asks for the count and then
-    // individual sizes. Find just the requested entry in the repeated
-    // sequence instead of allocating and expanding all tracks per read.
-    pub fn TrackMetricsForComputedStyle(
-        &self,
-        index: Option<usize>,
-    ) -> GridTrackMetrics {
+    // Blink layout_grid.cc:288-320. Expand once per axis, in range order.
+    // A collapsed range still contributes its zero-sized tracks.
+    pub fn TrackSizesForComputedStyle(&self) -> Vec<LayoutUnit> {
         use layout_style::style::grid_area::K_GRID_MAX_TRACKS;
-        let count = (self.EndLineOfImplicitGrid() as usize).min(K_GRID_MAX_TRACKS as usize);
-        let size = index.filter(|&i| i < count).map(|i| {
-            let line = i as u32;
-            let range = self.RangeIndexFromGridLine(line);
-            let sets = self.RangeSetCount(range);
-            if sets == 0 {
-                return LayoutUnit::default();
+        let count = self.EndLineOfImplicitGrid().min(K_GRID_MAX_TRACKS as u32);
+        let mut sizes = Vec::with_capacity(count as usize);
+        for range in 0..self.RangeCount() {
+            let tracks = self.RangeTrackCount(range).min(count - sizes.len() as u32);
+            let pattern = self.ComputeTrackSizeRepeaterForRange(range);
+            sizes.extend(pattern.iter().copied().cycle().take(tracks as usize));
+            if sizes.len() == count as usize {
+                break;
             }
-            let offset = (line - self.RangeStartLine(range)) % sets;
-            self.TrackSizeForSet(self.RangeBeginSetIndex(range) + offset)
-        });
-        GridTrackMetrics { count, size }
+        }
+        sizes
     }
 
     fn TrackSizeForSet(&self, index: u32) -> LayoutUnit {

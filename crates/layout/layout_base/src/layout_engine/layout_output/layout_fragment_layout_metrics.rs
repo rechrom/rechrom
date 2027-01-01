@@ -50,18 +50,35 @@ pub(super) fn scroll_range(node: &LayoutNode<'_>) -> LayoutScrollRange {
     }
 }
 
+fn unzoom(value: f64, zoom: f32) -> f64 {
+    if zoom == 1. { value } else { (value as f32 / zoom) as f64 }
+}
+
+// Blink computed_style_utils.cc:2121-2259. Read placement and lengths
+// together so no subsequent lifecycle update can change their indices.
+pub(super) fn grid_tracks(
+    node: &LayoutNode<'_>,
+    direction: layout_style::style::grid_enums::GridTrackSizingDirection,
+) -> Option<layout_style::style::computed_grid_track_list::UsedGridTracks> {
+    use layout_style::style::computed_grid_track_list::UsedGridTracks;
+    let _scope = node.output.engine.NativeScrollPassScope();
+    let box_ = unsafe { DynamicTo::<LayoutBox>(node.object as *const _).as_ref()? };
+    let tracks = box_.GridTrackMetricsForComputedStyle(direction)?;
+    let zoom = node.object.StyleRef().EffectiveZoom();
+    Some(UsedGridTracks {
+        sizes: tracks.sizes.into_iter().map(|v| unzoom(v.ToDouble(), zoom)).collect(),
+        start_offset: tracks.start_offset,
+        auto_repeat_tracks: tracks.auto_repeat_tracks,
+        subgrid_span: tracks.subgrid_span,
+    })
+}
+
 #[inline(never)]
 pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64> {
     use LayoutMetric::*;
     let _scope = node.output.engine.NativeScrollPassScope();
     let zoom = node.object.StyleRef().EffectiveZoom();
-    let unzoom = |v: f64| {
-        if zoom == 1. {
-            v
-        } else {
-            (v as f32 / zoom) as f64
-        }
-    };
+    let unzoom = |v| unzoom(v, zoom);
     let integer = |v: f64| unzoom(v).round();
     // ComputedStyleUtils::ReferenceBoxForTransform
     // (computed_style_utils.cc:3370-3379). Keep the zoomed dimensions
@@ -104,26 +121,11 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
             // Not a LayoutBox: getComputedStyle keeps the computed value.
             ContentWidth | ContentHeight | BorderBoxWidth | BorderBoxHeight | MarginTop
             | MarginRight | MarginBottom | MarginLeft | PaddingTop | PaddingRight
-            | PaddingBottom | PaddingLeft | GridTrackCount { .. } | GridTrackSize { .. } => None,
+            | PaddingBottom | PaddingLeft => None,
             _ => Some(0.),
         };
     }
-    let box_ = unsafe { DynamicTo::<LayoutBox>(node.object as *const _).as_ref() };
-    // computed_style_utils.cc:2121-2246 ValueForGridTrackList.
-    if let GridTrackCount { columns } | GridTrackSize { columns, .. } = metric {
-        use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
-        let direction = if columns { kForColumns } else { kForRows };
-        let index = match metric {
-            GridTrackSize { index, .. } => Some(index),
-            _ => None,
-        };
-        let tracks = box_?.GridTrackMetricsForComputedStyle(direction, index)?;
-        return match index {
-            Some(_) => tracks.size.map(|size| unzoom(size.ToDouble())),
-            None => Some(tracks.count as f64),
-        };
-    }
-    let Some(box_) = box_ else {
+    let Some(box_) = (unsafe { DynamicTo::<LayoutBox>(node.object as *const _).as_ref() }) else {
         return Some(0.);
     };
     // longhands_custom.cc:6796-6866 / 7964-8038: MarginOutsets and
@@ -268,7 +270,7 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
                 })
             }),
         MarginTop | MarginRight | MarginBottom | MarginLeft | PaddingTop | PaddingRight
-        | PaddingBottom | PaddingLeft | GridTrackCount { .. } | GridTrackSize { .. }
+        | PaddingBottom | PaddingLeft
         | TransformReferenceWidth | TransformReferenceHeight
         | InsetTop | InsetRight | InsetBottom | InsetLeft => {
             unreachable!("answered above")

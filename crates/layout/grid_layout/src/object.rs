@@ -291,25 +291,7 @@ impl LayoutGrid {
         if layout.is_null() {
             return Vec::new();
         }
-        let tracks = unsafe {
-            &*if direction == kForColumns {
-                (*layout).Columns()
-            } else {
-                (*layout).Rows()
-            }
-        };
-        let mut sizes = Vec::with_capacity(tracks.EndLineOfImplicitGrid().min(10_000_000) as usize);
-        for i in 0..tracks.RangeCount() {
-            let repeater = tracks.ComputeTrackSizeRepeaterForRange(i);
-            for j in 0..tracks.RangeTrackCount(i) {
-                sizes.push(repeater[j as usize % repeater.len()]);
-                debug_assert!(sizes.len() <= 10_000_000);
-                if sizes.len() == 10_000_000 {
-                    return sizes;
-                }
-            }
-        }
-        sizes
+        unsafe { &*layout }.Tracks(direction).TrackSizesForComputedStyle()
     }
     // cpp: layoutng_grid/layout_grid.cc:322-328
     pub fn GridTrackPositions(&self, direction: GridTrackSizingDirection) -> Vec<LayoutUnit> {
