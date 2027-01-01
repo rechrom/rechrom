@@ -185,14 +185,7 @@ fn DecodeImage(
     let format = reader.format();
     let (mut decoder, animation): (Box<dyn image::ImageDecoder + '_>, _) = match format {
         Some(image::ImageFormat::Png) => {
-            let mut decoder = image::codecs::png::PngDecoder::with_limits(
-                Cursor::new(input.bytes),
-                image::Limits::default(),
-            )
-            .map_err(io::Error::other)?;
-            decoder
-                .set_limits(image::Limits::default())
-                .map_err(io::Error::other)?;
+            let decoder = crate::png::Reader(input.bytes).map_err(io::Error::other)?;
             let animation = if decoder.is_apng().map_err(io::Error::other)? {
                 image_resource::PaintImageAnimationMetadata::Unavailable(
                     image_resource::PaintImageMetadataUnavailable::EncodedAnimationTimeline {
@@ -444,6 +437,11 @@ mod tests {
                 mime_type: "image/png",
             })
             .expect("decode PNG");
+        let bytes = encoded.get_ref();
+        let header = crate::png::DecodeSize(bytes).expect("static PNG header");
+        assert!(!header.opaque);
+        header.ValidateFrame(&result, header.size, result.rgba8.len()).unwrap();
+        assert!(crate::png::DecodeSize(&bytes[..bytes.len() - 1]).is_none());
         assert_eq!((result.width, result.height), (2, 1));
         assert_eq!(
             result.alpha_type,

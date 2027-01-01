@@ -332,43 +332,53 @@ impl IDecodeEngine for DecodeEngine {
             .as_ref()
             .is_some_and(|decoder| decoder.borrow().can_decode(&bytes, mime_type));
         if !document_image {
-            if let (Some(executor), Some(factory)) = (&self.execution, &self.background_bitmap) {
-                // BitmapImage::SetData creates its decoder while the response
-                // data arrives (ImageDecoder::Create -> SniffMimeType,
-                // image_decoder.cc:153-246,294-382); with all data received
-                // and no decoder, ImageResourceContent::UpdateImage reports
-                // kShouldDecodeError in that same task. Only a recognized
-                // signature reaches the background pixel decode.
-                if !self
-                    .bitmap_decoder
-                    .as_ref()
-                    .is_some_and(|decoder| decoder.borrow().CanDecode(&bytes))
+            if let (Some(executor), Some(factory), Some(decoder)) = (
+                &self.execution,
+                &self.background_bitmap,
+                &self.bitmap_decoder,
+            ) {
+                // ImageResourceContent::UpdateImage -> BitmapImage::SetData
+                // (image_resource_content.cc:523, bitmap_image.cc:230-253).
+                // DeferredImageDecoder::Create and PrepareLazyDecodedFrames
+                // publish the header in the response task, before raster
+                // requests any pixels (deferred_image_decoder.cc:67-84,
+                // 212-233,333-355,411-467). Keep size and supported scales
+                // on the same decoder. A codec without a static header still
+                // hands frame production to the executor.
                 {
-                    return ImageDecodeJob::Ready(Some(Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "image data has no recognized image signature",
-                    ))));
+                    let mut decoder = decoder.borrow_mut();
+                    if !decoder.CanDecode(&bytes) {
+                        return ImageDecodeJob::Ready(Some(Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "image data has no recognized image signature",
+                        ))));
+                    }
+                    match decoder.DecodeSize(&ImageDecodeInput {
+                        bytes: &bytes,
+                        mime_type,
+                    }) {
+                        Ok(Some(metadata)) => {
+                            let image = DecodedImageResource::DeferredBitmap {
+                                resource_id,
+                                metadata,
+                                supported_sizes: decoder.GetSupportedDecodeSizes().to_vec(),
+                                encoded_data: bytes,
+                                mime_type: mime_type.to_owned(),
+                            };
+                            return ImageDecodeJob::Ready(Some(Ok(image)));
+                        }
+                        Err(error) => return ImageDecodeJob::Ready(Some(Err(error))),
+                        Ok(None) => {}
+                    }
                 }
                 let factory = factory.clone();
                 let mime_type = mime_type.to_owned();
                 let job = DecodeJob::start(executor.as_ref(), wake, "BitmapDecode", move || {
-                    // Blink deferred_image_decoder.cc:212-233,338-355,411-467.
-                    // Read the header on the same decoder that reports its
-                    // supported sizes. The encoded bytes survive until draw.
                     let mut decoder = factory();
                     let input = ImageDecodeInput {
                         bytes: &bytes,
                         mime_type: &mime_type,
                     };
-                    if let Some(metadata) = decoder.DecodeSize(&input)? {
-                        return Ok(DecodedImageResource::DeferredBitmap {
-                            resource_id,
-                            metadata,
-                            supported_sizes: decoder.GetSupportedDecodeSizes().to_vec(),
-                            encoded_data: bytes,
-                            mime_type,
-                        });
-                    }
                     Ok(DecodedImageResource::Bitmap {
                         resource_id,
                         image: decoder.Decode(&input)?,
@@ -588,6 +598,81 @@ impl image_resource::ImageBitmapProvider for DecodedImageBitmapProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn static_header_publishes_in_response_task_without_a_decode_wake() {
+        use image_codec::{DecodedImage, StaticImageMetadata};
+        use image_resource::{ImageOrientation, IntrinsicSize, PaintImageAlphaType};
+
+        struct HeaderDecoder;
+        impl ImageDecoder for HeaderDecoder {
+            fn BackgroundFactory(&self) -> Option<BitmapDecoderFactory> {
+                Some(Arc::new(|| Box::new(HeaderDecoder)))
+            }
+
+            fn DecodeSize(
+                &mut self,
+                _: &ImageDecodeInput<'_>,
+            ) -> io::Result<Option<StaticImageMetadata>> {
+                Ok(Some(StaticImageMetadata {
+                    filename_extension: Some("jpg"),
+                    size: IntrinsicSize {
+                        width: 32,
+                        height: 16,
+                    },
+                    orientation: ImageOrientation::kDefault,
+                    alpha_type: PaintImageAlphaType::Unpremultiplied,
+                    opaque: true,
+                }))
+            }
+
+            fn GetSupportedDecodeSizes(&self) -> &[IntrinsicSize] {
+                &[IntrinsicSize {
+                    width: 16,
+                    height: 8,
+                }]
+            }
+
+            fn Decode(&mut self, _: &ImageDecodeInput<'_>) -> io::Result<DecodedImage> {
+                panic!("a header read must not request pixels")
+            }
+        }
+
+        let engine = DecodeEngine::new(DecodeServices {
+            bitmap_decoder: Some(Rc::new(RefCell::new(HeaderDecoder))),
+            executor: Some(Arc::new(executor::InlineExecutor)),
+            ..Default::default()
+        });
+        let wake: DecodeWakeSlot = Default::default();
+        *wake.lock().unwrap() = Some(Arc::new(|| panic!("unexpected background job")));
+        let job = engine.BeginImageDecode(
+            wake,
+            7,
+            b"encoded".to_vec().into(),
+            "image/jpeg",
+            &ContainerKey::new(0, 0, 1.0, 1.0),
+        );
+        let ImageDecodeJob::Ready(Some(Ok(DecodedImageResource::DeferredBitmap {
+            resource_id,
+            metadata,
+            supported_sizes,
+            encoded_data,
+            ..
+        }))) = job
+        else {
+            panic!("static metadata needs to be available in the response task")
+        };
+        assert_eq!(resource_id, 7);
+        assert_eq!((metadata.size.width, metadata.size.height), (32, 16));
+        assert_eq!(
+            supported_sizes,
+            [IntrinsicSize {
+                width: 16,
+                height: 8
+            }]
+        );
+        assert_eq!(&*encoded_data, b"encoded");
+    }
 
     #[test]
     fn video_frame_decode_job_uses_only_its_injected_provider() {

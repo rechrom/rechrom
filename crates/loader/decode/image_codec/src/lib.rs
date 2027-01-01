@@ -91,8 +91,9 @@ pub trait ImageDecoder {
         None
     }
 
-    /// Blink image_decoder.cc:533-553. None keeps the regular frame path
-    /// for codecs that cannot determine static metadata from headers alone.
+    /// Blink image_decoder.cc:533-553. The response task calls this on the
+    /// installed decoder before submitting a frame job. Inspect headers only.
+    /// None keeps the regular frame path for codecs without static metadata.
     fn DecodeSize(
         &mut self,
         _input: &ImageDecodeInput<'_>,

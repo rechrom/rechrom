@@ -648,6 +648,14 @@ orientation, composited frames, frame durations and loop count. Only the
 calling Wasm Worker waits via `Atomics.wait`. The codec Worker writes RGBA
 pixels into shared Wasm memory and wakes the caller. No JSPI is required.
 
+For complete JPEG and static PNG files with a supported header, the
+response task publishes the natural dimensions and retains the encoded
+bytes. The raster client asks the codec Worker for pixels when it needs
+them. A JPEG header can advertise reduced sizes. A PNG header only
+advertises the original size. Animated PNG files, PNG files with a
+non-default orientation and images without a usable header stay on
+the regular frame decode path. No extra cache or executor is required.
+
 ICO/CUR and formats without WebCodecs support use `createImageBitmap`
 and a 2D `OffscreenCanvas`. This path returns an oriented snapshot, so
 animated files display their first frame. When WebCodecs lacks AVIF, the

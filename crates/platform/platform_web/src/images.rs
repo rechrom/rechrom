@@ -169,15 +169,19 @@ impl ImageDecoder for WebImageDecoder {
         input: &ImageDecodeInput<'_>,
     ) -> io::Result<Option<StaticImageMetadata>> {
         self.supported_sizes.clear();
-        if self.codec(input.bytes) != Some(ImageCodec::Jpeg) {
+        let codec = self.codec(input.bytes);
+        if !matches!(codec, Some(ImageCodec::Jpeg | ImageCodec::Png)) {
             return Ok(None);
         }
         if input.bytes.len() > 64 * 1024 * 1024 {
             return Err(invalid());
         }
-        let Some((mut metadata, sizes)) =
+        let header = if codec == Some(ImageCodec::Png) {
+            image_decoders::png_image_decoder::DecodeSize(input.bytes).map(|m| (m, Vec::new()))
+        } else {
             image_decoders::jpeg_image_decoder::DecodeSize(input.bytes)
-        else {
+        };
+        let Some((mut metadata, sizes)) = header else {
             return Ok(None);
         };
         let size = metadata.size;
@@ -189,7 +193,7 @@ impl ImageDecoder for WebImageDecoder {
         }
         // createImageBitmap materializes an oriented snapshot. WebCodecs
         // supplies unrotated storage and a separate orientation instead.
-        if !Self::backends().jpeg_webcodecs {
+        if codec == Some(ImageCodec::Jpeg) && !Self::backends().jpeg_webcodecs {
             if metadata.orientation.uses_width_as_height() {
                 std::mem::swap(&mut metadata.size.width, &mut metadata.size.height);
             }
