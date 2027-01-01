@@ -716,7 +716,9 @@ pub struct DocumentLayoutFacts {
     pub should_print_backgrounds: bool,
     /// ViewPainter::ShouldApplyRootBackgroundBehavior (view_painter.cc:461-463).
     pub should_apply_root_background_behavior: bool,
-    pub paginated: bool,
+    /// Default sheet in CSS px for the printed root. Media features
+    /// observe this size even when author margins reduce the first area.
+    pub print_page_area: Option<foundation::LayoutSize>,
     pub vertical_scroll_enforced: bool,
     pub fullscreen_element_blocks_layout_view_scroll: bool,
     pub device_pixel_ratio: f64,
@@ -760,7 +762,7 @@ impl Default for DocumentLayoutFacts {
             printing: false,
             should_print_backgrounds: false,
             should_apply_root_background_behavior: true,
-            paginated: false,
+            print_page_area: None,
             vertical_scroll_enforced: false,
             fullscreen_element_blocks_layout_view_scroll: false,
             device_pixel_ratio: 1.0,

@@ -55,9 +55,9 @@ pub(super) fn Apply(
             _ => return Err(LonghandApplicationError::InvalidValue(id)),
         }
     };
-    // StyleResolverState::SetWritingMode:347-353 invalidates conversion data
-    // and marks the FontBuilder orientation update. Production length data is
-    // computed per value, and the computed style font description is staged here.
+    // StyleResolverState::ApplyPhysicalProperty invalidates cached length
+    // conversion data when this changes the writing mode. Stage the font
+    // orientation on the same builder.
     b.SetWritingMode(mode);
     // cpp: font_builder.cc:597-604; computed style.cc:3115-3130.
     use font_engine::description::FontOrientation;

@@ -126,6 +126,10 @@ handles `ResolvePageStyle(PageStyleRequest)`. Its
 uses the same scoped rule collections and cascade as element matching.
 The [page margin tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs)
 exercise an injected resolver across document replacement.
+For [print viewport units](../../docs/logs/architecture/layout-print-viewport.md),
+`FrameMediaFacts.print_initial_containing_block` carries the first area
+in CSS pixels. Set it to `None` on screen and before the first layout.
+The page style cascade uses the sheet dimensions throughout.
 
 ## Shared matching
 

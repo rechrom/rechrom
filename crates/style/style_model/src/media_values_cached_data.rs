@@ -196,6 +196,10 @@ pub struct FrameMediaFacts {
     /// share this size. The device size comes from the widget screen.
     pub viewport_width: f64,
     pub viewport_height: f64,
+    /// LocalFrameView::ForceLayoutForPagination. The first page's content
+    /// width and height in CSS px determine viewport units in the document.
+    /// Width and height media features still use the sheet dimensions.
+    pub print_initial_containing_block: Option<foundation::LayoutSize>,
     /// CalculateDevicePixelRatio: LocalFrame::DevicePixelRatio, the screen
     /// device scale already multiplied by LayoutZoomFactor.
     pub device_pixel_ratio: f32,
@@ -245,6 +249,7 @@ impl Default for FrameMediaFacts {
             safe_area: None,
             viewport_width: 0.0,
             viewport_height: 0.0,
+            print_initial_containing_block: None,
             device_pixel_ratio: 1.0,
             theme: Default::default(),
             layout_zoom_factor: 1.0,
@@ -272,6 +277,12 @@ impl MediaValuesCachedData {
     pub fn FromFrame(frame: &FrameMediaFacts) -> Self {
         let width = frame.viewport_width;
         let height = frame.viewport_height;
+        let units = if frame.printing {
+            frame.print_initial_containing_block
+        } else {
+            None
+        }
+        .unwrap_or(foundation::LayoutSize { width, height });
         let screen = frame.screen_info.unwrap_or_else(|| display_values::ScreenInfo::new(
             display_values::ScreenRect::new(0, 0, width.round() as i32, height.round() as i32),
             f64::from(frame.device_pixel_ratio),
@@ -280,12 +291,6 @@ impl MediaValuesCachedData {
             safe_area: frame.safe_area,
             viewport_width: width,
             viewport_height: height,
-            small_viewport_width: width,
-            small_viewport_height: height,
-            large_viewport_width: width,
-            large_viewport_height: height,
-            dynamic_viewport_width: width,
-            dynamic_viewport_height: height,
             // MediaValues::CalculateDeviceWidth/Height use the screen rect
             // in DIPs. Resolution still uses the frame's effective zoom.
             device_width: screen.rect.width,
@@ -327,5 +332,26 @@ impl MediaValuesCachedData {
             inner_spin_button_width_dip: frame.scrollbar_up_arrow_width_dip,
             ..Default::default()
         }
+        .WithViewportSizeForUnits(units.width, units.height)
+    }
+
+    // Blink core/frame/local_frame_view.cc:942-1009. Rechrom has no
+    // browser controls or keyboard insets. All three unit families share
+    // the same initial containing block.
+    fn WithViewportSizeForUnits(mut self, width: f64, height: f64) -> Self {
+        self.small_viewport_width = width;
+        self.small_viewport_height = height;
+        self.large_viewport_width = width;
+        self.large_viewport_height = height;
+        self.dynamic_viewport_width = width;
+        self.dynamic_viewport_height = height;
+        self
+    }
+
+    /// Blink ViewportSizeChangeScopeForPrinting, style_resolver.cc:2145-2178.
+    /// Resolve page declarations against the default sheet. Otherwise a
+    /// viewport-relative page margin would depend on the area it creates.
+    pub fn ForPageBox(&self) -> Self {
+        self.clone().WithViewportSizeForUnits(self.viewport_width, self.viewport_height)
     }
 }

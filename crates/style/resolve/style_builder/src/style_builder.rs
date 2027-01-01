@@ -949,6 +949,16 @@ pub fn Pixels(
     root: f32,
     media: &MediaValuesCachedData,
 ) -> std::result::Result<f64, LonghandApplicationError> {
+    // CSSLengthResolver, css_length_resolver.cc:11-117,179-249. Logical
+    // viewport units use the target style's writing mode. Min and max
+    // select physical dimensions independently of writing mode.
+    let viewport_axes = |width: f64, height: f64| {
+        if media.style_writing_mode.is_none_or(IsHorizontalWritingMode) {
+            (width, height)
+        } else {
+            (height, width)
+        }
+    };
     let factor = match unit {
         // SVG attribute parsing produces typed user-unit lengths. Chromium's
         // CSSLengthResolver resolves these like pixels; the caller applies
@@ -1010,20 +1020,52 @@ pub fn Pixels(
         UnitType::kInches => 96.0,
         UnitType::kPoints => 96.0 / 72.0,
         UnitType::kPicas => 16.0,
-        UnitType::kViewportWidth => media.large_viewport_width / 100.0,
-        UnitType::kViewportHeight => media.large_viewport_height / 100.0,
-        UnitType::kViewportMin => {
+        UnitType::kViewportWidth | UnitType::kLargeViewportWidth => {
+            media.large_viewport_width / 100.0
+        }
+        UnitType::kViewportHeight | UnitType::kLargeViewportHeight => {
+            media.large_viewport_height / 100.0
+        }
+        UnitType::kViewportInlineSize | UnitType::kLargeViewportInlineSize => {
+            viewport_axes(media.large_viewport_width, media.large_viewport_height).0 / 100.0
+        }
+        UnitType::kViewportBlockSize | UnitType::kLargeViewportBlockSize => {
+            viewport_axes(media.large_viewport_width, media.large_viewport_height).1 / 100.0
+        }
+        UnitType::kViewportMin | UnitType::kLargeViewportMin => {
             media.large_viewport_width.min(media.large_viewport_height) / 100.0
         }
-        UnitType::kViewportMax => {
+        UnitType::kViewportMax | UnitType::kLargeViewportMax => {
             media.large_viewport_width.max(media.large_viewport_height) / 100.0
         }
         UnitType::kSmallViewportWidth => media.small_viewport_width / 100.0,
         UnitType::kSmallViewportHeight => media.small_viewport_height / 100.0,
-        UnitType::kLargeViewportWidth => media.large_viewport_width / 100.0,
-        UnitType::kLargeViewportHeight => media.large_viewport_height / 100.0,
+        UnitType::kSmallViewportInlineSize => {
+            viewport_axes(media.small_viewport_width, media.small_viewport_height).0 / 100.0
+        }
+        UnitType::kSmallViewportBlockSize => {
+            viewport_axes(media.small_viewport_width, media.small_viewport_height).1 / 100.0
+        }
+        UnitType::kSmallViewportMin => {
+            media.small_viewport_width.min(media.small_viewport_height) / 100.0
+        }
+        UnitType::kSmallViewportMax => {
+            media.small_viewport_width.max(media.small_viewport_height) / 100.0
+        }
         UnitType::kDynamicViewportWidth => media.dynamic_viewport_width / 100.0,
         UnitType::kDynamicViewportHeight => media.dynamic_viewport_height / 100.0,
+        UnitType::kDynamicViewportInlineSize => {
+            viewport_axes(media.dynamic_viewport_width, media.dynamic_viewport_height).0 / 100.0
+        }
+        UnitType::kDynamicViewportBlockSize => {
+            viewport_axes(media.dynamic_viewport_width, media.dynamic_viewport_height).1 / 100.0
+        }
+        UnitType::kDynamicViewportMin => {
+            media.dynamic_viewport_width.min(media.dynamic_viewport_height) / 100.0
+        }
+        UnitType::kDynamicViewportMax => {
+            media.dynamic_viewport_width.max(media.dynamic_viewport_height) / 100.0
+        }
         // cpp: css_to_length_conversion_data.cc:532-557
         // cpp: css_length_resolver.cc:119-143
         // ContainerSizes is physical. Missing eligible axes use the small

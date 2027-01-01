@@ -37,6 +37,7 @@ pub(crate) fn FrameMediaFactsFor(
         pointer_device,
     );
     facts.safe_area = view.safe_area.get();
+    facts.print_initial_containing_block = view.print_initial_containing_block.get();
     facts
 }
 
@@ -56,6 +57,7 @@ pub(crate) fn MediaFactsForLayoutSize(
         screen_info: environment.screen_info,
         safe_area: None,
         viewport_height: size.height,
+        print_initial_containing_block: None,
         // LocalFrame::DevicePixelRatio multiplies the screen scale by
         // LayoutZoomFactor; the environment stores that product.
         device_pixel_ratio: environment.device_pixel_ratio as f32,
@@ -202,6 +204,9 @@ impl FrameDocument {
     /// The view's current layout size reaches a new Document's Layout
     /// (the LocalFrameView survives its frame's Documents).
     pub(crate) fn AdoptViewLayoutSize(&self) {
+        // A new document starts from the sheet, even when the previous
+        // document's first page had margins.
+        self.view.print_initial_containing_block.set(None);
         let size = self.view.layout_size.get();
         let viewport = self.view.layout_viewport.get();
         self.SetLayoutSize(size, viewport);
@@ -300,6 +305,7 @@ impl Page {
         if doc.view.print_page_area.replace(area) == area {
             return Ok(());
         }
+        doc.view.print_initial_containing_block.set(None);
         let invalidation = layout.Apply(
             &doc.engines.document.borrow(),
             LayoutMutation::SetPrintPageArea(area),

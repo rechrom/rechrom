@@ -240,6 +240,12 @@ impl LayoutView {
     }
 
     pub fn SmallViewportSizeForViewportUnits(&self) -> gfx::SizeF {
+        // Blink local_frame_view.cc:942-956, layout_view.cc:954-976.
+        if self.DocumentLayoutFacts().printing {
+            return self.SubtractUnconditionalScrollbarsFromViewportUnits(
+                &gfx::SizeF::from(self.InitialContainingBlockSizeForPrinting()),
+            );
+        }
         let viewport = self
             .DocumentLayoutFacts()
             .viewport
@@ -259,8 +265,13 @@ impl LayoutView {
         self.SmallViewportSizeForViewportUnits()
     }
 
+    // Blink layout_view.cc:978-1005. The host has zero printer margins
+    // and no fitting scale. CSS margins do not affect media features.
     pub fn PaginationViewportSizeForMediaQueries(&self) -> gfx::SizeF {
-        gfx::SizeF::from(self.initial_containing_block_size_for_printing_)
+        if let Some(sheet) = self.DocumentLayoutFacts().print_page_area {
+            return gfx::SizeF::new(sheet.width as f32, sheet.height as f32);
+        }
+        gfx::SizeF::from(self.InitialContainingBlockSizeForPrinting())
     }
 
     pub fn DebugRect(&self) -> PhysicalRect {

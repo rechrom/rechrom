@@ -28,7 +28,7 @@ pub(crate) fn AttachedStyleLayoutEquivalent(
         // choose forced breaks. Our print mode can retain the fragment
         // tree across style edits, even when the generated field diff
         // is empty (css_properties.json5:5189-5201).
-        if old.Page() != new.Page() && object.DocumentLayoutFacts().paginated {
+        if old.Page() != new.Page() && object.DocumentLayoutFacts().print_page_area.is_some() {
             return false;
         }
         // Chromium styles are immutable and retained by the input owner for

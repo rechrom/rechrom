@@ -988,7 +988,7 @@ pub struct FrameLayoutState {
     /// set it; None keeps the opaque white default.
     pub base_background: Option<BaseBackgroundFacts>,
     pub available_size: Size,
-    /// Physical CSS pixels of the printed frame's content area, if paginated.
+    /// Fixed sheet size in CSS pixels for the printed frame, if paginated.
     pub print_page_area: Option<Size>,
     pub compatibility_mode: CompatibilityMode,
     pub printing: bool,

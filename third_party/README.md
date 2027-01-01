@@ -186,9 +186,14 @@ The existing BSD, LGPL and Apple license texts remain applicable.
 
 ## Print page selectors and geometry
 
-The page cascade in `crates/style/resolve/resolver` and page area geometry
+The page cascade in `crates/style/resolve/resolver`, viewport unit
+conversion in `crates/style/resolve/style_builder` and page area geometry
 in `crates/layout/paged` follow Chromium revision
 `6c1d401fcca5e1b0030563a90c2f2bba168e0c15`.
 `NOTICE.chromium-page-styles` records the individual sources and notices.
+`NOTICE.chromium-root-scrollbars` covers the shared LayoutView and
+LocalFrameView sources for the initial containing block.
+`NOTICE.chromium-shadow-images` covers StyleResolverState and its
+length conversion invalidation.
 The corresponding texts are in `LICENSE-LGPL-2`, `LICENSE-LGPL-2.1`
 and `LICENSE.chromium`.

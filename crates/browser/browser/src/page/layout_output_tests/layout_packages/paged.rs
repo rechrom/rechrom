@@ -353,7 +353,8 @@ fn subframes_use_print_media_without_a_page_sequence() {
         let context = crate::BrowserContext::with_script_provider(None);
         let mut page = Page::new(PageConfig::new(&context, 320., 200., layout_engines())).unwrap();
         page.Navigate(concat!(
-            "data:text/html,%3C!doctype%20html%3E%3Cbody%20style='margin:0'%3E",
+            "data:text/html,%3C!doctype%20html%3E",
+            "%3Cstyle%3E%40page%7Bmargin:5px%2010px%7D%3C/style%3E%3Cbody%20style='margin:0'%3E",
             "%3Ciframe%20style='display:block;border:0;width:80px;height:40px'%20",
             "srcdoc=%22%3C!doctype%20html%3E%3Cbody%20style='margin:0;height:120px'%3E%22%3E%3C/iframe%3E",
         )).unwrap();
@@ -378,6 +379,16 @@ fn subframes_use_print_media_without_a_page_sequence() {
             page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
             let facts = child.MediaFacts(&page.state);
             assert_eq!(facts.printing, area.is_some());
+            assert_eq!(facts.print_initial_containing_block, None);
+            assert_eq!(
+                page.MainDocument()
+                    .MediaFacts(&page.state)
+                    .print_initial_containing_block,
+                area.map(|_| Size {
+                    width: 100.,
+                    height: 50.
+                })
+            );
             assert_eq!((facts.viewport_width, facts.viewport_height), (80., 40.));
             for (doc, paginated) in [
                 (page.MainDocument(), area.is_some()),
@@ -795,5 +806,284 @@ fn the_selected_page_resolver_handles_named_retries_and_releases_its_inputs() {
         assert!(resolver.pages.borrow().len() > calls.len());
         drop(page);
         assert_eq!(Rc::strong_count(&resolver), 1);
+    });
+}
+
+// Chromium 156, 120 by 60 CSS px. Document viewport lengths use the
+// first page area. Media queries and @page lengths use the sheet.
+#[test]
+fn print_viewport_units_follow_the_first_page_area_across_breaks() {
+    crate::test_thread::run(|| {
+        for (css, style, expected) in [
+            (
+                "@page{margin:5px 10px}",
+                "width:50vw;height:50vh",
+                vec![[10, 5, 50, 25]],
+            ),
+            (
+                "@page Cover{margin:10px 20px}",
+                "page:Cover;width:50vw;height:50vh",
+                vec![[20, 10, 40, 20]],
+            ),
+            (
+                "@page :first{margin:10px 20px}@page :left{margin:2px 10px}",
+                "width:50vw;height:150vh",
+                vec![[20, 10, 40, 40], [10, 2, 40, 20]],
+            ),
+            (
+                "html{writing-mode:vertical-rl}@page{margin:5px 10px}",
+                "width:50vw;height:50vh",
+                vec![[60, 5, 50, 25]],
+            ),
+            (
+                "@page{margin:5px 10px}html,body,div{height:100%}",
+                "",
+                vec![[10, 5, 100, 50]],
+            ),
+        ] {
+            let body = format!("<style>{css}</style><div id=flow style='{style}'></div>");
+            assert_eq!(
+                print_flow(&body, 120., 60.),
+                expected.into_iter().map(|r| vec![r]).collect::<Vec<_>>(),
+                "{css}"
+            );
+        }
+    });
+}
+
+#[test]
+fn print_media_and_viewport_relative_margins_keep_the_sheet_size() {
+    crate::test_thread::run(|| {
+        let body = r#"<style>@page{margin:10vh 10vw}</style>
+            <div id=flow style="width:50vw;height:50vh"></div>"#;
+        assert_eq!(print_flow(body, 120., 60.), [vec![[12, 6, 48, 24]]]);
+        for (rule, name, threshold, expected) in [
+            ("@page{margin:5px 10px}", "auto", 100, [10, 5, 100, 6]),
+            (
+                "@page Cover{margin:10px 20px}",
+                "Cover",
+                80,
+                [20, 10, 80, 6],
+            ),
+        ] {
+            let body = format!(
+                "<style>{rule}div{{height:6px}}@media print and (max-width:{threshold}px){{div{{height:12px}}}}</style><div id=flow style='page:{name}'></div>"
+            );
+            assert_eq!(print_flow(&body, 120., 60.), [vec![expected]], "{rule}");
+        }
+    });
+}
+
+#[test]
+fn print_unit_families_share_the_first_page_content_size() {
+    crate::test_thread::run(|| {
+        for (width, height) in [
+            ("svw", "svh"),
+            ("lvw", "lvh"),
+            ("dvw", "dvh"),
+            ("vmax", "vmin"),
+            ("svmax", "svmin"),
+            ("lvmax", "lvmin"),
+            ("dvmax", "dvmin"),
+        ] {
+            let body = format!(
+                "<style>@page{{margin:5px 10px}}</style><div id=flow style='width:50{width};height:50{height}'></div>"
+            );
+            assert_eq!(
+                print_flow(&body, 120., 60.),
+                [vec![[10, 5, 50, 25]]],
+                "{width}"
+            );
+        }
+        for prefix in ["", "s", "l", "d"] {
+            let body = format!(
+                "<style>html{{writing-mode:vertical-rl}}@page{{margin:5px 10px}}</style>\
+                <div id=flow style='width:50{prefix}vb;height:50{prefix}vi'></div>"
+            );
+            assert_eq!(
+                print_flow(&body, 120., 60.),
+                [vec![[60, 5, 50, 25]]],
+                "{prefix}"
+            );
+        }
+    });
+}
+
+#[test]
+fn print_viewport_reacts_to_page_edits_and_resets_on_navigation_and_screen() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        let body = r#"<!doctype html><style>body{margin:0}div{width:50vw;height:50vh}</style>
+            <style id=rules>@page{margin:5px 10px}@page Cover{margin:10px 20px}</style><div id=flow></div>"#;
+        page.ParseDocumentSource(body).unwrap();
+        page.SetPrintPageArea(Some(Size {
+            width: 120.,
+            height: 60.,
+        }))
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
+        assert_eq!(stitched_pages(&page), [[0, 0, 100, 50]]);
+        let rect = &geometry(&page.state, id(&page.state, "flow"))[0];
+        assert_eq!((rect.width, rect.height), (50., 25.));
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(printed_rects(&page, "flow"), [vec![[10, 5, 50, 25]]]);
+        for (name, rect) in [
+            ("Cover", [20, 10, 40, 20]),
+            ("auto", [10, 5, 50, 25]),
+            ("Cover", [20, 10, 40, 20]),
+        ] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "flow"),
+                name: "style".into(),
+                value: format!("page:{name}").into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(printed_rects(&page, "flow"), [vec![rect]]);
+        }
+        page.SetPrintPageArea(Some(Size {
+            width: 160.,
+            height: 100.,
+        }))
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(printed_rects(&page, "flow"), [vec![[20, 10, 60, 40]]]);
+        for (css, rect) in [
+            ("@page Cover{margin:12px 15px}", [15, 12, 65, 38]),
+            ("", [0, 0, 80, 50]),
+            ("@page{margin:10px}", [10, 10, 70, 40]),
+        ] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetTextContent,
+                target_node_id: id(&page.state, "rules"),
+                value: css.into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(printed_rects(&page, "flow"), [vec![rect]], "{css}");
+        }
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}</style>
+            <div id=flow style="width:50vw;height:50vh"></div>"#,
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(printed_rects(&page, "flow"), [vec![[0, 0, 80, 50]]]);
+        page.ParseDocumentSource(body).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(printed_rects(&page, "flow"), [vec![[10, 5, 70, 45]]]);
+        page.SetPrintPageArea(None).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let rect = &geometry(&page.state, id(&page.state, "flow"))[0];
+        assert_eq!((rect.width, rect.height), (160., 100.));
+    });
+}
+
+#[test]
+fn print_viewport_uses_the_area_returned_by_the_selected_child() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let root = Arc::new(PagedLayoutEngine::new(Box::new(NarrowArea(calls.clone()))));
+        let mut page = printed_page(&context, Some(root));
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}@page{margin:5px 10px}</style>
+            <div id=flow style="width:100vw;height:50vh"></div>"#,
+        )
+        .unwrap();
+        page.SetPrintPageArea(Some(Size {
+            width: 120.,
+            height: 60.,
+        }))
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(stitched_pages(&page), [[0, 0, 93, 50]]);
+        assert_eq!(printed_rects(&page, "flow"), [vec![[10, 5, 93, 25]]]);
+        let count = calls.load(Relaxed);
+        assert!(count >= 2);
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(calls.load(Relaxed), count);
+    });
+}
+
+#[test]
+fn root_client_dimensions_follow_the_first_area_including_named_retries() {
+    use layout::result::LayoutMetric;
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        page.ParseDocumentSource(
+            r#"<!doctype html><html id=root><style>
+            body{margin:0}@page Cover{margin:10px 20px}@page {margin:5px 10px}
+            </style><div id=flow style="page:Cover;height:90px"></div>
+            <div style="page:chapter;height:55px"></div></html>"#,
+        )
+        .unwrap();
+        let sheet = Some(Size {
+            width: 120.,
+            height: 60.,
+        });
+        for (area, expected) in [
+            (sheet, (80., 40.)),
+            (None, (320., 200.)),
+            (sheet, (80., 40.)),
+        ] {
+            page.SetPrintPageArea(area).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let _lease = page.LeaseLayoutDocument().unwrap();
+            let engine = page.TryGetLayoutEngine().unwrap();
+            let output = engine.Query().Output().unwrap();
+            let root = output.Node(id(&page.state, "root")).unwrap();
+            assert_eq!(
+                (
+                    root.Metric(LayoutMetric::ClientWidth),
+                    root.Metric(LayoutMetric::ClientHeight)
+                ),
+                (Some(expected.0), Some(expected.1))
+            );
+        }
+    });
+}
+
+#[test]
+fn logical_viewport_axes_follow_writing_mode_before_and_after_printing() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>
+            body{margin:0}@page{margin:5px 10px}
+            #flow{width:50vi;height:25vb}
+            #vertical{writing-mode:vertical-rl;width:50vi;height:25vb}
+            </style><div id=flow></div><div id=vertical></div>"#,
+        )
+        .unwrap();
+        for area in [
+            None,
+            Some(Size {
+                width: 120.,
+                height: 60.,
+            }),
+            None,
+        ] {
+            page.SetPrintPageArea(area).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let (width, height) = if area.is_some() {
+                (100., 50.)
+            } else {
+                (320., 200.)
+            };
+            for (name, expected) in [
+                ("flow", (width / 2., height / 4.)),
+                ("vertical", (height / 2., width / 4.)),
+            ] {
+                let rect = &geometry(&page.state, id(&page.state, name))[0];
+                assert_eq!((rect.width, rect.height), expected, "{name} on {area:?}");
+            }
+        }
     });
 }

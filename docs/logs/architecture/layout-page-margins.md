@@ -77,14 +77,6 @@ clean frame and release after document replacement.
 
 The sheet size remains the host's choice. CSS sheet size and orientation,
 page borders and padding, printing hardware limits, margin boxes, total
-page counters and PDF export remain open. The initial containing block
-and viewport units still use the supplied sheet dimensions. Chromium's
-first-page viewport adjustment in `frame/local_frame_view.cc:3585-3650`
-needs a separate lifecycle step.
-
-A Chromium 156 reference with a 120 by 60 sheet and a named first page
-with 10 px vertical and 20 px horizontal margins gives a 40 by 20 box
-for `width: 50vw; height: 50vh`. A print media query with
-`max-width: 80px` stays false. These are separate inputs to style
-resolution. Page margins expressed in viewport units still refer to the
-sheet. These reference values are targets for the next change.
+page counters and PDF export remain open. The [print viewport change](layout-print-viewport.md)
+makes document viewport units and root client dimensions follow the
+first area while retaining the fixed sheet for page declarations.

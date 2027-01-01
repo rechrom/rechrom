@@ -54,7 +54,7 @@ impl DocumentStyleEngine {
                 .as_ref()
                 .and_then(|inputs| inputs.function_registry.first().map(Rc::as_ref)),
             custom: self.custom_properties.get(&root).map(Rc::as_ref),
-            media: &self.media_values,
+            media: media.ForPageBox(),
             colors: self.color_scheme_settings,
             system_colors: self.system_colors,
             links: &self.text_link_colors,
@@ -75,7 +75,7 @@ struct PrintPageStyles<'a> {
     registry: &'a crate::property_registry::PropertyRegistry,
     functions: Option<&'a crate::parsed_style_sheet::ScopedFunctionRuleMap>,
     custom: Option<&'a CustomProperties>,
-    media: &'a MediaValuesCachedData,
+    media: MediaValuesCachedData,
     colors: style_builder::ColorSchemeSettings,
     system_colors: ::resolver::layout_theme::SystemColorContext,
     links: &'a TextLinkColors,
@@ -85,7 +85,7 @@ impl IPageStyleResolver for PrintPageStyles<'_> {
     // Blink core/css/resolver/style_resolver.cc:2182-2270. The page
     // inherits from the root. The host has zero default page margins.
     fn StyleForPage(&self, index: usize, name: &AtomicString) -> Persistent<ComputedStyle> {
-        let environment = CascadeEnvironment::new(None, self.media);
+        let environment = CascadeEnvironment::new(None, &self.media);
         let source = PersistentAttributeSource::new(
             self.document,
             self.root,
@@ -100,7 +100,7 @@ impl IPageStyleResolver for PrintPageStyles<'_> {
         let inputs = StyleCascadeInputs {
             document: Some(self.document),
             media: self.media.clone(),
-            base: InitialStyleForDocument(self.media, self.colors),
+            base: InitialStyleForDocument(&self.media, self.colors),
             parent: Some(self.parent.clone()),
             root_style: Some(self.parent.clone()),
             match_result: MatchResult::default(),

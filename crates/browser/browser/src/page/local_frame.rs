@@ -106,8 +106,10 @@ pub(super) struct LocalFrameView {
     /// LocalFrameView::layout_size_ (SetLayoutSizeInternal): the local
     /// root's is the widget size, a child's its owner's content box.
     pub layout_size: Cell<layout::values::Size>,
-    /// LocalFrameView::ForceLayoutForPagination. Only the printed root has a page area.
+    /// Only the printed root has a fixed sheet. Keep its size separate
+    /// from the first page's content size, which can depend on the name.
     pub print_page_area: Cell<Option<layout::values::Size>>,
+    pub print_initial_containing_block: Cell<Option<layout::values::Size>>,
     /// The view's viewport geometry Layout reads with its layout size.
     pub layout_viewport: Cell<Option<layout::values::ViewportGeometry>>,
     pub safe_area: Cell<Option<platform::display::SafeAreaInsets>>,
@@ -154,6 +156,7 @@ impl LocalFrameView {
             size: Cell::new(gfx::Size::default()),
             layout_size: Cell::new(Default::default()),
             print_page_area: Cell::new(None),
+            print_initial_containing_block: Cell::new(None),
             layout_viewport: Cell::new(None),
             safe_area: Cell::new(None),
             revision: Cell::new(1),

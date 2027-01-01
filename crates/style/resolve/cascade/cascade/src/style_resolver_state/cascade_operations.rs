@@ -2318,6 +2318,14 @@ impl<'a> StyleResolverState<'a> {
                     }),
                 )
             };
+            // Blink StyleResolverState::SetWritingMode (style_resolver_state.cc:
+            // 347-353). The longhand owns only the builder, so invalidate
+            // the inherited axes here before resolving subsequent lengths.
+            if property.PropertyID() == CSSPropertyID::kWritingMode
+                && conversion_media.style_writing_mode != Some(state.StyleBuilder().GetWritingMode())
+            {
+                state.InvalidateLengthConversionData();
+            }
             if let Err(error) = result {
                 if { static ENV_SWITCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new(); *ENV_SWITCH.get_or_init(|| std::env::var_os("RECHROM_DEBUG_STYLE_RESOLVER").is_some()) } {
                     eprintln!(

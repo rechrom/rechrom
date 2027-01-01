@@ -382,6 +382,7 @@ impl PageState {
                 .is_some_and(|fullscreen| Some(fullscreen) != document_element)
         };
         let mut observed_container_sizes = HashSet::new();
+        let mut print_viewport_adjusted = false;
         let mut updated = false;
         let mut laid_out = false;
         let lifecycle = doc.engines.document.borrow().GetDocument().Lifecycle().clone();
@@ -506,6 +507,13 @@ impl PageState {
                 doc.full_layout_lifecycles
                     .set(doc.full_layout_lifecycles.get() + 1);
             }
+            // ForceLayoutForPagination corrects the initial estimate once,
+            // after the first page's name and content size are known.
+            if !print_viewport_adjusted && self.UpdatePrintViewport(doc) {
+                print_viewport_adjusted = true;
+                self.UpdateFrameStyle(frame, doc);
+                continue;
+            }
             if laid_out {
                 // LocalFrameView::PerformPostLayoutTasks (local_frame_view.cc:
                 // 1921-1925), run by UpdateLayout after a layout that did work
@@ -561,6 +569,33 @@ impl PageState {
             lifecycle.ScheduleVisualUpdate();
             self.UpdateFrameStyle(frame, doc);
         }
+    }
+
+    // Blink core/frame/local_frame_view.cc:3586-3638 and
+    // core/layout/pagination_utils.cc:208-243. The selected pagination
+    // root has already handled named retries and unusable margins. Read
+    // the accepted first area before post-layout work or container queries.
+    fn UpdatePrintViewport(&self, doc: &FrameDocument) -> bool {
+        let Some(sheet) = doc.view.print_page_area.get() else {
+            return false;
+        };
+        let Some(area) = doc.Layout().borrow().Query().Output()
+            .and_then(|output| output.StitchedPageContentRect(0))
+        else {
+            return false;
+        };
+        let zoom = self.FrameEnvironment().layout_zoom_factor;
+        let size = layout::values::Size {
+            width: area.size.width.ToDouble() / zoom,
+            height: area.size.height.ToDouble() / zoom,
+        };
+        let initial = &doc.view.print_initial_containing_block;
+        if initial.get().unwrap_or(sheet) == size {
+            return false;
+        }
+        initial.set(Some(size));
+        doc.MediaQueryAffectingValueChanged(&self.FrameStyleEnvironment());
+        true
     }
 
     /// CustomScrollbar::UpdateScrollbarParts' style requests

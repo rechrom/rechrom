@@ -93,3 +93,10 @@ SHA-256 faa6a52ba49847bf946cdb3fe81e3cc3ad5fac851723007cd0c2d4b417c08ff0
 // Copyright 2024 The Chromium Authors
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
+
+https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/css/css_length_resolver.cc
+SHA-256 6a31ffdb9ee8524fdce116adce3a2dbcdddf71db816e32dc3c2be2707e3c0b12
+
+// Copyright 2022 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.

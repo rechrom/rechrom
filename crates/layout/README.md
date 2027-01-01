@@ -1471,8 +1471,10 @@ Author `@page` margins reduce the content area on each sheet. The
 [page style resolver](../../docs/logs/architecture/layout-page-margins.md)
 uses the page name, index and root direction. When the content selects a
 different name, the root can repeat the page from its incoming break token.
-The sheet determines the viewport size. Page counters, fitting to printer
-hardware and PDF output remain open. See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs),
+The [first page area](../../docs/logs/architecture/layout-print-viewport.md)
+determines the document's viewport units and root client dimensions.
+The sheet determines media features and viewport lengths in page styles.
+Page counters, fitting to printer hardware and PDF output remain open. See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs),
 [named pages](../../docs/logs/architecture/layout-named-pages.md)
 and [fragment repetition](../../docs/logs/architecture/layout-fragment-repetition.md).
 

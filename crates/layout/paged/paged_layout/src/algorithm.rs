@@ -104,6 +104,17 @@ pub(super) fn LayoutPage(
         } else {
             (sheet, LogicalOffset::default())
         };
+        // pagination_utils.cc:208-243, local_frame_view.cc:3612-3638.
+        // The first page supplies the initial containing block. At this
+        // point its name may still be tentative. Later pages keep it.
+        let first_view = (index == 0).then(|| {
+            let node = root.Node();
+            debug_assert!(node.IsView());
+            let view = node.GetLayoutBox().cast::<LayoutView>();
+            let physical = ToPhysicalSize(size, root.GetConstraintSpace().GetWritingMode());
+            unsafe { &mut *view }.SetInitialContainingBlockSizeForPrinting(physical);
+            view
+        });
         let result = unsafe { &*LayoutArea(root, size, token, layout) };
         let fragment =
             unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment() as *const _) };
@@ -111,6 +122,10 @@ pub(super) fn LayoutPage(
         if resolved.is_some() && name != actual && attempt == 0 {
             name = actual;
             continue;
+        }
+        if let Some(view) = first_view {
+            // A selected page area algorithm can adjust the proposed size.
+            unsafe { &mut *view }.SetInitialContainingBlockSizeForPrinting(fragment.Size());
         }
         let next = fragment.GetBreakToken();
         let border = WrapPageBox(
