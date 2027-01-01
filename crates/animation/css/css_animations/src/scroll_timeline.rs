@@ -23,6 +23,13 @@ pub(crate) struct ScrollTiming {
 }
 
 impl ScrollTiming {
+    // cpp: scroll_timeline.cc:157-166. Inactive timelines have no current
+    // time. Blink represents active scroll time in whole microseconds.
+    pub(crate) fn CurrentTime(snapshot: Option<ScrollTimelineSnapshot>) -> Option<f64> {
+        let snapshot = snapshot.filter(|s| s.extent > 0.0)?;
+        Some((snapshot.current * MICROSECONDS_PER_PIXEL).trunc() / 1e6)
+    }
+
     // cpp: scroll_timeline.cc:130-166, scroll_snapshot_timeline.cc:89-122,
     // animation.cc:2917-2936,3128-3186. CSS has no end delay and the current
     // style timing representation only supplies time-based delays.
@@ -39,11 +46,8 @@ impl ScrollTiming {
         else {
             return None;
         };
-        if snapshot.extent <= 0.0 {
-            return None;
-        }
+        let current_time = Self::CurrentTime(Some(snapshot))?;
         let duration = snapshot.extent * MICROSECONDS_PER_PIXEL / 1e6;
-        let current_time = (snapshot.current * MICROSECONDS_PER_PIXEL).trunc() / 1e6;
         let start = range_start
             .as_ref()
             .map_or(0.0, |v| snapshot.FractionalOffset(v));

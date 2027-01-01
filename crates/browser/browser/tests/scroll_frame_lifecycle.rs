@@ -520,3 +520,71 @@ fn scroll_timelines_follow_root_and_nearest_scrollers_through_layout() {
         }
     });
 }
+
+#[test]
+fn scroll_timeline_resamples_after_scroll_anchoring_changes_the_offset() {
+    test_thread::run(|| {
+        let mut page = fixture(
+            r#"
+            body { height: 1500px }
+            @keyframes grow {
+                from { padding: 4px 6px }
+                to { padding: var(--large) 6px }
+            }
+            #bar { --large: 12px; position: sticky; top: 0;
+                animation: grow linear forwards;
+                animation-timeline: scroll(root); animation-range: 0px 100px }
+            #box { height: 100px; overflow: auto }
+            #inner { height: 500px }
+            "#,
+            "<div id=bar></div><div id=box><div id=inner></div></div>",
+            true,
+        );
+        use foundation::begin_frame::BeginFrameArgs;
+        use std::time::{Duration, Instant};
+        enable_begin_frames(&mut page);
+        let interval = Duration::from_millis(16);
+        let mut frame_time = Instant::now();
+        let mut sequence_number = 0;
+        let mut settle = |page: &mut Page| {
+            for _ in 0..5 {
+                if !page.RequestedMainFramePending() {
+                    break;
+                }
+                sequence_number += 1;
+                frame_time += interval;
+                page.UpdateRendering(BeginFrameArgs {
+                    source_id: 1,
+                    sequence_number,
+                    frame_time,
+                    deadline: frame_time + interval,
+                    interval,
+                })
+                .unwrap();
+            }
+        };
+        check(
+            &mut page,
+            "var bar = document.getElementById('bar'); scrollTo(0,50); document.getElementById('box').scrollTop=100",
+        );
+        settle(&mut page);
+        check(
+            &mut page,
+            r#"
+            if (scrollY !== 59 || getComputedStyle(bar).paddingTop !== '8.72px')
+                throw Error(scrollY + ' ' + getComputedStyle(bar).paddingTop);
+            "#,
+        );
+        check(&mut page, "bar.style.setProperty('--large','20px')");
+        // Blink samples once per lifecycle. Each layout can move the
+        // anchor again. Permit successive frames to reach the stable time.
+        settle(&mut page);
+        check(
+            &mut page,
+            r#"
+            if (scrollY !== 73 || getComputedStyle(bar).paddingTop !== '15.68px')
+                throw Error(scrollY + ' ' + getComputedStyle(bar).paddingTop);
+            "#,
+        );
+    });
+}

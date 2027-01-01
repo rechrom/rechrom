@@ -26,6 +26,10 @@ pub struct CSSAnimationContext<'a> {
 pub trait ICSSAnimationEngine {
     fn for_document(&self) -> Box<dyn ICSSAnimationEngine>;
     fn ScrollTimelineSources(&self) -> &[ScrollTimelineSource];
+    fn ShouldScheduleScrollTimelineService(
+        &self,
+        snapshots: &[Option<ScrollTimelineSnapshot>],
+    ) -> bool;
     fn UpdateScrollTimelines(
         &mut self,
         context: &mut CSSAnimationContext<'_>,
@@ -137,6 +141,26 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
 
     fn ScrollTimelineSources(&self) -> &[ScrollTimelineSource] {
         &self.scroll_sources
+    }
+
+    // cpp: scroll_snapshot_timeline.cc:151-159. Compare the new time
+    // without advancing the snapshot or sampling twice in one lifecycle.
+    fn ShouldScheduleScrollTimelineService(
+        &self,
+        snapshots: &[Option<ScrollTimelineSnapshot>],
+    ) -> bool {
+        assert_eq!(snapshots.len(), self.scroll_sources.len());
+        self.scroll_snapshots.iter().zip(snapshots).enumerate().any(
+            |(index, (last, current))| {
+                ScrollTiming::CurrentTime(*last) != ScrollTiming::CurrentTime(*current)
+                    && self.css_animations.values().any(|effect| {
+                        !effect.object.cancelled
+                            && matches!(&effect.definition.timeline,
+                                CSSAnimationTimeline::Scroll { source, .. }
+                                    if source == &self.scroll_sources[index])
+                    })
+            },
+        )
     }
 
     // cpp: scroll_snapshot_timeline.cc:194-258. An unchanged snapshot does

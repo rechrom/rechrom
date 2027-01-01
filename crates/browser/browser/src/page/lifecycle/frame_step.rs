@@ -826,34 +826,58 @@ impl PageState {
             .ApplyScrollMarkerSnapshots(choices)
     }
 
-    /// LocalFrame::UpdatePostLayoutSnapshotClients (local_frame_view.cc:
-    /// 2668-2700), ScrollSnapshotTimeline::UpdateSnapshot. Only the Page
-    /// routes the axis and offsets. Release Layout before applying samples.
-    fn UpdateFrameScrollTimelines(&self, frame: &LocalFrame, doc: &FrameDocument) -> bool {
-        let snapshots = {
-            let animations = doc.engines.animation.borrow();
-            let sources = animations.ScrollTimelineSources();
-            if sources.is_empty() {
-                return false;
-            }
-            let _document_lease = LeaseLayoutDocument(&doc.engines.document);
-            let layout = doc.Layout().borrow();
-            let scroll = layout.Scroll();
-            sources
-                .iter()
-                .map(|source| {
-                    let offsets = scroll.ScrollTimelineOffsets(
-                        source.node_id,
-                        source.scroller,
-                        source.axis,
-                    )?;
-                    Some(animation::ScrollTimelineSnapshot {
-                        current: offsets.current,
-                        extent: offsets.extent,
-                    })
+    fn ScrollTimelineSnapshots(doc: &FrameDocument) -> Vec<Option<animation::ScrollTimelineSnapshot>> {
+        let animations = doc.engines.animation.borrow();
+        let sources = animations.ScrollTimelineSources();
+        if sources.is_empty() {
+            return Vec::new();
+        }
+        let _document_lease = LeaseLayoutDocument(&doc.engines.document);
+        let layout = doc.Layout().borrow();
+        let scroll = layout.Scroll();
+        sources
+            .iter()
+            .map(|source| {
+                let offsets = scroll.ScrollTimelineOffsets(
+                    source.node_id,
+                    source.scroller,
+                    source.axis,
+                )?;
+                Some(animation::ScrollTimelineSnapshot {
+                    current: offsets.current,
+                    extent: offsets.extent,
                 })
-                .collect()
-        };
+            })
+            .collect()
+    }
+
+    // cpp: document_animations.cc:222-247, local_frame.cc:4413-4423.
+    // The layout retry can move a scroller again (e.g. scroll anchoring).
+    // Service the new time next frame, never in a same-frame layout loop.
+    pub(super) fn ScheduleNextServiceForPostLayoutSnapshotClients(
+        &self,
+        clients: Vec<Rc<LocalFrame>>,
+    ) {
+        for frame in clients {
+            let Some(doc) = frame.CurrentDocument() else {
+                continue;
+            };
+            let snapshots = Self::ScrollTimelineSnapshots(&doc);
+            if doc.engines.animation.borrow().ShouldScheduleScrollTimelineService(&snapshots) {
+                frame.ScheduleAnimation();
+            }
+        }
+    }
+
+    /// LocalFrame::UpdatePostLayoutSnapshotClients (local_frame_view.cc:
+    /// 2668-2700), ScrollSnapshotTimeline::UpdateSnapshot. Release Layout
+    /// before applying samples.
+    fn UpdateFrameScrollTimelines(
+        &self,
+        frame: &LocalFrame,
+        doc: &FrameDocument,
+        snapshots: Vec<Option<animation::ScrollTimelineSnapshot>>,
+    ) -> bool {
         let output = doc
             .engines
             .animation
@@ -871,7 +895,7 @@ impl PageState {
     /// clients over every frame (ForAllNonThrottledLocalFrameViews,
     /// local_frame_view.cc:2693-2699). Returns whether the lifecycle must
     /// repeat style and layout.
-    pub(crate) fn RunPostLayoutSnapshotSteps(&self) -> bool {
+    pub(super) fn RunPostLayoutSnapshotSteps(&self, clients: &mut Vec<Rc<LocalFrame>>) -> bool {
         let mut re_run_lifecycles = false;
         for frame in self.FrameTree().FramesInTreeOrder() {
             let Some(doc) = frame.CurrentDocument() else {
@@ -883,7 +907,11 @@ impl PageState {
             if doc.Layout().borrow().GetLayoutResult().is_none() {
                 continue;
             }
-            re_run_lifecycles |= self.UpdateFrameScrollTimelines(&frame, &doc);
+            let snapshots = Self::ScrollTimelineSnapshots(&doc);
+            if !snapshots.is_empty() {
+                re_run_lifecycles |= self.UpdateFrameScrollTimelines(&frame, &doc, snapshots);
+                clients.push(frame);
+            }
             re_run_lifecycles |= self.UpdateFrameScrollMarkerSnapshots(&doc);
         }
         re_run_lifecycles

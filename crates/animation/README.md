@@ -69,8 +69,11 @@ still bound which services can be installed.
   Layout resolves the scroller and physical axis. CSS normalizes the
   timing against the extent and samples only changed scroll snapshots.
   This step shares the lifecycle retry with scroll markers and leaves the
-  document timeline's service deadline untouched. These effects run on
-  the main thread. Named timeline lookup, view geometry and percentage
+  document timeline's service deadline untouched. After the update,
+  `ShouldScheduleScrollTimelineService` compares the live scroll times
+  against the sampled times. Scroll anchoring during the retry can move
+  the source again and require a new frame. These effects run on the
+  main thread. Named timeline lookup, view geometry and percentage
   times in the script object API remain open.
 * The Page supplies a separate selection to the SVG decoder. Each isolated
   document requests a fresh instance on its first animated style update.

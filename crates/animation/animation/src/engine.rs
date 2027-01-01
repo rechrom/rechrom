@@ -14,6 +14,10 @@ pub trait IAnimationEngine {
         mutation: AnimationMutation,
     ) -> Result<AnimationOutput, AnimationError>;
     fn ScrollTimelineSources(&self) -> &[ScrollTimelineSource];
+    fn ShouldScheduleScrollTimelineService(
+        &self,
+        snapshots: &[Option<ScrollTimelineSnapshot>],
+    ) -> bool;
     fn LastTime(&self) -> f64;
     fn NextServiceDeadline(&self) -> Option<Instant>;
     fn TakeDueService(&mut self, now: Instant) -> bool;
@@ -168,6 +172,13 @@ impl IAnimationEngine for AnimationEngine {
     }
     fn ScrollTimelineSources(&self) -> &[ScrollTimelineSource] {
         self.css().map_or(&[], |css| css.ScrollTimelineSources())
+    }
+    fn ShouldScheduleScrollTimelineService(
+        &self,
+        snapshots: &[Option<ScrollTimelineSnapshot>],
+    ) -> bool {
+        self.css()
+            .is_some_and(|css| css.ShouldScheduleScrollTimelineService(snapshots))
     }
     fn LastTime(&self) -> f64 {
         self.timeline.LastTime()

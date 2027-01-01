@@ -53,11 +53,44 @@ run();
 </script>"""
 
 
-def samples(browser, host=None):
+ANCHORED_PAGE = """<!doctype html>
+<style>
+body { margin: 0; height: 1500px }
+@keyframes grow { from { padding: 4px 6px } to { padding: var(--large) 6px } }
+#bar { --large: 12px; position: sticky; top: 0; animation: grow linear forwards;
+       animation-timeline: scroll(root); animation-range: 0px 100px }
+#box { height: 100px; overflow: auto }
+#inner { height: 500px }
+</style>
+<div id=bar></div><div id=box><div id=inner></div></div>
+<script>
+async function run() {
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  const bar = document.querySelector('#bar'), box = document.querySelector('#box');
+  const result = [];
+  for (const change of [
+    () => {},
+    () => { scrollTo(0, 50); box.scrollTop = 100; },
+    () => bar.style.setProperty('--large', '20px'),
+    () => { scrollTo(0, 150); box.scrollTop = 400; },
+    () => { scrollTo(0, 0); box.scrollTop = 0; },
+  ]) {
+    change();
+    // The sticky bar changes the offset again during the layout retry.
+    for (let n = 0; n < 5; ++n) await frame();
+    result.push([scrollY, getComputedStyle(bar).paddingTop, box.scrollTop]);
+  }
+  fetch('/samples?' + encodeURIComponent(JSON.stringify(result)));
+}
+run();
+</script>"""
+
+
+def samples(browser, fixture, host=None):
     page = browser.new_page(viewport={"width": 800, "height": 600})
     try:
         if host:
-            page.add_init_script(f"window.fixture = {json.dumps(PAGE)};")
+            page.add_init_script(f"window.fixture = {json.dumps(fixture)};")
             page.route("**/main.js", lambda r: r.fulfill(content_type="text/javascript", body="""
                 import {createBrowser} from './rechrom/rechrom.js';
                 const transport = {async start({url}) {
@@ -74,7 +107,7 @@ def samples(browser, host=None):
             page.wait_for_function("!!window.report", timeout=60000)
             url = page.evaluate("window.report")
         else:
-            page.route("**/*", lambda r: r.fulfill(content_type="text/html", body=PAGE)
+            page.route("**/*", lambda r: r.fulfill(content_type="text/html", body=fixture)
                        if r.request.url == ORIGIN else r.fulfill(status=204))
             with page.expect_request("**/samples?*") as request:
                 page.goto(ORIGIN)
@@ -87,9 +120,15 @@ def samples(browser, host=None):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
-        expected = samples(browser)
+        host = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080/"
+        expected = samples(browser, PAGE)
         assert len(expected) == 8 and expected[2][3] != expected[3][3], expected
-        actual = samples(browser, sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080/")
+        actual = samples(browser, PAGE, host)
         assert actual == expected, (actual, expected)
-        print(f"All {len(actual)} scroll timeline samples match Chromium {browser.version}")
+        anchored = samples(browser, ANCHORED_PAGE)
+        assert len(anchored) == 5 and anchored[2][0] > anchored[1][0], anchored
+        actual = samples(browser, ANCHORED_PAGE, host)
+        assert actual == anchored, (actual, anchored)
+        count = len(expected) + len(anchored)
+        print(f"All {count} scroll timeline samples match Chromium {browser.version}")
         browser.close()

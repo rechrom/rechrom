@@ -346,6 +346,17 @@ fn shared_scroll_snapshot_reverses_resizes_and_clears_inactive_effects() {
     assert_eq!(engine.ScrollTimelineSources().len(), 1);
     assert!(engine.CompositorCandidates().is_empty());
     let first = snapshot(&mut engine, 25.0, 100.0);
+    let needs_service = |x, extent| {
+        engine.ShouldScheduleScrollTimelineService(&[Some(ScrollTimelineSnapshot {
+            current: x,
+            extent,
+        })])
+    };
+    assert!(!needs_service(25.0, 100.0));
+    assert!(!needs_service(25.0, 125.0));
+    assert!(needs_service(26.0, 100.0));
+    assert!(needs_service(26.0, 100.0), "a query cannot consume the snapshot");
+    assert!(needs_service(0.0, 0.0));
     assert_eq!(margin(&first, 7), Some(0.0));
     assert_eq!(margin(&first, 8), Some(100.0));
     assert_eq!(margin(&snapshot(&mut engine, 50.0, 100.0), 7), Some(50.0));
