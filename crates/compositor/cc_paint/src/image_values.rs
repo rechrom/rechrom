@@ -224,22 +224,33 @@ impl CpuPaintImage {
 }
 // Source: cc/paint/paint_image.h.
 impl PaintImageLease {
-    // cc/paint/paint_image.h FrameKey. A playback lease is transient, but
-    // its immutable bitmap is shared across tile playbacks of this frame.
-    pub fn BitmapFrameIdentity(&self, frame_index: usize) -> Option<(usize, bool)> {
+    // cc/paint/paint_image.cc:349-352. A cache key can outlive the
+    // DrawImage. Keep the allocation identity without retaining the
+    // generator, source pixels or originating PaintRecord.
+    pub fn BitmapFrameAllocation(
+        &self,
+        frame_index: usize,
+    ) -> Option<std::sync::Weak<dyn Send + Sync>> {
         let input = self.image();
-        // The DrawImage retained by ImageController keeps this identity alive
-        // until UnrefImage. Regenerating a frame must not change its cache key.
-        let identity = match &input.content {
+        let identity: std::sync::Weak<dyn Send + Sync> = match &input.content {
             image_resource::PaintImageContent::Generated(generator) if frame_index == 0 => {
-                Arc::as_ptr(generator) as usize
+                let weak = Arc::downgrade(generator);
+                weak
             }
-            _ => Arc::as_ptr(input.BitmapFramePixels(frame_index)?) as usize,
+            _ => {
+                let weak = Arc::downgrade(input.BitmapFramePixels(frame_index)?);
+                weak
+            }
         };
+        Some(identity)
+    }
+
+    pub fn BitmapFrameIdentity(&self, frame_index: usize) -> Option<(usize, bool)> {
+        let source = self.BitmapFrameAllocation(frame_index)?;
         Some((
-            identity,
+            source.as_ptr().cast::<()>() as usize,
             matches!(
-                input.alpha_type,
+                self.image().alpha_type,
                 image_resource::PaintImageAlphaType::Premultiplied
             ),
         ))
