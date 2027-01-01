@@ -14,6 +14,8 @@ PAGE = """<!doctype html><meta charset=utf-8>
 body { margin:0 }
 #tile { background:url(http://render.test//icons/tile.png); height:40px }
 #menu { display:none }
+#clip { position:absolute; top:80px; left:660px; width:60px; height:40px; overflow:clip }
+#clip img { position:absolute; top:40px }
 #sample { font:20px ui-sans-serif, system-ui, sans-serif }
 #lines { font:16px Helvetica, sans-serif }
 #poster { position:absolute; left:500px; top:100px }
@@ -27,6 +29,7 @@ body { margin:0 }
   height:var(--size, 3px) }
 </style>
 <div id=tile></div>
+<div id=clip><img loading=lazy width=32 height=32 src="/edge.png"></div>
 <div id=menu><img loading=lazy width=32 height=32 src="/badge.png"></div>
 <img loading=lazy width=32 height=32 src="/visible.png">
 <p><center>Release<p><font size="+2" id=large>Version</font>
@@ -193,7 +196,10 @@ function report(event) {
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }
-document.addEventListener('click', () => document.getElementById('menu').style.display = 'block');
+document.addEventListener('click', () => {
+  document.getElementById('menu').style.display = 'block';
+  document.getElementById('clip').style.overflow = 'visible';
+});
 window.addEventListener('load', () => {
   // The loader keeps a detached image with a pending event alive even
   // after the last script reference disappears.
@@ -316,6 +322,9 @@ def check(browser, host):
         assert ORIGIN + "/cells/paper.png" in requests, requests
         assert ORIGIN + "/preload.png" in requests, requests
         assert ORIGIN + "/badge.png" not in requests, requests
+        # The lazy observer expands scrollports, but overflow:clip still
+        # clips the target. A nonempty image touching the edge has zero area.
+        assert ORIGIN + "/edge.png" not in requests, requests
         if host:
             page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
                 .getImageData(545, 219, 1, 1).data.slice(0, 3).join() === '10,90,200'""")
@@ -326,10 +335,12 @@ def check(browser, host):
                 return pixel(515) === '255,0,0' && pixel(605) === '0,0,255';
             }""")
             assert not page.evaluate("requests.includes('https://render.test/badge.png')")
+            assert not page.evaluate("requests.includes('https://render.test/edge.png')")
             page.mouse.click(100, 105)
+            page.wait_for_function("requests.includes('https://render.test/edge.png')")
             page.wait_for_function("requests.includes('https://render.test/badge.png')")
         else:
-            with page.expect_request("**/badge.png"):
+            with page.expect_request("**/badge.png"), page.expect_request("**/edge.png"):
                 page.mouse.click(100, 30)
         if host:
             page.evaluate("instance.navigate('https://render.test/repaint')")

@@ -561,6 +561,7 @@ impl DocumentResourceFetcher {
         force_blocking: bool,
         from_microtask: bool,
     ) -> io::Result<()> {
+        self.SetHTMLImageLazyMonitored(node_id, false);
         let (loader, active) = {
             let owner = self.document.borrow();
             let d = owner.GetDocument();
@@ -576,7 +577,6 @@ impl DocumentResourceFetcher {
         let Some(task) = loader.ResumeDeferredImage(active, force_blocking, from_microtask) else {
             return Ok(());
         };
-        self.SetHTMLImageLazyMonitored(node_id, false);
         if task.synchronous {
             return self.RunHTMLImageLoaderTask(task);
         }

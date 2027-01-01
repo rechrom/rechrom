@@ -19,6 +19,7 @@ javascript = { path = "../../script/javascript" }
 layout = { path = "../../layout/layout" }
 style = { path = "../../style/style" }
 style_parser = { path = "../../style/style_parser" }
+intersection_observer = { path = "../../script/webapi/intersection_observer" }
 # Document::ObserveForLazyLoadedAutoSizedImg's ResizeObserver delegate (the
 # native ResizeObserver dependency-root package).
 resize_observer = { path = "../../script/webapi/resize_observer" }
