@@ -609,18 +609,17 @@ fn main() {
             native: &[],
             host: &[],
         },
-        // HTMLFormElement.elements' collection (the facade's live
-        // "formControls" collection): HTMLCollection's members answer it.
-        // RadioNodeList: the interface object only.
+        // The live collection table keeps the identity of the returned
+        // Element or RadioNodeList and supplies its current members.
         Binding {
             interface: "HTMLFormControlsCollection",
             native: &[],
-            host: &[],
+            host: &["namedItem"],
         },
         Binding {
             interface: "RadioNodeList",
             native: &[],
-            host: &[],
+            host: &["value"],
         },
     ];
     let media = &[

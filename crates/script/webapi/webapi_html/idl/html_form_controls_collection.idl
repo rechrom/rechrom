@@ -21,12 +21,6 @@
 
 // Rechrom: copied from Chromium third_party/blink/renderer/
 // core/html/forms/html_form_controls_collection.idl at 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
-// webidl_codegen binding: no members of its own. HTMLFormElement.elements is
-// an instance (the facade's live "formControls" collection), whose length,
-// item and namedItem are HTMLCollection's generated members: namedItem
-// answers the first matching control, never a RadioNodeList, until
-// HTMLFormControlsCollection::namedGetter is translated.
-
 // https://html.spec.whatwg.org/C/#the-htmlformcontrolscollection-interface
 
 [Exposed=Window]

@@ -96,6 +96,8 @@ pub enum DOMFormControlClass {
 #[derive(Default)]
 pub(super) struct FormCollectionState {
     forms: IdMap<u64, (u64, Rc<Vec<u64>>)>,
+    pub(super) controls: IdMap<u64, (u64, Rc<super::html_form_controls_collection::FormControlsCollection>)>,
+    pub(super) past_names: IdMap<u64, std::collections::HashMap<String, u64>>,
     selects: IdMap<u64, (u64, Rc<DOMSelectCollection>)>,
     datalists: IdMap<u64, (u64, Rc<Vec<u64>>)>,
 }

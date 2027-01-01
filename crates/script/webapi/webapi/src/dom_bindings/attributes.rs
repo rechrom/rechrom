@@ -110,6 +110,9 @@ impl DOMJavaScriptBindings {
             _ if *lenient => return HostResult::default(),
             _ => return Self::type_error("Illegal invocation"),
         };
+        if interface == "RadioNodeList" && member == "value" {
+            return self.RadioListValue(receiver, None);
+        }
         if interface == "DOMException" {
             return self.DOMExceptionMember(receiver, member);
         }
@@ -458,11 +461,12 @@ impl DOMJavaScriptBindings {
         // members): a live collection of the facade's table.
         if matches!(
             interface,
-            "NodeList" | "HTMLCollection" | "HTMLAllCollection" | "HTMLOptionsCollection" | "HTMLFormControlsCollection"
+            "NodeList" | "RadioNodeList" | "HTMLCollection" | "HTMLAllCollection" | "HTMLOptionsCollection" | "HTMLFormControlsCollection"
         ) {
             return self.collections.borrow().get(&receiver).is_some_and(|collection| {
                 let name = CollectionInterfaceName(&collection.kind);
                 name == interface
+                    || (interface == "NodeList" && name == "RadioNodeList")
                     || (interface == "HTMLCollection"
                         && matches!(name, "HTMLOptionsCollection" | "HTMLFormControlsCollection"))
             });
@@ -763,6 +767,9 @@ impl DOMJavaScriptBindings {
             self.ElementScrollAttribute(receiver, interface, member, Some(rest))
         {
             return result;
+        }
+        if interface == "RadioNodeList" && member == "value" {
+            return self.RadioListValue(receiver, Some(rest));
         }
         if interface == "HTMLInputElement" && member == "files" {
             return self.SetInputFiles(receiver, rest.first());

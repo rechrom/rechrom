@@ -180,6 +180,15 @@ unsafe fn traced_object_finalizer(rt: *mut JSRuntime, value: JSValue) {
 /// a getter/query answering None/false and a setter answering false are
 /// "not intercepted", and the ordinary operation proceeds.
 pub trait NamedPropertyInterceptor {
+    fn indexed(&self) -> bool {
+        false
+    }
+    fn override_builtins(&self) -> bool {
+        false
+    }
+    fn enumerable(&self, _name: &JsString) -> bool {
+        true
+    }
     fn get(&self, ctx: &mut Context, name: &JsString) -> JsResult<Option<Value>>;
     fn set(&self, ctx: &mut Context, name: &JsString, value: &Value) -> JsResult<bool>;
     fn query(&self, ctx: &mut Context, name: &JsString) -> JsResult<bool>;
@@ -377,14 +386,18 @@ unsafe fn named_get_own_property(
     obj: JSValueConst,
     atom: JSAtom,
 ) -> i32 {
-    let (inherited, proto) = named_inherited(ctx, obj, atom);
-    JS_FreeValue(ctx, proto);
-    if inherited != 0 {
-        return if inherited < 0 { -1 } else { 0 };
-    }
     let Some(interceptor) = named_interceptor(obj) else {
         return 0;
     };
+    // bind_gen/interface.py:6003. [LegacyOverrideBuiltIns] omits
+    // kNonMasking. Only an own shape can hide such a named getter.
+    if !interceptor.override_builtins() {
+        let (inherited, proto) = named_inherited(ctx, obj, atom);
+        JS_FreeValue(ctx, proto);
+        if inherited != 0 {
+            return if inherited < 0 { -1 } else { 0 };
+        }
+    }
     let mut context = Context::borrowed(ctx);
     let name = match named_key(&context, atom) {
         Ok(Some(name)) => name,
@@ -395,8 +408,8 @@ unsafe fn named_get_own_property(
         Ok(Some(value)) => match value.checked(&mut context) {
             Ok(raw) => {
                 if !desc.is_null() {
-                    (*desc).flags = JS_PROP_ENUMERABLE
-                        | JS_PROP_CONFIGURABLE
+                    (*desc).flags = JS_PROP_CONFIGURABLE
+                        | if interceptor.enumerable(&name) { JS_PROP_ENUMERABLE } else { 0 }
                         | if interceptor.writable() { JS_PROP_WRITABLE } else { 0 };
                     (*desc).value = JS_DupValue(ctx, raw);
                     (*desc).getter = JS_UNDEFINED;
@@ -1427,6 +1440,7 @@ impl Context {
         let ordinary = JS_NewObject(ctx);
         let object_prototype = JS_GetPrototype(ctx, ordinary);
         JS_FreeValue(ctx, ordinary);
+        JS_SetClassProto(ctx, named_properties_class(), JS_DupValue(ctx, object_prototype));
         JS_SetClassProto(ctx, traced_object_class(), object_prototype);
         let callbacks = Box::into_raw(Box::new(CallbackState {
             owner: Weak::new(),
@@ -2449,11 +2463,17 @@ impl Context {
             self.validate_value(&Value::Object(prototype.clone()))?;
         }
         unsafe {
-            let raw = JS_NewObjectProtoClass(
-                self.owner.ctx,
-                prototype.map_or(JS_NULL, |prototype| prototype.0.raw),
-                named_properties_class(),
-            );
+            // A wrapper created with its handlers takes the generated
+            // prototype in install_prototype, like an ordinary traced cell.
+            let raw = if interceptor.indexed() {
+                JS_NewObjectClass(self.owner.ctx, named_properties_class() as i32)
+            } else {
+                JS_NewObjectProtoClass(
+                    self.owner.ctx,
+                    prototype.map_or(JS_NULL, |prototype| prototype.0.raw),
+                    named_properties_class(),
+                )
+            };
             if JS_IsException(raw) != 0 {
                 return Err(self.take_exception());
             }

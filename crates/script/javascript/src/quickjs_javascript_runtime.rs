@@ -1504,6 +1504,7 @@ impl IndexedPropertyInterceptor for HostGlobalIndexedProperties {
 /// trap in between. The holder namespace is weak; the VM object traces the
 /// holder wrapper itself, so no Rust edge retains the realm.
 struct HostNamedProperties {
+    indexed: Option<HostIndexedAndNamedProperties>,
     state: std::rc::Weak<RefCell<State>>,
     holder: HostObjectId,
     getter: String,
@@ -1514,6 +1515,11 @@ struct HostNamedProperties {
     enumerator: String,
 }
 impl HostNamedProperties {
+    fn is_index(name: &JsString) -> bool {
+        Self::name(name).is_some_and(|key| {
+            key.parse::<u32>().is_ok_and(|index| index != u32::MAX && index.to_string() == key)
+        })
+    }
     fn invoke(
         &self,
         ctx: &mut Context,
@@ -1561,6 +1567,15 @@ impl HostNamedProperties {
     }
 }
 impl NamedPropertyInterceptor for HostNamedProperties {
+    fn indexed(&self) -> bool {
+        self.indexed.is_some()
+    }
+    fn override_builtins(&self) -> bool {
+        self.indexed.is_some_and(|config| config.override_builtins)
+    }
+    fn enumerable(&self, name: &JsString) -> bool {
+        self.indexed.is_none_or(|config| config.enumerable_names || Self::is_index(name))
+    }
     fn get(&self, ctx: &mut Context, name: &JsString) -> JsResult<Option<Value>> {
         let (Some(state), Some(name)) = (self.state.upgrade(), Self::name(name)) else {
             return Ok(None);
@@ -1650,6 +1665,11 @@ impl NamedPropertyInterceptor for HostNamedProperties {
     // after it. `Boolean(false)` is a failed deletion.
     fn delete(&self, ctx: &mut Context, name: &JsString) -> JsResult<Option<bool>> {
         if self.deleter.is_empty() {
+            // A [NotEnumerable] getter has no named property query or
+            // deleter. The indexed getter still rejects deletion.
+            if self.override_builtins() && !Self::is_index(name) {
+                return Ok(Some(true));
+            }
             return Ok(None);
         }
         let (Some(state), Some(name)) = (self.state.upgrade(), Self::name(name)) else {
@@ -1940,9 +1960,26 @@ fn to_js_value(
                 ctx.new_object()
             };
             let host = host_namespaces::ObjectHost(state, o.id);
-            let ordinary = host.borrow().UsesOrdinaryProperties(o.id);
+            let indexed = host.borrow().IndexedAndNamedProperties(o.id);
+            let ordinary = indexed.is_some() || host.borrow().UsesOrdinaryProperties(o.id);
             let html_dda = !ordinary && host.borrow().IsHTMLDDA(o.id);
-            let target = if html_dda {
+            let target = if let Some(config) = indexed {
+                ctx.new_named_properties_object(
+                    None,
+                    &Value::Object(cell.clone()),
+                    Rc::new(HostNamedProperties {
+                        indexed: Some(config),
+                        state: Rc::downgrade(state),
+                        holder: o.id,
+                        getter: config.getter.into(),
+                        setter: String::new(),
+                        query: config.query.into(),
+                        setter_conversion: HostNamedSetterConversion::Any,
+                        deleter: String::new(),
+                        enumerator: config.enumerator.into(),
+                    }),
+                )?
+            } else if html_dda {
                 // HTMLAllCollection::item (html_all_collection.cc:44-61)
                 // is also the legacy caller. Trace the original host cell
                 // from the callable, and the public wrapper from that cell.
@@ -4321,6 +4358,7 @@ impl JavaScriptHostRuntime for HostRuntime<'_> {
                 prototype.as_ref(),
                 &holder,
                 Rc::new(HostNamedProperties {
+                    indexed: None,
                     state: Rc::downgrade(&origin),
                     holder: id,
                     getter: binding.getter.clone(),

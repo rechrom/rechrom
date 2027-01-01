@@ -118,6 +118,8 @@ pub fn CollectionMembers<'a>(
             | "getElementsByTagNameNS"
             | "getElementsByClassName"
             | "options"
+            | "radioNodeList"
+            | "radioImgNodeList"
             | "labels"
     )
     .then(|| document.CollectionMembershipKey())
@@ -136,7 +138,7 @@ pub fn CollectionMembers<'a>(
         return CollectionNodes::Owned(Vec::new());
     };
     if collection.kind == "formControls" {
-        return CollectionNodes::Shared(document.ListedFormControlNodeIds(root));
+        return CollectionNodes::Shared(document.EnumerableFormControlNodeIds(root));
     }
     // cpp: html_data_list_element.cc:58-61. The DOM owner retains the
     // tree-ordered options by membership revision.
@@ -218,7 +220,9 @@ pub fn CollectionMembers<'a>(
         }
     }
     let mut result = Vec::new();
-    if collection.kind == "options" {
+    if matches!(collection.kind.as_str(), "radioNodeList" | "radioImgNodeList") {
+        result = document.RadioNodeListMembers(root, &collection.query, collection.kind == "radioImgNodeList");
+    } else if collection.kind == "options" {
         result = document.SelectOptionNodeIds(root);
     } else if collection.kind == "labels" {
         result = document

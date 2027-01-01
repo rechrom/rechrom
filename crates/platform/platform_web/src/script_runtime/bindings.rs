@@ -154,7 +154,18 @@ impl Host {
                 .try_borrow()
                 .is_ok_and(|h| h.UsesOrdinaryProperties(id));
             let mut args = vec![Js::num(ns.key as f64), Js::string(&id.to_string())];
-            if !ordinary {
+            let indexed = host.try_borrow().ok().and_then(|h| h.IndexedAndNamedProperties(id));
+            if let Some(config) = indexed {
+                let key = ns.key;
+                for member in [config.getter, config.query, config.enumerator] {
+                    args.push(self.callback("", 0, move |h, a| {
+                        let _scope = Restore::set(&h.0.active, key);
+                        h.invoke(id, HostOperation::kCall, member, None, &a[1..])
+                    }));
+                }
+                args.push(Js::num(config.override_builtins as u8 as f64));
+                args.push(Js::num(config.enumerable_names as u8 as f64));
+            } else if !ordinary {
                 let key = ns.key;
                 args.push(self.callback("", 1, move |h, a| {
                     let _scope = Restore::set(&h.0.active, key);

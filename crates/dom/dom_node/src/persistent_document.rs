@@ -156,6 +156,8 @@ pub use overscroll_area_tracker::{
 use overscroll_area_tracker::{ElementOverscrollData, OverscrollDocumentData};
 
 mod form_control_state;
+mod html_form_controls_collection;
+pub use html_form_controls_collection::DOMFormNamedItem;
 pub use form_control_state::{DOMButtonType, DOMFormControlClass, DOMSelectCollection};
 
 mod focus_navigation;
@@ -8295,6 +8297,8 @@ impl PersistentDocument {
         }
         self.DetailsOpenAttributeChanged(element, &lifecycle_change);
         let details_exclusivity = self.DetailsExclusivityStep(element, &lifecycle_change);
+        let form_owner_may_change = lifecycle_change.namespace.is_empty()
+            && matches!(lifecycle_change.name.as_str(), "form" | "id");
         self.attribute_lifecycle.Record(lifecycle_change);
         if id_changed {
             self.UpdateElementIdInTreeScope(
@@ -8331,6 +8335,9 @@ impl PersistentDocument {
             && self.arena[element].Namespace() == DOMNamespace::kHTML
         {
             self.InvalidateFormDisabledDescendants(element);
+        }
+        if form_owner_may_change {
+            self.PrunePastFormNames();
         }
         if datalist_id_changed {
             self.InvalidateDatalistInputs();
@@ -8826,6 +8833,9 @@ impl PersistentDocument {
             && self.arena[element].Namespace() == DOMNamespace::kHTML
         {
             self.InvalidateFormDisabledDescendants(element);
+        }
+        if namespace_uri.is_empty() && matches!(local_name, "form" | "id") {
+            self.PrunePastFormNames();
         }
         if local_name == "id" && namespace_uri.is_empty() {
             self.InvalidateDatalistInputs();
@@ -12382,6 +12392,7 @@ impl PersistentDocument {
         self.RefreshSelectSuggestedValues();
     }
     fn RecordChildrenChange(&mut self, parent: usize) {
+        self.PrunePastFormNames();
         self.RecordFragmentAnchorContentChanged();
         self.InvalidateDocumentImagesCollection(parent);
         self.IncDOMTreeVersion();

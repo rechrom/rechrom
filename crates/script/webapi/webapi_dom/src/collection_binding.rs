@@ -55,22 +55,53 @@ impl HTMLCollectionImpl for CollectionBinding<'_> {
     // whose id, then name, is `name`; the empty name matches nothing.
     fn namedItem(&mut self, name: DOMString) -> IDLResult<Option<HostObjectRef>> {
         let name = name.ToText();
-        if name.is_empty() {
-            return Ok(None);
+        Ok(NamedItem(self.document, self.members, &name).map(|id| HostObjectRef { id }))
+    }
+}
+
+/// HTMLCollection::namedItem / UpdateIdNameCache (html_collection.cc:
+/// 456-477,525-548). All ids precede all names, including an earlier
+/// element's name. Only HTML elements contribute name attributes.
+pub fn NamedItem(document: &Document, members: &[u64], name: &str) -> Option<u64> {
+    if name.is_empty() {
+        return None;
+    }
+    let mut first_name = None;
+    for &id in members {
+        let Some(index) = document.FindNodeById(id) else { continue };
+        let node = document.Node(index);
+        if node.FindAttribute("id").is_some_and(|attr| attr.value == name) {
+            return Some(id);
         }
-        for &id in self.members {
-            let Some(index) = self.document.FindNodeById(id) else {
+        if first_name.is_none() && node.Namespace() == dom::persistent_document::DOMNamespace::kHTML
+            && node.FindAttribute("name").is_some_and(|attr| attr.value == name)
+        {
+            first_name = Some(id);
+        }
+    }
+    first_name
+}
+
+/// HTMLCollection::SupportedPropertyNames (html_collection.cc:481-521).
+/// The indexed enumerator contributes canonical indices separately.
+pub fn SupportedPropertyNames(document: &Document, members: &[u64]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    let mut names = Vec::new();
+    for &id in members {
+        let Some(index) = document.FindNodeById(id) else { continue };
+        let node = document.Node(index);
+        for key in ["id", "name"] {
+            if key == "name" && node.Namespace() != dom::persistent_document::DOMNamespace::kHTML {
                 continue;
-            };
-            let node = self.document.Node(index);
-            if node.FindAttribute("id").is_some_and(|attribute| attribute.value == name)
-                || node.FindAttribute("name").is_some_and(|attribute| attribute.value == name)
-            {
-                return Ok(Some(HostObjectRef { id }));
+            }
+            if let Some(attr) = node.FindAttribute(key) {
+                if !attr.value.is_empty() && seen.insert(attr.value.as_str()) {
+                    names.push(attr.value.clone());
+                }
             }
         }
-        Ok(None)
     }
+    names
 }
 
 /// Dispatch `member` of collection interface `interface` (NodeList, or
