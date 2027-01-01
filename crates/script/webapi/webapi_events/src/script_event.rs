@@ -35,6 +35,8 @@ use crate::event_clock::StandaloneEventClock;
 pub trait ScriptEventHost {
     /// The embedding's Event time-stamp clock (None: a standalone clock).
     fn EventClock(&self) -> Option<&dyn EventClock>;
+    /// The bound Document's view for coordinate reads, empty in a standalone realm.
+    fn MouseCoordinateContext(&self) -> MouseCoordinateContext;
     /// The existing Interaction dispatch target of a wrapper id (0: Window).
     fn ResolveEventTarget(&self, id: HostObjectId) -> Option<EventTargetRef>;
     /// The translated Event of a bound Event wrapper.
@@ -202,7 +204,7 @@ pub fn CreateScriptEvent<H: ScriptEventHost + ?Sized>(
                     SyntheticEventType::kRealOrIndistinguishable,
                     interaction::events::MenuSourceType::kNone,
                     None,
-                    MouseCoordinateContext::default(),
+                    host.MouseCoordinateContext(),
                 )),
                 view,
             )

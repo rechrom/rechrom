@@ -202,6 +202,23 @@ struct PageMouseViewGeometry {
     frame: MouseFrameGeometryRef,
 }
 
+impl crate::event_handling_unit::FrameEventHandling {
+    /// Native and script events retain the same Window binding. The target's
+    /// layout is read lazily by MouseEvent::ComputeRelativePosition.
+    pub(crate) fn MouseCoordinateContext(
+        &self, targets: &DomEventTargets,
+    ) -> MouseCoordinateContext {
+        MouseCoordinateContext {
+            views: self.mouse_frame_geometry.borrow().as_ref().map(|frame| {
+                Rc::new(PageMouseViewGeometry {
+                    window: targets.WindowView(),
+                    window_document: targets.WindowDocument(),
+                    frame: frame.clone(),
+                }) as Rc<dyn MouseViewGeometry>
+            }),
+        }
+    }
+}
 
 impl PageMouseViewGeometry {
     fn IsWindow(&self, view: &AbstractViewRef) -> bool {
@@ -1083,16 +1100,7 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         self.units.event_dispatch.clock.as_ref()
     }
     pub(crate) fn MouseCoordinateContext(&self) -> MouseCoordinateContext {
-        let window = self.targets.WindowView();
-        MouseCoordinateContext {
-            views: self.units.event_handling.mouse_frame_geometry.borrow().as_ref().map(|frame| {
-                Rc::new(PageMouseViewGeometry {
-                    window,
-                    window_document: self.targets.WindowDocument(),
-                    frame: frame.clone(),
-                }) as Rc<dyn MouseViewGeometry>
-            }),
-        }
+        self.units.event_handling.MouseCoordinateContext(&self.targets)
     }
 
     /// The frame's dispatcher `frame` lent to `turn`.

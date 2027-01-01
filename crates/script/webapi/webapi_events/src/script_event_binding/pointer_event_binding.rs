@@ -9,7 +9,7 @@
 
 use interaction::events::{
     EventModifierInit as NativeEventModifierInit, EventRef, MenuSourceType,
-    MouseCoordinateContext, MouseEventInit as NativeMouseEventInit, PointerEvent,
+    MouseEventInit as NativeMouseEventInit, PointerEvent,
     PointerEventInit as NativePointerEventInit, PointerEventRef, SyntheticEventType,
 };
 use javascript::javascript_runtime::{HostObjectRef, HostValue};
@@ -162,7 +162,7 @@ impl<H: EventBindingHost + ?Sized> idl::PointerEventImpl for ScriptEventBinding<
                 SyntheticEventType::kRealOrIndistinguishable,
                 MenuSourceType::kNone,
                 false,
-                MouseCoordinateContext::default(),
+                self.host.MouseCoordinateContext(),
             )
         });
         Ok(self.Bind(EventRef::new(event), &ui))

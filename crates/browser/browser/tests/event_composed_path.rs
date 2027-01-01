@@ -155,6 +155,32 @@ fn generic_event_target_path_has_dispatch_lifetime() {
 }
 
 #[test]
+fn script_mouse_events_use_the_current_target_geometry() {
+    test_thread::run(|| {
+        let mut page = fixture();
+        evaluate(
+            &mut page,
+            r#"
+            const css = 'position:absolute;width:120px;height:60px;border:4px solid;';
+            const first = element('div', 'first', css + 'left:36px;top:24px', document.body);
+            const parent = element('div', '', 'position:absolute;left:0;top:0;transform:translate(10px,8px)', document.body);
+            const second = element('div', 'second',
+                css + 'left:12px;top:8px;transform-origin:0 0;transform:scale(2)', parent);
+            for (const T of [MouseEvent, PointerEvent, WheelEvent, DragEvent]) {
+                const event = new T('mousemove', {view:window, clientX:72, clientY:54});
+                first.dispatchEvent(event);
+                sameRect([event.offsetX, event.offsetY, event.layerX, event.layerY],
+                         [32, 26, 36, 30], T.name + ' first target');
+                second.dispatchEvent(event);
+                sameRect([event.offsetX, event.offsetY, event.layerX, event.layerY],
+                         [21, 15, 50, 38], T.name + ' redispatched');
+            }
+        "#,
+        );
+    });
+}
+
+#[test]
 fn synthetic_open_shadow_path_retargets_and_survives_tree_mutation() {
     test_thread::run(|| {
         let mut page = fixture();

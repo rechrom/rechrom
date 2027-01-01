@@ -29,7 +29,7 @@ use interaction::events::{
     CompositionEventInit as NativeCompositionEventInit, ContentVisibilityAutoStateChangeEvent,
     DomEventTargets, DragEvent, EventInit as NativeEventInit,
     EventModifierInit as NativeEventModifierInit, EventRef, KeyboardEvent,
-    KeyboardEventInit as NativeKeyboardEventInit, MouseCoordinateContext,
+    KeyboardEventInit as NativeKeyboardEventInit,
     MouseEventInit as NativeMouseEventInit, PageRevealEvent,
     PageSwapEvent, SecurityPolicyViolationEvent, SnapEvent, StorageEvent, SubmitEvent,
     SubmitEventInit as NativeSubmitEventInit, SyntheticEventType, TextEvent, TouchEvent,
@@ -329,7 +329,7 @@ impl<H: EventBindingHost + ?Sized> idl::WheelEventImpl for ScriptEventBinding<'_
                 kind.ToText(),
                 &native_init,
                 clock,
-                MouseCoordinateContext::default(),
+                self.host.MouseCoordinateContext(),
                 None,
             )
         });
@@ -422,7 +422,7 @@ impl<H: EventBindingHost + ?Sized> idl::DragEventImpl for ScriptEventBinding<'_,
             data_transfer,
             now,
             SyntheticEventType::kRealOrIndistinguishable,
-            MouseCoordinateContext::default(),
+            self.host.MouseCoordinateContext(),
         );
         Ok(self.Bind(EventRef::new(event), &ui))
     }

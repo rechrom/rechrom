@@ -174,6 +174,13 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
     ) -> Rc<dyn interaction_event_dispatch::core::dom::events::event::EventClock> {
         self.frame.EventClock()
     }
+    /// Bind a script-created MouseEvent to this Document's Window and view.
+    pub fn MouseCoordinateContext(
+        &self,
+        document: &InteractionDocument,
+    ) -> crate::events::MouseCoordinateContext {
+        self.frame.units.event_handling.MouseCoordinateContext(&self.DOMEventTargets(document))
+    }
     /// The Document's EventTarget registry, for an embedder that resolves a
     /// node's EventTarget (EventTarget identity for a DOM node).
     pub fn DOMEventTargets(

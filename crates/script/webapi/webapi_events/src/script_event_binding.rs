@@ -17,7 +17,7 @@ use interaction::events::{
     AbstractViewRef, Event as NativeEvent, EventInit as NativeEventInit,
     EventModifierInit as NativeEventModifierInit, EventRef, FocusEvent,
     FocusEventInit as NativeFocusEventInit, InputDeviceCapabilitiesRef,
-    MenuSourceType, MouseCoordinateContext, MouseEvent, MouseEventInit as NativeMouseEventInit,
+    MenuSourceType, MouseEvent, MouseEventInit as NativeMouseEventInit,
     PointerEvent, SyntheticEventType, UIEvent, UIEventInit as NativeUIEventInit,
 };
 use javascript::javascript_runtime::{HostObjectId, HostObjectRef, HostValue};
@@ -824,7 +824,7 @@ impl<H: EventBindingHost + ?Sized> idl::MouseEventImpl for ScriptEventBinding<'_
             SyntheticEventType::kRealOrIndistinguishable,
             MenuSourceType::kNone,
             None,
-            MouseCoordinateContext::default(),
+            self.host.MouseCoordinateContext(),
         ));
         Ok(self.Bind(event, &ui))
     }

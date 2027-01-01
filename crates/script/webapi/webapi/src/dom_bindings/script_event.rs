@@ -8,7 +8,7 @@
 use super::*;
 use interaction::events::{
     AbstractViewRef, DataTransferRef, EventClock, EventRef, EventTargetRef, EventTimeStampContext,
-    InputDeviceCapabilitiesRef,
+    InputDeviceCapabilitiesRef, MouseCoordinateContext,
 };
 use webapi_events::bindings::EventBindingHost;
 use webapi_events::script_event::ScriptEventHost;
@@ -16,6 +16,12 @@ use webapi_events::script_event::ScriptEventHost;
 impl ScriptEventHost for DOMJavaScriptBindings {
     fn EventClock(&self) -> Option<&dyn EventClock> {
         self.services.host.event_clock.as_deref()
+    }
+    fn MouseCoordinateContext(&self) -> MouseCoordinateContext {
+        self.native_store
+            .FrameForDocument(&self.document)
+            .map(|frame| frame.Query().MouseCoordinateContext(&self.document))
+            .unwrap_or_default()
     }
     fn ResolveEventTarget(&self, id: HostObjectId) -> Option<EventTargetRef> {
         self.ResolveDOMEventTarget(id)
