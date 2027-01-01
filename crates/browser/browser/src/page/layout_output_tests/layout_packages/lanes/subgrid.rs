@@ -202,3 +202,115 @@ fn grid_lanes_subgrid_nested_intrinsic_tracks_follow_content_changes() {
         assert_eq!(rect(&page, "d"), [50., 7., 69., 21.]);
     });
 }
+
+// Blink grid_lanes_layout_algorithm.cc:898-901,939-945. The initial
+// placement sizes a subgrid on the inherited tracks. A fragment receives
+// the area only, so the ordinary Grid algorithm lays out implicit tracks.
+#[test]
+fn grid_lanes_subgrid_switches_between_placement_and_fragment_layout() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let grid = PackageProbe::observe(GridLayoutEngine);
+        let lanes = PackageProbe::observe(GridLanesLayoutEngine);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                grid: Some(grid.clone()),
+                grid_lanes: Some(lanes.clone()),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}
+            #wrap{width:264px;column-gap:12px;column-fill:auto;height:60px}
+            #lanes{grid-template-columns:36px 40px;gap:4px}</style>
+            <section id="wrap"><div id="lanes">
+            <div id="a" style="display:grid;grid-template-columns:subgrid;grid-column:span 2">
+            <div id="b" style="height:91px"></div><div id="c" style="height:80px"></div>
+            </div></div></section>"#,
+        )
+        .unwrap();
+        enable_grid_lanes(&mut page, |_| {});
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(pieces(&page, "b"), [[0., 0., 36., 91.]]);
+        assert_eq!(pieces(&page, "c"), [[40., 0., 40., 80.]]);
+        let grid_layouts = grid.layouts.load(Ordering::Relaxed);
+        let lanes_layouts = lanes.layouts.load(Ordering::Relaxed);
+        restyle(&mut page, "wrap", "columns:3");
+        assert!(grid.layouts.load(Ordering::Relaxed) > grid_layouts);
+        assert!(lanes.layouts.load(Ordering::Relaxed) > lanes_layouts);
+        foundation::CollectLayoutHeapForTesting();
+        assert_eq!(
+            pieces(&page, "lanes"),
+            [[0., 0., 80., 60.], [92., 0., 80., 31.], [184., 0., 80., 0.]]
+        );
+        assert_eq!(
+            pieces(&page, "b"),
+            [[0., 0., 80., 60.], [92., 0., 80., 31.]]
+        );
+        assert_eq!(
+            pieces(&page, "c"),
+            [[92., 31., 80., 29.], [184., 0., 80., 51.]]
+        );
+        restyle(&mut page, "lanes", "grid-template-columns:48px 28px");
+        assert_eq!(
+            pieces(&page, "c"),
+            [[92., 31., 80., 29.], [184., 0., 80., 51.]]
+        );
+        restyle(&mut page, "wrap", "");
+        assert_eq!(pieces(&page, "b"), [[0., 0., 48., 91.]]);
+        assert_eq!(pieces(&page, "c"), [[52., 0., 28., 80.]]);
+        drop(page);
+        assert_eq!(Arc::strong_count(&grid), 1);
+        assert_eq!(Arc::strong_count(&lanes), 1);
+    });
+}
+
+#[test]
+fn grid_lanes_subgrid_measures_intrinsic_tracks_before_the_first_fragment() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let grid = PackageProbe::observe(GridLayoutEngine);
+        let page = multicol_lanes_with_grid(
+            &context,
+            "grid-template-columns:max-content max-content",
+            r#"<div id="a" style="display:grid;grid-template-columns:subgrid;grid-column:span 2">
+            <div id="b" style="height:97px;width:36px"></div>
+            <div id="c" style="height:70px;width:40px"></div></div>"#,
+            Some(grid.clone()),
+        );
+        assert!(grid.reads.load(Ordering::Relaxed) > 0);
+        assert_eq!(
+            pieces(&page, "a"),
+            [
+                [0., 0., 84., 60.],
+                [92., 0., 84., 60.],
+                [184., 0., 84., 47.]
+            ]
+        );
+        assert_eq!(
+            pieces(&page, "c"),
+            [[92., 37., 40., 23.], [184., 0., 40., 47.]]
+        );
+    });
+}
+
+#[test]
+fn grid_lanes_subgrid_resumes_in_the_assigned_row_area() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let page = multicol_lanes_with_grid(
+            &context,
+            "grid-template-rows:82px 34px",
+            r#"<div id="a" style="display:grid;grid-template-rows:subgrid;grid-row:span 2">
+            <div id="b" style="width:23px"></div><div id="c" style="width:32px"></div></div>"#,
+            Some(Arc::new(GridLayoutEngine)),
+        );
+        assert_eq!(
+            pieces(&page, "a"),
+            [[0., 0., 32., 60.], [92., 0., 32., 60.]]
+        );
+        assert_eq!(pieces(&page, "b"), [[0., 0., 23., 60.]]);
+        assert_eq!(pieces(&page, "c"), [[92., 0., 32., 60.]]);
+    });
+}

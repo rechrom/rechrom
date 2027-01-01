@@ -1259,6 +1259,14 @@ its lanes together. Items in the same row can fragment in parallel.
 The parent multi-column or paged algorithm still controls the next
 fragmentainer.
 
+The [child constraint space](grid_lanes_layout/src/space.rs) preserves
+the resolved grid area across passes. The first pass can use inherited
+tracks to place and measure an ordinary Grid child. When laying out the
+individual fragments, Blink currently supplies the area and the offset
+in that fragmentainer, leaving the child Grid to resolve its own tracks.
+This applies to the first fragment as well as continuations. Returning to
+an unfragmented container restores track inheritance.
+
 The experimental display value still requires a computed style supplied by the host. The
 [browser tests](../browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
 exercise the selection and the default exposure guard. See the

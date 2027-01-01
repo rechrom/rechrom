@@ -12,6 +12,7 @@ mod openings;
 mod placement;
 mod positioned;
 mod sizing;
+mod space;
 
 use algorithm::GridLanesLayoutAlgorithm;
 use foundation::{MakeGarbageCollected, UnsupportedLayout};

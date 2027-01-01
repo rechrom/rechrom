@@ -1,10 +1,7 @@
 //! Stacking-axis alignment after normal and dense placement.
 //! Blink core/layout/grid_lanes/grid_lanes_node.cc:168-220,
 //! grid_lanes_layout_algorithm.cc:448-506,730-825,1014-1209.
-use crate::{
-    algorithm::{Base, BuildSpace},
-    placement::RunningPositions,
-};
+use crate::{algorithm::Base, placement::RunningPositions, space::ChildSpace};
 use foundation::LayoutUnit;
 use grid_tracks::{
     items::{AlignmentOffset, AxisEdge, GridItems},
@@ -163,14 +160,12 @@ pub(super) fn Apply(
             } else {
                 size.inline_size += free;
             }
-            let space = BuildSpace(
+            let space = ChildSpace::Tracks(tracks).Build(
                 base,
                 item,
                 size,
                 LayoutResultCacheSlot::kLayout,
                 size,
-                Some(tracks),
-                None,
             );
             let result = unsafe {
                 &*item

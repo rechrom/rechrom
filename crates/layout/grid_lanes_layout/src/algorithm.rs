@@ -15,11 +15,9 @@ use grid_tracks::{
     baselines::ComputeBaselineOffset,
     contributions::HasBlockSizeDependentGridItem,
     items::{
-        AlignmentOffset, GridItemData, GridItemDataCalculateAvailableSizeProvider,
-        GridItemDataComputeSetIndicesProvider, GridItemDataNewProvider, GridItems,
-        GridItemsSortByOrderPropertyProvider,
+        AlignmentOffset, GridItemDataNewProvider, GridItems, GridItemsSortByOrderPropertyProvider,
     },
-    lanes::{GridLanesSubgrid, LaneTracks},
+    lanes::LaneTracks,
     track_sizing::{GridTrackSizingAlgorithm, SizingConstraint},
     tracks::{GridLayoutTrackCollection, GridTrackBaselines},
 };
@@ -29,18 +27,13 @@ use layout_base::{
     internal::{
         algorithm_entry::LayoutAlgorithmImplementation,
         block_node::BlockNode,
-        constraint_space::{ConstraintSpace, LayoutResultCacheSlot},
-        constraint_space_builder::ConstraintSpaceBuilder,
-        fragmentation_utils::{
-            InvolvedInBlockFragmentation, IsBreakInside,
-            SetupSpaceBuilderForFragmentationFromBuilder,
-        },
+        constraint_space::LayoutResultCacheSlot,
+        fragmentation_utils::{InvolvedInBlockFragmentation, IsBreakInside},
         layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams},
         layout_input_node::MinMaxSizesFloatInput,
         length_utils::{
             ClampIntrinsicBlockSize, ComputeBlockSizeForFragment, ComputeMarginsFor,
             ComputeMarginsForDirection, ComputeMinAndMaxContentContribution,
-            ComputeMinAndMaxContentContributionForSelf,
         },
         min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
     },
@@ -48,9 +41,7 @@ use layout_base::{
     logical_box_fragment::LogicalBoxFragment,
     physical_box_fragment::PhysicalBoxFragment,
 };
-use layout_geometry::geometry::{
-    box_strut::BoxStrut, logical_offset::LogicalOffset, logical_size::LogicalSize,
-};
+use layout_geometry::geometry::{box_strut::BoxStrut, logical_offset::LogicalOffset};
 use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
 use std::ptr::null;
 
@@ -91,8 +82,12 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
                     let item = items.At(index);
                     let (span, start) = positions.Resolve(*item.Span(kForRows));
                     item.resolved_position.SetSpan(&span, kForRows);
-                    let (space, _) =
-                        ChildSpace(base, item, &max.tracks, LayoutResultCacheSlot::kMeasure);
+                    let (space, _) = crate::space::ForPlacement(
+                        base,
+                        item,
+                        &max.tracks,
+                        LayoutResultCacheSlot::kMeasure,
+                    );
                     let contribution = ComputeMinAndMaxContentContribution(
                         base.Style(),
                         &item.node,
@@ -331,122 +326,6 @@ fn Positions(base: &Base, tracks: &GridLayoutTrackCollection, alignment: bool) -
     positions
 }
 
-// Lines 3136-3266. The resolved grid area constrains only the grid
-// axis. The stacking axis retains the container's percentage basis.
-fn ChildSpace(
-    base: &Base,
-    item: &mut GridItemData,
-    tracks: &LaneTracks,
-    slot: LayoutResultCacheSlot,
-) -> (ConstraintSpace, LayoutUnit) {
-    GridItemDataComputeSetIndicesProvider(item, tracks);
-    let size = GridItemDataCalculateAvailableSizeProvider(item, tracks, std::ptr::null_mut());
-    let mut available = *base.ChildAvailableSize();
-    if tracks.Direction() == kForColumns {
-        available.inline_size = size;
-    } else {
-        available.block_size = size;
-    }
-    // Lines 1321-1339,3217-3242. Keep the same max-content constraint
-    // used in track sizing if the child's inline axis is the indefinite
-    // stacking axis. Its percentage basis stays indefinite.
-    let mut fixed = LogicalSize::new(kIndefiniteSize, kIndefiniteSize);
-    let parallel = item.is_parallel_with_root_grid;
-    let inline = if parallel {
-        available.inline_size
-    } else {
-        available.block_size
-    };
-    if matches!(slot, LayoutResultCacheSlot::kLayout)
-        && parallel == (tracks.Direction() == kForRows)
-        && inline == kIndefiniteSize
-    {
-        let measure = BuildSpace(
-            base,
-            item,
-            fixed,
-            LayoutResultCacheSlot::kMeasure,
-            fixed,
-            Some(tracks),
-            None,
-        );
-        let sizes = ComputeMinAndMaxContentContributionForSelf(&item.node, &measure);
-        item.is_sizing_dependent_on_block_size |= sizes.depends_on_block_constraints;
-        if parallel {
-            fixed.inline_size = sizes.sizes.max_size;
-        } else {
-            fixed.block_size = sizes.sizes.max_size;
-        }
-    }
-    (
-        BuildSpace(base, item, available, slot, fixed, Some(tracks), None),
-        size,
-    )
-}
-
-// Lines 3136-3174, 3357-3377. A fallback fixes the child's inline
-// extent without changing its percentage basis in the containing block.
-pub(super) fn Space(
-    base: &Base,
-    item: &GridItemData,
-    containing: LogicalSize,
-    slot: LayoutResultCacheSlot,
-    fixed: LogicalSize,
-) -> ConstraintSpace {
-    BuildSpace(base, item, containing, slot, fixed, None, None)
-}
-
-pub(super) fn BuildSpace(
-    base: &Base,
-    item: &GridItemData,
-    containing: LogicalSize,
-    slot: LayoutResultCacheSlot,
-    fixed: LogicalSize,
-    tracks: Option<&LaneTracks>,
-    fragment_offset: Option<LayoutUnit>,
-) -> ConstraintSpace {
-    let mut builder = ConstraintSpaceBuilder::new_with_inline_size_adjustment(
-        base.GetConstraintSpace(),
-        item.node.Style().GetWritingDirection(),
-        true,
-        false,
-    );
-    builder.SetCacheSlot(slot);
-    builder.SetIsPaintedAtomically(true);
-    let mut available = containing;
-    if fixed.inline_size != kIndefiniteSize {
-        available.inline_size = fixed.inline_size;
-        builder.SetIsFixedInlineSize(true);
-    }
-    if fixed.block_size != kIndefiniteSize {
-        available.block_size = fixed.block_size;
-        builder.SetIsFixedBlockSize(true);
-    }
-    builder.SetAvailableSize(available);
-    builder.SetPercentageResolutionSize(containing);
-    builder.SetInlineAutoBehavior(item.column_auto_behavior);
-    builder.SetBlockAutoBehavior(item.row_auto_behavior);
-    // Lines 3175-3181. Placement and intrinsic sizing use unfragmented
-    // spaces even inside a multicol or a page.
-    if let Some(offset) = fragment_offset {
-        if base.GetConstraintSpace().HasBlockFragmentation() {
-            SetupSpaceBuilderForFragmentationFromBuilder(
-                &base.container_builder_,
-                &item.node,
-                offset,
-                &mut builder,
-            );
-        }
-    }
-    // Blink grid_lanes_layout_algorithm.cc:2836-2875. Supply the actual
-    // span after auto-placement, including on a resumed fragment.
-    if let Some(tracks) = tracks.filter(|_| item.IsSubgrid()) {
-        let data = MakeGarbageCollected(GridLanesSubgrid::new(tracks, item, base.Style()));
-        unsafe { builder.SetAlgorithmConstraint(data) };
-    }
-    builder.ToConstraintSpace()
-}
-
 struct Child {
     nested: bool,
     result: *const LayoutResult,
@@ -502,7 +381,8 @@ fn PlaceItems(
         }
         let (span, start) = positions.Resolve(*item.Span(axis));
         item.resolved_position.SetSpan(&span, axis);
-        let (space, size) = ChildSpace(base, item, tracks, LayoutResultCacheSlot::kLayout);
+        let (space, size) =
+            crate::space::ForPlacement(base, item, tracks, LayoutResultCacheSlot::kLayout);
         let result = item.node.Layout(&space, null(), null(), null());
         let parent = base.GetConstraintSpace();
         let margins = ComputeMarginsFor(&space, item.node.Style(), parent);

@@ -344,10 +344,19 @@ fn paint_dense_lanes(context: &crate::BrowserContext, source: &str) -> Vec<u32> 
 }
 
 fn multicol_lanes(context: &crate::BrowserContext, tracks: &str, children: &str) -> Page {
+    multicol_lanes_with_grid(context, tracks, children, None)
+}
+
+fn multicol_lanes_with_grid(
+    context: &crate::BrowserContext,
+    tracks: &str,
+    children: &str,
+    grid: Option<Arc<dyn IGridLayoutEngine>>,
+) -> Page {
     let mut page = host_page(
         context,
         layout::LayoutOptions {
-            grid: None,
+            grid,
             grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
             ..Default::default()
         },
@@ -356,7 +365,7 @@ fn multicol_lanes(context: &crate::BrowserContext, tracks: &str, children: &str)
         r#"<!doctype html><style>body{{margin:0}}section{{columns:3;column-gap:12px;
         column-fill:auto;height:60px;width:264px}}
         #lanes{{{tracks};gap:4px}}</style>
-        <section><div id="lanes">{children}</div></section>"#,
+        <section id="wrap"><div id="lanes">{children}</div></section>"#,
     ))
     .unwrap();
     enable_grid_lanes(&mut page, |_| {});

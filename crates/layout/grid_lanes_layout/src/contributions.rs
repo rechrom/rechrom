@@ -1,6 +1,6 @@
 //! Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:1778-1828,
 //! 1968-2307,2336-2431. Measure each group before sizing its candidate spans.
-use crate::algorithm::{Base, Space};
+use crate::{algorithm::Base, space::ChildSpace};
 use foundation::{kIndefiniteSize, LayoutUnit, To};
 use grid_tracks::{
     contributions::{
@@ -38,7 +38,7 @@ struct Measurement<'a> {
 impl Measurement<'_> {
     // Lines 3267-3300. The stacking axis retains the available extent.
     fn Space(&self, item: &GridItemData, fixed_inline: Option<LayoutUnit>) -> ConstraintSpace {
-        Space(
+        ChildSpace::Contribution.Build(
             self.base,
             item,
             self.containing,

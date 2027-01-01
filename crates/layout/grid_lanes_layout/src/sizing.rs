@@ -3,6 +3,7 @@
 use crate::{
     algorithm::Base,
     contributions::{ContributionSize, MeasureGroups},
+    space::ChildSpace,
     Unsupported,
 };
 use foundation::{
@@ -489,14 +490,12 @@ impl Groups {
                 owner.resolved_position.SetSpan(&span, axis);
             }
             GridItemDataComputeSetIndicesProvider(&mut owner, &tracks);
-            let space = crate::algorithm::BuildSpace(
+            let space = ChildSpace::Tracks(&tracks).Build(
                 base,
                 &owner,
                 containing,
                 LayoutResultCacheSlot::kMeasure,
                 LogicalSize::new(kIndefiniteSize, kIndefiniteSize),
-                Some(&tracks),
-                None,
             );
             grid.VisitSubgridItems(GridSubgridItemsRequest {
                 space: &space,

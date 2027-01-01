@@ -523,8 +523,8 @@ contributes at its resolved position and can inherit line names.
 
 Grid Lanes sends the inherited axis through the child constraint space.
 The selected Grid engine builds its own sizing tree, including nested
-Grid children. Once Grid Lanes knows the final placement, it supplies
-the actual span and retained track geometry for child layout. The
+Grid children. During whole-container placement, Grid Lanes supplies
+the resolved span and retained track geometry for child layout. The
 [Page tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/lanes/subgrid.rs)
 change track sizes at constant container width, move a nested grid,
 collect the layout heap, change the gutter and switch placement modes.
@@ -533,9 +533,8 @@ The opposite direction has a separate boundary. At the pin,
 `grid/grid_item.cc:189-209` checks `IsGrid()` when identifying subgrids.
 A Grid Lanes box with no inherited span uses implicit tracks even when
 its own track list says `subgrid`. The two reverse callbacks on
-`IGridLanesLayoutEngine` still report an unsupported operation. Nested
-subgrids across fragmentainers and baseline alignment with inherited
-tracks need further coverage.
+`IGridLanesLayoutEngine` still report an unsupported operation. Baseline
+alignment with inherited tracks needs further coverage.
 
 #### Continuing Grid Lanes across columns and pages
 
@@ -558,6 +557,19 @@ independently. When a row continues, later rows can still start if
 their track begins in this fragment. The row container's intrinsic
 height comes from remaining track geometry. An empty container does
 not acquire height from unoccupied row tracks.
+
+The [child constraint builder](../../../crates/layout/grid_lanes_layout/src/space.rs)
+keeps the resolved area common to placement and fragmentation. The
+pinned `grid_lanes_layout_algorithm.cc:898-901,939-945` and Chromium 156
+lines 951-954,993-999 both pass a null child layout subtree for every
+fragment. Grid Lanes still uses the subgrid contributions when sizing
+the whole container. Each individual fragment receives its offset and
+the child Grid resolves its tracks independently. For example, a
+36 px and a 40 px track with a 4 px gap yield an 80 px child area.
+The two children use separate tracks in unfragmented layout. In a
+multi-column container the child Grid stacks them in an implicit
+80 px track. Blink leaves carrying a child subtree across fragments
+as future work.
 
 The [Page tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
 exercise both axes, a spanning item, empty rows and changes to print
@@ -593,6 +605,7 @@ values supplied by the host.
 | Grid Lanes | 225 | 1,875 / 1,875 | 361 / 361 |
 | Grid Lanes in multi-column containers | 59 | 1,013 / 1,013 | 65 / 65 |
 | Grid Lanes with subgrids and controls | 73 | 533 / 535 | 110 / 111 |
+| Grid Lanes with subgrids and controls in multi-column containers | 37 | 779 / 779 | 51 / 51 |
 | Ordinary Grid | 32 | 408 / 408 | 65 / 65 |
 | Flex including reversed lines and reversed items | 8 | 84 / 84 | 8 / 8 |
 
@@ -601,6 +614,12 @@ individual fragments, including the multi-column wrapper. At
 `10a93a1f3` the first six attempted pages reached the unsupported
 fragmentation path. The screenshot comparison covers only the cases
 in the table.
+
+At `47033bbba`, the first 16 fragmented subgrid pages differed from
+Chromium. The ordinary Grid control matched. The expanded set of
+37 pages checks both axes, nested grids, changing the column height,
+and switching into and out of fragmentation without replacing the
+document. Each page compares both bounding and per-fragment rectangles.
 
 In one subgrid page the parent moved a named line from the second
 to the third grid line without changing track sizes. Chromium reported
@@ -619,7 +638,9 @@ With an 80 px page width and heights of 60, 80, 180 and 60 px in
 sequence, both engines produced 3, 2, 1 and 3 pages. All 26 filled
 rectangles in Chromium's PDFs agreed with the corresponding item
 fragments in the Rust Page after converting PDF points to CSS pixels.
-The check compares geometry only.
+Wrapping the same four children in a Grid with inherited columns gave
+5, 4, 2 and 5 pages. All 28 item rectangles in this second comparison
+matched. These print checks cover geometry only.
 
 At `a68cbd287` the parser rejected
 `row-rule: repeat(auto, 2px solid blue), 4px solid black`.

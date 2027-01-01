@@ -1,20 +1,19 @@
 //! Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:225-256,
 //! 310-377,423-436,832-1006 and grid_lanes_break_token_data.h:11-42.
 use crate::{
-    algorithm::{Base, BuildSpace},
+    algorithm::Base,
     positioned::{FinishPlacement, GridLanesLayoutData},
     sizing::SizedTracks,
 };
 use foundation::{
     kIndefiniteSize, DowncastFrom, LayoutUnit, MakeGarbageCollected, Member, To, Traceable, Visitor,
 };
-use grid_tracks::items::{GridItemDataCalculateAvailableSizeProvider, GridItems};
+use grid_tracks::items::GridItems;
 use layout_base::{
     block_break_token::BlockBreakToken,
     break_token_algorithm_data::{BreakTokenAlgorithmData, BreakTokenAlgorithmDataType},
     internal::{
         block_node::BlockNode,
-        constraint_space::LayoutResultCacheSlot,
         fragmentation_utils::{FinishFragmentation, IsBreakInside},
         length_utils::{ClampIntrinsicBlockSize, ComputeBlockSizeForFragment},
     },
@@ -22,12 +21,9 @@ use layout_base::{
     logical_box_fragment::LogicalBoxFragment,
     physical_box_fragment::PhysicalBoxFragment,
 };
-use layout_geometry::geometry::{logical_offset::LogicalOffset, logical_size::LogicalSize};
+use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
-use std::{
-    ops::Range,
-    ptr::{null, null_mut},
-};
+use std::{ops::Range, ptr::null};
 
 // One immutable placement for the entire fragmented container. The token
 // keeps no measured results or pointers into a previous fragment builder.
@@ -280,22 +276,7 @@ fn LayoutFragment(
         } else {
             offset.block_offset -= adjustment;
         }
-        let mut available = *base.ChildAvailableSize();
-        let extent = GridItemDataCalculateAvailableSizeProvider(item, &data.tracks, null_mut());
-        if columns {
-            available.inline_size = extent;
-        } else {
-            available.block_size = extent;
-        }
-        let space = BuildSpace(
-            base,
-            item,
-            available,
-            LayoutResultCacheSlot::kLayout,
-            LogicalSize::new(kIndefiniteSize, kIndefiniteSize),
-            Some(&data.tracks),
-            Some(offset.block_offset),
-        );
+        let space = crate::space::ForFragment(base, item, &data.tracks, offset.block_offset);
         let result = unsafe { &*item.node.Layout(&space, token, null(), null()) };
         debug_assert_eq!(result.Status(), EStatus::kSuccess);
         let physical = unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment()) };

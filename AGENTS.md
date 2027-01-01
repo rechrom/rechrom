@@ -1013,7 +1013,10 @@ internal.
   its resolved span and the retained tracks through the constraint space.
   Ask the selected Grid engine for intrinsic contributions of descendants.
   Keep their two-dimensional placement in Grid. Only the direct child
-  advances the Grid Lanes cursor.
+  advances the Grid Lanes cursor. Follow Blink's separate constraint
+  paths for whole-container placement and individual fragments. Both
+  use the resolved area. A child fragment gets its current offset and
+  lays out without an inherited Grid subtree.
   Grid and Grid Lanes share track baseline calculations in `grid_tracks`.
   When a Grid Lanes item requests baseline alignment, place every in-flow
   item on the final tracks to collect baselines. Retain the assigned spans
