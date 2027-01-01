@@ -229,20 +229,21 @@ impl ResidentInlineItem<'_> {
         inline_root_offset: PhysicalOffset,
         phase: HitTestPhase,
     ) -> bool {
-        let fragment = self
-            .item
-            .BoxFragment()
-            .expect("inline item has a box fragment");
-        let fragment =
-            ResidentFragment::new(self.root.ForPhysicalFragment(fragment), self.services);
         let container = ResidentFragment::new(
             self.root.ForPhysicalFragment(self.item.Container()),
             self.services,
         );
+        // Keep the inline item's paint data when entering its physical box,
+        // just as the ordinary BoxFragmentPainter traversal does.
+        let item_index = self.item.ItemIndex();
+        let fragment = container
+            .At(item_index)
+            .BoxFragment()
+            .expect("inline item has a box fragment");
         fragment.HitTest(
             super::traversal::FragmentEntry::Inline {
                 container: &container,
-                item_index: self.item.ItemIndex(),
+                item_index,
                 inline_root_offset,
             },
             result,
