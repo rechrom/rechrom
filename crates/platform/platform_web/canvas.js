@@ -189,7 +189,7 @@ function decodeAudioFile(port) {
 }
 
 export async function createBrowser({ canvas, url = 'about:home', transport = localFetch, textInput = createTextInput, fonts = true,
-  initialHeapMiB = 672, mainThreadPolicy, userAgent, webSocketTransport,
+  initialHeapMiB = 672, discardableMemoryMiB, mainThreadPolicy, userAgent, webSocketTransport,
   wasm = new URL('./rechrom.wasm', import.meta.url), onFirstFrame, onTitle, onBrowserMessage, onMemoryUsage, onError = console.error }) {
   if (!crossOriginIsolated) throw new Error('Rechrom needs cross-origin isolation (COOP and COEP)');
   if (onBrowserMessage !== undefined && typeof onBrowserMessage !== 'function')
@@ -216,6 +216,9 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   const initial = 1024, maximum = 16384;
   if (!Number.isInteger(initialHeapMiB) || initialHeapMiB < 0 || initialHeapMiB * 16 > maximum - initial)
     throw new RangeError('initialHeapMiB must fit in the shared WebAssembly memory');
+  if (discardableMemoryMiB !== undefined &&
+      (!Number.isInteger(discardableMemoryMiB) || discardableMemoryMiB < 0 || discardableMemoryMiB * 16 > maximum))
+    throw new RangeError('discardableMemoryMiB must fit in the shared WebAssembly memory');
   let memory = new WebAssembly.Memory({ initial, maximum, shared: true });
   const counters = new Int32Array(new SharedArrayBuffer(12));
   counters[0] = 2; // WASI thread ids start after the main thread.
@@ -670,8 +673,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   const pointers = [pointerTypes('any-'), hover('any-'), pointerTypes(''), hover(''), navigator.maxTouchPoints];
   const settings = [url, location.origin, navigator.language, zone, navigator.platform,
     canFormat ? '1' : '0', (transport === localFetch ? 'fetch' : 'http') + (webSocketTransport ? '+ws' : '')];
-  if (mainThreadPolicy !== undefined || userAgent !== undefined) settings.push(mainThreadPolicy ?? '');
-  if (userAgent !== undefined) settings.push(userAgent);
+  settings.push(mainThreadPolicy ?? '', userAgent ?? '', discardableMemoryMiB ?? 'auto');
   ui = startWorker({ pointers, maximum, initialHeapBytes: initialHeapMiB * 1048576,
     size: [width, height, devicePixelRatio], settings });
   if (signal.aborted) return ready.promise;

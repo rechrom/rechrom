@@ -19,6 +19,7 @@ pub(crate) struct ActivationServices {
     shared_images: Rc<dyn ISharedImageEngine>,
     buffers: Rc<dyn IRasterBufferProviderEngine>,
     raster: Arc<dyn crate::CompositorRasterProvider>,
+    discardable_memory: Option<memory_allocator::DiscardableMemoryAllocator>,
     images: OnceCell<Arc<dyn PoolSharedImageInterface>>,
     failure: Arc<EngineRasterFailure>,
     values: Arc<dyn CpuPaintValueServices>,
@@ -30,6 +31,7 @@ impl ActivationServices {
         shared_images: Rc<dyn ISharedImageEngine>,
         buffers: Rc<dyn IRasterBufferProviderEngine>,
         raster: Arc<dyn crate::CompositorRasterProvider>,
+        discardable_memory: Option<memory_allocator::DiscardableMemoryAllocator>,
         failure: Arc<EngineRasterFailure>,
         values: Arc<dyn CpuPaintValueServices>,
     ) -> Self {
@@ -39,6 +41,7 @@ impl ActivationServices {
             shared_images,
             buffers,
             raster,
+            discardable_memory,
             images: OnceCell::new(),
             failure,
             values,
@@ -166,6 +169,7 @@ impl HostImplFServices for ActivationServices {
         self.image_decode.CreateCache(ImageDecodeCacheInit {
             caps,
             scaler: self.raster.ImageScaler(),
+            discardable_memory: self.discardable_memory.clone(),
             budget_bytes,
             failure: Arc::clone(&self.failure),
             values: Arc::clone(&self.values),

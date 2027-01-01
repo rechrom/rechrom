@@ -10,6 +10,7 @@ chromeos = ["compositor_values/chromeos", "compositor_trees/chromeos"]
 
 [dependencies]
 image_resource = { path = "../../base/image_resource" }
+memory_allocator = { path = "../../base/memory_allocator" }
 browser_tracing = { path = "../../base/tracing" }
 gfx = { path = "../../base/gfx" }
 layerize_commit = { path = "../../layerize/shared/layerize_commit" }

@@ -66,11 +66,14 @@ impl SynchronousPresenter {
         executor: Arc<PageCompositorExecutor>,
         raster_executor: Arc<PageCompositorExecutor>,
         raster_engine: &Arc<dyn IRasterEngine>,
+        discardable_memory: Option<crate::DiscardableMemoryAllocator>,
         presentation: crate::SynchronousEngines,
     ) -> io::Result<Self> {
         let crate::SynchronousEngines { mut compositor, display: engines } = presentation;
         compositor.Initialize(
-            compositor_input::CompositorServicesFor(executor.clone(), raster_executor, raster_engine),
+            compositor_input::CompositorServicesFor(
+                executor.clone(), raster_executor, raster_engine, discardable_memory,
+            ),
             init,
             to_main.clone(),
         )

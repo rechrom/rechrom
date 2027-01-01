@@ -38,6 +38,8 @@ impl MemoryReport {
 /// presentation surfaces are local to each embedding.
 pub struct BrowserContext {
     pub memory_allocator: crate::MemoryAllocator,
+    /// One reclaimable pool for all Pages and frame sinks in this context.
+    pub discardable_memory: Option<crate::DiscardableMemoryAllocator>,
     /// Shared across this profile's Pages. None uses the standalone cache.
     pub code_cache: Option<Arc<crate::page::GeneratedCodeCache>>,
     /// Runtime factory for document agents and their dedicated workers.
@@ -78,6 +80,7 @@ impl BrowserContext {
     ) -> Self {
         Self {
             memory_allocator: Default::default(),
+            discardable_memory: None,
             code_cache: None,
             script,
             features: Default::default(),
@@ -141,6 +144,7 @@ impl BrowserContext {
             size.height.ceil() as u32,
             &self.options,
             self.intl.as_deref(),
+            self.discardable_memory.clone(),
         );
         host.memory_allocator = allocator;
         host.code_cache = self.code_cache.clone();

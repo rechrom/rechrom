@@ -1,7 +1,7 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 #![feature(allocator_api)]
 
-pub use memory_allocator::{CapturedHeap, HeapUsage, MemoryAllocator, MemoryStats};
+pub use memory_allocator::{CapturedHeap, DiscardableMemoryAllocator, HeapUsage, MemoryAllocator, MemoryStats};
 pub use style::mutation::InitializeUserAgentStyleSheets;
 
 use font_engine::description::FontFaceCatalog;
@@ -534,6 +534,7 @@ pub fn UpdateWebNativeThemeScrollbarPartSizes(environment: &mut FrameEnvironment
 pub struct PageHostEnvironment {
     /// This Page's allocator. Modules create named children when assembled.
     pub memory_allocator: MemoryAllocator,
+    pub discardable_memory: Option<DiscardableMemoryAllocator>,
     /// Shared across this profile's Pages. None uses the standalone cache.
     pub code_cache: Option<std::sync::Arc<crate::page::GeneratedCodeCache>>,
     pub web_api: WebApiFeatures,
@@ -617,7 +618,7 @@ pub fn CreatePageHostEnvironmentWithOptions(
 ) -> PageHostEnvironment {
     // Standalone Page constructors preserve the standard Web Crypto and media backends.
     // BrowserContext supplies the embedding's selection independently.
-    let mut host = page_environment(width, height, options, None);
+    let mut host = page_environment(width, height, options, None, None);
     host.web_api.register(foundation::WEB_MODULES.api);
     host.web_api.crypto = Some(std::sync::Arc::new(DefaultCryptoProvider));
     host.web_api.images = Some(std::sync::Arc::new(DefaultImageProvider));
@@ -630,9 +631,11 @@ fn page_environment(
     height: u32,
     options: &platform::ContextOptions,
     intl: Option<&IntlProvider>,
+    discardable_memory: Option<DiscardableMemoryAllocator>,
 ) -> PageHostEnvironment {
     PageHostEnvironment {
         memory_allocator: Default::default(),
+        discardable_memory,
         code_cache: None,
         web_api: WebApiFeatures::new(),
         word_break: intl.map_or_else(

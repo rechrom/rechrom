@@ -244,6 +244,13 @@ threads. Only the host can group instances or install an optional global
 counter. Never select a backend or infer an owner from the current thread.
 Read system memory facts through `ContextOptions::memory`, outside allocation
 hooks. Never add process or linear memory to an instance's live bytes.
+The host can inject a pool through `Options::discardable_memory`. Without
+one, the last task or draw releases its decoded pixels. BrowserContext
+shares an injected discardable allocator across sinks through
+CompositorServices. The original named allocator accounts the storage.
+The pool may reclaim unlocked storage independently of the image cache's
+entry count and its working-set budget for referenced tasks. Hosts drive
+the pool deadline and supply explicit memory pressure when available.
 
 ### 1.2 Boundary interfaces
 

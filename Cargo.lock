@@ -919,6 +919,7 @@ dependencies = [
  "gfx",
  "image_resource",
  "layerize_commit",
+ "memory_allocator",
  "paint_input_types",
  "skia",
  "viz_common",

@@ -143,6 +143,7 @@ impl PageState {
         let loader::PageLoading { fetcher: resource_engine, frames } = rendering.loader.start(services)?;
         let crate::PageHostEnvironment {
             memory_allocator,
+            discardable_memory,
             code_cache,
             web_api,
             environment,
@@ -294,6 +295,7 @@ impl PageState {
             font_data_factory: font_services.create_from_data,
             font_settings: font_services.settings,
             font_render: font_services.render,
+            discardable_memory,
             media,
             paint_resources_dirty: Cell::new(false),
             animation_begin_frame_requested: Cell::new(false),

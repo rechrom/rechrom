@@ -632,6 +632,7 @@ pub(super) fn run(
     client: Client,
     engines: browser::PageAssembly,
     raster_allocator: browser::MemoryAllocator,
+    discardable_memory: Option<browser::DiscardableMemoryAllocator>,
     font_render: platform::font::FontRenderSettings,
     raster_executor: Arc<dyn Executor>,
     receiver: mpsc::Receiver<ImplCommand>,
@@ -684,7 +685,7 @@ pub(super) fn run(
         let _ = sink.send(message);
     };
     let (compositor, clock) = engines.presenter(
-        compositor_executor, raster_executor, font_render, raster_allocator, signal,
+        compositor_executor, raster_executor, font_render, raster_allocator, discardable_memory, signal,
     );
     let _ = client.main.send(Command::BindCompositorPresentationClock(clock));
     let mut presentation = Widget::new(client, compositor, clock, self_sender);

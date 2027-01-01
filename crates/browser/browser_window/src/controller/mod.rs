@@ -848,6 +848,12 @@ impl Controller {
         loop {
             let now = Instant::now();
             self.expire_validation_message(now);
+            // Wake even when all tabs are idle. The context owns a single
+            // deadline across windows. Only sample host facts when due.
+            let context = &self.pages.window.context;
+            let memory_deadline = context.discardable_memory.as_ref().and_then(|memory| {
+                memory.maintain_if_due(now, || (context.options.memory)().pressure)
+            });
             let paint_deadline = self.toolbar.as_ref()
                 .and_then(|root| root.paint_holding.map(|(_, deadline)| deadline));
             if paint_deadline.is_some_and(|deadline| now >= deadline) {
@@ -861,6 +867,7 @@ impl Controller {
                 .pending_wheel_end_deadline()
                 .into_iter()
                 .chain(paint_deadline)
+                .chain(memory_deadline)
                 .chain(
                     self.validation_overlay
                         .as_ref()

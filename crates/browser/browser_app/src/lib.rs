@@ -19,7 +19,7 @@ pub use browser::{
     CompositorFactories, PageFactories, image_decoder, image_encoder, intl, media, wasm_engine, webcrypto, CapturedHeap,
     CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider, DefaultCryptoProvider,
     DefaultImageProvider, DefaultMediaProvider, HeapUsage, HostTimeZone, ImageEncoder,
-    ImageProvider, IntlProvider, JavaScriptRuntime, MediaProvider, MemoryAllocator, MemoryReport,
+    DiscardableMemoryAllocator, ImageProvider, IntlProvider, JavaScriptRuntime, MediaProvider, MemoryAllocator, MemoryReport,
     MemoryStats, QuickJsProvider, RuntimeOptions, ScriptRuntimeProvider, Wasm, WasmEngine,
     WasmProvider, WasmiProvider, WebFeature, WebFeatures,
 };

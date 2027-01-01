@@ -81,6 +81,7 @@ fn create_context(
     }
     Ok(Arc::new(browser::BrowserContext {
         memory_allocator: app.memory_allocator.clone(),
+        discardable_memory: app.discardable_memory.clone(),
         code_cache: Some(Arc::new(browser::page::GeneratedCodeCache::new(
             profile.code_cache().map(ToOwned::to_owned),
             app.memory_allocator.child("CodeCache"),

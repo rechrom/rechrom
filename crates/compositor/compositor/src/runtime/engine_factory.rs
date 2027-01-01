@@ -327,6 +327,7 @@ fn CreateLayerTreeHostImpl(init: LayerTreeHostInit) -> PendingScheduler {
             shared_images,
             buffers,
             injected.raster_provider,
+            injected.discardable_memory,
             Arc::new(super::raster_resources::EngineRasterFailure::new(commands.clone())),
             impl_paint.PaintValues(),
         )),

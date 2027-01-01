@@ -13,6 +13,7 @@ use crate::cc::raster::tile_task::TileTaskRef;
 use crate::cc::tiles::tile_manager::RasterCompletion;
 use compositor_resource::resource_types::SharedImageFormat;
 use compositor_tile::tile_manager_services::ImageTracingInfo;
+use memory_allocator::{DiscardableMemory, DiscardableMemoryAllocator};
 use std::{
     collections::{BTreeMap, HashMap},
     io,
@@ -36,6 +37,7 @@ impl IImageDecodeCacheEngine for ImageDecodeCacheEngine {
             next_request: AtomicU64::new(1),
             decodes: Arc::new(Mutex::new(DecodedImages {
                 budget: init.budget_bytes,
+                memory: init.discardable_memory,
                 ..Default::default()
             })),
         })
@@ -225,22 +227,69 @@ impl DecodeKey {
     }
 }
 
-#[derive(Default)]
-struct DecodeSlot(Mutex<Option<Arc<image_resource::PixelBuffer>>>);
+enum DecodedPixels {
+    Transient(Arc<image_resource::PixelBuffer>),
+    Discardable(DiscardableMemory<image_resource::PixelBuffer>),
+}
+
+impl DecodedPixels {
+    fn data(&self) -> &Arc<image_resource::PixelBuffer> {
+        match self {
+            Self::Transient(pixels) => pixels,
+            Self::Discardable(block) => block.data(),
+        }
+    }
+}
+
+type CachedCandidate = (Size, Arc<image_resource::PixelBuffer>, DrawRef);
+
+struct DecodeSlot {
+    memory: Option<DiscardableMemoryAllocator>,
+    bytes: usize,
+    block: Mutex<Option<DecodedPixels>>,
+}
 
 impl DecodeSlot {
     fn pixels(
         &self,
-        decode: impl FnOnce() -> io::Result<Arc<image_resource::PixelBuffer>>,
+        find_candidate: impl FnOnce() -> Option<CachedCandidate>,
+        decode: impl FnOnce(Option<CachedCandidate>) -> io::Result<Arc<image_resource::PixelBuffer>>,
     ) -> io::Result<Arc<image_resource::PixelBuffer>> {
         // Only sibling tiles for this exact frame/scale wait for the codec.
-        let mut pixels = self.0.lock().unwrap();
-        if let Some(pixels) = &*pixels {
-            return Ok(pixels.clone());
+        let mut slot = self.block.lock().unwrap();
+        if let Some(block) = &*slot {
+            return Ok(block.data().clone());
         }
-        let frame = decode()?;
-        *pixels = Some(frame.clone());
+        // cc/tiles/software_image_decode_cache.cc:388-470. Pin a candidate
+        // before allocating the target, which can evict unlocked sources.
+        let candidate = find_candidate();
+        // cc/tiles/software_image_decode_cache_utils.cc:68-96. The producer
+        // owns the actual PixelBuffer allocation in both modes.
+        let block = match &self.memory {
+            Some(memory) => DecodedPixels::Discardable(memory.allocate_locked(self.bytes, || {
+                let frame = decode(candidate)?;
+                let bytes = frame.capacity();
+                Ok::<_, io::Error>((frame, bytes))
+            })?),
+            None => DecodedPixels::Transient(decode(candidate)?),
+        };
+        let frame = block.data().clone();
+        *slot = Some(block);
         Ok(frame)
+    }
+
+    // cc/tiles/software_image_decode_cache_utils.cc:496-517. Only the
+    // zero-to-one transition needs to re-lock. No codec can be running
+    // without a draw reference, so the idle slot mutex is uncontended.
+    fn relock(&self) -> bool {
+        let mut slot = self.block.lock().unwrap();
+        if let Some(DecodedPixels::Discardable(block)) = slot.as_mut() {
+            if block.lock() {
+                return true;
+            }
+        }
+        *slot = None;
+        false
     }
 }
 
@@ -263,7 +312,7 @@ struct DecodedImages {
     unlocked: BTreeMap<u64, DecodeKey>,
     clock: u64,
     budgeted_bytes: usize,
-    resident_bytes: usize,
+    memory: Option<DiscardableMemoryAllocator>,
     budget: usize,
 }
 
@@ -286,15 +335,16 @@ impl Drop for DrawRef {
     }
 }
 
-impl DecodedImages {
+impl DrawRef {
     // cc/tiles/software_image_decode_cache.cc:499-536. All scaled keys here
     // are mips. Probe larger levels in order, preserving the exact frame and
     // clipped source rect. Never wait on a codec while holding the cache lock.
     fn FindCachedCandidate(
-        &self,
+        cache: &Arc<Mutex<DecodedImages>>,
         key: DecodeKey,
-    ) -> Option<(Size, Arc<image_resource::PixelBuffer>)> {
+    ) -> Option<CachedCandidate> {
         use compositor_tile::mipmap_util::MipMapUtil;
+        let mut images = cache.lock().unwrap();
         let source = Size::new(key.source_width, key.source_height);
         let target = Size::new(key.target_width, key.target_height);
         for level in (0..MipMapUtil::GetLevelForSize(source, target)).rev() {
@@ -304,15 +354,32 @@ impl DecodedImages {
                 target_height: size.height(),
                 ..key
             };
-            if let Some(entry) = self.entries.get(&candidate) {
-                if let Ok(pixels) = entry.slot.0.try_lock() {
-                    if let Some(pixels) = pixels.as_ref() {
-                        return Some((size, pixels.clone()));
-                    }
-                }
+            let Some(entry) = images.entries.get(&candidate) else { continue };
+            if entry.refs == 0 && !entry.slot.relock() {
+                continue;
             }
+            let Ok(block) = entry.slot.block.try_lock() else { continue };
+            let Some(pixels) = block.as_ref().map(|block| block.data().clone()) else { continue };
+            drop(block);
+            // Keep the source locked through scaling, including a concurrent
+            // purge or ClearCache. The draw guard balances it on every exit.
+            let slot = images.RefLocked(candidate);
+            return Some((size, pixels, Self { cache: cache.clone(), key: candidate, slot }));
         }
         None
+    }
+}
+
+impl DecodedImages {
+    fn RefLocked(&mut self, key: DecodeKey) -> Arc<DecodeSlot> {
+        let entry = self.entries.get_mut(&key).expect("referenced image is cached");
+        if entry.refs == 0 {
+            self.unlocked.remove(&entry.last_use);
+        }
+        self.clock += 1;
+        entry.last_use = self.clock;
+        entry.refs += 1;
+        entry.slot.clone()
     }
 
     // SoftwareImageDecodeCache::GetTaskForImageAndRefInternal (cc:216-249)
@@ -329,27 +396,25 @@ impl DecodedImages {
         if budget && bytes > self.budget.saturating_sub(self.budgeted_bytes) {
             return None;
         }
-        let entry = self.entries.entry(key).or_insert_with(|| {
-            self.resident_bytes += bytes;
-            DecodeEntry {
-                _source: source(),
-                refs: 0,
-                budgeted: false,
-                last_use: 0,
-                slot: Arc::default(),
-            }
+        let entry = self.entries.entry(key).or_insert_with(|| DecodeEntry {
+            _source: source(),
+            refs: 0,
+            budgeted: false,
+            last_use: 0,
+            slot: Arc::new(DecodeSlot {
+                memory: self.memory.clone(),
+                bytes,
+                block: Mutex::new(None),
+            }),
         });
         if budget {
             entry.budgeted = true;
             self.budgeted_bytes += bytes;
         }
-        if entry.refs == 0 {
-            self.unlocked.remove(&entry.last_use);
+        if entry.refs == 0 && entry.last_use != 0 {
+            entry.slot.relock();
         }
-        self.clock += 1;
-        entry.last_use = self.clock;
-        entry.refs += 1;
-        let slot = entry.slot.clone();
+        let slot = self.RefLocked(key);
         self.ReduceCacheUsageUntilWithinLimit(MAX_CACHE_ENTRIES);
         Some(slot)
     }
@@ -367,25 +432,26 @@ impl DecodedImages {
             entry.budgeted = false;
         }
         // A cancelled task or failed decode may never have produced pixels.
-        // Do not displace reusable mips for an empty reservation.
-        if entry.slot.0.try_lock().is_ok_and(|pixels| pixels.is_none()) {
+        // A host without a pool retains pixels only while referenced.
+        let mut slot = entry.slot.block.lock().unwrap();
+        let Some(DecodedPixels::Discardable(block)) = slot.as_mut() else {
+            drop(slot);
             self.entries.remove(&key);
-            self.resident_bytes -= key.locked_bytes();
             return;
-        }
+        };
+        block.unlock();
+        drop(slot);
         self.unlocked.insert(entry.last_use, key);
         self.ReduceCacheUsageUntilWithinLimit(MAX_CACHE_ENTRIES);
     }
 
-    // cc:625-655 skips all referenced entries. Without discardable pages
-    // also purge unlocked pixels in LRU order against the sink's existing
-    // byte budget. Unbudgeted draws can exceed it only while in use.
+    // cc:625-655. Only the entry count applies here. The allocator can
+    // independently discard unlocked storage without removing the key.
     fn ReduceCacheUsageUntilWithinLimit(&mut self, limit: usize) {
-        while self.entries.len() > limit || self.resident_bytes > self.budget {
+        while self.entries.len() > limit {
             let Some((_, key)) = self.unlocked.pop_first() else { break };
             let entry = self.entries.remove(&key).expect("unlocked image is cached");
             debug_assert_eq!(entry.refs, 0);
-            self.resident_bytes -= key.locked_bytes();
         }
     }
 }
@@ -535,7 +601,13 @@ impl SoftwareImages {
         });
         // cc/tiles/software_image_decode_cache.cc:388-470. Prefer a live
         // candidate. Only a whole-image draw may decode directly to a mip.
-        let decode = || {
+        let find_candidate = || match plan {
+            SoftwareRasterPlan::Original => None,
+            SoftwareRasterPlan::SubrectAndScale { .. } => DrawRef::FindCachedCandidate(
+                &self.decodes, key.expect("scaled image has a cache key"),
+            ),
+        };
+        let decode = |candidate: Option<CachedCandidate>| {
             let SoftwareRasterPlan::SubrectAndScale {
                 source_rect,
                 target_size,
@@ -543,12 +615,7 @@ impl SoftwareImages {
             } = plan else {
                 return paint.GetSwSkImage(image.frame_index);
             };
-            let candidate = self
-                .decodes
-                .lock()
-                .unwrap()
-                .FindCachedCandidate(key.expect("scaled image has a cache key"));
-            if let Some((size, pixels)) = candidate {
+            if let Some((size, pixels, _source_draw)) = candidate {
                 let rect =
                     layerize_commit::geometry::Rect::FromXYWH(0, 0, size.width(), size.height());
                 return GenerateScaledImage(&*self.scaler, &pixels, size, rect, target_size);
@@ -565,8 +632,8 @@ impl SoftwareImages {
             GenerateScaledImage(&*self.scaler, &pixels, paint.size(), source_rect, target_size)
         };
         let pixels = match &draw {
-            Some(draw) => draw.slot.pixels(decode)?,
-            None => decode()?,
+            Some(draw) => draw.slot.pixels(find_candidate, decode)?,
+            None => decode(None)?,
         };
         let (size, scale_adjustment, src_rect_offset) = match plan {
             SoftwareRasterPlan::Original => {
@@ -604,9 +671,8 @@ mod tests {
         weak
     }
 
-    #[test]
-    fn last_unref_unlocks_pixels_until_eviction() {
-        let key = DecodeKey {
+    fn test_key() -> DecodeKey {
+        DecodeKey {
             stable_id: image_resource::PaintImageId::allocate(),
             frame_index: 0,
             source_allocation: 1,
@@ -619,8 +685,43 @@ mod tests {
             source_height: 2,
             target_width: 1,
             target_height: 1,
-        };
+        }
+    }
+
+    #[test]
+    fn without_pool_only_overlapping_references_share_pixels() {
         let mut cache = DecodedImages { budget: 4, ..Default::default() };
+        let key = test_key();
+        cache.Ref(key, DecodeUse::Task, source).unwrap();
+        let slot = cache.Ref(key, DecodeUse::Draw, source).unwrap();
+        let first = slot.pixels(|| None, |_| Ok(Arc::new(vec![0; 4].into()))).unwrap();
+        let weak = Arc::downgrade(&first);
+        drop(first);
+        drop(slot);
+        cache.Unref(key);
+        let slot = cache.Ref(key, DecodeUse::Draw, source).unwrap();
+        slot.pixels(|| None, |_| panic!("overlapping draw decoded twice")).unwrap();
+        drop(slot);
+        cache.Unref(key);
+        assert!(weak.upgrade().is_some());
+        cache.Unref(key);
+        assert!(weak.upgrade().is_none());
+        assert!(cache.entries.is_empty());
+        let slot = cache.Ref(key, DecodeUse::Draw, source).unwrap();
+        let fresh = slot.pixels(|| None, |_| Ok(Arc::new(vec![1; 4].into()))).unwrap();
+        assert_eq!(fresh.as_slice(), &[1; 4]);
+        cache.Unref(key);
+    }
+
+    #[test]
+    fn last_unref_unlocks_pixels_until_eviction() {
+        let key = test_key();
+        let memory = DiscardableMemoryAllocator::new(64);
+        let mut cache = DecodedImages {
+            budget: 4,
+            memory: Some(memory.clone()),
+            ..Default::default()
+        };
         assert!(cache.Ref(key, DecodeUse::Task, source).is_some());
         assert!(cache.Ref(key, DecodeUse::Task, source).is_some());
         assert_eq!(cache.budgeted_bytes, 4);
@@ -631,7 +732,7 @@ mod tests {
         assert!(cache.Ref(other, DecodeUse::Task, source).is_none());
         let draw = cache.entries[&key]
             .slot
-            .pixels(|| {
+            .pixels(|| None, |_| {
                 Ok(Arc::new(image_resource::PixelBuffer::from(vec![
                     1, 2, 3, 255,
                 ])))
@@ -641,7 +742,7 @@ mod tests {
         cache.Unref(key);
         let second = cache.entries[&key]
             .slot
-            .pixels(|| panic!("duplicate decode"))
+            .pixels(|| None, |_| panic!("duplicate decode"))
             .unwrap();
         assert!(Arc::ptr_eq(&draw, &second));
         drop(second);
@@ -649,19 +750,35 @@ mod tests {
         assert_eq!(cache.budgeted_bytes, 0);
         drop(draw);
         let slot = cache.Ref(key, DecodeUse::Draw, source).unwrap();
-        let draw = slot.pixels(|| panic!("decoded the same frame again")).unwrap();
+        let draw = slot.pixels(|| None, |_| panic!("decoded the same frame again")).unwrap();
         assert!(Arc::ptr_eq(&draw, &weak.upgrade().unwrap()));
         drop(slot);
         cache.ReduceCacheUsageUntilWithinLimit(0);
         assert!(cache.entries.contains_key(&key));
         cache.Unref(key);
         assert!(cache.Ref(other, DecodeUse::Task, source).is_some());
-        assert!(!cache.entries.contains_key(&key));
+        // A second reservation exhausts the working set without displacing
+        // an unlocked decode. A draw may still lock and reuse it.
+        drop(draw);
+        let slot = cache.Ref(key, DecodeUse::Draw, source).unwrap();
+        let draw = slot.pixels(|| None, |_| panic!("reservation discarded idle image")).unwrap();
+        memory.purge_unlocked_memory();
         assert_eq!(draw.as_slice(), &[1, 2, 3, 255]);
         drop(draw);
+        assert!(weak.upgrade().is_some());
+        drop(slot);
+        cache.Unref(key);
+        memory.purge_unlocked_memory();
         assert!(weak.upgrade().is_none());
+        assert!(cache.entries.contains_key(&key));
         cache.Unref(other);
-        assert_eq!(cache.resident_bytes, 0);
+        let slot = cache.Ref(key, DecodeUse::Draw, source).unwrap();
+        let fresh = slot.pixels(|| None, |_| Ok(Arc::new(vec![4, 5, 6, 255].into()))).unwrap();
+        assert_eq!(fresh.as_slice(), &[4, 5, 6, 255]);
+        cache.Unref(key);
+        drop(slot);
+        cache.ReduceCacheUsageUntilWithinLimit(0);
+        assert_eq!(memory.bytes_allocated(), 0);
     }
 
     #[test]
@@ -680,35 +797,48 @@ mod tests {
             target_width: 2,
             target_height: 2,
         };
-        let mut cache = DecodedImages { budget: 512, ..Default::default() };
+        let memory = DiscardableMemoryAllocator::new(512);
+        let mut cache = DecodedImages {
+            budget: 512,
+            memory: Some(memory.clone()),
+            ..Default::default()
+        };
         for side in [8, 4] {
             let larger = DecodeKey { target_width: side, target_height: side, ..key };
             assert!(cache.Ref(larger, DecodeUse::Task, source).is_some());
-            cache.entries[&larger].slot.pixels(|| {
+            cache.entries[&larger].slot.pixels(|| None, |_| {
                 Ok(Arc::new(vec![0; larger.locked_bytes()].into()))
             }).unwrap();
         }
-        assert_eq!(cache.FindCachedCandidate(key).unwrap().0, Size::new(4, 4));
+        let cache = Arc::new(Mutex::new(cache));
+        let candidate = |key| DrawRef::FindCachedCandidate(&cache, key);
+        assert_eq!(candidate(key).unwrap().0, Size::new(4, 4));
         for other in [
             DecodeKey { frame_index: 1, ..key },
             DecodeKey { source_x: 1, ..key },
             DecodeKey { source_allocation: 2, ..key },
         ] {
-            assert!(cache.FindCachedCandidate(other).is_none());
+            assert!(candidate(other).is_none());
         }
         for side in [4, 8] {
-            cache.Unref(DecodeKey { target_width: side, target_height: side, ..key });
+            cache.lock().unwrap().Unref(DecodeKey { target_width: side, target_height: side, ..key });
         }
-        assert_eq!(cache.FindCachedCandidate(key).unwrap().0, Size::new(4, 4));
-        // Reuse the older entry. A count-based trim should now retain it.
+        assert_eq!(candidate(key).unwrap().0, Size::new(4, 4));
         let full = DecodeKey { target_width: 8, target_height: 8, ..key };
-        assert!(cache.Ref(full, DecodeUse::Draw, source).is_some());
-        cache.Unref(full);
-        cache.ReduceCacheUsageUntilWithinLimit(1);
-        assert_eq!(cache.FindCachedCandidate(key).unwrap().0, Size::new(8, 8));
-        cache.ReduceCacheUsageUntilWithinLimit(0);
-        assert!(cache.FindCachedCandidate(key).is_none());
-        assert_eq!(cache.resident_bytes, 0);
+        {
+            let mut cache = cache.lock().unwrap();
+            assert!(cache.Ref(full, DecodeUse::Draw, source).is_some());
+            cache.Unref(full);
+            cache.ReduceCacheUsageUntilWithinLimit(1);
+        }
+        let source = candidate(key).unwrap();
+        assert_eq!(source.0, Size::new(8, 8));
+        memory.purge_unlocked_memory();
+        assert_eq!(memory.bytes_allocated(), full.locked_bytes());
+        drop(source);
+        memory.purge_unlocked_memory();
+        assert!(candidate(key).is_none());
+        assert_eq!(memory.bytes_allocated(), 0);
     }
 
     #[test]

@@ -1238,6 +1238,19 @@ roughly 635 MiB startup heap on a long repository page at 2× scale. Set
 `initialHeapMiB: 0` in `createBrowser` to grow entirely on demand. The shared
 memory limit remains 1 GiB.
 
+### Discardable image memory
+
+The Web host injects one discardable memory pool per browser through
+`Options::discardable_memory`. By default it uses the Chromium service
+limit (512 MiB when physical memory is unknown). Pass a positive integer
+`discardableMemoryMiB` to `createBrowser` to set a smaller or larger limit
+within the shared memory size. This limit reserves no heap up front. Active
+draws can exceed it. Released pixels make heap space reusable inside WASM.
+
+Pass `discardableMemoryMiB: 0` to omit the pool. This matches the default
+Rust `Options`. Concurrent users of a decode still share it. Its last task
+or draw frees the cached pixels and the next request decodes again.
+
 ### Heap statistics
 
 Call `memoryStats()` on the host handle returned by `createBrowser`. Each

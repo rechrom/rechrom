@@ -968,6 +968,7 @@ struct PageState {
     font_data_factory: Option<Arc<font_engine::embedder::FontDataFactory>>,
     font_settings: font_engine::system::SystemFontSettings,
     font_render: raster::FontRenderSettings,
+    discardable_memory: Option<crate::DiscardableMemoryAllocator>,
     media: platform::MediaServices,
     /// The Page's ChromeClient (chrome_client.h, `Page::GetChromeClient`).
     view_client: Rc<RefCell<dyn WebViewClient>>,

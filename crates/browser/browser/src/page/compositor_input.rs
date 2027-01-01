@@ -245,6 +245,7 @@ pub fn CompositorServices(
     compositor: Arc<dyn executor::Executor>,
     raster: Arc<dyn executor::Executor>,
     engine: Arc<dyn IRasterEngine>,
+    discardable_memory: Option<crate::DiscardableMemoryAllocator>,
 ) -> (compositor::CompositorServices, PageCompositorClockMapping) {
     let executor = Arc::new(PageCompositorExecutor::new(compositor));
     let clock = executor.clock;
@@ -253,6 +254,7 @@ pub fn CompositorServices(
             executor,
             Arc::new(PageCompositorExecutor::new(raster)),
             &engine,
+            discardable_memory,
         ),
         clock,
     )
@@ -264,12 +266,14 @@ pub(super) fn CompositorServicesFor(
     executor: Arc<PageCompositorExecutor>,
     raster_executor: Arc<PageCompositorExecutor>,
     raster_engine: &Arc<dyn IRasterEngine>,
+    discardable_memory: Option<crate::DiscardableMemoryAllocator>,
 ) -> compositor::CompositorServices {
     let raster_provider = raster_engine.clone();
     let ui_raster = raster_provider.clone();
     compositor::CompositorServices {
         compositor: executor,
         raster: raster_executor,
+        discardable_memory,
         raster_provider,
         ui_raster,
     }

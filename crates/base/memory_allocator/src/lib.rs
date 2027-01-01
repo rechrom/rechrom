@@ -5,6 +5,8 @@
 //! Only a snapshot visits children and adds up their live bytes.
 #![feature(allocator_api)]
 
+mod discardable;
+pub use discardable::{DiscardableMemory, DiscardableMemoryAllocator, MemoryPressure};
 mod global;
 pub use global::{GlobalHeap, GlobalUsage};
 use serde::Serialize;

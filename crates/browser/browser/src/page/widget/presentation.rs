@@ -93,6 +93,7 @@ impl WidgetPresentation {
             widget.compositor_executor.clone(),
             widget.compositor_raster_executor.clone(),
             &raster,
+            page.discardable_memory.clone(),
             self.engines
                 .borrow_mut()
                 .take()
@@ -123,6 +124,12 @@ impl WidgetPresentation {
                 io::Error::other("wheel input requires a committed resident compositor")
             }
         })?;
+        // A standalone synchronous embedder drives time by pumping the Page.
+        if let Some(page) = widget.Page() {
+            if let Some(memory) = &page.discardable_memory {
+                memory.maintain_if_due(std::time::Instant::now(), || None);
+            }
+        }
         let mut client = WidgetClient::new(widget);
         let result = f(presenter, widget.Layers()?, &mut client);
         let finished = client.Finish();
