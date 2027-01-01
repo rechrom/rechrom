@@ -97,6 +97,9 @@ impl IResourceFetchEngine for ObservedFetch {
     ) -> ResourceLoader {
         self.inner.ReloadImageWithLoadEventPolicy(request, policy)
     }
+    fn RemoveURLFromMemoryCache(&self, url: &str) {
+        self.inner.RemoveURLFromMemoryCache(url)
+    }
     fn RemoveImageFromMemoryCache(&self, resource: &ResourceLoader) {
         self.inner.RemoveImageFromMemoryCache(resource)
     }

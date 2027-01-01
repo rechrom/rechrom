@@ -2,21 +2,21 @@
 //! to know how a view is encoded for the browser Page.
 use super::{
     navigation::{ButtonContent, ButtonView},
-    tab_strip::{TabIcon, TabStrip, TabView},
-    BrowserView,
+    tabs::{TabIcon, TabStrip, TabView},
+    BrowserUI,
 };
 use crate::layout::{AddressLayout, NavigationButton, TabStripLayout};
-use crate::controller::browser_ui::{escape, omnibox};
-use crate::controller::{page::Patch, tab::Tab};
+use crate::{escape, omnibox};
+use crate::{Patch, Tab};
 use std::fmt::Write;
 
-impl BrowserView {
-    pub fn address<P>(tab: &Tab<P>) -> Patch {
-        let state = tab.omnibox.presentation(tab.document(), &tab.status().location);
+impl BrowserUI {
+    pub fn address(tab: &Tab<'_>) -> Patch {
+        let state = tab.omnibox.presentation(tab.document, &tab.status.location);
         Patch::Omnibox(omnibox::Update::Show(state))
     }
 
-    pub fn address_focus<P>(&self, tab: &Tab<P>) -> Patch {
+    pub fn address_focus(&self, tab: &Tab<'_>) -> Patch {
         // LocationBarViewController::switchToEditing (location_bar_view_controller.mm:
         // 269-272) keeps both views mounted. The label never owns the IME.
         let (id, focused_class) = if self.expandable() {
@@ -50,7 +50,7 @@ impl BrowserView {
         }
     }
 
-    pub fn document(&self) -> String {
+    pub(crate) fn document(&self) -> String {
         let mut html = String::from(r#"<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'"><style>"#);
         html.push_str(include_str!("controls.css"));
         if let Some(strip) = self.layout.tab_strip {
@@ -185,7 +185,7 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
             write!(html, r#"<web-contents id="{id}" class="embedded-view"></web-contents>"#).unwrap();
         }
         html.push_str(r#"<div id="panel"></div>"#);
-        html.push_str(r#"<script type="application/x-rechrom-rust" id="controls"></script>"#);
+        write!(html, r#"<script type="application/x-rechrom-rust" id="{}"></script>"#, crate::script::ID).unwrap();
         html.push_str("</body></html>");
         html
     }

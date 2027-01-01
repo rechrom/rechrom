@@ -58,6 +58,8 @@ BrowserApp::new(session, renderer)
          ├─ Tabs::new
          ├─ page::Host                        shared by this window's Pages
          ├─ BrowserRoot::new                  optional toolbar Page
+         │  └─ BrowserUI::new(layout, tabs)
+         │     └─ render(target)              HTML and native installer
          └─ Controller::new                   browser sequence
             └─ controller.run(address, inbox)
 ```
@@ -151,8 +153,8 @@ Application
          │     ├─ NavigationController and session storage namespace
          │     ├─ primary Page handle         optional before the first commit
          │     └─ pending navigation          request followed by provisional Page
-         ├─ BrowserRoot (when enabled)        BrowserView and the HTML toolbar Page
-         │  ├─ BrowserView → #panel           menus, site information and tab picker
+         ├─ BrowserRoot (when enabled)        BrowserUI and the HTML toolbar Page
+         │  ├─ BrowserUI → #panel           menus, site information and tab picker
          │  ├─ InputRegions                   hit testing against published layout
          │  └─ sidebar::Divider               pointer and touch resizing
          ├─ Overlays                          form UI for the active document
@@ -189,18 +191,31 @@ and report errors. Its failure updates the saved status for that Page
 while the new address and loading indicator remain visible.
 
 The [browser root](browser_window/src/controller/root.rs) hosts the HTML toolbar
-and binds Page surfaces to its [`<web-contents>`](browser_window/src/controller/browser_ui/web_contents.rs)
+and binds Page surfaces to its [`<web-contents>`](browser_ui/src/contents.rs)
 slots. During a same-tab navigation it can keep the previous frame visible
 until the new Page submits a frame or the paint holding deadline expires.
 Hit testing skips the replacement while the old frame is held. A thumbnail
 shares its tab's browsing context. Content-only windows place their child
 surfaces directly in the scene.
 
-The [BrowserUI document](browser_window/src/controller/views/page.rs) declares
-the tabs and address input. Its [native script](browser_window/src/controller/browser_ui/script.rs)
-listens for DOM events on the same Page input path as web content. The script
-sends tab and navigation commands to the window and tags address edits with
-the displayed document generation. Each tab retains its draft and selection.
+The [BrowserUI component](browser_ui/src/lib.rs) renders read-only tab
+properties and returns the [HTML](browser_ui/src/template.rs) together with
+its Rust installer. The browser sequence supplies both when it creates the
+toolbar Page.
+
+```rust,ignore
+let view = BrowserUI::new(layout, tabs);
+let (html, script) = view.render(tabs.active.target());
+```
+
+On the document sequence, [Controls](browser_ui/src/controls.rs) registers
+the [native script](browser_ui/src/script.rs) once the content element exists.
+The matching `<script type="application/x-rechrom-rust" id="controls">`
+installs the listeners. Tab changes and surface updates reuse the listeners.
+The component emits typed actions. Navigation and address edits carry
+the displayed document generation, and each tab keeps its draft and selection.
+A [mounted tool](browser_ui/src/host.rs) gets its own message port only
+when requested. The toolbar installer belongs to the trusted root alone.
 
 The [Page host](browser_window/src/controller/page.rs) creates both tab
 content and browser-owned HTML. Only a tab supplies its inspector and
@@ -225,7 +240,7 @@ the same focus owner for keyboard dispatch, selection handles and IME
 feedback. A mounted editor reports its caret relative to its own widget.
 The window translates it using the slot origin.
 
-The trusted controls document owns a single [panel](browser_window/src/controller/views/panel.rs).
+The trusted controls document owns a single [panel](browser_ui/src/panel.rs).
 The top bar uses an absolutely positioned HTML menu. CSS constrains its
 width and height, and long menus scroll inside the window. Only the visible
 menu box intercepts page input. The bottom bar uses the same element for
@@ -2646,7 +2661,7 @@ selection, focus and layout-task rows.
 | scripting/owners.rs:132 WebApiEffect::DocumentMutation | `PageMutation::DOMMutation` (active doc) or `DocumentEngine::ApplyDOMMutation` (detached doc) | bindings call core DOM directly | `webapi` areas call DOM methods directly (already the detached-document path) | from DOM method |
 | page.rs:2669 `ApplyInteractionOutput` DocumentMutation / StateMutation | `PageMutation::DOMMutation`, `PageMutation::InteractionStateMutation` | EventHandler default actions write DOM; Document::SetFocusedElement / SetHoverElement / SetActiveElement | interaction default actions call DOM methods; state via the setters below | from DOM / setters |
 | pointer_scroll_controls.rs:496 `ApplyDOMMutation` | root: `PageMutation::DOMMutation`; child: `DocumentEngine::ApplyDOMMutation` + `MarkNavigationDirty` | scrollbar/control default action | DOM method directly for both frames | from DOM method |
-| window embedder before migration (now [document.rs](browser_window/src/controller/document.rs) and [page_dom.rs](browser_window/src/controller/page_dom.rs)) | `Page::Apply(PageMutation::DOMMutation(kParseDocument ..))` | n/a (embedder) | `Page::ParseDocument`-style typed public entry (external input) | n/a |
+| window embedder before migration (now [document.rs](browser_window/src/controller/document.rs) and [patch.rs](browser_ui/src/patch.rs)) | `Page::Apply(PageMutation::DOMMutation(kParseDocument ..))` | n/a (embedder) | `Page::ParseDocument`-style typed public entry (external input) | n/a |
 | page.rs:5779 `Page::Apply` | public entry: kParseDocument special case, then scripts or state `ApplyMutation`, then `UpdateFrameIfNeeded` | n/a | removed; tests/apps call the typed entries | n/a |
 | page.rs:3901-3977 InteractionStateMutation arm | validates node ids, compares old/new `UserInteractionState`, writes `self.interaction`, `bindings.SetFocusedNode`, `document.InvalidatePaint()`, pushes `StyleStateMut().paint_style_nodes`, sets flags | Document::SetFocusedElement, SetHoverElement, SetActiveElement, `:focus-visible` (Element::SetNeedsStyleRecalc for user-action pseudo classes; LayoutTheme appearance repaint) | `dom` Document setters `SetFocusedElement`/`SetHoveredElement`/`SetActiveElement`/`SetFocusVisible`/`SetMultiSelectFocusedOption` record pseudo-class invalidation and paint nodes themselves; Interaction owns `UserInteractionState` | `style` if selector state changed; `paint` if `InteractionStateNeedsPaint` |
 | interaction_services.rs:872 `ApplyInteractionStateMutation` (called 304, 770) | second copy of the same arm for the interaction frame owner: writes state, bindings, `StyleStateMut().impact.paint`, `styles_resolved`, `dirty` | same | same setters; delete this copy | same |

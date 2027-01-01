@@ -1,17 +1,16 @@
 //! Compose the window scene and bind browser-owned HTML slots to Page surfaces.
 //! A window without browser controls presents the child surfaces directly.
 use super::{
-    browser_ui,
     mounts::{self, Mounts},
     page::{self, Handle, Patch},
     routing::SurfaceRoute,
     sidebar::Divider,
     tabs::Tabs,
     viewport::{PageInsets, ResizeRequest, Viewport, WindowGeometry},
-    views::{BrowserView, FrameLayout, MenuKind, Panel, EMBEDDED_VIEWS},
     DisplayProperties, Output, TOOLBAR,
 };
 use window_compositor::{Document, Placement, Scene, SurfaceId, SurfaceUpdate, Thumbnail};
+use browser_ui::{BrowserUI, FrameLayout, MenuKind, Panel, EMBEDDED_VIEWS};
 use crate::layout::BrowserLayout;
 use base_containers::FlatMap;
 use interaction::input_events::{InputEvent, Offset};
@@ -23,8 +22,8 @@ use std::{
 
 pub(super) struct BrowserRoot {
     pub(super) page: Handle,
-    view: BrowserView,
-    pub(super) regions: browser_ui::controls::InputRegions,
+    view: BrowserUI,
+    pub(super) regions: browser_ui::InputRegions,
     divider: Divider,
     surfaces: FlatMap<Document, SurfaceId>,
     thumbnails: FlatMap<Document, Thumbnail>,
@@ -37,8 +36,8 @@ pub(super) struct BrowserRoot {
     paint_holding: Option<(Document, Instant)>,
     // Last usable layout of the main slot. This belongs to the browser
     // Page, independently of which tab currently supplies its pixels.
-    pub(super) content_geometry: Option<browser_ui::web_contents::Geometry>,
-    target: Option<browser_ui::web_contents::Target>,
+    pub(super) content_geometry: Option<browser_ui::Geometry>,
+    target: Option<browser_ui::Target>,
     bindings: [Option<(Document, SurfaceId)>; EMBEDDED_VIEWS.len()],
 }
 
@@ -50,12 +49,13 @@ impl BrowserRoot {
         viewport: Viewport,
         display: &DisplayProperties,
     ) -> io::Result<Self> {
-        let view = BrowserView::new(layout, tabs);
-        let toolbar = pages.html_params(
+        let view = BrowserUI::new(layout, tabs);
+        let (html, script) = view.render(tabs.active.target());
+        let mut toolbar = pages.html_params(
             TOOLBAR,
             "browser://toolbar",
             "Browser controls",
-            &view.document(),
+            &html,
             viewport.widget(),
             display.screen,
             PageInsets {
@@ -63,6 +63,7 @@ impl BrowserRoot {
                 ..Default::default()
             },
         );
+        toolbar.controls = Some(script);
         let page = pages.create(toolbar, Default::default())?;
         Ok(Self {
             page,
@@ -164,14 +165,14 @@ impl BrowserRoot {
     }
 
     pub fn update_address(&self, tabs: &Tabs<Handle>) {
-        self.page.patch(BrowserView::address(&tabs.active));
+        self.page.patch(BrowserUI::address(&tabs.active.ui()));
     }
 
     /// A focus change requested by the window updates both the style and
     /// the HTML input in one batch. Native edits already have DOM focus.
     pub fn update_focus(&self, tabs: &Tabs<Handle>, move_focus: bool) {
         let tab = &tabs.active;
-        let style = self.view.address_focus(tab);
+        let style = self.view.address_focus(&tab.ui());
         if move_focus {
             use browser_ui::omnibox::Update;
             let focus = if tab.omnibox.focused { Update::FocusAll } else { Update::Blur };
@@ -289,7 +290,7 @@ impl BrowserRoot {
             self.top_colors.remove(&document);
         }
         if self.shown_document() == Some(document) {
-            self.page.visual_patch(BrowserView::top_inset(color));
+            self.page.visual_patch(BrowserUI::top_inset(color));
         }
     }
 
@@ -341,7 +342,7 @@ impl BrowserRoot {
         let next = status.loading.then_some(status.load_progress);
         if self.load_progress != next {
             self.load_progress = next;
-            self.page.visual_patch(BrowserView::load_progress(next));
+            self.page.visual_patch(BrowserUI::load_progress(next));
         }
     }
 
@@ -402,14 +403,10 @@ impl BrowserRoot {
                 // Navigation targets the selected WebContents even when paint
                 // holding still shows its predecessor or it has no frame yet.
                 let tab = &tabs.active;
-                if self.target.map(|t| t.page_id) != Some(tab.page_id) {
+                if self.target.map(|t| t.page_id) != Some(tab.page_id.value()) {
                     patches.push(mounts::attribute("content", Some(tab.page_id)));
                 }
-                let target = browser_ui::web_contents::Target {
-                    page_id: tab.page_id,
-                    document: tab.document(),
-                    loading: tab.status().loading,
-                };
+                let target = tab.target();
                 if self.target != Some(target) || *binding != next {
                     self.target = Some(target);
                     patches.push(Patch::WebContents {
@@ -430,7 +427,7 @@ impl BrowserRoot {
         let shown = self.shown_document();
         if viewport.toolbar_at_bottom && shown != previous_document {
             let color = shown.and_then(|doc| self.top_colors.get(&doc).copied());
-            patches.push(BrowserView::top_inset(color));
+            patches.push(BrowserUI::top_inset(color));
         }
         let next = self.menu.map_or_else(Panel::default, |kind| {
             self.view.panel(kind, tabs, viewport, &self.thumbnails)
@@ -496,7 +493,7 @@ pub(super) fn compose(
         embedded.extend(mounts.embedded());
         embedded.extend(browser_ui.bindings.iter().flatten().copied());
     } else {
-        // Content-only windows have no BrowserView Page to embed into.
+        // Content-only windows have no BrowserUI Page to embed into.
         placements.extend(children.into_iter().flatten().map(|document| Placement {
             document,
             destination: content,

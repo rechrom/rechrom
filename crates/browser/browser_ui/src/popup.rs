@@ -1,13 +1,4 @@
-//! Shared control behavior and content-owned popups.
-pub(crate) mod browser_host;
-mod idl {
-    include!(concat!(env!("OUT_DIR"), "/webidl.rs"));
-}
-pub(crate) mod controls;
-pub(crate) mod omnibox;
-mod script;
-pub(crate) mod web_contents;
-
+//! Built-in HTML documents and anchored form controls.
 pub fn escape(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -160,8 +151,8 @@ pub use platform::host::window::DragRegion;
 /// Chromium's resource styling; animation integration can use this Page's own
 /// timeline without reaching backward into the author Paint lifecycle.
 pub fn validation_bubble_document(message: &[u16]) -> String {
-    let css = include_str!("browser_ui/validation_bubble.css");
-    let icon = include_str!("browser_ui/input_alert.svg");
+    let css = include_str!("validation_bubble.css");
+    let icon = include_str!("input_alert.svg");
     let message = escape(&String::from_utf16_lossy(message));
     format!(
         r#"<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>{css}
@@ -175,9 +166,9 @@ html,body{{width:100%;height:100%;background:transparent;pointer-events:none}}
 pub fn validation_bubble_position(
     anchor: browser::page::ValidationMessageRect,
     bubble: (f64, f64),
-    viewport: crate::controller::viewport::Viewport,
-) -> Vec<crate::controller::page::Patch> {
-    use crate::controller::page::Patch;
+    viewport: window_compositor::Viewport,
+) -> Vec<crate::Patch> {
+    use crate::Patch;
     let height = f64::from(viewport.height) / viewport.scale;
     let (width, bubble_height) = bubble;
     let below = height - anchor.y - anchor.height >= bubble_height;
@@ -244,8 +235,8 @@ pub fn data_url(html: &str) -> String {
     url
 }
 
-pub(crate) fn home_url(autofocus: bool) -> String {
-    let home = HOME.replace("{search_url}", omnibox::SEARCH_URL);
+pub fn home_url(autofocus: bool) -> String {
+    let home = HOME.replace("{search_url}", crate::omnibox::SEARCH_URL);
     if autofocus {
         data_url(&home)
     } else {

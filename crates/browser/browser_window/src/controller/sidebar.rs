@@ -1,7 +1,7 @@
 //! The browser owns the split between the two independent page widgets.
 //! Capture a press on the divider before dispatching to either document.
+use browser_ui::Geometry;
 use super::{
-    browser_ui::web_contents::Geometry,
     page::{Handle, Patch},
     Output, UserEvent,
 };

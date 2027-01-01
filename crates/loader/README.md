@@ -393,6 +393,16 @@ provides a preload scanner (`html_document_parser.cc:1643–1683`).
 
 The Page passes one `Rc<RefCell<dyn URLLoader>>` into each fetch context.
 The transport and decoder instances survive `ResourceFetchContext::ForDocument`.
+
+At commit, `DocumentResourceFetcher` also binds a document-scoped
+[BlobURLLoaderFactory](network/transport/src/blob_url_loader.rs) to
+`LoadContext`. The factory borrows the current Window's `PublicURLManager`
+through a weak reference and resolves a blob URL when its request starts.
+The subresource still uses the fetcher's ordinary transfer, timing and
+decode paths. Revocation evicts the URL from the document's resource
+cache. Clients that already started keep their transfer. The next
+document binds its own factory.
+
 The Fetch packages, the loading loop and both document packages build
 against `url_loader`. This package owns transfer values and the
 buffered adapter for a host implementing only `Load`. A supplied streaming

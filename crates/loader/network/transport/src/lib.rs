@@ -5,12 +5,14 @@
 #![allow(non_snake_case)]
 
 mod accept;
+mod blob_url_loader;
 mod dispatcher;
 mod http;
 mod memory;
 mod metadata;
 mod ready;
 
+pub use blob_url_loader::{BlobURLData, BlobURLLoaderFactory};
 pub use cookies;
 pub use cors;
 pub use data_url::{BuildDataURLResponse, DataURLResponse, DecodeStaticDataURL};

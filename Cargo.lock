@@ -550,6 +550,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "browser_ui"
+version = "0.0.1"
+dependencies = [
+ "base_containers",
+ "browser",
+ "dom",
+ "foundation",
+ "gfx",
+ "image_decoders",
+ "image_resource",
+ "interaction",
+ "loader",
+ "navigation_history",
+ "platform",
+ "serde_json",
+ "url",
+ "web_contents",
+ "webapi_bindings",
+ "webidl_codegen",
+ "window_compositor",
+]
+
+[[package]]
 name = "browser_window"
 version = "0.0.1"
 dependencies = [
@@ -558,13 +581,13 @@ dependencies = [
  "browser_inspection",
  "browser_renderer",
  "browser_tracing",
+ "browser_ui",
  "compositor",
  "devtools_backend",
  "devtools_client",
  "dom",
  "foundation",
  "gfx",
- "image_decoders",
  "image_resource",
  "interaction",
  "javascript",
@@ -576,8 +599,6 @@ dependencies = [
  "serde_json",
  "url",
  "web_contents",
- "webapi_bindings",
- "webidl_codegen",
  "window_compositor",
 ]
 

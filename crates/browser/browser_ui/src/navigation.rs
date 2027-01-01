@@ -1,8 +1,8 @@
 //! The navigation row has one persistent address field between two button
 //! groups. Loading, history and tab count come from the same tab model.
-use super::page::Changes;
+use super::template::Changes;
 use crate::layout::{NavigationButton, NavigationLayout};
-use crate::controller::tabs::Tabs;
+use crate::Tabs;
 
 pub(super) struct NavigationBar {
     pub before: Vec<ButtonView>,
@@ -29,7 +29,7 @@ pub(super) struct ButtonView {
 }
 
 impl NavigationBar {
-    pub fn new<P>(layout: NavigationLayout, tabs: &Tabs<P>) -> Self {
+    pub fn new(layout: NavigationLayout, tabs: &impl Tabs) -> Self {
         let group = |buttons: &[NavigationButton]| {
             buttons
                 .iter()
@@ -44,13 +44,13 @@ impl NavigationBar {
                 .then(|| ButtonView::new(NavigationButton::Reload, tabs)),
             location: layout
                 .expandable()
-                .then(|| site_label(&tabs.active.status().location)),
+                .then(|| site_label(&tabs.active().status.location)),
         }
     }
 
-    pub fn update<P>(&mut self, tabs: &Tabs<P>, changes: &mut Changes) {
+    pub fn update(&mut self, tabs: &impl Tabs, changes: &mut Changes) {
         if let Some(location) = &mut self.location {
-            let next = site_label(&tabs.active.status().location);
+            let next = site_label(&tabs.active().status.location);
             if *location != next {
                 changes.location_label(&next);
                 *location = next;
@@ -70,16 +70,16 @@ impl NavigationBar {
 }
 
 impl ButtonView {
-    fn new<P>(button: NavigationButton, tabs: &Tabs<P>) -> Self {
+    fn new(button: NavigationButton, tabs: &impl Tabs) -> Self {
         use ButtonContent as Content;
         use NavigationButton::*;
-        let tab = &tabs.active;
+        let tab = &tabs.active();
         let (content, enabled) = match button {
-            Back => (Content::Back, tab.can_go_back()),
-            Forward => (Content::Forward, tab.can_go_forward()),
-            Reload if tab.status().loading => (Content::Stop, true),
+            Back => (Content::Back, tab.can_go_back),
+            Forward => (Content::Forward, tab.can_go_forward),
+            Reload if tab.status.loading => (Content::Stop, true),
             Reload => (Content::Reload, true),
-            TabCount => (Content::TabCount(tabs.len()), true),
+            TabCount => (Content::TabCount(tabs.count()), true),
             NewTab => (Content::NewTab, true),
             Menu => (Content::Menu, true),
         };

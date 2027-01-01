@@ -274,6 +274,12 @@ impl IResourceFetchEngine for ResourceFetcher {
             }
         }
     }
+    // MemoryCache::RemoveURLFromCache (memory_cache.cc:222-234,431-435).
+    // Only drop the cache handles. Transfers already issued keep their
+    // existing clients and the response obtained when they were started.
+    fn RemoveURLFromMemoryCache(&self, url: &str) {
+        self.loads.borrow_mut().retain(|key, _| key.url != url);
+    }
     fn ReloadImageWithLoadEventPolicy(
         &self,
         request: URLRequest,
@@ -306,7 +312,7 @@ impl IResourceFetchEngine for ResourceFetcher {
             return Err(io::Error::other("resource engine is cancelled"));
         }
         let request = self.context().NormalizeRequest(request);
-        let mut stream = self.context().Transport().borrow_mut().LoadStream(&request)?;
+        let mut stream = self.context().Loads().LoaderForRequest(&request).borrow_mut().LoadStream(&request)?;
         if let Some(callback) = self.context().WakeCallback() {
             stream.SetWakeCallback(callback);
         }

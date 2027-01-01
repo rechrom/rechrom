@@ -13,7 +13,7 @@ use layout::queries::{
     LayoutQuery, ScrollView, ScrollViewMut, SelectionView, SelectionViewMut,
 };
 use layout::result::LayoutPaintOutput;
-use layout_style::style::computed_style::ComputedStyle;
+use layout_style::style::computed_style::{ComputedStyle, FirstLineStyleRequest};
 use paint::artifact::{drag_image::DragImageRecording, PaintArtifact};
 use paint::{
     EditingPaintState, PaintLifecycleObserver, PaintUpdateInput, PaintUpdateResult,
@@ -256,7 +256,7 @@ impl IStyleEngine for Traced<style::StyleEngine> {
     fn StyleForFirstLine(
         &mut self,
         document: &dom::Document,
-        request: style::FirstLineStyleRequest<'_>,
+        request: FirstLineStyleRequest<'_>,
     ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
         self.0.StyleForFirstLine(document, request)
     }

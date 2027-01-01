@@ -44,7 +44,7 @@ pub enum UserEvent {
     WindowDragRegions {
         viewport: Viewport,
         frame_sequence: u64,
-        regions: Vec<crate::controller::browser_ui::DragRegion>,
+        regions: Vec<browser_ui::DragRegion>,
     },
     /// Native swap completion. This acknowledges ownership transfer to the
     /// platform compositor; it is not physical display feedback.

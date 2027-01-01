@@ -1,11 +1,11 @@
 //! Window ownership of a Page. Connect its document and widget to the
 //! same renderer, frame route and shutdown path.
-pub(crate) use super::{document::Command, page_dom::Patch};
+pub(crate) use super::document::Command;
+pub(crate) use browser_ui::Patch;
 use super::{
     document,
     widget::{self, ImplCommand},
 };
-use crate::controller::browser_ui::{self, web_contents};
 use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport, WindowGeometry};
 use crate::controller::page_error::{error_kind, panic_error, ConsoleMessage, PageError};
 use window_compositor::{Document, PageFrameSink, WindowCompositor};
@@ -51,13 +51,7 @@ pub(crate) enum Event {
     AuxiliaryNavigationTarget(browser::page::AuxiliaryNavigationTargetRequest),
     DropNavigate(browser::page::DropNavigationRequest),
     StartSystemDrag(platform::host::drag::Start),
-    BrowserUI(crate::controller::browser_ui::controls::Action),
-    BrowserMessage(crate::BrowserMessage),
-    #[cfg(feature = "devtools-panel")]
-    DevToolsReply {
-        request: u64,
-        ready: bool,
-    },
+    BrowserUI(browser_ui::Action),
     ValidationMessage(browser::page::ValidationMessageUpdate),
     ValidationMessageVisibility(browser::page::ValidationMessageVisibility),
     /// WebViewImpl::OpenPagePopup for an InternalPopupMenu: the host shows
@@ -86,13 +80,7 @@ pub(crate) enum Event {
         caret: Option<browser::page::CaretRect>,
         text_input: Option<interaction::queries::TextInputState>,
     },
-    BrowserLayout {
-        viewport: Viewport,
-        content: Option<web_contents::Geometry>,
-        mounts: Vec<web_contents::MountLayout>,
-        regions: crate::controller::browser_ui::controls::InputRegions,
-        resize: Option<ResizeRequest>,
-    },
+    BrowserLayout(browser_ui::Layout, Option<ResizeRequest>),
     Error(PageError),
 }
 /// Browser-side VisualProperties throttle.
@@ -317,6 +305,7 @@ pub(super) struct TabServices {
 
 pub(super) struct Params {
     pub tab: Option<TabServices>,
+    pub controls: Option<browser_ui::NativeScript>,
     pub preferences: browser::PagePreferences,
     pub document: Document,
     pub url: String,
@@ -343,6 +332,7 @@ impl Host {
     ) -> Params {
         Params {
             tab: None,
+            controls: None,
             preferences: browser::PagePreferences {
                 touch_zoom: false,
                 viewport_enabled: false,
@@ -360,7 +350,7 @@ impl Host {
             },
             screen,
             insets,
-            // BrowserView paints the backdrop below the toolbar and overlays.
+            // BrowserUI paints the backdrop below the toolbar and overlays.
             // A mounted Page paints its own background inside its slot.
             transparent: document.0 != crate::mount::MOUNTED,
         }
@@ -682,7 +672,7 @@ mod queue_tests {
         let started = Instant::now();
         let mut throttle = VisualPropertiesThrottle::new(sender, initial, PageInsets::default());
 
-        // BrowserView accepts the new root viewport while the renderer still
+        // BrowserUI accepts the new root viewport while the renderer still
         // waits for its initial visual-properties ACK.
         throttle.resize(ResizeRequest::new(resized, started));
         assert_eq!(throttle.pending_latest.unwrap().viewport, resized);

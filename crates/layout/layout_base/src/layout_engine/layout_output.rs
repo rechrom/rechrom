@@ -375,8 +375,8 @@ pub(crate) struct LayoutPaintState {
     #[allow(dead_code)]
     result: UnsafeCell<foundation::Persistent<()>>,
     /// Sidecars of occurrences without a Chromium FragmentData: line box
-    /// fragments, fragments and items without a LayoutObject, the last
-    /// fragmentainer (no break token). Keyed by the owner-derived instance
+    /// fragments, fragments and items without a LayoutObject or a fragment-local
+    /// paint slot. Keyed by the owner-derived instance
     /// id, so such a sidecar is retained exactly while LayoutNG reuses the
     /// immutable owner. A superseded state also keeps here the private
     /// sidecars of occurrences it first reaches after its replacement was
@@ -505,8 +505,8 @@ impl LayoutPaintState {
     /// for, occurrences of the previous result; a retained reference may
     /// name one of them, and the state could neither prune them without a
     /// walk nor keep them without growing per relayout. Only a state with
-    /// neither (no fragmentation-context or FragmentData-less occurrence was
-    /// reached) is kept.
+    /// neither is kept. A terminal fragmentainer's own slot lives with the
+    /// physical fragment, retained by the lease of the result that reached it.
     pub(crate) fn AdoptReplacementResult(&self, result: &LayoutResult) -> bool {
         if self.superseded.get()
             || !unsafe { &*self.fallback.get() }.is_empty()
@@ -653,6 +653,14 @@ impl LayoutPaintState {
                     if !context.is_null() && !box_fragment.GetBreakToken().is_null() {
                         return unsafe { &*context }.PaintSidecarFragments()
                             .PaintSidecar(instance, &self.fragment_paint_allocator);
+                    }
+                    // A lease keeps its own result and therefore this
+                    // fragment alive across AdoptReplacementResult. Never
+                    // put its address in the long-lived object's key table.
+                    if let Some(sidecar) =
+                        box_fragment.FragmentainerPaintSidecar(&self.fragment_paint_allocator)
+                    {
+                        return std::rc::Rc::as_ptr(sidecar);
                     }
                     return self.FallbackSidecar(instance);
                 }

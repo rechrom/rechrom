@@ -679,6 +679,7 @@ const ASSEMBLY: &[&str] = &[
     "browser_app",
     "browser_profile",
     "browser_window",
+    "browser_ui",
     "window_compositor",
     "browser_renderer",
     "web_contents",
@@ -957,7 +958,7 @@ fn window_page_paths_do_not_reselect_engines() {
     assert!(!window.contains("viz") && !window.contains("renderer"),
         "the window submits through WindowCompositor");
     let mut paths = Vec::new();
-    for package in ["browser_window", "window_compositor"] {
+    for package in ["browser_window", "browser_ui", "window_compositor"] {
         let dir = root().join("crates/browser").join(package);
         assert!(!parse_manifest(&dir).deps.iter().any(|dep| {
             dep.ends_with("software_renderer")
@@ -995,10 +996,14 @@ fn window_page_paths_do_not_reselect_engines() {
 /// Controls and the inspector work through Page inputs and scoped views.
 #[test]
 fn window_controls_use_page_input_and_queries() {
-    let dir = root().join("crates/browser/browser_window/src/controller");
-    for name in ["document.rs", "page_dom.rs", "browser_ui/controls.rs", "browser_ui/omnibox.rs",
-        "browser_ui/script.rs", "browser_ui/web_contents.rs",
-        "devtools_host.rs", "devtools_host/document.rs", "devtools_host/web/document.rs"] {
+    let dir = root().join("crates/browser");
+    for name in [
+        "browser_ui/src/patch.rs", "browser_ui/src/controls.rs", "browser_ui/src/omnibox.rs",
+        "browser_ui/src/script.rs", "browser_ui/src/contents.rs", "browser_ui/src/host.rs",
+        "browser_window/src/controller/document.rs", "browser_window/src/controller/devtools_host.rs",
+        "browser_window/src/controller/devtools_host/document.rs",
+        "browser_window/src/controller/devtools_host/web/document.rs",
+    ] {
         let source = std::fs::read_to_string(dir.join(name)).unwrap();
         let code: String = source.lines()
             .map(strip_rust_line_comment)
@@ -1058,7 +1063,7 @@ fn runtime_consumers_use_injected_platform_services() {
     let mut consumers = Vec::new();
     for dir in [
         "crates/interaction", "crates/browser/browser/src", "crates/browser/browser_app/src",
-        "crates/browser/browser_window/src", "crates/browser/browser_renderer/src",
+        "crates/browser/browser_window/src", "crates/browser/browser_ui/src", "crates/browser/browser_renderer/src",
         "crates/browser/window_compositor/src",
         "crates/browser/web_contents/src", "crates/browser/browser_profile/src",
         "crates/browser/document_engines/src",
@@ -1174,6 +1179,7 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
         "crates/browser/browser_app".to_owned(),
         "crates/browser/browser_profile".to_owned(),
         "crates/browser/browser_window".to_owned(),
+        "crates/browser/browser_ui".to_owned(),
         "crates/browser/window_compositor".to_owned(),
         "crates/browser/browser_renderer".to_owned(),
         "crates/browser/web_contents".to_owned(),
@@ -1185,7 +1191,7 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
     ];
     for library in ["platform", "platform_system", "platform_desktop"].into_iter().chain(providers) {
         let deps = &graph[library];
-        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_app") && !deps.contains("browser_profile") && !deps.contains("browser_renderer") && !deps.contains("browser_window") && !deps.contains("window_compositor") && !deps.contains("web_contents") && !deps.contains("rechrom_ios") && !deps.contains("rechrom_android") && !deps.contains("rechrom_web"),
+        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_app") && !deps.contains("browser_profile") && !deps.contains("browser_renderer") && !deps.contains("browser_window") && !deps.contains("browser_ui") && !deps.contains("window_compositor") && !deps.contains("web_contents") && !deps.contains("rechrom_ios") && !deps.contains("rechrom_android") && !deps.contains("rechrom_web"),
             "{library} calls back into the browser or application");
         if library != "platform_desktop" {
             assert!(!deps.contains("platform_desktop"), "{library} owns a desktop backend");
@@ -2793,10 +2799,10 @@ const COMPOSITOR_DOORS: &[&str] = &[
 /// BeginFrame values, and the transferable / returned resources.
 const COMPOSITOR_TOPICS: &[&str] = &["mutation", "input", "output", "frame", "resources", "slim"];
 
-/// The only crates outside `crates/compositor` that depend on the facade:
-/// the Page assembly (its synchronous presenter and compositor input owner)
-/// and the embedding that owns the impl runner (AGENTS.md 1.5).
-const COMPOSITOR_FACADE_USERS: &[&str] = &["browser", "browser_window"];
+/// The Page assembly and impl runner own the engine (AGENTS.md 1.5).
+/// The window display owns the slim tree that embeds their Surfaces.
+const COMPOSITOR_ENGINE_USERS: &[&str] = &["browser", "browser_window"];
+const WINDOW_PRESENTATION_TOPICS: &[&str] = &["frame", "slim"];
 
 /// The cc shared roots under `crates/compositor`
 /// (crates/compositor/README.md): any crate may name them; they name no
@@ -2895,8 +2901,9 @@ fn compositor_item_allowed(segment: &str, in_test: bool) -> bool {
 ///
 /// (a) outside `crates/compositor/**`, Rust source names the `compositor`
 ///     facade only through `COMPOSITOR_DOORS` and `COMPOSITOR_TOPICS` (the
-///     rules of `paint_three_doors`); only `COMPOSITOR_FACADE_USERS` depend
-///     on the facade, and no outside manifest (any dependency section)
+///     rules of `paint_three_doors`). Only `COMPOSITOR_ENGINE_USERS` and
+///     the window presenter (frame and slim only) depend on the facade.
+///     No outside manifest (any dependency section)
 ///     depends on an impl package (`COMPOSITOR_ORDER` without the facade,
 ///     `COMPOSITOR_LEAVES`);
 /// (b) the compositor family has no adapter layer: no `*Backend`,
@@ -2982,10 +2989,10 @@ fn compositor_three_doors() {
         for to in deps.iter().filter_map(|dep| family.get(dep)) {
             if to == COMPOSITOR_FACADE {
                 names_facade = true;
-                if !COMPOSITOR_FACADE_USERS.contains(&from.as_str()) {
+                if from != "window_compositor" && !COMPOSITOR_ENGINE_USERS.contains(&from.as_str()) {
                     violations.push(format!(
-                        "{from} -> compositor: only {} hold a CompositorEngine",
-                        COMPOSITOR_FACADE_USERS.join(", ")
+                        "{from} -> compositor: only {} own the engine and window_compositor owns presentation",
+                        COMPOSITOR_ENGINE_USERS.join(", ")
                     ));
                 }
             } else if is_impl(to) {
@@ -3001,7 +3008,16 @@ fn compositor_three_doors() {
         let mut files = Vec::new();
         crate_rust_files(&dir, &mut files);
         for file in files {
-            check_facade_names(&file, COMPOSITOR_FACADE, &compositor_item_allowed, &mut found);
+            if from == "window_compositor" {
+                let mut forbidden = Vec::new();
+                check_facade_names(&file, COMPOSITOR_FACADE,
+                    &|name, _| WINDOW_PRESENTATION_TOPICS.contains(&name), &mut forbidden);
+                violations.extend(forbidden.into_iter().map(|item| {
+                    format!("window_compositor may only use compositor::frame and compositor::slim: {item}")
+                }));
+            } else {
+                check_facade_names(&file, COMPOSITOR_FACADE, &compositor_item_allowed, &mut found);
+            }
         }
     }
     if !found.is_empty() {

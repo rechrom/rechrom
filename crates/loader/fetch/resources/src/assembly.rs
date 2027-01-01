@@ -40,6 +40,7 @@ pub trait IResourceFetchEngine: 'static {
         policy: ResourceLoadEventPolicy,
     ) -> ResourceLoader;
     fn RemoveImageFromMemoryCache(&self, resource: &ResourceLoader);
+    fn RemoveURLFromMemoryCache(&self, url: &str);
 
     fn FetchRaw(&self, request: URLRequest) -> RawResource;
     fn FetchTextTrack(

@@ -1,19 +1,16 @@
 //! One window controller owns its tabs, focus, input routing and
 //! Surface bindings; it never calls DOM, JS, lifecycle, paint or raster.
 mod assembly;
-pub(super) mod browser_ui;
 mod color_chooser;
 #[cfg(feature = "cdp")]
 mod devtools_drag;
 #[cfg(feature = "cdp")]
 pub(super) mod devtools_host;
 mod document;
-mod favicon;
 mod file_chooser;
 mod mounts;
 mod overlays;
 mod page;
-mod page_dom;
 mod page_error;
 mod protocol;
 mod root;
@@ -25,7 +22,6 @@ mod tab;
 mod tabs;
 mod touch_selection;
 mod viewport;
-mod views;
 mod widget;
 
 #[cfg(feature = "devtools-panel")]
@@ -36,16 +32,15 @@ pub(super) use page_error::PageError;
 pub(super) use platform::display::DisplayProperties;
 pub(super) use protocol::{Command, FatalError, Output, UserEvent};
 pub(super) use viewport::{ResizeRequest, Viewport};
-pub(super) use views::{MOUNT_POINTS, SIDEBAR};
+pub(super) use browser_ui::{MOUNT_POINTS, SIDEBAR};
 pub(super) use window_compositor::{DisplayTarget, Document as DocumentId, OrderedBeginFrameSource};
 pub(crate) use window_compositor::BROWSER_ROOT as TOOLBAR;
 use window_compositor::{Document, SurfaceUpdate};
 
+use browser_ui::{
+    Action as BrowserUIAction, Geometry as ContentGeometry, MenuKind, omnibox::Action as AddressEdit,
+};
 use self::{
-    browser_ui::{
-        controls::Action as BrowserUIAction, omnibox::Action as AddressEdit,
-        web_contents::Geometry as ContentGeometry,
-    },
     mounts::Mounts,
     overlays::{Overlays, SelectClient},
     page::{Event, Handle},
@@ -53,7 +48,6 @@ use self::{
     root::BrowserRoot,
     routing::{InputSurfaceRouting, NativeDropRoute, SurfaceRoute},
     viewport::WindowGeometry,
-    views::MenuKind,
 };
 use interaction::{
     embedder::popup::{PopupMenuClose, PopupMenuRequest},
@@ -898,7 +892,7 @@ impl Controller {
             Command::BrowserMessage(message) => {
                 if let Some(root) = &self.toolbar {
                     root.page.send(page::Command::BrowserHost(
-                        browser_ui::browser_host::Input::Message(message),
+                        browser_ui::Input::Message(message),
                     ));
                 }
             }
@@ -1653,7 +1647,8 @@ impl Controller {
 
     fn controls_event(&mut self, event: Event) -> io::Result<()> {
         match event {
-            Event::BrowserLayout { viewport, content, mounts, regions, resize } => {
+            Event::BrowserLayout(layout, resize) => {
+                let browser_ui::Layout { viewport, content, mounts, regions } = layout;
                 // Check every layout, including CSS-only commits that carry
                 // no resize acknowledgement, against the current root widget.
                 if viewport != self.viewport.widget() {
@@ -1674,16 +1669,6 @@ impl Controller {
                 }
                 self.scene();
             }
-            Event::BrowserMessage(message) => {
-                (self.output.notify)(UserEvent::BrowserMessage(message));
-            }
-            #[cfg(feature = "devtools-panel")]
-            Event::DevToolsReply { request, ready } => {
-                if let Err(error) = self.devtools.reply(request, ready, &self.cdp) {
-                    self.output.message(error);
-                }
-                self.scene();
-            }
             Event::BrowserUI(action) => self.browser_ui_action(action)?,
             _ => {}
         }
@@ -1691,8 +1676,11 @@ impl Controller {
     }
 
     fn browser_ui_action(&mut self, action: BrowserUIAction) -> io::Result<()> {
-        use browser_ui::web_contents::Command as Navigation;
+        use browser_ui::Navigation;
         let dismiss = match &action {
+            BrowserUIAction::Message(_) => false,
+            #[cfg(feature = "devtools-panel")]
+            BrowserUIAction::DevToolsReply { .. } => false,
             // Late navigation commands must not affect a replacement tab.
             BrowserUIAction::WebContents(owner, _) if *owner != self.tabs.active.document() => return Ok(()),
             BrowserUIAction::Menu(_) | BrowserUIAction::Omnibox(..) => false,
@@ -1702,6 +1690,14 @@ impl Controller {
             self.dismiss_popup();
         }
         match action {
+            BrowserUIAction::Message(message) => (self.output.notify)(UserEvent::BrowserMessage(message)),
+            #[cfg(feature = "devtools-panel")]
+            BrowserUIAction::DevToolsReply { request, ready } => {
+                if let Err(error) = self.devtools.reply(request, ready, &self.cdp) {
+                    self.output.message(error);
+                }
+                self.scene();
+            }
             BrowserUIAction::WebContents(_, command) => match command {
                 Navigation::Back => self.history(-1)?,
                 Navigation::Forward => self.history(1)?,

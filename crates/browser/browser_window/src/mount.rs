@@ -19,8 +19,8 @@ impl PageId {
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
 
-    pub(crate) fn parse(value: &str) -> Option<Self> {
-        value.parse::<u64>().ok().filter(|id| *id != 0).map(Self)
+    pub(crate) fn value(self) -> u64 {
+        self.0
     }
 
     pub(crate) fn from_document(document: crate::controller::DocumentId) -> Option<Self> {
