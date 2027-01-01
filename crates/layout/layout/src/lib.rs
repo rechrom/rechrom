@@ -52,7 +52,7 @@ pub use layout_base::layout_registry::LayoutRegistry;
 /// factories into.
 pub mod registry {
     pub use layout_base::layout_engine::{
-        LayoutRead, LayoutWrite,
+        FragmentainerPass, LayoutRead, LayoutWrite,
         ILayoutPointerEngine,
         ILayoutSelectionEngine,
         ILayoutScrollEngine, IScrollMarkerEngine, IScrollTimelineEngine,

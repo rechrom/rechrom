@@ -29,7 +29,8 @@ use layout_base::{
         pagination_utils::{GetPageArea, GetPageBorderBox},
     },
     layout_engine::document_lease::{StyleForPage, StyleForPageMargins},
-    layout_result::{EStatus, LayoutResult},
+    layout_engine::FragmentainerPass,
+    layout_result::LayoutResult,
     physical_box_fragment::PhysicalBoxFragment,
     physical_fragment::BoxType,
 };
@@ -71,17 +72,17 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
         }
         let view = builder.Node().GetLayoutBox().cast::<LayoutView>();
         let mut counters = PageCounters::FirstPass(unsafe { &*view });
-        let mut token = null();
+        let mut flow = FragmentainerPass::new(self.area.as_ref(), null());
         let mut name = AtomicString::default();
         let mut index = 0;
         let mut converter =
             WritingModeConverter::new(params.space.GetWritingDirection(), Default::default());
         loop {
-            let (page, next) = LayoutPage(
+            let page = LayoutPage(
                 builder,
                 index,
                 &name,
-                PageContent::Flow(token, &mut |input| self.area.Layout(input)),
+                PageContent::Flow(&mut flow),
                 &mut counters,
             );
             let page = unsafe { &*page };
@@ -107,15 +108,9 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
                 None,
                 null(),
             );
-            if next.is_null() {
+            if !flow.Advance() {
                 break;
             }
-            assert!(
-                token.is_null()
-                    || unsafe { (*next).ConsumedBlockSize() > (*token).ConsumedBlockSize() },
-                "page content did not advance"
-            );
-            token = next;
         }
         builder.HandleOofsAndSpecialDescendants();
         let total = builder.Children().len();
@@ -126,7 +121,7 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
                 let offset = link.offset;
                 let page = unsafe { &*To::<PhysicalBoxFragment>(link.get()) };
                 let name = page.PropagatedPageName();
-                let (replacement, _) = LayoutPage(
+                let replacement = LayoutPage(
                     builder,
                     index,
                     &name,
@@ -151,11 +146,12 @@ impl IPagedLayoutEngine for PagedLayoutEngine {
         // paginated_root_layout_algorithm.cc:165-190. Positioning has
         // no preceding counter context. The parent revisits added pages.
         let mut counters = PageCounters::default();
-        let (page, _) = LayoutPage(
+        let mut flow = FragmentainerPass::EmptyPage(params.previous, params.layout_area);
+        let page = LayoutPage(
             params.container,
             params.index as usize,
             &params.previous.PropagatedPageName(),
-            PageContent::Flow(params.previous.GetBreakToken(), params.layout_area),
+            PageContent::Flow(&mut flow),
             &mut counters,
         );
         *params.needs_total = counters.NeedsTotalPageCount();
@@ -163,11 +159,8 @@ impl IPagedLayoutEngine for PagedLayoutEngine {
     }
 }
 
-enum PageContent<'a> {
-    Flow(
-        *const BlockBreakToken,
-        &'a mut dyn FnMut(BlockLayoutParams<'_>) -> *const LayoutResult,
-    ),
+enum PageContent<'a, 'engine> {
+    Flow(&'a mut FragmentainerPass<'engine>),
     Existing(&'a PhysicalBoxFragment),
 }
 
@@ -178,9 +171,9 @@ fn LayoutPage(
     root: &BoxFragmentBuilder,
     index: usize,
     assumed_name: &AtomicString,
-    mut content: PageContent<'_>,
+    mut content: PageContent<'_, '_>,
     counters: &mut PageCounters,
-) -> (*const PhysicalBoxFragment, *const BlockBreakToken) {
+) -> *const PhysicalBoxFragment {
     let parent = root.GetConstraintSpace();
     let owner = root.Node();
     assert!(owner.IsView());
@@ -208,17 +201,14 @@ fn LayoutPage(
         });
         let size = geometry.area;
         let (fragment, border) = match &mut content {
-            PageContent::Flow(token, layout) => {
+            PageContent::Flow(flow) => {
                 // pagination_utils.cc:208-243, local_frame_view.cc:3612-3638.
                 // Only the first area sets the initial containing block.
                 if index == 0 {
                     let physical = ToPhysicalSize(size, parent.GetWritingMode());
                     unsafe { &mut *view }.SetInitialContainingBlockSizeForPrinting(physical);
                 }
-                let result = unsafe { &*LayoutArea(root, size, *token, *layout) };
-                let fragment = unsafe {
-                    &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment() as *const _)
-                };
+                let (result, fragment) = LayoutArea(root, size, flow);
                 let actual = fragment.PropagatedPageName();
                 if resolved.is_some() && *assumed_name != actual && attempt == 0 {
                     resolved = StyleForPage(index, &actual);
@@ -258,7 +248,6 @@ fn LayoutPage(
             }
         };
         let actual = fragment.PropagatedPageName();
-        let next = fragment.GetBreakToken();
         // Name retries reuse both the incoming token and the counter values.
         counters.EnterPage(page_style.map(|_| node.Style()));
         let page = WrapPageBox(
@@ -281,10 +270,7 @@ fn LayoutPage(
                 }
             },
         );
-        return (
-            To::<PhysicalBoxFragment>(unsafe { &*page }.GetPhysicalFragment() as *const _),
-            next,
-        );
+        return To::<PhysicalBoxFragment>(unsafe { &*page }.GetPhysicalFragment() as *const _);
     }
     unreachable!()
 }
@@ -292,12 +278,11 @@ fn LayoutPage(
 // page_border_box_layout_algorithm.cc:24-63,66-103. A fresh anonymous
 // fragmentation context keeps its own break token. An extra page receives
 // the positioning algorithm instead of resuming ordinary document flow.
-fn LayoutArea(
+fn LayoutArea<'a>(
     root: &BoxFragmentBuilder,
     size: LogicalSize,
-    token: *const BlockBreakToken,
-    layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const LayoutResult,
-) -> *const LayoutResult {
+    flow: &'a mut FragmentainerPass<'_>,
+) -> (&'a LayoutResult, &'a PhysicalBoxFragment) {
     let parent = root.GetConstraintSpace();
     let mut builder = ConstraintSpaceBuilder::new(parent, parent.GetWritingDirection(), true);
     builder.SetAvailableSize(size);
@@ -311,14 +296,7 @@ fn LayoutArea(
     let space = builder.ToConstraintSpace();
     let node = root.Node();
     let geometry = CalculateInitialFragmentGeometry(&space, &node, null(), false);
-    let mut params = LayoutAlgorithmParams::new(node, &geometry, &space);
-    params.break_token = token;
-    let result =
-        unsafe { layout(&params).as_ref() }.expect("page area layout must return a result");
-    assert_eq!(result.Status(), EStatus::kSuccess);
-    let fragment = result.GetPhysicalFragment();
-    assert_eq!(fragment.GetBoxType(), BoxType::kPageArea);
-    result
+    flow.Layout(LayoutAlgorithmParams::new(node, &geometry, &space))
 }
 
 // pagination_state.cc:27-40, page_container_layout_algorithm.cc:279-308,

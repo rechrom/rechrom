@@ -50,6 +50,7 @@ use layout_base::{
             ShouldBlockContainerChildStretchAutoInlineSize,
         },
     },
+    layout_engine::FragmentainerPass,
     layout_result::{EStatus, LayoutResult},
     logical_box_fragment::LogicalBoxFragment,
     logical_fragment::LogicalFragment,
@@ -570,7 +571,8 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             let mut contribution;
             let mut min_appeal = None;
             let mut columns = HeapVector::<ResultWithOffset>::default();
-            let mut token = start;
+            // A balancing retry discards every provisional column in the line.
+            let mut flow = FragmentainerPass::new(self.content, line.start);
             let mut found_spanner = false;
             let mut has_fragmented_oofs = false;
             let mut violating_break = false;
@@ -579,7 +581,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             let mut inline_offset = self.BorderScrollbarPadding().inline_start;
             let mut diffuser =
                 LayoutUnitDiffuser::new(geometry.inline_stride, geometry.count as u32);
-            loop {
+            let has_more = loop {
                 let space = CreateConstraintSpaceForFragmentainer(
                     self.GetConstraintSpace(),
                     FragmentationType::kFragmentColumn,
@@ -597,14 +599,8 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 );
                 let mut params =
                     LayoutAlgorithmParams::new(self.Node().clone(), &fragment_geometry, &space);
-                params.break_token = token;
                 params.column_spanner_path = line.path;
-                // Blink column_layout_algorithm.cc:935-948. Every retry and
-                // continuation receives the same engine and its own token.
-                let result_ref = self.LayoutColumn(&params);
-                let column = unsafe {
-                    &*To::<PhysicalBoxFragment>(result_ref.GetPhysicalFragment() as *const _)
-                };
+                let (result_ref, column) = flow.Layout(params);
                 // column_layout_algorithm.cc:948-970. Keep the full
                 // anonymous column for positioning. Only the container's
                 // contribution shrinks if the line ends after one column.
@@ -627,7 +623,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 UpdateMinimalSpaceShortage(result_ref.MinimalSpaceShortage(), &mut shortage);
                 if !result_ref.GetColumnSpannerPath().is_null() {
                     found_spanner = true;
-                    break;
+                    break false;
                 }
                 violating_break |= result_ref.GetBreakAppeal() != kBreakAppealPerfect;
                 inline_offset += diffuser.Next();
@@ -638,12 +634,13 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 if result_ref.HasForcedBreak() {
                     forced_break_count += 1;
                 }
-                token = column.GetBreakToken();
                 // column_layout_algorithm.cc:1007-1066. Preserve this
                 // token for either the next row or the next outer fragment.
-                if !token.is_null() && !overflow_inline && columns.len() >= geometry.count as usize
+                if !overflow_inline
+                    && columns.len() >= geometry.count as usize
+                    && !column.GetBreakToken().is_null()
                 {
-                    break;
+                    break true;
                 }
                 if can_push {
                     min_appeal = Some(
@@ -663,10 +660,10 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                         }
                     }
                 }
-                if token.is_null() {
-                    break;
+                if !flow.Advance() {
+                    break false;
                 }
-            }
+            };
             if !balance && found_spanner {
                 // Even column-fill:auto balances the line before a spanner.
                 balance = true;
@@ -693,11 +690,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 violating_break |= trial.has_violating_break;
                 UpdateMinimalSpaceShortage(trial.minimal_space_shortage, &mut shortage);
             }
-            if !balance
-                || (!violating_break
-                    && count <= geometry.count as usize
-                    && (token.is_null() || found_spanner))
-            {
+            if !balance || (!violating_break && count <= geometry.count as usize && !has_more) {
                 break (columns, contribution, min_appeal);
             }
             // column_layout_algorithm.cc:1150-1189. Forced breaks
@@ -786,23 +779,6 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         total
     }
 
-    fn LayoutColumn(&self, params: &LayoutAlgorithmParams) -> &LayoutResult {
-        // The supplied algorithm must return a live column from the current
-        // layout heap. A failed call cannot be used to continue a break token.
-        let result = unsafe { self.content.Layout(params).as_ref() }
-            .expect("column content must return a layout result");
-        assert_eq!(
-            result.Status(),
-            EStatus::kSuccess,
-            "column block algorithm must not abort"
-        );
-        assert!(
-            result.GetPhysicalFragment().IsColumnBox(),
-            "expected a column fragment"
-        );
-        result
-    }
-
     // column_layout_algorithm.cc:1495-1517.
     fn PropagateBaselineFromChild(&mut self, child: &PhysicalBoxFragment, offset: LayoutUnit) {
         let fragment =
@@ -840,7 +816,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         let space = self.CreateConstraintSpaceForBalancing(geometry, size);
         let fragment_geometry =
             CalculateInitialFragmentGeometry(&space, self.Node(), self.GetBreakToken(), false);
-        let mut token = line.start;
+        let mut flow = FragmentainerPass::new(self.content, line.start);
         let mut runs = Vec::new();
         let mut tallest_content = LayoutUnit::default();
         let mut forced_breaks = 0;
@@ -848,13 +824,10 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         loop {
             let mut params =
                 LayoutAlgorithmParams::new(self.Node().clone(), &fragment_geometry, &space);
-            params.break_token = token;
             params.column_spanner_path = line.path;
             // Blink column_layout_algorithm.cc:1628-1642. Balancing needs
             // a real fragment, including break data and unbreakable heights.
-            let result = self.LayoutColumn(&params);
-            let fragment =
-                unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment() as *const _) };
+            let (result, fragment) = flow.Layout(params);
             let logical =
                 LogicalFragment::new(self.GetConstraintSpace().GetWritingDirection(), fragment);
             let height =
@@ -872,7 +845,6 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             }
             let spanner = result.GetColumnSpannerPath();
             let forced = result.HasForcedBreak();
-            token = fragment.GetBreakToken();
             line.tallest_unbreakable = line
                 .tallest_unbreakable
                 .max(result.TallestUnbreakableBlockSize());
@@ -889,7 +861,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             if forced {
                 forced_breaks += 1;
             }
-            if token.is_null() {
+            if !flow.Advance() {
                 break;
             }
         }

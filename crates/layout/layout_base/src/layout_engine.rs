@@ -86,6 +86,8 @@ pub enum LayoutEngineError {
     RuntimeError(&'static str),
 }
 
+mod fragmentation;
+pub use fragmentation::FragmentainerPass;
 mod queries;
 pub use queries::{ILayoutIntersectionEngine, LayoutRead, LayoutWrite, NativeIntersectionRoot};
 pub use engine::pointer::queries::ILayoutPointerEngine;
