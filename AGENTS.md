@@ -2100,9 +2100,13 @@ host. No GPU playback backend exists yet.
   through `ValidationMessageSource` and owns the Page's overlay and accessibility
   notifications, including when no focus engine is installed.
   Only `interaction_event_handling` assembles the device, drag, wheel,
-  hover, cursor and autoscroll engines. The widget and its device and drag
-  children may borrow `interaction_input_frame` operations. The frame
-  package can name cursor, hover and autoscroll contracts. It cannot import
+  scroll controls, hover, cursor and autoscroll engines. The widget, device,
+  scroll controls and drag packages may borrow `interaction_input_frame`
+  operations.
+  The widget injects `interaction_scroll_controls` for per-document
+  scrollbar activity and timers. Only a full widget requests capture and
+  resize through the same registry. The frame package can name cursor,
+  hover and autoscroll contracts. It cannot import
   the widget or any mouse, pointer, keyboard, gesture, wheel or drag engine
   implementation. Keep device dispatch in the selected child. A parent
   callback that runs default device handling retains it for every assembly.

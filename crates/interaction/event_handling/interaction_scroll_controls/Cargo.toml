@@ -1,0 +1,18 @@
+[package]
+name = "interaction_scroll_controls"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_input_frame = { path = "../interaction_input_frame" }
+dom = { path = "../../../dom/dom" }
+dom_values = { path = "../../../base/dom_values" }
+foundation = { path = "../../../base/foundation" }
+gfx = { path = "../../../base/gfx" }
+interaction_hit_testing = { path = "../../hit_testing/interaction_hit_testing" }
+interaction_input = { path = "../../interaction_input" }
+interaction_scrolling = { path = "../../interaction_scrolling" }
+layout = { path = "../../../layout/layout" }
+style = { path = "../../../style/style" }
+style_values = { path = "../../../base/style_values" }

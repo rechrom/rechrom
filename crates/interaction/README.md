@@ -122,6 +122,7 @@ let components = browser::InteractionComponents {
     gesture_detection: None,
     handling: Some(Box::new(browser::WheelEventHandlingEngine::new(
         Box::new(browser::WheelInputEngine),
+        Box::new(browser::ScrollControlsEngine),
     ))),
     hit_testing: Some(Box::new(browser::HitTestingEngine::default())),
     scrolling: Some(Box::new(browser::ScrollingEngine::default())),
@@ -173,9 +174,17 @@ consult the existing pointer manager without creating one. The mouse state
 read by cursor queries and the keyboard state used by scroll completion
 remain available independently of the full handler.
 
-The wheel widget binds only the scrolling package's `IFrameScrollbars`
-for activity, timers and document teardown. The full widget binds one
-`FrameScrollControls` instance extending that interface. Hit testing,
+Both widgets inject the [scroll controls engine](event_handling/interaction_scroll_controls/src/lib.rs)
+next to wheel input. During attachment the selected engine receives a
+weak frame client and returns one registry per document. Rebinding the
+viewport keeps that registry. Navigation clears its timers and the new
+document receives a fresh registry.
+
+The wheel widget requests `IScrollControlsEngine<dyn IFrameScrollbars>`
+for activity, timers and document teardown. Its `ScrollbarRegistry` holds
+only scrollbar state. The full widget requests `IScrollControlsEngine`
+and receives one `FrameScrollControls` instance. Its `ScrollControlRegistry`
+adds resize handles to that same scrollbar registry. Hit testing,
 pointer capture and timer delivery all refer to the same native scrollbar.
 Only the full widget installs the frame view used to cancel scroll animations
 on gesture tap-down.
@@ -237,6 +246,7 @@ let handling = browser::EventHandlingEngine::new(
     Box::new(browser::KeyboardInputEngine),
     Box::new(browser::GestureInputEngine),
     Box::new(browser::WheelInputEngine),
+    Box::new(browser::ScrollControlsEngine),
     Box::new(browser::CursorEngine),
     Box::new(browser::HoverEngine),
     Box::new(browser::DragTargetEngine),
@@ -2797,7 +2807,7 @@ scroll chaining/default action, and typed scroll updates. Compositor scrolling
 and pending/active-tree state remain in `compositor`.
 
 For a pointer resize (paint_layer_scrollable_area.cc:2442–2515), Layout
-plans pixel lengths. The [frame adapter](interaction/src/scrolling_unit/pointer_scroll_controls.rs)
+plans pixel lengths. The [scroll controls engine](event_handling/interaction_scroll_controls/src/controls.rs)
 asks the document's [Style query](../style/style/src/engine/queries.rs)
 for the next inline declaration. It releases the view before sending the
 DOM mutation. The second dimension reads the declaration left by the first.
@@ -2838,7 +2848,7 @@ keeps the per-frame unit assembly in its unit modules (`src/*_unit/`, `frame.rs`
 
 The host `InputEvent` values and the widget's input queue are
 `event_handling_unit/`, cursor selection `hit_testing_unit/cursor.rs`, the
-native scrollbar controls `scrolling_unit/pointer_scroll_controls.rs` (D2).
+native scrollbar controls in `interaction_scroll_controls` (D2).
 The frame's event dispatcher is `event_dispatch_unit/dispatcher.rs`, the frame
 binding (`Interaction`, `FrameUnits`) `frame.rs`, the Page-facing values
 `interaction_contract.rs` and `page_interaction.rs`. These modules convert the

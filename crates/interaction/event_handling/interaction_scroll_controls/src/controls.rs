@@ -1,43 +1,37 @@
 //! PointerManager leaves over canonical Scrollbar/ScrollableArea owners.
 //! Scrollbar algorithms stay in InteractionScroll; Layout owns resize used
 //! values and geometry. Page supplies only scoped native calls and effects.
-use crate::core::input::pointer_event_manager::{
-    PointerResizeArea, PointerResizeTransform,
-};
 use foundation::Persistent;
 use interaction_input::public::common::input::{
     web_gesture_event::WebGestureEvent, web_input_event::Type, web_mouse_event::WebMouseEvent,
     web_pointer_event::WebPointerEvent,
 };
+use interaction_input_frame::core::input::pointer_event_manager::{
+    PointerResizeArea, PointerResizeTransform,
+};
 use interaction_scrolling::core::scroll::frame_scrollbars::{
     IFrameScrollbars, ScrollbarTimerKind, ScrollbarTimerTask,
 };
 use interaction_scrolling::core::scroll::scrollbar::{
-    self, ScrollOffsets, ScrollbarGesture, ScrollbarSource,
-    ScrollbarThumbUse, ThumbGeometry,
+    self, ScrollOffsets, ScrollbarGesture, ScrollbarSource, ScrollbarThumbUse, ThumbGeometry,
 };
 use interaction_scrolling::core::scroll::{scrollbar_animation as animation, scrollbar_theme};
 use layout::{
-    queries::NativePointerResizeArea,
     object::Scrollbar,
+    queries::NativePointerResizeArea,
     values::{ScrollbarOrientation, ScrollbarPart},
 };
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     io,
-    rc::{Rc, Weak},
+    rc::Rc,
     time::Duration,
 };
 
-use crate::frame_host::{
-    FrameClients, FrameHostBinding, FrameTask, FrameTaskHandle, FrameTaskType, FrameView,
-    LifecycleTarget,
-};
-/// The composited scrollbar layer values a Mac overlay-scrollbar animation
-/// step published (ScrollableArea::SetScrollbarNeedsPaintInvalidation), the
-/// value `FrameHost::SetScrollbarNeedsPaintInvalidation` carries.
-pub use interaction_hit_testing::frame::ScrollbarPaintInvalidation;
+use crate::IScrollControlsClient;
+use interaction_hit_testing::frame::{FrameView, LifecycleTarget, ScrollbarPaintInvalidation};
+use interaction_hit_testing::FrameHostBinding;
 
 /// ScrollableArea::fade_overlay_scrollbars_timer_: one pending overlay fade
 /// per scrollable area, keyed by the area's identity.
@@ -53,25 +47,22 @@ struct OverlayFadeTimer {
 /// MouseEventManager), Layout's resize-mode door, and the frame's
 /// FrameScheduler (clock, timers, visual updates, scrollbar gesture
 /// injection). Holds the frame's units weakly: they own these controls.
-pub(crate) struct FrameScrollbarServices {
-    units: Weak<crate::frame::FrameUnits>,
+struct FrameScrollbarServices {
+    client: Box<dyn IScrollControlsClient>,
     /// The pending overlay fades of the frame's scrollable areas.
     overlay_timers: RefCell<HashMap<usize, OverlayFadeTimer>>,
     overlay_generation: Cell<u64>,
 }
 impl FrameScrollbarServices {
-    pub(crate) fn new(units: Weak<crate::frame::FrameUnits>) -> Rc<Self> {
+    fn new(client: Box<dyn IScrollControlsClient>) -> Rc<Self> {
         Rc::new(Self {
-            units,
+            client,
             overlay_timers: Default::default(),
             overlay_generation: Cell::new(0),
         })
     }
     fn Host(&self) -> Option<FrameHostBinding> {
-        self.units.upgrade()?.frame_host.borrow().clone()
-    }
-    fn Clients(&self) -> Option<FrameClients> {
-        self.units.upgrade()?.frame_clients.borrow().clone()
+        self.client.Host()
     }
     /// The frame's view for one read; None while the frame has no view to
     /// lend (detached, or an owner is borrowed up the stack).
@@ -90,33 +81,15 @@ impl FrameScrollbarServices {
     /// the frame's MouseEventManager's last root-frame position in the
     /// scrollbar's frame rect.
     fn MouseInScrollbarFrameRect(&self, owner: &Persistent<Scrollbar>) -> bool {
-        let Some(units) = self.units.upgrade() else {
+        let Some(point) = self.client.MousePositionInRootFrame() else {
             return false;
         };
-        let Some(input) = units.Input() else { return false };
-        let point = input.source_input
-            .mouse
-            .LastKnownMousePositionInRootFrame();
-        let point = gfx::Point::new(point.x().floor() as i32, point.y().floor() as i32);
         self.ReadView(|view| {
             let point = Self::PointFromRoot(view, point);
             let bar = unsafe { &*owner.Get() };
             bar.IsConnectedToScrollableArea() && bar.FrameRect().ContainsPoint(point)
         })
         .unwrap_or(false)
-    }
-    /// The monotonic clock ScrollbarTheme animations read (FrameScheduler).
-    fn MonotonicTimeMicros(&self) -> i64 {
-        self.Clients()
-            .map_or(0, |clients| clients.scheduler.MonotonicTimeMicros())
-    }
-    /// Scrollbar::SetNeedsPaintInvalidation's
-    /// PaintArtifactCompositor::SetNeedsUpdate: LocalFrameView::
-    /// ScheduleAnimation (FrameScheduler::ScheduleVisualUpdate).
-    fn ScrollbarPaintArtifactCompositorNeedsUpdate(&self) {
-        if let (Some(host), Some(clients)) = (self.Host(), self.Clients()) {
-            clients.scheduler.ScheduleVisualUpdate(host.frame);
-        }
     }
     /// The thumb geometry at the ScrollAnimator's desired target offset
     /// (scrollbar.cc), with the frame's user ScrollAnimators.
@@ -125,14 +98,9 @@ impl FrameScrollbarServices {
         let input = scrollbar
             .InputScrollState()
             .expect("connected source scrollbar");
-        let animators = self
-            .units
-            .upgrade()
-            .and_then(|units| units.scrolling.Input())
-            .map(|input| input.Animators().clone());
-        let target = animators
-            .and_then(|animators| animators.Get(input.area_identity))
-            .and_then(|animator| animator.Snapshot().desired_target_offset)
+        let target = self
+            .client
+            .DesiredTargetOffset(input.area_identity)
             .unwrap_or(input.current_offset);
         self.ReadView(|view| {
             view.layout
@@ -144,29 +112,13 @@ impl FrameScrollbarServices {
             (geometry.thumb_position, geometry.thumb_length)
         })
     }
-    /// One of the Scrollbar's timers, on the frame's task runner.
-    fn StartScrollbarTimer(&self, delay: Duration, task: ScrollbarTimerTask) -> io::Result<u64> {
-        let (Some(host), Some(clients)) = (self.Host(), self.Clients()) else {
-            return Err(io::Error::other("scrollbar timer: the frame has no FrameScheduler"));
-        };
-        clients
-            .scheduler
-            .PostTask(
-                host.frame,
-                FrameTaskType::InternalDefault,
-                FrameTask::ScrollbarTimer(task),
-                delay,
-            )
-            .map(|handle| handle.0)
-    }
-    fn CancelScrollbarTimer(&self, token: u64) {
-        if let (Some(host), Some(clients)) = (self.Host(), self.Clients()) {
-            clients.scheduler.CancelTask(host.frame, FrameTaskHandle(token));
-        }
-    }
     /// Scrollbar::ConvertFromRootFrame: the frame view's conversion, then
     /// the resident scrollbar's box-local conversion.
-    fn ScrollbarPointFromRootFrame(&self, owner: &Persistent<Scrollbar>, point: gfx::Point) -> gfx::Point {
+    fn ScrollbarPointFromRootFrame(
+        &self,
+        owner: &Persistent<Scrollbar>,
+        point: gfx::Point,
+    ) -> gfx::Point {
         self.ReadView(|view| {
             let point = Self::PointFromRoot(view, point);
             view.layout
@@ -185,8 +137,12 @@ impl FrameScrollbarServices {
     fn CountScrollbarUse(&self, feature: ScrollbarThumbUse) {
         use dom::use_counter::WebFeature;
         let feature = match feature {
-            ScrollbarThumbUse::VerticalMouse => WebFeature::kVerticalScrollbarThumbScrollingWithMouse,
-            ScrollbarThumbUse::VerticalTouch => WebFeature::kVerticalScrollbarThumbScrollingWithTouch,
+            ScrollbarThumbUse::VerticalMouse => {
+                WebFeature::kVerticalScrollbarThumbScrollingWithMouse
+            }
+            ScrollbarThumbUse::VerticalTouch => {
+                WebFeature::kVerticalScrollbarThumbScrollingWithTouch
+            }
             ScrollbarThumbUse::HorizontalMouse => {
                 WebFeature::kHorizontalScrollbarThumbScrollingWithMouse
             }
@@ -197,18 +153,13 @@ impl FrameScrollbarServices {
                 WebFeature::kScrollbarUseScrollbarButtonReversedDirection
             }
             ScrollbarThumbUse::VerticalButton => WebFeature::kScrollbarUseVerticalScrollbarButton,
-            ScrollbarThumbUse::HorizontalButton => WebFeature::kScrollbarUseHorizontalScrollbarButton,
+            ScrollbarThumbUse::HorizontalButton => {
+                WebFeature::kScrollbarUseHorizontalScrollbarButton
+            }
             ScrollbarThumbUse::VerticalTrack => WebFeature::kScrollbarUseVerticalScrollbarTrack,
             ScrollbarThumbUse::HorizontalTrack => WebFeature::kScrollbarUseHorizontalScrollbarTrack,
         };
         self.ReadView(|view| view.dom.GetDocument().CountUse(feature));
-    }
-    /// InputHandlerProxy scrollbar gesture injection (WidgetInputHandlerManager).
-    fn InjectScrollbarGesture(&self, request: ScrollbarGesture) -> io::Result<()> {
-        let Some(clients) = self.Clients() else {
-            return Err(io::Error::other("scrollbar gesture: the frame has no FrameScheduler"));
-        };
-        clients.scheduler.PostInputToImpl(request)
     }
     /// ScrollableArea::MouseEnteredScrollbar / MouseExitedScrollbar /
     /// ShowNonMacOverlayScrollbars (scrollable_area.cc:682-715,961-1002):
@@ -223,9 +174,11 @@ impl FrameScrollbarServices {
         // It is not Blink's separate PagePopup widget.
         let update = self
             .ReadView(|view| {
-                view.layout
-                    .Pointer()
-                    .PointerScrollbarInteraction(unsafe { &*owner.Get() }, event, false)
+                view.layout.Pointer().PointerScrollbarInteraction(
+                    unsafe { &*owner.Get() },
+                    event,
+                    false,
+                )
             })
             .flatten();
         let Some((area, update)) = update else {
@@ -235,7 +188,7 @@ impl FrameScrollbarServices {
         if update.stop_timer || update.schedule_after_us.is_some() {
             let timer = self.overlay_timers.borrow_mut().remove(&identity);
             if let Some(timer) = timer {
-                self.CancelScrollbarTimer(timer.token);
+                self.client.CancelScrollbarTimer(timer.token);
             }
         }
         if let Some(delay) = update.schedule_after_us {
@@ -245,7 +198,7 @@ impl FrameScrollbarServices {
                 .checked_add(1)
                 .expect("overlay timer generation");
             self.overlay_generation.set(generation);
-            let token = self.StartScrollbarTimer(
+            let token = self.client.StartScrollbarTimer(
                 Duration::from_micros(delay),
                 ScrollbarTimerTask {
                     scrollbar_identity: identity,
@@ -262,7 +215,7 @@ impl FrameScrollbarServices {
                 },
             );
         }
-        self.ScrollbarPaintArtifactCompositorNeedsUpdate();
+        self.client.ScheduleVisualUpdate();
         Ok(())
     }
     /// ScrollableArea::FadeOverlayScrollbarsTimerFired, only for the fade
@@ -290,13 +243,13 @@ impl FrameScrollbarServices {
                 layout::mutation::PointerMutation::ScrollbarFadeTimerFired(&timer.area),
             ),
         );
-        self.ScrollbarPaintArtifactCompositorNeedsUpdate();
+        self.client.ScheduleVisualUpdate();
     }
     /// The frame's pending overlay fades end with its Document.
     fn CancelOverlayTimers(&self) {
         let timers = self.overlay_timers.take();
         for (_, timer) in timers {
-            self.CancelScrollbarTimer(timer.token);
+            self.client.CancelScrollbarTimer(timer.token);
         }
     }
     /// The Mac overlay-scrollbar animation step on the live scrollbar
@@ -324,14 +277,17 @@ impl FrameScrollbarServices {
             })
             .flatten();
         if let (Some(update), Some(host)) = (update, self.Host()) {
-            host.host.SetScrollbarNeedsPaintInvalidation(host.frame, ScrollbarPaintInvalidation {
-                compositor_element_id: update.compositor_element_id,
-                target_node_id: update.target_node_id,
-                painted_opacity: update.painted_opacity,
-                painted_thumb_width: update.painted_thumb_width,
-                needs_repaint: update.needs_repaint,
-                hidden_changed: update.hidden_changed,
-            });
+            host.host.SetScrollbarNeedsPaintInvalidation(
+                host.frame,
+                ScrollbarPaintInvalidation {
+                    compositor_element_id: update.compositor_element_id,
+                    target_node_id: update.target_node_id,
+                    painted_opacity: update.painted_opacity,
+                    painted_thumb_width: update.painted_thumb_width,
+                    needs_repaint: update.needs_repaint,
+                    hidden_changed: update.hidden_changed,
+                },
+            );
         }
     }
     /// PaintLayerScrollableArea::Resize (paint_layer_scrollable_area.cc
@@ -350,7 +306,9 @@ impl FrameScrollbarServices {
         let plan = host
             .ReadView(|view| {
                 let point = Self::PointFromRoot(view, point);
-                view.layout.Pointer().PlanPointerResize(area, point, transform)
+                view.layout
+                    .Pointer()
+                    .PlanPointerResize(area, point, transform)
             })
             .map_err(|_| detached())?;
         let Some(plan) = plan else {
@@ -375,26 +333,27 @@ impl FrameScrollbarServices {
                     )
                 })
                 .map_err(|_| detached())?
-                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "resize element detached"))?;
+                .ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::NotFound, "resize element detached")
+                })?;
             let (inline_style, independent) = match result {
                 style::queries::CSSInlineDeclarationMutation::Changed(value) => (value, false),
-                style::queries::CSSInlineDeclarationMutation::ChangedIndependent(value) => (value, true),
+                style::queries::CSSInlineDeclarationMutation::ChangedIndependent(value) => {
+                    (value, true)
+                }
                 style::queries::CSSInlineDeclarationMutation::Unchanged => continue,
             };
             // The frame's DOM mutation leaves synchronously through its
             // emitter (the Page's mutation path for the frame's Document).
-            let units = self.units.upgrade().ok_or_else(detached)?;
-            (units.emit)(crate::interaction_contract::InteractionOutput::DocumentMutation(
-                dom::dom_mutation::DOMMutation {
-                    mutation_type: dom::dom_mutation::DOMMutationType::kSetAttribute,
-                    target_node_id: plan.node_id,
-                    name: "style".into(),
-                    value: inline_style.SourceText().to_owned(),
-                    inline_style: Some(inline_style),
-                    inline_style_independent: independent,
-                    ..Default::default()
-                },
-            ));
+            self.client.ApplyMutation(dom::dom_mutation::DOMMutation {
+                mutation_type: dom::dom_mutation::DOMMutationType::kSetAttribute,
+                target_node_id: plan.node_id,
+                name: "style".into(),
+                value: inline_style.SourceText().to_owned(),
+                inline_style: Some(inline_style),
+                inline_style_independent: independent,
+                ..Default::default()
+            })?;
         }
         // paint_layer_scrollable_area.cc:2513 Document::UpdateStyleAndLayout
         // (kSizeChange), after every view above is closed.
@@ -440,10 +399,18 @@ impl FrameScrollbarServices {
             .unwrap_or(false)
     }
     fn HasLayerAndLayoutBox(&self, area: &NativePointerResizeArea) -> bool {
-        self.ReadView(|view| view.layout.Pointer().PointerResizeAreaHasLayerAndLayoutBox(area))
-            .unwrap_or(false)
+        self.ReadView(|view| {
+            view.layout
+                .Pointer()
+                .PointerResizeAreaHasLayerAndLayoutBox(area)
+        })
+        .unwrap_or(false)
     }
-    fn InitializeResizeTransform(&self, area: &NativePointerResizeArea, point: gfx::Point) -> gfx::Transform {
+    fn InitializeResizeTransform(
+        &self,
+        area: &NativePointerResizeArea,
+        point: gfx::Point,
+    ) -> gfx::Transform {
         self.ReadView(|view| {
             let point = Self::PointFromRoot(view, point);
             view.layout
@@ -457,17 +424,15 @@ impl FrameScrollbarServices {
 /// Strong retention represents the original native object's wrapper identity.
 /// PointerManager's capture members are Weak; per-hit wrappers would otherwise
 /// expire between down and move. Clear this registry at source Clear/dispose.
-pub struct PagePointerScrollControlOwners {
+pub(crate) struct ScrollbarRegistry {
     frame: Rc<FrameScrollbarServices>,
     scrollbars: RefCell<HashMap<usize, Rc<NativePointerScrollbar>>>,
-    areas: RefCell<HashMap<usize, Rc<NativePointerResizeOwner>>>,
 }
-impl PagePointerScrollControlOwners {
-    pub(crate) fn new(frame: Rc<FrameScrollbarServices>) -> Self {
+impl ScrollbarRegistry {
+    pub(crate) fn new(client: Box<dyn IScrollControlsClient>) -> Self {
         Self {
-            frame,
+            frame: FrameScrollbarServices::new(client),
             scrollbars: Default::default(),
-            areas: Default::default(),
         }
     }
     fn NativeScrollbar(&self, owner: Persistent<Scrollbar>) -> Rc<NativePointerScrollbar> {
@@ -527,18 +492,13 @@ impl NativePointerScrollbar {
             || foundation::scrollbar_theme_settings::ScrollbarThemeSettings::FluentScrollbarsEnabled(
             )
         {
-            let preferences = self.frame.units.upgrade()
-                .map(|units| units.InputPreferences().scroll)
-                .unwrap_or_default();
+            let preferences = self.frame.client.Preferences();
             scrollbar_theme::MouseTheme::Aura(preferences)
         } else {
             scrollbar_theme::MouseTheme::Base
         }
     }
-    fn Interaction(
-        &self,
-        event: layout::values::NativeScrollbarInteraction,
-    ) {
+    fn Interaction(&self, event: layout::values::NativeScrollbarInteraction) {
         if let Err(error) = self.frame.ScrollbarInteraction(&self.owner, event) {
             self.error.borrow_mut().get_or_insert(error);
         }
@@ -551,7 +511,7 @@ impl NativePointerScrollbar {
             match effect {
                 animation::Effect::Cancel(timer) => {
                     if let Some((_, token)) = self.mac_tokens.borrow_mut().remove(&timer) {
-                        self.frame.CancelScrollbarTimer(token);
+                        self.frame.client.CancelScrollbarTimer(token);
                     }
                 }
                 animation::Effect::Schedule {
@@ -559,7 +519,7 @@ impl NativePointerScrollbar {
                     generation,
                     delay_us,
                 } => {
-                    let token = self.frame.StartScrollbarTimer(
+                    let token = self.frame.client.StartScrollbarTimer(
                         Duration::from_micros(delay_us),
                         ScrollbarTimerTask {
                             scrollbar_identity: self.owner.Get() as usize,
@@ -592,7 +552,7 @@ impl NativePointerScrollbar {
         }
     }
 }
-impl crate::core::input::event_handler::Scrollbar for NativePointerScrollbar {
+impl interaction_input_frame::core::input::event_handler::Scrollbar for NativePointerScrollbar {
     fn HandleGestureTapOrPress(&self, event: &WebGestureEvent) -> bool {
         let handled = scrollbar::HandleGestureTapOrPress(self, event);
         self.CheckError();
@@ -686,24 +646,16 @@ impl ScrollbarSource for NativePointerScrollbar {
         }
     }
     fn MouseEnteredScrollbar(&self) {
-        self.Interaction(
-            layout::values::NativeScrollbarInteraction::Entered,
-        );
+        self.Interaction(layout::values::NativeScrollbarInteraction::Entered);
     }
     fn MouseExitedScrollbar(&self) {
-        self.Interaction(
-            layout::values::NativeScrollbarInteraction::Exited,
-        );
+        self.Interaction(layout::values::NativeScrollbarInteraction::Exited);
     }
     fn MouseCapturedScrollbar(&self) {
-        self.Interaction(
-            layout::values::NativeScrollbarInteraction::Captured,
-        );
+        self.Interaction(layout::values::NativeScrollbarInteraction::Captured);
     }
     fn MouseReleasedScrollbar(&self) {
-        self.Interaction(
-            layout::values::NativeScrollbarInteraction::Released,
-        );
+        self.Interaction(layout::values::NativeScrollbarInteraction::Released);
     }
     fn UsesFluentOverlayScrollbars(&self) -> bool {
         !self.native().IsCustomScrollbar()
@@ -715,7 +667,7 @@ impl ScrollbarSource for NativePointerScrollbar {
         self.native().InvalidatePaintForInput();
     }
     fn SetPaintArtifactCompositorNeedsUpdate(&self) {
-        self.frame.ScrollbarPaintArtifactCompositorNeedsUpdate();
+        self.frame.client.ScheduleVisualUpdate();
     }
     fn InputState(&self) -> &dom_values::scrollbar_input_state::ScrollbarInputState {
         self.native().InputState()
@@ -745,8 +697,7 @@ impl ScrollbarSource for NativePointerScrollbar {
             == ScrollbarPart::kThumbPart
     }
     fn ConvertFromRootFrame(&self, point: gfx::Point) -> gfx::Point {
-        self.frame
-            .ScrollbarPointFromRootFrame(&self.owner, point)
+        self.frame.ScrollbarPointFromRootFrame(&self.owner, point)
     }
     fn ThumbGeometry(&self) -> ThumbGeometry {
         let value = self.native().ThemeGeometryAt(self.native().CurrentPos());
@@ -780,7 +731,7 @@ impl ScrollbarSource for NativePointerScrollbar {
         if self.error.borrow().is_some() {
             return;
         }
-        if let Err(error) = self.frame.InjectScrollbarGesture(request) {
+        if let Err(error) = self.frame.client.InjectScrollbarGesture(request) {
             *self.error.borrow_mut() = Some(error);
         }
     }
@@ -797,7 +748,7 @@ impl ScrollbarSource for NativePointerScrollbar {
             }
         }
         if self.native().SetPressedPart(part) {
-            self.frame.ScrollbarPaintArtifactCompositorNeedsUpdate();
+            self.frame.client.ScheduleVisualUpdate();
         }
     }
     fn HitTestRootFramePosition(&self, point: gfx::Point) -> ScrollbarPart {
@@ -809,7 +760,7 @@ impl ScrollbarSource for NativePointerScrollbar {
     }
     fn SetHoveredPart(&self, part: ScrollbarPart) {
         if self.native().SetHoveredPart(part) {
-            self.frame.ScrollbarPaintArtifactCompositorNeedsUpdate();
+            self.frame.client.ScheduleVisualUpdate();
         }
     }
     fn StartAutoscrollTimer(&self, delay: Duration) {
@@ -822,7 +773,7 @@ impl ScrollbarSource for NativePointerScrollbar {
             .expect("scrollbar timer generation exhausted");
         state.autoscroll_timer_generation.set(generation);
         state.autoscroll_timer_active.set(true);
-        match self.frame.StartScrollbarTimer(
+        match self.frame.client.StartScrollbarTimer(
             delay,
             ScrollbarTimerTask {
                 scrollbar_identity: self.owner.Get() as usize,
@@ -840,7 +791,7 @@ impl ScrollbarSource for NativePointerScrollbar {
     fn StopAutoscrollTimer(&self) {
         self.InputState().autoscroll_timer_active.set(false);
         if let Some(token) = self.timer_token.take() {
-            self.frame.CancelScrollbarTimer(token);
+            self.frame.client.CancelScrollbarTimer(token);
         }
     }
     fn AutoscrollTimerDelay(&self) -> Duration {
@@ -899,14 +850,13 @@ impl PointerResizeArea for NativePointerResizeOwner {
     }
 }
 
-impl IFrameScrollbars for PagePointerScrollControlOwners {
+impl IFrameScrollbars for ScrollbarRegistry {
     fn Clear(&self) {
         let scrollbars = self.scrollbars.take();
-        self.areas.borrow_mut().clear();
         for scrollbar in scrollbars.values() {
             scrollbar::StopTimerIfNeeded(scrollbar.as_ref());
             for (_, (_, token)) in scrollbar.mac_tokens.take() {
-                self.frame.CancelScrollbarTimer(token);
+                self.frame.client.CancelScrollbarTimer(token);
             }
         }
         self.frame.CancelOverlayTimers();
@@ -920,7 +870,7 @@ impl IFrameScrollbars for PagePointerScrollControlOwners {
             let owner = self.NativeScrollbar(activity.scrollbar);
             if matches!(activity.kind, Kind::Removed) {
                 for (_, (_, token)) in owner.mac_tokens.take() {
-                    self.frame.CancelScrollbarTimer(token);
+                    self.frame.client.CancelScrollbarTimer(token);
                 }
                 owner.mac_animation.borrow_mut().take();
                 continue;
@@ -948,7 +898,8 @@ impl IFrameScrollbars for PagePointerScrollControlOwners {
                 Kind::MouseEntered => animation::Activity::Entered,
                 Kind::MouseExited => animation::Activity::Exited,
             };
-            let now = animation::TimeTicks::FromMicroseconds(self.frame.MonotonicTimeMicros());
+            let now =
+                animation::TimeTicks::FromMicroseconds(self.frame.client.MonotonicTimeMicros());
             let effects = owner
                 .mac_animation
                 .borrow_mut()
@@ -985,7 +936,7 @@ impl IFrameScrollbars for PagePointerScrollControlOwners {
                 }
                 owner.mac_tokens.borrow_mut().remove(&timer);
                 let now =
-                    animation::TimeTicks::FromMicroseconds(self.frame.MonotonicTimeMicros());
+                    animation::TimeTicks::FromMicroseconds(self.frame.client.MonotonicTimeMicros());
                 let effects = owner
                     .mac_animation
                     .borrow_mut()
@@ -998,19 +949,56 @@ impl IFrameScrollbars for PagePointerScrollControlOwners {
     }
 }
 
+/// Only a full widget owns resize handles. Its timer and pointer paths
+/// both use the embedded registry, including after a viewport rebind.
+pub(crate) struct ScrollControlRegistry {
+    bars: ScrollbarRegistry,
+    areas: RefCell<HashMap<usize, Rc<NativePointerResizeOwner>>>,
+}
+
+impl ScrollControlRegistry {
+    pub(crate) fn new(client: Box<dyn IScrollControlsClient>) -> Self {
+        Self {
+            bars: ScrollbarRegistry::new(client),
+            areas: RefCell::default(),
+        }
+    }
+}
+
+impl IFrameScrollbars for ScrollControlRegistry {
+    fn Clear(&self) {
+        self.areas.borrow_mut().clear();
+        self.bars.Clear();
+    }
+    fn RunTimer(&self, task: ScrollbarTimerTask) -> io::Result<()> {
+        self.bars.RunTimer(task)
+    }
+    fn HandleNativeActivities(
+        &self,
+        activities: Vec<layout::values::NativeScrollbarActivity>,
+    ) -> io::Result<()> {
+        self.bars.HandleNativeActivities(activities)
+    }
+}
+
 /// Pointer capture, hit testing and gesture dispatch must agree on identity.
-impl crate::core::frame::local_frame_view::FrameScrollControls for PagePointerScrollControlOwners {
-    fn Scrollbar(&self, owner: Persistent<Scrollbar>) -> Rc<dyn crate::core::input::event_handler::Scrollbar> {
-        self.NativeScrollbar(owner)
+impl interaction_input_frame::core::frame::local_frame_view::FrameScrollControls
+    for ScrollControlRegistry
+{
+    fn Scrollbar(
+        &self,
+        owner: Persistent<Scrollbar>,
+    ) -> Rc<dyn interaction_input_frame::core::input::event_handler::Scrollbar> {
+        self.bars.NativeScrollbar(owner)
     }
     /// Captured EventHandler results reuse the original overflow-control owner;
     /// converting back must never manufacture a different Scrollbar identity.
     fn HitTestScrollbar(
         &self,
-        scrollbar: &Rc<dyn crate::core::input::event_handler::Scrollbar>,
+        scrollbar: &Rc<dyn interaction_input_frame::core::input::event_handler::Scrollbar>,
     ) -> Option<interaction_hit_testing::core::layout::hit_test_result::ScrollbarRef> {
-        let native = self.scrollbars.borrow().values().find_map(|native| {
-            let candidate: Rc<dyn crate::core::input::event_handler::Scrollbar> =
+        let native = self.bars.scrollbars.borrow().values().find_map(|native| {
+            let candidate: Rc<dyn interaction_input_frame::core::input::event_handler::Scrollbar> =
                 native.clone();
             Rc::ptr_eq(&candidate, scrollbar).then(|| native.owner.clone())
         })?;
@@ -1023,7 +1011,7 @@ impl crate::core::frame::local_frame_view::FrameScrollControls for PagePointerSc
         owner: Persistent<Scrollbar>,
         event: &WebGestureEvent,
     ) -> Result<bool, ()> {
-        let owner = self.NativeScrollbar(owner);
+        let owner = self.bars.NativeScrollbar(owner);
         let handled = scrollbar::HandleGestureTapOrPress(owner.as_ref(), event);
         let error = owner.error.borrow_mut().take();
         match error {
@@ -1032,7 +1020,7 @@ impl crate::core::frame::local_frame_view::FrameScrollControls for PagePointerSc
         }
     }
     fn EnclosingLayerScrollableArea(&self, node: u64) -> Option<Rc<dyn PointerResizeArea>> {
-        let area = self.frame.ResizeAreaForNode(node)?;
+        let area = self.bars.frame.ResizeAreaForNode(node)?;
         Some(
             self.areas
                 .borrow_mut()
@@ -1040,7 +1028,7 @@ impl crate::core::frame::local_frame_view::FrameScrollControls for PagePointerSc
                 .or_insert_with(|| {
                     Rc::new(NativePointerResizeOwner {
                         area,
-                        frame: self.frame.clone(),
+                        frame: self.bars.frame.clone(),
                     })
                 })
                 .clone(),

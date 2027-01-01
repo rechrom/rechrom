@@ -158,17 +158,21 @@ fn AttachWidget(
 /// Other device classes stay unhandled.
 pub struct WheelEventHandlingEngine {
     wheel: Box<dyn IWheelInputEngine>,
+    scroll_controls: Box<dyn IScrollControlsEngine<dyn IFrameScrollbars>>,
 }
 
 impl WheelEventHandlingEngine {
-    pub fn new(wheel: Box<dyn IWheelInputEngine>) -> Self {
-        Self { wheel }
+    pub fn new(
+        wheel: Box<dyn IWheelInputEngine>,
+        scroll_controls: Box<dyn IScrollControlsEngine<dyn IFrameScrollbars>>,
+    ) -> Self {
+        Self { wheel, scroll_controls }
     }
 }
 
 impl Default for WheelEventHandlingEngine {
     fn default() -> Self {
-        Self::new(Box::new(WheelInputEngine))
+        Self::new(Box::new(WheelInputEngine), Box::new(ScrollControlsEngine))
     }
 }
 
@@ -177,7 +181,7 @@ impl IEventHandlingEngine for WheelEventHandlingEngine {
         ctx.frame
             .units
             .scrolling
-            .BindScrollbars(Rc::downgrade(&ctx.frame.units));
+            .BindScrollbars(&ctx.frame.units, self.scroll_controls.as_ref());
         AttachWidget(ctx, None)
     }
     fn Input(
@@ -262,7 +266,7 @@ impl IEventHandlingEngine for EventHandlingEngine {
         ctx.frame
             .units
             .scrolling
-            .BindPointerControls(&ctx.frame.units);
+            .BindPointerControls(&ctx.frame.units, self.ScrollControls());
         AttachWidget(ctx, Some(Box::new(FrameEventHandler::default())))
     }
     fn Input(

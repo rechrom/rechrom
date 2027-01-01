@@ -4410,6 +4410,40 @@ fn pointer_resize_applies_both_dimensions_to_the_current_inline_style() {
 
 #[test]
 fn native_scroll_owners_work_without_focus_selection_or_editor() {
+    // A wheel widget needs no implementation of the pointer/resize surface.
+    #[derive(Default)]
+    struct Bars {
+        cleared: Cell<bool>,
+    }
+
+    impl crate::IFrameScrollbars for Bars {
+        fn Clear(&self) {
+            self.cleared.set(true);
+        }
+        fn RunTimer(&self, _: interaction::mutation::ScrollbarTimerTask) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn HandleNativeActivities(
+            &self,
+            _: Vec<layout::values::NativeScrollbarActivity>,
+        ) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct WheelControls(Rc<std::cell::RefCell<Option<Rc<Bars>>>>);
+    impl crate::IScrollControlsEngine<dyn crate::IFrameScrollbars> for WheelControls {
+        fn Attach(
+            &self,
+            client: Box<dyn crate::IScrollControlsClient>,
+        ) -> Rc<dyn crate::IFrameScrollbars> {
+            assert!(client.Host().is_some());
+            let bars = Rc::new(Bars::default());
+            self.0.replace(Some(bars.clone()));
+            bars
+        }
+    }
+
     struct WheelOnly;
     impl crate::IWheelInputEngine for WheelOnly {
         fn HandleInput(&self, input: &crate::WheelInput<'_>) -> interaction::output::WebInputEventResult {
@@ -4423,10 +4457,14 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let probe = Rc::new(ScrollProbe::default());
+        let controls = Rc::new(std::cell::RefCell::new(None));
         let interaction = Some(
             InteractionComponents {
                 gesture_detection: None,
-                handling: Some(Box::new(crate::WheelEventHandlingEngine::new(Box::new(WheelOnly)))),
+                handling: Some(Box::new(crate::WheelEventHandlingEngine::new(
+                    Box::new(WheelOnly),
+                    Box::new(WheelControls(controls.clone())),
+                ))),
                 hit_testing: Some(Box::new(crate::HitTestingEngine::default())),
                 scrolling: Some(Box::new(ProbeScrolling(
                     crate::ScrollingEngine::default(),
@@ -4454,6 +4492,8 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
             .unwrap();
         page.EnsureInteractionScrollOwners();
         let root = page.state.FrameTree().root;
+        let attached = || controls.borrow().as_ref().unwrap().clone();
+        let first = attached();
         let alive = page
             .state
             .InteractionEngine()
@@ -4552,6 +4592,8 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
 
         // Reusing the root frame must not let its old source bind the new
         // viewport. A turn that already acquired the pair may still finish.
+        assert!(Rc::ptr_eq(&first, &attached()));
+        assert!(!first.cleared.get());
         let previous = source();
         let pinned = previous.Bind().unwrap();
         page.ParseDocumentSource("<!doctype html><div style='height:1000px'>new</div>")
@@ -4561,6 +4603,8 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
             .unwrap();
         page.EnsureInteractionScrollOwners();
         assert_eq!(page.state.FrameTree().root, root);
+        assert!(first.cleared.get());
+        assert!(!Rc::ptr_eq(&first, &attached()));
         assert!(previous.Bind().is_none());
         assert!(!Rc::ptr_eq(&pinned, &source().Bind().unwrap()));
         drop(pinned);
@@ -4609,6 +4653,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             fail_selection: Cell<bool>,
             hover_positions: Cell<Option<(f32, f32)>>,
             converted_keys: Cell<usize>,
+            controls: std::cell::RefCell<Option<std::rc::Weak<dyn crate::FrameScrollControls>>>,
             packet_key_seen: Cell<bool>,
             synthetic_moves: Cell<usize>,
             hover_timers: Cell<usize>,
@@ -4686,6 +4731,18 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
                 Ok(Some(crate::Cursor::Standard(crate::CursorType::kCross)))
             }
         }
+        impl crate::IScrollControlsEngine for Observe {
+            fn Attach(
+                &self,
+                client: Box<dyn crate::IScrollControlsClient>,
+            ) -> Rc<dyn crate::FrameScrollControls> {
+                let controls: Rc<dyn crate::FrameScrollControls> =
+                    crate::ScrollControlsEngine.Attach(client);
+                self.0.controls.replace(Some(Rc::downgrade(&controls)));
+                controls
+            }
+        }
+
         impl crate::IKeyboardInputEngine for Observe {
             fn ConvertKey(
                 &self,
@@ -4840,6 +4897,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
                     Box::new(Observe(traversal.clone())),
                     Box::new(Observe(traversal.clone())),
                     Box::new(Observe(traversal.clone())),
+                    Box::new(Observe(traversal.clone())),
                     Box::new(crate::AutoscrollEngine::default()),
                 ))),
                 hit_testing: Some(Box::new(crate::HitTestingEngine::new(
@@ -4893,6 +4951,8 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             let tree = doc.GetDocument();
             tree.Node(tree.BodyElement().unwrap()).Id()
         };
+        let current_controls = || traversal.controls.borrow().as_ref().unwrap().upgrade().unwrap();
+        let controls = current_controls();
         let binds = probe.bindings.get();
         for kind in [KeyEventType::kDown, KeyEventType::kChar, KeyEventType::kUp] {
             let result = page
@@ -4951,6 +5011,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             .unwrap();
         assert!(traversal.packet_key_seen.get());
         assert_eq!(traversal.converted_keys.get(), 3);
+        assert!(Rc::ptr_eq(&controls, &current_controls()));
         assert!(
             probe.bindings.get() > binds,
             "keyboard must use the installed source"
@@ -5659,6 +5720,7 @@ fn nested_frame_and_svg_reenter_the_installed_hit_traversal() {
                     Box::new(crate::KeyboardInputEngine),
                     Box::new(Gesture(walk.clone())),
                     Box::new(FrameInput(walk.clone())),
+                    Box::new(crate::ScrollControlsEngine),
                     Box::new(crate::CursorEngine),
                     Box::new(crate::HoverEngine),
                     Box::new(FrameInput(walk.clone())),

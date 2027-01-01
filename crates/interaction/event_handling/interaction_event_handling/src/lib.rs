@@ -2,6 +2,10 @@
 #![allow(non_snake_case)]
 
 mod widget_event_handler;
+pub use interaction_scroll_controls::{
+    FrameScrollControls, IFrameScrollbars, IScrollControlsClient, IScrollControlsEngine,
+    ScrollControlsEngine,
+};
 pub use interaction_autoscroll as autoscroll;
 pub use interaction_autoscroll::{AutoscrollEngine, IAutoscrollEngine};
 pub use interaction_cursor::{

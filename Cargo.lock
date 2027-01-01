@@ -3714,6 +3714,7 @@ dependencies = [
  "interaction_keyboard_input",
  "interaction_mouse_input",
  "interaction_pointer_input",
+ "interaction_scroll_controls",
  "interaction_wheel_input",
 ]
 
@@ -3923,6 +3924,23 @@ dependencies = [
  "interaction_hit_testing",
  "interaction_input",
  "interaction_input_frame",
+]
+
+[[package]]
+name = "interaction_scroll_controls"
+version = "0.0.1"
+dependencies = [
+ "dom",
+ "dom_values",
+ "foundation",
+ "gfx",
+ "interaction_hit_testing",
+ "interaction_input",
+ "interaction_input_frame",
+ "interaction_scrolling",
+ "layout",
+ "style",
+ "style_values",
 ]
 
 [[package]]

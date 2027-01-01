@@ -29,6 +29,8 @@ pub use interaction_event_handling::{
     IMouseInputEngine, MouseInput, MouseInputEngine,
     PointerInput, IPointerInputEngine, PointerInputEngine, PointerPacket,
     IWheelInputEngine, WheelInput, WheelInputEngine,
+    FrameScrollControls, IFrameScrollbars, IScrollControlsClient, IScrollControlsEngine,
+    ScrollControlsEngine,
     Cursor, CursorEngine, CursorInput, CursorSelection, CursorType, ICursorEngine,
 };
 pub use interaction_editing::{

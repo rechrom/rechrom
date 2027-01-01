@@ -49,6 +49,8 @@ pub use interaction::embedder::components::{
     IMouseInputEngine, MouseInput, MouseInputEngine,
     PointerInput, IPointerInputEngine, PointerInputEngine, PointerPacket,
     IWheelInputEngine, WheelInput, WheelInputEngine,
+    FrameScrollControls, IFrameScrollbars, IScrollControlsClient, IScrollControlsEngine,
+    ScrollControlsEngine,
     Cursor, CursorEngine, CursorInput, CursorSelection, CursorType, ICursorEngine,
     IHitTestTraversalEngine, HitTestTraversalEngine, HitTestTraversal, HitTestEngines,
     IFragmentHitTestEngine, FragmentHitTestEngine, FragmentHitTest, FragmentEntry,

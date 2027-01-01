@@ -30,6 +30,7 @@ use interaction_keyboard_input::{
 use interaction_mouse_input::{IMouseInputEngine, MouseInput, MouseInputEngine};
 use interaction_pointer_input::{IPointerInputEngine, PointerInput, PointerInputEngine};
 use interaction_wheel_input::{IWheelInputEngine, WheelInputEngine};
+use interaction_scroll_controls::{IScrollControlsEngine, ScrollControlsEngine};
 use std::rc::Rc;
 
 /// The widget owns dispatch policy. It borrows the current frame, its
@@ -40,6 +41,7 @@ pub struct EventHandlingEngine {
     keyboard: Box<dyn IKeyboardInputEngine>,
     gesture: Box<dyn IGestureInputEngine>,
     wheel: Box<dyn IWheelInputEngine>,
+    scroll_controls: Box<dyn IScrollControlsEngine>,
     cursor: Box<dyn ICursorEngine>,
     hover: Box<dyn IHoverEngine>,
     drag_target: Box<dyn IDragTargetEngine>,
@@ -56,6 +58,7 @@ impl Default for EventHandlingEngine {
             Box::new(KeyboardInputEngine),
             Box::new(GestureInputEngine),
             Box::new(WheelInputEngine),
+            Box::new(ScrollControlsEngine),
             Box::new(CursorEngine),
             Box::new(HoverEngine),
             Box::new(DragTargetEngine),
@@ -72,6 +75,7 @@ impl EventHandlingEngine {
         keyboard: Box<dyn IKeyboardInputEngine>,
         gesture: Box<dyn IGestureInputEngine>,
         wheel: Box<dyn IWheelInputEngine>,
+        scroll_controls: Box<dyn IScrollControlsEngine>,
         cursor: Box<dyn ICursorEngine>,
         hover: Box<dyn IHoverEngine>,
         drag_target: Box<dyn IDragTargetEngine>,
@@ -84,6 +88,7 @@ impl EventHandlingEngine {
             keyboard,
             gesture,
             wheel,
+            scroll_controls,
             cursor,
             hover,
             drag_target,
@@ -115,6 +120,10 @@ impl EventHandlingEngine {
 
     /// Each frame in a wheel turn borrows this same policy. A wheel turn
     /// needs no bindings for the other device classes.
+    pub fn ScrollControls(&self) -> &dyn IScrollControlsEngine {
+        self.scroll_controls.as_ref()
+    }
+
     pub fn WheelInput(&self) -> &dyn IWheelInputEngine {
         self.wheel.as_ref()
     }

@@ -179,7 +179,7 @@ fn cursor_update_visits_only_current_scroll_frames_before_the_installed_handler(
 
 #[test]
 fn cursor_lifecycle_distinguishes_missing_and_wheel_only_handlers() {
-    use super::components::{WheelEventHandlingEngine, WheelInputEngine};
+    use super::components::{ScrollControlsEngine, WheelEventHandlingEngine, WheelInputEngine};
     use crate::event_handling_unit::CursorUpdate;
     let mut parts = InteractionComponents::default();
     parts.handling = None;
@@ -188,7 +188,10 @@ fn cursor_lifecycle_distinguishes_missing_and_wheel_only_handlers() {
     assert!(page.event_handling.get().is_none());
 
     let wheel = InteractionEngine::new(InteractionComponents {
-        handling: Some(Box::new(WheelEventHandlingEngine::new(Box::new(WheelInputEngine)))),
+        handling: Some(Box::new(WheelEventHandlingEngine::new(
+            Box::new(WheelInputEngine),
+            Box::new(ScrollControlsEngine),
+        ))),
         ..Default::default()
     });
     assert_eq!(wheel.UpdateCursor(1, true, &mut Vec::new()), CursorUpdate::Coalesced);

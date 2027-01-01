@@ -324,6 +324,12 @@ impl InteractionEngine {
         delegate.units.event_dispatch.Detach(*frame);
         self.components.Detach(*frame);
         self.event_handling().DetachFrame(*frame, delegate.units.AttachedInput());
+        // The outgoing document owns the registry. DidBindDocument runs
+        // on a fresh frame and cannot cancel the previous owner's timers.
+        // Clear only after unpublishing the frame, since the client can reenter.
+        if let Some(controls) = delegate.units.scrolling.Scrollbars() {
+            controls.Clear();
+        }
     }
 
     fn IsCurrent(&self, frame: InteractionFrameId, interaction: &Interaction<'_>) -> bool {

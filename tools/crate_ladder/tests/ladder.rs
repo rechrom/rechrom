@@ -489,6 +489,7 @@ const ENGINES: &[Engine] = &[
             "interaction_pointer_input",
             "interaction_wheel_input",
             "interaction_input_frame",
+            "interaction_scroll_controls",
             "interaction_event_handling",
         ],
         // Hit testing walks the live fragments and PaintLayers (Layout), and
@@ -3136,6 +3137,7 @@ const INTERACTION_LAYERS: &[&[&str]] = &[
         "interaction_mouse_input",
         "interaction_pointer_input",
         "interaction_wheel_input",
+        "interaction_scroll_controls",
     ],
     &["interaction_event_handling"],
     &["interaction"],
@@ -3249,12 +3251,12 @@ fn interaction_three_doors() {
                 "interaction_input_frame" if matches!(name.as_str(),
                     "interaction_gesture_input" | "interaction_keyboard_input" |
                     "interaction_mouse_input" | "interaction_pointer_input" |
-                    "interaction_drag" | "interaction_drag_source") => None,
+                    "interaction_drag" | "interaction_drag_source" | "interaction_scroll_controls") => None,
                 "interaction_input_frame" | "interaction_autoscroll" | "interaction_cursor" | "interaction_drag" | "interaction_drag_source"
                 | "interaction_gesture_input" | "interaction_hover"
                 | "interaction_keyboard_input"
                 | "interaction_mouse_input" | "interaction_pointer_input"
-                | "interaction_wheel_input" => Some("interaction_event_handling"),
+                | "interaction_wheel_input" | "interaction_scroll_controls" => Some("interaction_event_handling"),
                 "input_values" if name == "temporal_input" => None,
                 "navigation_request" if name == "anchor" => None,
                 "select_popup" | "menu_list_selection" | "list_box_selection" | "option_selection" => Some("select_control"),

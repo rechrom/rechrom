@@ -48,12 +48,10 @@ use interaction_scrolling::core::scroll::scroll_animator::UserScrollAnimatorRegi
 use crate::InteractionFrameId;
 
 pub mod wheel_dom_acknowledgement;
-/// The frame's native scrollbar and resizer pointer controls.
-pub mod pointer_scroll_controls;
+mod scroll_controls_client;
 
-use crate::core::frame::local_frame_view::FrameScrollControls;
-use interaction_scrolling::core::scroll::frame_scrollbars::IFrameScrollbars;
-use pointer_scroll_controls::{FrameScrollbarServices, PagePointerScrollControlOwners};
+use interaction_event_handling::{FrameScrollControls, IFrameScrollbars, IScrollControlsEngine};
+use scroll_controls_client::ScrollControlsClient;
 
 /// The document retains its injected source, never a second copy of its
 /// current viewport. Scrollbars and resizers live for the widget attachment.
@@ -66,7 +64,7 @@ pub(crate) struct FrameScrolling {
 // A widget owns one registry. Only pointer handlers share its identity
 // with hit testing and the EventHandler's capture managers.
 enum WidgetScrollControls {
-    Wheel(Box<dyn IFrameScrollbars>),
+    Wheel(Rc<dyn IFrameScrollbars>),
     Pointer(Rc<dyn FrameScrollControls>),
 }
 
@@ -86,11 +84,15 @@ impl FrameScrolling {
         self.Source()?.Bind()
     }
 
-    pub(crate) fn BindScrollbars(&self, units: Weak<crate::frame::FrameUnits>) {
+    pub(crate) fn BindScrollbars(
+        &self,
+        units: &Rc<crate::frame::FrameUnits>,
+        engine: &dyn IScrollControlsEngine<dyn IFrameScrollbars>,
+    ) {
         if self.source.get().is_some() {
             self.controls.get_or_init(|| {
-                let frame = FrameScrollbarServices::new(units);
-                WidgetScrollControls::Wheel(Box::new(PagePointerScrollControlOwners::new(frame)))
+                let client = ScrollControlsClient(Rc::downgrade(units));
+                WidgetScrollControls::Wheel(engine.Attach(Box::new(client)))
             });
         }
     }
@@ -102,11 +104,15 @@ impl FrameScrolling {
         }
     }
 
-    pub(crate) fn BindPointerControls(&self, units: &Rc<crate::frame::FrameUnits>) {
+    pub(crate) fn BindPointerControls(
+        &self,
+        units: &Rc<crate::frame::FrameUnits>,
+        engine: &dyn IScrollControlsEngine,
+    ) {
         if self.source.get().is_some() {
             self.controls.get_or_init(|| {
-                let frame = FrameScrollbarServices::new(Rc::downgrade(units));
-                WidgetScrollControls::Pointer(Rc::new(PagePointerScrollControlOwners::new(frame)))
+                let client = ScrollControlsClient(Rc::downgrade(units));
+                WidgetScrollControls::Pointer(engine.Attach(Box::new(client)))
             });
         }
         // GestureManager::HandleGestureTapDown cancels animations in this

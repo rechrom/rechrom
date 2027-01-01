@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+interaction_scroll_controls = { path = "../interaction_scroll_controls" }
 interaction_autoscroll = { path = "../interaction_autoscroll" }
 interaction_cursor = { path = "../interaction_cursor" }
 interaction_drag = { path = "../interaction_drag" }
