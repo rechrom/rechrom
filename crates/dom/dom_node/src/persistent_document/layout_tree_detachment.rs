@@ -35,6 +35,17 @@ impl PersistentDocument {
         self.layout_tree_detachments
             .push(DocumentLayoutTreeDetachment { document, nodes });
     }
+    /// Element::RemovedFrom (element.cc:4607) runs after disposal of the
+    /// old PaintLayerScrollableArea (paint_layer_scrollable_area.cc:218-220).
+    /// In this pipeline the old layout tree is disposed after the removal
+    /// transaction. Clear the saved offset in that same order, even when the
+    /// removed element was inserted again before the next layout.
+    pub fn DidDetachRemovedNode(&self, node_id: u64) {
+        if let Some(data) = self.FindNodeById(node_id).and_then(|index| self.Node(index).GetElementRareData()) {
+            data.SetSavedLayerScrollOffset(Default::default());
+        }
+    }
+
     pub fn TakeLayoutTreeDetachments(&mut self) -> Vec<DocumentLayoutTreeDetachment> {
         std::mem::take(&mut self.layout_tree_detachments)
     }

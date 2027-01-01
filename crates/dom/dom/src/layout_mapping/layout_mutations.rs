@@ -113,10 +113,12 @@ impl DOMLayoutMutations for DOM {
         if !detachments.is_empty() {
             let mut trace = browser_tracing::span("layout", "DOM.DetachRemovedLayoutTrees");
             trace.set("roots", detachments.len() as f64);
-            receive(self.GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
+            let document = self.GetDocument();
+            receive(document, LayoutMutation::TreeUpdate(&mut |update| {
                 for detachment in &detachments {
                     for &node in &detachment.nodes {
                         update.DetachLayoutTree(node, false);
+                        document.DidDetachRemovedNode(node);
                     }
                 }
             }));
