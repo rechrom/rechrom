@@ -74,7 +74,7 @@ impl DOMJavaScriptBindings {
             }
             if member == "item"
                 || (member == "namedItem"
-                    && CollectionInterfaceName(&collection.kind) != "NodeList")
+                    && CollectionDispatchInterface(&collection.kind) != "NodeList")
             {
                 let class = CollectionInterfaceName(&collection.kind);
                 if self.prototypes.contains_key(class) {
@@ -511,6 +511,7 @@ pub(super) fn CollectionInterfaceName(kind: &str) -> &'static str {
         "all" => "HTMLAllCollection",
         "options" => "HTMLOptionsCollection",
         "formControls" => "HTMLFormControlsCollection",
+        "radioNodeList" | "radioImgNodeList" => "RadioNodeList",
         "snapshot" | "childNodes" | "labels" | "getElementsByName" => "NodeList",
         _ => "HTMLCollection",
     }
@@ -521,7 +522,7 @@ pub(super) fn CollectionInterfaceName(kind: &str) -> &'static str {
 /// members are the HTML area's; its inherited ones are HTMLCollection's).
 pub(super) fn CollectionDispatchInterface(kind: &str) -> &'static str {
     match CollectionInterfaceName(kind) {
-        "NodeList" => "NodeList",
+        "NodeList" | "RadioNodeList" => "NodeList",
         _ => "HTMLCollection",
     }
 }

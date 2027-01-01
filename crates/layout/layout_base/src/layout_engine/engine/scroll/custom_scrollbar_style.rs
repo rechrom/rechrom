@@ -111,17 +111,9 @@ fn ScrollbarStyleState(scrollbar: &Scrollbar) -> ScrollbarPartStyleState {
 }
 
 impl LayoutEngine {
-    fn RegisteredAreasForCustomScrollbars(
-        &self,
-    ) -> Vec<foundation::Persistent<PaintLayerScrollableArea>> {
-        let Some(tree) = self.GetLayoutTree() else {
-            return Vec::new();
-        };
-        let Some(view) = (unsafe { DynamicTo::<LayoutView>(tree.Root() as *const _).as_ref() })
-        else {
-            return Vec::new();
-        };
-        view.RegisteredScrollableAreas()
+    fn CustomScrollbarView(&self) -> Option<&LayoutView> {
+        let tree = self.GetLayoutTree()?;
+        unsafe { DynamicTo::<LayoutView>(tree.Root() as *const _).as_ref() }
     }
 
     /// The custom scrollbars and scroll corners whose part styles must be
@@ -131,12 +123,12 @@ impl LayoutEngine {
     pub fn PendingCustomScrollbarStyleRequests(&self) -> Vec<CustomScrollbarStyleRequest> {
         let _scope = self.NativeScrollPassScope();
         let mut requests = Vec::new();
-        for area in self.RegisteredAreasForCustomScrollbars() {
+        let Some(view) = self.CustomScrollbarView() else {
+            return requests;
+        };
+        for area in view.PendingScrollbarStyleAreas() {
             let identity = area.Get() as usize;
             let area = unsafe { &*area.Get() };
-            if area.HasBeenDisposed() {
-                continue;
-            }
             for slot in [
                 CustomScrollbarSlot::Horizontal,
                 CustomScrollbarSlot::Vertical,
@@ -184,10 +176,7 @@ impl LayoutEngine {
         styles: &[(ScrollbarPart, Option<&ComputedStyle>)],
     ) -> Option<bool> {
         let _scope = self.NativeScrollPassScope();
-        let area = self
-            .RegisteredAreasForCustomScrollbars()
-            .into_iter()
-            .find(|area| area.Get() as usize == request.area)?;
+        let area = self.CustomScrollbarView()?.RegisteredScrollableArea(request.area)?;
         let area = unsafe { &*area.Get() };
         if area.HasBeenDisposed() {
             return None;

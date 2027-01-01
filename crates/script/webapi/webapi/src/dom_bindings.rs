@@ -395,6 +395,7 @@ impl DOMJavaScriptBindings {
 // prototype selection, the host-intercepted properties, the host calls
 // (the generated member functions' typed calls) and the invocation.
 mod collection_table;
+mod named_collections;
 mod dom_exception_records;
 mod embedder;
 mod generated;
@@ -606,6 +607,12 @@ impl JavaScriptHostBindings for DOMJavaScriptBindings {
 
     fn IsHTMLDDA(&self, id: HostObjectId) -> bool {
         self.collections.borrow().get(&id).is_some_and(|collection| collection.kind == "all")
+    }
+
+    fn IndexedAndNamedProperties(
+        &self, id: HostObjectId,
+    ) -> Option<javascript::javascript_runtime::HostIndexedAndNamedProperties> {
+        self.CollectionHandlers(id)
     }
 
     fn UsesOrdinaryProperties(&self, id: HostObjectId) -> bool {

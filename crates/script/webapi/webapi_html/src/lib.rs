@@ -43,6 +43,7 @@ pub mod form_data;
 pub mod form_validation;
 pub mod form_controls;
 pub mod forms;
+pub mod radio_node_list;
 pub mod html_element;
 pub mod html_element_text;
 pub mod idl;

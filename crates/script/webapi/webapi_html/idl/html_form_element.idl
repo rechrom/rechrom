@@ -23,7 +23,7 @@
 // Only the members Rechrom binds are kept (webapi_html build.rs); the
 // file's other members are not exposed yet.
 // webidl_codegen adaptations: the unnamed indexed and named property getters
-// are not copied (the generator has no unnamed special operations), and the
+// are installed on the wrapper by dom_bindings::named_collections, and the
 // `ReflectOnly=("on","off")` list on autocomplete is dropped (the keyword set
 // is in its implementation). The original line:
 //   [CEReactions, Reflect, ReflectOnly=("on","off"), ReflectMissing="on", ReflectInvalid="on"] attribute DOMString autocomplete;
@@ -48,6 +48,8 @@
 
     readonly attribute HTMLFormControlsCollection elements;
     readonly attribute long length;
+    [ImplementedAs=item] getter Element (unsigned long index);
+    [NotEnumerable, CallWith=ScriptState] getter (RadioNodeList or Element) (DOMString name);
 
     [ImplementedAs=submitFromJavaScript] void submit();
     [RaisesException] void requestSubmit(optional HTMLElement? submitter = null);

@@ -57,8 +57,13 @@ export function scriptImports(memory, instance) {
     return f;
   }
 
-  function wrapper(key, id, property) {
+  function wrapper(key, id, property, query, enumerate, override, enumerable) {
     const target = {};
+    if (query) {
+      objects.set(target, { key, id: BigInt(id) });
+      return named(target, Object.prototype, true, 0, property, null, query, null,
+                   enumerate, { override, enumerable });
+    }
     const value = property ? new Proxy(target, {
       get(target, key, receiver) {
         if (typeof key === 'string' && !Object.hasOwn(target, key)) {
@@ -80,11 +85,14 @@ export function scriptImports(memory, instance) {
     return value;
   }
 
-  function named(holder, prototype, replace, conversion, get, set, query, remove, enumerate) {
+  function named(holder, prototype, replace, conversion, get, set, query, remove, enumerate, indexed) {
     const target = Object.create(prototype);
+    const visible = key => typeof key === 'string' &&
+      (indexed?.override ? !Object.hasOwn(target, key) : !Reflect.has(target, key));
+    const isIndex = key => String(key >>> 0) === key && key !== '4294967295';
     const proxy = new Proxy(target, {
       get(obj, key, receiver) {
-        if (typeof key === 'string' && get && !Reflect.has(obj, key)) {
+        if (get && visible(key)) {
           const value = get(key);
           if (value !== unhandled) return value;
         }
@@ -102,6 +110,9 @@ export function scriptImports(memory, instance) {
       },
       has: (obj, key) => Reflect.has(obj, key) || (typeof key === 'string' && query?.(key) === true),
       deleteProperty(obj, key) {
+        if (indexed && visible(key) && query(key) === true) {
+          return !!indexed.override && !isIndex(key);
+        }
         const answer = typeof key === 'string' && remove ? remove(key) : unhandled;
         return answer === unhandled ? Reflect.deleteProperty(obj, key) : answer !== false;
       },
@@ -111,8 +122,9 @@ export function scriptImports(memory, instance) {
       },
       getOwnPropertyDescriptor(obj, key) {
         const own = Reflect.getOwnPropertyDescriptor(obj, key);
-        if (own || typeof key !== 'string' || query?.(key) !== true) return own;
-        return { value: get(key), writable: !!set, enumerable: !!enumerate, configurable: true };
+        if (own || !visible(key) || query?.(key) !== true) return own;
+        const enumerable = indexed ? !!indexed.enumerable || isIndex(key) : !!enumerate;
+        return { value: get(key), writable: !!set, enumerable, configurable: true };
       },
     });
     proxies.add(proxy);

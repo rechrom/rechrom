@@ -2524,6 +2524,12 @@ impl PaintLayerScrollableArea {
             thickness,
             current_pos,
         ));
+        // Includes the temporary owner for hypothetical thickness
+        // (custom_scrollbar.cc:60-74) as well as attached scrollbars
+        // (paint_layer_scrollable_area.cc:2968-2990).
+        if is_custom {
+            self.SetNeedsScrollbarStyleUpdate();
+        }
         scrollbar
     }
 
@@ -2849,6 +2855,7 @@ impl PaintLayerScrollableArea {
             self.scroll_corner_style_pending_.set(false);
         } else {
             self.scroll_corner_style_pending_.set(true);
+            self.SetNeedsScrollbarStyleUpdate();
         }
     }
     pub fn ScrollCornerStyleSource(&self) -> Option<*mut LayoutObject> {
@@ -2903,6 +2910,18 @@ impl PaintLayerScrollableArea {
             self.hypothetical_vertical_style_owner_.get().Get(),
         ]
     }
+    pub(crate) fn SetNeedsScrollbarStyleUpdate(&self) {
+        if let Some(view) = self.RegisteredFrameView() {
+            view.SetNeedsScrollbarStyleUpdate(self);
+        }
+    }
+    pub(crate) fn HasPendingScrollbarStyleUpdate(&self) -> bool {
+        self.ScrollCornerStyleUpdatePending()
+            || [self.HorizontalScrollbar(), self.VerticalScrollbar()]
+                .into_iter()
+                .chain(self.HypotheticalScrollbarStyleOwners())
+                .any(|bar| unsafe { bar.as_ref() }.is_some_and(Scrollbar::CustomPartStyleUpdatePending))
+    }
     // cpp: custom_scrollbar.cc:195-205; the actual area/layout owners retain
     // their invalidation decisions, while Page observes only the retry effect.
     pub fn CustomScrollbarThicknessChanged(&mut self) {
@@ -2937,6 +2956,10 @@ impl PaintLayerScrollableArea {
         if let Some(view) = unsafe { view.as_ref() } {
             view.RegisterScrollableArea(self);
             self.registered_view_ = foundation::WeakMember::from_ptr(view as *const _ as *mut _);
+            // SetStyle can create parts before the box joins the tree.
+            if self.HasPendingScrollbarStyleUpdate() {
+                view.SetNeedsScrollbarStyleUpdate(self);
+            }
         }
     }
 

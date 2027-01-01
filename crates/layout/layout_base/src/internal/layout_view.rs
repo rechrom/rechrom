@@ -161,6 +161,10 @@ pub struct LayoutView {
             WeakMember<super::layout_scrollable_area::PaintLayerScrollableArea>,
         >,
     >,
+    // Blink resolves parts at the changing scrollbar (custom_scrollbar.cc:
+    // 86-135). Our Layout/Style handoff indexes just those owners. Keep the
+    // old address order for publication without rooting any area here.
+    pending_scrollbar_style_areas_: std::cell::RefCell<std::collections::BTreeSet<usize>>,
     // The three pending sets are short-lived and usually empty or tiny.
     // FlatMap retains address order and lets each drain take ownership before
     // invoking callbacks that may queue fresh work.
@@ -298,6 +302,7 @@ impl LayoutView {
             contains_annotations_: false,
             contains_non_scaling_stroke_: false,
             registered_scrollable_areas_: Default::default(),
+            pending_scrollbar_style_areas_: Default::default(),
             scroll_area_disposals_: Default::default(),
             scrollbar_activity_queue_: Default::default(),
             pending_snap_updates_: Default::default(),
@@ -666,6 +671,7 @@ impl LayoutView {
         &self,
         area: *const super::layout_scrollable_area::PaintLayerScrollableArea,
     ) {
+        self.pending_scrollbar_style_areas_.borrow_mut().remove(&(area as usize));
         if self
             .registered_scrollable_areas_
             .borrow_mut()
@@ -682,6 +688,41 @@ impl LayoutView {
         &self,
     ) -> std::rc::Rc<std::cell::RefCell<Vec<(usize, foundation::CompositorElementId)>>> {
         self.scroll_area_disposals_.clone()
+    }
+    pub(crate) fn SetNeedsScrollbarStyleUpdate(
+        &self,
+        area: &super::layout_scrollable_area::PaintLayerScrollableArea,
+    ) {
+        self.pending_scrollbar_style_areas_.borrow_mut().insert(area as *const _ as usize);
+    }
+    // LocalFrameView::AddScrollableArea / RemoveScrollableArea
+    // (local_frame_view.cc:3946-3959). Resolve an identity only through the
+    // live weak registry, including when Style returns a previously read request.
+    pub(crate) fn RegisteredScrollableArea(
+        &self,
+        identity: usize,
+    ) -> Option<foundation::Persistent<super::layout_scrollable_area::PaintLayerScrollableArea>> {
+        let area = self.registered_scrollable_areas_.borrow().get(&identity)?.Get();
+        (!area.is_null()).then(|| foundation::Persistent::from_ptr(area))
+    }
+    pub(crate) fn PendingScrollbarStyleAreas(
+        &self,
+    ) -> Vec<foundation::Persistent<super::layout_scrollable_area::PaintLayerScrollableArea>> {
+        let mut areas = Vec::new();
+        // Reading a request does not consume it. Failed resolution, or a
+        // second slot on the same area, must survive until publication.
+        self.pending_scrollbar_style_areas_.borrow_mut().retain(|&identity| {
+            let Some(owner) = self.RegisteredScrollableArea(identity) else {
+                return false;
+            };
+            let area = unsafe { &*owner.Get() };
+            if area.HasBeenDisposed() || !area.HasPendingScrollbarStyleUpdate() {
+                return false;
+            }
+            areas.push(owner);
+            true
+        });
+        areas
     }
     pub fn RegisteredScrollableAreas(
         &self,

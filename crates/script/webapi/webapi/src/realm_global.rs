@@ -777,6 +777,9 @@ impl JavaScriptHostBindings for WindowJavaScriptBindings {
         webapi_window::bindings::GENERATED_RECEIVERS.contains(&id)
             || self.dom.borrow().UsesOrdinaryProperties(id)
     }
+    fn IndexedAndNamedProperties(&self, id: u64) -> Option<HostIndexedAndNamedProperties> {
+        self.dom.borrow().IndexedAndNamedProperties(id)
+    }
     fn PrototypeFor(&mut self, id: u64) -> HostResult {
         if let Some(result) = self.scope.PrototypeFor(id) {
             return result;

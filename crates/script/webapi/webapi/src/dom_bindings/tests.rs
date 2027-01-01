@@ -517,6 +517,7 @@
         check(live.item===htmlItem && live.item===live.item && snap.item===nodeItem && htmlItem!==nodeItem,'per-interface prototype identity');
         check(htmlItem.name==='item' && htmlItem.length===1 && named.name==='namedItem' && named.length===1,'method descriptors');
         check(!Object.hasOwn(htmlItem,'prototype') && !Object.hasOwn(live,'item'),'nonconstructor prototype method');
+        typeError(()=>Reflect.construct(Object, [], htmlItem),'operation as newTarget');
         const d=Object.getOwnPropertyDescriptor(HTMLCollection.prototype,'item');check(d.writable && d.configurable && d.enumerable,'prototype method attributes');
         let coerced=0;const bad={valueOf(){coerced++;return 0},toString(){coerced++;return 'a'}};
         typeError(()=>htmlItem(bad),'detached receiver');
@@ -545,6 +546,50 @@
         let primitiveCalls=0;check(live.item({valueOf(){primitiveCalls++;root.removeChild(a);return 0}})===b && primitiveCalls===1,'coercion before membership lookup once');
         check(snap.item(0)===a && snap.item(1)===b,'fixed snapshot ID retention after coercion mutation');
     "#,"collection-webidl.js");
+        assert!(result.Succeeded(), "{:?}", result.exception);
+    }
+
+    #[test]
+    fn form_collection_named_controls_and_radio_list_stay_live() {
+        let document = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
+            "<form id=search><input name=q><input name=action><input type=image>\
+             <input type=radio name=color value=r checked><input type=radio name=color value=b>\
+             <img name=logo></form><input name=outside form=search>",
+        )));
+        let emit_document = document.clone();
+        let host = Rc::new(RefCell::new(DOMJavaScriptBindings::new(
+            document,
+            Box::new(move |mutation| {
+                ApplyDOMMutations(
+                    emit_document.borrow_mut().GetDocumentMut(),
+                    std::slice::from_ref(mutation),
+                );
+            }),
+        )));
+        let mut runtime = QuickJsJavaScriptRuntime::new();
+        let realm = runtime.CreateRealm(host);
+        let bootstrap = runtime.Evaluate(&realm, DOMBootstrapSource(), "dom-webidl");
+        assert!(bootstrap.Succeeded(), "{:?}", bootstrap.exception);
+        let result = runtime.Evaluate(&realm, r#"
+            function check(ok, label) { if (!ok) throw new Error(label); }
+            const f = document.getElementById('search'), e = f.elements, q = e[0];
+            check(document.forms.search === f && f.q === q && e.q === q && f[0] === q, 'lookup');
+            check(Object.hasOwn(f, 'q') && !Object.keys(f).includes('q'), 'named descriptor');
+            check(f.action === e[1] && f.length === 5 && f.outside === f[4], 'form owner');
+            check(f.logo === document.images[0] && e.logo === undefined, 'image fallback');
+            const group = f.color;
+            check(group instanceof RadioNodeList && group === e.namedItem('color'), 'live identity');
+            check(group.length === 2 && group.value === 'r', 'initial value');
+            group.value = 'b';
+            check(!group[0].checked && group[1].checked && group.value === 'b', 'radio write');
+            group[1].remove();
+            check(group.length === 1 && f.color === group[0], 'single match');
+            q.name = 'newName';
+            check(f.q === q && e.q === undefined && f.newName === q, 'past name');
+            q.remove();
+            f.appendChild(q);
+            check(f.q === undefined && f.newName === q, 'disassociation');
+        "#, "form-collection.js");
         assert!(result.Succeeded(), "{:?}", result.exception);
     }
 
@@ -594,7 +639,8 @@
             root.appendChild(script);
             check(scripts.length === 1 && scripts[0] === script && scripts.namedItem('live-script') === script,'document scripts insertion');
             root.removeChild(script);check(scripts.length === 0,'document scripts removal');
-            check(document.images === document.getElementsByTagName('img') && document.forms === document.getElementsByTagName('form') && document.plugins === document.embeds,'document collection filters');
+            check(document.images !== document.getElementsByTagName('img') && document.forms !== document.getElementsByTagName('form') && document.plugins === document.embeds,'document collection filters');
+            check(document.images === document.images && document.forms === document.forms,'document collection identity');
             const added=document.createElement('p');added.className='one two';root.appendChild(added);
             check(live.length === 6 && tags.length === 3 && classes.length === 2 && snapshot.length === 2,'live mutation');
             root.removeChild(a);check(snapshot[0] === a && tags.length === 2 && classes.length === 1,'snapshot retains detached node');
@@ -608,7 +654,7 @@
             const shallow=a.cloneNode(false);check(shallow.childNodes.length === 0 && shallow.className === a.className,'shallow clone');
             const text=document.createTextNode('text'), comment=document.createComment('note');
             fragment.insertBefore(text,fragment.firstChild);fragment.appendChild(comment);check(fragment.firstChild === text && fragment.lastChild === comment,'create and insert node kinds');
-            let invalid=false;try{root.appendChild(root)}catch(e){invalid=e instanceof TypeError}check(invalid && root.parentNode !== null,'invalid cycle');
+            let invalid=false;try{root.appendChild(root)}catch(e){invalid=e instanceof DOMException && e.name==='HierarchyRequestError'}check(invalid && root.parentNode !== null,'invalid cycle');
             a.style.setProperty('color','red');a.style.setProperty('color','blue','important');check(a.getAttribute('style') === 'color: blue !important;' && a.style.getPropertyValue('color') === 'blue','inline style');
             check('transform' in a.style && 'perspective' in a.style && !('notARealProperty' in a.style),'CSS declaration named properties');
             const separate=document.implementation.createHTMLDocument('title');check(separate.defaultView === null && separate.head.firstChild.textContent === 'title' && !separate.hasFocus(),'detached document');

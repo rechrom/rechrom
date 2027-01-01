@@ -189,6 +189,9 @@ impl Scrollbar {
     pub fn StyleChanged(&self) {
         if self.IsCustomScrollbar() {
             self.custom_style_update_pending.set(true);
+            if let Some(area) = unsafe { self.scrollable_area.Get().as_ref() } {
+                area.SetNeedsScrollbarStyleUpdate();
+            }
             self.client
                 .Invalidate(PaintInvalidationReason::kScrollControl);
         }

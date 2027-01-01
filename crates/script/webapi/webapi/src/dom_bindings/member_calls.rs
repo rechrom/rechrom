@@ -270,6 +270,13 @@ impl DOMJavaScriptBindings {
         }
         let collections = self.collections.borrow();
         if let Some(collection) = collections.get(&receiver) {
+            if collection.kind == "formControls" && member == "namedItem"
+                && binding.is_some_and(|b| b.interface.name == "HTMLFormControlsCollection")
+            {
+                let root = collection.root;
+                drop(collections);
+                return self.FormControlsNamedItem(root, arguments);
+            }
             if collection.kind == "all" && matches!(member, "item" | "namedItem") {
                 let root = collection.root;
                 drop(collections);
@@ -487,6 +494,9 @@ impl DOMJavaScriptBindings {
         }
         if self.css_wrappers.borrow().Key(holder).is_some() {
             return self.CallCSSStyleDeclaration(holder, member, arguments);
+        }
+        if let Some(result) = self.CollectionProperty(holder, callback, arguments) {
+            return result;
         }
         self.CallDataset(holder, callback, arguments)
     }

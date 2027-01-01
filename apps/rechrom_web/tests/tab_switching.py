@@ -29,6 +29,14 @@ window.shows = index => {
         canvas.width / 2, canvas.height / 2, 1, 1).data;
     return r === 40 + index * 20 && g === 88 && b === 121;
 };
+// The first tab starts at x=12. Its left SVG shoulder occupies the
+// bottom 12 rows of the strip only while the first tab is selected.
+// Compare the inside of the arc with the adjacent strip background.
+window.firstTabShoulder = () => {
+    const ctx = canvas.getContext('2d');
+    const red = x => ctx.getImageData(x, 37, 1, 1).data[0];
+    return red(10) !== red(1);
+};
 // Read the blue arc in the first tab without sending input or asking
 // Rechrom to redraw. A stationary spinner keeps the same pixel mask.
 window.firstTabArc = () => {
@@ -101,6 +109,7 @@ def main():
                 raise AssertionError(error)
 
         wait("window.shows?.(i)", 0)
+        wait("firstTabShoulder()", 0)
         # Switch away before the main resource commits. The toolbar's own
         # CSS animation must keep advancing with a static foreground page.
         page.evaluate("app.navigate(location.origin + '/tab/0?slow')")
@@ -117,6 +126,9 @@ def main():
                 wait("firstTabArc() && arcs.add(firstTabArc()).size >= 4", index)
                 release.set()
                 wait("!firstTabArc() && shows(i)", index)
+                # Inserting the new tab and hiding the old shoulder happen
+                # together. Switching back and forth can mask stale boxes.
+                assert not page.evaluate("firstTabShoulder()"), "inactive tab retained its shoulder"
         for turn in range(36):
             page.evaluate("shortcut('Tab')")
             wait("shows(i)", turn % 6)

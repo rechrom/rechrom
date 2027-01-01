@@ -326,7 +326,7 @@ fn emits_global_interface_members_on_the_global() {
         "Object.setPrototypeOf(globalThis, P);",
         "idlAttribute(globalThis, 'Window', 'innerWidth', false, function(value) {\n  idlGlobalReceiver(this);\n  Object.defineProperty(globalThis, 'innerWidth'",
         "idlAttribute(globalThis, 'Window', 'window', false, undefined, true);",
-        "idlOperation(globalThis, 'requestAnimationFrame', 1, function(a0) {\n    idlGlobalReceiver(this);",
+        "idlOperation(globalThis, 'requestAnimationFrame', 1, {invoke(a0) {\n    idlGlobalReceiver(this);",
         "{ const M = idlMember('Window', 2, IDL_OPERATION);\nidlOperation(globalThis, 'requestAnimationFrame'",
         "return M(globalThis, c0);",
     ] {

@@ -356,3 +356,34 @@ fn author_event_handler_shadow_preserves_real_source_dispatch_until_explicit_rem
         );
     });
 }
+
+// Element::RebuildLayoutTree and ContainerNode::RebuildLayoutTreeForChild
+// (element.cc:6096-6186 and container_node.cc:1622-1661).
+#[test]
+fn appended_sibling_does_not_keep_hidden_descendant_boxes() {
+    test_thread::run(|| {
+        let (mut page, _) = fixture();
+        evaluate(&mut page, r#"
+            document.body.innerHTML = `<style>
+                #row, .item { display:flex }
+                .item { position:relative; width:100px; height:40px }
+                .badge { display:none; position:absolute; left:-12px; width:12px; height:12px }
+                .selected .badge { display:block }
+                .selected { background:blue }
+            </style><div id="row"><div class="item selected" id="first">
+                <span class="badge" id="old"></span></div></div>`;
+            if (document.querySelector('#old').getBoundingClientRect().width !== 12)
+                throw Error('missing initial box');
+        "#);
+        evaluate(&mut page, r#"
+            document.querySelector('#first').className = 'item';
+            document.querySelector('#row').insertAdjacentHTML('beforeend',
+                '<div class="item selected"><span class="badge" id="new"></span></div>');
+            const badge = document.querySelector('#old');
+            if (getComputedStyle(badge).display !== 'none' || badge.getBoundingClientRect().width !== 0)
+                throw Error('hidden box retained ' + getComputedStyle(badge).display + ' ' + badge.getBoundingClientRect().width);
+            if (document.querySelector('#new').getBoundingClientRect().width !== 12)
+                throw Error('new box not attached');
+        "#);
+    });
+}

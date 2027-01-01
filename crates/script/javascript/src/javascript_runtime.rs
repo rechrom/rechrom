@@ -342,6 +342,18 @@ pub enum HostNamedSetterConversion {
 /// realm whose host is a Window (`JavaScriptHostBindings::IsWindowHost`).
 pub const GLOBAL_INDEXED_GETTER: &str = "__idlGlobalIndexedGetter";
 
+/// Read-only indexed and named getters on the wrapper's instance template
+/// (Blink bind_gen/interface.py make_named_property_handler). Indexed
+/// properties are enumerable independently of the named getter.
+#[derive(Clone, Copy)]
+pub struct HostIndexedAndNamedProperties {
+    pub getter: &'static str,
+    pub query: &'static str,
+    pub enumerator: &'static str,
+    pub override_builtins: bool,
+    pub enumerable_names: bool,
+}
+
 /// One platform object with a named property interceptor: V8
 /// ObjectTemplate::SetHandler(NamedPropertyHandlerConfiguration) with
 /// kNonMasking | kOnlyInterceptStrings, as the generated bindings install for
@@ -1019,6 +1031,11 @@ pub trait JavaScriptHostBindings {
     /// otherwise intercepted objects keep the engine's host traps.
     fn UsesOrdinaryProperties(&self, _id: HostObjectId) -> bool {
         false
+    }
+    /// Install the handlers together with the first wrapper, before the
+    /// object is published. It keeps the same identity and traced cell.
+    fn IndexedAndNamedProperties(&self, _id: HostObjectId) -> Option<HostIndexedAndNamedProperties> {
+        None
     }
     fn PrototypeFor(&mut self, _id: HostObjectId) -> HostResult {
         HostResult {
