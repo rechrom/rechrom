@@ -11,6 +11,12 @@ pub trait PlatformFont: Send + Sync {
     fn family(&self) -> &str;
     fn glyph(&self, scalar: u32) -> u16;
 
+    /// An opaque host can expose a shaped grapheme as one stable strike ID.
+    /// None keeps the shaper's original glyphs. Never used for a file-backed face.
+    fn glyph_for_grapheme(&self, _text: &[u16], _emoji: bool) -> Option<u16> {
+        None
+    }
+
     /// Contextual spacing also depends on neighbouring glyphs resolved
     /// by the host's own fallback. Query their ink without claiming cmap
     /// coverage or assigning a glyph ID in this face.

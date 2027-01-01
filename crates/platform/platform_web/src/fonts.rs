@@ -234,6 +234,9 @@ impl SystemFontProvider for Provider {
 struct GlyphMap {
     ids: HashMap<u32, u16>,
     scalars: Vec<u32>,
+    // Keep the scalar fast path and allocate text only for compound glyphs.
+    graphemes: [HashMap<Arc<[u16]>, u16>; 2],
+    text: HashMap<u16, (Arc<[u16]>, bool)>,
 }
 
 // A downloaded face keeps its original SFNT and HarfRust glyph IDs. Only
@@ -287,23 +290,44 @@ impl Face {
         })
     }
 
-    fn scalar(&self, id: u16) -> u32 {
+    fn glyph_text(&self, id: u16) -> (u32, Option<Arc<[u16]>>, bool) {
         if self.data.is_some() {
-            return 0xeffff + u32::from(id);
+            return (0xeffff + u32::from(id), None, false);
         }
-        self.map
-            .lock()
-            .unwrap()
+        let map = self.map.lock().unwrap();
+        let scalar = map
             .scalars
             .get(usize::from(id).wrapping_sub(1))
             .copied()
-            .unwrap_or(0xfffd)
+            .unwrap_or(0xfffd);
+        match map.text.get(&id) {
+            Some((text, emoji)) => (scalar, Some(text.clone()), *emoji),
+            None => (scalar, None, false),
+        }
     }
 }
 
 impl PlatformFont for Face {
     fn family(&self) -> &str {
         &self.selection.family
+    }
+
+    fn glyph_for_grapheme(&self, text: &[u16], emoji: bool) -> Option<u16> {
+        let mut map = self.map.lock().unwrap();
+        let kind = usize::from(emoji);
+        if let Some(&id) = map.graphemes[kind].get(text) {
+            return Some(id);
+        }
+        if map.scalars.len() >= usize::from(u16::MAX) - 1 {
+            return None;
+        }
+        let first = char::decode_utf16(text.iter().copied()).next()?.ok()?;
+        map.scalars.push(first as u32);
+        let id = map.scalars.len() as u16;
+        let shared: Arc<[u16]> = text.into();
+        map.graphemes[kind].insert(shared.clone(), id);
+        map.text.insert(id, (shared, emoji));
+        Some(id)
     }
 
     fn fallback_glyph_metrics(
@@ -325,6 +349,8 @@ impl PlatformFont for Face {
                 s.italic,
                 scalar,
                 metrics.as_mut_ptr(),
+                std::ptr::null(),
+                0,
             );
         }
         let [advance, x, y, right, bottom] = metrics;
