@@ -78,13 +78,19 @@ new Page to the selected renderer, frame routes and
 
 ```text
 pages.create(params)
-├─ renderer.queues(document.0, controls)
+├─ renderer.queues(document.0)
 ├─ routes.attach                      starts hidden until placement
 ├─ widget::run
 │  └─ Widget::new                      PageCompositor with the chosen impl
 └─ document::run
    └─ Page::new(PageConfig)            PageRendering with live children
 ```
+
+All Pages follow the same main thread policy, frame input queue and
+resize acknowledgement protocol. The profile selects the script runtime
+for every Page. The embedder supplies the viewport and background for
+each slot. A native script is registered on a specific document through
+`PageHostInput::RegisterNativeScript`, independently of the VM.
 
 The [widget](browser_window/src/controller/widget.rs) sends input results,
 frame acknowledgements and presentation feedback through its own client.

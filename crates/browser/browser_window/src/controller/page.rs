@@ -348,7 +348,6 @@ pub(crate) struct Handle {
     visible: Arc<AtomicBool>,
     routes: FrameRoutes,
     source: Arc<FrameDemand>,
-    controls: bool,
     failure: Arc<Mutex<Option<PageError>>>,
     surface_evicted: std::cell::Cell<bool>,
     next_patch_revision: AtomicU64,
@@ -453,17 +452,7 @@ impl Handle {
         if self.failed() {
             return;
         }
-        if self.controls {
-            // BrowserView/ToolbarView consumes native bounds on the browser UI
-            // sequence; RenderWidgetHostImpl's one-in-flight renderer ACK does
-            // not apply to browser chrome. Our controls remain Page-backed,
-            // but their document queue already coalesces adjacent resize work.
-            // Applying the WebContents throttle here would add a renderer ACK
-            // round trip to every browser-root resize.
-            self.send(Command::Resize(resize));
-        } else {
-            self.visual_properties.lock().unwrap().resize(resize);
-        }
+        self.visual_properties.lock().unwrap().resize(resize);
     }
     /// Cosmetic changes must not fence child scrolling on a browser root
     /// commit. Keep their ordering with the surrounding embedding changes.
@@ -521,9 +510,17 @@ pub(super) struct Host {
     pub widget_screen_origin: Option<(i32, i32, f64)>,
 }
 
-pub(super) struct Params {
+/// Only a WebContents supplies a storage namespace and inspection target.
+#[derive(Clone)]
+pub(super) struct TabServices {
+    pub session_storage: Arc<browser::page::SessionStorageNamespace>,
     #[cfg(feature = "cdp")]
     pub inspector: Arc<crate::inspection::Inspector>,
+}
+
+pub(super) struct Params {
+    pub tab: Option<TabServices>,
+    pub preferences: browser::PagePreferences,
     pub document: Document,
     pub url: String,
     pub initial_title: String,
@@ -531,17 +528,14 @@ pub(super) struct Params {
     pub request: loader::network::URLRequest,
     pub screen: platform::display::ScreenInfo,
     pub insets: PageInsets,
-    /// The tab's session storage namespace (SessionStorageNamespaceImpl of
-    /// the WebContents), shared by every Page of the tab; None for Pages
-    /// outside a tab.
-    pub session_storage: Option<Arc<browser::page::SessionStorageNamespace>>,
     pub transparent: bool,
-    pub controls: bool,
 }
 
-impl Params {
-    /// Browser-owned HTML never inherits a tab's inspector or storage namespace.
-    pub fn controls(
+impl Host {
+    /// The embedding owns the CSS viewport of a browser UI slot. Mobile
+    /// viewport negotiation inside it would rescale its input coordinates.
+    pub fn html_params(
+        &self,
         document: Document,
         url: impl Into<String>,
         title: impl Into<String>,
@@ -549,10 +543,16 @@ impl Params {
         viewport: Viewport,
         screen: platform::display::ScreenInfo,
         insets: PageInsets,
-    ) -> Self {
-        Self {
-            #[cfg(feature = "cdp")]
-            inspector: Default::default(),
+    ) -> Params {
+        Params {
+            tab: None,
+            preferences: browser::PagePreferences {
+                touch_zoom: false,
+                viewport_enabled: false,
+                viewport_meta_enabled: false,
+                main_frame_clips_content: true,
+                ..self.window.preferences
+            },
             document,
             url: url.into(),
             initial_title: title.into(),
@@ -563,16 +563,12 @@ impl Params {
             },
             screen,
             insets,
-            session_storage: None,
             // BrowserView paints the backdrop below the toolbar and overlays.
             // A mounted Page paints its own background inside its slot.
             transparent: document.0 != crate::mount::MOUNTED,
-            controls: true,
         }
     }
-}
 
-impl Host {
     pub fn send_widget_geometry(&self, page: &Handle, origin: Offset) {
         let Some((x, y, scale)) = self.widget_screen_origin else {
             return;
@@ -598,7 +594,7 @@ impl Host {
         html: &str,
     ) -> io::Result<Handle> {
         self.create(
-            Params::controls(
+            self.html_params(
                 document,
                 url,
                 title,
@@ -616,8 +612,7 @@ impl Host {
         let window = self.window.clone();
         let page_services = window.services.page_services()?;
         let document = params.document;
-        let controls = params.controls;
-        let (doc_queue, impl_queue) = self.renderer.queues(document.0, controls)?;
+        let (doc_queue, impl_queue) = self.renderer.queues(document.0)?;
         let doc_sender = doc_queue.runner();
         let impl_sender = impl_queue.runner();
         let visual_properties = Arc::new(Mutex::new(VisualPropertiesThrottle::new(
@@ -758,7 +753,6 @@ impl Host {
             visible,
             routes: self.routes.clone(),
             source,
-            controls,
             failure,
             surface_evicted: std::cell::Cell::new(false),
             next_patch_revision: AtomicU64::new(0),

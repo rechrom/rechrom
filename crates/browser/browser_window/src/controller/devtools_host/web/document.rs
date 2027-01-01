@@ -36,10 +36,7 @@ impl DocumentTools {
         self.observing.set(false);
         i.push(Probe::Commit);
     }
-    pub fn after_task(&self, page: &mut Page, i: &Arc<Inspector>, content: bool) {
-        if !content {
-            return;
-        }
+    pub fn after_task(&self, page: &mut Page, i: &Arc<Inspector>) {
         self.values
             .borrow_mut()
             .retain(|_, (owner, _)| owner.strong_count() > 0);

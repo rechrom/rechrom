@@ -51,7 +51,7 @@ impl BrowserRoot {
         display: &DisplayProperties,
     ) -> io::Result<Self> {
         let view = BrowserView::new(layout, tabs);
-        let toolbar = page::Params::controls(
+        let toolbar = pages.html_params(
             TOOLBAR,
             "browser://toolbar",
             "Browser controls",

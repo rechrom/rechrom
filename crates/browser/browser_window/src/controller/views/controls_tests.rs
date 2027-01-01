@@ -14,6 +14,18 @@ use browser::page::Page;
 use interaction::input_events::*;
 use std::{cell::RefCell, rc::Rc};
 
+impl Controls {
+    fn dispatch(&mut self, page: &mut Page, input: &InputEvent) -> std::io::Result<Option<Action>> {
+        let mut action = crate::controller::document::frame_input(
+            page, Some(self), input.clone(), std::time::Instant::now(), 1,
+        )?;
+        for event in page.TakeDispatchedFrameInputs() {
+            action = self.did_dispatch(page, &event.input, event.default_prevented)?.or(action);
+        }
+        Ok(action)
+    }
+}
+
 fn toolbar(scale: f64) -> Page {
     let mut tabs = Tabs::<()>::new();
     tabs.add();

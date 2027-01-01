@@ -2,11 +2,11 @@
 //! on the owning Page's document sequence.
 use browser::page::PageHostInput;
 use super::{
-    page::{ErrorReporter, Event, EventSink, FrameDemand, Params, Patch},
+    page::{ErrorReporter, Event, EventSink, FrameDemand, Params, Patch, TabServices},
     widget::{CompositorThreadCommand, CompositorThreadTaskOf, ImplCommand},
 };
 use crate::controller::begin_frame_source::BeginFrame;
-use crate::controller::chrome::web_contents;
+use crate::controller::chrome::{controls, web_contents};
 #[cfg(feature = "cdp")]
 use crate::controller::devtools_host::document::DocumentTools;
 use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport};
@@ -36,12 +36,6 @@ pub(super) struct Window {
     pub context: Arc<browser::BrowserContext>,
     pub services: Arc<platform::host::WindowServices>,
     pub events: EventSink,
-}
-
-impl Window {
-    fn scripting(&self, params: &Params) -> bool {
-        (!params.controls || params.document.0 == crate::mount::MOUNTED) && self.context.script.is_some()
-    }
 }
 
 pub(crate) enum Command {
@@ -300,11 +294,8 @@ impl DocumentQueue {
 struct Client {
     #[cfg(feature = "cdp")]
     agents: Rc<DocumentTools>,
-    #[cfg(feature = "cdp")]
-    inspector: Arc<crate::inspection::Inspector>,
     document_sender: TaskRunner<Command>,
-    controls: bool,
-    accepts_load_drops: bool,
+    tab: Option<TabServices>,
     services: Arc<platform::host::WindowServices>,
     document: Document,
     events: EventSink,
@@ -329,7 +320,7 @@ impl WebViewClient for Client {
         Some(self.reporter.terminate_script.clone())
     }
     fn DidDispatchClick(&mut self, source_document: u128, target_node_id: u64) {
-        if self.controls {
+        if self.tab.is_none() {
             let _ = self.document_sender.send(Command::ClickActivated { source_document, target_node_id });
         }
     }
@@ -352,7 +343,7 @@ impl WebViewClient for Client {
     /// the popup widget for the content Page's InternalPopupMenu. Browser UI
     /// Pages (controls) own no select popups.
     fn OpenPopupMenu(&mut self, request: &interaction::embedder::popup::PopupMenuRequest) -> bool {
-        if self.controls {
+        if self.tab.is_none() {
             return false;
         }
         (self.events)(self.document, Event::OpenPopupMenu(Arc::new(request.clone())));
@@ -382,14 +373,12 @@ impl WebViewClient for Client {
         &self,
         probe: browser::page::FileChooserOpenedProbe,
     ) -> interaction::embedder::file_chooser::FileChooserProbe {
-        if self.controls {
-            return Default::default();
-        }
+        let Some(tab) = &self.tab else { return Default::default() };
         // IdentifiersFactory::FrameId: "1" is the main frame, the frame
         // token names a child frame (Page.navigate's frameId).
         let frame_id = if probe.is_main_frame { "1".to_owned() } else { probe.frame.to_string() };
         let interception =
-            self.inspector.report_file_chooser_opened(&frame_id, probe.multiple, Some(probe.input));
+            tab.inspector.report_file_chooser_opened(&frame_id, probe.multiple, Some(probe.input));
         interaction::embedder::file_chooser::FileChooserProbe {
             suppressed: interception.enabled,
             canceled: interception.cancel,
@@ -405,10 +394,8 @@ impl WebViewClient for Client {
         _frame: u64,
         _is_main_frame: bool,
     ) -> Vec<browser::page::ScriptToEvaluateOnNewDocument> {
-        if self.controls {
-            return Vec::new();
-        }
-        self.inspector
+        let Some(tab) = &self.tab else { return Vec::new() };
+        tab.inspector
             .scripts_to_evaluate_on_new_document()
             .into_iter()
             .map(|script| browser::page::ScriptToEvaluateOnNewDocument {
@@ -422,7 +409,7 @@ impl WebViewClient for Client {
     /// dialog runs off the document sequence (`crate::controller::file_chooser`).
     /// Browser UI Pages own no file inputs that open choosers.
     fn RunFileChooser(&self, request: browser::page::RunFileChooserRequest) -> bool {
-        if self.controls {
+        if self.tab.is_none() {
             return false;
         }
         crate::controller::file_chooser::run(request, &self.services, self.document_sender.clone());
@@ -432,15 +419,13 @@ impl WebViewClient for Client {
     /// off the document sequence (`crate::controller::color_chooser`), or DevTools
     /// holds it. Browser UI Pages own no color inputs that open choosers.
     fn RunColorChooser(&self, request: browser::page::RunColorChooserRequest) -> bool {
-        if self.controls {
-            return false;
-        }
+        let Some(_tab) = &self.tab else { return false };
         crate::controller::color_chooser::run(
             request,
             &self.services,
             self.document_sender.clone(),
             #[cfg(feature = "cdp")]
-            &self.inspector,
+            &_tab.inspector,
         );
         true
     }
@@ -491,7 +476,7 @@ impl WebViewClient for Client {
         (self.events)(self.document, Event::CursorChanged(cursor));
     }
     fn AcceptsLoadDrops(&self) -> bool {
-        self.accepts_load_drops
+        self.tab.is_some() && self.services.drag_support.is_some()
     }
     fn DidRequestAuxiliaryNavigationTarget(
         &mut self,
@@ -519,11 +504,12 @@ impl WebLocalFrameClient for Client {
     /// sanitized write made with a user gesture.
     #[cfg(feature = "cdp")]
     fn ClipboardPermissionGranted(&self, origin: &str, write: bool, has_user_gesture: bool) -> bool {
-        let read_write = self.inspector.permission_override(origin, "clipboardReadWrite");
+        let Some(tab) = &self.tab else { return write && has_user_gesture };
+        let read_write = tab.inspector.permission_override(origin, "clipboardReadWrite");
         if !write {
             return read_write == Some(true);
         }
-        match self.inspector.permission_override(origin, "clipboardSanitizedWrite") {
+        match tab.inspector.permission_override(origin, "clipboardSanitizedWrite") {
             Some(granted) => granted || read_write == Some(true),
             None => read_write == Some(true) || has_user_gesture,
         }
@@ -580,13 +566,11 @@ impl WebLocalFrameClient for Client {
         // DidCreateNewDocument also runs for a JavaScript URL replacement
         // (render_frame_impl.cc:4201–4219). Retire the old document's node
         // and Runtime handles before publishing the new execution context.
+        let Some(tab) = &self.tab else { return };
         if parent.is_none() {
-            self.agents.document_updated(&self.inspector);
+            self.agents.document_updated(&tab.inspector);
         }
-        if self.controls || self.document.0 == crate::mount::MOUNTED {
-            return;
-        }
-        self.inspector.frame_committed(crate::inspection::FrameInfo {
+        tab.inspector.frame_committed(crate::inspection::FrameInfo {
             id,
             parent,
             url: url.into(),
@@ -598,11 +582,15 @@ impl WebLocalFrameClient for Client {
     }
     #[cfg(feature = "cdp")]
     fn DidRemoveFrame(&mut self, id: u64) {
-        self.inspector.frame_removed(id);
+        if let Some(tab) = &self.tab {
+            tab.inspector.frame_removed(id);
+        }
     }
     #[cfg(feature = "cdp")]
     fn DidDOMContentLoaded(&mut self) {
-        self.inspector.dom_content_loaded();
+        if let Some(tab) = &self.tab {
+            tab.inspector.dom_content_loaded();
+        }
     }
     fn DocumentGeneration(&self) -> Option<u64> {
         Some(self.document.1)
@@ -612,7 +600,9 @@ impl WebLocalFrameClient for Client {
             *self.reporter.url.lock().unwrap() = url.into();
         }
         #[cfg(feature = "cdp")]
-        self.inspector.within_document(url);
+        if let Some(tab) = &self.tab {
+            tab.inspector.within_document(url);
+        }
     }
     fn DidCommitHistory(
         &mut self,
@@ -633,7 +623,9 @@ impl WebLocalFrameClient for Client {
     }
     fn DidFinishLoad(&mut self) {
         #[cfg(feature = "cdp")]
-        self.inspector.load_event_fired();
+        if let Some(tab) = &self.tab {
+            tab.inspector.load_event_fired();
+        }
     }
     fn DidFail(&mut self, message: &str) {
         // A script interrupted during document loading can unwind here too.
@@ -660,15 +652,18 @@ impl WebLocalFrameClient for Client {
             format!("Failed to load resource: {message}")
         };
         #[cfg(feature = "cdp")]
-        self.inspector.report_log("network", &text, url);
+        if let Some(tab) = &self.tab {
+            tab.inspector.report_log("network", &text, url);
+        }
         self.reporter.console_message("network", "error", text, Some(url.into()));
     }
     #[cfg(feature = "cdp")]
     fn DidChangeDOM(&self, document: browser::page::inspector::InspectorTree<'_>, mutation: &dom::dom_mutation::DOMMutation) {
-        if self.inspector.enabled(crate::inspection::Domain::Dom) {
+        let Some(tab) = &self.tab else { return };
+        if tab.inspector.enabled(crate::inspection::Domain::Dom) {
             crate::controller::devtools_host::document::mutation(
                 &self.agents,
-                &self.inspector,
+                &tab.inspector,
                 document,
                 mutation,
             );
@@ -676,17 +671,11 @@ impl WebLocalFrameClient for Client {
     }
     #[cfg(feature = "cdp")]
     fn ResourceObserver(&self) -> Option<Rc<dyn browser::browser_context::ResourceObserver>> {
-        if self.controls || self.document.0 == crate::mount::MOUNTED {
-            return None;
-        }
-        Some(Rc::new(crate::controller::devtools_host::network::Observer(self.inspector.clone())))
+        Some(Rc::new(crate::controller::devtools_host::network::Observer(self.tab.as_ref()?.inspector.clone())))
     }
     #[cfg(feature = "cdp")]
     fn ConsoleSink(&self) -> Option<javascript::javascript_runtime::ConsoleSink> {
-        if self.controls || self.document.0 == crate::mount::MOUNTED {
-            return None;
-        }
-        Some(crate::controller::devtools_host::runtime::console(&self.inspector))
+        Some(crate::controller::devtools_host::runtime::console(&self.tab.as_ref()?.inspector))
     }
     fn DidReportScriptError(&mut self, error: &javascript::javascript_runtime::JavaScriptException) {
         // An interrupt while unwinding a closed Page is not a script error
@@ -695,13 +684,15 @@ impl WebLocalFrameClient for Client {
             return;
         }
         #[cfg(feature = "cdp")]
-        self.inspector.report_exception(
-            &error.message,
-            &error.source_name,
-            error.line.saturating_sub(1),
-            error.column.saturating_sub(1),
-            &error.stack,
-        );
+        if let Some(tab) = &self.tab {
+            tab.inspector.report_exception(
+                &error.message,
+                &error.source_name,
+                error.line.saturating_sub(1),
+                error.column.saturating_sub(1),
+                &error.stack,
+            );
+        }
         let mut event = self.reporter.event(
             "script",
             "exception",
@@ -751,7 +742,7 @@ fn set_file_input_files(
 
 fn apply_patch(
     page: &mut Page,
-    controls: &mut crate::controller::chrome::controls::Controls,
+    mut toolbar: Option<&mut controls::Controls>,
     window: &Window,
     params: &Params,
     patch: &Patch,
@@ -762,7 +753,7 @@ fn apply_patch(
         Patch::InstallHost(host) => {
             // This capability comes exclusively from the mount request. A
             // matching HTML tag in a tab or subframe cannot acquire it.
-            if params.document.0 != crate::mount::MOUNTED || !window.scripting(params) {
+            if params.document.0 != crate::mount::MOUNTED || window.context.script.is_none() {
                 return Err(io::Error::other("mounted host requires scripting"));
             }
             // Never register against the initial empty document.
@@ -791,20 +782,23 @@ fn apply_patch(
         Patch::Panel(model) => {
             // Installation belongs to the trusted WebContents patch below.
             // Keep the script's DOM writes in this single root revision.
-            let Some(changes) = controls.contents.as_ref().and_then(|c| c.panel_changed(model.clone())) else {
+            let Some(changes) = toolbar.as_ref()
+                .and_then(|t| t.contents.as_ref())
+                .and_then(|c| c.panel_changed(model.clone()))
+            else {
                 return Ok(false);
             };
             for change in changes {
-                if !apply_patch(page, controls, window, params, &change, wake)? {
+                if !apply_patch(page, toolbar.as_deref_mut(), window, params, &change, wake)? {
                     return Err(io::Error::other("missing browser panel element"));
                 }
             }
             return Ok(true);
         }
         Patch::WebContents { target, binding } => {
-            if !params.controls || params.document != crate::controller::TOOLBAR {
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "not the browser Page"));
-            }
+            let Some(controls) = toolbar else {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "missing browser controls"));
+            };
             if controls.contents.is_none() {
                 let Some(element) = crate::controller::page_dom::find_web_contents(page, "content") else {
                     return Ok(false);
@@ -818,7 +812,7 @@ fn apply_patch(
         Patch::MountedSurface { element, page_id, surface } => {
             // An old surface publication can race a rebind. Only the root
             // document may resolve page attributes against this window.
-            if params.document == crate::controller::TOOLBAR && params.controls {
+            if toolbar.is_some() {
                 if let Some(node) = crate::controller::page_dom::find_web_contents(page, element) {
                     if web_contents::WebContentsElement::page_id(page, node) == Some(*page_id) {
                         page.Apply(PageHostInput::EmbeddedSurface(node, *surface))?;
@@ -858,6 +852,7 @@ fn apply_patch(
             return Ok(true);
         }
     }
+    let omnibox = toolbar.map(|t| &mut t.omnibox).ok_or(io::ErrorKind::PermissionDenied);
     let (mutation_type, name, value) = match patch {
         Patch::Attribute { name, value, .. } => (
             if value.is_some() { DOMMutationType::kSetAttribute } else { DOMMutationType::kRemoveAttribute },
@@ -899,15 +894,15 @@ fn apply_patch(
         Patch::Html { value, .. } => (DOMMutationType::kSetInnerHTML, String::new(), value.clone()),
         Patch::Text { value, .. } => (DOMMutationType::kSetTextContent, String::new(), value.clone()),
         Patch::Omnibox(state) => {
-            controls.omnibox.show(page, target, state)?;
+            omnibox?.show(page, target, state)?;
             return Ok(true);
         }
         Patch::FocusAddress => {
-            controls.omnibox.focus_all(page, target)?;
+            omnibox?.focus_all(page, target)?;
             return Ok(true);
         }
         Patch::BlurAddress => {
-            controls.omnibox.blur(page, target)?;
+            omnibox?.blur(page, target)?;
             return Ok(true);
         }
         Patch::Focus { .. } => {
@@ -933,6 +928,24 @@ fn apply_patch(
         ..Default::default()
     }))?;
     Ok(true)
+}
+
+/// All widgets enter the Page's MainThreadEventQueue. In particular,
+/// mouse-up drains the preceding frame-aligned moves before dispatch.
+pub(super) fn frame_input(
+    page: &mut Page,
+    toolbar: Option<&mut controls::Controls>,
+    mut input: InputEvent,
+    queued_at: Instant,
+    samples: usize,
+) -> io::Result<Option<controls::Action>> {
+    if let Some(toolbar) = toolbar {
+        if let std::ops::ControlFlow::Break(action) = toolbar.before_input(page, &mut input)? {
+            return Ok(action);
+        }
+    }
+    page.Apply(PageHostInput::FrameInput(input, queued_at, samples))?;
+    Ok(None)
 }
 
 // All thread-affine dependencies are constructed and destroyed here on
@@ -970,14 +983,11 @@ pub(super) fn run(
     let agents = Rc::new(DocumentTools::default());
     let client = Rc::new(RefCell::new(Client {
         document_sender: wake.clone(),
-        controls: params.controls,
-        accepts_load_drops: window.services.drag_support.is_some() && !params.controls,
+        tab: params.tab.clone(),
         services: window.services.clone(),
         document: params.document,
         events: window.events.clone(),
         reporter,
-        #[cfg(feature = "cdp")]
-        inspector: params.inspector.clone(),
         #[cfg(feature = "cdp")]
         agents: agents.clone(),
         #[cfg(feature = "cdp")]
@@ -985,7 +995,7 @@ pub(super) fn run(
     }));
     // Workers and loading completions post to the same document sequence.
     let document_wake = loading_wake_callback(wake.clone());
-    let scripting = window.scripting(&params);
+    let scripting = window.context.script.is_some();
     let scripts = if scripting {
         browser::ScriptConfig::WithStackSize(browser_renderer::stack::VM)
     } else {
@@ -1003,17 +1013,10 @@ pub(super) fn run(
             screen: params.screen,
             safe_area: insets.safe_area,
         }),
-        preferences: browser::PagePreferences {
-            // The trusted UI never inherits the tab's pinch or mobile layout policy.
-            touch_zoom: window.preferences.touch_zoom && !params.controls,
-            viewport_enabled: window.preferences.viewport_enabled && !params.controls,
-            viewport_meta_enabled: window.preferences.viewport_meta_enabled && !params.controls,
-            main_frame_clips_content: params.controls || window.preferences.main_frame_clips_content,
-            ..window.preferences
-        },
+        preferences: params.preferences,
         scripts,
         client: Some(client),
-        session_storage: params.session_storage.clone(),
+        session_storage: params.tab.as_ref().map(|tab| tab.session_storage.clone()),
         wake: Some(document_wake),
     };
     let mut page = Page::new(config)?;
@@ -1121,11 +1124,11 @@ pub(super) fn run(
     // (Document identity, DOM tree version) of the last reported title.
     let mut status_title_key: Option<(u128, u64)> = None;
     // Only tab WebContents install ContentFaviconDriver.
-    let mut favicon = (!params.controls).then(crate::controller::favicon::FaviconHandler::default);
+    let mut favicon = params.tab.as_ref().map(|_| crate::controller::favicon::FaviconHandler::default());
     let mut caret_feedback = None;
     let mut text_input_feedback = None;
     let mut last_memory_report: Option<Instant> = None;
-    let mut controls = crate::controller::chrome::controls::Controls::default();
+    let mut toolbar = (params.document == crate::controller::TOOLBAR).then(controls::Controls::default);
     let mut host_inputs = Vec::new();
     let mut press_discarded = false;
     let mut pending_resize_provenance: Option<ResizeProvenance> = None;
@@ -1331,7 +1334,7 @@ pub(super) fn run(
                     // Layout can produce the first usable embedding box even
                     // when cc has no new layers to commit. Do not gate child
                     // creation or resizing on ReadyToCommit.
-                    if params.document == crate::controller::TOOLBAR {
+                    if let Some(controls) = &toolbar {
                         let content = web_contents::WebContentsElement::geometry(&page, viewport.scale);
                         let mounts = web_contents::WebContentsElement::mounts(&page, viewport.scale);
                         // A no-op patch can advance the toolbar frame's revision
@@ -1351,7 +1354,7 @@ pub(super) fn run(
                                     viewport,
                                     content,
                                     mounts,
-                                    regions: crate::controller::chrome::controls::input_regions(
+                                    regions: controls::input_regions(
                                         &page,
                                         viewport.scale,
                                         controls.contents.as_ref().and_then(|c| c.input_binding()),
@@ -1391,8 +1394,7 @@ pub(super) fn run(
                 page.Apply(PageHostInput::Visibility(visible, changed_at))?;
             }
             Command::ClickActivated { source_document, target_node_id } => {
-                if params.controls && page.Query().DocumentVersion().0 == source_document
-                {
+                if page.Query().DocumentVersion().0 == source_document {
                     (window.events)(
                         params.document,
                         Event::ControlActivated { target: control_id(&page, target_node_id) },
@@ -1443,34 +1445,8 @@ pub(super) fn run(
                 let discrete_input = matches!(&input, InputEvent::Key(_))
                     || matches!(&input, InputEvent::Mouse(e)
                         if matches!(e.r#type, MouseEventType::kDown | MouseEventType::kUp));
-                if !params.controls {
-                    // Page owns Chromium's MainThreadEventQueue ordering. In
-                    // particular, a non-coalescible mouse-up must flush the
-                    // frame-aligned mouse-move that precedes it before the up
-                    // is dispatched. Calling Dispatch here bypasses that
-                    // barrier and collapses fast native drags to their press.
-                    page.Apply(PageHostInput::FrameInput(input, queued_at, samples))?;
-                } else {
-                    let started = Instant::now();
-                    if let Some(action) = controls.dispatch(&mut page, &input)? {
-                        (window.events)(params.document, Event::Chrome(action));
-                    }
-                    browser_tracing::interval(
-                        "input",
-                        "InputQueue",
-                        queued_at,
-                        started,
-                        &[("samples", samples as f64), ("frame_aligned", 0.0)],
-                    );
-                    if browser_tracing::enabled() {
-                        browser_tracing::interval(
-                            "input",
-                            "InputDispatch",
-                            started,
-                            Instant::now(),
-                            &[("samples", samples as f64), ("frame_aligned", 0.0)],
-                        );
-                    }
+                if let Some(action) = frame_input(&mut page, toolbar.as_mut(), input, queued_at, samples)? {
+                    (window.events)(params.document, Event::Chrome(action));
                 }
                 // MainThreadSchedulerImpl::DidHandleInputEventOnMainThread
                 // (is_frame_expected) and OnTaskCompleted for the input task:
@@ -1619,7 +1595,7 @@ pub(super) fn run(
                 }
             }
             Command::BrowserHost(input) => {
-                if params.controls && params.document == crate::controller::TOOLBAR {
+                if toolbar.is_some() {
                     host_inputs.push(input);
                 }
             }
@@ -1638,7 +1614,9 @@ pub(super) fn run(
             #[cfg(feature = "cdp")]
             Command::Inspect { command, reply } => {
                 #[cfg(not(target_arch = "wasm32"))]
-                let _ = reply.send(agents.dispatch_cdp_document(&mut page, &params.inspector, command));
+                if let Some(tab) = &params.tab {
+                    let _ = reply.send(agents.dispatch_cdp_document(&mut page, &tab.inspector, command));
+                }
                 #[cfg(target_arch = "wasm32")]
                 if reply.send(Ok(())).is_ok() {
                     agents.serve(&mut page, command);
@@ -1651,16 +1629,14 @@ pub(super) fn run(
             }
         }
         #[cfg(feature = "cdp")]
-        agents.after_task(
-            &mut page,
-            &params.inspector,
-            !params.controls && params.document.0 != crate::mount::MOUNTED,
-        );
+        if let Some(tab) = &params.tab {
+            agents.after_task(&mut page, &tab.inspector);
+        }
         let count = patches.len();
         let mut visual_change = false;
         for _ in 0..count {
             let (revision, patch) = patches.pop_front().unwrap();
-            if apply_patch(&mut page, &mut controls, &window, params, &patch, &wake)? {
+            if apply_patch(&mut page, toolbar.as_mut(), &window, params, &patch, &wake)? {
                 if let Some(revision) = revision {
                     if matches!(patch, Patch::SubtreeRetired) {
                         retire_revision = retire_revision.max(Some(revision));
@@ -1675,7 +1651,7 @@ pub(super) fn run(
         }
         // A host can post as soon as the window attaches, before the parser
         // reaches the controls script. Deliver in order without forcing paint.
-        if let Some(contents) = &controls.contents {
+        if let Some(contents) = toolbar.as_ref().and_then(|t| t.contents.as_ref()) {
             contents.dispatch_pending(&mut host_inputs);
         }
         let previous_ready_embedder_revision = ready_embedder_revision;
@@ -1694,6 +1670,11 @@ pub(super) fn run(
             source.request_begin_frame();
         }
         for event in page.TakeDispatchedFrameInputs() {
+            if let Some(toolbar) = &mut toolbar {
+                if let Some(action) = toolbar.did_dispatch(&mut page, &event.input, event.default_prevented)? {
+                    (window.events)(params.document, Event::Chrome(action));
+                }
+            }
             let _scope = browser_tracing::scope(browser_tracing::Context {
                 input_id: browser_tracing::instant_id(event.queued_at),
                 ..Default::default()
@@ -1756,7 +1737,7 @@ pub(super) fn run(
         // reports the stop on the loading turn, even if the widget has never
         // committed a frame. Include the current title and URL on that edge.
         let loading = page.IsLoading();
-        if !params.controls && status.load_progress < 90 && loading {
+        if params.tab.is_some() && status.load_progress < 90 && loading {
             let progress = page.EstimatedLoadProgress();
             if progress >= status.load_progress + 2 || progress == 90 {
                 status.load_progress = progress;
@@ -1776,7 +1757,7 @@ pub(super) fn run(
                 if title != status.title {
                     // Publish the Page's own title on the document sequence.
                     // Trusted controls keep their embedder-supplied names.
-                    if !params.controls {
+                    if params.tab.is_some() {
                         let label = if title.is_empty() { &params.initial_title } else { &title };
                         page.memory_allocator().set_title(label);
                     }

@@ -9,16 +9,16 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// Execution placement for content Pages within one renderer. Each Page
+/// Execution placement for Pages within one renderer. Each Page
 /// keeps its own queues and stays on its owner thread until destruction.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum MainThreadPolicy {
-    /// One main thread for all content Pages.
+    /// One main thread for all Pages.
     Shared,
     /// A separate main thread for each Page.
     #[default]
     Dedicated,
-    /// Assign tabs to a bounded set of owner threads, started on first use.
+    /// Assign Pages to a bounded set of owner threads, started on first use.
     FixedPool(std::num::NonZeroUsize),
 }
 
@@ -39,18 +39,15 @@ impl MainScheduler {
         }
     }
 
-    pub(super) fn queue<T>(&self, tab: u64, controls: bool) -> io::Result<TaskQueue<T>> {
-        // Controls stay responsive during synchronous guest script. Reuse
-        // the same pool slot for successive navigations in a content tab.
+    pub(super) fn queue<T>(&self, owner: u64) -> io::Result<TaskQueue<T>> {
         let slot = match self.policy {
             MainThreadPolicy::Dedicated => None,
-            _ if controls => None,
             MainThreadPolicy::Shared => Some(0),
-            MainThreadPolicy::FixedPool(count) => Some(tab as usize % count.get()),
+            MainThreadPolicy::FixedPool(count) => Some(owner as usize % count.get()),
         };
         let Some(slot) = slot else {
             return Ok(SequenceManager::start(
-                format!("page-document-{tab}"),
+                format!("page-document-{owner}"),
                 stack::SCRIPT,
                 self.initialize.clone(),
                 true,

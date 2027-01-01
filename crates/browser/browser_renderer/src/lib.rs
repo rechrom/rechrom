@@ -42,10 +42,9 @@ impl BrowserRenderer {
     /// compositor queue to register or tear down for this Page.
     pub fn queues<D, C>(
         &self,
-        tab: u64,
-        controls: bool,
+        owner: u64,
     ) -> io::Result<(TaskQueue<D>, TaskQueue<C>)> {
-        let document = self.main.queue(tab, controls)?;
+        let document = self.main.queue(owner)?;
         Ok((document, self.compositor.queue()))
     }
 

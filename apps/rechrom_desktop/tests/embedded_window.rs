@@ -527,8 +527,9 @@ fn mobile_without_viewport_meta_fits_the_wide_layout() {
 
 #[test]
 fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
-    // Observe execution, not just construction. The controls, the initial
-    // content and each replacement must start the loader selected at the app.
+    // The toolbar, sidebar, tab and replacements use the selected engines.
+    // Shared placement still gives each Page its own script runtime.
+    static RUNTIMES: AtomicUsize = AtomicUsize::new(0);
     static LOADS: AtomicUsize = AtomicUsize::new(0);
     static PAGES: AtomicUsize = AtomicUsize::new(0);
     static PAINTS: AtomicUsize = AtomicUsize::new(0);
@@ -539,6 +540,21 @@ fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
     static PRESENTERS: AtomicUsize = AtomicUsize::new(0);
     static DISPLAYS: AtomicUsize = AtomicUsize::new(0);
     static WIDGETS: AtomicUsize = AtomicUsize::new(0);
+    struct SelectedScript;
+    impl browser::ScriptRuntimeProvider for SelectedScript {
+        fn initialize_thread(&self, owner: &browser::MemoryAllocator) {
+            browser::QuickJsProvider.initialize_thread(owner);
+        }
+
+        fn create_runtime(&self, options: browser::RuntimeOptions) -> Box<dyn browser::JavaScriptRuntime> {
+            static OWNER: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
+            let owner = std::thread::current().id();
+            assert_eq!(*OWNER.get_or_init(|| owner), owner, "all Pages share a document thread");
+            RUNTIMES.fetch_add(1, Ordering::Relaxed);
+            browser::QuickJsProvider.create_runtime(options)
+        }
+    }
+
     struct SelectedLoader;
     impl browser::PageLoader for SelectedLoader {
         fn start(
@@ -552,6 +568,8 @@ fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
 
     let layout = BrowserLayout::MOBILE_TOP;
     let options = Options {
+        main_thread_policy: browser_app::MainThreadPolicy::Shared,
+        script: Some(Arc::new(SelectedScript)),
         page: browser_app::PageFactories {
             document: |allocator, style| {
                 PAGES.fetch_add(1, Ordering::Relaxed);
@@ -601,6 +619,7 @@ fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
     exercise_window(options, layout.top_height() as usize, 2);
     let pages = PAGES.load(Ordering::Relaxed);
     assert!(pages >= 4, "expected toolbar, initial page, navigation and new tab, got {pages}");
+    assert_eq!(RUNTIMES.load(Ordering::Relaxed), pages);
     assert_eq!(STYLES.load(Ordering::Relaxed), pages);
     assert_eq!(MAINS.load(Ordering::Relaxed), pages);
     assert_eq!(LAYERIZERS.load(Ordering::Relaxed), pages);
@@ -737,7 +756,7 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
                    section{height:180px;overflow:auto}
                    button{display:block;width:100%;height:180px;border:0;background:red}
                    button+button{background:blue}
-                   button.hovered{background:yellow}
+                   button:hover{background:yellow}
                    span{position:relative}</style>
                    <body style="margin:0;background:red">
                    <input value="side" style="width:160px;height:64px">

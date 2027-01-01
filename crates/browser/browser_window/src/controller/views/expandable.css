@@ -2,7 +2,7 @@
    leaves equal space on both sides so loading cannot move the text. */
 #navigation{font-family:system-ui,sans-serif;color:#202936}
 #navigation button{color:#192332;border-radius:50%}
-#navigation button:active,#navigation button.hovered.pressed{background:#e2e7ef}
+#navigation button:active{background:#e2e7ef}
 #navigation button[disabled] path{stroke:#aab1bd;fill:none}
 #navigation #back svg,#navigation #menu svg{width:22px;height:22px}
 #navigation #tabsearch{font:600 12px system-ui,sans-serif}

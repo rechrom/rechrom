@@ -463,7 +463,9 @@ impl Controller {
         let geometry = self.geometry();
         let origin = self.content_origin();
         let tab = self.tabs.get_mut(tab_id).expect("pending tab");
-        let params = tab.pending_page_params(generation, request, viewport, origin, &geometry);
+        let params = tab.pending_page_params(
+            generation, request, viewport, origin, &geometry, self.pages.window.preferences,
+        );
         let page = match self.pages.create(params, origin) {
             Ok(page) => page,
             Err(error) => {

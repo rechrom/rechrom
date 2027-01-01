@@ -1,13 +1,13 @@
-//! Event targeting for the Page-backed toolbar and popup views.
+//! BrowserView input regions and toolbar commands around Page input.
 use super::omnibox;
 use crate::controller::{
     routing::SurfaceRoute,
-    page_dom::{chrome_hover_chain, control_id, set_control_highlight},
+    page_dom::control_id,
     page_presentation::Document,
 };
 use browser::page::Page;
 use interaction::input_events::*;
-use std::io;
+use std::{io, ops::ControlFlow};
 
 /// The trusted browser document declares rectangular input planes. Publish
 /// them with its layout, never by calling into the document from a hit test.
@@ -86,36 +86,37 @@ pub enum Action {
 
 #[derive(Default)]
 pub struct Controls {
-    hovered: Vec<u64>,
     pressed_tab: Option<(MouseButton, u64)>,
-    pressed_button: Option<u64>,
+    address_hit: bool,
+    was_focused: bool,
     pub omnibox: omnibox::OmniboxView,
     pub contents: Option<std::rc::Rc<super::web_contents::WebContentsElement>>,
 }
 
 impl Controls {
-    pub fn dispatch(&mut self, page: &mut Page, input: &InputEvent) -> io::Result<Option<Action>> {
-        if let (Some(contents), InputEvent::Key(key)) = (&self.contents, input) {
+    /// Resolve toolbar shortcuts and tab-strip presses. The Page owns
+    /// event ordering, coalescing, default actions and the DOM target.
+    pub fn before_input(
+        &mut self,
+        page: &mut Page,
+        input: &mut InputEvent,
+    ) -> io::Result<ControlFlow<Option<Action>>> {
+        if let (Some(contents), InputEvent::Key(key)) = (&self.contents, &*input) {
             if key.r#type == KeyEventType::kDown {
                 if let Some(target_node_id) = contents.menu_focus(page, key) {
-                    page.Dispatch(&InputEvent::Focus(FocusEvent { target_node_id, ..Default::default() }))?;
-                    return Ok(None);
+                    *input = InputEvent::Focus(FocusEvent { target_node_id, ..Default::default() });
+                    return Ok(ControlFlow::Continue(()));
                 }
             }
         }
-        // Only the toolbar binds an address field. Its element survives all
-        // tab strip subtree replacements.
-        let address = self.omnibox.field();
-        let mut address_hit = false;
-        let mut mouse_hit = None;
-        if let (Some(_), InputEvent::Mouse(e)) = (address, input) {
+        let Some(id) = self.omnibox.field() else {
+            return Ok(ControlFlow::Continue(()));
+        };
+        if let InputEvent::Mouse(e) = &*input {
             if matches!(e.r#type, MouseEventType::kDown | MouseEventType::kUp) {
-                // Route like a View before dispatch. The text field can lose
-                // focus during dispatch, in which case the last event target
-                // is the field being blurred, not the tab under the pointer.
-                mouse_hit = page.HitTestNode(e.position)?;
-                let control = mouse_hit.and_then(|node| control_id(page, node));
-                address_hit = control.as_deref() == Some("address");
+                // A press can blur the field. Remember its hit before dispatch.
+                let control = page.HitTestNode(e.position)?.and_then(|node| control_id(page, node));
+                self.address_hit = control.as_deref() == Some("address");
                 // The close button owns a primary click. A middle press
                 // anywhere inside the tab belongs to the enclosing Tab.
                 let tab = control.as_deref().and_then(|name| {
@@ -133,76 +134,37 @@ impl Controls {
                 if e.r#type == MouseEventType::kDown {
                     self.pressed_tab = tab.map(|id| (e.button, id));
                     if let Some(id) = tab {
-                        return Ok(
-                            (e.button == MouseButton::kPrimary).then_some(Action::TabPressed(id))
-                        );
+                        return Ok(ControlFlow::Break(
+                            (e.button == MouseButton::kPrimary).then_some(Action::TabPressed(id)),
+                        ));
                     }
                 } else if let Some((button, id)) = self.pressed_tab.take() {
                     let close =
                         button == MouseButton::kMiddle && e.button == button && tab == Some(id);
-                    return Ok(close.then_some(Action::TabCloseRequested(id)));
+                    return Ok(ControlFlow::Break(close.then_some(Action::TabCloseRequested(id))));
                 }
             }
         }
-        let was_focused = address.is_some() && page.FocusedNodeId() == address;
-        if let Some(id) = address {
-            self.omnibox.before_input(page, id, input)?;
-        }
-        let result = page.Dispatch(input)?;
-        if let InputEvent::Mouse(e) = input {
-            match e.r#type {
-                MouseEventType::kDown | MouseEventType::kUp if address.is_some() => {
-                    self.highlight(page, mouse_hit, e)?;
-                }
-                MouseEventType::kMove => self.highlight(page, result.target_node_id, e)?,
-                MouseEventType::kLeave => self.highlight(page, None, e)?,
-                _ => {}
-            }
-        }
-        let Some(id) = address.filter(|_| !result.default_prevented) else {
-            return Ok(None);
-        };
-        let edit = self
-            .omnibox
-            .after_input(page, id, input, address_hit, was_focused)?;
-        Ok(edit.map(|(doc, action)| Action::Omnibox(doc, action)))
+        self.was_focused = page.FocusedNodeId() == Some(id);
+        self.omnibox.before_input(page, id, input)?;
+        Ok(ControlFlow::Continue(()))
     }
 
-    // ui/views/controls/button/button_controller.cc:24-61 and button.cc:494-537.
-    // Only the original enabled button can show pressed feedback. Leaving its
-    // bounds hides the highlight until re-entry. Page still owns activation.
-    fn highlight(
+    /// Observe the events the Page actually delivered, including a queued
+    /// drag move flushed by mouse-up before the address selection is read.
+    pub fn did_dispatch(
         &mut self,
         page: &mut Page,
-        target: Option<u64>,
-        e: &MouseEvent,
-    ) -> io::Result<()> {
-        let next = chrome_hover_chain(page, target);
-        let pressed = match e.r#type {
-            MouseEventType::kDown if e.button == MouseButton::kPrimary => {
-                next.first().copied().filter(|&id| {
-                    page.Query().Node(id, |node| {
-                        node.IsHTMLElement("button") && node.Attribute("disabled").is_none()
-                    }).unwrap_or(false)
-                })
-            }
-            MouseEventType::kUp if e.button == MouseButton::kPrimary => None,
-            _ if e.buttons & MouseButton::kPrimary.ButtonsMask() == 0 => None,
-            _ => self.pressed_button,
-        };
-        for &id in &self.hovered {
-            if !next.contains(&id) {
-                set_control_highlight(page, id, false, false)?;
-            }
+        input: &InputEvent,
+        default_prevented: bool,
+    ) -> io::Result<Option<Action>> {
+        let Some(id) = self.omnibox.field() else { return Ok(None) };
+        if default_prevented || !matches!(input,
+            InputEvent::Mouse(_) | InputEvent::Key(_) | InputEvent::TextInput(_) | InputEvent::Composition(_)
+        ) {
+            return Ok(None);
         }
-        for &id in &next {
-            let pushed = pressed == Some(id);
-            if !self.hovered.contains(&id) || pushed != (self.pressed_button == Some(id)) {
-                set_control_highlight(page, id, true, pushed)?;
-            }
-        }
-        self.hovered = next;
-        self.pressed_button = pressed;
-        Ok(())
+        let edit = self.omnibox.after_input(page, id, input, self.address_hit, self.was_focused)?;
+        Ok(edit.map(|(doc, action)| Action::Omnibox(doc, action)))
     }
 }

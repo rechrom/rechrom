@@ -45,17 +45,14 @@ impl DocumentTools {
         &self,
         page: &mut Page,
         inspector: &std::sync::Arc<Inspector>,
-        content: bool,
     ) {
-        if self.0.get().is_none() && !(content && inspector.observing_metrics()) {
+        if self.0.get().is_none() && !inspector.observing_metrics() {
             return;
         }
         let agents = self.0.get_or_init(Default::default);
         let engines = Engines(page);
         agents.complete_promises(&engines);
-        if content {
-            agents.update_metrics(&engines, inspector);
-        }
+        agents.update_metrics(&engines, inspector);
     }
 }
 

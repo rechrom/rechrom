@@ -2,7 +2,7 @@
 //! also be used independently of browser chrome.
 use super::{
     chrome,
-    page::{Command, Handle, Params},
+    page::{Command, Handle, Params, TabServices},
     page_presentation::Document,
     viewport::{ResizeRequest, Viewport, WindowGeometry},
 };
@@ -136,10 +136,15 @@ impl Tab<Handle> {
         viewport: Viewport,
         origin: Offset,
         geometry: &WindowGeometry,
+        preferences: browser::PagePreferences,
     ) -> Params {
         Params {
-            #[cfg(feature = "cdp")]
-            inspector: self.inspector.clone(),
+            tab: Some(TabServices {
+                session_storage: self.contents.session_storage().clone(),
+                #[cfg(feature = "cdp")]
+                inspector: self.inspector.clone(),
+            }),
+            preferences,
             document: (self.id, generation),
             url: self.contents.status.location.clone(),
             initial_title: self.contents.status.title.clone(),
@@ -147,9 +152,7 @@ impl Tab<Handle> {
             request,
             screen: geometry.display.screen,
             insets: geometry.tab_insets(viewport, origin),
-            session_storage: Some(self.contents.session_storage().clone()),
             transparent: std::env::var("RECHROM_TRANSPARENT_BACKGROUND").as_deref() == Ok("1"),
-            controls: false,
         }
     }
 

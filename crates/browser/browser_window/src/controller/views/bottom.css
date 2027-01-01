@@ -42,7 +42,7 @@
 
 /* The controls supply their own press state in place of the web tap overlay. */
 #navigation,#panel,#navigation *,#panel *{-webkit-tap-highlight-color:transparent}
-#navigation button:not([disabled]):active,#navigation button.hovered.pressed,#panel button:not(#shade):active,#panel #switcher #panel-newtab:active{background-color:#dce4ef}
+#navigation button:not([disabled]):active,#panel button:not(#shade):active,#panel #switcher #panel-newtab:active{background-color:#dce4ef}
 @media (prefers-reduced-motion:no-preference){
   /* UIKit reports the destination inset once. Animate within the root
      Page so intermediate positions never need a new window scene. */
@@ -56,7 +56,7 @@
   #navigation.editing #cancel{transform:translateX(0px);transition:opacity 155ms ease-out 60ms,transform 220ms cubic-bezier(.2,.8,.2,1),background-color 180ms ease-out}
   #navigation #address,#navigation #clear{animation:reveal-address 180ms ease-out}
   #navigation button,#panel button:not(#shade){transition:transform 210ms cubic-bezier(.2,.85,.3,1),background-color 180ms ease-out}
-  #navigation button:not([disabled]):active,#navigation button.hovered.pressed,#panel button:not(#shade):active{transform:scale(.89);transition:transform 65ms ease-out,background-color 55ms ease-out}
+  #navigation button:not([disabled]):active,#panel button:not(#shade):active{transform:scale(.89);transition:transform 65ms ease-out,background-color 55ms ease-out}
   #panel .choose:active,#panel .action:active{transform:scale(.96)}
   #panel .bubble{animation:show-controls 195ms cubic-bezier(.18,.85,.28,1)}
 }

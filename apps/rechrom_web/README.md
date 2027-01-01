@@ -1212,16 +1212,16 @@ reactor continues to use the Preview 1 import in `wasi.js`.
 
 The executor starts pool threads as tasks arrive, up to each pool's
 concurrency limit. It reuses started threads and creates a timer thread
-only when a pool receives delayed work. The compositor and browser
-controls run separately from content. Each content Page keeps its own
-task queues and stays on its assigned Worker for its lifetime.
+only when a pool receives delayed work. The compositor runs separately.
+Each Page keeps its own task queues and stays on its assigned Worker
+for its lifetime.
 
-Set `mainThreadPolicy` when calling `createBrowser` to choose how content
-Pages share Workers. The default `'shared'` runs them on one renderer main
-thread. A long synchronous script can delay other Pages on that thread.
-Use `'dedicated'` for one Worker per Page or a positive integer for a
-fixed pool, started on demand and assigned by tab ID. The experimental
-`--host-script` backend always uses `'dedicated'`.
+Set `mainThreadPolicy` when calling `createBrowser` to choose how Pages
+share Workers. The default `'shared'` runs all Pages on one renderer main
+thread. A long synchronous script can delay other Pages on that thread,
+including the browser controls. Use `'dedicated'` for one Worker per Page
+or a positive integer for a pool that starts Workers on demand and assigns
+them by Page owner ID. The experimental `--host-script` backend always uses `'dedicated'`.
 
 For uncaught Worker failures, `onError` receives an Error whose message
 includes the cause, Worker ID, phase, linear memory size and Worker count.
