@@ -112,6 +112,77 @@ a different document width and checks reference release when the Page
 closes. A separate configuration replaces selection alone and checks
 empty pointer and scroll results and the missing-intersection error.
 
+The [event regression](../../../crates/browser/browser/tests/event_composed_path.rs)
+dispatches each script-created MouseEvent, PointerEvent, WheelEvent and
+DragEvent to two targets. The second target has a translated ancestor
+and a scale of two. With client coordinates (72, 54), the two padding-box
+points are (32, 26) and (21, 15). The layer points are (36, 30) and
+(50, 38). This catches both a missing frame binding and the former
+offset-only walk for layer origins.
+
+The script host obtains the current document's coordinate context through
+`frame.Query().MouseCoordinateContext`. Native dispatch and script share
+`units.MouseFrameGeometry()`, which can be absent in a document-only
+preview. On a target change `event.ReceivedTarget()` clears the cached
+coordinates. The next read updates style and layout before asking the
+pointer service. `object.LocalToAncestorPoint` uses the same transform walk
+as the quad conversion (`layout/layout_object.cc:3677-3749,3873-3884`).
+
+An independent client supplied optional pointer and selection services
+through the public registry. It navigated one Page twice for each of
+four combinations. On each document the four constructors triggered
+four target lookups when pointer was present and zero when omitted.
+`new FormData(form)` returned the supplied hard wrap string when selection
+was present and the original value when omitted. Dropping each Page
+released the host. A fifth configuration omitted `InteractionModule`.
+The script events dispatched with page coordinates and no pointer reads.
+There was no form data service, so form construction returned
+`InvalidStateError` before reaching Layout.
+
+The Linux dev client at `4de6360f2` matched Chromium 156 across 11
+states including nested scrolling, translations, scale and border changes.
+In the same 480 × 320 viewport the baseline `cc526ede5` matched 0 of
+88 script event coordinate tuples and 2 of 11 native mouse moves.
+The updated client matched all 99. Submitted textarea values, element
+rectangles and all 11 RGB frames matched in both builds. A separate
+32-event run matched at all four reads around listener changes,
+cached reads and redispatch. A ten-state `view()` timeline probe kept
+the same progress as Chromium when its subject and ancestor transformed,
+exercising the coordinate caller that requests `kIgnoreTransforms`.
+
+## Native linkage after the pointer and selection split
+
+The Linux x86-64 probe links one shared library per row with Rust 1.98.0.
+It uses the browser test build's unoptimized Layout dependencies, links
+the constructor client at opt-level 1 and exports creation and destruction
+of a boxed `ILayoutEngine`. The last two sizes use `strip --strip-all` and
+then `gzip -n -1`. These numbers describe this native client. The earlier
+Wasm experiment below uses another target and a different assembly.
+
+| Composition | Raw bytes | Stripped | Gzip |
+|---|---:|---:|---:|
+| External registry | 20,926,424 | 9,909,064 | 4,601,942 |
+| Block, Inline, publication | 28,838,064 | 14,659,192 | 6,251,560 |
+| All queries supplied by host | 33,231,496 | 17,298,872 | 7,209,117 |
+| No query services | 33,231,368 | 17,298,744 | 7,208,418 |
+| Pointer only | 33,339,024 | 17,349,368 | 7,229,955 |
+| Selection only | 33,413,096 | 17,414,072 | 7,254,639 |
+| Scroll only | 33,342,904 | 17,365,608 | 7,233,640 |
+| Intersection only | 33,305,432 | 17,345,864 | 7,229,829 |
+| All four defaults | 33,672,736 | 17,555,976 | 7,306,764 |
+
+The last seven configurations have the same explicit defaults as
+`LayoutOptions` with Inline enabled. They vary only the four query slots.
+The host-supplied SVG and shape services are absent. All nine links retain
+the 13 callable methods on the trait object. Symbol inspection found
+only the selected default queries in each link. Each of the seven
+self-contained clients created and dropped the engine twice. Both
+external-input clients were link checks only.
+
+Against the empty query slots, pointer adds 50,624 stripped bytes and
+selection adds 115,328. All four add 257,232 stripped bytes in this build.
+Shared code makes these differences non-additive.
+
 ## Historical linked size before the pointer and selection split
 
 The same constructor probe was linked against `488f8a246` and the initial
