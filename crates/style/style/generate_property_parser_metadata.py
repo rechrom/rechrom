@@ -43,6 +43,10 @@ for prop,(words,line) in keywords.items():
     if prop == 'OutlineStyle': words=['auto','none','inset','groove','outset','ridge','dotted','dashed','solid','double']
     out += [f'// cpp: third_party/blink/renderer/core/css/css_properties.json5:{line}',f'CSSPropertyID::k{prop} => Grammar::Keywords(&[{", ".join(chr(34)+w+chr(34) for w in words)}]),']
 seen=set(keywords)
+# The primitive PageOrientation field has no keywords in css_properties.json5.
+out += ['// cpp: third_party/blink/renderer/core/css/parser/css_parser_fast_paths.cc:1323-1326',
+        'CSSPropertyID::kPageOrientation => Grammar::Keywords(&["upright", "rotate-left", "rotate-right"]),']
+seen.add('PageOrientation')
 for p in files:
     text=p.read_text()
     for (prop,),body,line in functions(text,r'const CSSValue\* (\w+)::ParseSingleValue\([^)]*\) const \{'):
@@ -400,6 +404,7 @@ for prop,consumer in {
     locations[prop]=(file,line,consumer)
 # The outline keyword consumer is defined here, not by the field enum list.
 locations['OutlineStyle']=('third_party/blink/renderer/core/css/parser/css_parser_fast_paths.cc',1288,'IsValidKeywordPropertyAndValue')
+locations['PageOrientation']=('third_party/blink/renderer/core/css/parser/css_parser_fast_paths.cc',1323,'IsValidKeywordPropertyAndValue')
 locations['Continue']=('third_party/blink/renderer/core/css/css_properties.json5',7566,'generated keyword grammar / CSSLineClampAsShorthand Exposure')
 out += ['pub fn ParserSourceFor(id: CSSPropertyID) -> (&\'static str, u32, &\'static str) { match id {']
 for prop,(file,line,consumer) in sorted(locations.items()):

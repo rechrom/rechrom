@@ -288,6 +288,10 @@ pub(crate) fn GrammarFor(id: CSSPropertyID) -> Grammar {
         CSSPropertyID::kInternalUnbounded => Grammar::Keywords(&["none", "active"]),
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5202
         CSSPropertyID::kPageMarginSafety => Grammar::Keywords(&["none", "clamp", "add"]),
+        // cpp: third_party/blink/renderer/core/css/parser/css_parser_fast_paths.cc:1323-1326
+        CSSPropertyID::kPageOrientation => {
+            Grammar::Keywords(&["upright", "rotate-left", "rotate-right"])
+        },
         // cpp: third_party/blink/renderer/core/css/css_properties.json5:5291
         CSSPropertyID::kPointerEvents => Grammar::Keywords(&[
             "none",
@@ -1596,6 +1600,7 @@ CSSPropertyID::kPageBreakAfter => ("third_party/blink/renderer/core/css/properti
 CSSPropertyID::kPageBreakBefore => ("third_party/blink/renderer/core/css/properties/shorthands/shorthands_custom.cc", 4648, "PageBreakBefore::ParseShorthand"),
 CSSPropertyID::kPageBreakInside => ("third_party/blink/renderer/core/css/properties/shorthands/shorthands_custom.cc", 4675, "PageBreakInside::ParseShorthand"),
 CSSPropertyID::kPageMarginSafety => ("third_party/blink/renderer/core/css/css_properties.json5", 5202, "generated keyword grammar"),
+CSSPropertyID::kPageOrientation => ("third_party/blink/renderer/core/css/parser/css_parser_fast_paths.cc", 1323, "IsValidKeywordPropertyAndValue"),
 CSSPropertyID::kPaintOrder => ("third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc", 8167, "ConsumeIdent"),
 CSSPropertyID::kPathLength => ("third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc", 3560, "ConsumeIdent"),
 CSSPropertyID::kPerspective => ("third_party/blink/renderer/core/css/properties/longhands/longhands_custom.cc", 8248, "Perspective::ParseSingleValue / ConsumeLength / alias ConsumeNumber"),
