@@ -38,4 +38,5 @@
     Exposed=Window
 ] interface HTMLDataListElement : HTMLElement {
     [HTMLConstructor] constructor();
+    readonly attribute HTMLCollection options;
 };

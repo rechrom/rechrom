@@ -41,7 +41,13 @@ use foundation::number_conversion::string_to_number::StringToIntLoose;
 impl HTMLBodyElementImpl for HTMLElementBinding<'_> {}
 impl HTMLBRElementImpl for HTMLElementBinding<'_> {}
 impl HTMLDataElementImpl for HTMLElementBinding<'_> {}
-impl HTMLDataListElementImpl for HTMLElementBinding<'_> {}
+impl HTMLDataListElementImpl for HTMLElementBinding<'_> {
+    // cpp: html_data_list_element.cc:58-61. Cache a separate live
+    // HTMLCollection for kDataListOptions, without the select mutators.
+    fn options(&self) -> IDLResult<HostObjectRef> {
+        self.Defer(Pending::LiveCollection("dataListOptions"))
+    }
+}
 impl HTMLDListElementImpl for HTMLElementBinding<'_> {}
 impl HTMLEmbedElementImpl for HTMLElementBinding<'_> {}
 impl HTMLFontElementImpl for HTMLElementBinding<'_> {}
