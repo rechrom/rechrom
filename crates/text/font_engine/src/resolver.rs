@@ -371,7 +371,7 @@ fn SamePlatformFace(left: &FontFace, right: &FontFace) -> bool {
 fn PlatformFaceHash(face: &FontFace) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    (face.bytes.as_ptr() as usize).hash(&mut hasher);
+    face.bytes.storage_identity().hash(&mut hasher);
     face.bytes.len().hash(&mut hasher);
     face.face_index.hash(&mut hasher);
     hasher.finish()
@@ -698,18 +698,15 @@ impl ResolvedFontSource {
         let limit = query
             .as_ref()
             .map_or(0, |query| queries.FallbackReadyLimit(query, false));
+        let system = queries.Matches(query.as_ref());
         Some(
             self.selections
                 .iter()
                 .map(|selection| {
                     let face = &self.catalog.faces[selection.face_index].source;
-                    if queries.FaceId(face).is_none() {
-                        Some(usize::MAX)
-                    } else {
-                        query
-                            .as_ref()
-                            .and_then(|query| queries.MatchRank(query, face))
-                            .filter(|&rank| rank < limit)
+                    match system.FaceId(face) {
+                        None => Some(usize::MAX),
+                        Some(id) => system.Rank(id).filter(|&rank| rank < limit),
                     }
                 })
                 .collect(),
@@ -1003,9 +1000,11 @@ impl FontResolver {
         }
         if let Some(queries) = self.queries.borrow().as_ref() {
             for family in request.families {
-                if self.catalog.segmented_faces.Find(family).iter().any(|&index| {
-                    queries.FaceId(&self.catalog.faces[index].source).is_none()
-                }) {
+                let indices = self.catalog.segmented_faces.Find(family);
+                if !indices.is_empty() && {
+                    let system = queries.Matches(None);
+                    indices.iter().any(|&index| system.FaceId(&self.catalog.faces[index].source).is_none())
+                } {
                     continue;
                 }
                 queries.Push(FamilyQuery(
@@ -1327,21 +1326,22 @@ fn OrderFontFaces(
         // Retain caller-owned unicode-range segments and provisional matches
         // until the host has answered this exact query.
         let mut candidates = Vec::with_capacity(indices.len());
-        for &index in indices {
-            if selected[index] {
-                continue;
-            }
-            let face = &faces[index].source;
-            let rank = match queries {
-                Some(queries) if queries.FaceId(face).is_some() => {
-                    match queries.MatchRank(&query, face) {
-                        Some(rank) => (1, rank),
-                        None => (2, 0),
-                    }
+        {
+            let system = queries.map(|queries| queries.Matches(Some(&query)));
+            for &index in indices {
+                if selected[index] {
+                    continue;
                 }
-                _ => (0, 0),
-            };
-            candidates.push((index, rank));
+                let face = &faces[index].source;
+                let rank = match &system {
+                    Some(matches) => match matches.FaceId(face) {
+                        Some(id) => matches.Rank(id).map_or((2, 0), |rank| (1, rank)),
+                        None => (0, 0),
+                    },
+                    None => (0, 0),
+                };
+                candidates.push((index, rank));
+            }
         }
         if candidates.iter().any(|(_, rank)| rank.0 == 1) {
             candidates.retain(|(_, rank)| rank.0 != 2);

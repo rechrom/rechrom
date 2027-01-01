@@ -104,6 +104,19 @@ impl SharedFontBytes {
         }
     }
 
+    /// Hash input for ptr_eq. A selected face shares its underlying resource.
+    /// Opaque platform fonts have no byte slice, so use the retained backing
+    /// instead of the common empty-slice pointer. Callers keep the resource
+    /// alive and still test ptr_eq on a hit.
+    pub(crate) fn storage_identity(&self) -> usize {
+        let storage = self.storage();
+        match &*storage.0 {
+            Backing::Owned(bytes) => bytes.as_ptr() as usize,
+            Backing::Static(bytes) => bytes.as_ptr() as usize,
+            _ => Arc::as_ptr(&storage.0) as usize,
+        }
+    }
+
     /// Whether these handles retain the same underlying storage, without reading it.
     pub fn ptr_eq(a: &Self, b: &Self) -> bool {
         let (a, b) = (a.storage(), b.storage());
@@ -229,10 +242,30 @@ mod tests {
         let b = SharedFontBytes::from(bytes);
         assert!(SharedFontBytes::ptr_eq(&a, &b));
         assert_eq!(a.as_ptr(), b.as_ptr());
+        assert_eq!(a.storage_identity(), b.storage_identity());
         assert!(a == SharedFontBytes::from(b"font bytes"));
         assert!(a != SharedFontBytes::from(b"other font"));
         assert!(!a.is_mapped());
         assert!(SharedFontBytes::default().is_empty());
+    }
+
+    #[test]
+    fn opaque_platform_faces_have_distinct_cache_identities_without_file_bytes() {
+        struct PlatformFace;
+        impl PlatformFont for PlatformFace {
+            fn family(&self) -> &str {
+                "sans-serif"
+            }
+            fn glyph(&self, _: u32) -> u16 {
+                0
+            }
+        }
+        let a = SharedFontBytes::from_platform(Arc::new(PlatformFace));
+        let b = SharedFontBytes::from_platform(Arc::new(PlatformFace));
+        assert!(a.is_empty() && b.is_empty());
+        assert_ne!(a.storage_identity(), b.storage_identity());
+        let selected = a.with_platform_typeface(0, ());
+        assert_eq!(a.storage_identity(), selected.storage_identity());
     }
 
     #[test]
@@ -256,6 +289,7 @@ mod tests {
         let a = SharedFontBytes::from_static(FONT);
         let b = SharedFontBytes::from_static(FONT);
         assert!(SharedFontBytes::ptr_eq(&a, &b));
+        assert_eq!(a.storage_identity(), b.storage_identity());
         assert_eq!(a.as_ptr(), FONT.as_ptr());
         assert_eq!(b.as_ptr(), FONT.as_ptr());
         assert!(!a.is_mapped());

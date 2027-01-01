@@ -2,6 +2,7 @@
 //! its compute methods return requests, and the embedding completes them.
 use crate::resolver::FontFace;
 use crate::web_fonts::WebFontSearch;
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct FontContextVersion(pub u64);
@@ -47,6 +48,63 @@ pub enum SystemFontQuery {
     OpenFace {
         id: SystemFontFaceId,
     },
+}
+
+// FontPlatformDataCache::GetOrCreateFontPlatformData
+// (platform/fonts/font_platform_data_cache.cc:49-72). The embedder's
+// discovery key precedes sizing and includes the locale and fallback
+// context. Preserve exact query equality, including signed zero, and the
+// original response order used to publish the face catalog.
+impl SystemFontQuery {
+    fn CacheHash(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        let weight_bits = |w: f64| if w == 0.0 { 0 } else { w.to_bits() };
+        std::mem::discriminant(self).hash(&mut hash);
+        match self {
+            Self::MatchFamily { family, weight, italic, locale }
+            | Self::MatchGeneric { generic: family, weight, italic, locale } => {
+                (family, weight_bits(*weight), italic, locale).hash(&mut hash);
+            }
+            Self::MatchUniqueName { name } => name.hash(&mut hash),
+            Self::OpenFace { id } => id.hash(&mut hash),
+            Self::Fallback {
+                text, weight, italic, locale, presentation, generic_family, base_face,
+            } => {
+                (text, weight_bits(*weight), italic, locale, *presentation as u8,
+                    *generic_family as u8, base_face).hash(&mut hash);
+            }
+        }
+        hash.finish()
+    }
+}
+
+pub(crate) struct SystemFontQueryCache<T> {
+    entries: Vec<(SystemFontQuery, T)>,
+    buckets: HashMap<u64, Vec<usize>>,
+}
+
+impl<T> Default for SystemFontQueryCache<T> {
+    fn default() -> Self {
+        Self { entries: Vec::new(), buckets: HashMap::new() }
+    }
+}
+
+impl<T> SystemFontQueryCache<T> {
+    fn Index(&self, query: &SystemFontQuery) -> Option<usize> {
+        self.buckets.get(&query.CacheHash())?.iter().copied()
+            .find(|&index| &self.entries[index].0 == query)
+    }
+    pub(crate) fn Get(&self, query: &SystemFontQuery) -> Option<&T> {
+        Some(&self.entries[self.Index(query)?].1)
+    }
+    pub(crate) fn Append(&mut self, query: SystemFontQuery, value: T) {
+        self.buckets.entry(query.CacheHash()).or_default().push(self.entries.len());
+        self.entries.push((query, value));
+    }
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &(SystemFontQuery, T)> {
+        self.entries.iter()
+    }
 }
 
 /// Metadata only: `face.bytes` must be empty until OpenFace is completed.
@@ -113,17 +171,50 @@ struct FontQueryState {
     /// and therefore invalidate shaping, not every element's primary font.
     binding_revision: u64,
     web_fonts: crate::web_fonts::WebFontRegistry,
-    queries: Vec<SystemFontQuery>,
-    matches: Vec<(SystemFontQuery, Vec<SystemFontFaceId>)>,
+    queries: SystemFontQueryCache<()>,
+    matches: SystemFontQueryCache<Vec<SystemFontFaceId>>,
     unavailable_faces: Vec<SystemFontFaceId>,
     fallback_failures: Vec<(SystemFontQuery, usize)>,
-    faces: Vec<(
-        crate::SharedFontBytes,
-        u32,
-        Vec<crate::FontVariation>,
-        SystemFontFaceId,
-    )>,
+    // FontDataCache (font_data_cache.h:41-53,75-78): hash by retained
+    // platform identity and compare the full face within that bucket.
+    faces: HashMap<(usize, u32), Vec<RegisteredFace>>,
 }
+
+struct RegisteredFace {
+    bytes: crate::SharedFontBytes,
+    variations: Vec<crate::FontVariation>,
+    id: SystemFontFaceId,
+}
+
+impl FontQueryState {
+    fn FaceId(&self, face: &FontFace) -> Option<&SystemFontFaceId> {
+        self.faces
+            .get(&(face.bytes.storage_identity(), face.face_index))?
+            .iter()
+            .find(|entry| {
+                entry.variations == face.variations
+                    && crate::SharedFontBytes::ptr_eq(&entry.bytes, &face.bytes)
+            })
+            .map(|entry| &entry.id)
+    }
+}
+
+/// One ordered platform answer for the whole family or shaping cluster.
+/// Drop this read guard before calling a matcher, a backend or the outbox.
+pub(crate) struct FontMatches<'a> {
+    state: std::sync::MutexGuard<'a, FontQueryState>,
+    index: Option<usize>,
+}
+
+impl FontMatches<'_> {
+    pub(crate) fn FaceId(&self, face: &FontFace) -> Option<&SystemFontFaceId> {
+        self.state.FaceId(face)
+    }
+    pub(crate) fn Rank(&self, id: &SystemFontFaceId) -> Option<usize> {
+        self.state.matches.entries[self.index?].1.iter().position(|candidate| candidate == id)
+    }
+}
+
 impl FontQueryCollector {
     pub fn RegisterWebFonts(&self, faces: Vec<crate::WebFontFace>) {
         let mut state = self.0.lock().expect("font query outbox poisoned");
@@ -202,13 +293,14 @@ impl FontQueryCollector {
     }
     pub fn Push(&self, query: SystemFontQuery) {
         let mut queries = self.0.lock().expect("font query outbox poisoned");
-        if !queries.queries.contains(&query) {
+        if queries.queries.Get(&query).is_none() {
             crate::engine::trace::SystemQueryCollected(&query, 0.);
-            queries.queries.push(query);
+            queries.queries.Append(query, ());
         }
     }
     pub fn Drain(&self) -> Vec<SystemFontQuery> {
-        std::mem::take(&mut self.0.lock().expect("font query outbox poisoned").queries)
+        let pending = std::mem::take(&mut self.0.lock().expect("font query outbox poisoned").queries);
+        pending.entries.into_iter().map(|(query, ())| query).collect()
     }
     pub fn Clear(&self) {
         let mut state = self.0.lock().expect("font query outbox poisoned");
@@ -233,17 +325,14 @@ impl FontQueryCollector {
     }
     pub fn RegisterFace(&self, face: &FontFace, id: SystemFontFaceId) {
         let mut state = self.0.lock().expect("font query outbox poisoned");
-        if !state.faces.iter().any(|(bytes, index, variations, _)| {
-            *index == face.face_index
-                && *variations == face.variations
-                && crate::SharedFontBytes::ptr_eq(bytes, &face.bytes)
-        }) {
-            state.faces.push((
-                face.bytes.clone(),
-                face.face_index,
-                face.variations.clone(),
-                id,
-            ));
+        if state.FaceId(face).is_none() {
+            state.faces.entry((face.bytes.storage_identity(), face.face_index))
+                .or_default()
+                .push(RegisteredFace {
+                    bytes: face.bytes.clone(),
+                    variations: face.variations.clone(),
+                    id,
+                });
             state.revision = state.revision.wrapping_add(1);
             state.binding_revision = state.binding_revision.wrapping_add(1);
         }
@@ -259,19 +348,15 @@ impl FontQueryCollector {
             return;
         }
         let mut state = self.0.lock().expect("font query outbox poisoned");
-        if !state
-            .matches
-            .iter()
-            .any(|(registered, _)| registered == query)
-        {
+        if state.matches.Get(query).is_none() {
             let changes_binding = matches!(
                 query,
                 SystemFontQuery::MatchFamily { .. } | SystemFontQuery::MatchGeneric { .. }
             );
-            state.matches.push((
+            state.matches.Append(
                 query.clone(),
                 faces.iter().map(|face| face.id.clone()).collect(),
-            ));
+            );
             // A named-family miss may expose a later @font-face to the
             // next binding pass even when no platform face was added.
             if !faces.is_empty() || (changes_binding && !state.web_fonts.IsEmpty()) {
@@ -299,12 +384,12 @@ impl FontQueryCollector {
     pub(crate) fn FallbackReadyLimit(&self, query: &SystemFontQuery, missing: bool) -> usize {
         let mut state = self.0.lock().expect("font query outbox poisoned");
         let mut ready = false;
-        let (limit, needs_request) = match state.matches.iter().find(|(key, _)| key == query) {
-            Some((_, matches)) => {
+        let (limit, needs_request) = match state.matches.Get(query) {
+            Some(matches) => {
                 let limit = matches
                     .iter()
                     .position(|id| {
-                        if state.faces.iter().any(|(_, _, _, face)| face == id) {
+                        if state.faces.values().flatten().any(|entry| &entry.id == id) {
                             ready = true;
                             false
                         } else {
@@ -327,9 +412,9 @@ impl FontQueryCollector {
                 state.fallback_failures.push((query.clone(), limit));
             }
         }
-        if needs_request && !state.queries.contains(query) {
+        if needs_request && state.queries.Get(query).is_none() {
             crate::engine::trace::SystemQueryCollected(query, 1.);
-            state.queries.push(query.clone());
+            state.queries.Append(query.clone(), ());
         }
         limit
     }
@@ -345,31 +430,13 @@ impl FontQueryCollector {
     /// Preserve the platform's exact family/style/locale answer after its
     /// immutable faces enter a shared catalog. Unrelated admitted aliases must
     /// not replace the face selected for this request.
-    pub(crate) fn MatchRank(&self, query: &SystemFontQuery, face: &FontFace) -> Option<usize> {
+    pub(crate) fn Matches(&self, query: Option<&SystemFontQuery>) -> FontMatches<'_> {
         let state = self.0.lock().expect("font query outbox poisoned");
-        let (_, _, _, id) = state.faces.iter().find(|(bytes, index, variations, _)| {
-            *index == face.face_index
-                && *variations == face.variations
-                && crate::SharedFontBytes::ptr_eq(bytes, &face.bytes)
-        })?;
-        let (_, matches) = state
-            .matches
-            .iter()
-            .find(|(registered, _)| registered == query)?;
-        matches.iter().position(|candidate| candidate == id)
+        let index = query.and_then(|query| state.matches.Index(query));
+        FontMatches { state, index }
     }
     pub fn FaceId(&self, face: &FontFace) -> Option<SystemFontFaceId> {
-        self.0
-            .lock()
-            .expect("font query outbox poisoned")
-            .faces
-            .iter()
-            .find(|(bytes, index, variations, _)| {
-                *index == face.face_index
-                    && *variations == face.variations
-                    && crate::SharedFontBytes::ptr_eq(bytes, &face.bytes)
-            })
-            .map(|(_, _, _, id)| id.clone())
+        self.0.lock().expect("font query outbox poisoned").FaceId(face).cloned()
     }
     pub fn ptr_eq(&self, other: &Self) -> bool {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
@@ -516,7 +583,8 @@ mod tests {
         if let SystemFontQuery::Fallback { generic_family, .. } = &mut serif {
             *generic_family = crate::description::GenericFamilyType::kSerifFamily;
         }
-        assert_eq!(collector.MatchRank(&serif, &face), None);
+        let face_id = collector.FaceId(&face).unwrap();
+        assert_eq!(collector.Matches(Some(&serif)).Rank(&face_id), None);
         assert_eq!(collector.FallbackReadyLimit(&serif, false), 0);
         assert_eq!(collector.Drain(), vec![serif]);
         let mut negative = query.clone();
@@ -531,8 +599,8 @@ mod tests {
         assert_eq!(collector.FallbackReadyLimit(&negative, true), 0);
         assert!(collector.Drain().is_empty());
         assert_eq!(collector.Revision(), settled);
-        assert_eq!(collector.MatchRank(&negative, &face), None);
-        assert_eq!(collector.MatchRank(&query, &face), Some(0));
+        assert_eq!(collector.Matches(Some(&negative)).Rank(&face_id), None);
+        assert_eq!(collector.Matches(Some(&query)).Rank(&face_id), Some(0));
     }
 
     #[test]
