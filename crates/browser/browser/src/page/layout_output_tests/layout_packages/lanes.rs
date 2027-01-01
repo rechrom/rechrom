@@ -1,5 +1,7 @@
 //! Blink core/layout/grid_lanes/grid_lanes_layout_algorithm_test.cc.
 //! The author CSS gate stays off, even with a concrete engine installed.
+mod subgrid;
+
 use super::optional::{enable_grid_lanes, host_page};
 use super::*;
 use layout::registry::{

@@ -509,7 +509,33 @@ integer repetition, auto-fill and auto-fit, order, named and negative
 lines, spans, margins, dense packing, stacking-axis alignment,
 track baseline alignment, reversed directions, gap decorations and
 block fragmentation. An unresolved intrinsic track outside an automatic
-repeat and inherited or recursive subgrids still report `UnsupportedLayout`.
+repeat still reports `UnsupportedLayout`.
+
+#### Grid children inheriting a Grid Lanes axis
+
+At the pinned revision, `grid_lanes_node.cc:247-309` and
+`grid_lanes_layout_algorithm.cc:1265-1321,1994-2051,2836-2875` distinguish
+the direct items in placement order from descendants that participate in
+track sizing. The latter contribute their intrinsic sizes and accumulated
+edge margins, including differences in gutter size. For an automatic
+subgrid, the parent considers all possible starts. An explicit subgrid
+contributes at its resolved position and can inherit line names.
+
+Grid Lanes sends the inherited axis through the child constraint space.
+The selected Grid engine builds its own sizing tree, including nested
+Grid children. Once Grid Lanes knows the final placement, it supplies
+the actual span and retained track geometry for child layout. The
+[Page tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/lanes/subgrid.rs)
+change track sizes at constant container width, move a nested grid,
+collect the layout heap, change the gutter and switch placement modes.
+
+The opposite direction has a separate boundary. At the pin,
+`grid/grid_item.cc:189-209` checks `IsGrid()` when identifying subgrids.
+A Grid Lanes box with no inherited span uses implicit tracks even when
+its own track list says `subgrid`. The two reverse callbacks on
+`IGridLanesLayoutEngine` still report an unsupported operation. Nested
+subgrids across fragmentainers and baseline alignment with inherited
+tracks need further coverage.
 
 #### Continuing Grid Lanes across columns and pages
 
@@ -544,10 +570,12 @@ and positioned descendants across fragments need further coverage.
 
 For the Linux dev comparison, a separate Python Playwright script drove
 Chromium 156.0.8078.79 with `CSSGridLanesLayout` enabled. The Rust Page
-host selected Grid Lanes without ordinary Grid and supplied the
-experimental values on the resolved root style. The default host keeps
-the author CSS gate closed. Both sides ran the same DOM edits and read
-`getBoundingClientRect()` for the container and direct child boxes.
+host supplied the experimental values on the resolved root style.
+For the subgrid cases it selected both packages where needed and
+reapplied Style's display adjustment to the direct children after
+setting the parent display. The default host keeps the author CSS gate
+closed. Both sides ran the same DOM edits and read
+`getBoundingClientRect()` for the container and the items under test.
 The comparison checked every RGBA byte of Chromium's screenshots
 against the output of `Page.PaintInto`.
 
@@ -564,6 +592,7 @@ values supplied by the host.
 |---|---:|---:|---:|
 | Grid Lanes | 225 | 1,875 / 1,875 | 361 / 361 |
 | Grid Lanes in multi-column containers | 59 | 1,013 / 1,013 | 65 / 65 |
+| Grid Lanes with subgrids and controls | 73 | 533 / 535 | 110 / 111 |
 | Ordinary Grid | 32 | 408 / 408 | 65 / 65 |
 | Flex including reversed lines and reversed items | 8 | 84 / 84 | 8 / 8 |
 
@@ -572,6 +601,17 @@ individual fragments, including the multi-column wrapper. At
 `10a93a1f3` the first six attempted pages reached the unsupported
 fragmentation path. The screenshot comparison covers only the cases
 in the table.
+
+In one subgrid page the parent moved a named line from the second
+to the third grid line without changing track sizes. Chromium reported
+`x=40, width=28` after the edit, while its screenshot still showed
+`x=40, width=52`. Rechrom reported and painted `x=96, width=28`,
+matching a fresh load and a recreated Chromium layout tree. The
+dynamic frame had 1,280 different pixels. Restoring the name produced
+identical screenshots, but Chromium still reported a width of 28
+instead of 52. Both rectangle differences count in the table.
+An additional automatic line-name repetition case lacked a Chromium
+reference and is outside these totals.
 
 A separate print check used four colored children of heights 133,
 88, 47 and 22 CSS pixels in 36 and 40 px tracks with a 4 px gap.

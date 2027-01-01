@@ -15,7 +15,7 @@ use crate::{
     node::GridNode,
     positioned::ComputeGridOutOfFlowItemContainingRect,
     tree::{
-        kNoSubgriddedItemData, GridSizingSubtree, GridSizingTree, SubgriddedItemData,
+        GridSizingSubtree, GridSizingTree, SubgriddedItemData,
     },
     builder::*,
     track_sizing::{
@@ -77,6 +77,7 @@ pub struct GridLayoutAlgorithm {
     grid_min_available_size_: LogicalSize,
     grid_max_available_size_: LogicalSize,
     contain_intrinsic_block_size_: Option<LayoutUnit>,
+    parent_item_: SubgriddedItemData,
 }
 impl Deref for GridLayoutAlgorithm {
     type Target = LayoutAlgorithm<GridNode, BoxFragmentBuilder, BlockBreakToken>;
@@ -150,6 +151,7 @@ impl GridLayoutAlgorithm {
             grid_min_available_size_: available,
             grid_max_available_size_: available,
             contain_intrinsic_block_size_: None,
+            parent_item_: crate::lanes::ParentItem(params.space),
         };
         ComputeAvailableSizes(
             this.base.BorderScrollbarPadding(),
@@ -215,7 +217,7 @@ impl GridLayoutAlgorithm {
                 unsafe { &*(*(*subtree).LayoutData()).Columns() }.CalculateSetSpanSize(),
             );
         }
-        let resolver = self.BuildGridLineResolver(&GridArea::default(), None, true);
+        let resolver = self.RootLineResolver();
         let mut tree = if self.Node().ShouldApplyInlineSizeContainment() {
             BuildGridSizingTreeIgnoringChildren(self, &resolver, SizingConstraint::kLayout, false)
         } else {
@@ -332,7 +334,7 @@ impl GridLayoutAlgorithm {
         }
         let resolver = {
             let _trace = browser_tracing::span("layout", "grid_layout.BuildLineResolver");
-            self.BuildGridLineResolver(&GridArea::default(), None, true)
+            self.RootLineResolver()
         };
         let mut tree = {
             let _trace = browser_tracing::span("layout", "grid_layout.BuildSizingTree");
@@ -377,7 +379,9 @@ impl GridLayoutAlgorithm {
         let automatic_min = !style.AspectRatio().IsAuto()
             && !style.IsOverflowValueScrollableBlock()
             && style.LogicalMinHeight().HasAuto();
-        if self.grid_available_size_.block_size == kIndefiniteSize || automatic_min {
+        if !unsafe { &*data }.HasSubgriddedAxis(kForRows)
+            && (self.grid_available_size_.block_size == kIndefiniteSize || automatic_min)
+        {
             let size = ComputeBlockSizeForFragment(
                 unsafe { &*space },
                 &node,
@@ -474,7 +478,7 @@ impl GridLayoutAlgorithm {
         if override_size != kIndefiniteSize {
             return self.BorderScrollbarPadding().BlockSum() + override_size;
         }
-        let resolver = self.BuildGridLineResolver(&GridArea::default(), None, true);
+        let resolver = self.RootLineResolver();
         let mut tree =
             BuildGridSizingTreeIgnoringChildren(self, &resolver, SizingConstraint::kLayout, false);
         self.InitializeTrackSizesTree(&mut tree, Some(kForRows));
@@ -782,6 +786,26 @@ impl GridLayoutAlgorithm {
             layout.CreateBaselines(direction);
         }
     }
+    pub(super) fn ParentItem(&self) -> &SubgriddedItemData {
+        &self.parent_item_
+    }
+
+    // Blink grid_sizing_tree_builder_impl.h:184-220. The placement of
+    // an automatic child can change after sizing, so only explicit spans
+    // inherit the parent's line names.
+    pub(super) fn RootLineResolver(&self) -> GridLineResolver {
+        let constraint = self.GetConstraintSpace()
+            .AlgorithmConstraint::<grid_tracks::lanes::GridLanesSubgrid>();
+        if let Some(parent) = unsafe { constraint.as_ref() } {
+            return self.BuildGridLineResolver(
+                &SubgriddedAreaInParent(self.ParentItem()),
+                Some(&parent.ParentLineResolver()),
+                !parent.item.is_auto_placed,
+            );
+        }
+        self.BuildGridLineResolver(&GridArea::default(), None, true)
+    }
+
     // cpp: layoutng_grid/grid_layout_algorithm.cc:848-864
     pub fn BuildGridLineResolver(
         &self,
@@ -1017,7 +1041,7 @@ impl GridLayoutAlgorithm {
     ) {
         self.InitializeTrackSizes(
             &GridSizingSubtree::new(tree, 0),
-            &kNoSubgriddedItemData,
+            self.ParentItem(),
             direction,
         );
     }
@@ -1138,7 +1162,7 @@ impl GridLayoutAlgorithm {
             self.ComputeBaselineAlignment(
                 tree.FinalizeTree(),
                 &subtree,
-                &kNoSubgriddedItemData,
+                self.ParentItem(),
                 Some(direction),
                 constraint,
                 false,
@@ -1146,7 +1170,7 @@ impl GridLayoutAlgorithm {
         }
         self.CompleteTrackSizingAlgorithm(
             &subtree,
-            &kNoSubgriddedItemData,
+            self.ParentItem(),
             direction,
             constraint,
             additional,
@@ -1243,7 +1267,7 @@ impl GridLayoutAlgorithm {
         self.ComputeBaselineAlignment(
             tree.FinalizeTree(),
             &GridSizingSubtree::new(tree, 0),
-            &kNoSubgriddedItemData,
+            self.ParentItem(),
             None,
             SizingConstraint::kLayout,
             false,

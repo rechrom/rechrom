@@ -6,7 +6,7 @@ use layout_base::{
         algorithm_entry::{MeasureAlgorithm, RunAlgorithm},
         layout_algorithm_set::{BlockLayoutParams, BlockMeasureParams, ILayoutAlgorithmEngine},
         layout_object_factory_set::{
-            IAnonymousLayoutBlockFactory, IGridLayoutEngine, ILayoutObjectFactory,
+            IAnonymousLayoutBlockFactory, IGridLayoutEngine, GridSubgridItemsRequest, ILayoutObjectFactory,
         },
         min_max_sizes::MinMaxSizesResult,
     },
@@ -101,6 +101,9 @@ impl IGridLayoutEngine for GridLayoutEngine {
             .map_or(std::ptr::null(), std::ptr::from_ref);
         unsafe { &*(o as *const LayoutBox).cast::<LayoutGrid>() }
             .AdjustOutOfFlowContainingBlockForAnchor(grid, padding, query)
+    }
+    fn VisitSubgridItems(&self, request: GridSubgridItemsRequest<'_>) {
+        crate::lanes::VisitSubgridItems(request);
     }
     fn TrackSizesForComputedStyle(
         &self,

@@ -9,7 +9,6 @@ use crate::{
     placement::RunningPositions,
     positioned::{FinishPlacement, GridLanesLayoutData},
     sizing::{SizeTracks, Tolerance},
-    Unsupported,
 };
 use foundation::{kIndefiniteSize, LayoutUnit, MakeGarbageCollected, To};
 use grid_tracks::{
@@ -20,6 +19,7 @@ use grid_tracks::{
         GridItemDataComputeSetIndicesProvider, GridItemDataNewProvider, GridItems,
         GridItemsSortByOrderPropertyProvider,
     },
+    lanes::{GridLanesSubgrid, LaneTracks},
     track_sizing::{GridTrackSizingAlgorithm, SizingConstraint},
     tracks::{GridLayoutTrackCollection, GridTrackBaselines},
 };
@@ -293,9 +293,6 @@ fn Collect(base: &Base, mut positioned: Option<&mut Vec<BlockNode>>) -> GridItem
             }
         } else {
             let item = GridItemDataNewProvider(node, style, style, columns, !columns);
-            if item.IsSubgrid() {
-                Unsupported("Grid Lanes nested subgrid");
-            }
             if positioned.is_some()
                 && !items.HasStackingAxisAlignment()
                 && alignment::ItemHasAlignment(item.node.Style(), columns)
@@ -339,7 +336,7 @@ fn Positions(base: &Base, tracks: &GridLayoutTrackCollection, alignment: bool) -
 fn ChildSpace(
     base: &Base,
     item: &mut GridItemData,
-    tracks: &GridLayoutTrackCollection,
+    tracks: &LaneTracks,
     slot: LayoutResultCacheSlot,
 ) -> (ConstraintSpace, LayoutUnit) {
     GridItemDataComputeSetIndicesProvider(item, tracks);
@@ -364,7 +361,15 @@ fn ChildSpace(
         && parallel == (tracks.Direction() == kForRows)
         && inline == kIndefiniteSize
     {
-        let measure = Space(base, item, fixed, LayoutResultCacheSlot::kMeasure, fixed);
+        let measure = BuildSpace(
+            base,
+            item,
+            fixed,
+            LayoutResultCacheSlot::kMeasure,
+            fixed,
+            Some(tracks),
+            None,
+        );
         let sizes = ComputeMinAndMaxContentContributionForSelf(&item.node, &measure);
         item.is_sizing_dependent_on_block_size |= sizes.depends_on_block_constraints;
         if parallel {
@@ -373,7 +378,10 @@ fn ChildSpace(
             fixed.block_size = sizes.sizes.max_size;
         }
     }
-    (Space(base, item, available, slot, fixed), size)
+    (
+        BuildSpace(base, item, available, slot, fixed, Some(tracks), None),
+        size,
+    )
 }
 
 // Lines 3136-3174, 3357-3377. A fallback fixes the child's inline
@@ -385,7 +393,7 @@ pub(super) fn Space(
     slot: LayoutResultCacheSlot,
     fixed: LogicalSize,
 ) -> ConstraintSpace {
-    BuildSpace(base, item, containing, slot, fixed, None)
+    BuildSpace(base, item, containing, slot, fixed, None, None)
 }
 
 pub(super) fn BuildSpace(
@@ -394,6 +402,7 @@ pub(super) fn BuildSpace(
     containing: LogicalSize,
     slot: LayoutResultCacheSlot,
     fixed: LogicalSize,
+    tracks: Option<&LaneTracks>,
     fragment_offset: Option<LayoutUnit>,
 ) -> ConstraintSpace {
     let mut builder = ConstraintSpaceBuilder::new_with_inline_size_adjustment(
@@ -429,6 +438,12 @@ pub(super) fn BuildSpace(
             );
         }
     }
+    // Blink grid_lanes_layout_algorithm.cc:2836-2875. Supply the actual
+    // span after auto-placement, including on a resumed fragment.
+    if let Some(tracks) = tracks.filter(|_| item.IsSubgrid()) {
+        let data = MakeGarbageCollected(GridLanesSubgrid::new(tracks, item, base.Style()));
+        unsafe { builder.SetAlgorithmConstraint(data) };
+    }
     builder.ToConstraintSpace()
 }
 
@@ -454,7 +469,7 @@ enum PlacementPhase<'a> {
 pub(super) fn CollectTrackBaselines(
     base: &Base,
     items: &mut GridItems,
-    tracks: &GridLayoutTrackCollection,
+    tracks: &LaneTracks,
 ) -> GridTrackBaselines {
     let mut baselines = GridTrackBaselines::default();
     baselines.Reset(tracks.GetSetCount());
@@ -472,7 +487,7 @@ pub(super) fn CollectTrackBaselines(
 fn PlaceItems(
     base: &Base,
     items: &mut GridItems,
-    tracks: &GridLayoutTrackCollection,
+    tracks: &LaneTracks,
     mut phase: PlacementPhase<'_>,
 ) -> RunningPositions {
     let axis = tracks.Direction();
@@ -481,6 +496,10 @@ fn PlaceItems(
     let mut positions = Positions(base, tracks, alignment);
     for index in 0..items.Size() {
         let item = items.At(index);
+        // Lines 1265-1276. Subgrid placement belongs to the final pass.
+        if item.IsSubgrid() && matches!(phase, PlacementPhase::CollectBaselines(_)) {
+            continue;
+        }
         let (span, start) = positions.Resolve(*item.Span(axis));
         item.resolved_position.SetSpan(&span, axis);
         let (space, size) = ChildSpace(base, item, tracks, LayoutResultCacheSlot::kLayout);

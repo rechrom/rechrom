@@ -25,7 +25,7 @@ use super::*;
 use layout::object::LayoutReplaced;
 use layout::registry::{
     ComputedStyle, FlexLayoutEngine, GridLayoutEngine, IAnonymousLayoutBlockFactory,
-    IFlexLayoutEngine, IGridLayoutEngine, ILayoutAlgorithmEngine, ILayoutObjectFactory,
+    IFlexLayoutEngine, IGridLayoutEngine, GridSubgridItemsRequest, ILayoutAlgorithmEngine, ILayoutObjectFactory,
     IReplacedLayoutEngine, IReplacedLayoutObjectFactory, LayoutInputNode, PhysicalNaturalSizingInfo,
     ReplacedImageResourceFacts, ReplacedLayoutEngine,
     LayoutAlgorithmData, LayoutBox, LayoutObject, LayoutObjectCreation, LayoutResult, LayoutUnit,
@@ -202,6 +202,10 @@ impl IGridLayoutEngine for PackageProbe<GridLayoutEngine, GridLayoutEngine> {
         query: &LayoutBox,
     ) -> LogicalRect {
         self.factory.AdjustAnchorContainingBlock(object, data, style, padding, query)
+    }
+    fn VisitSubgridItems(&self, request: GridSubgridItemsRequest<'_>) {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        self.factory.VisitSubgridItems(request);
     }
     fn TrackSizesForComputedStyle(
         &self,

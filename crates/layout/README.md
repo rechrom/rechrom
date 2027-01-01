@@ -1226,6 +1226,18 @@ position and for the containing block used by insets and percentages.
 Custom engines with their own track geometry implement
 `IGridLanesLayoutEngine::AdjustAnchorContainingBlock`. Its default keeps
 the supplied padding box.
+
+When an ordinary Grid child uses `subgrid` on the Grid Lanes track axis,
+install both engines. Grid Lanes supplies the inherited span and the
+[parent track geometry](grid_tracks/src/lanes.rs) on the child's constraint
+space. [Grid](grid_layout/src/lanes.rs) resolves the other axis and lays
+out any nested grids. For intrinsic tracks, the host's
+`IGridLayoutEngine::VisitSubgridItems` supplies the positions and edge
+adjustments of contributing descendants. The default implementation of
+this hook reports an unsupported operation. A custom engine can delegate
+to `GridLayoutEngine`. Hosts with only Grid Lanes can still lay out
+ordinary block items and implicit tracks.
+
 For visible gap rules, [Grid Lanes](grid_lanes_layout/src/gaps.rs) uses
 the same [track centers](grid_tracks/src/gaps.rs) as Grid. On the
 stacking axis it finds each gutter from the start of the next item

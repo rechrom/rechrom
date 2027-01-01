@@ -8,6 +8,7 @@ pub mod gaps;
 pub mod groups;
 mod item_data;
 pub mod items;
+pub mod lanes;
 pub mod lines;
 pub mod positioned;
 mod names;

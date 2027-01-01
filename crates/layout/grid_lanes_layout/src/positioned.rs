@@ -2,9 +2,7 @@
 //! 1701-1776 and 3381-3426.
 use crate::{algorithm::Base, sizing::SizedTracks};
 use foundation::{LayoutUnit, MakeGarbageCollected, Traceable, Visitor};
-use grid_tracks::{
-    items::GridItemDataNewProvider, lines::GridLineResolver, tracks::GridLayoutTrackCollection,
-};
+use grid_tracks::{items::GridItemDataNewProvider, lanes::LaneTracks, lines::GridLineResolver};
 use layout_base::{
     algorithm_data::{ILayoutAlgorithmData, LayoutAlgorithmData, SimplifiedLayoutReuse},
     internal::{block_node::BlockNode, layout_box::LayoutBox, length_utils::ShrinkLogicalSize},
@@ -21,8 +19,7 @@ use layout_style::style::{
 // The builder and the completed result share one heap edge. Retain the
 // final tracks and line translation, never the placement cursor or items.
 pub(super) struct GridLanesLayoutData {
-    pub tracks: GridLayoutTrackCollection,
-    repetitions: u32,
+    pub tracks: LaneTracks,
     start_offset: u32,
 }
 
@@ -42,7 +39,6 @@ impl GridLanesLayoutData {
     pub fn new(sized: SizedTracks) -> *mut Self {
         MakeGarbageCollected(Self {
             tracks: sized.tracks,
-            repetitions: sized.repetitions,
             start_offset: sized.start_offset,
         })
     }
@@ -62,7 +58,7 @@ impl GridLanesLayoutData {
     fn PlaceOutOfFlowItems(&self, base: &mut Base, block: LayoutUnit, children: Vec<BlockNode>) {
         let node = base.Node().clone();
         let style = node.Style();
-        let resolver = GridLineResolver::for_grid_lanes(style, self.repetitions);
+        let resolver = GridLineResolver::for_grid_lanes(style, self.tracks.repetitions);
         let size = LogicalSize::new(base.container_builder_.InlineSize(), block);
         let edges = *base.BorderScrollbarPadding();
         let content = LogicalRect::new(edges.StartOffset(), ShrinkLogicalSize(size, &edges));
@@ -130,6 +126,6 @@ pub(super) fn AdjustAnchorContainingBlock(
     let Some(geometry) = geometry else {
         return *padding;
     };
-    let resolver = GridLineResolver::for_grid_lanes(object.StyleRef(), geometry.repetitions);
+    let resolver = GridLineResolver::for_grid_lanes(object.StyleRef(), geometry.tracks.repetitions);
     geometry.ContainingRect(&resolver, *padding, query.StyleRef())
 }

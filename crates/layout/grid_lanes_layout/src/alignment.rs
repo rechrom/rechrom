@@ -2,13 +2,13 @@
 //! Blink core/layout/grid_lanes/grid_lanes_node.cc:168-220,
 //! grid_lanes_layout_algorithm.cc:448-506,730-825,1014-1209.
 use crate::{
-    algorithm::{Base, Space},
+    algorithm::{Base, BuildSpace},
     placement::RunningPositions,
 };
 use foundation::LayoutUnit;
 use grid_tracks::{
     items::{AlignmentOffset, AxisEdge, GridItems},
-    tracks::GridLayoutTrackCollection,
+    lanes::LaneTracks,
 };
 use layout_base::{
     internal::constraint_space::LayoutResultCacheSlot, logical_fragment::LogicalFragment,
@@ -81,7 +81,7 @@ pub(super) fn Apply(
     base: &mut Base,
     positions: &RunningPositions,
     items: &GridItems,
-    tracks: &GridLayoutTrackCollection,
+    tracks: &LaneTracks,
     extent: LayoutUnit,
     mut offsets: Option<&mut [LogicalOffset]>,
 ) -> Option<LayoutUnit> {
@@ -163,7 +163,15 @@ pub(super) fn Apply(
             } else {
                 size.inline_size += free;
             }
-            let space = Space(base, item, size, LayoutResultCacheSlot::kLayout, size);
+            let space = BuildSpace(
+                base,
+                item,
+                size,
+                LayoutResultCacheSlot::kLayout,
+                size,
+                Some(tracks),
+                None,
+            );
             let result = unsafe {
                 &*item
                     .node

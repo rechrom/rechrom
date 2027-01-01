@@ -29,6 +29,7 @@ use layout_style::style::grid_enums::GridTrackSizingDirection::{self, kForColumn
 
 struct Measurement<'a> {
     base: &'a Base,
+    extra_margins: &'a crate::sizing::SubgridMargins,
     axis: GridTrackSizingDirection,
     containing: LogicalSize,
     constraint: SizingConstraint,
@@ -84,6 +85,10 @@ impl Measurement<'_> {
     }
 
     fn Add(&self, item: &mut GridItemData, group: &mut GridItemDataVirtualItemContributions) {
+        // Lines 1994-2004. Only the projected descendants contribute.
+        if item.MustConsiderGridItemsForSizing(self.axis) {
+            return;
+        }
         let space = self.Space(item, None);
         let columns = self.axis == kForColumns;
         let inline = columns == item.is_parallel_with_root_grid;
@@ -92,6 +97,11 @@ impl Measurement<'_> {
             margins.InlineSum()
         } else {
             margins.BlockSum()
+        };
+        let margin = if item.is_subgridded_to_parent_grid {
+            margin + self.extra_margins[&std::ptr::from_ref(item)]
+        } else {
+            margin
         };
         let shared = group.group_shared_baseline;
         let mut shim = LayoutUnit::new();
@@ -130,7 +140,7 @@ impl Measurement<'_> {
                 special,
                 &mut || sizes.min_size,
                 &mut || sizes.max_size,
-                &mut || unreachable!("subgrids are rejected during item collection"),
+                &mut Default::default,
                 &space,
                 item,
                 clamp,
@@ -166,6 +176,7 @@ pub(super) fn MeasureGroups(
     available: &LogicalSize,
     constraint: SizingConstraint,
     groups: &GridLanesItemGroups,
+    extra_margins: &crate::sizing::SubgridMargins,
     items: &GridItems,
     tracks: &GridLayoutTrackCollection,
 ) -> GridTrackBaselines {
@@ -178,6 +189,7 @@ pub(super) fn MeasureGroups(
     }
     let measure = Measurement {
         base,
+        extra_margins,
         axis,
         containing,
         constraint,
@@ -194,6 +206,9 @@ pub(super) fn MeasureGroups(
             }
             for member in &group.items {
                 let item = unsafe { &mut *member.Get() };
+                if item.MustConsiderGridItemsForSizing(axis) {
+                    continue;
+                }
                 let space = measure.Space(item, None);
                 let (_, baseline) = measure.Block(item, &space);
                 shared = shared.max(baseline + measure.BaselineMargin(item, &space));

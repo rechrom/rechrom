@@ -293,6 +293,7 @@ fn LayoutFragment(
             available,
             LayoutResultCacheSlot::kLayout,
             LogicalSize::new(kIndefiniteSize, kIndefiniteSize),
+            Some(&data.tracks),
             Some(offset.block_offset),
         );
         let result = unsafe { &*item.node.Layout(&space, token, null(), null()) };

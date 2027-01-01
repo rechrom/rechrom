@@ -1,3 +1,5 @@
+use super::{block_node::BlockNode, constraint_space::ConstraintSpace};
+use layout_style::style::grid_area::GridSpan;
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::style_difference::StyleDifference;
 use std::sync::Arc;
@@ -308,6 +310,14 @@ pub trait IFlexLayoutEngine:
     ) -> usize;
 }
 
+/// An intrinsic measurement of an ordinary Grid child of Grid Lanes.
+/// The visitor receives each contributing descendant, its immediate
+/// parent's style, the projected span and the accumulated extra margin.
+pub struct GridSubgridItemsRequest<'a> {
+    pub space: &'a ConstraintSpace,
+    pub visit: &'a mut dyn FnMut(&BlockNode, &ComputedStyle, GridSpan, foundation::LayoutUnit),
+}
+
 // Kept: LayoutGrid, impl in grid_layout.
 pub trait IGridLayoutEngine:
     ILayoutObjectFactory
@@ -339,6 +349,11 @@ pub trait IGridLayoutEngine:
         padding: &layout_geometry::geometry::logical_rect::LogicalRect,
         query: &LayoutBox,
     ) -> layout_geometry::geometry::logical_rect::LogicalRect;
+    /// A Grid Lanes parent needs the positions of descendants for intrinsic
+    /// sizing. The selected Grid engine owns two-dimensional placement.
+    fn VisitSubgridItems(&self, _request: GridSubgridItemsRequest<'_>) {
+        std::panic::panic_any(foundation::UnsupportedLayout::new("Grid subgrid item placement"))
+    }
     fn TrackSizesForComputedStyle(
         &self,
         o: *const LayoutObject,

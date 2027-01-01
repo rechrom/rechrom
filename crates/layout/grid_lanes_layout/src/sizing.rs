@@ -13,14 +13,17 @@ use grid_tracks::{
     groups::{
         GridLanesItemGroup, GridLanesItemGroupMap, GridLanesItemGroupProperties, VirtualItems,
     },
-    items::{GridItemData, GridItems},
+    items::{
+        GridItemData, GridItemDataComputeSetIndicesProvider, GridItemDataNewProvider, GridItems,
+    },
+    lanes::LaneTracks,
     lines::GridLineResolver,
     track_sizing::{GridTrackSizingAlgorithm, SizingConstraint},
     track_style::{
         CalculateAutomaticRepetitions, ComputeAvailableSizes, GridRangeBuilderNew,
         GridSizingTrackCollectionBuildSets,
     },
-    tracks::{GridLayoutTrackCollection, GridSizingTrackCollection, GridTrackBaselines},
+    tracks::{GridSizingTrackCollection, GridTrackBaselines},
 };
 use layout_base::internal::length_utils::{ClampIntrinsicBlockSize, ComputeBlockSizeForFragment};
 use layout_geometry::geometry::logical_size::LogicalSize;
@@ -57,8 +60,7 @@ pub(super) fn Tolerance(style: &ComputedStyle, available: &LogicalSize) -> Layou
 }
 
 pub(super) struct SizedTracks {
-    pub tracks: GridLayoutTrackCollection,
-    pub repetitions: u32,
+    pub tracks: LaneTracks,
     pub start_offset: u32,
     pub baselines: Option<GridTrackBaselines>,
     pub intrinsic_block_size: LayoutUnit,
@@ -72,9 +74,7 @@ pub(super) fn SizeTracks(
     let style = base.Style();
     let axis = style.GridLanesTrackSizingDirection();
     let list = style.TemplateTracks(axis).GetTrackList();
-    if list.IsSubgriddedAxis() {
-        Unsupported("Grid Lanes inherited tracks");
-    }
+
     let mut available = *base.ChildAvailableSize();
     let mut min = available;
     let mut max = available;
@@ -92,7 +92,9 @@ pub(super) fn SizeTracks(
         axis,
         constraint,
     };
-    let repetitions = if list.HasAutoRepeater() {
+    // Blink grid_lanes_layout_algorithm.cc:3080-3129. A Grid Lanes
+    // container has no inherited span for repeating subgrid line names.
+    let repetitions = if list.HasAutoRepeater() && !list.IsSubgriddedAxis() {
         let intrinsic = list
             .HasIntrinsicSizedRepeater()
             .then(|| sizing.IntrinsicRepeatSizes(items, &available, &min));
@@ -167,15 +169,15 @@ pub(super) fn SizeTracks(
     }
     // Blink grid_lanes_layout_algorithm.cc:2560-2579,2917-2977.
     // Collect only after the final geometry is known, including in Measure.
+    let tracks = LaneTracks::new(pass.tracks.base, repetitions);
     let baselines = pass
         .groups
         .keys
         .iter()
         .any(|key| key.GetBaselineGroup().is_some())
-        .then(|| crate::algorithm::CollectTrackBaselines(base, items, &pass.tracks.base));
+        .then(|| crate::algorithm::CollectTrackBaselines(base, items, &tracks));
     SizedTracks {
-        tracks: pass.tracks.base,
-        repetitions,
+        tracks,
         start_offset: pass.groups.offset,
         baselines,
         intrinsic_block_size,
@@ -267,10 +269,29 @@ impl TrackSizing<'_> {
         let mut ranges = GridRangeBuilderNew(style, axis, repetitions, groups.offset);
         // Single-track, zero-contribution virtual items in the trial pass
         // make each growth limit individually addressable.
+        // Split only the ranges a subgrid can inherit. An automatic
+        // subgrid can land anywhere. Overlapping spans share boundaries.
+        let mut spans = Vec::new();
         if intrinsic_repeat && !items.IsEmpty() {
-            for line in 0..groups.end {
+            spans.push((0, groups.end));
+        } else {
+            for member in &groups.subgrids {
+                let span = unsafe { &*member.Get() }.Span(axis);
+                if span.IsIndefinite() {
+                    spans.clear();
+                    spans.push((0, groups.end));
+                    break;
+                }
+                spans.push((span.StartLine(), span.EndLine()));
+            }
+            spans.sort_unstable();
+        }
+        let mut covered = 0;
+        for (start, end) in spans {
+            for line in start.max(covered)..end {
                 ranges.EnsureUncachedTrackCoverage(line, 1);
             }
+            covered = covered.max(end);
         }
         for key in &groups.keys {
             for span in groups.Positions(*key.Span()) {
@@ -300,20 +321,24 @@ impl TrackSizing<'_> {
             let algorithm = GridTrackSizingAlgorithm::new(style, available, min, self.constraint);
             // Definite tracks need only the range boundaries. Percentage
             // rows can resolve twice using the same virtual items.
-            let candidates = candidates.get_or_insert_with(|| groups.BuildVirtualItems(self.axis));
-            let items = unsafe { &mut *candidates.items.Get() };
-            GridTrackSizingAlgorithm::CacheGridItemsProperties(&tracks.base, items);
             let edges = self.base.BorderScrollbarPadding();
             tracks.CacheInitializedSetsGeometry(if self.axis == kForColumns {
                 edges.inline_start
             } else {
                 edges.block_start
             });
+            let candidates = candidates.get_or_insert_with(|| {
+                groups.CollectSubgriddedItems(self.base, available, &tracks.base);
+                groups.BuildVirtualItems(self.axis)
+            });
+            let items = unsafe { &mut *candidates.items.Get() };
+            GridTrackSizingAlgorithm::CacheGridItemsProperties(&tracks.base, items);
             let baselines = MeasureGroups(
                 self.base,
                 available,
                 self.constraint,
                 &candidates.item_groups,
+                &groups.extra_margins,
                 items,
                 &tracks.base,
             );
@@ -342,7 +367,12 @@ fn Finalize(base: &Base, tracks: &mut GridSizingTrackCollection, available: &Log
 
 // Blink grid_lanes_node.cc:33-126. Keep group iteration in first-item
 // order. Each member refers to the original item, including dependency bits.
+pub(super) type SubgridMargins = std::collections::HashMap<*const GridItemData, LayoutUnit>;
+
 struct Groups {
+    extra_margins: SubgridMargins,
+    subgrids: Vec<Member<GridItemData>>,
+    repetitions: u32,
     members: GridLanesItemGroupMap,
     keys: Vec<GridLanesItemGroupProperties>,
     offset: u32,
@@ -374,6 +404,9 @@ impl Groups {
             item.resolved_position.SetSpan(&span, axis);
         }
         let mut groups = Self {
+            extra_margins: SubgridMargins::default(),
+            subgrids: Vec::new(),
+            repetitions: resolver.AutoRepetitions(axis),
             members: GridLanesItemGroupMap::default(),
             keys: Vec::new(),
             offset,
@@ -392,17 +425,98 @@ impl Groups {
                 span.EndLine()
             };
             groups.end = groups.end.max(end);
-            let baseline = item
-                .IsBaselineAligned(axis)
-                .then(|| item.BaselineGroup(axis));
-            let key = GridLanesItemGroupProperties::new(&span, baseline);
-            let members = groups.members.entry(key).or_default();
-            if members.is_empty() {
-                groups.keys.push(key);
+            let subgrid = item.IsSubgrid();
+            let member = *items.GetMember(index);
+            if subgrid {
+                groups.subgrids.push(member);
             }
-            members.push(*items.GetMember(index));
+            groups.Add(member, span, axis);
         }
         groups
+    }
+
+    fn Add(
+        &mut self,
+        member: Member<GridItemData>,
+        span: GridSpan,
+        axis: GridTrackSizingDirection,
+    ) {
+        let item = unsafe { &*member.Get() };
+        let baseline = item
+            .IsBaselineAligned(axis)
+            .then(|| item.BaselineGroup(axis));
+        let key = GridLanesItemGroupProperties::new(&span, baseline);
+        let members = self.members.entry(key).or_default();
+        if members.is_empty() {
+            self.keys.push(key);
+        }
+        members.push(member);
+    }
+
+    // Blink grid_lanes_node.cc:58-85,247-281. Grid projects the descendants
+    // onto the resolved span. Count the outer item only once for auto-fit.
+    fn CollectSubgriddedItems(
+        &mut self,
+        base: &Base,
+        available: &LogicalSize,
+        tracks: &grid_tracks::tracks::GridLayoutTrackCollection,
+    ) {
+        use layout_base::internal::{
+            constraint_space::LayoutResultCacheSlot,
+            layout_object_factory_set::GridSubgridItemsRequest,
+        };
+        if self.subgrids.is_empty() {
+            return;
+        }
+        let algorithms = layout_base::internal::layout_pass_scope::LayoutPassScope::Algorithms();
+        let Some(grid) = (unsafe { algorithms.as_ref() }).and_then(|set| set.grid.as_deref())
+        else {
+            Unsupported("Grid Lanes subgrid requires the Grid package");
+        };
+        let axis = tracks.Direction();
+        let columns = axis == kForColumns;
+        let tracks = LaneTracks::ForMeasure(tracks, self.repetitions);
+        let mut containing = *available;
+        if columns {
+            containing.inline_size = kIndefiniteSize;
+        } else {
+            containing.block_size = kIndefiniteSize;
+        }
+        for member in std::mem::take(&mut self.subgrids) {
+            let mut owner = unsafe { &*member.Get() }.clone();
+            if owner.is_auto_placed {
+                let span = GridSpan::TranslatedDefiniteGridSpan(0, owner.Span(axis).SpanSize());
+                owner.resolved_position.SetSpan(&span, axis);
+            }
+            GridItemDataComputeSetIndicesProvider(&mut owner, &tracks);
+            let space = crate::algorithm::BuildSpace(
+                base,
+                &owner,
+                containing,
+                LayoutResultCacheSlot::kMeasure,
+                LogicalSize::new(kIndefiniteSize, kIndefiniteSize),
+                Some(&tracks),
+                None,
+            );
+            grid.VisitSubgridItems(GridSubgridItemsRequest {
+                space: &space,
+                visit: &mut |node, parent, span, extra| {
+                    let mut item = GridItemDataNewProvider(
+                        node.clone(),
+                        parent,
+                        base.Style(),
+                        columns,
+                        !columns,
+                    );
+                    item.is_subgridded_to_parent_grid = true;
+                    item.is_auto_placed = span.IsIndefinite();
+                    item.resolved_position.SetSpan(&span, axis);
+                    let item = MakeGarbageCollected(item);
+                    self.extra_margins.insert(item, extra);
+                    self.Add(Member::from_ptr(item), span, axis);
+                },
+            });
+        }
     }
 
     // Lines 1898-1964. Explicit items occupy their own span. An automatic

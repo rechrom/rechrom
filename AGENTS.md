@@ -1002,6 +1002,11 @@ internal.
   placement advances the cursor. Dense packing reuses the measured
   child on an equal-sized span and leaves the cursor in place.
   Track skipped space only for dense packing or stacking-axis alignment.
+  When an ordinary Grid child inherits the Grid Lanes track axis, pass
+  its resolved span and the retained tracks through the constraint space.
+  Ask the selected Grid engine for intrinsic contributions of descendants.
+  Keep their two-dimensional placement in Grid. Only the direct child
+  advances the Grid Lanes cursor.
   Grid and Grid Lanes share track baseline calculations in `grid_tracks`.
   When a Grid Lanes item requests baseline alignment, place every in-flow
   item on the final tracks to collect baselines. Retain the assigned spans
