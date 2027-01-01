@@ -8,6 +8,7 @@ pub mod groups;
 mod item_data;
 pub mod items;
 pub mod lines;
+pub mod positioned;
 mod names;
 mod track_data;
 pub mod track_sizing;

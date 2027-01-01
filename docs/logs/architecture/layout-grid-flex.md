@@ -41,6 +41,20 @@ collects one table on the final track geometry, after resolving each
 item's position in the stack. A group's intrinsic contribution can affect
 track size without determining which items ultimately share a track.
 
+The [shared positioned-edge calculation](../../../crates/layout/grid_tracks/src/positioned.rs)
+resolves one axis at a time. Grid applies it to columns and rows. Grid
+Lanes applies it to its track axis. A line inside a repeated range uses
+the quotient and remainder of the set's raw layout units. The start and
+end of an area use opposite sides of an interior gutter. The shared
+calculation visits each relevant set once without expanding the grid.
+
+The ordinary Grid check for fixed positioning follows Chromium
+`156.0.8078.79`, `grid_layout_algorithm.cc:2385-2386`. The pinned revision
+calls `IsAbsoluteContainer()` for both checks at lines 2566-2567. The
+later fix uses `IsFixedContainer()` for fixed children, as Grid Lanes
+already does at the pinned revision. This keeps viewport-fixed children
+of a relatively positioned grid outside its grid area.
+
 Both contracts require `ILayoutAlgorithmEngine<BlockLayoutParams<'a>,
 BlockMeasureParams<'a>>`, named and anonymous creation, and the family
 operations that depend on the physical box type. One allocation is held by

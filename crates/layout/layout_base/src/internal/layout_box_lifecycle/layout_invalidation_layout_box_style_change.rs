@@ -36,8 +36,7 @@ pub(super) fn LayoutBoxStyleDidChange(
     box_.CheckIsNotDestroyed();
     box_.model_object_base_mut()
         .StyleDidChange(diff, old_style, new_style, style_change_context);
-    // Chromium layout_box.cc:852-909: changing a grid item's placement or
-    // order invalidates its container's persistent placement cache.
+    // Blink core/layout/layout_box.cc:837-892, UpdateGridPositionAfterStyleChange.
     if !old_style.is_null() {
         let old = unsafe { &*old_style };
         let grid_changed = old.GridColumnStart() != new_style.GridColumnStart()
@@ -48,12 +47,30 @@ pub(super) fn LayoutBoxStyleDidChange(
             || old.HasOutOfFlowPosition() != new_style.HasOutOfFlowPosition();
         if grid_changed {
             let container = box_.ContainingBlock();
-            if !container.is_null() && unsafe { &*container }.IsLayoutGrid() {
+            if let Some(container) =
+                unsafe { container.as_mut() }.filter(|c| c.IsLayoutGridOrGridLanes())
+            {
                 if !old.HasOutOfFlowPosition() || !new_style.HasOutOfFlowPosition() {
-                    unsafe { &mut *container }.SetGridPlacementDirty(true);
+                    container.SetGridPlacementDirty(true);
+                    container.SetNeedsLayoutAndIntrinsicWidthsRecalc(
+                        &raw const layout_invalidation_reason::kGridChanged,
+                    );
+                } else {
+                    // A new positioned area needs full layout, but cannot
+                    // change in-flow placement or intrinsic contributions.
+                    container.SetNeedsLayout(&raw const layout_invalidation_reason::kGridChanged);
                 }
-                unsafe { &mut *container }.SetNeedsLayoutAndIntrinsicWidthsRecalc(
-                    &raw const layout_invalidation_reason::kStyleChange,
+            }
+        }
+        // Static alignment is baked into the position stored on the layer.
+        // Its parent can differ from the actual containing block.
+        if new_style.HasOutOfFlowPosition()
+            && (old.AlignSelf() != new_style.AlignSelf()
+                || old.JustifySelf() != new_style.JustifySelf())
+        {
+            if let Some(parent) = unsafe { box_.Parent().as_mut() } {
+                parent.SetNeedsLayout(
+                    &raw const layout_invalidation_reason::kOutOfFlowAlignmentChanged,
                 );
             }
         }

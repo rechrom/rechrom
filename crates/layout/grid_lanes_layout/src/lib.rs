@@ -8,6 +8,7 @@ mod baselines;
 mod contributions;
 mod openings;
 mod placement;
+mod positioned;
 mod sizing;
 
 use algorithm::GridLanesLayoutAlgorithm;
@@ -73,6 +74,16 @@ fn Unsupported(reason: &'static str) -> ! {
 }
 
 impl IGridLanesLayoutEngine for GridLanesLayoutEngine {
+    fn AdjustAnchorContainingBlock(
+        &self,
+        object: &layout_base::internal::layout_box::LayoutBox,
+        data: layout_base::algorithm_data::LayoutAlgorithmData,
+        padding: &layout_geometry::geometry::logical_rect::LogicalRect,
+        query: &layout_base::internal::layout_box::LayoutBox,
+    ) -> layout_geometry::geometry::logical_rect::LogicalRect {
+        positioned::AdjustAnchorContainingBlock(object, data, padding, query)
+    }
+
     fn BuildSizingSubtree(&self, _: *const GridLanesSizingSubtreeRequest) {
         Unsupported("Grid Lanes subgrid sizing")
     }

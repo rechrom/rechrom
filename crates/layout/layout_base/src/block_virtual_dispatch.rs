@@ -2792,12 +2792,15 @@ pub extern "Rust" fn LayoutBoxAdjustOutOfFlowContainingBlockForAnchorProvider(
     padding: &layout_geometry::geometry::logical_rect::LogicalRect,
     query: &LayoutBox,
 ) -> layout_geometry::geometry::logical_rect::LogicalRect {
-    if box_.RuntimeClass() == LayoutObjectClass::Grid {
-        box_.ObjectEngines()
+    // Blink core/layout/anchor_evaluator_impl.cc:658-683.
+    match box_.RuntimeClass() {
+        LayoutObjectClass::Grid => box_.ObjectEngines()
             .Grid()
-            .AdjustAnchorContainingBlock(box_, data, style, padding, query)
-    } else {
-        *padding
+            .AdjustAnchorContainingBlock(box_, data, style, padding, query),
+        LayoutObjectClass::GridLanes => box_.ObjectEngines()
+            .GridLanes()
+            .AdjustAnchorContainingBlock(box_, data, padding, query),
+        _ => *padding,
     }
 }
 

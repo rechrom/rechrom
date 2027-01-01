@@ -58,6 +58,8 @@ pub(super) fn Tolerance(style: &ComputedStyle, available: &LogicalSize) -> Layou
 
 pub(super) struct SizedTracks {
     pub tracks: GridLayoutTrackCollection,
+    pub repetitions: u32,
+    pub start_offset: u32,
     pub baselines: Option<GridTrackBaselines>,
     pub intrinsic_block_size: LayoutUnit,
 }
@@ -171,6 +173,8 @@ pub(super) fn SizeTracks(
         .then(|| crate::algorithm::CollectTrackBaselines(base, items, &pass.tracks.base));
     SizedTracks {
         tracks: pass.tracks.base,
+        repetitions,
+        start_offset: pass.groups.offset,
         baselines,
         intrinsic_block_size,
     }

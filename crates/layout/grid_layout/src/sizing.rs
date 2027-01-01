@@ -9,7 +9,6 @@ use foundation::WritingMode;
 use crate::items::GridItemData;
 use crate::tracks::GridLayoutTrackCollection;
 use layout_base::logical_box_fragment::LogicalBoxFragment;
-use crate::items::AxisEdge;
 use crate::tracks::{GridSizingTrackCollection, GridTrackBaselines, PropertyId};
 use layout_base::{
     internal::{
@@ -27,7 +26,6 @@ use layout_geometry::geometry::{
     fragment_geometry::FragmentGeometry,
     logical_offset::LogicalOffset,
     logical_size::LogicalSize,
-    static_position::{BlockEdge, InlineEdge, LogicalStaticPosition},
 };
 use layout_style::style::{
     computed_style::ComputedStyle,
@@ -154,132 +152,6 @@ pub fn MeasureAndStoreItemBaseline(
     );
     let extra = GetExtraMarginForBaseline(&margins, subgridded, direction, mode);
     layout.BaselinesMut(direction).StoreItemBaseline(item, direction, &fragment, extra);
-}
-// cpp: layoutng_grid/grid_layout_utils.cc:467-494
-fn ComputeTrackSizesInRange(
-    tracks: &GridLayoutTrackCollection,
-    begin: u32,
-    count: u32,
-) -> Vec<(i32, i32)> {
-    let mut sizes = Vec::with_capacity(count as usize);
-    for i in begin..begin + count {
-        let size = tracks.GetSetOffset(i + 1) - tracks.GetSetOffset(i);
-        let track_count = tracks.GetSetTrackCount(i);
-        debug_assert!(size >= LayoutUnit::default());
-        let size = (size - tracks.GutterSize() * track_count).ClampNegativeToZero();
-        debug_assert!(track_count > 0);
-        sizes.push((
-            size.RawValue() / track_count as i32,
-            size.RawValue() % track_count as i32,
-        ));
-    }
-    sizes
-}
-// cpp: layoutng_grid/grid_layout_utils.cc:498-531
-fn ComputeTrackOffsetInRange(
-    tracks: &GridLayoutTrackCollection,
-    begin: u32,
-    count: u32,
-    offset: u32,
-) -> LayoutUnit {
-    if count == 0 || offset == 0 {
-        return LayoutUnit::default();
-    }
-    let sizes = ComputeTrackSizesInRange(tracks, begin, count);
-    let floor = offset / count;
-    let remaining = offset % count;
-    let mut result = tracks.GutterSize() * offset;
-    for (i, (quot, rem)) in sizes.into_iter().enumerate() {
-        let set_count = floor + u32::from((remaining as usize) > i);
-        result += LayoutUnit::FromRawValue(
-            (set_count as i32).min(rem) + (set_count.wrapping_mul(quot as u32)) as i32,
-        );
-    }
-    result
-}
-// cpp: layoutng_grid/grid_layout_utils.cc:534-569
-fn TrackOffset<const SNAP: bool>(
-    tracks: &GridLayoutTrackCollection,
-    range: u32,
-    offset: u32,
-) -> LayoutUnit {
-    let begin = tracks.RangeBeginSetIndex(range);
-    let track_count = tracks.RangeTrackCount(range);
-    let set_count = tracks.RangeSetCount(range);
-    let mut result;
-    if offset == track_count {
-        debug_assert!(SNAP);
-        result = tracks.GetSetOffset(begin + set_count);
-    } else {
-        debug_assert!(offset != 0 || !SNAP);
-        debug_assert!(offset < track_count);
-        result = tracks.GetSetOffset(begin)
-            + ComputeTrackOffsetInRange(tracks, begin, set_count, offset);
-    }
-    if SNAP && (set_count != 0 || range != 0) {
-        result -= tracks.GutterSize();
-    }
-    result
-}
-// cpp: layoutng_grid/grid_layout_utils.h:164-171
-// cpp: layoutng_grid/grid_layout_utils.cc:573-599
-pub fn TrackStartOffset(tracks: &GridLayoutTrackCollection, range: u32, offset: u32) -> LayoutUnit {
-    if tracks.RangeCount() == 0 {
-        debug_assert_eq!(range, 0);
-        debug_assert_eq!(offset, 0);
-        return tracks.GetSetOffset(0);
-    }
-    let count = tracks.RangeTrackCount(range);
-    if offset == count && range == tracks.RangeCount() - 1 {
-        return TrackOffset::<true>(tracks, range, offset);
-    }
-    debug_assert!(offset < count);
-    TrackOffset::<false>(tracks, range, offset)
-}
-// cpp: layoutng_grid/grid_layout_utils.h:173-176
-// cpp: layoutng_grid/grid_layout_utils.cc:601-622
-pub fn TrackEndOffset(tracks: &GridLayoutTrackCollection, range: u32, offset: u32) -> LayoutUnit {
-    if tracks.RangeCount() == 0 {
-        debug_assert_eq!(range, 0);
-        debug_assert_eq!(offset, 0);
-        return tracks.GetSetOffset(0);
-    }
-    if offset == 0 && range == 0 {
-        return TrackOffset::<false>(tracks, range, offset);
-    }
-    debug_assert!(offset > 0);
-    TrackOffset::<true>(tracks, range, offset)
-}
-
-// cpp: layoutng_grid/grid_layout_utils.cc:624-662
-pub fn AlignmentOffsetForOutOfFlow(
-    inline: AxisEdge,
-    block: AxisEdge,
-    size: LogicalSize,
-    pos: &mut LogicalStaticPosition,
-) {
-    match inline {
-        AxisEdge::kStart | AxisEdge::kFirstBaseline => pos.inline_edge = InlineEdge::kInlineStart,
-        AxisEdge::kCenter => {
-            pos.inline_edge = InlineEdge::kInlineCenter;
-            pos.offset.inline_offset += size.inline_size / 2;
-        }
-        AxisEdge::kEnd | AxisEdge::kLastBaseline => {
-            pos.inline_edge = InlineEdge::kInlineEnd;
-            pos.offset.inline_offset += size.inline_size;
-        }
-    }
-    match block {
-        AxisEdge::kStart | AxisEdge::kFirstBaseline => pos.block_edge = BlockEdge::kBlockStart,
-        AxisEdge::kCenter => {
-            pos.block_edge = BlockEdge::kBlockCenter;
-            pos.offset.block_offset += size.block_size / 2;
-        }
-        AxisEdge::kEnd | AxisEdge::kLastBaseline => {
-            pos.block_edge = BlockEdge::kBlockEnd;
-            pos.offset.block_offset += size.block_size;
-        }
-    }
 }
 // cpp: layoutng_grid/grid_layout_utils.cc:776-795
 pub fn SubgriddedAreaInParent(item: &SubgriddedItemData) -> GridArea {

@@ -45,13 +45,6 @@ impl Default for GridItemIndices {
     }
 }
 
-// cpp: layoutng/internal/grid_item.h:27-30
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct OutOfFlowItemPlacement {
-    pub range_index: GridItemIndices,
-    pub offset_in_range: GridItemIndices,
-}
-
 // cpp: layoutng/internal/grid_item.h:325-417
 #[derive(Clone, Debug, Default)]
 pub struct GridItemDataVirtualItemContributions {
@@ -131,8 +124,6 @@ pub struct GridItemData {
     pub row_set_indices: GridItemIndices,
     pub column_range_indices: GridItemIndices,
     pub row_range_indices: GridItemIndices,
-    pub column_placement: OutOfFlowItemPlacement,
-    pub row_placement: OutOfFlowItemPlacement,
     pub contribution_sizes: Member<GridItemDataVirtualItemContributions>,
 }
 
@@ -175,8 +166,6 @@ impl Default for GridItemData {
             row_set_indices: GridItemIndices::default(),
             column_range_indices: GridItemIndices::default(),
             row_range_indices: GridItemIndices::default(),
-            column_placement: OutOfFlowItemPlacement::default(),
-            row_placement: OutOfFlowItemPlacement::default(),
             contribution_sizes: Member::default(),
         }
     }
@@ -221,8 +210,6 @@ impl Clone for GridItemData {
             row_set_indices: self.row_set_indices,
             column_range_indices: self.column_range_indices,
             row_range_indices: self.row_range_indices,
-            column_placement: self.column_placement,
-            row_placement: self.row_placement,
             contribution_sizes: Member::from_ptr(self.contribution_sizes.Get()),
         }
     }

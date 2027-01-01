@@ -92,7 +92,7 @@ impl IGridLayoutEngine for GridLayoutEngine {
         &self,
         o: &LayoutBox,
         data: layout_base::algorithm_data::LayoutAlgorithmData,
-        style: &ComputedStyle,
+        _style: &ComputedStyle,
         padding: &layout_geometry::geometry::logical_rect::LogicalRect,
         query: &LayoutBox,
     ) -> layout_geometry::geometry::logical_rect::LogicalRect {
@@ -100,7 +100,7 @@ impl IGridLayoutEngine for GridLayoutEngine {
         let grid = unsafe { data.Get::<crate::geometry::GridLayoutData>() }
             .map_or(std::ptr::null(), std::ptr::from_ref);
         unsafe { &*(o as *const LayoutBox).cast::<LayoutGrid>() }
-            .AdjustOutOfFlowContainingBlockForAnchor(grid, style, padding, query)
+            .AdjustOutOfFlowContainingBlockForAnchor(grid, padding, query)
     }
     fn TrackSizesForComputedStyle(
         &self,

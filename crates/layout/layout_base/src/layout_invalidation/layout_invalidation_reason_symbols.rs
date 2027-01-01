@@ -39,3 +39,6 @@ reason!(kListValueChange, b"List value change\0");
 reason!(kListStyleTypeChange, b"List style type change\0");
 reason!(kDevtools, b"Inspected by devtools\0");
 reason!(kAnchorPositioning, b"Anchor positioning\0");
+// Blink core/layout/layout_invalidation_reason.cc:34,47.
+reason!(kGridChanged, b"Grid changed\0");
+reason!(kOutOfFlowAlignmentChanged, b"Out-of-flow alignment changed\0");

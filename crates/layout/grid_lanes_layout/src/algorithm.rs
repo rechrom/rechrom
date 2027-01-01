@@ -43,7 +43,6 @@ use layout_base::{
 };
 use layout_geometry::geometry::{
     box_strut::BoxStrut, logical_offset::LogicalOffset, logical_size::LogicalSize,
-    static_position::LogicalStaticPosition,
 };
 use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
 use std::ptr::null;
@@ -212,11 +211,8 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         }
         baselines.Publish(builder);
         alignment::Apply(base, &positions, &items, tracks, stack_size);
+        crate::positioned::FinishPlacement(base, sized, block, positioned);
         let builder = &mut base.container_builder_;
-        for node in positioned {
-            let position = LogicalStaticPosition::from_offset(edges.StartOffset());
-            builder.AddOutOfFlowChildCandidateDefault(&node, &position);
-        }
         builder.HandleOofsAndSpecialDescendants();
         builder.ToBoxFragment()
     }

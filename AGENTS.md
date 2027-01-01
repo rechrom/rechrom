@@ -1001,6 +1001,12 @@ internal.
   item on the final tracks to collect baselines. Retain the assigned spans
   and start with fresh running positions for final placement. Only the
   final pass adds children to the container fragment.
+  Grid and Grid Lanes resolve positioned edges in `grid_tracks` against
+  existing tracks only. Grid Lanes retains its final track geometry,
+  repetition count and implicit start offset in the layout result.
+  Its installed engine supplies the containing rectangle to out-of-flow
+  layout. Static alignment changes invalidate the parent that placed
+  the child, which can differ from the child's containing block.
   The `replaced_layout` engine in
   `LayoutOptions.replaced` owns creation, image and video updates,
   natural sizing, Measure and Layout. BlockNode passes the intrinsic

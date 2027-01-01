@@ -1219,8 +1219,14 @@ After sizing, Grid Lanes places all in-flow items to collect the actual
 track baselines. This extra pass runs only when an item requests baseline
 alignment. Final placement retains those spans, starts with fresh running
 positions and publishes the container's own baselines separately.
-The experimental display
-value still requires a computed style supplied by the host. The
+For [positioned descendants](grid_lanes_layout/src/positioned.rs),
+the result retains final geometry on the track axis. The selected engine
+uses the same [grid lines](grid_tracks/src/positioned.rs) for the static
+position and for the containing block used by insets and percentages.
+Custom engines with their own track geometry implement
+`IGridLanesLayoutEngine::AdjustAnchorContainingBlock`. Its default keeps
+the supplied padding box.
+The experimental display value still requires a computed style supplied by the host. The
 [browser tests](../browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
 exercise the selection and the default exposure guard. See the
 [scope and remaining work](../../docs/logs/architecture/layout-optional.md#grid-lanes-track-sizing-and-placement).

@@ -303,6 +303,17 @@ pub trait IGridLanesLayoutEngine:
     IAnonymousLayoutObjectFactory
     + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
 {
+    /// Hosts without track geometry use the ordinary padding box.
+    fn AdjustAnchorContainingBlock(
+        &self,
+        _object: &super::layout_box::LayoutBox,
+        _data: crate::algorithm_data::LayoutAlgorithmData,
+        padding: &layout_geometry::geometry::logical_rect::LogicalRect,
+        _query: &super::layout_box::LayoutBox,
+    ) -> layout_geometry::geometry::logical_rect::LogicalRect {
+        *padding
+    }
+
     fn BuildSizingSubtree(&self, request: *const GridLanesSizingSubtreeRequest);
     fn ConstructSubgriddedItems(
         &self,

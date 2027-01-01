@@ -57,7 +57,6 @@ use layout_geometry::geometry::{
     logical_offset::LogicalOffset,
     logical_rect::LogicalRect,
     logical_size::{kIndefiniteLogicalSize, LogicalSize},
-    static_position::LogicalStaticPosition,
 };
 use layout_style::style::{
     computed_style::ComputedStyle,
@@ -2268,60 +2267,46 @@ impl GridLayoutAlgorithm {
         let style = unsafe { &*style_ptr };
         let placement = node.CachedPlacementData();
         let absolute = node.IsAbsoluteContainer();
-        let fixed = node.IsAbsoluteContainer();
+        // Chromium 156.0.8078.79 grid_layout_algorithm.cc:2385-2386
+        // corrects the repeated absolute-container test at 6c1d401f:2567.
+        let fixed = node.IsFixedContainer();
         let previous = if self.GetBreakToken().is_null() {
             LayoutUnit::default()
         } else {
             unsafe { &*self.GetBreakToken() }.ConsumedBlockSize()
         };
         let total_size = LogicalSize::new(self.container_builder_.InlineSize(), block_size);
-        let default_size = ShrinkLogicalSize(total_size, &self.BorderScrollbarPadding());
+        let edges = self.BorderScrollbarPadding();
+        let content_box = LogicalRect::new(edges.StartOffset(), ShrinkLogicalSize(total_size, edges));
         let border_scrollbar = *self.Borders() + *self.Scrollbar();
         let padding_box = LogicalRect::new(
             border_scrollbar.StartOffset(),
             ShrinkLogicalSize(total_size, &border_scrollbar),
         );
         for child in oofs {
-            let item = MakeGarbageCollected(crate::items::GridItemDataNewProvider(
+            let item = crate::items::GridItemDataNewProvider(
                 BlockNode::new(child.Get()),
                 style,
                 style,
                 false,
                 false,
-            ));
-            let item_ref = unsafe { &mut *item };
-            debug_assert!(item_ref.IsOutOfFlow());
-            let position = item_ref.node.Style().GetPosition();
-            let containing = if (absolute && position == style_values::EPosition::kAbsolute)
+            );
+            debug_assert!(item.IsOutOfFlow());
+            let position = item.node.Style().GetPosition();
+            let area = if (absolute && position == style_values::EPosition::kAbsolute)
                 || (fixed && position == style_values::EPosition::kFixed)
             {
-                Some(ComputeGridOutOfFlowItemContainingRect(
-                    placement,
-                    data,
-                    style,
-                    &padding_box,
-                    item_ref,
-                ))
+                ComputeGridOutOfFlowItemContainingRect(placement, data, &padding_box, item.node.Style())
             } else {
-                None
+                content_box
             };
-            let mut static_pos = LogicalStaticPosition::default();
-            static_pos.offset = containing
-                .map(|r| r.offset)
-                .unwrap_or(self.BorderScrollbarPadding().StartOffset());
-            let containing_size = containing.map(|r| r.size).unwrap_or(default_size);
-            AlignmentOffsetForOutOfFlow(
-                item_ref.Alignment(kForColumns),
-                item_ref.Alignment(kForRows),
-                containing_size,
-                &mut static_pos,
-            );
+            let mut static_pos = item.OutOfFlowStaticPosition(area);
             static_pos.offset.block_offset -= previous;
             if process_end
                 || static_pos.offset.block_offset <= self.FragmentainerCapacityForChildren()
             {
                 self.container_builder_
-                    .AddOutOfFlowChildCandidateDefault(&item_ref.node, &static_pos);
+                    .AddOutOfFlowChildCandidateDefault(&item.node, &static_pos);
             } else {
                 children.push(child);
             }

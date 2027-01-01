@@ -341,9 +341,10 @@ Blink at the pinned revision uses a single grid axis. The other axis
 stacks children. The [engine](../../../crates/layout/grid_lanes_layout/src/lib.rs)
 is an opt-in implementation of `IGridLanesLayoutEngine`. It creates named
 and anonymous `LayoutBlock` objects with the Grid Lanes class. Each
-`Measure` or `Layout` call creates a fresh algorithm. No placement data
-survives the pass. The document's ordinary block cache can reuse a clean
-result.
+`Measure` or `Layout` call creates a fresh algorithm. Running positions
+and openings stay local to the pass. The completed result retains
+the final tracks, repetition count and implicit start offset for
+positioned descendants. Simplified layout retains the same heap edge.
 
 | Operation | Owner and data flow |
 |---|---|
@@ -357,6 +358,7 @@ result.
 | Reuse skipped space | `grid_lanes_layout/src/openings.rs` intersects available intervals across a span. It checks the expanded line positions from `grid_tracks/src/tracks.rs` before moving an item. |
 | Align on the stacking axis | `grid_lanes_layout/src/alignment.rs` translates the stack and applies item alignment in the space that remains after placement. |
 | Align on a track baseline | `grid_tracks/src/baselines.rs` stores group baselines and computes offsets for both engines. Grid Lanes collects a fresh table in `algorithm.rs` once the track sizes are known. |
+| Position absolute and fixed children | `grid_lanes_layout/src/positioned.rs` selects the containing area and static edge. `grid_tracks/src/positioned.rs` resolves the lines for each participating axis. |
 
 In `core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:91-179`, columns
 get their intrinsic widths from the tracks. For rows both widths equal
@@ -434,23 +436,49 @@ limit individually accessible. Lines 3020-3068 accumulate maxima by
 track definition. The final pass computes the actual count from those
 sizes, resolves placement again and enables auto-fit collapse.
 
+Lines 1701-1776 and 3381-3426 of `grid_lanes_layout_algorithm.cc`
+select the grid area only when the container establishes the relevant
+absolute or fixed containing block. Otherwise the content box supplies
+the static position. Fill reversal selects the far content edge on the
+stacking axis. An automatic or out-of-range line preserves the padding
+edge on that side. Positioned items never create implicit tracks.
+
+The anchor evaluator (`anchor_evaluator_impl.cc:658-683`) applies the
+same grid area before reducing the rectangle for `position-area`.
+The installed engine reads its typed payload from the builder or the
+last completed result. The layout base only dispatches to the selected
+engine. Changes to positioned lines require layout of the containing
+grid. Changes to self-alignment invalidate the parent, which supplied
+the static position (`layout_box.cc:837-892`).
+
 The current scope includes definite, intrinsic and flexible tracks,
 integer repetition, auto-fill and auto-fit, order, named and negative
 lines, spans, margins, dense packing, stacking-axis alignment,
 track baseline alignment and reversed directions.
 The engine reports `UnsupportedLayout` for an unresolved intrinsic track
 outside an automatic repeat, inherited or recursive subgrids and block
-fragmentation. Explicit out-of-flow grid lines and gap decorations
-still need separate work.
+fragmentation. Gap decorations still need separate work.
 
-The Linux dev Page comparison used Chromium 156.0.8078.79 with
-`CSSGridLanesLayout` enabled. The Rechrom test host selected Grid Lanes
-without ordinary Grid and supplied the experimental values on the resolved
-root style. Author CSS stays disabled in the default host. All 1,175 DOM
-rectangles and all 236 RGBA frames matched across 140 pages at 320 × 200
-and DPR 1. At `8aa068565`, 47 of the 52 frames from the 28 new baseline
-cases had a geometry difference. The same checks on seven ordinary Grid
-controls matched all 73 rectangles and all 18 frames.
+For the Linux dev comparison, a separate Python Playwright script drove
+Chromium 156.0.8078.79 with `CSSGridLanesLayout` enabled. The Rust Page
+host selected Grid Lanes without ordinary Grid and supplied the
+experimental values on the resolved root style. The default host keeps
+the author CSS gate closed. Both sides ran the same DOM edits and read
+`getBoundingClientRect()` for the container and direct child boxes.
+The comparison checked every RGBA byte of Chromium's screenshots
+against the output of `Page.PaintInto`.
+
+All 1,306 DOM
+rectangles and 287 RGBA frames matched across 170 pages at 320 × 200
+and DPR 1. Sixteen ordinary Grid controls matched all 122 rectangles
+and all 39 frames. At `f60e2595d`, 49 of the 51 new Grid Lanes frames
+and two of the 21 new ordinary Grid frames differed in geometry.
+
+For example, an absolutely positioned child with zero insets spanning
+the second column of a 32 px, 48 px, 22 px grid used to fill the 164 px
+padding box from x = 3. It now starts at x = 48 with a width of 48 px.
+Changing to the first two columns gives a width of 84 px, including
+the 4 px gap. Changing the tracks to 18 px, 35 px and 66 px gives 57 px.
 
 The updates included changing templates, spans and order, removing a
 child, resizing an auto-fill grid and changing the widest item in an
@@ -480,8 +508,8 @@ and pixels using `Page.captureScreenshot`.
 
 The native Layout client exported the same 13 methods in five builds.
 With Block, Inline and painting selected, adding Grid Lanes increased
-the stripped shared library by 457,232 bytes. With the default engines
-including Grid the increase was 192,032 bytes. These measurements use
+the stripped shared library by 468,416 bytes. With the default engines
+including Grid the increase was 198,784 bytes. These measurements use
 Linux dev dependencies and cover the client library alone.
 
 ### Text drawings and partial raster

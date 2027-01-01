@@ -6,7 +6,6 @@ use crate::{
 use foundation::{LayoutUnit, MakeGarbageCollected, Member, Traceable, Visitor};
 use layout_base::{
     internal::{
-        block_node::BlockNode,
         fragmentation_utils::FindPreviousBreakToken,
         layout_block::LayoutBlock,
         layout_box::LayoutBox,
@@ -76,7 +75,6 @@ impl LayoutGrid {
     pub fn AdjustOutOfFlowContainingBlockForAnchor(
         &self,
         layout: *const GridLayoutData,
-        style: &ComputedStyle,
         padding: &LogicalRect,
         query: &LayoutBox,
     ) -> LogicalRect {
@@ -85,19 +83,11 @@ impl LayoutGrid {
         } else {
             layout
         };
-        let item = MakeGarbageCollected(crate::items::GridItemDataNewProvider(
-            BlockNode::new((query as *const LayoutBox).cast_mut()),
-            style,
-            style,
-            false,
-            false,
-        ));
         ComputeGridOutOfFlowItemContainingRect(
             self.CachedPlacementData(),
             unsafe { &*data },
-            style,
             padding,
-            unsafe { &mut *item },
+            query.StyleRef(),
         )
     }
     // cpp: layoutng_grid/layout_grid.cc:40-43

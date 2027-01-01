@@ -2,7 +2,6 @@ use crate::{positions::GridPlacementData, lines::GridLineResolver};
 use crate::list::{DoublyLinkedList, DoublyLinkedListNode};
 use foundation::{HashMap, IntWithZeroKeyHashTraits};
 use crate::items::GridItems;
-use crate::tracks::GridLayoutTrackCollection;
 
 use layout_style::style::{
     computed_style::ComputedStyle,
@@ -694,48 +693,5 @@ impl GridPlacement {
     fn IntrinsicEndLine(&self, direction: GridTrackSizingDirection) -> u32 {
         self.placement_data_.StartOffset(direction)
             + self.placement_data_.ExplicitGridTrackCount(direction)
-    }
-    // cpp: layoutng_grid/grid_placement.cc:680-706
-    pub fn ResolveOutOfFlowItemGridLines(
-        tracks: &GridLayoutTrackCollection,
-        resolver: &GridLineResolver,
-        _grid_style: &ComputedStyle,
-        style: &ComputedStyle,
-        offset: u32,
-        start: &mut u32,
-        end: &mut u32,
-    ) {
-        *start = u32::MAX;
-        *end = u32::MAX;
-        let direction = tracks.Direction();
-        let columns = direction == kForColumns;
-        let span = resolver.ResolveGridPositionsFromStyle(style, direction);
-        if span.IsIndefinite() {
-            return;
-        }
-        let span_start = (span.UntranslatedStartLine() as u32).wrapping_add(offset) as i32;
-        let span_end = (span.UntranslatedEndLine() as u32).wrapping_add(offset) as i32;
-        if span_start >= 0
-            && !(if columns {
-                style.GridColumnStart()
-            } else {
-                style.GridRowStart()
-            })
-            .IsAuto()
-            && tracks.IsGridLineWithinImplicitGrid(span_start as u32)
-        {
-            *start = span_start as u32;
-        }
-        if span_end >= 0
-            && !(if columns {
-                style.GridColumnEnd()
-            } else {
-                style.GridRowEnd()
-            })
-            .IsAuto()
-            && tracks.IsGridLineWithinImplicitGrid(span_end as u32)
-        {
-            *end = span_end as u32;
-        }
     }
 }
