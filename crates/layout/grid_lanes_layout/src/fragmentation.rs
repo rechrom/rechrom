@@ -40,13 +40,20 @@ impl Traceable for Placement {
     }
 }
 
-// grid_lanes_item_iterator.cc:13-165. Retain one next-item cursor per
-// occupied group. A retry copies progress and shares the same placement.
+// grid_lanes_item_iterator.cc:60-116. Columns may advance independently.
+// Rows start as a unit, so a single index identifies the unstarted suffix.
+#[derive(Clone)]
+enum LaneProgress {
+    Columns(Vec<u32>),
+    Rows(u32),
+}
+
+// A retry copies only progress and shares the immutable placement.
 #[repr(C)]
 pub(super) struct GridLanesBreakTokenData {
     base: BreakTokenAlgorithmData,
     placement: Member<Placement>,
-    next: Vec<u32>,
+    next: LaneProgress,
     pending: Vec<u32>,
     // Chromium 156 grid_lanes_break_token_data.h:14-43. Static positions
     // beyond this fragment belong to a later attempt in the sequence.
@@ -113,7 +120,11 @@ impl FragmentPlacement {
         debug_assert_eq!(self.spans.len(), items.DirectItems().len());
         let reverse = self.axis == kForColumns && base.Style().IsReverseGridLanesFillDirection();
         let lanes = LaneOrder::new(self.spans, reverse);
-        let next = vec![0; lanes.len()];
+        let next = if self.axis == kForColumns {
+            LaneProgress::Columns(vec![0; lanes.len()])
+        } else {
+            LaneProgress::Rows(0)
+        };
         let placement = MakeGarbageCollected(Placement {
             geometry: GridLanesGeometry::new(sized),
             items,
@@ -148,7 +159,7 @@ fn LayoutFragment(
     base: &mut Base,
     placement: *mut Placement,
     stacking_size: LayoutUnit,
-    next: Vec<u32>,
+    next: LaneProgress,
     previous: &[u32],
     mut positioned: Vec<BlockNode>,
 ) -> *const LayoutResult {
@@ -166,7 +177,6 @@ fn LayoutFragment(
     };
     let mut intrinsic = edges.block_start;
     let mut pending = Vec::new();
-    let mut cursor = plan.lanes.Walk(next);
 
     // Lines 890-985. Resume interrupted items before starting new siblings.
     // Chromium 156 grid_lanes_layout_algorithm.cc:566-589,928-947,1055-1065
@@ -197,35 +207,41 @@ fn LayoutFragment(
         false
     };
 
-    if let Some(parent) = parent {
-        let mut interrupted = previous.iter();
-        for child in parent.ChildBreakTokens() {
+    let mut interrupted = previous.iter();
+    let continuing = parent
+        .into_iter()
+        .flat_map(BlockBreakToken::ChildBreakTokens)
+        .filter_map(|child| {
             let child = To::<BlockBreakToken>(child.Get());
             let node = unsafe { &*child }.InputNode();
             if node.IsOutOfFlowPositioned() {
-                continue;
+                return None;
             }
             let index = *interrupted.next().expect("missing Grid Lanes item");
-            let item = plan.items.AtConst(index);
-            assert!(item.node == node);
-            if place(index, child) {
-                cursor.Block(index);
-            }
-        }
-        debug_assert!(interrupted.next().is_none());
-    }
-    if columns {
-        cursor.PlaceColumns(|index| place(index, null()));
-    } else {
-        cursor.PlaceRows(&plan.items, tracks, adjustment, space_left, |index| {
-            place(index, null())
+            assert!(plan.items.AtConst(index).node == node);
+            place(index, child).then_some(index)
         });
-        intrinsic = intrinsic.max(plan.intrinsic - edges.block_end - adjustment);
-        if space_left != kIndefiniteSize {
-            intrinsic = intrinsic.min(space_left);
+    let next = match next {
+        LaneProgress::Columns(next) => {
+            let mut cursor = plan.lanes.WalkColumns(next);
+            continuing.for_each(|index| cursor.Block(index));
+            cursor.PlaceColumns(|index| place(index, null()));
+            LaneProgress::Columns(cursor.Finish(&plan.items, &pending))
         }
-    }
-    let next = cursor.Finish(&plan.items, columns, &pending);
+        LaneProgress::Rows(next) => {
+            let mut cursor = plan.lanes.WalkRows(next);
+            continuing.for_each(|index| cursor.Block(index));
+            let next = cursor.PlaceRows(&plan.items, tracks, adjustment, space_left, |index| {
+                place(index, null())
+            });
+            intrinsic = intrinsic.max(plan.intrinsic - edges.block_end - adjustment);
+            if space_left != kIndefiniteSize {
+                intrinsic = intrinsic.min(space_left);
+            }
+            LaneProgress::Rows(next)
+        }
+    };
+    debug_assert!(interrupted.next().is_none());
 
     if !base.container_builder_.HasInflowChildBreakInside() {
         base.container_builder_.SetHasSeenAllChildren();

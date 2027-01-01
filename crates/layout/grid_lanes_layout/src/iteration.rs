@@ -85,9 +85,21 @@ impl LaneOrder {
         &self.items[start..self.ends[lane]]
     }
 
-    pub fn Walk(&self, next: Vec<u32>) -> LaneCursor<'_> {
+    // grid_lanes_item_iterator.cc:86-105. Every item in a row starts in
+    // the same fragment. Only the last started row can defer the first
+    // unstarted row. Breaks in earlier rows still resume independently.
+    pub fn WalkRows(&self, next: u32) -> RowCursor<'_> {
+        debug_assert!(next as usize <= self.len());
+        RowCursor {
+            order: self,
+            next,
+            unfinished: false,
+        }
+    }
+
+    pub fn WalkColumns(&self, next: Vec<u32>) -> ColumnCursor<'_> {
         debug_assert_eq!(next.len(), self.len());
-        LaneCursor {
+        ColumnCursor {
             order: self,
             next,
             blocked: vec![false; self.len()],
@@ -97,13 +109,13 @@ impl LaneOrder {
 
 // One attempt owns its cursors. A blocked group cannot start another item
 // in this fragment. That decision expires when the attempt ends.
-pub(super) struct LaneCursor<'a> {
+pub(super) struct ColumnCursor<'a> {
     order: &'a LaneOrder,
     next: Vec<u32>,
     blocked: Vec<bool>,
 }
 
-impl LaneCursor<'_> {
+impl ColumnCursor<'_> {
     pub fn Block(&mut self, index: u32) {
         self.blocked[self.order.Span(index)].fill(true);
     }
@@ -141,40 +153,11 @@ impl LaneCursor<'_> {
         }
     }
 
-    // grid_lanes_layout_algorithm.cc:1000-1032,1102-1127. Row siblings
-    // fragment in parallel. Only the starting row owns a spanning item.
-    pub fn PlaceRows(
-        &mut self,
-        items: &GridItems,
-        tracks: &LaneTracks,
-        adjustment: LayoutUnit,
-        space_left: LayoutUnit,
-        mut place: impl FnMut(u32) -> bool,
-    ) {
-        let mut unfinished = false;
-        for i in 0..self.order.len() {
-            let lane = self.order.Items(i);
-            let remaining = &lane[self.next[i] as usize..];
-            if let Some(&first) = remaining.first() {
-                let set = items.AtConst(first).SetIndices(tracks.Direction()).begin;
-                let start = tracks.GetSetOffset(set) - adjustment;
-                if unfinished && space_left != kIndefiniteSize && start >= space_left {
-                    break;
-                }
-                for &index in remaining {
-                    self.blocked[i] |= place(index);
-                }
-                self.next[i] = lane.len() as u32;
-            }
-            unfinished = self.blocked[i];
-        }
-    }
-
     // Lines 61-116,136-176,261-289. An unfinished column without its own
     // continuation is revisited after the last shared item. A spanner
     // covering just one group can still cover several physical tracks.
-    pub fn Finish(mut self, items: &GridItems, columns: bool, pending: &[u32]) -> Vec<u32> {
-        if columns && !pending.is_empty() {
+    pub fn Finish(mut self, items: &GridItems, pending: &[u32]) -> Vec<u32> {
+        if !pending.is_empty() {
             self.blocked.fill(false);
             for &index in pending {
                 self.Block(index);
@@ -199,6 +182,49 @@ impl LaneCursor<'_> {
                     }
                 }
             }
+        }
+        self.next
+    }
+}
+
+// Row progress is a prefix of the occupied rows, even when one item
+// spans several tracks. Only the starting row owns that item.
+pub(super) struct RowCursor<'a> {
+    order: &'a LaneOrder,
+    next: u32,
+    unfinished: bool,
+}
+
+impl RowCursor<'_> {
+    pub fn Block(&mut self, index: u32) {
+        let span = &self.order.spans[index as usize];
+        debug_assert!(span.end <= self.next);
+        self.unfinished |= span.end == self.next;
+    }
+
+    // grid_lanes_layout_algorithm.cc:1000-1032. A continuation only
+    // defers rows starting at or beyond the fragmentainer boundary.
+    pub fn PlaceRows(
+        mut self,
+        items: &GridItems,
+        tracks: &LaneTracks,
+        adjustment: LayoutUnit,
+        space_left: LayoutUnit,
+        mut place: impl FnMut(u32) -> bool,
+    ) -> u32 {
+        while (self.next as usize) < self.order.len() {
+            let row = self.order.Items(self.next as usize);
+            if self.unfinished && space_left != kIndefiniteSize {
+                let set = items.AtConst(row[0]).SetIndices(tracks.Direction()).begin;
+                if tracks.GetSetOffset(set) - adjustment >= space_left {
+                    break;
+                }
+            }
+            self.unfinished = false;
+            for &index in row {
+                self.unfinished |= place(index);
+            }
+            self.next += 1;
         }
         self.next
     }

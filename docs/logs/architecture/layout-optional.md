@@ -365,7 +365,7 @@ positioned descendants. Simplified layout retains the same heap edge.
 | Determine scrollable bounds | The installed Flex and Grid Lanes engines return logical overflow sides. `grid_lanes_layout/src/geometry.rs` supplies the track area to the shared builder. |
 | Read resolved track sizes | The selected engine borrows the final `LayoutResult`. `grid_tracks/src/tracks.rs` reads the requested size from the range and set geometry. |
 | Position absolute and fixed children | `grid_lanes_layout/src/geometry.rs` selects the containing area and static edge. `grid_tracks/src/positioned.rs` resolves the lines for each participating axis. |
-| Continue across columns or pages | `grid_lanes_layout/src/fragmentation.rs` retains placement and the next item in each occupied interval. `iteration.rs` orders the children in one attempt. The parent chooses the next fragmentainer. |
+| Continue across columns or pages | `grid_lanes_layout/src/fragmentation.rs` retains placement, interrupted children and either the next row or a position per column group. `iteration.rs` orders the children in one attempt. The parent chooses the next fragmentainer. |
 
 In `core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:91-179`, columns
 get their intrinsic widths from the tracks. For rows both widths equal
@@ -873,21 +873,22 @@ list in placement order or in reverse fill order. A row item belongs to
 its starting row. Items packed into earlier openings keep an offset for
 alignment and do not add starts to this walk.
 
-`LaneOrder` belongs to the immutable placement. Each attempt gets a
-`LaneCursor` with its own blocked flags and a copy of the incoming
-positions. Only the positions survive in the next token. An interrupted
+`LaneOrder` belongs to the immutable placement. Each column attempt
+gets a `ColumnCursor` with its own blocked flags and a copy of the
+incoming positions. Only the positions survive in the next token. An interrupted
 spanner blocks every interval it occupies. Rewinding an unfinished
 column still stops at a physical spanner even when it occupies a single
 interval. This preserves the ordering in Chromium 156
 `grid_lanes_item_iterator.cc:61-116,136-176,200-289`.
 
-On Linux x86-64, a temporary observer measured the following storage
+At the earlier column and row grouping milestone on Linux x86-64,
+a temporary observer measured the following storage
 for 4,096 tracks. Order bytes count the capacities of the old per-track
 lists or the new spans, slice ends and item indices. Progress counts
 only the next-item positions in one attempt. These figures exclude
 geometry, children, pending tokens, blocked flags and sorting scratch.
 
-| Occupied tracks | Order bytes at `0ebbe3eba` | Order bytes now | Cursors now | Progress bytes before → now |
+| Occupied tracks | Order bytes at `0ebbe3eba` | Grouped order bytes | Group cursors | Progress bytes before → grouped |
 |---|---:|---:|---:|---:|
 | First and last columns | 98,336 | 80 | 2 | 32,768 → 8 |
 | Ends plus a full-width item | 163,840 | 88 | 3 | 32,768 → 12 |
@@ -909,6 +910,68 @@ lists and the number of deferred positioned items. The first capture
 had one additional empty attempt before the initial state of a
 128-row page. A second capture matched the baseline including attempt
 counts. Neither capture added a child visit.
+
+##### One cursor for starting rows
+
+Chromium 156 `grid_lanes_item_iterator.cc:86-105` advances to the
+next row after the final child token. Every sibling in a row starts in
+the same fragment. The started rows therefore form a prefix, even if
+some siblings still need several fragments. `LaneProgress::Rows`
+stores its length as a single `u32`. The token still retains the exact
+pending children. A retry can restore this position without copying a
+vector or revisiting earlier rows.
+
+`RowCursor` records a break only when the resumed child's starting
+group ends at that prefix. A child that spans several rows belongs to
+its starting row. A break in an earlier row must not block later
+siblings. The test for available space uses the track start in the
+current fragment, including the adjustment for consumed block size.
+This follows `grid_lanes_layout_algorithm.cc:1000-1032,1055-1066`.
+The pinned implementation and Chromium 156 still leave early breaks
+inside children and the general break-before policy open.
+
+The [Page regression](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
+places two siblings in row one and two in row four. The fourth row
+starts at 140 px including three gaps. With 60 px columns both items
+start at y = 20 in the third column. After resizing to 47 px they
+each fit one pixel at y = 46 and continue with 25 and 39 px. Restoring
+the height restores the original fragments.
+
+The following measurements compare against `1d38d830d`. A separate
+Rust client compiled the two cursor implementations with identical
+track starts and child break outcomes. With 1,365 item assignments
+it checked 4,019,499 row attempts and repeated each from the same
+input, including 1,014,360 deferrals. It also checked 919,600 column
+attempts. Visit order and progress agreed.
+
+The allocator counted the copy of the row positions and the temporary
+blocked flags during one resumption with all rows started. The new
+cursor stores its progress and flag inline. These numbers exclude
+the immutable order, child tokens, placement, fragment construction
+and rendering.
+
+| Occupied row groups | Earlier heap bytes per attempt | Current heap bytes per attempt |
+|---|---:|---:|
+| 1 | 5 | 0 |
+| 64 | 320 | 0 |
+| 512 | 2,560 | 0 |
+| 4,096 | 20,480 | 0 |
+
+On 26 native pages the observer recorded 101 states, 341 matching
+fragment attempts and 1,144 matching child visits including offsets,
+resume flags and outgoing pending lists. One earlier run began with
+two extra attempts on a partially loaded 4,096-row example. Three
+separate runs per version agreed on all 32 visits for that example.
+
+The 31 new row cases covered 155 frames and 3,603 rectangles. Together
+with the existing controls, all 7,305 rectangles on 188 pages agreed
+with Chromium 156.0.8078.79. The two native versions rendered the same
+408 frames. Of those, 396 matched Chromium. The other 12 kept the
+existing 44 by 26 px difference on three spanning column cases. The
+first capture of one break-after control returned the preceding native
+image twice. A separate replay on that same binary matched Chromium.
+The print check compared 108 item rectangles on 47 pages, including
+the fourth-row case at three page heights and a return to the first.
 
 Chromium 156 `box_fragment_builder.h:486-517` combines a break in the
 box itself with a continuation required by its content. The
@@ -1415,6 +1478,22 @@ size changes include both revisions. Compression uses `gzip -1`.
 | Block, Inline, painting and Grid Lanes | 30,154,832 | 15,393,624 | 6,521,742 |
 | Default | 34,073,896 | 17,741,912 | 7,382,334 |
 | Default and Grid Lanes | 34,674,584 | 18,068,120 | 7,504,505 |
+
+After splitting row and column progress and registering the root
+viewport event in the fragment trace table, the five Linux test
+clients still exported 13 Layout methods. All four composed clients
+ran two construction and teardown cycles. The minimal client with
+Grid Lanes included its algorithm and excluded ordinary Grid. These
+measurements also include the root viewport update in `0334695ab`.
+The compression command uses `gzip -1`.
+
+| Linux test client | Raw bytes | Stripped bytes | gzip bytes |
+|---|---:|---:|---:|
+| External registry | 21,151,424 | 10,023,928 | 4,640,573 |
+| Block, Inline and painting | 29,064,360 | 14,774,744 | 6,292,263 |
+| Block, Inline, painting and Grid Lanes | 30,186,224 | 15,403,480 | 6,524,320 |
+| Default | 34,081,216 | 17,745,320 | 7,382,784 |
+| Default and Grid Lanes | 34,705,976 | 18,077,976 | 7,507,873 |
 
 ### Text drawings and partial raster
 

@@ -523,6 +523,53 @@ fn grid_lanes_resume_siblings_in_the_same_row_together() {
 }
 
 #[test]
+fn grid_lanes_resume_the_last_started_row_before_starting_a_later_row() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        // Both items in row one continue through the first two columns.
+        // Two empty rows and three gaps put the next occupied row at y=140.
+        let mut page = multicol_lanes(
+            &context,
+            "grid-template-rows:128px repeat(2,0px) 48px",
+            r#"<div id="a" style="grid-row:1;width:11px;height:181px"></div>
+            <div id="b" style="grid-row:4;width:11px;height:26px"></div>
+            <div id="c" style="grid-row:1;width:11px;height:160px"></div>
+            <div id="d" style="grid-row:4;width:11px;height:40px"></div>"#,
+        );
+        let check = |page: &Page| {
+            assert_eq!(pieces(page, "b"), [[184., 20., 11., 26.]]);
+            assert_eq!(pieces(page, "d"), [[199., 20., 11., 40.]]);
+        };
+        check(&page);
+        for height in [47, 60] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "wrap"),
+                name: "style".into(),
+                value: format!("height:{height}px"),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            foundation::CollectLayoutHeapForTesting();
+            if height == 47 {
+                // Only one pixel fits, but both siblings start together.
+                assert_eq!(
+                    pieces(&page, "b"),
+                    [[184., 46., 11., 1.], [276., 0., 11., 25.]]
+                );
+                assert_eq!(
+                    pieces(&page, "d"),
+                    [[199., 46., 11., 1.], [291., 0., 11., 39.]]
+                );
+            } else {
+                check(&page);
+            }
+        }
+    });
+}
+
+#[test]
 fn grid_lanes_empty_rows_do_not_create_extra_fragments() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

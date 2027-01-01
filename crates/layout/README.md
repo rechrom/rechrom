@@ -1341,17 +1341,21 @@ A lane with one gap paints only the black rule.
 In a multi-column container or a printed page, the first Layout pass
 sizes the tracks and assigns the items once. The [Grid Lanes break
 token](grid_lanes_layout/src/fragmentation.rs) keeps that placement,
-the next item in each occupied group of tracks and the identities of
-interrupted items. [LaneOrder](grid_lanes_layout/src/iteration.rs) splits
-the tracks at item boundaries. Contiguous columns with the same item
-sequence share a cursor. Empty intervals have no cursor. The original
+the identities of interrupted items and the progress for the selected
+axis. [LaneOrder](grid_lanes_layout/src/iteration.rs) splits the tracks
+at item boundaries. Empty intervals have no cursor.
+
+Each attempt resumes interrupted children before starting siblings.
+`ColumnCursor` advances contiguous columns with the same item sequence
+together. A spanner waits for every group it occupies. The original
 span still determines whether an item crosses columns.
 
-On each attempt the algorithm copies the input cursors and resumes child
-break tokens before starting new items. A column spanner advances all
-its groups together. Items in the same row can fragment in parallel.
-The parent multi-column or paged algorithm still controls the next
-fragmentainer.
+`RowCursor` starts all siblings in a row together. The token stores the
+index of the next occupied row as a single `u32`. A resumed child in
+the last started row can defer that next row if it starts at or beyond
+the available space. Children in earlier rows may still be continuing.
+Retries start from the same incoming token. The parent multi-column or
+paged algorithm controls the next fragmentainer.
 
 After fragmentation, `BoxFragmentBuilder::ShouldBreak()` tells Flex,
 Grid and Grid Lanes whether the box or its contents will continue.
