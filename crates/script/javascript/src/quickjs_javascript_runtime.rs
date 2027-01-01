@@ -187,6 +187,12 @@ struct ScriptCloneHook {
 pub struct QuickJsProvider;
 
 impl ScriptRuntimeProvider for QuickJsProvider {
+    fn initialize_thread(&self, owner: &memory_allocator::MemoryAllocator) {
+        if owner.is_enabled() {
+            crate::InitializeQuickJsCallFrames(owner.child("QuickJSCallFrames"));
+        }
+    }
+
     fn create_runtime(&self, options: RuntimeOptions) -> Box<dyn JavaScriptRuntime> {
         let mut runtime = QuickJsJavaScriptRuntime::with_environment(
             options.max_stack_size.map(std::num::NonZeroUsize::get),

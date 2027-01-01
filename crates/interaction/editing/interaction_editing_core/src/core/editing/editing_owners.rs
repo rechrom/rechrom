@@ -8,7 +8,11 @@ use dom::{persistent_document::{DOMNamespace, DOMNode}, Document, DOM};
 use std::cell::RefCell;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
 use foundation::unicode::WordBoundaryRange;
-use crate::core::editing::commands::typing_command::NormalizeTextForInsertionBorrowed;
+use super::{
+    commands::typing_command::{NormalizeTextForInsertionBorrowed, TextCompositionType},
+    control_insertion::ControlValue,
+    editing_event_dispatch::EditingEventDispatch,
+};
 use std::borrow::Cow;
 use std::rc::Rc;
 pub use layout::values::TextCaret;
@@ -63,38 +67,45 @@ impl PageEditingOwners {
     // Source: typing_command.cc:531-604; input_method_controller.cc:436-504.
     pub fn InsertImeText(
         &self,
-        document: &InteractionDocument,
+        frame: &dyn EditingEventDispatch,
         id: u64,
         text: &[u16],
         select_inserted: bool,
-        composing: bool,
+        composition: TextCompositionType,
         emit: &InteractionDOMMutationEmitter,
         // Dispatches the input event for the inserted text (the caller's
         // Editor / InputMethodController creates the Blink InputEvent).
         dispatch_input: &dyn Fn(u64, &[u16]),
     ) -> Option<(dom::range::DOMBoundaryPoint, dom::range::DOMBoundaryPoint)> {
+        let document = frame.Document();
         if !IsTextControl(document, id)
             || HasAttribute(document, id, "disabled")
             || HasAttribute(document, id, "readonly")
         {
             return None;
         }
-        let mut value = ReadNode(document, id, |d, _, i| {
-            d.TextControlInnerEditorValueUTF16(i).to_vec()
-        })?;
-        let mut selection = self.selections.Get(document.borrow().GetDocument(), id).unwrap_or(Selection {
-            anchor: value.len(),
-            focus: value.len(),
-        });
-        selection.anchor = selection.anchor.min(value.len());
-        selection.focus = selection.focus.min(value.len());
-        let start = selection.Start();
-        let end = selection.End();
-        let replacement = if composing {
+        let control = ControlValue::Read(frame, id)?;
+        let len = control.value.len();
+        let selection = self.selections.Get(document.borrow().GetDocument(), id)
+            .unwrap_or(Selection { anchor: len, focus: len });
+        let start = selection.Start().min(len);
+        let end = selection.End().min(len);
+        // typing_command.cc:402-448. The IME owns provisional text until
+        // confirmation. Never clamp the preedit or its UTF-16 offsets.
+        let filtered = if composition == TextCompositionType::kTextCompositionUpdate {
             Cow::Borrowed(text)
         } else {
-            NormalizeTextForInsertionBorrowed(text)
+            control.Filter(frame, text, |kind| Some(kind.Length(&control.value[start..end])))?
         };
+        if start == end && filtered.is_empty() {
+            return None;
+        }
+        let replacement = if composition == TextCompositionType::kTextCompositionUpdate {
+            Cow::Borrowed(filtered.as_ref())
+        } else {
+            NormalizeTextForInsertionBorrowed(&filtered)
+        };
+        let mut value = control.value;
         value.splice(start..end, replacement.iter().copied());
         let inserted_end = start + replacement.len();
         self.selections.Set(
@@ -225,7 +236,7 @@ impl PageEditingOwners {
 
 // TypingCommand's and Editor's retained state for IME insertion.
 // Source: typing_command.cc:402-537; editor.h (typing style, kill ring).
-use crate::core::editing::commands::typing_command::{TypingCommand, TypingSelection};
+use crate::core::editing::commands::typing_command::TypingCommand;
 use layout::values::DOMSelection;
 pub type NativeEditingStyle =
     crate::core::editing::editing_style::EditingStyle<cssom::CSSInlineStyle>;
@@ -234,8 +245,17 @@ pub type NativeEditorState =
 
 #[derive(Clone, PartialEq)]
 pub struct ImeTypingSelection(pub DOMSelection);
-impl TypingSelection for ImeTypingSelection {
-    fn IsCaret(&self) -> bool {
+impl ImeTypingSelection {
+    /// undo_step.cc:145-163. Resolve the live editable root on demand.
+    pub(crate) fn RootEditableElement(&self, document: &Document) -> Option<u64> {
+        dom_values::editable::RootEditableElement(
+            &dom::persistent_document::DOMEditableFacts(document),
+            self.0.anchor.node_id?,
+            Default::default(),
+        )
+    }
+
+    pub(crate) fn IsCaret(&self) -> bool {
         self.0.anchor == self.0.focus
     }
 }
@@ -243,7 +263,7 @@ impl TypingSelection for ImeTypingSelection {
 pub struct ImeTypingState {
     pub text_suggestion: crate::core::editing::text_suggestion_controller::TextSuggestionControllerState,
     pub editor: Rc<NativeEditorState>,
-    pub typing: TypingCommand<ImeTypingSelection>,
+    pub typing: TypingCommand,
     markers: RefCell<
         Option<(
             u128,

@@ -9,5 +9,6 @@ pub mod custom_scrollbar_style;
 pub mod page_scale_geometry;
 pub(crate) mod scroll_anchor_suppression;
 pub mod scroll_source;
+mod view_timeline;
 pub mod user_scroll_source;
 pub mod wheel_scrollable_traversal;

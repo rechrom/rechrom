@@ -4,10 +4,7 @@
 use super::{frame::ClipboardCommandsOwner, Source};
 use interaction_editing_core::core::editing::{
     commands::clipboard_commands::PrimaryClipboardSnapshot,
-    serializers::{
-        markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext,
-        selection_markup::{CreateFragmentFromMarkup, RetainedFragment},
-    },
+    serializers::{markup_import::MarkupSource, selection_markup::RetainedFragment},
 };
 use interaction_event_dispatch::core::{
     dom::events::event::{EventInterface, EventRef},
@@ -89,15 +86,17 @@ fn GetFragmentFromClipboard(
     let target = dispatch.KeyboardTargets().DocumentOwner();
     if let Some(html) = &snapshot.html {
         let markup: Vec<u16> = html.markup.encode_utf16().collect();
-        if let Some(fragment) = CreateStrictlyProcessedFragmentFromMarkupWithContext(
-            dispatch.FrameSelection().MarkupSanitizationHost().as_ref(),
-            &target,
-            &markup,
-            html.fragment_start as usize,
-            html.fragment_end as usize,
-            &html.source_url,
-        )
-        .map_err(|_| "ClipboardCommands strict markup sanitization")?
+        if let Some(fragment) = dispatch
+            .ImportMarkup(
+                &target,
+                &markup,
+                MarkupSource::Sanitized {
+                    host: dispatch.FrameSelection().MarkupSanitizationHost().as_ref(),
+                    offsets: html.fragment_start as usize..html.fragment_end as usize,
+                    base_url: &html.source_url,
+                },
+            )
+            .map_err(|_| "ClipboardCommands strict markup sanitization")?
         {
             return Ok(Some((fragment, false)));
         }
@@ -115,9 +114,12 @@ fn GetFragmentFromClipboard(
         )
         .encode_utf16()
         .collect::<Vec<_>>();
-        let fragment = CreateFragmentFromMarkup(&target, &markup, 0, markup.len(), "")
-            .map_err(|_| "ClipboardCommands PNG image markup")?;
-        return Ok(Some((fragment, false)));
+        if let Some(fragment) = dispatch
+            .ImportMarkup(&target, &markup, MarkupSource::ClipboardImage)
+            .map_err(|_| "ClipboardCommands PNG image markup")?
+        {
+            return Ok(Some((fragment, false)));
+        }
     }
     if snapshot.plain_text.is_empty() {
         return Ok(None);

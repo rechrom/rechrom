@@ -1,44 +1,14 @@
 //! Native visible-position leaves for SelectionController. A query borrows
 //! the current DOM and resident Layout result only until it returns.
-use text_break::word_break_iterator::TextBreakLocale;
 use super::*;
 use text_break::word_break_iterator::SentenceBreakIterator;
 use text_break::word_break_iterator::{kTextBreakDone, WordBreakIterator};
 use crate::core::editing::{
-    editing_strategy,
     position_units_word,
-    selection_adjuster::{WordInclusion, WordSide},
+    selection_adjuster::WordSide,
     visible_selection, visible_units_commands,
 };
 
-pub enum SelectionGeometryQuery {
-    IsValid(EditingPositionWithAffinity),
-    Visible(EditingPositionWithAffinity),
-    VisibleSelection {
-        selection: DOMSelection,
-        word: bool,
-    },
-    PlainText(DOMSelection),
-    FirstPosition(u64),
-    UserSelectAll(u64),
-    LastPositionInEditableRoot {
-        position: EditingPosition,
-        selection: DOMSelection,
-    },
-    SkipWhitespace(EditingPositionWithAffinity),
-    Compare(EditingPosition, EditingPosition),
-    NodeSelectable(u64),
-    NodeCanStartSelection(u64),
-    NodeSelectionLocked(u64),
-}
-pub enum SelectionGeometryResult {
-    Position(Option<EditingPositionWithAffinity>),
-    Selection(Option<DOMSelection>),
-    Bounds(Option<(EditingPositionWithAffinity, EditingPositionWithAffinity)>),
-    Text(Vec<u16>),
-    Compare(Option<Ordering>),
-    Boolean(bool),
-}
 // InlineContentsContext
 impl EditingPositionContext<'_> {
     pub fn InlineContentsRange(
@@ -293,232 +263,16 @@ pub fn DomSelection(
         s.affinity,
     )
 }
-pub fn QuerySelectionGeometry(
-    document: &Document,
-    layout: LayoutOutput<'_>,
-    query: SelectionGeometryQuery,
-    locale: &TextBreakLocale,
-) -> Option<SelectionGeometryResult> {
-    let _lifecycle = document.Lifecycle().DisallowTransition();
-    let ctx = EditingPositionContext {
-        document,
-        layout: Some(layout),
-        flat: true,
-        ui_locale: Some(locale),
-        behavior: None,
-    };
-    let flat = |p: EditingPositionWithAffinity| {
-        let p = SourcePosition(p);
-        PositionWithAffinity {
-            position: position_conversion::ToPositionInFlatTree(&ctx.Dom(), &ctx, &p.position),
-            affinity: p.affinity,
-        }
-    };
-    let native = |p: &Position<u64>, a: TextAffinity| {
-        NativePosition(
-            &position_conversion::ToPositionInDOMTree(&ctx.Dom(), &ctx, p),
-            a,
-        )
-    };
-    Some(match query {
-        SelectionGeometryQuery::IsValid(p) => SelectionGeometryResult::Boolean(
-            SourcePosition(p)
-                .position
-                .IsValidFor(&ctx.Dom(), document.RootHandle().Identity()),
-        ),
-        SelectionGeometryQuery::Visible(p) => {
-            let p = VisiblePosition::Create(&ctx, flat(p));
-            SelectionGeometryResult::Position(native(
-                p.DeepEquivalent(),
-                p.ToPositionWithAffinity().affinity,
-            ))
-        }
-        SelectionGeometryQuery::VisibleSelection { selection, word } => {
-            let (a, f, affinity) = FlatSelection(&ctx, selection);
-            let s = if word {
-                visible_selection::CreateVisibleWordSelectionInFlatTree(
-                    &ctx,
-                    &a,
-                    &f,
-                    affinity,
-                    WordInclusion::Default,
-                )
-            } else {
-                visible_selection::CreateVisibleCharacterSelectionInFlatTree(&ctx, &a, &f, affinity)
-            };
-            SelectionGeometryResult::Selection(DomSelection(&ctx, s))
-        }
-        SelectionGeometryQuery::PlainText(selection) => {
-            let (a, f, _) = FlatSelection(&ctx, selection);
-            let (start, end) = if EditingPositionContext::ComparePositions(&ctx, &a, &f)
-                == Some(Ordering::Greater)
-            {
-                (f, a)
-            } else {
-                (a, f)
-            };
-            let mut behavior=crate::core::editing::iterators::text_iterator_behavior::TextIteratorBehavior::default();
-            behavior.SetEmitsObjectReplacementCharacter(
-                start
-                    .AnchorNode()
-                    .is_some_and(|n| ctx.IsEditableNodeValue(n)),
-            );
-            SelectionGeometryResult::Text(
-                crate::core::editing::iterators::text_iterator::PlainText(
-                    &ctx, &start, &end, behavior,
-                ),
-            )
-        }
-        SelectionGeometryQuery::FirstPosition(node) => {
-            // SelectionController::SetCaretAtHitTestResult canonicalizes the
-            // fallback just like the hit position. A raw before/inside-node
-            // boundary can have no visible caret (or canonicalize elsewhere).
-            let position = VisiblePosition::Create(
-                &ctx,
-                PositionWithAffinity {
-                    position: Position::FirstPositionInOrBeforeNode(&ctx, &node),
-                    affinity: TextAffinity::Downstream,
-                },
-            );
-            SelectionGeometryResult::Position(native(
-                position.DeepEquivalent(),
-                position.ToPositionWithAffinity().affinity,
-            ))
-        }
-        SelectionGeometryQuery::UserSelectAll(node) => {
-            let bounds = editing_strategy::RootUserSelectAllForNode(&ctx, &node).and_then(|node| {
-                let start = visible_units::MostBackwardCaretPosition(
-                    &ctx,
-                    &Position::BeforeNode(node),
-                    Rule::CanCross,
-                    SnapToClient::Editing,
-                );
-                let end = visible_units::MostForwardCaretPosition(
-                    &ctx,
-                    &Position::AfterNode(node),
-                    Rule::CanCross,
-                    SnapToClient::Editing,
-                );
-                Some((
-                    native(&start, TextAffinity::Downstream)?,
-                    native(&end, TextAffinity::Downstream)?,
-                ))
-            });
-            SelectionGeometryResult::Bounds(bounds)
-        }
-        SelectionGeometryQuery::LastPositionInEditableRoot {
-            position,
-            selection,
-        } => {
-            let p = flat(EditingPositionWithAffinity {
-                position,
-                affinity: selection.affinity,
-            });
-            let (a, f, _) = FlatSelection(&ctx, selection);
-            let start = if EditingPositionContext::ComparePositions(&ctx, &a, &f)
-                == Some(Ordering::Greater)
-            {
-                f
-            } else {
-                a
-            };
-            let last = EditingPositionContext::RootEditableElementOf(&ctx, &start).map(|root| {
-                VisiblePosition::Create(
-                    &ctx,
-                    PositionWithAffinity {
-                        position: Position::LastPositionInNode(&ctx, &root),
-                        affinity: TextAffinity::Downstream,
-                    },
-                )
-            });
-            SelectionGeometryResult::Boolean(
-                last.is_some_and(|last| p.position == *last.DeepEquivalent()),
-            )
-        }
-        SelectionGeometryQuery::SkipWhitespace(p) => {
-            let p = flat(p);
-            SelectionGeometryResult::Position(native(
-                &visible_navigation::SkipWhitespace(&ctx, &p.position),
-                p.affinity,
-            ))
-        }
-        SelectionGeometryQuery::Compare(a, b) => {
-            let a = flat(EditingPositionWithAffinity {
-                position: a,
-                affinity: EditingTextAffinity::Downstream,
-            });
-            let b = flat(EditingPositionWithAffinity {
-                position: b,
-                affinity: EditingTextAffinity::Downstream,
-            });
-            SelectionGeometryResult::Compare(EditingPositionContext::ComparePositions(
-                &ctx,
-                &a.position,
-                &b.position,
-            ))
-        }
-        SelectionGeometryQuery::NodeSelectable(n) => SelectionGeometryResult::Boolean(
-            ctx.Layout(&n).is_some_and(|n| n.EditingIsSelectable()),
-        ),
-        SelectionGeometryQuery::NodeSelectionLocked(n) => SelectionGeometryResult::Boolean(
-            ctx.Layout(&n)
-                .is_some_and(|n| n.EditingSelectionStartFacts().0),
-        ),
-        SelectionGeometryQuery::NodeCanStartSelection(n) => {
-            use interaction_hit_testing::core::dom::node_hit_test::{self, SelectionStartNode};
-            struct Node<'a, 'b> {
-                context: &'a EditingPositionContext<'b>,
-                node: u64,
-            }
-            impl SelectionStartNode for Node<'_, '_> {
-                fn CanStartSelectionOverride(
-                    &self,
-                ) -> dom::persistent_document::CanStartSelectionOverride {
-                    self.context
-                        .Index(&self.node)
-                        .map_or(dom::persistent_document::CanStartSelectionOverride::Node, |index| {
-                            self.context.document.CanStartSelectionOverride(index)
-                        })
-                }
-                fn LockedAncestorPreventingPaint(&self) -> bool {
-                    self.context
-                        .Layout(&self.node)
-                        .is_some_and(|n| n.EditingSelectionStartFacts().0)
-                }
-                fn IsEditable(&self) -> bool {
-                    self.context.IsEditableNodeValue(&self.node)
-                }
-                // html_anchor_element.cc:295-299 (HTMLAnchorElementBase).
-                fn IsLinkAnchorElement(&self) -> bool {
-                    let document = self.context.document;
-                    document.FindNodeById(self.node).is_some_and(|index| {
-                        let node = document.Node(index);
-                        (node.IsHTMLElement("a") || node.IsHTMLElement("area"))
-                            && document.IsLinkForEditing(index)
-                    })
-                }
-                fn LayoutSelectionStyle(
-                    &self,
-                ) -> Option<(style_values::EUserSelect, style_values::EUserDrag)> {
-                    let (_, select, drag) = self
-                        .context
-                        .Layout(&self.node)?
-                        .EditingSelectionStartFacts();
-                    Some((select, drag))
-                }
-                fn FlatTreeParentForSelection(&self) -> Option<Box<dyn SelectionStartNode + '_>> {
-                    Some(Box::new(Node {
-                        context: self.context,
-                        node: PositionTree::Parent(self.context, &self.node)?,
-                    }))
-                }
-            }
-            SelectionGeometryResult::Boolean(node_hit_test::CanStartSelectionAfterLayoutTreeUpdate(
-                &Node {
-                    context: &ctx,
-                    node: n,
-                },
-            ))
-        }
-    })
+
+impl EditingPositionContext<'_> {
+    /// Resolve the source endpoints together before crossing back into DOM order.
+    pub fn VisibleFlatSelection(&self, selection: DOMSelection) -> Option<DOMSelection> {
+        let (anchor, focus, affinity) = FlatSelection(self, selection);
+        DomSelection(self, visible_selection::CreateVisibleCharacterSelectionInFlatTree(
+            &self.Flat(), &anchor, &focus, affinity,
+        ))
+    }
+    pub fn IsValidDOMPosition(&self, position: EditingPositionWithAffinity) -> bool {
+        SourcePosition(position).position.IsValidFor(&self.Dom(), self.document.RootHandle().Identity())
+    }
 }

@@ -1,0 +1,215 @@
+// Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
+//! Source break_blockquote_command.cc:63-333. ReplaceSelectionCommand invokes
+//! this source command after its own deletion, so its entry is a native caret.
+use interaction_editing_core::core::editing::commands::structural_editing_context::StructuralCommand;
+use interaction_editing_core::core::editing::commands::{
+    composite_edit_command::{InsertAfter, MoveRemainingSiblings},
+    paragraph_editing_context::{EditResult, EditingAborted},
+    selection_deletion::SelectionDeletionOptions,
+    whitespace_rebalance::WhitespaceEdit,
+};
+use interaction_editing_core::core::editing::position::PositionTree as _;
+use interaction_editing_core::core::editing::{
+    editing_utilities::IsMailQuote,
+    position::Position,
+    text_offset_mapping::{IsDescendantOf, NextNode},
+};
+
+fn HighestEditableRoot(c: &StructuralCommand, start: u64) -> Option<u64> {
+    let mut node = Some(start);
+    let mut root = None;
+    while let Some(current) = node {
+        if c.Editable(current) {
+            root = Some(current);
+        }
+        node = c.Parent(&current);
+    }
+    root
+}
+pub(super) fn EnclosingQuote(
+    c: &StructuralCommand,
+    position: &Position<u64>,
+    highest: bool,
+) -> Option<u64> {
+    let mut node = position.ComputeContainerNode(c);
+    let root = HighestEditableRoot(c, node?);
+    let mut found = None;
+    while let Some(current) = node {
+        if (root.is_none() || c.Editable(current)) && IsMailQuote(c, current) {
+            if !highest {
+                return Some(current);
+            }
+            found = Some(current);
+        }
+        if Some(current) == root {
+            break;
+        }
+        node = c.Parent(&current);
+    }
+    found
+}
+fn TopBlockquoteOf(c: &StructuralCommand, start: &Position<u64>) -> Option<u64> {
+    EnclosingQuote(c, &c.MostForwardCaretPosition(start), true)
+}
+fn IsVisibleEdge(c: &StructuralCommand, visible: &Position<u64>, node: u64, first: bool) -> bool {
+    if visible.IsNull()
+        || !visible
+            .ComputeContainerNode(c)
+            .is_some_and(|container| IsDescendantOf(c, &container, &node))
+    {
+        return false;
+    }
+    let adjacent = if first {
+        c.PreviousPosition(visible)
+    } else {
+        c.NextPosition(visible)
+    };
+    adjacent.IsNull()
+        || !adjacent
+            .AnchorNode()
+            .is_some_and(|anchor| IsDescendantOf(c, anchor, &node))
+}
+fn ParentElement(c: &StructuralCommand, node: u64) -> Option<u64> {
+    let mut parent = c.Parent(&node);
+    while let Some(current) = parent {
+        if c.IsElement(current) {
+            return Some(current);
+        }
+        parent = c.Parent(&current);
+    }
+    None
+}
+pub struct BreakBlockquoteCommand;
+impl BreakBlockquoteCommand {
+    /// TypingCommand's quoted-newline entry, typing_command.cc:837-852;
+    /// BreakBlockquoteCommand::DoApply at :106-139.
+    pub fn InsertParagraphSeparatorInQuotedContent(
+        c: &StructuralCommand,
+        selection: (Position<u64>, Position<u64>),
+    ) -> EditResult<Option<Position<u64>>> {
+        let (start, end) =
+            if c.Compare(&selection.0, &selection.1) == Some(std::cmp::Ordering::Greater) {
+                (selection.1, selection.0)
+            } else {
+                selection
+            };
+        let visible = c.VisibleDeepEquivalent(&start);
+        if TopBlockquoteOf(c, &visible).is_none() {
+            return Ok(None);
+        }
+        let caret = if start != end {
+            c.DeleteSelection(
+                (start, end),
+                SelectionDeletionOptions {
+                    expand_for_special: true,
+                    ..Default::default()
+                },
+            )?
+        } else {
+            start
+        };
+        Self::ApplyAtCaret(c, &caret).map(Some)
+    }
+    /// Source :96-106,129-333. The calling CompositeEditCommand has already
+    /// deleted its selection and routes this same ending caret into the owner.
+    pub fn ApplyAtCaret(c: &StructuralCommand, start: &Position<u64>) -> EditResult<Position<u64>> {
+        let Some(top) = TopBlockquoteOf(c, start).filter(|n| c.Parent(n).is_some()) else {
+            return Ok(start.clone());
+        };
+        let visible = c.VisibleDeepEquivalent(start);
+        let mut position = c.MostForwardCaretPosition(start);
+        let br = c.CreateElement("br")?;
+        let last = IsVisibleEdge(c, &visible, top, false);
+        if IsVisibleEdge(c, &visible, top, true) && !last {
+            c.InsertBefore(br, top)?;
+            return Self::Finish(c, br);
+        }
+        InsertAfter(c, br, top)?;
+        c.UpdateStyleAndLayout();
+        if last {
+            return Self::Finish(c, br);
+        }
+        if c.LineBreakExistsAtVisiblePosition(&visible) {
+            position = c.MoveByGrapheme(&position, true);
+        }
+        while EnclosingQuote(c, &position, false)
+            .is_some_and(|quote| IsVisibleEdge(c, &c.VisibleDeepEquivalent(&position), quote, true))
+        {
+            position = c.MoveByGrapheme(&position, false);
+        }
+        let mut first = *position.AnchorNode().ok_or(EditingAborted)?;
+        if c.IsText(&first) {
+            let offset = position.ComputeOffsetInContainerNode(c);
+            if offset >= c.CharacterDataLength(&first).ok_or(EditingAborted)? {
+                first = NextNode(c, &first, None).ok_or(EditingAborted)?;
+            } else if offset > 0 {
+                c.SplitText(first, offset)?;
+            }
+        } else if position.ComputeEditingOffset(c) > 0 {
+            first = c
+                .ChildAt(&first, position.ComputeEditingOffset(c))
+                .or_else(|| NextNode(c, &first, None))
+                .ok_or(EditingAborted)?;
+        }
+        if !IsDescendantOf(c, &first, &top) {
+            let ending = Position::FirstPositionInOrBeforeNode(c, &first);
+            c.SetEndingPosition(&ending);
+            return Ok(ending);
+        }
+        let mut ancestors = Vec::new();
+        let mut ancestor = ParentElement(c, first);
+        while let Some(node) = ancestor.filter(|n| *n != top) {
+            ancestors.push(node);
+            ancestor = ParentElement(c, node);
+        }
+        let clone = c.CloneWithoutChildren(top)?;
+        InsertAfter(c, clone, br)?;
+        let mut cloned_ancestor = clone;
+        for index in (0..ancestors.len()).rev() {
+            let child = c.CloneWithoutChildren(ancestors[index])?;
+            if c.Tag(child, "ol") {
+                let mut list_child = Some(if index > 0 {
+                    ancestors[index - 1]
+                } else {
+                    first
+                });
+                while let Some(node) = list_child.filter(|n| !c.Tag(*n, "li")) {
+                    list_child = c.NextSibling(&node);
+                }
+                if let Some(number) = list_child.and_then(|n| c.ListItemNumber(n)) {
+                    c.SetListStart(child, number)?;
+                }
+            }
+            c.Append(child, cloned_ancestor)?;
+            cloned_ancestor = child;
+        }
+        MoveRemainingSiblings(c, Some(first), None, cloned_ancestor)?;
+        if let Some(original_parent) = ancestors.first().copied() {
+            let mut ancestor = Some(original_parent);
+            let mut cloned_parent = ParentElement(c, cloned_ancestor);
+            while let Some(current) = ancestor.filter(|n| *n != top) {
+                let parent = cloned_parent.ok_or(EditingAborted)?;
+                MoveRemainingSiblings(c, c.NextSibling(&current), None, parent)?;
+                ancestor = ParentElement(c, current);
+                cloned_parent = ParentElement(c, parent);
+            }
+            if c.ChildCount(&original_parent) == 0 {
+                c.Remove(original_parent)?;
+            }
+        }
+        c.UpdateStyleAndLayout();
+        let facts = c.BlockPlaceholderFacts(clone);
+        if facts.block_flow && (facts.height_zero || facts.empty_list_item) {
+            let placeholder = c.CreateElement("br")?;
+            c.Append(placeholder, clone)?;
+        }
+        Self::Finish(c, br)
+    }
+    fn Finish(c: &StructuralCommand, br: u64) -> EditResult<Position<u64>> {
+        let ending = Position::BeforeNode(br);
+        c.SetEndingPosition(&ending);
+        let visible = c.VisibleDeepEquivalent(&ending);
+        c.RebalanceWhitespace(WhitespaceEdit::Boundary(&visible))?;
+        Ok(ending)
+    }
+}

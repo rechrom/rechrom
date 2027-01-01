@@ -269,6 +269,14 @@ impl SVGAElementImpl for NodeBinding<'_> {
 // cpp: third_party/blink/renderer/core/svg/svg_svg_element.cc (x_, y_:
 // kUnitlessZero; width_, height_: kPercent100; SVGFitToViewBox).
 impl SVGSVGElementImpl for NodeBinding<'_> {
+    // cpp: svg_svg_element.idl:48-50, svg_svg_element.cc:454-464.
+    fn createSVGPoint(&mut self) -> IDLResult<HostObjectRef> {
+        ObjectOf(self.host.CreateSVGPoint(0.0, 0.0))
+    }
+    fn createSVGRect(&mut self) -> IDLResult<HostObjectRef> {
+        ObjectOf(self.host.CreateSVGRect())
+    }
+
     fn x(&self) -> IDLResult<HostObjectRef> {
         self.Length("x")
     }

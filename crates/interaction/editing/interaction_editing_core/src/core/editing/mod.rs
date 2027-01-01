@@ -6,10 +6,12 @@ pub mod editing_style;
 pub mod editor;
 pub mod element_inner_text;
 pub mod ephemeral_range;
+pub mod frame_editing;
 pub mod frame_selection;
 pub mod gesture_selection;
 pub mod ime;
 pub mod inline_box_position;
+pub mod plain_text_range;
 pub mod position;
 pub mod position_conversion;
 pub mod position_iterator;
@@ -30,7 +32,8 @@ pub mod visible_selection;
 pub mod visible_units;
 pub mod visible_units_line;
 
-pub mod editing_behavior;
+// Page-wide editing preferences are also used by the layer-1 FrameView.
+pub use interaction_output::core::editing::editing_behavior;
 pub mod selection_focus;
 pub mod selection_hit_test;
 
@@ -59,22 +62,20 @@ pub mod state_machines;
 
 pub mod serializers;
 
-pub mod selection_modifier_line;
 
 pub mod editing_utilities;
 pub mod drag_caret;
 /// LayoutSelection::Commit's selection paint invalidation set.
-pub mod layout_selection_invalidation;
 
 pub mod editing_position_context;
 
+pub mod control_insertion;
 pub mod editing_owners;
 pub mod local_frame_selection;
 pub mod frame_selection_view;
 /// The frame's SelectionController specialization over its FrameSelection
 /// (selection positions, flat selections and the controller's geometry).
 pub mod frame_selection_positions;
-pub mod frame_mouse_selection;
 
 pub mod visible_units_paragraph;
 

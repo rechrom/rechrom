@@ -1,0 +1,10 @@
+[package]
+name = "paragraph_move"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_editing_core = { path = "../interaction_editing_core" }
+dom = { path = "../../../dom/dom" }
+style = { path = "../../../style/style" }

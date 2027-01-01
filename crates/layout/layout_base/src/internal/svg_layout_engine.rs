@@ -91,6 +91,7 @@ pub trait ISvgGeometry {
 
 // Kept: SVGResources queries borrow the retained tree during NodeAtPoint.
 pub trait ISvgResourceQueries {
+    fn TransformReferenceBox(&self, object: &LayoutObject) -> gfx::RectF;
     fn ReferenceBox(&self, object: &LayoutObject, geometry: GeometryBox) -> gfx::RectF;
     fn ResolveClip(
         &self,

@@ -9,10 +9,8 @@
 // The textarea's value, dirty flag and inner editor live on the DOM
 // control-state owner; these are the class's algorithms over that owner.
 
-use super::{
-    base_text_input_type::NeedsToCheckDirtyFlag,
-    text_field_input_type::TextString,
-};
+use super::base_text_input_type::NeedsToCheckDirtyFlag;
+use interaction_editing::core::editing::control_insertion::ComputeLengthForAPIValue;
 
 pub struct HTMLTextAreaElement;
 impl HTMLTextAreaElement {
@@ -45,60 +43,3 @@ impl HTMLTextAreaElement {
 // Source: html_text_area_element.cc:893-896: FocusUnit code
 // (interaction_focus core/html/forms/html_text_area_element.rs).
 pub use interaction_focus::core::html::forms::html_text_area_element::NativeArrowKeyAxes;
-// Source: html_text_area_element.cc:94-102.
-pub fn ComputeLengthForAPIValue(text: &[u16]) -> usize {
-    text.len() - text.windows(2).filter(|pair| pair == &&[13, 10]).count()
-}
-// Source: html_text_area_element.cc:529-548.
-pub fn SanitizeUserInputValue(proposed: &[u16], max: usize) -> TextString {
-    let mut submission_length = 0;
-    let mut i = 0;
-    while i < proposed.len() {
-        if proposed[i] == 13 && i + 1 < proposed.len() && proposed[i + 1] == 10 {
-            i += 1;
-            continue;
-        }
-        submission_length += 1;
-        if submission_length == max {
-            i += 1;
-            break;
-        }
-        if submission_length > max {
-            break;
-        }
-        i += 1;
-    }
-    if i > 0 && (0xd800..=0xdbff).contains(&proposed[i - 1]) {
-        i -= 1;
-    }
-    proposed[..i].to_vec()
-}
-
-/// html_text_area_element.cc:512-548. Reuses the retained control's exact
-/// WTF-16/API-length filtering in the synchronous paste default handler.
-pub fn FilterBeforeTextInserted(
-    text: &mut TextString,
-    current: &[u16],
-    max: i32,
-    focused: bool,
-    selected_text: Option<&[u16]>,
-) -> bool {
-    if max < 0 {
-        return false;
-    }
-    let current_length = ComputeLengthForAPIValue(current);
-    if current_length + ComputeLengthForAPIValue(text) < max as usize {
-        return false;
-    }
-    let selected = if focused {
-        ComputeLengthForAPIValue(
-            selected_text.expect("textarea insertion requires prepared selection"),
-        )
-    } else {
-        0
-    };
-    debug_assert!(current_length >= selected);
-    let appendable = (max as usize).saturating_sub(current_length - selected);
-    *text = SanitizeUserInputValue(text, appendable);
-    selected == current_length && selected != 0 && !text.is_empty()
-}

@@ -391,6 +391,7 @@ pub struct CustomPropertyMemoryDiagnostics {
 
 mod active_sheets;
 mod animations;
+mod timelines;
 pub(crate) mod assembly;
 mod commit;
 pub(crate) mod controls;

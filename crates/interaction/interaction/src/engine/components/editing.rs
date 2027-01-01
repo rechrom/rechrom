@@ -3,7 +3,7 @@ use crate::embedder::hit_test::{CaretPositionQuery, HitTestPositionData};
 use crate::events::TimeTicks;
 use crate::input_events::InputEvent;
 use crate::mutation::SelectionEdit;
-use crate::queries::{DOMSelectionSnapshot, TextControlSelectionSnapshot, TextInputState};
+use crate::queries::{DOMSelectionSnapshot, TextControlSelectionSnapshot, TextInputState, TextInputTarget};
 
 use crate::editor::{
     DocumentEditorCommandOperation, DocumentEditorCommandResult, DocumentEditorCommandValue,
@@ -19,6 +19,51 @@ pub struct SelectionChangeContext<'a> {
 
 // Kept: hosts can supply IME input and text state without the native editor.
 pub trait IEditingEngine: 'static {
+    fn TypingEngine(&self) -> Option<&dyn ITypingEngine> {
+        None
+    }
+
+    fn ParagraphBreakEngine(&self) -> Option<&dyn IParagraphBreakEngine> {
+        None
+    }
+
+    fn WhitespaceRebalanceEngine(&self) -> Option<&dyn IWhitespaceRebalanceEngine> {
+        None
+    }
+
+    fn MarkupExportEngine(&self) -> Option<&dyn IMarkupExportEngine> {
+        None
+    }
+
+    fn MarkupImportEngine(&self) -> Option<&dyn IMarkupImportEngine> {
+        None
+    }
+
+    fn ParagraphMoveEngine(&self) -> Option<&dyn IParagraphMoveEngine> {
+        None
+    }
+
+    fn ApplyStyleEngine(&self) -> Option<&dyn IApplyStyleEngine> {
+        None
+    }
+
+    fn SelectionDeletionEngine(&self) -> Option<&dyn ISelectionDeletionEngine> {
+        None
+    }
+
+    fn SelectionReplacementEngine(&self) -> Option<&dyn ISelectionReplacementEngine> {
+        None
+    }
+
+    fn ControlInsertionEngine(&self) -> Option<&dyn IControlInsertionEngine> {
+        None
+    }
+
+    /// No editable drop default unless the installed editor supplies it.
+    fn DragEditEngine(&self) -> Option<&dyn IDragEditEngine> {
+        None
+    }
+
     /// Return true when EventHandler should mark this TextEvent handled.
     fn HandleTextEvent(&self, _ctx: &TextInputContext<'_>) -> Result<bool, TextInputError> {
         Ok(false)
@@ -69,6 +114,10 @@ pub trait IEditingEngine: 'static {
         document: &InteractionDocument,
         input: &InputEvent,
     ) -> InputResult;
+    /// A pre-focus hit must respect the installed editor's keyboard policy.
+    fn TextInputTarget(&self, _document: &InteractionDocument, _hit: u64) -> Option<TextInputTarget> {
+        None
+    }
     fn TextInputState(
         &self,
         frame: &Interaction<'_>,
@@ -76,6 +125,9 @@ pub trait IEditingEngine: 'static {
     ) -> Option<TextInputState>;
     fn HasTextInputState(&self, frame: &Interaction<'_>, document: &InteractionDocument) -> bool {
         self.TextInputState(frame, document).is_some()
+    }
+    fn NextCaretBlinkDeadline(&self, _frame: &Interaction<'_>) -> Option<std::time::Instant> {
+        None
     }
     fn NeedsAppearanceUpdate(&self, _frame: &Interaction<'_>) -> bool {
         false
@@ -88,11 +140,41 @@ pub trait IEditingEngine: 'static {
 pub use interaction_editing::{
     EditingEngine, IInputMethodEngine, ImeInputResult, InputMethodContext, InputMethodEngine,
     InputMethodEvent, SelectionChange,
+    DeleteDirection, ITextInsertionEngine, ITypingDeletionEngine, ITypingEngine, ImeTypingSelection,
+    InsertedText, TextInsertionContext, TextInsertionEngine, TextInsertionResult, TypingBreak,
+    TypingContext, TypingDeletionContext, TypingDeletionEngine, TypingDeletionResult, TypingEngine,
+    TypingText,
+    IParagraphBreakEngine, ParagraphBreak, ParagraphBreakEngine, ParagraphBreakPosition,
+    ParagraphBreakResult, ParagraphExit,
+    IWhitespaceRebalanceEngine, WhitespaceEdit, WhitespaceRebalanceEngine, WhitespaceRebalanceMode,
+    WhitespaceRebalanceResult,
+    IMarkupExportEngine, MarkupExportEngine, MarkupNodeContext, MarkupRangeContext,
+    MarkupRangeResult, MarkupRangeSource,
+    IMarkupImportEngine, MarkupImportContext, MarkupImportEngine, MarkupImportResult, MarkupSource,
+    IParagraphMoveEngine, MovedParagraph, ParagraphCloneContext, ParagraphMoveContext,
+    ParagraphMoveEngine, ParagraphMoveResult, ParagraphTransferContext,
+    ApplyStyleContext, ApplyStyleEngine, CaretStyleContext, CaretStyleResult, IApplyStyleEngine,
+    StyleApplication, StyleApplicationResult,
+    ISelectionDeletionEngine, SelectionDeletionContext, SelectionDeletionEngine,
+    SelectionDeletionOptions, SelectionDeletionResult,
+    FragmentInsertionContext, FragmentInsertionEngine, FragmentPreparationContext,
+    INbspNormalizationEngine, ISmartReplaceEngine, NbspNormalizationEngine, SmartReplaceEngine,
+    ReplacementRange, StructuralCommand,
+    FragmentPreparationEngine, IFragmentInsertionEngine, IFragmentPreparationEngine,
+    ISelectionReplacementEngine, ReplacementFragment, ReplacementText, SelectionReplacementEngine,
+    ReplacementResult, ReplacementAborted,
+    ControlInsertionContext, ControlInsertionEngine, ControlKind, IControlInsertionEngine,
+    IDragEditEngine, DragEditContext, DragEditEngine, DropInsertion,
     ITextInputEngine, TextInputContext, TextInputEngine, TextInputError,
     IFormatCommandEngine, FormatCommandContext, FormatCommandEngine,
     IMoveCommandEngine, MoveCommandContext, MoveCommandEngine,
     ISelectionCommandEngine,
-    DeleteCommandContext, DeleteCommandEngine, IDeleteCommandEngine, SelectionCommandContext, SelectionCommandEngine,
+    DeleteCommandContext, DeleteCommandEngine, IDeleteCommandEngine,
+    IHistoryCommandEngine, HistoryCommandContext, HistoryCommandEngine,
+    BlockElementFormatter, BlockFormattingContext, BlockFormattingEngine, BlockFormattingResult,
+    IBlockFormattingEngine,
+    HistoryDirection, HistoryReplayContext, HistoryReplayEngine, IHistoryReplayEngine,
+    ITypingCommandEngine, TypingCommandContext, TypingCommandEngine, SelectionCommandContext, SelectionCommandEngine,
     IFragmentCommandEngine, FragmentCommandContext, FragmentCommandEngine,
     IListCommandEngine, ListCommandContext, ListCommandEngine,
     IStyleCommandEngine, StyleCommandContext, StyleCommandEngine,
@@ -101,7 +183,62 @@ pub use interaction_editing::{
     EditorCommandError, EditorCommandSource, IEditorCommandEngine,
 };
 
+impl Interaction<'_> {
+    fn TextInputInfoContext<'a>(&'a self, document: &'a InteractionDocument) -> TextInputInfoContext<'a> {
+        TextInputInfoContext {
+            document,
+            selections: self.units.editing.Selections(),
+            focused: self.units.state.borrow().focused_element.map(dom::Element::Id),
+            ime_sequence: self.units.editing.ImeSequence(),
+        }
+    }
+}
+
 impl IEditingEngine for EditingEngine {
+    fn TypingEngine(&self) -> Option<&dyn ITypingEngine> {
+        Some(self.Typing())
+    }
+
+    fn ParagraphBreakEngine(&self) -> Option<&dyn IParagraphBreakEngine> {
+        Some(self.ParagraphBreak())
+    }
+
+    fn WhitespaceRebalanceEngine(&self) -> Option<&dyn IWhitespaceRebalanceEngine> {
+        Some(self.WhitespaceRebalance())
+    }
+
+    fn MarkupExportEngine(&self) -> Option<&dyn IMarkupExportEngine> {
+        Some(self.MarkupExport())
+    }
+
+    fn MarkupImportEngine(&self) -> Option<&dyn IMarkupImportEngine> {
+        Some(self.MarkupImport())
+    }
+
+    fn ParagraphMoveEngine(&self) -> Option<&dyn IParagraphMoveEngine> {
+        Some(self.ParagraphMove())
+    }
+
+    fn ApplyStyleEngine(&self) -> Option<&dyn IApplyStyleEngine> {
+        Some(self.ApplyStyle())
+    }
+
+    fn SelectionDeletionEngine(&self) -> Option<&dyn ISelectionDeletionEngine> {
+        Some(self.SelectionDeletion())
+    }
+
+    fn SelectionReplacementEngine(&self) -> Option<&dyn ISelectionReplacementEngine> {
+        Some(self.SelectionReplacement())
+    }
+
+    fn ControlInsertionEngine(&self) -> Option<&dyn IControlInsertionEngine> {
+        Some(self.ControlInsertion())
+    }
+
+    fn DragEditEngine(&self) -> Option<&dyn IDragEditEngine> {
+        Some(self.DragEditing())
+    }
+
     fn HandleTextEvent(&self, ctx: &TextInputContext<'_>) -> Result<bool, TextInputError> {
         self.DispatchTextEvent(ctx)
     }
@@ -127,7 +264,7 @@ impl IEditingEngine for EditingEngine {
         Some(turn.0.units.editing.Selections().Composition(focused).is_some())
     }
     fn HasActiveEditContext(&self, turn: &DispatchContext<'_, '_, '_>) -> bool {
-        turn.0.units.editing.HasActiveEditContext()
+        turn.0.units.editing.GetActiveEditContext().is_some()
     }
     fn FinishComposition(&self, ctx: &FocusContext<'_>, element: u64) {
         ctx.units.editing.Selections().SetComposition(element, None);
@@ -147,11 +284,11 @@ impl IEditingEngine for EditingEngine {
             .DragCaretNodeWillBeRemoved(&ctx.targets.DocumentOwner(), ctx.document, node);
     }
     fn WillChangeInputMethodFocus(&self, turn: &DispatchContext<'_, '_, '_>) {
-        self.WillChangeFocus(&InputMethodContext::new(turn.0.Editing(), &|_| {
+        self.WillChangeFocus(&turn.0.units.editing, turn.0.Editing(), &|_| {
             if let Some(geometry) = turn.0.turn.editing_geometry {
                 geometry.AssertPrepared();
             }
-        }));
+        });
     }
     fn Command(
         &self,
@@ -220,15 +357,21 @@ impl IEditingEngine for EditingEngine {
             },
         )
     }
+    fn TextInputTarget(&self, document: &InteractionDocument, hit: u64) -> Option<TextInputTarget> {
+        self.TextInputInfo().Target(document, hit)
+    }
     fn TextInputState(
         &self,
         frame: &Interaction<'_>,
         document: &InteractionDocument,
     ) -> Option<TextInputState> {
-        frame.ReadTextInputState(document)
+        self.TextInputInfo().State(&frame.TextInputInfoContext(document))
     }
     fn HasTextInputState(&self, frame: &Interaction<'_>, document: &InteractionDocument) -> bool {
-        frame.HasTextInputState(document)
+        self.TextInputInfo().HasState(&frame.TextInputInfoContext(document))
+    }
+    fn NextCaretBlinkDeadline(&self, frame: &Interaction<'_>) -> Option<std::time::Instant> {
+        self.NextCaretBlinkDeadline(&frame.units.editing)
     }
     fn NeedsAppearanceUpdate(&self, frame: &Interaction<'_>) -> bool {
         self.NeedsCaretUpdate(&frame.units.editing, frame)
@@ -238,7 +381,7 @@ impl IEditingEngine for EditingEngine {
     }
 }
 
-/// Live frame resolved from a retained hit. The query borrows it only for the
+/// Live frame for a hit or selection bounds. The query borrows it only for the
 /// synchronous read, including when the DOM already has a view open.
 pub struct SelectionGeometry<'a>(pub(crate) &'a crate::frame::FrameUnits);
 impl SelectionGeometry<'_> {
@@ -293,6 +436,11 @@ impl ControlSelectionContext<'_> {
 }
 
 impl crate::frame::FrameUnits {
+    pub(crate) fn QuerySelectionBounds(&self) -> Option<gfx::Rect> {
+        self.components.selection.as_ref()?
+            .AbsoluteSelectionBounds(&SelectionGeometry(self))
+    }
+
     pub(crate) fn SetControlRange(
         &self,
         document: &InteractionDocument,
@@ -337,6 +485,14 @@ impl DispatchContext<'_, '_, '_> {
 
 // Kept: selection handles and selection reads can be used without IME input.
 pub trait ISelectionEngine: 'static {
+    /// The selection can change outside an input turn, including script writes.
+    fn NotifySelectionController(
+        &self,
+        _state: &SelectionControllerState,
+        _value: &FrameSelectionValue,
+    ) {
+    }
+
     /// FrameSelection::IsRange for mouse focus and label click forwarding.
     fn IsRange(&self, _turn: &DispatchContext<'_, '_, '_>) -> bool {
         false
@@ -350,7 +506,7 @@ pub trait ISelectionEngine: 'static {
     fn BindPointerSelection<'call, 'scope>(
         &'call self,
         _ctx: PointerSelectionContext<'call, 'scope>,
-    ) -> Option<&'call dyn IPointerSelection<'scope>> {
+    ) -> Option<PointerSelectionBinding<'call, 'scope>> {
         None
     }
     fn CapsLockStateMayHaveChanged(
@@ -396,7 +552,7 @@ pub trait ISelectionEngine: 'static {
     ) {
         read(None)
     }
-    fn AbsoluteSelectionBounds(&self, _frame: &Interaction<'_>) -> Option<gfx::Rect> {
+    fn AbsoluteSelectionBounds(&self, _geometry: &SelectionGeometry<'_>) -> Option<gfx::Rect> {
         None
     }
 
@@ -406,6 +562,16 @@ pub trait ISelectionEngine: 'static {
         _point: &foundation::PhysicalOffset,
     ) -> bool {
         false
+    }
+    /// Native input already has the frame and the text settings for this
+    /// turn. A custom selection owner may answer from its resident state.
+    fn ContainsPointForInput(
+        &self,
+        geometry: &SelectionGeometry<'_>,
+        _selection: SelectionContainment<'_>,
+        point: &foundation::PhysicalOffset,
+    ) -> SelectionContainmentResult {
+        Ok(self.ContainsPoint(geometry, point))
     }
     fn VisibleSelectionInDomTreeIsNone(&self, _ctx: &SelectionGeometry<'_>) -> bool {
         true
@@ -494,12 +660,20 @@ impl ObservedDocument<'_> {
 }
 
 impl ISelectionEngine for SelectionEngine {
+    fn NotifySelectionController(
+        &self,
+        state: &SelectionControllerState,
+        value: &FrameSelectionValue,
+    ) {
+        self.Pointer().NotifySelectionChanged(state, value);
+    }
+
     fn Attach(&self, ctx: AttachedFrame<'_>) {
         ctx.frame.units.editing.DidBindSelectionDocument();
     }
 
     fn IsRange(&self, turn: &DispatchContext<'_, '_, '_>) -> bool {
-        interaction_editing::DomSelection::IsRange(turn.Document(), turn.0.units.editing.Selections())
+        self.HasRange(turn.Document(), turn.0.units.editing.Selections())
     }
     fn CanStartSelection(&self, turn: &DispatchContext<'_, '_, '_>, node: u64) -> bool {
         let dispatcher = turn.0;
@@ -511,25 +685,22 @@ impl ISelectionEngine for SelectionEngine {
         // (html_label_element.cc:222-240) inside the click an input turn
         // dispatches, which lends no prepared editing geometry: read the
         // frame's live selection geometry, as the EventHandler's mouse
-        // selection does (FrameSelectionPositions).
+        // selection does.
         let Some(target) = dispatcher.targets.ResolveTarget(node) else {
             return false;
         };
         let (Some(selection), Some(focus)) = (&dispatcher.frame_selection, &dispatcher.focus_services) else {
             return false;
         };
-        let settings = selection.InteractionTextSettings();
-        let positions =
-            interaction_editing::core::editing::frame_selection_positions::FrameSelectionPositions::new(
-                dispatcher,
-                focus.clone(),
-                dispatcher.units.event_handling.source_input.SelectionController().clone(),
-                settings,
-            );
-        positions.CanStartSelection(&target)
+        interaction_editing::CanStartSelectionForTarget(
+            dispatcher,
+            focus,
+            selection.InteractionTextSettings().as_ref(),
+            &target,
+        )
     }
     fn DidResetControlValue(&self, turn: &DispatchContext<'_, '_, '_>, node: u64) {
-        interaction_editing::TextControlElement::DidResetControlValue(
+        self.Controls().DidResetControlValue(
             turn.Document(),
             node,
             turn.0.units.editing.Selections(),
@@ -538,9 +709,12 @@ impl ISelectionEngine for SelectionEngine {
     fn BindPointerSelection<'call, 'scope>(
         &'call self,
         ctx: PointerSelectionContext<'call, 'scope>,
-    ) -> Option<&'call dyn IPointerSelection<'scope>> {
+    ) -> Option<PointerSelectionBinding<'call, 'scope>> {
         ctx.0.dispatcher.frame_selection.as_ref()?;
-        Some(ctx.0)
+        Some(PointerSelectionBinding {
+            client: ctx.0,
+            engine: self.Pointer(),
+        })
     }
     fn CapsLockStateMayHaveChanged(
         &self,
@@ -595,8 +769,9 @@ impl ISelectionEngine for SelectionEngine {
             read,
         )
     }
-    fn AbsoluteSelectionBounds(&self, frame: &Interaction<'_>) -> Option<gfx::Rect> {
-        Some(frame.FrameSelectionOwner()?.AbsoluteSelectionBounds())
+    fn AbsoluteSelectionBounds(&self, geometry: &SelectionGeometry<'_>) -> Option<gfx::Rect> {
+        let frame = interaction_editing::ISelectionGeometry::FrameSelection(geometry)?;
+        self.Geometry().AbsoluteSelectionBounds(&frame)
     }
 
     fn ContainsPoint(
@@ -606,12 +781,20 @@ impl ISelectionEngine for SelectionEngine {
     ) -> bool {
         self.QuerySelectionContains(ctx, point)
     }
+    fn ContainsPointForInput(
+        &self,
+        _geometry: &SelectionGeometry<'_>,
+        selection: SelectionContainment<'_>,
+        point: &foundation::PhysicalOffset,
+    ) -> SelectionContainmentResult {
+        self.Geometry().ContainsPoint(selection, point)
+    }
     fn VisibleSelectionInDomTreeIsNone(&self, ctx: &SelectionGeometry<'_>) -> bool {
         self.QueryVisibleSelectionInDomTreeIsNone(ctx)
     }
     fn DidSplitTextNode(&self, ctx: &ObservedDocument<'_>, old: usize) {
         if let Some(selection) = ctx.FrameSelection() {
-            selection.DidSplitTextNode(ctx.document, old);
+            self.ApplyMutation(&selection, ctx.document, SelectionMutation::SplitText { old });
         }
     }
     fn DidMergeTextNodes(
@@ -623,7 +806,16 @@ impl ISelectionEngine for SelectionEngine {
         old_length: usize,
     ) {
         if let Some(selection) = ctx.FrameSelection() {
-            selection.DidMergeTextNodes(ctx.document, merged, removed, removed_index, old_length);
+            self.ApplyMutation(
+                &selection,
+                ctx.document,
+                SelectionMutation::MergeText {
+                    merged,
+                    removed,
+                    removed_index,
+                    old_length,
+                },
+            );
         }
     }
     fn DidUpdateCharacterData(
@@ -635,19 +827,27 @@ impl ISelectionEngine for SelectionEngine {
         new_length: usize,
     ) {
         if let Some(selection) = ctx.FrameSelection() {
-            selection.DidUpdateCharacterData(ctx.document, node, offset, old_length, new_length);
+            self.ApplyMutation(
+                &selection,
+                ctx.document,
+                SelectionMutation::CharacterData {
+                    node,
+                    offset,
+                    old_length,
+                    new_length,
+                },
+            );
         }
     }
     fn NodeWillBeRemoved(&self, ctx: &ObservedDocument<'_>, node: usize) {
         if let Some(selection) = ctx.FrameSelection() {
-            selection.NodeWillBeRemoved(ctx.document, node);
+            self.ApplyMutation(&selection, ctx.document, SelectionMutation::RemoveNode { node });
         }
     }
 
     fn SetRange(&self, frame: &Interaction<'_>, range: Option<dom::DOMStaticRange>) -> bool {
-        frame.FrameSelectionOwner().is_some_and(|selection| {
-            interaction_editing::DomSelection(&selection).UpdateFrameSelection(range)
-        })
+        frame.FrameSelectionOwner()
+            .is_some_and(|selection| self.DOM().SetRange(&selection, range))
     }
     fn SetControlRange(
         &self,
@@ -658,27 +858,24 @@ impl ISelectionEngine for SelectionEngine {
         let focused_selection = selection.as_deref().filter(|selection| {
             ctx.IsFocused() && Rc::ptr_eq(selection.DocumentOwner(), ctx.document)
         });
-        interaction_editing::TextControlElement {
-            document: ctx.document,
-            id: ctx.node,
-            selections: ctx.units.editing.Selections(),
-            focused_selection,
-            client: ctx.units,
-        }
-        .SetSelectionRange(range, ctx.source)
+        self.Controls().SetSelectionRange(
+            &TextControlSelectionContext {
+                document: ctx.document,
+                id: ctx.node,
+                selections: ctx.units.editing.Selections(),
+                focused_selection,
+                client: ctx.units,
+            },
+            range,
+            ctx.source,
+        )
     }
 
     fn MoveHandle(&self, frame: &Interaction<'_>, edit: SelectionEdit) {
         let Some(selection) = frame.FrameSelectionOwner() else {
             return;
         };
-        match edit {
-            SelectionEdit::SelectBetween { base, extent } => {
-                selection.MoveRangeSelection(base, extent)
-            }
-            SelectionEdit::MoveExtent(point) => selection.MoveRangeSelectionExtent(point),
-            SelectionEdit::MoveCaret(point) => selection.MoveCaretSelection(point),
-        }
+        self.ApplyHandleEdit(&selection, edit);
     }
     fn AnimateAutoscroll(
         &self,
@@ -695,23 +892,27 @@ impl ISelectionEngine for SelectionEngine {
         frame: &Interaction<'_>,
         document: &InteractionDocument,
     ) -> Option<DOMSelectionSnapshot> {
-        interaction_editing::DomSelection(frame.FrameSelectionOwner().as_deref()?)
-            .Snapshot(document)
+        self.ReadDOMSelection(
+            frame.FrameSelectionOwner().as_deref()?,
+            document,
+            DOMSelectionQuery::Endpoints,
+        )
     }
     fn RangeSnapshot(
         &self,
         frame: &Interaction<'_>,
         document: &InteractionDocument,
     ) -> Option<DOMSelectionSnapshot> {
-        interaction_editing::DomSelection(frame.FrameSelectionOwner().as_deref()?)
-            .RangeSnapshot(document)
+        self.ReadDOMSelection(
+            frame.FrameSelectionOwner().as_deref()?,
+            document,
+            DOMSelectionQuery::PrimaryRange,
+        )
     }
     fn Text(&self, frame: &Interaction<'_>) -> Vec<u16> {
         frame
             .FrameSelectionOwner()
-            .map_or_else(Vec::new, |selection| {
-                interaction_editing::DomSelection(&selection).Text()
-            })
+            .map_or_else(Vec::new, |selection| self.DOM().Text(&selection))
     }
     fn ControlSnapshot(
         &self,
@@ -719,6 +920,6 @@ impl ISelectionEngine for SelectionEngine {
         document: &InteractionDocument,
         id: u64,
     ) -> Option<TextControlSelectionSnapshot> {
-        interaction_editing::TextControlElement::Snapshot(document, id)
+        self.Controls().Snapshot(document, id)
     }
 }

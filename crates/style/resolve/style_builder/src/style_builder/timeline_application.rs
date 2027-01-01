@@ -27,6 +27,84 @@ fn Name(
     }
 }
 
+fn Axis(
+    id: CSSPropertyID,
+    x: &Value,
+) -> std::result::Result<TimelineAxis, LonghandApplicationError> {
+    Ok(match Identifier(id, x).ok() {
+        Some(CSSValueID::kBlock) => TimelineAxis::kBlock,
+        Some(CSSValueID::kInline) => TimelineAxis::kInline,
+        Some(CSSValueID::kX) => TimelineAxis::kX,
+        Some(CSSValueID::kY) => TimelineAxis::kY,
+        _ => return Err(LonghandApplicationError::InvalidValue(id)),
+    })
+}
+
+// cpp: style_builder_converter.cc:3954-3963.
+fn Inset(
+    id: CSSPropertyID,
+    b: &ComputedStyleBuilder,
+    x: &Value,
+    root: f32,
+    media: &MediaValuesCachedData,
+) -> std::result::Result<TimelineInset, LonghandApplicationError> {
+    let CSSValuePayload::kValuePairClass(pair) = x.Payload() else {
+        return Err(LonghandApplicationError::InvalidValue(id));
+    };
+    let side = |v: &Value| {
+        if Identifier(id, v).ok() == Some(CSSValueID::kAuto) {
+            Ok(Length::Auto().clone())
+        } else {
+            svg_application::ConvertLength(id, b, v, root, media)
+        }
+    };
+    Ok(TimelineInset::new(
+        &side(&pair.first)?,
+        &side(&pair.second)?,
+    ))
+}
+
+// cpp: css_to_style_map.cc:350-386, 796-799 and style_timeline.h:24-68.
+// animation-timeline and timeline-trigger-source share the same conversion.
+pub(super) fn MapAnimationTimeline(
+    id: CSSPropertyID,
+    b: &ComputedStyleBuilder,
+    value: &Value,
+    root: f32,
+    media: &MediaValuesCachedData,
+) -> std::result::Result<layout_style::style::css_timing_data::StyleTimeline, LonghandApplicationError> {
+    use layout_style::style::{computed_style_constants::TimelineScroller, css_timing_data::StyleTimeline};
+    use style_parser::css_value::ValueRef;
+    let axis = |v: &Option<ValueRef>| {
+        v.as_ref().map_or(Ok(TimelineAxis::kBlock), |v| Axis(id, v))
+    };
+    Ok(match value.Payload() {
+        CSSValuePayload::kIdentifierClass(k) if matches!(k.0, CSSValueID::kNone | CSSValueID::kAuto) => {
+            StyleTimeline::Keyword(k.0)
+        }
+        CSSValuePayload::kCustomIdentClass(name) if name.property == CSSPropertyID::kInvalid => {
+            StyleTimeline::Name(name.name.clone())
+        }
+        CSSValuePayload::kScrollClass(scroll) => StyleTimeline::Scroll {
+            axis: axis(&scroll.axis)?,
+            scroller: match scroll.scroller.as_ref().map(|v| Identifier(id, v)).transpose()? {
+                None | Some(CSSValueID::kNearest) => TimelineScroller::kNearest,
+                Some(CSSValueID::kRoot) => TimelineScroller::kRoot,
+                Some(CSSValueID::kSelf) => TimelineScroller::kSelf,
+                _ => return Err(LonghandApplicationError::InvalidValue(id)),
+            },
+        },
+        CSSValuePayload::kViewClass(view) => StyleTimeline::View {
+            axis: axis(&view.axis)?,
+            inset: match &view.inset {
+                Some(inset) => Inset(id, b, inset, root, media)?,
+                None => TimelineInset::default(),
+            },
+        },
+        _ => return Err(LonghandApplicationError::InvalidValue(id)),
+    })
+}
+
 pub(super) fn Apply(
     id: CSSPropertyID,
     b: &mut ComputedStyleBuilder,
@@ -115,15 +193,7 @@ pub(super) fn Apply(
             }
         }
         kScrollTimelineAxis | kViewTimelineAxis => {
-            let axes = MapList(id, v, |x| {
-                Ok(match Identifier(id, x).ok() {
-                    Some(CSSValueID::kBlock) => TimelineAxis::kBlock,
-                    Some(CSSValueID::kInline) => TimelineAxis::kInline,
-                    Some(CSSValueID::kX) => TimelineAxis::kX,
-                    Some(CSSValueID::kY) => TimelineAxis::kY,
-                    _ => return Err(LonghandApplicationError::InvalidValue(id)),
-                })
-            })?;
+            let axes = MapList(id, v, |x| Axis(id, x))?;
             if id == kScrollTimelineAxis {
                 b.SetScrollTimelineAxis(&axes);
             } else {
@@ -131,22 +201,7 @@ pub(super) fn Apply(
             }
         }
         kViewTimelineInset => {
-            let insets = MapList(id, v, |x| {
-                let CSSValuePayload::kValuePairClass(pair) = x.Payload() else {
-                    return Err(LonghandApplicationError::InvalidValue(id));
-                };
-                let side = |v: &Value| {
-                    if Identifier(id, v).ok() == Some(CSSValueID::kAuto) {
-                        Ok(Length::Auto().clone())
-                    } else {
-                        svg_application::ConvertLength(id, b, v, root, media)
-                    }
-                };
-                Ok(TimelineInset::new(
-                    &side(&pair.first)?,
-                    &side(&pair.second)?,
-                ))
-            })?;
+            let insets = MapList(id, v, |x| Inset(id, b, x, root, media))?;
             b.SetViewTimelineInset(&insets);
         }
         _ => return Err(LonghandApplicationError::Unsupported(id)),

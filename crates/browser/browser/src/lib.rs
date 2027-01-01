@@ -52,16 +52,78 @@ pub use interaction::embedder::components::{
     IFragmentHitTestEngine, FragmentHitTestEngine, FragmentHitTest, FragmentEntry,
     ITouchAdjustmentEngine, TouchAdjustmentEngine, TouchAdjustmentQuery,
     IScrollingEngine, ScrollingEngine, IFocusEngine, FocusEngine, IInputFocus, FocusContext, FocusParams,
-    ISelectionFocus, SelectionFocusContext, IPointerSelection, PointerSelectionContext,
+    ISelectionFocus, SelectionFocusContext, IPointerSelection, PointerSelectionBinding, PointerSelectionContext,
     ControlSelectionContext, ControlSelectionSource,
+    DOMSelectionEngine, DOMSelectionQuery, IDOMSelectionEngine, ITextControlSelectionEngine,
+    TextControlSelectionContext, TextControlSelectionEngine,
+    FrameSelectionValue, ISelectionFocusEngine, SelectionFocusEffects, SelectionFocusEngine,
+    SelectionFocusFrame, SelectionFocusKind, SelectionFocusTarget,
+    ISelectionHandleEngine, SelectionEdit, SelectionHandleEngine, SelectionHandleUpdate,
+    ILineNavigationEngine, LineNavigationEngine, PositionWithAffinity,
+    IWordNavigationEngine, WordNavigation, WordNavigationEngine,
+    ISentenceNavigationEngine, SentenceNavigation, SentenceNavigationEngine,
+    EditingPositionContext, ISelectionModifierEngine, SelectionModifierEngine,
+    SelectionMove, SelectionMovement, SelectionModifyAlteration, SelectionModifyDirection,
+    SelectionModifyVerticalDirection, TextGranularity,
+    ISelectionMutationEngine, SelectionEndpoints, SelectionMutation, SelectionMutationEngine,
+    FrameMouseSelection, IPointerSelectionEngine, MouseEventWithSelectionHit, PointerHitResult,
+    PointerSelectionEngine, SelectionContextMenuEvent, SelectionControllerState, WebInputEventResult,
+    FrameFlatSelection, IPointerSelectionCommitEngine, PointerSelectionCommit,
+    PointerSelectionCommitEngine, SetSelectionOptions,
+    EventTargetRef, FrameSelectionPosition, IPointerSelectionRangeEngine,
+    PointerSelectionExpansion, PointerSelectionExtension, PointerSelectionRangeEngine,
+    ISelectionGeometryEngine, PageFrameSelection, SelectionContainment, SelectionContainmentResult,
+    SelectionGeometryEngine, SelectionPositionContext,
     ISelectionEngine, SelectionEngine, SelectionGeometry, SelectionHit, LayoutSelectionVisitor,
     IEditingEngine, EditingEngine, KeyboardEditContext, SelectionChange, SelectionChangeContext,
+    CharacterInputContext, CharacterInputEngine, ICharacterInputEngine,
+    EditorKeyboardContext, EditorKeyboardEngine, IEditorKeyboardEngine,
+    IKeyBindingEngine, KeyBindingEngine,
+    ITextEntryEngine, TextEntryContext, TextEntryEngine,
+    ITextNewlineEngine, TextNewlineContext, TextNewlineEngine,
+    ITextPasteEngine, TextPasteContext, TextPasteData, TextPasteEngine,
+    CompositionMarkerContext, CompositionMarkerEffect, CompositionMarkerEngine,
+    CompositionMarkerUpdate, ICompositionMarkerEngine,
+    ITextInputInfoEngine, TextInputInfoContext, TextInputInfoEngine,
+    CaretAppearance, CaretContext, CaretEngine, DragCaretEngine, FrameCaretChange,
+    FrameCaretEngine, FrameCaretInput, ICaretEngine, ICaretFrame, IDragCaretEngine,
+    IFrameCaretEngine, ISelectionPaintEngine, SelectionPaintChange, SelectionPaintEngine,
     IInputMethodEngine, ImeInputResult, InputMethodContext, InputMethodEngine, InputMethodEvent,
+    DeleteDirection, ITextInsertionEngine, ITypingDeletionEngine, ITypingEngine, ImeTypingSelection,
+    InsertedText, TextInsertionContext, TextInsertionEngine, TextInsertionResult, TypingBreak,
+    TypingContext, TypingDeletionContext, TypingDeletionEngine, TypingDeletionResult, TypingEngine,
+    TypingText,
+    IParagraphBreakEngine, ParagraphBreak, ParagraphBreakEngine, ParagraphBreakPosition,
+    ParagraphBreakResult, ParagraphExit,
+    IWhitespaceRebalanceEngine, WhitespaceEdit, WhitespaceRebalanceEngine, WhitespaceRebalanceMode,
+    WhitespaceRebalanceResult,
+    IMarkupExportEngine, MarkupExportEngine, MarkupNodeContext, MarkupRangeContext,
+    MarkupRangeResult, MarkupRangeSource,
+    IMarkupImportEngine, MarkupImportContext, MarkupImportEngine, MarkupImportResult, MarkupSource,
+    IParagraphMoveEngine, MovedParagraph, ParagraphCloneContext, ParagraphMoveContext,
+    ParagraphMoveEngine, ParagraphMoveResult, ParagraphTransferContext,
+    ApplyStyleContext, ApplyStyleEngine, CaretStyleContext, CaretStyleResult, IApplyStyleEngine,
+    StyleApplication, StyleApplicationResult,
+    ISelectionDeletionEngine, SelectionDeletionContext, SelectionDeletionEngine,
+    SelectionDeletionOptions, SelectionDeletionResult,
+    FragmentInsertionContext, FragmentInsertionEngine, FragmentPreparationContext,
+    INbspNormalizationEngine, ISmartReplaceEngine, NbspNormalizationEngine, SmartReplaceEngine,
+    ReplacementRange, StructuralCommand,
+    FragmentPreparationEngine, IFragmentInsertionEngine, IFragmentPreparationEngine,
+    ISelectionReplacementEngine, ReplacementFragment, ReplacementText, SelectionReplacementEngine,
+    ReplacementResult, ReplacementAborted,
+    ControlInsertionContext, ControlInsertionEngine, ControlKind, IControlInsertionEngine,
+    IDragEditEngine, DragEditContext, DragEditEngine, DropInsertion,
     ITextInputEngine, TextInputContext, TextInputEngine, TextInputError,
     IFormatCommandEngine, FormatCommandContext, FormatCommandEngine,
     IMoveCommandEngine, MoveCommandContext, MoveCommandEngine,
     ISelectionCommandEngine,
-    DeleteCommandContext, DeleteCommandEngine, IDeleteCommandEngine, SelectionCommandContext, SelectionCommandEngine,
+    DeleteCommandContext, DeleteCommandEngine, IDeleteCommandEngine,
+    IHistoryCommandEngine, HistoryCommandContext, HistoryCommandEngine,
+    BlockElementFormatter, BlockFormattingContext, BlockFormattingEngine, BlockFormattingResult,
+    IBlockFormattingEngine,
+    HistoryDirection, HistoryReplayContext, HistoryReplayEngine, IHistoryReplayEngine,
+    ITypingCommandEngine, TypingCommandContext, TypingCommandEngine, SelectionCommandContext, SelectionCommandEngine,
     IFragmentCommandEngine, FragmentCommandContext, FragmentCommandEngine,
     IListCommandEngine, ListCommandContext, ListCommandEngine,
     IStyleCommandEngine, StyleCommandContext, StyleCommandEngine,
@@ -241,7 +303,7 @@ pub use icu::intl::{self, IntlProvider};
 pub use javascript::{HostTimeZone, JavaScriptRuntime, QuickJsProvider, RuntimeOptions, ScriptRuntimeProvider, Wasm};
 pub use javascript::wasm_engine::{self, WasmEngine, WasmProvider, WasmiProvider};
 pub mod web_features;
-pub use web_features::{WebFeature, WebFeatures, WorkerThreadFactory};
+pub use web_features::{WebFeature, WebFeatures, WorkerThreadFactory, WorkerTransportFactory};
 pub use webapi::{media, native, webcrypto, WebApiFeatures, WebApiFeature, WebApiRegistry};
 pub use media::{DefaultMediaProvider, MediaProvider};
 pub use image_decoders::{DefaultImageProvider, ImageProvider, ImageEncoder, image_decoder, image_encoder};
@@ -260,14 +322,14 @@ pub mod mouse_wheel_phase_handler;
 mod display_engines;
 mod presenter;
 pub use presenter::{FrameSignal, PageCompositor};
-pub use main_compositor::LayerTreeViewDelegate;
+pub use main_compositor::{default_raster, LayerTreeViewDelegate, RasterFactory};
 pub use display_engines::{DisplayEngines, DisplayRenderer, SynchronousEngines};
 pub mod page;
 pub use page::{
-    default_page_compositor, default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, CompositorHost,
+    default_page_compositor, default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, ILayerTreeView,
     FrameTarget, WebFrameWidget,
     InteractionModule, Page, PageConfig, PageLayout, PageLoader, ICompositorEngine,
-    PagePaint, PagePreferences, PageRendering, PageStyle, ScriptConfig,
+    CompositorFactories, PageAssembly, PageFactories, PagePaint, PagePreferences, PageRendering, PageStyle, ScriptConfig,
     SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,
 };
 #[cfg(test)]

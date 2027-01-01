@@ -173,6 +173,7 @@ fn page_engine_modules_follow_the_assembly_tree() {
     assert!(parse_manifest(&app).deps.contains(&profile));
     assert!(!assembly.deps.contains(&profile));
     assert!(!parse_manifest(&window).deps.contains(&profile));
+    assert!(!parse_manifest(&profile).deps.contains(&browser));
     assert!(!parse_manifest(&profile).deps.contains(&app));
     assert!(!parse_manifest(&profile).deps.contains(&window));
     assert!(!assembly.deps.contains(&contents));

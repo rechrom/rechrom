@@ -203,7 +203,7 @@ impl LocalFrame {
             self.domain.clone(),
             self.state.Identity(),
             page.InteractionEventClock(),
-            page.widget.RasterEngine().ok().map(|raster| raster.ImageDrag()),
+            page.widget.DragReplay().ok().map(|drag| drag.ImageDrag()),
             &page.media,
             // The frame's DocumentResourceHost::InvalidateLifecycle.
             Rc::new(move |invalidation: LifecycleInvalidation| {

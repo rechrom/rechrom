@@ -1,9 +1,0 @@
-[package]
-name = "input_method"
-version = "0.0.1"
-edition = "2021"
-publish = false
-
-[dependencies]
-interaction_editing_core = { path = "../interaction_editing_core" }
-interaction_input = { path = "../../interaction_input" }

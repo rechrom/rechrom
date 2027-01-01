@@ -1,0 +1,13 @@
+[package]
+name = "pointer_selection"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_editing_core = { path = "../../../interaction_editing_core" }
+interaction_event_dispatch = { path = "../../../../interaction_event_dispatch" }
+interaction_input = { path = "../../../../interaction_input" }
+pointer_selection_range = { path = "../pointer_selection_range" }
+pointer_selection_commit = { path = "../pointer_selection_commit" }
+pointer_selection_frame = { path = "../pointer_selection_frame" }

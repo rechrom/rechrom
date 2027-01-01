@@ -4,10 +4,6 @@ use crate::core::editing::commands::structural_editing_context::StructuralComman
 #[allow(unused_imports)]
 use crate::core::editing::position::{PositionDOM as _, PositionTree as _};
 use super::{
-    commands::{
-        replace_selection_command::AtEdge,
-        structural_editing_context::StructuralPositionQuery as Q,
-    },
     position::{Position, PositionTree},
 };
 
@@ -15,10 +11,10 @@ pub fn ComputePlaceholderToCollapseAt(
     c: &StructuralCommand,
     p: &Position<u64>,
 ) -> Position<u64> {
-    let downstream = c.QueryPosition(p, Q::Forward);
+    let downstream = c.MostForwardCaretPosition(p);
     if c.RawLineBreakExists(&downstream)
-        && AtEdge(c, p, Q::BlockEnd)
-        && AtEdge(c, p, Q::ParagraphStart)
+        && c.IsEndOfBlock(p)
+        && c.IsStartOfParagraph(p)
     {
         downstream
     } else {
@@ -28,17 +24,17 @@ pub fn ComputePlaceholderToCollapseAt(
 
 
 // Source editing_utilities.h:167,176; editing_utilities.cc:1132-1135,1534-1541.
-pub(crate) fn IsMailQuote(ctx: &StructuralCommand, node: u64) -> bool {
+pub fn IsMailQuote(ctx: &StructuralCommand, node: u64) -> bool {
     ctx.Tag(node, "blockquote") && ctx.AttributeEquals(node, "type", "cite")
 }
-pub(crate) fn IsList(ctx: &StructuralCommand, node: u64) -> bool {
+pub fn IsList(ctx: &StructuralCommand, node: u64) -> bool {
     ctx.Tag(node, "ul") || ctx.Tag(node, "ol")
 }
 
 /// editing_utilities.h:310-311; editing_utilities.cc:1493-1532.
 /// Text siblings use the same source position
 /// fixup before their original native node is removed.
-pub(super) fn ComputePositionForNodeRemoval<C: PositionTree<Node = u64>>(
+pub fn ComputePositionForNodeRemoval<C: PositionTree<Node = u64>>(
     c: &C,
     p: &Position<u64>,
     node: u64,
@@ -71,8 +67,10 @@ pub fn StringWithRebalancedWhitespace(
     text: &[u16],
     start_of_paragraph: bool,
     nbsp_before_end: bool,
-) -> Vec<u16> {
-    let mut output = Vec::with_capacity(text.len());
+) -> std::borrow::Cow<'_, [u16]> {
+    // Borrow unchanged runs in both serialization and live editing. A
+    // replacement is always the same UTF-16 length as the source.
+    let mut output = std::borrow::Cow::Borrowed(text);
     let mut previous = 0;
     for (index, &unit) in text.iter().enumerate() {
         let next = if !IsWhitespace(unit) {
@@ -89,7 +87,9 @@ pub fn StringWithRebalancedWhitespace(
         } else {
             0x20
         };
-        output.push(next);
+        if next != unit {
+            output.to_mut()[index] = next;
+        }
         previous = next;
     }
     output
@@ -197,4 +197,30 @@ pub fn IsNodeFullyContainedInDOMSelection(
         && document
             .CompareBoundaryPoints(after, end)
             .is_ok_and(|order| order != Ordering::Greater)
+}
+
+#[cfg(test)]
+mod whitespace_tests {
+    use super::StringWithRebalancedWhitespace;
+    use std::borrow::Cow;
+
+    #[test]
+    fn unchanged_runs_retain_the_source_buffer() {
+        for text in ["中 🙂", " ", "\u{a0} ", "a\u{a0} b"] {
+            let units: Vec<_> = text.encode_utf16().collect();
+            let result = StringWithRebalancedWhitespace(&units, false, false);
+            assert!(matches!(result, Cow::Borrowed(_)));
+            assert_eq!(result.as_ptr(), units.as_ptr());
+        }
+    }
+
+    #[test]
+    fn rebalancing_preserves_utf16_offsets_and_the_source() {
+        let units: Vec<_> = " 中  🙂 ".encode_utf16().collect();
+        let result = StringWithRebalancedWhitespace(&units, true, true);
+        assert!(matches!(result, Cow::Owned(_)));
+        assert_eq!(result.len(), units.len());
+        assert_eq!(String::from_utf16(&result).unwrap(), "\u{a0}中\u{a0} 🙂\u{a0}");
+        assert_eq!(String::from_utf16(&units).unwrap(), " 中  🙂 ");
+    }
 }

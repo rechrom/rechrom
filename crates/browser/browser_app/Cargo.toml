@@ -25,5 +25,4 @@ executor = { path = "../../base/executor" }
 devtools_client = { path = "../../../devtools/client", optional = true }
 foundation = { path = "../../base/foundation" }
 browser_profile = { path = "../browser_profile" }
-javascript = { path = "../../script/javascript" }
 gfx = { path = "../../base/gfx" }

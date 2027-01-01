@@ -164,7 +164,7 @@ impl local_frame::LocalFrame {
             .ok_or_else(|| {
                 io::Error::other("drag image requires the Page compositor's Paint services")
             })?,
-            page.widget.RasterEngine()?.clone(),
+            page.widget.DragReplay()?,
         );
         let snapshots = doc.SnapshotCanvasCustomData(|visitor| record.VisitCustomData(visitor));
         // Page's VisualViewport scale is currently 1; device scale is already
@@ -414,7 +414,7 @@ impl local_frame::LocalFrame {
                 nearest,
             }
         };
-        let bitmap = page.widget.RasterEngine()?.ImageDrag().Draw(source, scale, 0.75)?;
+        let bitmap = page.widget.DragReplay()?.ImageDrag().Draw(source, scale, 0.75)?;
         Ok(bitmap.map(Packet))
     }
 
@@ -450,7 +450,7 @@ impl local_frame::LocalFrame {
                     .map_err(|error| io::Error::other(format!("drag label font: {error:?}")))?,
             }
         };
-        page.widget.RasterEngine()?
+        page.widget.DragReplay()?
             .RasterizeLinkDragImage(image.size, scale, &image.text)
             .map(|image| image.map(Packet))
     }

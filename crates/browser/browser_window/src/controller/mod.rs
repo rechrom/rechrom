@@ -623,7 +623,7 @@ impl Connection {
         options: WindowOptions,
         target: Surface,
     ) -> io::Result<Self> {
-        let WindowOptions { address, preferences, pages, display: engines, max_saved_frames, scheduler } = options;
+        let WindowOptions { address, preferences, pages, raster, display: engines, max_saved_frames, scheduler } = options;
         let Surface {
             services,
             layout,
@@ -634,7 +634,7 @@ impl Connection {
             display,
         } = target;
         let config = assembly::DisplayConfig::new(
-            &target, pages.compositor.raster, engines, max_saved_frames,
+            &target, raster, engines, max_saved_frames,
         );
         if !viewport.valid() {
             return Err(io::Error::other("invalid window viewport"));

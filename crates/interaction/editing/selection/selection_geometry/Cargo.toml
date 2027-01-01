@@ -1,0 +1,13 @@
+[package]
+name = "selection_geometry"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom = { path = "../../../../dom/dom" }
+foundation = { path = "../../../../base/foundation" }
+gfx = { path = "../../../../base/gfx" }
+interaction_editing_core = { path = "../../interaction_editing_core" }
+interaction_hit_testing = { path = "../../../hit_testing/interaction_hit_testing" }
+layout = { path = "../../../../layout/layout" }

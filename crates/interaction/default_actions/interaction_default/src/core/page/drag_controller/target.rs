@@ -82,19 +82,14 @@ pub trait DragTargetContext {
         target: &EventTargetRef,
         data: &DragData,
     ) -> Result<bool, &'static str>;
-    /// The drop frame's editing owners (inner_frame->GetEditor(),
-    /// GetInputMethodController() and its event dispatch), which run the
-    /// drop's DeleteSelectionCommand / ReplaceSelectionCommand.
-    fn EditingDispatch(&self) -> Option<&dyn EditingEventDispatch>;
+    /// Borrow the installed drag editor and selection from the drop frame.
+    fn DragEditor(&self) -> Option<DragEditor<'_>>;
     fn DocumentTargets(&self) -> Rc<DomEventTargets>;
 }
 use interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch;
-use interaction_editing::core::editing::ime::local_input_method_controller;
+use interaction_editing::{DragEditor, DropInsertion};
 use interaction_event_dispatch::core::dom::events::event::{EventInterface, EventRef};
 use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
-use interaction_event_dispatch::core::events::input_event::{
-    EventIsComposing, InputEvent, InputType,
-};
 
 /// IsEditable(*frame.GetDocument()) (drag_controller.cc:543), the drop
 /// frame's Document.
@@ -145,12 +140,9 @@ fn DocumentFragmentFromDragData(
     data: &DragData,
     caret: &DragCaret,
     move_selection: bool,
-) -> Result<Option<(Rc<DragFragment>, bool)>, &'static str> {
-    use interaction_editing::core::editing::editing_position_context::{
-        CompositionTextQuery as Q, CompositionTextResult as V,
-    };
+) -> Result<Option<(DragFragment, bool)>, &'static str> {
     use interaction_editing::core::editing::serializers::{
-        markup_sanitization::CreateStrictlyProcessedFragmentFromMarkupWithContext,
+        markup_import::MarkupSource,
         selection_markup::{CreateFragmentFromText, RetainedFragment},
     };
     let frame = editing.FrameSelection();
@@ -158,17 +150,18 @@ fn DocumentFragmentFromDragData(
     if rich || move_selection {
         if let Some((html, base)) = data.HTML() {
             let target = editing.KeyboardTargets().DocumentOwner();
-            if let Some(fragment) = CreateStrictlyProcessedFragmentFromMarkupWithContext(
-                frame.MarkupSanitizationHost().as_ref(),
+            if let Some(fragment) = editing.ImportMarkup(
                 &target,
                 &html,
-                0,
-                html.len(),
-                &base,
+                MarkupSource::Sanitized {
+                    host: frame.MarkupSanitizationHost().as_ref(),
+                    offsets: 0..html.len(),
+                    base_url: &base,
+                },
             )
             .map_err(|_| "DragData HTML sanitization")?
             {
-                return Ok(Some((Rc::new(fragment), false)));
+                return Ok(Some((fragment, false)));
             }
         }
         if rich && data.Contains("text/uri-list") {
@@ -206,7 +199,7 @@ fn DocumentFragmentFromDragData(
                     document: document.clone(),
                     identity,
                 };
-                return Ok(Some((Rc::new(fragment), false)));
+                return Ok(Some((fragment, false)));
             }
         }
     }
@@ -217,16 +210,9 @@ fn DocumentFragmentFromDragData(
     let selection = caret
         .Selection()
         .ok_or("DragCaret disconnected selection")?;
-    let Some(V::FragmentFromTextContext(mut context)) =
-        frame.CompositionText(Q::FragmentFromTextContext(selection))
-    else {
-        return Err("DragData text fragment context");
-    };
-    context.default_paragraph_separator = editing
-        .EditingOwners()
-        .ime_typing
-        .editor
-        .DefaultParagraphSeparator();
+    let context = editing
+        .TextFragmentContext(selection)
+        .ok_or("DragData text fragment context")?;
     let fragment = CreateFragmentFromText(
         editing.Document(),
         &editing.EditorCommandMutationEmitter(),
@@ -234,91 +220,7 @@ fn DocumentFragmentFromDragData(
         &text,
     )
     .map_err(|_| "DragData text fragment")?;
-    Ok(Some((Rc::new(fragment), true)))
-}
-
-/// The drop frame's IME has an active EditContext, which takes the drop's
-/// insertion (drag_controller.cc, both AfterDraggingWithEvents helpers).
-fn HasActiveEditContext(editing: &dyn EditingEventDispatch) -> bool {
-    editing
-        .InputMethodState()
-        .as_ref()
-        .is_some_and(|state| state.GetActiveEditContext().is_some())
-}
-
-// Source: drag_controller.cc DeleteSelectionAfterDraggingWithEvents:
-// beforeinput (deleteByDrag) at the selection's editable target, then the
-// drag's DeleteSelectionCommand unless the drop frame went away or an
-// EditContext is active.
-fn DeleteSelectionAfterDraggingWithEvents(
-    editing: &dyn EditingEventDispatch,
-    smart: bool,
-) -> Result<bool, &'static str> {
-    let Some(target) = editing.ClipboardEventTarget(false) else {
-        return Ok(true);
-    };
-    let allowed = editing.DispatchBeforeInputEvent(&target, InputType::kDeleteByDrag, &[], false)
-        == DispatchEventResult::kNotCanceled;
-    // `DispatchBeforeInputEditorCommand` may have destroyed the frame.
-    if !editing.FrameSelection().IsAvailable() {
-        return Ok(false);
-    }
-    if HasActiveEditContext(editing) {
-        return Ok(true);
-    }
-    if allowed {
-        editing.DeleteSelectionWithInputType(smart, InputType::kDeleteByDrag)?;
-    }
-    Ok(true)
-}
-
-// Source: drag_controller.cc ReplaceSelectionAfterDraggingWithEvents:
-// beforeinput (insertFromDrop, with the drop's DataTransfer) at the drop
-// target, then ReplaceSelectionCommand (kSelectReplacement,
-// kPreventNesting, smart replace, match style for plain text).
-fn ReplaceSelectionAfterDraggingWithEvents(
-    editing: &dyn EditingEventDispatch,
-    target: &EventTargetRef,
-    data: &DragData,
-    fragment: &DragFragment,
-    smart: bool,
-    plain: bool,
-) -> Result<bool, &'static str> {
-    let connected = editing
-        .KeyboardTargets()
-        .ReadNode(target, |d, index| d.IsConnectedToDocument(index))
-        .unwrap_or(false);
-    if !connected {
-        return Ok(true);
-    }
-    let transfer = DataTransfer::CreateDragTarget(
-        data.data.clone(),
-        DataTransferAccessPolicy::Readable,
-        data.source_operations,
-    );
-    let mut event = InputEvent::CreateBeforeInputWithDataTransfer(
-        InputType::kInsertFromDrop,
-        Some(transfer.clone()),
-        EventIsComposing::kNotComposing,
-        None,
-        editing.EventClock(),
-    );
-    event.BaseEventMut().SetTrusted(true);
-    let insert =
-        editing.DispatchEvent(target, EventRef::new(event)) == DispatchEventResult::kNotCanceled;
-    // `DispatchBeforeInputEditorCommand` may have destroyed the frame.
-    if !editing.FrameSelection().IsAvailable() {
-        return Ok(false);
-    }
-    if HasActiveEditContext(editing) {
-        return Ok(true);
-    }
-    if insert {
-        local_input_method_controller::ApplyDragReplacement(
-            editing, fragment, smart, plain, transfer,
-        )?;
-    }
-    Ok(true)
+    Ok(Some((fragment, true)))
 }
 
 struct TargetTransfer(Rc<DataTransfer>);
@@ -360,10 +262,10 @@ impl DragController {
         if !self.DidInitiateDrag() {
             return false;
         }
-        let Some(editing) = context.EditingDispatch() else {
+        let Some(editor) = context.DragEditor() else {
             return false;
         };
-        let f = self.SelectionFacts(context, editing);
+        let f = self.SelectionFacts(context, editor.Frame());
         use interaction_input::public::common::input::web_input_event::WebInputEvent;
         let copy = if self.preferences.copy_with_alt {
             WebInputEvent::kAltKey
@@ -397,8 +299,8 @@ impl DragController {
         let mut target = self.EditTarget(context, event, data)?;
         let caret = self.drag_caret.borrow().clone();
         if let Some(caret) = &caret {
-            if let Some(editing) = context.EditingDispatch() {
-                if DispatchTextInputEventFor(editing, caret.as_ref(), data)
+            if let Some(editor) = context.DragEditor() {
+                if DispatchTextInputEventFor(editor.Frame(), caret.as_ref(), data)
                     != DispatchEventResult::kNotCanceled {
                     return Ok(true);
                 }
@@ -424,9 +326,10 @@ impl DragController {
             return Ok(false);
         };
         self.drag_caret.borrow_mut().take();
-        let Some(editing) = context.EditingDispatch() else {
+        let Some(editor) = context.DragEditor() else {
             return Ok(false);
         };
+        let editing = editor.Frame();
         let move_selection = self.DragIsMove(context, event);
         let Some((fragment, plain)) =
             DocumentFragmentFromDragData(editing, data, caret.as_ref(), move_selection)?
@@ -441,25 +344,29 @@ impl DragController {
             .and_then(|id| editing.KeyboardTargets().ResolveTarget(id));
         // inner_frame->GetEditor().SetLastEditCommand(DragAndDropCommand)
         // (drag_controller.cc ConcludeEditDrag).
-        local_input_method_controller::BeginDragCommandGroup(editing);
+        editor.Begin();
         let smart_delete = context.SmartInsertDeleteEnabled();
         let smart_insert = if move_selection {
             smart_delete && self.SelectionFacts(context, editing).word_granularity && data.CanSmartReplace()
         } else {
             !plain && data.CanSmartReplace()
         };
-        if move_selection && !DeleteSelectionAfterDraggingWithEvents(editing, smart_delete)? {
+        if move_selection && !editor.Delete(smart_delete)? {
             return Ok(false);
         }
         if caret.SetFrameSelection(editing.FrameSelection()) {
-            if !ReplaceSelectionAfterDraggingWithEvents(
-                editing,
-                &element,
-                data,
-                fragment.as_ref(),
-                smart_insert,
+            let transfer = DataTransfer::CreateDragTarget(
+                data.data.clone(),
+                DataTransferAccessPolicy::Readable,
+                data.source_operations,
+            );
+            let insertion = DropInsertion {
+                fragment: &fragment,
+                smart: smart_insert,
                 plain,
-            )? {
+                transfer,
+            };
+            if !editor.Replace(&element, insertion)? {
                 return Ok(false);
             }
         }
@@ -488,25 +395,13 @@ impl DragController {
     fn SelectionFacts(
         &self, context: &dyn DragTargetContext, editing: &dyn EditingEventDispatch,
     ) -> DragSelectionFacts {
-        use interaction_editing::core::editing::editing_position_context::{
-            CompositionTextQuery as Q, CompositionTextResult as V,
-            MouseSelectionGeometryQuery as MQ, MouseSelectionGeometryResult as MV,
-        };
         let frame = editing.FrameSelection();
         frame.PrepareEditing();
         let selection = frame.Current();
         let editable = frame.VisibleSelectionRootEditableElement().is_some();
         let has_focus = context.GetTextSettings().is_some_and(|settings| {
-            matches!(
-                frame.CompositionText(Q::MouseSelectionGeometry {
-                    query: MQ::SelectionFocus {
-                        selection,
-                        focused: editing.KeyboardState().borrow().focused_element.map(dom::Element::Id),
-                    },
-                    ui_locale: settings.ui_locale,
-                }),
-                Some(V::MouseSelectionGeometry(MV::Boolean(true)))
-            )
+            let focused = editing.KeyboardState().borrow().focused_element.map(dom::Element::Id);
+            frame.QuerySelectionHasFocus(selection, focused, &settings.ui_locale).unwrap_or(false)
         });
         let source = self.GetDragState().drag_src.borrow().clone();
         let same_document = source.as_ref().is_some_and(|source| {
@@ -573,9 +468,10 @@ impl DragController {
                 }
             }
         }
-        let Some(editing) = context.EditingDispatch() else {
+        let Some(editor) = context.DragEditor() else {
             return Ok(None);
         };
+        let editing = editor.Frame();
         let editable = {
             let owner = editing.Document().borrow();
             let d = owner.GetDocument();

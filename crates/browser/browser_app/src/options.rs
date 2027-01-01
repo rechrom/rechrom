@@ -2,8 +2,8 @@ use crate::{
     CompositorFactories, DisplaySchedulerEngine, MainThreadPolicy, PendingSwapParams,
     WindowScheduler,
 };
-use browser::PagePreferences;
-use browser_window::{PageAssembly, PageFactories, WindowOptions};
+use browser::{PageAssembly, PageFactories, PagePreferences};
+use browser_window::WindowOptions;
 use std::io;
 
 impl Options {
@@ -23,6 +23,7 @@ impl Options {
             preferences,
             pages: PageAssembly::new(self.page, self.compositor),
             display: self.display,
+            raster: self.compositor.raster,
             max_saved_frames: self.max_saved_frames,
             scheduler,
         })
@@ -215,4 +216,30 @@ mod tests {
         let mut next = options.take_window_options().unwrap();
         assert_eq!(next.scheduler.DidSwapBuffers(), first);
     }
+}
+
+#[test]
+fn application_selects_the_main_compositor_on_the_document_sequence() {
+    // A snapshot cannot serve an interactive window. A default compositor
+    // substituted by the runtime would make this invalid setup succeed.
+    let factories = PageAssembly::new(
+        PageFactories::default(),
+        CompositorFactories {
+            main: |_, _| Box::new(browser::SnapshotCompositor),
+            ..Default::default()
+        },
+    );
+    std::thread::Builder::new()
+        .stack_size(browser_renderer::stack::SCRIPT)
+        .spawn(move || {
+            let context = browser::BrowserContext::with_script_provider(None);
+            let rendering =
+                factories.rendering(Default::default(), &context.memory_allocator);
+            assert!(rendering.compositor.as_ref().unwrap().Layers().is_none());
+            let config = browser::PageConfig::new(&context, 96., 64., rendering);
+            assert!(matches!(browser::Page::new(config), Err(e) if e.kind() == std::io::ErrorKind::InvalidInput));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

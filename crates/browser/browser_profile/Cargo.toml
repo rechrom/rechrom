@@ -5,7 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
-browser = { path = "../browser" }
+dom_storage = { path = "../../script/webapi/dom_storage" }
 loader = { path = "../../loader/loader" }
 platform = { path = "../../platform/platform" }
 weborigin = { path = "../../base/weborigin" }

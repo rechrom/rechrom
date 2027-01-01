@@ -1,0 +1,10 @@
+[package]
+name = "history_commands"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+foundation = { path = "../../../../../base/foundation" }
+interaction_editing_core = { path = "../../../interaction_editing_core" }
+history_replay = { path = "../history_replay" }

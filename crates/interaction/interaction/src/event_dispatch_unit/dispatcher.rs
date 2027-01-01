@@ -1538,6 +1538,9 @@ impl crate::core::input::event_handler::LocalFrameDOMDispatch for EventDispatche
     ) -> Rc<interaction_editing::core::editing::local_frame_selection::PageFrameSelection> {
         self.FrameSelection().clone()
     }
+    fn MarkupExporter(&self) -> Option<&dyn interaction_editing::IMarkupExportEngine> {
+        self.units.components.editing.as_deref()?.MarkupExportEngine()
+    }
     fn FocusedNodeId(&self) -> Option<u64> {
         self.units.state.borrow().focused_element.map(dom::Element::Id)
     }

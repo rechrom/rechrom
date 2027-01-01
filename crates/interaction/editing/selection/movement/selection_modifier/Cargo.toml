@@ -1,0 +1,12 @@
+[package]
+name = "selection_modifier"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+foundation = { path = "../../../../../base/foundation" }
+interaction_editing_core = { path = "../../../interaction_editing_core" }
+line_navigation = { path = "../line_navigation" }
+sentence_navigation = { path = "../sentence_navigation" }
+word_navigation = { path = "../word_navigation" }

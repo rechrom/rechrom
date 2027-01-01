@@ -1045,6 +1045,7 @@ pub trait LocalFrameDOMDispatch {
     fn Selection(
         &self,
     ) -> Rc<interaction_editing::core::editing::local_frame_selection::PageFrameSelection>;
+    fn MarkupExporter(&self) -> Option<&dyn interaction_editing::IMarkupExportEngine>;
     /// The active document's focused element, shared by menu placement and
     /// text-control selection restoration.
     fn FocusedNodeId(&self) -> Option<u64>;
@@ -1087,10 +1088,11 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     fn DragSourceEngine(&self) -> Option<&dyn interaction_drag_source::IDragSourceEngine>;
     /// SelectionController requests a frame command after mouseup.
     fn ExecutePasteGlobalSelection(&self) -> Result<bool, &'static str>;
-    fn PointerSelection(&self) -> Option<&dyn super::event_handler_managers::IPointerSelection<'scope>>;
-    fn DragEditingDispatch(
-        &self,
-    ) -> Option<&dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch>;
+    fn BindPointerSelection(&self) -> Option<super::event_handler_managers::PointerSelectionBinding<'_, 'scope>>;
+    fn PointerSelection(&self) -> Option<&dyn super::event_handler_managers::IPointerSelection<'scope>> {
+        self.BindPointerSelection().map(|binding| binding.client)
+    }
+    fn DragEditor(&self) -> Option<interaction_editing::DragEditor<'_>>;
     /// The frame's interfaces KeyboardEventManager is constructed over for
     /// this call (keyboard_event_manager.cc:193-201).
     fn KeyboardFrame(
@@ -1665,6 +1667,50 @@ impl<'scope> EventHandler {
             }
         }
         result
+    }
+
+    // context_menu_controller.cc:231-241,463-506. The initial hit only
+    // dispatches contextmenu. Listeners may move content or replace the frame.
+    // No event borrow may span the new hit or a nested selectstart.
+    pub fn UpdateSelectionForContextMenuEvent(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+        event: &EventRef,
+    ) {
+        let Some(frame) = turn.TryFrame(&self.frame_identity_) else { return };
+        if !frame.HitTesting().HasView() {
+            return;
+        }
+        let (event, point) = {
+            let owner = event.borrow();
+            let Some(mouse) = owner.AsMouseEvent() else { return };
+            (
+                interaction_editing::SelectionContextMenuEvent {
+                    click_count: mouse.ClickCount(),
+                    from_touch: mouse.FromTouch(),
+                    menu_source: mouse.GetMenuSourceType(),
+                },
+                foundation::PhysicalOffset::FromPointFRound(mouse.AbsoluteLocation()),
+            )
+        };
+        let flags = RequestType::kReadOnly as u32
+            | RequestType::kActive as u32
+            | RequestType::kListBased as u32
+            | RequestType::kPenetratingList as u32;
+        let hit = self.HitTestResultAtLocation(
+            turn,
+            &HitTestLocation::FromPhysicalOffset(point),
+            flags,
+            false,
+        );
+        let Some(target) = hit.InnerNodeOrImageMapImage()
+            .and_then(|node| frame.NodeFrame(turn, &node))
+        else {
+            return;
+        };
+        let position = (point.left.Floor() as f64, point.top.Floor() as f64);
+        target.Handler().SelectionController()
+            .UpdateSelectionForContextMenuEvent(turn, event, &hit, position);
     }
 
     // Source: event_handler.h:207-214; event_handler.cc:2184-2223.

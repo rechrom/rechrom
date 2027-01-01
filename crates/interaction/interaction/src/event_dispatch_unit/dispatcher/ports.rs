@@ -824,6 +824,11 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         };
         handler.StartMiddleClickAutoscroll(&*turn, layout);
     }
+    fn ContextMenuEventDefaultHandler(&self, event: &EventRef) {
+        if let Some((handler, turn)) = self.EventHandlerForTurn() {
+            handler.UpdateSelectionForContextMenuEvent(&*turn, event);
+        }
+    }
     fn TextEventDefaultHandler(&self, event: &EventRef) {
         // Source: node.cc:3432-3437: frame->GetEventHandler().
         // DefaultTextInputEventHandler(text_event) -> Editor::HandleTextEvent

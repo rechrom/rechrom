@@ -292,6 +292,9 @@ impl DragSourceContext for FrameMouseDrag<'_, '_> {
     fn GetDocument(&self) -> Rc<DomEventTargets> {
         self.Document()
     }
+    fn MarkupExporter(&self) -> Option<&dyn interaction_editing::IMarkupExportEngine> {
+        self.dispatcher.MarkupExporter()
+    }
     fn Selection(
         &self,
     ) -> Option<&interaction_editing::core::editing::local_frame_selection::PageFrameSelection> {
@@ -441,10 +444,8 @@ impl DragTargetContext for FrameDragTarget<'_, '_> {
     fn DocumentTargets(&self) -> Rc<DomEventTargets> {
         self.source.Document()
     }
-    fn EditingDispatch(
-        &self,
-    ) -> Option<&dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch> {
-        self.source.dispatcher.DragEditingDispatch()
+    fn DragEditor(&self) -> Option<interaction_editing::DragEditor<'_>> {
+        self.source.dispatcher.DragEditor()
     }
 }
 

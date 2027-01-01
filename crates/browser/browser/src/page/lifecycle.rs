@@ -584,7 +584,12 @@ impl PageLifecycle<'_> {
             self.ResolveStylesAndLoadResources(0)?;
         }
         self.ApplyPendingCompositorAnimationUpdates()?;
-        self.UpdateLifecyclePhases(&main, &mut trace, defer_caret_for_scroll)
+        let mut scroll_clients = Vec::new();
+        self.UpdateLifecyclePhases(&main, &mut trace, defer_caret_for_scroll, &mut scroll_clients)?;
+        // The current frame's request was consumed by FinishRenderingUpdate
+        // or the direct compositor update. Preserve the next frame's request.
+        self.state.ScheduleNextServiceForPostLayoutSnapshotClients(scroll_clients);
+        Ok(())
     }
 
     /// LocalFrameView::UpdateLifecyclePhases(kPaintClean) of the local root
@@ -597,6 +602,7 @@ impl PageLifecycle<'_> {
         main: &Rc<FrameDocument>,
         trace: &mut browser_tracing::Span,
         defer_caret_for_scroll: bool,
+        scroll_clients: &mut Vec<Rc<LocalFrame>>,
     ) -> io::Result<()> {
         let mut paint_clean = self.FramesPaintClean();
         if !paint_clean {
@@ -611,8 +617,8 @@ impl PageLifecycle<'_> {
         // LocalFrameView::UpdateLifecyclePhasesInternal runs the post-layout
         // snapshot clients once per update, then style and layout again if
         // one invalidated them (local_frame_view.cc:2461-2513): the
-        // scroll-marker groups apply their selected markers here.
-        if self.state.RunScrollMarkerSnapshotSteps() {
+        // scroll timelines and scroll-marker groups share this step.
+        if self.state.RunPostLayoutSnapshotSteps(scroll_clients) {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateStyleAndLayout");
             self.state.UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint)?;
             paint_clean = self.FramesPaintClean();

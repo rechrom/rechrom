@@ -100,6 +100,9 @@ pub struct ComputedStyleLayoutObject {
     /// TransformOrigin / PerspectiveOrigin resolve against it
     /// (longhands_custom.cc:8300-8327,10515-10542).
     pub border_box_size: Option<[f64; 2]>,
+    /// Zoomed ReferenceBoxForTransform size. The resolved transform
+    /// excludes the transform origin and motion path, so it uses only size.
+    pub transform_reference_size: Option<[f32; 2]>,
     /// Element::IsInTopLayer of the layout object's element
     /// (Overlay, longhands_custom.cc:12279-12294).
     pub in_top_layer: bool,
@@ -589,11 +592,9 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
             }),
         },
         P::kDisplay => return DisplayValue(style),
-        // longhands_custom.cc Transform::CSSValueFromComputedStyleInternal:
-        // the computed value is ComputedStyleUtils::ComputedTransformList;
-        // the resolved value (ResolvedTransform) needs the layout object's
-        // reference box, which this dispatch does not carry.
-        P::kTransform if !Resolved(options) => ComputedTransformList(style),
+        // Transform::CSSValueFromComputedStyleInternal (longhands_custom.cc:10476-10485).
+        P::kTransform if !Resolved(options) => ComputedTransformList(style, layout_object),
+        P::kTransform => ResolvedTransform(style, layout_object),
         // InternalFontSizeDelta is an editing PropertySet value, never a
         // fabricated computed property. Full computable copying stays explicit.
         _ => match crate::computed_keyword_values::KeywordValue(property, style)
@@ -606,9 +607,37 @@ pub fn CSSValueFromComputedStyleWithLayoutObject(
     }))
 }
 
-// computed_style_utils.cc:3381-3391 ComputedTransformList with no layout
-// object (box size 0x0), over ValueForTransformList (3347-3361).
-fn ComputedTransformList(style: &ComputedStyle) -> ValueRef {
+fn ReferenceBoxForTransform(object: Option<&ComputedStyleLayoutObject>) -> gfx::RectF {
+    let [width, height] = object.and_then(|o| o.transform_reference_size).unwrap_or_default();
+    gfx::RectF::new(gfx::PointF::default(), gfx::SizeF::new(width, height))
+}
+
+// cpp: computed_style_utils.cc:3393-3420. Only transform operations
+// contribute to this matrix. Its components are unzoomed on serialization.
+fn ResolvedTransform(style: &ComputedStyle, object: Option<&ComputedStyleLayoutObject>) -> ValueRef {
+    use layout_style::style::style_transform::{
+        ApplyIndependentTransformProperties, ApplyMotionPath, ApplyTransformOperations,
+        ApplyTransformOrigin,
+    };
+    if object.is_none() || !style.HasTransformOperations() {
+        return Ident(V::kNone);
+    }
+    let mut matrix = gfx::Transform::default();
+    style.ApplyTransformRectF::<()>(
+        &mut matrix,
+        None,
+        &ReferenceBoxForTransform(object),
+        ApplyTransformOperations::kIncludeTransformOperations,
+        ApplyTransformOrigin::kExcludeTransformOrigin,
+        ApplyMotionPath::kExcludeMotionPath,
+        ApplyIndependentTransformProperties::kExcludeIndependentTransformProperties,
+    );
+    List(vec![ValueForTransform(&matrix, style.EffectiveZoom(), false)])
+}
+
+// cpp: computed_style_utils.cc:3381-3391 and ValueForTransformList (3347-3361).
+fn ComputedTransformList(style: &ComputedStyle, object: Option<&ComputedStyleLayoutObject>) -> ValueRef {
+    let size = ReferenceBoxForTransform(object).size();
     let operations = style.Transform();
     if operations.size() == 0 {
         return Ident(V::kNone);
@@ -619,7 +648,7 @@ fn ComputedTransformList(style: &ComputedStyle) -> ValueRef {
         let Some(operation) = operations.at(index) else {
             continue;
         };
-        components.push(ValueForTransformOperation(operation, zoom));
+        components.push(ValueForTransformOperation(operation, zoom, &size));
     }
     List(components)
 }
@@ -651,10 +680,14 @@ fn ValueForTransform(matrix: &gfx::Transform, zoom: f32, force_matrix3d: bool) -
     }
 }
 
-// computed_style_utils.cc:3197-3345 ValueForTransformOperation (box size
-// 0x0). The operation's concrete class follows its GetType(), as Blink's
+// computed_style_utils.cc:3197-3345 ValueForTransformOperation.
+// The operation's concrete class follows its GetType(), as Blink's
 // To<...TransformOperation> downcasts do.
-fn ValueForTransformOperation(operation: &dyn foundation::TransformOperation, zoom: f32) -> ValueRef {
+fn ValueForTransformOperation(
+    operation: &dyn foundation::TransformOperation,
+    zoom: f32,
+    size: &gfx::SizeF,
+) -> ValueRef {
     use foundation::TransformOperationType as T;
     let number = |value: f64| values::numeric(value, UnitType::kNumber);
     let degrees = |value: f64| values::numeric(value, UnitType::kDegrees);
@@ -760,7 +793,7 @@ fn ValueForTransformOperation(operation: &dyn foundation::TransformOperation, zo
         // 0x0 box, as a matrix.
         T::kRotateAroundOrigin | T::kInterpolated => {
             let mut matrix = gfx::Transform::default();
-            operation.Apply(&mut matrix, &gfx::SizeF::default());
+            operation.Apply(&mut matrix, size);
             ValueForTransform(&matrix, zoom, false)
         }
     }

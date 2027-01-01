@@ -69,7 +69,7 @@ fn Item<T: TokenStreamTokenizer>(
     let i = FIELDS.iter().position(|f| *f == id).unwrap();
     match i {
         0 => Name(id, s),
-        1 => ConsumeAnimationTimeline(id, s),
+        1 => ConsumeAnimationTimeline(id, s, mode),
         _ => {
             ConsumeAnimationRangeWithAuto(id, s, mode, if i % 2 == 0 { 0.0 } else { 100.0 }, i >= 4)
         }

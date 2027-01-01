@@ -39,6 +39,7 @@ pub(super) struct CSSAnimations {
     /// Elements whose committed style names CSS animations (Blink's
     /// ElementAnimations::CssAnimations owners): node id -> arena index.
     animated: HashMap<u64, usize>,
+    timelines: super::timelines::NamedTimelines,
     /// Elements whose CSSAnimationData changed in recalc since the last
     /// update was computed (ElementAnimations::SetPendingUpdate).
     marked: Vec<usize>,
@@ -74,11 +75,39 @@ impl CSSAnimations {
         index: usize,
         old: Option<&ResolvedNodeStyle>,
         new: &ResolvedNodeStyle,
+        custom_changed: bool,
     ) {
+        // An ensured style under display:none is only a query cache. It
+        // never registered a source or a running CSS animation (see
+        // CSSAnimations::CalculateAnimationUpdate, css_animations.cc:1852-1865).
+        let old = old.filter(|old| !old.ComputedStyle().is_some_and(|s| s.IsEnsuredInDisplayNone()));
+        self.timelines.StyleChanged(
+            index,
+            old.and_then(ResolvedNodeStyle::ComputedStyle),
+            new.ComputedStyle(),
+        );
         let animations = |style: &ResolvedNodeStyle| {
             unsafe { style.computed_style_owner.Get().as_ref() }
                 .map_or(std::ptr::null_mut(), |style| style.Animations().Get())
         };
+        // css_interpolation_type.cc:74-104. The animation boundary carries
+        // computed endpoints, so invalidate conversions when their variable
+        // environment or the element's length conversion inputs change.
+        let conversion_changed = !animations(new).is_null()
+            && (custom_changed
+                || old.is_some_and(|old| {
+                    let old = unsafe { old.computed_style_owner.Get().as_ref() };
+                    let new = unsafe { new.computed_style_owner.Get().as_ref() };
+                    old.zip(new).is_some_and(|(old, new)| {
+                        old.GetFontDescription().ComputedSize()
+                            != new.GetFontDescription().ComputedSize()
+                            || old.EffectiveZoom() != new.EffectiveZoom()
+                    })
+                }));
+        if conversion_changed {
+            self.marked.push(index);
+            return;
+        }
         let old = old.map_or(std::ptr::null_mut(), animations);
         let new = animations(new);
         if std::ptr::eq(old, new) {
@@ -98,6 +127,7 @@ impl CSSAnimations {
     /// ancestor): an animated element cancels its animations
     /// (CSSAnimations::CalculateAnimationUpdate with no style).
     pub(super) fn StyleCleared(&mut self, index: usize, node_id: u64) {
+        self.timelines.StyleCleared(index);
         if self.animated.contains_key(&node_id) {
             self.marked.push(index);
         }
@@ -240,6 +270,7 @@ impl DocumentStyleEngine {
         &mut self,
         document: &Document,
         media: &MediaValuesCachedData,
+        environment_variables: Option<&dyn EnvironmentVariableResolver>,
     ) {
         let Some(animations) = self.css_animations.first_mut() else {
             return;
@@ -261,6 +292,7 @@ impl DocumentStyleEngine {
                 animations.CancelTransitions(node_id);
             }
         }
+        animations.timelines.UpdateAttachments(document, &mut animations.marked);
         if animations.animated.is_empty() && animations.marked.is_empty() {
             return;
         }
@@ -311,6 +343,7 @@ impl DocumentStyleEngine {
         keyframes.IndexByName();
         let mut seen = HashSet::with_capacity(visit.len());
         for index in visit {
+            let animations = self.css_animations.first_mut().unwrap();
             if !seen.insert(index) || index >= document.NodeCount() {
                 continue;
             }
@@ -333,11 +366,24 @@ impl DocumentStyleEngine {
             }
             let definitions = style.zip(data).map_or_else(Vec::new, |(style, data)| {
                 let base = unsafe { &*style.GetBaseComputedStyleOrThis() };
-                CalculateAnimationUpdate(document, index, node_id, data, &keyframes, base)
+                CalculateAnimationUpdate(
+                    self,
+                    document,
+                    index,
+                    node_id,
+                    data,
+                    &keyframes,
+                    base,
+                    environment_variables,
+                )
             });
-            animations.pending.insert(node_id, definitions);
+            self.css_animations
+                .first_mut()
+                .unwrap()
+                .pending
+                .insert(node_id, definitions);
         }
-        trace.set("pending", animations.pending.len() as f64);
+        trace.set("pending", self.css_animations[0].pending.len() as f64);
     }
 }
 
@@ -431,12 +477,14 @@ impl KeyframesRules {
 /// per animation-name with a matching @keyframes rule, keyed by the
 /// element and its position in the animation list.
 fn CalculateAnimationUpdate(
+    engine: &DocumentStyleEngine,
     document: &Document,
     index: usize,
     node_id: u64,
     data: &CSSAnimationData,
     keyframes: &KeyframesRules,
     base: &ComputedStyle,
+    environment_variables: Option<&dyn EnvironmentVariableResolver>,
 ) -> Vec<CSSAnimationDefinition> {
     let mut definitions = Vec::new();
     for (list_index, name) in data.NameList().iter().enumerate() {
@@ -447,7 +495,18 @@ fn CalculateAnimationUpdate(
         let Some(rule) = keyframes.Find(document, index, &name) else {
             continue;
         };
-        let frames = KeyframesForRule(rule, base);
+        let frames = KeyframesForRule(rule, base, |property| {
+            engine
+                .ResolveSerializationValue(
+                    document,
+                    index,
+                    &property.Name(),
+                    property.ValueRef(),
+                    environment_variables,
+                )
+                .ok()
+                .flatten()
+        });
         if frames.is_empty() {
             continue;
         }
@@ -457,6 +516,9 @@ fn CalculateAnimationUpdate(
                 list_index: list_index as u32,
             },
             name,
+            timeline: engine.css_animations[0].timelines.ComputeTimeline(
+                document, index, data, list_index,
+            ),
             timing: AnimationTiming(data, list_index),
             keyframes: frames,
         });
@@ -467,18 +529,50 @@ fn CalculateAnimationUpdate(
 /// StyleResolver::CreateCSSKeyframeEffectModel's keyframe list: one
 /// keyframe per offset of each StyleRuleKeyframe key (keyframes sharing an
 /// offset merge in rule order), sorted by offset. Timeline-range keys
-/// (`cover 10%`) belong to scroll-driven animations, which have no
-/// timeline owner yet.
+/// (`cover 10%`) still require named keyframe offset resolution.
 fn KeyframesForRule(
     rule: &crate::parsed_style_sheet::ConcreteKeyframes,
     base: &ComputedStyle,
+    resolve: impl Fn(
+        &crate::css_property_value::CSSPropertyValue,
+    ) -> Option<style_parser::css_value::ValueRef>,
 ) -> Vec<CSSKeyframe> {
     use crate::style_rule_keyframe::TimelineNamedRange;
     let mut by_offset = BTreeMap::<u64, Vec<cssom::CSSDeclaration>>::new();
     for keyframe in &rule.keys {
         let properties = keyframe.Properties();
-        let declarations =
-            crate::style_sheet_projection::ProjectKeyframeDeclarations(&properties);
+        // cpp: css_interpolation_type.cc:245-280. Resolve var() on the
+        // original longhand, including pending shorthand substitutions,
+        // before handing the pair to the interpolation type. A relative
+        // length must use the same element's conversion data as var().
+        let declarations = properties
+            .WithPropertySet(|set| {
+                use crate::css_primitive_value::UnitType;
+                use style_parser::css_value::CSSValuePayload;
+                set.Properties().iter().map(|property| {
+                    let value = property.Value();
+                    let needs_conversion = !property.Name().IsCustomProperty() && (
+                        value.IsUnparsedDeclaration() || value.IsPendingSubstitutionValue()
+                        || value.IsMathFunctionValue()
+                        || matches!(value.Payload(), CSSValuePayload::kNumericLiteralClass(n)
+                            if n.IsLength() && n.GetType() != UnitType::kPixels)
+                    );
+                    let resolved = needs_conversion.then(|| resolve(property)).flatten();
+                    if resolved.is_none() && value.IsPendingSubstitutionValue() {
+                        // Its CSS text is empty. Preserve the original shorthand
+                        // for the existing cascade if conversion is unavailable.
+                        return None;
+                    }
+                    Some(cssom::CSSDeclaration {
+                        property: property.Name().RegisteredName().Utf8(),
+                        value: resolved.as_deref().unwrap_or(value).CssText().Utf8(),
+                        important: property.IsImportant(),
+                    })
+                }).collect::<Option<Vec<_>>>()
+            })
+            .unwrap_or_else(|| {
+                crate::style_sheet_projection::ProjectKeyframeDeclarations(&properties)
+            });
         for key in keyframe.Keys() {
             if key.name != TimelineNamedRange::kNone
                 || !key.percent.is_finite()

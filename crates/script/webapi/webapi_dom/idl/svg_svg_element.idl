@@ -33,6 +33,9 @@ interface SVGSVGElement : SVGGraphicsElement {
     [MeasureAs=SVG1DOMSVGElement] readonly attribute SVGAnimatedLength y;
     [MeasureAs=SVG1DOMSVGElement] readonly attribute SVGAnimatedLength width;
     [MeasureAs=SVG1DOMSVGElement] readonly attribute SVGAnimatedLength height;
+
+    [Measure] SVGPoint createSVGPoint();
+    [Measure] SVGRect createSVGRect();
 };
 
 SVGSVGElement includes SVGFitToViewBox;

@@ -353,6 +353,24 @@ impl HTMLInputElementImpl for HTMLElementBinding<'_> {
         })
     }
 
+    // cpp: html_input_element.cc:2064-2098. Validate the resolved
+    // datalist using the DOM owner (including input type and tree scope).
+    // With shadow reference targets, expose only the referenced host.
+    fn listForBinding(&self) -> IDLResult<Option<HostObjectRef>> {
+        use dom::persistent_document::DOMNamespace;
+        let Some(list) = self.document.InputDataList(self.index) else {
+            return Ok(None);
+        };
+        if !self.document.ShadowRootReferenceTargetEnabled() {
+            return Ok(Some(self.NodeReference(list)));
+        }
+        Ok(self
+            .document
+            .GetElementAttribute(self.index, "list")
+            .filter(|&target| self.document.Node(target).Namespace() == DOMNamespace::kHTML)
+            .map(|target| self.NodeReference(target)))
+    }
+
     // ListedElement::formForBinding: the form owner.
     fn formForBinding(&self) -> IDLResult<Option<HostObjectRef>> {
         Ok(self

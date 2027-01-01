@@ -140,6 +140,10 @@ pub trait NodeBindingHost {
         let _ = (x, y);
         webapi_bindings::host_result::type_error("Illegal invocation")
     }
+    /// SVGSVGElement::createSVGRect (svg_svg_element.cc:462-464).
+    fn CreateSVGRect(&self) -> HostResult {
+        webapi_bindings::host_result::type_error("Illegal invocation")
+    }
     /// Element's Attr node members (element.cc getAttributeNode /
     /// setAttributeNode / removeAttributeNode): the element's Attr nodes
     /// live in the Window's store (`named_node_map::AttrNodes`, held by the

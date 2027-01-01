@@ -1,6 +1,6 @@
 // editor_command.cc:122-225,2228-2285. Source command identity decides event
 // types and deletion target granularity, before any synchronous event dispatch.
-use super::editor_command_table::EditingCommandType as C;
+use super::command::EditingCommandType as C;
 use crate::core::editing::text_granularity::TextGranularity as G;
 use interaction_event_dispatch::core::events::input_event::InputType as I;
 use crate::core::editing::local_frame_selection::PageFrameSelection;

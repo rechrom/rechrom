@@ -7,7 +7,7 @@ use super::*;
 /// The selection facts EventHandler::ShowNonLocatedContextMenu
 /// (event_handler.cc:2239-2382) reads from FrameSelection; EventHandler
 /// (`core/input/event_handler/nonlocated_context_menu.rs`) re-exports them.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct NonLocatedSelectionFlags {
     pub is_range: bool,
     pub has_editable_root: bool,
@@ -21,135 +21,128 @@ pub struct NonLocatedCaret {
     pub horizontal: bool,
 }
 
-pub enum NonLocatedGeometryQuery {
-    Selection(Option<DOMSelection>),
-    ElementVisibleBounds(u64),
-    ElementOutlineRectsInRootFrame(u64),
-}
-pub enum NonLocatedGeometryResult {
-    Selection {
-        flags: NonLocatedSelectionFlags,
-        start: Option<NonLocatedCaret>,
-        end: Option<NonLocatedCaret>,
-        anchor: Option<u64>,
-    },
-    Rect(gfx::Rect),
-    Rects(Vec<gfx::Rect>),
+#[derive(Clone, Copy, Default)]
+pub struct NonLocatedSelection {
+    pub flags: NonLocatedSelectionFlags,
+    pub start: Option<NonLocatedCaret>,
+    pub end: Option<NonLocatedCaret>,
+    pub anchor: Option<u64>,
 }
 
-pub fn QueryNonLocatedGeometry(
-    document: &Document,
-    layout: LayoutOutput<'_>,
-    query: NonLocatedGeometryQuery,
-) -> Option<NonLocatedGeometryResult> {
-    use dom::document_lifecycle::LifecycleState;
-    let state = document.Lifecycle().GetState();
-    if state < LifecycleState::LayoutClean || state >= LifecycleState::Stopping {
-        return None;
+impl EditingPositionContext<'_> {
+    fn MenuLayout(&self) -> Option<LayoutOutput<'_>> {
+        use dom::document_lifecycle::LifecycleState;
+        let state = self.document.Lifecycle().GetState();
+        if state < LifecycleState::LayoutClean || state >= LifecycleState::Stopping {
+            return None;
+        }
+        self.layout
     }
-    let _lifecycle = document.Lifecycle().DisallowTransition();
-    match query {
-        NonLocatedGeometryQuery::ElementVisibleBounds(node) => {
-            Some(NonLocatedGeometryResult::Rect(
-                layout.Node(node).map_or_else(gfx::Rect::default, |node| {
+
+    pub fn ElementVisibleBoundsInLocalRoot(&self, node: u64) -> Option<gfx::Rect> {
+        Some(
+            self.MenuLayout()?
+                .Node(node)
+                .map_or_else(gfx::Rect::default, |node| {
                     node.ElementVisibleBoundsInLocalRoot()
                 }),
-            ))
+        )
+    }
+
+    pub fn ElementOutlineRectsInRootFrame(&self, node: u64) -> Option<Vec<gfx::Rect>> {
+        Some(
+            self.MenuLayout()?
+                .Node(node)
+                .map_or_else(Vec::new, |node| node.ElementOutlineRectsInRootFrame()),
+        )
+    }
+
+    // EnclosingAnchorElement follows DOM ancestors, including the starting node.
+    fn LinkAncestor(&self, start: &Position<u64>) -> Option<usize> {
+        let mut index = self.document.FindNodeById(*start.AnchorNode()?)?;
+        while !self.document.IsLinkForEditing(index) {
+            index = self.document.Node(index).Parent()?;
         }
-        NonLocatedGeometryQuery::ElementOutlineRectsInRootFrame(node) => {
-            Some(NonLocatedGeometryResult::Rects(
-                layout
-                    .Node(node)
-                    .map_or_else(Vec::new, |node| node.ElementOutlineRectsInRootFrame()),
-            ))
+        Some(index)
+    }
+
+    fn OrderedEndpoints<'a>(
+        &self,
+        visible: &'a VisibleSelection<u64>,
+    ) -> Option<(&'a Position<u64>, &'a Position<u64>)> {
+        if visible.anchor.IsNull() || visible.focus.IsNull() {
+            return None;
         }
-        NonLocatedGeometryQuery::Selection(selection) => {
-            let context = EditingPositionContext {
-                document,
-                layout: Some(layout),
-                flat: false,
-                ui_locale: None,
-                behavior: None,
-            };
-            let Some(visible) = CreateVisibleDOMSelectionForFocus(document, layout, selection)
-            else {
-                return Some(NonLocatedGeometryResult::Selection {
-                    flags: NonLocatedSelectionFlags {
-                        is_range: false,
-                        has_editable_root: false,
-                        is_caret: false,
-                    },
-                    start: None,
-                    end: None,
-                    anchor: None,
-                });
-            };
-            let a = SourcePosition(EditingPositionWithAffinity {
-                position: visible.anchor,
-                affinity: visible.affinity,
-            });
-            let f = SourcePosition(EditingPositionWithAffinity {
-                position: visible.focus,
-                affinity: visible.affinity,
-            });
-            let (start, end) =
-                if compare_positions::CompareDOMPositions(&context, &a.position, &f.position)
-                    == Some(Ordering::Greater)
-                {
-                    (&f, &a)
-                } else {
-                    (&a, &f)
-                };
-            let is_caret = a.position.IsEquivalent(&context, &f.position);
-            let flags = NonLocatedSelectionFlags {
-                is_range: !is_caret,
-                has_editable_root: EditingPositionContext::RootEditableElementOf(
-                    &context,
-                    &start.position,
-                )
-                .is_some(),
-                is_caret,
-            };
-            let caret = |position: &PositionWithAffinity<u64>| -> Option<NonLocatedCaret> {
-                let native = NativePosition(&position.position, position.affinity)?;
-                let node = layout.Node(native.position.node_id?)?;
-                let editing_offset = position
-                    .position
-                    .ComputeEditingOffset(&context)
-                    .min(i32::MAX as usize) as i32;
-                // Source uses LocalCaretRect's own writing mode, rather than
-                // the anchor's style (which may differ at an inline boundary).
-                let (quad, empty, horizontal) = node.CaretQuadEmptyAndHorizontal(
-                    &native,
-                    Default::default(),
-                    editing_offset,
-                    node.CaretBarWidth(),
-                );
-                (!empty).then(|| NonLocatedCaret {
-                    absolute_rect: gfx::ToEnclosingRect(quad.BoundingBox()),
-                    horizontal,
-                })
-            };
-            // Source EnclosingAnchorElement uses DOM ElementTraversal and the
-            // IsLink source flag; this intentionally does not walk flat parents.
-            let mut ancestor = start
-                .position
-                .AnchorNode()
-                .and_then(|n| document.FindNodeById(*n));
-            let mut anchor = None;
-            while let Some(index) = ancestor {
-                if document.IsLinkForEditing(index) {
-                    anchor = Some(document.Node(index).Id());
-                    break;
-                }
-                ancestor = document.Node(index).Parent();
-            }
-            Some(NonLocatedGeometryResult::Selection {
-                flags,
-                start: caret(start),
-                end: caret(end),
-                anchor,
+        Some(
+            if compare_positions::CompareDOMPositions(self, &visible.anchor, &visible.focus)
+                == Some(Ordering::Greater)
+            {
+                (&visible.focus, &visible.anchor)
+            } else {
+                (&visible.anchor, &visible.focus)
+            },
+        )
+    }
+
+    // drag_controller.cc:1175-1188. Selecting a link at a caret needs no caret rectangles.
+    pub(crate) fn EditableLinkAtCaret(&self, selection: DOMSelection) -> Option<DOMSelection> {
+        self.MenuLayout()?;
+        let visible = self.VisibleDOMSelection(selection);
+        let (start, end) = self.OrderedEndpoints(&visible)?;
+        if !start.IsEquivalent(self, end) {
+            return None;
+        }
+        self.RootEditableElementOf(start)?;
+        let link = self.document.Node(self.LinkAncestor(start)?);
+        Some(DOMSelection {
+            anchor: EditingPosition::new(link.Id(), 0),
+            focus: EditingPosition::new(link.Id(), link.Children().len()),
+            affinity: EditingTextAffinity::Downstream,
+        })
+    }
+
+    pub fn NonLocatedSelection(
+        &self,
+        selection: Option<DOMSelection>,
+    ) -> Option<NonLocatedSelection> {
+        let layout = self.MenuLayout()?;
+        let Some(selection) = selection else {
+            return Some(NonLocatedSelection::default());
+        };
+        let visible = self.VisibleDOMSelection(selection);
+        let Some((start, end)) = self.OrderedEndpoints(&visible) else {
+            return Some(NonLocatedSelection::default());
+        };
+        let is_caret = start.IsEquivalent(self, end);
+        let flags = NonLocatedSelectionFlags {
+            is_range: !is_caret,
+            has_editable_root: self.RootEditableElementOf(start).is_some(),
+            is_caret,
+        };
+        let caret = |position: &Position<u64>| -> Option<NonLocatedCaret> {
+            let native = NativePosition(position, visible.affinity)?;
+            let node = layout.Node(native.position.node_id?)?;
+            let editing_offset = position.ComputeEditingOffset(self).min(i32::MAX as usize) as i32;
+            // LocalCaretRect's writing mode can differ from the anchor at an inline boundary.
+            let (quad, empty, horizontal) = node.CaretQuadEmptyAndHorizontal(
+                &native,
+                Default::default(),
+                editing_offset,
+                node.CaretBarWidth(),
+            );
+            (!empty).then(|| NonLocatedCaret {
+                absolute_rect: gfx::ToEnclosingRect(quad.BoundingBox()),
+                horizontal,
             })
-        }
+        };
+        let first = caret(start);
+        Some(NonLocatedSelection {
+            flags,
+            start: first,
+            end: if start == end { first } else { caret(end) },
+            anchor: self
+                .LinkAncestor(start)
+                .map(|index| self.document.Node(index).Id()),
+        })
     }
 }

@@ -15,6 +15,8 @@ detailed_input_tracing = []
 webgl_vertical_slice = ["browser/webgl_vertical_slice"]
 
 [dev-dependencies]
+event_loop = { path = "../../browser/event_loop" }
+image_decoders = { path = "../../loader/image_decoders" }
 browser_renderer = { path = "../browser_renderer", features = ["testing"] }
 browser = { path = "../../browser/browser", features = ["synchronous_presenter"] }
 
@@ -27,7 +29,6 @@ gfx = { path = "../../base/gfx" }
 loader = { path = "../../loader/loader" }
 bytemuck = "1.24"
 browser_tracing = { path = "../../base/tracing" }
-event_loop = { path = "../../browser/event_loop" }
 devtools_client = { path = "../../../devtools/client", optional = true }
 foundation = { path = "../../base/foundation" }
 browser = { path = "../../browser/browser" }
@@ -38,7 +39,6 @@ renderer = { path = "../../renderer/renderer" }
 viz = { path = "../../viz/viz" }
 interaction = { path = "../../interaction/interaction" }
 dom = { path = "../../dom/dom" }
-image_decoders = { path = "../../loader/image_decoders" }
 image_resource = { path = "../../base/image_resource" }
 javascript = { path = "../../script/javascript" }
 layout = { path = "../../layout/layout" }

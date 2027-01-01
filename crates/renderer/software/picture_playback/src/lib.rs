@@ -10,6 +10,10 @@ pub struct PicturePlaybackEngine {
 }
 
 impl PicturePlaybackEngine {
+    pub fn with_fonts(fonts: raster::FontRenderSettings) -> Self {
+        Self::new(fonts, Box::new(raster::DisplayListEngine))
+    }
+
     pub fn new(
         fonts: raster::FontRenderSettings,
         lists: Box<dyn raster::IDisplayListEngine>,
@@ -20,7 +24,7 @@ impl PicturePlaybackEngine {
 
 impl Default for PicturePlaybackEngine {
     fn default() -> Self {
-        Self::new(Default::default(), Box::new(raster::DisplayListEngine))
+        Self::with_fonts(Default::default())
     }
 }
 

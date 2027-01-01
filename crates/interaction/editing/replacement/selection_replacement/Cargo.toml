@@ -1,0 +1,10 @@
+[package]
+name = "selection_replacement"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_editing_core = { path = "../../interaction_editing_core" }
+fragment_preparation = { path = "../fragment_preparation" }
+fragment_insertion = { path = "../insertion/fragment_insertion" }

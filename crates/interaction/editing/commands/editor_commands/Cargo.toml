@@ -5,9 +5,12 @@ edition = "2021"
 publish = false
 
 [dependencies]
+style = { path = "../../../../style/style" }
 move_commands = { path = "../move_commands" }
 selection_commands = { path = "../selection_commands" }
 delete_commands = { path = "../delete_commands" }
+history_commands = { path = "../history/history_commands" }
+typing_commands = { path = "../typing_commands" }
 format_commands = { path = "../format_commands" }
 fragment_commands = { path = "../fragment_commands" }
 list_commands = { path = "../list_commands" }
@@ -15,3 +18,4 @@ style_commands = { path = "../style_commands" }
 clipboard_commands = { path = "../clipboard_commands" }
 interaction_editing_core = { path = "../../interaction_editing_core" }
 interaction_event_dispatch = { path = "../../../interaction_event_dispatch" }
+block_formatting = { path = "../block_formatting" }

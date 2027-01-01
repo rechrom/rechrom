@@ -1,9 +1,4 @@
-//! serialization.cc (CreateFragmentFromMarkup, CreateFragmentFromText,
-//! CreateMarkup) and FrameSelection::SelectedHTMLForClipboard over the
-//! frame's live Document owner. The retained fragment names a node in the
-//! same canonical DocumentFragment arena; parsing and text creation allocate
-//! into it.
-
+//! Detached text and element fragments, plus the borrowed markup view.
 use crate::core::editing::commands::editing_document::{
     EditingDOMMutationEmitter as InteractionDOMMutationEmitter,
     EditingDocumentOwner as InteractionDocument,
@@ -91,7 +86,7 @@ pub fn FragmentTextContentWithBreaks(fragment: &RetainedFragment) -> Vec<u16> {
     }
     text
 }
-/// The caller obtains this context from FrameSelection::CompositionText after
+/// The caller borrows the frame positions after
 /// lifecycle preparation. Detached fragment construction does not execute script
 /// or enter undo history; ReplaceSelection inserts its existing nodes through
 /// CompositeEditCommand and the synchronous mutation emitter.
@@ -128,90 +123,6 @@ pub fn CreateFragmentFromText(
         identity,
     })
 }
-/// Source serialization.cc:468–527. Parser policy removes scripts, plug-ins and
-/// scripting attributes while preserving native node, attribute and WTF-16 owners.
-/// Strict clipboard sanitization is a separate staging lifecycle operation; this
-/// primitive deliberately exposes only the inert parser policy.
-pub fn CreateFragmentFromMarkup(
-    document: &InteractionDocument,
-    markup: &[u16],
-    start: usize,
-    end: usize,
-    base_url: &str,
-) -> Result<RetainedFragment, FragmentError> {
-    CreateFragmentFromMarkupPolicy(
-        document,
-        markup,
-        start,
-        end,
-        base_url,
-        html_parser::parser::parser_content_policy::ParserContentPolicy::DisallowScriptingAndPluginContent,
-    )
-}
-/// InsertHTML uses serialization.h's default AllowScriptingContent policy;
-/// clipboard imports retain their separate inert/sanitized parser policy.
-pub fn CreateFragmentForInsertHTML(
-    document: &InteractionDocument,
-    markup: &[u16],
-) -> Result<RetainedFragment, FragmentError> {
-    CreateFragmentFromMarkupPolicy(
-        document,
-        markup,
-        0,
-        markup.len(),
-        "",
-        html_parser::parser::parser_content_policy::ParserContentPolicy::AllowScriptingContent,
-    )
-}
-fn CreateFragmentFromMarkupPolicy(
-    document: &InteractionDocument,
-    markup: &[u16],
-    start: usize,
-    end: usize,
-    base_url: &str,
-    policy: html_parser::parser::parser_content_policy::ParserContentPolicy,
-) -> Result<RetainedFragment, FragmentError> {
-    let mut owner = document.borrow_mut();
-    let native = owner.GetDocumentMut();
-    if !native.IsActive() {
-        return Err(FragmentError::DocumentChanged);
-    }
-    let identity = native.RootHandle().Identity();
-    let root = html_parser::markup_fragment::CreateFragmentFromMarkupWithContext(
-        native, markup, start, end, base_url, policy, false,
-    )
-    .map_err(|_| FragmentError::InvalidOffsets)?
-    .ok_or(FragmentError::ParseFailed)?;
-    Ok(RetainedFragment {
-        root: native.Node(root).Id(),
-        document: document.clone(),
-        identity,
-    })
-}
-
-use crate::core::editing::serializers::{
-    markup_accumulator::{self, MarkupDocument},
-    markup_formatter::ResolveUrls,
-};
-/// Canonical HTML/XML node serialization used by link/image drag DataTransfer.
-pub fn CreateMarkup(
-    document: &InteractionDocument,
-    node: u64,
-    resolve: ResolveUrls,
-) -> Result<Vec<u16>, FragmentError> {
-    let owner = document.borrow();
-    let document = owner.GetDocument();
-    let node = document
-        .FindNodeById(node)
-        .ok_or(FragmentError::InvalidSelection)?;
-    Ok(markup_accumulator::CreateMarkup(
-        &MarkupDocument(document),
-        node,
-        false,
-        resolve,
-    ))
-}
-
 /// A call-scoped Style engine leaf. The retained result shares the compiled
 /// declaration owner; Interaction neither reparses style text nor owns a resolver.
 // Kept: FrameSelection::SelectedHtmlForClipboard borrows the document’s editing style through browser::markup_sanitization::MarkupStyles.
@@ -230,33 +141,3 @@ pub type MarkupWriter<'a, E> = dyn Fn(
     layout::result::LayoutOutput<'_>,
     &dyn MarkupStyleQueries,
 ) -> Result<Vec<u16>, E> + 'a;
-
-pub use crate::core::editing::editing_position_context::{
-    SerializeMarkupBody, SerializeMarkupRange, SerializeMarkupRangeWithAncestor,
-};
-
-/// FrameSelection::SelectedHtmlForClipboard's exact CreateMarkup options.
-pub fn SelectedHtmlForClipboard(
-    document: &dom::Document,
-    layout: layout::result::LayoutOutput<'_>,
-    styles: &dyn MarkupStyleQueries,
-    selection: layout::values::DOMSelection,
-) -> Result<
-    Vec<u16>,
-    crate::core::editing::serializers::styled_markup_serializer::SerializationError,
-> {
-    use crate::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions;
-    SerializeMarkupRange(
-        document,
-        layout,
-        styles,
-        selection,
-        CreateMarkupOptions {
-            annotate_for_interchange: true,
-            resolve_urls: ResolveUrls::NonLocal,
-            ignore_css_text_transforms: true,
-            skip_unselectable_content: true,
-            ..Default::default()
-        },
-    )
-}

@@ -366,18 +366,65 @@ const ENGINES: &[Engine] = &[
             "interaction_hit_testing",
             "interaction_event_dispatch",
             "interaction_editing_core",
+            "interaction_caret",
+            "frame_caret",
+            "drag_caret",
+            "selection_paint",
+            "dom_selection",
+            "pointer_selection",
+            "pointer_selection_commit",
+            "pointer_selection_frame",
+            "pointer_selection_range",
+            "selection_focus",
+            "selection_geometry",
+            "selection_handles",
+            "selection_modifier",
+            "line_navigation",
+            "sentence_navigation",
+            "word_navigation",
+            "selection_mutation",
+            "text_control_selection",
             "interaction_selection",
             "clipboard_commands",
             "delete_commands",
+            "history_commands",
+            "history_replay",
+            "typing_commands",
             "format_commands",
             "fragment_commands",
+            "block_formatting",
             "list_commands",
             "move_commands",
             "selection_commands",
             "style_commands",
             "editor_commands",
+            "drag_editing",
+            "control_insertion",
+            "selection_deletion",
+            "apply_style",
+            "markup_export",
+            "markup_import",
+            "paragraph_move",
+            "whitespace_rebalance",
+            "paragraph_break",
+            "text_insertion",
+            "typing_deletion",
+            "interaction_typing",
+            "fragment_preparation",
+            "smart_replace",
+            "nbsp_normalization",
+            "fragment_insertion",
+            "selection_replacement",
             "input_method",
+            "composition_markers",
+            "editor_keyboard",
+            "key_bindings",
+            "character_input",
             "text_input",
+            "text_entry",
+            "text_newline",
+            "text_paste",
+            "text_input_info",
             "interaction_editing",
             "interaction_focus_controller",
             "interaction_focus",
@@ -887,7 +934,7 @@ fn window_page_paths_do_not_reselect_engines() {
     let mut paths = Vec::new();
     rust_files(&dir, &mut paths);
     for path in paths {
-        if path == dir.join("controller/assembly.rs") || declared_under_cfg_test(&path) {
+        if declared_under_cfg_test(&path) {
             continue;
         }
         let source = std::fs::read_to_string(&path).unwrap();
@@ -901,13 +948,36 @@ fn window_page_paths_do_not_reselect_engines() {
             "default_page_compositor(", "default_page_paint(",
             "DocumentEngines::default_in(", "BrowserLoader::default(",
             "InteractionModule::default(", "LayerizeEngine::default(",
-            "ImplCompositorEngine::default(",
+            "ImplCompositorEngine::default(", "MainCompositor::new(",
+            "EventLoopEngine::new_in(", "PageCompositor::new(", ".gestures.",
         ] {
             assert!(
                 !code.contains(choice),
                 "{} bypasses the application selection via {choice}",
                 path.display()
             );
+        }
+    }
+}
+
+/// Normal controls operate on Page values. The inspector has a distinct
+/// document inspection protocol and does not participate in this path.
+#[test]
+fn window_controls_use_page_input_and_queries() {
+    let dir = root().join("crates/browser/browser_window/src/controller");
+    for name in ["document.rs", "page_dom.rs", "chrome/controls.rs", "chrome/omnibox.rs", "chrome/web_contents.rs"] {
+        let source = std::fs::read_to_string(dir.join(name)).unwrap();
+        let code: String = source.lines()
+            .map(strip_rust_line_comment)
+            .flat_map(str::split_whitespace)
+            .collect();
+        for bypass in [
+            ".Document(", ".GetDocument(", ".GetLayoutEngine(", ".LeaseLayoutDocument(",
+            ".RunNativeScript(", ".ApplyDOMMutation(", ".SetEmbeddedSurface(", ".SetEmbeddedImage(",
+            ".SetTextControlSelection(", ".QueueFrameInput(", ".QueueCanonicalFrameInput(",
+            ".QueueBrowserGesture(", ".BindExternalCompositorPresentationClock(",
+        ] {
+            assert!(!code.contains(bypass), "{name} bypasses Page via {bypass}");
         }
     }
 }
@@ -2990,8 +3060,10 @@ const INTERACTION_LAYERS: &[&[&str]] = &[
     &["interaction_focus_controller", "interaction_scrolling"],
     &["interaction_focus"],
     &["interaction_editing_core"],
-    &["interaction_selection", "clipboard_commands", "delete_commands", "format_commands", "fragment_commands", "list_commands", "move_commands", "selection_commands", "style_commands", "input_method", "text_input"],
-    &["editor_commands"],
+    &["pointer_selection_frame"],
+    &["frame_caret", "drag_caret", "selection_paint", "dom_selection", "pointer_selection_commit", "pointer_selection_range", "selection_focus", "selection_geometry", "selection_handles", "line_navigation", "sentence_navigation", "word_navigation", "selection_mutation", "text_control_selection", "clipboard_commands", "delete_commands", "block_formatting", "history_replay", "typing_commands", "format_commands", "fragment_commands", "list_commands", "move_commands", "selection_commands", "style_commands", "drag_editing", "control_insertion", "selection_deletion", "apply_style", "markup_export", "markup_import", "paragraph_move", "whitespace_rebalance", "paragraph_break", "text_insertion", "typing_deletion", "fragment_preparation", "smart_replace", "nbsp_normalization", "composition_markers", "key_bindings", "character_input", "text_entry", "text_newline", "text_paste", "text_input_info"],
+    &["editor_keyboard", "text_input", "input_method", "interaction_caret", "pointer_selection", "selection_modifier", "history_commands", "fragment_insertion", "interaction_typing"],
+    &["interaction_selection", "editor_commands", "selection_replacement"],
     &["interaction_editing"],
     &["interaction_type_ahead", "input_values", "navigation_request", "close_watcher"],
     &["popup_context", "radio_navigation"],
@@ -3016,6 +3088,26 @@ const INTERACTION_LAYERS: &[&[&str]] = &[
     &["interaction_event_handling"],
     &["interaction"],
 ];
+
+/// Editing siblings such as the IME must not pull in a document parser
+/// through a shared helper. The default importer belongs to assembly.
+#[test]
+fn editing_core_is_independent_of_markup_engines() {
+    let graph = graph();
+    let mut pending = vec!["interaction_editing_core"];
+    let mut seen = BTreeSet::new();
+    while let Some(name) = pending.pop() {
+        if seen.insert(name) {
+            for dep in &graph[name] {
+                assert!(
+                    !matches!(dep.as_str(), "html_parser" | "markup_import" | "markup_export"),
+                    "interaction_editing_core reaches {dep} through {name}"
+                );
+                pending.push(dep.as_str());
+            }
+        }
+    }
+}
 
 /// Outside crates that depend on an internal Interaction package: (from,
 /// to, citation). Any dependency section counts. Remove an entry in the
@@ -3118,9 +3210,23 @@ fn interaction_three_doors() {
                 "interaction_type_ahead" if name == "select_control" => None,
                 "interaction_type_ahead" => Some("temporal_input"),
                 "interaction_focus_controller" => Some("interaction_focus"),
-                "clipboard_commands" | "delete_commands" | "format_commands" | "fragment_commands" | "list_commands" | "move_commands" | "selection_commands" | "style_commands" => Some("editor_commands"),
-                "interaction_editing_core" if matches!(name.as_str(), "interaction_selection" | "clipboard_commands" | "delete_commands" | "format_commands" | "fragment_commands" | "list_commands" | "move_commands" | "selection_commands" | "style_commands" | "editor_commands" | "input_method" | "text_input") => None,
-                "interaction_editing_core" | "interaction_selection" | "editor_commands" | "input_method" | "text_input" => Some("interaction_editing"),
+                "clipboard_commands" | "delete_commands" | "history_commands" | "typing_commands" | "block_formatting" | "format_commands" | "fragment_commands" | "list_commands" | "move_commands" | "selection_commands" | "style_commands" => Some("editor_commands"),
+                "frame_caret" | "drag_caret" | "selection_paint" => Some("interaction_caret"),
+                "line_navigation" | "sentence_navigation" | "word_navigation" => Some("selection_modifier"),
+                "dom_selection" | "pointer_selection" | "selection_focus" | "selection_geometry" | "selection_handles" | "selection_modifier" | "selection_mutation" | "text_control_selection" => Some("interaction_selection"),
+                "pointer_selection_frame" if matches!(name.as_str(), "pointer_selection" | "pointer_selection_commit" | "pointer_selection_range") => None,
+                "pointer_selection_frame" => Some("pointer_selection"),
+                "pointer_selection_commit" | "pointer_selection_range" => Some("pointer_selection"),
+                "history_replay" => Some("history_commands"),
+                "text_insertion" | "typing_deletion" => Some("interaction_typing"),
+                "smart_replace" | "nbsp_normalization" => Some("fragment_insertion"),
+                "fragment_preparation" | "fragment_insertion" => Some("selection_replacement"),
+                "composition_markers" => Some("input_method"),
+                "key_bindings" | "character_input" => Some("editor_keyboard"),
+                "editor_keyboard" => Some("interaction_editing"),
+                "text_entry" | "text_newline" | "text_paste" => Some("text_input"),
+                "interaction_editing_core" if matches!(name.as_str(), "editor_keyboard" | "key_bindings" | "character_input" | "text_entry" | "text_newline" | "text_paste" | "composition_markers" | "frame_caret" | "drag_caret" | "interaction_caret" | "dom_selection" | "pointer_selection" | "pointer_selection_commit" | "pointer_selection_frame" | "pointer_selection_range" | "selection_focus" | "selection_geometry" | "selection_handles" | "selection_modifier" | "line_navigation" | "sentence_navigation" | "word_navigation" | "text_control_selection" | "interaction_selection" | "clipboard_commands" | "delete_commands" | "history_commands" | "history_replay" | "typing_commands" | "block_formatting" | "format_commands" | "fragment_commands" | "list_commands" | "move_commands" | "selection_commands" | "style_commands" | "editor_commands" | "drag_editing" | "control_insertion" | "selection_deletion" | "apply_style" | "markup_export" | "markup_import" | "paragraph_move" | "whitespace_rebalance" | "paragraph_break" | "text_insertion" | "typing_deletion" | "interaction_typing" | "smart_replace" | "nbsp_normalization" | "fragment_preparation" | "fragment_insertion" | "selection_replacement" | "input_method" | "text_input" | "text_input_info") => None,
+                "interaction_editing_core" | "interaction_caret" | "interaction_selection" | "editor_commands" | "drag_editing" | "control_insertion" | "selection_deletion" | "apply_style" | "markup_export" | "markup_import" | "paragraph_move" | "whitespace_rebalance" | "paragraph_break" | "interaction_typing" | "selection_replacement" | "input_method" | "text_input" | "text_input_info" => Some("interaction_editing"),
                 _ => None,
             };
             if let Some(root) = branch.filter(|root| *root != name) {

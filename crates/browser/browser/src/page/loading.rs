@@ -251,6 +251,7 @@ impl Page {
         } else {
             self.state.MainFrame().ApplyDOMMutationWithoutScript(&mutation);
         }
+        self.RunReadyNativeScripts()?;
         self.Lifecycle().UpdateFrameIfNeeded()
     }
     /// Replace the document with `source`, parsed as the supplied document.

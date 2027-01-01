@@ -11,7 +11,7 @@ use super::{
     commands::editor_command_input_type::SelectionModifyDirection,
     frame_selection::FrameSelection,
     position::TextAffinity,
-    selection_modifier::{SelectionModifier, SelectionModifyAlteration},
+    selection_modifier::{ISelectionModifierEngine, SelectionModifyAlteration, SelectionMove, SelectionMovement},
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
     text_granularity::TextGranularity,
     visible_selection::VisibleSelection,
@@ -45,6 +45,7 @@ pub struct PreparedSelectionModification<S> {
 /// The same modifier path as Modify below, with only immutable results leaving
 /// the resident geometry call. Publication still belongs to FrameSelection.
 pub fn PrepareSelectionModification<S>(
+    engine: &dyn ISelectionModifierEngine,
     geometry: &EditingPositionContext<'_>,
     selection: VisibleSelection<u64>,
     mut state: SelectionModificationState,
@@ -53,25 +54,30 @@ pub fn PrepareSelectionModification<S>(
     granularity: TextGranularity,
     build: impl FnOnce(&VisibleSelection<u64>) -> S,
 ) -> PreparedSelectionModification<S> {
-    let mut modifier = SelectionModifier::new(selection, state.x_pos);
+    let mut modifier = SelectionMovement::new(selection, state.directional);
+    modifier.x_pos = state.x_pos;
     if state.bidi_visual_order {
-        modifier.SetCaretBidiLevel(state.caret_bidi_level);
-        modifier.SetEnteredBidiRun(state.entered_bidi_run);
+        modifier.caret_bidi_level = state.caret_bidi_level;
+        modifier.entered_bidi_run = state.entered_bidi_run;
     }
-    modifier.SetSelectionIsDirectional(state.directional);
-    let modified = modifier.Modify(geometry, alter, direction, granularity);
+    let modified = engine.Modify(
+        geometry,
+        &mut modifier,
+        alter,
+        SelectionMove::Step { direction, granularity },
+    );
     let intent = selection_intent(
         alter,
         direction,
         granularity,
-        modifier.DirectionOfSelection(geometry),
+        engine.DirectionOfSelection(geometry, &modifier),
         geometry.Behavior().ShouldSkipSpaceWhenMovingRight(),
     );
     let mut result = modifier.Selection(geometry);
     if state.bidi_visual_order {
         let previous = state.caret_bidi_level;
-        state.caret_bidi_level = modifier.CaretBidiLevel();
-        state.entered_bidi_run = modifier.EnteredBidiRun();
+        state.caret_bidi_level = modifier.caret_bidi_level;
+        state.entered_bidi_run = modifier.entered_bidi_run;
         if let Some(level) = state.caret_bidi_level {
             result.affinity = if previous == Some(level) && level & 1 == 0 {
                 TextAffinity::Upstream
@@ -80,7 +86,7 @@ pub fn PrepareSelectionModification<S>(
             };
         }
     }
-    state.x_pos = modifier.XPosForVerticalArrowNavigation();
+    state.x_pos = modifier.x_pos;
     PreparedSelectionModification {
         selection: build(&result),
         modified,

@@ -85,7 +85,11 @@ pub(crate) fn TimeToEffectChange(
     runs_on_compositor: bool,
 ) -> Option<f64> {
     let timing = &effect.definition.timing;
-    if effect.start_time.is_none() || effect.IsPaused() || effect.object.cancelled {
+    if !effect.HasDocumentTimeline()
+        || effect.start_time.is_none()
+        || effect.IsPaused()
+        || effect.object.cancelled
+    {
         return None;
     }
     let start_delay = timing.delay;
@@ -116,14 +120,21 @@ pub(crate) fn TimeToEffectChange(
 pub(crate) fn AnimationPhaseAndIteration(
     timing: &CSSAnimationTiming,
     local_time: f64,
+    end_aligned: bool,
 ) -> (Phase, Option<f64>) {
     let active_duration = ActiveDuration(timing);
-    let phase = CalculatePhase(local_time, timing.delay, active_duration);
+    let at_end = local_time == (timing.delay + active_duration).max(0.0);
+    let phase = if end_aligned && at_end {
+        Phase::Active
+    } else {
+        CalculatePhase(local_time, timing.delay, active_duration)
+    };
     let duration = timing.duration.max(0.0);
     let iteration = match phase {
         Phase::Before => {
             matches!(timing.fill, CSSFillMode::Backwards | CSSFillMode::Both).then_some(0.0)
         }
+        Phase::Active if at_end => Some((timing.iterations.ceil() - 1.0).max(0.0)),
         Phase::Active => Some(if duration == 0.0 {
             0.0
         } else {
@@ -156,7 +167,7 @@ pub(crate) fn OnAnimationEventCondition(
     local_time: f64,
     events: &mut Vec<CSSAnimationEvent>,
 ) {
-    let timing = &effect.definition.timing;
+    let timing = effect.Timing();
     let active_duration = ActiveDuration(timing);
     let previous_phase = effect.previous_phase;
     let node_id = effect.definition.key.node_id;
@@ -267,7 +278,7 @@ pub(crate) fn SampleCSSAnimation(
     local_time: f64,
     unsupported: &mut Vec<UnsupportedInterpolation>,
 ) -> CSSSample {
-    let timing = &effect.definition.timing;
+    let timing = effect.Timing();
     let duration = timing.duration.max(0.0);
     let active_duration = if duration == 0.0 {
         0.0
@@ -296,10 +307,20 @@ pub(crate) fn SampleCSSAnimation(
                 true,
             )
         }
-    } else if matches!(timing.fill, CSSFillMode::Forwards | CSSFillMode::Both) {
+    } else if matches!(timing.fill, CSSFillMode::Forwards | CSSFillMode::Both)
+        || (effect.EndAligned() && local_time == (timing.delay + active_duration).max(0.0))
+    {
         let final_iteration = timing.iterations.ceil().max(1.0) as u64 - 1;
         (
-            Some(DirectedProgress(1.0, final_iteration, timing.direction)),
+            Some(DirectedProgress(
+                if timing.iterations.fract() > 0.0 {
+                    timing.iterations.fract()
+                } else {
+                    1.0
+                },
+                final_iteration,
+                timing.direction,
+            )),
             false,
         )
     } else {
@@ -311,7 +332,6 @@ pub(crate) fn SampleCSSAnimation(
             active,
         };
     };
-    let progress = ApplyEasing(&timing.easing, progress);
     CSSSample {
         declarations: SampleKeyframes(effect, progress, unsupported),
         active,
@@ -359,7 +379,7 @@ fn SampleKeyframes(
         }
         let upper = values
             .iter()
-            .position(|value| value.0 >= progress)
+            .position(|value| value.0 > progress)
             .unwrap_or(values.len() - 1);
         let lower = upper.saturating_sub(1);
         let (start_offset, start) = values[lower];
@@ -369,7 +389,9 @@ fn SampleKeyframes(
         } else {
             (progress - start_offset) / (end_offset - start_offset)
         };
-        let interval = interval.clamp(0.0, 1.0);
+        // cpp: interpolation_effect.cc:9-44 GetActiveInterpolations. The CSS
+        // animation timing function belongs to each keyframe interval.
+        let interval = ApplyEasing(&effect.Timing().easing, interval);
         // A pair the interpolation types cannot merge (different keywords,
         // functions or unresolved var() references) is not dropped: Blink's
         // InvalidatableInterpolation falls back to a FlipPrimitiveInterpolation

@@ -89,18 +89,7 @@ pub enum StyleTimeline {
         inset: TimelineInset,
     },
 }
-// cpp: bindings/core/v8/v8_timeline_range.h:27; animation/timeline_offset.h:22-46.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TimelineNamedRange {
-    kNone,
-    kCover,
-    kContain,
-    kEntry,
-    kEntryCrossing,
-    kExit,
-    kExitCrossing,
-    kScroll,
-}
+pub use style_values::TimelineNamedRange;
 #[derive(Clone, Debug)]
 pub struct TimelineOffset {
     pub name: TimelineNamedRange,

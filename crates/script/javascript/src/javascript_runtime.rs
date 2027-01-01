@@ -1616,6 +1616,10 @@ pub struct RuntimeOptions {
 /// on its owning thread. Frame realms are managed by that agent's runtime.
 // Kept: embedder agent creation service, impl in javascript and embedders.
 pub trait ScriptRuntimeProvider: Send + Sync {
+    /// Once per backing thread, before its first runtime. A provider can
+    /// bind its thread-local resources to the supplied allocation owner.
+    fn initialize_thread(&self, _owner: &memory_allocator::MemoryAllocator) {}
+
     fn create_runtime(&self, options: RuntimeOptions) -> Box<dyn JavaScriptRuntime>;
 }
 

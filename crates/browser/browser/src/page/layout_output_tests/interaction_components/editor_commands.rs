@@ -59,20 +59,48 @@ impl IEditorCommandEngine for Commands {
 }
 
 pub(super) fn with_commands(commands: Box<dyn IEditorCommandEngine>, test: impl FnOnce(&mut Page)) {
-    with_command_page(
-        crate::EditingEngine::new(
-            Box::new(crate::InputMethodEngine),
-            Box::new(crate::TextInputEngine),
-            commands,
-        ),
-        None,
+    with_keyboard(
+        Box::new(crate::EditorKeyboardEngine::default()),
+        commands,
         "<!doctype html><body><p>select this text</p></body>",
         test,
     )
 }
 
+fn with_keyboard(
+    keyboard: Box<dyn crate::IEditorKeyboardEngine>,
+    commands: Box<dyn IEditorCommandEngine>,
+    html: &str,
+    test: impl FnOnce(&mut Page),
+) {
+    with_command_page(
+        crate::EditingEngine::new(
+            keyboard,
+            Box::new(crate::InputMethodEngine::default()),
+            Box::new(crate::TextInputEngine::default()),
+            commands,
+            Box::new(crate::DragEditEngine),
+            Box::new(crate::ControlInsertionEngine),
+            Box::new(crate::SelectionReplacementEngine::default()),
+            Box::new(crate::SelectionDeletionEngine),
+            Box::new(crate::ApplyStyleEngine),
+            Box::new(crate::MarkupExportEngine),
+            Box::new(crate::MarkupImportEngine),
+            Box::new(crate::ParagraphMoveEngine),
+            Box::new(crate::WhitespaceRebalanceEngine),
+            Box::new(crate::ParagraphBreakEngine),
+            Box::new(crate::TypingEngine::default()),
+            Box::new(crate::CaretEngine::default()),
+            Box::new(crate::TextInputInfoEngine),
+        ),
+        None,
+        html,
+        test,
+    )
+}
+
 pub(super) fn with_command_page(
-    editing: crate::EditingEngine,
+    editing: impl crate::IEditingEngine,
     client: Option<Rc<RefCell<dyn crate::page::PageClient>>>,
     html: &str,
     test: impl FnOnce(&mut Page),
@@ -82,7 +110,11 @@ pub(super) fn with_command_page(
         &context,
         320.,
         200.,
-        PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None),
+        PageRendering::default_in(
+            &context.memory_allocator,
+            context.options.fonts.render,
+            None,
+        ),
     );
     config.scripts = ScriptConfig::Enabled;
     config.client = client;
@@ -116,10 +148,32 @@ pub(super) fn eval(page: &mut Page, script: &str) {
 }
 
 pub(super) fn with_rich_commands(commands: EditorCommandEngine, test: impl FnOnce(&mut Page)) {
+    with_rich_import(commands, Box::new(crate::MarkupImportEngine), test);
+}
+
+pub(super) fn with_rich_import(
+    commands: EditorCommandEngine,
+    importer: Box<dyn crate::IMarkupImportEngine>,
+    test: impl FnOnce(&mut Page),
+) {
     let editing = crate::EditingEngine::new(
-        Box::new(crate::InputMethodEngine),
-        Box::new(crate::TextInputEngine),
+        Box::new(crate::EditorKeyboardEngine::default()),
+        Box::new(crate::InputMethodEngine::default()),
+        Box::new(crate::TextInputEngine::default()),
         Box::new(commands),
+        Box::new(crate::DragEditEngine),
+        Box::new(crate::ControlInsertionEngine),
+        Box::new(crate::SelectionReplacementEngine::default()),
+        Box::new(crate::SelectionDeletionEngine),
+        Box::new(crate::ApplyStyleEngine),
+        Box::new(crate::MarkupExportEngine),
+        importer,
+        Box::new(crate::ParagraphMoveEngine),
+        Box::new(crate::WhitespaceRebalanceEngine),
+        Box::new(crate::ParagraphBreakEngine),
+        Box::new(crate::TypingEngine::default()),
+        Box::new(crate::CaretEngine::default()),
+        Box::new(crate::TextInputInfoEngine),
     );
     with_command_page(editing,None,"<!doctype html><body><div id='editor' contenteditable='true'><p>hello</p><p>world</p></div></body>",|page|{
         eval(page, "window.field = document.getElementById('editor');
@@ -269,5 +323,133 @@ fn script_widget_and_interpreted_bindings_share_one_child_and_keep_their_sources
                 ]
             );
         })
+    });
+}
+
+#[test]
+fn keyboard_children_share_the_installed_commands_and_release_the_key_before_input() {
+    use crate::{ICharacterInputEngine, IEditorKeyboardEngine, IKeyBindingEngine};
+    use interaction::events::KeyboardEvent;
+    use interaction::input_events::KeyEventType;
+
+    struct Keyboard(Rc<Cell<usize>>, crate::EditorKeyboardEngine);
+    impl IEditorKeyboardEngine for Keyboard {
+        fn HandleKey(&self, ctx: &crate::EditorKeyboardContext<'_>) -> Result<bool, &'static str> {
+            self.0.set(self.0.get() + 1);
+            self.1.HandleKey(ctx)
+        }
+    }
+    struct Bindings;
+    impl IKeyBindingEngine for Bindings {
+        fn InterpretKeyEvent(
+            &self,
+            event: &KeyboardEvent,
+            _: foundation::WritingMode,
+        ) -> Option<Command> {
+            match event.key() {
+                "ArrowLeft" => Some(Command::Bold),
+                // A refused character binding may still insert text.
+                "a" => Some(Command::Italic),
+                _ => None,
+            }
+        }
+        fn ShouldInsertCharacter(&self, event: &KeyboardEvent) -> bool {
+            event.key() != "z"
+        }
+    }
+    struct Characters(Rc<RefCell<Vec<u16>>>);
+    impl ICharacterInputEngine for Characters {
+        fn Insert(&self, ctx: &crate::CharacterInputContext<'_>) -> Result<bool, &'static str> {
+            assert!(ctx.event.borrow_mut().KeyEvent().is_some());
+            self.0.borrow_mut().extend_from_slice(ctx.text);
+            crate::CharacterInputEngine.Insert(ctx)
+        }
+    }
+
+    crate::test_thread::run(|| {
+        let keys = Rc::new(Cell::new(0));
+        let chars = Rc::new(RefCell::new(Vec::new()));
+        let trace = Rc::new(Trace::default());
+        let keyboard = Keyboard(
+            keys.clone(),
+            crate::EditorKeyboardEngine::new(
+                Box::new(Bindings),
+                Box::new(Characters(chars.clone())),
+            ),
+        );
+        with_keyboard(
+            Box::new(keyboard),
+            Box::new(Commands(trace.clone(), EditorCommandEngine::default())),
+            "<!doctype html><textarea id='area'></textarea>",
+            |page| {
+                eval(
+                    page,
+                    "window.field = document.getElementById('area');
+                     field.focus();
+                     window.inputs = [];
+                     field.addEventListener('beforeinput', event => {
+                       inputs.push(event.data);
+                       if (event.data === 'x') event.preventDefault();
+                     });",
+                );
+                send(page, "Underline");
+                assert_eq!(keys.get(), 0);
+                page.Dispatch(&InputEvent::Key(KeyEvent {
+                    key: "ArrowLeft".into(),
+                    code: "ArrowLeft".into(),
+                    key_code: 37,
+                    ..Default::default()
+                }))
+                .unwrap();
+                assert_eq!(keys.get(), 1);
+                // The handled raw key suppresses just the next Char in
+                // WebFrameWidgetImpl. Only the following three reach the editor.
+                for (key, expected) in [("q", 1), ("z", 2), ("a", 3), ("x", 4)] {
+                    page.Dispatch(&InputEvent::Key(KeyEvent {
+                        r#type: KeyEventType::kChar,
+                        is_standalone_char: true,
+                        code: format!("Key{}", key.to_ascii_uppercase()),
+                        key_code: key.as_bytes()[0].to_ascii_uppercase() as u32,
+                        key: key.into(),
+                        text: key.into(),
+                        unmodified_text: key.into(),
+                        ..Default::default()
+                    }))
+                    .unwrap();
+                    assert_eq!(keys.get(), expected, "after {key}");
+                }
+                assert_eq!(
+                    trace.executed.take(),
+                    [
+                        (
+                            Command::Underline,
+                            Source::kMenuOrKeyBinding,
+                            None,
+                            String::new()
+                        ),
+                        (
+                            Command::Bold,
+                            Source::kMenuOrKeyBinding,
+                            Some("ArrowLeft".into()),
+                            String::new()
+                        ),
+                        (
+                            Command::Italic,
+                            Source::kMenuOrKeyBinding,
+                            Some("a".into()),
+                            String::new()
+                        ),
+                    ]
+                );
+                assert_eq!(chars.take(), [u16::from(b'a'), u16::from(b'x')]);
+                eval(
+                    page,
+                    "if (inputs.join(',') !== 'a,x' || field.value !== 'a')
+                     throw Error(JSON.stringify([inputs, field.value]));",
+                );
+            },
+        );
+        assert_eq!(Rc::strong_count(&keys), 1);
+        assert_eq!(Rc::strong_count(&chars), 1);
     });
 }

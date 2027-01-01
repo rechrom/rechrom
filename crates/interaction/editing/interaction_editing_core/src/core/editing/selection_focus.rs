@@ -71,7 +71,7 @@ pub struct SelectionFocusRange<P> {
 /// selection, focusability and VisiblePosition canonicalization. Tree,
 /// editability, shadow and text-control facts are read from `GetDocument()`
 /// directly; nodes are that Document's node ids.
-// Kept: two impls (editing_position_context CaretSelectionFocus, mouse_selection_geometry MouseSelectionFocus), the caret's and a mouse selection's FrameSelection::SelectionHasFocus reads (frame_selection.cc:727-815).
+// Kept: two impls (editing_position_context CaretSelectionFocus, selection_focus_geometry RangeSelectionFocus), the caret's and a range's FrameSelection::SelectionHasFocus reads (frame_selection.cc:727-815).
 pub trait SelectionFocusDOM {
     fn GetDocument(&self) -> &dom::Document;
     fn UpdateStyleAndLayoutForSelection(&self);

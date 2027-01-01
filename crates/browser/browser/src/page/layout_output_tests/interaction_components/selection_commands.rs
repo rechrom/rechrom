@@ -26,12 +26,15 @@ fn selection_child_can_decline_select_all_and_leave_native_motion_available() {
         let commands = EditorCommandEngine::new(
             Box::new(crate::ClipboardCommandEngine),
             Box::new(crate::StyleCommandEngine),
+            Box::new(crate::BlockFormattingEngine),
             Box::new(crate::ListCommandEngine),
             Box::new(crate::FormatCommandEngine),
             Box::new(crate::FragmentCommandEngine),
             Box::new(crate::MoveCommandEngine),
             Box::new(Selections(trace.clone())),
             Box::new(crate::DeleteCommandEngine),
+            Box::new(crate::TypingCommandEngine),
+            Box::new(crate::HistoryCommandEngine::default()),
         );
         with_rich_commands(commands, |page| {
             eval(
@@ -135,6 +138,30 @@ fn transpose_rechecks_the_range_after_a_listener_moves_the_caret() {
                 "check(seen.join(',') === 'eh,eh', 'beforeinput '+JSON.stringify(seen));
                 check(field.textContent === 'helloowrld', 'new range');
                 check(document.execCommand('undo') && field.textContent === 'helloworld', 'undo');",
+            );
+        });
+    });
+}
+
+#[test]
+fn transpose_rejects_more_than_two_utf16_units_before_dispatch() {
+    crate::test_thread::run(|| {
+        with_rich_commands(EditorCommandEngine::default(), |page| {
+            eval(
+                page,
+                "window.seen = [];
+                const text = field.firstChild.firstChild;
+                text.replaceData(0, 1, '😀');
+                window.getSelection().collapse(text, 2);
+                field.addEventListener('beforeinput', e => {
+                    if (e.inputType === 'insertTranspose') seen.push(e.data);
+                });",
+            );
+            send(page, "Transpose");
+            eval(
+                page,
+                "check(seen.length === 0, 'invalid transpose event');
+                check(field.textContent === '😀elloworld', 'intact text');",
             );
         });
     });

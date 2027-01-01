@@ -208,6 +208,8 @@ pub trait DefaultActionsHost: crate::ISpinButtonFrame + crate::select::IListBoxA
     // Node::DefaultEventHandler tails that still run in EventHandling (C8b).
     /// MouseEventManager::HandleMiddleClickAutoscroll's start at `node`.
     fn MiddleClickAutoscroll(&self, node: u64);
+    /// ContextMenuController's selection update for the raw mouse target.
+    fn ContextMenuEventDefaultHandler(&self, event: &EventRef);
     /// EventHandler::DefaultTextInputEventHandler for a TextEvent.
     fn TextEventDefaultHandler(&self, event: &EventRef);
     /// EventHandler::DefaultKeyboardEventHandler for a KeyboardEvent at `node`.
@@ -431,6 +433,12 @@ impl DefaultActions<'_> {
             native.borrow().AsMouseEvent().map(|event| event.button()),
         ) {
             self.Context().host.MiddleClickAutoscroll(node_id);
+            return;
+        }
+        // node.cc:3426-3431. Canceled events never reach this raw target
+        // action. A script-dispatched contextmenu has no native menu scope.
+        if event.IsType("contextmenu") && event.Trusted() && native.borrow().AsMouseEvent().is_some() {
+            self.Context().host.ContextMenuEventDefaultHandler(native);
             return;
         }
         // Node.cc:3432-3437 forwards the original TextEvent only at its raw

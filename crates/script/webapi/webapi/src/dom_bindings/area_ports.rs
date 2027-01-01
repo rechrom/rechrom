@@ -71,6 +71,14 @@ impl webapi_dom::bindings::NodeBindingHost for DOMJavaScriptBindings {
         self.DOMArea().CreateSVGPoint(x, y)
     }
 
+    /// SVGRectTearOff::CreateDetached in the Window's store.
+    fn CreateSVGRect(&self) -> HostResult {
+        if !crate::modules::SVGDOM::AVAILABLE {
+            return Self::type_error("Illegal invocation");
+        }
+        self.DOMArea().CreateSVGRect()
+    }
+
     /// ContainerNode::QuerySelectorAll (container_node.cc): SelectorQuery
     /// lives in the CSS area (Blink core/css); the static NodeList wrapper
     /// is the facade's collection table.

@@ -13,7 +13,7 @@ use crate::{
 };
 use dom::InteractionStateMutation;
 use interaction_scrolling::core::input::event_handler::EventHandlerScrollRouting;
-use std::{cell::RefCell, ops::Range, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 // cpp: interaction/interaction_engine.cc:88-118
 fn ExplicitTarget(input: &InputEvent) -> Option<u64> {
@@ -97,103 +97,6 @@ pub(crate) struct FrameScrolling {
     pub(crate) native_scroll: Rc<RefCell<Option<Rc<crate::scroll::core::frame::local_frame_scroll::LocalFrameScrollOwners>>>>,
 }
 
-// WebTextInputInfo and ui::mojom::TextInputState. Keep the control type
-// separate from the author's inputmode, including for password controls.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextInputType {
-    Text, TextArea, Password, Search, Email, Number, Telephone, Url,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextInputMode {
-    Default, None, Text, Tel, Url, Email, Numeric, Decimal, Search,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TextInputAction {
-    Default, Enter, Done, Go, Next, Previous, Search, Send,
-}
-
-/// Control metadata shared by hit testing and the focused IME client.
-/// Reading this never accesses the field's text or selection.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TextInputTraits {
-    pub input_type: TextInputType,
-    pub mode: TextInputMode,
-    pub action: TextInputAction,
-    pub virtual_keyboard_manual: bool,
-}
-
-impl TextInputTraits {
-    pub fn ForControl(document: &dom::Document, index: usize) -> Option<Self> {
-        let node = document.Node(index);
-        // InputMethodController::TextInputType, InputModeOfFocusedElement
-        // and InputActionOfFocusedElement (input_method_controller.cc).
-        use dom::DOMInputType;
-        if document.IsDisabledFormControl(index) || node.FindAttribute("readonly").is_some() {
-            return None;
-        }
-        let input_type = match document.InputType(index) {
-            Some(DOMInputType::kText) => TextInputType::Text,
-            Some(DOMInputType::kPassword) => TextInputType::Password,
-            Some(DOMInputType::kSearch) => TextInputType::Search,
-            Some(DOMInputType::kEmail) => TextInputType::Email,
-            Some(DOMInputType::kNumber) => TextInputType::Number,
-            Some(DOMInputType::kTelephone) => TextInputType::Telephone,
-            Some(DOMInputType::kURL) => TextInputType::Url,
-            None if node.IsHTMLElement("textarea") => TextInputType::TextArea,
-            _ => return None,
-        };
-        let keyword = |name| node.FindAttribute(name).map(|a| a.value.to_ascii_lowercase());
-        let mode = match keyword("inputmode").as_deref() {
-            Some("none") => TextInputMode::None,
-            Some("text") => TextInputMode::Text,
-            Some("tel") => TextInputMode::Tel,
-            Some("url") => TextInputMode::Url,
-            Some("email") => TextInputMode::Email,
-            Some("numeric") => TextInputMode::Numeric,
-            Some("decimal") => TextInputMode::Decimal,
-            Some("search") => TextInputMode::Search,
-            _ => TextInputMode::Default,
-        };
-        let action = match keyword("enterkeyhint").as_deref() {
-            Some("enter") => TextInputAction::Enter,
-            Some("done") => TextInputAction::Done,
-            Some("go") => TextInputAction::Go,
-            Some("next") => TextInputAction::Next,
-            Some("previous") => TextInputAction::Previous,
-            Some("search") => TextInputAction::Search,
-            Some("send") => TextInputAction::Send,
-            _ => TextInputAction::Default,
-        };
-        Some(Self {
-            input_type,
-            mode,
-            action,
-            // InputMethodController::VirtualKeyboardPolicyOfFocusedElement
-            // (input_method_controller.cc:1947-1959).
-            virtual_keyboard_manual: keyword("virtualkeyboardpolicy").as_deref() == Some("manual"),
-        })
-    }
-}
-
-/// Canonical editable text state exported to the platform IME host.
-/// Offsets are UTF-16 code units, matching Blink and AppKit's text ranges.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TextInputState {
-    pub document_token: [u64; 2],
-    pub node_id: u64,
-    pub ime_sequence: u64,
-    pub input_type: TextInputType,
-    pub mode: TextInputMode,
-    pub virtual_keyboard_manual: bool,
-    /// WidgetBase sets this for one outgoing IME update, never on a DOM query.
-    pub show_ime_if_needed: bool,
-    pub action: TextInputAction,
-    pub text: Vec<u16>,
-    pub selection: Range<usize>,
-    pub composition: Option<Range<usize>>,
-}
 pub use interaction_editing::{DOMSelectionSnapshot, TextControlSelectionSnapshot};
 /// A constructor continuation carries no DOM/Layout borrow and no navigation
 /// parameters. Page resumes it synchronously before the binding returns.
@@ -725,62 +628,6 @@ impl<'a> Interaction<'a> {
     }
     pub(crate) fn DocumentActiveElementNode(&self) -> Option<u64> {
         self.units.components.focus.as_ref()?.ActiveElement(self)
-    }
-    /// TextInputStateChanged for a focused text control. The platform host
-    /// borrows this already-owned value/selection state; it never reaches back
-    /// into DOM or editing owners while AppKit synchronously queries the IME.
-    pub(crate) fn TextInputState(&self, document: &InteractionDocument) -> Option<TextInputState> {
-        self.units.components.editing.as_ref()?.TextInputState(self, document)
-    }
-
-    pub(crate) fn ReadTextInputState(&self, document: &InteractionDocument) -> Option<TextInputState> {
-        let focused = self.units.state.borrow().focused_element?.Id();
-        let selections = self.units.editing.Selections();
-        if selections.ActiveControl() != Some(focused) {
-            return None;
-        }
-        let selection = selections.Get(document.borrow().GetDocument(), focused)?;
-        let composition = selections.Composition(focused);
-        ReadNode(document, focused, |document, _, index| {
-            let traits = TextInputTraits::ForControl(document, index)?;
-            let text = document.TextControlInnerEditorValueUTF16(index);
-            let selection = selection.Start().min(text.len())..selection.End().min(text.len());
-            let composition =
-                composition.map(|range| range.Start().min(text.len())..range.End().min(text.len()));
-            Some(TextInputState {
-                document_token: document.Token(),
-                node_id: focused,
-                ime_sequence: self.units.editing.ImeSequence(),
-                input_type: traits.input_type,
-                mode: traits.mode,
-                virtual_keyboard_manual: traits.virtual_keyboard_manual,
-                show_ime_if_needed: false,
-                action: traits.action,
-                text: text.to_vec(),
-                selection,
-                composition,
-            })
-        })?
-    }
-    /// Presence-only form of `TextInputState`: whether the focused element is
-    /// a text control owning the active selection. FrameSelection's
-    /// UpdateAppearance only asks whether such a selection exists
-    /// (frame_selection.cc ComputeVisibleSelectionInDOMTree().IsCaret());
-    /// the control's value is not read or copied.
-    pub(crate) fn HasTextInputState(&self, document: &InteractionDocument) -> bool {
-        let Some(focused) = self.units.state.borrow().focused_element.map(dom::Element::Id) else {
-            return false;
-        };
-        let selections = self.units.editing.Selections();
-        if selections.ActiveControl() != Some(focused)
-            || selections.Get(document.borrow().GetDocument(), focused).is_none()
-        {
-            return false;
-        }
-        ReadNode(document, focused, |_, node, _| {
-            node.IsHTMLElement("input") || node.IsHTMLElement("textarea")
-        })
-        .unwrap_or(false)
     }
     pub(crate) fn DocumentHasFocus(&self, page_active: bool, page_focused: bool) -> bool {
         self.units.components.focus.as_ref()

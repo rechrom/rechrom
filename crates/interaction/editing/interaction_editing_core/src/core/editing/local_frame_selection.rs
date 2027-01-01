@@ -3,6 +3,10 @@
 //! Chromium: core/editing/frame_selection.cc:253-465,1390-1442;
 //! selection_editor.cc:140-170. No selection endpoints are retained here.
 
+use crate::core::editing::serializers::markup_export::{
+    CreateMarkupOptions, IMarkupExportEngine, MarkupRangeContext, MarkupRangeResult,
+    MarkupRangeSource, ResolveUrls,
+};
 use crate::core::editing::editing_owners::InteractionDocument;
 use crate::core::editing::frame_selection_view::FrameSelectionView;
 use crate::core::editing::{
@@ -18,13 +22,10 @@ use layout::values::{DOMSelection, EditingPosition, EditingTextAffinity, Selecti
 use std::rc::{Rc, Weak};
 
 pub use crate::core::editing::editing_position_context::{
-    CaretSelectionForContentsHit, CompositionMarkerOwner, CompositionMarkerUpdate,
-    CompositionTextQuery, CompositionTextResult, QueryCompositionText, TypingDeletionGeometryQuery,
-    TypingDeletionGeometryResult,
+    CaretSelectionForContentsHit, CompositionMarkerOwner,
 };
 pub use crate::core::editing::editing_position_context::{
-    CurrentDOMSelectionForFocus, DragCaretForSelection, FrameCaretForSelection,
-    FrameCaretPosition, FrameSelectionValue,
+    CurrentDOMSelectionForFocus, FrameCaretPosition, FrameSelectionValue,
 };
 
 #[derive(Clone, Copy, Default)]
@@ -73,6 +74,8 @@ pub enum SelectionChange {
 // Kept: FrameSelection reaches the live parent frame, Document event
 // targets and password control through Interaction (frame_selection.cc).
 pub trait ISelectionFrameClient {
+    fn AbsoluteSelectionBounds(&self, source: &PageFrameSelection) -> Option<gfx::Rect>;
+    fn NotifySelectionController(&self, source: &PageFrameSelection, value: &FrameSelectionValue);
     fn NotifyEditor(&self, source: &PageFrameSelection, change: SelectionChange);
     fn PageOverlapLimit(&self) -> Option<u32>;
     fn SmartReplaceUsesMacCharacterSets(&self) -> bool;
@@ -101,8 +104,8 @@ pub trait EditingMarkupHost {
         &self,
         frame: InteractionFrameId,
         write: &crate::core::editing::serializers::selection_markup::MarkupWriter<'_,
-            crate::core::editing::serializers::styled_markup_serializer::SerializationError>,
-    ) -> Result<Vec<u16>, crate::core::editing::serializers::styled_markup_serializer::SerializationError>;
+            crate::core::editing::serializers::markup_export::SerializationError>,
+    ) -> Result<Vec<u16>, crate::core::editing::serializers::markup_export::SerializationError>;
     /// CreateStagingDocumentForMarkupSanitization's lifecycle factory.
     fn MarkupSanitizationHost(
         &self,
@@ -198,24 +201,21 @@ impl FrameSelectionHost {
     /// Document, its updated LayoutView and StyleEngine.
     pub fn SerializeEditingRange(
         &self,
+        exporter: &dyn IMarkupExportEngine,
         selection: DOMSelection,
-        options: crate::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions,
+        options: CreateMarkupOptions,
         constraining_ancestor: Option<u64>,
-    ) -> Result<Vec<u16>, crate::core::editing::serializers::styled_markup_serializer::SerializationError>
-    {
+    ) -> MarkupRangeResult {
         interaction_hit_testing::frame::AssertNoFrameViewOpen("SerializeEditingRange");
-        use crate::core::editing::serializers::selection_markup::SerializeMarkupRangeWithAncestor;
-        self.markup_host
-            .WithMarkupView(self.Frame(), &|document, layout, styles| {
-                SerializeMarkupRangeWithAncestor(
-                    document,
-                    layout,
-                    styles,
-                    selection,
-                    options,
-                    constraining_ancestor,
-                )
+        self.markup_host.WithMarkupView(self.Frame(), &|document, layout, styles| {
+            exporter.SerializeRange(&MarkupRangeContext {
+                document,
+                layout,
+                styles,
+                source: MarkupRangeSource::Selection { selection, constraining_ancestor },
+                options,
             })
+        })
     }
     pub fn MarkupSanitizationHost(
         &self,
@@ -308,7 +308,7 @@ impl PageFrameSelection {
         self.SetLayoutSelectionHasPendingSelection();
         self.Host().ScheduleVisualUpdate();
     }
-    pub(super) fn NotifyTextControlOfSelectionChange(&self, by: SetSelectionBy) {
+    pub fn NotifyTextControlOfSelectionChange(&self, by: SetSelectionBy) {
         self.CacheTextControlSelection();
         self.NoteTextControlSelectionChanged(by);
     }
@@ -338,8 +338,8 @@ impl PageFrameSelection {
     }
     /// frame_selection.cc:1180-1182. EventHandler can be gone during teardown.
     pub(super) fn NotifyEventHandlerForSelectionChange(&self) {
-        if let Some(controller) = self.selection_controller.upgrade() {
-            controller.NotifySelectionChanged(&self.selection_editor.Current());
+        if let Some(client) = self.Host().Client() {
+            client.NotifySelectionController(self, &self.selection_editor.Current());
         }
     }
     /// frame_selection.cc:444-463 and selection_editor.cc:236-245.
@@ -623,13 +623,31 @@ impl PageFrameSelection {
     pub fn SelectionIsDirectional(&self) -> bool {
         self.is_directional.get()
     }
+    pub(crate) fn SelectionRange(&self, selection: DOMSelection) -> Option<dom::DOMStaticRange> {
+        self.SelectionView().WithEditingPositions(self.DocumentOwner(), |ctx| {
+            ctx.SelectionRangeWithDirection(selection).map(|(range, _)| range)
+        })?
+    }
+
+    /// Clipboard commands, drag and DOM Selection share the frame's rendered
+    /// text. Only the owned UTF-16 result survives the layout read.
+    pub fn SelectedTextForClipboard(
+        &self, selection: DOMSelection, include_image_alt_text: bool,
+    ) -> Option<Vec<u16>> {
+        self.SelectionView().WithEditingPositions(self.DocumentOwner(), |ctx| {
+            ctx.SelectedTextForClipboard(selection, include_image_alt_text)
+        })
+    }
+
     /// FrameSelection::SelectedHTMLForClipboard (frame_selection.cc): the
     /// selection's CreateMarkup with the clipboard options.
-    pub fn SelectedHtmlForClipboard(&self)->Result<Vec<u16>,crate::core::editing::serializers::styled_markup_serializer::SerializationError>{
-        use crate::core::editing::serializers::markup_formatter::ResolveUrls;
-        use crate::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions;
+    pub fn SelectedHtmlForClipboard(
+        &self,
+        exporter: &dyn IMarkupExportEngine,
+    ) -> MarkupRangeResult {
         match self.Current() {
             Some(selection) => self.Host().SerializeEditingRange(
+                exporter,
                 selection,
                 CreateMarkupOptions {
                     annotate_for_interchange: true,
@@ -645,9 +663,14 @@ impl PageFrameSelection {
     }
     /// CompositeEditCommand::MoveParagraphs' CreateMarkup with blocks
     /// converted to inlines (composite_edit_command.cc).
-    pub fn SerializeParagraphForMove(&self, selection: DOMSelection, constraining_ancestor: Option<u64>) -> Result<Vec<u16>, crate::core::editing::serializers::styled_markup_serializer::SerializationError>{
-        use crate::core::editing::serializers::styled_markup_accumulator::CreateMarkupOptions;
+    pub fn SerializeParagraphForMove(
+        &self,
+        exporter: &dyn IMarkupExportEngine,
+        selection: DOMSelection,
+        constraining_ancestor: Option<u64>,
+    ) -> MarkupRangeResult {
         self.Host().SerializeEditingRange(
+            exporter,
             selection,
             CreateMarkupOptions {
                 convert_blocks_to_inlines: true,
@@ -766,9 +789,41 @@ impl PageFrameSelection {
             _ => Err(cssom::editing_style::EditingStyleError::MissingStyle),
         }
     }
-    pub fn CompositionText(&self, query: CompositionTextQuery) -> Option<CompositionTextResult> {
-        self.SelectionView().CompositionText(query)
+    /// Check the document after layout, then lend one flat-tree context.
+    pub fn WithFlatPositions<T>(
+        &self,
+        locale: &text_break::word_break_iterator::TextBreakLocale,
+        read: impl FnOnce(&super::editing_position_context::EditingPositionContext<'_>) -> T,
+    ) -> Option<T> {
+        self.SelectionView().WithEditingPositions(self.DocumentOwner(), |positions| {
+            read(&positions.FlatWithLocale(locale))
+        })
     }
+
+    /// Lend the frame's installed modifier and live flat positions together.
+    /// End the read before publishing a selection or dispatching an input event.
+    pub fn WithSelectionModifier<T>(
+        &self,
+        settings: &super::editing_behavior::InteractionTextSettings,
+        read: impl FnOnce(
+            &super::editing_position_context::EditingPositionContext<'_>,
+            &dyn super::selection_modifier::ISelectionModifierEngine,
+        ) -> T,
+    ) -> Option<T> {
+        let view = self.SelectionView();
+        view.WithEditingPositions(self.DocumentOwner(), |positions| {
+            read(&positions.ForSelection(settings).Flat(), view.modifier.as_ref())
+        })
+    }
+
+    /// FrameSelection::SelectionHasFocus after the caller prepared the frame.
+    pub fn QuerySelectionHasFocus(
+        &self, selection: Option<DOMSelection>, focused: Option<u64>,
+        locale: &text_break::word_break_iterator::TextBreakLocale,
+    ) -> Option<bool> {
+        self.WithFlatPositions(locale, |positions| positions.SelectionHasFocus(selection, focused))
+    }
+
     /// DocumentMarkerController's composition marker paint invalidation
     /// (LayoutObject::SetShouldDoFullPaintInvalidation on the marked text),
     /// through the frame's Layout door.
@@ -834,60 +889,19 @@ impl PageFrameSelection {
             "one FrameSelection focus transaction owner"
         );
     }
-    /// LocalFrame::PositionForPoint borrows this same resident host query
-    /// without changing FrameSelection during drag-target updates.
+    /// WebLocalFrameImpl maps widget points through the updated viewport.
+    pub fn ViewportToContentsPoint(&self, point: (i32, i32)) -> Option<(i32, i32)> {
+        self.PrepareEditing();
+        self.SelectionView().ViewportToContentsPoint(point)
+    }
+    pub fn CaretSelectionForContentsPoint(&self, point: (i32, i32)) -> Option<DOMSelection> {
+        self.selection_editor.CaretSelectionForContentsPoint(point).0
+    }
+    /// LocalFrame::PositionForPoint shares this read between drag caret
+    /// placement and selection handles. Neither query publishes endpoints.
     pub fn CaretSelectionForViewportPoint(&self, point: (i32, i32)) -> Option<DOMSelection> {
-        self.DocumentLifecycle().UpdateStyleAndLayout();
-        let frame = self.SelectionView();
-        let point = frame.ViewportToContentsPoint(point)?;
-        frame.CaretSelectionForContentsPoint(
-            self.DocumentOwner(),
-            self.Host().Selections(),
-            self.Host().InteractionTextSettings(),
-            point,
-        )
-    }
-    // Source: core/editing/frame_selection.cc:1572-1625 and
-    // granularity_strategy.cc:72-88. A handle moves at character granularity.
-    // Both hits use the live viewport mapping and respect editing boundaries.
-    pub fn MoveRangeSelection(&self, base: (i32, i32), extent: (i32, i32)) {
-        if !self.is_handle_visible.get() {
-            return;
-        }
-        let Some(base) = self.CaretSelectionForViewportPoint(base) else { return };
-        self.ExtendHandleSelection(base, extent);
-    }
-
-    pub fn MoveRangeSelectionExtent(&self, point: (i32, i32)) {
-        if !self.is_handle_visible.get() {
-            return;
-        }
-        let Some(selection) = self.Current() else { return };
-        self.ExtendHandleSelection(selection, point);
-    }
-
-    fn ExtendHandleSelection(&self, mut selection: DOMSelection, point: (i32, i32)) {
-        let Some(extent) = self.CaretSelectionForViewportPoint(point) else { return };
-        if selection.anchor == extent.focus {
-            return;
-        }
-        selection.focus = extent.focus;
-        self.SetSelection(Some(selection), SetSelectionOptions {
-            should_close_typing: true,
-            should_clear_typing_style: true,
-            should_show_handle: true,
-            set_selection_by: SetSelectionBy::kUser,
-            ..Default::default()
-        });
-    }
-
-    pub fn MoveCaretSelection(&self, point: (i32, i32)) {
-        // WebLocalFrameImpl::MoveCaretSelection updates layout before mapping
-        // widget viewport coordinates through the live VisualViewport owner.
-        self.DocumentLifecycle().UpdateStyleAndLayout();
-        if let Some(point) = self.SelectionView().ViewportToContentsPoint(point) {
-            self.MoveCaretSelectionInContents(point);
-        }
+        let point = self.ViewportToContentsPoint(point)?;
+        self.CaretSelectionForContentsPoint(point)
     }
     /// The frame view's resident hit test as SelectionController reads it
     /// (FrameSelection::Contains, selection_controller.cc).
@@ -964,46 +978,25 @@ impl PageFrameSelection {
     /// a drag on a link from an editable caret selects all children of the
     /// enclosing anchor element.
     pub fn SelectEnclosingAnchorIfContentEditable(&self) {
-        use crate::core::editing::editing_position_context::{
-            NonLocatedGeometryQuery as NQ, NonLocatedGeometryResult as NV,
-        };
-        use layout::values::EditingPositionAnchorType as A;
         self.PrepareEditing();
-        let Some(CompositionTextResult::NonLocatedGeometry(NV::Selection {
-            flags,
-            anchor: Some(anchor),
-            ..
-        })) = self.CompositionText(CompositionTextQuery::NonLocatedGeometry(NQ::Selection(
-            self.Current(),
-        )))
+        let Some(selection) = self.Current() else {
+            return;
+        };
+        let Some(Some(link)) = self
+            .SelectionView()
+            .WithEditingPositions(self.DocumentOwner(), |ctx| {
+                ctx.EditableLinkAtCaret(selection)
+            })
         else {
             return;
         };
-        if !flags.is_caret || !flags.has_editable_root {
-            return;
-        }
-        let children = {
-            let owner = self.DocumentOwner().borrow();
-            let d = owner.GetDocument();
-            let Some(i) = d.FindNodeById(anchor) else {
-                return;
-            };
-            d.Node(i).Children().len()
-        };
-        self.SetSelection(
-            Some(DOMSelection {
-                anchor: EditingPosition::WithAnchor(anchor, 0, A::OffsetInAnchor),
-                focus: EditingPosition::WithAnchor(anchor, children, A::OffsetInAnchor),
-                affinity: EditingTextAffinity::Downstream,
-            }),
-            Default::default(),
-        );
+        self.SetSelection(Some(link), Default::default());
     }
     pub fn CanEditRichly(&self) -> bool {
-        matches!(
-            self.CompositionText(CompositionTextQuery::CanEditRichly(self.Current())),
-            Some(CompositionTextResult::CanEditRichly(true))
-        )
+        let selection = self.Current();
+        self.SelectionView()
+            .WithEditingPositions(self.DocumentOwner(), |ctx| ctx.CanEditRichly(selection))
+            .unwrap_or(false)
     }
     pub fn VisibleSelectionRootEditableElement(&self) -> Option<u64> {
         self.SelectionView()
@@ -1101,30 +1094,12 @@ impl PageFrameSelection {
             .borrow_mut()
             .SetHasPendingSelection();
     }
-    /// LayoutSelection::AbsoluteSelectionBounds (layout_selection.cc) after
-    /// Document::UpdateStyleAndLayout and the selection's commit to the
-    /// frame's LayoutSelection (FrameSelection::ComputeRectToScroll,
-    /// frame_selection.cc:1390-1402).
+    /// frame_selection.cc:1390-1402. A whole-range reveal uses the same
+    /// geometry child as the widget. No bounds means no scroll.
     pub fn AbsoluteSelectionBounds(&self) -> gfx::Rect {
-        let frame = self.SelectionView();
-        let _ = frame
-            .host
-            .UpdateLifecycle(interaction_hit_testing::frame::LifecycleTarget::StyleAndLayout);
-        let selection = self.Current();
-        frame
-            .host
-            .MutateLayout(|layout| {
-                {
-                    let owner = self.DocumentOwner().borrow();
-                    crate::core::editing::editing_position_context::CommitLayoutSelectionForFocus(
-                        owner.GetDocument(),
-                        layout,
-                        selection,
-                        false,
-                    );
-                }
-                layout.Query().AbsoluteLayoutSelectionBounds()
-            })
+        self.Host()
+            .Client()
+            .and_then(|client| client.AbsoluteSelectionBounds(self))
             .unwrap_or_default()
     }
     /// LayoutBox::ScrollRectToVisible of the selection rect through the

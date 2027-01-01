@@ -196,6 +196,7 @@ pub trait DragSourceContext {
     fn GetDocument(&self) -> Rc<DomEventTargets>;
     /// frame_->Selection(): the source frame's FrameSelection.
     fn Selection(&self) -> Option<&PageFrameSelection>;
+    fn MarkupExporter(&self) -> Option<&dyn interaction_editing::IMarkupExportEngine>;
     /// To<LayoutImage>(element.GetLayoutObject())->CachedImage(): the
     /// element's image resource, when its LayoutObject is a LayoutImage.
     fn CachedImage(&self, element: &EventTargetRef) -> Option<Rc<DOMImageResourceContent>>;
@@ -528,17 +529,20 @@ impl DragController {
     ) -> Option<Vec<u16>> {
         let document = context.GetDocument();
         let id = interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)?;
-        match interaction_editing::core::editing::serializers::selection_markup::CreateMarkup(
-            &document.DocumentOwner(),
-            id,
-            interaction_editing::core::editing::serializers::markup_formatter::ResolveUrls::All,
-        ) {
-            Ok(markup) => Some(markup),
-            Err(_) => {
-                context.MissingSourceLeaf(leaf);
-                None
-            }
+        use interaction_editing::core::editing::serializers::markup_export::ResolveUrls;
+        let exporter = context.MarkupExporter()?;
+        let markup = document.ReadDocument(|native| {
+            let node = native.FindNodeById(id)?;
+            Some(exporter.SerializeNode(&interaction_editing::MarkupNodeContext {
+                document: native,
+                node,
+                resolve_urls: ResolveUrls::All,
+            }))
+        });
+        if markup.is_none() {
+            context.MissingSourceLeaf(leaf);
         }
+        markup
     }
     // drag_controller.cc:1326-1336: DataTransfer::WriteSelection(
     // src->Selection()) (data_transfer.cc): the selected text for the
@@ -549,17 +553,11 @@ impl DragController {
         frame: &PageFrameSelection,
         transfer: &DataTransfer,
     ) {
-        use interaction_editing::core::editing::editing_position_context::{
-            CompositionTextQuery as Q, CompositionTextResult as V,
-        };
         frame.PrepareEditing();
         let Some(selection) = frame.Current() else {
             return;
         };
-        let Some(V::Text(text)) = frame.CompositionText(Q::SelectedTextForClipboard {
-            selection,
-            include_image_alt_text: false,
-        }) else {
+        let Some(text) = frame.SelectedTextForClipboard(selection, false) else {
             context.MissingSourceLeaf("FrameSelection::SelectedTextForClipboard native query");
             return;
         };
@@ -572,14 +570,16 @@ impl DragController {
         });
         let html = if in_control {
             None
-        } else {
-            match frame.SelectedHtmlForClipboard() {
+        } else if let Some(exporter) = context.MarkupExporter() {
+            match frame.SelectedHtmlForClipboard(exporter) {
                 Ok(html) => Some(html),
                 Err(_) => {
                     context.MissingSourceLeaf("FrameSelection::SelectedHtmlForClipboard drag");
                     return;
                 }
             }
+        } else {
+            None
         };
         transfer.WriteSelectionUTF16(
             html.as_deref().map(|html| (html, base.as_str())),

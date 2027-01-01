@@ -4,7 +4,7 @@ use super::{Command as C, DeleteCommandContext, Source};
 use interaction_editing_core::core::editing::{
     commands::paragraph_editing_context::EditingAborted,
     frame_selection::{RevealExtentOption, SelectionAlignment},
-    ime::local_input_method_controller::{
+    frame_editing::{
         DeleteDirection::{Backward, Forward},
         DeleteEditorSelection, DeleteKeyPressed, DeleteSelectionToKillRing,
     },

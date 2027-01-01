@@ -22,10 +22,7 @@ use crate::core::editing::{
         Position, PositionAnchorType, PositionDOM, PositionTree, PositionWithAffinity, TextAffinity,
     },
     position_conversion::{self, PositionTreeScope},
-    position_units_sentence::{self, SentenceTrailingSpaceBehavior},
-    position_units_word::{self, PlatformWordBehavior},
     selection_modifier::VisualCaretMoveResult,
-    selection_modifier_line::{self, LinePositionResult},
     state_machines::{NextGraphemeBoundary, PreviousGraphemeBoundary},
     text_offset_mapping,
     visible_navigation,
@@ -43,7 +40,7 @@ use std::cmp::Ordering;
 
 mod nonlocated_context_menu_geometry;
 pub use nonlocated_context_menu_geometry::{
-    NonLocatedCaret, NonLocatedGeometryQuery, NonLocatedGeometryResult, NonLocatedSelectionFlags,
+    NonLocatedCaret, NonLocatedSelection, NonLocatedSelectionFlags,
 };
 pub mod prepared_editing_geometry;
 pub mod resident_editing_positions;
@@ -108,31 +105,22 @@ fn IsElementFocusable(
     .IsFocusable(index)
 }
 mod clipboard_geometry;
-pub(crate) use clipboard_geometry::ClipboardEventTarget;
 mod markup_geometry;
-pub use markup_geometry::{
-    SerializeMarkupBody, SerializeMarkupRange, SerializeMarkupRangeWithAncestor,
-};
-pub mod apply_style_geometry;
+mod apply_style_geometry;
 mod composition_text;
-mod editor_selection_geometry;
-mod editor_target_range_geometry;
-pub use editor_selection_geometry::{EditorSelectionGeometryQuery, EditorSelectionGeometryResult};
-mod mouse_selection_geometry;
-pub(crate) use mouse_selection_geometry::{MouseSelectionHit, MouseSpellCheckingContext};
+mod selection_focus_geometry;
+mod selection_hit_geometry;
+pub(crate) use selection_hit_geometry::MouseSelectionHit;
 mod replace_selection_geometry;
+mod structural_geometry;
+mod text_run_positions;
 mod selection_geometry;
 pub mod typing_deletion_geometry;
-pub use composition_text::{
-    CompositionMarkerOwner, CompositionMarkerUpdate, CompositionTextQuery, CompositionTextResult,
-    QueryCompositionText,
-};
-pub use mouse_selection_geometry::{
-    CaretSelectionForContentsHit, MouseSelectionCursor, MouseSelectionGeometryQuery,
-    MouseSelectionGeometryResult,
-};
-pub use selection_geometry::{SelectionGeometryQuery, SelectionGeometryResult};
-pub use typing_deletion_geometry::{TypingDeletionGeometryQuery, TypingDeletionGeometryResult};
+mod text_ranges;
+pub use composition_text::CompositionMarkerOwner;
+pub use text_ranges::{CompositionSelectionOffsets, RangeForOffsets, RangeOffsets, RangePositions};
+pub use selection_hit_geometry::CaretSelectionForContentsHit;
+pub use selection_geometry::{DomSelection, FlatSelection};
 
 #[derive(Clone, Copy)]
 pub struct EditingPositionContext<'a> {
@@ -143,29 +131,106 @@ pub struct EditingPositionContext<'a> {
     behavior: Option<EditingBehaviorType>,
 }
 impl<'a> EditingPositionContext<'a> {
-    /// Called only after the host's synchronous editing lifecycle barrier.
-    /// Platform policy comes from the current Page Settings owner.
-    pub fn NewForSelectionModifier(
-        document: &'a Document,
-        layout: LayoutOutput<'a>,
-        ui_locale: &'a TextBreakLocale,
-        behavior: EditingBehaviorType,
-    ) -> Self {
-        Self {
-            document,
-            layout: Some(layout),
-            flat: true,
-            ui_locale: Some(ui_locale),
-            behavior: Some(behavior),
+    /// The frame lends both owners after its lifecycle update.
+    pub fn ForLayout(document: &'a Document, layout: LayoutOutput<'a>) -> Self {
+        Self { document, layout: Some(layout), flat: false, ui_locale: None, behavior: None }
+    }
+
+    /// Borrow the locale for this flat-tree read only.
+    pub fn FlatWithLocale<'b>(&'b self, locale: &'b TextBreakLocale) -> EditingPositionContext<'b> {
+        EditingPositionContext { flat: true, ui_locale: Some(locale), ..*self }
+    }
+    pub fn CaretHasFocus(&self, position: PositionWithAffinity<u64>, focused: u64) -> bool {
+        position.position.AnchorNode().is_some_and(|node| self.IsEditableNodeValue(node))
+            && crate::core::editing::selection_focus::SelectionHasFocus(&CaretSelectionFocus {
+                context: *self,
+                position: position.position,
+                affinity: position.affinity,
+                focused,
+            })
+    }
+
+    /// Borrow the page policy without changing the tree used by the caller.
+    pub fn ForSelection<'b>(
+        &'b self,
+        settings: &'b crate::core::editing::editing_behavior::InteractionTextSettings,
+    ) -> EditingPositionContext<'b> {
+        EditingPositionContext {
+            ui_locale: Some(&settings.ui_locale),
+            behavior: Some(settings.editing_behavior),
+            ..*self
         }
     }
-    fn NativeCaretPosition(
+
+    pub fn PageMovementFacts(&self, node: u64) -> Option<(bool, i32, i32)> {
+        self.Layout(&node)?.EditingPageMovementFacts()
+    }
+
+    /// Convert endpoints without normalizing the selection before a move.
+    pub fn FlatSelectionPositions(&self, selection: DOMSelection) -> VisibleSelection<u64> {
+        let (anchor, focus, affinity) = FlatSelection(self, selection);
+        VisibleSelection { anchor, focus, affinity }
+    }
+
+    pub fn VisibleDOMSelection(&self, selection: DOMSelection) -> VisibleSelection<u64> {
+        let anchor = SourcePosition(EditingPositionWithAffinity {
+            position: selection.anchor,
+            affinity: selection.affinity,
+        });
+        let focus = SourcePosition(EditingPositionWithAffinity {
+            position: selection.focus,
+            affinity: selection.affinity,
+        });
+        visible_selection::CreateVisibleSelection(
+            &self.Dom(), &anchor.position, &focus.position, anchor.affinity,
+        )
+    }
+
+    fn VisibleDOMEndpoints(&self, selection: Option<DOMSelection>) -> Option<DOMSelection> {
+        let visible = self.VisibleDOMSelection(selection?);
+        NativeDOMSelection(&visible.anchor, &visible.focus, visible.affinity)
+    }
+
+    /// Preserve neighbor anchors until the caller needs container offsets.
+    fn OrderedDOMPositions(
+        &self, selection: DOMSelection,
+    ) -> Option<(Position<u64>, Position<u64>, bool)> {
+        let anchor = SourcePosition(EditingPositionWithAffinity {
+            position: selection.anchor, affinity: selection.affinity,
+        }).position;
+        let focus = SourcePosition(EditingPositionWithAffinity {
+            position: selection.focus, affinity: selection.affinity,
+        }).position;
+        match compare_positions::CompareDOMPositions(self, &anchor, &focus)? {
+            Ordering::Greater => Some((focus, anchor, false)),
+            _ => Some((anchor, focus, true)),
+        }
+    }
+
+    pub fn SelectionRangeWithDirection(
+        &self, selection: DOMSelection,
+    ) -> Option<(dom::DOMStaticRange, bool)> {
+        let (start, end, forward) = self.OrderedDOMPositions(selection)?;
+        Some((self.StaticRange(&start, &end)?, forward))
+    }
+
+    pub fn StaticRange(
+        &self, start: &Position<u64>, end: &Position<u64>,
+    ) -> Option<dom::DOMStaticRange> {
+        let dom = self.Dom();
+        Some(dom::DOMStaticRange {
+            start: Boundary(&dom, start)?,
+            end: Boundary(&dom, end)?,
+        })
+    }
+
+    pub fn NativeCaretPosition(
         &self,
         p: &PositionWithAffinity<u64>,
     ) -> Option<EditingPositionWithAffinity> {
         NativePosition(&self.DomPosition(&p.position), p.affinity)
     }
-    fn SourceCaretPosition(&self, p: EditingPositionWithAffinity) -> PositionWithAffinity<u64> {
+    pub fn SourceCaretPosition(&self, p: EditingPositionWithAffinity) -> PositionWithAffinity<u64> {
         let mut source = SourcePosition(p);
         if self.flat {
             source.position =
@@ -186,6 +251,12 @@ impl<'a> EditingPositionContext<'a> {
             ..*self
         }
     }
+    pub fn Document(&self) -> &'a Document {
+        self.document
+    }
+    pub fn LayoutView(&self) -> Option<LayoutOutput<'a>> {
+        self.layout
+    }
     fn Index(&self, node: &u64) -> Option<usize> {
         self.document.FindNodeById(*node)
     }
@@ -205,7 +276,7 @@ impl<'a> EditingPositionContext<'a> {
             EditableFeatures::default(),
         )
     }
-    fn DomPosition(&self, p: &Position<u64>) -> Position<u64> {
+    pub fn DomPosition(&self, p: &Position<u64>) -> Position<u64> {
         if self.flat {
             position_conversion::ToPositionInDOMTree(&self.Dom(), self, p)
         } else {
@@ -734,7 +805,17 @@ impl EditingPositionContext<'_> {
     }
 }
 
-fn NativeDOMSelection(
+fn Boundary(
+    context: &EditingPositionContext<'_>,
+    position: &Position<u64>,
+) -> Option<DOMBoundaryPoint> {
+    Some(DOMBoundaryPoint {
+        node_id: position.ComputeContainerNode(context)?,
+        offset: position.ComputeOffsetInContainerNode(context),
+    })
+}
+
+pub fn NativeDOMSelection(
     anchor: &Position<u64>,
     focus: &Position<u64>,
     affinity: TextAffinity,
@@ -774,29 +855,7 @@ pub fn CreateVisibleDOMSelectionForFocus(
     layout: LayoutOutput<'_>,
     selection: Option<DOMSelection>,
 ) -> Option<DOMSelection> {
-    let selection = selection?;
-    let context = EditingPositionContext {
-        document,
-        layout: Some(layout),
-        flat: false,
-        ui_locale: None,
-        behavior: None,
-    };
-    let anchor = SourcePosition(EditingPositionWithAffinity {
-        position: selection.anchor,
-        affinity: selection.affinity,
-    });
-    let focus = SourcePosition(EditingPositionWithAffinity {
-        position: selection.focus,
-        affinity: selection.affinity,
-    });
-    let visible = crate::core::editing::visible_selection::CreateVisibleSelection(
-        &context,
-        &anchor.position,
-        &focus.position,
-        anchor.affinity,
-    );
-    NativeDOMSelection(&visible.anchor, &visible.focus, visible.affinity)
+    EditingPositionContext::ForLayout(document, layout).VisibleDOMEndpoints(selection)
 }
 
 /// FrameSelection::SelectFrameElementInParentIfFullySelected reads the same
@@ -1458,181 +1517,6 @@ impl crate::core::editing::selection_focus::SelectionFocusDOM
     }
 }
 
-/// Source FrameCaret::ShouldShowCaret and CaretDisplayItemClient's native
-/// painter update. Read canonical selection and live resident geometry only.
-pub fn FrameCaretForSelection(
-    document: &Document,
-    layout: LayoutOutput<'_>,
-    selections: &layout::values::SelectionState,
-    focused: Option<u64>,
-) -> Option<layout::values::TextCaret> {
-    let _lifecycle = document.Lifecycle().DisallowTransition();
-    let focused = focused?;
-    if let Some(control) = selections.ActiveControl().filter(|id| *id == focused) {
-        let index = document.FindNodeById(control)?;
-        let node = document.Node(index);
-        if node.FindAttribute("disabled").is_some() || node.FindAttribute("readonly").is_some() {
-            return None;
-        }
-        let raw_selection =
-            CurrentDOMSelectionForFocus(document, selections)?;
-        let position = FrameCaretPosition(document, layout, Some(raw_selection))?;
-        let source_position = SourcePosition(position);
-        let editing_offset = source_position
-            .position
-            .ComputeEditingOffset(&EditingPositionContext {
-                document,
-                layout: Some(layout),
-                flat: false,
-                ui_locale: None,
-                behavior: None,
-            })
-            .min(i32::MAX as usize) as i32;
-        let layout_node = layout.Node(position.position.node_id?)?;
-        let composing = selections.Composition(control).is_some();
-        let (node_id, native) = layout_node.CaretPainterGeometryForComposition(
-            &position,
-            editing_offset,
-            layout_node.CaretBarWidth(),
-            composing,
-        )?;
-        let mut caret =
-            selections.CaretForUTF16Value(document, control, &document.ControlValueUTF16(index))?;
-        caret.node_id = node_id;
-        caret.native = Some(native);
-        caret.control_block_text = caret.composition.is_none()
-            && layout
-                .Node(control)
-                .is_some_and(|node| node.HasBlockCaretTextOverride());
-        return Some(caret);
-    }
-    let context = EditingPositionContext {
-        document,
-        layout: Some(layout),
-        flat: false,
-        ui_locale: None,
-        behavior: None,
-    };
-    let raw_selection = selections.DOMSelection()?;
-    let root =
-        VisibleDOMSelectionRootEditableElementForFocus(document, layout, Some(raw_selection))?;
-    let composition = selections.Composition(root);
-    let position = FrameCaretPosition(document, layout, Some(raw_selection)).or_else(|| {
-        // A selected preedit has no visible insertion bar, but retains the
-        // native focus rectangle for the platform candidate window.
-        composition?;
-        let visible = VisiblePosition::Create(
-            &context,
-            SourcePosition(EditingPositionWithAffinity {
-                position: raw_selection.focus,
-                affinity: raw_selection.affinity,
-            }),
-        );
-        NativePosition(
-            visible.DeepEquivalent(),
-            visible.ToPositionWithAffinity().affinity,
-        )
-    })?;
-    let source_position = SourcePosition(position);
-    let source = source_position.position;
-    EditingPositionContext::RootEditableElementOf(&context, &source)?;
-    if !context.IsEditableNodeValue(source.AnchorNode()?)
-        || !crate::core::editing::selection_focus::SelectionHasFocus(
-            &CaretSelectionFocus {
-                context,
-                position: source.clone(),
-                affinity: source_position.affinity,
-                focused,
-            },
-        )
-    {
-        return None;
-    }
-    let offset = source.ComputeEditingOffset(&context).min(i32::MAX as usize) as i32;
-    let node = layout.Node(position.position.node_id?)?;
-    let (node_id, native) = node.CaretPainterGeometryForComposition(
-        &position,
-        offset,
-        node.CaretBarWidth(),
-        composition.is_some(),
-    )?;
-    let selected_offsets = if raw_selection.anchor != raw_selection.focus && composition.is_some() {
-        match QueryCompositionText(
-            document,
-            layout,
-            CompositionTextQuery::SelectionRange(raw_selection),
-        )? {
-            CompositionTextResult::Range(range) => match QueryCompositionText(
-                document,
-                layout,
-                CompositionTextQuery::Offsets { root, range },
-            )? {
-                CompositionTextResult::Offsets(range) => {
-                    Some((range.start as u32, range.end as u32))
-                }
-                _ => None,
-            },
-            _ => None,
-        }
-    } else {
-        None
-    };
-    Some(layout::values::TextCaret {
-        node_id,
-        text_control_host: None,
-        utf16_offset: offset as u32,
-        empty: false,
-        composition: composition.map(|range| {
-            (
-                range.Start().min(u32::MAX as usize) as u32,
-                range.End().min(u32::MAX as usize) as u32,
-            )
-        }),
-        selection: selected_offsets,
-        native: Some(native),
-        control_block_text: false,
-    })
-}
-
-/// DragCaret::UpdateStyleAndLayoutIfNeeded resolves the retained native range
-/// against the same live resident fragments and canonical anchor style.
-pub fn DragCaretForSelection(
-    document: &Document,
-    layout: LayoutOutput<'_>,
-    selection: Option<DOMSelection>,
-) -> Option<layout::values::TextCaret> {
-    let _lifecycle = document.Lifecycle().DisallowTransition();
-    let selection = selection?;
-    VisibleDOMSelectionRootEditableElementForFocus(document, layout, Some(selection))?;
-    let position = FrameCaretPosition(document, layout, Some(selection))?;
-    let context = EditingPositionContext {
-        document,
-        layout: Some(layout),
-        flat: false,
-        ui_locale: None,
-        behavior: None,
-    };
-    let source = SourcePosition(position).position;
-    let offset = source.ComputeEditingOffset(&context).min(u32::MAX as usize) as u32;
-    let node = layout.Node(position.position.node_id?)?;
-    let (node_id, native) = node.CaretPainterGeometryForComposition(
-        &position,
-        offset as i32,
-        node.CaretBarWidth(),
-        false,
-    )?;
-    Some(layout::values::TextCaret {
-        node_id,
-        text_control_host: None,
-        utf16_offset: offset,
-        empty: false,
-        composition: None,
-        selection: None,
-        native: Some(native),
-        control_block_text: false,
-    })
-}
-
 /// FrameCaret::CaretPosition/AbsoluteCaretBounds (frame_caret.cc:107-114,
 /// 216-223), or FrameSelection's visible focus extent (cc:1395-1398). The
 /// resident Layout caret query owns local geometry and absolute transforms.
@@ -1843,18 +1727,21 @@ impl EditingPositionContext<'_> {
             .unwrap_or_default()
     }
 }
-// LineMovementContext
+/// Distinguish a missing line (which searches the DOM for another line) from
+/// an existing line with no usable caret (which uses the content boundary).
+pub enum LinePositionResult {
+    NoLine,
+    Line(Option<PositionWithAffinity<u64>>),
+}
+
 impl EditingPositionContext<'_> {
-    pub fn InlineBlockLineNavigationEnabled(&self) -> bool {
-        foundation::RuntimeEnabledFeatures::InlineBlockLineNavigationEnabled()
-    }
     pub fn NativePositionOnLine(
         &self,
         position: &PositionWithAffinity<u64>,
         coordinate: LayoutUnit,
         adjacent: Option<bool>,
         only_editable: bool,
-    ) -> LinePositionResult<u64> {
+    ) -> LinePositionResult {
         use layout::values::EditingLinePositionResult as NativeResult;
         // AbstractLineBox::CreateFor normalizes in flat strategy, then resolves
         // the original DOM position on the resident LayoutObject.
@@ -1892,9 +1779,6 @@ impl EditingPositionContext<'_> {
         let native = NativePosition(&self.DomPosition(position), TextAffinity::Downstream)?;
         self.Layout(&native.position.node_id?)?
             .EditingAtomicInlineFormattingContextNode(&native.position)
-    }
-    pub fn RootEditableElementOfNode(&self, node: &u64) -> Option<u64> {
-        EditingPositionContext::RootEditableElement(&self.Dom(), node)
     }
     pub fn CaretMinOffset(&self, node: &u64) -> usize {
         self.Layout(node)
@@ -2042,53 +1926,5 @@ impl EditingPositionContext<'_> {
         EditingPositionContext::AbsoluteCaretBoundsOf(
             &dom, &PositionWithAffinity { position: self.DomPosition(&position.position), affinity: position.affinity },
         )
-    }
-    pub fn WordPosition(
-        &self,
-        position: &Position<u64>,
-        backward: bool,
-        behavior: PlatformWordBehavior,
-    ) -> PositionWithAffinity<u64> {
-        if backward {
-            position_units_word::PreviousWordPosition(self, position)
-        } else {
-            position_units_word::NextWordPosition(self, position, behavior)
-        }
-    }
-    pub fn SentencePosition(&self, position: &Position<u64>, backward: bool) -> Position<u64> {
-        if backward {
-            position_units_sentence::PreviousSentencePosition(self, position)
-        } else {
-            position_units_sentence::NextSentencePosition(self, position)
-        }
-    }
-    pub fn StartOfSentencePosition(&self, position: &Position<u64>) -> Position<u64> {
-        position_units_sentence::StartOfSentencePosition(self, position)
-    }
-    pub fn EndOfSentencePosition(&self, position: &Position<u64>) -> PositionWithAffinity<u64> {
-        position_units_sentence::EndOfSentence(
-            self,
-            position,
-            SentenceTrailingSpaceBehavior::IncludeSpace,
-        )
-    }
-    pub fn LogicalLineBoundary(
-        &self,
-        position: &PositionWithAffinity<u64>,
-        end: bool,
-    ) -> PositionWithAffinity<u64> {
-        visible_units_line::LogicalLineBoundary(self, position, end)
-    }
-    pub fn LinePosition(
-        &self,
-        position: &PositionWithAffinity<u64>,
-        coordinate: LayoutUnit,
-        next: bool,
-    ) -> PositionWithAffinity<u64> {
-        if next {
-            selection_modifier_line::NextLinePosition(self, position, coordinate)
-        } else {
-            selection_modifier_line::PreviousLinePosition(self, position, coordinate)
-        }
     }
 }

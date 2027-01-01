@@ -53,6 +53,18 @@ Use the following defaults as far down the tree as those choices go.
    state private and follow the [data-flow rules](../../../AGENTS.md#16-data-flow-rules)
    in both directions.
 
+**Separate assembly from runtime input.** The assembler decides which
+children to inject. Once running, a parent talks to the public interface of
+its immediate child. Route external state changes through that product's
+typed input entry. For example, window controls use
+[`Page::Apply(PageHostInput)`](../../../crates/browser/browser/src/page/host.rs)
+and the widget uses
+[`WidgetInputRouter::input`](../../../crates/interaction/interaction_input/src/host/frame.rs).
+Read live values through queries and keep lifecycle calls such as startup,
+frame execution and shutdown explicit. Check the running path as well as
+the constructor. A public field exposing a grandchild still lets the
+caller skip the child's input handling.
+
 **Adapt the pattern to the actual lifetime.** For example, a display keeps
 its window renderer across frames. To isolate thumbnail storage, the
 [embedding](../../../crates/browser/browser/src/display_engines.rs) supplies

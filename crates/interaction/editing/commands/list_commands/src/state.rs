@@ -1,6 +1,6 @@
 //! editor_command.cc:347-380,1373-1379. SelectionListState.
 use interaction_editing_core::core::editing::commands::{
-    editor_command_table::EditingTriState as T,
+    command::EditingTriState as T,
     local_editor_commands::editor_command_queries::CommandQuery,
 };
 

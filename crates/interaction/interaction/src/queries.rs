@@ -8,22 +8,13 @@ use std::rc::Rc;
 use crate::frame::Interaction;
 use crate::interaction_contract::InteractionDocument;
 
-pub use crate::frame::{
+pub use interaction_editing::{
     DOMSelectionSnapshot, TextControlSelectionSnapshot, TextInputAction, TextInputMode,
-    TextInputState, TextInputTraits, TextInputType,
+    TextInputState, TextInputTarget, TextInputTraits, TextInputType,
 };
 pub use crate::interaction_contract::InteractionState;
 pub use interaction_input::public::common::input::pointer_id::PointerId;
 pub use interaction_input::ui::events::gesture_detection::filtered_gesture_provider::TouchAction;
-
-/// An editable hit in the current document. Only the focused widget can
-/// supply text or selection through TextInputState.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TextInputTarget {
-    pub document_token: [u64; 2],
-    pub node_id: u64,
-    pub traits: TextInputTraits,
-}
 
 /// Read-only queries over one frame's interaction owners, returned by
 /// `Interaction::Query`. Each read names the Blink accessor it stands for.
@@ -87,34 +78,15 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
         document: &InteractionDocument,
         hit: u64,
     ) -> Option<TextInputTarget> {
-        self.frame.units.components.editing.as_ref()?;
-        crate::ownership::ReadNode(document, hit, |document, _, mut index| {
-            // A text node, placeholder or UA inner editor belongs to its
-            // TextControlElement. A disabled/read-only control ends the query.
-            loop {
-                let node = document.Node(index);
-                if node.IsHTMLElement("input") || node.IsHTMLElement("textarea") {
-                    let traits = TextInputTraits::ForControl(document, index)?;
-                    if traits.virtual_keyboard_manual || traits.mode == TextInputMode::None {
-                        return None;
-                    }
-                    return Some(TextInputTarget {
-                        document_token: document.Token(),
-                        node_id: node.Id(),
-                        traits,
-                    });
-                }
-                index = document.ParentOrShadowHostElement(index)?;
-            }
-        })?
+        self.frame.units.components.editing.as_ref()?.TextInputTarget(document, hit)
     }
     /// WebFrameWidgetImpl::GetTextInputInfo for a focused text control
     /// (web_frame_widget_impl.cc): value, selection and composition in
     /// UTF-16 code units.
     pub fn TextInputState(&self, document: &InteractionDocument) -> Option<TextInputState> {
-        self.frame.TextInputState(document)
+        self.frame.units.components.editing.as_ref()?.TextInputState(self.frame, document)
     }
-    /// Whether `TextInputState` would answer, without reading the value.
+    /// Whether the focused control owns an active selection, without reading its value.
     pub fn HasTextInputState(&self, document: &InteractionDocument) -> bool {
         self.frame.units.components.editing.as_ref().is_some_and(|e| e.HasTextInputState(self.frame,document))
     }
@@ -149,6 +121,10 @@ impl<'q, 'a> InteractionQuery<'q, 'a> {
     pub fn CurrentTouchActionForGesture(&self) -> TouchAction {
         self.frame.CurrentTouchActionForGesture()
     }
+    pub fn NextCaretBlinkDeadline(&self) -> Option<std::time::Instant> {
+        self.frame.units.components.editing.as_ref()?.NextCaretBlinkDeadline(self.frame)
+    }
+
     /// DragController's DragCaret selection while connected (drag_caret.cc).
     pub fn DragCaretSelection(&self) -> Option<layout::values::DOMSelection> {
         self.frame.DragCaretSelection()
@@ -257,6 +233,6 @@ impl InteractionQuery<'_, '_> {
     }
 
     pub fn AbsoluteSelectionBounds(&self) -> Option<gfx::Rect> {
-        self.frame.units.components.selection.as_ref()?.AbsoluteSelectionBounds(self.frame)
+        self.frame.units.QuerySelectionBounds()
     }
 }

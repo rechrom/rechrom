@@ -1,0 +1,14 @@
+[package]
+name = "interaction_caret"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom = { path = "../../../../dom/dom" }
+drag_caret = { path = "../drag_caret" }
+foundation = { path = "../../../../base/foundation" }
+frame_caret = { path = "../frame_caret" }
+interaction_editing_core = { path = "../../interaction_editing_core" }
+layout = { path = "../../../../layout/layout" }
+selection_paint = { path = "../selection_paint" }

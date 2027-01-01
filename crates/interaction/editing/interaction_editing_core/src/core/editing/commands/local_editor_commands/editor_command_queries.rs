@@ -1,7 +1,6 @@
-//! EditorCommand queries use the descriptor and the live FrameSelection/Editor.
+//! FrameSelection, Editor and live DOM operations used by editing commands.
 use crate::core::editing::editing_event_dispatch::{EditorCommandError, EditingEventDispatch};
-use crate::core::editing::local_frame_selection::{CompositionTextQuery as Q, CompositionTextResult as R};
-use crate::core::editing::commands::editor_command_table::*;
+use crate::core::editing::commands::command::EditorCommandSource;
 
 pub struct CommandQuery<'a>(pub &'a dyn EditingEventDispatch);
 /// editing_commands_utilities.cc TidyUpHtmlStructure's document leaves.
@@ -89,10 +88,7 @@ impl CommandQuery<'_> {
         )
     }
     pub fn HasActiveEditContext(&self) -> bool {
-        self.0
-            .InputMethodState()
-            .as_ref()
-            .is_some_and(|s| s.GetActiveEditContext().is_some())
+        self.0.GetActiveEditContext().is_some()
     }
     pub fn HasEditableLayout(&self, node: u64) -> bool {
         self.0.FrameSelection().HasLayoutObject(node) && self.IsEditable(node)
@@ -155,9 +151,6 @@ impl CommandQuery<'_> {
 
 /// EditorCommand::IsSupported / IsEnabled / CanExecute reads.
 impl CommandQuery<'_> {
-    pub(crate) fn PasteSupported(&self) -> bool {
-        self.CanReadClipboard(EditorCommandSource::kDom)
-    }
     pub fn CanReadClipboard(&self, source: EditorCommandSource) -> bool {
         use crate::core::editing::commands::clipboard_commands;
         clipboard_commands::CanReadClipboard(self.0.FrameSelection().ClipboardAccessPolicy(), source)
@@ -172,62 +165,87 @@ impl CommandQuery<'_> {
         // between the enabled check and the disabled-command fallback.
         clipboard_commands::CanWriteClipboard(policy, source, self.0.HasTransientUserActivation())
     }
-    pub fn SelectionHasFocus(&self) -> bool {
-        matches!(
-            self.0.FrameSelection().CompositionText(Q::SelectionFocus {
-                selection: self.0.FrameSelection().Current(),
-                focused: self.0.KeyboardState().borrow().focused_element.map(dom::Element::Id)
-            }),
-            Some(R::SelectionFocus(true))
-        )
+    /// Recheck the live editor before a binding or transpose changes text
+    /// (editor_command.cc:964-1037,1202-1226). A focused text control also
+    /// needs a valid caret, which a visible editable root alone cannot prove.
+    pub fn CanExecuteEditingCommand(&self) -> bool {
+        use crate::core::editing::frame_editing::FrameEditingSelection;
+        if self.HasActiveEditContext() {
+            return true;
+        }
+        self.0.FrameSelection().PrepareEditing();
+        let selection = FrameEditingSelection::ForFrame(self.0, self.0.KeyboardTargets().DocumentOwner());
+        selection.CanEdit() && self.SelectionHasFocus()
     }
-    pub(crate) fn IsCaret(&self) -> bool {
+
+    pub fn SelectionHasFocus(&self) -> bool {
+        self.0.SelectionHasFocus().unwrap_or(false)
+    }
+    pub fn IsCaret(&self) -> bool {
         self.0
             .FrameSelection()
             .CreateVisibleSelection(self.0.FrameSelection().Current())
             .is_some_and(|s| s.anchor == s.focus)
     }
-    pub(crate) fn IsRange(&self) -> bool {
+    pub fn IsRange(&self) -> bool {
         self.0
             .FrameSelection()
             .CreateVisibleSelection(self.0.FrameSelection().Current())
             .is_some_and(|s| s.anchor != s.focus)
     }
-    pub(crate) fn CanEdit(&self) -> bool {
+    pub fn CanEdit(&self) -> bool {
         self.0
             .FrameSelection()
             .VisibleSelectionRootEditableElement()
             .is_some()
     }
-    pub(crate) fn CanEditRichly(&self) -> bool {
+    pub fn CanEditRichly(&self) -> bool {
         self.CanEdit() && self.0.FrameSelection().CanEditRichly()
     }
-    pub(crate) fn HasMark(&self) -> bool {
+    pub fn HasMark(&self) -> bool {
         self.0.EditingOwners().ime_typing.editor.Mark().is_some()
     }
-    pub(crate) fn CanUndo(&self) -> bool {
-        self.0
-            .EditingOwners()
-            .ime_typing
-            .editor
-            .GetUndoStack()
-            .CanUndo()
-    }
-    pub(crate) fn CanRedo(&self) -> bool {
-        self.0
-            .EditingOwners()
-            .ime_typing
-            .editor
-            .GetUndoStack()
-            .CanRedo()
-    }
-    pub(crate) fn SelectAllEnabled(&self, source: EditorCommandSource) -> Result<bool, &'static str> {
-        match self.0.FrameSelection().CompositionText(Q::SelectAllFacts { selection: self.0.FrameSelection().Current(), focused: self.0.KeyboardState().borrow().focused_element.map(dom::Element::Id) }) {
-            Some(R::SelectAllFacts(facts)) => Ok(crate::core::editing::frame_selection_select_all::EnabledSelectAllForSource(&facts, if source == EditorCommandSource::kDom { crate::core::editing::set_selection_options::SetSelectionBy::kSystem } else { crate::core::editing::set_selection_options::SetSelectionBy::kUser })),
-            _ => Err("resident SelectAll geometry"),
-        }
+    pub fn SelectAllEnabled(&self, source: EditorCommandSource) -> Result<bool, &'static str> {
+        use crate::core::editing::{
+            frame_selection_select_all::EnabledSelectAllForSource,
+            set_selection_options::SetSelectionBy,
+        };
+        let by = if source == EditorCommandSource::kDom {
+            SetSelectionBy::kSystem
+        } else {
+            SetSelectionBy::kUser
+        };
+        let facts = self.0.SelectAllFacts().ok_or("resident SelectAll geometry")?;
+        Ok(EnabledSelectAllForSource(&facts, by))
     }
 }
+/// editing_commands_utilities.cc:659-706. Mutation leaves retain the live DOM.
+fn TidyUpHtmlStructure(c: &CommandQuery<'_>) -> Result<(), &'static str> {
+    let current = c.DocumentElement();
+    if !c.IsEditable(c.DocumentNode()) && !current.is_some_and(|node| c.IsEditable(node)) {
+        return Ok(());
+    }
+    if current.is_some_and(|node| c.IsHTMLElement(node, "html")) {
+        return Ok(());
+    }
+    let existing_head = current.filter(|node| c.IsHTMLElement(*node, "head"));
+    let existing_body =
+        current.filter(|node| c.IsHTMLElement(*node, "body") || c.IsHTMLElement(*node, "frameset"));
+    let root = c.CreateHTMLElement("html")?;
+    if let Some(head) = existing_head {
+        c.AppendChild(root, head)?;
+    }
+    let body = match existing_body {
+        Some(body) => body,
+        None => c.CreateHTMLElement("body")?,
+    };
+    if let Some(current) = c.DocumentElement().filter(|current| *current != body) {
+        c.AppendChild(body, current)?;
+    }
+    c.AppendChild(root, body)?;
+    c.AppendChild(c.DocumentNode(), root)
+}
+
 impl<'d> dyn EditingEventDispatch + 'd {
     pub fn TidyUpHtmlStructure(&self) -> Result<(), EditorCommandError> {
         self.FrameSelection().PrepareEditing();

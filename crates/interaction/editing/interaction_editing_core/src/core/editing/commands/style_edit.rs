@@ -2,9 +2,7 @@
 //! Apply a resolved CSS edit to a live selection. Command names, user
 //! parameters and event sources stay with the caller (style_commands.cc:56-125).
 use super::{
-    apply_style_command::{
-        ApplyStyleQuery as Q, ApplyStyleRange, ApplyStyleResult as R, StyleExtraction,
-    },
+    apply_style_command::StyleApplication,
     paragraph_editing_context::{EditResult, EditingAborted},
 };
 use crate::core::editing::commands::structural_editing_context::StructuralCommand;
@@ -32,18 +30,6 @@ pub(crate) enum StyleEditResult {
     Applied,
 }
 
-fn Style(c: &StructuralCommand, query: Q<NativeEditingStyle>) -> EditResult<NativeEditingStyle> {
-    match c.ApplyStyleQuery(query)? {
-        R::Style(style) => Ok(style),
-        _ => Err(EditingAborted),
-    }
-}
-fn Count(c: &StructuralCommand, style: &NativeEditingStyle) -> EditResult<usize> {
-    match c.ApplyStyleQuery(Q::Count(style.clone()))? {
-        R::Count(n) => Ok(n),
-        _ => Err(EditingAborted),
-    }
-}
 fn SelectionHasStyle(
     c: &StructuralCommand,
     start: &Position<u64>,
@@ -97,32 +83,27 @@ fn Apply(
     start: &Position<u64>,
     end: &Position<u64>,
 ) -> EditResult<bool> {
-    if Count(c, &style)? == 0 {
+    if c.StylePropertyCount(&style)? == 0 {
         return Ok(false);
     }
     if start == end {
-        if let Some(typing) = c.CommandTypingStyle() {
-            style = Style(c, Q::Merge(typing, style))?;
+        if let Some(mut typing) = c.TypingStyle() {
+            c.MergeStyleInto(&mut typing, style)?;
+            style = typing;
         }
-        let style = c.PrepareStyle(&style, start)?;
-        let Some(style) = style else {
+        let style = c.PrepareOwnedStyle(style, start)?;
+        let Some(mut style) = style else {
             c.SetTypingStyle(None);
             return Ok(false);
         };
-        let R::Extract {
-            extracted,
-            remaining,
-        } = c.ApplyStyleQuery(Q::Extract(style, StyleExtraction::Block))?
-        else {
-            return Err(EditingAborted);
-        };
-        c.SetTypingStyle(Some(remaining));
-        if Count(c, &extracted)? == 0 {
+        let extracted = c.ExtractBlockStyle(&mut style)?;
+        c.SetTypingStyle(Some(style));
+        if c.StylePropertyCount(&extracted)? == 0 {
             return Ok(false);
         }
-        ApplyStyleRange(c, &extracted, start, end)?;
+        c.ApplyStyle(StyleApplication::Range(extracted), start, end)?;
     } else {
-        ApplyStyleRange(c, &style, start, end)?;
+        c.ApplyStyle(StyleApplication::Range(style), start, end)?;
     }
     Ok(true)
 }
@@ -141,7 +122,7 @@ pub(crate) fn ApplyEdit(
             let Some(style) = c.CreateCommandStyle(vec![(property, Id(value))])? else {
                 return Ok(Rejected);
             };
-            super::apply_style_command::ApplyParagraphStyle(c, style, start, end)?;
+            c.ApplyStyle(StyleApplication::Paragraph(style), start, end)?;
             return Ok(Applied);
         }
         StyleEdit::Toggle { property, off, on } => {
@@ -166,13 +147,10 @@ pub(crate) fn ApplyEdit(
                     element = element.and_then(|node| c.Parent(&node));
                 }
                 if element.is_some_and(|node| c.ChildCount(&node) == 0) {
-                    if let Some(typing) = c.CommandTypingStyle() {
-                        let typing = Style(
-                            c,
-                            Q::RemoveProperties(
-                                typing,
-                                vec![P::kWebkitTextDecorationsInEffect, P::kTextDecoration],
-                            ),
+                    if let Some(typing) = c.TypingStyle() {
+                        let typing = c.RemoveStyleProperties(
+                            typing,
+                            vec![P::kWebkitTextDecorationsInEffect, P::kTextDecoration],
                         )?;
                         c.SetTypingStyle(Some(typing));
                         return Ok(Accepted);

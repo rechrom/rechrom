@@ -34,12 +34,15 @@ fn list_state_value_and_edits_share_one_injected_child() {
         let commands = EditorCommandEngine::new(
             Box::new(ClipboardCommandEngine),
             Box::new(StyleCommandEngine),
+            Box::new(crate::BlockFormattingEngine),
             Box::new(Lists(trace.clone())),
             Box::new(crate::FormatCommandEngine),
             Box::new(crate::FragmentCommandEngine),
             Box::new(crate::MoveCommandEngine),
             Box::new(crate::SelectionCommandEngine),
             Box::new(crate::DeleteCommandEngine),
+            Box::new(crate::TypingCommandEngine),
+            Box::new(crate::HistoryCommandEngine::default()),
         );
         with_rich_commands(commands, |page| {
             eval(

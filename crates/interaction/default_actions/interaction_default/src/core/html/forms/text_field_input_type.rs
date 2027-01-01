@@ -71,40 +71,6 @@ pub fn LimitLength(string: &[u16], max_length: usize) -> TextString {
     string[..len].to_vec()
 }
 
-/// text_field_input_type.cc:670-712. Shared by the original TextFieldInputType
-/// owner and its call-scoped paste default-handler projection. The return value
-/// is the source DidClearValueInTextField condition; the embedding owns Chrome.
-pub fn FilterBeforeTextInserted(
-    text: &mut TextString,
-    old_length: usize,
-    selection_length: usize,
-    max: i32,
-) -> bool {
-    debug_assert!(old_length >= selection_length);
-    let appendable = (if max < 0 {
-        i32::MAX as usize
-    } else {
-        max as usize
-    })
-    .saturating_sub(old_length - selection_length);
-    let mut len = text.len();
-    while len > 0 && IsASCIILineBreak(text[len - 1]) {
-        len -= 1;
-    }
-    let mut event_text = Vec::with_capacity(len);
-    let mut index = 0;
-    while index < len {
-        let c = text[index];
-        if c == 13 && index + 1 < len && text[index + 1] == 10 {
-            index += 1;
-        }
-        event_text.push(if IsASCIILineBreak(c) { 32 } else { c });
-        index += 1;
-    }
-    *text = LimitLength(&event_text, appendable);
-    selection_length == old_length && selection_length != 0 && !event_text.is_empty()
-}
-
 /// TextFieldInputType as the input's InputTypeView for one dispatch over the
 /// live element. Text insertion, deletion and caret movement are the
 /// KeyboardEventManager / Editor / InputMethodController path; the view's

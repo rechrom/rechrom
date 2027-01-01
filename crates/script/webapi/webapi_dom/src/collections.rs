@@ -138,6 +138,11 @@ pub fn CollectionMembers<'a>(
     if collection.kind == "formControls" {
         return CollectionNodes::Shared(document.ListedFormControlNodeIds(root));
     }
+    // cpp: html_data_list_element.cc:58-61. The DOM owner retains the
+    // tree-ordered options by membership revision.
+    if collection.kind == "dataListOptions" {
+        return CollectionNodes::Shared(document.DataListOptionNodeIds(root));
+    }
     fn visit(
         document: &Document,
         index: usize,

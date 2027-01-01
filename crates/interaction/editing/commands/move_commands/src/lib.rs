@@ -3,19 +3,13 @@
 #![allow(non_snake_case)]
 
 mod movement;
+mod page;
 
 use interaction_editing_core::core::editing::{
-    commands::editor_command_table::{
-        EditingCommandType as Command, EditorCommandSource as Source,
-    },
+    commands::command::{EditingCommandType as Command, EditorCommandSource as Source},
     editing_event_dispatch::{EditingEventDispatch, EditorCommandError},
     editing_owners::InteractionDocument,
-    editing_position_context::{
-        EditorSelectionGeometryQuery as EQ, EditorSelectionGeometryResult as ER,
-    },
-    local_frame_selection::{
-        CompositionTextQuery as Q, CompositionTextResult as R, PageFrameSelection,
-    },
+    local_frame_selection::PageFrameSelection,
 };
 
 pub struct MoveCommandContext<'a> {
@@ -54,45 +48,7 @@ impl IMoveCommandEngine for MoveCommandEngine {
     fn Execute(&self, ctx: &MoveCommandContext<'_>) -> Result<bool, EditorCommandError> {
         let frame = ctx.FrameSelection();
         if let Some((alteration, direction)) = movement::PageMovement(ctx.command) {
-            frame.PrepareEditing();
-            let Some(selection) = frame.Current() else {
-                return Ok(false);
-            };
-            let settings =
-                frame
-                    .InteractionTextSettings()
-                    .ok_or(EditorCommandError::RequiredPort(
-                        "page movement environment",
-                    ))?;
-            let focused = ctx
-                .dispatch
-                .KeyboardState()
-                .borrow()
-                .focused_element
-                .map(|element| element.Id());
-            let result = frame.CompositionText(Q::EditorSelectionGeometry {
-                query: EQ::Page {
-                    page_overlap_limit: frame.PageOverlapLimit(),
-                    selection,
-                    directional: frame.SelectionIsDirectional(),
-                    focused,
-                    alteration,
-                    direction,
-                },
-                behavior: settings.editing_behavior,
-                ui_locale: settings.ui_locale,
-            });
-            let Some(R::EditorSelectionGeometry(ER::Selection(selection))) = result else {
-                return Err(EditorCommandError::RequiredPort("page selection movement"));
-            };
-            let Some(selection) = selection else {
-                return Ok(false);
-            };
-            frame.SetSelection(
-                Some(selection),
-                movement::PageMovementSelectionOptions(alteration, settings.editing_behavior),
-            );
-            return Ok(true);
+            return ctx.MovePage(alteration, direction);
         }
         let Some((alteration, direction, granularity, returns_modified)) =
             movement::Movement(ctx.command)

@@ -14,10 +14,7 @@ use crate::event_handling_unit::input_errors::PointerInputError;
 use crate::core::input::event_handler::{
     LocalFrameDOMDispatch, LocalFrameEventDispatch, };
 use crate::core::input::event_handler_managers::*;
-use interaction_editing::core::editing::{
-    frame_mouse_selection::{FrameMouseSelection, SelectionControllerServices},
-    selection_controller::SelectionControllerState,
-};
+use interaction_editing::{FrameMouseSelection, SelectionControllerServices, SelectionControllerState};
 use crate::core::input::pointer_event_manager::{PointerPanAction, PointerTouchAction};
 use crate::core::input::pointer_event_manager_frame::{EventHandlerClass, MouseFrameDispatch};
 use interaction_event_dispatch::core::events::pointer_event::PointerEventRef;
@@ -79,6 +76,9 @@ impl LocalFrameDOMDispatch for BoundFrameDispatch<'_> {
     ) -> Rc<interaction_editing::core::editing::local_frame_selection::PageFrameSelection> {
         LocalFrameDOMDispatch::Selection(&self.dispatcher)
     }
+    fn MarkupExporter(&self) -> Option<&dyn interaction_editing::IMarkupExportEngine> {
+        self.dispatcher.MarkupExporter()
+    }
     fn FocusedNodeId(&self) -> Option<u64> {
         LocalFrameDOMDispatch::FocusedNodeId(&self.dispatcher)
     }
@@ -125,7 +125,7 @@ impl<'scope> IPointerSelection<'scope> for BoundFrameDispatch<'scope> {
         &'a self,
         state: Rc<SelectionControllerState>,
         services: &'a dyn SelectionControllerServices,
-    ) -> Rc<FrameMouseSelection<'a>> {
+    ) -> FrameMouseSelection<'a> {
         FrameMouseSelection::new(
             &self.dispatcher,
             self.dispatcher.focus_services.clone().expect("native selection requires a bound focus owner"),
@@ -156,11 +156,9 @@ impl<'scope> IPointerSelection<'scope> for BoundFrameDispatch<'scope> {
             self.Fault(PointerInputError::SourceLeaf("Settings drag selection containment"));
             return false;
         };
-        let Some(selection) = &self.dispatcher.frame_selection else { return false };
-        match interaction_editing::core::editing::frame_selection_positions::ContainsPoint(
-            selection,
+        match self.EditingDispatch().SelectionContains(
             &settings,
-            foundation::PhysicalOffset::new(
+            &foundation::PhysicalOffset::new(
                 foundation::LayoutUnit::FromFloatRound(point.x()),
                 foundation::LayoutUnit::FromFloatRound(point.y()),
             ),
@@ -176,13 +174,12 @@ impl<'scope> IPointerSelection<'scope> for BoundFrameDispatch<'scope> {
     }
     fn CanStartSelection(&self, node: &EventTargetRef) -> bool {
         let Some(focus) = &self.dispatcher.focus_services else { return false };
-        let positions = interaction_editing::core::editing::frame_selection_positions::FrameSelectionPositions::new(
+        interaction_editing::CanStartSelectionForTarget(
             &self.dispatcher,
-            focus.clone(),
-            self.dispatcher.units.event_handling.source_input.SelectionController().clone(),
-            self.GetPage().GetTextSettings(),
-        );
-        positions.CanStartSelection(node)
+            focus,
+            self.GetPage().GetTextSettings().as_ref(),
+            node,
+        )
     }
     fn EditingDispatch(
         &self,
@@ -195,11 +192,10 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
     fn DragSourceEngine(&self) -> Option<&dyn interaction_event_handling::IDragSourceEngine> {
         self.dispatcher.units.components.handling.as_ref()?.DragSourceEngine()
     }
-    fn DragEditingDispatch(
-        &self,
-    ) -> Option<&dyn interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch> {
-        self.dispatcher.units.components.editing.as_ref()?;
-        Some(self.PointerSelection()?.EditingDispatch())
+    fn DragEditor(&self) -> Option<interaction_editing::DragEditor<'_>> {
+        let engine = self.dispatcher.units.components.editing.as_deref()?.DragEditEngine()?;
+        let frame = self.PointerSelection()?.EditingDispatch();
+        Some(interaction_editing::DragEditor::new(frame, engine))
     }
     fn ExecutePasteGlobalSelection(&self) -> Result<bool, &'static str> {
         use interaction_editing::{EditingCommandType, EditorCommandContext, EditorCommandSource};
@@ -213,7 +209,7 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
             None,
         ))
     }
-    fn PointerSelection(&self) -> Option<&dyn IPointerSelection<'scope>> {
+    fn BindPointerSelection(&self) -> Option<PointerSelectionBinding<'_, 'scope>> {
         self.dispatcher.units.components.selection.as_ref()?
             .BindPointerSelection(crate::engine::components::PointerSelectionContext(self))
     }
@@ -695,11 +691,11 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
     }
     fn GetMouseSelectionSettings(
         &self,
-    ) -> interaction_editing::core::editing::frame_mouse_selection::MouseSelectionSettings {
+    ) -> interaction_editing::MouseSelectionSettings {
         // Settings.json5:431,979,1260. A Page keeps its preferences across
         // LocalFrame and Document replacements.
         let page = self.bound.dispatcher.units.event_handling.Page();
-        interaction_editing::core::editing::frame_mouse_selection::MouseSelectionSettings {
+        interaction_editing::MouseSelectionSettings {
             select_trailing_whitespace: page.preferences.select_trailing_whitespace,
             left_click_to_handle_suggestion: page.preferences.left_click_to_handle_suggestion,
             spellcheck_enabled_by_default: true,

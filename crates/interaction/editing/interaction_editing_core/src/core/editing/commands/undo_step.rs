@@ -1,11 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 // Chromium: core/editing/commands/undo_step.cc:30-169; undo_step.h:57-127.
 use super::simple_edit_commands::SimpleEditCommand;
-use crate::core::editing::{
-    editing_owners::ImeTypingSelection, ime::local_input_method_controller::TypingHistory,
-};
-use crate::core::editing::set_selection_options::SetSelectionOptions;
-use interaction_event_dispatch::core::events::input_event::InputType;
+use crate::core::editing::editing_owners::ImeTypingSelection;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -13,10 +9,6 @@ use std::{
 };
 
 static CURRENT_SEQUENCE_NUMBER: AtomicU64 = AtomicU64::new(0);
-
-// UndoStep's replay leaves (the same document, frame and editor owners) are
-// inherent methods of the IME typing History
-// (ime/local_input_method_controller/typing.rs), the Editor's history frame.
 
 /// Both lanes are raw SelectionForUndoStep values; the legacy lane may have
 /// been VP-canonicalized at command birth, while the DOM lane never is.
@@ -78,72 +70,96 @@ impl<S: Clone> UndoStep<S> {
         self.commands.borrow_mut().push(command);
     }
     pub fn AppendStep(&self, step: &Self) {
-        let commands = step.commands.borrow().clone();
-        self.commands.borrow_mut().extend(commands);
+        if std::ptr::eq(self, step) {
+            self.commands.borrow_mut().extend_from_within(..);
+        } else {
+            self.commands
+                .borrow_mut()
+                .extend(step.commands.borrow().iter().cloned());
+        }
+    }
+
+    /// undo_step.cc:46-60,92-106,137-144. The command list is append-only.
+    /// Freeze its length before replay and retain just the current command.
+    /// Each borrow ends before a DOM callback can append to the same step.
+    pub fn Commands(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = Rc<dyn SimpleEditCommand>> + ExactSizeIterator + '_ {
+        let count = self.commands.borrow().len();
+        (0..count).map(move |index| Rc::clone(&self.commands.borrow()[index]))
     }
 }
-// undo_step.cc replay over the Editor's history frame (UndoStep only replays
-// ImeTypingSelection history).
+
 impl UndoStep<ImeTypingSelection> {
-    pub fn IsOwnedBy(&self, context: &TypingHistory<'_, '_>, element: &u64) -> bool {
-        context
-            .RootEditableElement(&self.EndingSelection())
+    pub fn IsOwnedBy(&self, document: &dom::Document, element: &u64) -> bool {
+        self.EndingSelection()
+            .RootEditableElement(document)
             .as_ref()
             == Some(element)
     }
-    pub fn Unapply(self: &Rc<Self>, context: &TypingHistory<'_, '_>) {
-        context.UpdateStyleAndLayout();
-        // Retain command owners before invoking DOM/script reentry; no history
-        // borrow crosses a source elementary command.
-        let commands = self.commands.borrow().clone();
-        for command in commands.iter().rev() {
-            command.DoUnapply();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::editing::commands::{
+        composite_edit_command::CompositeEditCommand, paragraph_editing_context::EditResult,
+    };
+    use std::rc::Weak;
+
+    struct AppendOnUndo(Weak<UndoStep<()>>);
+
+    impl SimpleEditCommand for AppendOnUndo {
+        fn DoApply(&self) -> EditResult {
+            Ok(())
         }
-        self.DidReplay(context, false);
+
+        fn DoUnapply(&self) {
+            self.0.upgrade().unwrap().Append(Rc::new(Self(Weak::new())));
+        }
     }
-    pub fn Reapply(self: &Rc<Self>, context: &TypingHistory<'_, '_>) {
-        context.UpdateStyleAndLayout();
-        let commands = self.commands.borrow().clone();
-        for command in commands {
-            command.DoReapply();
-        }
-        self.DidReplay(context, true);
+
+    #[test]
+    fn replay_borrows_one_command_and_ignores_reentrant_appends() {
+        let step = Rc::new(UndoStep::new((), (), (), ()));
+        let first = Rc::new(AppendOnUndo(Rc::downgrade(&step)));
+        let last = Rc::new(AppendOnUndo(Rc::downgrade(&step)));
+        step.Append(first.clone());
+        step.Append(last.clone());
+        let mut commands = step.Commands().rev();
+        assert_eq!(Rc::strong_count(&first), 2);
+        let command = commands.next().unwrap();
+        assert_eq!(Rc::strong_count(&first), 2);
+        assert_eq!(Rc::strong_count(&last), 3);
+        command.DoUnapply();
+        assert_eq!(commands.count(), 1);
+        assert_eq!(step.Commands().len(), 3);
     }
-    fn DidReplay(self: &Rc<Self>, context: &TypingHistory<'_, '_>, redo: bool) {
-        let _scope = context.EventQueueScope();
-        let starting = context.RootEditableElement(&self.StartingSelection());
-        let ending = context.RootEditableElement(&self.EndingSelection());
-        context.DispatchEditableContentChangedEvents(starting.as_ref(), ending.as_ref());
-        context.DispatchHistoryInput(
-            starting.as_ref(),
-            ending.as_ref(),
-            if redo {
-                InputType::kHistoryRedo
-            } else {
-                InputType::kHistoryUndo
-            },
-        );
-        let selection = context.CorrectedSelectionAfterCommand(&if redo {
-            self.EndingSelection()
-        } else {
-            self.StartingSelection()
-        });
-        context.ChangeSelectionAfterCommand(
-            &selection,
-            SetSelectionOptions {
-                should_close_typing: true,
-                should_clear_typing_style: true,
-                is_directional: self.SelectionIsDirectional(),
-                ..Default::default()
-            },
-        );
-        context.ClearLastEditCommand();
-        if redo {
-            context.RegisterUndoStep(self.clone());
-        } else {
-            context.RegisterRedoStep(self.clone());
+
+    #[test]
+    fn first_composite_and_first_simple_preserve_both_selection_lanes() {
+        for simple_first in [false, true] {
+            let parent = CompositeEditCommand::new(1, 2);
+            let child = CompositeEditCommand::new(3, 4);
+            let simple = Rc::new(AppendOnUndo(Weak::new()));
+            if simple_first {
+                assert!(parent.ApplyCommandToComposite(simple.clone()).is_ok());
+            }
+            assert!(parent
+                .ApplyCompositeToComposite(child.clone(), || Ok(()))
+                .is_ok());
+            if !simple_first {
+                assert!(parent.ApplyCommandToComposite(simple.clone()).is_ok());
+            }
+            assert_eq!(Rc::strong_count(&simple), 2);
+            child.SetStartingSelection(5);
+            child.SetStartingDomSelection(6);
+            assert_eq!(parent.StartingSelection(), if simple_first { 5 } else { 1 });
+            assert_eq!(
+                parent.StartingDomSelection(),
+                if simple_first { 6 } else { 2 }
+            );
+            assert_eq!(parent.EnsureUndoStep().Commands().len(), 1);
         }
-        // Focus listeners may have changed the selection during the setter.
-        context.RespondToChangedContentsForFrameSelection();
     }
 }

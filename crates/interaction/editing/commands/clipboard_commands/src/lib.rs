@@ -9,7 +9,7 @@ mod paste;
 
 use frame::ClipboardCommandsOwner;
 use interaction_editing_core::core::editing::{
-    commands::editor_command_table::EditorCommandSource as Source,
+    commands::command::EditorCommandSource as Source,
     editing_event_dispatch::EditingEventDispatch, editing_owners::InteractionDocument,
 };
 

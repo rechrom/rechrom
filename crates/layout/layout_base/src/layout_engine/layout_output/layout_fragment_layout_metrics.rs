@@ -63,6 +63,24 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
         }
     };
     let integer = |v: f64| unzoom(v).round();
+    // ComputedStyleUtils::ReferenceBoxForTransform
+    // (computed_style_utils.cc:3370-3379). Keep the zoomed dimensions
+    // through matrix construction. ValueForTransform unzooms the matrix.
+    if let TransformReferenceWidth | TransformReferenceHeight = metric {
+        let size = if node.object.IsSVGChild() {
+            node.object.SvgLayout()?.TransformReferenceBox(node.object).size()
+        } else if let Some(box_) = unsafe { DynamicTo::<LayoutBox>(node.object as *const _).as_ref() } {
+            let rect = box_.PhysicalBorderBoxRect();
+            gfx::SizeF::new(rect.Width().ToFloat(), rect.Height().ToFloat())
+        } else {
+            gfx::SizeF::default()
+        };
+        return Some(f64::from(if matches!(metric, TransformReferenceWidth) {
+            size.width()
+        } else {
+            size.height()
+        }));
+    }
     if let InsetTop | InsetRight | InsetBottom | InsetLeft = metric {
         return position_offset(node.object, metric).map(|inset| unzoom(inset));
     }
@@ -248,6 +266,7 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
             }),
         MarginTop | MarginRight | MarginBottom | MarginLeft | PaddingTop | PaddingRight
         | PaddingBottom | PaddingLeft | GridTrackCount { .. } | GridTrackSize { .. }
+        | TransformReferenceWidth | TransformReferenceHeight
         | InsetTop | InsetRight | InsetBottom | InsetLeft => {
             unreachable!("answered above")
         }

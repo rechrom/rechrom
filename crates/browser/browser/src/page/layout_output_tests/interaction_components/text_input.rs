@@ -2,12 +2,16 @@
 //! (node.cc:3432-3437) and through a real widget commit.
 use super::*;
 use crate::{IEditingEngine, ITextInputEngine, TextInputContext, TextInputError};
+use crate::{ITextInputInfoEngine, TextInputInfoContext, TextInputInfoEngine};
 use interaction::events::{TextEvent, TextEventInputType};
 use interaction::input_events::{FocusEvent, InputEvent, TextInputEvent};
+use interaction::queries::{TextInputAction, TextInputState, TextInputTarget};
 
 #[derive(Default)]
 struct Probe {
     handled: Cell<bool>,
+    probes: Cell<usize>,
+    snapshots: Cell<usize>,
     calls: RefCell<Vec<EventRef>>,
 }
 
@@ -49,18 +53,43 @@ impl ITextInputEngine for TextInput {
     }
 }
 
+struct Info(Rc<Probe>);
+impl ITextInputInfoEngine for Info {
+    fn Target(&self, document: &InteractionDocument, hit: u64) -> Option<TextInputTarget> {
+        let mut target = TextInputInfoEngine.Target(document, hit)?;
+        target.traits.action = TextInputAction::Send;
+        Some(target)
+    }
+
+    fn State(&self, ctx: &TextInputInfoContext<'_>) -> Option<TextInputState> {
+        self.0.snapshots.set(self.0.snapshots.get() + 1);
+        let mut state = TextInputInfoEngine.State(ctx)?;
+        state.action = TextInputAction::Send;
+        Some(state)
+    }
+
+    fn HasState(&self, ctx: &TextInputInfoContext<'_>) -> bool {
+        self.0.probes.set(self.0.probes.get() + 1);
+        TextInputInfoEngine.HasState(ctx)
+    }
+}
+
 fn with_page(components: InteractionComponents, test: impl FnOnce(&mut Page, u64)) {
     let context = crate::BrowserContext::with_script_provider(None);
     let mut config = PageConfig::new(
         &context,
         320.,
         200.,
-        PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None),
+        PageRendering::default_in(
+            &context.memory_allocator,
+            context.options.fonts.render,
+            None,
+        ),
     );
     config.rendering.interaction = Some(components.into());
     let mut page = Page::new(config).unwrap();
     crate::test_thread::InstallInteractionTextSettings(&mut page);
-    page.ParseDocumentSource("<!doctype html><input id=edit>")
+    page.ParseDocumentSource("<!doctype html><input id=edit><textarea id=multi></textarea>")
         .unwrap();
     page.RunTask().unwrap();
     page.PaintInto(
@@ -94,6 +123,11 @@ fn text_default_respects_the_installed_editor_and_absent_owners() {
             with_page(components, |page, field| {
                 let frame = page.state.RootInteraction().unwrap();
                 let document = page.MainDocument().engines.document.Handle();
+                if editor || selection {
+                    // Neither an absent editor nor a replacement with no
+                    // keyboard policy may fall through to the native query.
+                    assert!(frame.Query().TextInputTarget(&document, field).is_none());
+                }
                 let clock = frame.Query().EventClock();
                 for handled in [true, false] {
                     probe.handled.set(handled);
@@ -120,27 +154,117 @@ fn text_default_respects_the_installed_editor_and_absent_owners() {
     });
 }
 
+fn with_text_defaults(input: Box<dyn ITextInputEngine>, probe: Rc<Probe>) -> InteractionComponents {
+    let editing = crate::EditingEngine::new(
+        Box::new(crate::EditorKeyboardEngine::default()),
+        Box::new(crate::InputMethodEngine::default()),
+        input,
+        Box::new(crate::EditorCommandEngine::default()),
+        Box::new(crate::DragEditEngine),
+        Box::new(crate::ControlInsertionEngine),
+        Box::new(crate::SelectionReplacementEngine::default()),
+        Box::new(crate::SelectionDeletionEngine),
+        Box::new(crate::ApplyStyleEngine),
+        Box::new(crate::MarkupExportEngine),
+        Box::new(crate::MarkupImportEngine),
+        Box::new(crate::ParagraphMoveEngine),
+        Box::new(crate::WhitespaceRebalanceEngine),
+        Box::new(crate::ParagraphBreakEngine),
+        Box::new(crate::TypingEngine::default()),
+        Box::new(crate::CaretEngine::default()),
+        Box::new(Info(probe.clone())),
+    );
+    InteractionComponents {
+        editing: Some(Box::new(editing)),
+        ..Default::default()
+    }
+}
+
 #[test]
-fn the_same_text_child_handles_paste_and_widget_commit_without_stealing_other_defaults() {
+fn installed_text_defaults_receive_only_their_own_events() {
+    struct Entry;
+    impl crate::ITextEntryEngine for Entry {
+        fn Insert(&self, ctx: &crate::TextEntryContext<'_>) -> bool {
+            let native = ctx.event.borrow_mut();
+            let data = native.AsTextEvent().unwrap().data();
+            assert!(std::ptr::eq(ctx.text, data));
+            assert_eq!(ctx.text, &[0xd83d, 0xde42, 0xd800]);
+            ctx.composing
+        }
+    }
+    struct Newline(Rc<RefCell<Vec<bool>>>);
+    impl crate::ITextNewlineEngine for Newline {
+        fn Insert(&self, ctx: &crate::TextNewlineContext<'_>) -> bool {
+            self.0.borrow_mut().push(ctx.line_break);
+            ctx.line_break
+        }
+    }
     crate::test_thread::run(|| {
-        let probe = Rc::new(Probe::default());
-        probe.handled.set(true);
-        let editing = crate::EditingEngine::new(
-            Box::new(crate::InputMethodEngine),
-            Box::new(TextInput(probe.clone())),
-            Box::new(crate::EditorCommandEngine::default()),
+        let breaks = Rc::new(RefCell::new(Vec::new()));
+        let input = crate::TextInputEngine::new(
+            Box::new(Entry),
+            Box::new(Newline(breaks.clone())),
+            Box::new(crate::TextPasteEngine),
         );
-        let components = InteractionComponents {
-            editing: Some(Box::new(editing)),
-            ..Default::default()
-        };
+        let components = with_text_defaults(Box::new(input), Rc::new(Probe::default()));
         with_page(components, |page, field| {
             page.Dispatch(&InputEvent::Focus(FocusEvent {
                 target_node_id: field,
                 ..Default::default()
             }))
             .unwrap();
+            let frame = page.state.RootInteraction().unwrap();
+            let document = page.MainDocument().engines.document.Handle();
+            let clock = frame.Query().EventClock();
+            let data: &[u16] = &[0xd83d, 0xde42, 0xd800];
+            let send = |target, text: &[u16], kind| {
+                let event = EventRef::new(TextEvent::new(None, text, kind, clock.as_ref()));
+                frame.DispatchNativeDOMEvent(event.clone(), target, &document);
+                let handled = event.borrow().BaseEvent().DefaultHandled();
+                handled
+            };
+            assert!(!send(field, data, TextEventInputType::Keyboard));
+            assert!(send(field, data, TextEventInputType::Composition));
+            // html_input_element.cc:1662-1672 consumes an implicit submit
+            // even when the single-line control has no associated form.
+            assert!(send(field, &[10], TextEventInputType::Keyboard));
+            assert!(breaks.borrow().is_empty());
+            let multi = id(&page.state, "multi");
+            assert!(!send(multi, &[10], TextEventInputType::Keyboard));
+            assert!(send(multi, &[10], TextEventInputType::LineBreak));
+            assert_eq!(breaks.take(), [false, true]);
+            assert!(page.TextInputState().unwrap().text.is_empty());
+        });
+    });
+}
+
+#[test]
+fn the_same_text_child_handles_paste_and_widget_commit_without_stealing_other_defaults() {
+    crate::test_thread::run(|| {
+        let probe = Rc::new(Probe::default());
+        probe.handled.set(true);
+        let components = with_text_defaults(Box::new(TextInput(probe.clone())), probe.clone());
+        with_page(components, |page, field| {
+            let target = page
+                .TextInputTargetAt(interaction::input_events::Offset { x: 20., y: 16. })
+                .unwrap();
+            assert_eq!(target.node_id, field);
+            assert_eq!(target.traits.action, TextInputAction::Send);
+            assert!(page.TextInputState().is_none());
+            page.Dispatch(&InputEvent::Focus(FocusEvent {
+                target_node_id: field,
+                ..Default::default()
+            }))
+            .unwrap();
             {
+                let before = probe.snapshots.get();
+                let probes = probe.probes.get();
+                page.state
+                    .InteractionEngine()
+                    .unwrap()
+                    .UpdateAppearance(page.state.FrameTree().root, true);
+                assert!(probe.probes.get() > probes);
+                assert_eq!(probe.snapshots.get(), before);
                 let frame = page.state.RootInteraction().unwrap();
                 let document = page.MainDocument().engines.document.Handle();
                 let clock = frame.Query().EventClock();
@@ -191,6 +315,7 @@ fn the_same_text_child_handles_paste_and_widget_commit_without_stealing_other_de
                 "你🙂".encode_utf16().collect::<Vec<_>>()
             );
             let state = page.TextInputState().unwrap();
+            assert_eq!(state.action, TextInputAction::Send);
             assert_eq!(state.ime_sequence, 11);
             assert!(state.text.is_empty());
         });

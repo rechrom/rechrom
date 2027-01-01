@@ -3,7 +3,7 @@
 use super::{EditorCommandError, StyleCommandContext};
 use cssom::editing_style::EditingStylePropertyValue::{Identifier as Id, LegacyFontSize, Text};
 use interaction_editing_core::core::editing::commands::{
-    editor_command_table::ExecuteFunction::*,
+    command::EditingCommandType as C,
     style_edit::StyleEdit::{Paragraph, Set, Toggle, ToggleDecoration},
 };
 use interaction_event_dispatch::core::events::input_event::InputType as I;
@@ -13,12 +13,11 @@ pub(super) fn Execute(
     ctx: &StyleCommandContext<'_>,
     value: &str,
 ) -> Result<bool, EditorCommandError> {
-    let command = ctx.descriptor.execute;
+    let command = ctx.Command();
     let (edit, input) = match command {
-        StyleCommands_ExecuteStyleWithCss | StyleCommands_ExecuteUseCss => {
+        C::StyleWithCss | C::UseCss => {
             // UseCSS has the inverse polarity of StyleWithCSS.
-            let enabled =
-                (command == StyleCommands_ExecuteUseCss) == value.eq_ignore_ascii_case("false");
+            let enabled = (command == C::UseCss) == value.eq_ignore_ascii_case("false");
             ctx.dispatch
                 .EditingOwners()
                 .ime_typing
@@ -26,28 +25,23 @@ pub(super) fn Execute(
                 .SetShouldStyleWithCss(enabled);
             return Ok(true);
         }
-        StyleCommands_ExecuteBackColor => (
+        C::BackColor | C::HiliteColor => (
             Set(vec![(P::kBackgroundColor, Text(value.into()))]),
             I::kNone,
         ),
-        StyleCommands_ExecuteForeColor => (Set(vec![(P::kColor, Text(value.into()))]), I::kNone),
-        StyleCommands_ExecuteFontName => {
-            (Set(vec![(P::kFontFamily, Text(value.into()))]), I::kNone)
-        }
-        StyleCommands_ExecuteFontSize => (
+        C::ForeColor => (Set(vec![(P::kColor, Text(value.into()))]), I::kNone),
+        C::FontName => (Set(vec![(P::kFontFamily, Text(value.into()))]), I::kNone),
+        C::FontSize => (
             Set(vec![(P::kFontSize, LegacyFontSize(value.into()))]),
             I::kNone,
         ),
-        StyleCommands_ExecuteFontSizeDelta => (
+        C::FontSizeDelta => (
             Set(vec![(P::kInternalFontSizeDelta, Text(value.into()))]),
             I::kNone,
         ),
-        StyleCommands_ExecuteUnscript => {
-            (Set(vec![(P::kVerticalAlign, Id(V::kBaseline))]), I::kNone)
-        }
-        StyleCommands_ExecuteMakeTextWritingDirectionLeftToRight
-        | StyleCommands_ExecuteMakeTextWritingDirectionRightToLeft => {
-            let direction = if command == StyleCommands_ExecuteMakeTextWritingDirectionLeftToRight {
+        C::Unscript => (Set(vec![(P::kVerticalAlign, Id(V::kBaseline))]), I::kNone),
+        C::MakeTextWritingDirectionLeftToRight | C::MakeTextWritingDirectionRightToLeft => {
+            let direction = if command == C::MakeTextWritingDirectionLeftToRight {
                 V::kLtr
             } else {
                 V::kRtl
@@ -60,11 +54,11 @@ pub(super) fn Execute(
                 I::kFormatSetBlockTextDirection,
             )
         }
-        StyleCommands_ExecuteMakeTextWritingDirectionNatural => (
+        C::MakeTextWritingDirectionNatural => (
             Set(vec![(P::kUnicodeBidi, Id(V::kNormal))]),
             I::kFormatSetBlockTextDirection,
         ),
-        StyleCommands_ExecuteToggleBold => (
+        C::Bold | C::ToggleBold => (
             Toggle {
                 property: P::kFontWeight,
                 off: V::kNormal,
@@ -72,7 +66,7 @@ pub(super) fn Execute(
             },
             I::kFormatBold,
         ),
-        StyleCommands_ExecuteToggleItalic => (
+        C::Italic | C::ToggleItalic => (
             Toggle {
                 property: P::kFontStyle,
                 off: V::kNormal,
@@ -80,7 +74,7 @@ pub(super) fn Execute(
             },
             I::kFormatItalic,
         ),
-        StyleCommands_ExecuteSubscript => (
+        C::Subscript => (
             Toggle {
                 property: P::kVerticalAlign,
                 off: V::kBaseline,
@@ -88,7 +82,7 @@ pub(super) fn Execute(
             },
             I::kFormatSubscript,
         ),
-        StyleCommands_ExecuteSuperscript => (
+        C::Superscript => (
             Toggle {
                 property: P::kVerticalAlign,
                 off: V::kBaseline,
@@ -96,19 +90,23 @@ pub(super) fn Execute(
             },
             I::kFormatSuperscript,
         ),
-        StyleCommands_ExecuteUnderline => (ToggleDecoration(V::kUnderline), I::kFormatUnderline),
-        StyleCommands_ExecuteStrikethrough => {
-            (ToggleDecoration(V::kLineThrough), I::kFormatStrikeThrough)
-        }
+        C::ToggleUnderline | C::Underline => (ToggleDecoration(V::kUnderline), I::kFormatUnderline),
+        C::Strikethrough => (ToggleDecoration(V::kLineThrough), I::kFormatStrikeThrough),
         // editor_command.cc:303-321,737-771. These always format a paragraph,
         // including when the selection is collapsed.
-        ExecuteJustifyCenter => (
+        C::JustifyCenter | C::AlignCenter => (
             Paragraph(P::kTextAlign, V::kCenter),
             I::kFormatJustifyCenter,
         ),
-        ExecuteJustifyFull => (Paragraph(P::kTextAlign, V::kJustify), I::kFormatJustifyFull),
-        ExecuteJustifyLeft => (Paragraph(P::kTextAlign, V::kLeft), I::kFormatJustifyLeft),
-        ExecuteJustifyRight => (Paragraph(P::kTextAlign, V::kRight), I::kFormatJustifyRight),
+        C::AlignJustified | C::JustifyFull => {
+            (Paragraph(P::kTextAlign, V::kJustify), I::kFormatJustifyFull)
+        }
+        C::AlignLeft | C::JustifyLeft | C::JustifyNone => {
+            (Paragraph(P::kTextAlign, V::kLeft), I::kFormatJustifyLeft)
+        }
+        C::AlignRight | C::JustifyRight => {
+            (Paragraph(P::kTextAlign, V::kRight), I::kFormatJustifyRight)
+        }
         _ => return Ok(false),
     };
     ctx.dispatch

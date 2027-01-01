@@ -18,7 +18,7 @@
 use std::rc::Rc;
 
 mod pointer_selection;
-pub use pointer_selection::IPointerSelection;
+pub use pointer_selection::{IPointerSelection, PointerSelectionBinding};
 
 use super::event_handler::{
     gesture::UnboundedGestureTarget, EventHandlerFrame, EventHandlerTurn, HitTestResult as Hit,
@@ -41,9 +41,6 @@ use super::keyboard_event_manager::{
 use interaction_event_dispatch::core::events::keyboard_event::KeycodeConverter;
 use super::mouse_event_manager::{MouseEventManager, MouseEventManagerState, PointerTypeName};
 use super::mouse_selection_frame::FrameMouseDefaults;
-use interaction_editing::core::editing::selection_controller::{
-    MouseEventWithSelectionHit, PreparedSelectionGeometry, SelectionController,
-};
 use interaction_event_dispatch::core::dom::events::event::EventTargetRef;
 use interaction_event_dispatch::core::dom::events::node_event_targets::DomEventTargets;
 use interaction_scrolling::core::input::scroll_manager::ScrollManager;
@@ -667,7 +664,7 @@ impl<'t, 'scope> GestureLocalFrame<'t, 'scope> {
     // (annotation_agent_impl.cc), the marker query of the frame's selection
     // geometry.
     pub(crate) fn IsOverSharedHighlight(&self, result: &FrameGestureHit) -> bool {
-        self.dispatcher.PointerSelection().is_some_and(|selection| {
+        self.dispatcher.BindPointerSelection().is_some_and(|selection| {
             selection.IsOverSharedHighlight(self.turn, self.frame, &result.result)
         })
     }
@@ -808,35 +805,17 @@ impl FrameSelectionController {
     pub fn MouseDownWasSingleClickInSelection<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
         self.state_.MouseDownWasSingleClickInSelection()
     }
-    /// Runs `run` on the frame's SelectionController for the input's turn.
-    fn With<'scope>(
-        &self,
-        turn: &dyn EventHandlerTurn<'scope>,
-        dispatcher: &dyn LocalFrameEventDispatch<'scope>,
-        run: &mut dyn FnMut(&SelectionController<'_>, &dyn PreparedSelectionGeometry),
-    ) {
-        super::mouse_selection_frame::WithMouseSelection(turn, &self.frame_, dispatcher, |selection| {
-            run(&selection.Controller(), selection.as_ref())
-        })
-    }
     // Source: selection_controller.cc SelectionController::InitializeSelectionState
     pub fn InitializeSelectionState<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        if let Some(selection) = dispatcher.PointerSelection() {
+        if let Some(selection) = dispatcher.BindPointerSelection() {
             selection.InitializeSelectionState(self, turn);
-        }
-    }
-    // Source: selection_controller.cc SelectionController::NotifySelectionChanged
-    pub fn NotifySelectionChanged<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
-        let dispatcher = turn.Dispatcher(&self.frame_);
-        if let Some(selection) = dispatcher.PointerSelection() {
-            selection.NotifySelectionChanged(self, turn);
         }
     }
     // Source: selection_controller.h:79-81
     pub fn HasExtendedSelection<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> bool {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        dispatcher.PointerSelection().is_some_and(|selection| {
+        dispatcher.BindPointerSelection().is_some_and(|selection| {
             selection.HasExtendedSelection(self, turn)
         })
     }
@@ -844,15 +823,28 @@ impl FrameSelectionController {
     // (gesture_manager.cc:213-215: the repeated tap-down's mouse press).
     pub fn HandleMousePressEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent, result: &Hit) -> bool {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        dispatcher.PointerSelection().is_some_and(|selection| {
+        dispatcher.BindPointerSelection().is_some_and(|selection| {
             selection.HandleRepeatedTapDown(self, turn, event, result)
         })
+    }
+    // selection_controller.cc:1373-1426. Use the hit frame's own selection.
+    pub fn UpdateSelectionForContextMenuEvent<'scope>(
+        &self,
+        turn: &dyn EventHandlerTurn<'scope>,
+        event: interaction_editing::SelectionContextMenuEvent,
+        hit: &Hit,
+        position: (f64, f64),
+    ) {
+        let dispatcher = turn.Dispatcher(&self.frame_);
+        if let Some(selection) = dispatcher.BindPointerSelection() {
+            selection.UpdateSelectionForContextMenuEvent(self, turn, event, hit, position);
+        }
     }
     // Source: selection_controller.cc:1321-1349
     // SelectionController::HandleGestureLongPress.
     pub fn HandleGestureLongPress<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, result: &Hit) -> bool {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        dispatcher.PointerSelection().is_some_and(|selection| {
+        dispatcher.BindPointerSelection().is_some_and(|selection| {
             selection.HandleGestureLongPress(self, turn, result)
         })
     }
@@ -861,7 +853,7 @@ impl FrameSelectionController {
     // (targeted_event.GetHitTestResult() is the only part it reads).
     pub fn HandleGestureTwoFingerTap<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, result: &Hit) {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        if let Some(selection) = dispatcher.PointerSelection() {
+        if let Some(selection) = dispatcher.BindPointerSelection() {
             selection.HandleGestureTwoFingerTap(self, turn, result);
         }
     }
@@ -871,7 +863,7 @@ impl FrameSelectionController {
     // Source: selection_controller.cc SelectionController::PassMousePressEventToSubframe
     pub fn PassMousePressEventToSubframe<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        if let Some(selection) = dispatcher.PointerSelection() {
+        if let Some(selection) = dispatcher.BindPointerSelection() {
             selection.PassMousePressEventToSubframe(self, turn, event);
         }
     }
@@ -920,11 +912,11 @@ impl FrameMouseEventManager {
         &self,
         turn: &dyn EventHandlerTurn<'scope>,
         event: &MouseEventWithHitTestResults,
-        dispatcher: &dyn LocalFrameEventDispatch<'scope>,
-        run: impl Fn(&MouseEventManager, &FrameMouseDefaults<'_, 'scope>, &MouseDefaultEvent<'_>) -> WebInputEventResult,
+        binding: &PointerSelectionBinding<'_, 'scope>,
+        run: impl FnOnce(&MouseEventManager, &FrameMouseDefaults<'_, 'scope>, &MouseDefaultEvent<'_>) -> WebInputEventResult,
     ) -> WebInputEventResult {
         let manager = self.Manager();
-        super::mouse_selection_frame::WithMouseDefaults(turn, &self.frame_, dispatcher, |ports| {
+        super::mouse_selection_frame::WithMouseDefaults(turn, &self.frame_, binding, |ports| {
             let hit = MouseDefaultEvent {
                 event: &event.event,
                 result: &event.result,
@@ -1031,7 +1023,7 @@ impl FrameMouseEventManager {
     // SelectionController at the last known mouse position).
     pub fn UpdateSelectionForMouseDrag<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        if let Some(selection) = dispatcher.PointerSelection() {
+        if let Some(selection) = dispatcher.BindPointerSelection() {
             selection.UpdateSelectionForMouseDrag(self, turn);
         }
     }
@@ -1123,7 +1115,7 @@ impl FrameMouseEventManager {
     // Source: mouse_event_manager.cc:684-769
     pub fn HandleMousePressEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        if let Some(selection) = dispatcher.PointerSelection() {
+        if let Some(selection) = dispatcher.BindPointerSelection() {
             return selection.HandleMousePressEvent(self, turn, event);
         }
         // Mouse state, focus navigation and SVG pan also apply to non-selectable frames.
@@ -1166,7 +1158,7 @@ impl FrameMouseEventManager {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let drag = self.Drag(turn, &*dispatcher);
         self.Manager().HandleMouseDraggedEvent(&drag.Ports(), &event.event, || {
-            dispatcher.PointerSelection().map_or(WebInputEventResult::kNotHandled, |selection| {
+            dispatcher.BindPointerSelection().map_or(WebInputEventResult::kNotHandled, |selection| {
                 selection.HandleSelectionDrag(self, turn, event)
             })
         })
@@ -1178,7 +1170,7 @@ impl FrameMouseEventManager {
     // Source: mouse_event_manager.cc:1205-1230
     pub fn HandleMouseReleaseEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
         let dispatcher = turn.Dispatcher(&self.frame_);
-        dispatcher.PointerSelection().map_or(WebInputEventResult::kNotHandled, |selection| {
+        dispatcher.BindPointerSelection().map_or(WebInputEventResult::kNotHandled, |selection| {
             selection.HandleMouseReleaseEvent(self, turn, event)
         })
     }

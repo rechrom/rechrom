@@ -24,7 +24,7 @@ impl WidgetPresentation {
         }
     }
 
-    pub(super) fn SelectExternal(&self, external: bool, tree: &LayerTreeView) -> io::Result<()> {
+    pub(super) fn SelectExternal(&self, external: bool, tree: &dyn ILayerTreeView) -> io::Result<()> {
         if external && self.engines.borrow().is_some() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -55,7 +55,7 @@ impl WidgetPresentation {
     /// the embedding's impl runner).
     fn EnsureCompositor(&self, widget: &WebFrameWidget) -> io::Result<()> {
         if self.external.get() {
-            return if widget.Layers()?.layer_tree.HasHost() {
+            return if widget.Layers()?.HasHost() {
                 Ok(())
             } else {
                 Err(io::Error::other("external Page compositor is not started"))
@@ -75,7 +75,7 @@ impl WidgetPresentation {
             .ok_or_else(|| io::Error::other("the widget's Page is gone"))?;
         let viewport = InitialCompositorViewport(0, 0, 1.0, page.page_visible.get())?;
         let layers = widget.Layers()?;
-        let (init, to_impl) = layers.layer_tree.StartInProcess(
+        let (init, to_impl, raster) = layers.StartInProcess(
             &CompositorConfigWith(
                 viewport,
                 &page.settings,
@@ -92,7 +92,7 @@ impl WidgetPresentation {
             ImplToMainQueue::default(),
             widget.compositor_executor.clone(),
             widget.compositor_raster_executor.clone(),
-            layers.Raster(),
+            &raster,
             self.engines
                 .borrow_mut()
                 .take()
@@ -108,7 +108,7 @@ impl WidgetPresentation {
         create: bool,
         f: impl FnOnce(
             &mut SynchronousPresenter,
-            &LayerTreeView,
+            &dyn ILayerTreeView,
             &mut WidgetClient<'_>,
         ) -> io::Result<T>,
     ) -> io::Result<T> {
@@ -124,7 +124,7 @@ impl WidgetPresentation {
             }
         })?;
         let mut client = WidgetClient::new(widget);
-        let result = f(presenter, &widget.Layers()?.layer_tree, &mut client);
+        let result = f(presenter, widget.Layers()?, &mut client);
         let finished = client.Finish();
         let value = result?;
         finished?;
@@ -235,7 +235,7 @@ impl LayerTreeViewDelegate for WebFrameWidget {
 /// CompositorFrameSink: the presenter's Viz, or the embedding's window-owned
 /// Viz through the outbound queue).
 struct WidgetVideoClient<'a> {
-    layers: &'a CompositorHost,
+    layers: &'a dyn ILayerTreeView,
     presentation: &'a WidgetPresentation,
 }
 
@@ -246,15 +246,13 @@ impl VideoFrameSubmitterClient for WidgetVideoClient<'_> {
         &self,
         frame: &image_resource::VideoFrameResource,
     ) -> io::Result<viz_common::TransferableResource> {
-        self.layers
-            .Raster()
-            .CreateImmutableVideoTransferableResource(frame)
+        self.layers.CreateVideoTransferableResource(frame)
     }
 
     fn CreateSurfaceLayer(&self, surface_id: u64) -> Self::Layer {
         let range =
             viz::adapter::VizEngine::RuntimeSurfaceRange(viz::adapter::SurfaceId(surface_id));
-        self.layers.layer_tree.CreateVideoSurfaceForeignLayer(range)
+        self.layers.CreateVideoSurfaceForeignLayer(range)
     }
 
     fn SubmitCompositorFrame(

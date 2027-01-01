@@ -43,19 +43,7 @@ impl BrowserSession {
 
     /// Initialize document-thread storage against this profile's allocation tree.
     pub fn main_scheduler(&self) -> MainScheduler {
-        let context = self.context();
-        let platform_init = context.options.presentation_thread.clone();
-        let layout_heap = context.memory_allocator.child("LayoutHeap");
-        let user_agent = context.memory_allocator.child("UserAgentStyleSheets");
-        let call_frames = context.memory_allocator.child("QuickJSCallFrames");
-        let document_init = Arc::new(move || {
-            if layout_heap.is_enabled() {
-                foundation::InitializeLayoutHeap(layout_heap.clone());
-                browser::InitializeUserAgentStyleSheets(user_agent.clone());
-                javascript::InitializeQuickJsCallFrames(call_frames.clone());
-            }
-            platform_init();
-        });
+        let document_init = self.context.document_thread_initializer();
         MainScheduler::new(self.options.main_thread_policy, document_init)
     }
 

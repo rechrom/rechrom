@@ -381,13 +381,16 @@ limit through `ContextOptions::desktop_maximum_page_scale` in the host.
 `ICompositorEngine`, main proxy startup, the layer tree, synchronous commit
 reuse and snapshot submission. The application selects `CompositorFactories.main`
 on the document sequence. It receives the live layerizer and raster engine
-and defaults to `MainCompositor::new`. The window's `PageAssembly` passes it
+and defaults to `MainCompositor::new`. The browser package's `PageAssembly` passes it
 and the children selected by `Options::page` through `PageRendering::new`.
 Standalone Pages can use `PageRendering::with_compositor_in` for standard
 document, loader and paint engines. Use `PageRendering::with_synchronous_engines`
 for an injected in-process impl and display. External windows supply these
-on their own threads. Keep the widget, presenter and child surfaces in
-`browser`. Output borrows `LayerTreeViewDelegate` for the duration of the
+on their own threads. Window code calls `PageAssembly::rendering` and
+`PageAssembly::presenter` on the respective sequences. Layered outputs
+supply `ILayerTreeView` through `ICompositorEngine::Layers`. Keep the
+concrete tree private to `main_compositor`. Keep the widget, presenter
+and child surfaces in `browser`. Output borrows `LayerTreeViewDelegate` for the duration of the
 operation. Stop the synchronous presenter before shutting down the main tree.
 
 The packages under `browser/document/` assemble the resident document.
@@ -1554,16 +1557,51 @@ host. No GPU playback backend exists yet.
   `focus/interaction_focus_controller` (FocusController and navigation) →
   `focus/interaction_focus` (Page and Document focus assembly) →
   `editing/interaction_editing_core` (Blink editing algorithms) →
-  `editing/interaction_selection` (FrameSelection and focus binding),
+  `editing/selection/interaction_selection` (FrameSelection and focus binding,
+  assembling `editing/selection/dom_selection`,
+  `editing/selection/pointer/pointer_selection` (assembles
+  `pointer_selection_range` and `pointer_selection_commit`, sharing `pointer_selection_frame`),
+  `editing/selection/selection_focus`,
+  `editing/selection/selection_geometry`, `editing/selection/selection_handles`,
+  `editing/selection/movement/selection_modifier` (assembles `word_navigation`,
+  `sentence_navigation` and `line_navigation`),
+  `editing/selection/selection_mutation`
+  and `editing/selection/text_control_selection`),
+  `editing/caret/interaction_caret` (appearance and scheduling, assembling
+  `editing/caret/frame_caret`, `editing/caret/drag_caret` and
+  `editing/caret/selection_paint`),
   `editing/commands/editor_commands` (command queries and execution,
   assembling `editing/commands/clipboard_commands`,
-  `editing/commands/style_commands`, `editing/commands/list_commands`,
+  `editing/commands/style_commands`, `editing/commands/block_formatting`,
+  `editing/commands/list_commands`,
   `editing/commands/format_commands`, `editing/commands/fragment_commands`,
   `editing/commands/move_commands`, `editing/commands/selection_commands`
-  and `editing/commands/delete_commands`),
-  `editing/input_method` (widget composition, commit and focus changes) and
-  `editing/text_input` (DOM TextEvent defaults) →
-  `editing/interaction_editing` (frame owners, IME and caret lifecycle) →
+  `editing/commands/delete_commands`, `editing/commands/typing_commands`
+  and `editing/commands/history/history_commands`, which in turn assembles
+  `editing/commands/history/history_replay`),
+  `editing/drag_editing` (drag command groups, move deletion and drop insertion),
+  `editing/control_insertion` (text field and textarea insertion policy),
+  `editing/selection_deletion` (structural range deletion in a composite edit),
+  `editing/apply_style` (resolved range, paragraph and caret styles),
+  `editing/markup_export` (node, range and staging document serialization),
+  `editing/markup_import` (HTML parsing and sanitized fragment import),
+  `editing/paragraph_move` (native nodes, cloned hierarchies and serialized fragments),
+  `editing/whitespace_rebalance` (live insertion, boundary, split and deletion whitespace),
+  `editing/paragraph_break` (line, paragraph, mail quote and empty list breaks),
+  `editing/typing/interaction_typing` (assembles `text_insertion` and
+  `typing_deletion` for runs, newlines and directional typing edits),
+  `editing/replacement/selection_replacement` (assembles `fragment_preparation`
+  and `insertion/fragment_insertion` for detached fragments and live
+  selection mutations, with `insertion/smart_replace` and
+  `insertion/nbsp_normalization` owned by the latter),
+  `editing/ime/input_method` (widget composition, commit and focus changes,
+  assembling `editing/ime/composition_markers` for span and marker updates),
+  `editing/keyboard/editor_keyboard` (interpreted keys, assembling
+  `key_bindings` and `character_input`),
+  `editing/text_events/text_input` (DOM TextEvent defaults, assembling
+  `text_entry`, `text_newline` and `text_paste`) and
+  `editing/text_input_info` (keyboard target, widget snapshot and caret probe) →
+  `editing/interaction_editing` (frame owners, IME and caret assembly) →
   `default_actions/interaction_default` (controls, forms and popups, with
   activation, form validation, submission, entry list, reset, history, temporal
   input, spin button, anchor, picker, popup, select control and validation message children, plus shared
@@ -1627,7 +1665,15 @@ host. No GPU playback backend exists yet.
   `_hit_test_traversal`, `_fragment_hit_testing`, `_touch_adjustment` →
   `_hit_testing` →
   `_event_dispatch` → `_focus_controller`, `_scrolling` → `_focus` →
-  `_editing_core` → `_selection` → `_editing` →
+  `_editing_core` → `pointer_selection_frame` → `pointer_selection_range`, `pointer_selection_commit` →
+  `pointer_selection` → `_selection`,
+  `_editing_core` → `dom_selection`, `selection_focus`, `selection_geometry`,
+  `selection_handles`, `selection_mutation`, `text_control_selection`,
+  `word_navigation`, `sentence_navigation`, `line_navigation` → `selection_modifier` → `_selection`,
+  `frame_caret`, `drag_caret`, `selection_paint` → `_caret`,
+  `composition_markers` → `input_method`,
+  `key_bindings`, `character_input` → `editor_keyboard`,
+  `text_entry`, `text_newline`, `text_paste` → `text_input` → `_editing` →
   `_type_ahead`, `input_values`, `navigation_request`, `close_watcher` →
   `popup_context`, `radio_navigation` →
   `keyboard_activation`, `checkable_activation`, `label_activation`, `summary_activation`,
@@ -1645,40 +1691,282 @@ host. No GPU playback backend exists yet.
   Only `interaction_focus` depends on
   `interaction_focus_controller`.
   Only the Editing branch depends directly on `interaction_editing_core`,
-  `interaction_selection`, `editor_commands`, `input_method` or `text_input`.
+  `interaction_caret`, `frame_caret`, `drag_caret`, `selection_paint`,
+  `interaction_selection`, `dom_selection`, `pointer_selection`, `pointer_selection_frame`,
+  `pointer_selection_range`, `pointer_selection_commit`,
+  `selection_focus`, `selection_geometry`,
+  `selection_handles`, `selection_modifier`, `word_navigation`, `sentence_navigation`,
+  `line_navigation`, `selection_mutation`,
+  `text_control_selection`, `editor_commands`, `drag_editing`,
+  `control_insertion`,
+  `selection_deletion`, `apply_style`, `markup_export`, `markup_import`,
+  `paragraph_move`, `whitespace_rebalance`,
+  `paragraph_break`, `interaction_typing`, `text_insertion`, `typing_deletion`,
+  `selection_replacement`,
+  `fragment_preparation`, `fragment_insertion`,
+  `smart_replace`, `nbsp_normalization`,
+  `editor_keyboard`, `key_bindings`, `character_input`,
+  `input_method`, `composition_markers`, `text_entry`, `text_newline`,
+  `text_paste`, `text_input` or `text_input_info`.
+  Only `interaction_editing` assembles `editor_keyboard`, `input_method`, `text_input` and
+  `text_input_info`. Only `text_input` assembles the three TextEvent children.
+  Only `input_method` assembles `composition_markers`. Keep the controller
+  state per document and the installed marker engine per page. Reuse the
+  document's registered composition range. Rebind its offset origin when
+  the editable changes. Resolve rich text endpoints after layout through
+  `WithEditingPositions`. Restore direction and offsets together. Controls
+  count UTF-16 in the inner editor and exclude placeholder breaks. Borrow
+  translated spans and current positions for the marker operation. Release
+  Layout before invalidating paint. Other editing clients ask only for the
+  active EditContext through `EditingEventDispatch`.
+  Send keyboard targeting, widget snapshots
+  and the caret's presence check through the same `ITextInputInfoEngine`.
+  Never read the field value just to test for an active selection.
+  Only `interaction_selection` assembles
+  `dom_selection`, `pointer_selection`, `selection_focus`, `selection_geometry`,
+  `selection_handles`, `selection_modifier`, `selection_mutation` and `text_control_selection`.
+  Only `selection_modifier` assembles `word_navigation`, `sentence_navigation`
+  and `line_navigation`. Inject the three instances into `SelectionModifierEngine::new`.
+  Resolve logical direction and platform space skipping in the modifier.
+  Route word steps through `IWordNavigationEngine`, sentence steps and edges
+  through `ISentenceNavigationEngine`. Keep shared text segmentation and
+  range expansion independent of cursor movement. Use the same
+  `ILineNavigationEngine` for logical edges, adjacent lines, paragraph walks
+  and page keys.
+  Keep the preferred coordinate, paragraph boundary and page distance in
+  the modifier. The child borrows the position and geometry for one step.
+  Preserve the distinction between a missing line and a line without
+  a valid caret when resolving editable boundaries.
+  Bind the installed `ISelectionModifierEngine` to each frame view. Use
+  it for directional navigation, page keys, target range prediction and
+  typing deletion. Pass the live geometry for one read. A paragraph exit
+  can retain `SelectionMovement`, never a layout borrow. Recompute the
+  deletion from current endpoints after cancelable `beforeinput`.
+  Send widget and cursor-control handle edits through the same
+  `ISelectionHandleEngine`. The selection parent skips hidden range handles
+  and publishes an explicit selection change only to the still-live frame.
+  Keep viewport mapping and the caret hit shared with drag caret placement.
+  Only `pointer_selection` assembles `pointer_selection_range` and
+  `pointer_selection_commit`. Pass one `IPointerSelectionRangeEngine` and
+  one `IPointerSelectionCommitEngine` to `PointerSelectionEngine::new`.
+  The range child computes user-select boundaries and extends the candidate
+  for Shift-click and drag. Move disposable candidates and borrow live
+  targets. Keep selectstart, cancellation, target validation and the decision
+  to extend in the controller. Lend the frame and resulting selection to the
+  commit child for placement, dragging and the end-typing writes on mouse
+  release and subframe press. Only drag applies the bidi boundary adjustment.
+  The parent and both children share `pointer_selection_frame`. Keep its
+  per-call positions, flat selections and effects out of `interaction_editing_core`.
+  Share document-bound anchors, selection focus and caret boundary reads
+  there. Use `PageFrameSelection::WithFlatPositions` for pointer geometry.
+  It borrows the locale and checks the document after updating layout via
+  `FrameSelectionView::WithEditingPositions`. Measure both distances for
+  Shift-click in one read and validate both endpoints together after
+  selectstart. Keep a missing view distinct from an empty range. Release
+  the view before calling any event listener. A cursor may
+  retain its iterator offsets across reads. Keep pointer-specific geometry
+  in pointer selection. Keep the live containment hit test
+  in `selection_geometry`. For a node's eligibility
+  alone, borrow the frame and focus through `CanStartSelectionForTarget`
+  without binding controller state. Use the same `SelectionStartNode`
+  policy as the cursor. Retry after releasing the view only when a locked
+  ancestor requires a style update. Run context-menu selection
+  only as the trusted raw target's uncanceled default action. Resolve a fresh
+  read-only hit and use the hit frame's installed pointer engine. Release
+  the native event borrow before hit testing or dispatching selectstart.
+  Pair the installed `IPointerSelectionEngine`
+  with the current frame's `IPointerSelection` client in `PointerSelectionBinding`.
+  Pass that binding through the manager to the mouse context. Never look it
+  up again inside the same operation. Nested dispatch obtains its own pair.
+  Use the same child for mouse defaults, gestures, subframe press and selection
+  autoscroll. Event handling lends `FrameMouseSelection` for one synchronous
+  call and reports geometry errors afterwards. Retain the click flags,
+  selection state and original bidi anchor on `SelectionControllerState`.
+  Borrow these cells without holding a mutable borrow across listener reentry.
+  Send FrameSelection changes, including script changes outside input, through
+  the weak frame client. Check the active selection identity there before
+  lending the controller state and value to the installed pointer child.
+  During a synchronous DOM write, check the
+  observer's Document identity and lend its Document directly to
+  `ISelectionMutationEngine`. Never reborrow the DOM owner or run script.
+  The child adjusts only anchor and focus. Keep the Range and control caches
+  in `SelectionEditor`. Node removal adjusts positions before detachment.
+  Only text changes with moved endpoints enqueue `selectionchange`.
+  Check the frame's Document identity before asking `IDOMSelectionEngine` for endpoints
+  or the primary range. Keep the cached UTF-16 offsets on the control. Only
+  the focused control publishes to FrameSelection. Document focus callbacks
+  hold one weak link to the installed control and focus engines. Bind frame
+  effects once per Document. Leave `kNone` alone and restore a control's
+  offsets before lending the target to `ISelectionFocusEngine`. Ordinary
+  elements skip control restoration. Keep the reverse link from FrameSelection
+  to the Document's focus actions weak.
+  The selection parent prepares the local root before
+  lending the current view to `ISelectionGeometryEngine`. Use the same instance
+  for hit positions, caret boundaries, absolute bounds and point containment.
+  Route whole-range reveal and external bounds queries through the same
+  `SelectionGeometry` context. The weak frame client verifies the source
+  selection before querying. Missing bounds skip the scroll. Only the
+  native geometry child commits the pending range for its bounds read.
+  Mouse selection and drag must forward containment errors to the input owner.
+  Keep the hit anchored to its original frame.
+  Only `interaction_editing` assembles `interaction_caret`. Only
+  `interaction_caret` assembles `frame_caret`, `drag_caret` and `selection_paint`.
+  Route scheduler deadlines and appearance checks through the installed
+  caret engine. Keep the previous appearance on the frame and reset it on
+  Document replacement. Release fragment reads before applying selection
+  paint invalidations. Preserve the direct opacity path for a blink.
+  Only `interaction_editing` assembles `control_insertion`. Route typing, fragment replacement and committed text
+  through the frame's `IControlInsertionEngine` for text controls. Preserve
+  provisional IME text. Keep selection reads lazy and release DOM borrows
+  before a fragment requests layout.
+  Only `interaction_editing` assembles `interaction_typing`. Only
+  `interaction_typing` assembles `text_insertion` and `typing_deletion`.
+  Keep command routing and kill-ring commands in `IDeleteCommandEngine`.
+  Let the open TypingCommand supply its undo and publication context to
+  `ITypingEngine`. The typing engine sequences runs and returns. Route
+  ordinary text, composition and empty replacements through its installed
+  `ITextInsertionEngine`. Borrow each normalized UTF-16 slice, resolve the
+  live target for each run and use the endpoints returned after styling.
+  Route directional key edits through its `ITypingDeletionEngine`. Release
+  the frame view before editing the DOM or publishing input. Move modifier
+  state between reads and use the live selection after a paragraph exit.
+  Only `interaction_editing` assembles `paragraph_break`. Typing, fragment
+  insertion and backward deletion borrow the same `IParagraphBreakEngine`
+  and the current composite command. Paste supplies its post-deletion caret.
+  Keep the table check and open typing command in the typing owner.
+  Only `interaction_editing` assembles `whitespace_rebalance`. Route live
+  insertion, boundary adjustment, split preparation and downstream text
+  cleanup through the installed `IWhitespaceRebalanceEngine`. Keep the
+  composition range distinct from ordinary insertion edges and borrow
+  the command's UTF-16 text. Serialization uses the shared string operation.
+  Only `interaction_editing` assembles `markup_export`. Use the same
+  `IMarkupExportEngine` for clipboard and drag output, paragraph transfers
+  and the importer's staging passes. A node needs only its document. Lend
+  the resident layout and style queries for range serialization inside
+  the existing lifecycle callback. Keep the text-only range computation
+  shared and keep both concrete markup engines outside the editing core.
+  Only `interaction_editing` assembles `markup_import`. InsertHTML, paste,
+  drop and serialized paragraph moves borrow the installed
+  `IMarkupImportEngine`. Keep the source policy and fallback choice with
+  the caller. A nonempty move requires a fragment before source deletion.
+  Keep `interaction_editing_core` independent of `html_parser`, including
+  through transitive dependencies. Async Clipboard uses the shared default
+  parsing functions through the clipboard topic.
+  Only `interaction_editing` assembles `paragraph_move`. Route native node
+  moves, paragraph cloning and fragment transfers through the installed
+  `IParagraphMoveEngine`. Keep the caller's composite command and range
+  owners. Use the transfer host's command for serialized movement so nested
+  deletion and insertion share its selection, input event and undo group.
+  Only `interaction_editing` assembles `apply_style`. Use the same installed
+  `IApplyStyleEngine` for range and paragraph styles, links, format removal,
+  styled typing, fragment insertion and caret restoration. The structural
+  command supplies the live document, resolved style queries and undo owner.
+  Keep command policy in `style_commands` and `format_commands`. Use the
+  typed `StructuralCommand` declaration methods for style application.
+  Match CSSOM replies at the frame boundary. Read-only queries borrow
+  the editing style, including its original HTML tag identities.
+  Only `interaction_editing` assembles `selection_deletion`. Route structural
+  range mutations through the installed `ISelectionDeletionEngine` using the
+  caller's live command. Keep command policy, input events and undo grouping
+  with the outer edit, including nested moves and fragment replacement.
+  Only `interaction_editing` assembles `selection_replacement`. Its constructor
+  takes the installed preparation and insertion engines. Pass both document
+  commands and nested paragraph moves through the same replacement engine.
+  Keep the original fragment nodes, input type and composite command. The
+  outer edit publishes input and owns undo. A failed preparation must stop
+  before insertion. Only `fragment_insertion` assembles `smart_replace` and
+  `nbsp_normalization`. Keep the smart-spacing and password checks on
+  the general insertion path. Both trivial and general paste/drop use the
+  installed normalization engine. Each operation borrows the active command.
+  Check the original document again after layout. Compute a selection's
+  range, direction and offsets in the same read and release positions
+  before any mutation. Read replacement geometry through the live command.
+  Only `interaction_editing` assembles `drag_editing`. Route editable drops
+  through the drop frame's installed `IDragEditEngine`. Keep DOM drag events
+  and file inputs independent of that editor. Recheck the document, selection
+  and target after cancelable `beforeinput` and before either mutation.
+  Keep the pending widget commands and the final handled flag in the
+  editing parent. Call `IEditorKeyboardEngine` only if no widget command
+  succeeded. Only `editor_keyboard` assembles `key_bindings` and
+  `character_input`. Use the shared command ID and lend the triggering key
+  to the command through `EditorKeyboardContext::Execute`. Release event
+  borrows before execution and check live focus before inserting text.
   Use the same `IEditorCommandEngine` for Document queries, execution,
   host command lists, interpreted bindings and middle-click paste. Only
   `editor_commands` depends directly on `clipboard_commands`, `style_commands`,
-  `list_commands`, `format_commands`, `fragment_commands`, `move_commands`,
-  `selection_commands` and `delete_commands`. Route movement and extension bindings through
+  `block_formatting`, `list_commands`, `format_commands`, `fragment_commands`, `move_commands`,
+  `selection_commands`, `delete_commands`, `typing_commands` and `history_commands`.
+  Keep command IDs and name lookup in `interaction_editing_core`. The
+  default dispatch table belongs to `editor_commands`. Pass the original
+  ID to the style child and only `FrameHostCommand` to the frame host.
+  Keep the source and query rules of aliases separate from their edits.
+  Route movement and extension bindings through
   `IMoveCommandEngine`. Use `ISelectionCommandEngine` for SelectAll, Unselect,
   granularity expansion, mark commands and transpose. Both borrow the frame's
-  live selection. Keep selection geometry and selectstart dispatch on the frame.
-  Recompute transpose text and range after cancelable beforeinput.
+  live selection. The frame lends resident positions, retains the installed
+  selection modifier and dispatches selectstart. Let move_commands compute
+  page steps and selection_commands compute expansion, mark and transpose
+  ranges. End each layout borrow before dispatch. Recompute transpose text
+  and range after cancelable beforeinput.
   Use `IDeleteCommandEngine` for directional deletion, Delete and both Yank
   commands. Preserve DOM caret deletion and the menu's range requirement.
   Keep the typed `beforeinput` payload for Yank in the child. Only
   YankAndSelect reads the native ring again after dispatch and layout.
+  `ITypingCommandEngine` owns text, tab and newline command behavior. Use
+  the same instance for InsertHTML's text-only branch through a synchronous
+  UTF-16 insertion borrowed from the parent. Keep TextEvent defaults separate.
+  `IHistoryCommandEngine` owns undo/redo availability and beforeinput targeting.
+  Only `history_commands` depends directly on `history_replay`. Supply the
+  injected `IHistoryReplayEngine` with the live frame after listeners run.
+  A refusal before `WithStep` leaves the entry intact. Keep the original
+  command order on the undo step and release stack and command borrows
+  before callbacks. Re-register that same step on the opposite stack.
   Route CSS state, value and execution through one `IStyleCommandEngine`. Use one
   `IListCommandEngine` for list state, list toggles, indent and outdent.
-  `IFormatCommandEngine` owns link edits, clear formatting, block formatting
+  `IFormatCommandEngine` owns link edits, clear formatting, block tag selection
   and its value query. Keep list and `formatBlock` queries independent of CSS.
+  Lend both children the same `IBlockFormattingEngine` through the paragraph
+  context. It prepares and restores the selection and supplies the paragraph
+  walk. Keep the per-range edit and whole-region outdent with their callers.
+  Queries and rejected block names must skip the walk.
+  Borrow structural positions through the command. Compute a paragraph
+  or block edge from the original DOM position and compare both visible
+  positions in one layout. Save both visible indices before mutation and
+  resolve them against the updated layout. List edits can recover one
+  detached endpoint independently. Keep paragraph transfer counts separate
+  from visible indices. Use the shared text range functions for direct
+  conversion. Borrow frame positions for keyboard, suggestion and menu
+  geometry. Block styling counts shadow-root text and restores both
+  endpoints in one walk. Share text run positions with plain text ranges
+  while respecting each caller's editing boundary rule.
   Borrow the frame's paragraph transaction for nested edits so they share
   one undo step. Route HTML, image and rule insertion to `IFragmentCommandEngine`
   after value conversion. Keep HTML insertion into plain text controls
   eligible. The parent dispatches cancelable `beforeinput` where applicable
   and rechecks the live Document before calling the selected engine.
   Check clipboard permissions before calling `IClipboardCommandEngine` and
-  recheck them for disabled-command execution. Keep the recursion guard
+  recheck them for disabled-command execution. Borrow the live selection
+  for SelectAll, focus and clipboard reads. Keep menu focus and clipboard
+  target lookup in the same layout read. Release the borrow before dispatch
+  and resolve the target again after listeners run. Keep the recursion guard
   and deferred value conversion in `EditingEngine`. Only interpreted
   bindings carry the triggering key. Route TextEvent defaults through
   `IEditingEngine::HandleTextEvent`. The default editor
   keeps drag and incremental insertion with their initiators and lends
   other events to `ITextInputEngine`. EventHandler sets `DefaultHandled`.
+  `TextInputEngine` prepares the frame, checks its document and holds the
+  command event queue scope. Release the event borrow before calling
+  `ITextPasteEngine`, `ITextNewlineEngine` or `ITextEntryEngine`. Lend each
+  child the live frame commands and only the payload for that operation.
   Route widget preedit, commit and the old frame's input method focus
   change through the same `IInputMethodEngine` installed in
   `EditingEngine::new`. Keep acknowledgement on the consuming frame and
   preserve listener cancellation.
+  Share the frame's typing, history, selection and structural edits through
+  `frame_editing`. Keep composition events, markers and the widget input
+  flag in `ime`. Only the retained composition state crosses IME callbacks.
+  The input method, TextEvent and editor command paths use the same live
+  Editor and undo stack.
   Route mouse and label range queries, label selection eligibility and
   control value resets through the installed `ISelectionEngine`. A reset
   updates the control's cached offsets without taking focus. Neither
@@ -1832,8 +2120,11 @@ host. No GPU playback backend exists yet.
   loads without a Window script agent. HTML validity checks still use
   the standalone ECMAScript matcher. The browser Page binds its own
   precompiled Rust controls script by element ID through
-  `Page::RunNativeScript`. Use the WebAPI EventTarget table and typed
-  WebIDL implementation. Markup alone cannot invoke native code.
+  `page.Apply(PageHostInput::RegisterNativeScript("controls", install))`.
+  Register once for each trusted Document. The Document waits for the
+  matching inline script and starts each element at most once. Use the
+  WebAPI EventTarget table and typed WebIDL implementation. Markup alone
+  cannot invoke native code.
   Unused installers and their separate IDL tables and bootstrap sources
   can drop at link time.
   An area borrows and mutates its upstream engines (`dom`,

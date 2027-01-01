@@ -3,11 +3,10 @@
 use dom::DOMRangeHandle;
 use interaction_editing_core::core::editing::commands::structural_editing_context::StructuralCommand;
 use interaction_editing_core::core::editing::commands::{
-    composite_edit_command,
-    paragraph_cloning::{self, AtEdge, Contains, InsertAfter},
+    composite_edit_command::{self, InsertAfter},
     paragraph_editing_context::{EditResult, EditingAborted, MovingParagraphHost, ParagraphEdit},
     paragraph_iteration::{EnclosingTableCell, Ordered, SelectionForParagraphIteration},
-    structural_editing_context::StructuralPositionQuery as Q,
+    structural_editing_context::Contains,
 };
 use interaction_editing_core::core::editing::position::Position;
 use interaction_editing_core::core::editing::position::{PositionDOM as _, PositionTree as _};
@@ -26,7 +25,7 @@ impl ListType {
         }
     }
 }
-// InsertListCommand's position-index and list leaves are inherent methods of StructuralCommand (ime/local_input_method_controller/typing/structural/paragraph_edit.rs).
+// InsertListCommand's position-index and list leaves are inherent methods of StructuralCommand (frame_editing/typing/structural/paragraph_edit.rs).
 pub(super) fn IsList(c: &StructuralCommand, node: u64) -> bool {
     c.Tag(node, "ol") || c.Tag(node, "ul")
 }
@@ -85,11 +84,8 @@ pub(super) fn CanMergeLists(c: &StructuralCommand, first: u64, second: u64) -> b
         && c.Editable(first)
         && c.Editable(second)
         && c.RootEditable(first) == c.RootEditable(second)
-        && c.QueryPosition(&Position::AfterNode(first), Q::Visible)
-            == c.QueryPosition(
-                &c.QueryPosition(&Position::BeforeNode(second), Q::Backward),
-                Q::Visible,
-            )
+        && c.VisibleDeepEquivalent(&Position::AfterNode(first))
+            == c.VisibleDeepEquivalent(&c.MostBackwardCaretPosition(&Position::BeforeNode(second)))
 }
 pub(super) fn MergeWithNeighboringLists(c: &StructuralCommand, mut list: u64) -> EditResult<u64> {
     c.UpdateStyleAndLayout();
@@ -104,10 +100,7 @@ pub(super) fn MergeWithNeighboringLists(c: &StructuralCommand, mut list: u64) ->
     Ok(list)
 }
 pub(super) fn NextParagraph(c: &StructuralCommand, p: &Position<u64>) -> Position<u64> {
-    c.QueryPosition(
-        &c.QueryPosition(&c.QueryPosition(p, Q::ParagraphEnd), Q::NextWithinEditable),
-        Q::ParagraphStart,
-    )
+    c.StartOfParagraph(&c.NextPositionWithinEditable(&c.EndOfParagraph(p)))
 }
 /// editing_utilities.cc:1227-1245, kCannotCrossEditingBoundary branch.
 pub(super) fn HighestEnclosingNodeOfType(
@@ -142,11 +135,11 @@ fn IsNodeVisiblyContainedWithin(
     if Ordered(c, start, &before) && Ordered(c, &after, end) {
         return true;
     }
-    let same_start = c.QueryPosition(&before, Q::Visible) == c.QueryPosition(start, Q::Visible);
+    let same_start = c.VisibleDeepEquivalent(&before) == c.VisibleDeepEquivalent(start);
     if same_start && c.Compare(&after, end) == Some(Ordering::Less) {
         return true;
     }
-    let same_end = c.QueryPosition(&after, Q::Visible) == c.QueryPosition(end, Q::Visible);
+    let same_end = c.VisibleDeepEquivalent(&after) == c.VisibleDeepEquivalent(end);
     if same_end && c.Compare(start, &before) == Some(Ordering::Less) {
         return true;
     }
@@ -177,8 +170,8 @@ impl ParagraphEdit for InsertListCommand {
         end: Position<u64>,
     ) -> EditResult {
         let c = host.Context();
-        let start = c.QueryPosition(&start, Q::Visible);
-        let mut end = c.QueryPosition(&end, Q::Visible);
+        let start = c.VisibleDeepEquivalent(&start);
+        let mut end = c.VisibleDeepEquivalent(&end);
         if start.IsNull()
             || end.IsNull()
             || start
@@ -190,8 +183,8 @@ impl ParagraphEdit for InsertListCommand {
         {
             return Ok(());
         }
-        if start != end && AtEdge(c, &end, Q::ParagraphStart) {
-            let previous = c.QueryPosition(&end, Q::PreviousWithinEditable);
+        if start != end && c.IsStartOfParagraph(&end) {
+            let previous = c.PreviousPositionWithinEditable(&end);
             end = if previous.IsNull() {
                 start.clone()
             } else {
@@ -208,16 +201,14 @@ impl ParagraphEdit for InsertListCommand {
             self.ApplyForSingleParagraph(c, host, &start, false, &mut current_selection)?;
             return Ok(());
         }
-        let start_index = c.IndexForVisiblePosition(&start);
-        let end_index = c.IndexForVisiblePosition(&end);
-        let mut last = c.QueryPosition(&end, Q::ParagraphStart);
-        let multiple = c.QueryPosition(&start, Q::ParagraphStart) != last;
+        let [start_index, end_index] = c.VisiblePositionIndices(&start, &end);
+        let mut last = c.StartOfParagraph(&end);
+        let multiple = c.StartOfParagraph(&start) != last;
         let force = multiple && !self.SelectionHasListOfType(c, &start, &end);
         let mut current = start.clone();
         while multiple
             && Ordered(c, &current, &last)
-            && c.QueryPosition(&current, Q::ParagraphStart)
-                != c.QueryPosition(&last, Q::ParagraphStart)
+            && c.StartOfParagraph(&current) != c.StartOfParagraph(&last)
         {
             if !last.AnchorNode().is_some_and(|n| c.IsConnected(n)) {
                 return Ok(());
@@ -236,11 +227,11 @@ impl ParagraphEdit for InsertListCommand {
                 if end.IsNull() {
                     return Ok(());
                 }
-                last = c.QueryPosition(&end, Q::ParagraphStart);
+                last = c.StartOfParagraph(&end);
             }
             let next = NextParagraph(c, &c.EndingRange().0);
             current = if Ordered(c, &next, &current) {
-                c.QueryPosition(&next, Q::Next)
+                c.NextPosition(&next)
             } else {
                 next
             };
@@ -261,7 +252,7 @@ impl ParagraphEdit for InsertListCommand {
         c.UpdateStyleAndLayout();
         let recover = |original: &Position<u64>, index: Option<(u64, usize)>| {
             if original.AnchorNode().is_some_and(|n| c.IsConnected(n)) {
-                c.QueryPosition(original, Q::Visible)
+                c.VisibleDeepEquivalent(original)
             } else {
                 index.map_or_else(Position::default, |(scope, i)| {
                     c.VisiblePositionForIndex(scope, i)
@@ -283,7 +274,7 @@ impl InsertListCommand {
         start: &Position<u64>,
         end: &Position<u64>,
     ) -> bool {
-        let mut current = c.QueryPosition(start, Q::Visible);
+        let mut current = c.VisibleDeepEquivalent(start);
         if current
             .AnchorNode()
             .and_then(|n| EnclosingList(c, *n))
@@ -291,7 +282,7 @@ impl InsertListCommand {
         {
             return false;
         }
-        let end = c.QueryPosition(end, Q::ParagraphStart);
+        let end = c.StartOfParagraph(end);
         while !current.IsNull() && current != end {
             if current
                 .AnchorNode()
@@ -338,26 +329,26 @@ impl InsertListCommand {
             if !switch && force {
                 return Ok(true);
             }
-            let list_start = c.QueryPosition(&Position::BeforeNode(list), Q::Visible);
-            let list_end = c.QueryPosition(&Position::AfterNode(list), Q::Visible);
+            let list_start = c.VisibleDeepEquivalent(&Position::BeforeNode(list));
+            let list_end = c.VisibleDeepEquivalent(&Position::AfterNode(list));
             let raw_start = c.Tracked(&selection.start);
             let raw_end = c.Tracked(&selection.end);
-            let selection_start = c.QueryPosition(&raw_start, Q::Visible);
-            let selection_end = c.QueryPosition(&raw_end, Q::Visible);
+            let selection_start = c.VisibleDeepEquivalent(&raw_start);
+            let selection_end = c.VisibleDeepEquivalent(&raw_end);
             if switch && IsNodeVisiblyContainedWithin(c, list, &raw_start, &raw_end) {
                 let start_in_list = selection_start == list_start;
                 let end_in_list = selection_end == list_end;
                 let new_list = c.CreateElement(self.list_type.Tag())?;
                 c.InsertBefore(new_list, list)?;
                 c.UpdateStyleAndLayout();
-                let first = c.QueryPosition(&Position::FirstPositionInNode(list), Q::Visible);
-                let last = c.QueryPosition(&Position::LastPositionInNode(c, &list), Q::Visible);
+                let first = c.VisibleDeepEquivalent(&Position::FirstPositionInNode(list));
+                let last = c.VisibleDeepEquivalent(&Position::LastPositionInNode(c, &list));
                 let outer = first
                     .AnchorNode()
                     .and_then(|n| EnclosingListChild(c, *n))
                     .filter(|n| c.NodeFacts(*n).block_flow)
                     .unwrap_or(list);
-                paragraph_cloning::MoveParagraphWithClones(c, &first, &last, new_list, outer)?;
+                c.MoveParagraphWithClones(&first, &last, new_list, outer)?;
                 if c.IsConnected(&list) {
                     c.Remove(list)?;
                 }
@@ -397,17 +388,17 @@ impl InsertListCommand {
                 c.NextSibling(&child),
             )
         } else {
-            let start = c.QueryPosition(position, Q::ParagraphStart);
-            let end = c.QueryPosition(&start, Q::ParagraphEnd);
+            let start = c.StartOfParagraph(position);
+            let end = c.EndOfParagraph(&start);
             if start == end {
                 return Err(EditingAborted);
             }
             let next = c
-                .QueryPosition(&end, Q::Next)
+                .NextPosition(&end)
                 .AnchorNode()
                 .and_then(|n| EnclosingListChild(c, *n));
             let previous = c
-                .QueryPosition(&start, Q::Previous)
+                .PreviousPosition(&start)
                 .AnchorNode()
                 .and_then(|n| EnclosingListChild(c, *n));
             (start, end, previous, next)
@@ -444,23 +435,15 @@ impl InsertListCommand {
             }
             c.UpdateStyleAndLayout();
         }
-        let start = c.QueryPosition(&start, Q::Visible);
-        let mut end = c.QueryPosition(&end, Q::Visible);
+        let start = c.VisibleDeepEquivalent(&start);
+        let mut end = c.VisibleDeepEquivalent(&end);
         if start.IsNull() || end.IsNull() {
             return Err(EditingAborted);
         }
         if !Ordered(c, &start, &end) {
             end = start.clone();
         }
-        composite_edit_command::MoveParagraphs(
-            c,
-            host,
-            &start,
-            &end,
-            &destination,
-            true,
-            Some(child),
-        )
+        host.MoveParagraphs(&start, &end, &destination, true, Some(child))
     }
     /// :643-791. Adjacent lists must share both their table cell and enclosing
     /// list; merging uses visible adjacency, including unrendered siblings.
@@ -488,8 +471,8 @@ impl InsertListCommand {
         c: &StructuralCommand,
         original: &Position<u64>,
     ) -> EditResult<Option<u64>> {
-        let start = c.QueryPosition(original, Q::ParagraphStart);
-        let end = c.QueryPosition(&start, Q::ParagraphEnd);
+        let start = c.StartOfParagraph(original);
+        let end = c.EndOfParagraph(&start);
         if start.IsNull() || end.IsNull() {
             return Ok(None);
         }
@@ -499,12 +482,8 @@ impl InsertListCommand {
         } else {
             None
         };
-        let previous = self.AdjacentList(
-            c,
-            &start,
-            &c.QueryPosition(&start, Q::PreviousWithinEditable),
-        );
-        let next = self.AdjacentList(c, &start, &c.QueryPosition(&end, Q::NextWithinEditable));
+        let previous = self.AdjacentList(c, &start, &c.PreviousPositionWithinEditable(&start));
+        let next = self.AdjacentList(c, &start, &c.NextPositionWithinEditable(&end));
         let item = c.CreateElement("li")?;
         let mut move_position = start.clone();
         let list = if let Some(previous) = previous {
@@ -526,7 +505,7 @@ impl InsertListCommand {
             }
             c.UpdateStyleAndLayout();
             let list = c.CreateElement(self.list_type.Tag())?;
-            let mut insertion = c.QueryPosition(&start_position, Q::Backward);
+            let mut insertion = c.MostBackwardCaretPosition(&start_position);
             if insertion.AnchorNode().is_some_and(|n| c.Tag(*n, "span")) {
                 insertion =
                     Position::BeforeNode(insertion.ComputeContainerNode(c).ok_or(EditingAborted)?);
@@ -572,15 +551,14 @@ impl InsertListCommand {
         let placeholder = c.CreateElement("br")?;
         c.Append(placeholder, item)?;
         c.UpdateStyleAndLayout();
-        let start = c.QueryPosition(position, Q::ParagraphStart);
-        let end = c.QueryPosition(position, Q::ParagraphEnd);
+        let start = c.StartOfParagraph(position);
+        let end = c.EndOfParagraph(position);
         if start.IsNull() || end.IsNull() {
             return Err(EditingAborted);
         }
         let block = c.EnclosingBlock(&start);
         let outer = HighestEnclosingNodeOfType(c, &start, block, |c, n| c.IsInlineElement(n));
-        paragraph_cloning::MoveParagraphWithClones(
-            c,
+        c.MoveParagraphWithClones(
             &start,
             &end,
             item,

@@ -60,7 +60,7 @@ impl Page {
 
     /// The embedding document gets its own resource identity. It never
     /// resolves a URL supplied by another Page or shares that Page's decoder.
-    pub fn SetEmbeddedImage(
+    pub(super) fn SetEmbeddedImage(
         &mut self,
         source: &str,
         bitmap: &ImmutableImageBitmap,

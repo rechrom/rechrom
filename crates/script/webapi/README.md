@@ -73,7 +73,9 @@ runtimes independently of feature registration. Without a runtime,
 parsing, layout and native form validation remain available. The
 `webapi::native` Rust bindings work in both cases. A host can bind a
 compiled function to an inert script element through
-[`Page::RunNativeScript`](../../browser/README.md). A scripted Window
+[`PageHostInput::RegisterNativeScript`](../../browser/README.md).
+The current Document owns pending registrations and tracks which
+elements have started. A scripted Window
 shares its EventTarget table with Rust listeners. A scriptless Document
 creates the same kind of table on demand without callback tracing or a VM.
 

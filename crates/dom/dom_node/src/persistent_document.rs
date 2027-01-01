@@ -5076,12 +5076,44 @@ impl PersistentDocument {
     pub fn TextControlInnerEditorLength(&self, element: usize) -> usize {
         self.TextControlInnerEditorRuns(element).map(<[u16]>::len).sum()
     }
+    /// Copy only the requested UTF-16 offsets. The editor's visible runs
+    /// include real line breaks and omit the trailing placeholder.
+    pub fn TextControlInnerEditorRange(
+        &self,
+        element: usize,
+        range: std::ops::Range<usize>,
+    ) -> Vec<u16> {
+        if range.is_empty() {
+            return Vec::new();
+        }
+        let mut value = Vec::new();
+        let mut offset = 0;
+        for run in self.TextControlInnerEditorRuns(element) {
+            let next = offset + run.len();
+            if range.start < next {
+                let start = range.start.saturating_sub(offset);
+                let end = (range.end - offset).min(run.len());
+                value.extend_from_slice(&run[start..end]);
+            }
+            if range.end <= next {
+                return value;
+            }
+            offset = next;
+        }
+        // A stale endpoint must not turn a selection into a partial prefix.
+        Vec::new()
+    }
     pub fn TextControlInnerEditorValueUTF16(&self, element: usize) -> Rc<[u16]> {
+        self.TextControlInnerEditorBuffer(element).into()
+    }
+
+    /// Editable copy of the visible UTF-16 runs, including non-placeholder breaks.
+    pub fn TextControlInnerEditorBuffer(&self, element: usize) -> Vec<u16> {
         let mut value = Vec::new();
         for run in self.TextControlInnerEditorRuns(element) {
             value.extend_from_slice(run);
         }
-        value.into()
+        value
     }
 
     pub fn TextControlInnerEditorTextNode(&self, element: usize) -> Option<usize> {

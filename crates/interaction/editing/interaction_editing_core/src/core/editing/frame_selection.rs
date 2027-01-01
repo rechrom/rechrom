@@ -11,7 +11,6 @@ use super::{
 };
 use super::{
     local_frame_selection::{FrameSelectionHost, FrameSelectionSettings, FrameSelectionValue, SelectionChange},
-    selection_controller::SelectionControllerState,
     selection_editor::SelectionEditor,
     selection_focus::FocusedNodeSelectionSource,
 };
@@ -112,7 +111,7 @@ pub trait SelectionFocusEffects<S: SelectionValue> {
     fn SetCaretEnabled(&self, enabled: bool);
     fn CapsLockStateMayHaveChanged(&self, frame_focused_and_active: bool);
 }
-// Kept: two impls (frame_selection_positions.rs ContainsPoint and
+// Kept: two impls (selection_geometry::ContainsPoint and
 // editing_position_context.rs), the frame's and a child Frame's endpoints.
 /// Source frame_selection.cc931-967. These are transient visible positions,
 /// sourced from the same SelectionEditor and native read-only/active hit test.
@@ -137,8 +136,6 @@ pub struct FrameSelection {
     focus_effects_: Rc<dyn SelectionFocusEffects<FrameSelectionValue>>,
     // Focus actions are assembled with a reference back to this selection.
     pub(super) focus_actions: OnceCell<Weak<dyn FocusedNodeSelectionSource>>,
-    // The EventHandler owns this controller (frame_selection.cc:1180-1182).
-    pub(super) selection_controller: Weak<SelectionControllerState>,
     /// TextControlElement::SelectionChanged(user_triggered)'s `select`
     /// target (text_control_element.cc:877-899), found inside
     /// FrameSelection::NotifyTextControlOfSelectionChange
@@ -165,7 +162,6 @@ impl FrameSelection {
     pub fn new(
         host: Rc<FrameSelectionHost>,
         focus_effects: Rc<dyn SelectionFocusEffects<FrameSelectionValue>>,
-        controller: &Rc<SelectionControllerState>,
     ) -> Rc<Self> {
         let is_directional = host
             .EditingBehavior()
@@ -175,7 +171,6 @@ impl FrameSelection {
             focused_: Cell::new(false),
             focus_effects_: focus_effects,
             focus_actions: OnceCell::new(),
-            selection_controller: Rc::downgrade(controller),
             pending_select_event: Cell::new(None),
             features: FrameSelectionSettings::FromRuntimeFeatures().features,
             granularity: Cell::new(TextGranularity::kCharacter),
@@ -346,24 +341,6 @@ impl FrameSelection {
         if let Some(selection) = effects.SelectionAtBodyStart() {
             self.SetSelection(selection.0, SetSelectionOptions::default());
         }
-    }
-    // Source: frame_selection.cc:231-251.
-    pub(super) fn MoveCaretSelectionInContents(&self, point: (i32, i32)) {
-        if !self.selection_editor.HasEditableRoot() {
-            return;
-        }
-        let selection = self.selection_editor.CaretSelectionForContentsPoint(point);
-        self.SetSelection(
-            selection.0,
-            SetSelectionOptions {
-                should_close_typing: true,
-                should_clear_typing_style: true,
-                set_selection_by: SetSelectionBy::kUser,
-                should_show_handle: true,
-                is_directional: self.is_directional.get(),
-                ..Default::default()
-            },
-        );
     }
     // Source: frame_selection.cc:253-261. Trace instrumentation is represented
     // by the caller's dispatch span rather than another state transition.

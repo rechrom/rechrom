@@ -48,7 +48,7 @@ impl Page {
         self.state.widget.NeedsBeginMainFrame() || self.begin_frame.requested
     }
 
-    pub fn QueueFrameInput(
+    pub(super) fn QueueFrameInput(
         &mut self,
         input: InputEvent,
         queued_at: Instant,
@@ -58,7 +58,7 @@ impl Page {
             .Input()?
             .QueueFrameInputWithPacket(input, None, queued_at, samples, None)
     }
-    pub fn QueueCanonicalFrameInput(
+    pub(super) fn QueueCanonicalFrameInput(
         &mut self,
         input: InputEvent,
         packet: interaction::input_events::OwnedInputPacket,
@@ -73,7 +73,7 @@ impl Page {
             None,
         )
     }
-    pub fn QueueBrowserGesture(
+    pub(super) fn QueueBrowserGesture(
         &mut self,
         gesture: interaction::input_events::WebGestureEvent,
         dispatch_id: u64,

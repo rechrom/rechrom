@@ -35,11 +35,11 @@ mod presentation;
 use presentation::WidgetPresentation;
 pub use main_compositor::{
     MainFrameResult, MainToImplQueue, ImplToMainQueue, MainCompositor, ICompositorEngine,
-    FrameTarget, CompositorHost, SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,
+    FrameTarget, ILayerTreeView, SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,
 };
 pub(crate) use main_compositor::{ImplToMainTask, BeginMainFrameState};
-pub(super) use main_compositor::{InitialCompositorViewport, FrameSink, LayerTreeView};
-use main_compositor::{LayerTreeViewDelegate, NoLayers};
+pub(super) use main_compositor::{InitialCompositorViewport, FrameSink};
+use main_compositor::{LayerTreeInput, LayerTreeViewDelegate, NoLayers};
 
 type PaintArtifactPush = (Arc<paint::artifact::PaintArtifact>, u32, u32, f64);
 
@@ -262,30 +262,34 @@ impl WebFrameWidget {
         self.presentation.as_deref().ok_or_else(NoLayers)
     }
 
-    fn CompositorHost(&self) -> Option<&CompositorHost> {
+    fn Layers(&self) -> io::Result<&dyn ILayerTreeView> {
+        self.LayerTree().ok_or_else(NoLayers)
+    }
+
+    pub(super) fn DragReplay(&self) -> io::Result<Arc<dyn raster::IDragReplayEngine>> {
+        Ok(self.Layers()?.DragReplay())
+    }
+
+    pub(super) fn LayerTree(&self) -> Option<&dyn ILayerTreeView> {
         self.compositor.as_ref()?.Layers()
     }
 
-    fn Layers(&self) -> io::Result<&CompositorHost> {
-        self.CompositorHost().ok_or_else(NoLayers)
+    pub(super) fn ViewportInsets(&self) -> ViewportInsets {
+        self.LayerTree().map_or_else(|| self.viewport_insets.get(), ILayerTreeView::ViewportInsets)
     }
 
-    pub(super) fn RasterEngine(&self) -> io::Result<&Arc<dyn IRasterEngine>> {
-        Ok(self.Layers()?.Raster())
-    }
-
-    pub(super) fn LayerTree(&self) -> Option<&LayerTreeView> {
-        self.CompositorHost().map(|layers| &layers.layer_tree)
-    }
-
-    pub(super) fn ViewportInsets(&self) -> &Cell<ViewportInsets> {
-        self.LayerTree().map_or(&self.viewport_insets, LayerTreeView::ViewportInsets)
+    pub(super) fn SetViewportInsets(&self, insets: ViewportInsets) {
+        if let Some(tree) = self.LayerTree() {
+            tree.Apply(LayerTreeInput::ViewportInsets(insets));
+        } else {
+            self.viewport_insets.set(insets);
+        }
     }
 
     pub(super) fn UpdatePageScale(&self, zoom: &interaction::embedder::timing::WebViewZoom) {
         if let Some(tree) = self.LayerTree() {
             let settings = zoom.Settings();
-            tree.UpdatePageScale(zoom.Scale(), settings.minimum_scale, settings.maximum_scale);
+            tree.Apply(LayerTreeInput::PageScale(zoom.Scale(), settings.minimum_scale, settings.maximum_scale));
         }
     }
 
@@ -824,7 +828,7 @@ impl WebFrameWidget {
     pub(super) fn WithPresenter<T>(
         &self,
         create: bool,
-        f: impl FnOnce(&mut SynchronousPresenter, &LayerTreeView, &mut WidgetClient<'_>) -> io::Result<T>,
+        f: impl FnOnce(&mut SynchronousPresenter, &dyn ILayerTreeView, &mut WidgetClient<'_>) -> io::Result<T>,
     ) -> io::Result<T> {
         self.Presentation()?.WithPresenter(self, create, f)
     }
@@ -869,7 +873,7 @@ impl WebFrameWidget {
         mutation: scroll_animation::compositor_mutation::ScrollAnimationMutation,
     ) {
         if let Some(tree) = self.LayerTree() {
-            tree.ApplyScrollAnimation(mutation);
+            tree.Apply(LayerTreeInput::ScrollAnimation(mutation));
         }
     }
 
@@ -1003,7 +1007,7 @@ impl Page {
     /// Attach a browser-owned remote view to a local layout box. Only the
     /// Surface identity crosses this boundary. The producer retains its Page,
     /// resources and frame clock.
-    pub fn SetEmbeddedSurface(
+    pub(super) fn SetEmbeddedSurface(
         &mut self,
         element: dom::Element,
         surface: Option<viz::adapter::SurfaceId>,
@@ -1019,7 +1023,7 @@ impl Page {
         let layers = self.state.widget.Layers()?;
         let layer = surface.map(|id| {
             let range = viz::adapter::VizEngine::RuntimeSurfaceRange(id);
-            layers.layer_tree.CreateEmbeddedSurfaceLayer(range)
+            layers.CreateEmbeddedSurfaceLayer(range)
         });
         self.state.ApplyPaintMutation(paint::PaintMutation::SetCcLayer { node_id, layer });
         self.state.ApplyPaintMutation(paint::PaintMutation::SetPaintArtifactCompositorNeedsUpdate);
@@ -1187,7 +1191,7 @@ impl Page {
         let Some(output) = widget.presentation.as_deref() else {
             return if external { Err(NoLayers()) } else { Ok(()) };
         };
-        output.SelectExternal(external, &widget.Layers()?.layer_tree)
+        output.SelectExternal(external, widget.Layers()?)
     }
 
     /// Creates the Page's main compositor half on this (document) thread and
@@ -1233,7 +1237,7 @@ impl Page {
             widget.PostCompositorTask(task);
         }
         let viewport = InitialCompositorViewport(width, height, scale, state.page_visible.get())?;
-        layers.layer_tree.StartExternal(
+        layers.StartExternal(
             &CompositorConfigWith(
                 viewport, &state.settings, !state.should_paint_base_background_color.get(),
             ),
@@ -1246,17 +1250,16 @@ impl Page {
 
     /// ProxyMain::SetNeedsAnimate (Blink's ChromeClient::ScheduleAnimation
     /// -> LayerTreeHost::SetNeedsAnimate).
-    pub fn SetNeedsCompositorAnimate(&self) {
+    pub(super) fn SetNeedsCompositorAnimate(&self) {
         if let Some(tree) = self.state.widget.LayerTree() {
-            tree.SetNeedsAnimate();
+            tree.Apply(LayerTreeInput::NeedsAnimate);
         }
     }
 
     /// The Send + Sync ProxyMain request side, for the embedding's frame
     /// source (ScheduleAnimation from any document task).
     pub fn CompositorAnimateRequests(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
-        let requests = self.state.widget.LayerTree()?.Requests()?;
-        Some(Arc::new(move || requests.SetNeedsAnimate(false)))
+        self.state.widget.LayerTree()?.AnimateRequests()
     }
 
     /// ProxyMain::BeginMainFrame of the external runtime, one synchronous
@@ -1277,7 +1280,7 @@ impl Page {
     ) -> io::Result<MainFrameResult> {
         // The Page outlives a document replacement inside the lifecycle.
         let page = self.state.clone();
-        let tree = &page.widget.Layers()?.layer_tree;
+        let tree = page.widget.Layers()?;
         if !tree.HasHost() {
             return Err(io::Error::other("external compositor is not started"));
         }
@@ -1306,14 +1309,14 @@ impl Page {
     /// The layout zoom of the artifact last pushed to the main half (the
     /// impl side's InputRouter widget scale).
     pub fn CompositorInputScale(&self) -> f64 {
-        self.state.widget.LayerTree().map_or(1.0, LayerTreeView::InputScale)
+        self.state.widget.LayerTree().map_or(1.0, ILayerTreeView::InputScale)
     }
 
     /// A ProxyImpl -> ProxyMain task other than BeginMainFrame. Its commit
     /// timestamps are in the impl half's clock.
     pub fn RunCompositorImplTask(&mut self, task: ImplToMainTask) -> io::Result<()> {
         let page = self.state.clone();
-        let tree = &page.widget.Layers()?.layer_tree;
+        let tree = page.widget.Layers()?;
         if !tree.HasHost() {
             return Ok(());
         }
@@ -1324,7 +1327,7 @@ impl Page {
         self.state.widget.FinishWidgetCall(finished)
     }
 
-    pub fn BindExternalCompositorPresentationClock(&self, clock: PageCompositorClockMapping) {
+    pub(super) fn BindExternalCompositorPresentationClock(&self, clock: PageCompositorClockMapping) {
         *self.state.widget.external_clock.borrow_mut() = Some(clock);
     }
 
@@ -1333,10 +1336,10 @@ impl Page {
     /// viewport and PaintArtifact have not changed. The new parent sequence
     /// requests a normal cc commit via SetLocalSurfaceIdFromParent.
     pub fn RestoreEvictedSurface(&self) -> io::Result<()> {
-        self.state.widget.Layers()?.layer_tree.RestoreEvictedSurface()
+        self.state.widget.Layers()?.RestoreEvictedSurface()
     }
 
-    pub fn NotifyPageVisibilityChanged(
+    pub(super) fn NotifyPageVisibilityChanged(
         &self,
         visible: bool,
         changed_at: std::time::Instant,
@@ -1413,7 +1416,7 @@ fn external_widget_publishes_the_input_router_scale() {
             let layers = widget.Layers().unwrap();
             // Drive only the main half. No synchronous presenter owns this tree.
             let viewport = InitialCompositorViewport(192, 128, scale, true).unwrap();
-            let (_init, _queue) = layers.layer_tree.StartInProcess(
+            let (_init, _queue, _raster) = layers.StartInProcess(
                 &CompositorConfigWith(viewport, &page.state.settings, false),
                 viewport.visible,
                 widget.MainTaskRunner(),
@@ -1435,16 +1438,15 @@ fn widget_visibility_reaches_compositor_without_a_paint() {
         let notify = |visible| page.NotifyPageVisibilityChanged(visible, std::time::Instant::now());
         notify(false);
         page.state.widget.EnsureCompositor().unwrap();
-        let endpoint = tree.Requests().unwrap();
-        assert!(!endpoint.IsVisible());
+        assert!(!tree.IsVisible());
         notify(true);
-        assert!(endpoint.IsVisible());
+        assert!(tree.IsVisible());
         notify(false);
-        assert!(!endpoint.IsVisible());
+        assert!(!tree.IsVisible());
         // An in-flight visual properties update cannot show a background tab.
         tree.SetViewport(InitialCompositorViewport(640, 400, 2.0, true).unwrap()).unwrap();
-        assert!(!endpoint.IsVisible());
+        assert!(!tree.IsVisible());
         notify(true);
-        assert!(endpoint.IsVisible());
+        assert!(tree.IsVisible());
     });
 }

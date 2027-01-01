@@ -8,7 +8,6 @@ use crate::css::style_auto_color::StyleAutoColor;
 use crate::css::style_caret_color::StyleCaretColor;
 
 use super::computed_grid_template_areas::ComputedGridTemplateAreas;
-use super::computed_style_constants::TimelineAxis;
 use super::flow_tolerance::FlowTolerance;
 use super::gap_data::GapValue;
 use super::gap_data_list::GapDataList;
@@ -41,7 +40,6 @@ use super::text_decoration_inset::TextDecorationInset;
 use super::text_fit::TextFit;
 use super::text_overflow_data::TextOverflowData;
 use super::text_size_adjust::TextSizeAdjust;
-use super::timeline_inset::TimelineInset;
 use super::transform_origin::TransformOrigin;
 use super::unzoomed_length::UnzoomedLength;
 
@@ -123,8 +121,6 @@ trace_unmanaged_value!(
     TextFit,
     TextOverflowData,
     TextSizeAdjust,
-    TimelineAxis,
-    TimelineInset,
     TransformOrigin,
     UnzoomedLength,
 );

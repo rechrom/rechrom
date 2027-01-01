@@ -40,12 +40,15 @@ fn with_styles(style: Box<dyn IStyleCommandEngine>, test: impl FnOnce(&mut Page)
         EditorCommandEngine::new(
             Box::new(ClipboardCommandEngine),
             style,
+            Box::new(crate::BlockFormattingEngine),
             Box::new(crate::ListCommandEngine),
             Box::new(crate::FormatCommandEngine),
             Box::new(crate::FragmentCommandEngine),
             Box::new(crate::MoveCommandEngine),
             Box::new(crate::SelectionCommandEngine),
             Box::new(crate::DeleteCommandEngine),
+            Box::new(crate::TypingCommandEngine),
+            Box::new(crate::HistoryCommandEngine::default()),
         ),
         test,
     );
@@ -69,6 +72,7 @@ fn document_and_widget_share_style_child_without_stealing_structural_commands() 
                 check(document.execCommand('styleWithCSS', false, 'false'), 'configuration');",
             );
             send(page, "Bold");
+            send(page, "ToggleBold");
             assert_eq!(trace.state.take(), [Command::Bold]);
             assert_eq!(
                 trace.value.take(),
@@ -81,7 +85,12 @@ fn document_and_widget_share_style_child_without_stealing_structural_commands() 
                     (Command::FontName, Source::kDom, "Family".into()),
                     (Command::JustifyCenter, Source::kDom, String::new()),
                     (Command::StyleWithCss, Source::kDom, "false".into()),
-                    (Command::Bold, Source::kMenuOrKeyBinding, String::new())
+                    (Command::Bold, Source::kMenuOrKeyBinding, String::new()),
+                    (
+                        Command::ToggleBold,
+                        Source::kMenuOrKeyBinding,
+                        String::new()
+                    )
                 ]
             );
         });
@@ -126,5 +135,26 @@ fn native_alignment_formats_the_selected_paragraph_and_undo_restores_it() {
             check(field.textContent === 'helloworld', 'text');",
             );
         })
+    });
+}
+
+#[test]
+fn binding_alias_uses_native_alignment_without_exposing_it_to_dom() {
+    crate::test_thread::run(|| {
+        with_styles(Box::new(StyleCommandEngine), |page| {
+            eval(
+                page,
+                "check(!document.queryCommandSupported('alignRight'), 'binding only');
+                 check(!document.execCommand('alignRight'), 'dom refused');",
+            );
+            send(page, "AlignRight");
+            eval(
+                page,
+                "check(document.queryCommandState('justifyRight'), 'alignment');
+                 check(document.queryCommandValue('justifyRight') === 'right', 'value');
+                 check(document.execCommand('undo'), 'undo');
+                 check(!document.queryCommandState('justifyRight'), 'restored');",
+            );
+        });
     });
 }

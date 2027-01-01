@@ -5,6 +5,7 @@ mod engine;
 mod image;
 pub mod objects;
 mod sampling;
+mod scroll_timeline;
 pub use compositor_planning;
 pub use engine::{CSSAnimationContext, CSSAnimationEngine, ICSSAnimationEngine};
 pub use image::ImageAnimationSample;

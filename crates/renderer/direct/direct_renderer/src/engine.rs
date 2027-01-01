@@ -50,6 +50,12 @@ pub struct DirectRendererEngine<B> {
     total_pixels_rendered_this_frame: u64,
 }
 impl<B: RendererBackend> DirectRendererEngine<B> {
+    pub fn with_backend(settings: RendererSettings, backend: B) -> Self {
+        Self::new(
+            settings, backend, Box::new(crate::RenderPassPlanningEngine), Box::new(crate::QuadOrderEngine),
+        )
+    }
+
     // Source: components/viz/service/display/direct_renderer.cc:86-106.
     pub fn new(
         settings: RendererSettings,

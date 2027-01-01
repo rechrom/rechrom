@@ -37,19 +37,9 @@ pub fn ApplyEasing(function: &CSSTimingFunction, value: f64) -> f64 {
             (step / count).clamp(0.0, 1.0)
         }
         CSSTimingFunction::CubicBezier([x1, y1, x2, y2]) => {
-            let curve = |t: f64, a: f64, b: f64| {
-                3.0 * (1.0 - t) * (1.0 - t) * t * a + 3.0 * (1.0 - t) * t * t * b + t * t * t
-            };
-            let (mut low, mut high) = (0.0, 1.0);
-            for _ in 0..24 {
-                let middle = (low + high) * 0.5;
-                if curve(middle, *x1, *x2) < value {
-                    low = middle;
-                } else {
-                    high = middle;
-                }
-            }
-            curve((low + high) * 0.5, *y1, *y2)
+            // cpp: platform/animation/timing_function.cc:132-136.
+            // Share gfx::CubicBezier::Solve with compositor sampling.
+            scroll_animation::cubic_bezier::CubicBezier::new(*x1, *y1, *x2, *y2).Solve(value)
         }
     }
 }
@@ -66,6 +56,15 @@ pub fn InterpolateValue(property: &str, start: &str, end: &str, progress: f64) -
     let (start, end) = (start.trim(), end.trim());
     if start == end {
         return Some(start.to_owned());
+    }
+    let individual = match property {
+        "scale" => crate::individual_transforms::InterpolateScale(start, end, progress),
+        "rotate" => crate::individual_transforms::InterpolateRotation(start, end, progress),
+        "translate" => crate::individual_transforms::InterpolateTranslation(start, end, progress),
+        _ => None,
+    };
+    if individual.is_some() {
+        return individual;
     }
     match property {
         "visibility" => return InterpolateVisibility(start, end, progress),

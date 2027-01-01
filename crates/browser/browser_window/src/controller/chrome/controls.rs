@@ -52,26 +52,15 @@ pub(crate) fn input_regions(
     binding: Option<(u64, Document)>,
 ) -> InputRegions {
     let mut regions = InputRegions::default();
-    let _lease = page.LeaseLayoutDocument();
-    let layout = page.GetLayoutEngine();
-    let query = layout.Query();
-    let Some(output) = query.Output() else {
-        return regions;
-    };
-    let owner = page.Document();
-    let document = owner.GetDocument();
-    let mut pending = vec![document.Root()];
-    while let Some(index) = pending.pop() {
-        let node = document.Node(index);
-        pending.extend(node.Children().iter().copied());
-        let drag = node.FindAttribute("data-window-drag").is_some();
-        let overlay = node.FindAttribute("data-input-overlay").is_some();
+    page.Query().VisitElementBoxes(scale, |node| {
+        let drag = node.Attribute("data-window-drag").is_some();
+        let overlay = node.Attribute("data-input-overlay").is_some();
         let producer = binding.filter(|(id, _)| *id == node.Id()).map(|(_, doc)| doc);
         if !drag && !overlay && producer.is_none() {
-            continue;
+            return None;
         }
-        let Some(layout_node) = output.Node(node.Id()) else { continue };
-        let bounds = layout_node.HTMLBoundingClientRectNoLifecycleUpdate(scale as f32);
+        Some((drag, overlay, producer.filter(|_| node.Attribute("native-input").is_some())))
+    }, |(drag, overlay, producer), bounds, visible| {
         if drag {
             regions.drag.push(super::DragRegion {
                 x: bounds.x().into(),
@@ -80,16 +69,14 @@ pub(crate) fn input_regions(
                 height: bounds.height().into(),
             });
         }
-        if layout_node.VisibleToHitTesting() {
+        if visible {
             if overlay {
                 regions.overlays.push(bounds);
             } else if let Some(doc) = producer {
-                if node.FindAttribute("native-input").is_some() {
-                    regions.content = Some((bounds, doc));
-                }
+                regions.content = Some((bounds, doc));
             }
         }
-    }
+    });
     regions
 }
 
@@ -107,8 +94,6 @@ pub struct Controls {
     pressed_button: Option<u64>,
     pub omnibox: omnibox::OmniboxView,
     pub contents: Option<std::rc::Rc<super::web_contents::WebContentsElement>>,
-    pub panel_events: super::web_contents::PanelEvents,
-    pub browser_host: Option<super::browser_host::BrowserHost>,
 }
 
 impl Controls {
@@ -191,12 +176,9 @@ impl Controls {
         let pressed = match e.r#type {
             MouseEventType::kDown if e.button == MouseButton::kPrimary => {
                 next.first().copied().filter(|&id| {
-                    let owner = page.Document();
-                    let doc = owner.GetDocument();
-                    doc.FindNodeById(id).is_some_and(|index| {
-                        let node = doc.Node(index);
-                        node.IsHTMLElement("button") && node.FindAttribute("disabled").is_none()
-                    })
+                    page.Query().Node(id, |node| {
+                        node.IsHTMLElement("button") && node.Attribute("disabled").is_none()
+                    }).unwrap_or(false)
                 })
             }
             MouseEventType::kUp if e.button == MouseButton::kPrimary => None,

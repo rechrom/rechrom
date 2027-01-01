@@ -27,12 +27,15 @@ fn widget_and_interpreted_arrows_use_the_same_child_without_dom_fallback() {
         let commands = EditorCommandEngine::new(
             Box::new(crate::ClipboardCommandEngine),
             Box::new(crate::StyleCommandEngine),
+            Box::new(crate::BlockFormattingEngine),
             Box::new(crate::ListCommandEngine),
             Box::new(crate::FormatCommandEngine),
             Box::new(crate::FragmentCommandEngine),
             Box::new(Moves(trace.clone())),
             Box::new(crate::SelectionCommandEngine),
             Box::new(crate::DeleteCommandEngine),
+            Box::new(crate::TypingCommandEngine),
+            Box::new(crate::HistoryCommandEngine::default()),
         );
         with_rich_commands(commands, |page| {
             eval(

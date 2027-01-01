@@ -73,15 +73,19 @@ fn CanDrawRootDirect(
 
 impl Default for SoftwareRenderer {
     fn default() -> Self {
-        Self::new(
-            Box::new(PicturePlaybackEngine::default()),
-            Box::new(RenderPassFilterEngine::default()),
-            Box::new(VideoSamplingEngine),
-        )
+        Self::with_fonts(Default::default())
     }
 }
 
 impl SoftwareRenderer {
+    pub fn with_fonts(fonts: raster::FontRenderSettings) -> Self {
+        Self::new(
+            Box::new(PicturePlaybackEngine::with_fonts(fonts)),
+            Box::new(RenderPassFilterEngine::default()),
+            Box::new(VideoSamplingEngine),
+        )
+    }
+
     /// Use these services throughout this display's lifetime, including retry.
     pub fn new(
         pictures: Box<dyn IPicturePlaybackEngine>,

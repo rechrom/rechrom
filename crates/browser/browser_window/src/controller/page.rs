@@ -563,7 +563,7 @@ impl Handle {
         let page_allocator = window.context.memory_allocator.child_with_title("Page", &params.initial_title);
         let raster_allocator = page_allocator.child("CompositorRaster");
         let panic_reporter = reporter.clone();
-        let engines = window.assembly.compositor;
+        let engines = window.assembly;
         let font_render = window.context.options.fonts.render;
         let target_id = match document.0 {
             0 => 2,

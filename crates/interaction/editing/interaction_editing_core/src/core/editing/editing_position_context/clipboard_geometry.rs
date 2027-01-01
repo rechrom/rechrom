@@ -1,98 +1,81 @@
-//! Resolve the clipboard or drag event target from the visible DOM selection.
+//! FrameSelection reads shared by clipboard commands, drag and DOM Selection.
+//! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
+//! clipboard_commands.cc:177-219, drag_controller.cc:1326-1336.
 use super::*;
-use crate::core::editing::commands::clipboard_commands;
-/// clipboard_commands.cc:177-219's selection, focus and tree reads.
-pub(crate) struct ClipboardEventTarget<'a> {
-    ctx: EditingPositionContext<'a>,
-    visible: Option<DOMSelection>,
-    focused: Option<u64>,
-    has_focus: bool,
-}
-impl ClipboardEventTarget<'_> {
-    pub(crate) fn SelectionIsHidden(&self) -> bool {
-        let start = self.visible.map(|s| DOMSelectionStart(&self.ctx, s));
-        crate::core::editing::frame_selection::SelectionIsHidden(
-            self.has_focus,
-            start.as_ref().and_then(|s| s.AnchorNode()).copied(),
-            self.visible.is_some_and(|s| s.anchor != s.focus),
-            |n| {
-                text_offset_mapping::EnclosingTextControl(
-                    &self.ctx,
-                    &Position::FirstPositionInNode(*n),
-                )
-                .is_some()
-            },
-        )
+use crate::core::editing::{
+    iterators::{text_iterator, text_iterator_behavior::TextIteratorBehavior},
+    serializers::serialization::ComputeRangeForSerialization,
+};
+
+impl EditingPositionContext<'_> {
+    pub(crate) fn SelectedTextForClipboard(
+        &self,
+        selection: DOMSelection,
+        include_image_alt_text: bool,
+    ) -> Vec<u16> {
+        let anchor = SourcePosition(EditingPositionWithAffinity {
+            position: selection.anchor,
+            affinity: selection.affinity,
+        });
+        let focus = SourcePosition(EditingPositionWithAffinity {
+            position: selection.focus,
+            affinity: selection.affinity,
+        });
+        let flat = self.Flat();
+        let Some((start, end)) =
+            ComputeRangeForSerialization(self, &flat, &anchor.position, &focus.position)
+        else {
+            return Vec::new();
+        };
+        let mut behavior = TextIteratorBehavior::default();
+        behavior
+            .SetEmitsImageAltText(include_image_alt_text)
+            .SetSkipsUnselectableContent(true)
+            .SetEntersTextControls(true)
+            .SetIgnoresCssTextTransforms(true);
+        let mut text = text_iterator::PlainText(&flat, &start, &end, behavior);
+        text.retain(|unit| *unit != 0);
+        text
     }
-    pub(crate) fn FocusedElement(&self) -> Option<u64> {
-        self.focused
-    }
-    pub(crate) fn IsEditable(&self, n: &u64) -> bool {
-        self.ctx.IsEditableNodeValue(n)
-    }
-    pub(crate) fn Body(&self) -> Option<u64> {
-        self.ctx
-            .document
-            .BodyElement()
-            .map(|i| self.ctx.document.Node(i).Id())
-    }
-    pub(crate) fn SelectionStartContainer(&self) -> Option<u64> {
-        DOMSelectionStart(&self.ctx, self.visible?).ComputeContainerNode(&self.ctx)
-    }
-    pub(crate) fn IsElement(&self, n: &u64) -> bool {
-        self.ctx
-            .Index(n)
-            .is_some_and(|i| self.ctx.document.Node(i).Type() == DOMNodeType::kElement)
-    }
-    pub(crate) fn ParentElement(&self, n: &u64) -> Option<u64> {
-        let mut n = self
-            .ctx
-            .Index(n)
-            .and_then(|i| self.ctx.document.Node(i).Parent());
-        while let Some(i) = n {
-            if self.ctx.document.Node(i).Type() == DOMNodeType::kElement {
-                return Some(self.ctx.document.Node(i).Id());
-            }
-            n = self.ctx.document.Node(i).Parent();
+
+    /// clipboard_commands.cc:177-219. Resolve the ordered visible start
+    /// once. Only the node id crosses the layout borrow.
+    pub(crate) fn FindEventTargetForClipboardEvent(
+        &self,
+        selection: Option<DOMSelection>,
+        focused: Option<u64>,
+        has_focus: bool,
+    ) -> Option<u64> {
+        let visible = self.VisibleDOMEndpoints(selection);
+        let start = visible.map(|s| DOMSelectionStart(self, s));
+        let body = || {
+            self.document
+                .BodyElement()
+                .map(|i| self.document.Node(i).Id())
+        };
+        if self.SelectionIsHidden(visible, start.as_ref(), has_focus) {
+            return focused
+                .filter(|node| !self.IsEditableNodeValue(node))
+                .or_else(body);
         }
-        None
+        let mut node = start
+            .and_then(|s| s.ComputeContainerNode(self))
+            .and_then(|id| self.Index(&id));
+        while let Some(index) = node {
+            let current = self.document.Node(index);
+            if current.Type() == DOMNodeType::kElement {
+                if let Some(root) = self.document.ContainingShadowRoot(index) {
+                    if self.document.ShadowRootMode(root)
+                        == Some(dom::persistent_document::DOMShadowRootMode::kUserAgent)
+                    {
+                        let host = self.document.OwnerShadowHost(index)?;
+                        return Some(self.document.Node(host).Id());
+                    }
+                }
+                return Some(current.Id());
+            }
+            node = current.Parent();
+        }
+        body()
     }
-    pub(crate) fn IsInUserAgentShadowRoot(&self, n: &u64) -> bool {
-        self.ctx
-            .Index(n)
-            .and_then(|i| self.ctx.document.ContainingShadowRoot(i))
-            .is_some_and(|r| {
-                self.ctx.document.ShadowRootMode(r)
-                    == Some(dom::persistent_document::DOMShadowRootMode::kUserAgent)
-            })
-    }
-    pub(crate) fn OwnerShadowHost(&self, n: &u64) -> Option<u64> {
-        self.ctx
-            .document
-            .OwnerShadowHost(self.ctx.Index(n)?)
-            .map(|i| self.ctx.document.Node(i).Id())
-    }
-}
-pub fn QueryClipboardEventTarget(
-    document: &Document,
-    layout: LayoutOutput<'_>,
-    selection: Option<DOMSelection>,
-    focused: Option<u64>,
-    has_focus: bool,
-) -> Option<u64> {
-    let visible = CreateVisibleDOMSelectionForFocus(document, layout, selection);
-    let context = EditingPositionContext {
-        document,
-        layout: Some(layout),
-        flat: false,
-        ui_locale: None,
-        behavior: None,
-    };
-    let target = ClipboardEventTarget {
-        ctx: context,
-        visible,
-        focused,
-        has_focus,
-    };
-    clipboard_commands::FindEventTargetForClipboardEvent(&target)
 }

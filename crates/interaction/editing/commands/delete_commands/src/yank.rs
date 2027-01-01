@@ -2,7 +2,7 @@
 //! is dispatched here instead of using the generic command event.
 use super::{Command, DeleteCommandContext};
 use interaction_editing_core::core::editing::{
-    ime::local_input_method_controller::InsertTextWithoutSendingTextEvent,
+    frame_editing::InsertTextWithoutSendingTextEvent,
     kill_ring::RequiredKillRingPlatform,
 };
 use interaction_event_dispatch::core::{

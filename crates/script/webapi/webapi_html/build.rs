@@ -52,7 +52,7 @@ fn main() {
         "placeholder", "step", "defaultValue", "align", "useMap", "defaultChecked",
         "disabled", "formNoValidate", "multiple", "readOnly", "required", "webkitdirectory",
         "incremental", "checked", "indeterminate", "value", "form", "type", "src",
-        "autocomplete",
+        "autocomplete", "list",
         // InputType::StepUp over the live element
         // (`input_element::StepUp`, `interaction::forms::StepUpControl`).
         "stepUp", "stepDown",
@@ -358,7 +358,7 @@ fn main() {
         },
         Binding {
             interface: "HTMLDataListElement",
-            native: &[],
+            native: &["options"],
             host: &[],
         },
         Binding {

@@ -451,7 +451,8 @@ pub mod values {
     };
     pub use layout_base::engine::scroll::scroll_source::{
         NativeLayoutSnapPlan, NativeScrollBubble, NativeScrollFrameGeometry,
-        NativeScrollMarkerScroller, NativeScrollResult, NativeSnapAnimationState, ScrollAlignment, ScrollAlignmentBehavior, ScrollIntoViewOptions,
+        NativeScrollMarkerScroller, NativeScrollResult, NativeScrollTimelineOffsets,
+        NativeSnapAnimationState, ScrollAlignment, ScrollAlignmentBehavior, ScrollIntoViewOptions,
         ScrollIntoViewParams, ScrollLogicalPosition,
     };
     pub use layout_base::engine::scroll::user_scroll_source::{
@@ -621,6 +622,30 @@ pub struct LayoutOptions {
     pub svg: Option<std::sync::Arc<dyn registry::ISvgLayoutEngine>>,
     /// Host instances for compiled shape coverage and motion path measurement.
     pub geometry: layout_geometry::LayoutGeometry,
+}
+
+impl LayoutOptions {
+    /// The embedding supplies path construction and shape coverage. Layout
+    /// owns SVG text and path measurement, including the SVG feature gate.
+    pub fn with_geometry(
+        paths: Box<dyn registry::ISvgShapePathEngine>,
+        coverage: std::sync::Arc<dyn registry::IShapeCoverageEngine>,
+    ) -> Self {
+        Self {
+            svg: foundation::WEB_MODULES.svg.map(|_| {
+                std::sync::Arc::new(registry::SvgLayoutEngine::new(
+                    paths,
+                    Box::new(registry::SvgTextAttributesEngine),
+                    Box::new(registry::SvgTextLayoutEngine),
+                )) as std::sync::Arc<dyn registry::ISvgLayoutEngine>
+            }),
+            geometry: registry::LayoutGeometry {
+                shape_coverage: Some(coverage),
+                path_measure: Some(std::sync::Arc::new(registry::PathMeasureEngine)),
+            },
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for LayoutOptions {

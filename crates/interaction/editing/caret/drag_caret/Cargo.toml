@@ -1,0 +1,11 @@
+[package]
+name = "drag_caret"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom = { path = "../../../../dom/dom" }
+interaction_editing_core = { path = "../../interaction_editing_core" }
+interaction_hit_testing = { path = "../../../hit_testing/interaction_hit_testing" }
+layout = { path = "../../../../layout/layout" }

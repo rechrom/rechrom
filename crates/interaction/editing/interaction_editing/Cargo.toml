@@ -5,15 +5,27 @@ edition = "2021"
 publish = false
 
 [dependencies]
-dom = { path = "../../../dom/dom" }
+drag_editing = { path = "../drag_editing" }
+control_insertion = { path = "../control_insertion" }
+selection_deletion = { path = "../selection_deletion" }
+apply_style = { path = "../apply_style" }
+markup_export = { path = "../markup_export" }
+markup_import = { path = "../markup_import" }
+paragraph_move = { path = "../paragraph_move" }
+whitespace_rebalance = { path = "../whitespace_rebalance" }
+paragraph_break = { path = "../paragraph_break" }
+interaction_typing = { path = "../typing/interaction_typing" }
+selection_replacement = { path = "../replacement/selection_replacement" }
 editor_commands = { path = "../commands/editor_commands" }
-foundation = { path = "../../../base/foundation" }
-input_method = { path = "../input_method" }
+editor_keyboard = { path = "../keyboard/editor_keyboard" }
+input_method = { path = "../ime/input_method" }
+interaction_caret = { path = "../caret/interaction_caret" }
 interaction_editing_core = { path = "../interaction_editing_core" }
 interaction_event_dispatch = { path = "../../interaction_event_dispatch" }
 interaction_focus = { path = "../../focus/interaction_focus" }
 interaction_hit_testing = { path = "../../hit_testing/interaction_hit_testing" }
 interaction_input = { path = "../../interaction_input" }
-interaction_selection = { path = "../interaction_selection" }
+interaction_selection = { path = "../selection/interaction_selection" }
 layout = { path = "../../../layout/layout" }
-text_input = { path = "../text_input" }
+text_input = { path = "../text_events/text_input" }
+text_input_info = { path = "../text_input_info" }

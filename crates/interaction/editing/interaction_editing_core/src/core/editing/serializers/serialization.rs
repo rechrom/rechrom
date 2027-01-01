@@ -1,13 +1,13 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! serialization.cc:544–685 and editing_utilities.cc:1319–1338, pinned
 //! 6c1d401fcca5. Fragment nodes belong to the destination Document throughout.
+use super::super::editing_utilities::StringWithRebalancedWhitespace;
 use crate::core::editing::editing_position_context::EditingPositionContext;
 #[allow(unused_imports)]
 use crate::core::editing::{
     position::{PositionDOM as _, PositionTree as _},
     position_conversion::PositionTreeScope as _,
 };
-use super::super::editing_utilities::StringWithRebalancedWhitespace;
 
 pub const APPLE_INTERCHANGE_NEWLINE: &str = "Apple-interchange-newline";
 
@@ -68,11 +68,7 @@ fn AppendTabs(document: &mut FragmentDocument<'_>, parent: &usize, count: usize)
     AppendText(document, &span, &vec![9; count]);
     document.AppendChild(parent, &span);
 }
-fn FillContainerFromString(
-    document: &mut FragmentDocument<'_>,
-    paragraph: &usize,
-    text: &[u16],
-) {
+fn FillContainerFromString(document: &mut FragmentDocument<'_>, paragraph: &usize, text: &[u16]) {
     if text.is_empty() {
         let br = document.CreateElement("br");
         document.AppendChild(paragraph, &br);
@@ -217,40 +213,4 @@ pub fn ComputeRangeForSerialization(
         return None;
     }
     visible_selection::NormalizeSelectionRange(flat, &start, &end)
-}
-
-/// serialization.cc:854–937. A stable source string is mandatory: successful
-/// parsing alone does not establish markup sanitization.
-/// The canonical inert StagingDocument (markup_sanitization.rs) supplies the
-/// parser/style lifecycle leaves; this loop owns stabilization and reparses.
-pub(crate) fn CreateStrictlyProcessedMarkupWithContext(
-    context: &mut super::markup_sanitization::StagingDocument,
-    raw: &[u16],
-    mut start: usize,
-    mut end: usize,
-    base_url: &str,
-    resolve: super::markup_formatter::ResolveUrls,
-) -> Result<Option<Vec<u16>>, super::selection_markup::FragmentError> {
-    if raw.is_empty() {
-        return Ok(None);
-    }
-    let mut last_markup = Vec::new();
-    let mut markup = raw.to_vec();
-    for _ in 0..16 {
-        if last_markup == markup {
-            break;
-        }
-        last_markup = markup;
-        let fragment = context.ParseWithContext(&last_markup, start, end)?;
-        let needs_style = context.ContainsStyleElements(&fragment);
-        let stripped_use = context.StripSvgUseNonLocalHrefs(&fragment);
-        markup = context.Serialize(&fragment, needs_style || stripped_use)?;
-        start = 0;
-        end = markup.len();
-    }
-    if last_markup == markup {
-        context.ParseAndSerializeFinal(&markup, base_url, resolve).map(Some)
-    } else {
-        Ok(None)
-    }
 }

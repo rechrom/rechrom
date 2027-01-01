@@ -189,7 +189,7 @@ impl Page {
     }
     /// Use the same TextControlElement::setSelectionRangeForBinding path as
     /// script (text_control_element.cc:485-496), including FrameSelection.
-    pub fn SetTextControlSelection(
+    pub(super) fn SetTextControlSelection(
         &mut self,
         id: u64,
         selection: interaction::queries::TextControlSelectionSnapshot,

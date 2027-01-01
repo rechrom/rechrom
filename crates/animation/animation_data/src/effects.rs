@@ -81,10 +81,86 @@ pub struct CSSKeyframe {
     pub declarations: Vec<CSSDeclaration>,
 }
 
+/// CSSAnimations::ComputeTimeline (css_animations.cc:1516-1538).
+#[derive(Clone, Debug, PartialEq)]
+pub enum CSSAnimationTimeline {
+    Document,
+    Null,
+    Inactive,
+    Scroll {
+        source: ScrollTimelineSource,
+        range_start: Option<AnimationRangeOffset>,
+        range_end: Option<AnimationRangeOffset>,
+        auto_duration: bool,
+    },
+}
+
+/// TimelineOffset (timeline_offset.h:22-46). Preserve the typed name until
+/// the view's crossing distances and the scroll limits have been sampled.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AnimationRangeOffset {
+    pub name: style_values::TimelineNamedRange,
+    pub offset: foundation::Length,
+}
+
+/// CSSScrollTimelineOptions / CSSViewTimelineOptions (css_animations.cc:
+/// 933-1018). A view uses the subject as its reference element and resolves
+/// the nearest scroller. The insets distinguish view() from scroll(nearest).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScrollTimelineSource {
+    pub node_id: u64,
+    pub scroller: style_values::TimelineScroller,
+    pub axis: style_values::TimelineAxis,
+    pub view_inset: Option<style_values::TimelineInset>,
+}
+
+impl ScrollTimelineSource {
+    // Index by reference element and direction. Compare the actual inset
+    // lengths (including calc()) only among views of the same subject.
+    pub fn Key(
+        &self,
+    ) -> (
+        u64,
+        style_values::TimelineScroller,
+        style_values::TimelineAxis,
+    ) {
+        (self.node_id, self.scroller, self.axis)
+    }
+
+    pub fn IndexIn(&self, sources: &[Self]) -> Option<usize> {
+        let key = self.Key();
+        let first = sources.partition_point(|other| other.Key() < key);
+        sources[first..]
+            .iter()
+            .take_while(|other| other.Key() == key)
+            .position(|other| other == self)
+            .map(|index| first + index)
+    }
+}
+
+/// ViewTimeline::CalculateOffsets (view_timeline.cc:303-378).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewTimelineOffsets {
+    pub start: f64,
+    pub end: f64,
+    pub entry_crossing_distance: f64,
+    pub exit_crossing_distance: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollTimelineSnapshot {
+    /// Distance from the scroll origin, before subtracting the cover start.
+    pub current: f64,
+    /// The full scroll limits are [0, extent], also on a view timeline.
+    pub extent: f64,
+    pub view: Option<ViewTimelineOffsets>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CSSAnimationDefinition {
     pub key: CSSAnimationKey,
     pub name: String,
+    pub timeline: CSSAnimationTimeline,
     pub timing: CSSAnimationTiming,
     pub keyframes: Vec<CSSKeyframe>,
 }
@@ -218,6 +294,9 @@ pub enum AnimationMutation {
     /// recalc gave a pending update (PostStyleUpdateScope::ApplyAnimations):
     /// starts, updates and cancels only those elements' CSS animations.
     ApplyCSSAnimationUpdate(CSSAnimationUpdate),
+    /// LocalFrame::UpdatePostLayoutSnapshotClients. One result per retained
+    /// source, in ScrollTimelineSources order, including inactive sources.
+    UpdateScrollTimelines(Vec<Option<ScrollTimelineSnapshot>>),
     InvalidatePaintBatch,
     CommitPaint,
     /// DocumentAnimations::UpdateAnimationTimingForAnimationFrame at a

@@ -1,0 +1,10 @@
+[package]
+name = "dom_selection"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+dom = { path = "../../../../dom/dom" }
+interaction_editing_core = { path = "../../interaction_editing_core" }
+layout = { path = "../../../../layout/layout" }

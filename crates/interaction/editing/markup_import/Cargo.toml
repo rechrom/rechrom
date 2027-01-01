@@ -1,0 +1,11 @@
+[package]
+name = "markup_import"
+version = "0.0.1"
+edition = "2021"
+publish = false
+
+[dependencies]
+interaction_editing_core = { path = "../interaction_editing_core" }
+dom = { path = "../../../dom/dom" }
+foundation = { path = "../../../base/foundation" }
+html_parser = { path = "../../../loader/loading/document/parser/html_parser" }

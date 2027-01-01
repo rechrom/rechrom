@@ -8,7 +8,7 @@
 //! SingleThreadProxy::CompositeImmediately shape). It holds no Page state:
 //! every main-side call goes through the LayerTreeView it is handed, with
 //! the widget as LayerTreeHostClient.
-use super::super::widget::{FrameSink, ImplToMainQueue, LayerTreeView, MainToImplQueue, WidgetClient};
+use super::super::widget::{FrameSink, ImplToMainQueue, ILayerTreeView, MainToImplQueue, WidgetClient};
 use super::super::*;
 use compositor::{
     input::CompositorInput, mutation::CompositorMutation,
@@ -117,7 +117,7 @@ impl SynchronousPresenter {
     /// drawn or cc reports a stable frame.
     pub(in crate::page) fn CommitArtifact(
         &mut self,
-        host: &LayerTreeView,
+        host: &dyn ILayerTreeView,
         client: &mut WidgetClient<'_>,
         artifact: &Arc<paint::artifact::PaintArtifact>,
         width: u32,
@@ -125,7 +125,7 @@ impl SynchronousPresenter {
         scale: f64,
     ) -> io::Result<()> {
         self.artifact = Some((artifact.clone(), width, height, scale));
-        host.SetNeedsCommit();
+        host.Apply(main_compositor::LayerTreeInput::NeedsCommit);
         self.RunInProcessProxyTasks(host, client)?;
         for _ in 0..16 {
             let output = self.BeginFrame()?;
@@ -152,7 +152,7 @@ impl SynchronousPresenter {
     /// (`CommitArtifact`), or none.
     pub(in crate::page) fn RunInProcessProxyTasks(
         &mut self,
-        host: &LayerTreeView,
+        host: &dyn ILayerTreeView,
         client: &mut WidgetClient<'_>,
     ) -> io::Result<()> {
         if std::mem::replace(&mut self.draining_proxy_tasks, true) {
@@ -195,7 +195,7 @@ impl SynchronousPresenter {
 
     fn OutputResult(
         &mut self,
-        host: &LayerTreeView,
+        host: &dyn ILayerTreeView,
         client: &mut WidgetClient<'_>,
         output: CompositorOutput,
     ) -> io::Result<CompositorWheelResult> {
@@ -212,7 +212,7 @@ impl SynchronousPresenter {
 
     pub(in crate::page) fn AcceptOutput(
         &mut self,
-        host: &LayerTreeView,
+        host: &dyn ILayerTreeView,
         client: &mut WidgetClient<'_>,
         first: CompositorOutput,
     ) -> io::Result<(bool, bool, bool, bool)> {
@@ -349,7 +349,7 @@ impl SynchronousPresenter {
     /// impl-sequence Pump).
     pub(in crate::page) fn Pump(
         &mut self,
-        host: &LayerTreeView,
+        host: &dyn ILayerTreeView,
         client: &mut WidgetClient<'_>,
     ) -> io::Result<CompositorWheelResult> {
         self.clock.RunDueDelayedTasks();
@@ -367,7 +367,7 @@ impl SynchronousPresenter {
 
     pub(in crate::page) fn Wheel(
         &mut self,
-        host: &LayerTreeView,
+        host: &dyn ILayerTreeView,
         client: &mut WidgetClient<'_>,
         wheel: &::interaction::input_events::WheelEvent,
     ) -> io::Result<CompositorWheelResult> {
@@ -388,7 +388,7 @@ impl SynchronousPresenter {
     /// acknowledgement, the injected scrollbar gesture).
     pub(in crate::page) fn ImplInput(
         &mut self,
-        host: &LayerTreeView,
+        host: &dyn ILayerTreeView,
         client: &mut WidgetClient<'_>,
         input: InputToImpl,
     ) -> io::Result<CompositorWheelResult> {
@@ -398,7 +398,7 @@ impl SynchronousPresenter {
     /// A browser-dispatched scroll or pinch gesture on the impl half.
     pub(in crate::page) fn GestureScroll(
         &mut self,
-        host: &LayerTreeView,
+        host: &dyn ILayerTreeView,
         client: &mut WidgetClient<'_>,
         gesture: &interaction::input_events::WebGestureEvent,
     ) -> io::Result<CompositorWheelResult> {
@@ -410,7 +410,7 @@ impl SynchronousPresenter {
     /// runner would run it.
     pub(in crate::page) fn WheelInput(
         &mut self,
-        host: &LayerTreeView,
+        host: &dyn ILayerTreeView,
         client: &mut WidgetClient<'_>,
         input: CompositorInput,
         allow_input_frame: bool,
@@ -1885,10 +1885,8 @@ mod injection_tests {
                 assert!(paint_calls.updates.get() > before_paint);
                 assert!(paint_calls.layer_selections.get() > before_selection);
                 assert!(paint_calls.rect_collections.get() > before_rects);
-                assert!(Arc::ptr_eq(
-                    &raster,
-                    page.state.widget.RasterEngine().unwrap()
-                ));
+                let replay: Arc<dyn raster::IDragReplayEngine> = raster.clone();
+                assert!(Arc::ptr_eq(&replay, &page.state.widget.DragReplay().unwrap()));
 
                 // Identical recording and viewport reuse the committed frame.
                 // Explicit invalidation must still force a fresh commit.

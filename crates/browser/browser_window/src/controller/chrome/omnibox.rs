@@ -1,5 +1,6 @@
 //! The browser keeps the edit model with each tab. The toolbar's one Page
 //! supplies the text field, hit testing, caret, word selection and IME.
+use browser::page::PageHostInput;
 use crate::controller::page_presentation::Document;
 use browser::page::Page;
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
@@ -202,16 +203,16 @@ impl OmniboxView {
             self.blur(page, id)?;
         }
         if value(page, id) != state.value {
-            page.ApplyDOMMutation(DOMMutation {
+            page.Apply(PageHostInput::DocumentMutation(DOMMutation {
                 mutation_type: DOMMutationType::kSetControlValue,
                 target_node_id: id,
                 value: state.value.clone(),
                 ..Default::default()
-            })?;
+            }))?;
         }
         if let Some(selection) = state.selection {
             focus(page, id)?;
-            page.SetTextControlSelection(id, selection)?;
+            page.Apply(PageHostInput::TextControlSelection(id, selection))?;
         }
         Ok(())
     }
@@ -226,14 +227,14 @@ impl OmniboxView {
             } else {
                 range.end
             };
-            page.SetTextControlSelection(
+            page.Apply(PageHostInput::TextControlSelection(
                 id,
                 Selection {
                     start: caret,
                     end: caret,
                     backward: false,
                 },
-            )?;
+            ))?;
         }
         if page.FocusedNodeId() == Some(id) {
             page.Dispatch(&InputEvent::Focus(FocusEvent {
@@ -249,7 +250,7 @@ impl OmniboxView {
         self.select = SelectOnRelease::default();
         focus(page, id)?;
         let len = value(page, id).encode_utf16().count();
-        page.SetTextControlSelection(id, select_all(len))
+        page.Apply(PageHostInput::TextControlSelection(id, select_all(len)))
     }
 
     pub fn before_input(&mut self, page: &mut Page, id: u64, input: &InputEvent) -> io::Result<()> {
@@ -338,12 +339,7 @@ fn focus(page: &mut Page, id: u64) -> io::Result<()> {
 }
 
 fn value(page: &Page, id: u64) -> String {
-    let owner = page.Document();
-    let document = owner.GetDocument();
-    document
-        .FindNodeById(id)
-        .map(|i| document.ControlValue(i))
-        .unwrap_or_default()
+    page.Query().ControlValue(id).unwrap_or_default()
 }
 
 #[cfg(test)]
