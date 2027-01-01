@@ -1,6 +1,6 @@
 //! Document images stay on the owner thread. Only the requesting fetch
 //! context knows which live images belong to its Document.
-use crate::DecodeEffect;
+use crate::DecodeEffects;
 use image_resource::{
     ContainerKey, DocumentImageDecoder, DocumentImageFrame, DocumentImageMutation,
     ImageBitmapProvider, ImageBitmapRasterizer, ImageId,
@@ -26,13 +26,13 @@ pub trait IDocumentImageEngine {
         &self,
         resource_id: ImageId,
         mutation: DocumentImageMutation,
-    ) -> io::Result<Vec<DecodeEffect>>;
+    ) -> io::Result<DecodeEffects>;
     fn AdvanceTimelinesFor(
         &self,
         frame_time: Instant,
         begin_frame_sequence: u64,
         owned: &dyn Fn(ImageId) -> bool,
-    ) -> io::Result<Vec<DecodeEffect>>;
+    ) -> io::Result<DecodeEffects>;
     fn BitmapProvider(
         &self,
         resource_id: ImageId,

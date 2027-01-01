@@ -67,7 +67,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `discardable_memory`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_contracts`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
+| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_contracts`, `decoder`, `bitmap`, `document_images`, `image_codec`, `avif_decoder`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `surface_store`, `display_damage`, `aggregator`, `frame_resolution`, `display_scheduler`, `surface_data`, `viz_common` |
@@ -354,7 +354,7 @@ fetch/
 decode/
   image_codec        ImageDecoder, bitmap data and video frame validation
   avif_decoder       optional AVIF signature check and still-image decoding
-  decode_contracts   IDecodeEngine, per-resource results and job handles
+  decode_contracts   IDecodeEngine, typed requests, queries, effects and job handles
   decoder            Page routing, binding, video and font services
   bitmap             bitmap admission, frame jobs and regeneration policy
   document_images    live document images, timeline updates and snapshots
@@ -474,6 +474,12 @@ codec instances, raster service and the optional executor in
 `DecodeServices`. Use the context's typed operations. It guards ownership
 of live document images, lends the per-document wake slot and validates
 both binary and downloaded fonts through the same `web_font_base` checks.
+Use `IDecodeEngine::Query` for capabilities and live state, `Apply` for
+one owned image's container or color scheme and `Update` for a rendering
+opportunity scoped to the calling Document. Only those last two produce
+`DecodeEffects`. Keep release infallible during teardown. Image and video
+requests return typed results or jobs. Synchronous and queued image paths
+share `ImageDecodeRequest`.
 `DecodeEngine::new` accepts `DecodeParts` with live `IBitmapDecodeEngine` and
 `IDocumentImageEngine` children. Passing `DecodeServices` selects the default
 pair. The document engine installs accepted images synchronously. The bitmap

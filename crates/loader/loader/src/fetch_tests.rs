@@ -162,25 +162,51 @@ fn routes_separate_decoders_and_retains_document_timeline() {
     assert!(context.HasAnimatedImages());
     assert!(!sibling.HasAnimatedImages());
     assert!(sibling
-        .MutateDocumentImage(
-            7,
-            DocumentImageMutation::SetPreferredColorScheme { scheme: 1 },
-        )
+        .MutateDocumentImage(DecodeMutation::SetPreferredColorScheme {
+            resource_id: 7,
+            scheme: 1,
+        })
         .is_err());
     sibling.ReleaseDocumentImage(7);
     assert!(sibling
         .AdvanceDocumentImages(Instant::now(), 41)
         .unwrap()
         .is_empty());
-    drop(sibling);
+    // Both contexts now have a pending image. The empty-context fast path
+    // cannot mask an unscoped Update on the shared decoder.
+    let child = sibling
+        .DecodeImage(
+            b"<svg/>".to_vec().into(),
+            "image/svg+xml",
+            &ContainerKey::new(10, 20, 1.0, 1.0),
+        )
+        .unwrap();
+    assert!(matches!(
+        child,
+        DecodedImageResource::Document { resource_id: 8, .. }
+    ));
+    assert!(sibling.HasAnimatedImages());
     let effects = context.AdvanceDocumentImages(Instant::now(), 42).unwrap();
-    assert!(effects.iter().any(|effect| matches!(
-        effect,
-        DecodeEffect::DocumentImageFrameChanged { frame }
-            if frame.resource_id == 7 && frame.revision == 2
-    )));
+    assert!(matches!(
+        effects.as_slice(),
+        [
+            DecodeEffect::DocumentImageFrameChanged { frame },
+            DecodeEffect::RequestBeginFrame { resource_id: 7 },
+        ] if frame.resource_id == 7 && frame.revision == 2
+    ));
     assert!(context.HasAnimatedImages());
+    // This fixture stops requesting frames on a container change.
+    let effects = context
+        .MutateDocumentImage(DecodeMutation::SetContainer {
+            resource_id: 7,
+            container: ContainerKey::new(20, 40, 1.0, 1.0),
+        })
+        .unwrap();
+    assert!(effects.is_empty());
+    assert!(!context.HasAnimatedImages());
+    assert!(sibling.HasAnimatedImages());
     drop(context);
-    assert!(!engine.HasDocumentImage(7));
-    assert!(!engine.HasPendingBeginFrame());
+    assert!(sibling.HasDocumentImage(8));
+    assert!(!engine.Query().HasDocumentImage(7));
+    assert!(!engine.Query().HasPendingBeginFrameFor(&|id| id == 7));
 }

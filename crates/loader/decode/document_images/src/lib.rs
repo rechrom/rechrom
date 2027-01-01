@@ -4,7 +4,7 @@
 
 mod snapshot;
 
-use decode_contracts::{DecodeEffect, IDocumentImageEngine};
+use decode_contracts::{DecodeEffect, DecodeEffects, IDocumentImageEngine};
 use image_resource::{
     ContainerKey, DocumentImage, DocumentImageDecoder, DocumentImageEffect, DocumentImageFrame,
     DocumentImageMutation, ImageBitmapProvider, ImageBitmapRasterizer, ImageId,
@@ -28,7 +28,7 @@ impl ActiveDocumentImage {
         &mut self,
         expected_id: ImageId,
         effects: Vec<DocumentImageEffect>,
-    ) -> io::Result<Vec<DecodeEffect>> {
+    ) -> io::Result<DecodeEffects> {
         let mut output = Vec::with_capacity(effects.len());
         for effect in effects {
             match effect {
@@ -171,7 +171,7 @@ impl IDocumentImageEngine for DocumentImageEngine {
         &self,
         resource_id: ImageId,
         mutation: DocumentImageMutation,
-    ) -> io::Result<Vec<DecodeEffect>> {
+    ) -> io::Result<DecodeEffects> {
         let mut images = self.images.borrow_mut();
         let image = images
             .get_mut(&resource_id)
@@ -190,7 +190,7 @@ impl IDocumentImageEngine for DocumentImageEngine {
         frame_time: Instant,
         begin_frame_sequence: u64,
         owned: &dyn Fn(ImageId) -> bool,
-    ) -> io::Result<Vec<DecodeEffect>> {
+    ) -> io::Result<DecodeEffects> {
         let mut output = Vec::new();
         for (&resource_id, image) in self.images.borrow_mut().iter_mut() {
             if !image.begin_frame_requested || !owned(resource_id) {

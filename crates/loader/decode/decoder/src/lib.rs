@@ -10,5 +10,5 @@ mod tests;
 pub use assembly::{default_decode_engine, DecodeParts};
 pub use bitmap::BitmapDecodeEngine;
 pub use document_images::DocumentImageEngine;
-pub use engine::{DecodeEngine, DecodeMutation};
+pub use engine::DecodeEngine;
 pub use web_font::WebFontEngine;

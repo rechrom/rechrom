@@ -1,3 +1,4 @@
+use crate::{DecodedImageResource, DecodedVideoFrame};
 use executor::{completion, Executor};
 use std::{
     io,
@@ -54,6 +55,24 @@ impl<T: Send + 'static> DecodeJob<T> {
             Err(TryRecvError::Disconnected) => Some(Err(io::Error::other(
                 "decode executor stopped before completion",
             ))),
+        }
+    }
+}
+
+pub enum ImageDecodeJob {
+    Ready(Option<io::Result<DecodedImageResource>>),
+    Bitmap {
+        job: DecodeJob<DecodedImageResource>,
+    },
+}
+
+pub type VideoDecodeJob = DecodeJob<DecodedVideoFrame>;
+
+impl ImageDecodeJob {
+    pub fn poll(&mut self) -> Option<io::Result<DecodedImageResource>> {
+        match self {
+            Self::Ready(result) => result.take(),
+            Self::Bitmap { job } => job.poll(),
         }
     }
 }

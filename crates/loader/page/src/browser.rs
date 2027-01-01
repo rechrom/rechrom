@@ -65,7 +65,7 @@ impl IPageLoaderEngine for BrowserLoader {
     }
 
     fn bitmap_types(&self) -> Option<&'static [&'static str]> {
-        self.decoder.BitmapTypes()
+        self.decoder.Query().BitmapTypes()
     }
 
     fn start(self: Box<Self>, services: PageLoadServices) -> io::Result<PageLoading> {

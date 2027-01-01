@@ -3,7 +3,9 @@
 use crate::{DecodeWakeSlot, DeferredImageDecoder, ImageDecodeJob};
 use image_codec::{DecodedImage, ImageDecodeInput, ImageDecoder};
 use image_resource::{EncodedImageData, ImageId};
-use std::{cell::RefCell, io, rc::Rc};
+use std::{cell::RefCell, io, rc::Rc, sync::Arc};
+
+pub type BitmapDecoderFactory = Arc<dyn Fn() -> Box<dyn ImageDecoder> + Send + Sync>;
 
 pub trait IBitmapDecodeEngine {
     /// Fill an unconfigured codec before the Page is shared.

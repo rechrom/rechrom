@@ -127,7 +127,7 @@ impl Download {
                         }
                         _ => None,
                     };
-                    let bitmap = fetcher.DownloadedBitmap(image, self.size);
+                    let bitmap = fetcher.CreateImageBitmap(image, self.size);
                     if let Some(id) = document {
                         fetcher.ReleaseDocumentImage(id);
                     }

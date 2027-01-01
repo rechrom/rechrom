@@ -13,10 +13,10 @@ use loader::document_loader::{DecodeText, RequireResponse, ResolveUrl, ResourceL
 use cssom::{CSSFontFaceRule, CSSStyleSheet};
 use dom::font_loading::WEB_FONT_RESOURCES;
 use style_values::css_registry::{CSSModule, CSS_REGISTRY};
-use loader::fetch::decode::DecodeEffect;
+use loader::fetch::decode::{DecodeEffect, DecodeMutation};
 use dom::{Document, DOM};
 use image_resource::{
-    ContainerKey, DocumentImageMutation, DocumentPaintContent, PaintImageContent,
+    ContainerKey, DocumentPaintContent, PaintImageContent,
 };
 use layout::values::{FontFace, FrameEnvironment, PaintImage};
 use foundation::LifecycleInvalidation;
@@ -2373,10 +2373,11 @@ impl DocumentResourceFetcher {
             container.preferred_color_scheme = preferred_color_scheme;
             container.preferred_color_scheme_is_explicit = true;
         }
-        for effect in self.engine.Context().MutateDocumentImage(
+        let effects = self.engine.Context().MutateDocumentImage(DecodeMutation::SetContainer {
             resource_id,
-            DocumentImageMutation::SetContainer { container },
-        )? {
+            container,
+        })?;
+        for effect in effects {
             match effect {
                 DecodeEffect::DocumentImageFrameChanged { frame } => {
                     self.DocumentImageFrameChanged(&source, frame, client)
@@ -2387,11 +2388,6 @@ impl DocumentResourceFetcher {
                     size,
                 } => self.DocumentImageSizeChanged(&source, resource_id, revision, size, client),
                 DecodeEffect::RequestBeginFrame { .. } => {}
-                DecodeEffect::ImageReady(_) => {
-                    return Err(io::Error::other(
-                        "container mutation produced a non-container decode effect",
-                    ));
-                }
             }
         }
         Ok(true)
@@ -2444,11 +2440,6 @@ impl DocumentResourceFetcher {
                     self.DocumentImageSizeChanged(&source, resource_id, revision, size, client);
                 }
                 DecodeEffect::RequestBeginFrame { .. } => {}
-                DecodeEffect::ImageReady(_) => {
-                    return Err(io::Error::other(
-                        "timeline mutation produced a non-timeline decode effect",
-                    ));
-                }
             }
         }
         Ok(sampled)

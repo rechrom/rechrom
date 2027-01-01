@@ -165,7 +165,7 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | `URLLoader` | `url_loader::loader` | `transport::dispatcher` | `transport::dispatcher::DefaultURLLoader::new` |
 | `XMLHttpRequestTransport` | `xhr_contracts` | `xhr::http` | `xhr::http::HTTPXMLHttpRequestTransport::new` |
 | `WebSocketTransport` | `websocket` | `native_websocket::connection` | `native_websocket::NativeWebSockets::new` |
-| `IDecodeEngine` | `decode_contracts::assembly` | `decoder::engine` | `decoder::engine::DecodeEngine::new` |
+| `IDecodeEngine` | `decode_contracts::engine` | `decoder::engine` | `decoder::engine::DecodeEngine::new` |
 | `IBitmapDecodeEngine` | `decode_contracts::bitmap` | `bitmap` | `bitmap::BitmapDecodeEngine::new` |
 | `IDocumentImageEngine` | `decode_contracts::documents` | `document_images` | `document_images::DocumentImageEngine::new` |
 | `ImageDecoder` | `image_codec` | `image_decoders::skia` | `image_decoders::skia::SkiaImageDecoder` |
@@ -572,14 +572,35 @@ let mut decoder = DecodeEngine::new(DecodeParts {
     ..DecodeParts::from(DecodeServices::default())
 });
 decoder.BindServices(DecodeServices::default());
-assert!(decoder.BitmapTypes().is_none());
+assert!(decoder.Query().BitmapTypes().is_none());
 ```
+
+The Page and Fetch call [IDecodeEngine](decode/decode_contracts/src/engine.rs)
+through the same instance. [Inputs](decode/decode_contracts/src/input.rs)
+borrow MIME and container data for dispatch. The caller keeps the typed
+[output](decode/decode_contracts/src/output.rs) or polls the returned job.
+
+| Call | Input | Result |
+|---|---|---|
+| `BindServices(services)` | `DecodeServices` before the first Document | Open service slots filled once |
+| `Query()` | Shared borrow | [DecodeQueries](decode/decode_contracts/src/queries.rs) for capabilities, providers and live image state |
+| `Apply(mutation)` | `DecodeMutation` for one owned image's container or color scheme | Ordered `DecodeEffects` |
+| `Update(update)` | `DecodeUpdate` with frame time, sequence and the calling Document's membership check | Ordered `DecodeEffects` |
+| `ReleaseDocumentImage(id)` | One owned image id | Infallible release, including on context drop |
+| `BeginImageDecode(wake, request)` | `ImageDecodeRequest` | `ImageDecodeJob` |
+| `DecodeImage(request)` | Same request for synchronous platform use | `DecodedImageResource` |
+| `BeginVideoFrameDecode(wake, request)` | `VideoFrameDecodeRequest` | `VideoDecodeJob` |
+| `CreateImageBitmap(image, size, pixels)` | Decoded resource, target size and allocator | Detached `ImmutableImageBitmap` |
+
+Only a rendering opportunity advances live image timelines. An effect
+reports a frame change, intrinsic size change or request for another frame.
+Initial image completion stays on the request's result path.
 
 `decoder.BeginImageDecode(...)` asks `documents.TryCreate(...)` once. A
 creation error completes the request on the owner thread. Only unclaimed
 input reaches `bitmap.Begin(...)`. Explicit downloads and synchronous
 platform image requests use `bitmap.Decode(...)`. The fetch context asks
-`decoder.DeferredFromFrame(...)` whether a completed frame has a regenerable
+`decoder.Query().DeferredFromFrame(...)` whether a completed frame has a regenerable
 source, then supplies storage. This replaces the old factory query.
 
 [Standalone assembly](loader/src/fetch.rs) pairs the transport with the
@@ -607,7 +628,7 @@ shared raster producer (`deferred_image_decoder.cc:119–167,333–355`).
 Codecs without a static header still produce frames through the ordinary
 job. Confirmed still frames can use the same producer for regeneration.
 
-`IDecodeEngine::FontServices` selects the codec and task runner. The fetch
+`decoder.Query().FontServices()` selects the codec and task runner. The fetch
 context submits the job and sends both downloaded data and binary
 `FontFace` inputs through `web_font_base::DecodeWithEngine` for size checks,
 decoding and sanitization (`font_resource.cc:81–109,197–226`). A detached context

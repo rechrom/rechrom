@@ -1,7 +1,7 @@
 use super::*;
 use decode_contracts::{
     BitmapDecoderFactory, DecodeServices, DecodeWakeSlot, DecodedImageResource, IDecodeEngine,
-    ImageDecodeJob,
+    ImageDecodeJob, ImageDecodeRequest, VideoFrameDecodeRequest,
 };
 use image_codec::{ImageDecodeInput, ImageDecoder};
 use image_resource::ContainerKey;
@@ -65,10 +65,12 @@ fn static_header_publishes_in_response_task_without_a_decode_wake() {
         *wake.lock().unwrap() = Some(Arc::new(|| panic!("unexpected background job")));
         let job = engine.BeginImageDecode(
             wake,
-            7,
-            b"encoded".to_vec().into(),
-            "image/jpeg",
-            &ContainerKey::new(0, 0, 1.0, 1.0),
+            ImageDecodeRequest {
+                resource_id: 7,
+                bytes: b"encoded".to_vec().into(),
+                mime_type: "image/jpeg",
+                container: &ContainerKey::new(0, 0, 1.0, 1.0),
+            },
         );
         let ImageDecodeJob::Ready(Some(Ok(DecodedImageResource::DeferredBitmap {
             resource_id,
@@ -96,31 +98,40 @@ fn video_frame_decode_job_uses_only_its_injected_provider() {
         VideoColorMatrix, VideoColorPrimaries, VideoColorRange, VideoColorSpace, VideoFramePixels,
         VideoFrameResource, VideoPixelFormat, VideoTransferFunction,
     };
-    let mut engine = DecodeEngine::default();
-    engine.SetVideoFrameDecoder(Some(Arc::new(|bytes, _| {
-        Ok(VideoFramePixels {
-            rgba8: bytes.to_vec(),
-            resource: VideoFrameResource {
-                width: 1,
-                height: 1,
-                orientation: Default::default(),
-                format: VideoPixelFormat::Nv12,
-                color_space: VideoColorSpace {
-                    matrix: VideoColorMatrix::Bt709,
-                    primaries: VideoColorPrimaries::Bt709,
-                    transfer: VideoTransferFunction::Bt709Apple,
-                    range: VideoColorRange::Limited,
+    let engine = DecodeEngine::new(DecodeServices {
+        video_frame_decoder: Some(Arc::new(|bytes, _| {
+            Ok(VideoFramePixels {
+                rgba8: bytes.to_vec(),
+                resource: VideoFrameResource {
+                    width: 1,
+                    height: 1,
+                    orientation: Default::default(),
+                    format: VideoPixelFormat::Nv12,
+                    color_space: VideoColorSpace {
+                        matrix: VideoColorMatrix::Bt709,
+                        primaries: VideoColorPrimaries::Bt709,
+                        transfer: VideoTransferFunction::Bt709Apple,
+                        range: VideoColorRange::Limited,
+                    },
+                    y_stride: 1,
+                    uv_stride: 2,
+                    y_plane: Arc::new(vec![16]),
+                    uv_plane: Arc::new(vec![128, 128]),
                 },
-                y_stride: 1,
-                uv_stride: 2,
-                y_plane: Arc::new(vec![16]),
-                uv_plane: Arc::new(vec![128, 128]),
-            },
-        })
-    })));
+            })
+        })),
+        ..Default::default()
+    });
     let decode = |engine: &DecodeEngine, bytes: &[u8]| {
         engine
-            .BeginVideoFrameDecode(Default::default(), 7, bytes.into(), "video/mp4")
+            .BeginVideoFrameDecode(
+                Default::default(),
+                VideoFrameDecodeRequest {
+                    resource_id: 7,
+                    bytes: bytes.into(),
+                    mime_type: "video/mp4",
+                },
+            )
             .poll()
             .expect("inline completion")
     };

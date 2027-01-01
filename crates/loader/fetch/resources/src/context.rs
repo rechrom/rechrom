@@ -2,9 +2,12 @@
 //! inherits the Page's transport, decoders and image namespace. Admission,
 //! in-flight resources and cache reuse belong to the chosen fetch engine.
 //! Blink resource_fetcher.cc:806-879, 2343-2390 and resource_fetcher.h:184-185.
-use decode_contracts::{DecodeEffect, DecodedImageResource, IDecodeEngine};
+use decode_contracts::{
+    DecodeEffects, DecodeMutation, DecodeUpdate, DecodedImageResource, IDecodeEngine,
+    ImageDecodeRequest, VideoFrameDecodeRequest,
+};
 use crate::{FetcherTaskRunner, RawResourceObserver};
-use image_resource::{ContainerKey, DocumentImageMutation, ImageId};
+use image_resource::{ContainerKey, ImageId};
 use url_loader::{
     FetchKeepaliveMetrics, ReferrerPolicy, URLLoader, URLRequest, URLWakeCallback,
 };
@@ -257,11 +260,11 @@ impl ResourceFetchContext {
 // The decoder is shared; each Document owns its published images and wake slot.
 impl ResourceFetchContext {
     pub fn BitmapTypes(&self) -> &'static [&'static str] {
-        self.decode.BitmapTypes().unwrap_or_default()
+        self.decode.Query().BitmapTypes().unwrap_or_default()
     }
 
     pub fn HasVideoFrameDecoder(&self) -> bool {
-        self.decode.HasVideoFrameDecoder()
+        self.decode.Query().HasVideoFrameDecoder()
     }
 
     /// FontFace binary data enters the same decoder as a FontResource.
@@ -269,15 +272,16 @@ impl ResourceFetchContext {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
-        web_font_base::DecodeWithEngine(self.decode.FontServices().codec.as_deref(), bytes)
+        let services = self.decode.Query().FontServices();
+        web_font_base::DecodeWithEngine(services.codec.as_deref(), bytes)
     }
 
-    pub(crate) fn DownloadedBitmap(
+    pub(crate) fn CreateImageBitmap(
         &self,
         image: DecodedImageResource,
         size: u32,
     ) -> io::Result<image_resource::ImmutableImageBitmap> {
-        self.decode.DownloadedBitmap(image, size, &self.image_pixels)
+        self.decode.CreateImageBitmap(image, size, &self.image_pixels)
     }
 
     pub(crate) fn AllocateImageId(&self) -> io::Result<ImageId> {
@@ -328,7 +332,11 @@ impl ResourceFetchContext {
         if len != Some(image.rgba8.len()) || width == 0 || height == 0 {
             return Err(io::Error::other("invalid decoded image dimensions"));
         }
-        if let Some(source) = self.decode.DeferredFromFrame(image, encoded, mime_type) {
+        if let Some(source) = self
+            .decode
+            .Query()
+            .DeferredFromFrame(image, encoded, mime_type)
+        {
             // The source owns the encoded data. No resident pixel allocation
             // is needed until the first reader asks for a frame.
             drop(std::mem::take(&mut image.rgba8));
@@ -348,23 +356,32 @@ impl ResourceFetchContext {
         ))
     }
 
+    fn ImageRequest<'a>(
+        &self,
+        bytes: image_resource::EncodedImageData,
+        mime_type: &'a str,
+        container: &'a ContainerKey,
+    ) -> io::Result<ImageDecodeRequest<'a>> {
+        if !self.active.get() {
+            return Err(io::Error::other("resource engine is cancelled"));
+        }
+        Ok(ImageDecodeRequest {
+            resource_id: self.AllocateImageId()?,
+            bytes,
+            mime_type,
+            container,
+        })
+    }
+
     pub fn BeginImageDecode(
         &self,
         bytes: image_resource::EncodedImageData,
         mime_type: &str,
         container: &ContainerKey,
     ) -> io::Result<decode_contracts::ImageDecodeJob> {
-        if !self.active.get() {
-            return Err(io::Error::other("resource engine is cancelled"));
-        }
-        let resource_id = self.AllocateImageId()?;
-        let job = self.decode.BeginImageDecode(
-            self.decode_wake.clone(),
-            resource_id,
-            bytes,
-            mime_type,
-            container,
-        );
+        let request = self.ImageRequest(bytes, mime_type, container)?;
+        let resource_id = request.resource_id;
+        let job = self.decode.BeginImageDecode(self.decode_wake.clone(), request);
         // SVG decodes synchronously on the owner (the document image path
         // never enters the executor), so a created SVGImage is known here.
         self.NoteDocumentImage(resource_id);
@@ -372,7 +389,7 @@ impl ResourceFetchContext {
     }
 
     fn NoteDocumentImage(&self, resource_id: ImageId) {
-        if self.decode.HasDocumentImage(resource_id) {
+        if self.decode.Query().HasDocumentImage(resource_id) {
             self.owned_document_images.borrow_mut().insert(resource_id);
         }
     }
@@ -381,7 +398,7 @@ impl ResourceFetchContext {
     /// `resource_id` (ImageResourceContent::HasImage for an SVG resource).
     pub fn HasDocumentImage(&self, resource_id: ImageId) -> bool {
         self.owned_document_images.borrow().contains(&resource_id)
-            && self.decode.HasDocumentImage(resource_id)
+            && self.decode.Query().HasDocumentImage(resource_id)
     }
 
     /// ImageResourceContent::ClearImage for one of this Document's SVGImages
@@ -409,9 +426,11 @@ impl ResourceFetchContext {
         }
         Ok(self.decode.BeginVideoFrameDecode(
             self.decode_wake.clone(),
-            self.AllocateImageId()?,
-            bytes,
-            mime_type,
+            VideoFrameDecodeRequest {
+                resource_id: self.AllocateImageId()?,
+                bytes,
+                mime_type,
+            },
         ))
     }
 
@@ -427,7 +446,7 @@ impl ResourceFetchContext {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
-        let services = self.decode.FontServices();
+        let services = self.decode.Query().FontServices();
         let codec = services.codec;
         Ok(decode_contracts::DecodeJob::start(
             services.executor.unwrap_or(&executor::InlineExecutor),
@@ -443,13 +462,9 @@ impl ResourceFetchContext {
         mime_type: &str,
         container: &ContainerKey,
     ) -> io::Result<DecodedImageResource> {
-        if !self.active.get() {
-            return Err(io::Error::other("resource engine is cancelled"));
-        }
-        let resource_id = self.AllocateImageId()?;
-        let decoded = self
-            .decode
-            .DecodeImage(resource_id, bytes, mime_type, container);
+        let request = self.ImageRequest(bytes, mime_type, container)?;
+        let resource_id = request.resource_id;
+        let decoded = self.decode.DecodeImage(request);
         self.NoteDocumentImage(resource_id);
         decoded
     }
@@ -519,54 +534,60 @@ impl ResourceFetchContext {
             && !owned.is_empty()
             && self
                 .decode
+                .Query()
                 .HasPendingBeginFrameFor(&|resource_id| owned.contains(&resource_id))
     }
     pub fn ImageBitmapProvider(
         &self,
         resource_id: ImageId,
     ) -> Option<Rc<dyn image_resource::ImageBitmapProvider>> {
-        if !self.active.get()
-            || (self.decode.HasDocumentImage(resource_id)
-                && !self.owned_document_images.borrow().contains(&resource_id))
+        if !self.active.get() {
+            return None;
+        }
+        let query = self.decode.Query();
+        if query.HasDocumentImage(resource_id)
+            && !self.owned_document_images.borrow().contains(&resource_id)
         {
             return None;
         }
-        self.decode.ImageBitmapProvider(resource_id)
+        query.ImageBitmapProvider(resource_id)
     }
 
     pub fn AdvanceDocumentImages(
         &self,
         frame_time: Instant,
         begin_frame_sequence: u64,
-    ) -> io::Result<Vec<DecodeEffect>> {
+    ) -> io::Result<DecodeEffects> {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
         // Only this Document's SVGImages: the decode service is shared with
         // the Page's other Documents, whose ImageResourceContents (and
         // sources) this fetcher does not hold.
-        let owned = self.owned_document_images.borrow().clone();
-        if owned.is_empty() {
+        if self.owned_document_images.borrow().is_empty() {
             return Ok(Vec::new());
         }
-        self.decode
-            .AdvanceTimelinesFor(frame_time, begin_frame_sequence, &|resource_id| {
-                owned.contains(&resource_id)
-            })
+        self.decode.Update(DecodeUpdate {
+            frame_time,
+            begin_frame_sequence,
+            owned: &|id| self.owned_document_images.borrow().contains(&id),
+        })
     }
 
-    pub fn MutateDocumentImage(
-        &self,
-        resource_id: ImageId,
-        mutation: DocumentImageMutation,
-    ) -> io::Result<Vec<DecodeEffect>> {
+    pub fn MutateDocumentImage(&self, mutation: DecodeMutation) -> io::Result<DecodeEffects> {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
-        if !self.owned_document_images.borrow().contains(&resource_id) {
-            return Err(io::Error::other("document image belongs to another fetch context"));
+        if !self
+            .owned_document_images
+            .borrow()
+            .contains(&mutation.ResourceId())
+        {
+            return Err(io::Error::other(
+                "document image belongs to another fetch context",
+            ));
         }
-        self.decode.MutateDocumentImage(resource_id, mutation)
+        self.decode.Apply(mutation)
     }
 }
 
