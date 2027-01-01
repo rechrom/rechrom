@@ -69,7 +69,7 @@ pub mod registry {
     pub use layout_base::layout_engine::{
         ILayoutPaintEngine, LayoutPaintPass,
         ILayoutPublicationEngine, LayoutPublication,
-        IRetainedPaintEngine, RetainedPaintInputs,
+        AnimatedPaintInputs, IRetainedPaintEngine, RetainedPaintInputs,
         IScrollPaintPropertyEngine, ScrollPaintMode, ScrollPaintUpdate,
     };
     pub use layout_base::internal::{

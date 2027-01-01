@@ -8,7 +8,7 @@ use layout_base::internal::layout_object_builder::{
 use layout_base::internal::layout_object_factory_set::LayoutObjectFactorySet;
 use layout_base::internal::layout_pass_scope::LayoutObjectFactoryScope;
 use layout_base::layout_engine::{
-    ILayoutPaintEngine, ILayoutPublicationEngine, IRetainedPaintEngine, IScrollPaintPropertyEngine,
+    AnimatedPaintInputs, ILayoutPaintEngine, ILayoutPublicationEngine, IRetainedPaintEngine, IScrollPaintPropertyEngine,
     LayoutPaintPass, PaintFragmentCursor, PrePaintInputUpdate, ScrollLayoutResult,
 };
 use layout_base::style_projection::StyleResourceBindings;
@@ -79,15 +79,11 @@ impl ILayoutPaintEngine for LayoutPaintEngine {
 
     fn UpdateAnimatedStyle(
         &self,
-        fragments: &LayoutResultHandle,
+        inputs: AnimatedPaintInputs<'_>,
         objects: &LayoutObjectFactorySet,
-        node_id: u64,
-        style: &StyleComputedStyle,
-    ) -> Option<f32> {
-        // Physical fragments retain their source objects. Keep the document’s
-        // factory table in scope for the whole visit.
+    ) -> Option<usize> {
         let _scope = LayoutObjectFactoryScope::new(objects);
-        self.retained.UpdateAnimatedStyle(fragments, node_id, style)
+        self.retained.UpdateAnimatedStyle(inputs)
     }
 
     fn UpdateSelection(

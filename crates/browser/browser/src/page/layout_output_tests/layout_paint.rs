@@ -6,7 +6,7 @@ use dom::DOMLayoutMutations;
 use layout::lifecycle::{ScrollLayoutFallback, ScrollLayoutResult, Until};
 use layout::mutation::LayoutMutation;
 use layout::registry::{
-    ComputedStyle, ILayoutPublicationEngine, IRetainedPaintEngine, IScrollPaintPropertyEngine,
+    AnimatedPaintInputs, ComputedStyle, ILayoutPublicationEngine, IRetainedPaintEngine, IScrollPaintPropertyEngine,
     LayoutObject, LayoutObjectTree, LayoutPaintEngine, LayoutPublication, LayoutPublicationEngine,
     PaintInputUpdate, RetainedPaintEngine, RetainedPaintInputs, ScrollPaintPropertyEngine,
     ScrollPaintUpdate,
@@ -18,6 +18,7 @@ use std::sync::{Arc, Mutex};
 #[derive(Default)]
 struct Calls {
     events: Vec<&'static str>,
+    animation_bindings: Vec<usize>,
     reject_style: bool,
     miss_index: bool,
 }
@@ -91,14 +92,12 @@ impl IRetainedPaintEngine for Probe {
         RetainedPaintEngine.Refresh(inputs)
     }
 
-    fn UpdateAnimatedStyle(
-        &self,
-        fragments: &LayoutResultHandle,
-        node_id: u64,
-        style: &ComputedStyle,
-    ) -> Option<f32> {
-        self.0.lock().unwrap().events.push("animation");
-        RetainedPaintEngine.UpdateAnimatedStyle(fragments, node_id, style)
+    fn UpdateAnimatedStyle(&self, inputs: AnimatedPaintInputs<'_>) -> Option<usize> {
+        let rebound = RetainedPaintEngine.UpdateAnimatedStyle(inputs)?;
+        let mut calls = self.0.lock().unwrap();
+        calls.events.push("animation");
+        calls.animation_bindings.push(rebound);
+        Some(rebound)
     }
 }
 
@@ -226,6 +225,48 @@ fn publication_and_restyle_follow_the_document_engine() {
         }
         drop(page);
         assert_eq!(Arc::strong_count(&probe.0), 1);
+    });
+}
+
+#[test]
+#[cfg(feature = "inline_layout")]
+fn animated_style_only_rebinds_published_occurrences_of_the_source() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let probe = Probe::default();
+        let mut page = probe.page(&context);
+        page.ParseDocumentSource(
+            "<!doctype html><div><span id=a style='background:red;opacity:.6'>one<br>two<br>three</span></div>
+             <div id=b style='background:blue;height:20px;opacity:.3'></div>
+             <div style='height:60px;column-count:2;column-fill:auto'>
+               <div id=c style='height:90px;background:green;opacity:.5'></div>
+             </div>",
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let inline = id(&page.state, "a");
+        let sibling = id(&page.state, "b");
+        let columns = id(&page.state, "c");
+        let frame = main_document(&page.state);
+        let owner = frame.engines.document.borrow();
+        let mut layout = frame.Layout().borrow_mut();
+        let _heap = foundation::LayoutHeapScope::new();
+        let retained = layout.WithPaintInput(|input| input.Handle().clone()).unwrap();
+        // An update before the first paint must neither require an existing
+        // sidecar nor bind the other element as a side effect.
+        assert!(owner.UpdateAnimatedPaintInputs(&mut *layout, &[sibling, inline]));
+        assert_eq!(probe.0.lock().unwrap().animation_bindings, [0, 0]);
+        let (lines, boxes) = {
+            let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+            let tree = layout.Fragments().unwrap();
+            let count = |id| tree.Iter().unwrap().filter(|item| item.NodeId() == id).count();
+            (count(inline), count(columns))
+        };
+        assert!(lines >= 3);
+        assert_eq!(boxes, 2);
+        assert!(owner.UpdateAnimatedPaintInputs(&mut *layout, &[inline, sibling, columns]));
+        assert_eq!(probe.0.lock().unwrap().animation_bindings, [0, 0, lines, 1, boxes]);
+        assert!(layout.WithPaintInput(|input| retained.PtrEq(input.Handle())).unwrap());
     });
 }
 

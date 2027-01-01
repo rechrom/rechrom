@@ -98,7 +98,7 @@ mod paint;
 pub use paint::{
     ILayoutPaintEngine, LayoutPaintPass,
     ILayoutPublicationEngine, LayoutPublication,
-    IRetainedPaintEngine, RetainedPaintInputs,
+    AnimatedPaintInputs, IRetainedPaintEngine, RetainedPaintInputs,
     IScrollPaintPropertyEngine, ScrollPaintUpdate, ScrollPaintMode,
     PublishLayoutResult,
 };

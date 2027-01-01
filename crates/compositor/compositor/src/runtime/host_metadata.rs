@@ -339,7 +339,7 @@ impl HostImplDServices for HostMetadataServices {
     fn HasCompositorThreadAnimation(&self, types: &u16) -> bool {
         Self::Bit(types, FrameSequenceTrackerType::kCompositorAnimation)
             || Self::Bit(types, FrameSequenceTrackerType::kCompositorRasterAnimation)
-            || Self::Bit(types, FrameSequenceTrackerType::kCompositorAnimation)
+            || Self::Bit(types, FrameSequenceTrackerType::kCompositorNativeAnimation)
     }
 
     fn CloneDelegatedInkMetadata(
@@ -380,5 +380,43 @@ impl HostImplDServices for HostMetadataServices {
         _tracked: super::metadata::TrackedElementRects,
     ) -> TimeTicks {
         panic!("TreesInViz display-tree transport is not configured for the CPU compositor")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::metrics::CpuFrameSequenceTrackers;
+    use compositor_trees::cc::trees::layer_tree_host_impl::services::HostAnimationSequence as Sequence;
+
+    #[test]
+    fn compositor_animation_sequences_contribute_independently_to_frame_metadata() {
+        let events = Arc::new(EventSink);
+        let trackers = CpuFrameSequenceTrackers::new(false, false, events.clone());
+        let metadata = HostMetadataServices::new(
+            Arc::new(Mutex::new(FrameSinkEndpoint::new(HostImplFrameSinkId(1)))),
+            Arc::new(HostLifecycle::new(Default::default())),
+            events,
+            HostMetadataConfig {
+                checkerboard_mode: HostCheckerboardMode::kOther,
+                is_new_trace: false,
+                trees_in_viz: false,
+            },
+        );
+        // cc/metrics/frame_sequence_metrics.h:63-80. The native-property
+        // sequence has its own bit, independent of the general tracker.
+        for sequence in [
+            Sequence::kCompositorAnimation,
+            Sequence::kCompositorRasterAnimation,
+            Sequence::kCompositorNativeAnimation,
+        ] {
+            trackers.TrackersStartSequence(sequence);
+            let active = trackers.FrameSequenceTrackerActiveTypes();
+            assert_eq!(active, 1u16 << sequence as u8);
+            assert!(metadata.HasCompositorThreadAnimation(&active));
+            assert!(!metadata.HasMainThreadAnimation(&active));
+            trackers.TrackersStopSequence(sequence);
+            assert!(!metadata.HasCompositorThreadAnimation(&trackers.FrameSequenceTrackerActiveTypes()));
+        }
     }
 }

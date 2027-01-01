@@ -1,6 +1,5 @@
-use layout_base::fragment_tree::{FragmentPaintData, LayoutResultHandle};
 use layout_base::internal::layout_object_builder::{LayoutObjectTree, PaintInputUpdate};
-use layout_base::layout_engine::{IRetainedPaintEngine, PaintFragmentCursor, RetainedPaintInputs};
+use layout_base::layout_engine::{AnimatedPaintInputs, IRetainedPaintEngine, RetainedPaintInputs};
 use layout_base::style_projection::StyleResourceBindings;
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
 
@@ -35,59 +34,7 @@ impl IRetainedPaintEngine for RetainedPaintEngine {
         })
     }
 
-    fn UpdateAnimatedStyle(
-        &self,
-        fragments: &LayoutResultHandle,
-        node_id: u64,
-        style: &StyleComputedStyle,
-    ) -> Option<f32> {
-        let mut found = false;
-        let mut opacity = 0.0;
-        VisitMutablePaintInputs(fragments, &mut |fragment| {
-            UpdateFragmentPaintStyle(fragment, node_id, style, &mut found);
-            if fragment.node_id == node_id {
-                opacity = fragment
-                    .paint
-                    .SourceStyle()
-                    .map_or(1.0, |style| style.Opacity());
-            }
-        });
-        found.then_some(opacity)
+    fn UpdateAnimatedStyle(&self, inputs: AnimatedPaintInputs<'_>) -> Option<usize> {
+        inputs.Rebind()
     }
-}
-
-/// Rebind the retained fragments of `node_id` to its new ComputedStyle
-/// after a paint-only restyle (LayoutObject::SetStyle,
-/// core/layout/layout_object.cc:2970-3120): the fragment records only the
-/// style's identity; PrePaint and the painters read the new owner in place.
-#[inline(never)]
-fn UpdateFragmentPaintStyle(
-    fragment: &mut FragmentPaintData,
-    node_id: u64,
-    style: &StyleComputedStyle,
-    found: &mut bool,
-) {
-    if fragment.ViewNodeId() == node_id {
-        fragment.RebindPaintStyle(style);
-        *found = true;
-    }
-}
-
-#[inline(never)]
-fn VisitMutablePaintInputs(
-    fragments: &LayoutResultHandle,
-    visitor: &mut impl FnMut(&mut FragmentPaintData),
-) {
-    unsafe fn visit(
-        cursor: PaintFragmentCursor<'_>,
-        visitor: &mut impl FnMut(&mut FragmentPaintData),
-    ) {
-        let children = cursor.Children();
-        unsafe { cursor.WriteFragmentPaintData(cursor.FragmentId(), &mut *visitor) }
-            .expect("current retained fragment");
-        for child in children {
-            unsafe { visit(child, visitor) };
-        }
-    }
-    unsafe { visit(PaintFragmentCursor::FromHandle(fragments), visitor) };
 }

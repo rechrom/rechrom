@@ -2079,11 +2079,11 @@ impl LayerTreeHostImpl {
             {
                 context
                     .services
-                    .TrackersStartSequence(&mut self.frame_trackers_, kCompositorAnimation);
+                    .TrackersStartSequence(&mut self.frame_trackers_, kCompositorNativeAnimation);
             } else {
                 context
                     .services
-                    .TrackersStopSequence(&mut self.frame_trackers_, kCompositorAnimation);
+                    .TrackersStopSequence(&mut self.frame_trackers_, kCompositorNativeAnimation);
             }
         } else {
             context
@@ -2094,7 +2094,7 @@ impl LayerTreeHostImpl {
                 .TrackersStopSequence(&mut self.frame_trackers_, kCompositorRasterAnimation);
             context
                 .services
-                .TrackersStopSequence(&mut self.frame_trackers_, kCompositorAnimation);
+                .TrackersStopSequence(&mut self.frame_trackers_, kCompositorNativeAnimation);
         }
         if tick_result.needs_next_frame
             && context
