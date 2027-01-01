@@ -4640,6 +4640,7 @@ dependencies = [
  "layout_style_paint",
  "memory_allocator",
  "paint_input_types",
+ "paint_skia",
  "resize_observer",
  "scroll_snap",
  "style_values",
@@ -5850,6 +5851,7 @@ dependencies = [
  "paint_painter_svg",
  "paint_painter_table",
  "paint_painter_text",
+ "paint_skia",
  "prepaint",
  "style_values",
 ]

@@ -7,6 +7,7 @@ pub mod path;
 pub mod path_hit_test;
 
 mod basic_shape_path;
+pub mod border_shape;
 
 pub mod svg_shape_path;
 

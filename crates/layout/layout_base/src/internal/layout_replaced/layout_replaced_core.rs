@@ -4,7 +4,7 @@
 //! (core/layout/replaced_layout_algorithm.cc) stays in `replaced_layout`.
 #![allow(non_snake_case)]
 
-use foundation::{AspectRatioFit, DynamicTo, IsLtr, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize, UnsupportedLayout};
+use foundation::{AspectRatioFit, DynamicTo, IsLtr, LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize};
 use style_values::{EObjectFit};
 use foundation::{FloatValueForLength, MinimumValueForLength};
 use crate::inline_cursor::InlineCursor;
@@ -58,9 +58,11 @@ fn LayoutReplacedComputeVisualEffectOverflowOutsets(this: &mut LayoutReplaced) -
     debug_assert!(style.HasVisualOverflowingEffect());
     let mut outsets = style.BoxDecorationOutsets();
     if style.HasBorderShape() {
-        std::panic::panic_any(UnsupportedLayout::new(
-            "LayoutReplaced border-shape visual overflow requires BorderShapePainter",
-        ));
+        // layout_replaced.cc:247-262 uses the stitched border box.
+        let border = PhysicalRect::new(PhysicalOffset::default(), this.StitchedSize());
+        let (outer, inner) = crate::layout_engine::PaintLayoutObjectIdentity::ForClipPathGeometry(this)
+            .BorderShapeReferenceRects(border, style);
+        outsets.Unite(&paint_skia::border_shape::VisualOutsets(style, border, outer, inner));
     }
     if style.HasOutline() {
         let mut info = LayoutOutlineInfo::default();

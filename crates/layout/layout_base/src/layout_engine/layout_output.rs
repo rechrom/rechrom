@@ -1276,19 +1276,37 @@ impl<'a> PaintLayoutObjectIdentity<'a> {
             }
         }
     }
-    /// Source: ComputeBorderShapeReferenceRects/ComputeBorderShapeOuterPath,
-    /// core/paint/border_shape_utils.cc:13-51. Borrow the same compiled shape.
+    /// core/paint/border_shape_utils.cc:13-51. Both reference boxes come
+    /// from the same live LayoutBoxModelObject as the clip and hit test.
+    pub fn BorderShapeReferenceRects(
+        self,
+        rect: PhysicalRect,
+        style: &layout_style::style::computed_style::ComputedStyle,
+    ) -> (PhysicalRect, PhysicalRect) {
+        let object = self.object;
+        if !style.HasBorderShape() || !object.IsBoxModelObject() || object.IsSVGChild() {
+            return (rect, rect);
+        }
+        let shape = unsafe { style.BorderShape().Get().as_ref() }.expect("source border-shape");
+        let reference = |geometry| {
+            let mut result = rect;
+            result.Expand(&self.ReferenceBoxBorderBoxOutsets(geometry));
+            result
+        };
+        let outer = reference(shape.OuterBox());
+        let inner = if shape.OuterBox() == shape.InnerBox() {
+            outer
+        } else {
+            reference(shape.InnerBox())
+        };
+        (outer, inner)
+    }
     pub fn BorderShapeOuterReferenceRect(
         self,
-        mut rect: PhysicalRect,
+        rect: PhysicalRect,
         style: &layout_style::style::computed_style::ComputedStyle,
     ) -> PhysicalRect {
-        let object = self.object;
-        if style.HasBorderShape() && object.IsBoxModelObject() && !object.IsSVGChild() {
-            let shape = unsafe { style.BorderShape().Get().as_ref() }.expect("source border-shape");
-            rect.Expand(&self.ReferenceBoxBorderBoxOutsets(shape.OuterBox()));
-        }
-        rect
+        self.BorderShapeReferenceRects(rect, style).0
     }
 
     /// Source: paint_layer_clipper.cc:69-90. The caller supplies the feature
