@@ -91,6 +91,21 @@ function report(event) {
     return [word.offsetWidth, word.innerText,
             Array.from(range.getClientRects(), r => Math.round(r.width))];
   });
+  // A new leading sibling takes over ::first-letter. Blink restores the
+  // original node's full fragment, including its range geometry.
+  const leading = document.createElement('span');
+  leading.textContent = 'Z';
+  word.parentNode.insertBefore(leading, word);
+  function measureRestored() {
+    const restored = document.createRange();
+    restored.selectNodeContents(word.firstChild);
+    firstLetter.push([word.offsetWidth, word.innerText,
+                      Array.from(restored.getClientRects(), r => Math.round(r.width))]);
+  }
+  measureRestored();
+  word.firstChild.data = 'Changed';
+  measureRestored();
+  leading.remove();
   // Pseudo-elements have a parent but are visited outside its child list.
   const generated = byId('generated');
   const heights = [generated.offsetHeight];

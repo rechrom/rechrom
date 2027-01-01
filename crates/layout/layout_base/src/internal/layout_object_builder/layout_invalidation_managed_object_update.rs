@@ -102,6 +102,25 @@ impl LayoutObjectTreeStorage {
     }
 }
 
+fn update_managed_text(text: &mut LayoutText, input: &TextInput) {
+    let data = BlinkString::FromUtf8(input.content.as_bytes());
+    #[cfg(feature = "translation_in_progress")]
+    if let Some(fragment) = unsafe {
+        DynamicTo::<crate::layout_text_fragment::LayoutTextFragment>(text as *mut LayoutText).as_mut()
+    } {
+        // FirstLetterPseudoElement::DetachLayoutTree
+        // (first_letter_pseudo_element.cc:408-421). Restore the whole
+        // Text and remove both links. A subsequent data change reattaches.
+        debug_assert!(input.first_letter.is_none());
+        let length = data.length();
+        fragment.SetTextFragment(data, 0, length);
+        fragment.SetFirstLetterPseudoElement(None);
+        fragment.SetIsRemainingTextLayoutObject(false);
+        return;
+    }
+    text.ForceSetText(data);
+}
+
 // This is deliberately a free function: inherent method symbols omit the
 // source module, while this frame keeps per-node update cost package-qualified.
 #[inline(never)]
@@ -341,8 +360,7 @@ fn create_managed_object(
     let object = if let Some(old) = &previous {
         storage.stats.updated += 1;
         if kind == NodeKind::kText && old.input.text != input.text {
-            unsafe { &mut *DynamicTo::<LayoutText>(old.object) }
-                .ForceSetText(BlinkString::FromUtf8(input.text.content.as_bytes()));
+            update_managed_text(unsafe { &mut *DynamicTo::<LayoutText>(old.object) }, &input.text);
         }
         // `paint_only` is exactly same_non_style_inputs && the
         // LayoutEquivalent result for this same `old`; reuse it rather than

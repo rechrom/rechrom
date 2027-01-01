@@ -497,11 +497,10 @@ pub fn LayoutTextTextDidChange(this: &mut LayoutText) {
 pub fn LayoutTextTextDidChangeWithoutInvalidation(this: &mut LayoutText) {
     this.CheckIsNotDestroyed();
     let mut offset_map = TextOffsetMap::default();
-    let original = if this.OriginalText().empty() {
-        this.text_.clone()
-    } else {
-        this.OriginalText()
-    };
+    // LayoutText::TextDidChangeWithoutInvalidation (layout_text.cc:1043-1057).
+    // Password echo is disabled here. Transform the string just installed by
+    // SetTextInternal: a fragment's old offsets are still live at this point.
+    let original = this.text_.clone();
     this.text_ = this.TransformAndSecureText(&original, &mut offset_map);
     this.SetVariableLengthTransformResult(original.length() as usize, &offset_map);
     if let Some(timer) = this
