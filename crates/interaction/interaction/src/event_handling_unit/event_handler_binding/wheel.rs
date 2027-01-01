@@ -9,7 +9,7 @@ use crate::event_dispatcher::EventTargetRef;
 use crate::event_handling_unit::event_handler_frame::PageEventHandlerSubframe;
 use crate::frame::Interaction;
 use crate::input_event::ConvertedWebInputEvent;
-use crate::input_events::{BorrowedInputPacket, InputEvent, OwnedInputPacket};
+use crate::input_events::{BorrowedInputPacket, InputEvent};
 use crate::interaction_contract::{InteractionDocument, InteractionResult};
 use crate::native_interaction::{
     ConvertedPacket, EnterCurrentInputEvent, InteractionError, WidgetInputView,
@@ -59,22 +59,19 @@ pub(crate) fn DispatchWheel(
         .source_input
         .pointer_frame
         .EnterHandlingInputEvent();
-    // Keep the canonical packet's original timing, dispatch type and scale.
-    // Only immediate input needs to be admitted into a packet here.
-    let immediate;
-    let packet = match packet {
-        Some(packet) => packet,
-        None => {
-            immediate = OwnedInputPacket::FromInput(
-                input,
-                widget_source.InputTimestamp(input)?,
-                domain.InputWidgetScale(),
-            )?;
-            immediate.Borrow()
+    // Queued input keeps the canonical widget event. An immediate wheel
+    // already has the right host type and needs no temporary packet.
+    let mut event = match packet {
+        Some(packet) => {
+            let ConvertedWebInputEvent::Wheel(event) = ConvertedPacket(input, packet)? else {
+                return Err(InteractionError::InvalidPacket("expected a wheel packet"));
+            };
+            event
         }
-    };
-    let ConvertedWebInputEvent::Wheel(mut event) = ConvertedPacket(input, packet)? else {
-        return Err(InteractionError::InvalidPacket("expected a wheel packet"));
+        None => wheel.ToWebEventWithWidgetScale(
+            widget_source.InputTimestamp(input)?,
+            domain.InputWidgetScale(),
+        )?,
     };
     event.event_action = WebMouseWheelEvent::GetPlatformSpecificDefaultEventAction(
         &event,

@@ -8,6 +8,10 @@ runs independently of input dispatch. The Page supplies shared services through
 focus, cursor and hit-test values through `Query()`. The scheduler borrows
 `WidgetInput` from the engine. The input package admits packets and owns
 coalescing. Page selects the rendering opportunity and compositor route.
+The queue borrows mouse, pointer, touch, gesture and wheel values to check
+admission. It constructs a packet only when the host has not supplied one.
+Keyboard conversion stays on the immediate dispatch path. The touch router
+borrows the caller's contact through conversion and generation checks.
 
 ## Assembling the interaction engine
 

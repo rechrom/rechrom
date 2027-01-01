@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::base::time::time::TimeTicks;
-use crate::host::input_event::WebGestureEvent;
+use crate::host::input_event::{
+    MouseEvent, WebGestureEvent, WebInputConversionError, WheelEvent,
+};
 use crate::host::input_event::{
     ConvertedWebInputEvent, InputDispatchType, InputEvent, PointerEvent, PointerType, WheelPhase,
 };
@@ -72,6 +74,64 @@ impl<'a> BorrowedInputPacket<'a> {
     }
 }
 
+/// Only these host values can enter the frame queue. A keyboard event is
+/// converted by immediate dispatch, never by a queue admission query.
+#[derive(Clone, Copy)]
+enum QueueInput<'a> {
+    Mouse(&'a MouseEvent),
+    Pointer(&'a PointerEvent),
+    Touch(&'a TouchEvent),
+    Gesture(&'a WebGestureEvent),
+    Wheel(&'a WheelEvent),
+}
+
+impl<'a> QueueInput<'a> {
+    fn FromInput(input: &'a InputEvent) -> Option<Self> {
+        Some(match input {
+            InputEvent::Mouse(event) => Self::Mouse(event),
+            InputEvent::Pointer(event) => Self::Pointer(event),
+            InputEvent::Touch(event) => Self::Touch(event),
+            InputEvent::Gesture(event) => Self::Gesture(event),
+            InputEvent::Wheel(event) => Self::Wheel(event),
+            InputEvent::Key(_) | InputEvent::Composition(_) | InputEvent::TextInput(_)
+            | InputEvent::Focus(_) => return None,
+        })
+    }
+
+    // Keep conversion failures out of the queue without materializing a
+    // WebTouchEvent or copying a gesture just to inspect its event type.
+    fn WebType(self) -> Option<Type> {
+        Some(match self {
+            Self::Mouse(event) => event.WebType().ok()?,
+            Self::Pointer(event) => event.WebTypeAndId().ok()?.0,
+            Self::Touch(event) => {
+                let kind = event.WebType().ok()?;
+                if event.points.iter().any(|point| i32::try_from(point.pointer_id).is_err()) {
+                    return None;
+                }
+                kind
+            }
+            Self::Gesture(event) => event.GetType(),
+            Self::Wheel(event) => {
+                event.WebPhases().ok()?;
+                Type::kMouseWheel
+            }
+        })
+    }
+
+    fn IsQueueInput(self) -> bool {
+        match self {
+            Self::Gesture(event) => !event.IsScrollEvent(),
+            Self::Pointer(_) | Self::Touch(_) => self.WebType().is_some(),
+            Self::Mouse(_) | Self::Wheel(_) => self.IsFrameAligned(),
+        }
+    }
+
+    fn IsFrameAligned(self) -> bool {
+        self.WebType().is_some_and(|kind| IsRafAlignedInputEvent(kind, true, false, false, false))
+    }
+}
+
 pub struct OwnedInputPacket {
     // The external widget has already recognized this touch on its input
     // sequence. Never re-admit it on the document sequence.
@@ -93,6 +153,10 @@ impl OwnedInputPacket {
             ConvertedWebInputEvent::Wheel(event) => Box::new(event),
             ConvertedWebInputEvent::Keyboard(event) => Box::new(event),
         };
+        Self::Single(event)
+    }
+
+    fn Single(event: Box<dyn WebInputEventPayload>) -> Self {
         Self {
             touch_generation: None,
             coalesced: vec![event.Clone()],
@@ -105,12 +169,29 @@ impl OwnedInputPacket {
         input: &InputEvent,
         time: TimeTicks,
         scale: f32,
-    ) -> Result<Self, crate::host::input_event::WebInputConversionError> {
-        let event = ConvertResult(input, time, scale)?;
+    ) -> Result<Self, WebInputConversionError> {
+        match QueueInput::FromInput(input) {
+            Some(source) => Self::FromFrameInput(source, time, scale),
+            None => input.ToWebEventWithWidgetScale(time, scale).map(Self::FromCanonical),
+        }
+    }
+
+    fn FromFrameInput(
+        input: QueueInput<'_>,
+        time: TimeTicks,
+        scale: f32,
+    ) -> Result<Self, WebInputConversionError> {
+        let event: Box<dyn WebInputEventPayload> = match input {
+            QueueInput::Mouse(e) => Box::new(e.ToWebEventWithWidgetScale(time, scale)?),
+            QueueInput::Pointer(e) => Box::new(e.ToWebEventWithWidgetScale(time, scale)?),
+            QueueInput::Touch(e) => Box::new(e.ToWebEventWithWidgetScale(time, scale)?),
+            QueueInput::Gesture(e) => Box::new(e.clone()),
+            QueueInput::Wheel(e) => Box::new(e.ToWebEventWithWidgetScale(time, scale)?),
+        };
         let mut coalesced = Vec::new();
         let mut predicted = Vec::new();
         match input {
-            InputEvent::Pointer(pointer) => {
+            QueueInput::Pointer(pointer) => {
                 for sample in &pointer.coalesced {
                     coalesced.push(Box::new(sample.ToWebEventWithWidgetScale(time, scale)?)
                         as Box<dyn WebInputEventPayload>);
@@ -120,7 +201,7 @@ impl OwnedInputPacket {
                         as Box<dyn WebInputEventPayload>);
                 }
             }
-            InputEvent::Touch(touch) => {
+            QueueInput::Touch(touch) => {
                 // Native coalesced samples precede the current touch. Keep
                 // each timestamp in the same TimeTicks domain as the batch.
                 let mut previous = None;
@@ -148,7 +229,7 @@ impl OwnedInputPacket {
                         as Box<dyn WebInputEventPayload>);
                 }
             }
-            _ => {}
+            _ => return Ok(Self::Single(event)),
         }
         if coalesced.is_empty() {
             coalesced.push(event.Clone());
@@ -501,26 +582,17 @@ impl FrameAlignedInputQueue {
     }
 
     pub fn IsQueueInput(input: &InputEvent) -> bool {
-        if matches!(input, InputEvent::Gesture(event) if event.IsScrollEvent()) {
-            // Chromium routes gesture scrolling on impl. Only a source
-            // cursor-control override may admit it to the main-thread queue.
-            return false;
-        }
-        Self::IsFrameAligned(input)
-            || matches!(
-                input,
-                InputEvent::Touch(_) | InputEvent::Pointer(_) | InputEvent::Gesture(_)
-            ) && ConvertedEventType(input).is_some()
+        QueueInput::FromInput(input).is_some_and(QueueInput::IsQueueInput)
     }
 
     pub fn IsFrameAligned(input: &InputEvent) -> bool {
-        ConvertedEventType(input)
-            .is_some_and(|event_type| IsRafAlignedInputEvent(event_type, true, false, false, false))
+        QueueInput::FromInput(input).is_some_and(QueueInput::IsFrameAligned)
     }
 
     pub fn ShouldAlign(&self, input: &InputEvent) -> bool {
-        ConvertedEventType(input)
-            .is_some_and(|event_type| self.queue.ShouldAlignEventType(event_type))
+        QueueInput::FromInput(input)
+            .and_then(QueueInput::WebType)
+            .is_some_and(|kind| self.queue.ShouldAlignEventType(kind))
     }
 
     pub fn IsEmpty(&self) -> bool {
@@ -631,19 +703,18 @@ impl FrameAlignedInputQueue {
     }
 
     pub fn Push(&self, input: InputEvent, queued_at: Instant, samples: usize) {
-        assert!(
-            Self::IsQueueInput(&input),
-            "host-only inputs use their explicit ingress"
-        );
+        let source = QueueInput::FromInput(&input)
+            .filter(|source| source.IsQueueInput())
+            .expect("host-only inputs use their explicit ingress");
         let widget_scale = f32::from_bits(self.ports.widget_scale.load(Ordering::Relaxed));
-        let observed = match &input {
-            InputEvent::Mouse(mouse) => mouse.timestamp.unwrap_or(queued_at),
-            InputEvent::Touch(touch) => touch.timestamp.unwrap_or(queued_at),
+        let observed = match source {
+            QueueInput::Mouse(mouse) => mouse.timestamp.unwrap_or(queued_at),
+            QueueInput::Touch(touch) => touch.timestamp.unwrap_or(queued_at),
             _ => queued_at,
         };
-        let packet =
-            OwnedInputPacket::FromInput(&input, self.ports.TimeForInstant(observed), widget_scale)
-                .expect("representable host event");
+        let packet = OwnedInputPacket::FromFrameInput(
+            source, self.ports.TimeForInstant(observed), widget_scale,
+        ).expect("representable host event");
         self.PushPacket(input, packet, queued_at, samples);
     }
     pub fn PushPacket(
@@ -679,7 +750,10 @@ impl FrameAlignedInputQueue {
         let document_generation = match packet.touch_generation {
             Some(generation) if generation != self.InputDocumentGeneration() => return,
             Some(generation) => generation,
-            None => self.ports.AdmitTouch(&mut input, &mut packet, widget_scale),
+            None => match &mut input {
+                InputEvent::Touch(touch) => self.ports.AdmitTouch(touch, &mut packet, widget_scale),
+                _ => self.InputDocumentGeneration(),
+            },
         };
         let queued = QueuedFrameInput {
             input,
@@ -794,32 +868,6 @@ impl FrameAlignedInputQueue {
 // No clock conversion is needed by filtering: source timestamps are opaque
 // ordering values, and the original host Instant remains on every queued input.
 // A queue adapter must not guess Chromium's TimeTicks epoch from Instant.
-fn ConvertedEventType(input: &InputEvent) -> Option<Type> {
-    Some(match input.ToWebEvent(TimeTicks::new()).ok()? {
-        ConvertedWebInputEvent::Mouse(event) => event.GetType(),
-        ConvertedWebInputEvent::Pointer(event) => event.GetType(),
-        ConvertedWebInputEvent::Touch(event) => event.GetType(),
-        ConvertedWebInputEvent::Gesture(event) => event.GetType(),
-        ConvertedWebInputEvent::Wheel(event) => event.GetType(),
-        ConvertedWebInputEvent::Keyboard(event) => event.GetType(),
-    })
-}
-
-fn ConvertResult(
-    input: &InputEvent,
-    time: TimeTicks,
-    widget_scale: f32,
-) -> Result<Box<dyn WebInputEventPayload>, crate::host::input_event::WebInputConversionError> {
-    Ok(match input.ToWebEventWithWidgetScale(time, widget_scale)? {
-        ConvertedWebInputEvent::Mouse(event) => Box::new(event),
-        ConvertedWebInputEvent::Pointer(event) => Box::new(event),
-        ConvertedWebInputEvent::Touch(event) => Box::new(event),
-        ConvertedWebInputEvent::Gesture(event) => Box::new(event),
-        ConvertedWebInputEvent::Wheel(event) => Box::new(event),
-        ConvertedWebInputEvent::Keyboard(event) => Box::new(event),
-    })
-}
-
 struct HostPayload {
     document_generation: u64,
     raw: Box<dyn WebInputEventPayload>,
@@ -1107,16 +1155,11 @@ impl TouchInputRouter {
         let time = self
             .ports
             .TimeForInstant(touch.timestamp.unwrap_or(queued_at));
-        let mut input = InputEvent::Touch(std::mem::take(touch));
-        let mut packet = OwnedInputPacket::FromInput(&input, time, scale).ok()?;
+        let mut packet = OwnedInputPacket::FromFrameInput(QueueInput::Touch(touch), time, scale).ok()?;
         packet.touch_generation = Some(generation);
-        if generation != self.ports.AdmitTouch(&mut input, &mut packet, scale) {
+        if generation != self.ports.AdmitTouch(touch, &mut packet, scale) {
             return None;
         }
-        let InputEvent::Touch(value) = input else {
-            unreachable!()
-        };
-        *touch = value;
         if touch.r#type == TouchEventType::kCancel
             || (touch.r#type == TouchEventType::kEnd && touch.points.len() == 1)
         {
@@ -1165,10 +1208,7 @@ impl HostPorts {
             ack.latency,
         )
     }
-    fn AdmitTouch(&self, input: &mut InputEvent, packet: &mut OwnedInputPacket, scale: f32) -> u64 {
-        let InputEvent::Touch(touch) = input else {
-            return self.document_generation.load(Ordering::Acquire);
-        };
+    fn AdmitTouch(&self, touch: &mut TouchEvent, packet: &mut OwnedInputPacket, scale: f32) -> u64 {
         let raw = packet
             .event
             .AsAnyMut()
@@ -1441,8 +1481,34 @@ impl HostPorts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::input_event::{MouseEvent, WheelEvent};
     use std::time::Duration;
+
+    #[test]
+    fn queue_admission_preserves_conversion_limits_and_immediate_keys() {
+        use crate::host::input_event::{KeyEvent, PointerEventType, TouchPoint, WheelMetadata};
+        let queue = FrameAlignedInputQueue::default();
+        let key = InputEvent::Key(KeyEvent { key: "Enter".into(), ..Default::default() });
+        assert!(!FrameAlignedInputQueue::IsQueueInput(&key));
+        let packet = OwnedInputPacket::FromInput(&key, TimeTicks::new(), 1.).unwrap();
+        assert!(WebInputEvent::IsKeyboardEventType(packet.Borrow().Event().Event().GetType()));
+        for input in [
+            InputEvent::Pointer(PointerEvent { pointer_id: u32::MAX, ..Default::default() }),
+            InputEvent::Pointer(PointerEvent { r#type: PointerEventType::kEnter, ..Default::default() }),
+            InputEvent::Touch(TouchEvent {
+                r#type: TouchEventType::kMove,
+                points: vec![TouchPoint { pointer_id: u32::MAX, ..Default::default() }],
+                ..Default::default()
+            }),
+            InputEvent::Wheel(WheelEvent {
+                native: Some(WheelMetadata { timestamp_seconds: 0., phase: 0, momentum_phase: u64::MAX }),
+                ..Default::default()
+            }),
+        ] {
+            assert!(input.ToWebEvent(TimeTicks::new()).is_err());
+            assert!(!queue.WidgetInput().PrepareInput(&input, 1., false, None));
+            assert!(!queue.ShouldAlign(&input));
+        }
+    }
 
     #[test]
     fn widget_input_admits_only_browser_routed_scroll_and_defers_reentrant_input() {
@@ -1504,6 +1570,12 @@ mod tests {
             }],
             ..Default::default()
         };
+        // A stale router cannot consume the caller's native contact.
+        let mut stale = touch(9, TouchEventType::kStart, 0, 0.);
+        assert!(router.Admit(&mut stale, now, 2., 0).is_none());
+        assert_eq!(stale.unique_touch_event_id, 9);
+        assert_eq!(stale.points.len(), 1);
+
         let mut down = touch(1, TouchEventType::kStart, 0, 0.);
         let mut first = touch(2, TouchEventType::kMove, 10, 40.);
         let (_, start_ack) = router.Admit(&mut down, now, 2., 1).unwrap();
