@@ -387,7 +387,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
   }
   function reply(id, kind, data) {
     if (!requests.has(id)) return;
-    if (kind === 0 || kind === 2) requests.delete(id);
+    if (kind === 0 || kind === 2 || kind === 3) requests.delete(id);
     ui.postMessage({ type: 'resource', id, kind, data }, [data.buffer]);
   }
   async function load({ id, method, url, headers, body }) {
@@ -407,6 +407,9 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
       const head = encodeHeaders(res.headers, res.statusText);
       // Do not read the body until the loader asks for bytes.
       request.reader = res.body?.getReader({ mode: 'byob' });
+      // A closed byte stream has drained its queue. Only a successful close
+      // signals EOF. The next read still reports a rejected stream's error.
+      request.reader?.closed.then(() => { request.closed = true; }, () => {});
       reply(id, res.status, head);
     } catch (error) {
       request.controller.abort();
@@ -417,9 +420,11 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
     const request = requests.get(id);
     if (!request) return;
     try {
-      const result = await request.reader?.read(new Uint8Array(max));
+      const result = request.closed ? null : await request.reader?.read(new Uint8Array(max));
       if (!result || result.done) reply(id, 2, new Uint8Array());
-      else reply(id, 1, result.value);
+      // A final nonempty view can arrive together with the close signal.
+      // Forward both so the consumer need not allocate a fresh view for EOF.
+      else reply(id, request.closed ? 3 : 1, result.value);
     } catch (error) {
       request.controller.abort();
       reply(id, 0, encoder.encode(String(error)));

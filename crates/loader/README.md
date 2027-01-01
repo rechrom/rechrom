@@ -394,6 +394,13 @@ chain through [RequestPolicy](network/http_exchange/src/lib.rs). Each
 backend keeps its own operation and cancellation state. The data path
 calls `data_url`, which the XHR adapter also uses.
 
+For a supplied HTTP transport, [the host operation](network/http_client/src/host.rs)
+drains at most 1 MiB of available body data per buffered poll, following
+`ResponseBodyLoader::OnStateChange`. It wakes the caller when that budget
+is exhausted. A pending read still wakes through the transport. A streaming
+client requests its own chunk size up to 64 KiB. Both paths enforce the
+same cumulative response limit.
+
 `DefaultURLLoader::new` selects [FileURLLoader](network/file_url/src/lib.rs)
 with the configured response limit. An embedder can pass its own service
 to `DefaultURLLoader::with_files(options, Box::new(files))`. The dispatcher keeps

@@ -1158,6 +1158,13 @@ outer browser's credentials.
 - `close()` is optional and called on browser disposal. The embedder owns
   cleanup if startup fails before browser construction.
 
+For a buffered resource, the Web adapter offers at most 512 KiB per BYOB
+read. A stream can return a short view immediately. Only one read is
+outstanding per response. When the reader confirms that the queue is
+drained, the adapter can report completion with the final bytes. A short
+read by itself never signals completion. The [response body test](tests/response_body.py)
+loads a script across a short read and multiple full views.
+
 The Rust entry point uses `NetworkTransport::http` with the injected adapter.
 The [Node relay example](../../examples/browser-in-browser/README.md#node-relay)
 implements the JS interface without adding a server dependency to this package.

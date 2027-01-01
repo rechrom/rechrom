@@ -25,12 +25,17 @@ impl HTTPTransport for Wire {
                 .header("Content-DPR", "-2"),
         };
         let delayed = request.uri().path() == "/delayed";
+        let body = if request.uri().path() == "/large" {
+            vec![b'x'; 1024 * 1024 + 5]
+        } else {
+            b"abcd".to_vec()
+        };
         self.requests.lock().unwrap().push(request);
         Ok(Box::new(Reply {
             head: Some(head.body(()).unwrap()),
             delayed,
             reads: self.reads.clone(),
-            body: b"abcd".to_vec(),
+            body,
         }))
     }
 }
@@ -54,9 +59,10 @@ impl HTTPTransfer for Reply {
             cx.waker().wake_by_ref();
             return Poll::Pending;
         }
-        Poll::Ready(Ok(
-            (!self.body.is_empty()).then(|| self.body.drain(..max.min(self.body.len())).collect())
-        ))
+        // Return a short read so a buffered task has to account for more
+        // than one available chunk before it yields.
+        let count = max.min(700 * 1024).min(self.body.len());
+        Poll::Ready(Ok((count != 0).then(|| self.body.drain(..count).collect())))
     }
 }
 
@@ -148,6 +154,57 @@ fn a_pending_read_can_complete_into_smaller_buffers() {
         stream.Poll(1).unwrap(),
         Some(HTTPStreamEvent::Finished(..))
     ));
+}
+
+#[test]
+fn buffered_response_yields_after_one_mib_and_wakes_without_a_pending_read() {
+    let (wire, mut client) = client(1, 1024 * 1024 + 5);
+    let mut op = client.Start(&get("large")).unwrap();
+    let wakes = Arc::new(AtomicUsize::new(0));
+    let count = wakes.clone();
+    op.SetWakeCallback(Arc::new(move || {
+        count.fetch_add(1, Ordering::Relaxed);
+    }));
+    let before = wakes.load(Ordering::Relaxed);
+    assert!(op.Poll().unwrap().is_none());
+    assert_eq!(wire.reads.load(Ordering::Relaxed), 2);
+    assert_eq!(wakes.load(Ordering::Relaxed), before + 1);
+    let response = op.Poll().unwrap().unwrap();
+    assert_eq!(response.body, vec![b'x'; 1024 * 1024 + 5]);
+    assert_eq!(wire.reads.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn buffered_response_limit_is_preserved_across_loading_tasks() {
+    let (_, mut client) = client(1, 1024 * 1024);
+    let mut op = client.Start(&get("large")).unwrap();
+    assert!(op.Poll().unwrap().is_none());
+    assert_eq!(op.Poll().unwrap_err().kind(), io::ErrorKind::InvalidData);
+    assert_eq!(
+        client.Start(&get("ok")).unwrap().HasResponseStarted(),
+        Some(true)
+    );
+}
+
+#[test]
+fn streaming_response_keeps_single_chunk_demand_and_cancel() {
+    let (wire, mut client) = client(1, 2 * 1024 * 1024);
+    let mut stream = client.StartStream(&get("large")).unwrap();
+    assert!(matches!(
+        stream.Poll(usize::MAX).unwrap(),
+        Some(HTTPStreamEvent::Response { .. })
+    ));
+    assert_eq!(wire.reads.load(Ordering::Relaxed), 0);
+    for (requested, expected) in [(usize::MAX, 64 * 1024), (7, 7)] {
+        assert!(matches!(
+            stream.Poll(requested).unwrap(),
+            Some(HTTPStreamEvent::Data(data, _)) if data.len() == expected
+        ));
+    }
+    drop(stream);
+    assert_eq!(wire.reads.load(Ordering::Relaxed), 2);
+    let next = client.Start(&get("ok")).unwrap();
+    assert_eq!(next.HasResponseStarted(), Some(true));
 }
 
 #[test]
