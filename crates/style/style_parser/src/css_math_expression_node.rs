@@ -8,6 +8,20 @@ use crate::{
 };
 use style_values::CSSValueID;
 pub use layout_style::css::css_math_expression_node::*;
+
+// cpp: CSSMathExpressionNodeParser::IsSupportedMathFunction,
+// css_math_expression_node.cc:4402-4443. The default runtime enables
+// progress(), but not random(), media-progress() or container-progress().
+// Reject disabled functions as invalid CSS even inside a nested expression.
+pub(crate) fn IsSupportedMathFunction(id: Option<CSSValueID>) -> bool {
+    use CSSValueID::*;
+    IsBasicMathFunction(id)
+        || matches!(
+            id,
+            Some(kAnchor | kAnchorSize | kCalcSize | kSiblingCount | kSiblingIndex | kProgress)
+        )
+}
+
 // cpp: css_math_expression_node.cc:4708-4781,4839-4902,5069-5270.
 pub fn ConsumeMathFunction<T: TokenStreamTokenizer>(
     stream: &mut CSSParserTokenStream<'_, T>,
@@ -36,7 +50,11 @@ fn Function<T: TokenStreamTokenizer>(
     }
     let id = stream.Peek().FunctionId();
     if !IsBasicMathFunction(id) {
-        return Err(MathError::UnsupportedFunction);
+        return Err(if IsSupportedMathFunction(id) {
+            MathError::UnsupportedFunction
+        } else {
+            MathError::Invalid
+        });
     }
     let mut operands = Vec::new();
     let mut guard = BlockGuard::new(stream);

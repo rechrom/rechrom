@@ -1912,45 +1912,8 @@ fn IsAnimationListConsumer(id: CSSPropertyID) -> bool {
             | CSSPropertyID::kTransitionTimingFunction
     )
 }
-// cpp: css_math_expression_node.cc:4402-4443. Runtime-gated math names are
-// explicit unsupported collaborators along with the unported math parser.
 fn IsMathFunction<T: TokenStreamTokenizer>(stream: &mut Stream<T>) -> bool {
-    matches!(
-        stream.Peek().FunctionId(),
-        Some(
-            CSSValueID::kMin
-                | CSSValueID::kMax
-                | CSSValueID::kClamp
-                | CSSValueID::kCalc
-                | CSSValueID::kWebkitCalc
-                | CSSValueID::kSin
-                | CSSValueID::kCos
-                | CSSValueID::kTan
-                | CSSValueID::kAsin
-                | CSSValueID::kAcos
-                | CSSValueID::kAtan
-                | CSSValueID::kAtan2
-                | CSSValueID::kAnchor
-                | CSSValueID::kAnchorSize
-                | CSSValueID::kCalcSize
-                | CSSValueID::kRound
-                | CSSValueID::kMod
-                | CSSValueID::kRem
-                | CSSValueID::kPow
-                | CSSValueID::kSqrt
-                | CSSValueID::kHypot
-                | CSSValueID::kLog
-                | CSSValueID::kExp
-                | CSSValueID::kSiblingCount
-                | CSSValueID::kSiblingIndex
-                | CSSValueID::kAbs
-                | CSSValueID::kSign
-                | CSSValueID::kProgress
-                | CSSValueID::kMediaProgress
-                | CSSValueID::kContainerProgress
-                | CSSValueID::kRandom
-        )
-    )
+    crate::css_math_expression_node::IsSupportedMathFunction(stream.Peek().FunctionId())
 }
 // css_parsing_utils.cc:1459-1496,2529-2543,3232,3380,5180-5241.
 // Fill positions, gradient centers and sizes all consume <length-percentage>.
