@@ -4,7 +4,7 @@
 
 mod controller;
 mod headless;
-pub mod layout;
+pub use browser_ui::layout;
 mod mount;
 mod native;
 mod navigation;
@@ -18,7 +18,7 @@ pub use controller::tools_page::open as open_devtools;
 use devtools_backend as inspection;
 use std::{io, sync::Arc};
 
-pub use controller::browser_ui::browser_host::BrowserMessage;
+pub use browser_ui::BrowserMessage;
 pub use headless::{Headless, Offscreen};
 pub use mount::{MountedPage, PageId, PageOptions};
 pub use native::{Native, UserEvent, WindowAction};

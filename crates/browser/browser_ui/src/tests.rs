@@ -1,15 +1,64 @@
-use super::{frame, BrowserView, FrameLayout, MenuKind};
+use super::{frame, BrowserUI, FrameLayout, MenuKind};
 use crate::layout::{BrowserLayout, NavigationButton::*, NavigationLayout};
-use crate::controller::{viewport::Viewport, page::Patch, tabs::Tabs};
+use crate::{Patch, Tab, Tabs, omnibox::OmniboxState};
+use window_compositor::Viewport;
+use web_contents::{PageStatus, SessionStorageNamespace, WebContents};
+
+pub(crate) struct Model {
+    pub contents: WebContents<()>,
+    pub omnibox: OmniboxState,
+    pub selected: u64,
+    count: usize,
+}
+
+impl Model {
+    pub fn new() -> Self {
+        let status = PageStatus {
+            location: "about:home".into(),
+            title: "New tab".into(),
+            ..Default::default()
+        };
+        Self {
+            contents: WebContents::new(None, status, Default::default(), SessionStorageNamespace::new()),
+            omnibox: Default::default(),
+            selected: 1,
+            count: 1,
+        }
+    }
+
+    pub fn add_background(&mut self) {
+        self.count += 1;
+    }
+
+    fn tab(&self, id: u64) -> Tab<'_> {
+        Tab {
+            document: (id, self.contents.document_generation()),
+            primary: None,
+            status: &self.contents.status,
+            favicon: None,
+            omnibox: &self.omnibox,
+            can_go_back: self.contents.history_index_for_offset(-1).is_some(),
+            can_go_forward: self.contents.history_index_for_offset(1).is_some(),
+        }
+    }
+}
+
+impl Tabs for Model {
+    fn active(&self) -> Tab<'_> { self.tab(self.selected) }
+    fn count(&self) -> usize { self.count }
+    fn ordered(&self) -> Vec<Tab<'_>> {
+        (1..=self.count as u64).map(|id| self.tab(id)).collect()
+    }
+}
 
 #[test]
 fn initial_document_owns_the_first_tab_subtree() {
-    let html = BrowserView::new(BrowserLayout::DESKTOP, &Tabs::<()>::new()).document();
+    let html = BrowserUI::new(BrowserLayout::DESKTOP, &Model::new()).document();
     assert!(!html.contains(r#"id="tabsearch""#));
     assert!(html.contains(r#"<div id="tabs"><div id="tab-1""#));
     assert!(html.contains(r#"id="tab-1" class="tab active""#));
     assert!(html.contains(r#"class="title"><span id="title-1">New tab"#));
-    // BrowserView's root Viz frame owns both opaque backdrops and the
+    // BrowserUI's root Viz frame owns both opaque backdrops and the
     // device-covered separator. ToolbarView must leave those pixels
     // transparent rather than duplicate them in its child Surface.
     assert!(html.contains("html,body{margin:0;width:100%;height:100%;font:13px sans-serif;color:#1f1f1f;background:transparent"));
@@ -25,9 +74,9 @@ fn mobile_controls_float_over_content_and_open_the_tab_card_panel() {
     layout.validate().unwrap();
     assert_eq!(layout.top_height(), 0);
     assert_eq!(layout.controls_height(), 64);
-    let mut tabs = Tabs::new();
+    let mut tabs = Model::new();
     tabs.add_background();
-    let view = BrowserView::new(layout, &tabs);
+    let view = BrowserUI::new(layout, &tabs);
     let html = view.document();
     assert!(html.contains(r#"id="load-progress""#));
     assert!(html.contains(r#"<div id="panel">"#));
@@ -51,7 +100,7 @@ fn mobile_top_reserves_the_measurement_strip_above_content() {
     let layout = BrowserLayout::MOBILE_TOP;
     layout.validate().unwrap();
     assert_eq!(layout.top_height(), 52);
-    let view = BrowserView::new(layout, &Tabs::<()>::new());
+    let view = BrowserUI::new(layout, &Model::new());
     let viewport = Viewport::for_content(390, 700, 2.0, layout.top_height());
     let frame = FrameLayout::new(viewport, Some(&view));
     assert_eq!(frame.content.y, 104);
@@ -67,7 +116,7 @@ fn browser_root_backdrops_follow_toolbar_dpr_and_front_to_back_order() {
         (1.5, 129, 60, 1, Some([237, 238, 240, 255])),
         (2.0, 172, 80, 2, None),
     ] {
-        let view = BrowserView::new(BrowserLayout::DESKTOP, &Tabs::<()>::new());
+        let view = BrowserUI::new(BrowserLayout::DESKTOP, &Model::new());
         let viewport = Viewport::for_content(320, 400, scale, BrowserLayout::DESKTOP.top_height());
         let layout = FrameLayout::new(viewport, Some(&view));
         assert_eq!(layout.content.y, toolbar_height);
@@ -121,8 +170,8 @@ fn layout_controls_order_state_and_frame_without_a_product_switch() {
         ..BrowserLayout::DESKTOP
     };
     layout.validate().unwrap();
-    let mut tabs = Tabs::<()>::new();
-    let mut view = BrowserView::new(layout, &tabs);
+    let mut tabs = Model::new();
+    let mut view = BrowserUI::new(layout, &tabs);
     let html = view.document();
     let mut last = 0;
     for id in ["tabsearch", "newtab", "address", "forward", "back"] {
@@ -151,15 +200,15 @@ fn layout_controls_order_state_and_frame_without_a_product_switch() {
 
 #[test]
 fn title_change_keeps_the_loading_icon_and_address_field_mounted() {
-    let mut model = Tabs::<()>::new();
-    let mut view = BrowserView::new(BrowserLayout::DESKTOP, &model);
-    model.active.fixture().status.loading = true;
+    let mut model = Model::new();
+    let mut view = BrowserUI::new(BrowserLayout::DESKTOP, &model);
+    model.contents.status.loading = true;
     let changes = view.update(&model);
     assert!(changes.iter().any(
         |p| matches!(p, Patch::Attribute {id, name, value: Some(value)}
             if id == "favicon-1" && name == "class" && value == "favicon loading")
     ));
-    model.active.fixture().status.title = "Loading <title>".into();
+    model.contents.status.title = "Loading <title>".into();
     let changes = view.update(&model);
     assert!(
         matches!(&changes[..], [Patch::Text {id, value}] if id == "title-1" && value == "Loading <title>")

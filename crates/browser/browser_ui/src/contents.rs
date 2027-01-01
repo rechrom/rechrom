@@ -1,10 +1,7 @@
 //! Private WebIDL surface of the browser Page. Only the active content
 //! element has a command target. The host supplies this capability to the controls script.
-use crate::controller::{
-    viewport::Viewport,
-    page::{Event, EventSink},
-};
-use window_compositor::{Document, SurfaceId};
+use crate::controls::EventSink;
+use window_compositor::{Document, SurfaceId, Viewport};
 use browser::page::{Page, PageHostInput};
 use interaction::input_events::Offset;
 use std::{cell::Cell, io};
@@ -13,7 +10,7 @@ use webapi_bindings::idl::{DOMString, IDLResult};
 use super::{controls::Action, idl};
 
 #[derive(Clone)]
-pub(crate) enum Command {
+pub enum Command {
     Navigate(String),
     Back,
     Forward,
@@ -22,23 +19,23 @@ pub(crate) enum Command {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Target {
-    pub page_id: crate::PageId,
+pub struct Target {
+    pub page_id: u64,
     pub document: Document,
     pub loading: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Geometry {
+pub struct Geometry {
     pub viewport: Viewport,
     pub origin: Offset,
 }
 
 /// A mount point resolved by the trusted root document after layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct MountLayout {
+pub struct MountLayout {
     pub element: &'static str,
-    pub page: crate::PageId,
+    pub page: u64,
     pub geometry: Geometry,
     pub accepts_input: bool,
 }
@@ -55,17 +52,17 @@ impl WebContentsElement {
     /// Read the same untransformed box as the remote layer, even before the
     /// first child Surface exists. Only the main slot sizes a tab.
     pub fn geometry(page: &Page, scale: f64) -> Option<Geometry> {
-        let element = crate::controller::page_dom::find_web_contents(page, "content")?;
+        let element = crate::patch::find_web_contents(page, "content")?;
         Some(Self::box_geometry(page, scale, element)?.0)
     }
 
-    pub fn page_id(page: &Page, element: dom::Element) -> Option<crate::PageId> {
-        page.Query().Element(element, |node| crate::PageId::parse(node.Attribute("page")?))?
+    pub fn page_id(page: &Page, element: dom::Element) -> Option<u64> {
+        page.Query().Element(element, |node| node.Attribute("page")?.parse::<u64>().ok().filter(|id| *id != 0))?
     }
 
     pub fn mounts(page: &Page, scale: f64) -> Vec<MountLayout> {
-        crate::controller::views::MOUNT_POINTS.iter().filter_map(|&name| {
-            let element = crate::controller::page_dom::find_web_contents(page, name)?;
+        crate::MOUNT_POINTS.iter().filter_map(|&name| {
+            let element = crate::patch::find_web_contents(page, name)?;
             let id = Self::page_id(page, element)?;
             let (geometry, accepts_input) = Self::box_geometry(page, scale, element)?;
             Some(MountLayout { element: name, page: id, geometry, accepts_input })
@@ -113,7 +110,7 @@ impl WebContentsElement {
 
     fn send(&self, command: Command) -> IDLResult<()> {
         let action = Action::WebContents(self.target.get().document, command);
-        (self.events)(Event::BrowserUI(action));
+        (self.events)(action);
         Ok(())
     }
 }

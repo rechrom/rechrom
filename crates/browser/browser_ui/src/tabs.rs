@@ -1,7 +1,7 @@
 //! TabStripModelObserver keeps TabViews alive across title, selection and
 //! loading changes. The browser owns the icon resources and tab identities.
-use super::page::Changes;
-use crate::controller::{tab::Tab, tabs::Tabs};
+use super::template::Changes;
+use crate::{Tab, Tabs};
 
 pub(super) struct TabStrip {
     pub tabs: Vec<TabView>,
@@ -27,11 +27,11 @@ pub(super) enum TabIcon {
 }
 
 impl TabIcon {
-    fn for_tab<P>(tab: &Tab<P>) -> Self {
-        if tab.status().loading {
+    fn for_tab(tab: &Tab<'_>) -> Self {
+        if tab.status.loading {
             Self::Loading
         } else {
-            tab.favicon.clone().map_or(Self::Default, Self::Site)
+            tab.favicon.cloned().map_or(Self::Default, Self::Site)
         }
     }
 
@@ -45,11 +45,11 @@ impl TabIcon {
 }
 
 impl TabView {
-    fn new<P>(tab: &Tab<P>, slot: usize, active: bool, before_active: bool) -> Self {
+    fn new(tab: &Tab<'_>, slot: usize, active: bool, before_active: bool) -> Self {
         Self {
-            id: tab.id,
-            title: tab.status().title.clone(),
-            location: tab.status().location.clone(),
+            id: tab.id(),
+            title: tab.status.title.clone(),
+            location: tab.status.location.clone(),
             active,
             before_active,
             icon: TabIcon::for_tab(tab),
@@ -59,29 +59,29 @@ impl TabView {
 }
 
 impl TabStrip {
-    pub fn new<P>(model: &Tabs<P>) -> Self {
+    pub fn new(model: &impl Tabs) -> Self {
         let tabs = model.ordered();
-        let active = model.active.id;
+        let active = model.active().id();
         Self {
             spare: Vec::new(),
             tabs: tabs
                 .iter()
                 .enumerate()
                 .map(|(index, tab)| {
-                    let before = tabs.get(index + 1).is_some_and(|next| next.id == active);
-                    TabView::new(*tab, index, tab.id == active, before)
+                    let before = tabs.get(index + 1).is_some_and(|next| next.id() == active);
+                    TabView::new(tab, index, tab.id() == active, before)
                 })
                 .collect(),
         }
     }
 
-    pub fn update<P>(&mut self, model: &Tabs<P>, changes: &mut Changes) {
+    pub fn update(&mut self, model: &impl Tabs, changes: &mut Changes) {
         let tabs = model.ordered();
         // Tabs::ordered preserves the relative order of surviving IDs and
         // appends new IDs. Keep each surviving TabView and its DOM subtree.
         let mut next = 0;
         self.tabs.retain(|old| {
-            if tabs.get(next).is_some_and(|tab| tab.id == old.id) {
+            if tabs.get(next).is_some_and(|tab| tab.id() == old.id) {
                 next += 1;
                 true
             } else {
@@ -90,12 +90,13 @@ impl TabStrip {
                 false
             }
         });
-        for (index, &tab) in tabs.iter().enumerate() {
-            let status = tab.status();
-            let active = tab.id == model.active.id;
+        let selected = model.active().id();
+        for (index, tab) in tabs.iter().enumerate() {
+            let status = tab.status;
+            let active = tab.id() == selected;
             let before_active = tabs
                 .get(index + 1)
-                .is_some_and(|next| next.id == model.active.id);
+                .is_some_and(|next| next.id() == selected);
             let Some(view) = self.tabs.get_mut(index) else {
                 let view = TabView::new(tab, index, active, before_active);
                 changes.append_tab(index, &view, self.spare.pop());

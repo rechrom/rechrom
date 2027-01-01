@@ -1,6 +1,6 @@
 //! Declarative layout for one browser window. All dimensions are in DIPs.
 //! Hosts can use a preset, customize a copy or supply their own layout.
-//! BrowserView owns component state, geometry, input and presentation.
+//! BrowserUI owns component state, geometry, input and presentation.
 use self::NavigationButton::{Back, Forward, Menu, NewTab, Reload, TabCount};
 use std::io;
 

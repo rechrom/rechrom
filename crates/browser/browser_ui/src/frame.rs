@@ -1,17 +1,17 @@
 //! BrowserViewLayout places the controls and the contents in one root.
 //! Round the top inset once and assign every remaining row to WebContents.
-use super::BrowserView;
+use super::BrowserUI;
 use crate::layout::BrowserLayout;
 use window_compositor::{BrowserRootFrame, BrowserRootSolidColorQuad, DeviceRect, Viewport};
 
-pub(crate) struct FrameLayout {
+pub struct FrameLayout {
     pub root: DeviceRect,
     pub content: DeviceRect,
     pub background: BrowserRootFrame,
 }
 
 impl FrameLayout {
-    pub fn new(viewport: Viewport, view: Option<&BrowserView>) -> Self {
+    pub fn new(viewport: Viewport, view: Option<&BrowserUI>) -> Self {
         Self {
             root: DeviceRect::new(0, 0, viewport.width, viewport.height),
             content: DeviceRect::new(0, viewport.content_top() as i32, viewport.width, viewport.page_pixels()),

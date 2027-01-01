@@ -79,7 +79,7 @@ pub(super) fn set_file_input_files(
     let (frame, input) = match (request.backend_node_id, &request.element_id) {
         (Some(node), _) => (request.frame_id, node),
         (None, Some(id)) => {
-            (None, super::page_dom::find_id(page, id).ok_or("Could not find node with given id")?)
+            (None, browser_ui::find_id(page, id).ok_or("Could not find node with given id")?)
         }
         (None, None) => return Err("Either backendNodeId or elementId must be specified".into()),
     };

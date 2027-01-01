@@ -1,7 +1,7 @@
 //! A registered Page survives detachment. The trusted root document alone
 //! assigns its slot, viewport and input origin.
+use browser_ui::{Geometry, MountLayout};
 use super::{
-    browser_ui::web_contents::{Geometry, MountLayout},
     page::{Command, Event, Handle, Host, Patch},
     routing::{InputSurfaceRouting, SurfaceRoute},
     viewport::{PageInsets, ResizeRequest, WindowGeometry},
@@ -195,7 +195,7 @@ impl Mounts {
             };
             let next = layouts
                 .iter()
-                .find(|l| l.element == element && l.page == id)
+                .find(|l| l.element == element && l.page == id.value())
                 .copied();
             if entry.layout == next {
                 continue;
@@ -307,7 +307,7 @@ impl Mounts {
                 entry.surface = surface;
                 patches.push(Patch::MountedSurface {
                     element: layout.element,
-                    page_id,
+                    page_id: page_id.value(),
                     surface,
                 });
             }
