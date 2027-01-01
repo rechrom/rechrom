@@ -6,6 +6,7 @@ mod child;
 mod dictionary;
 mod metrics;
 mod operator;
+mod padded;
 mod radical;
 mod scripts;
 mod stretch;
@@ -33,8 +34,8 @@ use layout_style::style::computed_style::ComputedStyle;
 use metrics::MathMetrics;
 use style_values::EDisplay;
 
-/// Supports rows, spaces, fractions, radicals, scripts, text and operators. Other specialized
-/// content reports UnsupportedLayout when selected.
+/// Supports rows, spaces, padded content, fractions, radicals, scripts,
+/// text and operators through the document's layout registry.
 #[derive(Default)]
 pub struct MathMLLayoutEngine;
 
@@ -91,7 +92,8 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
 }
 
 impl IMathMLLayoutEngine for MathMLLayoutEngine {
-    // Blink core/mathml/mathml_radical_element.cc:19-26 and
+    // Blink core/mathml/mathml_radical_element.cc:19-26,
+    // core/mathml/mathml_padded_element.cc:88-93 and
     // core/layout/mathml/layout_mathml_block_with_anonymous_mrow.cc:15-24.
     // The parent supplies the anonymous block's document and factory.
     fn AddChild(
@@ -100,10 +102,9 @@ impl IMathMLLayoutEngine for MathMLLayoutEngine {
         child: *mut LayoutObject,
         before: *mut LayoutObject,
     ) {
-        if !parent
-            .GetNode()
-            .is_some_and(|node| node.IsMathMLElement() && node.LocalName() == "msqrt")
-        {
+        if !parent.GetNode().is_some_and(|node| {
+            node.IsMathMLElement() && matches!(node.LocalName(), "msqrt" | "mpadded")
+        }) {
             parent.AddChildBase(child, before);
             return;
         }

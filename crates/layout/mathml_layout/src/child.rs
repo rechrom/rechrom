@@ -97,6 +97,18 @@ impl Child {
         slot: LayoutResultCacheSlot,
         target: Target,
     ) -> Self {
+        Self::LayoutWithBaseline(base, node, slot, target, |fragment| {
+            fragment.FirstBaselineOrSynthesize(base.Style().GetFontBaseline())
+        })
+    }
+
+    pub(super) fn LayoutWithBaseline(
+        base: &Base,
+        node: &BlockNode,
+        slot: LayoutResultCacheSlot,
+        target: Target,
+        baseline: impl FnOnce(&LogicalBoxFragment<'_>) -> LayoutUnit,
+    ) -> Self {
         let parent = base.GetConstraintSpace();
         let mut builder =
             ConstraintSpaceBuilder::new(parent, node.Style().GetWritingDirection(), true);
@@ -114,8 +126,7 @@ impl Child {
         let margins = ComputeMarginsFor(&space, node.Style(), parent);
         let physical = unsafe { &*To::<PhysicalBoxFragment>((*result).GetPhysicalFragment()) };
         let fragment = LogicalBoxFragment::new(parent.GetWritingDirection(), physical);
-        let ascent = margins.block_start
-            + fragment.FirstBaselineOrSynthesize(base.Style().GetFontBaseline());
+        let ascent = margins.block_start + baseline(&fragment);
         Self {
             result,
             margins,

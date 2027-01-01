@@ -5,10 +5,10 @@ use crate::{
     child::{self, AddPositioned, Child, Children, InFlow, Target},
     metrics::MathMetrics,
     operator::{self, Operator},
-    radical, scripts, stretch, under_over,
+    padded, radical, scripts, stretch, under_over,
 };
 use font_engine::shaping::StretchAxis;
-use foundation::{kIndefiniteSize, LayoutUnit, UnsupportedLayout, ValueForLength};
+use foundation::{kIndefiniteSize, LayoutUnit, ValueForLength};
 use layout_base::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
@@ -33,6 +33,7 @@ enum Kind {
     Row,
     Space,
     Fraction,
+    Padded,
     Radical,
     Scripts(scripts::Scripts),
     UnderOver(scripts::Scripts),
@@ -41,7 +42,6 @@ enum Kind {
 }
 
 // math_layout_utils.cc:68-145,226-235. Invalid children use ordinary row layout.
-// Unsupported specialized content must not silently lose its text or glyphs.
 fn Select(node: &BlockNode) -> Kind {
     if node.IsBlockFlow() {
         return Operator::SpecialShaping(node).map_or(Kind::Token, Kind::Operator);
@@ -53,9 +53,7 @@ fn Select(node: &BlockNode) -> Kind {
         "mspace" => Kind::Space,
         "mfrac" if child::HasPair(node) => Kind::Fraction,
         "msqrt" | "mroot" if !node.HasIndex() || child::HasPair(node) => Kind::Radical,
-        "mpadded" => std::panic::panic_any(UnsupportedLayout::new(
-            "mathml padded elements require specialized layout",
-        )),
+        "mpadded" => Kind::Padded,
         tag => {
             let Some(scripts) =
                 MathScriptType::FromTag(tag).and_then(|kind| scripts::Scripts::Parse(node, kind))
@@ -96,6 +94,7 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
     fn compute_min_max_sizes(&mut self, _: &MinMaxSizesFloatInput) -> MinMaxSizesResult {
         let base = &self.base;
         match &self.kind {
+            Kind::Padded => return padded::Measure(base),
             Kind::Radical => return radical::Measure(base),
             Kind::Scripts(scripts) => return scripts::Measure(base, scripts),
             Kind::Fraction | Kind::UnderOver(_) => return child::MeasureStack(base),
@@ -145,6 +144,7 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
             Kind::Operator(op) => return crate::token::Layout(base, Some(*op)),
             Kind::Row => LayoutRow(base),
             Kind::Fraction => LayoutFraction(base),
+            Kind::Padded => padded::Layout(base),
             Kind::Radical => radical::Layout(base),
             Kind::Scripts(scripts) => scripts::Layout(base, scripts),
             Kind::UnderOver(scripts) => under_over::Layout(base, scripts),

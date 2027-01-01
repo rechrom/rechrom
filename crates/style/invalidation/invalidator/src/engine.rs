@@ -413,6 +413,9 @@ impl IStyleInvalidationEngine for StyleInvalidationEngine {
                         }
                     }
                     StyleChange::AttributeValue(index) => {
+                        if Self::UnobservedPaddedMetrics(document, index, dependencies) {
+                            continue;
+                        }
                         dirty.insert(index);
                         if document.Node(index).IsHTMLElement("body")
                             && document

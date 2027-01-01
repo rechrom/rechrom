@@ -13,6 +13,8 @@ pub struct SelectorDependencies {
     pub(super) reverse_positional: bool,
     pub(super) last: bool,
     pub(super) inline_selector: bool,
+    pub(super) height_selector: bool,
+    pub(super) depth_selector: bool,
     pub(super) part: bool,
 }
 
@@ -25,6 +27,8 @@ impl SelectorDependencies {
         self.reverse_positional |= other.reverse_positional;
         self.last |= other.last;
         self.inline_selector |= other.inline_selector;
+        self.height_selector |= other.height_selector;
+        self.depth_selector |= other.depth_selector;
         self.part |= other.part;
     }
 
@@ -99,14 +103,11 @@ impl SelectorDependencies {
             kPseudoPart => self.part = true,
             _ => {}
         }
-        if selector.IsAttributeSelector()
-            && selector
-                .Attribute()
-                .LocalName()
-                .Utf8()
-                .eq_ignore_ascii_case("style")
-        {
-            self.inline_selector = true;
+        if selector.IsAttributeSelector() {
+            let name = selector.Attribute().LocalName().Utf8();
+            self.inline_selector |= name.eq_ignore_ascii_case("style");
+            self.height_selector |= name.eq_ignore_ascii_case("height");
+            self.depth_selector |= name.eq_ignore_ascii_case("depth");
         }
         if selector.GetPseudoType() == PseudoType::kPseudoParent {
             if let Some(parent) = selector.ParentRule() {

@@ -3,8 +3,8 @@
 A host can select either block family independently and have the same
 engine construct its objects, measure their intrinsic widths and lay
 them out. Both default to absent. The layout facade also offers an
-opt-in implementation for rows, spaces, fractions, radicals, scripts,
-text tokens and operators. See the
+opt-in implementation for rows, spaces, padded content, fractions,
+radicals, scripts, text tokens and operators. See the
 [host example](../../../crates/layout/README.md#host-supplied-grid-lanes-and-mathml)
 and the [page test](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/optional.rs).
 
@@ -81,6 +81,7 @@ normal block cache and fragment tree retain the result.
 | Stretchy or display-size operator | Reserve the widest variant or part for vertical stretch. Use the shaped advance for other operators. | Keep one Inline line at the origin. Align the chosen glyphs and publish their metrics and shape for Paint. |
 | Empty or mixed token | Use the selected Block engine and original float input. | Delegate the same node, geometry and constraints to Block. |
 | Space | Empty content and edges. The caller resolves CSS width. | Resolve the block size and baseline from the space style, including depth. |
+| Padded content | Use the anonymous row's intrinsic width plus edges. CSS sizing handles the width hint. | Resolve ascent and descent independently. Apply the horizontal and vertical offsets only to the row. |
 | Row | Sum in-flow contributions, margins and operator spaces. Clamp negative widths to zero. | Apply operator spaces in logical order and align children on the highest baseline. Center the display math root if space permits. |
 | Fraction | Take the larger contribution from two in-flow children. | Center numerator and denominator independently. Use fraction shifts for a visible bar and stack shifts for a zero bar. Publish the fraction flag, baseline and child results. |
 | Radical | Add the radicand, the widest possible root glyph and the degree with its kerning. | Stretch the glyph over the radicand, align the degree and publish the glyph and bar geometry. |
@@ -104,6 +105,32 @@ the fallback from `math_layout_utils.h:48-71`,
 `math_fraction_layout_algorithm.cc:16-116`. The layout pass and the
 fraction painter use the same rule thickness and axis height.
 Root layout and painting share the vertical gap and rule thickness.
+
+### Padded content
+
+Blink's `core/mathml/mathml_padded_element.cc:15-93` uses the same
+anonymous row construction as a square root. The document's installed
+MathML engine handles insertion. The row owns the children, including
+positioned descendants. An empty element needs no row. The
+[padded algorithm](../../../crates/layout/mathml_layout/src/padded.rs)
+follows `core/layout/mathml/math_padded_layout_algorithm.cc:20-127`.
+The outer baseline defaults to the row's first baseline or its block
+size if absent. Height and depth can independently override the row
+metrics. The signed vertical offset moves the content up for positive
+values. The logical start offset is nonnegative.
+
+The [DOM](../../../crates/dom/dom_node/src/persistent_document.rs)
+records changed attribute keys on both writes and removals. It leaves
+the height and depth of `mpadded` out of direct geometry updates.
+Style owns length parsing and the width presentation hint. A change
+to `lspace` or `voffset` triggers style resolution. The element reads
+`height` and `depth` during resolution. Changing either attribute
+alone does not request a local recalc in Blink. The
+[style invalidator](../../../crates/style/invalidation/invalidator/src/relations.rs)
+checks the retained selector dependencies and keeps normal invalidation
+for attribute selectors, `attr()`, pseudo-element styles and batches
+that include other attributes. Child layout continues to use the
+previously resolved metrics until the next style resolution.
 
 ### Side scripts and stacked limits
 
@@ -304,8 +331,53 @@ out of sync after a `displaystyle` change.
   checks compact and normal sizes with an explicit denominator font
   size, and confirms release after a clean update.
 
-Padded elements still report `UnsupportedLayout`. Grid Lanes placement,
-its invalidation, reversed overflow and recursive subgrid operations remain open.
+Grid Lanes placement, its invalidation, reversed overflow and recursive
+subgrid operations remain open.
+
+### Native checks for padded content
+
+A Linux dev host changed the anonymous row's intrinsic contribution
+by 11 px through `LayoutOptions.mathml`. At automatic width the padded
+element and outer formula both grew by 11 px. At a fixed width they
+retained their original sizes. The children kept their widths throughout.
+The host observed one anonymous construction and two insertions. A clean
+update and two offset changes reused the row's measurement and layout.
+Hiding and restoring a child produced a third insertion in the same
+row. Dropping the page released the engine.
+
+The reference was Chromium 156.0.8078.79 at 320 × 200 and device scale 1.
+The host applied successive edits to each page and compared five
+bounding rectangles and the entire `Page::PaintInto` output at each step.
+
+| Content | Matching rectangles | Matching frames |
+|---|---:|---:|
+| Box metrics, offsets, direction and CSS sizing | 115/115 | 23/23 |
+| Empty content, insertion, reordering and positioning | 90/90 | 18/18 |
+| Text, fractions, scripts and nesting | 80/80 | 16/16 |
+| Embellished operators and stretching | 75/75 | 15/15 |
+| Attribute selectors, removals and batched changes | 50/50 | 10/10 |
+| CSS `attr()` and depth selectors | 45/45 | 9/9 |
+
+Two sequences exposed premature geometry changes. First, changing
+both metrics to `auto` and then hiding a child reduced the box to 9 px
+instead of preserving its 19 px height. Deferring style resolution for
+unobserved metric changes corrected four frames. Second, removing
+`height` and then `depth` reduced a 28 px box to 18 px. Keeping these
+changes on the style path preserved 28 px until a `voffset` change
+resolved the new height of 11 px. The browser regressions exercise both
+sequences through the page's DOM mutations.
+
+| Linux dev shared library | Without MathML | With MathML | Difference |
+|---|---:|---:|---:|
+| External registry | 9,912,472 | — | — |
+| Block, Inline and Paint | 14,663,800 | 14,935,448 | +271,648 |
+| Default | 17,589,400 | 17,859,448 | +270,048 |
+
+These stripped clients retained the same 13 Layout methods. Compared
+with `7b6018878`, opting in added a further 5,552 bytes in the small
+client and 5,536 in the default client. The other three sizes were
+unchanged. A request without a registered engine still reported
+`UnsupportedLayout`.
 
 ### Native checks for scripts and limits
 
@@ -346,6 +418,17 @@ For the 25 arrow states the host also replayed the edits in a new
 page per state, running layout after each edit and painting only
 the target state. All 25 matched Chromium with partial raster disabled.
 Successive paints on the same page remain an open difference.
+
+The padded-content run narrowed those 13 differences to 32 pixel
+samples in two columns. At x = 7 on the first page and x = 13 on the
+second, each differing Chromium sample matched its value two steps
+earlier. At those positions the host matched Chromium with partial
+raster disabled. Other pixels in the stacked example still differed
+when compared with that mode. As a control, both browsers painted a
+temporary document background after each edit and painted again after
+removing it. All 25 restored frames matched, with unchanged rectangles.
+This isolates a dependence on the paint sequence and leaves the
+original successive-paint comparison open.
 
 | Linux dev shared library | Without MathML | With MathML | Difference |
 |---|---:|---:|---:|

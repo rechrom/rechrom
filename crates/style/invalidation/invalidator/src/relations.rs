@@ -4,6 +4,37 @@
 use super::*;
 
 impl StyleInvalidationEngine {
+    // Blink core/mathml/mathml_padded_element.cc:15-69. Width is a
+    // presentation hint and lspace/voffset request local style recalc.
+    // Height and depth are read during style resolution, but changing
+    // either alone does not request it. Keep ordinary selector and attr()
+    // invalidation, including changes batched with other attributes.
+    pub(super) fn UnobservedPaddedMetrics(
+        document: &Document,
+        index: usize,
+        dependencies: &SelectorDependencies,
+    ) -> bool {
+        if !document
+            .Node(index)
+            .IsElement("mpadded", dom::persistent_document::DOMNamespace::kMathML)
+        {
+            return false;
+        }
+        let Some(change) = document.StyleState().attribute_changes.get(&index) else {
+            return false;
+        };
+        !change.names.is_empty()
+            && change.names.iter().all(|name| match name.as_str() {
+                "height" => !dependencies.height_selector,
+                "depth" => !dependencies.depth_selector,
+                _ => false,
+            })
+            && document
+                .ResolvedStyleFor(index)
+                .and_then(|node| node.ComputedStyle())
+                .is_some_and(|style| !style.HasAttrFunction() && !style.HasAnyPseudoElementStyles())
+    }
+
     // Source's invalidation traversal is separate from the style resolver.
     // Relations widen candidates; retained matched-rule signatures decide which
     // candidates need a cascade. This includes losing a selector match.

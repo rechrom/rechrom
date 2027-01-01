@@ -12686,6 +12686,15 @@ impl PersistentDocument {
         if sibling_sensitive && self.ShouldRecordStyleChange(node) {
             self.style_state.sibling_sensitive_nodes.insert(node);
         }
+        // Blink core/mathml/mathml_padded_element.cc:15-32,54-69. These
+        // lengths reach layout only through computed style. Preserve the
+        // selector change above without scheduling a direct geometry update.
+        if namespace.is_empty()
+            && matches!(name, "height" | "depth")
+            && self.arena[node].IsElement("mpadded", DOMNamespace::kMathML)
+        {
+            return true;
+        }
         // Custom data and script loading metadata have no HTML presentation
         // effect. Style still observes their ordinary attribute selector keys.
         namespace.is_empty()

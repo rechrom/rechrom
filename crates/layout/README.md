@@ -1187,7 +1187,8 @@ leaves both absent. Layout reports `foundation::UnsupportedLayout` on a
 request for an uninstalled family. Style owns the experimental CSS gate
 for Grid Lanes.
 
-For math rows, spaces, fractions, radicals, scripts, text and operators, select
+For math rows, spaces, padded content, fractions, radicals, scripts, text
+and operators, select
 `mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine))`.
 The [MathML package](mathml_layout/src/lib.rs) uses the same registry
 entry as a host engine. Its [token algorithm](mathml_layout/src/token.rs)
@@ -1204,9 +1205,9 @@ for intrinsic widths and the final glyphs. It preserves the Inline line
 and publishes the selected shape on the fragment for MathMLPainter.
 
 The [radical algorithm](mathml_layout/src/radical.rs) uses the same shaper.
-The document's `IMathMLLayoutEngine::AddChild` groups the contents of
-`msqrt` in an anonymous row in the bundled engine. The default trait
-method keeps direct insertion for hosts that supply their own engine.
+The bundled engine's `IMathMLLayoutEngine::AddChild` groups the contents
+of each `msqrt` or `mpadded` in an anonymous row. The default trait method
+keeps direct insertion for hosts that supply their own engine.
 An `mroot` needs two in-flow children. Otherwise it uses row layout.
 
 The [script algorithm](mathml_layout/src/scripts.rs) pairs subscripts
@@ -1217,7 +1218,12 @@ a core operator with movable limits uses side scripts instead.
 The block asks the document's engine whether a math-style change
 requires layout through `NeedsLayoutOnMathStyleChange`. The default
 answer is false. The bundled engine opts in for under/over elements.
-Padded elements still report `UnsupportedLayout` on demand.
+
+The [padded algorithm](mathml_layout/src/padded.rs) measures the
+anonymous row and uses its baseline and descent when the corresponding
+attributes are absent. A positive `voffset` raises the row. The
+`lspace` and `voffset` offsets leave the outer box metrics unchanged.
+The style resolver supplies the width hint and math lengths.
 
 ```rust
 use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};

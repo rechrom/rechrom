@@ -938,10 +938,14 @@ internal.
   host engine for named and anonymous blocks, Measure and Layout.
   Both options default to `None`. Grid Lanes uses the `GridLanes` class.
   The opt-in `mathml_layout` engine uses `MathMLBlock` for rows, spaces,
-  fractions, radicals, scripts and anonymous blocks. Block insertion calls the
-  owning document's `IMathMLLayoutEngine::AddChild`. The bundled engine
-  places square root children in one anonymous math row. Indexed roots
-  use the two in-flow children directly. On a math-style change the
+  padded content, fractions, radicals, scripts and anonymous blocks.
+  Block insertion calls the owning document's
+  `IMathMLLayoutEngine::AddChild`. The bundled engine
+  groups the children of each `msqrt` or `mpadded` in one anonymous
+  math row. Style resolves the padded element's attributes. Layout
+  measures the row and sets the box metrics independently of the
+  content offsets. Indexed roots use the two in-flow children directly.
+  On a math-style change the
   document's engine answers `NeedsLayoutOnMathStyleChange`. The bundled
   engine remeasures under/over elements so movable limits can change
   between stacked and side placement. Its `MathMLBlockFlow` tokens use the

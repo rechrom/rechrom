@@ -675,3 +675,105 @@ fn math_movable_limits_reselect_on_an_inherited_math_style_change() {
         assert_eq!(rect(&page, "root").width, width);
     });
 }
+
+// The old selector reported UnsupportedLayout even with the engine installed.
+#[test]
+fn math_padded_content_moves_independently_of_its_box_and_baseline() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine)),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><math id="root" display="block" style="width:max-content">
+            <mspace id="lead" width="5px" height="4px" depth="2px"/>
+            <mpadded id="box" height="14px" depth="5px" lspace="3px" voffset="-2px">
+              <mspace id="a" width="12px" height="8px" depth="1px"/>
+              <mspace id="b" width="10px" height="4px" depth="3px"/>
+            </mpadded></math>"#,
+        )
+        .unwrap();
+        let rect = |page: &Page, name| geometry(&page.state, id(&page.state, name))[0].clone();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let padded = rect(&page, "box");
+        assert_eq!((padded.width, padded.height), (22., 19.));
+        assert_eq!(rect(&page, "lead").y, padded.y + 10.);
+        assert_eq!(rect(&page, "a").x, padded.x + 3.);
+        assert_eq!(rect(&page, "b").x, padded.x + 15.);
+        assert_eq!(rect(&page, "a").y, padded.y + 8.);
+        assert_eq!(rect(&page, "b").y, padded.y + 12.);
+        set(&mut page, "box", "voffset", "4px");
+        assert_eq!(rect(&page, "a").y, padded.y + 2.);
+        assert_eq!(rect(&page, "lead").y, padded.y + 10.);
+        set(&mut page, "box", "lspace", "-4px");
+        assert_eq!(rect(&page, "b").x, padded.x + 12.);
+        assert_eq!(rect(&page, "root").width, 27.);
+        set(&mut page, "box", "width", "11px");
+        assert_eq!(rect(&page, "root").width, 16.);
+        assert_eq!(rect(&page, "a").width, 12.);
+        set(&mut page, "box", "width", "50%");
+        set(&mut page, "box", "height", "auto");
+        set(&mut page, "box", "depth", "auto");
+        assert_eq!(rect(&page, "root").width, 27.);
+        // Only a local style recalc reads the new height/depth. Changing
+        // the children alone still uses the old box metrics.
+        set(&mut page, "b", "style", "display:none");
+        assert_eq!(rect(&page, "box").height, 19.);
+        assert_eq!(rect(&page, "root").width, 17.);
+        set(&mut page, "b", "style", "");
+        assert_eq!(rect(&page, "root").width, 27.);
+        assert_eq!(rect(&page, "box").height, 19.);
+        set(&mut page, "box", "voffset", "1px");
+        assert_eq!(rect(&page, "box").height, 11.);
+    });
+}
+
+#[test]
+fn math_padded_metric_selectors_recalculate_without_direct_geometry_updates() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine)),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>#box[height="25px"]{border:2px solid green}</style>
+            <math display="block" style="width:max-content">
+            <mpadded id="box" height="14px" depth="5px">
+              <mspace width="12px" height="8px" depth="3px"/>
+            </mpadded></math>"#,
+        )
+        .unwrap();
+        let height = |page: &Page| geometry(&page.state, id(&page.state, "box"))[0].height;
+        let remove = |page: &mut Page, name: &str| {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kRemoveAttribute,
+                target_node_id: id(&page.state, "box"),
+                name: name.into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        };
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        set(&mut page, "box", "depth", "12px");
+        assert_eq!(height(&page), 19.);
+        set(&mut page, "box", "height", "25px");
+        assert_eq!(height(&page), 41.);
+        set(&mut page, "box", "depth", "10px");
+        set(&mut page, "box", "height", "18px");
+        assert_eq!(height(&page), 28.);
+        remove(&mut page, "height");
+        remove(&mut page, "depth");
+        assert_eq!(height(&page), 28.);
+        set(&mut page, "box", "voffset", "1px");
+        assert_eq!(height(&page), 11.);
+    });
+}
