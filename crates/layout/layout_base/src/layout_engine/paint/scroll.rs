@@ -6,7 +6,9 @@ use crate::fragment_tree::{FragmentPaintData, LayoutResultHandle};
 use crate::internal::boundary::layout_boundary::{
     EnsureBoundaryStyleIndices, ExportPrePaintInvalidation, UpdateStickyOffsets,
 };
+use crate::internal::layout_box::LayoutBox;
 use crate::internal::layout_object::LayoutObject;
+use crate::layout_engine::PaintFragmentCursor;
 use crate::layout_boundary_support::LayoutBoundaryCache;
 use index::ScrollPaintPropertyIndex;
 use std::{collections::HashSet, sync::Arc};
@@ -79,10 +81,56 @@ impl ScrollPaintUpdate<'_> {
         }
     }
 
-    /// Defer the directory until the first scroll of a publication. Only
+    /// RootFrameViewport::GetLayoutBox (root_frame_viewport.cc:170-172)
+    /// reaches the layout viewport directly. UpdateScrollOffset marks that
+    /// box and its consumed sticky descendants (paint_layer_scrollable_area.cc:
+    /// 427-449,570,2417-2440). An unfragmented LayoutView with no such
+    /// descendants has exactly one affected occurrence and no ancestor path.
+    fn RefreshViewport(&self, changed: &impl Fn(&LayoutObject) -> bool) -> bool {
+        if self.changed.len() != 1
+            || !self.root.IsLayoutView()
+            || !self.root.ScrollerNodeHandle().is_some_and(|node| self.changed.contains(&node.Id()))
+        {
+            return false;
+        }
+        let Some(cursor) = PaintFragmentCursor::TryFromHandle(self.fragments) else {
+            return false;
+        };
+        let Some(fragment) = cursor.Cursor().PhysicalFragment() else {
+            return false;
+        };
+        let root = std::ptr::from_ref(&*self.root);
+        let Some(view) = (unsafe { foundation::DynamicTo::<LayoutBox>(root).as_ref() }) else {
+            return false;
+        };
+        if view.PhysicalFragmentCount() != 1
+            || !std::ptr::eq(view.GetPhysicalFragment(0).cast(), fragment)
+            || !std::ptr::eq(fragment.GetLayoutObject(), root)
+            || !fragment.GetBreakToken().is_null()
+            || !fragment.StickyDescendants().is_empty()
+        {
+            return false;
+        }
+        let _trace = browser_tracing::span("layout", "layout_fragment.RefreshViewportScrollProperties");
+        // The scroll pass owns the current publication exclusively. Validate
+        // its live owner just as for a directory entry, including the dirty
+        // bit check supplied by the selected scroll engine.
+        unsafe {
+            cursor.WriteFragmentPaintData(cursor.FragmentId(), |data| {
+                data.RefreshScrollInvalidation()
+                    .is_some_and(|owner| std::ptr::eq(owner, root) && changed(owner))
+            })
+        }
+        .unwrap_or(false)
+    }
+
+    /// Defer the directory until an update actually needs a lookup. Only
     /// count a source when its live object confirms the property change.
     pub fn RefreshIndexed(mut self, changed: impl Fn(&LayoutObject) -> bool) -> bool {
         if self.cache.published && self.cache.active.is_none() {
+            if self.RefreshViewport(&changed) {
+                return true;
+            }
             self.RebuildIndex();
         }
         self.cache

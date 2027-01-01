@@ -124,7 +124,7 @@ impl LayoutPaintPass<'_> {
         let root = layout.RootPointer();
         let root_box = DynamicTo::<LayoutBox>(root);
         if root_box.is_null()
-            || unsafe { &*root }.NeedsLayout()
+            || unsafe { &*root }.FrameViewNeedsLayout()
             || unsafe { &*root_box }.GetLayoutResults().is_empty()
             || unsafe { &*root_box }.GetLayoutResult(0).is_null()
         {
@@ -279,17 +279,17 @@ impl LayoutPaintPass<'_> {
             return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoLayoutTree);
         }
         let before = unsafe { &*box_ptr }.GetLayoutResult(0);
-        trace.set("needs_layout", unsafe { &*root }.NeedsLayout() as u8 as f64);
+        trace.set("needs_layout", unsafe { &*root }.FrameViewNeedsLayout() as u8 as f64);
         // LocalFrame runs snapshot post-layout state steps after reaching a
         // clean layout.  A retained scroll has no pending layout pass, so
         // service its resident clean tree before admitting the geometry-only
         // path.  A changed inline-axis state marks the box/ancestors dirty and
         // naturally falls through to the repeat-layout path below.
-        if scroll_only && !unsafe { &*root }.NeedsLayout() {
+        if scroll_only && !unsafe { &*root }.FrameViewNeedsLayout() {
             let invalid = UpdateTextOverflowPostLayoutSnapshots(unsafe { &mut *root });
             trace.set("text_overflow_snapshot_invalid", invalid as u8 as f64);
         }
-        if scroll_only && !unsafe { &*root }.NeedsLayout() && !before.is_null() {
+        if scroll_only && !unsafe { &*root }.FrameViewNeedsLayout() && !before.is_null() {
             let mode = if refresh_cull_rect {
                 if !layout.tree_.as_ref().is_some_and(LayoutObjectTree::HasRoot) {
                     return ScrollLayoutResult::Refused(
@@ -315,7 +315,7 @@ impl LayoutPaintPass<'_> {
         }
         let reason = if !scroll_only {
             ScrollLayoutFallback::MixedInput
-        } else if unsafe { &*root }.NeedsLayout() {
+        } else if unsafe { &*root }.FrameViewNeedsLayout() {
             ScrollLayoutFallback::NeedsLayout
         } else {
             ScrollLayoutFallback::NoRootResult
