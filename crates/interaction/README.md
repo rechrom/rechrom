@@ -125,8 +125,17 @@ two interfaces for the duration of the action.
 External drag events and file input drops work without a native selection
 or editor. Editable text needs a bound selection and an installed
 `IDragEditEngine`. DragController selects the drop document and caret,
-prepares the fragment and decides whether to copy or move
-(drag_controller.cc:599–767). The [editor](editing/interaction_editing/src/drag.rs)
+decides whether to copy or move, and offers HTML, a link or plain text in
+Chromium order (drag_controller.cc:175–218,599–767). The same installed
+child constructs each requested fragment in the drop document. Returning
+`None` lets the controller try the next representation before opening the
+undo group. HTML goes through the installed sanitizer and importer. Link
+titles stay text. Plain text uses the live drop caret. The controller
+lends the original UTF-16 spans and transfers the parsed URL to the anchor.
+Host strings enter through the explicit UTF-8 constructor. A transfer
+already holding UTF-16 units keeps them intact, including unpaired units.
+
+The [editor](editing/interaction_editing/src/drag.rs)
 dispatches cancelable `beforeinput` for deletion and insertion. It checks
 the frame and target again after script, including an active EditContext
 (editor.cc:340–412). The [child](editing/drag_editing/src/lib.rs)
@@ -803,7 +812,7 @@ size-sensitive embedder should name only the implementations it wants to link.
 | │ ├ `IWordNavigationEngine` | Step to the previous or next word using the platform space policy |
 | │ ├ `ISentenceNavigationEngine` | Step between sentences or find the current sentence's start or end |
 | │ └ `ILineNavigationEngine` | Resolve logical line edges and adjacent carets using the current flat tree and inline layout |
-| ├ `ISelectionGeometryEngine` | Hit positions, caret boundaries, selection containment and absolute bounds |
+| ├ `ISelectionGeometryEngine` | Hit positions, caret boundaries, selection containment, absolute bounds and menu endpoints |
 | ├ `IDOMSelectionEngine` | Script selection endpoints, primary range, range writes and selected text |
 | ├ `ITextControlSelectionEngine` | Cached UTF-16 offsets, reset, focus restoration and range writes |
 | ├ `ISelectionFocusEngine` | Frame focus effects, editable selection and revealing a focused element or control |
@@ -844,7 +853,7 @@ size-sensitive embedder should name only the implementations it wants to link.
 | ├ `IParagraphMoveEngine` | Move nodes, clone paragraph structure or transfer a fragment in the current edit |
 | ├ `IApplyStyleEngine` | Apply resolved styles, edit inline elements and restore the caret on paragraph moves |
 | ├ `ISelectionDeletionEngine` | Delete a structural range and return the caret inside the active edit |
-| ├ `IDragEditEngine` | Shared undo group for drag deletion and drop insertion |
+| ├ `IDragEditEngine` | Drop fragment construction and a shared undo group for drag deletion and insertion |
 | └ `IEditorCommandEngine` | Command support, enablement, state, value and execution |
 | 　 ├ `IClipboardCommandEngine` | Copy, cut and paste events and edits on the frame's selection |
 | 　 ├ `IStyleCommandEngine` | CSS command state, values, formatting and paragraph alignment |
@@ -1621,8 +1630,10 @@ code point. Whitespace normalization reads the narrowed UTF-16 unit
 (replace_selection_command.cc:2097–2212,2411–2492).
 [Plain text fragments](editing/interaction_editing_core/src/core/editing/editing_position_context/markup_geometry.rs)
 use the ordered selection start for block cloning and newline handling.
-The [editing dispatcher](editing/interaction_editing_core/src/core/editing/editing_event_dispatch.rs)
-takes the live editor selection for paste and the
+The [fragment helpers](editing/interaction_editing_core/src/core/editing/serializers/selection_markup.rs)
+borrow the frame through `&dyn EditingEventDispatch`. They are inherent
+methods on the trait object, so a dispatch table alone does not pull in
+fragment construction. They use the live editor selection for paste and the
 [drop caret](default_actions/interaction_default/src/core/page/drag_controller/target.rs)
 for plain text drops (clipboard_commands.cc:547–553, drag_controller.cc:175–218).
 All layout reads finish before fragment mutation.
@@ -1989,9 +2000,20 @@ node's layout update. The native geometry child updates layout and checks
 the active Document before committing the range and reading its bounds.
 A replacement can decline the scroll by returning `None`. To request the
 native calculation, call `SelectionGeometryEngine.AbsoluteSelectionBounds(frame)`.
-A caret or a request to show just the extent keeps its own caret bounds.
+A collapsed caret and a request to show just the extent go through
+`ISelectionGeometryEngine::CaretBounds` on the same child. The first reads
+the current selection. The second borrows the visible focus resolved after
+layout. Neither commits the whole range. Missing geometry skips the scroll.
+
+For a [keyboard context menu](event_handling/interaction_event_handling/src/core/input/event_handler/nonlocated_context_menu.rs),
+EventHandler updates layout and requests `ContextMenuSelection` through
+the installed selection engine. The geometry child reads both endpoints
+in one frame view. Return `Some(NonLocatedSelection::default())` for an
+empty selection and `None` for unavailable geometry. EventHandler owns
+menu placement and caches the result for this menu only.
 [Page tests](../browser/browser/src/page/layout_output_tests/interaction_components/selection_geometry.rs)
-exercise geometry replacement across reflow, document changes and range reveal.
+exercise geometry replacement across reflow, document changes, range reveal
+and repeated menu requests.
 
 For pointer input the parent checks that the frame has a live selection
 and lends the installed pointer child alongside its frame client.
@@ -2554,6 +2576,13 @@ file, image and picker families) are the first post-cutover expansion.
 Owns the Blink main-thread wheel path, blocking-listener region decisions,
 scroll chaining/default action, and typed scroll updates. Compositor scrolling
 and pending/active-tree state remain in `compositor`.
+
+For a pointer resize (paint_layer_scrollable_area.cc:2442–2515), Layout
+plans pixel lengths. The [frame adapter](interaction/src/scrolling_unit/pointer_scroll_controls.rs)
+asks the document's [Style query](../style/style/src/engine/queries.rs)
+for the next inline declaration. It releases the view before sending the
+DOM mutation. The second dimension reads the declaration left by the first.
+The frame updates its lifecycle after both dimensions.
 
 Complete source pairs:
 

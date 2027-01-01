@@ -3,7 +3,7 @@ use super::{
     editor_commands::{eval, with_command_page},
     text_drag_data, Page,
 };
-use crate::{DragEditContext, DropInsertion, EditingEngine, IDragEditEngine};
+use crate::{DragEditContext, DragFragment, DropContent, DropInsertion, EditingEngine, IDragEditEngine};
 use interaction::mutation::{DragOperation, DragTargetAction};
 use std::{cell::Cell, rc::Rc, sync::Arc, time::Instant};
 
@@ -49,6 +49,10 @@ pub(super) fn drop_at_end(page: &mut Page, rich: bool) {
             .strings
             .push(("text/html".into(), "<b>rich</b>".into()));
     }
+    drop_data_at_end(page, data);
+}
+
+fn drop_data_at_end(page: &mut Page, data: Arc<interaction::embedder::drag::WebDragData>) {
     let source_operations = DragOperation::Copy as u32;
     let mut drag = |action| {
         page.TargetSystemDrag(action, (56., 15.), Some((56., 15.)), 0, Instant::now())
@@ -78,18 +82,46 @@ fn rich_drop_prefers_markup_and_undo_restores_the_original_document() {
                 window.ranges = e.getTargetRanges().length;
             });",
             );
-            drop_at_end(page, true);
+            let mut data = text_drag_data();
+            Arc::get_mut(&mut data).unwrap().strings.push((
+                "text/html".into(),
+                "<b>rich文字</b>".into(),
+            ));
+            drop_data_at_end(page, data);
             eval(
                 page,
                 "check(seen.join() === 'insertFromDrop', 'beforeinput');
-                check(field.textContent === 'ab rich', 'html selected');
-                check(field.querySelector('b')?.textContent === ' rich', 'format');
+                check(field.textContent === 'ab rich文字', 'html selected');
+                check(field.querySelector('b')?.textContent === ' rich文字', 'format');
                 check(window.dropped === 'sample', 'transfer');
                 check(window.ranges === 1, 'target ranges');
                 check(document.execCommand('undo'), 'undo');
                 check(field.innerHTML === 'ab', 'restored');
                 check(document.execCommand('redo'), 'redo');
-                check(field.textContent === 'ab rich', 'replayed');",
+                check(field.textContent === 'ab rich文字', 'replayed');",
+            );
+        });
+    });
+}
+
+#[test]
+fn link_drop_uses_the_first_uri_and_treats_the_title_as_text() {
+    crate::test_thread::run(|| {
+        with_editor(Box::new(crate::DragEditEngine), |page| {
+            let mut data = text_drag_data();
+            let payload = Arc::get_mut(&mut data).unwrap();
+            payload.strings.push((
+                "text/uri-list".into(),
+                "# comment\r\nhttps://example.org/一\r\nhttps://example.org/second".into(),
+            ));
+            payload.url_title = Some("<b>链接</b>".into());
+            drop_data_at_end(page, data);
+            eval(
+                page,
+                "const link = field.querySelector('a');
+                check(link?.href === 'https://example.org/%E4%B8%80', 'link href');
+                check(link.textContent === '<b>链接</b>' && !link.firstElementChild, 'link title');
+                check(document.execCommand('undo') && field.innerHTML === 'ab', 'undo link');",
             );
         });
     });
@@ -97,6 +129,8 @@ fn rich_drop_prefers_markup_and_undo_restores_the_original_document() {
 
 #[derive(Default)]
 struct Trace {
+    html: Cell<usize>,
+    text: Cell<usize>,
     groups: Cell<usize>,
     insertions: Cell<usize>,
 }
@@ -104,6 +138,26 @@ struct Trace {
 struct Observe(Rc<Trace>);
 
 impl IDragEditEngine for Observe {
+    fn CreateFragment(
+        &self,
+        ctx: &DragEditContext<'_>,
+        content: DropContent<'_>,
+    ) -> Result<Option<DragFragment>, &'static str> {
+        match content {
+            DropContent::Html { .. } => {
+                self.0.html.set(self.0.html.get() + 1);
+                Ok(None)
+            }
+            DropContent::Text { text, caret } => {
+                self.0.text.set(self.0.text.get() + 1);
+                assert!(caret.IsConnected());
+                assert!(text.iter().copied().eq("sample".encode_utf16()));
+                crate::DragEditEngine.CreateFragment(ctx, content)
+            }
+            DropContent::Link { .. } => panic!("unexpected link"),
+        }
+    }
+
     fn Begin(&self, _: &DragEditContext<'_>) {
         self.0.groups.set(self.0.groups.get() + 1);
     }
@@ -128,7 +182,10 @@ fn replacement_receives_live_fragment_and_cancellation_skips_the_child() {
     crate::test_thread::run(|| {
         let trace = Rc::new(Trace::default());
         with_editor(Box::new(Observe(trace.clone())), |page| {
-            drop_at_end(page, false);
+            // This editor declines HTML. The same child must receive plain text.
+            drop_at_end(page, true);
+            assert_eq!(trace.html.get(), 1);
+            assert_eq!(trace.text.get(), 1);
             assert_eq!(trace.groups.get(), 1);
             assert_eq!(trace.insertions.get(), 1);
             eval(
@@ -137,6 +194,7 @@ fn replacement_receives_live_fragment_and_cancellation_skips_the_child() {
                 field.addEventListener('beforeinput', e => e.preventDefault());",
             );
             drop_at_end(page, false);
+            assert_eq!(trace.text.get(), 2);
             assert_eq!(trace.groups.get(), 2);
             assert_eq!(trace.insertions.get(), 1);
             eval(

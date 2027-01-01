@@ -3,10 +3,45 @@ use crate::core::editing::commands::editing_document::{
     EditingDOMMutationEmitter as InteractionDOMMutationEmitter,
     EditingDocumentOwner as InteractionDocument,
 };
+use crate::core::editing::editing_event_dispatch::EditingEventDispatch;
 use dom::persistent_document::{DOMAttribute, DOMNamespace, PersistentDocument};
 use crate::core::editing::serializers::serialization::{
     self, TextFragmentContext,
 };
+
+// Building a fragment is an editing operation over borrowed frame services.
+// Keep it out of the dispatch vtable used by frames without an editor.
+impl dyn EditingEventDispatch + '_ {
+    /// CreateFragmentFromText(frame.GetEditor().SelectedRange(), text)
+    /// (clipboard_commands.cc:547-553; also transpose and TypingCommand
+    /// fragment insertion) over the frame's FrameSelection, Editor and
+    /// Document.
+    pub fn CreatePasteTextFragment(&self, text: &[u16]) -> Result<RetainedFragment, &'static str> {
+        let frame = self.FrameSelection();
+        frame.PrepareEditing();
+        let selection = frame.Current().ok_or("ClipboardCommands selected range")?;
+        let context = self.TextFragmentContext(selection).ok_or("CreateFragmentFromText context")?;
+        CreateFragmentFromText(
+            self.Document(),
+            &self.EditorCommandMutationEmitter(),
+            &context,
+            text,
+        )
+        .map_err(|_| "CreateFragmentFromText")
+    }
+    /// ClipboardCommands supplies the editor selection. DragController
+    /// supplies the drop caret instead (drag_controller.cc:175-218).
+    pub fn TextFragmentContext(
+        &self,
+        selection: layout::values::DOMSelection,
+    ) -> Option<TextFragmentContext<u64>> {
+        let frame = self.FrameSelection();
+        frame.SelectionView().WithEditingPositions(frame.DocumentOwner(), |positions| {
+            let separator = self.EditingOwners().ime_typing.editor.DefaultParagraphSeparator();
+            positions.FragmentFromTextContext(selection, separator)
+        })?
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FragmentError {

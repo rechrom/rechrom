@@ -53,10 +53,11 @@ pub struct DataObjectItem {
     file_system_id_: String,
 }
 impl DataObjectItem {
+    // Host strings are UTF-8. Blink’s char* constructor reads bytes as Latin-1.
     pub fn CreateFromString(content_type: &str, data: &str) -> Rc<Self> {
         Rc::new(Self {
             type_: content_type.into(),
-            data_: ItemData::String(data.into()),
+            data_: ItemData::String(foundation::String::FromUtf8(data.as_bytes())),
             title_: None,
             base_url_: None,
             file_system_id_: String::new(),
@@ -102,7 +103,7 @@ impl DataObjectItem {
     pub fn CreateFromURL(url: &str, title: &str) -> Rc<Self> {
         Rc::new(Self {
             type_: "text/uri-list".into(),
-            data_: ItemData::String(url.into()),
+            data_: ItemData::String(foundation::String::FromUtf8(url.as_bytes())),
             title_: Some(title.into()),
             base_url_: None,
             file_system_id_: String::new(),
@@ -111,7 +112,7 @@ impl DataObjectItem {
     pub fn CreateFromHTML(html: &str, base_url: &str) -> Rc<Self> {
         Rc::new(Self {
             type_: "text/html".into(),
-            data_: ItemData::String(html.into()),
+            data_: ItemData::String(foundation::String::FromUtf8(html.as_bytes())),
             title_: None,
             base_url_: Some(base_url.into()),
             file_system_id_: String::new(),

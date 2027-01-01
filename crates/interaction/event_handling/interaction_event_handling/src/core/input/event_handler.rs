@@ -1088,6 +1088,7 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     fn DragSourceEngine(&self) -> Option<&dyn interaction_drag_source::IDragSourceEngine>;
     /// SelectionController requests a frame command after mouseup.
     fn ExecutePasteGlobalSelection(&self) -> Result<bool, &'static str>;
+    fn ContextMenuSelection(&self) -> Option<interaction_editing::NonLocatedSelection>;
     fn BindPointerSelection(&self) -> Option<super::event_handler_managers::PointerSelectionBinding<'_, 'scope>>;
     fn PointerSelection(&self) -> Option<&dyn super::event_handler_managers::IPointerSelection<'scope>> {
         self.BindPointerSelection().map(|binding| binding.client)

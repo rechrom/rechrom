@@ -46,6 +46,7 @@ pub use interaction_selection::{
     EventTargetRef, FrameSelectionPosition, IPointerSelectionRangeEngine,
     PointerSelectionExpansion, PointerSelectionExtension, PointerSelectionRangeEngine,
     ContainsPoint, ISelectionGeometryEngine, PageFrameSelection, SelectionContainment, SelectionContainmentResult,
+    CaretBoundsQuery, NonLocatedCaret, NonLocatedSelection, NonLocatedSelectionFlags,
     SelectionGeometryEngine, SelectionPositionContext,
     ControlSelectionSource, DOMSelectionSnapshot, ISelectionFrameClient,
     ISelectionGeometry, SelectionBinding, SelectionEngine, SelectionHit,
@@ -127,7 +128,7 @@ pub use control_insertion::{
     ControlInsertionContext, ControlInsertionEngine, ControlKind, IControlInsertionEngine,
 };
 pub use drag::DragEditor;
-pub use drag_editing::{DragEditContext, DragEditEngine, DropInsertion, IDragEditEngine};
+pub use drag_editing::{DragEditContext, DragEditEngine, DragFragment, DropContent, DropInsertion, IDragEditEngine};
 pub use editor_commands::{
     ClipboardCommand, ClipboardCommandContext, ClipboardCommandEngine, DeleteCommandContext,
     DeleteCommandEngine, EditingCommandType, EditingTriState, EditorCommandContext,

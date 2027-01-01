@@ -19,6 +19,17 @@ pub trait StyleQueries {
     /// A StyleEngine can only be attached to its original Document.
     fn BelongsTo(&self, document: &Document) -> bool;
 
+    /// Compute Element::SetInlineStyleProperty's next declaration for a
+    /// typed pixel length. The caller applies it after releasing the view.
+    /// A detached document or a missing node has no declaration to edit.
+    fn InlineStyleWithPixelValue(
+        &self,
+        document: &Document,
+        node_id: u64,
+        property: CSSPropertyID,
+        pixels: f64,
+    ) -> Option<crate::queries::CSSInlineDeclarationMutation>;
+
     /// The engine released its resolvers in StyleEngine::DidDetach
     /// (style_engine.cc:1041-1081).
     fn IsDetached(&self) -> bool;
@@ -88,6 +99,25 @@ impl StyleQueries for DocumentStyleEngine {
     #[inline]
     fn BelongsTo(&self, document: &Document) -> bool {
         self.document == document.RootHandle() && !self.detached
+    }
+    fn InlineStyleWithPixelValue(
+        &self,
+        document: &Document,
+        node_id: u64,
+        property: CSSPropertyID,
+        pixels: f64,
+    ) -> Option<crate::queries::CSSInlineDeclarationMutation> {
+        if !self.BelongsTo(document) {
+            return None;
+        }
+        let index = document.FindNodeById(node_id)?;
+        let value = crate::css_values::numeric(pixels, crate::css_primitive_value::UnitType::kPixels);
+        Some(crate::SetInlineCSSPropertyValue(
+            &document.Node(index).InlineStyle(),
+            property,
+            value,
+            document.GetCompatibilityMode() == dom::persistent_document::CompatibilityMode::kNoQuirks,
+        ))
     }
     #[inline]
     fn IsDetached(&self) -> bool {

@@ -10,7 +10,9 @@ use super::{
     text_granularity::TextGranularity,
 };
 use super::{
-    local_frame_selection::{FrameSelectionHost, FrameSelectionSettings, FrameSelectionValue, SelectionChange},
+    local_frame_selection::{
+        CaretBoundsQuery, FrameSelectionHost, FrameSelectionSettings, FrameSelectionValue, SelectionChange,
+    },
     selection_editor::SelectionEditor,
     selection_focus::FocusedNodeSelectionSource,
 };
@@ -190,11 +192,11 @@ impl FrameSelection {
     fn ComputeRectToScroll(&self, reveal_extent: RevealExtentOption) -> gfx::Rect {
         let selection = self.ComputeVisibleSelectionInDOMTree(&self.selection_editor.Current());
         if self.SelectionIsCaret(&selection) {
-            return self.AbsoluteCaretBounds();
+            return self.CaretBounds(CaretBoundsQuery::Current);
         }
         debug_assert!(!selection.IsNone());
         if reveal_extent == RevealExtentOption::kRevealExtent {
-            return self.AbsoluteCaretBoundsOfVisibleFocus(&selection);
+            return self.CaretBounds(CaretBoundsQuery::VisibleFocus(&selection));
         }
         self.SetLayoutSelectionHasPendingSelection();
         self.AbsoluteSelectionBounds()

@@ -10,7 +10,7 @@ use crate::core::editing::serializers::markup_export::{
 use crate::core::editing::editing_owners::InteractionDocument;
 use crate::core::editing::frame_selection_view::FrameSelectionView;
 use crate::core::editing::{
-    frame_selection::{FrameSelectionFeatures, RevealExtentOption, SelectionAlignment},
+    frame_selection::{FrameSelectionFeatures, SelectionAlignment},
     set_selection_options::{SetSelectionBy, SetSelectionOptions},
 };
 // Keep the LocalFrame entry point while exposing the same FrameSelection.
@@ -71,9 +71,21 @@ pub enum SelectionChange {
     DidSet,
 }
 
+/// ComputeRectToScroll reads the live caret for a collapsed selection, or
+/// the visible focus resolved after the layout update for a range extent.
+pub enum CaretBoundsQuery<'a> {
+    Current,
+    VisibleFocus(&'a FrameSelectionValue),
+}
+
 // Kept: FrameSelection reaches the live parent frame, Document event
 // targets and password control through Interaction (frame_selection.cc).
 pub trait ISelectionFrameClient {
+    fn CaretBounds(
+        &self,
+        source: &PageFrameSelection,
+        query: CaretBoundsQuery<'_>,
+    ) -> Option<gfx::Rect>;
     fn AbsoluteSelectionBounds(&self, source: &PageFrameSelection) -> Option<gfx::Rect>;
     fn NotifySelectionController(&self, source: &PageFrameSelection, value: &FrameSelectionValue);
     fn NotifyEditor(&self, source: &PageFrameSelection, change: SelectionChange);
@@ -1076,16 +1088,11 @@ impl PageFrameSelection {
     pub(crate) fn UpdateStyleAndLayoutForNode(&self, node: u64) {
         self.DocumentLifecycle().UpdateStyleAndLayoutForNode(node);
     }
-    pub(crate) fn AbsoluteCaretBounds(&self) -> gfx::Rect {
-        let frame = self.SelectionView();
-        frame.CaretBounds(self.Current(), RevealExtentOption::kDoNotRevealExtent)
-    }
-    pub(crate) fn AbsoluteCaretBoundsOfVisibleFocus(
-        &self,
-        selection: &FrameSelectionValue,
-    ) -> gfx::Rect {
-        let frame = self.SelectionView();
-        frame.CaretBounds(selection.0, RevealExtentOption::kRevealExtent)
+    pub(crate) fn CaretBounds(&self, query: CaretBoundsQuery<'_>) -> gfx::Rect {
+        self.Host()
+            .Client()
+            .and_then(|client| client.CaretBounds(self, query))
+            .unwrap_or_default()
     }
     pub(crate) fn SetLayoutSelectionHasPendingSelection(&self) {
         self.Host()

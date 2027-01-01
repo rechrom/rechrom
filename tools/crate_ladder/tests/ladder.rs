@@ -2082,15 +2082,12 @@ const STYLE_OUTSIDE_ALLOWANCES: &[&str] = &[
     "SetInlineCSSDeclaration",                // TODO(style-three-doors): remove
     "SetInlineCSSDeclarationWithContext",      // TODO(style-three-doors): remove
     "SetInlineCSSProperty",                    // TODO(style-three-doors): remove
-    "SetInlineCSSPropertyValue",               // TODO(style-three-doors): remove
     "SetInlineCSSPropertyWithContext",         // TODO(style-three-doors): remove
     "SetInlineCSSText",                        // TODO(style-three-doors): remove
     // Value and parser modules re-exported from internal crates.
     "css_markup",                              // TODO(style-three-doors): remove
     "css_numeric_literal_value",               // TODO(style-three-doors): remove
-    "css_primitive_value",                     // TODO(style-three-doors): remove
     "css_property_names",                      // TODO(style-three-doors): remove
-    "css_values",                              // TODO(style-three-doors): remove
     "parsed_style_sheet",                      // TODO(style-three-doors): remove
     "parser",                                  // TODO(style-three-doors): remove
     "selector_document",                       // TODO(style-three-doors): remove

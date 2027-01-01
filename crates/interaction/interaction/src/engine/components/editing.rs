@@ -164,7 +164,7 @@ pub use interaction_editing::{
     ISelectionReplacementEngine, ReplacementFragment, ReplacementText, SelectionReplacementEngine,
     ReplacementResult, ReplacementAborted,
     ControlInsertionContext, ControlInsertionEngine, ControlKind, IControlInsertionEngine,
-    IDragEditEngine, DragEditContext, DragEditEngine, DropInsertion,
+    IDragEditEngine, DragEditContext, DragEditEngine, DragFragment, DropContent, DropInsertion,
     ITextInputEngine, TextInputContext, TextInputEngine, TextInputError,
     IFormatCommandEngine, FormatCommandContext, FormatCommandEngine,
     IMoveCommandEngine, MoveCommandContext, MoveCommandEngine,
@@ -552,6 +552,16 @@ pub trait ISelectionEngine: 'static {
     ) {
         read(None)
     }
+    fn CaretBounds(
+        &self,
+        _frame: &PageFrameSelection,
+        _query: CaretBoundsQuery<'_>,
+    ) -> Option<gfx::Rect> {
+        None
+    }
+    fn ContextMenuSelection(&self, _frame: &PageFrameSelection) -> Option<NonLocatedSelection> {
+        None
+    }
     fn AbsoluteSelectionBounds(&self, _geometry: &SelectionGeometry<'_>) -> Option<gfx::Rect> {
         None
     }
@@ -768,6 +778,16 @@ impl ISelectionEngine for SelectionEngine {
             self.CurrentSelection(frame, document),
             read,
         )
+    }
+    fn CaretBounds(
+        &self,
+        frame: &PageFrameSelection,
+        query: CaretBoundsQuery<'_>,
+    ) -> Option<gfx::Rect> {
+        self.Geometry().CaretBounds(frame, query)
+    }
+    fn ContextMenuSelection(&self, frame: &PageFrameSelection) -> Option<NonLocatedSelection> {
+        self.Geometry().ContextMenuSelection(frame)
     }
     fn AbsoluteSelectionBounds(&self, geometry: &SelectionGeometry<'_>) -> Option<gfx::Rect> {
         let frame = interaction_editing::ISelectionGeometry::FrameSelection(geometry)?;

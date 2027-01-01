@@ -1852,6 +1852,7 @@ dependencies = [
 name = "drag_editing"
 version = "0.0.1"
 dependencies = [
+ "dom",
  "interaction_editing_core",
  "interaction_event_dispatch",
 ]
