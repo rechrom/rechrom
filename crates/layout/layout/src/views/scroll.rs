@@ -193,7 +193,9 @@ impl ScrollQueries for LayoutEngine {
     }
     #[inline]
     fn IsScrollContainer(&self, node_id: u64) -> bool {
-        self.engine.IsScrollContainerForNode(node_id)
+        self.engine.ScrollEngine().is_some_and(|(engine, pass)| {
+            engine.IsScrollContainer(pass, node_id)
+        })
     }
     #[inline]
     fn ScrollTimelineOffsets(

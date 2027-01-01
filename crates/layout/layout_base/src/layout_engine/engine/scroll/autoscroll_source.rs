@@ -6,7 +6,7 @@ use crate::{
         layout_box::LayoutBox, layout_object::LayoutObject, layout_pass_scope::LayoutPassScope,
         scrollbar_orientation::ScrollbarOrientation,
     },
-    layout_engine::LayoutEngine,
+    layout_engine::{LayoutEngine, LayoutRead, LayoutWrite},
     engine::scroll::scroll_source::{NativeScrollFrameGeometry, NativeScrollResult},
 };
 use foundation::{ DynamicTo, LayoutUnit, Persistent, PhysicalOffset};
@@ -55,38 +55,37 @@ pub struct NativeAutoscrollSource<'a> {
     object: &'a NativeAutoscrollLayout,
     frame: NativeScrollFrameGeometry,
 }
-impl LayoutEngine {
-    pub fn AutoscrollLayoutFor(&self, node_id: u64) -> Option<NativeAutoscrollLayout> {
-        NativeAutoscrollLayout::FromObject(
-            self.GetLayoutTree()?.OutputNode(node_id)? as *const LayoutObject as *mut LayoutObject
-        )
+impl LayoutRead<'_> {
+    /// Root the resident object until destruction, including the LayoutView
+    /// fallback when neither focus nor a mouse press retains a source.
+    pub fn RetainScrollLayout(self, node_id: Option<u64>) -> Option<NativeAutoscrollLayout> {
+        let tree = self.Tree()?;
+        let object = match node_id {
+            Some(id) => tree.OutputNode(id)?,
+            None => tree.Root(),
+        };
+        NativeAutoscrollLayout::FromObject(std::ptr::from_ref(object).cast_mut())
     }
-    /// Logical scrolling and autoscroll retain the same source LayoutObject.
-    /// This alias documents the owner boundary without publishing a second
-    /// node or containing-block tree.
-    // Source: scroll_manager.cc:105-109,201-225.
-    pub fn LogicalScrollLayoutFor(&self, node_id: u64) -> Option<NativeAutoscrollLayout> {
-        self.AutoscrollLayoutFor(node_id)
+}
+impl<'a> LayoutWrite<'a> {
+    pub fn SetAutoscrollController(self, controller: std::rc::Rc<dyn LayoutAutoscrollController>) {
+        if let Some(tree) = &mut self.0.tree_ {
+            tree.SetAutoscrollController(&controller);
+        }
+        self.0.autoscroll_controller_ = Some(controller);
     }
-    /// Source fallback when neither focus nor mouse press retains layout.
-    // Source: scroll_manager.cc:215-217.
-    pub fn LogicalScrollLayoutView(&self) -> Option<NativeAutoscrollLayout> {
-        NativeAutoscrollLayout::FromObject(
-            self.GetLayoutTree()?.Root() as *const LayoutObject as *mut LayoutObject
-        )
-    }
-    pub fn NativeAutoscrollSource<'a>(
-        &'a mut self,
+    pub fn BorrowAutoscrollSource(
+        self,
         object: &'a NativeAutoscrollLayout,
         frame: NativeScrollFrameGeometry,
     ) -> Option<NativeAutoscrollSource<'a>> {
         if unsafe { &*object.object.Get() }.WasDestroyedForTreeUpdate() {
             return None;
         }
-        let scope = self.NativeScrollPassScope();
+        let scope = self.0.NativeScrollPassScope();
         Some(NativeAutoscrollSource {
             _scope: scope,
-            _engine: self,
+            _engine: self.0,
             object,
             frame,
         })
@@ -260,6 +259,9 @@ impl Clone for NativeLogicalScrollArea {
     }
 }
 impl NativeLogicalScrollArea {
+    pub fn ForBox(box_: &LayoutBox) -> Option<Self> {
+        Self::FromPointer(box_.GetScrollableArea())
+    }
     pub(crate) fn FromPointer(
         area: *mut crate::internal::layout_scrollable_area::PaintLayerScrollableArea,
     ) -> Option<Self> {

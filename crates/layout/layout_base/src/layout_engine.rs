@@ -90,7 +90,7 @@ mod queries;
 pub use queries::{ILayoutIntersectionEngine, LayoutRead, LayoutWrite, NativeIntersectionRoot};
 pub use engine::pointer::queries::ILayoutPointerEngine;
 pub use engine::selection::queries::ILayoutSelectionEngine;
-pub use engine::scroll::queries::{ILayoutScrollEngine, LayoutScrollEngine};
+pub use engine::scroll::queries::{ILayoutScrollEngine, IScrollMarkerEngine, IScrollTimelineEngine};
 mod paint;
 pub use paint::{
     ILayoutPaintEngine, LayoutPaintPass,
@@ -1484,17 +1484,6 @@ impl LayoutEngine {
         object
             .SetSubtreeShouldDoFullPaintInvalidation(foundation::PaintInvalidationReason::kSubtree);
         true
-    }
-
-    pub fn UpdateScrollbarsHiddenIfOverlay(&mut self, id: u64, hidden: bool) -> bool {
-        let changed = self
-            .tree_
-            .as_mut()
-            .is_some_and(|tree| tree.UpdateScrollbarsHiddenIfOverlay(id, hidden));
-        if changed {
-            self.pending_scroll_ids_.insert(id);
-        }
-        changed
     }
 
     /// The caller admits only unchanged styles and known scroll owners. Keep

@@ -12,7 +12,7 @@ pub use crate::internal::layout_scrollable_area::{
     NativeLayoutSnapPlan, NativePageScrollCommand, NativePageScrollRequest,
     NativePendingSnapTarget, NativeSnapAnimationState, NativeSnapTargetNotification,
 };
-use crate::layout_engine::{LayoutEngine, LayoutRect};
+use crate::layout_engine::{LayoutEngine, LayoutRect, LayoutWrite};
 use foundation::{ LayoutUnit, PhysicalOffset, PhysicalRect, PhysicalSize};
 
 /// Call-scoped facts from LocalFrameView's retained ScrollableArea registry.
@@ -64,7 +64,7 @@ pub struct ScrollIntoViewOptions {
 /// WritingDirection InlineStart, InlineEnd, BlockStart and BlockEnd, which
 /// PhysicalToLogical maps onto TopAlways / RightAlways / BottomAlways /
 /// LeftAlways.
-fn ResolveToPhysicalAlignment(
+pub fn ResolveToPhysicalAlignment(
     inline_alignment: ScrollLogicalPosition,
     block_alignment: ScrollLogicalPosition,
     horizontal_axis: bool,
@@ -140,297 +140,6 @@ pub struct NativeScrollMarkerScroller {
     pub offset: Offset,
 }
 
-/// GetAlignmentForScrollTarget (scroll_marker_group_data.cc:36-56): the
-/// target's scroll-snap-align (none taken as start), through
-/// SnapAlignmentToV8ScrollLogicalPosition and ResolveToPhysicalAlignment.
-fn ScrollMarkerTargetAlignment(
-    style: &layout_style::style::computed_style::ComputedStyle,
-    horizontal_axis: bool,
-) -> ScrollAlignment {
-    use layout_style::style::scroll_snap_data::cc::SnapAlignment;
-    let snap = style.GetScrollSnapAlign();
-    let position = |alignment: SnapAlignment| match alignment {
-        SnapAlignment::kNone | SnapAlignment::kStart => ScrollLogicalPosition::Start,
-        SnapAlignment::kEnd => ScrollLogicalPosition::End,
-        SnapAlignment::kCenter => ScrollLogicalPosition::Center,
-    };
-    let writing = style.GetWritingDirection();
-    ResolveToPhysicalAlignment(
-        position(snap.alignment_inline),
-        position(snap.alignment_block),
-        horizontal_axis,
-        style.IsHorizontalWritingMode(),
-        [
-            writing.InlineStart(),
-            writing.InlineEnd(),
-            writing.BlockStart(),
-            writing.BlockEnd(),
-        ],
-    )
-}
-
-impl LayoutEngine {
-    /// `node->GetLayoutObject() && node->GetLayoutObject()->IsScrollContainer()`
-    /// (NearestScrollContainer / ChooseMarkerRecursively,
-    /// scroll_marker_group_data.cc:520-529,566-568). The Document's object is
-    /// the LayoutView.
-    pub fn IsScrollContainerForNode(&self, node_id: u64) -> bool {
-        let Some(tree) = self.GetLayoutTree() else {
-            return false;
-        };
-        let _scope = self.NativeScrollPassScope();
-        tree.GetLayoutObjectForNode(node_id)
-            .is_some_and(|object| object.IsScrollContainer())
-    }
-
-    /// cpp: css_animations.cc:933-953, scroll_timeline.cc:206-269,389-415,
-    /// scroll_snapshot_timeline.cc:167-181,297-306. For nearest, resolve the
-    /// logical axis with the any-axis ancestor's writing mode first, then
-    /// select the ancestor scrolling that physical axis.
-    pub fn ScrollTimelineOffsets(
-        &self,
-        node_id: u64,
-        scroller: style_values::TimelineScroller,
-        axis: style_values::TimelineAxis,
-        view_inset: Option<&style_values::TimelineInset>,
-    ) -> Option<NativeScrollTimelineOffsets> {
-        use layout_geometry::geometry::axis::{
-            kPhysicalAxesHorizontal, kPhysicalAxesNone, kPhysicalAxesVertical, PhysicalAxis,
-        };
-        use style_values::{TimelineAxis, TimelineScroller};
-        let tree = self.GetLayoutTree()?;
-        let _scope = self.NativeScrollPassScope();
-        let view = unsafe { foundation::DynamicTo::<LayoutBox>(tree.Root()).as_ref() }?;
-        let (reference, nearest) = match scroller {
-            TimelineScroller::kRoot => (view, None),
-            TimelineScroller::kSelf => {
-                let object = tree.GetScrollerObjectForNode(node_id)?;
-                let source = unsafe { foundation::DynamicTo::<LayoutBox>(object).as_ref() }?;
-                (source, None)
-            }
-            TimelineScroller::kNearest => {
-                let object = tree.GetLayoutObjectForNode(node_id)?;
-                let source = unsafe { object.ContainingScrollContainerAnyAxisDefault().as_ref() };
-                (source.unwrap_or(view), Some(object))
-            }
-        };
-        let horizontal = match axis {
-            TimelineAxis::kBlock => !reference.StyleRef().IsHorizontalWritingMode(),
-            TimelineAxis::kInline => reference.StyleRef().IsHorizontalWritingMode(),
-            TimelineAxis::kX => true,
-            TimelineAxis::kY => false,
-        };
-        let (physical_axis, axes) = if horizontal {
-            (PhysicalAxis::kHorizontal, kPhysicalAxesHorizontal)
-        } else {
-            (PhysicalAxis::kVertical, kPhysicalAxesVertical)
-        };
-        let source = if let Some(object) = nearest {
-            unsafe { object.ContainingScrollContainer(physical_axis).as_ref() }.unwrap_or(view)
-        } else {
-            reference
-        };
-        let area = unsafe { source.GetScrollableArea().as_ref() }?;
-        if area.ScrollableAxes() & axes == kPhysicalAxesNone {
-            return None;
-        }
-        let minimum = area.MinimumScrollOffset();
-        let maximum = area.MaximumScrollOffset();
-        let current = area.GetScrollOffset();
-        let (current, extent) = if horizontal {
-            (current.x(), maximum.x() - minimum.x())
-        } else {
-            (current.y(), maximum.y() - minimum.y())
-        };
-        Some(NativeScrollTimelineOffsets {
-            current: f64::from(current.abs()),
-            extent: f64::from(extent),
-            view: if let Some(inset) = view_inset {
-                Some(super::view_timeline::CalculateOffsets(
-                    nearest?, source, area, physical_axis, inset,
-                )?)
-            } else {
-                None
-            },
-        })
-    }
-
-    /// The ScrollMarkerChooser inputs of `node_id`'s ScrollableArea
-    /// (scroller->GetLayoutBox()->GetScrollableArea(),
-    /// scroll_marker_group_data.cc:599-607); the document element and the
-    /// Document reach the LayoutView's area.
-    pub fn ScrollMarkerScroller(&self, node_id: u64) -> Option<NativeScrollMarkerScroller> {
-        let tree = self.GetLayoutTree()?;
-        let _scope = self.NativeScrollPassScope();
-        let object = tree.GetScrollerObjectForNode(node_id)?;
-        let box_ = unsafe {
-            foundation::DynamicTo::<LayoutBox>(object as *const LayoutObject).as_ref()
-        }?;
-        let area = unsafe { box_.GetScrollableArea().as_ref() }?;
-        let minimum = area.MinimumScrollOffset();
-        let maximum = area.MaximumScrollOffset();
-        let visible = area.VisibleContentRect(
-            crate::internal::scroll_types::IncludeScrollbarsInRect::kExcludeScrollbars,
-        );
-        // ScrollableArea::GetScrollOffsetForScrollMarkerUpdate
-        // (scrollable_area.cc:1475-1484) prefers a running user or
-        // programmatic scroll animation's target. Rechrom's smooth scrolls
-        // animate on the compositor and commit each step through
-        // DidCompositorScroll, so the main thread's area holds no running
-        // animator: the current offset is the one to choose at.
-        let offset = area.GetScrollOffset();
-        Some(NativeScrollMarkerScroller {
-            horizontal_writing_mode: box_.StyleRef().IsHorizontalWritingMode(),
-            minimum: Offset {
-                x: f64::from(minimum.x()),
-                y: f64::from(minimum.y()),
-            },
-            maximum: Offset {
-                x: f64::from(maximum.x()),
-                y: f64::from(maximum.y()),
-            },
-            visible_width: f64::from(visible.width()),
-            visible_height: f64::from(visible.height()),
-            offset: Offset {
-                x: f64::from(offset.x()),
-                y: f64::from(offset.y()),
-            },
-        })
-    }
-
-    /// ScrollMarkerChooser::GetScrollTargetPosition (scroll_marker_group_data.
-    /// cc:83-125) along both axes: the scroll offset of `scroller_id`'s area
-    /// that exposes `target_id`'s AbsoluteBoundingBoxRectForScrollIntoView,
-    /// expanded by its scroll-margin, aligned by its scroll-snap-align. For a
-    /// ::scroll-marker the bounding box object is the marker's LayoutObject,
-    /// whose AbsoluteBoundingBoxRectForScrollIntoView is its originating
-    /// element's box (layout_object.cc), so the caller names the originating
-    /// element. None when either has no box or the scroller no area.
-    pub fn ScrollMarkerTargetOffset(&self, scroller_id: u64, target_id: u64) -> Option<Offset> {
-        let tree = self.GetLayoutTree()?;
-        let _scope = self.NativeScrollPassScope();
-        let scroller = tree.GetScrollerObjectForNode(scroller_id)?;
-        let scroller_box = unsafe {
-            foundation::DynamicTo::<LayoutBox>(scroller as *const LayoutObject).as_ref()
-        }?;
-        let target = tree.GetLayoutObjectForNode(target_id)?;
-        let style = target.StyleRef();
-        let margin = style.ScrollMarginStrut();
-        let rect = target.AbsoluteBoundingBoxRectForScrollIntoView();
-        let offset = scroller_box.ScrollOffsetToExpose(
-            rect,
-            margin,
-            ScrollMarkerTargetAlignment(style, true),
-            ScrollMarkerTargetAlignment(style, false),
-        )?;
-        Some(Offset {
-            x: f64::from(offset.x()),
-            y: f64::from(offset.y()),
-        })
-    }
-
-    /// ScrollMarkerPseudoElement::ScrollIntoView (scroll_marker_pseudo_
-    /// element.cc:166-217), run by LocalFrameView::
-    /// ExecutePendingScrollMarkerSelectionUpdates for a group whose selected
-    /// marker changed: the ::scroll-marker `marker_id`'s own box
-    /// (AbsoluteBoundingBoxRectHandlingEmptyInline, expanded by its
-    /// scroll-margin) is brought into view in the ScrollableArea of the
-    /// ::scroll-marker-group box `group_id` alone, at the nearest edge, or at
-    /// the marker's scroll-snap-align when `apply_snap_alignment` and the
-    /// group is a snap container on that axis; with the group's
-    /// scroll-behavior. None when either has no box or the group box does
-    /// not scroll.
-    pub fn ScrollSelectedScrollMarkerIntoView(
-        &mut self,
-        group_id: u64,
-        marker_id: u64,
-        apply_snap_alignment: bool,
-    ) -> Option<NativeScrollResult> {
-        use layout_style::style::scroll_snap_data::cc::{SnapAlignment, SnapAxis};
-        let tree = self.GetLayoutTree()?;
-        let _scope = self.NativeScrollPassScope();
-        let group_object = tree.GetLayoutObjectForNode(group_id)?;
-        let group_box = unsafe {
-            foundation::DynamicTo::<LayoutBox>(group_object as *const LayoutObject).as_ref()
-        }?;
-        if group_box.GetScrollableArea().is_null() {
-            return None;
-        }
-        let marker_object = tree.GetLayoutObjectForNode(marker_id)?;
-        let rect = marker_object.AbsoluteBoundingBoxRectHandlingEmptyInlineDefault();
-        let marker_style = marker_object.StyleRef();
-        let margin = marker_style.ScrollMarginStrut();
-        let mut align_x = ScrollAlignment::ToEdgeIfNeeded();
-        let mut align_y = ScrollAlignment::ToEdgeIfNeeded();
-        let group_style = group_box.StyleRef();
-        let group_snap_type = *group_style.GetScrollSnapType();
-        if apply_snap_alignment && !group_snap_type.is_none {
-            let marker_snap_align = marker_style.GetScrollSnapAlign();
-            let horizontal = group_style.IsHorizontalWritingMode();
-            // ShouldSnapToAreaHorizontally / ShouldSnapToAreaVertically
-            // (scroll_marker_pseudo_element.cc:34-56): both read the area's
-            // inline alignment.
-            let area_snaps = marker_snap_align.alignment_inline != SnapAlignment::kNone;
-            let snaps_x = area_snaps
-                && match group_snap_type.axis {
-                    SnapAxis::kBoth | SnapAxis::kX => true,
-                    SnapAxis::kInline => horizontal,
-                    SnapAxis::kBlock => !horizontal,
-                    _ => false,
-                };
-            let snaps_y = area_snaps
-                && match group_snap_type.axis {
-                    SnapAxis::kBoth | SnapAxis::kY => true,
-                    SnapAxis::kBlock => horizontal,
-                    SnapAxis::kInline => !horizontal,
-                    _ => false,
-                };
-            // scroll_into_view_util::PhysicalAlignmentFromSnapAlignStyle
-            // (scroll_into_view_util.cc:908-916): the marker's own
-            // scroll-snap-align through SnapAlignmentToV8ScrollLogicalPosition
-            // (none is nearest) and ResolveToPhysicalAlignment.
-            let position = |alignment: SnapAlignment| match alignment {
-                SnapAlignment::kNone => ScrollLogicalPosition::Nearest,
-                SnapAlignment::kStart => ScrollLogicalPosition::Start,
-                SnapAlignment::kEnd => ScrollLogicalPosition::End,
-                SnapAlignment::kCenter => ScrollLogicalPosition::Center,
-            };
-            let writing = marker_style.GetWritingDirection();
-            let directions = [
-                writing.InlineStart(),
-                writing.InlineEnd(),
-                writing.BlockStart(),
-                writing.BlockEnd(),
-            ];
-            let physical = |horizontal_axis: bool| {
-                ResolveToPhysicalAlignment(
-                    position(marker_snap_align.alignment_inline),
-                    position(marker_snap_align.alignment_block),
-                    horizontal_axis,
-                    marker_style.IsHorizontalWritingMode(),
-                    directions,
-                )
-            };
-            if snaps_x {
-                align_x = physical(true);
-            }
-            if snaps_y {
-                align_y = physical(false);
-            }
-        }
-        let params = ScrollIntoViewParams {
-            align_x,
-            align_y,
-            behavior: group_style.GetScrollBehavior(),
-            // is_for_scroll_sequence = true so the requested behavior is used
-            // (scroll_marker_pseudo_element.cc:207-213).
-            is_for_scroll_sequence: true,
-            ..ScrollIntoViewParams::default()
-        };
-        Some(group_box.ScrollIntoOwnArea(rect, margin, params))
-    }
-}
-
 pub struct NativeScrollSource<'a> {
     // Holding this borrow prevents tree retirement while the native identity
     // below is in use. No pointer leaves the port.
@@ -452,158 +161,6 @@ fn OffsetFromPhysical(offset: PhysicalOffset) -> Offset {
     }
 }
 impl LayoutEngine {
-    /// Resolve Blink's composited scrollbar element id back to the resident
-    /// ScrollableArea owner for the non-composited fallback path.
-    pub fn CompositorScrollbarOwner(
-        &self,
-        expected: foundation::CompositorElementId,
-    ) -> Option<u64> {
-        use crate::internal::scrollbar_orientation::ScrollbarOrientation;
-        let tree = self.GetLayoutTree()?;
-        let _scope = self.NativeScrollPassScope();
-        let view = unsafe {
-            foundation::DynamicTo::<crate::internal::layout_view::LayoutView>(
-                tree.Root() as *const LayoutObject,
-            )
-            .as_ref()
-        }?;
-        for owner in view.RegisteredScrollableAreas() {
-            let Some(area) = (unsafe { owner.Get().as_ref() }) else {
-                continue;
-            };
-            if area.HasBeenDisposed() {
-                continue;
-            }
-            let matches = (area.HasHorizontalScrollbar()
-                && area.GetScrollbarElementId(ScrollbarOrientation::kHorizontalScrollbar)
-                    == expected)
-                || (area.HasVerticalScrollbar()
-                    && area.GetScrollbarElementId(ScrollbarOrientation::kVerticalScrollbar)
-                        == expected);
-            if matches {
-                let owner = unsafe { &*area.GetLayoutBox() };
-                // The LayoutView's scrollbars belong to the viewport
-                // scroller, which the Page names by the document element.
-                if owner.IsLayoutView() {
-                    return owner.ScrollerNodeHandle().map(dom_node::Node::Id);
-                }
-                return owner.NearestDOMNodeId();
-            }
-        }
-        None
-    }
-
-    /// LocalFrameView::ScrollableAreaWithElementId, local_frame_view.cc:4279-4289.
-    ///
-    /// The compositor element id names the resident PaintLayerScrollableArea,
-    /// not necessarily the LayoutObject returned for its DOM node. In
-    /// particular, the document element is the DOM-visible root scroller while
-    /// LayoutView owns the native area. Resolve that original identity through
-    /// LayoutView's creation/disposal registry instead of reconstructing it
-    /// from exported Paint property nodes.
-    pub fn CompositorScrollArea(
-        &self,
-        expected: foundation::CompositorElementId,
-    ) -> Option<NativeCompositorScrollArea> {
-        let tree = self.GetLayoutTree()?;
-        let _scope = self.NativeScrollPassScope();
-        let view = unsafe {
-            foundation::DynamicTo::<crate::internal::layout_view::LayoutView>(
-                tree.Root() as *const LayoutObject,
-            )
-            .as_ref()
-        }?;
-        let area = view.RegisteredScrollableAreas().into_iter().find(|area| {
-            let pointer = area.Get();
-            !pointer.is_null()
-                && !unsafe { &*pointer }.HasBeenDisposed()
-                && unsafe { &*pointer }.GetScrollElementId() == expected
-        })?;
-        let area = unsafe { &*area.Get() };
-        let box_ = unsafe { area.GetLayoutBox().as_ref() }?;
-        // The LayoutView's area is named by the document element.
-        let node = box_.ScrollerNodeHandle()?;
-        let minimum = area.MinimumScrollOffset();
-        let maximum = area.MaximumScrollOffset();
-        Some(NativeCompositorScrollArea {
-            target_node_id: node.Id(),
-            minimum: Offset {
-                x: f64::from(minimum.x()),
-                y: f64::from(minimum.y()),
-            },
-            maximum: Offset {
-                x: f64::from(maximum.x()),
-                y: f64::from(maximum.y()),
-            },
-        })
-    }
-
-
-    /// ScrollingCoordinator::DidCompositorScroll and
-    /// ScrollableArea::DidCompositorScroll. The resident native area, the
-    /// offset's only owner, commits it; the returned values (the node and its
-    /// offsets before and after) let the embedding enqueue the scroll event
-    /// and the paint update without exporting the area itself.
-    pub fn DidCompositorScroll(
-        &mut self,
-        expected: foundation::CompositorElementId,
-        position: Offset,
-        _source_type: scroll_snap::scroll_source_type::ScrollSourceType,
-    ) -> Option<NativeCompositorScrollUpdate> {
-        let (target_node_id, before, offset) = {
-            let tree = self.GetLayoutTree()?;
-            let _scope = self.NativeScrollPassScope();
-            let view = unsafe {
-                foundation::DynamicTo::<crate::internal::layout_view::LayoutView>(
-                    tree.Root() as *const LayoutObject,
-                )
-                .as_ref()
-            }?;
-            let area = view.RegisteredScrollableAreas().into_iter().find(|area| {
-                let pointer = area.Get();
-                !pointer.is_null()
-                    && !unsafe { &*pointer }.HasBeenDisposed()
-                    && unsafe { &*pointer }.GetScrollElementId() == expected
-            })?;
-            let area = unsafe { &*area.Get() };
-            let box_ = unsafe { area.GetLayoutBox().as_ref() }?;
-            // The LayoutView's area is named by the document element.
-            let node = box_.ScrollerNodeHandle()?;
-            let position = gfx::PointF::new(position.x as f32, position.y as f32);
-            (
-                node.Id(),
-                area.GetScrollOffset(),
-                area.ClampScrollOffset(&area.ScrollPositionToOffset(&position)),
-            )
-        };
-        let before = Offset {
-            x: f64::from(before.x()),
-            y: f64::from(before.y()),
-        };
-        let offset = Offset {
-            x: f64::from(offset.x()),
-            y: f64::from(offset.y()),
-        };
-        // ScrollableArea::DidCompositorScroll mutates the one resident
-        // PaintLayerScrollableArea (scrollable_area.cc).
-        let changed = self.GetLayoutTreeMut()?.UpdateScrollOffset(
-            target_node_id,
-            offset,
-            layout_style::style::scroll_enums::mojom::blink::ScrollType::kCompositor,
-        )?;
-        // SetNeedsPaintPropertyUpdate's lifecycle mark: the next scroll
-        // lifecycle refreshes this scroller's paint properties on the
-        // resident result (a scroll offset never invalidates layout).
-        if changed {
-            self.scrolled_ids_.insert(target_node_id);
-        }
-        Some(NativeCompositorScrollUpdate {
-            target_node_id,
-            before,
-            offset,
-        })
-    }
-
     /// ScrollableArea::GetScrollOffset of the resident
     /// PaintLayerScrollableArea of `node_id`'s box, the offset's only owner;
     /// the document element's is the LayoutView's area (the page's main
@@ -663,14 +220,7 @@ impl LayoutEngine {
             return None;
         }
         let before = self.ScrollOffsetForNode(node_id)?;
-        let changed = self
-            .GetLayoutTreeMut()?
-            .UpdateScrollOffset(node_id, offset, scroll_type)?;
-        // SetNeedsPaintPropertyUpdate's lifecycle mark (see
-        // DidCompositorScroll); an unchanged offset marks nothing.
-        if changed {
-            self.scrolled_ids_.insert(node_id);
-        }
+        LayoutWrite(self).CommitScrollOffset(node_id, offset, scroll_type)?;
         Some(before)
     }
 
@@ -781,17 +331,33 @@ impl LayoutEngine {
         let (engine, pass) = self.ScrollEngineMut()?;
         engine.NativeScrollSource(pass, id)
     }
-    pub(super) fn NativeScrollSourceInFrame(
-        &mut self,
+}
+impl<'a> LayoutWrite<'a> {
+    /// Commit to the resident area. Only a changed offset requires a
+    /// paint property update in the next scroll lifecycle.
+    pub fn CommitScrollOffset(
+        self,
+        node_id: u64,
+        offset: Offset,
+        scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
+    ) -> Option<()> {
+        let layout = self.0;
+        if layout.GetLayoutTreeMut()?.UpdateScrollOffset(node_id, offset, scroll_type)? {
+            layout.scrolled_ids_.insert(node_id);
+        }
+        Some(())
+    }
+    pub fn BorrowScrollSource(
+        self,
         id: u64,
         frame: NativeScrollFrameGeometry,
-    ) -> Option<NativeScrollSource<'_>> {
+    ) -> Option<NativeScrollSource<'a>> {
         let object =
-            self.GetLayoutTree()?.OutputNode(id)? as *const LayoutObject as *mut LayoutObject;
-        let scope = self.NativeScrollPassScope();
+            self.0.GetLayoutTree()?.OutputNode(id)? as *const LayoutObject as *mut LayoutObject;
+        let scope = self.0.NativeScrollPassScope();
         Some(NativeScrollSource {
             _scope: scope,
-            _engine: self,
+            _engine: self.0,
             object,
             frame,
         })
@@ -943,9 +509,13 @@ impl NativeScrollSource<'_> {
     ) -> NativeScrollResult {
         let object = unsafe { &*self.object };
         let style = object.StyleRef();
+        let Some((scroll, _)) = self._engine.ScrollEngine() else {
+            return NativeScrollResult::default();
+        };
+        let (align_x, align_y) = scroll.ScrollMarkerTargetAlignment(object);
         let mut params = ScrollIntoViewParams {
-            align_x: ScrollMarkerTargetAlignment(style, true),
-            align_y: ScrollMarkerTargetAlignment(style, false),
+            align_x,
+            align_y,
             include_self,
             ..ScrollIntoViewParams::default()
         };

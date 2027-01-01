@@ -366,7 +366,7 @@ impl Drop for LayoutObjectTree {
 
 impl LayoutObjectTree {
     #[inline(always)]
-    pub(crate) fn OutputNode(&self, id: u64) -> Option<&LayoutObject> {
+    pub fn OutputNode(&self, id: u64) -> Option<&LayoutObject> {
         layout_commit_output_node_lookup::output_node(self, id)
     }
 

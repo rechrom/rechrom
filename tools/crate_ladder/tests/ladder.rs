@@ -206,6 +206,9 @@ const ENGINES: &[Engine] = &[
             "intersection_geometry",
             "pointer_queries",
             "selection_queries",
+            "scroll_queries",
+            "scroll_markers",
+            "scroll_timelines",
             "layout_paint",
             "paint_publication",
             "retained_paint",
@@ -3447,7 +3450,10 @@ const LAYOUT_BASE: &str = "layout_base";
 
 /// Synchronous services over resident layout. These services have no
 /// Measure/Layout slot and cannot depend on concrete layout algorithms.
-const LAYOUT_QUERIES: &[&str] = &["intersection_geometry", "pointer_queries", "selection_queries"];
+const LAYOUT_QUERIES: &[&str] = &[
+    "intersection_geometry", "pointer_queries", "selection_queries",
+    "scroll_queries", "scroll_markers", "scroll_timelines",
+];
 
 /// Layout publishes inputs to PrePaint after geometry has settled.
 const LAYOUT_PAINT_SERVICES: &[&str] = &[
@@ -3467,6 +3473,8 @@ const LAYOUT_SHARED_ROOTS: &[&str] = &["layout_geometry", "layout_style", "layou
 /// Each production edge names the owning package, the child it assembles
 /// and the Chromium call site. Extra edges and stale entries both fail.
 const LAYOUT_PACKAGE_EDGES: &[(&str, &str, &str)] = &[
+    ("scroll_queries", "scroll_markers", "core/dom/scroll_marker_group_data.cc:81-125 and core/dom/scroll_marker_pseudo_element.cc:166-217"),
+    ("scroll_queries", "scroll_timelines", "core/animation/scroll_timeline.cc:95-166 and core/animation/view_timeline.cc:303-378"),
     ("layout_paint", "paint_publication", "core/frame/local_frame_view.cc:3034 and core/paint/paint_layer.cc:386-514"),
     ("layout_paint", "retained_paint", "core/layout/layout_object.cc:2970-3120"),
     ("layout_paint", "scroll_properties", "core/paint/paint_layer_scrollable_area.cc:2417-2440"),
@@ -3623,6 +3631,9 @@ fn layout_three_doors() {
                 if let Some(name) = family.get(&dep) {
                     if matches!(name.as_str(), "inline_formatting" | "line_layout" | "inline_runs") {
                         violations.push(format!("layout -> {name}: use the inline_layout branch exports"));
+                    }
+                    if matches!(name.as_str(), "scroll_markers" | "scroll_timelines") {
+                        violations.push(format!("layout -> {name}: use the scroll_queries branch exports"));
                     }
                     if name == "block_flow" {
                         violations.push(format!("layout -> {name}: use the block_layout branch exports"));

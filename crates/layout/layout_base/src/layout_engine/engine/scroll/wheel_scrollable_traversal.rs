@@ -6,7 +6,6 @@
 
 use crate::{
     internal::{layout_box::LayoutBox, layout_scrollable_area::PaintLayerScrollableArea},
-    layout_engine::LayoutEngine,
 };
 use foundation::Persistent;
 
@@ -78,7 +77,7 @@ pub struct NativeWheelScrollableAreaTraversal {
 }
 
 impl NativeWheelScrollableAreaTraversal {
-    pub(crate) fn ForObject(object: &crate::internal::layout_object::LayoutObject) -> Self {
+    pub fn ForObject(object: &crate::internal::layout_object::LayoutObject) -> Self {
         let diagnose = std::env::var_os("RECHROM_DIAG_INPUT_HIT_TEST").is_some();
         if diagnose {
             let node = object.DOMNodeHandle().map(dom_node::Node::Id);
@@ -184,20 +183,4 @@ fn GetNearestScrollableArea(mut next_box: *mut LayoutBox) -> *mut PaintLayerScro
     // VisualViewport ScrollableArea in LayoutNG, so ending the cursor is the
     // explicit unsupported branch; do not substitute the LayoutView area.
     std::ptr::null_mut()
-}
-
-impl LayoutEngine {
-    /// Source: core/scroll/scrollable_area.cc:1526-1536.
-    pub fn WheelScrollableAreaTraversal(
-        &self,
-        target_node_id: u64,
-    ) -> NativeWheelScrollableAreaTraversal {
-        let Some(object) = self
-            .GetLayoutTree()
-            .and_then(|tree| tree.OutputNode(target_node_id))
-        else {
-            return NativeWheelScrollableAreaTraversal::Empty();
-        };
-        NativeWheelScrollableAreaTraversal::ForObject(object)
-    }
 }

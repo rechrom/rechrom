@@ -19,6 +19,7 @@ layout_base = { path = "../layout_base", features = ["translation_in_progress"] 
 intersection_geometry = { path = "../intersection_geometry" }
 pointer_queries = { path = "../pointer_queries" }
 selection_queries = { path = "../selection_queries" }
+scroll_queries = { path = "../scroll/scroll_queries" }
 layout_paint = { path = "../paint/layout_paint" }
 paint_input_types = { path = "../paint_input_types" }
 layout_geometry = { path = "../layout_geometry" }

@@ -4406,6 +4406,7 @@ dependencies = [
  "paint_input_types",
  "pointer_queries",
  "replaced_layout",
+ "scroll_queries",
  "scroll_snap",
  "selection_queries",
  "table_layout",
@@ -7234,6 +7235,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "scroll_markers"
+version = "0.0.1"
+dependencies = [
+ "layout_base",
+ "layout_style",
+]
+
+[[package]]
 name = "scroll_properties"
 version = "0.0.1"
 dependencies = [
@@ -7243,10 +7252,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "scroll_queries"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "gfx",
+ "layout_base",
+ "layout_style",
+ "scroll_markers",
+ "scroll_snap",
+ "scroll_timelines",
+ "style_values",
+]
+
+[[package]]
 name = "scroll_snap"
 version = "0.0.1"
 dependencies = [
  "gfx",
+]
+
+[[package]]
+name = "scroll_timelines"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "gfx",
+ "layout_base",
+ "layout_geometry",
+ "style_values",
 ]
 
 [[package]]

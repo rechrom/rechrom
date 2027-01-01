@@ -21,7 +21,7 @@ linking, specify all fields explicitly. A Rust struct update with
 | Document borrows and observer dispatch | Shared contracts in the base | `layout_base/src/layout_engine/layout_query_engines.rs` | Complete in `layout_base/src/layout_engine/queries.rs` |
 | `ILayoutPointerEngine` | Pointer leaf with borrowed targets | Contract and built-in shared `layout_query_engines.rs` | [pointer_queries/src/pointer.rs](../../../crates/layout/pointer_queries/src/pointer.rs) transforms points, finds the layer origin and resolves drag, scrollbar and resize geometry |
 | `ILayoutSelectionEngine` | Selection leaf with a document transaction | Contract and built-in shared `layout_query_engines.rs` | [selection_queries/src/selection.rs](../../../crates/layout/selection_queries/src/selection.rs) handles selection mutations, bounds and focus. [wrap.rs](../../../crates/layout/selection_queries/src/wrap.rs) reads committed line breaks |
-| `ILayoutScrollEngine` | Exclusive scroll source | Contract and built-in shared `layout_query_engines.rs` | `layout_base/src/layout_engine/engine/scroll/queries.rs` still selects and lends sources from private document state |
+| `ILayoutScrollEngine` | Scroll queries and two geometry providers | Contract and built-in shared `layout_query_engines.rs` | [scroll_queries/src/engine.rs](../../../crates/layout/scroll/scroll_queries/src/engine.rs) selects scrollers and owns the timeline and marker providers. The document lends native sources |
 | `ILayoutIntersectionEngine` | One independent leaf | `layout_base/src/layout_engine/engine/observers/intersection_observer_geometry.rs` and a forwarding implementation | Moved to `intersection_geometry/src/observer.rs`. The public name remains `layout::registry::LayoutIntersectionEngine` |
 
 The facade exports `LayoutPointerEngine` and `LayoutSelectionEngine` from
@@ -51,8 +51,38 @@ The facade selects the default intersection implementation. The query
 package depends on `layout_base`, `layout_geometry`, `foundation`, `gfx` and
 `intersection_observer`. The [ladder](../../../tools/crate_ladder/tests/ladder.rs)
 rejects a production edge from another engine, the base, a shared root or
-a concrete algorithm to a query package. Queries cannot import the facade,
-another query implementation or a concrete algorithm.
+a concrete algorithm to a query package. Query packages cannot import the
+facade or a concrete algorithm. The two edges from `scroll_queries` to its
+children are the only dependencies between query packages.
+
+### Scroll construction
+
+The facade exports the parent, its two children and their contracts from
+`layout::registry`. Existing callers that used the unit value
+`LayoutScrollEngine` now construct `LayoutScrollEngine::default()`. A host
+can replace either child by passing live instances to the constructor.
+
+```rust
+use layout::registry::{LayoutScrollEngine, ScrollMarkerEngine, ScrollTimelineEngine};
+use std::sync::Arc;
+
+let scroll = LayoutScrollEngine::new(
+    Box::new(ScrollTimelineEngine),
+    Box::new(ScrollMarkerEngine),
+);
+let options = layout::LayoutOptions {
+    scroll: Some(Arc::new(scroll)),
+    ..Default::default()
+};
+```
+
+`ILayoutScrollEngine` implementors now supply `IsScrollContainer` and
+`ScrollMarkerTargetAlignment`. With `scroll: None`, marker ancestor lookup
+returns false and no native scroll source is available. The document
+still owns CSSOM scroll offsets, viewport size, anchoring, activity queues
+and pending paint updates. `pass.CommitScrollOffset` marks a scroller for
+paint only when the resident area's offset changes. Neither child retains
+the tree or an area between calls.
 
 ## Call paths
 
@@ -77,6 +107,20 @@ Source citations below refer to Chromium
   `html/forms/text_control_element.cc:82-129,1215-1251` over the current
   line boxes, break tokens and UTF-16 offset mapping. It returns no
   override if the editor lacks a usable inline formatting context.
+- `animation/scroll_timeline.cc:95-166` and `animation/view_timeline.cc:303-378`
+  describe the source and the subject's range. The parent scopes the layout
+  tables and calls [timelines.Offsets](../../../crates/layout/scroll/scroll_timelines/src/timeline.rs).
+  For the nearest scroller the first ancestor supplies the writing mode,
+  then the physical axis selects the scrollable ancestor. A view timeline
+  uses [subject geometry](../../../crates/layout/scroll/scroll_timelines/src/view.rs)
+  before transforms, with a separate sticky adjustment.
+- `dom/scroll_marker_group_data.cc:81-125` and
+  `dom/scroll_marker_pseudo_element.cc:166-217` distinguish the originating
+  target from the selected marker inside its group. The chooser and the
+  native activation source both call `scroll.ScrollMarkerTargetAlignment`.
+  [markers.TargetAlignment](../../../crates/layout/scroll/scroll_markers/src/marker.rs)
+  treats missing alignment as start. `markers.SelectedMarkerParams` chooses
+  the nearest edge by default and applies snapping on the group's axes.
 - `html/forms/select_type.cc:1720-1754` scrolls just the list box. In
   Rechrom the select task reaches `FormControl().ScrollSelectOptionIntoView`.
   That operation and `ScrollMut()` now enter the same

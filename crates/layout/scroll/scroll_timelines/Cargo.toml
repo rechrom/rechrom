@@ -1,0 +1,11 @@
+[package]
+name = "scroll_timelines"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../../base/foundation" }
+gfx = { path = "../../../base/gfx" }
+layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
+layout_geometry = { path = "../../layout_geometry" }
+style_values = { path = "../../../base/style_values" }

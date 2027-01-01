@@ -5,7 +5,7 @@ use crate::{
         layout_box::LayoutBox, layout_object::LayoutObject, layout_pass_scope::LayoutPassScope,
         scroll_types::IncludeScrollbarsInRect, scrollbar_orientation::ScrollbarOrientation,
     },
-    layout_engine::LayoutEngine,
+    layout_engine::{LayoutEngine, LayoutWrite},
     engine::scroll::autoscroll_source::NativeLogicalScrollArea,
 };
 use foundation::{ DynamicTo, PhysicalRect};
@@ -162,29 +162,26 @@ impl LayoutEngine {
         });
         disposed
     }
-    pub fn NativeUserScrollSource<'a>(
-        &'a mut self,
+}
+impl<'a> LayoutWrite<'a> {
+    pub fn BorrowUserScrollSource(
+        self,
         native: &'a NativeLogicalScrollArea,
     ) -> Option<NativeUserScrollSource<'a>> {
         if native.Area().HasBeenDisposed() {
             return None;
         }
         if let Some(queue) = native.Area().UserScrollDisposalQueue() {
-            self.user_scroll_disposal_queues_
+            self.0.user_scroll_disposal_queues_
                 .entry(std::rc::Rc::as_ptr(&queue) as usize)
                 .or_insert(queue);
         }
-        let scope = self.NativeScrollPassScope();
+        let scope = self.0.NativeScrollPassScope();
         Some(NativeUserScrollSource {
             _scope: scope,
-            _engine: self,
+            _engine: self.0,
             native,
         })
-    }
-    pub fn LayoutViewportLogicalScrollArea(&self) -> Option<NativeLogicalScrollArea> {
-        let root = self.GetLayoutTree()?.Root() as *const LayoutObject as *mut LayoutObject;
-        let box_ = unsafe { DynamicTo::<LayoutBox>(root).as_ref()? };
-        NativeLogicalScrollArea::FromPointer(box_.GetScrollableArea())
     }
 }
 impl LayoutEngine {
@@ -533,11 +530,10 @@ impl NativeUserScrollSource<'_> {
     }
 }
 
-impl LayoutEngine {
-    pub fn TakeNativeScrollbarActivities(
-        &mut self,
-    ) -> Vec<crate::internal::layout_scrollable_area::NativeScrollbarActivity> {
-        if let Some(root) = self
+impl LayoutWrite<'_> {
+    pub fn TakeScrollbarActivities(self) -> Vec<crate::internal::layout_scrollable_area::NativeScrollbarActivity> {
+        let layout = self.0;
+        if let Some(root) = layout
             .GetLayoutTree()
             .map(|tree| tree.Root() as *const LayoutObject)
         {
@@ -546,17 +542,17 @@ impl LayoutEngine {
             };
             if let Some(view) = view {
                 let disposals = view.ScrollAreaDisposalQueue();
-                self.user_scroll_disposal_queues_
+                layout.user_scroll_disposal_queues_
                     .entry(std::rc::Rc::as_ptr(&disposals) as usize)
                     .or_insert(disposals);
                 let queue = view.ScrollbarActivityQueue();
-                self.scrollbar_activity_queues_
+                layout.scrollbar_activity_queues_
                     .entry(std::rc::Rc::as_ptr(&queue) as usize)
                     .or_insert(queue);
             }
         }
         let mut result = Vec::new();
-        self.scrollbar_activity_queues_.retain(|_, queue| {
+        layout.scrollbar_activity_queues_.retain(|_, queue| {
             result.append(&mut queue.borrow_mut());
             std::rc::Rc::strong_count(queue) > 1
         });

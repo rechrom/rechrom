@@ -545,7 +545,7 @@ impl LayoutBox {
     ) -> NativeScrollResult {
         LayoutBoxScrollRectToVisible(self, rect, params)
     }
-    pub(crate) fn ScrollIntoOwnArea(
+    pub fn ScrollIntoOwnArea(
         &self,
         rect: PhysicalRect,
         margin: PhysicalBoxStrut,
@@ -556,7 +556,7 @@ impl LayoutBox {
     /// scroll_into_view_util::GetScrollOffsetToExpose over this box's own
     /// ScrollableArea for an absolute rect, without scrolling
     /// (ScrollMarkerChooser::GetScrollTargetPosition).
-    pub(crate) fn ScrollOffsetToExpose(
+    pub fn ScrollOffsetToExpose(
         &self,
         absolute: PhysicalRect,
         margin: PhysicalBoxStrut,

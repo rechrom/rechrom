@@ -55,12 +55,13 @@ pub mod registry {
         LayoutRead, LayoutWrite,
         ILayoutPointerEngine,
         ILayoutSelectionEngine,
-        ILayoutScrollEngine, LayoutScrollEngine,
+        ILayoutScrollEngine, IScrollMarkerEngine, IScrollTimelineEngine,
         ILayoutIntersectionEngine,
     };
     pub use intersection_geometry::LayoutIntersectionEngine;
     pub use pointer_queries::LayoutPointerEngine;
     pub use selection_queries::LayoutSelectionEngine;
+    pub use scroll_queries::{LayoutScrollEngine, ScrollMarkerEngine, ScrollTimelineEngine};
     pub use layout_paint::{
         LayoutPaintEngine, LayoutPublicationEngine, RetainedPaintEngine, ScrollPaintPropertyEngine,
     };
@@ -456,7 +457,7 @@ pub mod values {
     };
     pub use layout_base::engine::scroll::scroll_source::{
         NativeLayoutSnapPlan, NativeScrollBubble, NativeScrollFrameGeometry,
-        NativeScrollMarkerScroller, NativeScrollResult, NativeScrollTimelineOffsets,
+        NativeScrollMarkerScroller, NativeScrollResult, NativeScrollTimelineOffsets, NativeViewTimelineOffsets,
         NativeSnapAnimationState, ScrollAlignment, ScrollAlignmentBehavior, ScrollIntoViewOptions,
         ScrollIntoViewParams, ScrollLogicalPosition,
     };
@@ -663,7 +664,7 @@ impl Default for LayoutOptions {
             inline: None,
             pointer: Some(std::sync::Arc::new(registry::LayoutPointerEngine)),
             selection: Some(std::sync::Arc::new(registry::LayoutSelectionEngine)),
-            scroll: Some(std::sync::Arc::new(registry::LayoutScrollEngine)),
+            scroll: Some(std::sync::Arc::new(registry::LayoutScrollEngine::default())),
             intersection: Some(std::sync::Arc::new(registry::LayoutIntersectionEngine)),
             paint: Some(std::sync::Arc::new(registry::LayoutPaintEngine::default())),
             multicol: Some(std::sync::Arc::new(registry::MulticolLayoutEngine::default())),

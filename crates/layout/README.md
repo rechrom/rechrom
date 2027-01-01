@@ -323,6 +323,11 @@ old `layoutng_*` source-package names at the repository boundary.
 - [`pointer_queries`](pointer_queries/src/pointer.rs) implements the default
   mouse, drag image, scrollbar and resize queries. The base roots the
   target and scroll area for each borrow.
+- [`scroll_queries`](scroll/scroll_queries/src/engine.rs) resolves live scrollers,
+  viewport geometry and [compositor identities](scroll/scroll_queries/src/compositor.rs).
+  Its constructor takes a [timeline sampler](scroll/scroll_timelines/src/timeline.rs)
+  and a [marker policy](scroll/scroll_markers/src/marker.rs). The document lends
+  native scroll sources and commits offsets under the original exclusive borrow.
 - [`selection_queries`](selection_queries/src/selection.rs) handles selection
   changes, bounds, focus invalidation and [text control wrapping](selection_queries/src/wrap.rs).
   The document commits editing state and updates resident paint inputs together.
@@ -333,7 +338,8 @@ old `layoutng_*` source-package names at the repository boundary.
   [observation](intersection_geometry/src/observer.rs) and
   [scroll thresholds](intersection_geometry/src/scroll.rs).
   Its contract and call scopes live in `layout_base/src/layout_engine/queries.rs`.
-  Query packages depend only on the base and shared roots.
+  The facade reaches the scroll children through `scroll_queries`. Each
+  query branch can use the base and shared roots without importing algorithms.
 - [Layout paint](paint/layout_paint/src/lib.rs) assembles the three
   [publication services](#prepaint-publication) that supply inputs to
   PrePaint after geometry has settled.

@@ -1,8 +1,10 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Geometry used by Blink core/animation/view_timeline.cc, read under
 //! the layout scroll pass. No layout object survives the snapshot.
-use super::scroll_source::NativeViewTimelineOffsets;
-use crate::internal::{
+use crate::ScrollTimelineEngine;
+use foundation::{DynamicTo, LayoutUnit, MinimumValueForLength};
+use layout_base::engine::scroll::scroll_source::NativeViewTimelineOffsets;
+use layout_base::internal::{
     layout_box::LayoutBox,
     layout_box_model_object::LayoutBoxModelObject,
     layout_inline::LayoutInline,
@@ -10,7 +12,6 @@ use crate::internal::{
     layout_scrollable_area::PaintLayerScrollableArea,
     map_coordinates_flags::{MapCoordinatesFlags, MapCoordinatesMode},
 };
-use foundation::{DynamicTo, LayoutUnit, MinimumValueForLength};
 use layout_geometry::geometry::axis::PhysicalAxis;
 use style_values::TimelineInset;
 
@@ -59,51 +60,54 @@ fn SubjectPosition(subject: &LayoutObject, source: &LayoutBox) -> (f32, f32) {
 }
 
 // cpp: view_timeline.cc:303-378.
-pub(super) fn CalculateOffsets(
-    subject: &LayoutObject,
-    source: &LayoutBox,
-    area: &PaintLayerScrollableArea,
-    axis: PhysicalAxis,
-    inset: &TimelineInset,
-) -> Option<NativeViewTimelineOffsets> {
-    let size = SubjectSize(subject)?;
-    let position = SubjectPosition(subject, source);
-    let viewport = area.LayoutContentRectDefault();
-    let horizontal = axis == PhysicalAxis::kHorizontal;
-    let (offset, size, viewport) = if horizontal {
-        (f64::from(position.0), f64::from(size.0), viewport.Width())
-    } else {
-        (f64::from(position.1), f64::from(size.1), viewport.Height())
-    };
+impl ScrollTimelineEngine {
+    pub(crate) fn CalculateOffsets(
+        &self,
+        subject: &LayoutObject,
+        source: &LayoutBox,
+        area: &PaintLayerScrollableArea,
+        axis: PhysicalAxis,
+        inset: &TimelineInset,
+    ) -> Option<NativeViewTimelineOffsets> {
+        let size = SubjectSize(subject)?;
+        let position = SubjectPosition(subject, source);
+        let viewport = area.LayoutContentRectDefault();
+        let horizontal = axis == PhysicalAxis::kHorizontal;
+        let (offset, size, viewport) = if horizontal {
+            (f64::from(position.0), f64::from(size.0), viewport.Width())
+        } else {
+            (f64::from(position.1), f64::from(size.1), viewport.Height())
+        };
 
-    // ResolveAuto / ComputeInset (view_timeline.cc:47-78).
-    let style = source.StyleRef();
-    let (mut start, mut end) = (inset.GetStart(), inset.GetEnd());
-    let block = horizontal != style.IsHorizontalWritingMode();
-    if start.IsAuto() {
-        start = if block {
-            style.ScrollPaddingBlockStart()
-        } else {
-            style.ScrollPaddingInlineStart()
+        // ResolveAuto / ComputeInset (view_timeline.cc:47-78).
+        let style = source.StyleRef();
+        let (mut start, mut end) = (inset.GetStart(), inset.GetEnd());
+        let block = horizontal != style.IsHorizontalWritingMode();
+        if start.IsAuto() {
+            start = if block {
+                style.ScrollPaddingBlockStart()
+            } else {
+                style.ScrollPaddingInlineStart()
+            };
+        }
+        if end.IsAuto() {
+            end = if block {
+                style.ScrollPaddingBlockEnd()
+            } else {
+                style.ScrollPaddingInlineEnd()
+            };
+        }
+        let end_side = MinimumValueForLength(end, viewport).ToDouble();
+        let start_side = MinimumValueForLength(start, viewport).ToDouble();
+        let mut offsets = NativeViewTimelineOffsets {
+            start: offset - viewport.ToDouble() + end_side,
+            end: offset + size - start_side,
+            entry_crossing_distance: size,
+            exit_crossing_distance: size,
         };
+        ApplyStickyAdjustments(subject, source, axis, viewport, size, offset, &mut offsets);
+        Some(offsets)
     }
-    if end.IsAuto() {
-        end = if block {
-            style.ScrollPaddingBlockEnd()
-        } else {
-            style.ScrollPaddingInlineEnd()
-        };
-    }
-    let end_side = MinimumValueForLength(end, viewport).ToDouble();
-    let start_side = MinimumValueForLength(start, viewport).ToDouble();
-    let mut offsets = NativeViewTimelineOffsets {
-        start: offset - viewport.ToDouble() + end_side,
-        end: offset + size - start_side,
-        entry_crossing_distance: size,
-        exit_crossing_distance: size,
-    };
-    ApplyStickyAdjustments(subject, source, axis, viewport, size, offset, &mut offsets);
-    Some(offsets)
 }
 
 #[derive(Clone, Copy, PartialEq)]

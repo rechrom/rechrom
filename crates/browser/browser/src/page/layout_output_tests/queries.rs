@@ -15,13 +15,14 @@ use layout::queries::{
     NativeWheelScrollableAreaTraversal,
 };
 use layout::registry::{
-    ILayoutIntersectionEngine, ILayoutPointerEngine, ILayoutScrollEngine, LayoutIntersectionEngine,
-    LayoutPointerEngine, LayoutRead, LayoutScrollEngine, LayoutWrite,
+    ILayoutIntersectionEngine, ILayoutPointerEngine, ILayoutScrollEngine, IScrollMarkerEngine,
+    LayoutBox, LayoutIntersectionEngine, LayoutObject, LayoutPointerEngine, LayoutRead,
+    LayoutScrollEngine, LayoutWrite, ScrollMarkerEngine, ScrollTimelineEngine,
 };
 use layout::result::NativeIntersectionRoot;
 use layout::values::{
     NativeScrollMarkerScroller, NativeScrollResult, NativeScrollTimelineOffsets,
-    NativeScrollbarActivity, ResizerHitTestType,
+    NativeScrollbarActivity, ResizerHitTestType, ScrollAlignment, ScrollIntoViewParams,
 };
 use std::sync::{
     atomic::{AtomicUsize, Ordering::Relaxed},
@@ -148,8 +149,10 @@ fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
         rendering.initial.layout =
             Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
-        page.ParseDocumentSource("<!doctype html><div id='box' style='height:500px'></div>")
-            .unwrap();
+        page.ParseDocumentSource(
+            "<!doctype html><div id='box' style='height:500px;overflow:hidden'></div>",
+        )
+        .unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
         let target = id(&page.state, "box");
         let _lease = page.LeaseLayoutDocument().unwrap();
@@ -157,6 +160,7 @@ fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
         assert!(layout.Pointer().HasLayoutView());
         assert!(layout.Pointer().MouseLayoutViewportScrollOffset().is_none());
         assert!(layout.Scroll().LayoutViewportVisibleContentSize().is_some());
+        assert!(!layout.Scroll().IsScrollContainer(target));
         let query = layout.Query();
         let output = query.Output().unwrap();
         assert!(output.Node(target).is_some());
@@ -191,17 +195,34 @@ fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
 // Keep unrelated operations on the real implementations, including the
 // mutable sources that must retain their original document lifetime.
 macro_rules! delegate {
-    ($engine:ident, $($name:ident $(<$lt:lifetime>)? ($($arg:ident: $ty:ty),*) -> $result:ty;)*) => {
+    ($this:ident, $engine:expr, $($name:ident $(<$lt:lifetime>)? ($($arg:ident: $ty:ty),*) -> $result:ty;)*) => {
         $(
-            fn $name $(<$lt>)? (&self, $($arg: $ty),*) -> $result {
+            fn $name $(<$lt>)? (&$this, $($arg: $ty),*) -> $result {
                 $engine.$name($($arg),*)
             }
         )*
     };
 }
 
+struct MarkerProbe(Arc<AtomicUsize>);
+impl IScrollMarkerEngine for MarkerProbe {
+    fn IsScrollContainer(&self, object: &LayoutObject) -> bool {
+        !ScrollMarkerEngine.IsScrollContainer(object)
+    }
+    fn TargetAlignment(&self, target: &LayoutObject) -> (ScrollAlignment, ScrollAlignment) {
+        self.0.fetch_add(1, Relaxed);
+        ScrollMarkerEngine.TargetAlignment(target)
+    }
+    delegate! {
+        self, ScrollMarkerEngine,
+        Scroller(owner: &LayoutBox) -> Option<NativeScrollMarkerScroller>;
+        SelectedMarkerParams(group: &LayoutBox, marker: &LayoutObject, snap: bool) -> ScrollIntoViewParams;
+    }
+}
+
 #[derive(Default)]
 struct Probe {
+    scroll: LayoutScrollEngine,
     lookups: AtomicUsize,
     sources: AtomicUsize,
     cached: AtomicUsize,
@@ -245,7 +266,7 @@ impl ILayoutPointerEngine for Probe {
         )
     }
     delegate! {
-        LayoutPointerEngine,
+        self, LayoutPointerEngine,
         Apply(pass: LayoutRead<'_>, mutation: PointerMutation<'_>) -> bool;
         MouseLayoutViewportScrollOffset(pass: LayoutRead<'_>) -> Option<(f32, f32)>;
         MouseLayoutViewportScrollOffsetInt(pass: LayoutRead<'_>) -> Option<(i32, i32)>;
@@ -267,7 +288,7 @@ impl ILayoutPointerEngine for Probe {
 
 impl ILayoutScrollEngine for Probe {
     fn PageScaleGeometry(&self, pass: LayoutRead<'_>) -> Option<NativePageScaleGeometry> {
-        let mut geometry = LayoutScrollEngine.PageScaleGeometry(pass)?;
+        let mut geometry = self.scroll.PageScaleGeometry(pass)?;
         geometry.document_size.set_width(731);
         Some(geometry)
     }
@@ -277,10 +298,12 @@ impl ILayoutScrollEngine for Probe {
         id: u64,
     ) -> Option<NativeScrollSource<'b>> {
         self.sources.fetch_add(1, Relaxed);
-        LayoutScrollEngine.NativeScrollSource(pass, id)
+        self.scroll.NativeScrollSource(pass, id)
     }
     delegate! {
-        LayoutScrollEngine,
+        self, self.scroll,
+        IsScrollContainer(pass: LayoutRead<'_>, node_id: u64) -> bool;
+        ScrollMarkerTargetAlignment(target: &LayoutObject) -> (ScrollAlignment, ScrollAlignment);
         Apply(pass: LayoutWrite<'_>, mutation: ScrollMutation) -> bool;
         AutoscrollLayoutFor(pass: LayoutRead<'_>, id: u64) -> Option<NativeAutoscrollLayout>;
         LogicalScrollLayoutFor(pass: LayoutRead<'_>, id: u64) -> Option<NativeAutoscrollLayout>;
@@ -332,7 +355,14 @@ impl ILayoutIntersectionEngine for Probe {
 fn page_and_output_share_selected_queries_across_documents() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
-        let probe = Arc::new(Probe::default());
+        let marker_alignments = Arc::new(AtomicUsize::new(0));
+        let probe = Arc::new(Probe {
+            scroll: LayoutScrollEngine::new(
+                Box::new(ScrollTimelineEngine),
+                Box::new(MarkerProbe(marker_alignments.clone())),
+            ),
+            ..Default::default()
+        });
         let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
             pointer: Some(probe.clone()),
             scroll: Some(probe.clone()),
@@ -352,6 +382,7 @@ fn page_and_output_share_selected_queries_across_documents() {
             page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
             let frame = main_document(&page.state);
             let node = id(&page.state, "box");
+            let inner = id(&page.state, "inner");
             let list = id(&page.state, "list");
             let option = id(&page.state, "last");
             let container = {
@@ -399,6 +430,7 @@ fn page_and_output_share_selected_queries_across_documents() {
                     output.PageScaleGeometry().unwrap().document_size.width(),
                     731
                 );
+                assert!(!layout.Scroll().IsScrollContainer(node));
                 let before = probe.sources.load(Relaxed);
                 assert!(layout
                     .ScrollMut()
@@ -410,6 +442,24 @@ fn page_and_output_share_selected_queries_across_documents() {
                     .FormControl()
                     .ScrollSelectOptionIntoView(container, option);
                 assert_eq!(probe.sources.load(Relaxed), before + 2);
+
+                // Choosing a marker and activating it must consult the same policy.
+                let alignments = marker_alignments.load(Relaxed);
+                assert_eq!(
+                    layout
+                        .Scroll()
+                        .ScrollMarkerTargetOffset(node, inner)
+                        .unwrap()
+                        .y,
+                    0.
+                );
+                assert_eq!(marker_alignments.load(Relaxed), alignments + 1);
+                layout
+                    .ScrollMut()
+                    .NativeScrollSource(inner)
+                    .unwrap()
+                    .ScrollMarkerTargetIntoView(node, false);
+                assert_eq!(marker_alignments.load(Relaxed), alignments + 2);
             }
 
             let tree = page.state.FrameTree();
@@ -421,7 +471,7 @@ fn page_and_output_share_selected_queries_across_documents() {
                     .unwrap()
             };
             let scroller = observer_target(node);
-            let target = observer_target(id(&page.state, "inner"));
+            let target = observer_target(inner);
             let mut cache = CachedRects::default();
             let mut root = None;
             let before = probe.cached.load(Relaxed);
