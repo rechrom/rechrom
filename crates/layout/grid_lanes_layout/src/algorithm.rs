@@ -10,6 +10,7 @@ use crate::{
 };
 use foundation::{kIndefiniteSize, LayoutUnit, MakeGarbageCollected, To};
 use grid_tracks::{
+    baselines::ComputeBaselineOffset,
     contributions::HasBlockSizeDependentGridItem,
     items::{
         AlignmentOffset, GridItemData, GridItemDataCalculateAvailableSizeProvider,
@@ -17,7 +18,7 @@ use grid_tracks::{
         GridItemsSortByOrderPropertyProvider,
     },
     track_sizing::{GridTrackSizingAlgorithm, SizingConstraint},
-    tracks::GridLayoutTrackCollection,
+    tracks::{GridLayoutTrackCollection, GridTrackBaselines},
 };
 use layout_base::{
     block_break_token::BlockBreakToken,
@@ -31,7 +32,8 @@ use layout_base::{
         layout_input_node::MinMaxSizesFloatInput,
         length_utils::{
             ClampIntrinsicBlockSize, ComputeBlockSizeForFragment, ComputeMarginsFor,
-            ComputeMinAndMaxContentContribution,
+            ComputeMarginsForDirection, ComputeMinAndMaxContentContribution,
+            ComputeMinAndMaxContentContributionForSelf,
         },
         min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
     },
@@ -122,21 +124,16 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         let sized = SizeTracks(base, &mut items, SizingConstraint::kLayout);
         let tracks = &sized.tracks;
         let columns = tracks.Direction() == kForColumns;
-        let mut positions = Positions(base, tracks, items.HasStackingAxisAlignment());
         let mut children = Vec::with_capacity(items.Size() as usize);
-        for index in 0..items.Size() {
-            let item = items.At(index);
-            let (span, start) = positions.Resolve(*item.Span(tracks.Direction()));
-            item.resolved_position.SetSpan(&span, tracks.Direction());
-            children.push(Child::Layout(
-                base,
-                item,
-                tracks,
-                &mut positions,
-                index,
-                start,
-            ));
-        }
+        let positions = PlaceItems(
+            base,
+            &mut items,
+            tracks,
+            PlacementPhase::Layout {
+                baselines: sized.baselines.as_ref(),
+                children: &mut children,
+            },
+        );
         let edges = *base.BorderScrollbarPadding();
         let content = if columns {
             positions.Size()
@@ -305,16 +302,30 @@ fn ChildSpace(
     } else {
         available.block_size = size;
     }
-    (
-        Space(
-            base,
-            item,
-            available,
-            slot,
-            LogicalSize::new(kIndefiniteSize, kIndefiniteSize),
-        ),
-        size,
-    )
+    // Lines 1321-1339,3217-3242. Keep the same max-content constraint
+    // used in track sizing if the child's inline axis is the indefinite
+    // stacking axis. Its percentage basis stays indefinite.
+    let mut fixed = LogicalSize::new(kIndefiniteSize, kIndefiniteSize);
+    let parallel = item.is_parallel_with_root_grid;
+    let inline = if parallel {
+        available.inline_size
+    } else {
+        available.block_size
+    };
+    if matches!(slot, LayoutResultCacheSlot::kLayout)
+        && parallel == (tracks.Direction() == kForRows)
+        && inline == kIndefiniteSize
+    {
+        let measure = Space(base, item, fixed, LayoutResultCacheSlot::kMeasure, fixed);
+        let sizes = ComputeMinAndMaxContentContributionForSelf(&item.node, &measure);
+        item.is_sizing_dependent_on_block_size |= sizes.depends_on_block_constraints;
+        if parallel {
+            fixed.inline_size = sizes.sizes.max_size;
+        } else {
+            fixed.block_size = sizes.sizes.max_size;
+        }
+    }
+    (Space(base, item, available, slot, fixed), size)
 }
 
 // Lines 3136-3174, 3357-3377. A fallback fixes the child's inline
@@ -358,23 +369,54 @@ struct Child {
     outer_size: LayoutUnit,
 }
 
-impl Child {
-    // Lines 1273-1392,1465-1569. Account for margins once in each axis.
-    fn Layout(
-        base: &Base,
-        item: &mut GridItemData,
-        tracks: &GridLayoutTrackCollection,
-        positions: &mut RunningPositions,
-        index: u32,
-        start: LayoutUnit,
-    ) -> Self {
+enum PlacementPhase<'a> {
+    CollectBaselines(&'a mut GridTrackBaselines),
+    Layout {
+        baselines: Option<&'a GridTrackBaselines>,
+        children: &'a mut Vec<Child>,
+    },
+}
+
+// Lines 2917-2977. The pass retains the assigned spans, never its running
+// positions or child results. A non-aligned item can change later spans.
+pub(super) fn CollectTrackBaselines(
+    base: &Base,
+    items: &mut GridItems,
+    tracks: &GridLayoutTrackCollection,
+) -> GridTrackBaselines {
+    let mut baselines = GridTrackBaselines::default();
+    baselines.Reset(tracks.GetSetCount());
+    PlaceItems(
+        base,
+        items,
+        tracks,
+        PlacementPhase::CollectBaselines(&mut baselines),
+    );
+    baselines
+}
+
+// Lines 1209-1392,1465-1594. Both phases place every in-flow item,
+// including dense packing, before using its final track indices.
+fn PlaceItems(
+    base: &Base,
+    items: &mut GridItems,
+    tracks: &GridLayoutTrackCollection,
+    mut phase: PlacementPhase<'_>,
+) -> RunningPositions {
+    let axis = tracks.Direction();
+    let alignment =
+        matches!(phase, PlacementPhase::Layout { .. }) && items.HasStackingAxisAlignment();
+    let mut positions = Positions(base, tracks, alignment);
+    for index in 0..items.Size() {
+        let item = items.At(index);
+        let (span, start) = positions.Resolve(*item.Span(axis));
+        item.resolved_position.SetSpan(&span, axis);
         let (space, size) = ChildSpace(base, item, tracks, LayoutResultCacheSlot::kLayout);
         let result = item.node.Layout(&space, null(), null(), null());
         let parent = base.GetConstraintSpace();
         let margins = ComputeMarginsFor(&space, item.node.Style(), parent);
         let physical = unsafe { &*To::<PhysicalBoxFragment>((*result).GetPhysicalFragment()) };
         let fragment = LogicalBoxFragment::new(parent.GetWritingDirection(), physical);
-        let axis = tracks.Direction();
         let (grid_size, before, after, outer_size) = if axis == kForColumns {
             (
                 fragment.InlineSize(),
@@ -391,22 +433,43 @@ impl Child {
             )
         };
         let start = positions.Place(index, item, tracks, start, outer_size);
+        let (baselines, children) = match &mut phase {
+            PlacementPhase::CollectBaselines(data) => {
+                if item.IsBaselineAligned(axis) {
+                    let direction = item.BaselineWritingDirection(axis);
+                    let margins = ComputeMarginsForDirection(&space, item.node.Style(), direction);
+                    let extra = item.GetExtraMarginForBaseline(axis, &margins, tracks);
+                    data.StoreItemBaseline(
+                        item,
+                        axis,
+                        &LogicalBoxFragment::new(direction, physical),
+                        extra,
+                    );
+                }
+                continue;
+            }
+            PlacementPhase::Layout {
+                baselines,
+                children,
+            } => (*baselines, children),
+        };
         let grid = tracks.GetSetOffset(item.SetIndices(axis).begin)
             + AlignmentOffset(
                 size,
                 grid_size,
                 before,
                 after,
-                before,
+                ComputeBaselineOffset(item, baselines, &fragment, axis, size),
                 item.Alignment(axis),
                 item.IsOverflowSafe(axis),
             );
-        Self {
+        children.push(Child {
             result,
             margins,
             grid,
             start,
             outer_size,
-        }
+        });
     }
+    positions
 }

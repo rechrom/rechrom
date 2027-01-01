@@ -195,22 +195,13 @@ impl GridLayoutData {
         !self.baselines(direction).is_null()
     }
 
-    // cpp: layoutng/internal/grid_layout_data.h:121-130
-    pub fn MajorBaseline(&self, direction: GridTrackSizingDirection, set_index: u32) -> LayoutUnit {
-        let baselines = self.baselines(direction);
-        if baselines.is_null() || set_index as usize >= unsafe { &*baselines }.major.len() {
-            return LayoutUnit::Min();
-        }
-        unsafe { &*baselines }.major[set_index as usize]
+    // cpp: layoutng/internal/grid_layout_data.h:121-141,159-179
+    pub fn GetBaselines(&self, direction: GridTrackSizingDirection) -> Option<&GridTrackBaselines> {
+        unsafe { self.baselines(direction).as_ref() }
     }
 
-    // cpp: layoutng/internal/grid_layout_data.h:132-141
-    pub fn MinorBaseline(&self, direction: GridTrackSizingDirection, set_index: u32) -> LayoutUnit {
-        let baselines = self.baselines(direction);
-        if baselines.is_null() || set_index as usize >= unsafe { &*baselines }.minor.len() {
-            return LayoutUnit::Min();
-        }
-        unsafe { &*baselines }.minor[set_index as usize]
+    pub fn BaselinesMut(&mut self, direction: GridTrackSizingDirection) -> &mut GridTrackBaselines {
+        unsafe { self.baselines(direction).as_mut() }.expect("baseline collection requires a track table")
     }
 
     // cpp: layoutng/internal/grid_layout_data.h:143-147
@@ -228,40 +219,6 @@ impl GridLayoutData {
         unsafe { &mut *slot.Get() }.Reset(set_count);
     }
 
-    // cpp: layoutng/internal/grid_layout_data.h:159-168
-    pub fn SetMajorBaseline(
-        &mut self,
-        direction: GridTrackSizingDirection,
-        set_index: u32,
-        candidate: LayoutUnit,
-    ) {
-        let baselines = self.baselines(direction);
-        debug_assert!(
-            !baselines.is_null() && (set_index as usize) < unsafe { &*baselines }.major.len()
-        );
-        let current = &mut unsafe { &mut *baselines }.major[set_index as usize];
-        if candidate > *current {
-            *current = candidate;
-        }
-    }
-
-    // cpp: layoutng/internal/grid_layout_data.h:170-179
-    pub fn SetMinorBaseline(
-        &mut self,
-        direction: GridTrackSizingDirection,
-        set_index: u32,
-        candidate: LayoutUnit,
-    ) {
-        let baselines = self.baselines(direction);
-        debug_assert!(
-            !baselines.is_null() && (set_index as usize) < unsafe { &*baselines }.minor.len()
-        );
-        let current = &mut unsafe { &mut *baselines }.minor[set_index as usize];
-        if candidate > *current {
-            *current = candidate;
-        }
-    }
-
     // cpp: layoutng/internal/grid_layout_data.h:181-188
     pub fn SetBaselines(
         &mut self,
@@ -269,11 +226,6 @@ impl GridLayoutData {
         baselines: *mut GridTrackBaselines,
     ) {
         *self.baselines_slot(direction) = Member::from_ptr(baselines);
-    }
-
-    // cpp: layoutng/internal/grid_layout_data.h:190-194
-    pub fn GetBaselines(&self, direction: GridTrackSizingDirection) -> *const GridTrackBaselines {
-        self.baselines(direction)
     }
 
     // cpp: layoutng/internal/grid_layout_data.h:196-201

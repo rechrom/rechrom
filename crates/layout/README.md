@@ -1213,6 +1213,12 @@ child's outer size. It can move the item only to a span of the same size.
 [Stacking-axis alignment](grid_lanes_layout/src/alignment.rs) uses the
 remaining space directly after the item in every track it spans. Only
 stretch on an automatically sized item requires another child layout.
+For grid-axis baseline alignment, [both engines](grid_tracks/src/baselines.rs)
+use the first or last set of a span according to the baseline group.
+After sizing, Grid Lanes places all in-flow items to collect the actual
+track baselines. This extra pass runs only when an item requests baseline
+alignment. Final placement retains those spans, starts with fresh running
+positions and publishes the container's own baselines separately.
 The experimental display
 value still requires a computed style supplied by the host. The
 [browser tests](../browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)

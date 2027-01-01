@@ -1,11 +1,9 @@
-use grid_tracks::contributions::GetLogicalBaseline;
 use crate::geometry::GridLayoutData;
 use crate::{
     node::GridNode,
     tree::{GridSizingSubtree, SubgriddedItemData},
     track_sizing::GridTrackSizingAlgorithm,
 };
-use font_engine::description::FontBaseline;
 use foundation::LayoutUnit;
 use foundation::WritingMode;
 use crate::items::GridItemData;
@@ -15,7 +13,6 @@ use crate::items::AxisEdge;
 use crate::tracks::{GridSizingTrackCollection, GridTrackBaselines, PropertyId};
 use layout_base::{
     internal::{
-        baseline_utils::BaselineGroup,
         block_node::BlockNode,
         constraint_space::ConstraintSpace,
         gap::gap_geometry::GapGeometry,
@@ -118,34 +115,7 @@ pub fn BuildGridTrackGapData(
     );
     data
 }
-// cpp: layoutng_grid/grid_layout_utils.cc:129-142
-pub fn GetTrackBaseline(
-    item: &GridItemData,
-    layout: &GridLayoutData,
-    direction: GridTrackSizingDirection,
-) -> LayoutUnit {
-    let indices = item.SetIndices(direction);
-    if item.BaselineGroup(direction) == BaselineGroup::kMajor {
-        layout.MajorBaseline(direction, indices.begin)
-    } else {
-        layout.MinorBaseline(direction, indices.end.wrapping_sub(1))
-    }
-}
-// cpp: layoutng_grid/grid_layout_utils.cc:153-169
-pub fn SetTrackBaseline(
-    item: &GridItemData,
-    direction: GridTrackSizingDirection,
-    baseline: LayoutUnit,
-    layout: &mut GridLayoutData,
-) {
-    let indices = item.SetIndices(direction);
-    if item.BaselineGroup(direction) == BaselineGroup::kMajor {
-        layout.SetMajorBaseline(direction, indices.begin, baseline);
-    } else {
-        layout.SetMinorBaseline(direction, indices.end.wrapping_sub(1), baseline);
-    }
-}
-// cpp: layoutng_grid/grid_layout_utils.cc:171-190
+// Blink core/layout/grid/grid_layout_utils.cc:144-163
 pub fn GetExtraMarginForBaseline(
     margins: &BoxStrut,
     item: &SubgriddedItemData,
@@ -157,40 +127,15 @@ pub fn GetExtraMarginForBaseline(
     } else {
         item.Rows(Some(mode))
     };
-    let indices = item.SetIndices(tracks.Direction());
-    let extra = if item.BaselineGroup(direction) == BaselineGroup::kMajor {
-        tracks.StartExtraMargin(indices.begin)
-    } else {
-        tracks.EndExtraMargin(indices.end)
-    };
-    extra
-        + if item.IsLastBaselineSpecified(direction) {
-            margins.block_end
-        } else {
-            margins.block_start
-        }
+    item.GetExtraMarginForBaseline(direction, margins, tracks)
 }
-// cpp: layoutng_grid/grid_layout_utils.cc:192-208
-pub fn StoreItemBaseline(
-    fragment: &LogicalBoxFragment,
-    direction: GridTrackSizingDirection,
-    font: FontBaseline,
-    extra: LayoutUnit,
-    layout: &mut GridLayoutData,
-    item: &mut GridItemData,
-) {
-    crate::items::GridItemDataSetAlignmentFallbackProvider(item, direction, fragment.FirstBaseline().is_none());
-    let baseline = GetLogicalBaseline(fragment, font, item.IsLastBaselineSpecified(direction));
-    SetTrackBaseline(item, direction, extra + baseline, layout);
-}
-// cpp: layoutng_grid/grid_layout_utils.cc:210-235
+// Blink core/layout/grid/grid_layout_utils.cc:183-208
 pub fn MeasureAndStoreItemBaseline(
     result: &LayoutResult,
     item: &mut GridItemData,
     subgridded: &SubgriddedItemData,
     space: &ConstraintSpace,
     direction: GridTrackSizingDirection,
-    font: FontBaseline,
     mode: WritingMode,
     layout: &mut GridLayoutData,
 ) {
@@ -208,37 +153,7 @@ pub fn MeasureAndStoreItemBaseline(
         item.BaselineWritingDirection(direction),
     );
     let extra = GetExtraMarginForBaseline(&margins, subgridded, direction, mode);
-    StoreItemBaseline(&fragment, direction, font, extra, layout, item);
-}
-// cpp: layoutng_grid/grid_layout_utils.cc:237-264
-pub fn ComputeBaselineOffset(
-    item: &GridItemData,
-    layout: &GridLayoutData,
-    baseline_fragment: &LogicalBoxFragment,
-    fragment: &LogicalBoxFragment,
-    font: FontBaseline,
-    direction: GridTrackSizingDirection,
-    available: LayoutUnit,
-) -> LayoutUnit {
-    if !item.IsBaselineAligned(direction) {
-        return LayoutUnit::default();
-    }
-    let delta = GetTrackBaseline(item, layout, direction)
-        - GetLogicalBaseline(
-            baseline_fragment,
-            font,
-            item.IsLastBaselineSpecified(direction),
-        );
-    if item.BaselineGroup(direction) == BaselineGroup::kMajor {
-        return delta;
-    }
-    available
-        - delta
-        - if direction == kForColumns {
-            fragment.InlineSize()
-        } else {
-            fragment.BlockSize()
-        }
+    layout.BaselinesMut(direction).StoreItemBaseline(item, direction, &fragment, extra);
 }
 // cpp: layoutng_grid/grid_layout_utils.cc:467-494
 fn ComputeTrackSizesInRange(

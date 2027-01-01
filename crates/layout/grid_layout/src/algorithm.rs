@@ -2,7 +2,7 @@ use grid_tracks::contributions::{
     CalculateIntrinsicMinimumContribution, ClampIntrinsicMinSize, GetLogicalBaseline,
     GetSynthesizedLogicalBaseline, LayoutGridItemForMeasure, NeedsAdditionalLayoutPass,
 };
-use grid_tracks::baselines::GridBaselineAccumulator;
+use grid_tracks::baselines::{ComputeBaselineOffset, GridBaselineAccumulator};
 use grid_tracks::track_style::{CalculateAutomaticRepetitions, ComputeAvailableSizes};
 use crate::gaps::GapSegmentStateAggregator;
 use crate::geometry::{GridLayoutData, GridLayoutSubtree, GridLayoutTree};
@@ -489,14 +489,6 @@ impl GridLayoutAlgorithm {
     }
 }
 
-// cpp: layoutng_grid/grid_layout_algorithm.cc:547-551
-fn Baseline(
-    item: &GridItemData,
-    layout: &GridLayoutData,
-    direction: GridTrackSizingDirection,
-) -> LayoutUnit {
-    GetTrackBaseline(item, layout, direction)
-}
 // cpp: layoutng_grid/grid_layout_algorithm.cc:553-565
 fn ComputeBlockSizeForSubgrid(
     subtree: &GridSizingSubtree,
@@ -536,7 +528,9 @@ impl ContributionContext<'_> {
     // cpp: layoutng_grid/grid_layout_algorithm.cc:603-620
     fn CalculateBaselineShim(&self, baseline: LayoutUnit) {
         let item = unsafe { &*self.item };
-        let track = Baseline(item, unsafe { &*self.subtree.LayoutData() }, self.direction);
+        let track = unsafe { &*self.subtree.LayoutData() }
+            .GetBaselines(self.direction)
+            .map_or_else(LayoutUnit::Min, |b| b.GetTrackBaseline(item, self.direction));
         if track == LayoutUnit::Min() {
             return;
         }
@@ -944,7 +938,6 @@ impl GridLayoutAlgorithm {
                 &data,
                 &space,
                 direction,
-                item.parent_grid_font_baseline,
                 mode,
                 unsafe { &mut *layout },
             );
@@ -1180,8 +1173,7 @@ impl GridLayoutAlgorithm {
                     d == kForRows
                 };
                 let baseline_direction = if columns { kForColumns } else { kForRows };
-                let parent = unsafe { &*data.ParentLayoutData() }.GetBaselines(baseline_direction);
-                if !parent.is_null() {
+                if let Some(parent) = unsafe { &*data.ParentLayoutData() }.GetBaselines(baseline_direction) {
                     unsafe { &mut *layout }.SetBaselines(
                         d,
                         CreateSubgridBaselines(
@@ -1191,7 +1183,7 @@ impl GridLayoutAlgorithm {
                             self.BorderScrollbarPadding(),
                             self.GetGridAvailableSize(),
                             d,
-                            unsafe { &*parent },
+                            parent,
                         ),
                     );
                 }
@@ -1688,19 +1680,15 @@ impl GridLayoutAlgorithm {
             let fragment = LogicalBoxFragment::new(direction, physical);
             let inline_baseline = ComputeBaselineOffset(
                 item,
-                data,
-                &LogicalBoxFragment::new(item.BaselineWritingDirection(kForColumns), physical),
+                data.GetBaselines(kForColumns),
                 &fragment,
-                item.parent_grid_font_baseline,
                 kForColumns,
                 area.size.inline_size,
             );
             let block_baseline = ComputeBaselineOffset(
                 item,
-                data,
-                &LogicalBoxFragment::new(item.BaselineWritingDirection(kForRows), physical),
+                data.GetBaselines(kForRows),
                 &fragment,
-                item.parent_grid_font_baseline,
                 kForRows,
                 area.size.block_size,
             );
@@ -1774,10 +1762,8 @@ impl GridLayoutAlgorithm {
                 }
             }
         }
-        if data.HasBaselines(kForRows) {
-            baselines.AccumulateRows(unsafe { &*data.Rows() }, unsafe {
-                &*data.GetBaselines(kForRows)
-            });
+        if let Some(rows) = data.GetBaselines(kForRows) {
+            baselines.AccumulateRows(unsafe { &*data.Rows() }, rows);
         }
         if let Some(first) = baselines.FirstBaseline() {
             self.container_builder_.SetFirstBaseline(first);

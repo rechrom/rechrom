@@ -370,3 +370,75 @@ fn grid_lanes_dense_stretch_uses_only_the_space_above_the_next_item() {
         assert_eq!(rect(&page, "below"), [0., 52., 76., 13.]);
     });
 }
+
+#[test]
+fn grid_lanes_aligns_first_and_last_line_baselines_in_the_same_track() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                grid: None,
+                grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}#lanes{width:max-content;gap:4px;
+            grid-template-rows:74px;align-items:baseline;font-size:0;line-height:0}
+            #lanes>div{width:24px}i{display:inline-block}</style><div id="lanes">
+            <div id="a" style="height:35px"><i style="width:17px;height:8px"></i><i style="width:15px;height:13px"></i></div>
+            <div id="b" style="height:17px"></div><div id="c" style="height:22px"></div></div>"#,
+        ).unwrap();
+        enable_grid_lanes(&mut page, |_| {});
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        // The first line's 8px baseline meets the 22px synthesized baseline.
+        assert_eq!(rect(&page, "a"), [0., 14., 24., 35.]);
+        assert_eq!(rect(&page, "b")[1], 5.);
+        page.ApplyDOMMutation(DOMMutation {
+            mutation_type: DOMMutationType::kSetAttribute,
+            target_node_id: id(&page.state, "lanes"),
+            name: "style".into(),
+            value: "align-items:last baseline".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        enable_grid_lanes(&mut page, |_| {});
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        // The second line leaves 14px below its baseline in a 35px box.
+        assert_eq!(rect(&page, "a")[1], 39.);
+        assert_eq!(rect(&page, "b")[1], 43.);
+        assert_eq!(rect(&page, "c")[1], 38.);
+    });
+}
+
+#[test]
+fn grid_lanes_baselines_follow_the_packed_span_after_resize() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = dense_page(
+            &context,
+            r#"<!doctype html><style>body{margin:0}#lanes{width:max-content;gap:4px;
+            grid-template-rows:50px 50px;align-items:baseline}</style><div id="lanes">
+            <div id="a" style="width:46px;height:20px"></div>
+            <div style="width:13px;height:35px;grid-row:span 2"></div>
+            <div id="c" style="width:12px;height:27px"></div>
+            <div id="d" style="width:17px;height:9px"></div>
+            <div style="width:23px;height:15px"></div></div>"#,
+        );
+        assert_eq!(rect(&page, "a")[1], 15.);
+        assert_eq!(rect(&page, "d"), [16., 72., 17., 9.]);
+        page.ApplyDOMMutation(DOMMutation {
+            mutation_type: DOMMutationType::kSetAttribute,
+            target_node_id: id(&page.state, "c"),
+            name: "style".into(),
+            value: "width:52px;height:36px".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(rect(&page, "a")[1], 16.);
+        assert_eq!(rect(&page, "c"), [67., 0., 52., 36.]);
+        assert_eq!(rect(&page, "d"), [0., 60., 17., 9.]);
+    });
+}

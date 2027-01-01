@@ -1,10 +1,131 @@
+use crate::contributions::GetLogicalBaseline;
+use crate::items::{GridItemData, GridItemDataSetAlignmentFallbackProvider};
+use crate::tracks::{GridLayoutTrackCollection, GridTrackBaselines};
 use font_engine::description::FontBaseline;
 use foundation::LayoutUnit;
-use crate::items::GridItemData;
-use crate::tracks::{GridLayoutTrackCollection, GridTrackBaselines};
+use layout_base::internal::baseline_utils::BaselineGroup;
 use layout_base::logical_box_fragment::LogicalBoxFragment;
+use layout_geometry::geometry::box_strut::BoxStrut;
 use layout_style::style::grid_area::GridArea;
-use layout_style::style::grid_enums::GridTrackSizingDirection::kForRows;
+use layout_style::style::grid_enums::GridTrackSizingDirection::{self, kForColumns, kForRows};
+
+// Blink core/layout/grid/grid_layout_utils.cc:102-181. A spanning item
+// shares the first set of its span for the major group and the last set
+// for the minor group. Sizing and final placement use different tables.
+impl GridTrackBaselines {
+    pub fn GetTrackBaseline(
+        &self,
+        item: &GridItemData,
+        direction: GridTrackSizingDirection,
+    ) -> LayoutUnit {
+        let indices = item.SetIndices(direction);
+        let value = if item.BaselineGroup(direction) == BaselineGroup::kMajor {
+            self.major.get(indices.begin as usize)
+        } else {
+            self.minor.get(indices.end.wrapping_sub(1) as usize)
+        };
+        value.copied().unwrap_or_else(LayoutUnit::Min)
+    }
+
+    pub fn SetTrackBaseline(
+        &mut self,
+        item: &GridItemData,
+        direction: GridTrackSizingDirection,
+        candidate: LayoutUnit,
+    ) {
+        let indices = item.SetIndices(direction);
+        let value = if item.BaselineGroup(direction) == BaselineGroup::kMajor {
+            &mut self.major[indices.begin as usize]
+        } else {
+            &mut self.minor[(indices.end - 1) as usize]
+        };
+        *value = (*value).max(candidate);
+    }
+
+    pub fn StoreItemBaseline(
+        &mut self,
+        item: &mut GridItemData,
+        direction: GridTrackSizingDirection,
+        fragment: &LogicalBoxFragment,
+        extra: LayoutUnit,
+    ) {
+        GridItemDataSetAlignmentFallbackProvider(
+            item,
+            direction,
+            fragment.FirstBaseline().is_none(),
+        );
+        let baseline = GetLogicalBaseline(
+            fragment,
+            item.parent_grid_font_baseline,
+            item.IsLastBaselineSpecified(direction),
+        );
+        self.SetTrackBaseline(item, direction, extra + baseline);
+    }
+}
+
+impl GridItemData {
+    pub fn BaselineMargin(
+        &self,
+        direction: GridTrackSizingDirection,
+        margins: &BoxStrut,
+    ) -> LayoutUnit {
+        if self.IsLastBaselineSpecified(direction) {
+            margins.block_end
+        } else {
+            margins.block_start
+        }
+    }
+
+    pub fn GetExtraMarginForBaseline(
+        &self,
+        direction: GridTrackSizingDirection,
+        margins: &BoxStrut,
+        tracks: &GridLayoutTrackCollection,
+    ) -> LayoutUnit {
+        // An orthogonal subgrid can use the opposite track direction.
+        let indices = self.SetIndices(tracks.Direction());
+        let extra = if self.BaselineGroup(direction) == BaselineGroup::kMajor {
+            tracks.StartExtraMargin(indices.begin)
+        } else {
+            tracks.EndExtraMargin(indices.end)
+        };
+        extra + self.BaselineMargin(direction, margins)
+    }
+}
+
+// Blink core/layout/grid/grid_layout_utils.cc:210-237. Read the baseline
+// in the item's baseline writing direction, the extent in its parent's.
+pub fn ComputeBaselineOffset(
+    item: &GridItemData,
+    baselines: Option<&GridTrackBaselines>,
+    fragment: &LogicalBoxFragment,
+    direction: GridTrackSizingDirection,
+    available: LayoutUnit,
+) -> LayoutUnit {
+    if !item.IsBaselineAligned(direction) {
+        return LayoutUnit::default();
+    }
+    let logical = LogicalBoxFragment::new(
+        item.BaselineWritingDirection(direction),
+        fragment.GetPhysicalBoxFragment(),
+    );
+    let track = baselines.map_or_else(LayoutUnit::Min, |b| b.GetTrackBaseline(item, direction));
+    let delta = track
+        - GetLogicalBaseline(
+            &logical,
+            item.parent_grid_font_baseline,
+            item.IsLastBaselineSpecified(direction),
+        );
+    if item.BaselineGroup(direction) == BaselineGroup::kMajor {
+        return delta;
+    }
+    let size = if direction == kForColumns {
+        fragment.InlineSize()
+    } else {
+        fragment.BlockSize()
+    };
+    available - delta - size
+}
 
 // cpp: layoutng_grid/grid_baseline_accumulator.h:158-170
 struct SetIndexAndBaseline {

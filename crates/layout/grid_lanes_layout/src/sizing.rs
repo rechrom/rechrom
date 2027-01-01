@@ -20,7 +20,7 @@ use grid_tracks::{
         CalculateAutomaticRepetitions, ComputeAvailableSizes, GridRangeBuilderNew,
         GridSizingTrackCollectionBuildSets,
     },
-    tracks::{GridLayoutTrackCollection, GridSizingTrackCollection},
+    tracks::{GridLayoutTrackCollection, GridSizingTrackCollection, GridTrackBaselines},
 };
 use layout_base::internal::length_utils::{ClampIntrinsicBlockSize, ComputeBlockSizeForFragment};
 use layout_geometry::geometry::logical_size::LogicalSize;
@@ -58,6 +58,7 @@ pub(super) fn Tolerance(style: &ComputedStyle, available: &LogicalSize) -> Layou
 
 pub(super) struct SizedTracks {
     pub tracks: GridLayoutTrackCollection,
+    pub baselines: Option<GridTrackBaselines>,
     pub intrinsic_block_size: LayoutUnit,
 }
 
@@ -160,8 +161,17 @@ pub(super) fn SizeTracks(
             Finalize(base, &mut pass.tracks, &available);
         }
     }
+    // Blink grid_lanes_layout_algorithm.cc:2560-2579,2917-2977.
+    // Collect only after the final geometry is known, including in Measure.
+    let baselines = pass
+        .groups
+        .keys
+        .iter()
+        .any(|key| key.GetBaselineGroup().is_some())
+        .then(|| crate::algorithm::CollectTrackBaselines(base, items, &pass.tracks.base));
     SizedTracks {
         tracks: pass.tracks.base,
+        baselines,
         intrinsic_block_size,
     }
 }
@@ -347,6 +357,9 @@ impl Groups {
         let mut offset = 0;
         for index in 0..items.Size() {
             let item = items.At(index);
+            // A preceding intrinsic pass can have placed items on a
+            // different expansion of an auto-repeat.
+            item.ResetPlacementIndices();
             let span = resolver.ResolveGridPositionsFromStyle(item.node.Style(), axis);
             item.is_auto_placed = span.IsIndefinite();
             if !item.is_auto_placed {

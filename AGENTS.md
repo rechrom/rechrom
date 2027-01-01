@@ -996,6 +996,11 @@ internal.
   placement advances the cursor. Dense packing reuses the measured
   child on an equal-sized span and leaves the cursor in place.
   Track skipped space only for dense packing or stacking-axis alignment.
+  Grid and Grid Lanes share track baseline calculations in `grid_tracks`.
+  When a Grid Lanes item requests baseline alignment, place every in-flow
+  item on the final tracks to collect baselines. Retain the assigned spans
+  and start with fresh running positions for final placement. Only the
+  final pass adds children to the container fragment.
   The `replaced_layout` engine in
   `LayoutOptions.replaced` owns creation, image and video updates,
   natural sizing, Measure and Layout. BlockNode passes the intrinsic

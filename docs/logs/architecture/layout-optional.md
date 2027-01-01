@@ -356,6 +356,7 @@ result.
 | Choose and place a span | `grid_lanes_layout/src/placement.rs` maintains an open end per track. `algorithm.rs` supplies child constraints and builds the fragment. `baselines.rs` uses each child's position in the stack for the first and last baselines of a column. |
 | Reuse skipped space | `grid_lanes_layout/src/openings.rs` intersects available intervals across a span. It checks the expanded line positions from `grid_tracks/src/tracks.rs` before moving an item. |
 | Align on the stacking axis | `grid_lanes_layout/src/alignment.rs` translates the stack and applies item alignment in the space that remains after placement. |
+| Align on a track baseline | `grid_tracks/src/baselines.rs` stores group baselines and computes offsets for both engines. Grid Lanes collects a fresh table in `algorithm.rs` once the track sizes are known. |
 
 In `core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:91-179`, columns
 get their intrinsic widths from the tracks. For rows both widths equal
@@ -409,6 +410,21 @@ and definite maximum rules. For rows, lines 2466-2556 preserve the first
 intrinsic height and reuse the same repeat count when resolving the final
 block size requires a second pass.
 
+Lines 2560-2579 and 2917-2977 collect final track baselines when any
+item requests them. Measure and Layout both reach this step. The
+placement loop at lines 1209-1392 and 1465-1594 lays out every in-flow
+item because even a start-aligned child can affect the next assignment.
+Dense packing finishes before the item contributes its baseline. The
+second placement uses those spans with fresh running positions and
+openings. Only this pass publishes children. The container's own first
+and last baselines are accumulated separately.
+
+In `core/layout/grid/grid_layout_utils.cc:102-237`, major and minor
+groups use the first and last sets of a span respectively. The item's
+baseline writing direction determines its margin and baseline, while
+the container's writing direction determines its extent. The track
+table used to measure virtual items has no role in the final offset.
+
 For intrinsic auto-repeat, `grid_lanes_node.cc:318-342` estimates the
 largest child span with a single repetition. The trial grid uses the
 repeat count from `grid_lanes_layout_algorithm.cc:3070-3134`. All groups
@@ -420,22 +436,25 @@ sizes, resolves placement again and enables auto-fit collapse.
 
 The current scope includes definite, intrinsic and flexible tracks,
 integer repetition, auto-fill and auto-fit, order, named and negative
-lines, spans, margins, dense packing, stacking-axis alignment and
-reversed directions.
+lines, spans, margins, dense packing, stacking-axis alignment,
+track baseline alignment and reversed directions.
 The engine reports `UnsupportedLayout` for an unresolved intrinsic track
 outside an automatic repeat, inherited or recursive subgrids and block
-fragmentation. Final grid-axis baseline alignment, explicit out-of-flow
-grid lines and gap decorations still need separate work.
+fragmentation. Explicit out-of-flow grid lines and gap decorations
+still need separate work.
 
 The Linux dev Page comparison used Chromium 156.0.8078.79 with
 `CSSGridLanesLayout` enabled. The Rechrom test host selected Grid Lanes
 without ordinary Grid and supplied the experimental values on the resolved
-root style. Author CSS stays disabled in the default host. All 939 DOM
-rectangles and all 184 RGBA frames matched across 112 pages at 320 × 200
-and DPR 1. The 37 additional pages exercised dense packing and
-stacking-axis alignment. The updates included changing templates, spans, order,
-child removal, resizing an auto-fill grid and changing the widest item
-in an intrinsic auto-fit repeat. In the 174 px container with a 4 px gap,
+root style. Author CSS stays disabled in the default host. All 1,175 DOM
+rectangles and all 236 RGBA frames matched across 140 pages at 320 × 200
+and DPR 1. At `8aa068565`, 47 of the 52 frames from the 28 new baseline
+cases had a geometry difference. The same checks on seven ordinary Grid
+controls matched all 73 rectangles and all 18 frames.
+
+The updates included changing templates, spans and order, removing a
+child, resizing an auto-fill grid and changing the widest item in an
+intrinsic auto-fit repeat. In the 174 px container with a 4 px gap,
 growing the widest child from 40 to 64 px moved the third item from
 (118.65625, 0) to (0, 24). Shrinking it to 12 px restored the first row.
 
@@ -444,6 +463,8 @@ cover a two-track opening that no longer fits after an edit, the
 intrinsic inline extent of densely packed rows and stretch inside a
 bounded opening. In the row example, changing one child from 22 px to
 47 px and then to 8 px produced widths of 74 px, 106 px and 55 px.
+Baseline cases switch between the first and last lines of a child
+and move a child out of a packed span after a resize.
 An independent recursive reference search also agreed with the
 iterative search on 100,000 generated intersections. For 46,700
 placements, the check verified that remaining intervals stayed ordered
@@ -459,8 +480,8 @@ and pixels using `Page.captureScreenshot`.
 
 The native Layout client exported the same 13 methods in five builds.
 With Block, Inline and painting selected, adding Grid Lanes increased
-the stripped shared library by 450,208 bytes. With the default engines
-including Grid the increase was 189,552 bytes. These measurements use
+the stripped shared library by 457,232 bytes. With the default engines
+including Grid the increase was 192,032 bytes. These measurements use
 Linux dev dependencies and cover the client library alone.
 
 ### Text drawings and partial raster

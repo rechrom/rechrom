@@ -14,7 +14,6 @@ use grid_tracks::{
 };
 use layout_base::{
     internal::{
-        baseline_utils::BaselineGroup,
         constraint_space::{ConstraintSpace, LayoutResultCacheSlot},
         length_utils::{
             ComputeBorders, ComputeMarginsFor, ComputeMarginsForDirection,
@@ -81,11 +80,7 @@ impl Measurement<'_> {
             item.node.Style(),
             item.BaselineWritingDirection(self.axis),
         );
-        if item.IsLastBaselineSpecified(self.axis) {
-            margins.block_end
-        } else {
-            margins.block_start
-        }
+        item.BaselineMargin(self.axis, &margins)
     }
 
     fn Add(&self, item: &mut GridItemData, group: &mut GridItemDataVirtualItemContributions) {
@@ -166,19 +161,6 @@ impl Measurement<'_> {
     }
 }
 
-fn BaselineIndex(item: &GridItemData, axis: GridTrackSizingDirection) -> (bool, usize) {
-    let indices = item.SetIndices(axis);
-    let major = item.BaselineGroup(axis) == BaselineGroup::kMajor;
-    (
-        major,
-        if major {
-            indices.begin
-        } else {
-            indices.end - 1
-        } as usize,
-    )
-}
-
 pub(super) fn MeasureGroups(
     base: &Base,
     available: &LogicalSize,
@@ -228,14 +210,8 @@ pub(super) fn MeasureGroups(
         for index in 0..items.Size() {
             let item = items.AtConst(index);
             if item.IsBaselineAligned(axis) {
-                let (major, index) = BaselineIndex(item, axis);
-                let values = if major {
-                    &mut baselines.major
-                } else {
-                    &mut baselines.minor
-                };
                 let shared = unsafe { &*item.contribution_sizes.Get() }.group_shared_baseline;
-                values[index] = values[index].max(shared);
+                baselines.SetTrackBaseline(item, axis, shared);
             }
         }
     }
@@ -254,13 +230,7 @@ pub(super) fn ContributionSize(
     let axis = tracks.Direction();
     let sizes = unsafe { &*item.contribution_sizes.Get() };
     let shim = if item.IsBaselineAligned(axis) {
-        let (major, index) = BaselineIndex(item, axis);
-        let values = if major {
-            &baselines.major
-        } else {
-            &baselines.minor
-        };
-        values[index] - sizes.group_shared_baseline
+        baselines.GetTrackBaseline(item, axis) - sizes.group_shared_baseline
     } else {
         LayoutUnit::new()
     };

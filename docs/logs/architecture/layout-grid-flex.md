@@ -34,6 +34,13 @@ expand repeated sets through `GridLayoutTrackCollection`. Grid uses
 these positions for its gap geometry. Grid Lanes uses them to check
 the size of a candidate span during dense packing.
 
+Both algorithms use [track baselines](../../../crates/layout/grid_tracks/src/baselines.rs)
+for the sharing group, margins, synthesized baseline fallback and final
+offset. Grid owns the row and column tables in its sizing tree. Grid Lanes
+collects one table on the final track geometry, after resolving each
+item's position in the stack. A group's intrinsic contribution can affect
+track size without determining which items ultimately share a track.
+
 Both contracts require `ILayoutAlgorithmEngine<BlockLayoutParams<'a>,
 BlockMeasureParams<'a>>`, named and anonymous creation, and the family
 operations that depend on the physical box type. One allocation is held by
