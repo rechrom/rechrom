@@ -504,7 +504,11 @@ old `layoutng_*` source-package names at the repository boundary.
   track sizes, expanded line positions and baseline storage.
   Both Grid and Grid Lanes use it. Each [item](grid_tracks/src/item.rs)
   resolves its [alignment](grid_tracks/src/alignment.rs) and caches its
-  track indices. The [collection](grid_tracks/src/items.rs) keeps directly
+  track indices. On each axis the item records whether it inherits tracks,
+  whether its direction reverses and whether it participates in sizing.
+  An included axis takes contributions from the item's descendants if it
+  inherits tracks and from the item itself otherwise.
+  The [collection](grid_tracks/src/items.rs) keeps directly
   placed items in stable CSS order before projected subgrid descendants.
   Placement, reading flow and resuming a fragment use `DirectItems()`.
   Track sizing includes projections with `IncludeSubgriddedItems()`.
@@ -1257,6 +1261,15 @@ out any nested grids. The host's `IGridLayoutEngine::VisitSubgridItems`
 supplies descendant positions and edge adjustments for intrinsic sizing
 and baseline alignment. This includes fixed tracks. Intrinsic sizes use
 both edges. A shared baseline uses the edge of its alignment group.
+
+[SubgridProjection](grid_layout/src/positions.rs) maps a descendant's
+local lines back to the parent grid. [Ordinary Grid](grid_layout/src/node.rs)
+uses both resolved axes when both participate. For Grid Lanes the sizing
+tree combines offsets and directions as it enters each nested subgrid.
+The visitor receives each contributing item in the outer coordinate
+system with its immediate parent's style. An automatic ancestor leaves
+the starting line unresolved during sizing and preserves the span width.
+
 Grid reads the parent's single axis directly from the constraint.
 Changing a peer's baseline can invalidate layout at constant track size.
 For an automatically placed child, geometry follows the final span and

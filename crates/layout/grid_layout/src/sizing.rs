@@ -26,7 +26,7 @@ use layout_geometry::geometry::{
 };
 use layout_style::style::{
     computed_style::ComputedStyle,
-    grid_area::{GridArea, GridSpan},
+    grid_area::GridArea,
     grid_enums::GridTrackSizingDirection::{self, *},
 };
 
@@ -70,23 +70,6 @@ pub fn MeasureAndStoreItemBaseline(
     let extra = GetExtraMarginForBaseline(&margins, subgridded, direction, mode);
     layout.BaselinesMut(direction).StoreItemBaseline(item, direction, &fragment, extra);
 }
-// cpp: layoutng_grid/grid_layout_utils.cc:776-795
-pub fn SubgriddedAreaInParent(item: &SubgriddedItemData) -> GridArea {
-    if !item.IsSubgrid() {
-        return GridArea::default();
-    }
-    let mut area = item.resolved_position.clone();
-    if !item.has_subgridded_columns {
-        area.columns = GridSpan::IndefiniteGridSpan(1);
-    }
-    if !item.has_subgridded_rows {
-        area.rows = GridSpan::IndefiniteGridSpan(1);
-    }
-    if !item.is_parallel_with_root_grid {
-        std::mem::swap(&mut area.columns, &mut area.rows);
-    }
-    area
-}
 // cpp: layoutng_grid/grid_layout_utils.cc:803-854
 pub fn CalculateInitialFragmentGeometryForSubgrid(
     item: &GridItemData,
@@ -95,11 +78,7 @@ pub fn CalculateInitialFragmentGeometryForSubgrid(
 ) -> FragmentGeometry {
     debug_assert!(item.IsSubgrid());
     let node = &item.node;
-    let standalone = if item.is_parallel_with_root_grid {
-        !item.has_subgridded_columns
-    } else {
-        !item.has_subgridded_rows
-    };
+    let standalone = !item.HasSubgriddedAxis(item.RelativeDirectionInSubgrid(kForColumns));
     if node.IsGrid() && standalone && subtree.IsPresent() {
         let grid = GridNode::new(node.GetLayoutBox());
         return CalculateInitialFragmentGeometryWithMinMaxSizes(
@@ -129,6 +108,20 @@ pub fn CalculateInitialFragmentGeometryForSubgrid(
 // Blink core/layout/grid/grid_layout_utils.cc:1077-1140. An orthogonal
 // child exchanges parent axes for both the tracks and their baselines.
 impl SubgriddedItemData {
+    // Blink grid_layout_utils.cc:761-781. Only inherited axes have a
+    // definite span. The child line resolver uses its own writing mode.
+    pub fn SubgriddedAreaInParent(&self) -> GridArea {
+        let mut area = GridArea::default();
+        if self.IsSubgrid() {
+            for direction in [kForColumns, kForRows] {
+                if self.HasSubgriddedAxis(direction) {
+                    area.SetSpan(self.Span(direction), self.RelativeDirectionInSubgrid(direction));
+                }
+            }
+        }
+        area
+    }
+
     fn InheritedAxis(
         &self,
         style: &ComputedStyle,
@@ -274,15 +267,8 @@ pub fn AccommodateSubgridExtraMargins(
             continue;
         }
         debug_assert!(item.IsSubgrid());
-        let columns = item.RelativeDirectionInSubgrid(direction) == kForColumns;
         let layout = unsafe { &*subtree.SubgridSizingSubtree(item).LayoutData() };
-        let sub = unsafe {
-            &*if columns {
-                layout.Columns()
-            } else {
-                layout.Rows()
-            }
-        };
+        let sub = layout.Tracks(item.RelativeDirectionInSubgrid(direction));
         let mut start = sub.StartExtraMarginDefault();
         let mut finish = sub.EndExtraMarginDefault();
         if item.IsOppositeDirectionInRootGrid(direction) {

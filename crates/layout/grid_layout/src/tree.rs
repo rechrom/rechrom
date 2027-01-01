@@ -56,12 +56,7 @@ impl SubgriddedItemData {
         match *self {
             Self::Grid { layout, mode, .. } => {
                 let parent = unsafe { &*layout };
-                let tracks = if columns(mode) {
-                    parent.Columns()
-                } else {
-                    parent.Rows()
-                };
-                unsafe { &*tracks }
+                parent.Tracks(if columns(mode) { kForColumns } else { kForRows })
             }
             Self::Lanes(parent) => {
                 let parent = unsafe { &*parent };
@@ -198,8 +193,8 @@ impl GridSizingTree {
                 self.AtMut(node_index).subtree_size += size;
                 child_index += size;
             }
-            if (standalone_columns || item.has_subgridded_columns)
-                && (standalone_rows || item.has_subgridded_rows)
+            if (standalone_columns || item.HasSubgriddedAxis(kForColumns))
+                && (standalone_rows || item.HasSubgriddedAxis(kForRows))
             {
                 continue;
             }

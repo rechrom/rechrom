@@ -787,7 +787,7 @@ impl GridLayoutAlgorithm {
             .AlgorithmConstraint::<grid_tracks::lanes::GridLanesSubgrid>();
         if let Some(parent) = unsafe { constraint.as_ref() } {
             return self.BuildGridLineResolver(
-                &SubgriddedAreaInParent(self.ParentItem()),
+                &self.ParentItem().SubgriddedAreaInParent(),
                 Some(&parent.ParentLineResolver()),
                 !parent.item.is_auto_placed,
             );
@@ -1394,12 +1394,12 @@ impl GridLayoutAlgorithm {
                 ),
             );
             fixed = LogicalSize::new(
-                if item.has_subgridded_columns {
+                if item.HasSubgriddedAxis(kForColumns) {
                     shrunk.inline_size
                 } else {
                     kIndefiniteSize
                 },
-                if item.has_subgridded_rows {
+                if item.HasSubgriddedAxis(kForRows) {
                     shrunk.block_size
                 } else {
                     kIndefiniteSize

@@ -375,13 +375,7 @@ impl<'a> Groups<'a> {
         }
         for (index, group) in self.ordered.iter().enumerate() {
             let (first, _) = self.sources.Get(group.members[0]);
-            let template = GridItemData {
-                column_alignment: first.column_alignment,
-                column_baseline_group: first.column_baseline_group,
-                row_alignment: first.row_alignment,
-                row_baseline_group: first.row_baseline_group,
-                ..GridItemData::default()
-            };
+            let template = first.VirtualItem();
             for span in self.Positions(group.key.span) {
                 let mut item = template.clone();
                 item.resolved_position.SetSpan(&span, axis);

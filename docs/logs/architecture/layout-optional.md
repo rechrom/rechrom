@@ -352,6 +352,8 @@ positioned descendants. Simplified layout retains the same heap edge.
 | Resolve lines and size tracks | `grid_tracks/src/{lines,names,ranges,sets,track_style,track_sizing,tracks}.rs` supplies shared line and sizing operations. |
 | Collect and align items | `grid_tracks/src/{item,items,alignment,baselines}.rs` owns per-item geometry, stable order, alignment and track baselines. |
 | Place a two-dimensional grid | `grid_layout/src/{algorithm,placement,positioned,builder,tree}.rs` retains the ordinary grid's placement, sizing tree and recursive calls. |
+| Inherit parent tracks | `grid_tracks/src/subgrid.rs` maps geometry and baseline pairs into child order. |
+| Map descendant spans back to the parent | `grid_layout/src/positions.rs` supplies the projection. `node.rs` applies it to placed Grid items. `lanes.rs` composes it while visiting nested subgrids for Grid Lanes. |
 | Size a single track axis | `grid_lanes_layout/src/sizing.rs` resolves the repeat count, builds the track sets and decides when to repeat row sizing. Definite tracks need only the range boundaries of the virtual items. |
 | Measure grouped children | `grid_lanes_layout/src/groups.rs` resolves the implicit start and groups the direct items and projected descendants. Each group owns one set of measurements from `grid_lanes_layout/src/contributions.rs` for all its candidate positions. |
 | Apply minimums | `grid_tracks/src/contributions.rs` supplies child measurement, intrinsic minimum and clamping rules for both algorithms. The callback receives the original item index, the borrowed item and current track geometry. |
@@ -600,6 +602,48 @@ and explicit tracks on both axes, and verify that the child follows
 the parent area. The column case also checks clean reuse, layout heap
 collection and release of both injected engines.
 
+#### Projecting descendant spans into the parent grid
+
+At the pin, `grid/grid_item.cc:189-265` separates inheritance from
+participation in track sizing. An item can inherit an axis that its
+parent ignores in this pass. For an included axis the item contributes
+its own size on a standalone track and its descendants' sizes on
+inherited tracks. `GridItemData` derives both decisions from the same
+axis state. Virtual candidates take only alignment and baseline groups
+from the first member of a Grid Lanes group.
+
+Ordinary Grid visits the growing list of items in order. It reuses each
+child's cached placement and transposes the area for an orthogonal child
+before mapping the included axes (`grid/grid_layout_utils.h:350-402`,
+`grid/grid_node.cc:139-171`). The inverse operation gives the child's
+line resolver a definite span only on the axes it inherits
+(`grid/grid_layout_utils.cc:761-781`).
+
+For Grid Lanes, the selected Grid engine walks its sizing tree and
+combines the owner's span and direction with the parent's projection.
+Two reversals cancel. An automatic ancestor leaves the start unresolved
+while preserving the number of tracks (`grid_lanes/grid_lanes_node.cc:247-281`).
+Each leaf goes directly to the visitor with the immediate parent's
+writing mode and both margin adjustments. The projection belongs to
+the current walk. A later sizing pass uses the new placement.
+
+The comparison used three nested subgrids spanning five, four and
+three tracks of a six-track parent. In one column case, changing only
+the middle grid from `vertical-rl` to `vertical-lr` moved the innermost
+item from track 3 to track 4, counting from zero. The two Rust builds
+and Chromium 156 measured x = 74px before the change and x = 100px
+afterwards. On horizontal grids, reversing text direction alone left
+row positions unchanged.
+
+An instrumented Grid engine recorded the arguments to
+`IGridLayoutEngine::VisitSubgridItems` on 12 Grid Lanes pages over six
+states each. Counting physical tracks in each writing mode independently
+reproduced the starts and widths of all 288 projected items. Ten more
+pages contributed 20 records covering margins, gaps and automatic
+placement. The two Rust builds agreed on order, span, parent writing
+mode and both adjustments for all 308 records. The screenshots used
+the ordinary builds without instrumentation.
+
 #### Shared track ranges, sizing and geometry
 
 Grid and Grid Lanes each call their own Measure and Layout implementations.
@@ -794,6 +838,7 @@ values supplied by the host.
 | Grid Lanes with subgrids and controls in multi-column containers | 37 | 779 / 779 | 51 / 51 |
 | Grid and Grid Lanes with subgrid baselines and controls | 73 | 496 / 496 | 96 / 96 |
 | Subgrid peer alignment and asymmetric track spans in Grid and Grid Lanes | 16 | 480 / 480 | 96 / 96 |
+| Three nested subgrids with placement, direction and writing mode changes | 24 | 1,296 / 1,296 | 144 / 144 |
 | Grid Lanes as a child of Grid and controls | 40 | 216 / 216 | 54 / 54 |
 | Ordinary Grid | 32 | 408 / 408 | 65 / 65 |
 | Ordinary Grid with changing widths and overlapping track spans | 12 | 432 / 432 | 72 / 72 |
@@ -998,6 +1043,21 @@ resolved fonts during animation.
 | Block, Inline, painting and Grid Lanes | 15,320,888 | 15,323,752 | +2,864 |
 | Default | 17,692,552 | 17,698,376 | +5,824 |
 | Default and Grid Lanes | 17,995,720 | 18,002,152 | +6,432 |
+
+On Linux x86-64 the new axis state left the sizes of `GridItemData`,
+`GridItems` and `GridTrackBaselines` at 120, 32 and 24 bytes. All five
+clients retained 13 Layout methods. Adding Grid Lanes to the minimal
+client still omitted the ordinary Grid implementation. The comparison
+also includes upstream changes to animated paint inputs and compositor
+sequences, so it cannot isolate the cost of span projection.
+
+| Linux client, stripped bytes | `6e038858b` | Descendant projection | Change |
+|---|---:|---:|---:|
+| External registry | 9,976,824 | 9,976,696 | -128 |
+| Block, Inline and painting | 14,731,608 | 14,728,568 | -3,040 |
+| Block, Inline, painting and Grid Lanes | 15,323,752 | 15,320,952 | -2,800 |
+| Default | 17,698,376 | 17,695,832 | -2,544 |
+| Default and Grid Lanes | 18,002,152 | 17,999,608 | -2,544 |
 
 ### Text drawings and partial raster
 

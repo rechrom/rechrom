@@ -34,25 +34,39 @@ impl Default for GridItemIndices {
     }
 }
 
+// Blink core/layout/grid/grid_item.cc:189-209,239-265. The root can
+// ignore an axis even when the local item inherits it. On an included
+// axis either the item or its descendants contribute, never both.
+#[derive(Clone, Copy)]
+struct ItemAxis {
+    subgridded: bool,
+    opposite: bool,
+    included: bool,
+}
+
+impl ItemAxis {
+    fn new(included: bool) -> Self {
+        Self {
+            subgridded: false,
+            opposite: false,
+            included,
+        }
+    }
+}
+
 // cpp: layoutng/internal/grid_item.h:32-42,271-319,417-418
 #[derive(Clone)]
 pub struct GridItemData {
     pub node: BlockNode,
     pub resolved_position: GridArea,
-    pub has_subgridded_columns: bool,
-    pub has_subgridded_rows: bool,
+    columns: ItemAxis,
+    rows: ItemAxis,
     pub is_auto_placed: bool,
-    pub is_considered_for_column_sizing: bool,
-    pub is_considered_for_row_sizing: bool,
-    pub is_opposite_direction_in_root_grid_columns: bool,
-    pub is_opposite_direction_in_root_grid_rows: bool,
     pub is_overflow_safe_for_columns: bool,
     pub is_overflow_safe_for_rows: bool,
     pub is_parallel_with_root_grid: bool,
     pub is_sizing_dependent_on_block_size: bool,
     pub is_subgridded_to_parent_grid: bool,
-    pub must_consider_grid_items_for_column_sizing: bool,
-    pub must_consider_grid_items_for_row_sizing: bool,
     pub parent_grid_font_baseline: FontBaseline,
     pub column_alignment: AxisEdge,
     pub row_alignment: AxisEdge,
@@ -80,20 +94,14 @@ impl Default for GridItemData {
         Self {
             node: BlockNode::null(),
             resolved_position: GridArea::default(),
-            has_subgridded_columns: false,
-            has_subgridded_rows: false,
+            columns: ItemAxis::new(true),
+            rows: ItemAxis::new(true),
             is_auto_placed: false,
-            is_considered_for_column_sizing: true,
-            is_considered_for_row_sizing: true,
-            is_opposite_direction_in_root_grid_columns: false,
-            is_opposite_direction_in_root_grid_rows: false,
             is_overflow_safe_for_columns: false,
             is_overflow_safe_for_rows: false,
             is_parallel_with_root_grid: false,
             is_sizing_dependent_on_block_size: false,
             is_subgridded_to_parent_grid: false,
-            must_consider_grid_items_for_column_sizing: false,
-            must_consider_grid_items_for_row_sizing: false,
             parent_grid_font_baseline: FontBaseline::kAlphabeticBaseline,
             column_alignment: AxisEdge::kStart,
             row_alignment: AxisEdge::kStart,
@@ -126,8 +134,8 @@ impl GridItemData {
     ) -> Self {
         let mut item = Self {
             node,
-            is_considered_for_column_sizing: false,
-            is_considered_for_row_sizing: false,
+            columns: ItemAxis::new(consider_columns),
+            rows: ItemAxis::new(consider_rows),
             parent_grid_font_baseline: parent.GetFontBaseline(),
             ..Self::default()
         };
@@ -144,21 +152,21 @@ impl GridItemData {
             && !item.node.ShouldApplyPaintContainment()
             && !style.IsContainerForSizeContainerQueries()
         {
-            item.has_subgridded_columns = if item.is_parallel_with_root_grid {
+            item.columns.subgridded = if item.is_parallel_with_root_grid {
                 style.GridTemplateColumns().IsSubgriddedAxis()
             } else {
                 style.GridTemplateRows().IsSubgriddedAxis()
             };
-            item.has_subgridded_rows = if item.is_parallel_with_root_grid {
+            item.rows.subgridded = if item.is_parallel_with_root_grid {
                 style.GridTemplateRows().IsSubgriddedAxis()
             } else {
                 style.GridTemplateColumns().IsSubgriddedAxis()
             };
             if parent.IsDisplayGridLanes() {
                 if parent.GridLanesTrackSizingDirection() == kForColumns {
-                    item.has_subgridded_rows = false;
+                    item.rows.subgridded = false;
                 } else {
-                    item.has_subgridded_columns = false;
+                    item.columns.subgridded = false;
                 }
             }
         }
@@ -167,7 +175,7 @@ impl GridItemData {
         let mut safe = false;
         item.column_alignment = AxisEdgeFromItemPosition(
             kForColumns,
-            item.has_subgridded_columns,
+            item.columns.subgridded,
             replaced,
             out_of_flow,
             style,
@@ -185,7 +193,7 @@ impl GridItemData {
         );
         item.row_alignment = AxisEdgeFromItemPosition(
             kForRows,
-            item.has_subgridded_rows,
+            item.rows.subgridded,
             replaced,
             out_of_flow,
             style,
@@ -209,17 +217,21 @@ impl GridItemData {
             false,
             true,
         );
-        item.is_opposite_direction_in_root_grid_columns = converter.InlineStart();
-        item.is_opposite_direction_in_root_grid_rows = converter.BlockStart();
-        if consider_columns {
-            item.must_consider_grid_items_for_column_sizing = item.has_subgridded_columns;
-            item.is_considered_for_column_sizing = !item.has_subgridded_columns;
-        }
-        if consider_rows {
-            item.must_consider_grid_items_for_row_sizing = item.has_subgridded_rows;
-            item.is_considered_for_row_sizing = !item.has_subgridded_rows;
-        }
+        item.columns.opposite = converter.InlineStart();
+        item.rows.opposite = converter.BlockStart();
         item
+    }
+
+    // A virtual Grid Lanes candidate inherits the group's alignment.
+    // It has no node, parent axes or placement indices of its own yet.
+    pub fn VirtualItem(&self) -> Self {
+        Self {
+            column_alignment: self.column_alignment,
+            column_baseline_group: self.column_baseline_group,
+            row_alignment: self.row_alignment,
+            row_baseline_group: self.row_baseline_group,
+            ..Self::default()
+        }
     }
 
     // cpp: layoutng_grid/grid_item.cc:273-328
@@ -439,34 +451,31 @@ impl GridItemData {
     }
 
     // cpp: layoutng/internal/grid_item.h:165-195
+    fn Axis(&self, direction: GridTrackSizingDirection) -> ItemAxis {
+        match direction {
+            kForColumns => self.columns,
+            kForRows => self.rows,
+        }
+    }
     pub fn IsSubgrid(&self) -> bool {
-        self.has_subgridded_columns || self.has_subgridded_rows
+        self.columns.subgridded || self.rows.subgridded
+    }
+    pub fn HasSubgriddedAxis(&self, direction: GridTrackSizingDirection) -> bool {
+        self.Axis(direction).subgridded
     }
     pub fn IsConsideredForSizing(&self, direction: GridTrackSizingDirection) -> bool {
-        if direction == kForColumns {
-            self.is_considered_for_column_sizing
-        } else {
-            self.is_considered_for_row_sizing
-        }
+        let axis = self.Axis(direction);
+        axis.included && !axis.subgridded
     }
     pub fn IsOppositeDirectionInRootGrid(&self, direction: GridTrackSizingDirection) -> bool {
-        if direction == kForColumns {
-            self.is_opposite_direction_in_root_grid_columns
-        } else {
-            self.is_opposite_direction_in_root_grid_rows
-        }
+        self.Axis(direction).opposite
     }
     pub fn MustCachePlacementIndices(&self, direction: GridTrackSizingDirection) -> bool {
-        !self.is_subgridded_to_parent_grid
-            || self.IsConsideredForSizing(direction)
-            || self.MustConsiderGridItemsForSizing(direction)
+        !self.is_subgridded_to_parent_grid || self.Axis(direction).included
     }
     pub fn MustConsiderGridItemsForSizing(&self, direction: GridTrackSizingDirection) -> bool {
-        if direction == kForColumns {
-            self.must_consider_grid_items_for_column_sizing
-        } else {
-            self.must_consider_grid_items_for_row_sizing
-        }
+        let axis = self.Axis(direction);
+        axis.included && axis.subgridded
     }
     pub fn IsOutOfFlow(&self) -> bool {
         !self.node.GetLayoutBox().is_null() && self.node.IsOutOfFlowPositioned()

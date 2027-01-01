@@ -1,6 +1,6 @@
 use crate::geometry::GridLayoutData;
 use crate::{
-    positions::GridPlacementData, algorithm::GridLayoutAlgorithm,
+    positions::{GridPlacementData, SubgridProjection}, algorithm::GridLayoutAlgorithm,
     lines::GridLineResolver, placement::GridPlacement,
     tree::GridSizingSubtree, object::LayoutGrid,
 };
@@ -20,8 +20,7 @@ use layout_base::internal::{
 use layout_style::style::{
     computed_style::ComputedStyle,
     computed_style_initial_values::ComputedStyleInitialValues,
-    grid_area::GridSpan,
-    grid_enums::GridTrackSizingDirection::{self, *},
+    grid_enums::GridTrackSizingDirection::{kForColumns, kForRows},
 };
 use std::ops::{Deref, DerefMut};
 
@@ -120,7 +119,7 @@ impl GridNode {
         ))
     }
     // cpp: layoutng_grid/grid_node.cc:57-166
-    pub fn ConstructGridItemsWithStyles(
+    fn ConstructGridItemsWithStyles(
         &self,
         resolver: &GridLineResolver,
         root: &ComputedStyle,
@@ -196,14 +195,58 @@ impl GridNode {
         }
         items
     }
-    // cpp: layoutng_grid/grid_node.cc:168-200
-    pub fn AdjustSubgriddedItemSpan(&self, subgrid: &GridItemData, item: &mut GridItemData) {
-        if subgrid.is_auto_placed {
-            item.is_auto_placed = true;
+
+    // Blink grid/grid_layout_utils.h:350-402, grid_node.cc:139-171.
+    // ConstructGridItemsWithStyles propagates automatic placement. Walk the
+    // growing list in order so every nested owner is already in root coordinates.
+    pub fn AppendSubgriddedItems(&self, items: &mut GridItems) {
+        let root = self.Style();
+        let mut i = 0;
+        while i < items.Size() {
+            let item = items.AtConst(i);
+            i += 1;
+            let columns = item.MustConsiderGridItemsForSizing(kForColumns);
+            let rows = item.MustConsiderGridItemsForSizing(kForRows);
+            if !columns && !rows {
+                continue;
+            }
+            debug_assert!(item.node.IsGrid());
+            let mut invalidate = false;
+            let grid = GridNode::new(item.node.GetLayoutBox());
+            let mut child = grid.ConstructGridItemsWithStyles(
+                grid.CachedLineResolver(),
+                root,
+                grid.Style(),
+                columns,
+                rows,
+                &mut invalidate,
+                item.is_auto_placed,
+                None,
+                None,
+            );
+            debug_assert!(
+                !invalidate,
+                "cached line resolver must produce the same placement"
+            );
+            let columns = columns.then(|| SubgridProjection::new(item, kForColumns));
+            let rows = rows.then(|| SubgridProjection::new(item, kForRows));
+            for subitem in child.DirectItemsMut() {
+                subitem.is_subgridded_to_parent_grid = true;
+                let position = &mut subitem.resolved_position;
+                if !item.is_parallel_with_root_grid {
+                    position.Transpose();
+                }
+                if let Some(axis) = &columns {
+                    position.columns = axis.Project(position.columns);
+                }
+                if let Some(axis) = &rows {
+                    position.rows = axis.Project(position.rows);
+                }
+            }
+            items.AppendSubgriddedItems(child);
         }
-        TranslateSpan(subgrid, &mut item.resolved_position.columns, kForColumns);
-        TranslateSpan(subgrid, &mut item.resolved_position.rows, kForRows);
     }
+
     // cpp: layoutng_grid/grid_node.cc:202-206
     pub fn ComputeSetIndicesForSubgrid(
         &self,
@@ -254,20 +297,6 @@ impl GridNode {
             );
         }
         grid.CachedSubgridMinMaxSizes().max_size
-    }
-}
-// cpp: layoutng_grid/grid_node.cc:193-211
-fn TranslateSpan(subgrid: &GridItemData, span: &mut GridSpan, direction: GridTrackSizingDirection) {
-    if subgrid.MustConsiderGridItemsForSizing(direction) {
-        if subgrid.IsOppositeDirectionInRootGrid(direction) {
-            let count = subgrid.SpanSize(direction);
-            debug_assert!(span.EndLine() <= count);
-            *span = GridSpan::TranslatedDefiniteGridSpan(
-                count - span.EndLine(),
-                count - span.StartLine(),
-            );
-        }
-        span.Translate(subgrid.StartLine(direction));
     }
 }
 

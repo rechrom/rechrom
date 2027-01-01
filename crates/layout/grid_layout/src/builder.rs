@@ -3,7 +3,6 @@ use crate::{
     algorithm::GridLayoutAlgorithm,
     sizing::*,
     lines::GridLineResolver,
-    node::GridNode,
     tree::{
         GridSizingSubtree, GridSizingTree, NoGridSizingSubtree,
         SubgriddedItemData,
@@ -17,53 +16,6 @@ use layout_base::internal::{
     layout_box::LayoutBox,
 };
 use layout_style::style::grid_enums::GridTrackSizingDirection::{self, *};
-
-// Blink grid/grid_item.cc:189-209. Only a Grid box can be a subgrid.
-// Grid Lanes can supply the parent axis through the root constraint space.
-// All subsequent placement and recursive sizing in this tree belong to Grid.
-// cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:47-108
-pub fn AppendSubgriddedItems(node: &GridNode, items: &mut GridItems) {
-    let root = node.Style();
-    let mut i = 0;
-    while i < items.Size() {
-        let item = items.AtConst(i);
-        i += 1;
-        if !item.must_consider_grid_items_for_column_sizing
-            && !item.must_consider_grid_items_for_row_sizing
-        {
-            continue;
-        }
-        debug_assert!(item.node.IsGrid());
-        let mut invalidate = false;
-        let grid = GridNode::new(item.node.GetLayoutBox());
-        let mut child = grid.ConstructGridItemsWithStyles(
-            grid.CachedLineResolver(),
-            root,
-            grid.Style(),
-            item.must_consider_grid_items_for_column_sizing,
-            item.must_consider_grid_items_for_row_sizing,
-            &mut invalidate,
-            item.is_auto_placed,
-            None,
-            None,
-        );
-        debug_assert!(
-            !invalidate,
-            "cached line resolver must produce the same placement"
-        );
-        for subitem in child.DirectItemsMut() {
-            subitem.is_subgridded_to_parent_grid = true;
-            if !item.is_parallel_with_root_grid {
-                std::mem::swap(
-                    &mut subitem.resolved_position.columns,
-                    &mut subitem.resolved_position.rows,
-                );
-            }
-            node.AdjustSubgriddedItemSpan(item, subitem);
-        }
-        items.AppendSubgriddedItems(child);
-    }
-}
 
 // cpp: layoutng_grid/grid_sizing_tree_builder_impl.h:111-280
 fn BuildGridSizingSubtree(
@@ -93,7 +45,7 @@ fn BuildGridSizingSubtree(
         )
     };
     let layout = MakeGarbageCollected(GridLayoutData::default());
-    let area = SubgriddedAreaInParent(subgrid);
+    let area = subgrid.SubgriddedAreaInParent();
     // Both axes exist in Grid. Only standalone axes get a sizing collection,
     // first for the direct items and again after projecting descendants.
     let build_collections = |items: &mut GridItems, layout: &mut GridLayoutData| {
@@ -137,14 +89,14 @@ fn BuildGridSizingSubtree(
         let params = LayoutAlgorithmParams::new(item.node.clone(), &geometry, &child_space);
         let child = GridLayoutAlgorithm::new(&params);
         let child_resolver = child.BuildGridLineResolver(
-            &SubgriddedAreaInParent(&data),
+            &data.SubgriddedAreaInParent(),
             Some(resolver),
             true,
         );
         BuildGridSizingSubtree(&child, &child_resolver, tree, None, &data, invalidate, false);
         item.ResetPlacementIndices();
     }
-    AppendSubgriddedItems(node, unsafe { &mut *items });
+    node.AppendSubgriddedItems(unsafe { &mut *items });
     unsafe { build_collections(&mut *items, &mut *layout) };
     tree.SetSizingNodeData(node, items, layout);
 }

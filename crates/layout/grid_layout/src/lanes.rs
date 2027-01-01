@@ -1,37 +1,37 @@
-use crate::tree::SubgriddedItemData;
-use layout_base::internal::{
-    block_node::BlockNode, constraint_space::ConstraintSpace,
-    layout_object_factory_set::GridSubgridItemMargins,
+use crate::{
+    algorithm::GridLayoutAlgorithm,
+    builder::BuildGridSizingTree,
+    items::GridItemData,
+    positions::SubgridProjection,
+    sizing::{CalculateInitialFragmentGeometryForSubgrid, LargestAutoPlacedSubgridContribution},
+    tree::{GridSizingSubtree, NoGridSizingSubtree, SubgriddedItemData},
 };
-use layout_style::style::{computed_style::ComputedStyle, grid_area::GridSpan};
+use grid_tracks::lanes::GridLanesSubgrid;
+use layout_base::internal::{
+    constraint_space::ConstraintSpace,
+    layout_algorithm::LayoutAlgorithmParams,
+    layout_object_factory_set::{GridSubgridItemMargins, GridSubgridItemsRequest},
+};
+use layout_style::style::grid_enums::GridTrackSizingDirection;
 
 // Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:2836-2875,
 // grid/grid_layout_utils.cc:1077-1140. The constraint retains the resolved
 // axis. Grid owns the standalone axis and its descendants' sizing tree.
 pub(super) fn ParentItem(space: &ConstraintSpace) -> SubgriddedItemData {
-    let constraint = space.AlgorithmConstraint::<grid_tracks::lanes::GridLanesSubgrid>();
+    let constraint = space.AlgorithmConstraint::<GridLanesSubgrid>();
     let Some(parent) = (unsafe { constraint.as_ref() }) else {
         return SubgriddedItemData::default();
     };
     SubgriddedItemData::Lanes(parent)
 }
 
-// Blink grid_sizing_tree_builder_impl.h:45-108 and
+// Blink grid/grid_layout_utils.h:350-402 and
 // grid_lanes/grid_lanes_node.cc:247-281. Use Grid's own sizing tree for
 // placement, auto-repeat, nested grids and accumulated edge adjustments.
 // The standalone axis does not participate in the parent's track sizing.
-pub(super) fn VisitSubgridItems(
-    request: layout_base::internal::layout_object_factory_set::GridSubgridItemsRequest<'_>,
-) {
+pub(super) fn VisitSubgridItems(mut request: GridSubgridItemsRequest<'_>) {
     let space = request.space;
-    use crate::{
-        algorithm::GridLayoutAlgorithm,
-        builder::BuildGridSizingTree,
-        sizing::CalculateInitialFragmentGeometryForSubgrid,
-        tree::{GridSizingSubtree, NoGridSizingSubtree},
-    };
-    use layout_base::internal::layout_algorithm::LayoutAlgorithmParams;
-    let constraint = space.AlgorithmConstraint::<grid_tracks::lanes::GridLanesSubgrid>();
+    let constraint = space.AlgorithmConstraint::<GridLanesSubgrid>();
     let parent = unsafe { constraint.as_ref() }.expect("missing Grid Lanes sizing input");
     let owner = &parent.item;
     let direction = parent.tracks.Direction();
@@ -43,83 +43,58 @@ pub(super) fn VisitSubgridItems(
     // Building a nested child's constraint space reads the indices on
     // both axes, even though only one axis contributes to Grid Lanes.
     algorithm.InitializeTrackSizes(&root, algorithm.ParentItem(), None);
-    Visit(&root, owner, direction, request.visit);
+    let projection = SubgridProjection::ForLanes(owner, direction);
+    root.VisitSubgridItems(owner, direction, projection, &mut request);
 }
 
-fn Visit(
-    subtree: &crate::tree::GridSizingSubtree,
-    owner: &crate::items::GridItemData,
-    parent_axis: layout_style::style::grid_enums::GridTrackSizingDirection,
-    visit: &mut dyn FnMut(&BlockNode, &ComputedStyle, GridSpan, GridSubgridItemMargins),
-) {
-    use crate::sizing::LargestAutoPlacedSubgridContribution;
-    use layout_style::style::grid_enums::GridTrackSizingDirection::kForColumns;
-
-    let axis = owner.RelativeDirectionInSubgrid(parent_axis);
-    let layout = unsafe { &*subtree.LayoutData() };
-    let tracks = unsafe {
-        &*if axis == kForColumns {
-            layout.Columns()
-        } else {
-            layout.Rows()
-        }
-    };
-    let span = owner.Span(parent_axis);
-    let mut deliver = |child: &BlockNode, container: &ComputedStyle, mut local: GridSpan, extra| {
-        if owner.is_auto_placed || local.IsIndefinite() {
-            local = GridSpan::IndefiniteGridSpan(local.SpanSize());
-        } else {
-            if owner.IsOppositeDirectionInRootGrid(parent_axis) {
-                local = GridSpan::TranslatedDefiniteGridSpan(
-                    span.SpanSize() - local.EndLine(),
-                    span.SpanSize() - local.StartLine(),
+impl GridSizingSubtree {
+    fn VisitSubgridItems(
+        &self,
+        owner: &GridItemData,
+        parent_axis: GridTrackSizingDirection,
+        projection: SubgridProjection,
+        request: &mut GridSubgridItemsRequest<'_>,
+    ) {
+        let axis = owner.RelativeDirectionInSubgrid(parent_axis);
+        let layout = unsafe { &*self.LayoutData() };
+        let tracks = layout.Tracks(axis);
+        let items = unsafe { &*self.GetGridItems() };
+        for child in items.DirectItems() {
+            // The parent requests its inherited axis, independently of
+            // which standalone axes participate in the local sizing pass.
+            if child.HasSubgriddedAxis(axis) {
+                self.SubgridSizingSubtree(child).VisitSubgridItems(
+                    child,
+                    axis,
+                    projection.Nested(child, axis),
+                    request,
                 );
+                continue;
             }
-            local.Translate(span.StartLine());
-        }
-        visit(child, container, local, extra);
-    };
-    let items = unsafe { &*subtree.GetGridItems() };
-    for child in items.DirectItems() {
-        // Grid's own sizing flags describe standalone axes. Here the
-        // parent is asking for contributions on the inherited axis.
-        let inherits = if axis == kForColumns {
-            child.has_subgridded_columns
-        } else {
-            child.has_subgridded_rows
-        };
-        if inherits {
-            Visit(
-                &subtree.SubgridSizingSubtree(child),
-                child,
-                axis,
-                &mut deliver,
+            // Blink grid_lanes_layout_algorithm.cc:2020-2051.
+            let contribution = if child.is_auto_placed {
+                LargestAutoPlacedSubgridContribution(
+                    tracks.StartExtraMarginDefault(),
+                    tracks.EndExtraMarginDefault(),
+                    tracks.AccumulatedGutterSizeDelta(),
+                    tracks.GetSetCount(),
+                )
+            } else {
+                let indices = child.SetIndices(axis);
+                tracks.StartExtraMargin(indices.begin) + tracks.EndExtraMargin(indices.end)
+            };
+            // grid_layout_utils.cc:144-163. Only the shared edge participates
+            // in alignment. The item's own margin is resolved when measuring it.
+            let baseline = child.GetExtraMarginForBaseline(axis, &Default::default(), tracks);
+            (request.visit)(
+                &child.node,
+                owner.node.Style(),
+                projection.Project(*child.Span(axis)),
+                GridSubgridItemMargins {
+                    contribution,
+                    baseline,
+                },
             );
-            continue;
         }
-        // Blink grid_lanes_layout_algorithm.cc:2020-2051.
-        let contribution = if child.is_auto_placed {
-            LargestAutoPlacedSubgridContribution(
-                tracks.StartExtraMarginDefault(),
-                tracks.EndExtraMarginDefault(),
-                tracks.AccumulatedGutterSizeDelta(),
-                tracks.GetSetCount(),
-            )
-        } else {
-            let indices = child.SetIndices(axis);
-            tracks.StartExtraMargin(indices.begin) + tracks.EndExtraMargin(indices.end)
-        };
-        // grid_layout_utils.cc:144-163. Only the shared edge participates
-        // in alignment. The item's own margin is resolved when measuring it.
-        let baseline = child.GetExtraMarginForBaseline(axis, &Default::default(), tracks);
-        deliver(
-            &child.node,
-            owner.node.Style(),
-            *child.Span(axis),
-            GridSubgridItemMargins {
-                contribution,
-                baseline,
-            },
-        );
     }
 }

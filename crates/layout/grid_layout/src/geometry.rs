@@ -142,6 +142,14 @@ impl GridLayoutData {
         rows
     }
 
+    pub fn Tracks(&self, direction: GridTrackSizingDirection) -> &GridLayoutTrackCollection {
+        let tracks = match direction {
+            kForColumns => self.Columns(),
+            kForRows => self.Rows(),
+        };
+        unsafe { &*tracks }
+    }
+
     // cpp: layoutng/internal/grid_layout_data.h:80-85
     pub fn SizingCollection(
         &self,

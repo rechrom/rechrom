@@ -1,6 +1,6 @@
-use crate::lines::GridLineResolver;
+use crate::{items::GridItemData, lines::GridLineResolver};
 use foundation::Vector;
-use layout_style::style::grid_area::GridArea;
+use layout_style::style::grid_area::{GridArea, GridSpan};
 use layout_style::style::grid_enums::GridTrackSizingDirection::{self, kForColumns};
 
 // cpp: layoutng_grid/grid_data.h:18-60
@@ -53,5 +53,59 @@ impl PartialEq for GridPlacementData {
             && self.column_start_offset == other.column_start_offset
             && self.row_start_offset == other.row_start_offset
             && self.line_resolver == other.line_resolver
+    }
+}
+
+// Blink grid/grid_node.cc:139-171 and grid_lanes/grid_lanes_node.cc:247-281.
+// The owner's span is in the destination grid. Descendant lines start at
+// zero inside that span and run in the owner's direction.
+pub(super) struct SubgridProjection {
+    span: GridSpan,
+    reversed: bool,
+}
+
+impl SubgridProjection {
+    pub fn new(owner: &GridItemData, axis: GridTrackSizingDirection) -> Self {
+        debug_assert!(owner.HasSubgriddedAxis(axis));
+        Self {
+            span: *owner.Span(axis),
+            reversed: owner.IsOppositeDirectionInRootGrid(axis),
+        }
+    }
+
+    // Ordinary Grid has already placed the owner. Grid Lanes only knows
+    // the width of an automatic span until track sizing is complete.
+    pub fn ForLanes(owner: &GridItemData, axis: GridTrackSizingDirection) -> Self {
+        let mut result = Self::new(owner, axis);
+        if owner.is_auto_placed {
+            result.span = GridSpan::IndefiniteGridSpan(result.span.SpanSize());
+        }
+        result
+    }
+
+    // Compose once per nested subgrid. Two reversals cancel. An indefinite
+    // ancestor leaves every descendant's start unresolved.
+    pub fn Nested(&self, owner: &GridItemData, axis: GridTrackSizingDirection) -> Self {
+        let child = Self::ForLanes(owner, axis);
+        Self {
+            span: self.Project(child.span),
+            reversed: self.reversed != child.reversed,
+        }
+    }
+
+    pub fn Project(&self, mut local: GridSpan) -> GridSpan {
+        if self.span.IsIndefinite() || local.IsIndefinite() {
+            return GridSpan::IndefiniteGridSpan(local.SpanSize());
+        }
+        if self.reversed {
+            let size = self.span.SpanSize();
+            debug_assert!(local.EndLine() <= size);
+            local = GridSpan::TranslatedDefiniteGridSpan(
+                size - local.EndLine(),
+                size - local.StartLine(),
+            );
+        }
+        local.Translate(self.span.StartLine());
+        local
     }
 }
