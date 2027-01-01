@@ -5139,28 +5139,45 @@ fn ConsumeBorderColorSide<T: TokenStreamTokenizer>(
         255,
     ), stream.ValueAllocator()))
 }
+// cpp: css_parsing_utils.cc:2246-2300. ConsumePercent(kAll) also
+// accepts math. Only literal weights are range-checked at parse time.
+fn ConsumeColorMixPercentage<T: TokenStreamTokenizer>(
+    id: CSSPropertyID,
+    stream: &mut Stream<T>,
+) -> Result<Option<ValueRef>, PropertyParseError> {
+    if IsMathFunction(stream) {
+        return ConsumeMath(
+            id,
+            stream,
+            &[crate::css_math_expression_node::CalculationResultCategory::Percent],
+            crate::css_math_function_value::ValueRange::All,
+        )
+        .map(Some);
+    }
+    if stream.Peek().GetType() != kPercentageToken {
+        return Ok(None);
+    }
+    let number = stream.Peek().NumericValue();
+    if !(0.0..=100.0).contains(&number) {
+        return Err(invalid(id));
+    }
+    stream.ConsumeIncludingWhitespace();
+    Ok(Some(values::numeric_in(
+        number,
+        UnitType::kPercentage,
+        stream.ValueAllocator(),
+    )))
+}
+
 fn ConsumeColorMixOperand<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
 ) -> Result<(ValueRef, Option<ValueRef>), PropertyParseError> {
-    let mut percentage = None;
-    if stream.Peek().GetType() == kPercentageToken {
-        let number = stream.Peek().NumericValue();
-        if !(0.0..=100.0).contains(&number) {
-            return Err(invalid(id));
-        }
-        percentage = Some(values::numeric_in(number, UnitType::kPercentage, stream.ValueAllocator()));
-        stream.ConsumeIncludingWhitespace();
-    }
+    let mut percentage = ConsumeColorMixPercentage(id, stream)?;
     let color = ConsumeColor(id, stream, mode)?;
-    if percentage.is_none() && stream.Peek().GetType() == kPercentageToken {
-        let number = stream.Peek().NumericValue();
-        if !(0.0..=100.0).contains(&number) {
-            return Err(invalid(id));
-        }
-        percentage = Some(values::numeric_in(number, UnitType::kPercentage, stream.ValueAllocator()));
-        stream.ConsumeIncludingWhitespace();
+    if percentage.is_none() {
+        percentage = ConsumeColorMixPercentage(id, stream)?;
     }
     Ok((color, percentage))
 }
@@ -8764,6 +8781,39 @@ mod tests {
         );
         assert_eq!(gradient.len(), 1);
     }
+    #[test]
+    fn color_mix_math_keeps_the_expression_until_normalization() {
+        for (operands, normalized) in [
+            ("red calc(100% * .25), blue calc(100% * .75)", Some((0.75, 1.0))),
+            ("calc(25%) red, blue 25%", Some((0.5, 0.5))),
+            ("red calc(-1%), blue", Some((1.0, 1.0))),
+            ("red calc(120%), blue", Some((0.0, 1.0))),
+            ("red calc(0%), blue 0%", None),
+        ] {
+            let syntax = format!("color-mix(in srgb, {operands})");
+            let parsed = parse(CSSPropertyID::kColor, &syntax);
+            let CSSValuePayload::kColorMixClass(mix) = parsed[0].Value().Payload() else {
+                panic!("expected a color mix")
+            };
+            assert!(matches!(
+                mix.percentage1.as_ref().unwrap().Payload(),
+                CSSValuePayload::kMathFunctionClass(_)
+            ));
+            assert_eq!(mix.NormalizePercentages(), normalized, "{syntax}");
+            assert!(parsed[0].Value().CssText().Utf8().contains("calc("));
+        }
+        for operands in [
+            "red -1%, blue",
+            "red, blue 101%",
+            "red 0%, blue 0%",
+            "red calc(3px), blue",
+            "calc(0.5) red, blue",
+        ] {
+            let syntax = format!("color-mix(in srgb, {operands})");
+            assert_eq!(rejected(CSSPropertyID::kColor, &syntax).kind, PropertyParseErrorKind::Invalid);
+        }
+    }
+
     #[test]
     fn color_mix_retains_explicit_interpolation_space_and_hue_method() {
         let srgb = parse(

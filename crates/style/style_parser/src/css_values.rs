@@ -286,18 +286,27 @@ pub struct CSSColorMixValue {
 }
 
 impl CSSColorMixValue {
-    fn Percentage(value: Option<&ValueRef>) -> Option<f64> {
-        let CSSValuePayload::kNumericLiteralClass(value) = value?.Payload() else {
-            return None;
-        };
-        (value.GetType() == UnitType::kPercentage).then(|| value.DoubleValue())
+    // cpp: css_color_mix_value.cc:13-58. Keep an absent percentage
+    // distinct from a provided expression that needs a length resolver.
+    fn ComputePercentage(value: &ValueRef) -> Option<f64> {
+        match value.Payload() {
+            CSSValuePayload::kNumericLiteralClass(n) if n.GetType() == UnitType::kPercentage => {
+                Some(n.DoubleValue())
+            }
+            CSSValuePayload::kMathFunctionClass(math) => math.GetValueIfKnown(),
+            _ => None,
+        }
     }
 
-    // cpp: CSSColorMixValue::NormalizePercentages. Parser-owned percentages in
-    // this family are literals, so the length resolver is not needed here.
     pub fn NormalizePercentages(&self) -> Option<(f64, f64)> {
-        let first = Self::Percentage(self.percentage1.as_ref());
-        let second = Self::Percentage(self.percentage2.as_ref());
+        let first = match &self.percentage1 {
+            Some(value) => Some(Self::ComputePercentage(value)?),
+            None => None,
+        };
+        let second = match &self.percentage2 {
+            Some(value) => Some(Self::ComputePercentage(value)?),
+            None => None,
+        };
         let mut p1 = first.unwrap_or(50.0).clamp(0.0, 100.0) / 100.0;
         let mut p2 = second.unwrap_or(50.0).clamp(0.0, 100.0) / 100.0;
         if first.is_some() && second.is_none() {
@@ -314,27 +323,36 @@ impl CSSColorMixValue {
         Some((if p1 == 0.0 { 1.0 } else { p2 }, scale.min(1.0)))
     }
 
-    // cpp: CSSColorMixValue::PercentageValuesForSerialization.
+    // cpp: css_color_mix_value.cc:69-95. Only literals participate
+    // in omission/complement rules for the specified value.
     fn PercentageValuesForSerialization(&self) -> (Option<ValueRef>, Option<ValueRef>) {
-        let first = Self::Percentage(self.percentage1.as_ref());
-        let second = Self::Percentage(self.percentage2.as_ref());
-        if first == Some(50.0) && (second.is_none() || second == Some(50.0)) {
-            return (None, None);
-        }
-        if let (Some(first), None) = (first, second) {
-            return (
-                self.percentage1.clone(),
-                Some(numeric(100.0 - first, UnitType::kPercentage)),
-            );
-        }
-        if let (None, Some(second)) = (first, second) {
-            if second == 50.0 {
-                return (None, None);
+        let literal = |value: &ValueRef| match value.Payload() {
+            CSSValuePayload::kNumericLiteralClass(n) => Some(n.DoubleValue()),
+            _ => None,
+        };
+        if let Some(first) = self.percentage1.as_ref().and_then(literal) {
+            if first == 50.0 {
+                if self.percentage2.is_none()
+                    || self.percentage2.as_ref().and_then(literal) == Some(50.0)
+                {
+                    return (None, None);
+                }
+            } else if self.percentage2.is_none() {
+                return (
+                    self.percentage1.clone(),
+                    Some(numeric(100.0 - first, UnitType::kPercentage)),
+                );
             }
-            return (
-                Some(numeric(100.0 - second, UnitType::kPercentage)),
-                self.percentage2.clone(),
-            );
+        } else if self.percentage1.is_none() {
+            if let Some(second) = self.percentage2.as_ref().and_then(literal) {
+                if second == 50.0 {
+                    return (None, None);
+                }
+                return (
+                    Some(numeric(100.0 - second, UnitType::kPercentage)),
+                    self.percentage2.clone(),
+                );
+            }
         }
         (self.percentage1.clone(), self.percentage2.clone())
     }
@@ -344,35 +362,40 @@ impl CSSValueSubclass for CSSColorMixValue {
     fn CustomCSSText(&self) -> String {
         let (percentage1, percentage2) = self.PercentageValuesForSerialization();
         let mut text = String::from("color-mix(");
-        text.push_str("in ");
-        text.push_str(match self.color_interpolation_space {
-            ColorSpace::kSRGB => "srgb",
-            ColorSpace::kSRGBLinear => "srgb-linear",
-            ColorSpace::kDisplayP3 => "display-p3",
-            ColorSpace::kHSL => "hsl",
-            ColorSpace::kHWB => "hwb",
-            ColorSpace::kA98RGB => "a98-rgb",
-            ColorSpace::kProPhotoRGB => "prophoto-rgb",
-            ColorSpace::kRec2020 => "rec2020",
-            ColorSpace::kLab => "lab",
-            ColorSpace::kLch => "lch",
-            ColorSpace::kOklab => "oklab",
-            ColorSpace::kOklch => "oklch",
-            ColorSpace::kXYZD50 => "xyz-d50",
-            ColorSpace::kXYZD65 => "xyz-d65",
-            _ => "oklab",
-        });
-        if Color::ColorSpaceHasHue(self.color_interpolation_space)
-            && self.hue_interpolation_method != HueInterpolationMethod::kShorter
+        // cpp: css_color_mix_value.cc:97-118. Omit the default space.
+        if self.color_interpolation_space != ColorSpace::kOklab
+            || self.hue_interpolation_method != HueInterpolationMethod::kShorter
         {
-            text.push_str(match self.hue_interpolation_method {
-                HueInterpolationMethod::kShorter => " shorter hue",
-                HueInterpolationMethod::kLonger => " longer hue",
-                HueInterpolationMethod::kIncreasing => " increasing hue",
-                HueInterpolationMethod::kDecreasing => " decreasing hue",
+            text.push_str("in ");
+            text.push_str(match self.color_interpolation_space {
+                ColorSpace::kSRGB => "srgb",
+                ColorSpace::kSRGBLinear => "srgb-linear",
+                ColorSpace::kDisplayP3 => "display-p3",
+                ColorSpace::kHSL => "hsl",
+                ColorSpace::kHWB => "hwb",
+                ColorSpace::kA98RGB => "a98-rgb",
+                ColorSpace::kProPhotoRGB => "prophoto-rgb",
+                ColorSpace::kRec2020 => "rec2020",
+                ColorSpace::kLab => "lab",
+                ColorSpace::kLch => "lch",
+                ColorSpace::kOklab => "oklab",
+                ColorSpace::kOklch => "oklch",
+                ColorSpace::kXYZD50 => "xyz-d50",
+                ColorSpace::kXYZD65 => "xyz-d65",
+                _ => "oklab",
             });
+            if Color::ColorSpaceHasHue(self.color_interpolation_space)
+                && self.hue_interpolation_method != HueInterpolationMethod::kShorter
+            {
+                text.push_str(match self.hue_interpolation_method {
+                    HueInterpolationMethod::kShorter => " shorter hue",
+                    HueInterpolationMethod::kLonger => " longer hue",
+                    HueInterpolationMethod::kIncreasing => " increasing hue",
+                    HueInterpolationMethod::kDecreasing => " decreasing hue",
+                });
+            }
+            text.push_str(", ");
         }
-        text.push_str(", ");
         text.push_str(&self.color1.CssText().Utf8());
         if let Some(value) = percentage1 {
             text.push_str(" ");
