@@ -78,7 +78,8 @@ that decimal and circle can be cached and overridable names are excluded.
 
 This covers page and margin scopes. Nested document counters, author
 `@counter-style` rules, the full set of language-specific numbering
-systems, generated quotes and images remain open. Rechrom reads the
+systems and generated images remain open.
+[Generated quotes](layout-page-quotes.md) share the same inline engine. Rechrom reads the
 resident fragments. The reference PDF comes from Chromium.
 
 ## Chromium references

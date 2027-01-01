@@ -113,6 +113,7 @@ pub mod registry {
     pub use layout_base::internal::{layout_text::LayoutText, svg_resource_hooks::ISvgResources};
     pub use layout_base::internal::text_diff_range::TextDiffRange;
     pub use layout_base::inline_cursor::InlineCursor;
+    pub use layout_base::layout_quote::{LayoutQuote, QuoteType};
     pub use layout_style::style::computed_style::ComputedStyleBuilder;
     pub use layout_base::physical_fragment::PhysicalFragment;
     pub use layout_base::fragment_items_builder::{

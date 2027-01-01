@@ -374,6 +374,11 @@ pub trait IFieldsetLayoutEngine:
 
 // Kept: LayoutInline and LayoutText subclasses, impl in inline_layout.
 pub trait IInlineLayoutObjectEngine: ILayoutObjectFactory {
+    /// core/style/content_data.cc:189-194. Create the anonymous inline
+    /// before its pseudo style is set and the parent accepts it.
+    fn CreateQuote(&self, kind: crate::layout_quote::QuoteType) -> *mut crate::layout_quote::LayoutQuote;
+    /// Called after a style change and when a margin assigns the depth.
+    fn UpdateQuoteText(&self, quote: &mut crate::layout_quote::LayoutQuote);
     fn InsertInlineTextChild(
         &self,
         parent: &mut LayoutObject,

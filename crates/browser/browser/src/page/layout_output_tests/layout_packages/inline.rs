@@ -10,6 +10,8 @@ use std::sync::atomic::Ordering::Relaxed;
 struct Calls {
     creates: AtomicUsize,
     counter_creates: AtomicUsize,
+    quote_creates: AtomicUsize,
+    quote_updates: AtomicUsize,
     measures: AtomicUsize,
     layouts: AtomicUsize,
     continuations: AtomicUsize,
@@ -69,6 +71,21 @@ impl ILayoutObjectFactory for InlineProbe<InlineLayoutEngine> {
 }
 
 impl layout::registry::IInlineLayoutObjectEngine for InlineProbe<InlineLayoutEngine> {
+    fn CreateQuote(&self, kind: layout::registry::QuoteType) -> *mut layout::registry::LayoutQuote {
+        self.calls.quote_creates.fetch_add(1, Relaxed);
+        self.inner.CreateQuote(kind)
+    }
+
+    fn UpdateQuoteText(&self, quote: &mut layout::registry::LayoutQuote) {
+        self.calls.quote_updates.fetch_add(1, Relaxed);
+        // Select the inner pair without changing the depth seen by
+        // the next item in this margin.
+        let depth = quote.GetDepth();
+        quote.SetDepth(depth + 1);
+        self.inner.UpdateQuoteText(quote);
+        quote.SetDepth(depth);
+    }
+
     fn InsertInlineTextChild(
         &self,
         parent: &mut LayoutObject,
@@ -608,7 +625,7 @@ fn page_headers_measure_and_lay_out_through_the_selected_inline_layers() {
                 @page{margin:20px;font:12px/16px sans-serif;
                     @top-left{content:"M"}
                     @top-right{content:"MMMM"}
-                    @bottom-center{content:counter(page) "/" counter(pages)}}
+                    @bottom-center{quotes:"[" "]" "(" ")";content:open-quote counter(page) "/" counter(pages) close-quote}}
                 </style><div style="height:8px"></div>"#,
             )
             .unwrap();
@@ -627,6 +644,16 @@ fn page_headers_measure_and_lay_out_through_the_selected_inline_layers() {
                 calls.counter_creates.load(Relaxed) > 0,
                 level == Level::Inline
             );
+            let created = calls.quote_creates.load(Relaxed);
+            assert_eq!(created > 0, level == Level::Inline);
+            assert!(calls.quote_updates.load(Relaxed) >= created);
+            let footer = if level == Level::Inline {
+                "(1/1)"
+            } else {
+                "[1/1]"
+            };
+            let text = super::paged::margin_texts(&page);
+            assert!(text[0].ends_with(footer), "{text:?}");
             let rects = super::paged::margin_rects(&page);
             assert_eq!(rects[0].len(), 3);
             let width = rects[0][0][2];
@@ -638,6 +665,7 @@ fn page_headers_measure_and_lay_out_through_the_selected_inline_layers() {
             }
             page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
             assert_eq!(used(), initial);
+            assert_eq!(calls.quote_creates.load(Relaxed), created);
         }
     });
 }

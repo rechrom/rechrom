@@ -1465,7 +1465,7 @@ fn generated_page_corners_follow_physical_edges_and_selector_order() {
     });
 }
 
-fn margin_texts(page: &Page) -> Vec<String> {
+pub(super) fn margin_texts(page: &Page) -> Vec<String> {
     use layout::result::FragmentCursor;
     let doc = page.MainDocument();
     let layout = doc.Layout().borrow();
@@ -1858,5 +1858,150 @@ fn page_counters_only_rebuild_wrappers_during_the_total_pass() {
         assert_eq!(areas, 3 * root.counts()[2]);
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
         assert_eq!(calls.load(Relaxed), areas);
+    });
+}
+
+#[test]
+fn page_quotes_track_depth_per_margin_and_keep_silent_boxes() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        for (rules, expected) in [
+            (
+                "@page{quotes:'[' ']' '(' ')';@top-center{content:open-quote 'a' open-quote 'b' open-quote 'c' close-quote close-quote close-quote}}",
+                "[a(b(c))]",
+            ),
+            (
+                "@page{@top-center{quotes:'[' ']' '(' ')';content:no-open-quote open-quote 'b' close-quote no-close-quote open-quote 'c' close-quote}}",
+                "(b)[c]",
+            ),
+            (
+                "@page{quotes:'[' ']';@top-center{content:close-quote no-close-quote 'a' open-quote 'b' close-quote close-quote}}",
+                "a[b]",
+            ),
+            ("@page{quotes:none;@top-center{content:open-quote 'x' close-quote}}", "x"),
+            (
+                "@page{quotes:'[' ']' '(' ')';@top-left{content:open-quote 'a'}@top-right{content:close-quote 'b' open-quote 'c'}}",
+                "[ab[c",
+            ),
+            (
+                "@page{quotes:'<<' '>>' '(' ')';@top-center{content:open-quote 'a' open-quote 'b' close-quote close-quote}}",
+                "<<a(b)>>",
+            ),
+        ] {
+            let page = page_with_margins(&context, &format!("{COUNTER_SHEET}{rules}"), "height:138px");
+            foundation::CollectLayoutHeapForTesting();
+            assert_eq!(margin_texts(&page), [expected; 3], "{rules}");
+        }
+        let css = format!("{COUNTER_SHEET}@page{{@top-center{{content:no-open-quote;width:20px;background:red}}}}");
+        let page = page_with_margins(&context, &css, "height:138px");
+        assert_eq!(margin_texts(&page), ["", "", ""]);
+        assert_eq!(margin_rects(&page), vec![vec![[72, 0, 20, 12]]; 3]);
+    });
+}
+
+#[test]
+fn page_quotes_inherit_the_document_language_and_respect_explicit_pairs() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        for (lang, override_style, expected) in [
+            ("", "", "“a‘b’”"),
+            ("de", "", "„a‚b‘“"),
+            ("fr", "", "«a«b»»"),
+            ("ja", "", "「a『b』」"),
+            ("de-CH", "", "„a‚b‘“"),
+            ("fr-CH", "", "«a‹b›»"),
+            ("de-DE-x-phonebk", "", "„a‚b‘“"),
+            ("de", "quotes:'[' ']' '(' ')'", "[a(b)]"),
+            ("ja", "quotes:none", "ab"),
+            ("fr", "-webkit-locale:'de'", "«a«b»»"),
+        ] {
+            page.ParseDocumentSource(&format!(
+                r#"<!doctype html><html lang="{lang}"><style>body{{margin:0}}
+                {COUNTER_SHEET}@page{{@top-center{{content:open-quote 'a' open-quote 'b' close-quote close-quote;{override_style}}}}}
+                </style><div style="height:138px"></div>"#
+            )).unwrap();
+            page.SetPrintPageArea(Some(Size {
+                width: 160.,
+                height: 88.,
+            }))
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            foundation::CollectLayoutHeapForTesting();
+            assert_eq!(
+                margin_texts(&page),
+                [expected; 3],
+                "{lang} {override_style}"
+            );
+        }
+    });
+}
+
+#[test]
+fn page_quotes_follow_regenerated_counters_and_style_changes() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let css = |pairs: &str| {
+            format!(
+            "{COUNTER_SHEET}@page{{quotes:{pairs};@top-center{{content:open-quote counter(page) '/' counter(pages) close-quote}}}}"
+        )
+        };
+        let mut page = page_with_margins(&context, &css("'<' '>'"), "height:138px");
+        assert_eq!(margin_texts(&page), ["<1/3>", "<2/3>", "<3/3>"]);
+        for (quotes, expected) in [
+            ("'<<' '>>'", ["<<1/3>>", "<<2/3>>", "<<3/3>>"]),
+            ("none", ["1/3", "2/3", "3/3"]),
+            ("auto", ["“1/3”", "“2/3”", "“3/3”"]),
+        ] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetTextContent,
+                target_node_id: id(&page.state, "sheet"),
+                value: css(quotes),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            foundation::CollectLayoutHeapForTesting();
+            assert_eq!(margin_texts(&page), expected);
+        }
+        page.SetPrintPageArea(None).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        foundation::CollectLayoutHeapForTesting();
+        assert!(!has_layout_counters(&page));
+    });
+}
+
+#[test]
+fn page_quotes_refresh_when_the_root_language_changes() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        page.ParseDocumentSource(
+            r#"<!doctype html><html id=root lang=fr><style>body{margin:0}
+               @page{margin:12px;font:8px/10px sans-serif;
+                  @top-center{content:open-quote 'a' close-quote}}
+               </style><div style="height:20px"></div>"#,
+        )
+        .unwrap();
+        page.SetPrintPageArea(Some(Size {
+            width: 160.,
+            height: 88.,
+        }))
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(margin_texts(&page), ["«a»"]);
+        for (lang, expected) in [("de", "„a“"), ("ja", "「a」"), ("", "“a”")] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "root"),
+                name: "lang".into(),
+                value: lang.into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            foundation::CollectLayoutHeapForTesting();
+            assert_eq!(margin_texts(&page), [expected], "{lang}");
+        }
     });
 }

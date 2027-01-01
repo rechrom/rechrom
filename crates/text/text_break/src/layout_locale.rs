@@ -1,7 +1,9 @@
 // C++: third_party/blink/renderer/platform/text/layout_locale.h/.cc
 // Partial mapping. The supplied source omits definitions for CaseMapLocale,
-// GetQuotesData, LocaleWithBreakKeyword, SetHyphenationForTesting, and
+// LocaleWithBreakKeyword, SetHyphenationForTesting, and
 // AcceptLanguagesChanged. The ICU UScriptCode type is also not connected.
+mod quotes;
+
 use std::ffi::{c_char, CString};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
@@ -78,6 +80,7 @@ static REGISTRY: LazyLock<Mutex<Vec<Arc<LayoutLocale>>>> = LazyLock::new(|| Mute
 
 // cpp: third_party/blink/renderer/platform/text/layout_locale.h:33-114
 pub struct LayoutLocale {
+    quote_delimiters_: OnceLock<[u16; 4]>,
     string_: AtomicString,
     string_for_sk_font_mgr_: OnceLock<CString>,
     #[allow(dead_code)]
@@ -98,6 +101,7 @@ impl LayoutLocale {
         let harfbuzz_language = harfrust::Language::new(ascii.as_bytes());
         Self {
             string_: locale.clone(),
+            quote_delimiters_: OnceLock::new(),
             string_for_sk_font_mgr_: OnceLock::new(),
             harfbuzz_language_: harfbuzz_language,
             script_: ScriptForLocale(&ascii),
@@ -106,6 +110,30 @@ impl LayoutLocale {
             is_macrolanguage_chinese_computed_: AtomicBool::new(false),
             is_macrolanguage_chinese_: AtomicBool::new(false),
         }
+    }
+
+    // Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
+    // platform/text/layout_locale.cc:73-134,339-366. Keep the four ICU
+    // delimiters here. The inline owner supplies CSS QuotesData.
+    pub fn QuoteDelimiters(&self) -> [u16; 4] {
+        *self.quote_delimiters_.get_or_init(|| {
+            let normalized = self.string_.Ascii().to_ascii_lowercase().replace('-', "_");
+            let mut name = normalized.as_str();
+            loop {
+                if let Some(pairs) = quotes::delimiters(name) {
+                    return pairs;
+                }
+                let Some((parent, _)) = name.rsplit_once('_') else {
+                    return Self::BasicQuoteDelimiters();
+                };
+                name = parent;
+            }
+        })
+    }
+
+    // core/layout/layout_quote.cc:91-96. Also the ICU root pairs.
+    pub const fn BasicQuoteDelimiters() -> [u16; 4] {
+        [0x201c, 0x201d, 0x2018, 0x2019]
     }
 
     // cpp: third_party/blink/renderer/platform/text/layout_locale.cc:68-82

@@ -20,6 +20,7 @@ use layout_base::{
     },
     layout_br::LayoutBR,
     layout_counter::LayoutCounter,
+    layout_quote::{LayoutQuote, QuoteType},
     layout_ruby_as_block::LayoutRubyAsBlock,
     layout_text_fragment::LayoutTextFragment,
     layout_word_break::LayoutWordBreak,
@@ -74,6 +75,14 @@ impl ILayoutObjectFactory for InlineLayoutEngine {
     }
 }
 impl IInlineLayoutObjectEngine for InlineLayoutEngine {
+    fn CreateQuote(&self, kind: QuoteType) -> *mut LayoutQuote {
+        MakeGarbageCollected(LayoutQuote::new(kind))
+    }
+
+    fn UpdateQuoteText(&self, quote: &mut LayoutQuote) {
+        crate::quote::UpdateText(quote);
+    }
+
     fn InsertInlineTextChild(
         &self,
         parent: &mut LayoutObject,

@@ -266,6 +266,17 @@ impl<'d> StyleResolver<'d, '_> {
         let length = |this: &Self, property, percentages, zero| {
             this.AddHTMLLengthPresentationAttribute(properties, property, value, percentages, zero)
         };
+        if attribute_name == "lang" {
+            // html_element.cc:455-460, element.cc:12683-12715. Language is
+            // an inherited CSS string. Empty explicitly resets the locale.
+            if value.is_empty() {
+                self.SetLonghandProperty(properties, CSSPropertyID::kWebkitLocale, CSSValueID::kAuto);
+            } else {
+                let language = css_values::string(foundation::String::from(value));
+                self.SetProperty(properties, CSSPropertyID::kWebkitLocale, &language, false);
+            }
+            return;
+        }
         // cpp: core/html/html_element.cc:384-412. Editing reads the resolved
         // UserModify value, so contenteditable must enter the ordinary
         // presentation-hint cascade instead of being reinterpreted by DOM or

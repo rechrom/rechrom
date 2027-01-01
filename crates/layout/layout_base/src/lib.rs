@@ -350,6 +350,7 @@ pub mod layout_text_fragment;
 pub mod layout_br;
 #[cfg(feature = "translation_in_progress")]
 pub mod layout_counter;
+pub mod layout_quote;
 #[cfg(feature = "translation_in_progress")]
 pub mod layout_ruby_as_block;
 #[cfg(feature = "translation_in_progress")]

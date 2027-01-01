@@ -1585,6 +1585,10 @@ fn Flatten(
                 }
             }
         }
+        StyleRuleBase::Page(_) => {
+            // RuleSet keeps @page and its margin rules together. They apply to
+            // page boxes and have no flat element-selector projection.
+        }
         StyleRuleBase::FontFeatureValues(_) | StyleRuleBase::FontFeature(_) => {
             // The computed style parser-owned rules are ingested by RuleSet and the
             // document font-feature registry. They have no independent flat

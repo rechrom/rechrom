@@ -1487,6 +1487,10 @@ advance once per accepted page. When a margin uses the total count or
 positioning appends pages, the root rebuilds the containers around the
 completed border boxes. Counter text and list markers share predefined
 representations. Only list markers request the suffix.
+[Generated quotes](../../docs/logs/architecture/layout-page-quotes.md)
+use the selected inline engine for object creation and text updates.
+Each margin has its own nesting depth. The font locale supplies the
+default pairs when the page has no explicit quotation style.
 Fitting to printer hardware and PDF output remain open.
 See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs),
 [named pages](../../docs/logs/architecture/layout-named-pages.md)

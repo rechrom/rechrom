@@ -28,7 +28,7 @@ use layout_geometry::geometry::{
 };
 use layout_style::style::{
     computed_style::ComputedStyle,
-    content_data::{CounterContentData, TextContentData},
+    content_data::{CounterContentData, QuoteContentData, TextContentData},
     page_style::{PageMarginSlot, PageMarginsStyle},
 };
 use std::ptr::{null, null_mut};
@@ -127,13 +127,14 @@ impl MarginBoxes<'_> {
         let style = self.styles.Get(slot)?;
         let mut content = style.GetContentData();
         let mut owner = None;
+        let mut quote_depth = 0;
         while let Some(pointer) = content {
             let item = unsafe { &*pointer };
             content = item.Next();
             if item.IsAlt() || item.IsNone() {
                 continue;
             }
-            if !item.IsText() && !item.IsCounter() {
+            if !item.IsText() && !item.IsCounter() && !item.IsQuote() {
                 continue;
             }
             let block = *owner.get_or_insert_with(|| {
@@ -142,37 +143,49 @@ impl MarginBoxes<'_> {
             let parent = unsafe { &*block };
             let style = parent.StyleRef();
             let objects = unsafe { &*parent.FactorySet() };
-            let empty;
-            let (text, counter) = if item.IsText() {
-                (
-                    unsafe { &*pointer.cast::<TextContentData>() }.GetText(),
-                    None,
-                )
+            let inline = objects.Inline();
+            let child = if item.IsQuote() {
+                let kind = unsafe { &*pointer.cast::<QuoteContentData>() }.Quote();
+                inline.CreateQuote(kind).cast()
             } else {
-                empty = String::from("");
-                let counter = CounterCreation {
-                    content: unsafe { &*pointer.cast::<CounterContentData>() },
-                    view: unsafe { &*self.view },
+                let empty;
+                let (text, counter) = if item.IsText() {
+                    (
+                        unsafe { &*pointer.cast::<TextContentData>() }.GetText(),
+                        None,
+                    )
+                } else {
+                    empty = String::from("");
+                    let counter = CounterCreation {
+                        content: unsafe { &*pointer.cast::<CounterContentData>() },
+                        view: unsafe { &*self.view },
+                    };
+                    (&empty, Some(counter))
                 };
-                (&empty, Some(counter))
+                let creation = LayoutObjectCreation {
+                    node: None,
+                    kind: NodeKind::kText,
+                    style_generated: true,
+                    text,
+                    first_letter: None,
+                    counter,
+                    parent: block.cast(),
+                };
+                inline.Create(&creation, style)
             };
-            let creation = LayoutObjectCreation {
-                node: None,
-                kind: NodeKind::kText,
-                style_generated: true,
-                text,
-                first_letter: None,
-                counter,
-                parent: block.cast(),
-            };
-            let child = objects.Inline().Create(&creation, style);
             let object =
-                unsafe { child.as_mut() }.expect("generated page text requires a layout object");
+                unsafe { child.as_mut() }.expect("generated page content requires a layout object");
             object.SetInputOwnerForAnonymous(parent);
             object.SetPseudoElementStyle(parent);
             if parent.IsChildAllowed(child, style) {
                 unsafe { &mut *block }.AddChild(child, null_mut());
-                if counter.is_some() {
+                if item.IsQuote() {
+                    let quote =
+                        unsafe { &mut *child.cast::<layout_base::layout_quote::LayoutQuote>() };
+                    quote.SetDepth(quote_depth);
+                    quote.UpdateText();
+                    quote_depth = quote.GetNextDepth();
+                } else if item.IsCounter() {
                     let object = DynamicTo::<LayoutCounter>(child) as *mut LayoutCounter;
                     let counter = unsafe { object.as_mut() }
                         .expect("counter creation requires a LayoutCounter");

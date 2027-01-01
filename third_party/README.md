@@ -201,3 +201,13 @@ LocalFrameView sources for the initial containing block.
 length conversion invalidation.
 The corresponding texts are in `LICENSE-LGPL-2`, `LICENSE-LGPL-2.1`
 and `LICENSE.chromium`.
+
+## Generated quotation marks
+
+The anonymous inline quote, page margin nesting, HTML language hints
+and locale fallback follow Chromium
+`6c1d401fcca5e1b0030563a90c2f2bba168e0c15`. The generated delimiter table
+uses its ICU revision `8cc91d9b6ab9991802fd208ee03a69714fd0251c`.
+See `NOTICE.chromium-quotes` for source locations, notices and the
+Unicode license. The archive and generation command are described in
+`crates/text/text_break/generate_quotes.py`.

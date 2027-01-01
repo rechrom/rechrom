@@ -83,6 +83,31 @@ fn media_query_diff_invalidates_repeated_selector_buckets_in_both_directions() {
 }
 
 #[test]
+fn html_language_hints_set_inherit_and_reset_the_font_locale() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        r#"<!doctype html><html lang="de"><body>
+        <div id="inherited"></div>
+        <span lang="fr-CH" id="local"><i id="child"></i></span>
+        <div lang="" id="reset"></div>
+        <div lang="fr" style="-webkit-locale:'ja'" id="override"></div></body></html>"#,
+    );
+    let mut engine = StyleEngine::new(&owner, Default::default());
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    for (id, locale) in [
+        ("inherited", "de"),
+        ("local", "fr-ch"),
+        ("child", "fr-ch"),
+        ("override", "ja"),
+    ] {
+        let style = computed_style(&owner, id);
+        assert_eq!(style.Locale().Utf8().to_ascii_lowercase(), locale, "{id}");
+        assert!(!style.GetFontDescription().Locale().is_null());
+    }
+    assert!(computed_style(&owner, "reset").GetFontDescription().Locale().is_null());
+}
+
+#[test]
 fn clip_rect_and_page_locale_reach_computed_style_cascade_with_css_wide() {
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML(
@@ -90,16 +115,15 @@ fn clip_rect_and_page_locale_reach_computed_style_cascade_with_css_wide() {
     );
     owner.GetDocumentMut().AppendStyleSheet(style::ParseCSS("#p{clip:rect(-1px, auto, 3em, calc(2px + 4px));page:ChapterCase;-webkit-locale:'fr-CA';object-view-box:none;zoom:0%} #c{clip:inherit;page:inherit;-webkit-locale:inherit;object-view-box:inherit;zoom:inherit} #r{clip:initial;page:initial;-webkit-locale:initial;object-view-box:initial;zoom:initial} #u{clip:unset;page:unset;-webkit-locale:unset;object-view-box:unset;zoom:unset} #bad{clip:rect(1px 2px 3px 4px);clip:rect(1px,2px 3px,4px);page:SavedName;page:default;-webkit-locale:'ja-JP';-webkit-locale:ja;zoom:100%;zoom:-1}"));
     let sheet = style::parsed_style_sheet::ParseStyleSheet(
-        &CSSString::from("@page ChapterCase { size: a4 landscape; }"),
+        &CSSString::from(
+            "@page ChapterCase { size: a4 landscape; @top-left { content: open-quote } }",
+        ),
         CSSParserMode::kHTMLStandardMode,
     );
-    // The Size consumer/computed style fields exist; the actual @page entry point is
-    // still an owner boundary. Do not infer a paginated document cascade.
-    assert!(sheet
-        .diagnostics
-        .iter()
-        .any(|d| d.kind == style::parsed_style_sheet::DiagnosticKind::Unsupported));
-    assert_eq!(sheet.contents.RuleCount(), 0);
+    assert!(sheet.diagnostics.is_empty(), "{:?}", sheet.diagnostics);
+    assert!(sheet.rules.is_empty());
+    assert_eq!(sheet.contents.RuleCount(), 1);
+    assert!(sheet.contents.RuleAt(0).IsPageRule());
     owner.GetDocumentMut().AppendStyleSheet(
         style::style_sheet_projection::ProjectStyleSheet(&sheet),
     );

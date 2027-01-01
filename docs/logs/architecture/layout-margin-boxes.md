@@ -86,9 +86,10 @@ selector changes, named pages and positioning. The
 substitutes each layer and changes intrinsic widths. The resulting
 margin split changes and a clean frame performs no extra line work.
 
-Text items and [counters](layout-page-counters.md) produce content here.
+Strings, [counters](layout-page-counters.md) and
+[quotes](layout-page-quotes.md) produce content here.
 An empty string can generate a box. `normal` and `none` suppress it.
-Quote generation and images are pending. The geometry
+Generated images are pending. The geometry
 checks do not cover printed glyph pixels, hardware fitting or PDF export.
 
 ## Chromium references

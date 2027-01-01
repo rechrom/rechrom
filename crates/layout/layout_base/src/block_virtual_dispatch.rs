@@ -224,6 +224,11 @@ pub extern "Rust" fn DispatchLayoutObjectIsText(object: *const LayoutObject) -> 
     )
 }
 
+pub extern "Rust" fn DispatchLayoutObjectIsQuote(object: *const LayoutObject) -> bool {
+    class(object) == LayoutObjectClass::Inline
+        && unsafe { &*object }.TypeTags().Has(LayoutObjectTypeTags::kQuote)
+}
+
 pub extern "Rust" fn DispatchLayoutObjectIsCounter(object: *const LayoutObject) -> bool {
     class(object) == LayoutObjectClass::Text && unsafe { (*object.cast::<LayoutText>()).is_counter_ }
 }
@@ -244,7 +249,6 @@ block_false_predicates!(
     DispatchLayoutObjectIsFrameSet,
     DispatchLayoutObjectIsLayoutCustom,
     DispatchLayoutObjectIsCustomLayoutLoaded,
-    DispatchLayoutObjectIsQuote,
     DispatchLayoutObjectIsRuby,
     DispatchLayoutObjectIsViewTransitionRoot,
 );
@@ -1184,6 +1188,7 @@ pub extern "Rust" fn DispatchLayoutObjectGetName(object: *const LayoutObject) ->
         LayoutObjectClass::SvgTextPath => "LayoutSVGTextPath",
         LayoutObjectClass::SvgText => "LayoutSVGText",
         LayoutObjectClass::SvgInlineText => "LayoutSVGInlineText",
+        LayoutObjectClass::Inline if DispatchLayoutObjectIsQuote(object) => "LayoutQuote",
         LayoutObjectClass::Inline => "LayoutInline",
         LayoutObjectClass::Text if DispatchLayoutObjectIsCounter(object) => "LayoutCounter",
         LayoutObjectClass::Text => "LayoutText",
@@ -1882,8 +1887,15 @@ pub extern "Rust" fn DispatchLayoutObjectStyleDidChange(
         | LayoutObjectClass::SvgTSpan
         | LayoutObjectClass::SvgTextPath
         | LayoutObjectClass::InlineListItem
-        | LayoutObjectClass::InsideListMarker => unsafe { &mut *object.cast::<LayoutInline>() }
-            .StyleDidChange(difference, old_style, new_style, context),
+        | LayoutObjectClass::InsideListMarker => {
+            unsafe { &mut *object.cast::<LayoutInline>() }
+                .StyleDidChange(difference, old_style, new_style, context);
+            // core/layout/layout_quote.cc:80-90. Style changes can replace
+            // the quote pairs even when the nesting depth stays the same.
+            if DispatchLayoutObjectIsQuote(object) {
+                unsafe { &mut *object.cast::<crate::layout_quote::LayoutQuote>() }.UpdateText();
+            }
+        }
         #[cfg(not(feature = "translation_in_progress"))]
         LayoutObjectClass::Text
         | LayoutObjectClass::SvgInlineText

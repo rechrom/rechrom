@@ -576,6 +576,8 @@ impl LayoutObjectTypeTags {
     pub const kFrame: u8 = 1 << 5;
     /// HTMLPlugInElement (embed, object) -> LayoutEmbeddedObject.
     pub const kEmbeddedObject: u8 = 1 << 6;
+    /// QuoteContentData::CreateLayoutObject -> anonymous LayoutQuote.
+    pub const kQuote: u8 = 1 << 7;
 
     /// The tags the element's CreateLayoutObject implies.
     pub fn FromNode(node: dom_node::LiveNode<'_>) -> Self {
@@ -1840,6 +1842,11 @@ impl LayoutObject {
         assert!(self.IsAnonymous());
         self.anonymous_layout_owner_ =
             Member::from_ptr(parent as *const LayoutObject as *mut LayoutObject);
+    }
+
+    pub(crate) fn SetIsQuote(&mut self) {
+        debug_assert!(self.IsAnonymous() && self.IsLayoutInline());
+        self.type_tags_.set(LayoutObjectTypeTags(LayoutObjectTypeTags::kQuote));
     }
 
     /// The frame facts installed on the tree root (see

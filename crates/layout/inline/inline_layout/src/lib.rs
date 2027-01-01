@@ -13,6 +13,7 @@
 
 mod combine;
 mod objects;
+mod quote;
 
 pub use inline_formatting::{InlineFormattingEngine, LineLayoutEngine};
 pub use layout_base::internal::layout_algorithm_set::IInlineLayoutEngine;
