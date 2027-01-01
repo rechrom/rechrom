@@ -73,8 +73,6 @@ impl DocumentStyleEngine {
         environment_variables: Option<&dyn EnvironmentVariableResolver>,
         ensure_target: Option<usize>,
         active: &ActiveStyleUpdate,
-        sheets: &[(&CSSStyleSheet, CascadeOrigin)],
-        scoped_sheets: &HashMap<usize, Vec<(&CSSStyleSheet, CascadeOrigin)>>,
         invalidation: StyleInvalidation,
         invalidation_trace: browser_tracing::Span,
         update_trace: &mut browser_tracing::Span,
@@ -98,13 +96,7 @@ impl DocumentStyleEngine {
         let function_registry = function_registry_owner.first().map(Rc::as_ref);
         let document = &*document_owner;
         let production_resolver_rule_sets = self
-            .ActiveResolverRuleSets(
-                document,
-                media,
-                &sheets,
-                &active_sheets,
-                &active_sheet_scopes,
-            )
+            .ActiveResolverRuleSets(document, media, active_sheets, active_sheet_scopes)
             .ok_or(DocumentStyleError::Unsupported(
                 "production-resolver-rule-set-bundle",
             ))?;
@@ -214,11 +206,6 @@ impl DocumentStyleEngine {
             let document = &*document_owner;
             let node = document.Node(index);
             let element = node.Type() == DOMNodeType::kElement;
-            let element_scope =
-                document.TreeScopeRoot(document.CorrespondingSVGElement(index).unwrap_or(index));
-            let element_sheets = scoped_sheets
-                .get(&element_scope)
-                .map_or(&[][..], Vec::as_slice);
             let mut next_parent = parent_index;
             let mut none = ancestor_none;
             let mut child_inherited = inherited;
@@ -808,6 +795,10 @@ impl DocumentStyleEngine {
                         generated_pseudo_trace.set("node_id", node.Id() as f64);
                         let mut pseudo_match_trace =
                             browser_tracing::span("style", "StyleEngine.MatchGeneratedPseudoRules");
+                        let element_scope = document.TreeScopeRoot(
+                            document.CorrespondingSVGElement(index).unwrap_or(index),
+                        );
+                        let element_sheets = active.sheet_index.ForScope(active_sheets, element_scope);
                         let mut pseudo_rules = Vec::new();
                         let mut pseudo_flags = PseudoIdFlags::default();
                         for (pseudo_index, kind) in
@@ -821,7 +812,6 @@ impl DocumentStyleEngine {
                                 index,
                                 media,
                                 element_sheets,
-                                &scoped_sheets,
                                 Some(kind),
                                 Some(&computed_style),
                                 Some(&custom_properties),

@@ -60,35 +60,13 @@ impl DocumentStyleEngine {
             .0
             .clone();
         let active = self.active_sheets.clone();
-        let active_scopes = self.active_sheet_scopes.clone();
-        // Build only the active-sheet scope index. This walks no DOM or Layout
-        // nodes and retains references to the same canonical stylesheet owners.
-        let mut roots = HashSet::new();
-        roots.insert(document.TreeScopeRoot(index));
-        roots.extend(active_scopes.iter().flatten().copied());
-        let scoped = roots
-            .into_iter()
-            .map(|root| {
-                let sheets = active
-                    .iter()
-                    .zip(active_scopes.iter())
-                    .filter(|((_, origin), candidate)| {
-                        *origin != CascadeOrigin::kAuthor || **candidate == Some(root)
-                    })
-                    .map(|((sheet, origin), _)| (sheet.as_ref(), *origin))
-                    .collect::<Vec<_>>();
-                (root, sheets)
-            })
-            .collect::<HashMap<_, _>>();
-        let sheets = scoped
-            .get(&document.TreeScopeRoot(index))
-            .map_or(&[][..], Vec::as_slice);
+        let scoped = self.sheet_index.clone();
+        let sheets = scoped.ForScope(&active, document.TreeScopeRoot(index));
         let mut matched = self.CollectRules(
             document,
             index,
             &media,
             sheets,
-            &scoped,
             None,
             None,
             None,

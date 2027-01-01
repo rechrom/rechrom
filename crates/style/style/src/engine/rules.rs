@@ -2,63 +2,94 @@
 //! Select the active sheets for a tree scope and collect their matching rules.
 use super::*;
 
-/// cpp: style_engine.cc:290-316. The retained equivalent of one
-/// StyleSheetCollection / ScopedStyleResolver per active TreeScope: UA sheets
-/// are document-wide, author sheets stay in their owner scope. One pass over
-/// the active sheets groups the author sheets by scope, so a style request
-/// costs O(sheets + scopes x UA sheets) instead of rescanning every active
-/// sheet for every TreeScope (each UA shadow root is one).
-pub(super) fn ScopedSheetLists<'s>(
-    document: &Document,
-    active_sheets: &'s [(Rc<CSSStyleSheet>, CascadeOrigin)],
-    active_sheet_scopes: &[Option<usize>],
-) -> HashMap<usize, Vec<(&'s CSSStyleSheet, CascadeOrigin)>> {
-    let tree_scopes = document.ActiveTreeScopes();
-    let mut user_agent = Vec::new();
-    let mut owned_by_scope = HashMap::<usize, Vec<(&'s CSSStyleSheet, CascadeOrigin)>>::new();
-    let mut user_agent_follows_other = false;
-    let mut seen_other = false;
-    for ((sheet, origin), scope) in active_sheets.iter().zip(active_sheet_scopes.iter()) {
-        if *origin == CascadeOrigin::kUserAgent {
-            user_agent_follows_other |= seen_other;
-            user_agent.push((sheet.as_ref(), *origin));
-        } else {
-            seen_other = true;
-            if let Some(scope) = scope {
-                owned_by_scope
-                    .entry(*scope)
-                    .or_default()
-                    .push((sheet.as_ref(), *origin));
+/// StyleSheetCollection / ScopedStyleResolver (style_engine.cc:290-316).
+/// StyleSheetRequest owns the common UA prefix. Every subsequent occurrence
+/// belongs to one TreeScope, including repeated adoptions of the same sheet.
+/// Store positions only. A scope without author rules needs no entry.
+#[derive(Default)]
+pub(super) struct ScopedSheetIndex {
+    ua_count: usize,
+    authors: TrustedIdentityHashMap<usize, Vec<usize>>,
+}
+
+impl ScopedSheetIndex {
+    pub(super) fn new(scopes: &[Option<usize>]) -> Self {
+        let mut index = Self::default();
+        for (position, &scope) in scopes.iter().enumerate() {
+            if let Some(root) = scope {
+                index.authors.entry(root).or_default().push(position);
+            } else {
+                debug_assert_eq!(position, index.ua_count);
+                index.ua_count += 1;
             }
         }
+        index
     }
-    if user_agent_follows_other {
-        // Keep the active-sheet order exactly when UA sheets are interleaved.
-        return tree_scopes
-            .into_iter()
-            .map(|scope| {
-                let owned = active_sheets
-                    .iter()
-                    .zip(active_sheet_scopes.iter())
-                    .filter(|((_, origin), candidate)| {
-                        *origin == CascadeOrigin::kUserAgent || **candidate == Some(scope)
-                    })
-                    .map(|((sheet, origin), _)| (sheet.as_ref(), *origin))
-                    .collect::<Vec<_>>();
-                (scope, owned)
-            })
-            .collect();
+
+    pub(super) fn DocumentOnly(&self, root: usize) -> bool {
+        self.authors.is_empty() || (self.authors.len() == 1 && self.authors.contains_key(&root))
     }
-    tree_scopes
-        .into_iter()
-        .map(|scope| {
-            let authored = owned_by_scope.get(&scope).map_or(&[][..], Vec::as_slice);
-            let mut owned = Vec::with_capacity(user_agent.len() + authored.len());
-            owned.extend_from_slice(&user_agent);
-            owned.extend_from_slice(authored);
-            (scope, owned)
-        })
-        .collect()
+
+    pub(super) fn ForScope<'a>(&'a self, active: &'a SheetList, root: usize) -> ScopedSheets<'a> {
+        ScopedSheets {
+            active,
+            index: self,
+            authors: self.authors.get(&root).map_or(&[], Vec::as_slice),
+        }
+    }
+
+    // Compare each scope in local cascade order. Inserting a sheet in one
+    // shadow root may shift every subsequent position in the flat list.
+    pub(super) fn ChangedScopes(
+        &self,
+        active: &SheetList,
+        old: &Self,
+        previous: &SheetList,
+    ) -> HashSet<usize> {
+        let mut changed = HashSet::new();
+        for (&root, positions) in &self.authors {
+            let same = old.authors.get(&root).is_some_and(|before| {
+                before.len() == positions.len()
+                    && before.iter().zip(positions).all(|(&a, &b)| previous[a] == active[b])
+            });
+            if !same {
+                changed.insert(root);
+            }
+        }
+        if !std::ptr::eq(self, old) {
+            for &root in old.authors.keys() {
+                if !self.authors.contains_key(&root) {
+                    changed.insert(root);
+                }
+            }
+        }
+        changed
+    }
+}
+
+/// RuleSetInput indices are local to the UA prefix followed by this scope's
+/// author sheets. Resolve a match against the same occurrence that supplied it.
+#[derive(Clone, Copy)]
+pub(super) struct ScopedSheets<'a> {
+    active: &'a SheetList,
+    index: &'a ScopedSheetIndex,
+    authors: &'a [usize],
+}
+
+impl<'a> ScopedSheets<'a> {
+    fn len(self) -> usize {
+        self.index.ua_count + self.authors.len()
+    }
+
+    fn at(self, index: usize) -> (&'a CSSStyleSheet, CascadeOrigin) {
+        let position = if index < self.index.ua_count {
+            index
+        } else {
+            self.authors[index - self.index.ua_count]
+        };
+        let (sheet, origin) = &self.active[position];
+        (sheet.as_ref(), *origin)
+    }
 }
 
 /// The retained parsed MediaQuerySet of an owner media condition (Blink
@@ -97,7 +128,7 @@ pub(super) struct CollectedRules {
 
 pub(super) fn ConsumeMatchedRuleCollection(
     stats: &mut TranslatedRuleShadowStats,
-    sheets: &[(&CSSStyleSheet, CascadeOrigin)],
+    sheets: ScopedSheets<'_>,
     rule_sets_consulted: usize,
     _tree_scope_root: Option<usize>,
     collection: matching::element_rule_collector::RuleMatchCollection,
@@ -116,15 +147,16 @@ pub(super) fn ConsumeMatchedRuleCollection(
     stats.selector_matches += report.selector_matches;
     for transferred in collection.rules {
         stats.typed_declarations_used += 1;
+        let sheet = sheets.at(transferred.sheet_index).0;
         direct_rules.push(MatchedRule {
             user_agent_pseudo_sheet: transferred.matched.data_.origin == CascadeOrigin::kUserAgent
-                && sheets[transferred.sheet_index].0.UserAgentStyleSheetRole()
+                && sheet.UserAgentStyleSheetRole()
                     == Some(CSSUserAgentStyleSheetRole::kMarker),
             specificity: transferred.specificity,
             proximity: transferred.proximity,
             rule_identity: crate::resolver::style_resolver::MatchedRuleIdentity {
-                sheet_identity: sheets[transferred.sheet_index].0.Identity(),
-                sheet_revision: sheets[transferred.sheet_index].0.Revision(),
+                sheet_identity: sheet.Identity(),
+                sheet_revision: sheet.Revision(),
                 rule_identity: transferred.rule_identity,
             },
             transferred: Some(transferred.matched),
@@ -219,8 +251,7 @@ impl DocumentStyleEngine {
         document: &Document,
         index: usize,
         media: &MediaValuesCachedData,
-        sheets: &[(&CSSStyleSheet, CascadeOrigin)],
-        scoped_sheets: &HashMap<usize, Vec<(&CSSStyleSheet, CascadeOrigin)>>,
+        sheets: ScopedSheets<'_>,
         pseudo: Option<PseudoStyleKind>,
         computed_style: Option<&NodeComputedStyleMap>,
         custom: Option<&NodeCustomPropertiesMap>,
@@ -297,16 +328,11 @@ impl DocumentStyleEngine {
             // the same host, slot, element and part scopes as their origin.
             // ::placeholder is a retained UA element, matched as such.
             let placeholder = pseudo_request.id == PseudoId::kPseudoIdPlaceholder;
-            // One pass over the active sheets sorts each applicable RuleSet
-            // into its origin's input list (UA, user, author), in active-sheet
-            // order, as the ScopedStyleResolver / CSSDefaultStyleSheets lists
-            // StyleResolver::MatchUARules / MatchUserRules / MatchAuthorRules
-            // iterate already are.
-            for (sheet_index, &(sheet, origin)) in sheets.iter().enumerate() {
-                if origin == CascadeOrigin::kAuthor && !placeholder {
-                    // The scoped passes below read the author's sheets.
-                    continue;
-                }
+            // Only placeholder styles need author sheets here. The other
+            // author passes below visit their own TreeScope directly.
+            let count = if placeholder { sheets.len() } else { sheets.index.ua_count };
+            for sheet_index in 0..count {
+                let (sheet, origin) = sheets.at(sheet_index);
                 if serialization_scope.is_some_and(|scope| !scope.Includes(origin)) {
                     continue;
                 }
@@ -414,12 +440,11 @@ impl DocumentStyleEngine {
                     scope_root: usize,
                     pass: matching::element_rule_collector::ShadowRulePass,
                 | {
-                    let scope_sheets = scoped_sheets
-                        .get(&scope_root)
-                        .map_or(&[][..], Vec::as_slice);
+                    let scope_sheets = sheets.index.ForScope(sheets.active, scope_root);
                     let mut inputs =
                         Vec::<matching::element_rule_collector::RuleSetInput>::new();
-                    for (sheet_index, &(sheet, origin)) in scope_sheets.iter().enumerate() {
+                    for sheet_index in scope_sheets.index.ua_count..scope_sheets.len() {
+                        let (sheet, origin) = scope_sheets.at(sheet_index);
                         if origin != CascadeOrigin::kAuthor
                             || !sheet.owner_media_conditions.iter().all(|condition| {
                                 let query = CachedMediaQuerySet(
@@ -587,4 +612,32 @@ impl DocumentStyleEngine {
         })
     }
 
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+
+    #[test]
+    fn scope_index_preserves_local_positions_and_diffs_only_changed_owners() {
+        let ua = (Rc::new(CSSStyleSheet::default()), CascadeOrigin::kUserAgent);
+        let shared = (Rc::new(CSSStyleSheet::default()), CascadeOrigin::kAuthor);
+        let extra = (Rc::new(CSSStyleSheet::default()), CascadeOrigin::kAuthor);
+        let before = Arc::new(vec![ua.clone(), shared.clone(), shared.clone()]);
+        let after = Arc::new(vec![
+            ua.clone(), extra, shared.clone(), shared.clone(), shared.clone(),
+        ]);
+        let old = ScopedSheetIndex::new(&[None, Some(1), Some(2)]);
+        let new = ScopedSheetIndex::new(&[None, Some(1), Some(2), Some(1), Some(3)]);
+        let empty = new.ForScope(&after, 4);
+        assert_eq!(empty.len(), 1);
+        assert!(std::ptr::eq(empty.at(0).0, ua.0.as_ref()));
+        let first = new.ForScope(&after, 1);
+        assert_eq!(first.len(), 3);
+        assert!(std::ptr::eq(first.at(1).0, after[1].0.as_ref()));
+        assert!(std::ptr::eq(first.at(2).0, shared.0.as_ref()));
+        assert!(std::ptr::eq(new.ForScope(&after, 2).at(1).0, shared.0.as_ref()));
+        assert_eq!(new.ChangedScopes(&after, &old, &before), HashSet::from([1, 3]));
+        assert_eq!(old.ChangedScopes(&before, &new, &after), HashSet::from([1, 3]));
+    }
 }

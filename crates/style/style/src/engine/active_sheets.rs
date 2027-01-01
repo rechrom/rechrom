@@ -13,16 +13,38 @@ use super::*;
 pub(super) struct ActiveStyleUpdate {
     pub(super) invalidation: InvalidationChanges,
     pub(super) active_sheets: Arc<Vec<(Rc<CSSStyleSheet>, CascadeOrigin)>>,
-    pub(super) active_sheet_scopes: Arc<Vec<Option<usize>>>,
+    pub(super) active_sheet_scopes: ScopeList,
+    pub(super) sheet_index: Rc<ScopedSheetIndex>,
     pub(super) revision: u64,
     pub(super) compatibility_mode: CompatibilityMode,
     pub(super) resource_changed: bool,
     pub(super) function_registry_owner: FunctionRegistryOwner,
     pub(super) rule_sets_built: usize,
-    pub(super) sheet_dependencies: Vec<SelectorDependencies>,
+    pub(super) sheet_dependencies: Rc<SheetDependencies>,
+}
+
+/// RuleFeatureSet data follows the same sheet owners and parser mode. Keep
+/// both the per-sheet inputs for edits and their union for ordinary updates.
+#[derive(Default)]
+pub(super) struct SheetDependencies {
+    per_sheet: Vec<SelectorDependencies>,
+    merged: SelectorDependencies,
 }
 
 impl DocumentStyleEngine {
+    // Publish the owners and all positional data together only after success,
+    // including an update which invalidated no elements.
+    pub(super) fn CommitActiveStyle(&mut self, active: ActiveStyleUpdate, media: &MediaValuesCachedData) {
+        self.sheet_revision = Some(active.revision);
+        self.active_sheets = active.active_sheets;
+        self.active_sheet_scopes = active.active_sheet_scopes;
+        self.sheet_index = active.sheet_index;
+        self.sheet_dependencies = active.sheet_dependencies;
+        if active.invalidation.environment_changed {
+            self.environment = Some((media.clone(), active.compatibility_mode));
+        }
+    }
+
     /// cpp: style_engine.cc:829-836 StyleEngine::UpdateActiveStyle ->
     /// UpdateActiveStyleSheets (673-734) / ApplyRuleSetChanges (3081-3236). Returns the decisions
     /// with the open `StyleEngine.Invalidate` and
@@ -347,31 +369,19 @@ impl DocumentStyleEngine {
         // changing any of those scopes' sheets.
         let same_active_sheets = Arc::ptr_eq(&self.active_sheets, &active_sheets)
             && Arc::ptr_eq(&self.active_sheet_scopes, &active_sheet_scopes);
+        // Replacing declarations can change the rules without moving a
+        // single occurrence. The index contains positions only.
+        let same_scopes = same_active_sheets
+            || self.active_sheet_scopes.as_slice() == active_sheet_scopes.as_slice();
+        let sheet_index = if same_scopes {
+            self.sheet_index.clone()
+        } else {
+            Rc::new(ScopedSheetIndex::new(&active_sheet_scopes))
+        };
         let changed_tree_scopes = if same_active_sheets {
             HashSet::default()
         } else {
-            self.active_sheet_scopes
-                .iter()
-                .chain(active_sheet_scopes.iter())
-                .flatten()
-                .copied()
-                .collect::<HashSet<_>>()
-                .into_iter()
-                .filter(|scope| {
-                    let old = self
-                        .active_sheets
-                        .iter()
-                        .zip(self.active_sheet_scopes.iter())
-                        .filter(|(_, candidate)| **candidate == Some(*scope))
-                        .map(|(sheet, _)| sheet);
-                    let new = active_sheets
-                        .iter()
-                        .zip(active_sheet_scopes.iter())
-                        .filter(|(_, candidate)| **candidate == Some(*scope))
-                        .map(|(sheet, _)| sheet);
-                    !old.eq(new)
-                })
-                .collect::<HashSet<_>>()
+            sheet_index.ChangedScopes(&active_sheets, &self.sheet_index, &self.active_sheets)
         };
         let document_sheets_changed = changed_tree_scopes.contains(&document.Root())
             || !ua_unchanged
@@ -380,10 +390,7 @@ impl DocumentStyleEngine {
             .environment
             .as_ref()
             .is_none_or(|(_, mode)| *mode != compatibility_mode);
-        if quirks_changed
-            || rule_sets_changed
-            || self.active_sheet_scopes.as_slice() != active_sheet_scopes.as_slice()
-        {
+        if quirks_changed || rule_sets_changed || !same_scopes {
             self.rule_candidate_index = None;
         }
         // A document stylesheet may be inserted/removed without changing its
@@ -396,26 +403,19 @@ impl DocumentStyleEngine {
             && !font_features_changed
             && !registry_changed
             && environment_variables.is_none();
-        let signature_non_rule_context_unchanged = self
-            .active_sheet_scopes
-            .iter()
-            .flatten()
-            .chain(active_sheet_scopes.iter().flatten())
-            .all(|scope| *scope == document.Root())
+        let document_only = sheet_index.DocumentOnly(document.Root());
+        let signature_non_rule_context_unchanged = document_only
+            && (same_scopes || self.sheet_index.DocumentOnly(document.Root()))
             && rule_set_invalidation_context_unchanged;
-        let signature_context_unchanged = signature_non_rule_context_unchanged
-            && self.active_sheet_scopes.as_slice() == active_sheet_scopes.as_slice()
-            && !rule_sets_changed;
+        let signature_context_unchanged =
+            signature_non_rule_context_unchanged && same_scopes && !rule_sets_changed;
         // A property of the synchronized typed sheets and RuleSets alone, like
         // RuleSet feature data in Blink: computed once per synchronization
         // instead of rescanning every active rule on every style update.
         let ordinary_sheets_complete = match self.ordinary_signature_sheets_complete {
             Some(complete) => complete,
             None => {
-                let complete = active_sheet_scopes
-                    .iter()
-                    .flatten()
-                    .all(|scope| *scope == document.Root())
+                let complete = document_only
                     && active_sheets.iter().all(|(sheet, _)| {
                         let key = (sheet.Identity(), sheet.Revision());
                         self.typed_sheets
@@ -448,10 +448,7 @@ impl DocumentStyleEngine {
         let mut legacy_parses = 0;
         // The same active-sheet owners keep the feature data they were
         // collected with; there is nothing to look up per sheet.
-        let sheet_dependencies: Vec<_> = if !quirks_changed
-            && Arc::ptr_eq(&self.active_sheets, &active_sheets)
-            && self.sheet_dependencies.len() == active_sheets.len()
-        {
+        let sheet_dependencies = if !quirks_changed && same_active_sheets {
             retained_hits = active_sheets.len();
             self.sheet_dependencies.clone()
         } else {
@@ -460,7 +457,7 @@ impl DocumentStyleEngine {
             let retained = self
                 .active_sheets
                 .iter()
-                .zip(&self.sheet_dependencies)
+                .zip(&self.sheet_dependencies.per_sheet)
                 .map(|((sheet, origin), dependencies)| {
                     (
                         (Rc::as_ptr(sheet) as usize, *origin as u8),
@@ -468,7 +465,7 @@ impl DocumentStyleEngine {
                     )
                 })
                 .collect::<HashMap<_, _>>();
-            active_sheets
+            let per_sheet: Vec<_> = active_sheets
                 .iter()
                 .map(|(sheet, origin)| {
                     if !quirks_changed {
@@ -507,17 +504,18 @@ impl DocumentStyleEngine {
                         SelectorDependencies::ForSheets(document, &[(sheet.clone(), *origin)])
                     }
                 })
-                .collect()
+                .collect();
+            let mut merged = SelectorDependencies::default();
+            for sheet in &per_sheet {
+                merged.Merge(sheet);
+            }
+            Rc::new(SheetDependencies { per_sheet, merged })
         };
         dependency_trace.set("retained_hits", retained_hits as f64);
         dependency_trace.set("contents_hits", contents_hits as f64);
         dependency_trace.set("dependency_sets_built", rule_sets_built as f64);
         dependency_trace.set("legacy_parses", legacy_parses as f64);
         drop(dependency_trace);
-        let mut dependencies = SelectorDependencies::default();
-        for sheet in &sheet_dependencies {
-            dependencies.Merge(sheet);
-        }
         Ok((
             ActiveStyleUpdate {
                 invalidation: InvalidationChanges {
@@ -541,10 +539,11 @@ impl DocumentStyleEngine {
                     all_dirty,
                     signature_context_unchanged,
                     ordinary_signature_complete,
-                    dependencies,
+                    dependencies: sheet_dependencies.merged.clone(),
                 },
                 active_sheets,
                 active_sheet_scopes,
+                sheet_index,
                 revision,
                 compatibility_mode,
                 resource_changed,

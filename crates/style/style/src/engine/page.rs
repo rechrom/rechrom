@@ -25,12 +25,8 @@ impl DocumentStyleEngine {
         let active = self.active_sheets.clone();
         let scopes = self.active_sheet_scopes.clone();
         let media = self.media_values.clone();
-        let sheets = active
-            .iter()
-            .map(|(sheet, origin)| (sheet.as_ref(), *origin))
-            .collect::<Vec<_>>();
         let rules = self
-            .ActiveResolverRuleSets(document, &media, &sheets, &active, &scopes)
+            .ActiveResolverRuleSets(document, &media, &active, &scopes)
             .expect("page styles require the active document rule sets");
         // html.css provides alignment but generates no margin content.
         // Collect candidate slots once per update. Resolve only those

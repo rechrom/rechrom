@@ -673,15 +673,6 @@ impl DocumentStyleEngine {
         let document = &*document_owner;
         let active_sheets = &active.active_sheets;
         let active_sheet_scopes = &active.active_sheet_scopes;
-        let sheets: Vec<_> = active_sheets
-            .iter()
-            .map(|(s, o)| (s.as_ref(), *o))
-            .collect();
-        // cpp: style_engine.cc:290-316. This is the retained equivalent of one
-        // StyleSheetCollection/ScopedStyleResolver per active TreeScope. UA
-        // sheets are document-wide; author sheets remain in their owner scope.
-        let scoped_sheets =
-            ScopedSheetLists(document, active_sheets.as_slice(), active_sheet_scopes.as_slice());
         drop(global_invalidation);
         // cpp: style_engine.cc:2448-2454,4195-4238. Use the same instance for
         // a normal pass, an EnsureComputedStyle request and a font retry.
@@ -711,18 +702,13 @@ impl DocumentStyleEngine {
                 dependencies.invalidated.clear();
             }
             self.interaction_invalidation.clear();
-            self.sheet_revision = Some(active.revision);
-            self.active_sheets = active.active_sheets;
-            self.active_sheet_scopes = active.active_sheet_scopes;
-            if active.invalidation.environment_changed {
-                self.environment = Some((media.clone(), active.compatibility_mode));
-            }
-            self.sheet_dependencies = active.sheet_dependencies;
+            let rule_sets_built = active.rule_sets_built;
+            self.CommitActiveStyle(active, media);
             self.UpdateViewportStyle(document_owner, media);
             FinishUpdate(
                 document_owner,
                 StyleUpdateStats {
-                    rule_sets_built: active.rule_sets_built,
+                    rule_sets_built,
                     ..Default::default()
                 },
                 StyleUpdateImpact::default(),
@@ -740,20 +726,11 @@ impl DocumentStyleEngine {
             environment_variables,
             ensure_target,
             &active,
-            &sheets,
-            &scoped_sheets,
             invalidation,
             invalidation_trace,
             &mut update_trace,
         )?;
-        drop(sheets);
-        self.sheet_revision = Some(active.revision);
-        self.active_sheets = active.active_sheets;
-        self.active_sheet_scopes = active.active_sheet_scopes;
-        if active.invalidation.environment_changed {
-            self.environment = Some((media.clone(), active.compatibility_mode));
-        }
-        self.sheet_dependencies = active.sheet_dependencies;
+        self.CommitActiveStyle(active, media);
         if ensure_target.is_none() {
             // PostStyleUpdateScope: the marked elements' CSSAnimationUpdates
             // against the committed styles and active @keyframes rules.
