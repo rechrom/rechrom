@@ -16,14 +16,22 @@ function fontLineHeight(canvas, { font, lang, result }) {
     host = doc.createElement('span');
     host.style.setProperty('display', 'none', 'important');
     const probe = doc.createElement('span');
-    probe.style.cssText = 'all:initial;display:none;height:1lh';
+    // Blink simple_font_data.cc:137-164 and css_to_length_conversion_data.cc:
+    // 391-462. Resolve x-height and cap height with the same host font as
+    // the line height. Canvas ink bounds may be snapped to whole pixels.
+    probe.style.cssText = 'all:initial;display:none;height:1lh;margin-left:1ex;margin-right:1cap';
     probe.style.font = font;
     if (!probe.style.height || !probe.style.font) return;
     probe.lang = lang;
     host.attachShadow({ mode: 'closed' }).append(probe);
     canvas.append(host);
-    const value = doc.defaultView.getComputedStyle(probe).height;
-    if (value.endsWith('px')) height = Math.round(parseFloat(value));
+    const style = doc.defaultView.getComputedStyle(probe);
+    const pixels = value => value.endsWith('px') ? parseFloat(value) : 0;
+    height = Math.round(pixels(style.height));
+    // Publish both fractional metrics before waking the waiting worker.
+    const metrics = new Float32Array(result.buffer, 4, 2);
+    metrics[0] = pixels(style.marginLeft);
+    metrics[1] = pixels(style.marginRight);
   } catch {
     // Detached canvases and hosts without CSS font measurements use the box.
   } finally {

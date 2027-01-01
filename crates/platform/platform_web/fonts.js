@@ -215,29 +215,28 @@ export function fontImports(memory, enabled, send) {
     return true;
   }
 
-  // Only a system strike needs the host's normal line height. Metric
-  // queries use independent buffers and never expose Wasm memory.
-  const heights = new Map();
-  function leading(c, ascent, descent) {
-    if (!send) return 0;
+  // Only system strikes need host CSS metrics. The worker sends a small
+  // independent buffer, never a view into the Wasm heap.
+  const metricsCache = new Map();
+  function systemFontMetrics(c) {
+    if (!send) return;
     const font = c.font, lang = c.lang || 'und';
     const key = lang + '\0' + font;
-    // The lifetime of a cache entry must not affect the first available
-    // font's normal line height (CSS Values §6.1.1, simple_font_data.cc:168-176).
     const cacheable = key.length <= 512;
-    let height = cacheable ? heights.get(key) : undefined;
-    if (height === undefined) {
-      const result = new Int32Array(new SharedArrayBuffer(4));
-      result[0] = -1;
-      send({ type: 'fontLineHeight', font, lang, result });
-      Atomics.wait(result, 0, -1);
-      height = Atomics.load(result, 0);
-      if (cacheable) {
-        if (heights.size >= 256) heights.delete(heights.keys().next().value);
-        heights.set(key, height);
-      }
+    const cached = cacheable && metricsCache.get(key);
+    if (cached) return cached;
+    const result = new Int32Array(new SharedArrayBuffer(12));
+    result[0] = -1;
+    send({ type: 'fontLineHeight', font, lang, result });
+    Atomics.wait(result, 0, -1);
+    const height = Atomics.load(result, 0);
+    const sizes = new Float32Array(result.buffer, 4, 2);
+    const metrics = { height, xHeight: sizes[0], capHeight: sizes[1] };
+    if (cacheable) {
+      if (metricsCache.size >= 256) metricsCache.delete(metricsCache.keys().next().value);
+      metricsCache.set(key, metrics);
     }
-    return height > 0 ? height - Math.round(ascent) - Math.round(descent) : 0;
+    return metrics;
   }
 
   function measure(p, n, locale, len, size, weight, italic, scalar, out) {
@@ -246,11 +245,13 @@ export function fontImports(memory, enabled, send) {
     const data = new Float32Array(memory.buffer, out, 5);
     if (!scalar) {
       const m = c.measureText('Hg');
+      const metrics = systemFontMetrics(c);
       data.set([m.fontBoundingBoxAscent ?? m.actualBoundingBoxAscent,
         m.fontBoundingBoxDescent ?? m.actualBoundingBoxDescent,
-        c.measureText('x').actualBoundingBoxAscent, c.measureText('H').actualBoundingBoxAscent,
+        metrics?.xHeight || c.measureText('x').actualBoundingBoxAscent,
+        metrics?.capHeight || c.measureText('H').actualBoundingBoxAscent,
         c.measureText('0').width]);
-      return leading(c, data[0], data[1]);
+      return metrics?.height > 0 ? metrics.height - Math.round(data[0]) - Math.round(data[1]) : 0;
     } else {
       // If line layout needs this strike, shape measurements between
       // queries can share the next batch without widening the current line.
