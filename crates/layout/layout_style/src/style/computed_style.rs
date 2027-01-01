@@ -759,6 +759,46 @@ impl ComputedStyle {
         self.GetCachedPseudoElementStyle(pseudo_id, &g_null_atom)
     }
 
+    // Blink layout_object.cc:4469-4484. An ensured CSSOM style is not the
+    // style for laying out the first formatted line.
+    pub fn CachedFirstLineStyleForLayout(&self) -> Option<&Self> {
+        if !self.HasPseudoElementStyle(PseudoId::kPseudoIdFirstLine)
+            || !self.IsDisplayBlockContainer()
+            || self.StyleType() == PseudoId::kPseudoIdMarker
+        {
+            return None;
+        }
+        let style = self.GetCachedPseudoElementStyleWithoutArgument(PseudoId::kPseudoIdFirstLine);
+        unsafe { style.as_ref() }.filter(|style| !style.IsEnsuredInDisplayNone())
+    }
+
+    // LayoutObject::ApplyFirstLineChanges (layout_object.cc:3511-3556).
+    // Compare the canonical styles before layout installs platform fonts.
+    // A missing side requires both layout and paint. With both present the
+    // line's own field diff decides whether its geometry can be retained.
+    pub fn FirstLineStyleDifference(&self, other: &Self) -> super::style_difference::StyleDifference {
+        use super::style_difference::StyleDifference;
+        let mut diff = StyleDifference::default();
+        match (self.CachedFirstLineStyleForLayout(), other.CachedFirstLineStyleForLayout()) {
+            (None, None) => {}
+            (Some(old), Some(new)) if std::ptr::eq(old, new) => {}
+            (Some(old), Some(new)) => {
+                let fields = ComputedStyleBase::FieldInvalidationDiff(old, new);
+                if old.VisualInvalidationDiffNeedsLayout(new, fields) {
+                    diff.SetNeedsFullLayout();
+                }
+                if fields != 0 || diff.NeedsFullLayout() || old.HighlightData() != new.HighlightData() {
+                    diff.SetNeedsNormalPaintInvalidation();
+                }
+            }
+            _ => {
+                diff.SetNeedsFullLayout();
+                diff.SetNeedsNormalPaintInvalidation();
+            }
+        }
+        diff
+    }
+
     // cpp: layoutng_style/style/computed_style.h:439-441
     pub fn AddCachedPseudoElementStyle(
         &self,

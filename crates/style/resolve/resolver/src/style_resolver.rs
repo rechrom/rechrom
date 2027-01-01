@@ -1800,6 +1800,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
                 // html.css dialog::backdrop / [popover]::backdrop (top layer).
                 | PseudoId::kPseudoIdBackdrop
                 | PseudoId::kPseudoIdOverscrollAreaParent
+                | PseudoId::kPseudoIdFirstLine
                 | PseudoId::kPseudoIdFirstLetter
                 | PseudoId::kPseudoIdPlaceholder
                 | PseudoId::kPseudoIdMarker

@@ -4791,6 +4791,46 @@ fn production_pseudo_cache_retains_suppressed_attr_content_and_invalidates_it() 
 }
 
 #[test]
+fn first_line_uses_the_originating_style_cache_and_invalidates_independently() {
+    use layout_style::style::computed_style_constants::PseudoId;
+    let _heap = foundation::LayoutHeapScope::new();
+    let mut owner = html_parser::html_parser::ParseHTML(
+        "<style>
+         div{display:block;font-size:16px;--size:24px}
+         .on:first-line{font-size:var(--size);width:13px}
+         .big::first-line{font-size:32px}
+         .tint::first-line{color:red}
+         </style><div id=target class=on>Text<br>more</div>",
+    );
+    let target = node(&owner, "target");
+    let mut engine = StyleEngine::new(&owner, Default::default());
+    let first_line_size = |owner: &dom::persistent_document::PersistentDocument| {
+        let resolved = owner.ResolvedStyleFor(target).unwrap();
+        let style = unsafe { &*resolved.computed_style_owner.Get() };
+        assert_eq!(style.GetFontDescription().ComputedSize(), 16.0);
+        assert!(resolved.first_letter.is_none());
+        let line = style.GetCachedPseudoElementStyleWithoutArgument(PseudoId::kPseudoIdFirstLine);
+        unsafe { line.as_ref() }.map(|line| {
+            assert_eq!(line.StyleType(), PseudoId::kPseudoIdFirstLine);
+            assert!(line.Width().IsAuto());
+            line.GetFontDescription().ComputedSize()
+        })
+    };
+    engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    assert_eq!(first_line_size(owner.GetDocument()), Some(24.0));
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().IsEmpty());
+    set_attribute(&mut owner, target, "class", "big");
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().layout);
+    assert_eq!(first_line_size(owner.GetDocument()), Some(32.0));
+    set_attribute(&mut owner, target, "class", "big tint");
+    let change = engine.UpdateWith(&mut owner, &media(), &[]).unwrap();
+    assert!(change.paint && !change.layout && !change.reattach, "{change:?}");
+    set_attribute(&mut owner, target, "class", "");
+    assert!(engine.UpdateWith(&mut owner, &media(), &[]).unwrap().layout);
+    assert_eq!(first_line_size(owner.GetDocument()), None);
+}
+
+#[test]
 fn production_pseudo_generation_respects_contents_and_suppressed_ancestors() {
     use layout_style::style::computed_style_constants::PseudoId;
     let _heap = foundation::LayoutHeapScope::new();

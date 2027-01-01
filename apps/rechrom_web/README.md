@@ -1027,6 +1027,10 @@ uses system fonts for the entire run.
 Run `python3 apps/rechrom_web/tests/svg_pattern_text.py URL` against the
 standard static example to check repeated tiles and text placement.
 
+Run `python3 apps/rechrom_web/tests/first_line.py URL` to check first-line
+color and font changes, removing and restoring the rule, a blockified flex
+child, and an ordinary inline that cannot establish a first line.
+
 ### Pointer input
 
 The canvas forwards mouse and wheel input separately from touch contacts.

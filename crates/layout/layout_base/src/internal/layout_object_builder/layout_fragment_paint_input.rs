@@ -178,8 +178,9 @@ pub(super) fn paint_input_plan(
         .collect::<Vec<(&InputKey, &ManagedObject)>>();
     let mut inline_ink_changes = Vec::new();
     let mut admitted: Vec<(InputKey, u64)> = Vec::with_capacity(records.len());
-    let node_has_first_line = unsafe { storage.root.Get().as_ref() }
-        .is_some_and(|root| root.DocumentLayoutFacts().has_first_line_styles);
+    // FirstLineStyleRef (layout_object_hot.cc:130-143) may delegate to a
+    // text parent. Only these objects need the line-aware attachment path.
+    let incoming_first_line = style.CachedFirstLineStyleForLayout().is_some();
     for &(key, record) in &records {
         let object = unsafe { &*record.object };
         let old = unsafe { record.effective_computed_style.as_ref() };
@@ -231,6 +232,8 @@ pub(super) fn paint_input_plan(
             };
         trace.set("field_difference", fields as f64);
         trace.set("needs_layout", object.NeedsLayout() as u8 as f64);
+        let node_has_first_line = incoming_first_line
+            || !std::ptr::eq(object.FirstLineStyleRef(), object.StyleRef());
         trace.set("first_line", node_has_first_line as u8 as f64);
         let layout_equivalent = fields & geometry == 0;
         trace.set("layout_equivalent", layout_equivalent as u8 as f64);

@@ -156,7 +156,13 @@ pub(super) fn StyleImpact(
             return (StyleUpdateImpact::TREE, true);
         }
     }
-    let mut pseudo_impact = StyleUpdateImpact::default();
+    // ::first-line has a cached ComputedStyle but no generated box.
+    let line = old_computed_style.FirstLineStyleDifference(new_computed_style);
+    let mut pseudo_impact = StyleUpdateImpact {
+        layout: line.NeedsFullLayout(),
+        paint: line.NeedsNormalPaintInvalidation(),
+        reattach: false,
+    };
     for (old, new) in [
         (&old.before, &new.before),
         (&old.after, &new.after),

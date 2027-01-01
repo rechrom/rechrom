@@ -2,6 +2,7 @@
 
 use super::*;
 use foundation::Member;
+use crate::internal::layout_block_flow::LayoutBlockFlow;
 
 impl LayoutObjectTree {
     // Chromium core/dom/text.cc:466-529. Only update an ordinary, retained
@@ -352,8 +353,18 @@ fn create_managed_object(
         .is_some_and(|old| NonStyleInputsEqual(&input, &old.input));
     // cpp: core/layout/layout_object.cc:2991-3030 (LayoutObject::SetStyle)
     // computes VisualInvalidationDiff once per style replacement.
+    // LayoutObject::ApplyFirstLineChanges (layout_object.cc:3511-3556).
+    // Font binding can clone the canonical style without its pseudo cache.
+    // Diff the two input owners, not the platform-bound objects.
+    let line_diff = previous
+        .as_ref()
+        .filter(|old| unsafe { &*old.object }.IsLayoutBlockFlow())
+        .and_then(|old| unsafe { old.input.computed_style.as_ref() })
+        .map(|old| old.FirstLineStyleDifference(unsafe { &*style }))
+        .unwrap_or_default();
     let paint_only = previous.as_ref().is_some_and(|old| {
         same_non_style_inputs
+            && !line_diff.NeedsFullLayout()
             && AttachedStyleLayoutEquivalent(
                 unsafe { &*old.object },
                 old.input.computed_style,
@@ -487,6 +498,30 @@ fn create_managed_object(
         unsafe { &mut *created }.SetIsStyleGenerated(style_generated);
         created
     };
+    // LayoutObject::FirstLineStyleWithoutFallback (layout_object.cc:4458-4484).
+    // Use the incoming display for BehavesLikeBlockContainer: SetStyle has
+    // not installed it yet. LayoutText delegates to its parent at lookup.
+    let first_line = if unsafe { &*object }.IsLayoutBlockFlow() {
+        unsafe { &*style }.CachedFirstLineStyleForLayout()
+    } else {
+        None
+    };
+    // Preserve the platform Font only when the canonical first-line
+    // request is unchanged, just like the ordinary style above. Changing
+    // the first-line color alone need not rebind fonts and relayout.
+    let previous_line = first_line.and_then(|line| {
+        let old = previous.as_ref().filter(|_| old_font_binding_clean)?;
+        let old_line = unsafe { old.input.computed_style.as_ref() }?.CachedFirstLineStyleForLayout()?;
+        if !FontRequestInputsEqual(old_line, line) {
+            return None;
+        }
+        unsafe { (&*old.object).AttachedFirstLineStyle().as_ref() }
+    });
+    let bound_line = match (first_line, previous_line) {
+        (Some(line), Some(old)) => PreservePaintOnlyFontBinding(line, old),
+        (Some(line), None) => std::ptr::from_ref(line),
+        (None, _) => std::ptr::null(),
+    };
     {
         // The attachment inputs beside the ComputedStyle. Installed before
         // SetStyle: StyleDidChange may read the resource bindings
@@ -495,7 +530,7 @@ fn create_managed_object(
         attachment.source_id = id;
         attachment.debug_name = Some(Arc::clone(&key.3));
         attachment.style_resources = Arc::clone(&input.resources);
-        attachment.first_line_style = Member::from_ptr(std::ptr::null_mut());
+        attachment.first_line_style = Member::from_ptr(bound_line.cast_mut());
         attachment.first_line_style_resources = None;
         // A retained font request keeps its resolved Font; any other style
         // replacement is rebound by the next PrepareTree.
@@ -503,8 +538,9 @@ fn create_managed_object(
         if let Some(font) = reattached_font {
             attachment.bound_font = Member::from_ptr(font);
         }
-        attachment.font_binding_clean = reattached_font.is_some()
-            || ((paint_only || font_request_retained) && old_font_binding_clean);
+        attachment.font_binding_clean = (first_line.is_none() || previous_line.is_some())
+            && (reattached_font.is_some()
+                || ((paint_only || font_request_retained) && old_font_binding_clean));
         // Element::DetachLayoutTree's identity notification belongs to an
         // element's own LayoutObject.
         attachment.detach_sink = (kind != NodeKind::kText && !style_generated)
@@ -519,6 +555,17 @@ fn create_managed_object(
         .then(|| browser_tracing::span("layout", "layout_invalidation.NodeInput.SetStyle"));
     unsafe { &mut *object }.SetStyle(layout_style);
     drop(set_style_trace);
+    if line_diff.NeedsFullLayout() {
+        unsafe { &mut *object }.SetNeedsCollectInlines();
+    }
+    // LayoutObject::ApplyFirstLineChanges (layout_object.cc:3545-3556).
+    // The block and its text have separate display item clients.
+    if line_diff.NeedsNormalPaintInvalidation() {
+        let block = unsafe { &mut *DynamicTo::<LayoutBlockFlow>(object) };
+        if let Some(container) = unsafe { block.NearestInnerBlockWithFirstLine().as_mut() } {
+            container.SetShouldDoFullPaintInvalidationForFirstLine();
+        }
+    }
     if unsafe { &*object }.IsLayoutImage() {
         // LayoutImage::UpdateAfterLayout's ImageDevicePixelRatio and error
         // state come from its LayoutImageResource.
