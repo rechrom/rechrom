@@ -284,6 +284,39 @@ fn generated_text_keeps_its_original_across_style_and_content_changes() {
 }
 
 #[test]
+fn contents_pseudos_keep_their_inherited_text_style_during_attachment() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let mut owner = html_parser::html_parser::ParseHTML(
+            r#"<!doctype html><style>
+                p::before { display:contents; content:"abc"; text-transform:uppercase }
+                p::after { display:contents; content:"DEF"; text-transform:lowercase }
+                p.swap::before { display:inline; content:"new" }
+            </style><p>MiX</p>"#,
+        );
+        let p = (0..owner.GetDocument().NodeCount())
+            .find(|&i| owner.GetDocument().Node(i).IsHTMLElement("p"))
+            .unwrap();
+        let space = browser::CreatePageHostEnvironment(320, 240);
+        let mut engine = new_engine(&space);
+        let mut styles = style::StyleEngine::new(&owner, Default::default());
+        for (class, expected) in [("", "ABCMiXdef"), ("swap", "NEWMiXdef"), ("", "ABCMiXdef")] {
+            owner.GetDocumentMut().SetAttribute(
+                p,
+                dom::persistent_document::DOMAttribute {
+                    local_name: "class".into(),
+                    value: class.into(),
+                    ..Default::default()
+                },
+            );
+            styles.Update(&mut owner).unwrap();
+            layout_persistent_document(&mut engine, &mut owner, &Default::default(), &space, None);
+            assert_eq!(inline_text(&engine), expected);
+        }
+    });
+}
+
+#[test]
 fn capitalize_skips_out_of_flow_ancestors_for_the_previous_character() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();

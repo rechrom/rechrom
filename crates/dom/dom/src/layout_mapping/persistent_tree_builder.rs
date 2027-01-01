@@ -741,9 +741,8 @@ fn AppendPseudoElement(
     let Some(p) = pseudo else {
         return;
     };
-    // core/dom/layout_tree_builder.cc:105-123, 170-184. A flattened
-    // pseudo has no box to check. Its generated HTML content still cannot
-    // attach directly to an SVG parent outside foreignObject.
+    // core/dom/layout_tree_builder.cc:105-123, 170-184. Generated HTML
+    // content cannot attach directly to SVG outside foreignObject.
     let layout_parent = unsafe { &*parent };
     if !layout_parent.CanHaveChildren()
         || (p.display_contents && layout_parent.IsSVG() && !layout_parent.IsSVGForeignObject())
@@ -768,27 +767,41 @@ fn AppendPseudoElement(
         )
         .expect("style-generated pseudo has a canonical DOM owner");
     tree.WithGeneratedPseudoElementOwner(document.Node(pseudo_node).Id(), |tree| {
-        let object = if p.display_contents {
-            parent
-        } else {
-            let Some(object) = tree.TryAddBoxFromStyle(
-                unsafe { &mut *parent },
-                document.Node(pseudo_node).Id(),
+        // PseudoElement::AdjustedLayoutStyle / AttachLayoutTreeScope
+        // (core/dom/pseudo_element.cc:423-441,504-524). The internal inline
+        // carries the pseudo's inherited style and owns its anonymous children.
+        // Only attachment uses this style. CSSOM still sees display:contents.
+        let source = if p.display_contents {
+            use layout_style::style::computed_style_base::IsAtShadowBoundary;
+            let mut builder = ComputedStyleBuilder::from_initial_and_parent(
+                unsafe { &*StyleComputedStyle::GetInitialStyleSingleton() },
                 source,
-                &resources,
-                None,
-                name.into(),
-                NodeKind::kBox,
-                false,
-            ) else {
-                return;
-            };
-            let object = object as *mut LayoutObject;
-            // PseudoElement::AttachLayoutTree: the ::before/::after box's
-            // node_ is the PseudoElement (pseudo_element.cc).
-            LayoutTreeBuilder::SetNode(unsafe { &mut *object }, document.NodeHandle(pseudo_node));
-            object
+                IsAtShadowBoundary::kNotAtShadowBoundary,
+            );
+            builder.SetContent(&source.GetContentData().map(foundation::Member::from_ptr));
+            builder.SetBaseTextDecorationData(foundation::Member::from_ptr(
+                source.AppliedTextDecorationData(),
+            ));
+            builder.SetDisplay(style_values::EDisplay::kInline);
+            builder.SetStyleType(source.StyleType());
+            unsafe { &*builder.TakeStyle() }
+        } else {
+            source
         };
+        let Some(object) = tree.TryAddBoxFromStyle(
+            unsafe { &mut *parent },
+            document.Node(pseudo_node).Id(),
+            source,
+            &resources,
+            None,
+            name.into(),
+            NodeKind::kBox,
+            false,
+        ) else {
+            return;
+        };
+        let object = object as *mut LayoutObject;
+        LayoutTreeBuilder::SetNode(unsafe { &mut *object }, document.NodeHandle(pseudo_node));
         AppendListMarker(
             tree,
             document,
@@ -837,25 +850,13 @@ fn AppendPseudoElement(
                     true,
                 );
             } else {
-                if p.display_contents {
-                    tree.AddTextFromStyle(
-                        unsafe { &mut *object },
-                        id | text_bit,
-                        p.text.clone(),
-                        format!("{name}-text"),
-                        source,
-                        &resources,
-                        true,
-                    );
-                } else {
-                    tree.AddText(
-                        unsafe { &mut *object },
-                        id | text_bit,
-                        p.text.clone(),
-                        format!("{name}-text"),
-                        true,
-                    );
-                }
+                tree.AddText(
+                    unsafe { &mut *object },
+                    id | text_bit,
+                    p.text.clone(),
+                    format!("{name}-text"),
+                    true,
+                );
             }
             return;
         }
@@ -896,25 +897,13 @@ fn AppendPseudoElement(
                         );
                         first_consumed_all_text = true;
                     } else {
-                        if p.display_contents {
-                            tree.AddTextFromStyle(
-                                unsafe { &mut *object },
-                                id | text_bit | sequence,
-                                value.clone(),
-                                format!("{name}-text-{ordinal}"),
-                                source,
-                                &resources,
-                                true,
-                            );
-                        } else {
-                            tree.AddText(
-                                unsafe { &mut *object },
-                                id | text_bit | sequence,
-                                value.clone(),
-                                format!("{name}-text-{ordinal}"),
-                                true,
-                            );
-                        }
+                        tree.AddText(
+                            unsafe { &mut *object },
+                            id | text_bit | sequence,
+                            value.clone(),
+                            format!("{name}-text-{ordinal}"),
+                            true,
+                        );
                     }
                 }
                 PseudoContent::Image {
