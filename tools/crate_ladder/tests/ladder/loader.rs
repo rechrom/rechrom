@@ -31,7 +31,7 @@ pub(super) const PACKAGES: &[(&str, &str)] = &[
     ("fetch/document_fetch", "document_fetch"),
     ("fetch/resource_load", "resource_load"),
     ("decode/decoder", "decoder"),
-    ("decode/decode_jobs", "decode_jobs"),
+    ("decode/decode_contracts", "decode_contracts"),
     ("decode/image_codec", "image_codec"),
     ("decode/avif_decoder", "avif_decoder"),
     ("image_decoders", "image_decoders"),

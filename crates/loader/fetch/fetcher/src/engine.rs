@@ -1,6 +1,6 @@
 use crate::{IResourceFetchEngine, ResourceFetchContext, ResourceLoader};
 use memory_allocator::MemoryAllocator;
-use decode_jobs::IDecodeEngine;
+use decode_contracts::IDecodeEngine;
 use resources::{FetcherLoaderSets, LoaderSet, ResourceLoadHandle, ResourceMemoryDiagnostics};
 use std::{
     cell::{Cell, RefCell},

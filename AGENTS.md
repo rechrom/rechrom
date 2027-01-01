@@ -67,7 +67,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `discardable_memory`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
+| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_contracts`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `surface_store`, `display_damage`, `aggregator`, `frame_resolution`, `display_scheduler`, `surface_data`, `viz_common` |
@@ -351,10 +351,10 @@ fetch/
   resource_load   transfer handles, membership, timing and cancellation
   fetcher         ResourceFetcher, cache, raw quota and cancellation
 decode/
-  image_codec     ImageDecoder, bitmap data and video frame validation
-  avif_decoder    optional AVIF signature check and still-image decoding
-  decode_jobs     IDecodeEngine, job submission, polling and completion wake
-  decoder         default bitmap, video, font and document image services
+  image_codec        ImageDecoder, bitmap data and video frame validation
+  avif_decoder       optional AVIF signature check and still-image decoding
+  decode_contracts   IDecodeEngine, per-resource results and job handles
+  decoder            default bitmap, video, font and document image services
 network/
   url_loader        URLLoader, requests, responses, streams and fetch security policy
   data_url          bounded data URL parsing and decoding
@@ -460,7 +460,7 @@ The Fetch packages and the document and loading engines use
 `url_loader` for URL operations. Keep the default scheme dispatcher
 and HTTP runtime out of those packages. A cache or loader-set handle
 must not count as a client of a shared transfer. Keep the Fetch
-packages independent of `decoder`. Only decode clients need `decode_jobs`.
+packages independent of `decoder`. Only decode clients need `decode_contracts`.
 `resource_load` receives the document's transport, response allocator and
 wake target through `LoadContext`. It has no decode or DOM dependency.
 The standalone transport constructor lives in `loader::fetch`, where both
@@ -472,7 +472,7 @@ codec instances, raster service and the optional executor in
 of live document images, lends the per-document wake slot and validates
 both binary and downloaded fonts through the same `web_font_base` checks.
 For complete static images with usable headers, `DecodeEngine` creates one
-`decode_jobs::DeferredImageDecoder` per resource. It carries the shared
+`decode_contracts::DeferredImageDecoder` per resource. It carries the shared
 encoded data, metadata, supported sizes and the selected codec factory.
 The context supplies the pixel allocator when creating the
 `PaintImageGenerator`. Keep the Page codec on its owner thread and the

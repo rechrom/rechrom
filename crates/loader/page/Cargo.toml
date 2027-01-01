@@ -10,6 +10,6 @@ page_contracts = { path = "../page_contracts" }
 frame = { path = "../frame" }
 resources = { path = "../fetch/resources" }
 fetcher = { path = "../fetch/fetcher" }
-decode_jobs = { path = "../decode/decode_jobs" }
+decode_contracts = { path = "../decode/decode_contracts" }
 decoder = { path = "../decode/decoder" }
 url_loader = { path = "../network/url_loader" }

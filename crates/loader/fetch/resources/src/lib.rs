@@ -15,7 +15,7 @@ mod tracks;
 pub use raw::RawResourceObserver;
 pub use tracks::{TextTrackResource, TextTrackResourceClient};
 
-pub use decode_jobs::{DecodedImageResource, DecodedVideoFrame};
+pub use decode_contracts::{DecodedImageResource, DecodedVideoFrame};
 pub use resource_load::{
     media as media_resource_info, AwaitResource, FetcherCancellableTask, FetcherLoaderSets,
     FetcherTaskRunner, FetcherWakeTask, LoadResponse, LoaderSet, RawResource, RequireResponse,

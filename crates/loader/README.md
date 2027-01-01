@@ -114,7 +114,7 @@ lead to the manifest and the code that uses the selected dependency.
 | [`tokenizer`](loading/document/parser/tokenizer/Cargo.toml) | The next token from a segmented input | `html_input`, `html_tokens` | [HTMLTokenizer](loading/document/parser/tokenizer/src/tokenizer.rs) |
 | [`html_scanner`](loading/document/parser/html_scanner/Cargo.toml) | Speculative resource candidates from the parser's decoded segments | `parser_contracts`, `tokenizer` | [HTMLPreloadScanner](loading/document/parser/html_scanner/src/preload.rs) |
 | [`loader`](loader/Cargo.toml) | Browser-facing document requests and font clients | `document_fetch` | [Fetch exports](loader/src/fetch.rs) and [reference resolution](loader/src/document_loader.rs) |
-| [`document_fetch`](fetch/document_fetch/Cargo.toml) | Frame security settings and document-owned font loads | `url_loader`, `resources`, `decode_jobs` | [Fetch settings](fetch/document_fetch/src/context.rs) and [FontResource](fetch/document_fetch/src/font.rs) |
+| [`document_fetch`](fetch/document_fetch/Cargo.toml) | Frame security settings and document-owned font loads | `url_loader`, `resources`, `decode_contracts` | [Fetch settings](fetch/document_fetch/src/context.rs) and [FontResource](fetch/document_fetch/src/font.rs) |
 | [`resources`](fetch/resources/Cargo.toml) | A document fetch context with its own transfers and timing target | `resource_load` | [ResourceFetchContext](fetch/resources/src/context.rs) |
 | [`image_decoders`](image_decoders/Cargo.toml) | A selected bitmap provider | `image_codec`, optional `avif_decoder` | [Format dispatch](image_decoders/src/skia.rs) |
 | [`transport`](network/transport/Cargo.toml) | Scheme dispatch and the network exports used by the Loader facade | `http_client`, `file_url`, `data_url`, `xhr` | [DefaultURLLoader](network/transport/src/dispatcher.rs) and [exports](network/transport/src/lib.rs) |
@@ -160,7 +160,7 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | `URLLoader` | `url_loader::loader` | `transport::dispatcher` | `transport::dispatcher::DefaultURLLoader::new` |
 | `XMLHttpRequestTransport` | `xhr_contracts` | `xhr::http` | `xhr::http::HTTPXMLHttpRequestTransport::new` |
 | `WebSocketTransport` | `websocket` | `native_websocket::connection` | `native_websocket::NativeWebSockets::new` |
-| `IDecodeEngine` | `decode_jobs::assembly` | `decoder` | `decoder::DecodeEngine::new` |
+| `IDecodeEngine` | `decode_contracts::assembly` | `decoder` | `decoder::DecodeEngine::new` |
 | `ImageDecoder` | `image_codec` | `image_decoders::skia` | `image_decoders::skia::SkiaImageDecoder` |
 | `DocumentImageDecoder` | `image_resource` | `document_image::svg_image` | `document_image::svg_image::SVGImageDecoder::new` |
 | `IWebFontEngine` | `web_font_base` | `web_font` | `web_font::WebFontEngine` |
@@ -202,7 +202,7 @@ to [`page`](page/src/lib.rs) and [`page_contracts`](page_contracts/src/lib.rs).
 | [`fetch/resource_load`](fetch/resource_load/src/lib.rs) | ResourceLoader | Shared handles, cancellation, membership, raw clients and timing |
 | [`fetch/document_fetch`](fetch/document_fetch/src/lib.rs) | FrameFetchContext, FontResource | Document settings, URL and import map resolution, font observers |
 | [`fetch/fetcher`](fetch/fetcher/src/engine.rs) | ResourceFetcher | Cache reuse, raw quota, cancellation and polling |
-| [`decode/decode_jobs`](decode/decode_jobs/src/lib.rs) | platform/loader/fetch, platform/graphics | IDecodeEngine, DeferredImageDecoder, decode jobs, cancellation and completion wake |
+| [`decode/decode_contracts`](decode/decode_contracts/src/lib.rs) | platform/loader/fetch, platform/graphics | IDecodeEngine, DeferredImageDecoder, decode jobs, cancellation and completion wake |
 | [`decode/decoder`](decode/decoder/src/lib.rs) | platform/graphics, SVGImage, video, fonts | DecodeEngine, codec selection and resident document images |
 | [`network/url_loader`](network/url_loader/src/loader.rs) | services/network/public | URLLoader, request and response values, operation and stream contracts, fetch policy |
 | [`network/transport`](network/transport/src/dispatcher.rs) | services/network, net | DefaultURLLoader for HTTP, file, data and memory |
@@ -528,7 +528,7 @@ terminal. The track client binds before it finishes a blocked request
 
 ### Selecting the Page decoder
 
-`BrowserLoader::start` binds [DecodeServices](decode/decode_jobs/src/assembly.rs)
+`BrowserLoader::start` binds [DecodeServices](decode/decode_contracts/src/assembly.rs)
 once. Codecs passed to `DecodeEngine::new` have priority. The default network
 transport uses the selected bitmap formats. The embedding supplies
 a bitmap decoder, document image decoder,
@@ -539,7 +539,7 @@ An embedding can also pass an existing `Rc<dyn IDecodeEngine>` directly to
 
 [Standalone assembly](loader/src/fetch.rs) pairs the transport with the
 standard font decoder and builds the same context. Both Fetch and the
-default decoder use [DecodeJob](decode/decode_jobs/src/job.rs) for
+default decoder use [DecodeJob](decode/decode_contracts/src/job.rs) for
 submission, cancellation, failure and completion. Fetch can compile and
 run its own tests without linking `decoder`. Check with
 `cargo tree --locked -p fetcher -e normal,dev`.
@@ -550,7 +550,7 @@ membership before mutation or release and restricts timeline advancement
 to its own images (`image_resource_content.cc:414–420`,
 `svg_image_chrome_client.cc:132–146`). For a complete static bitmap with header support,
 `DecodeEngine::BeginImageDecode` returns a per-resource
-[DeferredImageDecoder](decode/decode_jobs/src/deferred_image_decoder.rs).
+[DeferredImageDecoder](decode/decode_contracts/src/deferred_image_decoder.rs).
 It reads the size and supported scales from the same codec in the response
 task. The resource can publish intrinsic dimensions before any pixels
 exist. At publication, the context supplies the pixel allocator and

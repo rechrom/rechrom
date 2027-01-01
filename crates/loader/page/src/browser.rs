@@ -4,7 +4,7 @@ use crate::{
     page_decode_engine, page_resource_fetch_engine, IPageLoaderEngine, PageLoadServices,
     PageLoading,
 };
-use decode_jobs::{DecodeServices, IDecodeEngine};
+use decode_contracts::{DecodeServices, IDecodeEngine};
 use resources::{IResourceFetchEngine, ResourceFetchContext};
 use frame::{FrameAttachmentEngine, IFrameAttachmentEngine};
 use url_loader::URLLoader;

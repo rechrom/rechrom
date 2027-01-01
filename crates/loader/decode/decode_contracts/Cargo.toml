@@ -1,6 +1,6 @@
 [package]
-name = "decode_jobs"
-description = "Submit, cancel and observe decode jobs through the page decoder interface"
+name = "decode_contracts"
+description = "Define the page decoder interface, per-resource results and decode job handles"
 version = "0.0.1"
 edition = "2021"
 

@@ -11,7 +11,7 @@ use image_resource::{
     ContainerKey, DocumentImage, DocumentImageDecoder, DocumentImageEffect, DocumentImageMutation,
     ImageId,
 };
-use decode_jobs::{
+use decode_contracts::{
     BitmapDecoderFactory, DecodeEffect, DecodeJob, DecodeServices, DecodeWakeSlot,
     DecodedImageResource, DecodedVideoFrame, DeferredImageDecoder, FontDecodeServices,
     IDecodeEngine, ImageDecodeJob, VideoDecodeJob,

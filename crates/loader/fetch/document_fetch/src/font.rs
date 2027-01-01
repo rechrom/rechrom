@@ -23,7 +23,7 @@ pub struct FontResource {
     network_error: RefCell<Option<String>>,
     encoded: RefCell<Option<Vec<u8>>>,
     decode_requested: Cell<bool>,
-    decode: RefCell<Option<decode_jobs::DecodeJob<Vec<u8>>>>,
+    decode: RefCell<Option<decode_contracts::DecodeJob<Vec<u8>>>>,
     decoded: RefCell<Option<Result<font_engine::embedder::SharedFontBytes, String>>>,
     observers: RefCell<HashMap<u64, Weak<dyn FontResourceFinishObserver>>>,
 }

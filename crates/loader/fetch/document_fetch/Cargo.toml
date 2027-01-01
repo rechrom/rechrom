@@ -9,5 +9,5 @@ dom = { path = "../../../dom/dom" }
 weborigin = { path = "../../../base/weborigin" }
 font_engine = { path = "../../../text/font_engine" }
 resources = { path = "../resources" }
-decode_jobs = { path = "../../decode/decode_jobs" }
+decode_contracts = { path = "../../decode/decode_contracts" }
 url_loader = { path = "../../network/url_loader" }

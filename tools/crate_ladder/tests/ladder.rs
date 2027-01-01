@@ -359,7 +359,7 @@ const ENGINES: &[Engine] = &[
             "resources", "resource_load", "document_fetch", "fetcher", "url_loader",
             "data_url", "file_url", "cors", "http_client", "http_exchange",
             "xhr_contracts", "xhr", "transport", "websocket",
-            "native_websocket", "decode_jobs", "decoder",
+            "native_websocket", "decode_contracts", "decoder",
         ],
         uses: &["dom"],
     },
@@ -4046,7 +4046,7 @@ fn loader_three_doors() {
                 match from.as_str() {
                     "loader" => matches!(to.as_str(),
                         "page" | "frame" | "load_loop" | "loader_contracts" |
-                        "document_loader" | "document_state" | "decoder" | "decode_jobs" |
+                        "document_loader" | "document_state" | "decoder" | "decode_contracts" |
                         "fetcher" | "resources" | "document_fetch" | "transport" | "html_parser" | "image_codec"),
                     "html_parser" => matches!(to.as_str(),
                         "document_parser" | "dom_parser" | "parser_contracts" | "html"),
@@ -4059,12 +4059,12 @@ fn loader_three_doors() {
                     "xml_parser" => to == "parser_contracts",
                     "page" => matches!(to.as_str(),
                         "page_contracts" | "frame" | "fetcher" | "resources" |
-                        "decoder" | "decode_jobs" | "url_loader" | "xhr_contracts"),
+                        "decoder" | "decode_contracts" | "url_loader" | "xhr_contracts"),
                     "frame" => matches!(to.as_str(),
                         "frame_contracts" | "load_loop" | "loader_contracts" | "document_loader" |
                         "document_state" | "document_parser" | "resources" | "url_loader"),
                     "page_contracts" => matches!(to.as_str(),
-                        "frame_contracts" | "resources" | "decode_jobs" | "url_loader" | "xhr_contracts"),
+                        "frame_contracts" | "resources" | "decode_contracts" | "url_loader" | "xhr_contracts"),
                     "frame_contracts" => matches!(to.as_str(),
                         "loader_contracts" | "document_state" | "resources" | "url_loader"),
                     "load_loop" => matches!(to.as_str(),
@@ -4076,10 +4076,10 @@ fn loader_three_doors() {
                     "document_state" => matches!(to.as_str(),
                         "parser_contracts" | "resources" | "url_loader"),
                     "fetcher" => matches!(to.as_str(),
-                        "resources" | "decode_jobs" | "image_codec" | "url_loader"),
+                        "resources" | "decode_contracts" | "image_codec" | "url_loader"),
                     "resources" => matches!(to.as_str(),
-                        "resource_load" | "decode_jobs" | "image_codec" | "url_loader"),
-                    "document_fetch" => matches!(to.as_str(), "resources" | "decode_jobs" | "url_loader"),
+                        "resource_load" | "decode_contracts" | "image_codec" | "url_loader"),
+                    "document_fetch" => matches!(to.as_str(), "resources" | "decode_contracts" | "url_loader"),
                     "resource_load" | "file_url" => to == "url_loader",
                     "transport" => matches!(to.as_str(),
                         "url_loader" | "cookies" | "filename" | "file_url" | "data_url" | "http_client" | "xhr" | "cors"),
@@ -4093,9 +4093,9 @@ fn loader_three_doors() {
                     "cors" | "data_url" => to == "url_loader",
                     "websocket" => to == "url_loader",
                     "native_websocket" => matches!(to.as_str(), "websocket" | "cookies"),
-                    "decoder" => matches!(to.as_str(), "decode_jobs" | "image_codec"),
+                    "decoder" => matches!(to.as_str(), "decode_contracts" | "image_codec"),
                     "image_decoders" => matches!(to.as_str(), "image_codec" | "avif_decoder"),
-                    "decode_jobs" | "avif_decoder" => to == "image_codec",
+                    "decode_contracts" | "avif_decoder" => to == "image_codec",
                     _ => false,
                 }
             } else {

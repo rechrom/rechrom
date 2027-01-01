@@ -1401,7 +1401,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "decode_jobs"
+name = "decode_contracts"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
@@ -1416,7 +1416,7 @@ dependencies = [
 name = "decoder"
 version = "0.0.1"
 dependencies = [
- "decode_jobs",
+ "decode_contracts",
  "executor",
  "image_codec",
  "image_resource",
@@ -1631,7 +1631,7 @@ dependencies = [
 name = "document_fetch"
 version = "0.0.1"
 dependencies = [
- "decode_jobs",
+ "decode_contracts",
  "dom",
  "font_engine",
  "resources",
@@ -2097,7 +2097,7 @@ name = "fetcher"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "decode_jobs",
+ "decode_contracts",
  "foundation",
  "image_codec",
  "image_resource",
@@ -4718,7 +4718,7 @@ dependencies = [
 name = "loader"
 version = "0.0.1"
 dependencies = [
- "decode_jobs",
+ "decode_contracts",
  "decoder",
  "document_fetch",
  "document_loader",
@@ -5535,7 +5535,7 @@ dependencies = [
 name = "page"
 version = "0.0.1"
 dependencies = [
- "decode_jobs",
+ "decode_contracts",
  "decoder",
  "fetcher",
  "frame",
@@ -5558,7 +5558,7 @@ dependencies = [
 name = "page_contracts"
 version = "0.0.1"
 dependencies = [
- "decode_jobs",
+ "decode_contracts",
  "frame_contracts",
  "memory_allocator",
  "resources",
@@ -7002,7 +7002,7 @@ name = "resources"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
- "decode_jobs",
+ "decode_contracts",
  "executor",
  "image_codec",
  "image_resource",

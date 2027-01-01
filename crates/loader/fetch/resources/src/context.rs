@@ -2,7 +2,7 @@
 //! inherits the Page's transport, decoders and image namespace. Admission,
 //! in-flight resources and cache reuse belong to the chosen fetch engine.
 //! Blink resource_fetcher.cc:806-879, 2343-2390 and resource_fetcher.h:184-185.
-use decode_jobs::{DecodeEffect, DecodedImageResource, IDecodeEngine};
+use decode_contracts::{DecodeEffect, DecodedImageResource, IDecodeEngine};
 use crate::{FetcherTaskRunner, RawResourceObserver};
 use image_resource::{ContainerKey, DocumentImageMutation, ImageId};
 use url_loader::{
@@ -34,7 +34,7 @@ pub struct ResourceFetchContext {
     /// with every Document of the Page, but each Blink ResourceFetcher posts
     /// its completions to its own freezable task runner
     /// (resource_fetcher.h:184-185), so Cancel clears only this slot.
-    decode_wake: decode_jobs::DecodeWakeSlot,
+    decode_wake: decode_contracts::DecodeWakeSlot,
     next_image_id: Rc<Cell<ImageId>>,
     platform_images: Rc<
         RefCell<
@@ -345,7 +345,7 @@ impl ResourceFetchContext {
             alpha_type: image.alpha_type,
             opaque: pixels.chunks_exact(4).all(|pixel| pixel[3] == 255),
         };
-        let decoder = decode_jobs::DeferredImageDecoder::FromDecodedFrame(
+        let decoder = decode_contracts::DeferredImageDecoder::FromDecodedFrame(
             factory, metadata, encoded, mime_type,
         );
         Ok(self.DeferredBitmapContent(decoder))
@@ -353,7 +353,7 @@ impl ResourceFetchContext {
 
     pub fn DeferredBitmapContent(
         &self,
-        decoder: decode_jobs::DeferredImageDecoder,
+        decoder: decode_contracts::DeferredImageDecoder,
     ) -> image_resource::PaintImageContent {
         image_resource::PaintImageContent::Generated(Arc::new(
             decoder.CreateGenerator(&self.image_pixels),
@@ -365,7 +365,7 @@ impl ResourceFetchContext {
         bytes: image_resource::EncodedImageData,
         mime_type: &str,
         container: &ContainerKey,
-    ) -> io::Result<decode_jobs::ImageDecodeJob> {
+    ) -> io::Result<decode_contracts::ImageDecodeJob> {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
@@ -415,7 +415,7 @@ impl ResourceFetchContext {
         &self,
         bytes: Arc<[u8]>,
         mime_type: &str,
-    ) -> io::Result<decode_jobs::VideoDecodeJob> {
+    ) -> io::Result<decode_contracts::VideoDecodeJob> {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
@@ -435,13 +435,13 @@ impl ResourceFetchContext {
     pub fn BeginFontDecode(
         &self,
         bytes: Vec<u8>,
-    ) -> io::Result<decode_jobs::DecodeJob<Vec<u8>>> {
+    ) -> io::Result<decode_contracts::DecodeJob<Vec<u8>>> {
         if !self.active.get() {
             return Err(io::Error::other("resource engine is cancelled"));
         }
         let services = self.decode.FontServices();
         let codec = services.codec;
-        Ok(decode_jobs::DecodeJob::start(
+        Ok(decode_contracts::DecodeJob::start(
             services.executor.unwrap_or(&executor::InlineExecutor),
             self.decode_wake.clone(),
             "FontDecode",

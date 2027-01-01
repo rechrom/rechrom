@@ -1,7 +1,7 @@
 //! An independently installed bitmap-only decoder for the fetch tests.
 use image_codec::DecodedImage;
 use image_resource::{ContainerKey, DocumentImageMutation, EncodedImageData, ImageId};
-use decode_jobs::{
+use decode_contracts::{
     BitmapDecoderFactory, DecodeEffect, DecodeWakeSlot, DecodedImageResource, FontDecodeServices,
     IDecodeEngine, ImageDecodeJob, VideoDecodeJob,
 };
@@ -11,7 +11,7 @@ use std::{cell::RefCell, io, rc::Rc, sync::Arc, time::Instant};
 pub(super) struct BitmapDecoder(pub(super) RefCell<Vec<ImageId>>);
 
 impl IDecodeEngine for BitmapDecoder {
-    fn BindServices(&mut self, _: decode_jobs::DecodeServices) {
+    fn BindServices(&mut self, _: decode_contracts::DecodeServices) {
         panic!("standalone decoder is already configured")
     }
 

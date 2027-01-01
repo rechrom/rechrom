@@ -1,4 +1,5 @@
-//! Protocol and job execution shared by Fetch and the selected Page decoder.
+//! Page decoder contracts shared with Fetch. IDecodeEngine supplies services,
+//! per-resource results and job handles independently of the default decoder.
 //! Completion uses the requesting document's live wake slot. Dropping a job
 //! cancels queued work even when the Page keeps the decoder for a new document.
 #![allow(non_snake_case)]
