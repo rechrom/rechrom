@@ -1,7 +1,7 @@
 //! Compose the window scene and bind browser-owned HTML slots to Page surfaces.
 //! A window without browser controls presents the child surfaces directly.
 use super::{
-    chrome,
+    browser_ui,
     mounts::{self, Mounts},
     page::{self, Handle, Patch},
     page_presentation::{Document, Placement, Scene, SurfaceUpdate, Thumbnail},
@@ -24,7 +24,7 @@ use std::{
 pub(super) struct BrowserRoot {
     pub(super) page: Handle,
     view: BrowserView,
-    pub(super) regions: chrome::controls::InputRegions,
+    pub(super) regions: browser_ui::controls::InputRegions,
     divider: Divider,
     surfaces: FlatMap<Document, viz::adapter::SurfaceId>,
     thumbnails: FlatMap<Document, Thumbnail>,
@@ -37,8 +37,8 @@ pub(super) struct BrowserRoot {
     paint_holding: Option<(Document, Instant)>,
     // Last usable layout of the main slot. This belongs to the browser
     // Page, independently of which tab currently supplies its pixels.
-    pub(super) content_geometry: Option<chrome::web_contents::Geometry>,
-    target: Option<chrome::web_contents::Target>,
+    pub(super) content_geometry: Option<browser_ui::web_contents::Geometry>,
+    target: Option<browser_ui::web_contents::Target>,
     bindings: [Option<(Document, viz::adapter::SurfaceId)>; EMBEDDED_VIEWS.len()],
 }
 
@@ -91,6 +91,57 @@ impl BrowserRoot {
         self.view.expandable()
     }
 
+    /// A queued edit belongs to the tab and document generation presented
+    /// by the browser Page at dispatch. Only the selected tab drives the UI.
+    pub fn edit_address(
+        &mut self,
+        tabs: &mut Tabs<Handle>,
+        owner: Document,
+        edit: browser_ui::omnibox::Action,
+    ) -> bool {
+        use browser_ui::omnibox::Action::*;
+        let selected = tabs.active.id == owner.0;
+        let Some(tab) = tabs.get_mut(owner.0).filter(|tab| tab.document() == owner) else {
+            return false;
+        };
+        match edit {
+            Changed(text, range) => {
+                let acquired = !tab.omnibox.focused;
+                tab.edit_address(text, range);
+                if !selected || !acquired {
+                    return false;
+                }
+                self.update_focus(tabs, false);
+            }
+            _ if !selected => return false,
+            Focus => {
+                tab.omnibox.focus_all();
+                self.update_focus(tabs, true);
+            }
+            Clear => {
+                tab.omnibox.clear();
+                self.sync(tabs);
+            }
+            // OmniboxEditModel::OnEscapeKeyPressed (omnibox_edit_model.cc:
+            // 1313-1367). Desktop reselects the permanent text. Returning
+            // to the site on mobile discards the draft and collapses the bar.
+            Revert if !self.expandable() => {
+                tab.omnibox.reset(true);
+                self.update_address(tabs);
+            }
+            Blur if !tab.omnibox.focused => return false,
+            Blur if !self.expandable() => {
+                tab.omnibox.focused = false;
+                self.update_focus(tabs, true);
+            }
+            Cancel | Revert | Blur => {
+                tab.omnibox.reset(false);
+                self.sync(tabs);
+            }
+        }
+        true
+    }
+
     pub fn menu_open(&self) -> bool {
         self.menu.is_some()
     }
@@ -122,7 +173,7 @@ impl BrowserRoot {
         let tab = &tabs.active;
         let style = self.view.address_focus(tab);
         if move_focus {
-            use chrome::omnibox::Update;
+            use browser_ui::omnibox::Update;
             let focus = if tab.omnibox.focused { Update::FocusAll } else { Update::Blur };
             self.page.patches(vec![style, Patch::Omnibox(focus)]);
         } else {
@@ -354,7 +405,7 @@ impl BrowserRoot {
                 if self.target.map(|t| t.page_id) != Some(tab.page_id) {
                     patches.push(mounts::attribute("content", Some(tab.page_id)));
                 }
-                let target = chrome::web_contents::Target {
+                let target = browser_ui::web_contents::Target {
                     page_id: tab.page_id,
                     document: tab.document(),
                     loading: tab.status().loading,
@@ -434,16 +485,16 @@ pub(super) fn compose(
     let tab_switcher_open = toolbar
         .as_ref()
         .is_some_and(|root| root.tab_switcher_open());
-    if let Some(chrome) = toolbar {
-        let document = chrome.page.document;
+    if let Some(browser_ui) = toolbar {
+        let document = browser_ui.page.document;
         live_documents.push(document);
         placements.push(Placement {
             document,
             destination: root,
         });
-        root_revision = chrome.embed(children, mounts, tabs, &geometry, &live_documents);
+        root_revision = browser_ui.embed(children, mounts, tabs, &geometry, &live_documents);
         embedded.extend(mounts.embedded());
-        embedded.extend(chrome.bindings.iter().flatten().copied());
+        embedded.extend(browser_ui.bindings.iter().flatten().copied());
     } else {
         // Content-only windows have no BrowserView Page to embed into.
         placements.extend(children.into_iter().flatten().map(|document| Placement {

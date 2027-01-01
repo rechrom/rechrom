@@ -6,7 +6,7 @@ use super::{
     widget::{self, ImplCommand},
 };
 use crate::controller::begin_frame_source::{BeginFrame, LogicalBeginFrameSource};
-use crate::controller::chrome::{self, web_contents};
+use crate::controller::browser_ui::{self, web_contents};
 use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport, WindowGeometry};
 use crate::controller::page_error::{error_kind, panic_error, ConsoleMessage, PageError};
 use crate::controller::page_presentation::Document;
@@ -137,7 +137,7 @@ pub(crate) enum Event {
     AuxiliaryNavigationTarget(browser::page::AuxiliaryNavigationTargetRequest),
     DropNavigate(browser::page::DropNavigationRequest),
     StartSystemDrag(platform::host::drag::Start),
-    Chrome(crate::controller::chrome::controls::Action),
+    BrowserUI(crate::controller::browser_ui::controls::Action),
     BrowserMessage(crate::BrowserMessage),
     #[cfg(feature = "devtools-panel")]
     DevToolsReply {
@@ -160,7 +160,7 @@ pub(crate) enum Event {
     },
     CursorChanged(interaction::output::Cursor),
     ControlActivated(String),
-    EventHandlerChrome(browser::page::EventHandlerChromeEffect),
+    PageClientEffect(browser::page::EventHandlerChromeEffect),
     CaptureMouseEventsToWidget(bool),
     Autoscroll(interaction::embedder::event_handler::AutoscrollHostEffect),
     TouchDisposition {
@@ -188,7 +188,7 @@ pub(crate) enum Event {
         viewport: Viewport,
         content: Option<web_contents::Geometry>,
         mounts: Vec<web_contents::MountLayout>,
-        regions: crate::controller::chrome::controls::InputRegions,
+        regions: crate::controller::browser_ui::controls::InputRegions,
         resize: Option<ResizeRequest>,
     },
     Error(PageError),
@@ -498,7 +498,7 @@ impl Host {
             initial_title: title.into(),
             viewport,
             request: loader::network::URLRequest {
-                url: chrome::data_url(html),
+                url: browser_ui::data_url(html),
                 ..Default::default()
             },
             screen,

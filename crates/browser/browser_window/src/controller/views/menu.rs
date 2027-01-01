@@ -1,8 +1,7 @@
 //! Shared menu models. Menu actions are executed by the browser host.
 use super::BrowserView;
 use crate::layout::NavigationButton;
-use crate::controller::{chrome::escape, tabs::Tabs};
-use interaction::input_events::KeyEvent;
+use crate::controller::{browser_ui::escape, tabs::Tabs};
 use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,11 +61,11 @@ impl Menu {
 
     // HTML buttons handle activation and ordinary Tab traversal. Only the
     // arrow keys and crossing the menu boundary need a focus destination.
-    pub fn focus_target(&self, focused: Option<&str>, key: &KeyEvent) -> Option<String> {
-        let reverse = match key.key.as_str() {
+    pub fn focus_target(&self, focused: Option<&str>, key: &str, shift: bool) -> Option<String> {
+        let reverse = match key {
             "ArrowUp" => true,
             "ArrowDown" => false,
-            "Tab" => key.modifiers.shift,
+            "Tab" => shift,
             _ => return None,
         };
         let current = focused
@@ -78,7 +77,7 @@ impl Menu {
             current.map(|i| i + 1).filter(|&i| i < self.rows.len())
         };
         let row = match next {
-            Some(_) if key.key == "Tab" => return None,
+            Some(_) if key == "Tab" => return None,
             Some(i) => &self.rows[i],
             None if reverse => self.rows.last()?,
             None => self.rows.first()?,

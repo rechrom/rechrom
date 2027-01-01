@@ -1,7 +1,7 @@
 //! One tab drives its WebContents on the browser sequence. It keeps the
 //! address edit, favicon and Page handles across changes in selection.
 use super::{
-    chrome,
+    browser_ui,
     page::{Command, Event, Handle, Params, TabServices},
     page_presentation::Document,
     viewport::{ResizeRequest, Viewport, WindowGeometry},
@@ -29,7 +29,7 @@ pub struct Tab<P> {
     pub inspector: std::sync::Arc<crate::inspection::Inspector>,
     pub id: u64,
     contents: WebContents<P, NavigationHostMetadata, NavigationIntent>,
-    pub omnibox: crate::controller::chrome::omnibox::OmniboxState,
+    pub omnibox: crate::controller::browser_ui::omnibox::OmniboxState,
     pub favicon: Option<image_resource::ImmutableImageBitmap>,
     /// Last widget size synchronized to this tab, retained while hidden.
     pub viewport: Option<Viewport>,
@@ -195,9 +195,9 @@ impl Tab<Handle> {
         );
         self.omnibox.reset(intent.focus_address);
         match request.url.as_str() {
-            "about:home" => request.url = chrome::home_url(!expandable),
+            "about:home" => request.url = browser_ui::home_url(!expandable),
             "about:blank" => {
-                request.url = chrome::data_url("<!doctype html><html><body></body></html>")
+                request.url = browser_ui::data_url("<!doctype html><html><body></body></html>")
             }
             _ => {}
         }

@@ -1,5 +1,5 @@
 //! Page compositor output transported to the window-owned Viz service.
-use crate::controller::{chrome::DragRegion, viewport::Viewport};
+use crate::controller::{browser_ui::DragRegion, viewport::Viewport};
 use browser::page::{PageChildCompositorFrame, PageCompositorFrame, PageReturnedResource};
 use std::{sync::Arc, time::Instant};
 pub(crate) type Document = (u64, u64);
@@ -171,11 +171,11 @@ pub(crate) struct Scene {
     pub background_documents: Vec<Document>,
     pub tab_switcher_open: bool,
     pub metadata: Vec<DragRegion>,
-    /// Exact browser chrome revision belonging to this root commit.
+    /// Exact browser UI revision belonging to this root commit.
     ///
     /// A minimum revision fence is insufficient: the toolbar Page can finish
     /// the next mutation before this Scene reaches Display, which would pair
-    /// new browser chrome with the previous tab Surface for one frame.
+    /// new browser UI with the previous tab Surface for one frame.
     pub root_revision: u64,
 }
 

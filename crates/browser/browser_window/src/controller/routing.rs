@@ -41,7 +41,7 @@ impl SurfaceRoute {
 
 #[derive(Default)]
 pub(crate) struct InputSurfaceRouting {
-    chrome: HashMap<Document, browser::page::PageChromeState>,
+    page_clients: HashMap<Document, browser::page::PageChromeState>,
     autoscroll: HashMap<Document, AutoscrollHostState>,
     pointer_contacts: HashMap<(u8, u32), SurfaceRoute>,
     pointer_hover: HashMap<(u8, u32), SurfaceRoute>,
@@ -171,16 +171,16 @@ impl InputSurfaceRouting {
     }
     /// Shared native/headless ChromeClient consumer. The Document generation
     /// prevents a replaced Page from updating its successor's host state.
-    pub fn EventHandlerChrome(
+    pub fn PageClientEffect(
         &mut self,
         document: Document,
         effect: browser::page::EventHandlerChromeEffect,
     ) {
-        self.chrome.entry(document).or_default().Apply(effect);
+        self.page_clients.entry(document).or_default().Apply(effect);
     }
 
-    pub fn ChromeState(&self, document: Document) -> Option<&browser::page::PageChromeState> {
-        self.chrome.get(&document)
+    pub fn PageClientState(&self, document: Document) -> Option<&browser::page::PageChromeState> {
+        self.page_clients.get(&document)
     }
 
     // RenderWidgetHostInputEventRouter::SendMouseEnterOrLeaveEvents.
@@ -526,7 +526,7 @@ impl InputSurfaceRouting {
         // A pending keyboard origin remains a tombstone until Char/KeyUp/new
         // RawKeyDown. The embedding drops delivery when that exact Document
         // has disappeared; it must never redirect Char into a successor Page.
-        self.chrome.remove(&document);
+        self.page_clients.remove(&document);
         if self.OwnsCursor(document) {
             self.mouse_hover = None;
         }

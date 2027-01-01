@@ -6,7 +6,7 @@ use super::{
     BrowserView,
 };
 use crate::layout::{AddressLayout, NavigationButton, TabStripLayout};
-use crate::controller::chrome::{escape, omnibox};
+use crate::controller::browser_ui::{escape, omnibox};
 use crate::controller::{page::Patch, tab::Tab};
 use std::fmt::Write;
 
@@ -102,7 +102,7 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
             ).unwrap();
         }
         self.menu_style(&mut html);
-        html.push_str(r#"</style></head><body id="chrome">"#);
+        html.push_str(r#"</style></head><body id="browser_ui">"#);
         if let Some(strip) = &self.tab_strip {
             write!(html, r#"<div id="dragstrip" data-window-drag></div><div id="tabrow"><div id="tabs">{tabs}</div><button id="newtab" aria-label="New tab" title="New tab (⌘T)">{add}</button><div id="dragspace" data-window-drag></div></div>"#,
                 tabs = strip.html(), add = include_str!("icons/add.svg")

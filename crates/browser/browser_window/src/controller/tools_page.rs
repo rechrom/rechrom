@@ -1,7 +1,7 @@
 //! The embedded DevTools client uses the same window mounts and local CDP
 //! channels as a host. Its inspected target is independent of its own PageId.
 use crate::{mount::Request, CdpEndpoint, CdpError, CdpEvent, CdpTarget, MountedPage, PageId, PageOptions};
-use crate::controller::{chrome::browser_host::{BrowserMessage, Input}, protocol::Command};
+use crate::controller::{browser_ui::browser_host::{BrowserMessage, Input}, protocol::Command};
 use std::sync::Arc;
 
 /// The request belongs to this window. Closing or switching tabs invalidates

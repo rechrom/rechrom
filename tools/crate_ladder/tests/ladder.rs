@@ -982,7 +982,8 @@ fn window_page_paths_do_not_reselect_engines() {
 #[test]
 fn window_controls_use_page_input_and_queries() {
     let dir = root().join("crates/browser/browser_window/src/controller");
-    for name in ["document.rs", "page_dom.rs", "chrome/controls.rs", "chrome/omnibox.rs", "chrome/web_contents.rs",
+    for name in ["document.rs", "page_dom.rs", "browser_ui/controls.rs", "browser_ui/omnibox.rs",
+        "browser_ui/script.rs", "browser_ui/web_contents.rs",
         "devtools_host.rs", "devtools_host/document.rs", "devtools_host/web/document.rs"] {
         let source = std::fs::read_to_string(dir.join(name)).unwrap();
         let code: String = source.lines()

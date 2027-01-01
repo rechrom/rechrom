@@ -74,7 +74,7 @@ struct PreparedDisplayFrame {
     provenance: FrameProvenance,
     sequence: u64,
     viewport: Viewport,
-    drag_regions: Vec<crate::controller::chrome::DragRegion>,
+    drag_regions: Vec<crate::controller::browser_ui::DragRegion>,
     is_handling_interaction: bool,
 }
 
@@ -1200,7 +1200,7 @@ impl Display {
             "deadline_missed",
             (Instant::now() > frame.deadline) as u8 as f64,
         );
-        (self.notify)(UserEvent::ChromeDragRegions {
+        (self.notify)(UserEvent::WindowDragRegions {
             viewport,
             frame_sequence: sequence,
             regions: drag_regions,

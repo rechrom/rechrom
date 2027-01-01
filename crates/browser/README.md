@@ -169,12 +169,18 @@ and report errors. Its failure updates the saved status for that Page
 while the new address and loading indicator remain visible.
 
 The [browser root](browser_window/src/controller/root.rs) hosts the HTML toolbar
-and binds Page surfaces to its [`<web-contents>`](browser_window/src/controller/chrome/web_contents.rs)
+and binds Page surfaces to its [`<web-contents>`](browser_window/src/controller/browser_ui/web_contents.rs)
 slots. During a same-tab navigation it can keep the previous frame visible
 until the new Page submits a frame or the paint holding deadline expires.
 Hit testing skips the replacement while the old frame is held. A thumbnail
 shares its tab's browsing context. Content-only windows place their child
 surfaces directly in the scene.
+
+The [BrowserUI document](browser_window/src/controller/views/page.rs) declares
+the tabs and address input. Its [native script](browser_window/src/controller/browser_ui/script.rs)
+listens for DOM events on the same Page input path as web content. The script
+sends tab and navigation commands to the window and tags address edits with
+the displayed document generation. Each tab retains its draft and selection.
 
 The [Page host](browser_window/src/controller/page.rs) creates both tab
 content and browser-owned HTML. Only a tab supplies its inspector and

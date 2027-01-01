@@ -1,6 +1,6 @@
 //! Apply embedder updates on the owning Page's document sequence.
 use super::{
-    chrome::{controls::Controls, omnibox, web_contents},
+    browser_ui::{controls::Controls, omnibox, web_contents},
     page::{Command, EventSink},
     page_presentation::Document,
     views::Panel,
@@ -23,19 +23,11 @@ pub fn find_id(page: &Page, name: &str) -> Option<u64> {
     page.Query().ElementById(name, None).map(dom::Element::Id)
 }
 
-/// The nearest actionable ancestor owns a chrome hit. The title, icon,
-/// throbber and SVG paths are parts of a Tab, while its close button is
-/// a distinct control (chrome/browser/ui/views/tabs/tab.cc:694-741).
+/// Button and input activation for mounted pages and select popups.
 pub(crate) fn control_id(page: &Page, target: u64) -> Option<String> {
     page.Query().FindAncestor(target, true, |node| {
         let id = node.Attribute("id")?;
-        // LocationBarView forwards its surrounding padding to the omnibox.
-        // The site button takes precedence because it is encountered first.
-        if id == "omnibox" {
-            return Some("address".into());
-        }
-        (node.IsHTMLElement("button") || node.IsHTMLElement("input") || id.starts_with("tab-"))
-            .then(|| id.to_owned())
+        (node.IsHTMLElement("button") || node.IsHTMLElement("input")).then(|| id.to_owned())
     })
 }
 
@@ -239,7 +231,7 @@ impl Patch {
             }
             Self::Omnibox(update) => {
                 let controls = controls.ok_or(io::ErrorKind::PermissionDenied)?;
-                return controls.omnibox.update(page, update);
+                return controls.update_address(page, update);
             }
             Self::Focus { id } => {
                 let Some(target_node_id) = find_id(page, id).filter(|_| page.CurrentFrame().is_some()) else {

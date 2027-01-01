@@ -5,6 +5,7 @@ mod idl {
 }
 pub(crate) mod controls;
 pub(crate) mod omnibox;
+mod script;
 pub(crate) mod web_contents;
 
 pub fn escape(text: &str) -> String {
@@ -159,8 +160,8 @@ pub use platform::host::window::DragRegion;
 /// Chromium's resource styling; animation integration can use this Page's own
 /// timeline without reaching backward into the author Paint lifecycle.
 pub fn validation_bubble_document(message: &[u16]) -> String {
-    let css = include_str!("chrome_validation_bubble.css");
-    let icon = include_str!("chrome_input_alert.svg");
+    let css = include_str!("browser_ui/validation_bubble.css");
+    let icon = include_str!("browser_ui/input_alert.svg");
     let message = escape(&String::from_utf16_lossy(message));
     format!(
         r#"<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><style>{css}

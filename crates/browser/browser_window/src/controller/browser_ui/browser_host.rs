@@ -40,7 +40,18 @@ impl BrowserHost {
         self.listeners.push(Box::new(listener));
     }
 
-    pub fn receive(&self, message: &BrowserMessage) {
+    pub fn dispatch(&mut self, input: Input) {
+        match input {
+            Input::Message(message) => self.receive(&message),
+            #[cfg(feature = "devtools-panel")]
+            Input::Send(message) => {
+                self.send(DOMString::Text(message.kind), DOMString::Text(message.payload))
+                    .expect("infallible browser message");
+            }
+        }
+    }
+
+    fn receive(&self, message: &BrowserMessage) {
         for listener in &self.listeners {
             listener(message);
         }

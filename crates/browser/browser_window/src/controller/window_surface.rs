@@ -214,7 +214,7 @@ fn draw_page_surfaces(
     {
         return Err(io::Error::other("invalid window target"));
     }
-    // The normal browser scene covers the complete output (chrome plus page).
+    // The normal browser scene covers the complete output (browser UI plus page).
     // Clearing that target first writes every pixel twice and can push an
     // otherwise ready scroll frame past its display-link latch. Keep the clear
     // for sparse scenes; complete scenes overwrite every visible pixel below.

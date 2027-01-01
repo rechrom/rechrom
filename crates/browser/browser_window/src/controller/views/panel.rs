@@ -4,7 +4,7 @@
 use base_containers::FlatMap;
 use super::{menu::Menu, navigation::site_label, BrowserView, MenuKind};
 use crate::controller::{
-    chrome::escape,
+    browser_ui::escape,
     viewport::Viewport,
     page_presentation::{Document, Thumbnail},
     page::{Handle, Patch},

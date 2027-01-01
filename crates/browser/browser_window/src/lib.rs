@@ -19,7 +19,7 @@ use devtools_backend as inspection;
 use std::{io, sync::Arc};
 
 use browser::MemoryAllocator;
-pub use controller::chrome::browser_host::BrowserMessage;
+pub use controller::browser_ui::browser_host::BrowserMessage;
 pub use headless::{Headless, Offscreen};
 pub use mount::{MountedPage, PageId, PageOptions};
 pub use native::{Native, UserEvent, WindowAction};

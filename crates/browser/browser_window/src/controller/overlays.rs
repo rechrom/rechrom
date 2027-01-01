@@ -1,6 +1,6 @@
 //! Content-owned form UI. These widgets also work in windows without a browser Page.
 use super::{
-    chrome::{self, SelectPopupLayout},
+    browser_ui::{self, SelectPopupLayout},
     page::{Command, Handle, Host, Patch},
     page_presentation::Document,
     routing::{InputSurfaceRouting, SurfaceRoute},
@@ -91,7 +91,7 @@ impl Overlays {
         client: SelectClient,
         request: &PopupMenuRequest,
     ) -> io::Result<()> {
-        let layout = chrome::select_popup_layout(
+        let layout = browser_ui::select_popup_layout(
             request,
             geometry.root.logical_width(),
             geometry.root.content_height(),
@@ -102,7 +102,7 @@ impl Overlays {
             (SELECT, self.select_generation),
             "browser://select-popup",
             "Select menu",
-            &chrome::select_popup_document(request, &layout),
+            &browser_ui::select_popup_document(request, &layout),
         )?;
         self.select = Some(SelectPopup::new(client, page, request, layout));
         Ok(())
@@ -185,7 +185,7 @@ impl Overlays {
                         (VALIDATION, self.validation_generation),
                         "browser://validation-message",
                         "Validation message",
-                        &chrome::validation_bubble_document(&message),
+                        &browser_ui::validation_bubble_document(&message),
                     )?;
                     self.validation = Some(ValidationOverlay::new(
                         document, page, control, anchor, message,
@@ -261,7 +261,7 @@ impl SelectPopup {
     fn highlight(&mut self, index: usize) {
         self.highlighted = Some(index);
         self.page.patch(Patch::Focus {
-            id: chrome::select_popup_option_id(self.options[index]),
+            id: browser_ui::select_popup_option_id(self.options[index]),
         });
     }
 
@@ -344,7 +344,7 @@ impl ValidationOverlay {
     fn update(&mut self, anchor: ValidationMessageRect, message: Arc<[u16]>, viewport: Viewport) {
         self.anchor = anchor;
         let mut patches = self.size.map_or_else(Vec::new, |size| {
-            chrome::validation_bubble_position(anchor, size, viewport)
+            browser_ui::validation_bubble_position(anchor, size, viewport)
         });
         if self.message != message {
             patches.push(Patch::Text {
@@ -361,7 +361,7 @@ impl ValidationOverlay {
             return;
         }
         self.size = Some(size);
-        self.page.patches(chrome::validation_bubble_position(
+        self.page.patches(browser_ui::validation_bubble_position(
             self.anchor,
             size,
             viewport,

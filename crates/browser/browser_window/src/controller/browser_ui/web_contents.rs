@@ -3,22 +3,14 @@
 use crate::controller::{
     viewport::Viewport,
     page_presentation::Document,
-    page::{Event, EventSink, Patch},
-    views::{Panel, PanelView},
+    page::{Event, EventSink},
 };
 use browser::page::{Page, PageHostInput};
-use interaction::input_events::{KeyEvent, Offset};
-use std::{
-    cell::{Cell, RefCell},
-    io,
-    rc::Rc,
-    sync::Arc,
-};
+use interaction::input_events::Offset;
+use std::{cell::Cell, io};
 use webapi_bindings::idl::{DOMString, IDLResult};
 
-mod controls;
-
-use super::{browser_host, controls::Action, idl};
+use super::{controls::Action, idl};
 
 #[derive(Clone)]
 pub(crate) enum Command {
@@ -51,13 +43,7 @@ pub(crate) struct MountLayout {
     pub accepts_input: bool,
 }
 
-struct ControlsScript {
-    host: browser_host::BrowserHost,
-    panel: PanelView,
-}
-
 pub(crate) struct WebContentsElement {
-    script: RefCell<Option<ControlsScript>>,
     element: dom::Element,
     target: Cell<Target>,
     // The displayed producer can differ from the navigation target during paint holding.
@@ -107,41 +93,8 @@ impl WebContentsElement {
         Some((self.element.Id(), document))
     }
 
-    pub fn install(
-        page: &mut Page,
-        element: dom::Element,
-        target: Target,
-        events: EventSink,
-    ) -> io::Result<Rc<Self>> {
-        let contents = Rc::new(Self {
-            script: RefCell::new(None),
-            element,
-            target: Cell::new(target),
-            binding: Cell::new(None),
-            events,
-        });
-        page.Apply(PageHostInput::RegisterNativeScript("controls", controls::bind(contents.clone())))?;
-        Ok(contents)
-    }
-
-    pub fn panel_changed(&self, model: Arc<Panel>) -> Option<Vec<Patch>> {
-        Some(self.script.borrow_mut().as_mut()?.panel.update(model))
-    }
-
-    pub fn menu_focus(&self, page: &Page, key: &KeyEvent) -> Option<u64> {
-        use crate::controller::page_dom::{control_id, find_id};
-        let script = self.script.borrow();
-        let menu = script.as_ref()?.panel.menu()?;
-        let focused = page.FocusedNodeId().and_then(|id| control_id(page, id));
-        find_id(page, &menu.focus_target(focused.as_deref(), key)?)
-    }
-
-    pub fn dispatch_pending(&self, messages: &mut Vec<browser_host::Input>) {
-        if let Some(script) = self.script.borrow_mut().as_mut() {
-            for message in messages.drain(..) {
-                script.host.dispatch(message);
-            }
-        }
+    pub fn new(element: dom::Element, target: Target, events: EventSink) -> Self {
+        Self { element, target: Cell::new(target), binding: Cell::new(None), events }
     }
 
     pub fn update(
@@ -150,11 +103,6 @@ impl WebContentsElement {
         target: Target,
         binding: Option<(Document, viz::adapter::SurfaceId)>,
     ) -> io::Result<bool> {
-        // Keep the embedding revision pending until the script has bound
-        // its listeners. The parser can yield after the content element.
-        if self.script.borrow().is_none() {
-            return Ok(false);
-        }
         if self.binding.get() != binding {
             page.Apply(PageHostInput::EmbeddedSurface(self.element, binding.map(|(_, surface)| surface)))?;
             self.binding.set(binding);
@@ -163,12 +111,9 @@ impl WebContentsElement {
         Ok(true)
     }
 
-    fn activate(&self, action: Action) {
-        (self.events)(crate::controller::TOOLBAR, Event::Chrome(action));
-    }
-
     fn send(&self, command: Command) -> IDLResult<()> {
-        self.activate(Action::WebContents(self.target.get().document, command));
+        let action = Action::WebContents(self.target.get().document, command);
+        (self.events)(crate::controller::TOOLBAR, Event::BrowserUI(action));
         Ok(())
     }
 }

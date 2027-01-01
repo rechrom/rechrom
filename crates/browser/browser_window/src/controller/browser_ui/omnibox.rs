@@ -1,12 +1,17 @@
 //! The browser keeps the edit model with each tab. The toolbar's one Page
 //! supplies the text field, hit testing, caret, word selection and IME.
-use browser::page::PageHostInput;
 use crate::controller::{page_dom::find_id, page_presentation::Document};
-use browser::page::Page;
+use browser::{
+    native::Element,
+    page::{Page, PageHostInput},
+};
 use dom::dom_mutation::{DOMMutation, DOMMutationType};
-use interaction::input_events::*;
-use interaction::queries::TextControlSelectionSnapshot as Selection;
-use std::io;
+use interaction::{
+    events::MouseEvent,
+    input_events::{FocusEvent, FocusEventType, InputEvent},
+    queries::TextControlSelectionSnapshot as Selection,
+};
+use std::{cell::Cell, io};
 
 pub(crate) const SEARCH_URL: &str = "https://www.google.com/search";
 
@@ -152,73 +157,79 @@ pub enum Update {
 #[derive(Clone)]
 pub enum Action {
     Changed(String, Selection),
+    Focus,
+    Clear,
+    Cancel,
     Revert,
     Blur,
 }
 
-// chrome/browser/ui/views/omnibox/omnibox_view_views.cc:1383-1404,
-// 1464-1513,2135-2143. The first click selects on release. Let the editor
-// handle drag selection, later clicks and multi-clicks without overriding it.
+/// One HTML input is reused across tab changes. Its listeners report
+/// edits against the last presentation, even while another tab is loading.
 #[derive(Default)]
-struct SelectOnRelease(Option<(MouseButton, Offset)>);
+pub struct OmniboxView {
+    document: Cell<Option<Document>>,
+    select_on_release: Cell<Option<(i16, f64, f64)>>,
+}
 
-impl SelectOnRelease {
-    fn press(&mut self, event: &MouseEvent, gaining_focus: bool) {
-        self.0 = (gaining_focus
-            && matches!(
-                event.button,
-                MouseButton::kPrimary | MouseButton::kSecondary
-            ))
-        .then_some((event.button, event.position));
+impl OmniboxView {
+    pub fn document(&self) -> Option<Document> {
+        self.document.get()
     }
 
-    fn drag(&mut self, position: Offset, has_selection: bool) {
-        // views::View::ExceededDragThreshold (ui/views/view.cc:2231-2234,
-        // 2945-2954), in device-independent pixels.
-        if let Some((_, start)) = self.0 {
-            if has_selection
-                || (start.x - position.x).abs() > 8.
-                || (start.y - position.y).abs() > 8.
-            {
-                self.0 = None;
+    // OmniboxViewViews (omnibox_view_views.cc:1383-1404,1464-1513).
+    // The editor owns subsequent clicks, word selection and dragging.
+    pub fn press(&self, input: &Element, mouse: &MouseEvent) {
+        self.select_on_release.set(
+            (!input.is_focused() && matches!(mouse.button(), 0 | 2))
+                .then(|| (mouse.button(), mouse.clientX(), mouse.clientY())),
+        );
+    }
+
+    pub fn drag(&self, input: &Element, mouse: &MouseEvent) {
+        let Some((_, x, y)) = self.select_on_release.get() else {
+            return;
+        };
+        // views::View::ExceededDragThreshold (view.cc:2231-2234,2945-2954).
+        if (mouse.clientX() - x).abs() > 8.
+            || (mouse.clientY() - y).abs() > 8.
+            || input.selection_range().is_some_and(|s| s.start != s.end)
+        {
+            self.select_on_release.set(None);
+        }
+    }
+
+    // Typing before release also consumes the pending first click.
+    pub fn finish_press(&self, input: &Element, button: Option<i16>) {
+        if let Some((pressed, _, _)) = self.select_on_release.take() {
+            if button.is_none_or(|b| b == pressed) && input.is_focused() {
+                input.set_selection_range(select_all(usize::MAX));
             }
         }
     }
 
-    fn release(&mut self, button: MouseButton) -> bool {
-        self.0.take().is_some_and(|(pressed, _)| pressed == button)
-    }
-}
-
-#[derive(Default)]
-pub struct OmniboxView {
-    field: Option<u64>,
-    document: Document,
-    select: SelectOnRelease,
-}
-
-impl OmniboxView {
-    pub fn update(&mut self, page: &mut Page, update: &Update) -> io::Result<bool> {
+    pub fn update(&self, page: &mut Page, update: &Update) -> io::Result<bool> {
         // Dispatch suppresses the initial focus event before first paint.
         let Some(id) = find_id(page, "address").filter(|_| page.HasPresentedFrame()) else {
             return Ok(false);
         };
-        match update {
-            Update::Show(state) => self.show(page, id, state)?,
-            Update::FocusAll => self.focus_all(page, id)?,
-            Update::Blur => self.blur(page, id)?,
-        }
-        Ok(true)
+        // Applying a saved range may dispatch focus/blur synchronously.
+        // These are not new edits of either the outgoing or incoming tab.
+        self.select_on_release.set(None);
+        let mut owner = self.document.take();
+        let result = match update {
+            Update::Show(state) => {
+                owner = Some(state.document);
+                self.show(page, id, state)
+            }
+            Update::FocusAll => self.focus_all(page, id),
+            Update::Blur => self.blur(page, id),
+        };
+        self.document.set(owner);
+        result.map(|_| true)
     }
 
-    pub fn field(&self) -> Option<u64> {
-        self.field
-    }
-
-    pub fn show(&mut self, page: &mut Page, id: u64, state: &Presentation) -> io::Result<()> {
-        self.field = Some(id);
-        self.document = state.document;
-        self.select = SelectOnRelease::default();
+    fn show(&self, page: &mut Page, id: u64, state: &Presentation) -> io::Result<()> {
         if state.selection.is_none() {
             self.blur(page, id)?;
         }
@@ -237,8 +248,7 @@ impl OmniboxView {
         Ok(())
     }
 
-    pub fn blur(&mut self, page: &mut Page, id: u64) -> io::Result<()> {
-        self.select = SelectOnRelease::default();
+    fn blur(&self, page: &mut Page, id: u64) -> io::Result<()> {
         // OmniboxViewViews::OnBlur (omnibox_view_views.cc:1686-1734):
         // the model keeps the saved range, the inactive view deselects it.
         if let Some(range) = page.TextControlSelection(id).filter(|s| s.start != s.end) {
@@ -266,85 +276,10 @@ impl OmniboxView {
         Ok(())
     }
 
-    pub fn focus_all(&mut self, page: &mut Page, id: u64) -> io::Result<()> {
-        self.select = SelectOnRelease::default();
+    fn focus_all(&self, page: &mut Page, id: u64) -> io::Result<()> {
         focus(page, id)?;
         let len = value(page, id).encode_utf16().count();
         page.Apply(PageHostInput::TextControlSelection(id, select_all(len)))
-    }
-
-    pub fn before_input(&mut self, page: &mut Page, id: u64, input: &InputEvent) -> io::Result<()> {
-        if self.select.0.is_some()
-            && (matches!(input, InputEvent::Key(k) if k.r#type == KeyEventType::kDown)
-                || matches!(input, InputEvent::TextInput(_) | InputEvent::Composition(_)))
-        {
-            self.focus_all(page, id)?;
-        }
-        Ok(())
-    }
-
-    pub fn after_input(
-        &mut self,
-        page: &mut Page,
-        id: u64,
-        input: &InputEvent,
-        hit: bool,
-        was_focused: bool,
-    ) -> io::Result<Option<(Document, Action)>> {
-        let focused = page.FocusedNodeId() == Some(id);
-        match input {
-            InputEvent::Mouse(e) => match e.r#type {
-                MouseEventType::kDown => {
-                    self.select.press(e, hit && !was_focused);
-                    if !hit {
-                        // The tab strip and toolbar buttons are mouse controls,
-                        // not new keyboard focus owners (browser_view.cc:1975-2097).
-                        if was_focused && !focused {
-                            focus(page, id)?;
-                        }
-                        return Ok(None);
-                    }
-                    if !focused {
-                        focus(page, id)?;
-                    }
-                }
-                MouseEventType::kMove if e.buttons != 0 && focused => {
-                    self.select.drag(
-                        e.position,
-                        page.TextControlSelection(id)
-                            .is_some_and(|s| s.start != s.end),
-                    );
-                }
-                MouseEventType::kUp => {
-                    if self.select.release(e.button) {
-                        self.focus_all(page, id)?;
-                    } else if !focused || !hit {
-                        return Ok(None);
-                    }
-                }
-                _ => return Ok(None),
-            },
-            InputEvent::Key(k)
-                if k.r#type == KeyEventType::kDown
-                    && focused
-                    && !k.ime_processed
-                    && !k.is_composing =>
-            {
-                match k.key.as_str() {
-                    // OmniboxEditModel::OnEscapeKeyPressed (omnibox_edit_model.cc:
-                    // 1313-1367) reverts and selects the full permanent text.
-                    "Escape" => return Ok(Some((self.document, Action::Revert))),
-                    _ => {}
-                }
-            }
-            InputEvent::Key(k) if k.r#type == KeyEventType::kUp => return Ok(None),
-            _ if was_focused && !focused => return Ok(Some((self.document, Action::Blur))),
-            _ if !focused => return Ok(None),
-            _ => {}
-        }
-        Ok(page
-            .TextControlSelection(id)
-            .map(|selection| (self.document, Action::Changed(value(page, id), selection))))
     }
 }
 
@@ -417,7 +352,9 @@ mod tests {
         assert!(tabs.activate(original));
         let tab = &mut tabs.active;
         tab.omnibox.restore();
-        let state = tab.omnibox.presentation((original, 1), &tab.status().location);
+        let state = tab
+            .omnibox
+            .presentation((original, 1), &tab.status().location);
         assert_eq!(state.value, "a🙂b");
         assert_eq!(state.selection, Some(selection));
         tab.omnibox.focus_all();

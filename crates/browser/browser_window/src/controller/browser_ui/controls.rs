@@ -1,19 +1,19 @@
-//! Document-side state of the browser controls, their input and layout.
+//! Document-side state of the browser controls, their bindings and layout.
 use super::{
-    browser_host, omnibox,
+    browser_host, omnibox, script::ControlsScript,
     web_contents::{self, Geometry, MountLayout, WebContentsElement},
 };
 use crate::controller::{
     routing::SurfaceRoute,
     page::{Event, EventSink, Patch},
-    page_dom::{control_id, find_web_contents},
+    page_dom::find_web_contents,
     viewport::{ResizeRequest, Viewport},
     views::{MenuKind, Panel},
     page_presentation::Document,
 };
-use browser::page::Page;
-use interaction::input_events::*;
-use std::{io, ops::ControlFlow, rc::Rc, sync::Arc};
+use browser::page::{Page, PageHostInput};
+use interaction::input_events::Offset;
+use std::{io, rc::Rc, sync::Arc};
 
 /// The trusted browser document declares rectangular input planes. Publish
 /// them with its layout, never by calling into the document from a hit test.
@@ -87,26 +87,19 @@ pub(crate) fn input_regions(
 pub enum Action {
     WebContents(Document, web_contents::Command),
     Omnibox(Document, omnibox::Action),
-    FocusAddress,
-    ClearAddress,
-    CancelEdit,
     Menu(MenuKind),
     Dismiss,
     NewTab,
     CloseActiveTab,
     #[cfg(feature = "devtools-panel")]
     ToggleDevTools,
-    TabPressed(u64),
-    TabCloseRequested(u64),
+    ActivateTab(u64),
+    CloseTab(u64),
 }
 
 #[derive(Default)]
 pub struct Controls {
-    pressed_tab: Option<(MouseButton, u64)>,
-    address_hit: bool,
-    was_focused: bool,
-    pub omnibox: omnibox::OmniboxView,
-    contents: Option<Rc<WebContentsElement>>,
+    script: Option<Rc<ControlsScript>>,
     messages: Vec<browser_host::Input>,
     resize: Option<ResizeRequest>,
     content: Option<Geometry>,
@@ -121,18 +114,28 @@ impl Controls {
         binding: Option<(Document, viz::adapter::SurfaceId)>,
         events: &EventSink,
     ) -> io::Result<bool> {
-        let contents = match &self.contents {
-            Some(contents) => contents,
+        let script = match &self.script {
+            Some(script) => script,
             None => {
                 let Some(node) = find_web_contents(page, "content") else { return Ok(false) };
-                self.contents.insert(WebContentsElement::install(page, node, target, events.clone())?)
+                let contents = WebContentsElement::new(node, target, events.clone());
+                let script = Rc::new(ControlsScript::new(contents, events.clone()));
+                let entry = script.clone();
+                page.Apply(PageHostInput::RegisterNativeScript("controls", move |window| {
+                    entry.install(window)
+                }))?;
+                self.script.insert(script)
             }
         };
-        contents.update(page, target, binding)
+        // The parser can yield between the content element and the script.
+        if script.host.borrow().is_none() {
+            return Ok(false);
+        }
+        script.contents.update(page, target, binding)
     }
 
     pub fn panel_changed(&self, model: Arc<Panel>) -> Option<Vec<Patch>> {
-        self.contents.as_ref()?.panel_changed(model)
+        Some(self.script.as_ref()?.panel.borrow_mut().update(model))
     }
 
     // The host can post before parsing reaches the script. Deliver in order
@@ -142,8 +145,11 @@ impl Controls {
     }
 
     pub fn dispatch_pending(&mut self) {
-        if let Some(contents) = &self.contents {
-            contents.dispatch_pending(&mut self.messages);
+        let Some(script) = &self.script else { return };
+        if let Some(host) = script.host.borrow_mut().as_mut() {
+            for message in self.messages.drain(..) {
+                host.dispatch(message);
+            }
         }
     }
 
@@ -161,7 +167,7 @@ impl Controls {
         }
         self.content = content;
         self.mounts.clone_from(&mounts);
-        let binding = self.contents.as_ref().and_then(|c| c.input_binding());
+        let binding = self.script.as_ref().and_then(|s| s.contents.input_binding());
         Some(Event::BrowserLayout {
             viewport,
             content,
@@ -171,77 +177,8 @@ impl Controls {
         })
     }
 
-    /// Resolve toolbar shortcuts and tab-strip presses. The Page owns
-    /// event ordering, coalescing, default actions and the DOM target.
-    pub fn before_input(
-        &mut self,
-        page: &mut Page,
-        input: &mut InputEvent,
-    ) -> io::Result<ControlFlow<Option<Action>>> {
-        if let (Some(contents), InputEvent::Key(key)) = (&self.contents, &*input) {
-            if key.r#type == KeyEventType::kDown {
-                if let Some(target_node_id) = contents.menu_focus(page, key) {
-                    *input = InputEvent::Focus(FocusEvent { target_node_id, ..Default::default() });
-                    return Ok(ControlFlow::Continue(()));
-                }
-            }
-        }
-        let Some(id) = self.omnibox.field() else {
-            return Ok(ControlFlow::Continue(()));
-        };
-        if let InputEvent::Mouse(e) = &*input {
-            if matches!(e.r#type, MouseEventType::kDown | MouseEventType::kUp) {
-                // A press can blur the field. Remember its hit before dispatch.
-                let control = page.HitTestNode(e.position)?.and_then(|node| control_id(page, node));
-                self.address_hit = control.as_deref() == Some("address");
-                // The close button owns a primary click. A middle press
-                // anywhere inside the tab belongs to the enclosing Tab.
-                let tab = control.as_deref().and_then(|name| {
-                    let id = match e.button {
-                        MouseButton::kMiddle => name
-                            .strip_prefix("tab-")
-                            .or_else(|| name.strip_prefix("close-")),
-                        _ => name.strip_prefix("tab-"),
-                    }?;
-                    id.parse().ok()
-                });
-                // chrome/browser/ui/views/tabs/tab.cc:694-741,746-782.
-                // A Tab owns its press and release. Do not give these to the
-                // editor (in particular, Linux middle-click pastes PRIMARY).
-                if e.r#type == MouseEventType::kDown {
-                    self.pressed_tab = tab.map(|id| (e.button, id));
-                    if let Some(id) = tab {
-                        return Ok(ControlFlow::Break(
-                            (e.button == MouseButton::kPrimary).then_some(Action::TabPressed(id)),
-                        ));
-                    }
-                } else if let Some((button, id)) = self.pressed_tab.take() {
-                    let close =
-                        button == MouseButton::kMiddle && e.button == button && tab == Some(id);
-                    return Ok(ControlFlow::Break(close.then_some(Action::TabCloseRequested(id))));
-                }
-            }
-        }
-        self.was_focused = page.FocusedNodeId() == Some(id);
-        self.omnibox.before_input(page, id, input)?;
-        Ok(ControlFlow::Continue(()))
-    }
-
-    /// Observe the events the Page actually delivered, including a queued
-    /// drag move flushed by mouse-up before the address selection is read.
-    pub fn did_dispatch(
-        &mut self,
-        page: &mut Page,
-        input: &InputEvent,
-        default_prevented: bool,
-    ) -> io::Result<Option<Action>> {
-        let Some(id) = self.omnibox.field() else { return Ok(None) };
-        if default_prevented || !matches!(input,
-            InputEvent::Mouse(_) | InputEvent::Key(_) | InputEvent::TextInput(_) | InputEvent::Composition(_)
-        ) {
-            return Ok(None);
-        }
-        let edit = self.omnibox.after_input(page, id, input, self.address_hit, self.was_focused)?;
-        Ok(edit.map(|(doc, action)| Action::Omnibox(doc, action)))
+    pub fn update_address(&self, page: &mut Page, update: &omnibox::Update) -> io::Result<bool> {
+        let Some(script) = &self.script else { return Ok(false) };
+        script.omnibox.update(page, update)
     }
 }

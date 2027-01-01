@@ -1,7 +1,7 @@
 //! A registered Page survives detachment. The trusted root document alone
 //! assigns its slot, viewport and input origin.
 use super::{
-    chrome::web_contents::{Geometry, MountLayout},
+    browser_ui::web_contents::{Geometry, MountLayout},
     page::{Command, Event, Handle, Host, Patch},
     page_presentation::Document,
     routing::{InputSurfaceRouting, SurfaceRoute},

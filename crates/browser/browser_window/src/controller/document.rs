@@ -6,7 +6,7 @@ use super::{
     widget::{CompositorThreadCommand, CompositorThreadTaskOf, ImplCommand},
 };
 use crate::controller::begin_frame_source::BeginFrame;
-use crate::controller::chrome::controls;
+use crate::controller::browser_ui::controls;
 #[cfg(feature = "cdp")]
 use crate::controller::devtools_host::document::DocumentTools;
 use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport};
@@ -132,7 +132,7 @@ pub(crate) enum Command {
     ResizeTask,
     Active(bool),
     Patch(Vec<(Option<u64>, Patch)>),
-    BrowserHost(crate::controller::chrome::browser_host::Input),
+    BrowserHost(crate::controller::browser_ui::browser_host::Input),
     MountedHostReady(u128),
     #[cfg(any(feature = "devtools-panel", feature = "memory-panel"))]
     HostMessage(String),
@@ -278,7 +278,7 @@ impl WebViewClient for Client {
         }
     }
     fn DidEventHandlerChromeEffect(&mut self, effect: browser::page::EventHandlerChromeEffect) {
-        (self.events)(self.document, Event::EventHandlerChrome(effect));
+        (self.events)(self.document, Event::PageClientEffect(effect));
     }
 
     fn CurrentKeyboardModifiers(
@@ -655,24 +655,6 @@ impl WebLocalFrameClient for Client {
         self.reporter.emit(event);
     }
 }
-/// All widgets enter the Page's MainThreadEventQueue. In particular,
-/// mouse-up drains the preceding frame-aligned moves before dispatch.
-pub(super) fn frame_input(
-    page: &mut Page,
-    toolbar: Option<&mut controls::Controls>,
-    mut input: InputEvent,
-    queued_at: Instant,
-    samples: usize,
-) -> io::Result<Option<controls::Action>> {
-    if let Some(toolbar) = toolbar {
-        if let std::ops::ControlFlow::Break(action) = toolbar.before_input(page, &mut input)? {
-            return Ok(action);
-        }
-    }
-    page.Apply(PageHostInput::FrameInput(input, queued_at, samples))?;
-    Ok(None)
-}
-
 // All thread-affine dependencies are constructed and destroyed here on
 // the selected main thread. Page::new remains independent of placement.
 pub(super) fn run(
@@ -1107,9 +1089,7 @@ pub(super) fn run(
                 let discrete_input = matches!(&input, InputEvent::Key(_))
                     || matches!(&input, InputEvent::Mouse(e)
                         if matches!(e.r#type, MouseEventType::kDown | MouseEventType::kUp));
-                if let Some(action) = frame_input(page, toolbar.as_mut(), input, queued_at, samples)? {
-                    (window.events)(params.document, Event::Chrome(action));
-                }
+                page.Apply(PageHostInput::FrameInput(input, queued_at, samples))?;
                 // MainThreadSchedulerImpl::DidHandleInputEventOnMainThread
                 // (is_frame_expected) and OnTaskCompleted for the input task:
                 // the deferrable task queues wait for the response frame
@@ -1299,11 +1279,6 @@ pub(super) fn run(
             source.request_begin_frame();
         }
         for event in page.TakeDispatchedFrameInputs() {
-            if let Some(toolbar) = &mut toolbar {
-                if let Some(action) = toolbar.did_dispatch(page, &event.input, event.default_prevented)? {
-                    (window.events)(params.document, Event::Chrome(action));
-                }
-            }
             let _scope = browser_tracing::scope(browser_tracing::Context {
                 input_id: browser_tracing::instant_id(event.queued_at),
                 ..Default::default()
@@ -1452,7 +1427,7 @@ fn send_event_timing_requests(
     Ok(())
 }
 fn title(page: &Page) -> String {
-    // The window chrome shows at most 100 characters of the Page's title.
+    // The browser UI shows at most 100 characters of the Page's title.
     page.Title().chars().take(100).collect()
 }
 #[cfg(test)]

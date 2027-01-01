@@ -4,6 +4,7 @@
 use crate::dom_bindings::DOMJavaScriptBindings;
 use dom::DOM;
 use interaction::events::{EventRef, KeyboardEvent, MouseEvent};
+use interaction::queries::TextControlSelectionSnapshot;
 use std::cell::{Ref, RefCell};
 use std::collections::HashSet;
 use std::io;
@@ -20,6 +21,7 @@ pub type Installer = Box<dyn FnOnce(&Window) -> io::Result<()>>;
 
 pub struct Scripts {
     owner: Weak<RefCell<DOM>>,
+    frame: interaction::Interaction<'static>,
     targets: Targets,
     started: RefCell<HashSet<dom::Element>>,
     pending: RefCell<Vec<(String, Installer)>>,
@@ -30,14 +32,15 @@ impl Scripts {
         owner: &Rc<RefCell<DOM>>,
         bindings: Option<&Rc<RefCell<DOMJavaScriptBindings>>>,
         registry: Rc<interaction::events::EventHandlerRegistryTargets>,
-        interaction: &interaction::Interaction<'_>,
+        frame: interaction::Interaction<'static>,
     ) -> Rc<Self> {
         let targets = match bindings {
             Some(bindings) => Targets::Window(Rc::downgrade(bindings)),
-            None => Targets::Native(NativeEventListeners::Bind(owner, registry, interaction)),
+            None => Targets::Native(NativeEventListeners::Bind(owner, registry, &frame)),
         };
         Rc::new(Self {
             owner: Rc::downgrade(owner),
+            frame,
             targets,
             started: RefCell::default(),
             pending: RefCell::default(),
@@ -163,6 +166,38 @@ impl Element {
     pub fn value(&self) -> Option<String> {
         self.document
             .read(|doc| Some(doc.ControlValue(self.handle.Index(doc)?)))
+    }
+
+    // Focus and text selection must use the same frame as JS and the
+    // editor. Release the DOM borrow before a call can dispatch events.
+    fn with_frame<T>(
+        &self,
+        call: impl FnOnce(&interaction::Interaction<'_>, &Rc<RefCell<DOM>>, u64) -> T,
+    ) -> Option<T> {
+        let scripts = self.document.0.upgrade()?;
+        let owner = scripts.owner.upgrade()?;
+        self.document.read(|doc| self.handle.Index(doc))?;
+        Some(call(&scripts.frame, &owner, self.handle.Id()))
+    }
+
+    pub fn is_focused(&self) -> bool {
+        self.with_frame(|frame, _, id| frame.Query().DocumentActiveElementNode() == Some(id))
+            .unwrap_or(false)
+    }
+
+    pub fn focus(&self) {
+        self.with_frame(|frame, owner, id| frame.FocusElementFromScript(owner, id, true));
+    }
+
+    /// selectionStart, selectionEnd and selectionDirection in one read.
+    pub fn selection_range(&self) -> Option<TextControlSelectionSnapshot> {
+        self.with_frame(|frame, owner, id| frame.Query().TextControlSelectionSnapshot(owner, id))?
+    }
+
+    pub fn set_selection_range(&self, range: TextControlSelectionSnapshot) {
+        self.with_frame(|frame, owner, id| {
+            frame.SetTextControlSelectionRange(owner, id, range.start, range.end, range.backward)
+        });
     }
 
     pub fn add_event_listener(

@@ -112,6 +112,42 @@ fn js_and_rust_listeners_share_one_event_and_registration_order() {
 }
 
 #[test]
+fn native_script_shares_the_editor_but_cannot_focus_a_replacement_document() {
+    use interaction::queries::TextControlSelectionSnapshot;
+    test_thread::run(|| {
+        let mut page = make_page(&BrowserContext::default());
+        open(&mut page, "a🙂b");
+        let saved = Rc::new(Cell::new(None));
+        let result = saved.clone();
+        page.Apply(PageHostInput::RegisterNativeScript("controls", move |window| {
+            result.set(window.document().get_element_by_id("field"));
+            Ok(())
+        }))
+        .unwrap();
+        let field = saved.take().unwrap();
+        let range = TextControlSelectionSnapshot { start: 1, end: 3, backward: true };
+        field.focus();
+        field.set_selection_range(range);
+        assert!(field.is_focused());
+        assert_eq!(field.selection_range(), Some(range));
+        assert!(page.Evaluate(
+            "const input = document.getElementById('field');
+             if (document.activeElement !== input || input.selectionStart !== 1 ||
+                 input.selectionEnd !== 3 || input.selectionDirection !== 'backward')
+                 throw Error('native and JS selection differ');",
+            "selection"
+        ).unwrap().Succeeded());
+
+        open(&mut page, "replacement");
+        field.focus();
+        field.set_selection_range(range);
+        assert!(!field.is_focused());
+        assert_eq!(field.selection_range(), None);
+        assert_ne!(page.FocusedNodeId(), page.Query().ElementById("field", None).map(dom::Element::Id));
+    });
+}
+
+#[test]
 fn registration_waits_for_the_parser_and_starts_only_once() {
     test_thread::run(|| {
         let context = BrowserContext {

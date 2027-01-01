@@ -23,7 +23,7 @@ impl Page {
             .ok_or_else(|| io::Error::other("detached frame"))?;
         let interaction = main.EventFrame()
             .ok_or_else(|| io::Error::other("detached Document"))?;
-        let scripts = webapi::native::Scripts::new(&document, bindings.as_ref(), registry, &interaction);
+        let scripts = webapi::native::Scripts::new(&document, bindings.as_ref(), registry, interaction);
         main.native_scripts.replace(Some(scripts.clone()));
         Ok(scripts)
     }
