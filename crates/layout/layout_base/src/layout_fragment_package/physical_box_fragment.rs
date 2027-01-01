@@ -1595,6 +1595,20 @@ impl PhysicalBoxFragment {
         unsafe { (&*self.rare_data_.get()).Get().as_ref() }
     }
 
+    // PrePaintTreeWalk::WalkFragmentainer (core/paint/pre_paint_tree_walk.cc:
+    // 1114-1159) carries the actual column/page and its offset. It has no
+    // LayoutObject FragmentData. Rechrom's cursor needs a slot for that
+    // occurrence, distinct even when nested columns share the same owner
+    // and display item scope 0 (box_fragment_painter.cc:394-403,1198-1215).
+    pub(crate) fn FragmentainerPaintSidecar(
+        &self,
+        allocator: &memory_allocator::MemoryAllocator,
+    ) -> Option<&crate::fragment_data::FragmentPaintSidecarRef> {
+        debug_assert!(self.IsFragmentainerBox());
+        let slot = self.rare_data()?.FragmentainerPaint()?;
+        Some(slot.get_or_init(|| crate::fragment_data::FragmentPaintSidecar::NewIn(allocator)))
+    }
+
     fn rare_data_mut(&self) -> Option<&mut PhysicalFragmentRareData> {
         unsafe { (&mut *self.rare_data_.get()).Get().as_mut() }
     }

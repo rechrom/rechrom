@@ -5,6 +5,7 @@ use foundation::{
 use layout_geometry::geometry::box_strut::PhysicalBoxStrut;
 
 use crate::box_fragment_builder::BoxFragmentBuilder;
+use crate::fragment_data::FragmentPaintSidecarRef;
 use crate::internal::frame_set_layout_data::FrameSetLayoutData;
 use crate::internal::gap::gap_geometry::GapGeometry;
 use crate::internal::mathml_paint_info::MathMLPaintInfo;
@@ -52,6 +53,9 @@ rare_fields! {
     PageName(AtomicString),
     Margins(PhysicalBoxStrut),
     OffsetFromRootFragmentationContext(PhysicalOffset),
+    // A terminal column or page has no FragmentData or outgoing sequence.
+    // Reserve only the slot here, before a cursor can borrow any geometry.
+    FragmentainerPaint(std::cell::OnceCell<FragmentPaintSidecarRef>),
     // Keep traced members at the end so tracing skips all plain values.
     TableGeometry(TableFragmentData),
     GapGeometry(Member<GapGeometry>),
@@ -93,7 +97,9 @@ impl PhysicalFragmentRareData {
         inflow_bounds: Option<PhysicalRect>,
         builder: &mut BoxFragmentBuilder,
     ) -> Option<Self> {
-        let capacity = scrollable_overflow.is_some() as usize
+        let terminal = builder.IsFragmentainerBoxType() && builder.break_token_.is_null();
+        let capacity = terminal as usize
+            + scrollable_overflow.is_some() as usize
             + borders.is_some() as usize
             + scrollbar.is_some() as usize
             + padding.is_some() as usize
@@ -131,6 +137,9 @@ impl PhysicalFragmentRareData {
         if !builder.page_name_.IsNull() {
             result.push(RareField::PageName(builder.page_name_.clone()));
         }
+        if terminal {
+            result.push(RareField::FragmentainerPaint(Default::default()));
+        }
         if let Some(table) = builder.table_geometry_.take() {
             result.push(RareField::TableGeometry(table));
         }
@@ -159,10 +168,17 @@ impl PhysicalFragmentRareData {
     // unset. Copy the sorted prefix once, preserving owned box/vector semantics.
     pub(super) fn copy_from(other: &Self) -> Self {
         let mask = other.mask & (FieldId::MathMLPaintInfo.bit() - 1);
-        Self {
+        let mut copy = Self {
             fields: other.fields[..mask.count_ones() as usize].to_vec(),
             mask,
+        };
+        // PhysicalBoxFragment::Clone creates a distinct occurrence, even
+        // when its children and layout geometry are shared. Never copy the
+        // original's paint binding into the clone.
+        if copy.has(FieldId::FragmentainerPaint) {
+            copy.set(RareField::FragmentainerPaint(Default::default()));
         }
+        copy
     }
 
     pub fn Trace(&self, visitor: &mut Visitor) {

@@ -301,6 +301,51 @@ fn inline_content_fragments_in_columns() {
 }
 
 #[test]
+fn terminal_column_keeps_its_own_slot_across_result_replacement() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let mut page = fixture("", ITEMS);
+        let before = page.CurrentFrame().unwrap().fragments;
+        let last_column = |node: PaintFragmentCursor<'_>| {
+            node.FragmentainerInstanceId().is_some() && node.ViewOffsetInContainer().x > 0.
+        };
+        let old = {
+            let _lease = page.LeaseLayoutDocument();
+            let root = PaintFragmentCursor::FromHandle(&before);
+            let (column, _) = find_fragment(root, Offset::default(), &last_column).unwrap();
+            assert_eq!(column.ViewSize().width, 100.);
+            column.PrePaintSlot().unwrap()
+        };
+
+        assert!(page
+            .Evaluate(
+                "document.getElementById('columns').style.width='260px'",
+                "test:terminal-column",
+            )
+            .unwrap()
+            .Succeeded());
+        page.RunTask().unwrap();
+
+        // Only the column occurrence changed. PrePaint must keep the
+        // publication owner and the old lease must still own the old slot.
+        let after = page.CurrentFrame().unwrap().fragments;
+        assert!(!before.PtrEq(&after));
+        assert!(std::sync::Arc::ptr_eq(
+            &before.PaintStateLease().unwrap(),
+            &after.PaintStateLease().unwrap(),
+        ));
+        let _lease = page.LeaseLayoutDocument();
+        let root = PaintFragmentCursor::FromHandle(&after);
+        let (column, _) = find_fragment(root, Offset::default(), &last_column).unwrap();
+        assert_eq!(column.ViewSize().width, 120.);
+        assert!(!std::ptr::eq(old, column.PrePaintSlot().unwrap()));
+        let root = PaintFragmentCursor::FromHandle(&before);
+        let (previous, _) = find_fragment(root, Offset::default(), &last_column).unwrap();
+        assert!(std::ptr::eq(old, previous.PrePaintSlot().unwrap()));
+    });
+}
+
+#[test]
 fn column_layout_survives_style_content_and_width_mutations() {
     test_thread::run(|| {
         let _heap = foundation::LayoutHeapScope::new();
