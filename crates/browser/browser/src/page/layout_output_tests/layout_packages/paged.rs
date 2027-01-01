@@ -1022,7 +1022,9 @@ fn print_viewport_uses_the_area_returned_by_the_selected_child() {
         let mut page = printed_page(&context, Some(root));
         page.ParseDocumentSource(
             r#"<!doctype html><style>body{margin:0}@page{margin:5px 10px}</style>
-            <div id=flow style="width:100vw;height:50vh"></div>"#,
+            <div id=flow style="width:100vw;height:50vh"></div>
+            <div id=cover style="position:fixed;inset:0"></div>
+            <div id=badge style="position:absolute;right:4px;bottom:3px;width:8px;height:5px"></div>"#,
         )
         .unwrap();
         page.SetPrintPageArea(Some(Size {
@@ -1033,6 +1035,10 @@ fn print_viewport_uses_the_area_returned_by_the_selected_child() {
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
         assert_eq!(stitched_pages(&page), [[0, 0, 93, 50]]);
         assert_eq!(printed_rects(&page, "flow"), [vec![[10, 5, 93, 25]]]);
+        // The injected area shrinks the 100px content width to 93px.
+        // Both viewport-relative units and positioned boxes must use it.
+        assert_eq!(printed_rects(&page, "cover"), [vec![[10, 5, 93, 50]]]);
+        assert_eq!(printed_rects(&page, "badge"), [vec![[91, 47, 8, 5]]]);
         let count = calls.load(Relaxed);
         assert!(count >= 2);
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
@@ -1264,6 +1270,7 @@ fn page_decorations_belong_to_the_border_box_outside_stitched_space() {
                 assert_eq!(border.PaintData().Borders().left, 2.);
                 assert_eq!(border.PaintData().Padding().left, 6.);
                 assert_eq!(border.PaintData().Padding().top, 2.);
+                assert_eq!(container.Cursor().Offset(), Default::default());
                 assert_eq!(area.Offset(), Default::default());
             }
         }

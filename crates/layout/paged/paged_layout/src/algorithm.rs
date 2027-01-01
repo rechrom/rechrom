@@ -8,6 +8,7 @@
 // page_border_box}_layout_algorithm.cc and pagination_state.cc.
 use crate::counters::PageCounters;
 use crate::geometry::{PageBoxSpace, PageGeometry};
+use crate::PagedLayoutEngine;
 use foundation::{AtomicString, LayoutUnit, To, UnsupportedLayout};
 use layout_base::{
     block_break_token::BlockBreakToken,
@@ -17,10 +18,14 @@ use layout_base::{
         constraint_space::{AutoSizeBehavior, FragmentationType},
         constraint_space_builder::ConstraintSpaceBuilder,
         layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams},
-        layout_algorithm_set::{BlockAlgorithm, BlockLayoutParams},
+        layout_algorithm_set::{
+            BlockLayoutParams, BlockMeasureParams, EmptyPageParams, ILayoutAlgorithmEngine,
+            IPagedLayoutEngine,
+        },
         layout_object::ApplyStyleChanges,
         layout_view::LayoutView,
         length_utils::CalculateInitialFragmentGeometry,
+        min_max_sizes::MinMaxSizesResult,
         pagination_utils::{GetPageArea, GetPageBorderBox},
     },
     layout_engine::document_lease::{StyleForPage, StyleForPageMargins},
@@ -28,91 +33,137 @@ use layout_base::{
     physical_box_fragment::PhysicalBoxFragment,
     physical_fragment::BoxType,
 };
-use layout_geometry::geometry::logical_size::{LogicalSize, ToPhysicalSize};
+use layout_geometry::geometry::logical_size::{LogicalSize, ToLogicalSize, ToPhysicalSize};
 use layout_geometry::geometry::{
-    fragment_geometry::FragmentGeometry, logical_offset::LogicalOffset,
-    writing_mode_converter::WritingModeConverter,
+    fragment_geometry::FragmentGeometry, writing_mode_converter::WritingModeConverter,
 };
 use std::ptr::null;
 
 type PageAlgorithm = LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>;
 
-// paginated_root_layout_algorithm.cc:29-110,156-162. The host supplies
-// the default sheet size and zero default margins.
-// Page origins coincide. Only document content advances in stitched space.
-pub(super) fn Layout(params: BlockLayoutParams<'_>, area: &BlockAlgorithm) -> *const LayoutResult {
-    debug_assert!(params.break_token.is_null());
-    let mut root = PageAlgorithm::from_params(params);
-    let builder = &mut root.container_builder_;
-    builder.SetIsBlockFragmentationContextRoot();
-    let size = params.space.AvailableSize();
-    if size.inline_size <= LayoutUnit::default() || size.block_size <= LayoutUnit::default() {
-        std::panic::panic_any(UnsupportedLayout::new("empty printable area"));
+impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
+    for PagedLayoutEngine
+{
+    fn PerformanceOwner(&self) -> &'static str {
+        env!("CARGO_PKG_NAME")
     }
-    let view = builder.Node().GetLayoutBox().cast::<LayoutView>();
-    let mut counters = PageCounters::FirstPass(unsafe { &*view });
-    let mut token = null();
-    let mut name = AtomicString::default();
-    let mut index = 0;
-    loop {
-        let (page, next) = LayoutPage(
-            builder,
-            index,
-            &name,
-            PageContent::Flow(token, &mut |input| area.Layout(input)),
-            &mut counters,
-        );
-        name = unsafe { &*page }.PropagatedPageName();
-        index += 1;
-        builder.AddChild(
-            unsafe { &*page },
-            LogicalOffset::default(),
-            None,
-            false,
-            None,
-            null(),
-        );
-        if next.is_null() {
-            break;
+
+    fn RootTraceName(&self) -> Option<&'static str> {
+        Some("paged_layout.RootLayout")
+    }
+
+    fn Measure(&self, input: BlockMeasureParams<'a>) -> MinMaxSizesResult {
+        let _trace = browser_tracing::span("layout", "paged_layout.Measure");
+        self.area.Measure(input)
+    }
+
+    // paginated_root_layout_algorithm.cc:29-162. Page origins coincide.
+    // Only document content advances in stitched space.
+    fn Layout(&self, params: BlockLayoutParams<'a>) -> *const LayoutResult {
+        let _trace = browser_tracing::span("layout", "paged_layout.Layout");
+        debug_assert!(params.break_token.is_null());
+        let mut root = PageAlgorithm::from_params(params);
+        let builder = &mut root.container_builder_;
+        builder.SetIsBlockFragmentationContextRoot();
+        let sheet = params.space.AvailableSize();
+        if sheet.inline_size <= LayoutUnit::default() || sheet.block_size <= LayoutUnit::default() {
+            std::panic::panic_any(UnsupportedLayout::new("empty printable area"));
         }
-        assert!(
-            token.is_null()
-                || unsafe { (*next).ConsumedBlockSize() > (*token).ConsumedBlockSize() },
-            "page content did not advance"
-        );
-        token = next;
-    }
-    // paginated_root_layout_algorithm.cc:107-158. Positioning can
-    // append pages with their own margin rules and provisional counters.
-    builder.SetFragmentsTotalBlockSize(size.block_size);
-    builder.HandleOofsAndSpecialDescendants();
-    let total = builder.Children().len();
-    if counters.NeedsTotalPageCount() || total > index {
-        let mut counters = PageCounters::CountPass(total);
-        for index in 0..total {
-            let link = &builder.Children()[index];
-            let offset = link.offset;
-            let page = unsafe { &*To::<PhysicalBoxFragment>(link.get()) };
-            let name = page.PropagatedPageName();
-            let (replacement, _) = LayoutPage(
+        let view = builder.Node().GetLayoutBox().cast::<LayoutView>();
+        let mut counters = PageCounters::FirstPass(unsafe { &*view });
+        let mut token = null();
+        let mut name = AtomicString::default();
+        let mut index = 0;
+        let mut converter =
+            WritingModeConverter::new(params.space.GetWritingDirection(), Default::default());
+        loop {
+            let (page, next) = LayoutPage(
                 builder,
                 index,
                 &name,
-                PageContent::Existing(GetPageBorderBox(page)),
+                PageContent::Flow(token, &mut |input| self.area.Layout(input)),
                 &mut counters,
             );
-            let replacement = unsafe { &*replacement };
-            debug_assert_eq!(replacement.PropagatedPageName(), name);
-            // Keep the propagation from the original content and preserve
-            // the positioned descendants already attached to its page area.
-            builder.ReplaceChild(index, replacement, offset);
+            let page = unsafe { &*page };
+            if index == 0 {
+                // pagination_utils.cc:208-243, paginated_root_layout_algorithm.cc:97-110.
+                // Use the accepted area for positioning. The constraint space
+                // still supplies the default sheet for subsequent pages.
+                let initial = unsafe { &*view }.InitialContainingBlockSizeForPrinting();
+                converter.SetOuterSize(initial);
+                let size = ToLogicalSize(initial, params.space.GetWritingMode());
+                builder.size_.inline_size = size.inline_size;
+                builder.SetFragmentsTotalBlockSize(size.block_size);
+            }
+            name = page.PropagatedPageName();
+            index += 1;
+            // paginated_root_layout_algorithm.cc:82-90. The physical origin
+            // of every in-flow sheet is zero, including in RTL and vertical-rl.
+            builder.AddChild(
+                page,
+                converter.ToLogicalOffset(Default::default(), page.Size()),
+                None,
+                false,
+                None,
+                null(),
+            );
+            if next.is_null() {
+                break;
+            }
+            assert!(
+                token.is_null()
+                    || unsafe { (*next).ConsumedBlockSize() > (*token).ConsumedBlockSize() },
+                "page content did not advance"
+            );
+            token = next;
         }
-        debug_assert!(!counters.NeedsTotalPageCount());
+        builder.HandleOofsAndSpecialDescendants();
+        let total = builder.Children().len();
+        if counters.NeedsTotalPageCount() || total > index {
+            let mut counters = PageCounters::CountPass(total);
+            for index in 0..total {
+                let link = &builder.Children()[index];
+                let offset = link.offset;
+                let page = unsafe { &*To::<PhysicalBoxFragment>(link.get()) };
+                let name = page.PropagatedPageName();
+                let (replacement, _) = LayoutPage(
+                    builder,
+                    index,
+                    &name,
+                    PageContent::Existing(GetPageBorderBox(page)),
+                    &mut counters,
+                );
+                let replacement = unsafe { &*replacement };
+                debug_assert_eq!(replacement.PropagatedPageName(), name);
+                // Keep the propagation from the original content and preserve
+                // the positioned descendants already attached to its page area.
+                builder.ReplaceChild(index, replacement, offset);
+            }
+            debug_assert!(!counters.NeedsTotalPageCount());
+        }
+        builder.ToBoxFragment()
     }
-    builder.ToBoxFragment()
 }
 
-pub(super) enum PageContent<'a> {
+impl IPagedLayoutEngine for PagedLayoutEngine {
+    fn EmptyPage(&self, params: EmptyPageParams<'_>) -> *const PhysicalBoxFragment {
+        let _trace = browser_tracing::span("layout", "paged_layout.EmptyPage");
+        // paginated_root_layout_algorithm.cc:165-190. Positioning has
+        // no preceding counter context. The parent revisits added pages.
+        let mut counters = PageCounters::default();
+        let (page, _) = LayoutPage(
+            params.container,
+            params.index as usize,
+            &params.previous.PropagatedPageName(),
+            PageContent::Flow(params.previous.GetBreakToken(), params.layout_area),
+            &mut counters,
+        );
+        *params.needs_total = counters.NeedsTotalPageCount();
+        page
+    }
+}
+
+enum PageContent<'a> {
     Flow(
         *const BlockBreakToken,
         &'a mut dyn FnMut(BlockLayoutParams<'_>) -> *const LayoutResult,
@@ -123,7 +174,7 @@ pub(super) enum PageContent<'a> {
 // Blink paginated_root_layout_algorithm.cc:55-80,165-190. Reuse the
 // incoming token and the anonymous sizing box if the name changes.
 // Only the accepted attempt gets a border box.
-pub(super) fn LayoutPage(
+fn LayoutPage(
     root: &BoxFragmentBuilder,
     index: usize,
     assumed_name: &AtomicString,
