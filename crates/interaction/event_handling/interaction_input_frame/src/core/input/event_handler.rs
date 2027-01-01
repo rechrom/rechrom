@@ -1104,7 +1104,7 @@ pub trait LocalFrameEventDispatch<'scope>: LocalFrameDOMDispatch {
     fn View(&self) -> Option<Rc<dyn crate::core::frame::local_frame_view::LocalFrameView + '_>>;
     /// LocalFrame::GetPage() (local_frame.h): the frame's Page, its Settings,
     /// ChromeClient, FocusController and VisualViewport facts.
-    fn GetPage(&self) -> Rc<dyn crate::core::frame::local_frame_view::LocalFramePage + '_>;
+    fn GetPage(&self) -> &dyn crate::core::frame::local_frame_view::LocalFramePage;
     /// The frame's LocalDOMWindow view geometry MouseEvent reads while it
     /// initializes its coordinates (mouse_event.cc
     /// SetCoordinatesFromWebPointerProperties: the window's frame view zoom,

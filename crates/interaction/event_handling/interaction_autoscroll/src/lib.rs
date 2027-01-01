@@ -54,7 +54,9 @@ pub enum AutoscrollType {
 // Kept: Blink LayoutBox AutoscrollController holds (autoscroll_controller.h), impl in interaction_event_handling (AutoscrollBox).
 pub trait AutoscrollLayout {
     fn Identity(&self) -> usize;
-    fn FrameIdentity(&self) -> Option<usize>;
+    /// The frame tree uses 64-bit IDs even on 32-bit targets. Layout
+    /// object identity above remains pointer-sized.
+    fn FrameIdentity(&self) -> Option<u64>;
     fn HasPage(&self) -> bool;
     fn IsBox(&self) -> bool;
     fn HasNode(&self) -> bool;
@@ -153,7 +155,7 @@ fn MiddleCursor(velocity: (f32, f32), vertical: bool, horizontal: bool) -> Panni
 // LayoutObject::WillBeDestroyed and PageAnimator (autoscroll_controller.h).
 pub trait IAutoscrollEngine {
     fn Mode(&self) -> AutoscrollType;
-    fn AutoscrollFrameIdentity(&self) -> Option<usize>;
+    fn AutoscrollFrameIdentity(&self) -> Option<u64>;
     fn AutoscrollInProgressFor(&self, layout: &dyn AutoscrollLayout) -> bool;
     fn StopAutoscroll(&self, services: &dyn AutoscrollStopServices);
     fn StopAutoscrollIfNeeded(&self, layout_object: usize, services: &dyn AutoscrollStopServices);
@@ -253,8 +255,12 @@ impl IAutoscrollEngine for AutoscrollEngine {
     /// autoscroll_layout_object_->GetFrame() (autoscroll_controller.cc
     /// Animate): the frame whose selection or drag autoscroll this Page's
     /// controller animates, by its layout's frame identity.
-    fn AutoscrollFrameIdentity(&self) -> Option<usize> {
-        self.layout.borrow().as_ref()?.FrameIdentity()
+    fn AutoscrollFrameIdentity(&self) -> Option<u64> {
+        // FrameIdentity queries the embedding. It may detach the active box
+        // or start another scroll during the query.
+        let active = self.layout.borrow().clone()?;
+        let frame = active.FrameIdentity()?;
+        Rc::ptr_eq(self.layout.borrow().as_ref()?, &active).then_some(frame)
     }
     // AutoscrollController::AutoscrollInProgressFor compares the active
     // scrollable LayoutObject. The pressed node can be a descendant.

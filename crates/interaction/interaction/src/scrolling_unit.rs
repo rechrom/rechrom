@@ -467,8 +467,7 @@ impl LocalFrameScrollFrame for FrameScrollFrame {
         // owner for every frame of the Page.
         let units = self.units.upgrade()?;
         let page = units.Input()?.Page();
-        let owner = page.autoscroll_services.borrow().clone()?;
-        Some(owner as Rc<dyn ScrollAutoscrollController>)
+        Some(page.AutoscrollServices()?.clone())
     }
 
     fn KeyboardEventManager(&self) -> Option<Rc<dyn ScrollKeyboardEventManager>> {

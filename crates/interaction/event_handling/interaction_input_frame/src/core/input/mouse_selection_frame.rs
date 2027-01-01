@@ -120,7 +120,7 @@ struct FrameAutoscroll<'a, 'scope> {
     turn: &'a dyn EventHandlerTurn<'scope>,
     frame: &'a Rc<()>,
     dispatcher: &'a dyn LocalFrameEventDispatch<'scope>,
-    page: Rc<dyn LocalFramePage + 'a>,
+    page: &'a dyn LocalFramePage,
     mouse: Rc<MouseEventManagerState>,
 }
 
@@ -136,7 +136,7 @@ impl<'a, 'scope> FrameAutoscroll<'a, 'scope> {
             mouse: turn.Frame(frame).Handler().MouseEventManager().State().clone(),
         }
     }
-    fn AutoscrollHost(&self) -> Option<Rc<dyn AutoscrollStopServices + '_>> {
+    fn AutoscrollHost(&self) -> Option<&dyn AutoscrollStopServices> {
         self.page.GetAutoscrollHost()
     }
 }

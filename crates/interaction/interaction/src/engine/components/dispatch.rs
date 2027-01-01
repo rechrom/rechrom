@@ -61,10 +61,7 @@ impl AutoscrollBinding<'_> {
             self.controllers,
             Some(self.output.Emitter()),
         );
-        // Root lookup may have reentered and installed the shared owner.
-        self.controllers.autoscroll_services.borrow_mut().get_or_insert_with(|| {
-            crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll::new(engine, stop)
-        });
+        self.controllers.InstallAutoscroll(engine, stop);
     }
 }
 

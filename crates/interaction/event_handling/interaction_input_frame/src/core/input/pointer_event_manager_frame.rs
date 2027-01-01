@@ -77,20 +77,20 @@ pub use super::mouse_event_manager::MouseFrameDispatch;
 pub struct FramePointerFrame<'d, 'scope> {
     turn: &'d dyn EventHandlerTurn<'scope>,
     /// The LocalFrame's identity (frame_).
-    frame: Rc<()>,
+    frame: &'d Rc<()>,
     dispatcher: &'d dyn LocalFrameEventDispatch<'scope>,
     /// frame_->GetDocument().
     document: Rc<DomEventTargets>,
     /// frame_->View(); the member is constructed only while it is present.
     view: Rc<dyn LocalFrameView + 'd>,
     /// frame_->GetPage().
-    page: Rc<dyn LocalFramePage + 'd>,
+    page: &'d dyn LocalFramePage,
     /// The frame EventHandler's MouseEventManager state
     /// (pointer_event_manager.h mouse_event_manager_).
-    mouse: Rc<MouseEventManagerState>,
+    mouse: &'d MouseEventManager,
     /// The PointerEventManager member's retained state, for the
     /// touch-cancel list the frame environment appends to.
-    pointer: Rc<pointer::PointerEventManagerState>,
+    pointer: &'d pointer::PointerEventManagerState,
 }
 
 impl<'d, 'scope> FramePointerFrame<'d, 'scope> {
@@ -99,10 +99,10 @@ impl<'d, 'scope> FramePointerFrame<'d, 'scope> {
     /// end, as the resident geometry it reads is missing).
     pub fn new(
         turn: &'d dyn EventHandlerTurn<'scope>,
-        frame: Rc<()>,
+        frame: &'d Rc<()>,
         dispatcher: &'d dyn LocalFrameEventDispatch<'scope>,
-        mouse: Rc<MouseEventManagerState>,
-        pointer: Rc<pointer::PointerEventManagerState>,
+        mouse: &'d MouseEventManager,
+        pointer: &'d pointer::PointerEventManagerState,
     ) -> Option<Self> {
         let Some(view) = dispatcher.View() else {
             dispatcher.MissingSourceLeaf("LocalFrame::View pointer input");
@@ -125,7 +125,7 @@ impl<'d, 'scope> FramePointerFrame<'d, 'scope> {
     }
     /// The frame EventHandler's MouseEventManager state.
     pub fn MouseState(&self) -> &Rc<MouseEventManagerState> {
-        &self.mouse
+        self.mouse.State()
     }
     /// LocalFrameView::ConvertFromRootFrame of a root-frame point; the
     /// root-frame point when the view's coordinate owner is unavailable.
@@ -315,7 +315,7 @@ impl FramePointerFrame<'_, '_> {
     // .AppendTouchIdForCanceledPointerDown: only this frame's member is
     // reachable from its turn.
     pub fn AppendTouchIdForCanceledPointerDown(&self, frame: &Rc<()>, id: u32) {
-        if Rc::ptr_eq(frame, &self.frame) {
+        if Rc::ptr_eq(frame, self.frame) {
             self.pointer.AppendTouchIdForCanceledPointerDown(id)
         } else {
             self.dispatcher
@@ -350,7 +350,7 @@ impl FramePointerFrame<'_, '_> {
     }
     pub fn ShouldDiscardEventTargetingFrame(&self, _: &WebPointerEvent, frame: &Rc<()>) -> bool {
         // This Page's root frame has no embedding frame rectangle to move.
-        !Rc::ptr_eq(frame, &self.frame)
+        !Rc::ptr_eq(frame, self.frame)
     }
     pub fn DomNodeId(&self, node: &EventTargetRef) -> i32 {
         interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(node)
@@ -359,7 +359,7 @@ impl FramePointerFrame<'_, '_> {
     }
     // LocalFrame::NotifyUserActivation(frame, kInteraction).
     pub fn NotifyUserActivation(&self, frame: &Rc<()>) {
-        if Rc::ptr_eq(frame, &self.frame) {
+        if Rc::ptr_eq(frame, self.frame) {
             self.dispatcher.NotifyUserActivation();
         } else {
             self.dispatcher
@@ -435,14 +435,14 @@ impl FramePointerFrame<'_, '_> {
         let (node, point) = self.FindBestTouchAdjustmentCandidate(kind, location, result)?;
         Some(PointerAdjustment {
             point: PointF::new(point.x() as f32, point.y() as f32),
-            node: self.turn.Frame(&self.frame).EventTarget(&node),
+            node: self.turn.Frame(self.frame).EventTarget(&node),
         })
     }
     // frame_->GetEventHandler().CacheTouchAdjustmentResult
     // (pointer_event_manager.cc:1015-1036).
     pub fn CacheTouchAdjustmentResult(&self, id: u32, point: PointF) {
         self.turn
-            .Frame(&self.frame)
+            .Frame(self.frame)
             .Handler()
             .CacheTouchAdjustmentResult(id, gfx::PointF::new(point.x(), point.y()));
     }
@@ -458,13 +458,13 @@ impl FramePointerFrame<'_, '_> {
     pub fn SetElementUnderMouse(&self, target: Option<EventTargetRef>, event: &WebMouseEvent) {
         MouseFrameDispatch::SetElementUnderMouse(
             &*self.dispatcher.MouseDispatch(),
-            &self.mouse,
+            self.mouse.State(),
             target.as_ref(),
             event,
         );
     }
     pub fn GetElementUnderMouse(&self) -> Option<EventTargetRef> {
-        MouseEventManager::WithState(self.mouse.clone()).GetElementUnderMouse()
+        self.mouse.GetElementUnderMouse()
     }
     pub fn DispatchMouseEvent(
         &self,
@@ -474,7 +474,7 @@ impl FramePointerFrame<'_, '_> {
         last: &PointF,
     ) -> (Option<EventRef>, WebInputEventResult) {
         let dispatch = self.dispatcher.MouseDispatch();
-        MouseEventManager::WithState(self.mouse.clone()).DispatchMouseEventWithDispatch(
+        self.mouse.DispatchMouseEventWithDispatch(
             &*dispatch,
             target.as_ref(),
             name,
@@ -498,7 +498,7 @@ impl FramePointerFrame<'_, '_> {
         let dispatch = self.dispatcher.MouseDispatch();
         let down = down.as_ref();
         let up = up.as_ref();
-        MouseEventManager::WithState(self.mouse.clone()).DispatchMouseClickIfNeededWithDispatch(
+        self.mouse.DispatchMouseClickIfNeededWithDispatch(
             &*dispatch,
             target.as_ref(),
             captured.as_ref(),
@@ -590,7 +590,7 @@ impl<'scope> FramePointerFrame<'_, 'scope> {
         if let Some(target) = self.document.LiveTarget(*node) {
             return read(self.dispatcher, &target);
         }
-        let Some(frame) = self.turn.Frame(&self.frame).NodeFrame(self.turn, node) else {
+        let Some(frame) = self.turn.Frame(self.frame).NodeFrame(self.turn, node) else {
             return false;
         };
         let owner = self.turn.Dispatcher(&frame.Identity());

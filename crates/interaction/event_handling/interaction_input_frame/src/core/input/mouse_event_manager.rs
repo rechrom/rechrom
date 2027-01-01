@@ -394,6 +394,10 @@ impl MouseEventManager {
         Self { state }
     }
 
+    pub(super) fn State(&self) -> &Rc<MouseEventManagerState> {
+        &self.state
+    }
+
     /// Same source Clear over only the drag transaction services it consumes.
     pub fn ClearWithDragPorts(
         &self,

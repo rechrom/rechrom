@@ -327,14 +327,14 @@ impl DragController {
         // event_handler.cc:2495-2502): a drag source the insertion removed
         // fires dragend at the root editable element.
         if let Some(root) = &root {
-            let source = self.GetDragState().drag_src.borrow().clone();
+            let source = self.DragSource();
             if source.is_some_and(|source| {
                 !editing
                     .KeyboardTargets()
                     .ReadNode(&source, |d, i| d.IsConnectedToDocument(i))
                     .unwrap_or(false)
             }) {
-                self.GetDragState().drag_src.replace(Some(root.clone()));
+                self.SetDragSource(Some(root));
             }
         }
         Ok(true)
@@ -355,7 +355,7 @@ impl DragController {
             let focused = editing.KeyboardState().borrow().focused_element.map(dom::Element::Id);
             frame.QuerySelectionHasFocus(selection, focused, &settings.ui_locale).unwrap_or(false)
         });
-        let source = self.GetDragState().drag_src.borrow().clone();
+        let source = self.DragSource();
         let same_document = source.as_ref().is_some_and(|source| {
             editing.KeyboardTargets().DocumentArenaId(source)
                 == Some(editing.Document().borrow().GetDocument().ArenaId())

@@ -24,8 +24,8 @@ impl PageMouseAutoscroll {
     ) -> Rc<Self> {
         Rc::new(Self { engine, stop })
     }
-    pub fn Engine(&self) -> Rc<dyn IAutoscrollEngine> {
-        self.engine.clone()
+    pub fn Engine(&self) -> &dyn IAutoscrollEngine {
+        self.engine.as_ref()
     }
     pub fn StopAutoscrollWithNodeRelease(&self, release: &dyn Fn(u64)) {
         struct Stop<'a> {
@@ -59,18 +59,16 @@ impl PageMouseAutoscroll {
     pub fn NeedsAnimation(&self) -> bool {
         self.engine.NeedsAnimation()
     }
-    /// Page::Animate's AutoscrollController::Animate runs once per Page, in
-    /// the frame of the autoscrolling LayoutObject (autoscroll_controller.cc
-    /// Animate): whether that frame is the one named `frame_identity`.
-    pub fn NeedsAnimationInFrame(&self, frame_identity: usize) -> bool {
-        self.NeedsAnimation() && self.engine.AutoscrollFrameIdentity() == Some(frame_identity)
+    /// Page::Animate asks the controller once for the frame of its active
+    /// LayoutObject. Middle-click scrolling runs on the compositor.
+    pub fn AnimationFrame(&self) -> Option<u64> {
+        if !self.NeedsAnimation() {
+            return None;
+        }
+        self.engine.AutoscrollFrameIdentity()
     }
     pub fn StopServices(&self) -> &dyn AutoscrollStopServices {
         self.stop.as_ref()
-    }
-    /// The embedding's AutoscrollController host (its ChromeClient effects).
-    pub fn StopHost(&self) -> Rc<dyn AutoscrollStopServices> {
-        self.stop.clone()
     }
     pub fn SelectionAutoscrollInProgress(&self) -> bool {
         self.engine.SelectionAutoscrollInProgress()

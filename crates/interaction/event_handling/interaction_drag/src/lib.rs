@@ -68,7 +68,7 @@ pub trait IDragTargetEngine {
         drag.SetExecutionContext(dispatcher.ExecutionContextIdentity());
         let dispatch = |input: &DragTargetInput<'_>| self.HandleInput(input);
         let target = FrameDragTarget::new(turn, &*dispatcher, &handler, &dispatch);
-        target.HandleTargetDrag(&drag, action, event)
+        target.HandleTargetDrag(drag, action, event)
     }
 
     fn HandleInput(&self, input: &DragTargetInput<'_>) -> WebInputEventResult;

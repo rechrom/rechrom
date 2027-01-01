@@ -5516,7 +5516,7 @@ fn nested_frame_and_svg_reenter_the_installed_hit_traversal() {
         PointF, SelectionAutoscrollFrame, TimeTicks,
     };
     #[derive(Default)]
-    struct DragAutoscroll(Cell<Option<usize>>);
+    struct DragAutoscroll(Cell<Option<u64>>);
     impl crate::IAutoscrollEngine for DragAutoscroll {
         fn Mode(&self) -> AutoscrollType {
             if self.0.get().is_some() { AutoscrollType::DragAndDrop } else { AutoscrollType::None }
@@ -5524,7 +5524,7 @@ fn nested_frame_and_svg_reenter_the_installed_hit_traversal() {
         fn AutoscrollInProgressFor(&self, _: &dyn AutoscrollLayout) -> bool {
             false
         }
-        fn AutoscrollFrameIdentity(&self) -> Option<usize> {
+        fn AutoscrollFrameIdentity(&self) -> Option<u64> {
             self.0.get()
         }
         fn UpdateDragAndDrop(

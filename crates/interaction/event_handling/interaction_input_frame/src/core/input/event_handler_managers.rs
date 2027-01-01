@@ -90,23 +90,24 @@ impl EventHandlerManagers {
         mouse: Rc<MouseEventManagerState>,
         keyboard: Rc<KeyboardEventManagerState>,
     ) -> Self {
+        let mouse_event_manager = Rc::new(FrameMouseEventManager {
+            frame_: frame.clone(),
+            manager_: MouseEventManager::WithState(mouse),
+            selection_: selection.clone(),
+        });
         let pointer = Rc::new(FramePointerEventManager {
             frame_: frame.clone(),
             state_: Default::default(),
             touch_: Default::default(),
-            mouse_: mouse.clone(),
+            mouse_: mouse_event_manager.clone(),
         });
         let selection_controller = Rc::new(FrameSelectionController {
             frame_: frame.clone(),
-            state_: selection.clone(),
+            state_: selection,
         });
         Self {
             selection_controller: selection_controller.clone(),
-            mouse_event_manager: Rc::new(FrameMouseEventManager {
-                frame_: frame.clone(),
-                state_: mouse,
-                selection_: selection,
-            }),
+            mouse_event_manager,
             keyboard_event_manager: Rc::new(FrameKeyboardEventManager {
                 frame_: frame.clone(),
                 state_: keyboard,
@@ -145,7 +146,7 @@ pub struct FrameSelectionController {
 /// Blink's MouseEventManager member of EventHandler (mouse_event_manager_).
 pub struct FrameMouseEventManager {
     frame_: Rc<()>,
-    state_: Rc<MouseEventManagerState>,
+    manager_: MouseEventManager,
     /// The frame EventHandler's SelectionController state, which
     /// MouseEventManager reaches as frame_->GetEventHandler().
     /// GetSelectionController() (mouse_event_manager.cc:1256-1263).
@@ -163,9 +164,9 @@ pub struct FramePointerEventManager {
     state_: Rc<PointerEventManagerState>,
     /// touch_event_manager_'s retained state.
     touch_: Rc<TouchEventManagerState>,
-    /// The frame EventHandler's MouseEventManager state
+    /// The same EventHandler member that dispatches drag events
     /// (pointer_event_manager.h mouse_event_manager_).
-    mouse_: Rc<MouseEventManagerState>,
+    mouse_: Rc<FrameMouseEventManager>,
 }
 /// Blink's GestureManager member of EventHandler (gesture_manager_).
 pub struct FrameGestureManager {
@@ -301,8 +302,7 @@ impl interaction_hover::IHoverView for FrameMouseView<'_, '_> {
         self.dispatcher.GetPage().CurrentModifierState()
     }
     fn HasDragSource(&self) -> bool {
-        self.dispatcher.GetPage().GetDragController()
-            .GetDragState().drag_src.borrow().is_some()
+        self.dispatcher.GetPage().GetDragController().HasDragSource()
     }
     fn Now(&self) -> TimeTicks {
         self.dispatcher.Clock().Now()
@@ -464,16 +464,16 @@ impl GestureMouseMember<'_, '_, '_> {
                 up,
             );
         }
-        let last = self.Mouse().state_.LastKnownMousePositionInRootFrame();
+        let last = self.Mouse().State().LastKnownMousePositionInRootFrame();
         self.pointer.DispatchMouseEvent(node, kind, event, &last).1
     }
     // Source: mouse_event_manager.h SetMouseDownElement (mouse_down_element_).
     pub(crate) fn SetMouseDownElement(&self, node: Option<EventTargetRef>) {
-        self.Mouse().state_.SetMouseDownElement(node.as_ref())
+        self.Mouse().State().SetMouseDownElement(node.as_ref())
     }
     // Source: mouse_event_manager.cc SetClickCount.
     pub(crate) fn SetClickCount(&self, count: i32) {
-        self.Mouse().state_.SetClickCount(count)
+        self.Mouse().State().SetClickCount(count)
     }
     // Source: gesture_manager.cc HandleGestureTap:
     // mouse_event_manager_->HandleMouseFocus(current_hit_test,
@@ -510,7 +510,7 @@ impl GestureMouseMember<'_, '_, '_> {
     }
     // Source: mouse_event_manager.cc:1248-1254.
     pub(crate) fn ClearDragHeuristicState(&self) {
-        self.Mouse().state_.ClearDragHeuristicState()
+        self.Mouse().State().ClearDragHeuristicState()
     }
     // Source: gesture_manager.cc HandleGestureTap:
     // frame_->GetPage()->GetFocusController().FocusDocumentView(frame_).
@@ -907,8 +907,8 @@ impl FrameMousePress<'_, '_> {
 }
 
 impl FrameMouseEventManager {
-    fn Manager(&self) -> MouseEventManager {
-        MouseEventManager::WithState(self.state_.clone())
+    pub(super) fn Manager(&self) -> &MouseEventManager {
+        &self.manager_
     }
     /// One of MouseEventManager's press/release/drag defaults over the
     /// frame's default interfaces (mouse_event_manager.cc:684-939).
@@ -927,7 +927,7 @@ impl FrameMouseEventManager {
                 inner_node: ports.InnerNode(&event.result),
                 draggable: ports.IsUserNodeDraggable(&event.result),
             };
-            run(&manager, ports, &hit)
+            run(manager, ports, &hit)
         })
     }
     // Source: mouse_event_manager.cc:1184-1198 MouseEventManager::DragSourceEndedAt.
@@ -956,7 +956,7 @@ impl FrameMouseEventManager {
     }
     /// The member's retained state (MouseEventManager's fields).
     pub fn State(&self) -> &Rc<MouseEventManagerState> {
-        &self.state_
+        self.manager_.State()
     }
     /// The frame EventHandler's SelectionController state.
     pub fn SelectionState(&self) -> &SelectionControllerState {
@@ -985,7 +985,7 @@ impl FrameMouseEventManager {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let target = target.and_then(|node| dispatcher.EventTargetForNode(&node));
         let dispatch = dispatcher.MouseDispatch();
-        MouseFrameDispatch::SetElementUnderMouse(&*dispatch, &self.state_, target.as_ref(), event);
+        MouseFrameDispatch::SetElementUnderMouse(&*dispatch, self.manager_.State(), target.as_ref(), event);
     }
     // Source: mouse_event_manager.cc NodeChildrenWillBeRemoved.
     pub fn NodeChildrenWillBeRemoved<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, container: &dom::Node) {
@@ -993,7 +993,7 @@ impl FrameMouseEventManager {
         let Some(target) = dispatcher.EventTargetForNode(container) else {
             return;
         };
-        self.state_.NodeChildrenWillBeRemovedWithRelations(
+        self.manager_.NodeChildrenWillBeRemovedWithRelations(
             &*dispatcher.GetDocument(),
             foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
             &target,
@@ -1005,7 +1005,7 @@ impl FrameMouseEventManager {
         let Some(target) = dispatcher.EventTargetForNode(node) else {
             return;
         };
-        self.state_.NodeWillBeRemovedWithRelations(
+        self.manager_.NodeWillBeRemovedWithRelations(
             &*dispatcher.GetDocument(),
             foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
             &target,
@@ -1017,7 +1017,7 @@ impl FrameMouseEventManager {
         let Some(target) = dispatcher.EventTargetForNode(pseudo) else {
             return;
         };
-        self.state_.HandlePseudoElementRemovalWithRelations(
+        self.manager_.HandlePseudoElementRemovalWithRelations(
             &*dispatcher.GetDocument(),
             foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
             &target,
@@ -1043,34 +1043,34 @@ impl FrameMouseEventManager {
             let p = view.ConvertFromRootFrame(gfx::Point::new(p.x().floor() as i32, p.y().floor() as i32));
             PointF::new(p.x() as f32, p.y() as f32)
         });
-        self.state_.HandleMousePressEventUpdateStates(event, mouse_down);
+        self.manager_.HandleMousePressEventUpdateStates(event, mouse_down);
         self.selection_.SetMouseDownMayStartSelect(false);
     }
     // Source: mouse_event_manager.h SetMousePressNode (mouse_press_node_).
     pub fn SetMousePressNode<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: dom::Node) {
         let target = turn.Dispatcher(&self.frame_).EventTargetForNode(&node);
-        self.state_.SetMousePressNode(target.as_ref())
+        self.manager_.SetMousePressNode(target.as_ref())
     }
     // Source: mouse_event_manager.h MousePressNode.
     pub fn MousePressNode<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<dom::Node> {
-        let target = self.state_.MousePressNode()?;
+        let target = self.manager_.MousePressNode()?;
         turn.Dispatcher(&self.frame_).NodeForEventTarget(&target)
     }
     pub fn MousePressed<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        self.state_.MousePressed()
+        self.manager_.MousePressed()
     }
     // Source: mouse_event_manager.cc:1290-1292
     pub fn SetClickCount<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, count: i32) {
-        self.state_.SetClickCount(count)
+        self.manager_.SetClickCount(count)
     }
     // Source: mouse_event_manager.h SetMouseDownElement (mouse_down_element_).
     pub fn SetMouseDownElement<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, node: Option<dom::Node>) {
         let target = node.and_then(|node| turn.Dispatcher(&self.frame_).EventTargetForNode(&node));
-        self.state_.SetMouseDownElement(target.as_ref())
+        self.manager_.SetMouseDownElement(target.as_ref())
     }
     // Source: mouse_event_manager.cc:1265-1268
     pub fn InvalidateClick<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
-        self.state_.InvalidateClick()
+        self.manager_.InvalidateClick()
     }
     // Source: mouse_event_manager.cc:541-639
     pub fn HandleMouseFocus<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, result: &Hit, capabilities: &InputDeviceCapabilitiesRef) -> WebInputEventResult {
@@ -1142,7 +1142,7 @@ impl FrameMouseEventManager {
     }
     // Source: mouse_event_manager.cc:671-678
     pub fn SetLastKnownMousePosition<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>, event: &WebMouseEvent) {
-        self.state_.SetLastKnownMousePosition(event)
+        self.manager_.SetLastKnownMousePosition(event)
     }
     // Source: mouse_event_manager.cc MouseEventManager::HandleSvgPanIfNeeded
     pub fn HandleSvgPanIfNeeded<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, release: bool) {
@@ -1155,7 +1155,7 @@ impl FrameMouseEventManager {
     }
     // Source: mouse_event_manager.cc:1248-1254
     pub fn ClearDragHeuristicState<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
-        self.state_.ClearDragHeuristicState()
+        self.manager_.ClearDragHeuristicState()
     }
     // Source: mouse_event_manager.cc:818-939
     pub fn HandleMouseDraggedEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
@@ -1169,7 +1169,7 @@ impl FrameMouseEventManager {
     }
     // Source: mouse_event_manager.cc:1274-1276
     pub fn ReleaseMousePress<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
-        self.state_.ReleaseMousePress()
+        self.manager_.ReleaseMousePress()
     }
     // Source: mouse_event_manager.cc:1205-1230
     pub fn HandleMouseReleaseEvent<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>, event: &MouseEventWithHitTestResults) -> WebInputEventResult {
@@ -1180,8 +1180,8 @@ impl FrameMouseEventManager {
     }
     // Source: mouse_event_manager.cc:1256-1263
     pub fn HandleMouseReleaseEventUpdateStates<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
-        self.state_.ClearDragHeuristicState();
-        self.state_.InvalidateClick();
+        self.manager_.ClearDragHeuristicState();
+        self.manager_.InvalidateClick();
         self.selection_.SetMouseDownMayStartSelect(false);
     }
     // Source: mouse_event_manager.cc:532-539
@@ -1189,14 +1189,14 @@ impl FrameMouseEventManager {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let target = target.and_then(|node| dispatcher.EventTargetForNode(&node));
         let dispatch = dispatcher.MouseDispatch();
-        MouseFrameDispatch::SetElementUnderMouse(&*dispatch, &self.state_, target.as_ref(), event);
+        MouseFrameDispatch::SetElementUnderMouse(&*dispatch, self.manager_.State(), target.as_ref(), event);
         self.Manager()
             .DispatchMouseEventWithDispatch(
                 &*dispatch,
                 target.as_ref(),
                 "mouseup",
                 event,
-                Some(self.state_.LastKnownMousePositionInRootFrame()),
+                Some(self.manager_.LastKnownMousePositionInRootFrame()),
                 None,
                 false,
             )
@@ -1204,15 +1204,15 @@ impl FrameMouseEventManager {
     }
     // Source: mouse_event_manager.cc:528-530
     pub fn GetElementUnderMouse<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) -> Option<dom::Node> {
-        let target = self.state_.GetElementUnderMouse()?;
+        let target = self.manager_.GetElementUnderMouse()?;
         turn.Dispatcher(&self.frame_).NodeForEventTarget(&target)
     }
     pub fn MouseDownMayStartDrag<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        self.state_.MouseDownMayStartDrag()
+        self.manager_.MouseDownMayStartDrag()
     }
     // Source: mouse_event_manager.h:155-157
     pub fn SetMouseDownMayStartAutoscroll<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
-        self.state_.SetMouseDownMayStartAutoscroll()
+        self.manager_.SetMouseDownMayStartAutoscroll()
     }
     // Source: mouse_event_manager.cc MouseEventManager::RecomputeMouseHoverStateIfNeeded
     pub fn RecomputeMouseHoverStateIfNeeded<'scope>(
@@ -1221,35 +1221,35 @@ impl FrameMouseEventManager {
         hover: &dyn interaction_hover::IHoverEngine,
     ) -> Option<WebMouseEvent> {
         debug_assert!(turn.Frame(&self.frame_).IsLocalRoot());
-        if !self.state_.TakeHoverStateDirty() {
+        if !self.manager_.TakeHoverStateDirty() {
             return None;
         }
         let dispatcher = turn.Dispatcher(&self.frame_);
         hover.RecomputeMouseHoverState(&interaction_hover::HoverInput {
             view: &FrameMouseView::new(&*dispatcher),
-            position: (!self.state_.IsMousePositionUnknown())
-                .then(|| self.state_.LastKnownMousePositionInViewport()),
-            screen_position: self.state_.LastKnownMouseScreenPosition(),
-            mouse_pressed: self.state_.MousePressed(),
+            position: (!self.manager_.IsMousePositionUnknown())
+                .then(|| self.manager_.LastKnownMousePositionInViewport()),
+            screen_position: self.manager_.LastKnownMouseScreenPosition(),
+            mouse_pressed: self.manager_.MousePressed(),
         })
     }
     // Source: mouse_event_manager.cc:432-435
     pub fn MarkHoverStateDirty<'scope>(&self, turn: &dyn EventHandlerTurn<'scope>) {
         debug_assert!(turn.Frame(&self.frame_).IsLocalRoot());
-        self.state_.MarkHoverStateDirty()
+        self.manager_.MarkHoverStateDirty()
     }
     pub fn IsMousePositionUnknown<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> bool {
-        self.state_.IsMousePositionUnknown()
+        self.manager_.IsMousePositionUnknown()
     }
     // Source: mouse_event_manager.cc:680-682
     pub fn SetLastMousePositionAsUnknown<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) {
-        self.state_.SetLastMousePositionAsUnknown()
+        self.manager_.SetLastMousePositionAsUnknown()
     }
     pub fn LastKnownMousePositionInViewport<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> HitTestLocation {
-        HitTestLocation::FromPointF(self.state_.LastKnownMousePositionInViewport())
+        HitTestLocation::FromPointF(self.manager_.LastKnownMousePositionInViewport())
     }
     pub fn LastKnownMouseScreenPosition<'scope>(&self, _turn: &dyn EventHandlerTurn<'scope>) -> PointF {
-        self.state_.LastKnownMouseScreenPosition()
+        self.manager_.LastKnownMouseScreenPosition()
     }
     // Source: mouse_event_manager.cc:1130-1163 DispatchMouseEvent of
     // kContextmenu at the last known mouse position.
@@ -1257,12 +1257,12 @@ impl FrameMouseEventManager {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let target = target.and_then(|node| dispatcher.EventTargetForNode(&node));
         let dispatch = dispatcher.MouseDispatch();
-        MouseEventManager::WithState(self.state_.clone())
+        self.Manager()
             .DispatchContextMenuEventWithDispatch(
                 &*dispatch,
                 target.as_ref(),
                 event,
-                Some(self.state_.LastKnownMousePositionInRootFrame()),
+                Some(self.manager_.LastKnownMousePositionInRootFrame()),
                 event.pointer_properties.id,
                 PointerTypeName(event.pointer_properties.pointer_type),
             )
@@ -1347,10 +1347,10 @@ impl FramePointerEventManager {
         let dispatcher = turn.Dispatcher(&self.frame_);
         let Some(frame) = FramePointerFrame::new(
             turn,
-            self.frame_.clone(),
+            &self.frame_,
             &*dispatcher,
-            self.mouse_.clone(),
-            self.state_.clone(),
+            self.mouse_.Manager(),
+            &self.state_,
         ) else {
             return rejected;
         };

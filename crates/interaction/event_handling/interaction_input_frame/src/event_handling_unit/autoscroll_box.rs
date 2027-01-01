@@ -85,11 +85,11 @@ impl AutoscrollLayout for AutoscrollBox {
     // LayoutObject::GetFrame(): the frame of the object's Document, read
     // without entering Layout, because StopAutoscrollIfNeeded asks it from
     // inside the destroying Layout mutation (layout_object.cc:4086-4091).
-    fn FrameIdentity(&self) -> Option<usize> {
+    fn FrameIdentity(&self) -> Option<u64> {
         self.binding
             .host
             .Generation(self.binding.frame)
-            .map(|_| self.binding.frame as usize)
+            .map(|_| self.binding.frame)
     }
     fn HasPage(&self) -> bool {
         self.Read(|view| view.dom.GetDocument().IsActive())

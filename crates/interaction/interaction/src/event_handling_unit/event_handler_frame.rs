@@ -578,9 +578,8 @@ impl PageEventHandlerFrame {
         })
         .expect("attached Frame Document")
     }
-    fn MiddleClickController(&self) -> Option<Rc<dyn IAutoscrollEngine>> {
-        let services = self.owners.page.autoscroll_services.borrow();
-        Some(services.as_ref()?.Engine())
+    fn MiddleClickController(&self) -> Option<&dyn IAutoscrollEngine> {
+        Some(self.owners.page.AutoscrollServices()?.Engine())
     }
     /// Element::DefaultToolTip and the form-control overrides
     /// (html_form_control_element.cc, file_input_type.cc,
@@ -776,7 +775,7 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
     }
     fn MiddleClickAutoscrollEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::MiddleClickAutoscrollEnabled()
-            && self.owners.page.autoscroll_services.borrow().is_some()
+            && self.MiddleClickController().is_some()
     }
     fn HandleMouseMoveForMiddleClickAutoscroll(&self, _event: &WebMouseEvent) {
         if let Some(engine) = self.MiddleClickController() {

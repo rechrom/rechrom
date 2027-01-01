@@ -402,7 +402,19 @@ A canceled `dragstart` never reaches the system drag service. When a system
 drag finishes, the same engine receives `EndDrag`. The default child routes
 the end event before clearing the Page controller.
 
-The Page's DragController owns the source node, data and drag image.
+The Page owns one `DragController` directly. Local frames borrow it through
+`LocalFramePage::GetDragController`. The pointer and drag paths share the
+frame's mouse manager. An idle hover check reads `HasDragSource()` without
+creating a drag state. A source transaction retains the active state across
+script callbacks. Destroying its execution context detaches that state so a
+new document cannot inherit the old source or transfer.
+
+`DragImageFrame` holds the source frame binding during image painting.
+After publishing the source state, the controller calls `StartDragging`
+through the live frame. It resolves the current ChromeClient and checks for
+input errors immediately before entering the host. A missing frame and a
+host that does not support system drag keep their separate error paths.
+
 Selecting text or an editable image can use the frame's native selection.
 Element and link drags can reach DOM listeners without that binding.
 Only the fallback for extending a selection binds mouse selection geometry
@@ -417,6 +429,21 @@ child frame can request a tick, Page animation can locate that frame, and
 ScrollManager or Layout destruction can stop the same operation. The Page
 attaches the local root's stop services once. A wheel-only widget leaves
 autoscroll out and still binds the viewport, wheel manager and animators.
+
+`LocalFrameEventDispatch::GetPage()` lends the current dispatcher's
+`LocalFramePage` interface for the duration of the call. Mouse selection,
+drag and pointer input use this same view. The Page installs the controller
+and its stop services together once, after resolving the local root. Input
+borrows both. Layout and ScrollManager can retain the controller across
+calls.
+
+For a selection or drag tick, Page animation asks the controller for its
+target once before reading the attached frames. A frame lookup can call
+back into the host and end the scroll. The default engine discards that
+answer if its active layout object changed. The Page then checks the target
+against current membership. `AutoscrollLayout::FrameIdentity` and
+`IAutoscrollEngine::AutoscrollFrameIdentity` return `Option<u64>` on every
+target, including WASM32. Layout object identity remains pointer-sized.
 
 Both constructors accept an `IWheelInputEngine`. The default child in
 `event_handling/interaction_wheel_input` handles phase changes, target

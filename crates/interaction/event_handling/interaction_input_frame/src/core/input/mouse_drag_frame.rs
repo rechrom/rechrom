@@ -10,6 +10,8 @@
 //! Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 #![allow(non_snake_case)]
 
+use interaction_default::core::page::drag_controller::{SystemDragRequest, SystemDragSupport};
+use interaction_default::core::page::drag_image_frame::DragImageFrame;
 use std::rc::Rc;
 
 use super::event_handler::{EventHandler, EventHandlerTurn, HitTestResult, LocalFrameEventDispatch};
@@ -24,7 +26,6 @@ use interaction_default::core::page::drag_controller::{
     DragTargetOperation, DragTargetRoot,
 };
 use interaction_default::core::page::drag_data::DragData;
-use interaction_default::core::page::drag_state::DragSourceAction;
 use interaction_editing::core::editing::selection_controller::SelectionControllerState;
 use interaction_event_dispatch::core::{
     clipboard::data_transfer::{DataTransfer, DragOperation},
@@ -58,7 +59,7 @@ pub struct FrameMouseDrag<'d, 'scope> {
     turn: &'d dyn EventHandlerTurn<'scope>,
     frame: &'d Rc<()>,
     dispatcher: &'d dyn LocalFrameEventDispatch<'scope>,
-    page: Rc<dyn LocalFramePage + 'd>,
+    page: &'d dyn LocalFramePage,
     selection: &'d SelectionControllerState,
 }
 impl<'d, 'scope> FrameMouseDrag<'d, 'scope> {
@@ -94,7 +95,7 @@ impl<'d, 'scope> FrameMouseDrag<'d, 'scope> {
         }
     }
     /// frame_->GetPage()->GetDragController().
-    fn Drag(&self) -> Rc<DragController> {
+    fn Drag(&self) -> &DragController {
         self.page.GetDragController()
     }
     /// The Page's DragController holds this frame's drag source state and
@@ -199,13 +200,13 @@ impl FrameMouseDrag<'_, '_> {
         ))
     }
     pub fn DragSource(&self) -> Option<EventTargetRef> {
-        self.Drag().GetDragState().drag_src.borrow().clone()
+        self.Drag().DragSource()
     }
     pub fn SetDragSource(&self, source: Option<&EventTargetRef>) {
         if source.is_some() {
             self.ObserveFrameDocument();
         }
-        self.Drag().GetDragState().drag_src.replace(source.cloned());
+        self.Drag().SetDragSource(source);
     }
     pub fn DragSourceHasFrame(&self, source: &EventTargetRef) -> bool {
         interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(source).is_some() && self.dispatcher.HasFrame()
@@ -228,14 +229,11 @@ impl FrameMouseDrag<'_, '_> {
         self.Drag().DraggableNode(self, node, p, delayed)
     }
     pub fn DataTransfer(&self) -> Option<Rc<DataTransfer>> {
-        self.Drag().GetDragState().drag_data_transfer.borrow().clone()
+        self.Drag().DataTransfer()
     }
     pub fn SetDataTransfer(&self, t: &Rc<DataTransfer>) {
         self.ObserveFrameDocument();
-        self.Drag()
-            .GetDragState()
-            .drag_data_transfer
-            .replace(Some(t.clone()));
+        self.Drag().SetDataTransfer(t);
     }
     pub fn CreateWritableDragAndDropDataTransfer(&self) -> Rc<DataTransfer> {
         DataTransfer::CreateWritableDragAndDrop()
@@ -244,7 +242,7 @@ impl FrameMouseDrag<'_, '_> {
         self.Drag().PopulateDragDataTransfer(self, origin, current)
     }
     pub fn DragTypeIsSelection(&self) -> bool {
-        self.Drag().GetDragState().drag_type.get() == DragSourceAction::Selection
+        self.Drag().DragTypeIsSelection()
     }
     pub fn StartDrag(&self, event: &WebMouseEvent, p: PointF) -> bool {
         self.Drag().StartDrag(self, event, p)
@@ -327,10 +325,11 @@ impl DragSourceContext for FrameMouseDrag<'_, '_> {
                 Default::default()
             })
     }
-    fn GetChromeClient(
-        &self,
-    ) -> Option<Rc<interaction_default::core::page::chrome_client::DragSourceChromeClient<'_>>> {
-        self.page.GetChromeClient()
+    fn DragImageFrame(&self) -> Option<DragImageFrame> {
+        self.page.DragImageFrame()
+    }
+    fn StartDragging(&self, request: SystemDragRequest) -> Option<SystemDragSupport> {
+        self.page.StartDragging(request)
     }
     fn MissingSourceLeaf(&self, leaf: &'static str) {
         self.dispatcher.MissingSourceLeaf(leaf);
@@ -400,8 +399,8 @@ impl<'d, 'scope> FrameDragTarget<'d, 'scope> {
             data,
         })
     }
-    fn Mouse(&self) -> MouseEventManager {
-        MouseEventManager::WithState(self.handler.MouseEventManager().State().clone())
+    fn Mouse(&self) -> &MouseEventManager {
+        self.handler.MouseEventManager().Manager()
     }
 }
 impl DragTargetContext for FrameDragTarget<'_, '_> {
@@ -523,7 +522,7 @@ impl IDragTargetFrame for FrameDragTarget<'_, '_> {
         );
     }
     fn DispatchSourceDrag(&self, event: &WebMouseEvent) {
-        if self.source.DragSource().is_some() {
+        if self.source.Drag().HasDragSource() {
             self.Mouse()
                 .DispatchDragSrcEventWithPorts(&self.source.Ports(), "drag", event);
         }

@@ -6,6 +6,8 @@
 //! fact (the frame view's coordinate mapping and lifecycle, its scrollable
 //! areas, the Page's focus/cursor/pointer-lock state, its Settings and its
 //! visual viewport); the managers' algorithms stay in core/input.
+use interaction_default::core::page::drag_controller::{SystemDragRequest, SystemDragSupport};
+use interaction_default::core::page::drag_image_frame::DragImageFrame;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -146,8 +148,8 @@ pub trait FrameScrollControls: interaction_scrolling::core::scroll::frame_scroll
 
 /// The frame's Page (page.h) as the input managers read it.
 // Kept: upward facet (LocalFrame -> its Page, with the Page's VisualViewport,
-// FocusController, ChromeClient and Settings), the one facet of its
-// implementing type (the facade's PageLocalFramePage).
+// FocusController, ChromeClient and Settings). BoundFrameDispatch lends
+// this interface for the input turn without allocating a Page adapter.
 pub trait LocalFramePage {
     /// Page::GetSettings() (settings.h), the fields GestureManager and
     /// SelectionController read; None without Settings.
@@ -190,16 +192,15 @@ pub trait LocalFramePage {
     /// DragController, constructed with the Page.
     fn GetDragController(
         &self,
-    ) -> Rc<interaction_default::core::page::drag_controller::DragController>;
+    ) -> &interaction_default::core::page::drag_controller::DragController;
     /// Page::GetAutoscrollController() (page.h autoscroll_controller_): the
     /// Page's one AutoscrollController, constructed with the Page; its
     /// algorithms borrow the calling frame's services.
-    fn GetAutoscrollController(&self) -> Option<Rc<dyn interaction_autoscroll::IAutoscrollEngine>>;
-    /// Page::GetChromeClient() (page.h) as DragController reaches it (drag
-    /// images and StartDragging); None without the frame's client.
-    fn GetChromeClient(
-        &self,
-    ) -> Option<Rc<interaction_default::core::page::chrome_client::DragSourceChromeClient<'_>>>;
+    fn GetAutoscrollController(&self) -> Option<&dyn interaction_autoscroll::IAutoscrollEngine>;
+    /// LocalFrame::NodeImage and ChromeClient::StartDragging use the source
+    /// frame at their respective call sites.
+    fn DragImageFrame(&self) -> Option<DragImageFrame>;
+    fn StartDragging(&self, request: SystemDragRequest) -> Option<SystemDragSupport>;
     /// frame_->GetPage()->GetChromeClient().WindowToViewportScalar(frame_,
     /// 1.0f) (pointer_event_manager.cc AdjustPointerEvent's device scale).
     fn DeviceScaleFactor(&self) -> f32;
@@ -217,7 +218,7 @@ pub trait LocalFramePage {
     /// notification); None until the embedding provides them.
     fn GetAutoscrollHost(
         &self,
-    ) -> Option<Rc<dyn interaction_autoscroll::AutoscrollStopServices + '_>>;
+    ) -> Option<&dyn interaction_autoscroll::AutoscrollStopServices>;
     /// ChromeClient::ScheduleAnimation(frame view) (chrome_client.h).
     fn ScheduleAnimation(&self);
 }

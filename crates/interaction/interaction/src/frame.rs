@@ -555,7 +555,7 @@ impl<'a> Interaction<'a> {
         // DragController::ContextDestroyed (drag_controller.cc).
         let drag = input.DragController();
         if drag.ObservesExecutionContext(input.ExecutionContextKey()) {
-            if let Some(transfer) = drag.GetDragState().drag_data_transfer.borrow().clone() {
+            if let Some(transfer) = drag.DataTransfer() {
                 transfer.ClearDragImage();
                 transfer.SetAccessPolicyNumb();
             }

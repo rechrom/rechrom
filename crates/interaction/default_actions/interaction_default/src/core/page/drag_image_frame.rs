@@ -1,37 +1,23 @@
-//! The drag source frame's Page edges as DragController reaches them:
-//! `frame->GetPage()->GetChromeClient().StartDragging(...)` (chrome_client.h;
-//! drag_controller.cc DoSystemDrag), ChromeClient::GetScreenInfo's device
-//! scale, and the drag images LocalFrame paints outside the lifecycle
-//! (LocalFrame::NodeImage / DragImageForSelection, local_frame.cc;
-//! DragImageForImage / DragImageForLink, drag_controller.cc;
-//! LocalFrameView::PaintOutsideOfLifecycle). No trait: the frame's upward
-//! doors are the Page's one ChromeClient and the frame tree's FrameHost.
-//! DragController keeps the drag source policy, overlay geometry and request
-//! assembly (drag_controller.cc).
+//! LocalFrame drag images painted outside the lifecycle (local_frame.cc,
+//! drag_controller.cc, LocalFrameView::PaintOutsideOfLifecycle). The frame
+//! binding pins the original host for painting. The live Page handles
+//! ChromeClient::StartDragging separately after source state is published.
 //!
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
 //! third_party/blink/renderer/core/page/drag_controller.cc,
 //! core/frame/local_frame.cc, core/page/chrome_client.h.
-use super::drag_controller::{DragOverlay, SystemDragRequest, SystemDragSupport};
+use super::drag_controller::DragOverlay;
 use interaction_event_dispatch::core::clipboard::data_transfer::DragImageBitmap;
 use interaction_hit_testing::frame::{
-    ChromeClient, DragImageRequest, DragImageResult as PaintedResult, FrameHostBinding,
+    DragImageRequest, DragImageResult as PaintedResult, FrameHostBinding,
     PaintedDragImage,
 };
-use std::{rc::Rc, sync::Arc};
+use std::sync::Arc;
 
 pub type DragImageResult = std::io::Result<Option<Arc<DragImageBitmap>>>;
 
-/// The drag source LocalFrame with its Page's ChromeClient, for one drag
-/// transaction.
-pub struct DragSourceChromeClient<'a> {
-    /// Page::GetChromeClient().
-    pub chrome: Rc<dyn ChromeClient>,
-    /// The source LocalFrame and its frame tree.
+pub struct DragImageFrame {
     pub binding: FrameHostBinding,
-    /// Whether the current input already failed: a failed input starts no
-    /// platform drag.
-    pub failed: Box<dyn Fn() -> bool + 'a>,
 }
 
 fn Bitmap(image: PaintedDragImage) -> Arc<DragImageBitmap> {
@@ -43,15 +29,7 @@ fn Bitmap(image: PaintedDragImage) -> Arc<DragImageBitmap> {
     })
 }
 
-impl DragSourceChromeClient<'_> {
-    /// ChromeClient::StartDragging (chrome_client.h; drag_controller.cc
-    /// DoSystemDrag): Unsupported when the platform has no drag session.
-    pub fn StartDragging(&self, request: SystemDragRequest) -> SystemDragSupport {
-        if (self.failed)() {
-            return SystemDragSupport::Unsupported;
-        }
-        self.chrome.StartDragging(self.binding.frame, request)
-    }
+impl DragImageFrame {
     /// ChromeClient::GetScreenInfo(frame).device_scale_factor; None without
     /// the frame's view.
     pub fn DeviceScaleFactor(&self) -> Option<f32> {

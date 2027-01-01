@@ -171,7 +171,7 @@ impl<'scope> PointerSelectionBinding<'_, 'scope> {
     ) {
         let dispatcher = self.client.Dispatcher();
         let has_view = dispatcher.View().is_some();
-        let point = member.state_.LastKnownMousePositionInRootFrame();
+        let point = member.State().LastKnownMousePositionInRootFrame();
         WithMouseSelection(turn, &member.frame_, self, |frame| {
             self.engine.UpdateSelectionForMouseDragInRootFrame(
                 frame,
