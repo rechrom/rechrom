@@ -142,6 +142,17 @@ function report(event) {
   backgrounds.push(background());
   cell.removeAttribute('background');
   backgrounds.push(background());
+  // A system strike may use fallback faces internally. Only normal line
+  // height includes their metrics, and only on lines using those glyphs.
+  const lines = document.createElement('div');
+  lines.style.cssText = 'position:absolute;left:0;top:0;font:14px Arial';
+  lines.innerHTML = '<div>A</div><div>A松</div><div>A</div>';
+  document.body.appendChild(lines);
+  const measureLines = () => Array.from(lines.children, line => line.offsetHeight);
+  const lineHeights = [measureLines()];
+  lines.style.lineHeight = '18px';
+  lineHeights.push(measureLines());
+  lines.remove();
   const result = [
     byId('large').parentElement.parentElement.tagName,
     getComputedStyle(byId('large')).fontSize,
@@ -156,7 +167,7 @@ function report(event) {
     Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag,
     accessors, document.URL, parsed.documentURI, created.URL, domainError,
     event.type, event.target.isConnected, event.target.naturalWidth, fontIteration, firstLetter,
-    canvasSizes, backgrounds
+    canvasSizes, backgrounds, lineHeights
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }

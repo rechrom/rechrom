@@ -33,6 +33,54 @@ function fontLineHeight(canvas, { font, lang, result }) {
   }
 }
 
+// Blink layout/inline/inline_box_state.cc:248-264 includes all fonts used
+// to shape the run. Canvas TextMetrics only exposes its primary font
+// (html/canvas/text_metrics.cc:101,130-139). Ask the host's line layout for
+// the alphabetic baseline of each distinct character at this strike.
+function usedFontHeights(canvas, { font, lang, scalars, result }) {
+  let host;
+  try {
+    const doc = canvas.ownerDocument;
+    if (!doc?.body || !canvas.isConnected) return;
+    host = doc.createElement('span');
+    host.style.cssText = 'all:initial!important;display:block!important;position:fixed!important;' +
+      'inset:0 auto auto 0!important;width:0!important;height:0!important;contain:strict!important;' +
+      'visibility:hidden!important;pointer-events:none!important;overflow:hidden!important';
+    const shadow = host.attachShadow({ mode: 'closed' });
+    const group = doc.createElement('div');
+    group.style.cssText = 'white-space:pre';
+    group.style.font = font;
+    if (!group.style.font || !doc.fonts.check(font, String.fromCodePoint(...scalars))) return;
+    group.lang = lang;
+    // The empty inline block marks the common alphabetic baseline.
+    // Each sibling uses just one scalar and establishes its own line box.
+    const baseline = doc.createElement('span');
+    baseline.style.display = 'inline-block';
+    group.append(baseline);
+    for (const code of scalars) {
+      const sample = baseline.cloneNode();
+      sample.textContent = String.fromCodePoint(code);
+      group.append(sample);
+    }
+    shadow.append(group);
+    doc.body.append(host);
+    const values = new Float32Array(result.buffer, 4);
+    const y = baseline.getBoundingClientRect().top;
+    let i = 0;
+    for (let sample = baseline.nextSibling; sample; sample = sample.nextSibling) {
+      const rect = sample.getBoundingClientRect();
+      values[i++] = y - rect.top;
+      values[i++] = rect.bottom - y;
+    }
+  } catch {
+    // The normal primary metrics remain valid if the host cannot lay out text.
+  } finally {
+    host?.remove();
+    Atomics.store(result, 0, 1);
+    Atomics.notify(result, 0);
+  }
+}
+
 // The default transport only receives anonymous same-origin GETs. A custom
 // transport gets one prepared HTTP exchange, including duplicate fields.
 const localFetch = {
@@ -497,6 +545,7 @@ export async function createBrowser({ canvas, url = 'about:home', transport = lo
           return;
         case 'audioFile': decodeAudioFile(m.port); return;
         case 'fontLineHeight': fontLineHeight(canvas, m); return;
+        case 'usedFontHeights': usedFontHeights(canvas, m); return;
         case 'images': case 'video': case 'audio': connectCodec(m.type, m.port); return;
         case 'error': workerFailed(m.phase, m.message, m.stack); return;
       }

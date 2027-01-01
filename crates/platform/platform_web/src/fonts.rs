@@ -5,13 +5,14 @@ mod outlines;
 mod strike;
 
 use font_engine::{
-    description::{FontFace, FontFallbackRole},
+    description::{FontFace, FontFallbackRole, FontHeight},
     embedder::{OpenTypeFont, PlatformFont, SharedFontBytes},
     system::{
         FontContextVersion, SystemFontAnswer as Answer, SystemFontFace, SystemFontFaceId,
         SystemFontProvider, SystemFontQuery as Query, SystemFontRequest,
     },
 };
+use foundation::LayoutUnit;
 use platform::font::FontServices;
 use std::{
     collections::{HashMap, VecDeque},
@@ -23,6 +24,18 @@ extern "C" {
     fn available() -> bool;
     fn register(id: u32, data: *const u8, len: usize) -> u32;
     fn matches(name: *const u8, len: usize, scalar: u32) -> bool;
+    fn used_font_height(
+        css: *const u8,
+        len: usize,
+        lang: *const u8,
+        n: usize,
+        size: f32,
+        weight: u32,
+        italic: bool,
+        scalars: *const u32,
+        count: usize,
+        out: *mut f32,
+    ) -> bool;
 }
 
 pub struct WebFontProvider;
@@ -271,6 +284,56 @@ impl Face {
 impl PlatformFont for Face {
     fn family(&self) -> &str {
         &self.selection.family
+    }
+
+    fn used_font_height(
+        &self,
+        size: f32,
+        synthetic_bold: bool,
+        glyphs: &mut dyn Iterator<Item = u16>,
+    ) -> Option<FontHeight> {
+        // Only system faces delegate fallback to the host. Resolve the
+        // strike's stable IDs before crossing the worker boundary, without
+        // holding the glyph map lock across a host measurement.
+        if self.data.is_some() {
+            return None;
+        }
+        let scalars: Vec<u32> = {
+            let map = self.map.lock().unwrap();
+            glyphs
+                .filter_map(|id| map.scalars.get(usize::from(id).checked_sub(1)?).copied())
+                .collect()
+        };
+        if scalars.is_empty() {
+            return None;
+        }
+        let s = &self.selection;
+        let mut metrics = [0.; 2];
+        let weight = if synthetic_bold {
+            s.weight.max(700)
+        } else {
+            s.weight
+        };
+        let measured = unsafe {
+            used_font_height(
+                self.css.as_ptr(),
+                self.css.len(),
+                s.locale.as_ptr(),
+                s.locale.len(),
+                size,
+                u32::from(weight),
+                s.italic,
+                scalars.as_ptr(),
+                scalars.len(),
+                metrics.as_mut_ptr(),
+            )
+        };
+        measured.then(|| {
+            FontHeight::new(
+                LayoutUnit::FromFloatRound(metrics[0]),
+                LayoutUnit::FromFloatRound(metrics[1]),
+            )
+        })
     }
 
     fn glyph(&self, scalar: u32) -> u16 {

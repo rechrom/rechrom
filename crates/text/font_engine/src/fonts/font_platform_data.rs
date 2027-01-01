@@ -233,6 +233,18 @@ impl FontPlatformData {
             .expect("empty font-cache key has no font data")
     }
 
+    pub(crate) fn UsedFontHeight(
+        &self,
+        glyphs: &mut dyn Iterator<Item = u16>,
+    ) -> Option<super::font_height::FontHeight> {
+        let face = self.typeface_.as_ref()?.Source().platform_font()?;
+        let scale = self.DeviceScaleFactor();
+        let mut metrics = face.used_font_height(self.size() * scale, self.SyntheticBold(), glyphs)?;
+        metrics.ascent *= scale.recip();
+        metrics.descent *= scale.recip();
+        Some(metrics)
+    }
+
     // cpp: font_engine/fonts/font_platform_data.cc:89-119
     pub fn UniqueID(&self) -> u32 {
         self.typeface_
