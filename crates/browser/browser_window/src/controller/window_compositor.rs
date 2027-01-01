@@ -3,7 +3,7 @@
 //! owns a slim tree independently of the embedded renderer producers.
 use crate::controller::{
     engine::Viewport,
-    input_surface_routing::SurfaceRoute,
+    routing::SurfaceRoute,
     page_presentation::BrowserRootFrame,
     touch_selection::{self, Handles},
 };

@@ -1,6 +1,6 @@
 //! Registration and visibility are independent. Only the browser document's
 //! layout can make a registered page visible or determine its input origin.
-use super::{Controller, Handle, Patch, ResizeRequest, SurfaceRoute};
+use super::{Controller, Event, Handle, Patch, ResizeRequest, SurfaceRoute, UserEvent};
 use crate::{mount::{Action, Request}, PageId};
 use crate::controller::{chrome::web_contents::MountLayout, engine::PageInsets};
 use interaction::input_events::Offset;
@@ -19,6 +19,24 @@ pub(super) struct Entry {
 }
 
 impl Controller {
+    pub(super) fn mounted_event(&mut self, id: PageId, event: Event) {
+        let Some(mount) = self.mounted.get(&id) else { return };
+        match event {
+            Event::ControlActivated { target: Some(id) } => (mount.action)(&id),
+            Event::Feedback { mut caret, text_input } if self.mounted_focus == Some(id) => {
+                if let (Some(rect), Some(layout)) = (&mut caret, mount.layout) {
+                    rect.x += layout.geometry.origin.x;
+                    rect.y += layout.geometry.origin.y;
+                }
+                self.text_input_owner = text_input.as_ref().map(|_| id.document());
+                (self.output.notify)(UserEvent::TextInputChanged { caret, state: text_input });
+            }
+            Event::CursorChanged(cursor) => (self.output.notify)(UserEvent::CursorChanged(cursor)),
+            Event::Error(error) => (self.output.notify)(UserEvent::Message(error.json().to_string())),
+            _ => {}
+        }
+    }
+
     pub(super) fn page_request(&mut self, request: Request) -> io::Result<()> {
         let Some(root) = &self.toolbar else {
             return Ok(());
@@ -29,7 +47,7 @@ impl Controller {
                 // the parent's layout, before its first compositor frame.
                 let page = self.make_page(
                     id.document(),
-                    self.overlay_viewport(),
+                    self.viewport.overlay(),
                     loader::network::URLRequest {
                         url: crate::controller::engine::data_url(&options.html),
                         ..Default::default()

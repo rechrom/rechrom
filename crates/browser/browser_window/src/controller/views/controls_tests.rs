@@ -108,7 +108,7 @@ fn native_input_regions_follow_the_bound_box_and_foreground_controls() {
             for scale in [1., 1.25, 2.] {
                 let mut page = fixture(scale, html);
                 let id = find_id(&page, "content").unwrap();
-                let route = crate::controller::input_surface_routing::SurfaceRoute {
+                let route = crate::controller::routing::SurfaceRoute {
                     document: (7, 2),
                     origin: Offset { x: 10., y: 4. },
                 };

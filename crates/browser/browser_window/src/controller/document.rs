@@ -190,6 +190,28 @@ pub(crate) enum Command {
     CollectJavaScriptHeap,
     Stop,
 }
+
+impl Command {
+    /// Complete every request that expects a reply even when the document
+    /// cannot receive it. Fire-and-forget notifications need no response.
+    pub(super) fn reject(self, error: String) {
+        match self {
+            #[cfg(feature = "cdp")]
+            Self::Inspect { reply, .. } => {
+                let _ = reply.send(Err(error));
+            }
+            #[cfg(feature = "cdp")]
+            Self::SetFileInputFiles { reply, .. } => {
+                let _ = reply.send(Err(error));
+            }
+            Self::EvaluateInAllFrames { reply, .. } => {
+                let _ = reply.send(Err(error));
+            }
+            _ => {}
+        }
+    }
+}
+
 impl DocumentCommand for Command {
     const ORDINARY: Self = Self::Task;
     const LAYOUT_COLLECTION: Self = Self::CollectLayoutHeap;
@@ -1846,6 +1868,26 @@ fn title(page: &Page) -> String {
 #[cfg(test)]
 mod queue_tests {
     use super::*;
+
+    #[cfg(feature = "cdp")]
+    #[test]
+    fn rejected_file_input_reports_the_page_error() {
+        let (reply, result) = mpsc::channel();
+        let command = Command::SetFileInputFiles {
+            request: crate::inspection::FileInputFiles {
+                files: Vec::new(),
+                backend_node_id: Some(1),
+                frame_id: None,
+                element_id: None,
+            },
+            reply,
+        };
+        command.reject("Page document executor disconnected".into());
+        assert_eq!(
+            result.try_recv().unwrap(),
+            Err("Page document executor disconnected".into())
+        );
+    }
 
     #[test]
     fn queued_input_precedes_gc_even_behind_transport_wakes() {

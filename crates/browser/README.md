@@ -115,10 +115,36 @@ without a tab strip. Each WebContents keeps the outgoing Page's state-save
 token, the request waiting for a viewport, and the status of both the primary
 and pending Pages. The window supplies the UI choices that accompany a
 navigation and updates the address bar when a visible address changes.
-The toolbar's HTML
-[`<web-contents>`](browser_window/src/controller/chrome/web_contents.rs) binds a Surface
-into a layout box. Creating another box for a thumbnail does not create a
-second browsing context.
+The tab strip reserves auxiliary navigation targets by request ID and
+source document. Closing either tab or replacing the source document
+retires the reservation. A delayed continuation cannot open a second tab.
+
+The [window controller](browser_window/src/controller/mod.rs) handles
+provisional commits before routing ordinary Page events to the current
+tab or browser controls. An outgoing Page can still save its history state
+and report errors. Its failure updates the saved status for that Page
+while the new address and loading indicator remain visible.
+
+The [browser root](browser_window/src/controller/root.rs) hosts the HTML toolbar
+and binds Page surfaces to its [`<web-contents>`](browser_window/src/controller/chrome/web_contents.rs)
+slots. During a same-tab navigation it can keep the previous frame visible
+until the new Page submits a frame or the paint holding deadline expires.
+Hit testing skips the replacement while the old frame is held. A thumbnail
+shares its tab's browsing context. Content-only windows place their child
+surfaces directly in the scene.
+
+[Top-bar menus, select pickers and validation messages](browser_window/src/controller/overlays.rs)
+each use a separate HTML Page. The window routes input and publishes the
+scene before showing those Pages. A picker keeps its owner's list indices
+when it skips disabled options during keyboard navigation.
+
+The [input router](browser_window/src/controller/routing.rs) keeps document
+identities and surface origins across mouse capture, touch, gesture and
+wheel sequences. It translates coalesced and predicted samples with the
+same origin. A character paired with a key down follows the original
+document even if focus moved in between. The window resolves live Page
+handles and sends the events. A replaced document cannot pass its pending
+character to its successor.
 
 ### Inside one Page
 

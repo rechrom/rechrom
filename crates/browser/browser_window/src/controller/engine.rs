@@ -27,128 +27,8 @@ use std::{
 };
 
 pub use platform::display::DisplayProperties;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Viewport {
-    /// Reserved logical height in the root viewport. Child surfaces have no inset.
-    pub toolbar_height: u32,
-    pub toolbar_at_bottom: bool,
-    pub width: u32,
-    pub height: u32,
-    pub scale: f64,
-}
-
-/// Insets in the receiving Page's coordinates. The widget's layout and
-/// visible viewports use device pixels. CSS env() values use logical pixels.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct PageInsets {
-    pub viewport: browser::page::ViewportInsets,
-    pub safe_area: Option<platform::display::SafeAreaInsets>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct ResizeRequest {
-    pub(crate) insets: PageInsets,
-    pub viewport: Viewport,
-    /// Root browser viewport that owns this visual-properties update. A Page
-    /// may receive a derived child viewport (toolbar or content), but the root
-    /// value remains attached so its committed frame can acknowledge the
-    /// exact browser geometry that produced it.
-    pub root_viewport: Viewport,
-    pub queued_at: Instant,
-    pub samples: usize,
-}
-impl ResizeRequest {
-    pub fn new(viewport: Viewport, queued_at: Instant) -> Self {
-        Self {
-            viewport,
-            root_viewport: viewport,
-            insets: PageInsets::default(),
-            queued_at,
-            samples: 1,
-        }
-    }
-    pub(crate) fn for_page(self, viewport: Viewport, insets: PageInsets) -> Self {
-        Self { viewport, insets, ..self }
-    }
-    pub fn merge(&mut self, next: Self) {
-        self.viewport = next.viewport;
-        self.insets = next.insets;
-        self.root_viewport = next.root_viewport;
-        self.queued_at = self.queued_at.min(next.queued_at);
-        self.samples = self.samples.saturating_add(next.samples);
-    }
-    pub fn trace_id(self) -> u64 {
-        browser_tracing::instant_id(self.queued_at)
-    }
-}
-impl Viewport {
-    /// A Page widget has no browser toolbar of its own.
-    pub(crate) fn widget(self) -> Self {
-        Self { toolbar_height: 0, toolbar_at_bottom: false, ..self }
-    }
-
-    pub fn virtual_display(self) -> DisplayProperties {
-        let rect = platform::display::ScreenRect::new(
-            0, 0, self.logical_width().round() as i32,
-            (f64::from(self.height) / self.scale).round() as i32,
-        );
-        DisplayProperties {
-            screen: platform::display::ScreenInfo::new(rect, self.scale),
-            safe_area: None,
-        }
-    }
-
-    /// CLI and DevTools sizes describe the content in CSS pixels. Round the
-    /// two surfaces separately so the content gets the exact requested size.
-    pub fn for_content(width: u32, height: u32, scale: f64, toolbar_height: u32) -> Self {
-        let mut root = Self {
-            width: (f64::from(width) * scale).round() as u32,
-            height: (f64::from(height) * scale).round() as u32,
-            scale,
-            toolbar_height,
-            toolbar_at_bottom: false,
-        };
-        root.height = root.height.saturating_add(root.toolbar_pixels());
-        root
-    }
-    pub fn toolbar_dip(self) -> f64 {
-        f64::from(self.toolbar_height)
-    }
-    pub fn toolbar_pixels(self) -> u32 {
-        (self.toolbar_dip() * self.scale).round() as u32
-    }
-    pub fn content_top(self) -> u32 {
-        if self.toolbar_at_bottom { 0 } else { self.toolbar_pixels() }
-    }
-    pub fn content_top_dip(self) -> f64 {
-        if self.toolbar_at_bottom { 0.0 } else { self.toolbar_dip() }
-    }
-    pub fn toolbar_top(self) -> u32 {
-        if self.toolbar_at_bottom { self.content_pixels() } else { 0 }
-    }
-    pub fn logical_width(self) -> f64 {
-        f64::from(self.width) / self.scale
-    }
-    pub fn content_pixels(self) -> u32 {
-        self.height.saturating_sub(self.toolbar_pixels()).max(1)
-    }
-    /// Bottom controls float over the document. Its frame extends under
-    /// the controls while the visible viewport stops above them.
-    pub fn page_pixels(self) -> u32 {
-        if self.toolbar_at_bottom { self.height } else { self.content_pixels() }
-    }
-    pub fn content_height(self) -> f64 {
-        f64::from(self.content_pixels()) / self.scale
-    }
-    pub fn valid(self) -> bool {
-        self.width > 0
-            && self.height > self.toolbar_pixels()
-            && self.scale.is_finite()
-            && self.scale > 0.0
-            && u64::from(self.width) * u64::from(self.height) <= 64 * 1024 * 1024
-    }
-}
+pub use super::viewport::{ResizeRequest, Viewport};
+pub(crate) use super::viewport::PageInsets;
 
 pub(crate) fn memory_diagnostics_enabled() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -340,6 +220,70 @@ pub enum Command {
     Wake(EngineWakeToken),
     BeginFrame(BeginFrame),
 }
+
+pub(super) fn trace_resize(
+    resize: &ResizeRequest,
+) -> (browser_tracing::ScopeGuard, browser_tracing::Span) {
+    let scope = browser_tracing::scope(browser_tracing::Context {
+        target_id: super::page::CONTENT_TRACE_TARGET,
+        task_id: resize.trace_id(),
+        ..Default::default()
+    });
+    browser_tracing::interval(
+        "resize",
+        "ResizeHostQueue",
+        resize.queued_at,
+        Instant::now(),
+        &[("samples", resize.samples as f64)],
+    );
+    let mut trace = browser_tracing::span("resize", "Host.Resize");
+    trace.set("samples", resize.samples as f64);
+    trace.set("width", resize.viewport.width as f64);
+    trace.set("height", resize.viewport.height as f64);
+    trace.set("device_scale", resize.viewport.scale);
+    (scope, trace)
+}
+
+/// Keep the platform observation time and identity through normalization
+/// and dispatch, including replay into the frame-aligned input queue.
+pub(super) fn trace_wheel(
+    sample: &platform::host::wheel::WheelSample,
+) -> Option<browser_tracing::ScopeGuard> {
+    if !browser_tracing::enabled() {
+        return None;
+    }
+    let scope = browser_tracing::scope(browser_tracing::Context {
+        target_id: super::page::CONTENT_TRACE_TARGET,
+        input_id: browser_tracing::instant_id(sample.observed_at),
+        ..Default::default()
+    });
+    let native = sample.native.as_ref();
+    let dx = ("delta_x", sample.delta.x);
+    let dy = ("delta_y", sample.delta.y);
+    let phase = ("phase", native.map_or(0.0, |event| event.phase as f64));
+    let momentum = (
+        "momentum_phase",
+        native.map_or(0.0, |event| event.momentum_phase as f64),
+    );
+    browser_tracing::instant_at(
+        "input",
+        "WheelSample",
+        sample.observed_at,
+        &[
+            dx,
+            dy,
+            phase,
+            momentum,
+            ("position_x", sample.position.x),
+            ("position_y", sample.position.y),
+            ("scale_factor", sample.scale),
+            ("precise", sample.precise as u8 as f64),
+        ],
+    );
+    browser_tracing::instant("input", "WheelDispatched", &[dx, dy, phase, momentum]);
+    Some(scope)
+}
+
 #[cfg(test)]
 impl Command {
     fn diagnostic_name(&self) -> &'static str {
@@ -435,8 +379,7 @@ impl Output {
             (self.notify)(UserEvent::FrameReady);
         }
     }
-    #[cfg(test)]
-    fn message(&self, error: impl std::fmt::Display) {
+    pub(super) fn message(&self, error: impl std::fmt::Display) {
         (self.notify)(UserEvent::Message(error.to_string()));
     }
 }

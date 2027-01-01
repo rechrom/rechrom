@@ -154,7 +154,7 @@ pub struct BrowserRootFrame {
 #[derive(Clone, PartialEq)]
 pub(crate) struct Scene {
     /// Focused, visible widget permitted to show and hit-test handles.
-    pub selection_target: Option<crate::controller::input_surface_routing::SurfaceRoute>,
+    pub selection_target: Option<crate::controller::routing::SurfaceRoute>,
     pub viewport: Viewport,
     /// BrowserView-owned pixels that exist independently of renderer-owned
     /// toolbar and WebContents Surfaces. Keeping them in the root frame makes

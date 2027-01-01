@@ -317,24 +317,14 @@ pub(crate) struct Handle {
 }
 impl Handle {
     pub fn send(&self, command: Command) {
-        let fail = |command: Command, error: String| match command {
-            #[cfg(feature = "cdp")]
-            Command::Inspect { reply, .. } => {
-                let _ = reply.send(Err(error));
-            }
-            Command::EvaluateInAllFrames { reply, .. } => {
-                let _ = reply.send(Err(error));
-            }
-            _ => {}
-        };
         if !matches!(command, Command::Stop) {
             if let Some(error) = self.failure.lock().unwrap().as_ref() {
-                fail(command, error.unavailable());
+                command.reject(error.unavailable());
                 return;
             }
         }
         if let Err(mpsc::SendError(command)) = self.document_sender.send(command) {
-            fail(command, "Page document executor disconnected".into());
+            command.reject("Page document executor disconnected".into());
         }
     }
     pub fn failed(&self) -> bool {
