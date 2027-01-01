@@ -141,6 +141,28 @@ fn manual_assignment_is_retained_atomic_ordered_and_deduplicated() {
 }
 
 #[test]
+fn removing_a_slot_clears_distribution_but_retains_manual_assignment() {
+    run(r#"
+      const host=document.getElementById('host'),root=host.attachShadow({mode:'open',slotAssignment:'manual'});
+      const group=document.createElement('div'),s=document.createElement('slot');
+      const el=document.createElement('strong'),text=document.createTextNode('text');
+      host.appendChild(el);host.appendChild(text);group.appendChild(s);root.appendChild(group);
+      s.assign(el,text);
+      check(s.assignedNodes().length===2,'initial distribution');
+      host.parentNode.removeChild(host);
+      check(s.assignedNodes().length===2,'removing host preserves its shadow tree');
+      root.removeChild(group);
+      check(s.assignedNodes().length===0&&s.assignedElements({flatten:true}).length===0,'detached subtree');
+      root.appendChild(group);
+      check(s.assignedNodes()[0]===el&&s.assignedNodes()[1]===text,'subtree restored');
+      group.removeChild(s);s.name='renamed';
+      check(s.assignedNodes().length===0,'slot itself detached');
+      group.appendChild(s);
+      check(s.assignedNodes().length===2,'manual assignment retained');
+    "#);
+}
+
+#[test]
 fn slot_methods_ignore_script_projections_and_reject_autonomous_slot_constructor() {
     run(r#"
       const host=document.getElementById('host'),root=host.attachShadow({mode:'open'}),slot=document.createElement('slot'),a=document.createElement('b');

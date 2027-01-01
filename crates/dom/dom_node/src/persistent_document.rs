@@ -6781,8 +6781,15 @@ impl PersistentDocument {
         flattened
     }
 
+    // cpp: html_slot_element.h:119; html_slot_element.cc:82-89,496-548.
+    // Removing a slot or its ancestor from the shadow tree clears its
+    // distributed nodes, even though the manual assignment is retained.
+    // Removing the host leaves the slot in the same shadow tree. Our
+    // retained TreeScope alone does not distinguish these two cases.
     pub fn IsSlotSupportingAssignment(&self, node: usize) -> bool {
-        self.arena[node].IsHTMLElement("slot") && self.IsInShadowTree(node)
+        self.arena[node].IsHTMLElement("slot")
+            && self.IsInShadowTree(node)
+            && self.TreeRoot(node) == self.TreeScopeRoot(node)
     }
 
     fn DirectionAttribute(&self, element: usize) -> Option<&str> {
