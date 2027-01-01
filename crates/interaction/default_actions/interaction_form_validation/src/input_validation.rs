@@ -7,14 +7,15 @@ use super::{
         BaseTextInputType, NeedsToCheckDirtyFlag, PatternCache, ScriptRegexpFactory,
     },
     email_input_type::EmailInputType,
-    input_type::Type,
     listed_element::ValidityState,
-    step_range::{AnyStepHandling, StepDescription, StepRange, StepValueShouldBe},
 };
-use crate::core::html::parser::html_parser_idioms::NumberTypeParser;
-use crate::platform::wtf::decimal::Decimal;
+use input_values::{
+    kind::Type, number::NumberTypeParser,
+    step::{AnyStepHandling, StepDescription, StepRange, StepValueShouldBe},
+};
+use foundation::number_conversion::decimal::Decimal;
 
-pub use interaction_form_validation::ValidationRequired;
+pub use crate::ValidationRequired;
 /// Only source facts not owned by this input-type calculation. No DOM/Style/
 /// Layout engine, callback accessor or copied tree crosses this boundary.
 pub struct InputValidationFacts<'a> {
@@ -162,7 +163,7 @@ pub fn ValidationMessage(
     )
 }
 
-pub(super) fn range(facts: &InputValidationFacts<'_>, parser: &NumberTypeParser) -> StepRange {
+pub fn range(facts: &InputValidationFacts<'_>, parser: &NumberTypeParser) -> StepRange {
     use StepValueShouldBe::*;
     let (step, base, scale, mode, min, max, reversed) = match facts.kind {
         Type::kNumber => (
@@ -310,51 +311,11 @@ pub fn StepUp(
     if !step_range.HasStep() {
         return Err(StepUpError::NoAllowedValueStep);
     }
-    // 3.
-    if step_range.Minimum() > step_range.Maximum() {
+    let Some(new_value) = step_range.ApplyStep(
+        current, current_was_invalid, n, facts.step.eq_ignore_ascii_case("any"), parser,
+    ) else {
         return Ok(None);
-    }
-    // 4.
-    let aligned_maximum = step_range.StepSnappedMaximum();
-    if !aligned_maximum.IsFinite() {
-        return Ok(None);
-    }
-    let base = step_range.StepBase();
-    let step = step_range.Step();
-    let mut count = n;
-    let mut new_value = current;
-    let step_is_any = facts.step.eq_ignore_ascii_case("any");
-    if !step_is_any && step_range.StepMismatch(current) {
-        debug_assert!(!step.IsZero());
-        if count < 0.0 {
-            new_value = base + ((new_value - base) / step).Floor() * step;
-            count += 1.0;
-        } else if count > 0.0 {
-            new_value = base + ((new_value - base) / step).Ceil() * step;
-            count -= 1.0;
-        }
-    }
-    new_value = new_value + step_range.Step() * parser.FromDouble(count);
-    if !step_is_any {
-        new_value = step_range.AlignValueForStep(current, new_value);
-    }
-    // 8.
-    if new_value < step_range.Minimum() {
-        let aligned_minimum = base + ((step_range.Minimum() - base) / step).Ceil() * step;
-        debug_assert!(aligned_minimum >= step_range.Minimum());
-        new_value = aligned_minimum;
-    }
-    // 9.
-    if new_value > step_range.Maximum() {
-        new_value = aligned_maximum;
-    }
-    // 10.
-    debug_assert!(!current_was_invalid || current == decimal(0));
-    if !current_was_invalid
-        && ((count < 0.0 && current < new_value) || (count > 0.0 && current > new_value))
-    {
-        return Ok(None);
-    }
+    };
     // 11-12. SetValueAsDecimal(new_value, kDispatchNoEvent).
     if matches!(facts.kind, Type::kNumber | Type::kRange) {
         return Ok(Some(
@@ -367,6 +328,7 @@ pub fn StepUp(
     // BaseTemporalInputType::Serialize / SerializeWithComponents
     // (base_temporal_input_type.cc:149-168): the second format follows the
     // allowed value step, which exists here (step 2).
+    let step = step_range.Step();
     let format = if step.Remainder(decimal(60000)).IsZero() {
         temporal_input_type::SecondFormat::None
     } else if step.Remainder(decimal(1000)).IsZero() {
@@ -419,15 +381,11 @@ pub fn Evaluate(
 ) -> Result<ValidityState, ValidationRequired> {
     let mut result = ValidityState::default();
     result.value_missing = match facts.kind {
-        Type::kCheckbox => super::checkbox_input_type::CheckboxInputType::ValueMissingWithState(
-            facts.required,
-            facts.checked,
-        ),
+        // checkbox_input_type.cc:55-57, radio_input_type.cc:65-94,
+        // file_input_type.cc:97-100. Radio requiredness belongs to the group.
+        Type::kCheckbox => facts.required && !facts.checked,
         Type::kRadio => facts.radio_group_value_missing,
-        Type::kFile => super::file_input_type::FileInputType::ValueMissingWithState(
-            facts.required,
-            facts.files_empty,
-        ),
+        Type::kFile => facts.required && facts.files_empty,
         Type::kRange
         | Type::kColor
         | Type::kHidden

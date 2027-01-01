@@ -1,10 +1,10 @@
 pub mod base_button_input_type;
 pub mod base_checkable_input_type;
-pub mod base_text_input_type;
+pub use interaction_form_validation::base_text_input_type;
 pub mod button_input_type;
 pub mod checkbox_input_type;
 pub mod color_input_type;
-pub mod constraint_validation_message;
+pub use interaction_form_validation::constraint_validation_message;
 pub mod html_button_element;
 pub mod html_form_element;
 pub mod html_input_element;
@@ -25,15 +25,15 @@ pub mod text_control_element;
 pub mod text_control_inner_elements;
 pub mod text_field_input_type;
 
-pub mod email_input_type;
-pub mod url_input_type;
+pub use interaction_form_validation::email_input_type;
+pub use interaction_form_validation::url_input_type;
 
 
 pub mod file_input_type;
 pub mod image_input_type;
 
 
-pub mod input_validation;
-pub mod listed_element;
+pub use interaction_form_validation::input_validation;
+pub use interaction_form_validation::listed_element;
 
 pub mod input_value;

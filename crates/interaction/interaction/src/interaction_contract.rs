@@ -25,21 +25,7 @@ pub struct InteractionResult {
 /// Immutable submission admission lease and original DOM identities. Browser
 /// checks them when the scheduled task runs before it creates a new context.
 pub use interaction_default::default_actions_unit::input_types::FormSubmissionScheduling;
-/// Navigation decisions frozen before the synchronous formdata event. DOM
-/// entry construction stays in Interaction; the browser receives only values.
-#[derive(Clone, Debug)]
-pub struct FormSubmissionParameters {
-    pub scheduling: Option<FormSubmissionScheduling>,
-    pub form: u64,
-    pub submitter: Option<u64>,
-    pub action: String,
-    pub base_href: Option<String>,
-    /// Load and activation at submission time, before the target task runs.
-    pub replace_history_if_self: bool,
-    pub target: String,
-    pub method: interaction_default::core::html::forms::html_form_element::SubmitMethod,
-    pub enctype: String,
-}
+pub use interaction_default::form_submission::FormSubmissionParameters;
 
 #[derive(Clone, Debug)]
 pub struct PreparedFormSubmission {

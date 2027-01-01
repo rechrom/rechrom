@@ -1972,6 +1972,42 @@ fn spin_button_policy_routes_owner_mouse_and_scheduled_repeat_through_one_engine
         frame.DispatchNativeDOMEvent(EventRef::new(wheel), node, &document);
         assert_eq!(calls.wheel.get(), Some(120));
         assert_eq!(value(), before + 1);
+        drop(frame);
+
+        // Script and button steps share decimal alignment. Only the button
+        // enters beforeinput, where a listener may edit or veto the value.
+        let setup = page.Evaluate(r#"
+            const amountField = document.getElementById('amount');
+            amountField.setAttribute('min', '0.1');
+            amountField.setAttribute('step', '0.2');
+            amountField.value = '0.2';
+            let pendingStep = [];
+            document.addEventListener('beforeinput', event => {
+                pendingStep.push(event.data);
+                event.preventDefault();
+            }, true);
+            amountField.stepUp();
+            if (amountField.value !== '0.3' || pendingStep.length)
+                throw new Error('script alignment ' + amountField.value);
+        "#, "test:spin-step").unwrap();
+        assert!(setup.Succeeded(), "{:?}", setup.exception);
+        // The injected owner policy maps ArrowUp to ArrowDown.
+        let event = EventRef::new(KeyboardEvent::CreateWithInitializer(
+            false, "keydown",
+            &KeyboardEventInit { key: "ArrowUp".into(), key_code: 38, ..Default::default() },
+            clock.as_ref(),
+        ));
+        let window = page.MainWindow().unwrap();
+        window.WithHostRuntime(&mut |host| {
+            window.interaction.WithScriptRuntime(host, |engine| {
+                engine.DispatchNativeDOMEvent(event.clone(), node, &document);
+            });
+        }).unwrap();
+        let result = page.Evaluate(r#"
+            if (pendingStep.join() !== '0.1' || amountField.value !== '0.3')
+                throw new Error('canceled spin ' + pendingStep + '/' + amountField.value);
+        "#, "test:spin-cancel").unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
     });
 }
 
@@ -2297,6 +2333,16 @@ fn form_data_policy_builds_constructor_submission_and_navigation_entries() {
             const second = new FormData(f);
             if (second.has('send') || second.get('policy') !== 'installed')
                 throw new Error('submitter leaked');
+            // Resolve overrides after submit listeners and before formdata.
+            // The dialog branch must skip entry construction. A present
+            // empty override on the next submit means GET, even on a dialog form.
+            f.setAttribute('method', 'dialog');
+            let override = 'dialog';
+            send.setAttribute('formmethod', 'post');
+            f.addEventListener('submit', () => send.setAttribute('formmethod', override));
+            f.requestSubmit(send);
+            if (seen.length !== 2) throw new Error('dialog constructed entries');
+            override = '';
             f.requestSubmit(send);
             if (seen.join(',') !== 'installed/go,installed/null,installed/go')
                 throw new Error('event order ' + seen);
@@ -6053,11 +6099,18 @@ fn control_binding_and_spin_button_reach_the_installed_selection_engine() {
 
     #[derive(Default)]
     struct FormCalls {
+        evaluated: Cell<usize>,
         checks: std::cell::RefCell<Vec<(ValidationTarget, bool)>>,
         submissions: std::cell::RefCell<Vec<(FormSubmissionTrigger, Option<u64>)>>,
     }
     struct Forms(Rc<FormCalls>);
     impl IFormValidationEngine for Forms {
+        fn EvaluateControl(
+            &self, input: crate::ControlValidationInput<'_>,
+        ) -> Result<crate::ControlValidation, interaction::forms::ValidationRequired> {
+            self.0.evaluated.set(self.0.evaluated.get() + 1);
+            crate::FormValidationEngine.EvaluateControl(input)
+        }
         fn CheckValidity(
             &self, input: &crate::FormValidationInput<'_>,
         ) -> Result<bool, interaction::forms::ValidationRequired> {
@@ -6204,7 +6257,12 @@ fn control_binding_and_spin_button_reach_the_installed_selection_engine() {
         // A real ListedElement report travels through the Page's ChromeClient
         // and the supplied validation child, including its overlay and AX sink.
         let missing = id(&page.state, "missing");
+        forms.evaluated.set(0);
+        let value = frame.Query().FormValidation().ControlValidity(&document, missing).unwrap();
+        assert!(value.validity.value_missing);
+        assert_eq!(forms.evaluated.take(), 1, "script validity must reach the installed evaluator");
         assert!(!frame.CheckValidity(&document, missing, false).unwrap());
+        assert!(forms.evaluated.take() > 0, "native checks must use the same evaluator");
         assert_eq!(visible.get(), None);
         let form = id(&page.state, "order");
         let skip = id(&page.state, "skip");

@@ -317,7 +317,7 @@ impl<'a> SpinButtonElement<'a> {
             );
 
             if amount != 0 {
-                self.input.owner.Step(owner, amount.signum());
+                self.input.Step(owner, amount.signum());
             }
         }
     }

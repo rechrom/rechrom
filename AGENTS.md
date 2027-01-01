@@ -2051,7 +2051,12 @@ host. No GPU playback backend exists yet.
   `interaction_validation_message`. Build constructor, submission and POST
   navigation entries through the installed `IFormDataEngine`. Release DOM
   and layout borrows before dispatching formdata and keep the form guard
-  through the event. Route script and native form resets
+  through the event. The submission engine owns scheduling, including
+  the dialog branch, sandbox check and task version. Resolve submitter
+  overrides after submit listeners return. Freeze navigation parameters
+  before formdata and carry the form guard and version together across
+  deferred entry-list construction.
+  Route script and native form resets
   through the installed `IFormResetEngine`. Keep active forms with the
   Document and use the installed select engine to reset selects.
   Attach a fresh `IFormHistoryController` through the Page's
@@ -2060,8 +2065,13 @@ host. No GPU playback backend exists yet.
   attachments weak and preserve the installed select and temporal owners.
   Attach the installed `ITemporalInputEngine` once per frame. Route focus,
   keys, value changes, bad input and history through the same session.
-  Keep the frame borrowed during callbacks. Only `interaction_default` and
-  `temporal_input` share HTML conversion and step math in `input_values`.
+  Keep the frame borrowed during callbacks. Default actions, temporal input,
+  spin buttons and form validation share HTML conversion and step math in
+  `input_values`.
+  Route native, script and style validity queries through the installed
+  `IFormValidationEngine`. Only the script-only path supplies its own
+  evaluator. The frame commits validity and range flags to the live DOM
+  after evaluation and releases the borrow before dispatching invalid.
   Route popup input, invoker commands,
   script mutations, CloseWatcher calls and deferred events through the
   installed popup engine. Only the popup branch depends on `dialog`, `popover`,
@@ -2099,8 +2109,10 @@ host. No GPU playback backend exists yet.
   previous event or script invocation.
   Default actions route spin timers, button mouse events and the owner's
   keyboard, wheel and focus events to the same `ISpinButtonEngine`.
-  Keep numeric constraints and value changes with the number input. Check
-  the timer handle before rearming the repeat. Keep popup tasks with the
+  Keep number stepping in the spin engine and value changes on the live
+  control. Share ApplyStep with script and dispatch cancelable beforeinput
+  only on the user-edit path. Check the timer handle before rearming the
+  repeat. Keep popup tasks with the
   popup child and lifecycle state on the live Document.
   Only `temporal_input` and `select_control`
   use `interaction_type_ahead` directly. The installed select engine handles

@@ -4,6 +4,8 @@
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 mod button;
 mod field;
+mod number;
+pub use interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope;
 
 use button::SpinButtonElement;
 pub use button::SpinButtonState;
@@ -33,7 +35,10 @@ pub struct SpinButtonTimer(pub u64);
 pub trait ISpinButtonOwner {
     fn IsFocused(&self, node: u64) -> bool;
     fn FocusAndSelect(&self, node: u64);
-    fn Step(&self, node: u64, direction: i32);
+    fn BeginEventQueueScope(&self) -> EventQueueScope<'_>;
+    fn BeforeInputInsertText(&self, data: &str) -> bool;
+    fn SetNumberValue(&self, node: u64, value: String, user_edit: bool);
+    fn NotifyValueChanged(&self, node: u64);
     fn DispatchChange(&self, node: u64);
 }
 
@@ -72,6 +77,7 @@ pub trait ISpinButtonFrame {
 pub struct SpinButtonInput<'a> {
     pub document: &'a RefCell<dom::DOM>,
     pub state: &'a SpinButtonState,
+    pub numbers: &'a input_values::number::NumberTypeParser,
     pub owner: &'a dyn ISpinButtonOwner,
     pub frame: &'a dyn ISpinButtonFrame,
     pub use_system_repeat_timing: bool,

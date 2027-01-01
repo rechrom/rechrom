@@ -7,7 +7,7 @@ pub use crate::core::html::forms::constraint_validation_message::{
     ConstraintValidationLocale, ConstraintValidationText,
 };
 use crate::core::html::forms::{
-    base_text_input_type::{NeedsToCheckDirtyFlag::kCheckDirtyFlag, PatternCache},
+    base_text_input_type::NeedsToCheckDirtyFlag::kCheckDirtyFlag,
     html_text_area_element::HTMLTextAreaElement,
     input_validation::{self, InputValidationFacts},
     listed_element::ValidityState,
@@ -19,11 +19,13 @@ use crate::core::html::parser::html_parser_idioms::NumberTypeParser;
 use dom::{DOMFormControlClass as C, DOMInputType as T};
 pub use input_validation::ValidationRequired;
 pub use input_values::date::DateTimeField;
-use input_values::kind::IsTemporal;
-use interaction_form_validation::{FormValidationInput, IFormValidationFrame, ValidationTarget};
+use interaction_form_validation::{
+    ControlValidationInput, FormValidationEngine, FormValidationInput, IFormValidationEngine,
+    IFormValidationFrame, ValidationPatterns, ValidationTarget,
+};
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     rc::Rc,
 };
 use temporal_input::{
@@ -55,7 +57,7 @@ impl FormValidation {
         &self,
         document: &InteractionDocument,
     ) -> Result<(), ValidationRequired> {
-        RefreshControlValidity(document, &self.0)
+        RefreshWith(document, &self.0, self.Engine())
     }
 
     pub fn ControlValidity(
@@ -63,7 +65,13 @@ impl FormValidation {
         document: &InteractionDocument,
         id: u64,
     ) -> Result<ControlValidation, ValidationRequired> {
-        ControlValidity(document, &self.0, id)
+        EvaluateWith(document, &self.0, id, self.Engine())
+    }
+
+    // A Window can be created without an InteractionEngine. Only the script
+    // entry point supplies the standalone policy for that configuration.
+    fn Engine(&self) -> &dyn IFormValidationEngine {
+        self.0.ValidationEngine().unwrap_or(&FormValidationEngine)
     }
 
     pub fn MetaAccelerator(&self) -> bool {
@@ -72,11 +80,9 @@ impl FormValidation {
 }
 
 pub struct FormValidationState {
-    locale: ConstraintValidationLocale,
-    engine: RefCell<Option<Rc<dyn ScriptRegexpFactory>>>,
+    patterns: ValidationPatterns,
     input_values: Rc<PageInputValueSanitizer>,
     message_anchors: RefCell<HashSet<dom::Node>>,
-    patterns: RefCell<HashMap<dom::Node, Rc<PatternCache>>>,
 }
 impl FormValidationState {
     pub(super) fn new(
@@ -84,16 +90,12 @@ impl FormValidationState {
         engine: Option<&dyn crate::ITemporalInputEngine>,
     ) -> Self {
         Self {
-            // The embedding currently declares English resources. This is a
-            // resource backend, never a fallback constraint algorithm.
-            locale: ConstraintValidationLocale,
-            engine: RefCell::new(None),
+            patterns: ValidationPatterns::default(),
             input_values: Rc::new(PageInputValueSanitizer {
                 temporal: engine.map(|engine| engine.Attach(&numbers)),
                 numbers,
             }),
             message_anchors: RefCell::new(HashSet::new()),
-            patterns: RefCell::new(HashMap::new()),
         }
     }
 }
@@ -110,9 +112,12 @@ impl DefaultActionState {
         self.validation.input_values.temporal.as_deref()
     }
 
+    pub(super) fn ValidationEngine(&self) -> Option<&dyn IFormValidationEngine> {
+        self.controls.as_ref().map(|controls| controls.form_validation.as_ref())
+    }
+
     pub fn SetValidationPatternEngine(&self, engine: Rc<dyn ScriptRegexpFactory>) {
-        self.validation.patterns.borrow_mut().clear();
-        *self.validation.engine.borrow_mut() = Some(engine);
+        self.validation.patterns.SetFactory(engine);
     }
 }
 pub use crate::core::html::forms::input_validation::StepUpError;
@@ -167,13 +172,7 @@ pub fn StepUpControl(
     input_validation::StepUp(&facts, n, &parser)
 }
 
-#[derive(Clone, Debug)]
-pub struct ControlValidation {
-    pub will_validate: bool,
-    pub validity: ValidityState,
-    pub message: Rc<[u16]>,
-    pub sub_message: Rc<[u16]>,
-}
+pub use interaction_form_validation::ControlValidation;
 // ValidationMessageClientImpl queries ListedElement after layout. Keep the
 // validity algorithm and the input type caches in their owning package.
 impl crate::validation::ValidationMessageSource for DefaultActionState {
@@ -202,12 +201,20 @@ pub fn RefreshControlValidity(
     document: &InteractionDocument,
     state: &DefaultActionState,
 ) -> Result<(), ValidationRequired> {
+    RefreshWith(document, state, state.ValidationEngine().ok_or(ValidationRequired::FormValidationEngine)?)
+}
+
+fn RefreshWith(
+    document: &InteractionDocument,
+    state: &DefaultActionState,
+    engine: &dyn IFormValidationEngine,
+) -> Result<(), ValidationRequired> {
     let pending = document
         .borrow()
         .GetDocument()
         .PendingControlValidityNodeIds();
     for id in pending {
-        ControlValidity(document, state, id)?;
+        EvaluateWith(document, state, id, engine)?;
     }
     Ok(())
 }
@@ -218,11 +225,22 @@ pub fn ControlValidity(
     state: &DefaultActionState,
     id: u64,
 ) -> Result<ControlValidation, ValidationRequired> {
+    EvaluateWith(document, state, id, state.ValidationEngine().ok_or(ValidationRequired::FormValidationEngine)?)
+}
+
+fn EvaluateWith(
+    document: &InteractionDocument,
+    state: &DefaultActionState,
+    id: u64,
+    engine: &dyn IFormValidationEngine,
+) -> Result<ControlValidation, ValidationRequired> {
     let mut owner = document.borrow_mut();
     let d = owner.GetDocumentMut();
     let Some(i) = d.FindNodeById(id) else {
         return Ok(ControlValidation {
             will_validate: false,
+            in_range: false,
+            out_of_range: false,
             validity: ValidityState::default(),
             message: Rc::from([]),
             sub_message: Rc::from([]),
@@ -230,227 +248,31 @@ pub fn ControlValidity(
     };
     d.UpdateControlWillValidate(i);
     let will_validate = d.CachedControlWillValidate(i).unwrap_or(false);
-    let mut validity = ValidityState::default();
-    let mut message: Rc<[u16]> = Rc::from([]);
-    let mut sub_message: Rc<[u16]> = Rc::from([]);
-    let locale = state.validation.locale;
-    // HTMLInputElement::IsInRange / IsOutOfRange; false for other controls.
-    let mut range_state = (false, false);
-    match d.FormControlClass(i) {
-        Some(C::Input) => {
-            let kind = d.InputType(i).expect("input type owner");
-            let node = d.Node(i);
-            let attribute = |name: &str| node.AttributeValueUTF16Slice(name).unwrap_or_default();
-            let value = d.ControlValueUTF16(i);
-            let inner = d.TextControlInnerEditorValueUTF16(i);
-            let min = attribute("min");
-            let max = attribute("max");
-            let original = attribute("value");
-            let step = node.FindAttribute("step").map_or("", |a| a.value.as_str());
-            let group_missing = kind == T::kRadio
-                && node
-                    .FindAttribute("name")
-                    .is_some_and(|a| !a.value.is_empty())
-                && {
-                    let (required, checked) = if let Some(scope) = d.RadioGroupScopeFor(i) {
-                        let name = &node.FindAttribute("name").unwrap().value;
-                        (
-                            d.RadioIsInRequiredGroup(i),
-                            d.RadioCheckedButtonForGroup(scope, name).is_some(),
-                        )
-                    } else {
-                        let members = d.RadioGroupNodeIds(i);
-                        (
-                            members.iter().any(|&id| {
-                                d.FindNodeById(id)
-                                    .is_some_and(|n| d.Node(n).FindAttribute("required").is_some())
-                            }),
-                            members
-                                .iter()
-                                .any(|&id| d.FindNodeById(id).is_some_and(|n| d.ControlChecked(n))),
-                        )
-                    };
-                    crate::core::html::forms::radio_input_type::RadioInputType::ValueMissingWithGroup(required,checked)
-                };
-            let facts = InputValidationFacts {
-                kind: super::input_types::SourceType(kind),
-                value: &value,
-                inner_editor_value: &inner,
-                required: node.FindAttribute("required").is_some(),
-                disabled_or_readonly: d.IsDisabledFormControl(i)
-                    || (kind.SupportsReadOnly() && node.FindAttribute("readonly").is_some()),
-                checked: d.ControlChecked(i),
-                radio_group_value_missing: group_missing,
-                files_empty: d.InputFiles(i).is_none_or(|files| files.length() == 0),
-                multiple: node.FindAttribute("multiple").is_some(),
-                dirty: d.HasDirtyControlValue(i),
-                user_edit: d.TextControlLastChangeWasUserEdit(i),
-                min_length: d.TextControlMinLength(i),
-                max_length: d.TextControlMaxLength(i),
-                pattern: node.AttributeValueUTF16Slice("pattern"),
-                minimum: min,
-                maximum: max,
-                step,
-                value_attribute: original,
-            };
-            let pattern = state
-                .validation
-                .patterns
-                .borrow_mut()
-                .entry(d.NodeHandle(i))
-                .or_default()
-                .clone();
-            let engine = state.validation.engine.borrow().clone();
-            // html_input_element.cc:1861-1867: willValidate() &&
-            // input_type_->IsInRange(Value()) / IsOutOfRange(Value()).
-            if will_validate {
-                range_state = input_validation::RangeState(&facts, &state.numbers);
-            }
-            validity = input_validation::Evaluate(
-                &facts,
-                &pattern,
-                engine.as_deref(),
-                &state.numbers,
-                |value| {
-                    String::from_utf16(value)
-                        .ok()
-                        .is_some_and(|value| url::Url::parse(&value).is_ok())
-                },
-            )?;
-            if IsTemporal(kind) {
-                validity.bad_input = state
-                    .TemporalInput()
-                    .is_some_and(|session| session.HasBadInput(d, i, &value));
-            }
-            message =
-                input_validation::ValidationMessage(&facts, validity, &state.numbers, &locale)
-                    .into();
-            if validity.pattern_mismatch
-                && !validity.bad_input
-                && !validity.value_missing
-                && !validity.type_mismatch
-            {
-                sub_message = Rc::from(attribute("title"));
-            }
-        }
-        Some(C::TextArea) => {
-            let value = d.ControlValueUTF16(i);
-            validity.value_missing = crate::core::html::forms::text_field_input_type::TextFieldInputType::ValueMissingWithState(&value,d.Node(i).FindAttribute("required").is_some(),d.IsDisabledFormControl(i)||d.Node(i).FindAttribute("readonly").is_some());
-            if will_validate {
-                validity.too_long = HTMLTextAreaElement::TooLongWithState(
-                    &value,
-                    d.TextControlMaxLength(i),
-                    kCheckDirtyFlag,
-                    d.TextControlLastChangeWasUserEdit(i),
-                );
-                validity.too_short = HTMLTextAreaElement::TooShortWithState(
-                    &value,
-                    d.TextControlMinLength(i),
-                    kCheckDirtyFlag,
-                    d.TextControlLastChangeWasUserEdit(i),
-                );
-            }
-        }
-        Some(C::Select) => {
-            if d.Node(i).FindAttribute("required").is_some() {
-                let collection = d.SelectCollection(i);
-                let selected =
-                    collection
-                        .OptionNodeIds()
-                        .iter()
-                        .enumerate()
-                        .find_map(|(offset, &id)| {
-                            let option = d.FindNodeById(id)?;
-                            d.OptionSelected(option).then_some((offset, option))
-                        });
-                let placeholder = !d.SelectIsMultiple(i)
-                    && d.SelectSize(i) <= 1
-                    && collection
-                        .OptionNodeIds()
-                        .first()
-                        .and_then(|&id| d.FindNodeById(id))
-                        .is_some_and(|option| {
-                            d.OptionValueUTF16(option).is_empty()
-                                && collection.ListItemNodeIds().first()
-                                    == Some(&d.Node(option).Id())
-                        });
-                validity.value_missing = crate::core::html::forms::html_select_element::HTMLSelectElement::ValueMissingWithState(
-                    true,
-                    selected.and_then(|(offset, _)| i32::try_from(offset).ok()),
-                    placeholder,
-                );
-            }
-        }
-        _ => {}
-    }
-    if d.FormControlClass(i) == Some(C::TextArea) {
-        let text = if validity.value_missing {
-            Some(ConstraintValidationText::ValueMissing)
-        } else if validity.too_long {
-            Some(ConstraintValidationText::TooLong {
-                length: d.ControlValueUTF16(i).len(),
-                limit: d.TextControlMaxLength(i),
-            })
-        } else if validity.too_short {
-            Some(ConstraintValidationText::TooShort {
-                length: d.ControlValueUTF16(i).len(),
-                limit: d.TextControlMinLength(i),
-            })
-        } else {
-            None
-        };
-        if let Some(text) = text {
-            message = locale.QueryValidationText(text, &[], &[]).into();
-        }
-    } else if d.FormControlClass(i) == Some(C::Select) && validity.value_missing {
-        message = locale
-            .QueryValidationText(ConstraintValidationText::ValueMissingSelect, &[], &[])
-            .into();
-    }
-    let custom = d.ControlCustomValidationMessageUTF16(i);
-    if d.ElementInternalsTargetIsFormAssociated(i) {
-        let flags = d.ElementInternalsValidityFlags(i);
-        validity = ValidityState {
-            value_missing: flags & 1 != 0,
-            type_mismatch: flags & 2 != 0,
-            pattern_mismatch: flags & 4 != 0,
-            too_long: flags & 8 != 0,
-            too_short: flags & 16 != 0,
-            range_underflow: flags & 32 != 0,
-            range_overflow: flags & 64 != 0,
-            step_mismatch: flags & 128 != 0,
-            bad_input: flags & 256 != 0,
-            custom_error: flags & 512 != 0,
-        };
-        if !validity.valid() {
-            message = custom.clone();
-        }
-        if validity.pattern_mismatch {
-            sub_message = d
-                .Node(i)
-                .AttributeValueUTF16Slice("title")
-                .map(Rc::from)
-                .unwrap_or_default();
-        }
-    } else {
-        validity.custom_error = !custom.is_empty();
-    }
-    if !will_validate && !d.ElementInternalsTargetIsFormAssociated(i) {
-        message = Rc::from([]);
-        sub_message = Rc::from([]);
-    } else if !custom.is_empty() && !d.ElementInternalsTargetIsFormAssociated(i) {
-        message = custom;
-        sub_message = Rc::from([]);
-    }
-    d.CommitControlValidity(i, validity.valid());
-    d.CommitControlRangeState(i, range_state.0, range_state.1);
-    Ok(ControlValidation {
+    let result = engine.EvaluateControl(ControlValidationInput {
+        document: d,
+        index: i,
         will_validate,
-        validity,
-        message,
-        sub_message,
-    })
+        numbers: &state.numbers,
+        patterns: &state.validation.patterns,
+        temporal_bad_input: &|value| state.TemporalInput()
+            .is_some_and(|session| session.HasBadInput(d, i, value)),
+        textarea_limits: &|value| {
+            let user_edit = d.TextControlLastChangeWasUserEdit(i);
+            (
+                HTMLTextAreaElement::TooLongWithState(
+                    value, d.TextControlMaxLength(i), kCheckDirtyFlag, user_edit,
+                ),
+                HTMLTextAreaElement::TooShortWithState(
+                    value, d.TextControlMinLength(i), kCheckDirtyFlag, user_edit,
+                ),
+            )
+        },
+    })?;
+    d.CommitControlValidity(i, result.validity.valid());
+    d.CommitControlRangeState(i, result.in_range, result.out_of_range);
+    Ok(result)
 }
+
 /// One dispatch context supplies the same control facts that CSS and script
 /// read, without retaining a DOM borrow across an invalid listener.
 impl IFormValidationFrame for InputTypeContext<'_> {

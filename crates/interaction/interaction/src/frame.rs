@@ -839,30 +839,16 @@ impl<'a> Interaction<'a> {
     pub(crate) fn ContinueFormSubmission(
         &self,
         document: &InteractionDocument,
-        result: Result<Option<crate::input_type::PrepareFormEntryListResult>, crate::input_type::FormDataAdmission>,
+        result: crate::input_type::FormSubmissionResult,
     ) {
         use crate::input_type::PrepareFormEntryListResult;
-        let prepared = match result {
-            Ok(Some(prepared)) => prepared,
-            Ok(None) => return,
+        let (prepared, parameters) = match result {
+            Ok(ready) => ready,
             Err(error) => {
                 self.EmitFormSubmissionError(error);
                 return;
             }
         };
-        let token = match &prepared {
-            PrepareFormEntryListResult::Ready(pending) => pending.Token(),
-            PrepareFormEntryListResult::NeedsLifecycle(token) => token,
-        };
-        let Some(mut parameters) = FormSubmissionParametersFor(
-            document,
-            token.Form(),
-            token.Submitter(),
-            self.HasTransientUserActivation(),
-        ) else {
-            return;
-        };
-        parameters.scheduling = token.Scheduling();
         match prepared {
             PrepareFormEntryListResult::Ready(pending) => {
                 // Append consumed the call-scoped geometry. Finish uses a
@@ -1758,50 +1744,4 @@ impl interaction_default::core::html::html_anchor_element::AnchorFrame for Frame
     fn Client(&self) -> Rc<dyn interaction_default::IAnchorNavigationClient> {
         self.client.clone()
     }
-}
-
-fn FormSubmissionParametersFor(
-    owner: &InteractionDocument,
-    form: u64,
-    submitter: Option<u64>,
-    has_activation: bool,
-) -> Option<crate::interaction_contract::FormSubmissionParameters> {
-    use interaction_default::core::loader::form_submission::FormSubmissionAttributes;
-    let owner = owner.borrow();
-    let document = owner.GetDocument();
-    let form_index = document.FindNodeById(form)?;
-    let submitter_index = submitter.and_then(|id| document.FindNodeById(id));
-    let attribute = |index: usize, name: &str| {
-        document
-            .Node(index)
-            .FindAttribute(name)
-            .map(|a| a.value.clone())
-    };
-    let value = |name: &str, override_name: &str| {
-        submitter_index
-            .and_then(|index| attribute(index, override_name))
-            .or_else(|| attribute(form_index, name))
-            .unwrap_or_default()
-    };
-    // Chromium 6c1d401fcca5 core/loader/form_submission.cc:272-275,400-414.
-    // Use the Document's effective base (including base-uri policy), and
-    // freeze the history decision before a delayed submission crosses load.
-    let mut target = value("target", "formtarget");
-    if target.is_empty() {
-        target = document.HTMLDocumentBaseTarget();
-    }
-    Some(crate::interaction_contract::FormSubmissionParameters {
-        scheduling: None,
-        form,
-        submitter,
-        action: value("action", "formaction")
-            .trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c'))
-            .into(),
-        base_href: Some(document.BaseURL().AsStr().to_owned()),
-        replace_history_if_self: !document.LoadEventFinished() && !has_activation,
-        target,
-        method: FormSubmissionAttributes::ParseMethod(&value("method", "formmethod")),
-        enctype: FormSubmissionAttributes::ParseEncodingType(&value("enctype", "formenctype"))
-            .into(),
-    })
 }

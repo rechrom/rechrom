@@ -79,10 +79,6 @@ impl<'a> RadioInputType<'a> {
     pub fn AutoAppearance(&self) -> CheckableAppearance {
         CheckableAppearance::kRadio
     }
-    // Source: radio_input_type.cc:65-94 (the group's required/checked facts).
-    pub fn ValueMissingWithGroup(required: bool, checked: bool) -> bool {
-        required && !checked
-    }
     // Source: radio_input_type.cc:340-365.
     pub fn CheckedRadioButtonForGroup(&self) -> Option<u64> {
         Self::CheckedButtonFor(self.GetElement())

@@ -57,10 +57,6 @@ impl<'a> CheckboxInputType<'a> {
     pub fn AutoAppearance(&self) -> CheckableAppearance {
         CheckableAppearance::kCheckbox
     }
-    // Source: checkbox_input_type.cc:55-57.
-    pub fn ValueMissingWithState(required: bool, checked: bool) -> bool {
-        required && !checked
-    }
     // Source: checkbox_input_type.cc:127-129.
     pub fn ShouldAppearIndeterminate(&self) -> bool {
         self.GetElement().indeterminate()

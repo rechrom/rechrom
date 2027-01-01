@@ -51,12 +51,6 @@ impl<'a> InputTypeView<'a> for FileInputType<'a> {
     }
 }
 
-impl FileInputType<'_> {
-    /// file_input_type.cc:97-100.
-    pub fn ValueMissingWithState(required: bool, files_empty: bool) -> bool {
-        required && files_empty
-    }
-}
 
 impl picker::IFilePickerInput for HTMLInputElement<'_> {
     fn NodeId(&self) -> u64 {

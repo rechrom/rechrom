@@ -3779,10 +3779,20 @@ dependencies = [
 [[package]]
 name = "interaction_form_submission"
 version = "0.0.1"
+dependencies = [
+ "dom",
+ "interaction_event_dispatch",
+]
 
 [[package]]
 name = "interaction_form_validation"
 version = "0.0.1"
+dependencies = [
+ "dom",
+ "foundation",
+ "input_values",
+ "url",
+]
 
 [[package]]
 name = "interaction_fragment_hit_testing"
@@ -7828,6 +7838,8 @@ dependencies = [
  "dom",
  "foundation",
  "gfx",
+ "input_values",
+ "interaction_event_dispatch",
 ]
 
 [[package]]

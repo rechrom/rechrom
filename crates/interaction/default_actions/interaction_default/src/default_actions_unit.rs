@@ -219,7 +219,7 @@ pub trait DefaultActionsHost: crate::ISpinButtonFrame + crate::select::IListBoxA
     /// Resume this listener turn after validation or entry-list preparation.
     fn ContinueFormSubmission(
         &self,
-        result: Result<Option<input_types::PrepareFormEntryListResult>, input_types::FormDataAdmission>,
+        result: input_types::FormSubmissionResult,
     );
     /// FormDataEvent dispatch retaining the mutable FormData owner.
     fn DispatchFormData(&self, target: u64, data: Rc<FormDataObject>);
@@ -342,7 +342,7 @@ impl InputTypeContext<'_> {
         self.default_action_state.controls.as_ref().map(|c| c.activation.as_ref())
     }
     pub(crate) fn FormValidationEngine(&self) -> Option<&dyn crate::IFormValidationEngine> {
-        self.default_action_state.controls.as_ref().map(|c| c.form_validation.as_ref())
+        self.default_action_state.ValidationEngine()
     }
     pub(crate) fn FormSubmissionEngine(&self) -> Option<&dyn crate::IFormSubmissionEngine> {
         self.default_action_state.controls.as_ref().map(|c| c.form_submission.as_ref())

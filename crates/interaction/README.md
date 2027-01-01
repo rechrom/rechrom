@@ -562,8 +562,8 @@ root crate `interaction_default` takes thirteen children through interfaces.
 | ├ `ISummaryActivationEngine` | [`activation/summary_activation`](default_actions/activation/summary_activation/src/lib.rs) | Check the main summary and nested controls before activation |
 | └ `IKeyboardActivationEngine` | [`activation/keyboard/keyboard_activation`](default_actions/activation/keyboard/keyboard_activation/src/lib.rs) | Handle keyboard clicks and coordinate radio focus and activation |
 |   └ `IRadioNavigationEngine` | [`activation/keyboard/radio_navigation`](default_actions/activation/keyboard/radio_navigation/src/lib.rs) | Find a focusable group member in DOM order, including wraparound |
-| `IFormValidationEngine` | `interaction_form_validation` | Check a control or form, dispatch invalid events and choose the first reportable control |
-| `IFormSubmissionEngine` | `interaction_form_submission` | Admit submission, run interactive checks, dispatch submit and guard scheduling |
+| `IFormValidationEngine` | `interaction_form_validation` | Evaluate control constraints, compute validation messages and range flags, dispatch invalid events and choose the first reportable control |
+| `IFormSubmissionEngine` | `interaction_form_submission` | Admit submission, run interactive checks, dispatch submit and schedule dialog or navigation work |
 | `IFormDataEngine` | [`form_data`](default_actions/form_data/src/lib.rs) | Construct the ordered entries for script, submission and POST navigation |
 | `IFormResetEngine` | [`form_reset`](default_actions/form_reset/src/lib.rs) | Run cancelable reset, restore associated controls and notify the frame |
 | `IFormHistoryEngine` | [`form_history`](default_actions/form_history/src/lib.rs) | Attach a document controller for lazy history snapshots, matching and restoration |
@@ -679,6 +679,22 @@ and wraps at the boundary without collecting the group. The keyboard
 parent focuses the returned node and dispatches its simulated click.
 Declining navigation leaves the key for subsequent default handlers.
 
+Script, style and native checks use the same `IFormValidationEngine`
+installed on the frame. The frame lends `EvaluateControl` the Document,
+pattern cache, number parser and access to the temporal and textarea
+editors. It writes the returned validity and range flags to the live
+control and releases the borrow before dispatching `invalid`. Script
+can also use the built-in evaluator on a frame without default actions.
+
+After `submit` listeners return, `IFormSubmissionEngine` borrows the live
+Document to resolve the form and submitter attributes. An empty override
+still wins. A dialog submission skips entry construction. For navigation,
+the engine freezes the target, action, method, encoding and history policy
+and releases its borrow before calling the frame. The frame carries these
+values with the form guard and task version through any layout update.
+The same submission parameters reach the loader even if a `formdata`
+listener changes the form.
+
 The Page selects one `IFormDataEngine` for `new FormData(form, submitter)`,
 native submission and the Navigation API's POST data. The
 [`form_data` package](default_actions/form_data/Cargo.toml) depends on
@@ -755,9 +771,13 @@ native key at the minute field and restores the edit in a second Page.
 The Page selects one [`ISpinButtonEngine`](default_actions/spin_button/src/lib.rs).
 A mouse event arrives at the inner shadow button. Arrow keys, wheel and
 focus events arrive at its owner. Both paths borrow `SpinButtonInput`.
-The button chooses the step direction. `ISpinButtonOwner` applies it through
-the live number input, preserving its step range, beforeinput and change
-events. `ISpinButtonFrame` provides layout reads, pointer capture, blocking
+The button chooses the direction and applies the number input's constraints
+using the live attributes. Script and user actions share decimal alignment
+and clamping in `input_values::step::StepRange::ApplyStep`. Script rejects
+`step=any` while a user action uses the default step. Only the spin path
+asks `ISpinButtonOwner` to dispatch cancelable `beforeinput`. The owner
+also commits the value and sends input, change and accessibility events.
+`ISpinButtonFrame` provides layout reads, pointer capture, blocking
 wheel registration and scheduling. The frame keeps button state by document
 identity and node ID.
 
@@ -1188,13 +1208,13 @@ size-sensitive embedder should name only the implementations it wants to link.
 | │ ├ `ISummaryActivationEngine` | Main summary eligibility and nested control exclusion |
 | │ └ `IKeyboardActivationEngine` | Button, summary, clickable input, checkbox and radio key handling |
 | │   └ `IRadioNavigationEngine` | Arrow direction, focusable group traversal and wraparound |
-| ├ `IFormValidationEngine` | Interactive validation and invalid event ordering |
-| ├ `IFormSubmissionEngine` | Script, button and implicit submission, reentry and scheduling admission |
+| ├ `IFormValidationEngine` | Control validity, messages, range flags and invalid event ordering |
+| ├ `IFormSubmissionEngine` | Script, button and implicit submission, reentry and task scheduling |
 | ├ `IFormDataEngine` | Layout preflight, ordered control entries, file identity and password metadata |
 | ├ `IFormResetEngine` | Script and native activation, cancellation, per-form reentry and control defaults |
 | ├ `IFormHistoryEngine` | Per-document controller, lazy serialization, duplicate control matching and queued restoration |
 | ├ `ITemporalInputEngine` | Frame editor session, field focus, numeric and symbolic input, validation and history |
-| ├ `ISpinButtonEngine` | Inner button input, owner events, pointer capture and repeat scheduling |
+| ├ `ISpinButtonEngine` | Number stepping, owner events, pointer capture and repeat scheduling |
 | ├ `IAnchorEngine` | Link eligibility, Enter, clicks, download policy, audit pings and navigation continuations |
 | ├ `IPickerEngine` | File and color activation, script opening, replies and drops |
 | │ ├ `IFilePickerEngine` | File requests, selection identity, directory results and drops |

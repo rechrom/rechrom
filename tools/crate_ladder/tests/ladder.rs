@@ -3257,7 +3257,7 @@ fn interaction_three_doors() {
                 | "interaction_keyboard_input"
                 | "interaction_mouse_input" | "interaction_pointer_input"
                 | "interaction_wheel_input" | "interaction_scroll_controls" => Some("interaction_event_handling"),
-                "input_values" if name == "temporal_input" => None,
+                "input_values" if matches!(name.as_str(), "temporal_input" | "interaction_form_validation" | "spin_button") => None,
                 "navigation_request" if name == "anchor" => None,
                 "select_popup" | "menu_list_selection" | "list_box_selection" | "option_selection" => Some("select_control"),
                 "radio_navigation" => Some("keyboard_activation"),

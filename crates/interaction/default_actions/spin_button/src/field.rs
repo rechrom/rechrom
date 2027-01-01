@@ -79,7 +79,7 @@ impl SpinButtonInput<'_> {
         } else {
             return false;
         };
-        self.owner.Step(owner, step);
+        self.Step(owner, step);
         self.owner.DispatchChange(owner);
         true
     }

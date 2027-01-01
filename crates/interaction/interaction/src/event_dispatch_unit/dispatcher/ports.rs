@@ -640,7 +640,7 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     }
     fn ContinueFormSubmission(
         &self,
-        result: Result<Option<crate::input_type::PrepareFormEntryListResult>, crate::input_type::FormDataAdmission>,
+        result: crate::input_type::FormSubmissionResult,
     ) {
         self.FrameForTurn().ContinueFormSubmission(&self.document, result);
     }

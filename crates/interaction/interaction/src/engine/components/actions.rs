@@ -571,10 +571,9 @@ impl IDefaultActionEngine for DefaultActionEngine {
         frame: &Interaction<'_>,
         document: &InteractionDocument,
     ) -> Result<(), crate::forms::ValidationRequired> {
-        frame
-            .Query()
-            .FormValidation()
-            .RefreshControlValidity(document)
+        interaction_default::default_actions_unit::form_validation::RefreshControlValidity(
+            document, &frame.FormControlState(),
+        )
     }
     fn RefreshSelect(&self, frame: &Interaction<'_>, document: &InteractionDocument, select: u64) {
         frame.RefreshSelectTextStyleAndContent(document, select)

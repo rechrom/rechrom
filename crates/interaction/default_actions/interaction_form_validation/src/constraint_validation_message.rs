@@ -1,11 +1,9 @@
 // Copyright The Chromium Authors. BSD license; see Chromium LICENSE.
 // Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 // input_type.cc:620-728; html_text_area_element.cc:728-750.
-use super::{
-    step_range::StepRange,
-    text_field_input_type::TextString,
-};
-use crate::platform::wtf::decimal::Decimal;
+use super::text_field_input_type::TextString;
+use input_values::step::StepRange;
+use foundation::number_conversion::decimal::Decimal;
 
 pub enum ConstraintValidationText {
     BadInputNumber,
@@ -78,7 +76,7 @@ impl ConstraintValidationLocale {
     }
     /// NumberInputType/BaseTemporalInputType::LocalizeValue. The value has
     /// already been serialized by the owning input type.
-    pub fn LocalizeValue(&self, _kind: super::input_type::Type, value: &[u16]) -> TextString {
+    pub fn LocalizeValue(&self, _kind: input_values::kind::Type, value: &[u16]) -> TextString {
         value.to_vec()
     }
 }
