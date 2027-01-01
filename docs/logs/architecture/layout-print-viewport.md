@@ -1,10 +1,12 @@
 # Print viewport and the first page
 
-A fixed sheet can contain a smaller page area. The sheet determines the
+[CSS page boxes](layout-page-boxes.md) can change the size and insets of
+individual pages. The default sheet determines the
 width and height media features and the viewport for `@page` declarations.
 The first page's content area determines viewport lengths in the document.
 These lengths keep their basis on subsequent pages, even when page names
-and margins change.
+and margins change. The accepted area already uses CSS pixels even when
+the screen has a different layout zoom.
 
 On a 120 by 60 CSS px sheet, `@page Cover { margin: 10px 20px }` leaves
 an 80 by 40 first area. A block sized to `50vw` by `50vh` occupies 40 by

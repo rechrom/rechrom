@@ -8,15 +8,15 @@ ended at unresolved symbols.
 
 ## Frame and root
 
-`Page::SetPrintPageArea` sets the main view's content area in CSS pixels.
+`Page::SetPrintPageArea` sets the main view's default sheet in CSS pixels.
 The view retains the screen size separately and gives a replacement
 document both current inputs. Each frame receives the media change.
 The main frame also sends `LayoutMutation::SetPrintPageArea`. Layout
 requires print media and a page area before it selects the paged root.
 This keeps an iframe at its own viewport. Setting the same area twice is
 a no-op. A changed area invalidates geometry even when the screen size
-has stayed the same. Layout applies zoom, rounds both dimensions up to
-whole layout pixels and maps the physical size to the document axes.
+has stayed the same. Layout rounds the default dimensions up to whole CSS
+pixels and maps the physical size to the document axes.
 
 The viewport's writing mode can change font orientation before Layout
 starts. The document's Style engine lends its active FontEngine as the
@@ -36,7 +36,7 @@ when that call returns.
 | Positioning | out_of_flow/src/positioning.rs | Lends its simplified algorithm for an empty page. Fixed descendants use the separately installed repeater. |
 
 The paged directory is a group. The parent depends on page_area,
-layout_base, layout_geometry, foundation and browser_tracing. The child
+layout_base, layout_geometry, layout_style, foundation and browser_tracing. The child
 depends on block_flow, layout_base and browser_tracing. Neither page
 package imports positioning. The view owns the detached blocks and each
 block caches the result of its single page box. Content resumes from the
@@ -46,10 +46,10 @@ used for the stitched document.
 
 ## Scope
 
-The host supplies uniform page content areas with zero margins. Page
-boxes use the view's style and fixed geometry. There is no author page
-style resolution, named page retry, margin box, total-page counter pass,
-paper fitting, print dialog or PDF writer. The single fixed-size pass lets
+The default sheet has zero margins. [Named pages](layout-named-pages.md),
+[author margins](layout-page-margins.md) and [CSS page boxes](layout-page-boxes.md)
+can change the area on each page. Margin boxes, a total-page counter pass,
+paper fitting, print dialog and PDF writer remain open. The single pass lets
 positioning append pages to the builder directly. Both engines implement
 Measure and Layout. A fixed viewport enters Layout directly, so the tests
 do not claim a separate intrinsic width measurement of the printed root.

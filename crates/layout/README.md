@@ -1457,7 +1457,7 @@ Existing hosts that construct these parameters must supply this callback.
 A bare registry or an explicit `paged: None` leaves screen layout and
 non-paginated print media available.
 
-Call `Page::SetPrintPageArea(Some(size))` with the sheet size in CSS pixels
+Call `Page::SetPrintPageArea(Some(size))` with the default sheet size in CSS pixels
 before the next layout. The root frame uses that size and child frames keep
 their viewport sizes. Passing `None` restores the screen viewport.
 Each page container has one border box and one page area. The content
@@ -1467,13 +1467,16 @@ to read `PageCount()`, `NamedPageAtIndex(index)` or
 `StitchedPageContentRect(index)` from the current fragments. Indices start
 at zero. Screen layout has zero pages.
 
-Author `@page` margins reduce the content area on each sheet. The
+The [CSS page box](../../docs/logs/architecture/layout-page-boxes.md) can
+override the default size and orientation on each page. Margins, borders
+and padding reduce its content area. Both default and CSS sheets use CSS
+pixels independently of the screen scale. The
 [page style resolver](../../docs/logs/architecture/layout-page-margins.md)
 uses the page name, index and root direction. When the content selects a
 different name, the root can repeat the page from its incoming break token.
 The [first page area](../../docs/logs/architecture/layout-print-viewport.md)
 determines the document's viewport units and root client dimensions.
-The sheet determines media features and viewport lengths in page styles.
+The default sheet determines media features and viewport lengths in page styles.
 Page counters, fitting to printer hardware and PDF output remain open. See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs),
 [named pages](../../docs/logs/architecture/layout-named-pages.md)
 and [fragment repetition](../../docs/logs/architecture/layout-fragment-repetition.md).

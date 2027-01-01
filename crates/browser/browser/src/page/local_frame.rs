@@ -106,7 +106,7 @@ pub(super) struct LocalFrameView {
     /// LocalFrameView::layout_size_ (SetLayoutSizeInternal): the local
     /// root's is the widget size, a child's its owner's content box.
     pub layout_size: Cell<layout::values::Size>,
-    /// Only the printed root has a fixed sheet. Keep its size separate
+    /// Only the printed root has a default sheet. Keep its size separate
     /// from the first page's content size, which can depend on the name.
     pub print_page_area: Cell<Option<layout::values::Size>>,
     pub print_initial_containing_block: Cell<Option<layout::values::Size>>,

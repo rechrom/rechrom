@@ -584,10 +584,11 @@ impl PageState {
         else {
             return false;
         };
-        let zoom = self.FrameEnvironment().layout_zoom_factor;
+        // Blink local_frame_view.cc:942-956,998-1002. Printed
+        // viewport lengths already use unzoomed CSS pixels.
         let size = layout::values::Size {
-            width: area.size.width.ToDouble() / zoom,
-            height: area.size.height.ToDouble() / zoom,
+            width: area.size.width.ToDouble(),
+            height: area.size.height.ToDouble(),
         };
         let initial = &doc.view.print_initial_containing_block;
         if initial.get().unwrap_or(sheet) == size {

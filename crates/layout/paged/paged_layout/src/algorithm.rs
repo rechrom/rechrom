@@ -6,20 +6,20 @@
 // Source: Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 // third_party/blink/renderer/core/layout/{paginated_root,page_container,
 // page_border_box}_layout_algorithm.cc and pagination_state.cc.
+use crate::geometry::{PageBoxSpace, PageGeometry};
 use foundation::{AtomicString, LayoutUnit, To, UnsupportedLayout};
 use layout_base::{
     block_break_token::BlockBreakToken,
     box_fragment_builder::BoxFragmentBuilder,
     internal::{
         block_node::BlockNode,
-        constraint_space::{
-            AutoSizeBehavior, DecorationPercentageResolutionType, FragmentationType,
-        },
+        constraint_space::{AutoSizeBehavior, FragmentationType},
         constraint_space_builder::ConstraintSpaceBuilder,
         layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams},
         layout_algorithm_set::{BlockAlgorithm, BlockLayoutParams},
+        layout_object::ApplyStyleChanges,
         layout_view::LayoutView,
-        length_utils::{CalculateInitialFragmentGeometry, ComputePhysicalMarginsForSize},
+        length_utils::CalculateInitialFragmentGeometry,
     },
     layout_engine::document_lease::StyleForPage,
     layout_result::{EStatus, LayoutResult},
@@ -29,14 +29,14 @@ use layout_base::{
 use layout_geometry::geometry::logical_size::{LogicalSize, ToPhysicalSize};
 use layout_geometry::geometry::{
     fragment_geometry::FragmentGeometry, logical_offset::LogicalOffset,
+    writing_mode_converter::WritingModeConverter,
 };
-use layout_style::style::computed_style::ComputedStyle;
 use std::ptr::null;
 
 type PageAlgorithm = LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>;
 
-// paginated_root_layout_algorithm.cc:29-110,156-162. The host fixes
-// the sheet size and supplies zero default margins.
+// paginated_root_layout_algorithm.cc:29-110,156-162. The host supplies
+// the default sheet size and zero default margins.
 // Page origins coincide. Only document content advances in stitched space.
 pub(super) fn Layout(params: BlockLayoutParams<'_>, area: &BlockAlgorithm) -> *const LayoutResult {
     debug_assert!(params.break_token.is_null());
@@ -82,8 +82,8 @@ pub(super) fn Layout(params: BlockLayoutParams<'_>, area: &BlockAlgorithm) -> *c
 }
 
 // Blink paginated_root_layout_algorithm.cc:55-80,165-190. Reuse the
-// incoming token when content selects a different page. Wait until the
-// area is final before allocating either anonymous wrapper.
+// incoming token and the anonymous sizing box if the name changes.
+// Only the accepted attempt gets a border box.
 pub(super) fn LayoutPage(
     root: &BoxFragmentBuilder,
     index: usize,
@@ -91,57 +91,77 @@ pub(super) fn LayoutPage(
     token: *const BlockBreakToken,
     layout: &mut dyn FnMut(BlockLayoutParams<'_>) -> *const LayoutResult,
 ) -> (*const PhysicalBoxFragment, *const BlockBreakToken) {
-    let mut name = assumed_name.clone();
-    let sheet = root.GetConstraintSpace().AvailableSize();
+    let parent = root.GetConstraintSpace();
+    let owner = root.Node();
+    assert!(owner.IsView());
+    let view = owner.GetLayoutBox().cast::<LayoutView>();
+    let mut resolved = StyleForPage(index, assumed_name);
+    let style = resolved
+        .as_ref()
+        .map(|s| unsafe { &*s.Get() })
+        .unwrap_or(root.Style());
+    let container = unsafe { &mut *view }.CreateAnonymousPageLayoutObject(style);
+    let node = BlockNode::new(container.cast());
     for attempt in 0..=1 {
-        let resolved = StyleForPage(index, &name);
-        let style = resolved
-            .as_ref()
-            .map(|s| unsafe { &*s.Get() })
-            .unwrap_or(root.Style());
-        let (size, offset) = if resolved.is_some() {
-            PageAreaGeometry(root, style)
+        let geometry = if resolved.is_some() {
+            PageGeometry::Resolve(parent, &node).unwrap_or_else(|| {
+                // paginated_root_layout_algorithm.cc:234-254. An unusable
+                // area discards the entire author page box, including size.
+                unsafe { &mut *container }
+                    .SetStyleWithChanges(root.Style(), ApplyStyleChanges::kNo);
+                PageGeometry::DefaultSheet(parent.AvailableSize())
+            })
         } else {
-            (sheet, LogicalOffset::default())
+            PageGeometry::DefaultSheet(parent.AvailableSize())
         };
+        let size = geometry.area;
         // pagination_utils.cc:208-243, local_frame_view.cc:3612-3638.
         // The first page supplies the initial containing block. At this
         // point its name may still be tentative. Later pages keep it.
-        let first_view = (index == 0).then(|| {
-            let node = root.Node();
-            debug_assert!(node.IsView());
-            let view = node.GetLayoutBox().cast::<LayoutView>();
-            let physical = ToPhysicalSize(size, root.GetConstraintSpace().GetWritingMode());
+        if index == 0 {
+            let physical = ToPhysicalSize(size, parent.GetWritingMode());
             unsafe { &mut *view }.SetInitialContainingBlockSizeForPrinting(physical);
-            view
-        });
+        }
         let result = unsafe { &*LayoutArea(root, size, token, layout) };
         let fragment =
             unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment() as *const _) };
         let actual = fragment.PropagatedPageName();
-        if resolved.is_some() && name != actual && attempt == 0 {
-            name = actual;
+        if resolved.is_some() && *assumed_name != actual && attempt == 0 {
+            resolved = StyleForPage(index, &actual);
+            let style = resolved
+                .as_ref()
+                .map(|s| unsafe { &*s.Get() })
+                .unwrap_or(root.Style());
+            unsafe { &mut *container }.SetStyleWithChanges(style, ApplyStyleChanges::kNo);
             continue;
         }
-        if let Some(view) = first_view {
+        if index == 0 {
             // A selected page area algorithm can adjust the proposed size.
             unsafe { &mut *view }.SetInitialContainingBlockSizeForPrinting(fragment.Size());
         }
         let next = fragment.GetBreakToken();
+        // page_border_box_layout_algorithm.cc:44-64. Decorations
+        // participate in the print transform, never in stitched offsets.
+        let converter = WritingModeConverter::from_logical_size(
+            node.Style().GetWritingDirection(),
+            geometry.border.border_box_size,
+        );
+        let origin = converter.ToLogicalOffset(Default::default(), fragment.Size());
+        let border = unsafe { &mut *view }.CreateAnonymousPageLayoutObject(node.Style());
         let border = WrapPageBox(
-            root,
-            style,
+            BlockNode::new(border.cast()),
             BoxType::kPageBorderBox,
-            size,
-            LogicalOffset::default(),
+            &geometry.border,
+            geometry.container.border_box_size,
+            origin,
             result,
         );
         let page = WrapPageBox(
-            root,
-            style,
+            node,
             BoxType::kPageContainer,
-            sheet,
-            offset,
+            &geometry.container,
+            geometry.container.border_box_size,
+            geometry.offset,
             unsafe { &*border },
         );
         return (
@@ -150,29 +170,6 @@ pub(super) fn LayoutPage(
         );
     }
     unreachable!()
-}
-
-// pagination_utils.cc:83-126,159-206, paginated_root_layout_algorithm.cc:
-// 232-254. The host fixes the physical sheet size. Percentages on vertical
-// margins use its height. Ignore unusable dimensions before rounding up.
-fn PageAreaGeometry(
-    root: &BoxFragmentBuilder,
-    style: &ComputedStyle,
-) -> (LogicalSize, LogicalOffset) {
-    let parent = root.GetConstraintSpace();
-    let sheet = parent.AvailableSize();
-    let margins =
-        ComputePhysicalMarginsForSize(style, ToPhysicalSize(sheet, parent.GetWritingMode()))
-            .ConvertToLogical(parent.GetWritingDirection());
-    let mut area = sheet;
-    area.Shrink(margins.InlineSum(), margins.BlockSum());
-    let unit = LayoutUnit::from_signed(1);
-    if area.inline_size < unit || area.block_size < unit {
-        return (sheet, LogicalOffset::default());
-    }
-    area.inline_size = LayoutUnit::from_signed(area.inline_size.Ceil());
-    area.block_size = LayoutUnit::from_signed(area.block_size.Ceil());
-    (area, margins.StartOffset())
 }
 
 // page_border_box_layout_algorithm.cc:24-63,66-103. A fresh anonymous
@@ -212,38 +209,18 @@ fn LayoutArea(
 // detached anonymous block in the layout heap, with its own cached result.
 // The physical fragment retains its block for the lifetime of the page.
 fn WrapPageBox(
-    root: &BoxFragmentBuilder,
-    style: &ComputedStyle,
+    node: BlockNode,
     kind: BoxType,
-    size: LogicalSize,
+    geometry: &FragmentGeometry,
+    sheet: LogicalSize,
     offset: LogicalOffset,
     child: &LayoutResult,
 ) -> *const LayoutResult {
-    let owner = root.Node();
-    assert!(owner.IsView());
-    let view = owner.GetLayoutBox().cast::<LayoutView>();
-    let block = unsafe { &mut *view }.CreateAnonymousPageLayoutObject(style);
-    let node = BlockNode::new(block.cast());
-    // Blink pagination_utils.cc:83-92, paginated_root_layout_algorithm.cc:
-    // 270-275 and page_container_layout_algorithm.cc:290-295. Both wrappers
-    // must forward break values, including the page area's resolved name.
-    let parent = root.GetConstraintSpace();
-    let mut builder = ConstraintSpaceBuilder::new(parent, parent.GetWritingDirection(), true);
-    builder.SetAvailableSize(size);
-    builder.SetPercentageResolutionSize(size);
-    builder.SetInlineAutoBehavior(AutoSizeBehavior::kStretchImplicit);
-    builder.SetBlockAutoBehavior(AutoSizeBehavior::kStretchImplicit);
-    builder.SetDecorationPercentageResolutionType(
-        DecorationPercentageResolutionType::kContainingBlockSize,
-    );
+    let mut builder = PageBoxSpace(node.Style(), sheet);
     builder.SetShouldPropagateChildBreakValues(true);
     builder.SetIsPaintedAtomically(kind == BoxType::kPageBorderBox);
     let space = builder.ToConstraintSpace();
-    let geometry = FragmentGeometry {
-        border_box_size: size,
-        ..Default::default()
-    };
-    let params = LayoutAlgorithmParams::new(node, &geometry, &space);
+    let params = LayoutAlgorithmParams::new(node, geometry, &space);
     let mut wrapper = PageAlgorithm::from_params(&params);
     wrapper.container_builder_.SetBoxType(kind);
     wrapper.container_builder_.AddResultAtOffset(child, offset);

@@ -129,17 +129,19 @@ pub fn PrepareConstraints(
     contains_annotations: bool,
 ) -> LayoutConstraintSpace {
     let direction = WritingDirectionMode::new(root_style.GetWritingMode(), root_style.Direction());
-    // cpp: web_frame_widget_impl.cc:2540-2568; local_frame_view.cc:1138-1146.
-    // Chromium LayoutNG operates in LayoutZoomFactor coordinates. Device scale
-    // is a separate raster input and must never enlarge the layout viewport.
-    let layout_zoom = Number(space.layout_zoom_factor, "layout zoom", true);
-    // Blink core/frame/local_frame_view.cc:3610-3653. Only a frame
-    // explicitly paginated by the host uses the page area as its ICB.
+    // Blink core/frame/local_frame_view.cc:942-956,3610-3653 and
+    // core/css/resolver/style_resolver.cc:2372-2377. Print styles and
+    // sheets share CSS pixels. Only screen layout applies frame zoom.
     let page = space.print_page_area.filter(|_| space.printing);
     let size = page.unwrap_or(space.available_size);
+    let layout_zoom = if page.is_some() {
+        1.0
+    } else {
+        Number(space.layout_zoom_factor, "layout zoom", true)
+    };
     let dimension = |value, label| {
         let unit = LayoutUnit::from_f64(Number(value * layout_zoom, label, true));
-        // page_border_box_layout_algorithm.cc:68-80. Round once, after zoom,
+        // page_border_box_layout_algorithm.cc:68-80. Round the default sheet
         // so the viewport and page fragments share the same integer edges.
         if page.is_some() { LayoutUnit::from_signed(unit.Ceil()) } else { unit }
     };

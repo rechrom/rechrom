@@ -283,8 +283,8 @@ impl LocalFrame {
 }
 
 impl Page {
-    /// Select a fixed sheet size in CSS pixels for the next layout.
-    /// Without author page margins the content fills the sheet.
+    /// Select the default sheet in CSS pixels for source-size printing.
+    /// Author page boxes may override the size on individual pages.
     /// None ends pagination and restores the current screen viewport.
     /// Blink core/frame/local_frame.cc:1570-1668. All local frames use
     /// print media, but only the printed root is fitted to pages.
@@ -294,9 +294,7 @@ impl Page {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "Page has no layout engine"));
         };
         if let Some(size) = area {
-            let zoom = self.state.FrameEnvironment().layout_zoom_factor;
-            if [size.width, size.height].into_iter().any(|value| {
-                let pixels = value * zoom;
+            if [size.width, size.height].into_iter().any(|pixels| {
                 !pixels.is_finite() || pixels < 1. || pixels > foundation::LayoutUnit::Max().ToDouble()
             }) {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid print page area"));

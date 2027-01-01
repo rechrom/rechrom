@@ -1,4 +1,4 @@
-//! Fixed page areas supplied by the printing host. Each page has one
+//! Source-sized pages with a host-supplied default sheet. Each page has one
 //! border box and a block flow that resumes from the previous page.
 //!
 //! ```
@@ -12,6 +12,7 @@
 #![allow(non_snake_case)]
 
 mod algorithm;
+mod geometry;
 
 use layout_base::{
     internal::{
@@ -69,7 +70,7 @@ impl IPagedLayoutEngine for PagedLayoutEngine {
     fn EmptyPage(&self, params: EmptyPageParams<'_>) -> *const PhysicalBoxFragment {
         let _trace = browser_tracing::span("layout", "paged_layout.EmptyPage");
         // paginated_root_layout_algorithm.cc:165-190. No page margin
-        // counters in this fixed-size composition, so no total count pass.
+        // counters in this composition, so no total count pass.
         algorithm::LayoutPage(
             params.container,
             params.index as usize,

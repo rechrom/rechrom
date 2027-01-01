@@ -52,8 +52,8 @@ Chromium `6c1d401fcca5e1b0030563a90c2f2bba168e0c15`, under
 ## Page styles
 
 The [page margin change](layout-page-margins.md) extends this sequence
-with page style matching. A named page can have a different content area
-on the same fixed sheet size. The layout root retries the incoming break
+with page style matching. A named page can also select a different
+[sheet size](layout-page-boxes.md). The layout root retries the incoming break
 token when the content selects another name.
 
 ## Verification

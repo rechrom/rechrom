@@ -1,7 +1,7 @@
 # Author margins on fixed sheets
 
-A printed document uses one physical sheet size. The host supplies that
-size in CSS pixels through `Page::SetPrintPageArea`. The default margins
+The host supplies the default sheet size in CSS pixels through
+`Page::SetPrintPageArea`. The default margins
 are zero. Each page gets a separate content area, including any extra
 page created for an absolutely positioned descendant.
 
@@ -31,8 +31,8 @@ The first attempt starts unnamed. The content returns `Cover`, so the
 root retries the same incoming token with the style for `Cover`.
 With `@page Cover { margin: 10px 20px }` the selected area is 80 by
 40 and starts at (20, 10). The next sheet takes the remaining 15 px.
-The retry happens before allocating page wrappers. A subsequent change
-of name can retry from a non-null token. Only the accepted result advances
+The retry reuses the sizing box before publishing either wrapper.
+A subsequent change of name can retry from a non-null token. Only the accepted result advances
 the page sequence. Both algorithms keep their `Measure` and `Layout`
 methods. Fixed sheets enter `Layout` directly.
 
@@ -75,8 +75,8 @@ An injected resolver sets the left margin to 13 px. The printed content
 moves to x = 13 and shrinks to 103 px. The tests also check reuse on a
 clean frame and release after document replacement.
 
-The sheet size remains the host's choice. CSS sheet size and orientation,
-page borders and padding, printing hardware limits, margin boxes, total
-page counters and PDF export remain open. The [print viewport change](layout-print-viewport.md)
+[CSS page boxes](layout-page-boxes.md) can override the default size and
+orientation and add borders and padding. Printer fitting, margin boxes,
+total page counters and PDF export remain open. The [print viewport change](layout-print-viewport.md)
 makes document viewport units and root client dimensions follow the
-first area while retaining the fixed sheet for page declarations.
+first area while retaining the default sheet for page declarations.
