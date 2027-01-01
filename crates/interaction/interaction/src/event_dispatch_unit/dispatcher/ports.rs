@@ -306,7 +306,15 @@ impl PageEventDispatcher<'_, '_> {
             if base.DefaultHandled() || base.defaultPrevented() {
                 return;
             }
-            actions.Action(&self.document, node, base.r#type(), base.target().as_ref().and_then(HostTargetId))
+            // Node::DefaultEventHandler compares RawTarget with this node
+            // (core/dom/node.cc:3420-3426). A scroll marker may still be the
+            // original pseudo-element during default handling.
+            actions.Action(
+                &self.document,
+                node,
+                base.r#type(),
+                base.RawTarget().as_ref().and_then(HostTargetId),
+            )
         };
         // Dispatch may enter JS, cancel the event or replace this Document.
         // Neither the Event nor the DOM may remain borrowed at this point.

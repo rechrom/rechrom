@@ -372,6 +372,61 @@ fn document_window_and_load_paths_match_dispatch_endpoints() {
 }
 
 #[test]
+fn scroll_marker_dispatches_at_its_origin_and_activates_the_pseudo_element() {
+    use interaction::input_events::{InputEvent, MouseButton, MouseEvent, MouseEventType, Offset};
+    test_thread::run(|| {
+        let mut page = fixture();
+        page.Apply(browser::page::PageHostInput::SystemCursorSize {
+            width_dip: 0.,
+            height_dip: 0.,
+        })
+        .unwrap();
+        evaluate(
+            &mut page,
+            r#"
+            element('style', '', '', document.head, `
+                #box {height:100px;overflow:auto;scroll-marker-group:after}
+                #inner {height:500px}
+                #box::scroll-marker-group {display:block;overflow:auto;height:20px}
+                #inner::scroll-marker {content:'';display:block;width:40px;height:20px}
+            `);
+            var box = element('div','box','',document.body);
+            var inner = element('div','inner','',box);
+            var seen = [];
+            for (const type of ['mousedown','mouseup','click'])
+                window.addEventListener(type, e => seen.push(e.type + ':' + e.target.id));
+            box.scrollTop = 100;
+            check(box.scrollTop === 100, 'marker starts away from target');
+            "#,
+        );
+        page.UpdateLayout(layout::lifecycle::LayoutUpdateKind::Paint)
+            .unwrap();
+        for kind in [
+            MouseEventType::kMove,
+            MouseEventType::kDown,
+            MouseEventType::kUp,
+        ] {
+            page.Dispatch(&InputEvent::Mouse(MouseEvent {
+                r#type: kind,
+                position: Offset { x: 10., y: 110. },
+                button: MouseButton::kPrimary,
+                buttons: if kind == MouseEventType::kDown { 1 } else { 0 },
+                click_count: 1,
+                ..Default::default()
+            }))
+            .unwrap();
+        }
+        evaluate(
+            &mut page,
+            r#"
+            check(seen.join(',') === 'mousedown:inner,mouseup:inner,click:inner', 'marker events ' + seen);
+            check(box.scrollTop === 0, 'marker activation scrolled to ' + box.scrollTop);
+            "#,
+        );
+    });
+}
+
+#[test]
 fn real_mouse_click_traverses_slot_and_keeps_source_event_identity() {
     test_thread::run(|| {
         let mut page = fixture();
