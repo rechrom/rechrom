@@ -118,3 +118,13 @@ frames the outer bounds of dark pixels differed by at most one pixel
 per edge. Glyph pixels still differ. The next comparison should isolate
 font selection and glyph rasterization using the same face and baseline.
 No release timing was measured.
+
+### Linux strike follow-up
+
+A Linux dev build with [shared strike metrics and Chromium's Linux
+text rendering defaults](layout-line.md#linux-strike-advances-for-inline-layout)
+repeated the eight states at device scale 1. All 32 rectangle pairs and
+all eight dark-pixel bounds matched Chromium 156. With only the strike
+backend and hinting connected, the first frame differed by 218 pixels.
+With the Linux gamma and contrast defaults all eight frames matched
+pixel for pixel. This comparison used the dev profile.

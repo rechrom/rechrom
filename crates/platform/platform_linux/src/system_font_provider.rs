@@ -3,7 +3,10 @@
 //! metadata is queried here; files are opened separately by OpenFace.
 
 mod font_fallback_linux;
+mod font_render_params_linux;
 mod fontconfig_matching;
+
+pub use font_render_params_linux::ApplyFontRenderParams;
 mod generic_font_family_settings;
 
 use platform::font::HostFace;
@@ -27,6 +30,7 @@ struct Api {
     config_destroy: unsafe extern "C" fn(Config),
     pattern_new: unsafe extern "C" fn() -> Pattern,
     pattern_destroy: unsafe extern "C" fn(Pattern),
+    pattern_duplicate: unsafe extern "C" fn(Pattern) -> Pattern,
     pattern_del: unsafe extern "C" fn(Pattern, *const c_char) -> c_int,
     add_string: unsafe extern "C" fn(Pattern, *const c_char, *const u8) -> c_int,
     add_integer: unsafe extern "C" fn(Pattern, *const c_char, c_int) -> c_int,
@@ -39,6 +43,7 @@ struct Api {
     get_charset: unsafe extern "C" fn(Pattern, *const c_char, c_int, *mut *mut c_void) -> c_int,
     charset_has: unsafe extern "C" fn(*const c_void, u32) -> c_int,
     substitute: unsafe extern "C" fn(Config, Pattern, c_int) -> c_int,
+    substitute_with_pattern: unsafe extern "C" fn(Config, Pattern, Pattern, c_int) -> c_int,
     defaults: unsafe extern "C" fn(Pattern),
     font_list: unsafe extern "C" fn(Config, Pattern, *mut c_void) -> *mut FontSet,
     font_match: unsafe extern "C" fn(Config, Pattern, *mut c_int) -> Pattern,
@@ -78,6 +83,7 @@ impl Api {
             config_destroy: Symbol(handle, c"FcConfigDestroy")?,
             pattern_new: Symbol(handle, c"FcPatternCreate")?,
             pattern_destroy: Symbol(handle, c"FcPatternDestroy")?,
+            pattern_duplicate: Symbol(handle, c"FcPatternDuplicate")?,
             pattern_del: Symbol(handle, c"FcPatternDel")?,
             add_string: Symbol(handle, c"FcPatternAddString")?,
             add_integer: Symbol(handle, c"FcPatternAddInteger")?,
@@ -90,6 +96,7 @@ impl Api {
             get_charset: Symbol(handle, c"FcPatternGetCharSet")?,
             charset_has: Symbol(handle, c"FcCharSetHasChar")?,
             substitute: Symbol(handle, c"FcConfigSubstitute")?,
+            substitute_with_pattern: Symbol(handle, c"FcConfigSubstituteWithPat")?,
             defaults: Symbol(handle, c"FcDefaultSubstitute")?,
             font_list: Symbol(handle, c"FcFontList")?,
             font_match: Symbol(handle, c"FcFontMatch")?,

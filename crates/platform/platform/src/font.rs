@@ -15,7 +15,7 @@ pub struct HostFace {
     pub unique_name: String,
 }
 
-pub use raster::FontRenderSettings;
+pub use raster::{FontHinting, FontRenderSettings};
 use std::sync::{Arc, OnceLock};
 
 /// Creates one set of services per browser context. The provider never owns

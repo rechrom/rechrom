@@ -79,6 +79,8 @@ pub fn PlatformFontRenderSettings() -> raster::FontRenderSettings {
         lcd_text_enabled: settings.LcdTextEnabled(),
         ..raster::FontRenderSettings::default()
     };
+    #[cfg(target_os = "linux")]
+    linux::ApplyFontRenderParams(&mut render);
     #[cfg(target_os = "windows")]
     {
         static TEXT: std::sync::OnceLock<windows::TextRenderParams> = std::sync::OnceLock::new();

@@ -160,6 +160,18 @@ fn page_settles_system_font_requests_before_publishing_glyphs() {
         }
         let registry = browser::CreateLayoutRegistry();
         let constraints = browser::CreatePageHostEnvironmentWithOptions(320, 120, &platform_system::options());
+        #[cfg(any(target_os = "linux", target_vendor = "apple", windows))]
+        {
+            // Without this factory HarfBuzz uses its own scaled advances.
+            // A 16 px CJK glyph can then lose 1/64 px at layout precision.
+            let strike = constraints.font_services.engines.raster.as_ref()
+                .expect("native font services must install the strike factory");
+            assert!(std::sync::Arc::ptr_eq(
+                strike,
+                constraints.environment.font_components.raster.as_ref()
+                    .expect("the frame must receive the host's strike factory"),
+            ));
+        }
         let emergency = constraints.fonts[0].bytes.clone();
         assert_eq!(
             constraints.fonts.len(),

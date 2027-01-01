@@ -66,7 +66,7 @@ pub fn font_services() -> platform::font::FontServices {
     platform::font::FontServices {
         decoded_allocator: Default::default(),
         engines: font_engine::embedder::FontComponents {
-            #[cfg(any(target_vendor = "apple", windows))]
+            #[cfg(any(target_vendor = "apple", windows, target_os = "linux"))]
             raster: Some(Arc::new(raster::FontRasterBackendFactory::new(render))),
             ..Default::default()
         },

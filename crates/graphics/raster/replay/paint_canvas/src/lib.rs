@@ -6,6 +6,8 @@ mod commands;
 pub mod convert;
 mod drag_bitmap;
 mod filter_graph;
+#[cfg(any(target_vendor = "apple", windows, target_os = "linux", target_arch = "wasm32"))]
+mod font_raster;
 mod reflection_mask;
 mod replay;
 mod resize;
@@ -18,10 +20,10 @@ pub use drag_bitmap::{
 };
 use raster_contracts::DocumentPaintRecord;
 pub use reflection_mask::CompileReflectionMaskLayers;
-#[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
-pub use replay::FontRasterBackendFactory;
+#[cfg(any(target_vendor = "apple", windows, target_os = "linux", target_arch = "wasm32"))]
+pub use font_raster::FontRasterBackendFactory;
 pub use replay::{
-    document_pixels, BuildTranslatedFilterOperations, FontRenderSettings,
+    document_pixels, BuildTranslatedFilterOperations, FontHinting, FontRenderSettings,
     ImageBitmapRespectingOrientation, RasterizeDocumentImageBitmap, RasterizePaintOps,
     RasterizePaintOpsToTarget, RasterizePaintOpsTransparent, RasterizePaintOpsWithScale,
     ReplayDisplayItemListIntoTranslatedTarget, ScaleDocumentDragImage,

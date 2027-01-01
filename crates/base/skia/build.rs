@@ -85,7 +85,7 @@ fn main() {
         bind_ostream_storage();
     }
     bind_native_primitive_archive("LONG_DOUBLE", "sk_long_double_ffi", "skia_long_double");
-    bind_sktypes_configuration();
+    bind_sktypes_configuration(&target_os);
     let memory = bind_memory_configuration();
     for name in [
         "SK_R32_SHIFT",
@@ -320,7 +320,7 @@ fn bind_loaded_user_configuration(native: &Bindings) -> LoadedUserConfiguration 
 // Transport actual resolved user-config values; never evaluate an arbitrary
 // C++ macro expression with a made-up Rust expression parser. This bridge is
 // embedding input, not implementation credit for Skia's source algorithms.
-fn bind_sktypes_configuration() {
+fn bind_sktypes_configuration(target_os: &str) {
     fn input(name: &str) -> Option<String> {
         println!("cargo:rerun-if-env-changed={name}");
         std::env::var(name).ok()
@@ -341,28 +341,28 @@ fn bind_sktypes_configuration() {
     );
     decimal_i32("GR_CACHE_STATS", "SKIA_RESOLVED_GR_CACHE_STATS_I32");
     decimal_i32("GR_GPU_STATS", "SKIA_RESOLVED_GR_GPU_STATS_I32");
-    // Chromium's skia/BUILD.gn (6c1d401f, lines 112-143) defines the text
-    // blitting gamma per platform. Windows builds use SK_GAMMA_SRGB (so
-    // include/core/SkTypes.h resolves SK_GAMMA_EXPONENT to 0.0, sRGB) and
-    // SK_GAMMA_CONTRAST=1.0; these are the defaults gfx::FontRenderParams and
-    // skia::LegacyDisplayGlobals fall back to when no Avalon.Graphics
-    // registry setting exists (ui/gfx/font_util_win.cc). An explicit resolved
-    // embedding input still wins.
-    let chromium_windows_gamma = std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows");
-    for (raw, resolved, chromium_windows_bits) in [
-        ("SK_GAMMA_EXPONENT", "SKIA_RESOLVED_GAMMA_EXPONENT_BITS", 0.0f32.to_bits()),
-        ("SK_GAMMA_CONTRAST", "SKIA_RESOLVED_GAMMA_CONTRAST_BITS", 1.0f32.to_bits()),
+    // Chromium skia/BUILD.gn:112-143 (6c1d401f). The text blitting
+    // defaults feed both gfx::FontRenderParams and SkSurfaceProps.
+    // SK_GAMMA_SRGB on Windows resolves to exponent 0 in SkTypes.h:84-86.
+    let (exponent, contrast) = match target_os {
+        "linux" => (Some(1.2f32), Some(0.2f32)),
+        "windows" => (Some(0.0f32), Some(1.0f32)),
+        _ => (None, None),
+    };
+    for (raw, resolved, default) in [
+        ("SK_GAMMA_EXPONENT", "SKIA_RESOLVED_GAMMA_EXPONENT_BITS", exponent),
+        ("SK_GAMMA_CONTRAST", "SKIA_RESOLVED_GAMMA_CONTRAST_BITS", contrast),
     ] {
         let original = input(raw);
-        if original.is_none() && input(resolved).is_none() && chromium_windows_gamma {
-            println!("cargo:rustc-env={resolved}={chromium_windows_bits}");
-            continue;
-        }
         if let Some(value) = input(resolved) {
             let bits: u32 = value.parse().unwrap_or_else(|_| {
                 panic!("{resolved} must be the actual resolved f32 bit pattern as decimal u32")
             });
             println!("cargo:rustc-env={resolved}={bits}");
+        } else if original.is_none() {
+            if let Some(value) = default {
+                println!("cargo:rustc-env={resolved}={}", value.to_bits());
+            }
         } else if original
             .as_deref()
             .is_some_and(|value| value != "undefined")

@@ -284,6 +284,59 @@ samples agree under each configuration. The initial matrix now matches
 remain. These observations use a Linux dev build based on `a72946586`
 and compare geometry against Debian Chromium 156 at device scale 1.
 
+## Linux strike advances for inline layout
+
+The browser's [native font services](../../../crates/platform/platform_system/src/lib.rs)
+install one `FontRasterBackendFactory` through `FontComponents.raster`.
+The Page and its frame environment share the factory. FontEngine asks it
+for a backend when it prepares an admitted face. The factory caches the
+backend by shared font data, collection index, family and variation axes.
+The [implementation](../../../crates/graphics/raster/replay/paint_canvas/src/font_raster.rs)
+lives in `paint_canvas` alongside replay. An owned font file remains shared
+through SkData, including for collections. Borrowed file slices are copied.
+
+This completes an existing path in
+[HarfBuzzFace](../../../crates/text/font_engine/src/fonts/shaping/harfbuzz_face.rs).
+Both the single-glyph and batched callbacks read Skia strike advances,
+as in Blink's `skia_text_metrics.cc:17–72`. At 16 px the Linux Noto Sans
+Mono CJK JP strike advances `A` by 524289 units of 16.16 fixed point.
+The previous Linux assembly left the raster factory empty and HarfBuzz
+produced 524288. The same `ShapeResult::SnappedWidth` now yields
+8.015625 px instead of 8 px. The difference was visible in Canvas before
+any line breaking. Inline still owns the breaker and LineLayout still
+uses the shaped ranges in both `Measure` and `Layout`.
+
+[Fontconfig defaults](../../../crates/platform/platform_linux/src/system_font_provider/font_render_params_linux.rs)
+come from the empty query in Chromium's `ui/gfx/font_render_params_linux.cc`.
+The native host supplies hinting and antialiasing preferences to the
+measurement and replay paths. The tested host selects slight hinting,
+which keeps linear advances in Skia's `SkTypeface_fontations.cpp:413–429`.
+When constructing `FontRenderSettings` directly, use `..Default::default()`
+to leave the host hinting preference unset and autohinting disabled.
+This covers the page default at device scale 1. Per-family and per-size
+Fontconfig overrides and fractional display scales need separate checks.
+
+The [Skia build configuration](../../../crates/base/skia/build.rs) also
+takes its Linux text gamma and contrast from Chromium's
+[skia/BUILD.gn:112–119](https://github.com/chromium/chromium/blob/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/skia/BUILD.gn#L112-L119).
+Explicit embedding values still take precedence. These settings affect
+coverage during drawing after the glyph positions have been computed.
+
+
+On Linux dev at device scale 1, the build based on `5a94f7792` matched
+Chromium 156 in all 156 element, Range and Canvas width comparisons.
+The same cases previously matched in 117, 117 and 37 measurements,
+respectively. All 27 generic-family comparisons and 24 line geometries
+near a break threshold matched. With the strike backend alone, 5,832 of
+446,400 pixels still differed on the threshold page. Applying the Linux
+text gamma and contrast defaults brought the difference to zero.
+
+All 48 min-content and max-content widths matched. One case still
+produced eight lines where Chromium produced six. It used Hindi serif
+text `ABC देवनागरी` in a 12.15625 px min-content box with
+`word-break: break-all`. The difference concerns which breaks are
+permitted after a combining mark.
+
 ## Historical measurements at `af06d5f3a`
 
 The following evidence covers the earlier formatter-owned line engine.

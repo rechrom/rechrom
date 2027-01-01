@@ -16,11 +16,11 @@ pub use engine::{
     RasterReadView,
 };
 pub use image_scaler::ImageScalerEngine;
-#[cfg(any(target_vendor = "apple", windows, target_arch = "wasm32"))]
+#[cfg(any(target_vendor = "apple", windows, target_os = "linux", target_arch = "wasm32"))]
 pub use paint_canvas::FontRasterBackendFactory;
 pub use paint_canvas::{
     convert, svg_filter_graph, BuildTranslatedFilterOperations, Canvas2DRasterBackendFactory,
-    CompileReflectionMaskLayers, FontRenderSettings, ImageBitmapRespectingOrientation,
+    CompileReflectionMaskLayers, FontHinting, FontRenderSettings, ImageBitmapRespectingOrientation,
     RasterizeDocumentImageBitmap, RasterizePaintOps, RasterizePaintOpsToTarget,
     RasterizePaintOpsTransparent, RasterizePaintOpsWithScale,
     ReplayDisplayItemListIntoTranslatedTarget, ReplayFonts, ResizeAndOrientDragImage,
