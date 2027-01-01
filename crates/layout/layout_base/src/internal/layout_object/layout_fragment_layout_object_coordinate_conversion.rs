@@ -251,6 +251,22 @@ impl LayoutObject {
         }
     }
 
+    // Chromium layout_object.cc:3873-3884. Points follow the same transform
+    // chain as quads, including the caller's kIgnoreTransforms mode.
+    #[inline(never)]
+    pub fn LocalToAncestorPoint(
+        &self,
+        local_point: &gfx::PointF,
+        ancestor: *const LayoutBoxModelObject,
+        mode: MapCoordinatesFlags,
+    ) -> gfx::PointF {
+        self.CheckIsNotDestroyed();
+        let mut state = TransformState::new(TransformState::kApplyTransformDirection, *local_point);
+        self.MapLocalToAncestorForGeometry(ancestor, &mut state, mode);
+        state.Flatten();
+        state.LastPlanarPoint()
+    }
+
     pub fn LocalToAncestorRect(
         &self,
         rect: &PhysicalRect,
