@@ -4657,6 +4657,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             packet_key_seen: Cell<bool>,
             synthetic_moves: Cell<usize>,
             hover_timers: Cell<usize>,
+            decline_drag: Cell<bool>,
             source_calls: std::cell::RefCell<Vec<crate::DragAndDropToolType>>,
             drag_starts: Cell<usize>,
             drag_phases: std::cell::RefCell<Vec<crate::DragTargetPhase>>,
@@ -4667,8 +4668,12 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             fn EndDrag(&self, input: crate::DragSourceEnd<'_, '_>) {
                 crate::DragSourceEngine.EndDrag(input);
             }
-            fn HandleInput(&self, input: &crate::DragSourceInput<'_>) -> crate::DragHandlingResult {
+            fn HandleInput(&self, input: &crate::DragSourceInput<'_, '_>) -> crate::DragHandlingResult {
                 self.0.source_calls.borrow_mut().push(input.initiator);
+                if self.0.decline_drag.get() {
+                    assert!(!input.frame.HasSource());
+                    return crate::DragHandlingResult::kNotHandled;
+                }
                 crate::DragSourceEngine.HandleInput(input)
             }
         }
@@ -5247,7 +5252,16 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
                 ..Default::default()
             })).unwrap();
         };
+        // A replacement can decline without resolving the default source
+        // or starting a transfer. The next press still uses the same frame.
         traversal.source_calls.borrow_mut().clear();
+        traversal.decline_drag.set(true);
+        mouse(MouseEventType::kDown, 160.);
+        mouse(MouseEventType::kMove, 168.);
+        mouse(MouseEventType::kUp, 168.);
+        assert_eq!(traversal.source_calls.take(), [kMouse]);
+        assert_eq!(traversal.drag_starts.get(), 0);
+        traversal.decline_drag.set(false);
         for attempt in 0..2 {
             mouse(MouseEventType::kDown, 160.);
             mouse(MouseEventType::kMove, 163.);

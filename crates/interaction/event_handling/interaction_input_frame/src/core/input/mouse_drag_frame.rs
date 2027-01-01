@@ -19,7 +19,7 @@ use super::event_handler_drag::{
     DragTargetInput, DragTargetPhase, IDragTargetFrame,
 };
 use super::mouse_drag_layout;
-use super::mouse_event_manager::{MouseDragTransactionPorts, MouseEventManager};
+use super::mouse_event_manager::{DragSourceFrame, MouseDragTransactionPorts, MouseEventManager};
 use crate::core::frame::local_frame_view::LocalFramePage;
 use interaction_default::core::page::drag_controller::{
     DragController, DragLayoutCursor, DragSourceContext, DragTargetAction, DragTargetContext,
@@ -83,9 +83,6 @@ impl<'d, 'scope> FrameMouseDrag<'d, 'scope> {
     pub fn IsUserNodeDraggable(&self, node: &EventTargetRef) -> bool {
         self.LayoutObject(node)
             .is_some_and(|object| object.UserDrag() == style_values::EUserDrag::kElement)
-    }
-    pub fn IsInPasswordField(&self) -> bool {
-        self.Selection().is_some_and(|selection| selection.IsInPasswordField())
     }
     pub fn Ports(&self) -> MouseDragTransactionPorts<'_, 'd, 'scope> {
         MouseDragTransactionPorts {
@@ -199,6 +196,9 @@ impl FrameMouseDrag<'_, '_> {
             self.CoordinateContext(),
         ))
     }
+    pub(super) fn HasDragSource(&self) -> bool {
+        self.Drag().HasDragSource()
+    }
     pub fn DragSource(&self) -> Option<EventTargetRef> {
         self.Drag().DragSource()
     }
@@ -214,38 +214,8 @@ impl FrameMouseDrag<'_, '_> {
     pub fn DragSourceFrameIsDescendantOfFrame(&self, source: &EventTargetRef) -> bool {
         interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(source).is_some()
     }
-    // mouse_event_manager.cc:1033-1040: the read-only hit test at the mouse
-    // down position.
-    pub fn HitTestMouseDownReadOnly(&self, p: PointF) -> Option<EventTargetRef> {
-        let hit = self.Hit(p);
-        self.dispatcher.EventTargetForNode(hit.InnerNode()?)
-    }
-    pub fn DraggableNode(
-        &self,
-        node: &EventTargetRef,
-        p: PointF,
-        delayed: bool,
-    ) -> Option<EventTargetRef> {
-        self.Drag().DraggableNode(self, node, p, delayed)
-    }
     pub fn DataTransfer(&self) -> Option<Rc<DataTransfer>> {
         self.Drag().DataTransfer()
-    }
-    pub fn SetDataTransfer(&self, t: &Rc<DataTransfer>) {
-        self.ObserveFrameDocument();
-        self.Drag().SetDataTransfer(t);
-    }
-    pub fn CreateWritableDragAndDropDataTransfer(&self) -> Rc<DataTransfer> {
-        DataTransfer::CreateWritableDragAndDrop()
-    }
-    pub fn PopulateDragDataTransfer(&self, origin: PointF, current: PointF) -> bool {
-        self.Drag().PopulateDragDataTransfer(self, origin, current)
-    }
-    pub fn DragTypeIsSelection(&self) -> bool {
-        self.Drag().DragTypeIsSelection()
-    }
-    pub fn StartDrag(&self, event: &WebMouseEvent, p: PointF) -> bool {
-        self.Drag().StartDrag(self, event, p)
     }
     pub fn SetDestinationOperation(&self, op: DragOperation) {
         if let Some(transfer) = self.DataTransfer() {
@@ -264,6 +234,69 @@ impl FrameMouseDrag<'_, '_> {
             .HandlePointerInterruption(self.turn, &event);
     }
 }
+
+// Source-only effects. Lend individual operations to the installed engine
+// without exposing the dispatcher, target transaction or Page controller.
+impl DragSourceFrame<'_, '_> {
+    pub fn HitTestMouseDownReadOnly(&self, point: PointF) -> Option<EventTargetRef> {
+        let frame = self.MouseDrag();
+        let hit = frame.Hit(point);
+        frame.dispatcher.EventTargetForNode(hit.InnerNode()?)
+    }
+
+    pub fn DraggableNode(
+        &self,
+        node: &EventTargetRef,
+        origin: PointF,
+        delayed: bool,
+    ) -> Option<EventTargetRef> {
+        let frame = self.MouseDrag();
+        frame.Drag().DraggableNode(frame, node, origin, delayed)
+    }
+
+    pub fn SetSource(&self, source: Option<&EventTargetRef>) {
+        self.MouseDrag().SetDragSource(source);
+    }
+
+    pub fn HasSource(&self) -> bool {
+        self.MouseDrag().HasDragSource()
+    }
+
+    pub fn CreateWritableTransfer(&self) {
+        let frame = self.MouseDrag();
+        let transfer = DataTransfer::CreateWritableDragAndDrop();
+        frame.ObserveFrameDocument();
+        frame.Drag().SetDataTransfer(&transfer);
+    }
+
+    pub fn PopulateTransfer(&self, origin: PointF, current: PointF) -> bool {
+        let frame = self.MouseDrag();
+        frame.HasView() && frame.Drag().PopulateDragDataTransfer(frame, origin, current)
+    }
+
+    pub fn HasLiveSource(&self) -> bool {
+        self.MouseDrag().HasPage() && self.HasSource()
+    }
+
+    pub fn IsPasswordSelection(&self) -> bool {
+        let frame = self.MouseDrag();
+        frame.Drag().DragTypeIsSelection()
+            && frame.Selection().is_some_and(|selection| selection.IsInPasswordField())
+    }
+
+    pub fn ProtectTransfer(&self) {
+        self.MouseDrag()
+            .DataTransfer()
+            .expect("dragstart retains its DataTransfer owner")
+            .SetAccessPolicyTypesReadable();
+    }
+
+    pub fn StartSystemDrag(&self, event: &WebMouseEvent, origin: PointF) -> bool {
+        let frame = self.MouseDrag();
+        frame.Drag().StartDrag(frame, event, origin)
+    }
+}
+
 impl DragSourceContext for FrameMouseDrag<'_, '_> {
     fn SelectionContains(&self, p: PointF) -> bool {
         self.dispatcher.PointerSelection().is_some_and(|selection| selection.FrameSelectionContains(p))
@@ -522,7 +555,7 @@ impl IDragTargetFrame for FrameDragTarget<'_, '_> {
         );
     }
     fn DispatchSourceDrag(&self, event: &WebMouseEvent) {
-        if self.source.Drag().HasDragSource() {
+        if self.source.HasDragSource() {
             self.Mouse()
                 .DispatchDragSrcEventWithPorts(&self.source.Ports(), "drag", event);
         }

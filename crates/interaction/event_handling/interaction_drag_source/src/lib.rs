@@ -4,8 +4,8 @@
 
 use interaction_input::public::common::input::web_pointer_properties::{PointF, PointerType};
 pub use interaction_input_frame::core::input::drag_source::{
-    DragAndDropToolType, DragHandlingResult, DragSourceEnd, DragSourceInput, IDragSourceEngine,
-    IDragSourceFrame,
+    DragAndDropToolType, DragHandlingResult, DragSourceEnd, DragSourceFrame, DragSourceInput,
+    IDragSourceEngine,
 };
 
 pub struct DragSourceEngine;
@@ -28,10 +28,10 @@ impl IDragSourceEngine for DragSourceEngine {
             .DragEnded();
     }
 
-    fn HandleInput(&self, input: &DragSourceInput<'_>) -> DragHandlingResult {
+    fn HandleInput(&self, input: &DragSourceInput<'_, '_>) -> DragHandlingResult {
         use DragAndDropToolType::*;
         use DragHandlingResult::*;
-        let frame = input.frame;
+        let frame = &input.frame;
         let button = matches!(input.initiator, kMouse | kStylusViaButton);
         if frame.MayStartDrag() {
             let elapsed = input
@@ -40,7 +40,7 @@ impl IDragSourceEngine for DragSourceEngine {
                 .ToInternalValue()
                 .saturating_sub(input.pressed_at.ToInternalValue());
             let delay = i64::try_from(input.text_drag_delay.as_micros()).unwrap_or(i64::MAX);
-            if !frame.ResolveSource(input.origin, elapsed < delay) {
+            if !self.ResolveSource(frame, input.origin, elapsed < delay) {
                 frame.StopTrackingDrag();
             }
         }
@@ -85,19 +85,36 @@ impl IDragSourceEngine for DragSourceEngine {
 
 impl DragSourceEngine {
     // mouse_event_manager.cc:1232-1246 uses the per-axis distance.
-    fn ThresholdExceeded(&self, input: &DragSourceInput<'_>, point: PointF) -> bool {
+    fn ThresholdExceeded(&self, input: &DragSourceInput<'_, '_>, point: PointF) -> bool {
         (point.x() as i32).abs_diff(input.origin.x() as i32) >= input.threshold
             || (point.y() as i32).abs_diff(input.origin.y() as i32) >= input.threshold
     }
 
-    fn TryStartDrag(&self, input: &DragSourceInput<'_>, current: PointF) -> bool {
-        let frame = input.frame;
+    // mouse_event_manager.cc:936-950. Resolve against the original press
+    // before checking the movement threshold, including delayed text drags.
+    fn ResolveSource(&self, frame: &DragSourceFrame<'_, '_>, origin: PointF, delayed: bool) -> bool {
+        if let Some(node) = frame.HitTestMouseDownReadOnly(origin) {
+            let source = frame.DraggableNode(&node, origin, delayed);
+            frame.SetSource(source.as_ref());
+        } else {
+            frame.ResetSource();
+        }
+        frame.HasSource()
+    }
+
+    // mouse_event_manager.cc:1021-1092. The Page owns the transfer. Re-read
+    // the live source after dispatch, which may detach the frame or navigate.
+    fn TryStartDrag(&self, input: &DragSourceInput<'_, '_>, current: PointF) -> bool {
+        let frame = &input.frame;
         frame.ClearTransfer();
-        if !frame.PrepareTransfer(input.origin, current) || !frame.DispatchDragStart() {
+        frame.CreateWritableTransfer();
+        if !frame.PopulateTransfer(input.origin, current) {
             return false;
         }
-        // The listener may have removed the source or navigated the page.
-        if !frame.HasLiveSource() || frame.IsPasswordSelection() {
+        if !frame.DispatchDragStart() || !frame.HasLiveSource() {
+            return false;
+        }
+        if frame.IsPasswordSelection() {
             return false;
         }
         frame.ProtectTransfer();

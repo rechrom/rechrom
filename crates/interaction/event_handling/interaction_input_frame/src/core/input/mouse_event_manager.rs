@@ -50,7 +50,7 @@ use interaction_input::public::common::input::web_pointer_properties::{
 };
 
 pub use super::drag_source::{DragAndDropToolType, DragHandlingResult};
-use super::drag_source::{DragSourceInput, IDragSourceFrame};
+use super::drag_source::DragSourceInput;
 
 /// The exact DOM relation subset consumed by NodeWillBeRemoved. Keeping this
 /// narrow lets Document notify the retained source mouse owner synchronously
@@ -1129,7 +1129,7 @@ impl MouseEventManager {
         };
         let settings = self.preferences.get();
         engine.HandleInput(&DragSourceInput {
-            frame: &FrameDragSource { manager: self, ports },
+            frame: DragSourceFrame { manager: self, ports },
             event,
             initiator,
             origin: self.mouse_down_pos_.get(),
@@ -1251,7 +1251,7 @@ impl MouseEventManager {
         event: &WebMouseEvent,
         operation: DragOperation,
     ) {
-        if ports.drag.DragSource().is_some() {
+        if ports.drag.HasDragSource() {
             ports.drag.SetDestinationOperation(operation);
             self.DispatchDragSrcEventWithPorts(ports, "dragend", event);
         }
@@ -1295,71 +1295,47 @@ impl MouseEventManager {
     }
 }
 
-/// Borrow the live mouse state and the frame's drag transaction. No DOM
-/// or mouse-event borrow is held while a drag listener can run.
-struct FrameDragSource<'call, 'd, 'scope> {
+/// Borrowed for one HandleDrag call. Only the selected source engine
+/// decides which frame operations are reachable. Mouse and gesture input
+/// never construct a callback table for the default drag algorithm.
+pub struct DragSourceFrame<'call, 'scope> {
     manager: &'call MouseEventManager,
-    ports: &'call MouseDragTransactionPorts<'call, 'd, 'scope>,
+    ports: &'call MouseDragTransactionPorts<'call, 'call, 'scope>,
 }
-impl IDragSourceFrame for FrameDragSource<'_, '_, '_> {
-    fn MayStartDrag(&self) -> bool {
+
+impl<'call, 'scope> DragSourceFrame<'call, 'scope> {
+    pub(super) fn MouseDrag(&self) -> &'call FrameMouseDrag<'call, 'scope> {
+        self.ports.drag
+    }
+    pub fn MayStartDrag(&self) -> bool {
         self.manager.MouseDownMayStartDrag()
     }
-    fn StopTrackingDrag(&self) {
+    pub fn StopTrackingDrag(&self) {
         self.manager.mouse_down_may_start_drag_.set(false);
     }
-    fn MaySelectOrAutoscroll(&self) -> bool {
+    pub fn MaySelectOrAutoscroll(&self) -> bool {
         self.ports.drag.MouseDownMayStartSelect()
             || self.manager.mouse_down_may_start_autoscroll_.get()
     }
-    fn ResolveSource(&self, origin: PointF, delayed: bool) -> bool {
-        let drag = self.ports.drag;
-        if let Some(node) = drag.HitTestMouseDownReadOnly(origin) {
-            let source = drag.DraggableNode(&node, origin, delayed);
-            drag.SetDragSource(source.as_ref());
-        } else {
-            self.ResetSource();
-        }
-        drag.DragSource().is_some()
-    }
-    fn ResetSource(&self) {
+    pub fn ResetSource(&self) {
         MouseEventManager::ResetDragSourceWithDragPorts(self.ports);
     }
-    fn LocalPosition(&self, root: PointF) -> Option<PointF> {
+    pub fn LocalPosition(&self, root: PointF) -> Option<PointF> {
         self.ports.drag.HasView().then(|| self.ports.drag.ConvertIntPointFromRootFrame(Floored(root)))
     }
-    fn ClearTransfer(&self) {
+    pub fn ClearTransfer(&self) {
         self.manager.ClearDragDataTransferWithPorts(self.ports);
     }
-    fn PrepareTransfer(&self, origin: PointF, current: PointF) -> bool {
-        let drag = self.ports.drag;
-        drag.SetDataTransfer(&drag.CreateWritableDragAndDropDataTransfer());
-        drag.HasView() && drag.PopulateDragDataTransfer(origin, current)
-    }
-    fn DispatchDragStart(&self) -> bool {
+    pub fn DispatchDragStart(&self) -> bool {
         // A listener may replace the saved mouse-down event on reentry.
         let down = self.manager.mouse_down_.borrow().clone();
         self.manager.DispatchDragSrcEventWithPorts(self.ports, "dragstart", &down)
             == WebInputEventResult::kNotHandled
     }
-    fn HasLiveSource(&self) -> bool {
-        self.ports.drag.HasPage() && self.ports.drag.DragSource().is_some()
-    }
-    fn IsPasswordSelection(&self) -> bool {
-        self.ports.drag.DragTypeIsSelection() && self.ports.drag.IsInPasswordField()
-    }
-    fn ProtectTransfer(&self) {
-        self.ports.drag.DataTransfer()
-            .expect("dragstart retains its DataTransfer owner")
-            .SetAccessPolicyTypesReadable();
-    }
-    fn StartSystemDrag(&self, event: &WebMouseEvent, origin: PointF) -> bool {
-        self.ports.drag.StartDrag(event, origin)
-    }
-    fn DispatchDragEnd(&self, event: &WebMouseEvent) {
+    pub fn DispatchDragEnd(&self, event: &WebMouseEvent) {
         self.manager.DispatchDragSrcEventWithPorts(self.ports, "dragend", event);
     }
-    fn DragStarted(
+    pub fn DragStarted(
         &self, initiator: DragAndDropToolType, interrupt: Option<PointerType>, at: TimeTicks,
     ) {
         self.manager.InvalidateClick();
