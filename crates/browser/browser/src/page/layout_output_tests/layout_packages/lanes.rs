@@ -399,6 +399,42 @@ fn grid_lanes_resume_independently_across_columns() {
 }
 
 #[test]
+fn grid_lanes_pass_static_positions_to_the_ancestor_from_their_own_column() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        // The lanes do not establish a containing block. The ancestor
+        // needs a static position from each item's fragment, exactly once.
+        let mut page = multicol_lanes(
+            &context,
+            "grid-template-columns:36px 40px",
+            r#"<div id="a" style="height:153px"></div>
+            <div id="b" style="position:absolute;width:14px;height:10px;align-self:start"></div>
+            <div id="c" style="position:absolute;width:14px;height:10px;align-self:center"></div>
+            <div id="d" style="position:absolute;width:14px;height:10px;align-self:end"></div>"#,
+        );
+        let check = |page: &Page, center: [f64; 2], end: [f64; 2]| {
+            for (name, [x, y]) in [("b", [0., 0.]), ("c", center), ("d", end)] {
+                assert_eq!(pieces(page, name), [[x, y, 14., 10.]], "{name}");
+            }
+        };
+        check(&page, [92., 11.5], [184., 23.]);
+        for (height, center, end) in [(35, [0., 12.5], [0., 25.]), (145, [92., 7.5], [184., 15.])] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "a"),
+                name: "style".into(),
+                value: format!("height:{height}px").into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            foundation::CollectLayoutHeapForTesting();
+            check(&page, center, end);
+        }
+    });
+}
+
+#[test]
 fn grid_lanes_resume_a_spanner_once_before_either_lane_advances() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

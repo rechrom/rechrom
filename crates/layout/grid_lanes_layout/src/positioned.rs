@@ -5,7 +5,10 @@ use foundation::{LayoutUnit, MakeGarbageCollected, Traceable, Visitor};
 use grid_tracks::{items::GridItemDataNewProvider, lanes::LaneTracks, lines::GridLineResolver};
 use layout_base::{
     algorithm_data::{ILayoutAlgorithmData, LayoutAlgorithmData, SimplifiedLayoutReuse},
-    internal::{block_node::BlockNode, layout_box::LayoutBox, length_utils::ShrinkLogicalSize},
+    internal::{
+        block_node::BlockNode, fragmentation_utils::InvolvedInBlockFragmentationForBuilder,
+        layout_box::LayoutBox, length_utils::ShrinkLogicalSize,
+    },
 };
 use layout_geometry::geometry::{
     logical_rect::LogicalRect,
@@ -53,7 +56,18 @@ impl GridLanesLayoutData {
         rect
     }
 
-    fn PlaceOutOfFlowItems(&self, base: &mut Base, block: LayoutUnit, children: Vec<BlockNode>) {
+    // Chromium 156.0.8078.79 grid_lanes_layout_algorithm.cc:1840-1937
+    // implements the fragmentation TODO at 6c1d401f:1770-1772.
+    fn PlaceOutOfFlowItems(
+        &self,
+        base: &mut Base,
+        block: LayoutUnit,
+        children: &mut Vec<BlockNode>,
+    ) {
+        let process_end = !InvolvedInBlockFragmentationForBuilder(&base.container_builder_)
+            || !base.container_builder_.ShouldBreak();
+        let consumed = unsafe { base.GetBreakToken().as_ref() }
+            .map_or(LayoutUnit::default(), |token| token.ConsumedBlockSize());
         let node = base.Node().clone();
         let style = node.Style();
         let resolver = GridLineResolver::for_grid_lanes(style, self.tracks.repetitions);
@@ -63,7 +77,7 @@ impl GridLanesLayoutData {
         let border = *base.Borders() + *base.Scrollbar();
         let padding = LogicalRect::new(border.StartOffset(), ShrinkLogicalSize(size, &border));
 
-        for child in children {
+        for child in std::mem::take(children) {
             // Collect passes only live, out-of-flow boxes from this node.
             let fixed = unsafe { &*child.GetLayoutBox() }.IsFixedPositioned();
             let contains = if fixed {
@@ -88,8 +102,15 @@ impl GridLanesLayoutData {
                     pos.offset.inline_offset = size.inline_size - edges.inline_end;
                 }
             }
-            base.container_builder_
-                .AddOutOfFlowChildCandidateDefault(&item.node, &pos);
+            // Resolve alignment and fill reversal in the whole container,
+            // then hand the local position to exactly one fragment.
+            pos.offset.block_offset -= consumed;
+            if process_end || pos.offset.block_offset <= base.FragmentainerCapacityForChildren() {
+                base.container_builder_
+                    .AddOutOfFlowChildCandidateDefault(&item.node, &pos);
+            } else {
+                children.push(item.node);
+            }
         }
     }
 }
@@ -98,7 +119,7 @@ pub(super) fn FinishPlacement(
     base: &mut Base,
     data: *const GridLanesLayoutData,
     block: LayoutUnit,
-    children: Vec<BlockNode>,
+    children: &mut Vec<BlockNode>,
 ) {
     if !children.is_empty() {
         unsafe { &*data }.PlaceOutOfFlowItems(base, block, children);

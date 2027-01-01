@@ -255,7 +255,12 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         if let Some(gaps) = gaps {
             gaps.Finalize(base, tracks, &positions, stack_size, translation);
         }
-        FinishPlacement(base, GridLanesLayoutData::new(sized), block, positioned);
+        FinishPlacement(
+            base,
+            GridLanesLayoutData::new(sized),
+            block,
+            &mut positioned,
+        );
         let builder = &mut base.container_builder_;
         builder.HandleOofsAndSpecialDescendants();
         builder.ToBoxFragment()

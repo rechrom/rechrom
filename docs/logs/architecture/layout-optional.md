@@ -595,6 +595,28 @@ their track begins in this fragment. The row container's intrinsic
 height comes from remaining track geometry. An empty container does
 not acquire height from unoccupied row tracks.
 
+Chromium 156 `box_fragment_builder.h:486-517` combines a break in the
+box itself with a continuation required by its content. The
+[fragment builder](../../../crates/layout/layout_base/src/layout_fragment_package/box_fragment_builder.rs)
+provides this decision through `ShouldBreak()` after `FinishFragmentation`.
+Flex, Grid and Grid Lanes use it when placing positioned children.
+
+The pinned `grid_lanes_layout_algorithm.cc:1770-1772` leaves fragmented
+positioning open. The [positioning code](../../../crates/layout/grid_lanes_layout/src/positioned.rs)
+follows Chromium 156 lines 1840-1937 and `grid_lanes_break_token_data.h:14-43`.
+First compute the static position in the whole container, including
+alignment and fill reversal. Subtract the previously consumed block
+size. A position exactly at capacity belongs to this fragment. Later
+positions travel in the outgoing token as traced nodes. The last
+fragment accepts any remaining nodes. A retry copies the pending list
+from the incoming token, preserving its order and the original placement.
+
+For example, a 153 px tall container spans three 60 px columns whose
+origins are 92 px apart. With an ancestor as the containing block,
+a 10 px tall absolutely positioned child aligned to the end starts at
+(184, 23). The center alignment starts at (92, 11.5). Registering both
+children in column one had placed them below that column.
+
 The [child constraint builder](../../../crates/layout/grid_lanes_layout/src/space.rs)
 keeps the resolved area common to placement and fragmentation. The
 pinned `grid_lanes_layout_algorithm.cc:898-901,939-945` and Chromium 156
@@ -609,11 +631,12 @@ multi-column container the child Grid stacks them in an implicit
 as future work.
 
 The [Page tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
-exercise both axes, a spanning item, empty rows and changes to print
-page height. Fragmented placement does not yet emit gap decorations
-or visit dense items nested in an opening above a spanner. Early break
-selection, stretch relayout, fragment baselines, cloned decorations
-and positioned descendants across fragments need further coverage.
+exercise both axes, a spanning item, empty rows, static positions across
+columns and changes to print page height. Fragmented placement does not
+yet emit gap decorations or visit dense items nested in an opening
+above a spanner. Early break
+selection, stretch relayout, fragment baselines and cloned decorations
+need further coverage.
 
 #### Browser comparisons
 
@@ -641,6 +664,7 @@ values supplied by the host.
 |---|---:|---:|---:|
 | Grid Lanes | 225 | 1,875 / 1,875 | 361 / 361 |
 | Grid Lanes in multi-column containers | 59 | 1,013 / 1,013 | 65 / 65 |
+| Positioned Grid Lanes children across columns and controls | 46 | 729 / 729 | 62 / 62 |
 | Grid Lanes with subgrids and controls | 73 | 533 / 535 | 110 / 111 |
 | Grid Lanes with subgrids and controls in multi-column containers | 37 | 779 / 779 | 51 / 51 |
 | Grid Lanes with subgrid baselines and controls | 55 | 366 / 366 | 70 / 70 |
@@ -653,6 +677,15 @@ individual fragments, including the multi-column wrapper. At
 `10a93a1f3` the first six attempted pages reached the unsupported
 fragmentation path. The screenshot comparison covers only the cases
 in the table.
+
+At `d2554602f`, 19 of the 46 positioning pages differed, with 52
+rectangle mismatches and 8,568 changed pixels across 24 frames. The
+cases include a change of containing block, center alignment exactly at
+column capacity, reverse fill and changes to the column height. A separate
+print comparison changed page height from 60 to 80 to 180 and back to 60.
+It matched 22 item rectangles on nine pages against Chromium's PDF fills.
+At 80 px the centered child split into 9 px on one page and 1 px on the
+next. The print comparison covers geometry only.
 
 At `47033bbba`, the first 16 fragmented subgrid pages differed from
 Chromium. The ordinary Grid control matched. The expanded set of

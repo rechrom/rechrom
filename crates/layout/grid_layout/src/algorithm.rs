@@ -2286,8 +2286,7 @@ impl GridLayoutAlgorithm {
         let oofs = std::mem::take(children);
         let process_end =
             !InvolvedInBlockFragmentation(self.GetConstraintSpace(), self.GetBreakToken())
-                || (!self.container_builder_.DidBreakSelf()
-                    && !self.container_builder_.ShouldBreakInside());
+                || !self.container_builder_.ShouldBreak();
         let node = self.Node().clone();
         let style_ptr = self.Style() as *const ComputedStyle;
         let style = unsafe { &*style_ptr };

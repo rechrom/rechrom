@@ -148,6 +148,9 @@ struct GridLanesBreakTokenData {
     placement: Member<Placement>,
     next: Vec<usize>,
     pending: Vec<u32>,
+    // Chromium 156 grid_lanes_break_token_data.h:14-43. Static positions
+    // beyond this fragment belong to a later attempt in the sequence.
+    positioned: Vec<BlockNode>,
 }
 
 const _: () = assert!(std::mem::offset_of!(GridLanesBreakTokenData, base) == 0);
@@ -161,6 +164,7 @@ impl DowncastFrom<BreakTokenAlgorithmData> for GridLanesBreakTokenData {
 impl Traceable for GridLanesBreakTokenData {
     fn Trace(&self, visitor: &mut Visitor<'_>) {
         visitor.Trace(&self.placement);
+        visitor.Trace(&self.positioned);
     }
 }
 
@@ -238,7 +242,7 @@ pub(super) fn Resume(base: &mut Base) -> *const LayoutResult {
         data.placement.Get(),
         data.next.clone(),
         &data.pending,
-        Vec::new(),
+        data.positioned.clone(),
     )
 }
 
@@ -247,7 +251,7 @@ fn LayoutFragment(
     placement: *mut Placement,
     mut next: Vec<usize>,
     previous: &[u32],
-    positioned: Vec<BlockNode>,
+    mut positioned: Vec<BlockNode>,
 ) -> *const LayoutResult {
     let plan = unsafe { &*placement };
     let data = unsafe { &*plan.geometry.Get() };
@@ -357,13 +361,14 @@ fn LayoutFragment(
     builder.SetFragmentsTotalBlockSize(block);
     builder.SetIntrinsicBlockSize(intrinsic);
     FinishFragmentation(builder);
-    FinishPlacement(base, plan.geometry.Get(), block, positioned);
+    FinishPlacement(base, plan.geometry.Get(), block, &mut positioned);
     let builder = &mut base.container_builder_;
     let snapshot = GridLanesBreakTokenData {
         base: BreakTokenAlgorithmData::new(BreakTokenAlgorithmDataType::kGridLanesData),
         placement: Member::from_ptr(placement),
         next,
         pending,
+        positioned,
     };
     builder.SetBreakTokenData(MakeGarbageCollected(snapshot).cast());
     builder.HandleOofsAndSpecialDescendants();

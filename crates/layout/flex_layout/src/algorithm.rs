@@ -677,8 +677,7 @@ impl FlexLayoutAlgorithm {
         let mut should_process_block_end = true;
         let mut should_process_block_center = true;
         if InvolvedInBlockFragmentationForBuilder(&self.base.container_builder_) {
-            should_process_block_end = !self.base.container_builder_.DidBreakSelf()
-                && !self.base.container_builder_.ShouldBreakInside();
+            should_process_block_end = !self.base.container_builder_.ShouldBreak();
             if should_process_block_end {
                 self.total_block_size_ = ComputeBlockSizeForFragment(
                     self.GetConstraintSpace(),

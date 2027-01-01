@@ -1278,6 +1278,14 @@ its lanes together. Items in the same row can fragment in parallel.
 The parent multi-column or paged algorithm still controls the next
 fragmentainer.
 
+After fragmentation, `BoxFragmentBuilder::ShouldBreak()` tells Flex,
+Grid and Grid Lanes whether the box or its contents will continue.
+Grid Lanes aligns a positioned child in the full container and subtracts
+the block size consumed by previous fragments. If the static position
+lies beyond this fragment's capacity, the break token carries that child
+forward. The selected positioning service receives it once, from the
+fragment that contains the static position or from the final fragment.
+
 The [child constraint space](grid_lanes_layout/src/space.rs) preserves
 the resolved grid area across passes. The first pass can use inherited
 tracks to place and measure an ordinary Grid child. When laying out the

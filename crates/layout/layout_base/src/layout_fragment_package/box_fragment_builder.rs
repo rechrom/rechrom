@@ -982,6 +982,12 @@ impl BoxFragmentBuilder {
             || self.has_subsequent_children_
     }
 
+    /// After FinishFragmentation, will the box or its content continue?
+    /// Chromium 156.0.8078.79 core/layout/box_fragment_builder.h:510-517.
+    pub fn ShouldBreak(&self) -> bool {
+        self.DidBreakSelf() || self.ShouldBreakInside()
+    }
+
     // cpp: layoutng_fragment_tree/box_fragment_builder.h:533-539
     // cpp: layoutng_fragment_tree/box_fragment_builder.cc:103-122
     pub fn LayoutResultForPropagation<'a>(
@@ -1582,7 +1588,7 @@ impl BoxFragmentBuilder {
                         .push(Member::from_ptr(inline_break_token));
                     self.last_inline_break_token_ = std::ptr::null();
                 }
-                if self.DidBreakSelf() || self.ShouldBreakInside() {
+                if self.ShouldBreak() {
                     self.break_token_ = BlockBreakToken::Create(self) as *const BreakToken;
                 }
             }
