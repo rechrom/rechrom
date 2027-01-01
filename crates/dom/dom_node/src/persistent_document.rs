@@ -12966,18 +12966,18 @@ impl PersistentDocument {
             self.arena[node].resolved_style.resources = Default::default();
             return;
         }
-        // Style recalc clears a suppressed subtree parent-first. Once an
-        // ancestor is queued for attachment, that transaction owns every
-        // descendant's layout and paint removal; enqueueing each cleared child
-        // repeats local lookup work before attachment roots are coalesced.
+        // Element::RebuildLayoutTree (element.cc:6096-6116) distinguishes
+        // reattaching the element from visiting its children. A child-list
+        // update can skip clean siblings (container_node.cc:1622-1642).
+        // Keep the path to this suppressed box dirty unless an ancestor
+        // will actually detach its entire subtree.
         let covered_by_attachment_ancestor = self.style_state.layout_inputs_require_tree || {
             let mut ancestor = self.FlatTreeParentElement(node);
             let mut covered = false;
             while let Some(index) = ancestor {
-                if self
-                    .style_state
-                    .layout_tree_roots
-                    .contains(&self.arena[index].id)
+                let id = self.arena[index].id;
+                if self.style_state.layout_tree_roots.contains(&id)
+                    && !self.style_state.child_needs_reattach_layout_tree.contains(&id)
                 {
                     covered = true;
                     break;
@@ -12990,9 +12990,7 @@ impl PersistentDocument {
             self.style_state
                 .layout_style_nodes
                 .insert(self.arena[node].id);
-            self.style_state
-                .layout_tree_roots
-                .insert(self.arena[node].id);
+            self.style_state.MarkLayoutTreeRoot(self.arena[node].id);
             self.style_state
                 .paint_style_nodes
                 .insert(self.arena[node].id);
