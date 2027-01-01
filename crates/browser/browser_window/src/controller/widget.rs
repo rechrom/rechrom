@@ -1,15 +1,15 @@
 //! The window's compositor-side widget. Route input, report acknowledgements
 //! and attach window metadata to submissions delivered to Viz.
-use super::{document::Command, page::{Event, EventSink}};
+use super::{document::Command, page::{Endpoint, Event}};
 use crate::controller::viewport::Viewport;
-use window_compositor::{BeginFrame, BeginFrameId, ContentFrameProvenance, FrameProvenance, PageFrame, PageFrameSink};
+use window_compositor::{BeginFrame, BeginFrameId, ContentFrameProvenance, FrameProvenance, PageFrame};
 use browser::page::{
     CompositorMessage, CompositorThreadTask as Task, CompositorWheelResult, PageChildCompositorFrame,
     PageReturnedResource,
 };
 use browser::{FrameSignal, PageCompositor};
 use browser_renderer::{
-    CompositorCommand, CompositorQueue, Executor, ExecutorTask, Next, TaskKind, TaskRunner,
+    CompositorCommand, CompositorQueue, Executor, ExecutorTask, Next, TaskKind,
 };
 use interaction::input_events::router::{
     DebounceEffect, FlingControllerOutput, ForwardedGesture, GeneratedFlingEvent,
@@ -123,26 +123,9 @@ impl CompositorCommand for ImplCommand {
         true
     }
 }
-/// The widget's fixed connection to the window, document and frame source.
-/// Input, visual acknowledgements and swaps all use these same endpoints.
-pub(super) struct Client {
-    pub main: TaskRunner<Command>,
-    pub sink: Arc<PageFrameSink>,
-    pub visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
-    pub viewport: Viewport,
-    pub scroll: platform::ScrollPreferences,
-    /// Report host-visible changes without waiting behind document tasks.
-    pub events: EventSink,
-}
-
-impl Client {
-    fn post(&self, message: CompositorMessage) {
-        let _ = self.main.send(Command::Compositor(message));
-    }
-}
-
 struct Widget {
-    client: Client,
+    client: Arc<Endpoint>,
+    visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
     selection_changed: Arc<dyn Fn(crate::controller::touch_selection::Handles) + Send + Sync>,
     router: WidgetInputRouter,
     compositor: PageCompositor,
@@ -169,13 +152,14 @@ struct Widget {
 
 impl Widget {
     fn new(
-        client: Client,
+        client: Arc<Endpoint>,
         compositor: PageCompositor,
         clock: browser::page::PageCompositorClockMapping,
-        sender: TaskRunner<ImplCommand>,
     ) -> Self {
+        let sender = client.compositor.clone();
         let reclaim = sender.clone();
         Self {
+            visual_properties_ack: client.visual_properties_ack(),
             router: WidgetInputRouter::new(1),
             compositor,
             clock,
@@ -347,7 +331,7 @@ impl Widget {
         let scale = browser::page::InputWidgetScale(self.input_scale);
         let gestures = self.router.input(AckTouch(ack, scale, |unique_touch_event_id, consumed| {
             if consumed {
-                (self.client.events)(Event::TouchHandled(unique_touch_event_id));
+                self.client.emit(Event::TouchHandled(unique_touch_event_id));
             }
         }));
         for gesture in gestures {
@@ -530,7 +514,7 @@ impl Widget {
             // This is a swap timestamp, never a presentation timestamp.
             self.finish_swap(Some(frame.frame.metadata.frame_token));
             self.client.sink.submit(PageFrame {
-                provenance: FrameProvenance { document: self.client.sink.document(), content: Some(content) },
+                provenance: FrameProvenance { document: self.client.document(), content: Some(content) },
                 viewport,
                 is_handling_interaction,
                 // A flush normally contains one root. If cc queued
@@ -549,7 +533,7 @@ impl Widget {
                 child_reclaim: Arc::new(|_| {}),
                 selection_changed: self.selection_changed.clone(),
                 surface_changed: self.surface_changed.clone(),
-                visual_properties_ack: self.client.visual_properties_ack.clone(),
+                visual_properties_ack: self.visual_properties_ack.clone(),
                 presentation_feedback: self.presentation_feedback.clone(),
             })?;
         }
@@ -575,14 +559,13 @@ impl Drop for Widget {
 // move-only frame output crosses the Page FrameSink queue to the
 // window-owned Viz sequence.
 pub(super) fn run(
-    client: Client,
+    client: Arc<Endpoint>,
     engines: browser::PageAssembly,
     raster_allocator: browser::MemoryAllocator,
     discardable_memory: Option<browser::DiscardableMemoryAllocator>,
     font_render: platform::font::FontRenderSettings,
     raster_executor: Arc<dyn Executor>,
     mut queue: CompositorQueue<ImplCommand>,
-    self_sender: TaskRunner<ImplCommand>,
 ) -> impl FnMut() -> io::Result<Next> {
     browser_tracing::timeline::instant(
         "__metadata",
@@ -621,7 +604,7 @@ pub(super) fn run(
         compositor_executor, raster_executor, font_render, raster_allocator, discardable_memory, signal,
     );
     client.post(CompositorMessage::Clock(clock));
-    let mut presentation = Widget::new(client, compositor, clock, self_sender);
+    let mut presentation = Widget::new(client, compositor, clock);
     let mut host_pan = HostPanFrame::default();
     let mut sampled_input = false;
     // One nonblocking turn. Only the renderer waits for mail or a timer.

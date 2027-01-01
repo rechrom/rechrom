@@ -19,8 +19,15 @@ pub use sequence::{Next, OwnerTask, TaskRunner};
 
 use std::{io, sync::Arc};
 
-/// Creates the two independent queues for each Page. The window passes
-/// the same renderer to each Page, including pending navigations.
+/// The host binds both queues to one Page. Both owners report failure
+/// through that same connection, including during registration.
+pub trait PageClient: Send + Sync + 'static {
+    const PANIC_ERROR: sequence::PanicHandler;
+    fn after_detach();
+    fn failed(&self, stage: &'static str, error: io::Error);
+}
+
+/// Pending and committed Pages share the renderer, never their queues.
 #[derive(Clone)]
 pub struct BrowserRenderer {
     page_threads: PageThreadScheduler,
@@ -41,63 +48,44 @@ impl BrowserRenderer {
         }
     }
 
-    /// Reserve the document owner first. If it fails, there is no
-    /// compositor queue to register or tear down for this Page.
-    pub fn page<D, C>(&self, owner: u64) -> io::Result<PageQueues<D, C>> {
-        Ok(PageQueues {
-            document: self.page_threads.queue(owner)?,
-            compositor: self.compositor.queue(),
-            raster: self.raster.clone(),
-        })
-    }
-}
-
-pub trait PageClient: Clone + Send + 'static {
-    const PANIC_ERROR: sequence::PanicHandler;
-    fn after_detach();
-    fn failed(&self, stage: &'static str, error: io::Error);
-}
-
-/// The window can attach routes before startup, but only the renderer
-/// registers the two owners and controls their shutdown order.
-pub struct PageQueues<D, C> {
-    document: TaskQueue<D>,
-    compositor: TaskQueue<C>,
-    raster: Arc<dyn Executor>,
-}
-
-impl<D: DocumentCommand + Send + 'static, C: CompositorCommand> PageQueues<D, C> {
-    pub fn runners(&self) -> (TaskRunner<D>, TaskRunner<C>) {
-        (self.document.runner(), self.compositor.runner())
-    }
-
-    pub fn start<P: PageClient, F, G>(
-        self,
+    /// Bind the routes before registering either owner. Both factories and
+    /// the caller get the same client, so their queue identities cannot drift.
+    pub fn start_page<D, C, P, F, G>(
+        &self,
+        owner: u64,
         target_id: u64,
         page: MemoryAllocator,
-        client: P,
-        widget: impl FnOnce(CompositorQueue<C>, TaskRunner<C>, Arc<dyn Executor>, MemoryAllocator) -> F
+        connect: impl FnOnce(TaskRunner<D>, TaskRunner<C>) -> P,
+        widget: impl FnOnce(Arc<P>, CompositorQueue<C>, Arc<dyn Executor>, MemoryAllocator) -> F
             + Send
             + 'static,
-        document: impl FnOnce(DocumentSequence<D>, TaskRunner<D>, TaskRunner<C>, MemoryAllocator, P) -> io::Result<G>
+        document: impl FnOnce(Arc<P>, DocumentSequence<D>, MemoryAllocator) -> io::Result<G>
             + Send
             + 'static,
-    ) -> io::Result<()>
+    ) -> io::Result<Arc<P>>
     where
+        D: DocumentCommand + Send + 'static,
+        C: CompositorCommand,
+        P: PageClient,
         F: FnMut() -> io::Result<Next> + 'static,
         G: FnMut() -> io::Result<Next> + 'static,
     {
-        let compositor = self.compositor.runner();
+        let main = self.page_threads.queue(owner)?;
+        let compositor = self.compositor.queue();
+        let shutdown = compositor.runner();
+        let client = Arc::new(connect(main.runner(), shutdown.clone()));
+        let raster_executor = self.raster.clone();
         let raster = page.child("CompositorRaster");
         let on_failure = client.clone();
-        self.compositor
+        let widget_client = client.clone();
+        compositor
             .register(
                 target_id,
                 P::PANIC_ERROR,
                 move |receiver, sender| {
-                    let queue = CompositorQueue::new(receiver, sender.clone());
-                    let executor = queue.raster_executor(self.raster);
-                    Ok(widget(queue, sender, executor, raster))
+                    let queue = CompositorQueue::new(receiver, sender);
+                    let executor = queue.raster_executor(raster_executor);
+                    Ok(widget(widget_client, queue, executor, raster))
                 },
                 move |result| {
                     if let Err(error) = result {
@@ -107,32 +95,25 @@ impl<D: DocumentCommand + Send + 'static, C: CompositorCommand> PageQueues<D, C>
             )
             .inspect_err(|e| client.failed("compositor", io::Error::other(e.to_string())))?;
 
-        let shutdown = compositor.clone();
         let on_failure = client.clone();
         let page_client = client.clone();
-        self.document
-            .register(
-                target_id,
-                P::PANIC_ERROR,
-                move |receiver, sender| {
-                    let engine = Box::new(EventLoopEngine::new_in(page.child("EventLoop")));
-                    document(
-                        DocumentSequence::new(receiver, engine),
-                        sender,
-                        compositor,
-                        page,
-                        page_client,
-                    )
-                },
-                move |result| {
-                    // SequenceManager drops the Page on its owner before this callback.
-                    let _ = shutdown.send(C::STOP);
-                    let detached = std::panic::catch_unwind(P::after_detach).map_err(P::PANIC_ERROR);
-                    if let Err(error) = result.and(detached) {
-                        on_failure.failed("document", error);
-                    }
-                },
-            )
-            .inspect_err(|e| client.failed("document", io::Error::other(e.to_string())))
+        main.register(
+            target_id,
+            P::PANIC_ERROR,
+            move |receiver, _| {
+                let engine = Box::new(EventLoopEngine::new_in(page.child("EventLoop")));
+                document(page_client, DocumentSequence::new(receiver, engine), page)
+            },
+            move |result| {
+                // SequenceManager drops the Page on its owner before this callback.
+                let _ = shutdown.send(C::STOP);
+                let detached = std::panic::catch_unwind(P::after_detach).map_err(P::PANIC_ERROR);
+                if let Err(error) = result.and(detached) {
+                    on_failure.failed("document", error);
+                }
+            },
+        )
+        .inspect_err(|e| client.failed("document", io::Error::other(e.to_string())))?;
+        Ok(client)
     }
 }

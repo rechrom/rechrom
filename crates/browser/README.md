@@ -80,10 +80,10 @@ new Page to the selected renderer, window compositor and
 [document services](browser_window/src/controller/document.rs).
 
 ```text
-pages.create(params)
-├─ renderer.page(document.0)
-├─ compositor.attach(document, tick)   PageFrameSink starts hidden until placement
-└─ PageQueues::start
+page::Host::create(params, origin)
+└─ BrowserRenderer::start_page
+   ├─ connect(main, compositor)        one shared page::Endpoint
+   │  └─ WindowCompositor::attach      PageFrameSink starts hidden until placement
    ├─ widget::run
    │  └─ Widget::new                   PageCompositor with the chosen impl
    └─ document::run
@@ -96,9 +96,12 @@ for every Page. The embedder supplies the viewport and background for
 each slot. A native script is registered on a specific document through
 `PageHostInput::RegisterNativeScript`, independently of the VM.
 
-Each Page receives an event sink bound to its document generation at
-creation. Its document, native scripts and widget send events through that
-sink. A stale producer therefore keeps its original identity after navigation.
+The window handle, document and widget share one `Arc<page::Endpoint>`.
+The renderer supplies both task runners when it connects the Page. The
+event sink binds the document generation at creation, so late events from
+an old Page keep their original identity. Dropping the handle interrupts
+that Page's script and queues document shutdown. The renderer lets the last
+document turn finish before stopping the compositor queue.
 
 The [widget](browser_window/src/controller/widget.rs) posts owned
 [compositor messages](browser/src/page/begin_frame.rs) to the document
@@ -147,7 +150,7 @@ Application
          │  └─ WebContents<Handle, Metadata>  stable across Page replacements
          │     ├─ NavigationController and session storage namespace
          │     ├─ primary Page handle         optional before the first commit
-         │     └─ pending Page handle         optional during navigation
+         │     └─ pending navigation          request followed by provisional Page
          ├─ BrowserRoot (when enabled)        BrowserView and the HTML toolbar Page
          │  ├─ BrowserView → #panel           menus, site information and tab picker
          │  ├─ InputRegions                   hit testing against published layout
@@ -166,12 +169,15 @@ The context samples platform pressure when the pool is due for maintenance.
 A [Tab](browser_window/src/controller/tab.rs) owns its
 [`WebContents`](web_contents/src/lib.rs), which can also be embedded
 without a tab strip. Each WebContents keeps the outgoing Page's state-save
-token, the request waiting for a viewport, and the status of both the primary
-and pending Pages. The toolbar and menus ask the selected Tab which
-history directions are available. The Tab sends in-place traversals to
-its primary Page and asks the window for a new producer only for a load.
-The window supplies placement, updates the address bar and owns the
-system Back fallback when the tab has no earlier entry.
+token and the status of both the primary and pending Pages. It reserves each
+new request with its visible address. After publishing that address, the
+window supplies the content geometry as soon as layout is available. The Tab
+takes the request once and creates the provisional Page through `page::Host`.
+Cancelling or replacing a reservation also drops any request waiting for layout.
+
+The toolbar and menus ask the selected Tab which history directions are
+available. The Tab sends in-place traversals to its primary Page. The window
+owns the system Back fallback when the tab has no earlier entry.
 The [tab strip](browser_window/src/controller/tabs.rs) reserves auxiliary navigation targets by request ID and
 source document. Closing either tab or replacing the source document
 retires the reservation. A delayed continuation cannot open a second tab.
@@ -307,7 +313,7 @@ starts a thread and creates a mailbox for the Page. Pages can share a
 thread, use dedicated threads or run on a fixed pool. Each Page keeps
 its own event loop even when several Pages share a thread.
 
-[`PageQueues::start`](browser_renderer/src/lib.rs) registers the compositor
+[`BrowserRenderer::start_page`](browser_renderer/src/lib.rs) registers the compositor
 first. On the selected document thread it
 creates an [`EventLoopEngine`](event_loop/src/lib.rs) and injects it into
 `DocumentSequence`. Binding the Page moves the loop into the registered

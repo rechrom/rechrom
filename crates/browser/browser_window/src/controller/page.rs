@@ -166,39 +166,32 @@ impl VisualPropertiesThrottle {
 }
 
 pub(crate) struct Handle {
-    terminate_script: Arc<AtomicBool>,
     pub selection: crate::controller::touch_selection::TouchSelectionController,
     pub document: Document,
-    document_sender: TaskRunner<Command>,
-    impl_sender: TaskRunner<ImplCommand>,
-    sink: Arc<PageFrameSink>,
-    failure: Arc<Mutex<Option<PageError>>>,
+    endpoint: Arc<Endpoint>,
     surface_evicted: std::cell::Cell<bool>,
     next_patch_revision: AtomicU64,
-    visual_properties: Arc<Mutex<VisualPropertiesThrottle>>,
 }
 impl Handle {
     pub fn send(&self, command: Command) {
-        if !matches!(command, Command::Stop) {
-            if let Some(error) = self.failure.lock().unwrap().as_ref() {
-                command.reject(error.unavailable());
-                return;
-            }
+        if let Some(error) = self.endpoint.failure.lock().unwrap().as_ref() {
+            command.reject(error.unavailable());
+            return;
         }
-        if let Err(mpsc::SendError(command)) = self.document_sender.send(command) {
+        if let Err(mpsc::SendError(command)) = self.endpoint.main.send(command) {
             command.reject("Page document executor disconnected".into());
         }
     }
     pub fn failed(&self) -> bool {
-        self.failure.lock().unwrap().is_some()
+        self.endpoint.failure.lock().unwrap().is_some()
     }
     pub fn copy_output_fence(&self) {
         if !self.failed() {
-            let _ = self.impl_sender.send(ImplCommand::CopyOutputFence);
+            let _ = self.endpoint.compositor.send(ImplCommand::CopyOutputFence);
         }
     }
     pub fn touch_arbitration_changed(&self, change: TouchArbitrationChange) {
-        let _ = self.impl_sender.send(ImplCommand::TouchArbitrationChanged(change));
+        let _ = self.endpoint.compositor.send(ImplCommand::TouchArbitrationChanged(change));
     }
 
     pub fn mouse_leave(&self, buttons: u16, queued_at: Instant) {
@@ -217,7 +210,7 @@ impl Handle {
         }
         let command = match input {
             InputEvent::Touch(touch) => {
-                let pending = touch.sample_time.map(|_| self.sink.admit_input());
+                let pending = touch.sample_time.map(|_| self.endpoint.sink.admit_input());
                 ImplCommand::Touch { touch, queued_at, pending }
             }
             InputEvent::Gesture(gesture) => ImplCommand::PageTask {
@@ -228,7 +221,7 @@ impl Handle {
             InputEvent::Wheel(wheel) => ImplCommand::Wheel { wheel, queued_at, samples: 1 },
             input => {
                 if matches!(input, InputEvent::Key(_)) {
-                    let _ = self.impl_sender.send(ImplCommand::StopFling);
+                    let _ = self.endpoint.compositor.send(ImplCommand::StopFling);
                 }
                 self.send(Command::Input { input, queued_at });
                 return;
@@ -237,14 +230,14 @@ impl Handle {
         // Only sampled touches request an impl frame. Asking ProxyMain to
         // animate here would also schedule a document frame per contact.
         let sampled = matches!(command, ImplCommand::Touch { pending: Some(_), .. });
-        if self.impl_sender.send(command).is_ok() && sampled {
-            self.sink.request_impl_frame();
+        if self.endpoint.compositor.send(command).is_ok() && sampled {
+            self.endpoint.sink.request_impl_frame();
         }
     }
 
     pub fn surface_evicted(&self) {
         // The Display callback can race a rapid switch back to this tab.
-        if self.sink.visible() {
+        if self.endpoint.sink.visible() {
             self.send(Command::RestoreEvictedSurface);
         } else {
             self.surface_evicted.set(true);
@@ -258,22 +251,22 @@ impl Handle {
         if visible && self.surface_evicted.replace(false) {
             self.send(Command::RestoreEvictedSurface);
         }
-        let changed = self.sink.set_visible(visible);
+        let changed = self.endpoint.sink.set_visible(visible);
         if changed {
             self.send(Command::Visibility { visible, changed_at: Instant::now() });
         }
         if !visible {
-            self.visual_properties.lock().unwrap().hidden();
+            self.endpoint.visual_properties.lock().unwrap().hidden();
         }
         if visible && changed {
-            self.sink.request_begin_frame();
+            self.endpoint.sink.request_begin_frame();
         }
     }
     pub fn resize(&self, resize: ResizeRequest) {
         if self.failed() {
             return;
         }
-        self.visual_properties.lock().unwrap().resize(resize);
+        self.endpoint.visual_properties.lock().unwrap().resize(resize);
     }
     /// Cosmetic changes must not fence child scrolling on a browser root
     /// commit. Keep their ordering with the surrounding embedding changes.
@@ -300,19 +293,9 @@ impl Handle {
 }
 impl Drop for Handle {
     fn drop(&mut self) {
-        self.sink.detach();
-        // Stop is queued on the document sequence and cannot itself preempt
-        // script. Signal only this Page's VM, even on a shared renderer.
-        // The owner still performs all teardown after the turn unwinds.
-        self.terminate_script.store(true, Ordering::Release);
-        self.send(Command::Stop);
-        // Stop the producer before its consumer. An in-flight document turn
-        // may still commit after this handle is dropped during navigation.
-        // Its executor closes the compositor after that turn unwinds, which
-        // then closes the presenter. Otherwise an ordinary navigation races
-        // Commit against a disconnected impl receiver and emits a fatal error.
-        // Chromium: content/renderer/render_frame_impl.cc FrameDetached closes
-        // the WebLocalFrame before destroying its owning renderer objects.
+        // Let an in-flight document turn finish its commit. The renderer
+        // stops the compositor only after the document has detached.
+        self.endpoint.stop_document();
     }
 }
 /// All Pages use the window's renderer, frame sink and engine selection.
@@ -426,45 +409,10 @@ impl Host {
         let window = self.window.clone();
         let page_services = window.services.page_services()?;
         let document = params.document;
-        let queues = self.renderer.page(document.0)?;
-        let (doc_sender, impl_sender) = queues.runners();
-        let visual_properties = Arc::new(Mutex::new(VisualPropertiesThrottle::new(
-            doc_sender.clone(),
-            params.viewport,
-            params.insets,
-        )));
-        let visual_properties_ack: Arc<dyn Fn() + Send + Sync> = {
-            let visual_properties = visual_properties.clone();
-            Arc::new(move || visual_properties.lock().unwrap().ack())
-        };
-        let ticks = impl_sender.clone();
-        let sink = self.compositor.attach(document, move |frame| {
-            let _ = ticks.send(ImplCommand::Tick(frame));
-        });
-        let failure = Arc::new(Mutex::new(None));
-        let terminate_script = Arc::new(AtomicBool::new(false));
-        let commands = self.commands.clone();
-        let events: EventSink = Arc::new(move |event| {
-            let _ = commands.send(super::Command::PageEvent(document, event));
-        });
-        let reporter = ErrorReporter {
-            terminate_script: terminate_script.clone(),
-            document,
-            url: Arc::new(Mutex::new(params.url.clone())),
-            events: events.clone(),
-            failure: failure.clone(),
-            sink: sink.clone(),
-            document_sender: doc_sender.clone(),
-            impl_sender: impl_sender.clone(),
-        };
-        let widget = widget::Client {
-            main: doc_sender.clone(),
-            sink: sink.clone(),
-            visual_properties_ack,
-            viewport: params.viewport,
-            scroll: window.context.options.input.scroll,
-            events,
-        };
+        let viewport = params.viewport;
+        let insets = params.insets;
+        let url = params.url.clone();
+        let scroll = window.context.options.input.scroll;
         let page_allocator = window.context.memory_allocator.child_with_title("Page", &params.initial_title);
         let discardable_memory = window.context.discardable_memory.clone();
         let engines = window.assembly;
@@ -474,51 +422,104 @@ impl Host {
             crate::mount::MOUNTED => browser_tracing::UNTRACED_TARGET,
             _ => CONTENT_TRACE_TARGET,
         };
-        queues.start(
+        let endpoint = self.renderer.start_page(
+            document.0,
             target_id,
             page_allocator,
-            reporter,
-            move |queue, sender, executor, raster| {
-                widget::run(widget, engines, raster, discardable_memory, font_render, executor, queue, sender)
+            |main, compositor| {
+                let ticks = compositor.clone();
+                let sink = self.compositor.attach(document, move |frame| {
+                    let _ = ticks.send(ImplCommand::Tick(frame));
+                });
+                let commands = self.commands.clone();
+                let events = Arc::new(move |event| {
+                    let _ = commands.send(super::Command::PageEvent(document, event));
+                });
+                let visual_properties = Arc::new(Mutex::new(VisualPropertiesThrottle::new(
+                    main.clone(), viewport, insets,
+                )));
+                Endpoint {
+                    main,
+                    compositor,
+                    sink,
+                    events,
+                    viewport,
+                    scroll,
+                    visual_properties,
+                    terminate_script: Arc::new(AtomicBool::new(false)),
+                    url: Mutex::new(url),
+                    failure: Mutex::new(None),
+                }
             },
-            move |sequence, wake, compositor, page, client| {
-                document::run(page, window, page_services, params, sequence, wake, client, compositor)
+            move |client, queue, executor, raster| {
+                widget::run(client, engines, raster, discardable_memory, font_render, executor, queue)
+            },
+            move |client, sequence, page| {
+                document::run(page, window, page_services, params, sequence, client)
             },
         )?;
-        sink.request_begin_frame();
+        endpoint.sink.request_begin_frame();
         let page = Handle {
-            terminate_script,
             selection: Default::default(),
             document,
-            document_sender: doc_sender,
-            impl_sender,
-            sink,
-            failure,
+            endpoint,
             surface_evicted: std::cell::Cell::new(false),
             next_patch_revision: AtomicU64::new(0),
-            visual_properties,
         };
         self.send_widget_geometry(&page, origin);
         Ok(page)
     }
 }
 
-// Equivalent responsibility to WebContentsImpl::RenderViewTerminated and its
-// PrimaryMainFrameRenderProcessGone notification: terminate this producer,
-// publish its status, leave other producers and the window event loop alive.
-#[derive(Clone)]
-pub(super) struct ErrorReporter {
-    pub(super) terminate_script: Arc<AtomicBool>,
-    document: Document,
-    pub(super) url: Arc<Mutex<String>>,
-    pub(super) events: EventSink,
-    failure: Arc<Mutex<Option<PageError>>>,
-    pub(super) sink: Arc<PageFrameSink>,
-    document_sender: TaskRunner<Command>,
-    impl_sender: TaskRunner<ImplCommand>,
+/// One connection per document generation, shared by the window handle,
+/// the document owner and its compositor. Only the handle owns normal shutdown.
+pub(super) struct Endpoint {
+    pub main: TaskRunner<Command>,
+    pub compositor: TaskRunner<ImplCommand>,
+    pub sink: Arc<PageFrameSink>,
+    pub events: EventSink,
+    pub viewport: Viewport,
+    pub scroll: platform::ScrollPreferences,
+    pub terminate_script: Arc<AtomicBool>,
+    url: Mutex<String>,
+    failure: Mutex<Option<PageError>>,
+    visual_properties: Arc<Mutex<VisualPropertiesThrottle>>,
 }
-impl ErrorReporter {
-    pub(super) fn event(
+
+impl Endpoint {
+    pub(super) fn document(&self) -> Document {
+        self.sink.document()
+    }
+
+    pub(super) fn commit_url(&self, url: &str) {
+        if !url.starts_with("data:") {
+            *self.url.lock().unwrap() = url.into();
+        }
+    }
+
+    pub(super) fn emit(&self, event: Event) {
+        (self.events)(event);
+    }
+
+    pub(super) fn post(&self, message: browser::page::CompositorMessage) {
+        let _ = self.main.send(Command::Compositor(message));
+    }
+
+    fn stop_document(&self) {
+        self.sink.detach();
+        // Stop cannot preempt an executing script. Signal just this Page's
+        // VM, then let its owner perform teardown after the turn unwinds.
+        self.terminate_script.store(true, Ordering::Release);
+        let _ = self.main.send(Command::Stop);
+    }
+
+    pub(super) fn visual_properties_ack(&self) -> Arc<dyn Fn() + Send + Sync> {
+        // A submitted frame can outlive its Page. Retain only the throttle.
+        let properties = self.visual_properties.clone();
+        Arc::new(move || properties.lock().unwrap().ack())
+    }
+
+    pub(super) fn error(
         &self,
         stage: &'static str,
         kind: &'static str,
@@ -526,7 +527,7 @@ impl ErrorReporter {
         resource_url: Option<String>,
     ) -> PageError {
         PageError {
-            document: self.document,
+            document: self.document(),
             url: self.url.lock().unwrap().clone(),
             stage,
             kind,
@@ -536,20 +537,20 @@ impl ErrorReporter {
             stack: None,
         }
     }
-    pub(super) fn emit(&self, error: PageError) {
+    pub(super) fn report(&self, error: PageError) {
         if browser_tracing::enabled() {
             browser_tracing::instant_with_text(
                 "error",
                 "PageError",
                 &format!("{}: {}", error.stage, error.message),
                 &[
-                    ("view_id", self.document.0 as f64),
-                    ("document_generation", self.document.1 as f64),
+                    ("view_id", self.document().0 as f64),
+                    ("document_generation", self.document().1 as f64),
                     ("terminal", error.terminal as u8 as f64),
                 ],
             );
         }
-        (self.events)(Event::Error(error));
+        self.emit(Event::Error(error));
     }
     /// WebLocalFrameClient::DidAddMessageToConsole: logged by the embedder,
     /// never a PageError.
@@ -561,7 +562,7 @@ impl ErrorReporter {
         resource_url: Option<String>,
     ) {
         let message = ConsoleMessage {
-            document: self.document,
+            document: self.document(),
             url: self.url.lock().unwrap().clone(),
             source,
             level,
@@ -573,14 +574,14 @@ impl ErrorReporter {
                 "console",
                 "ConsoleMessage",
                 &format!("{source} {level}: {}", message.text),
-                &[("view_id", self.document.0 as f64), ("document_generation", self.document.1 as f64)],
+                &[("view_id", self.document().0 as f64), ("document_generation", self.document().1 as f64)],
             );
         }
         message.emit_stderr();
     }
 }
 
-impl PageClient for ErrorReporter {
+impl PageClient for Endpoint {
     const PANIC_ERROR: fn(Box<dyn std::any::Any + Send>) -> io::Error = panic_error;
 
     fn after_detach() {
@@ -592,7 +593,7 @@ impl PageClient for ErrorReporter {
             "compositor" if crate::controller::page_error::is_raster_error(&error) => "raster",
             _ => stage,
         };
-        let mut event = self.event(stage, error_kind(&error), error.to_string(), None);
+        let mut event = self.error(stage, error_kind(&error), error.to_string(), None);
         event.terminal = true;
         let mut failure = self.failure.lock().unwrap();
         if failure.is_some() {
@@ -600,11 +601,9 @@ impl PageClient for ErrorReporter {
         }
         *failure = Some(event.clone());
         drop(failure);
-        self.sink.detach();
-        self.terminate_script.store(true, Ordering::Release);
-        let _ = self.document_sender.send(Command::Stop);
-        let _ = self.impl_sender.send(ImplCommand::Stop);
-        self.emit(event);
+        self.stop_document();
+        let _ = self.compositor.send(ImplCommand::Stop);
+        self.report(event);
     }
 }
 #[cfg(test)]

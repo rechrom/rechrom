@@ -42,7 +42,10 @@ pub(crate) use window_compositor::BROWSER_ROOT as TOOLBAR;
 use window_compositor::{Document, SurfaceUpdate};
 
 use self::{
-    browser_ui::{controls::Action as BrowserUIAction, omnibox::Action as AddressEdit},
+    browser_ui::{
+        controls::Action as BrowserUIAction, omnibox::Action as AddressEdit,
+        web_contents::Geometry as ContentGeometry,
+    },
     mounts::Mounts,
     overlays::{Overlays, SelectClient},
     page::{Event, Handle},
@@ -224,10 +227,13 @@ impl Controller {
         }
     }
 
-    fn tab_viewport(&self) -> Option<Viewport> {
+    fn content_layout(&self) -> Option<ContentGeometry> {
         match &self.toolbar {
-            Some(root) => root.content_geometry.map(|box_| box_.viewport),
-            None => Some(self.viewport.overlay()),
+            Some(root) => root.content_geometry,
+            None => Some(ContentGeometry {
+                viewport: self.viewport.overlay(),
+                origin: self.viewport.overlay_origin(),
+            }),
         }
     }
 
@@ -377,14 +383,13 @@ impl Controller {
         mut intent: tab::NavigationIntent,
     ) -> io::Result<()> {
         let _trace = browser_tracing::span("browser", "Host.Navigate");
-        let viewport = self.tab_viewport();
         // Selection can change while the outgoing document saves its state.
         let active = self.tabs.active.id == tab_id;
         let Some(tab) = self.tabs.get_mut(tab_id) else { return Ok(()) };
         // A touch-first new tab should open without summoning the keyboard.
         let expandable = self.toolbar.as_ref().is_some_and(BrowserRoot::expandable);
         intent.focus_address &= active && self.toolbar.is_some() && !expandable;
-        let pending = tab.begin_navigation(request, intent, expandable, viewport)?;
+        tab.begin_navigation(request, intent, expandable);
 
         // Publish the pending entry before starting a potentially slow producer.
         if active {
@@ -398,36 +403,22 @@ impl Controller {
         if active {
             (self.output.notify)(UserEvent::Location(self.tabs.active.status().location.clone()));
         }
-        if let Some((document, viewport, request)) = pending {
-            self.start_pending_page(document, viewport, request)?;
+        if let Some(content) = self.content_layout() {
+            self.start_pending_page(tab_id, content)?;
         }
         Ok(())
     }
 
-    fn start_pending_page(
-        &mut self,
-        document: Document,
-        viewport: Viewport,
-        request: loader::network::URLRequest,
-    ) -> io::Result<()> {
-        let (tab_id, generation) = document;
+    fn start_pending_page(&mut self, tab_id: u64, content: ContentGeometry) -> io::Result<()> {
         let active = self.tabs.active.id == tab_id;
         let geometry = self.geometry();
-        let origin = self.content_origin();
-        let tab = self.tabs.get_mut(tab_id).expect("pending tab");
-        let params = tab.pending_page_params(
-            generation, request, viewport, origin, &geometry, self.pages.window.preferences,
-        );
-        let page = match self.pages.create(params, origin) {
-            Ok(page) => page,
-            Err(error) => {
-                if tab.cancel_navigation() {
-                    self.navigation_restored(tab_id);
-                }
-                return Err(error);
+        let Some(tab) = self.tabs.get_mut(tab_id) else { return Ok(()) };
+        if let Err(error) = tab.start_pending(&self.pages, &geometry, content, active) {
+            if tab.cancel_navigation() {
+                self.navigation_restored(tab_id);
             }
-        };
-        tab.attach_pending(generation, page, viewport, active)?;
+            return Err(error);
+        }
         if active {
             self.set_active_pages();
         }
@@ -720,36 +711,36 @@ impl Controller {
     }
 
     fn sync_tab_geometry(&mut self) {
-        if let Some(viewport) = self.tab_viewport() {
-            self.resize_tab(ResizeRequest::new(self.viewport, Instant::now()), viewport);
+        if let Some(content) = self.content_layout() {
+            self.resize_tab(ResizeRequest::new(self.viewport, Instant::now()), content);
         }
     }
 
-    fn resize_tab(&mut self, resize: ResizeRequest, viewport: Viewport) {
-        let insets = self.geometry().tab_insets(viewport, self.content_origin());
+    fn resize_tab(&mut self, resize: ResizeRequest, content: ContentGeometry) {
+        let ContentGeometry { viewport, origin } = content;
+        let insets = self.geometry().tab_insets(viewport, origin);
         self.tabs.active.resize(resize.for_page(viewport, insets));
     }
 
-    fn apply_content_layout(&mut self, geometry: browser_ui::web_contents::Geometry, resize: Option<ResizeRequest>) {
+    fn apply_content_layout(&mut self, geometry: ContentGeometry, resize: Option<ResizeRequest>) {
         let Some(root) = &mut self.toolbar else { return };
         let previous = root.content_geometry.replace(geometry);
         if previous.map(|g| g.origin) != Some(geometry.origin) {
             self.publish_widget_screen_geometry();
         }
-        let viewport = geometry.viewport;
         if previous == Some(geometry) {
             return;
         }
         let resize = resize.unwrap_or_else(|| ResizeRequest::new(self.viewport, Instant::now()));
-        self.resize_tab(resize, viewport);
+        self.resize_tab(resize, geometry);
         if previous.is_some() {
             return;
         }
 
         // A navigation can arrive before initial layout or during a root resize.
         // Closing a tab or cancelling the navigation drops its saved request.
-        for (document, request) in self.tabs.take_pending_requests() {
-            if let Err(error) = self.start_pending_page(document, viewport, request) {
+        for tab_id in self.tabs.waiting_for_layout() {
+            if let Err(error) = self.start_pending_page(tab_id, geometry) {
                 self.output.message(error);
             }
         }
@@ -775,9 +766,9 @@ impl Controller {
                 toolbar.content_geometry = None;
                 toolbar.resize(resize, &self.display);
             }
-        } else {
+        } else if let Some(content) = self.content_layout() {
             // Content-only windows have no parent layout.
-            self.resize_tab(resize, self.viewport.overlay());
+            self.resize_tab(resize, content);
         }
         // Publish the new root immediately. Its next layout sizes the tab.
         self.scene();
@@ -1105,9 +1096,7 @@ impl Controller {
     }
 
     fn content_origin(&self) -> Offset {
-        self.toolbar
-            .as_ref()
-            .and_then(|root| root.content_geometry)
+        self.content_layout()
             .map_or_else(|| self.viewport.overlay_origin(), |geometry| geometry.origin)
     }
 
