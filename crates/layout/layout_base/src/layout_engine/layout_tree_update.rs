@@ -295,6 +295,35 @@ impl<'a> LayoutTreeBuilder<'a> {
             .WithHitTestNodeOwner(self.hit_test_owner)
     }
 
+    /// FirstLetterPseudoElement::AttachFirstLetterTextLayoutObjects
+    /// (core/dom/first_letter_pseudo_element.cc:477-520). The Text node
+    /// owns the remaining part, even when its range is empty.
+    pub fn AttachFirstLetterTextLayoutObjects(
+        &mut self,
+        parent: &mut LayoutObject,
+        letter: &mut LayoutObject,
+        pseudo: dom_node::Node,
+        letter_id: u64,
+        remaining_id: u64,
+        text: &str,
+        split: u32,
+        name: &str,
+        style: &StyleComputedStyle,
+        resources: &crate::style_projection::StyleResourceBindings<'_>,
+        generated: bool,
+    ) -> &mut LayoutObject {
+        use crate::internal::layout_object_factory_set::FirstLetterText;
+        let style = (!std::ptr::eq(parent.StyleRef(), style)).then_some((style, resources));
+        self.tree.AddTextFragment(
+            letter, letter_id, text.to_owned(), "::first-letter-text".into(), None, true,
+            Some(FirstLetterText { pseudo, split, remaining: false }),
+        ).WithHitTestNodeOwner(self.hit_test_owner);
+        self.tree.AddTextFragment(
+            parent, remaining_id, text.to_owned(), name.into(), style, generated,
+            Some(FirstLetterText { pseudo, split, remaining: true }),
+        ).WithHitTestNodeOwner(self.hit_test_owner)
+    }
+
     /// LayoutTreeBuilderForText with the text's own ComputedStyle; a style
     /// that is the parent's own is taken from the parent.
     pub fn AddTextFromStyle(

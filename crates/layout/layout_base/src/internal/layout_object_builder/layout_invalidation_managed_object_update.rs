@@ -53,7 +53,7 @@ impl LayoutObjectTreeStorage {
         style: *const StyleComputedStyle,
         resources: StyleResources<'_>,
         debug_name: String,
-        text: String,
+        text: TextInput,
         style_generated: bool,
         existing_key: Option<InputKey>,
     ) -> *mut LayoutObject {
@@ -84,7 +84,7 @@ impl LayoutObjectTreeStorage {
         kind: NodeKind,
         style: *const StyleComputedStyle,
         resources: Arc<StyleResourceData>,
-        text: String,
+        text: TextInput,
         existing_key: InputKey,
     ) -> *mut LayoutObject {
         create_managed_object(
@@ -114,7 +114,7 @@ fn create_managed_object(
     style: *const StyleComputedStyle,
     resources: StyleResources<'_>,
     debug_name: String,
-    text: String,
+    text: TextInput,
     style_generated: bool,
     existing_key: Option<InputKey>,
 ) -> *mut LayoutObject {
@@ -342,7 +342,7 @@ fn create_managed_object(
         storage.stats.updated += 1;
         if kind == NodeKind::kText && old.input.text != input.text {
             unsafe { &mut *DynamicTo::<LayoutText>(old.object) }
-                .ForceSetText(BlinkString::FromUtf8(input.text.as_bytes()));
+                .ForceSetText(BlinkString::FromUtf8(input.text.content.as_bytes()));
         }
         // `paint_only` is exactly same_non_style_inputs && the
         // LayoutEquivalent result for this same `old`; reuse it rather than
@@ -355,7 +355,7 @@ fn create_managed_object(
         old.object
     } else {
         let layout_text = if kind == NodeKind::kText {
-            let text = BlinkString::FromUtf8(input.text.as_bytes());
+            let text = BlinkString::FromUtf8(input.text.content.as_bytes());
             if text.IsNull() {
                 panic!("LayoutText must contain valid UTF-8");
             }
@@ -379,6 +379,7 @@ fn create_managed_object(
                 kind,
                 style_generated,
                 text: &layout_text,
+                first_letter: input.text.first_letter,
                 parent,
             },
             unsafe { &*layout_style },

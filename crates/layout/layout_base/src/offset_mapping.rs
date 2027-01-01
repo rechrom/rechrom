@@ -89,13 +89,13 @@ mod translated {
             }
         }
 
-        // cpp: layoutng_inline/offset_mapping.cc:71-76
-        /// `text_fragment->AssociatedTextNode()` or `layout_object_->GetNode`,
-        /// as the node_ handle. A LayoutTextFragment's node_ is its Text node
-        /// (layout_text_fragment.rs AssociatedTextNode is DynamicTo<Text> of
-        /// it), and generated content binds none.
+        /// OffsetMappingUnit::AssociatedNode (core/layout/inline/offset_mapping.cc:119-124).
         pub fn AssociatedNode(&self) -> Option<Node> {
-            unsafe { &*self.layout_object_.Get() }.DOMNodeHandle()
+            let object = self.layout_object_.Get();
+            if let Some(fragment) = unsafe { DynamicTo::<LayoutTextFragment>(object).as_ref() } {
+                return fragment.AssociatedTextNode().map(|node| node.Handle());
+            }
+            unsafe { &*object }.DOMNodeHandle()
         }
 
         // cpp: layoutng_inline/offset_mapping.cc:78-82
@@ -114,14 +114,9 @@ mod translated {
                 return Position::default();
             };
             if node.IsTextNode() {
-                let text = DynamicTo::<LayoutText>(LayoutObjectFromNode(node));
-                let Some(text) = (unsafe { text.as_ref() }) else {
-                    return Position::default();
-                };
-                return Position::new(
-                    node.Id(),
-                    offset.min(text.OriginalTextLength()) as usize,
-                );
+                // The offset is in the complete DOM Text, including both
+                // first-letter fragments (offset_mapping.cc:24-39).
+                return Position::new(node.Id(), (offset as usize).min(node.DataUTF16().len()));
             }
             debug_assert!(offset <= 1);
             Position::WithAnchor(
@@ -405,10 +400,7 @@ mod translated {
             match (node.IsTextNode(), position.anchor) {
                 (_, PositionAnchorType::BeforeAnchor) => Some(0),
                 (true, PositionAnchorType::OffsetInAnchor) => u32::try_from(position.offset).ok(),
-                (true, PositionAnchorType::AfterAnchor) => {
-                    let text = DynamicTo::<LayoutText>(LayoutObjectFromNode(node));
-                    Some(unsafe { text.as_ref() }?.OriginalTextLength())
-                }
+                (true, PositionAnchorType::AfterAnchor) => u32::try_from(node.DataUTF16().len()).ok(),
                 (false, PositionAnchorType::AfterAnchor) => Some(1),
                 _ => None,
             }

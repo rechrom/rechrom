@@ -33,6 +33,22 @@ impl ILayoutObjectFactory for InlineLayoutEngine {
         use layout_base::internal::layout_input::NodeKind;
         match creation.kind {
             NodeKind::kText => {
+                // FirstLetterPseudoElement::AttachFirstLetterTextLayoutObjects
+                // (first_letter_pseudo_element.cc:477-520), LayoutTextFragment::
+                // Create / OriginalText (layout_text_fragment.cc:55-73,105-112).
+                if let Some(part) = creation.first_letter {
+                    let (start, length) = if part.remaining {
+                        (part.split, creation.text.length() - part.split)
+                    } else {
+                        (0, part.split)
+                    };
+                    let mut fragment = LayoutTextFragment::new(
+                        creation.node, creation.text, start as i32, length as i32,
+                    );
+                    fragment.SetFirstLetterPseudoElement(Some(part.pseudo));
+                    fragment.SetIsRemainingTextLayoutObject(part.remaining);
+                    return MakeGarbageCollected(fragment).cast();
+                }
                 MakeGarbageCollected(LayoutText::new(creation.node, creation.text.clone())).cast()
             }
             NodeKind::kLineBreak => MakeGarbageCollected(LayoutBR::new(creation.node)).cast(),

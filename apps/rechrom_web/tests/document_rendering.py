@@ -19,6 +19,8 @@ body { margin:0 }
 #poster { position:absolute; left:500px; top:100px }
 #spectrum { position:absolute; left:500px; top:200px; width:120px; height:50px;
   background:-webkit-linear-gradient(0deg, red 30%, blue 70%) }
+#initial { font:16px/20px monospace }
+#initial::first-letter { font-size:32px; line-height:40px }
 #generated { --size:17px }
 #generated::before { content:""; display:block; height:9px }
 #generated::after { --size:var(--missing, inherit); content:""; display:block;
@@ -36,6 +38,7 @@ body { margin:0 }
 </video>
 <div id=spectrum></div>
 <div id=generated></div>
+<div id=initial><span id=word>A</span></div>
 <script>
 function report(event) {
   const byId = id => document.getElementById(id);
@@ -78,6 +81,16 @@ function report(event) {
     if (v === face) fontIteration.push(k === face, owner === fonts);
   });
   fonts.delete(face);
+  // The same Text node owns the remainder, including an empty remainder.
+  // A Range selecting the whole node also includes the first-letter fragment.
+  const word = byId('word');
+  const firstLetter = ['A', 'ABC'].map(value => {
+    word.firstChild.data = value;
+    const range = document.createRange();
+    range.selectNodeContents(word.firstChild);
+    return [word.offsetWidth, word.innerText,
+            Array.from(range.getClientRects(), r => Math.round(r.width))];
+  });
   // Pseudo-elements have a parent but are visited outside its child list.
   const generated = byId('generated');
   const heights = [generated.offsetHeight];
@@ -100,7 +113,7 @@ function report(event) {
     new Date(2026, 2, 5).toLocaleString('default', {month: 'long'}),
     Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag,
     accessors, document.URL, parsed.documentURI, created.URL, domainError,
-    event.type, event.target.isConnected, event.target.naturalWidth, fontIteration
+    event.type, event.target.isConnected, event.target.naturalWidth, fontIteration, firstLetter
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }

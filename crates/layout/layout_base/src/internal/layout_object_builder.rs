@@ -9,7 +9,7 @@ use super::layout_input::{
 };
 use crate::style_projection::StyleResourceBindings;
 use super::layout_object::{AllowDestroyingLayoutObjectInFinalizerScope, LayoutObject};
-use super::layout_object_factory_set::LayoutObjectFactorySet;
+use super::layout_object_factory_set::{FirstLetterText, LayoutObjectFactorySet};
 use crate::layout_registry::LayoutRegistry;
 use super::layout_pass_scope::LayoutObjectFactoryScope;
 use super::layout_text::LayoutText;
@@ -66,6 +66,12 @@ pub(crate) struct ChildLayoutTreeUpdate<'a> {
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct InputKey(u64, i32, bool, Arc<str>, usize);
 
+#[derive(Clone, Default, PartialEq, Eq)]
+struct TextInput {
+    content: String,
+    first_letter: Option<FirstLetterText>,
+}
+
 /// What LayoutTreeBuilderForElement / LayoutTreeBuilderForText handed one
 /// LayoutObject at its last attachment (core/dom/layout_tree_builder.cc): the
 /// node's identity and classification, the text, and the ComputedStyle with
@@ -82,7 +88,7 @@ struct AttachmentInput {
     computed_style: *const StyleComputedStyle,
     /// The document resource client edges Blink keeps beside the style.
     resources: Arc<StyleResourceData>,
-    text: String,
+    text: TextInput,
     /// The element facts that select its LayoutObject class beyond `kind`
     /// (see [`ElementLayoutIdentity`]).
     identity: ElementLayoutIdentity,
@@ -484,7 +490,7 @@ impl LayoutObjectTree {
             style,
             StyleResources::Bindings(resources, image_resource_id),
             debug_name,
-            String::new(),
+            TextInput::default(),
             false,
             None,
         );
@@ -514,7 +520,7 @@ impl LayoutObjectTree {
             style,
             StyleResources::Bindings(resources, image_resource_id),
             debug_name,
-            String::new(),
+            TextInput::default(),
             style_generated,
             None,
         );
@@ -543,7 +549,7 @@ impl LayoutObjectTree {
             style,
             StyleResources::Bindings(resources, image_resource_id),
             debug_name,
-            String::new(),
+            TextInput::default(),
             false,
             None,
         );
@@ -574,7 +580,7 @@ impl LayoutObjectTree {
             style,
             StyleResources::Bindings(resources, image_resource_id),
             debug_name,
-            String::new(),
+            TextInput::default(),
             true,
             None,
         );
@@ -628,6 +634,19 @@ impl LayoutObjectTree {
         style: Option<(&StyleComputedStyle, &StyleResourceBindings<'_>)>,
         style_generated: bool,
     ) -> &mut LayoutObject {
+        self.AddTextFragment(parent, id, text, debug_name, style, style_generated, None)
+    }
+
+    pub(crate) fn AddTextFragment(
+        &mut self,
+        parent: &mut LayoutObject,
+        id: u64,
+        content: String,
+        debug_name: String,
+        style: Option<(&StyleComputedStyle, &StyleResourceBindings<'_>)>,
+        style_generated: bool,
+        first_letter: Option<FirstLetterText>,
+    ) -> &mut LayoutObject {
         let (style, resources) = match style {
             Some((style, resources)) => (
                 style as *const StyleComputedStyle,
@@ -642,7 +661,7 @@ impl LayoutObjectTree {
             style,
             resources,
             debug_name,
-            text,
+            TextInput { content, first_letter },
             style_generated,
             None,
         );

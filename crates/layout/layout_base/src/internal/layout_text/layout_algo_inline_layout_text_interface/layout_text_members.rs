@@ -228,9 +228,29 @@ pub fn LayoutTextOriginalTextLength(this: &LayoutText) -> u32 {
     this.OriginalText().length()
 }
 
-// cpp: layoutng_inline/layout_text.cc:140-152
 pub fn LayoutTextPlainText(this: &LayoutText) -> String {
     this.CheckIsNotDestroyed();
+    if let Some(fragment) = unsafe { DynamicTo::<LayoutTextFragment>(this as *const _).as_ref() } {
+        return fragment.PlainText();
+    }
+    LayoutTextPlainTextBase(this)
+}
+
+// LayoutText::PlainText (core/layout/layout_text.cc:442-455). A Text node
+// can own multiple fragments in the same mapping, including ::first-letter.
+pub(crate) fn LayoutTextPlainTextBase(this: &LayoutText) -> String {
+    if let Some(node) = this.GetNode() {
+        if let Some(mapping) = unsafe { this.GetOffsetMapping().as_ref() } {
+            let text = mapping.GetText().Span16().unwrap_or_default();
+            let mut result = Vec::new();
+            for unit in mapping.GetMappingUnitsForNode(node.Handle()) {
+                result.extend_from_slice(
+                    &text[unit.TextContentStart() as usize..unit.TextContentEnd() as usize],
+                );
+            }
+            return String::from_utf16(&result);
+        }
+    }
     if this.IsInLayoutNGInlineFormattingContext() {
         let mut result = String::from("");
         let mut cursor = InlineCursor::default();

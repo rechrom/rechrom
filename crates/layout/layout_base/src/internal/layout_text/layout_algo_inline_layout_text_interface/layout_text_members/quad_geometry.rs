@@ -61,18 +61,10 @@ pub fn LayoutTextMapDOMOffsetToTextContentOffset(
 ) -> bool {
     this.CheckIsNotDestroyed();
     debug_assert!(*start <= *end);
-    // These source OffsetMapping queries already accept a borrowed anchor owner.
-    // Keep that owner rather than entering the unconnected global Position lookup.
-    // LayoutTextFragment::AssociatedTextNode is the object's own node as a Text
-    // (layout_text_fragment.cc:111-114).
-    let is_fragment = unsafe {
-        DynamicTo::<crate::layout_text_fragment::LayoutTextFragment>(this as *const _).as_ref()
-    }
-    .is_some();
-    let Some(node) = this
-        .GetNode()
-        .filter(|node| !is_fragment || node.IsTextNode())
-    else {
+    // LayoutText::MapDOMOffsetToTextContentOffset (layout_text.cc:511-550).
+    // Both halves of a first letter use the anchor PositionForCaretOffset
+    // selected, including the anonymous fragment.
+    let Some(node) = super::editing_queries::AssociatedNode(this) else {
         return false;
     };
     let position = this.PositionForCaretOffset((*start).min(this.NonCollapsedCaretMaxOffset()));

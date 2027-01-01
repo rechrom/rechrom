@@ -9,11 +9,12 @@ use crate::offset_mapping::OffsetMapping;
 fn Fragment(text: &LayoutText) -> Option<&LayoutTextFragment> {
     unsafe { DynamicTo::<LayoutTextFragment>(text as *const _).as_ref() }
 }
-// LayoutTextFragment::AssociatedTextNode is the object's own node as a Text
-// (layout_text_fragment.cc:111-114); both read the real DOM node.
-fn AssociatedNode(text: &LayoutText) -> Option<dom_node::LiveNode<'_>> {
-    let node = text.GetNode()?;
-    (Fragment(text).is_none() || node.IsTextNode()).then_some(node)
+// LayoutTextFragment::AssociatedTextNode (layout_text_fragment.cc:170-194).
+pub(super) fn AssociatedNode(text: &LayoutText) -> Option<dom_node::LiveNode<'_>> {
+    match Fragment(text) {
+        Some(fragment) => fragment.AssociatedTextNode(),
+        None => text.GetNode(),
+    }
 }
 fn Mapping(text: &LayoutText) -> Option<&OffsetMapping> {
     unsafe { OffsetMapping::GetForLayoutObject(text as *const _ as *const LayoutObject).as_ref() }

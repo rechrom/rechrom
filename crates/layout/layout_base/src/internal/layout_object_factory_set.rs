@@ -15,6 +15,16 @@ use super::layout_replaced::LayoutReplaced;
 /// constructs an anonymous object.
 pub use dom_node::Node as DOMNode;
 
+/// FirstLetterPseudoElement::AttachFirstLetterTextLayoutObjects
+/// (core/dom/first_letter_pseudo_element.cc:445-520). Both fragments refer
+/// to the complete string. The split is a UTF-16 code unit offset.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct FirstLetterText {
+    pub pseudo: DOMNode,
+    pub split: u32,
+    pub remaining: bool,
+}
+
 /// What `LayoutTreeBuilderForElement::CreateLayoutObject` /
 /// `LayoutTreeBuilderForText::CreateLayoutObject`
 /// (core/dom/layout_tree_builder.cc) hand to `Element::CreateLayoutObject` /
@@ -36,6 +46,7 @@ pub struct LayoutObjectCreation<'a> {
     pub style_generated: bool,
     /// `Text::data()` (or the generated string) for a LayoutText.
     pub text: &'a foundation::String,
+    pub first_letter: Option<FirstLetterText>,
     /// The LayoutObject the new one attaches under (LayoutTreeBuilder's
     /// parent); null for the LayoutView.
     pub parent: *const LayoutObject,

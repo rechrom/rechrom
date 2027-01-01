@@ -252,8 +252,8 @@ struct FirstLetterCandidate<'a> {
     text_node: Option<usize>,
     generated: Option<&'a PseudoElement>,
     source_style: &'a StyleComputedStyle,
-    prefix: String,
-    remainder: String,
+    text: String,
+    split: u32,
 }
 struct FirstLetterSearch<'a> {
     punctuation: FirstLetterPunctuationState,
@@ -288,9 +288,8 @@ fn ConsiderFirstLetterText<'a>(
         text_node: node,
         generated,
         source_style: style,
-        prefix: foundation::String::from_utf16(&source.Span16().unwrap()[..length as usize]).Utf8(),
-        remainder: foundation::String::from_utf16(&source.Span16().unwrap()[length as usize..])
-            .Utf8(),
+        text: text.to_owned(),
+        split: length,
     };
     if search.punctuation == FirstLetterPunctuationState::Seen {
         if search.leading.is_none() {
@@ -472,9 +471,17 @@ fn AppendInitialLetter(
         .expect("first-letter pseudo style must be owned");
     let replaced_image_shader = None;
     let resources = layout::values::StyleResourceBindings::FromParts(&replaced_image_shader);
+    // FirstLetterPseudoElement::AttachLayoutTree and
+    // AttachFirstLetterTextLayoutObjects (first_letter_pseudo_element.cc:
+    // 385-405,445-520). The real pseudo owns the first fragment's box.
+    let pseudo = document.GeneratedPseudoElement(
+        insertion.originating_index,
+        layout_style::style::computed_style_constants::PseudoId::kPseudoIdFirstLetter,
+    ).expect("first-letter style has a bound pseudo-element");
+    let pseudo = document.NodeHandle(pseudo);
     let letter = tree.AddBoxFromStyle(
         unsafe { &mut *parent },
-        insertion.originating_id | (1 << 46),
+        pseudo.Id(),
         letter_style,
         &resources,
         None,
@@ -482,18 +489,16 @@ fn AppendInitialLetter(
         NodeKind::kBox,
         true,
     ) as *mut LayoutObject;
-    tree.AddText(
-        unsafe { &mut *letter },
-        insertion.originating_id | (1 << 45),
-        insertion.candidate.prefix.clone(),
-        "::first-letter-text".into(),
-        true,
-    );
-    let remaining = tree.AddTextFromStyle(
+    LayoutTreeBuilder::SetNode(unsafe { &mut *letter }, pseudo);
+    let remaining = tree.AttachFirstLetterTextLayoutObjects(
         unsafe { &mut *parent },
+        unsafe { &mut *letter },
+        pseudo,
+        insertion.originating_id | (1 << 45),
         remaining_id,
-        insertion.candidate.remainder.clone(),
-        name.into(),
+        &insertion.candidate.text,
+        insertion.candidate.split,
+        name,
         insertion.candidate.source_style,
         &resources,
         generated,

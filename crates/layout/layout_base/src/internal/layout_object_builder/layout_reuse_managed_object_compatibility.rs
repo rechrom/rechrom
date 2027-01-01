@@ -57,6 +57,11 @@ fn object_kind_compatible(
         };
     old.parent == parent
         && old.input.kind == input.kind
+        // LayoutTextFragment keeps the source string and UTF-16 range.
+        // Reattach a changed split instead of ForceSetText on a fragment
+        // (first_letter_pseudo_element.cc:329-355,445-505).
+        && ((old.input.text.first_letter.is_none() && input.text.first_letter.is_none())
+            || old.input.text == input.text)
         && old.input.identity == input.identity
         && canonical_kind_compatible
 }
