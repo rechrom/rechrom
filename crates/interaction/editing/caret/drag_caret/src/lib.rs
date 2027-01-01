@@ -4,15 +4,9 @@
 //! Resolve the drag range against current Layout. Drop editing owns the range.
 #![allow(non_snake_case)]
 
-use dom::Document;
-use interaction_editing_core::core::editing::{
-    editing_position_context::{
-        EditingPositionContext, FrameCaretPosition, VisibleDOMSelectionRootEditableElementForFocus,
-    },
-    local_frame_selection::PageFrameSelection,
-};
-use interaction_hit_testing::frame::LifecycleTarget;
-use layout::{result::LayoutOutput, values::DOMSelection};
+use interaction_editing_core::core::editing::local_frame_selection::PageFrameSelection;
+use interaction_hit_testing::frame::CaretQuery;
+use layout::values::DOMSelection;
 
 // Kept: a page can replace drag caret presentation without changing drop
 // handling, the insertion caret, or the text selection.
@@ -26,22 +20,7 @@ impl IDragCaretEngine for DragCaretEngine {
     fn Update(&self, frame: &PageFrameSelection, target: Option<DOMSelection>) -> bool {
         let binding = frame.Host().Binding();
         let drag_position = target.and_then(|selection| {
-            binding
-                .UpdateLifecycle(LifecycleTarget::StyleAndLayout)
-                .ok()?;
-            binding
-                .ReadView(|view| {
-                    if !std::rc::Rc::ptr_eq(view.document, frame.DocumentOwner()) {
-                        return None;
-                    }
-                    DragCaretForSelection(
-                        view.dom.GetDocument(),
-                        view.LayoutOutput()?,
-                        Some(selection),
-                    )
-                })
-                .ok()
-                .flatten()
+            frame.Host().CaretGeometry(CaretQuery::Drag(selection))
         });
 
         let mut changed = None;
@@ -60,37 +39,4 @@ impl IDragCaretEngine for DragCaretEngine {
         }
         true
     }
-}
-
-/// DragCaret::UpdateStyleAndLayoutIfNeeded resolves the retained native range
-/// against the same live resident fragments and canonical anchor style.
-pub fn DragCaretForSelection(
-    document: &Document,
-    layout: LayoutOutput<'_>,
-    selection: Option<DOMSelection>,
-) -> Option<layout::values::TextCaret> {
-    let _lifecycle = document.Lifecycle().DisallowTransition();
-    let selection = selection?;
-    VisibleDOMSelectionRootEditableElementForFocus(document, layout, Some(selection))?;
-    let position = FrameCaretPosition(document, layout, Some(selection))?;
-    let context = EditingPositionContext::ForLayout(document, layout);
-    let source = context.SourceCaretPosition(position).position;
-    let offset = source.ComputeEditingOffset(&context).min(u32::MAX as usize) as u32;
-    let node = layout.Node(position.position.node_id?)?;
-    let (node_id, native) = node.CaretPainterGeometryForComposition(
-        &position,
-        offset as i32,
-        node.CaretBarWidth(),
-        false,
-    )?;
-    Some(layout::values::TextCaret {
-        node_id,
-        text_control_host: None,
-        utf16_offset: offset,
-        empty: false,
-        composition: None,
-        selection: None,
-        native: Some(native),
-        control_block_text: false,
-    })
 }

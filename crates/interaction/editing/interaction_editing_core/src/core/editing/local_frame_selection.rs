@@ -143,6 +143,20 @@ pub struct FrameSelectionHost {
 }
 
 impl FrameSelectionHost {
+    /// Use the arena captured at attachment. Navigation may replace
+    /// a Document while retaining the same frame and local node numbers.
+    pub fn CaretGeometry(
+        &self,
+        query: interaction_hit_testing::frame::CaretQuery,
+    ) -> Option<layout::values::TextCaret> {
+        let binding = self.Binding();
+        let provider = binding.Query()?;
+        binding
+            .UpdateLifecycle(interaction_hit_testing::frame::LifecycleTarget::StyleAndLayout)
+            .ok()?;
+        provider.Caret(binding.frame, self.view.document_root, query)
+    }
+
     pub fn new(
         document: InteractionDocument,
         view: FrameSelectionView,

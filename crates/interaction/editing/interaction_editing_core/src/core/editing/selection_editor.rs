@@ -153,17 +153,12 @@ impl SelectionEditor {
         ))
     }
     pub(super) fn DocumentIdentity(&self) -> u128 {
-        self.host
-            .DocumentOwner()
-            .borrow()
-            .GetDocument()
-            .RootHandle()
-            .Identity()
+        self.host.view.document_root.Identity()
     }
     pub(super) fn IsAvailable(&self) -> bool {
         // frame_selection.cc:156,839-854. A replacement Document can be
         // active on this frame while the old selection is still on the stack.
-        self.host.view.HasFrame(self.host.DocumentOwner())
+        self.host.view.HasFrame()
     }
     fn ContainingBlockForTextOverflow(&self, node: u64) -> Option<SelectionTextOverflowOwner> {
         self.host.view.ContainingBlockForTextOverflow(node)

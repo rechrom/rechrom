@@ -164,6 +164,12 @@ pub struct ScrollbarPaintInvalidation {
 // Kept: embedder service (core/frame FrameTree and the LocalFrame,
 // LocalFrameView and Page owners live in browser).
 pub trait FrameHost {
+    /// A borrowed provider, never a view lease. Hosts without layout may
+    /// omit geometry. A declined query never falls back to a tree walk.
+    fn QueryProvider(&self) -> Option<&dyn super::IFrameQueryProvider> {
+        None
+    }
+
     // --- The Page's FrameTree (frame_tree.h, frame.h,
     // html_frame_owner_element.h). ---
 
@@ -255,6 +261,10 @@ pub struct FrameHostBinding {
 }
 
 impl FrameHostBinding {
+    pub fn Query(&self) -> Option<&dyn super::IFrameQueryProvider> {
+        self.host.QueryProvider()
+    }
+
     /// The frame's view for one read.
     pub fn ReadView<T>(&self, read: impl FnOnce(&FrameView<'_>) -> T) -> Result<T, FrameViewError> {
         (*self.host).ReadFrameView(self.frame, read)

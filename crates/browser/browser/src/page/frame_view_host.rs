@@ -7,6 +7,8 @@
 //! drag-image paint. Assembly only: every computation over a view runs in
 //! Interaction; this file resolves the frame's owners, borrows them and
 //! routes the doors to the Page lifecycle.
+mod queries;
+
 use super::local_frame::{FrameTree, LocalFrame};
 use super::*;
 use interaction::embedder::frame::{
@@ -231,6 +233,10 @@ fn Painted(bitmap: Arc<interaction::embedder::drag::DragImageBitmap>) -> Painted
 }
 
 impl FrameHost for FrameViewHost {
+    fn QueryProvider(&self) -> Option<&dyn interaction::embedder::frame::IFrameQueryProvider> {
+        Some(self)
+    }
+
     // --- The Page's FrameTree. ---
     fn Root(&self) -> InteractionFrameId {
         self.tree.upgrade().map_or(0, |tree| tree.root)
@@ -418,16 +424,9 @@ impl FrameHost for FrameViewHost {
         frame: InteractionFrameId,
         read: &mut dyn FnMut(&std::rc::Rc<std::cell::RefCell<dom::DOM>>, &dyn layout::lifecycle::ILayoutEngine),
     ) -> Result<(), FrameViewError> {
-        let (_, _, doc) = self.Owners(frame)?;
-        // LayoutObject::GetNode reads the live node for the call.
-        let _lease = super::LeaseLayoutDocument(&doc.engines.document).ok_or(FrameViewError::Busy)?;
-        let _heap = Self::EnterLayoutHeap();
-        let layout = doc.Layout().try_borrow().map_err(|_| FrameViewError::Busy)?;
-        let document = doc.engines.document.Handle();
-        // A read only: no owner door may be entered inside it.
-        let _scope = FrameViewScope::Enter();
-        read(&document, &*layout);
-        Ok(())
+        self.ReadResidentLayout(frame, |doc, layout| {
+            read(&doc.engines.document.Handle(), layout);
+        })
     }
 
     // --- LocalFrame / LocalFrameView / Document owner doors. ---

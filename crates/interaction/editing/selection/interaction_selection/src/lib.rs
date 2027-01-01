@@ -247,6 +247,7 @@ impl SelectionEngine {
         binding: SelectionBinding<'_>,
     ) -> (Rc<PageFrameSelection>, Rc<dyn ISelectionFocus>) {
         let view = FrameSelectionView {
+            document_root: binding.actions.DOMOwner().borrow().GetDocument().RootHandle(),
             modifier: self.modifier.clone(),
             traversal: binding.traversal,
             host: binding.frame,

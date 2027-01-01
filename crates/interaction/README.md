@@ -1981,6 +1981,20 @@ step may advance layout. It then reads focus and text input state for
 scheduler and the update predicate ask this same child for the next blink.
 An absent editing engine contributes no deadline.
 
+The injected `FrameHost` lends an
+[`IFrameQueryProvider`](hit_testing/interaction_hit_testing_core/src/frame/frame_query.rs)
+through `FrameHostBinding::Query()`. The provider answers page focus, active
+document, layout presence, text overflow owner and caret queries. A host
+without these services returns `None`. Callers never fall back to a full
+frame view when a provider declines a query.
+
+FrameSelection retains a document root handle at attachment. For insertion
+and drag it updates the lifecycle before querying geometry. The [browser provider](../browser/browser/src/page/frame_view_host/queries.rs)
+checks that root against the current document before using the published
+layout. The [geometry algorithms](editing/caret/interaction_caret/src/geometry.rs)
+resolve the position from the existing text fragments. A query borrows no
+paint engine, and returns a value before the child emits its mutation.
+
 When the selection revision or caret owner changes, the parent lends the
 current fragment cursor to [selection paint](editing/caret/selection_paint/src/lib.rs).
 It releases the view before invalidating the returned objects. A direct

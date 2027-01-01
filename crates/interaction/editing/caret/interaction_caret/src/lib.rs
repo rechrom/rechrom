@@ -6,11 +6,12 @@
 //! and per input for every frame, the main frame and each iframe.
 //!
 //! The caret, drag caret and selection paint state are the frame's
-//! `LayoutEditingState` (only Interaction writes it; Paint reads it). Their
-//! geometry comes from the frame's resident Layout through one borrowed
-//! FrameView after Document::UpdateStyleAndLayout; the changed nodes go to
-//! Layout's selection-paint invalidation through the FrameHost, and the
-//! frame asks LocalFrameView::ScheduleAnimation for the paint.
+//! `LayoutEditingState` (only Interaction writes it; Paint reads it).
+//! After Document::UpdateStyleAndLayout the frame query provider answers
+//! insertion and drag caret geometry. Selection paint still borrows the
+//! live fragment cursor. Changed nodes go to Layout's selection-paint
+//! invalidation through FrameHost, and the frame asks
+//! LocalFrameView::ScheduleAnimation for the paint.
 //!
 //! Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15:
 //! third_party/blink/renderer/core/editing/frame_caret.cc,
@@ -18,9 +19,11 @@
 //! core/editing/frame_selection.cc.
 #![allow(non_snake_case)]
 
-pub use drag_caret::{DragCaretEngine, DragCaretForSelection, IDragCaretEngine};
+mod geometry;
+pub use geometry::{DragCaretForSelection, FrameCaretForSelection};
+pub use drag_caret::{DragCaretEngine, IDragCaretEngine};
 pub use frame_caret::{
-    FrameCaretChange, FrameCaretEngine, FrameCaretForSelection, FrameCaretInput, IFrameCaretEngine,
+    FrameCaretChange, FrameCaretEngine, FrameCaretInput, IFrameCaretEngine,
 };
 pub use selection_paint::{
     ISelectionPaintEngine, SelectionPaintChange, SelectionPaintEngine,

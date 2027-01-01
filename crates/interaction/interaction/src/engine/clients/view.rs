@@ -1,6 +1,10 @@
 use super::*;
 
 impl FrameHost for RoutedClients {
+    fn QueryProvider(&self) -> Option<&dyn interaction_hit_testing::frame::IFrameQueryProvider> {
+        self.host.QueryProvider()
+    }
+
     fn Root(&self) -> u64 {
         self.host.Root()
     }

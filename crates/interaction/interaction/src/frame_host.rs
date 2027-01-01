@@ -12,6 +12,7 @@
 use std::{io, rc::Rc, time::Duration};
 
 pub use interaction_hit_testing::frame::{
+    CaretQuery, IFrameQueryProvider,
     AssertNoFrameViewOpen, DragImageRequest, DragImageResult, EditingStyleAnswer,
     EditingStyleQuery, FrameHost, FrameMutation, ScrollIntoView, ScrollQuery, FrameRef, FrameTaskHandle, FrameTaskType,
     FrameTreeChildFrames, FrameView, FrameViewError, FrameViewLifecycle,

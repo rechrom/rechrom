@@ -147,6 +147,7 @@ pub mod events {
 /// frame_scheduler.h).
 pub mod frame {
     pub use crate::frame_host::{
+        CaretQuery, IFrameQueryProvider,
         AssertNoFrameViewOpen, ChromeClient, DragImageRequest, DragImageResult,
         EditingStyleAnswer, EditingStyleQuery, FrameClients, FrameHost, FrameHostBinding, FrameMutation, ScrollIntoView, ScrollQuery,
         FrameRef, FrameScheduler, FrameTask, FrameTaskHandle, FrameTaskType,
