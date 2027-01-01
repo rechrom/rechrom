@@ -360,6 +360,7 @@ positioned descendants. Simplified layout retains the same heap edge.
 | Place gap rules | `grid_tracks/src/gaps.rs` computes track centers for both engines. `grid_lanes_layout/src/gaps.rs` uses the final lane occupants to locate cross gaps and block segments under spanning items. |
 | Align on a track baseline | `grid_tracks/src/baselines.rs` stores group baselines and computes offsets for both engines. Grid Lanes collects a fresh table in `algorithm.rs` once the track sizes are known. |
 | Position absolute and fixed children | `grid_lanes_layout/src/positioned.rs` selects the containing area and static edge. `grid_tracks/src/positioned.rs` resolves the lines for each participating axis. |
+| Continue across columns or pages | `grid_lanes_layout/src/fragmentation.rs` retains the original placement and per-lane progress in the container's block break token. The parent chooses the next fragmentainer. |
 
 In `core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:91-179`, columns
 get their intrinsic widths from the tracks. For rows both widths equal
@@ -506,10 +507,40 @@ cover both sides of this boundary.
 The current scope includes definite, intrinsic and flexible tracks,
 integer repetition, auto-fill and auto-fit, order, named and negative
 lines, spans, margins, dense packing, stacking-axis alignment,
-track baseline alignment, reversed directions and gap decorations.
-The engine reports `UnsupportedLayout` for an unresolved intrinsic track
-outside an automatic repeat, inherited or recursive subgrids and block
-fragmentation.
+track baseline alignment, reversed directions, gap decorations and
+block fragmentation. An unresolved intrinsic track outside an automatic
+repeat and inherited or recursive subgrids still report `UnsupportedLayout`.
+
+#### Continuing Grid Lanes across columns and pages
+
+At the pinned revision, `grid_lanes_layout_algorithm.cc:225-256,310-377`
+and `grid_lanes_break_token_data.h:11-42` separate whole-container
+placement from the layout of each column fragment. The first pass
+records resolved spans and offsets. Each fragment builds child constraint
+spaces with the current fragmentainer offset and publishes only those
+child results. The result and the saved placement share the final track
+geometry. The break token retains the placement through a traced heap
+reference. Retrying layout copies the cursors and leaves the input
+token unchanged.
+
+The pin handles columns only. Rows and shared column spans follow
+Chromium 156.0.8078.79, `grid_lanes_layout_algorithm.cc:566-589,858-1143`
+and `grid_lanes_item_iterator.cc:60-290`. Interrupted children resume
+first. A spanning item waits for preceding items on every occupied
+column and resumes from one child token. Siblings in a row may break
+independently. When a row continues, later rows can still start if
+their track begins in this fragment. The row container's intrinsic
+height comes from remaining track geometry. An empty container does
+not acquire height from unoccupied row tracks.
+
+The [Page tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
+exercise both axes, a spanning item, empty rows and changes to print
+page height. Fragmented placement does not yet emit gap decorations
+or visit dense items nested in an opening above a spanner. Early break
+selection, stretch relayout, fragment baselines, cloned decorations
+and positioned descendants across fragments need further coverage.
+
+#### Browser comparisons
 
 For the Linux dev comparison, a separate Python Playwright script drove
 Chromium 156.0.8078.79 with `CSSGridLanesLayout` enabled. The Rust Page
@@ -532,8 +563,23 @@ values supplied by the host.
 | Input | Pages | Matching rectangles | Matching RGBA frames |
 |---|---:|---:|---:|
 | Grid Lanes | 225 | 1,875 / 1,875 | 361 / 361 |
+| Grid Lanes in multi-column containers | 59 | 1,013 / 1,013 | 65 / 65 |
 | Ordinary Grid | 32 | 408 / 408 | 65 / 65 |
 | Flex including reversed lines and reversed items | 8 | 84 / 84 | 8 / 8 |
+
+The 41 column and 18 row cases also read `getClientRects()` for
+individual fragments, including the multi-column wrapper. At
+`10a93a1f3` the first six attempted pages reached the unsupported
+fragmentation path. The screenshot comparison covers only the cases
+in the table.
+
+A separate print check used four colored children of heights 133,
+88, 47 and 22 CSS pixels in 36 and 40 px tracks with a 4 px gap.
+With an 80 px page width and heights of 60, 80, 180 and 60 px in
+sequence, both engines produced 3, 2, 1 and 3 pages. All 26 filled
+rectangles in Chromium's PDFs agreed with the corresponding item
+fragments in the Rust Page after converting PDF points to CSS pixels.
+The check compares geometry only.
 
 At `a68cbd287` the parser rejected
 `row-rule: repeat(auto, 2px solid blue), 4px solid black`.
@@ -588,9 +634,10 @@ and pixels using `Page.captureScreenshot`.
 
 The native Layout client exported the same 13 methods in five builds.
 With Block, Inline and painting selected, adding Grid Lanes increased
-the stripped shared library by 529,984 bytes. With the default engines
-including Grid the increase was 242,640 bytes. These measurements use
-Linux dev dependencies and cover the client library alone.
+the stripped shared library by 568,720 bytes. With the default engines
+including Grid the increase was 279,584 bytes. At `10a93a1f3` these
+increments were 529,984 and 242,640 bytes respectively. These measurements
+use Linux dev dependencies and cover the client library alone.
 
 ### Text drawings and partial raster
 

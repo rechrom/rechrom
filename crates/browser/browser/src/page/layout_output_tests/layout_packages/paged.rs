@@ -67,7 +67,7 @@ fn page_area_size_changes_resume_the_document_flow() {
     });
 }
 
-fn printed_rects(page: &Page, name: &str) -> Vec<Vec<[i32; 4]>> {
+pub(super) fn printed_rects(page: &Page, name: &str) -> Vec<Vec<[i32; 4]>> {
     let source = id(&page.state, name);
     let doc = page.MainDocument();
     let layout = doc.Layout().borrow();

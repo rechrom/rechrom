@@ -6,6 +6,7 @@ mod algorithm;
 mod alignment;
 mod baselines;
 mod contributions;
+mod fragmentation;
 mod gaps;
 mod openings;
 mod placement;

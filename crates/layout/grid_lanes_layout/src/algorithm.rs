@@ -4,8 +4,10 @@
 use crate::{
     alignment,
     baselines::Baselines,
+    fragmentation,
     gaps::GridLanesGapAccumulator,
     placement::RunningPositions,
+    positioned::{FinishPlacement, GridLanesLayoutData},
     sizing::{SizeTracks, Tolerance},
     Unsupported,
 };
@@ -29,6 +31,10 @@ use layout_base::{
         block_node::BlockNode,
         constraint_space::{ConstraintSpace, LayoutResultCacheSlot},
         constraint_space_builder::ConstraintSpaceBuilder,
+        fragmentation_utils::{
+            InvolvedInBlockFragmentation, IsBreakInside,
+            SetupSpaceBuilderForFragmentationFromBuilder,
+        },
         layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams},
         layout_input_node::MinMaxSizesFloatInput,
         length_utils::{
@@ -116,8 +122,12 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
     // fill-reverse children in a container with an indefinite block size.
     fn layout(&mut self) -> *const LayoutResult {
         let base = &mut self.base;
-        if base.GetConstraintSpace().HasBlockFragmentation() {
-            Unsupported("Grid Lanes fragmentation");
+        // Blink grid_lanes_layout_algorithm.cc:225-256,310-339. A continuation
+        // reuses the original track geometry and resolved placement order.
+        let fragmented =
+            InvolvedInBlockFragmentation(base.GetConstraintSpace(), base.GetBreakToken());
+        if IsBreakInside(base.GetBreakToken()) {
+            return fragmentation::Resume(base);
         }
         let mut positioned = Vec::new();
         let mut items = Collect(base, Some(&mut positioned));
@@ -135,11 +145,15 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
             },
         );
         let edges = *base.BorderScrollbarPadding();
-        let content = if columns {
+        let mut content = if columns {
             positions.Size()
         } else {
             sized.intrinsic_block_size
         };
+        // Lines 296-302. An empty editable container still contributes a line.
+        if items.Size() == 0 && base.Node().HasLineIfEmpty() {
+            content = content.max(base.Node().EmptyLineBlockSize(base.GetBreakToken()));
+        }
         let intrinsic = ClampIntrinsicBlockSize(
             base.GetConstraintSpace(),
             base.Node(),
@@ -179,6 +193,46 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
                 LayoutUnit::new()
             };
         let reverse = base.Style().IsReverseGridLanesFillDirection();
+        let child_offset = |child: &Child| {
+            let stack = if reverse {
+                stack_size - child.start - child.outer_size
+            } else {
+                child.start
+            };
+            let grid = child.grid - shift;
+            if columns {
+                LogicalOffset::new(grid, edges.block_start + stack + child.margins.block_start)
+            } else {
+                LogicalOffset::new(
+                    edges.inline_start + stack + child.margins.inline_start,
+                    grid,
+                )
+            }
+        };
+        // Lines 1595-1649. Only per-fragment child layouts belong on the
+        // builder. Save the unfragmented positions for the break token.
+        if fragmented {
+            let mut collection =
+                fragmentation::Collection::new(children.len(), tracks.EndLineOfImplicitGrid());
+            for (index, child) in children.iter().enumerate() {
+                collection.Record(
+                    items.AtConst(index as u32),
+                    columns,
+                    child.nested,
+                    child_offset(child),
+                );
+            }
+            alignment::Apply(
+                base,
+                &positions,
+                &items,
+                tracks,
+                stack_size,
+                Some(&mut collection.offsets),
+            );
+            return fragmentation::Start(base, sized, items, collection, intrinsic, positioned);
+        }
+
         let mut gaps = base
             .Style()
             .HasGapRule()
@@ -193,20 +247,7 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
             if let Some(gaps) = &mut gaps {
                 gaps.Record(index as u32, *item.Span(tracks.Direction()), child.start);
             }
-            let stack = if reverse {
-                stack_size - child.start - child.outer_size
-            } else {
-                child.start
-            };
-            let grid = child.grid - shift;
-            let offset = if columns {
-                LogicalOffset::new(grid, edges.block_start + stack + child.margins.block_start)
-            } else {
-                LogicalOffset::new(
-                    edges.inline_start + stack + child.margins.inline_start,
-                    grid,
-                )
-            };
+            let offset = child_offset(&child);
             let result = unsafe { &*child.result };
             let physical = unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment()) };
             baselines.Accumulate(
@@ -218,11 +259,11 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
             builder.AddResult(result, offset, Some(child.margins), None, null());
         }
         baselines.Publish(builder);
-        let translation = alignment::Apply(base, &positions, &items, tracks, stack_size);
+        let translation = alignment::Apply(base, &positions, &items, tracks, stack_size, None);
         if let Some(gaps) = gaps {
             gaps.Finalize(base, tracks, &positions, stack_size, translation);
         }
-        crate::positioned::FinishPlacement(base, sized, block, positioned);
+        FinishPlacement(base, GridLanesLayoutData::new(sized), block, positioned);
         let builder = &mut base.container_builder_;
         builder.HandleOofsAndSpecialDescendants();
         builder.ToBoxFragment()
@@ -344,6 +385,17 @@ pub(super) fn Space(
     slot: LayoutResultCacheSlot,
     fixed: LogicalSize,
 ) -> ConstraintSpace {
+    BuildSpace(base, item, containing, slot, fixed, None)
+}
+
+pub(super) fn BuildSpace(
+    base: &Base,
+    item: &GridItemData,
+    containing: LogicalSize,
+    slot: LayoutResultCacheSlot,
+    fixed: LogicalSize,
+    fragment_offset: Option<LayoutUnit>,
+) -> ConstraintSpace {
     let mut builder = ConstraintSpaceBuilder::new_with_inline_size_adjustment(
         base.GetConstraintSpace(),
         item.node.Style().GetWritingDirection(),
@@ -365,10 +417,23 @@ pub(super) fn Space(
     builder.SetPercentageResolutionSize(containing);
     builder.SetInlineAutoBehavior(item.column_auto_behavior);
     builder.SetBlockAutoBehavior(item.row_auto_behavior);
+    // Lines 3175-3181. Placement and intrinsic sizing use unfragmented
+    // spaces even inside a multicol or a page.
+    if let Some(offset) = fragment_offset {
+        if base.GetConstraintSpace().HasBlockFragmentation() {
+            SetupSpaceBuilderForFragmentationFromBuilder(
+                &base.container_builder_,
+                &item.node,
+                offset,
+                &mut builder,
+            );
+        }
+    }
     builder.ToConstraintSpace()
 }
 
 struct Child {
+    nested: bool,
     result: *const LayoutResult,
     margins: BoxStrut,
     grid: LayoutUnit,
@@ -439,7 +504,7 @@ fn PlaceItems(
                 fragment.InlineSize() + margins.InlineSum(),
             )
         };
-        let start = positions.Place(index, item, tracks, start, outer_size);
+        let (start, nested) = positions.Place(index, item, tracks, start, outer_size);
         let (baselines, children) = match &mut phase {
             PlacementPhase::CollectBaselines(data) => {
                 if item.IsBaselineAligned(axis) {
@@ -471,6 +536,7 @@ fn PlaceItems(
                 item.IsOverflowSafe(axis),
             );
         children.push(Child {
+            nested,
             result,
             margins,
             grid,

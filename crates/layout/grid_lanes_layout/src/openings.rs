@@ -156,7 +156,7 @@ impl Openings {
         placement: &Placement,
         reverse: bool,
         tolerance: LayoutUnit,
-    ) -> Option<(GridSpan, LayoutUnit)> {
+    ) -> Option<(GridSpan, LayoutUnit, bool)> {
         if self.lines.is_empty() || !self.has_gaps {
             return None;
         }
@@ -198,6 +198,9 @@ impl Openings {
         }
         let limit = minimum + tolerance;
         let (line, start) = earlier.into_iter().find(|&(_, start)| start <= limit)?;
+        // grid_lanes_running_positions.cc:543-567. Only an opening
+        // above an existing item in the start lane creates a nested start.
+        let nested = start < ends[line];
         let range = line..line + width;
         for (track, tail) in self.tracks[range.clone()].iter_mut().zip(&mut ends[range]) {
             track.Fill(tail, start, size, index);
@@ -205,6 +208,7 @@ impl Openings {
         Some((
             GridSpan::TranslatedDefiniteGridSpan(line as u32, (line + width) as u32),
             start,
+            nested,
         ))
     }
 

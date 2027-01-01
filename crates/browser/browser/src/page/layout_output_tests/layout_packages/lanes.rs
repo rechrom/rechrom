@@ -341,6 +341,177 @@ fn paint_dense_lanes(context: &crate::BrowserContext, source: &str) -> Vec<u32> 
     pixels
 }
 
+fn multicol_lanes(context: &crate::BrowserContext, tracks: &str, children: &str) -> Page {
+    let mut page = host_page(
+        context,
+        layout::LayoutOptions {
+            grid: None,
+            grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
+            ..Default::default()
+        },
+    );
+    page.ParseDocumentSource(&format!(
+        r#"<!doctype html><style>body{{margin:0}}section{{columns:3;column-gap:12px;
+        column-fill:auto;height:60px;width:264px}}
+        #lanes{{{tracks};gap:4px}}</style>
+        <section><div id="lanes">{children}</div></section>"#,
+    ))
+    .unwrap();
+    enable_grid_lanes(&mut page, |_| {});
+    page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+    foundation::CollectLayoutHeapForTesting();
+    page
+}
+
+fn pieces(page: &Page, name: &str) -> Vec<[f64; 4]> {
+    geometry(&page.state, id(&page.state, name))
+        .into_iter()
+        .map(|r| [r.x, r.y, r.width, r.height])
+        .collect()
+}
+
+#[test]
+fn grid_lanes_resume_independently_across_columns() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let page = multicol_lanes(
+            &context,
+            "grid-template-columns:36px 40px",
+            r#"<div id="a" style="height:133px"></div><div id="b" style="height:88px"></div>
+            <div id="c" style="height:47px"></div><div id="d" style="height:22px"></div>"#,
+        );
+        assert_eq!(
+            pieces(&page, "a"),
+            [
+                [0., 0., 36., 60.],
+                [92., 0., 36., 60.],
+                [184., 0., 36., 13.]
+            ]
+        );
+        assert_eq!(
+            pieces(&page, "b"),
+            [[40., 0., 40., 60.], [132., 0., 40., 28.]]
+        );
+        assert_eq!(
+            pieces(&page, "c"),
+            [[132., 32., 40., 28.], [224., 0., 40., 19.]]
+        );
+        assert_eq!(pieces(&page, "d"), [[184., 17., 36., 22.]]);
+    });
+}
+
+#[test]
+fn grid_lanes_resume_a_spanner_once_before_either_lane_advances() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let page = multicol_lanes(
+            &context,
+            "grid-template-columns:36px 40px",
+            r#"<div id="a" style="height:93px;grid-column:span 2"></div>
+            <div id="b" style="height:19px"></div><div id="c" style="height:31px"></div>"#,
+        );
+        assert_eq!(
+            pieces(&page, "a"),
+            [[0., 0., 80., 60.], [92., 0., 80., 33.]]
+        );
+        assert_eq!(pieces(&page, "b"), [[92., 37., 36., 19.]]);
+        assert_eq!(
+            pieces(&page, "c"),
+            [[132., 37., 40., 23.], [224., 0., 40., 8.]]
+        );
+    });
+}
+
+#[test]
+fn grid_lanes_resume_siblings_in_the_same_row_together() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let page = multicol_lanes(
+            &context,
+            "grid-template-rows:92px 34px",
+            r#"<div id="a" style="width:16px"></div><div id="b" style="width:22px"></div>
+            <div id="c" style="width:17px"></div><div id="d" style="width:21px"></div>
+            <div id="e" style="width:8px"></div>"#,
+        );
+        assert_eq!(
+            pieces(&page, "a"),
+            [[0., 0., 16., 60.], [92., 0., 16., 32.]]
+        );
+        assert_eq!(
+            pieces(&page, "c"),
+            [[20., 0., 17., 60.], [112., 0., 17., 32.]]
+        );
+        assert_eq!(
+            pieces(&page, "e"),
+            [[41., 0., 8., 60.], [133., 0., 8., 32.]]
+        );
+        assert_eq!(
+            pieces(&page, "b"),
+            [[92., 36., 22., 24.], [184., 0., 22., 10.]]
+        );
+        assert_eq!(
+            pieces(&page, "d"),
+            [[118., 36., 21., 24.], [210., 0., 21., 10.]]
+        );
+    });
+}
+
+#[test]
+fn grid_lanes_empty_rows_do_not_create_extra_fragments() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let page = multicol_lanes(&context, "grid-template-rows:70px 21px 21px", "");
+        assert_eq!(pieces(&page, "lanes"), [[0., 0., 80., 0.]]);
+    });
+}
+
+#[test]
+fn grid_lanes_page_size_changes_rebuild_lane_progress() {
+    use super::paged::printed_rects;
+    use layout::registry::PagedLayoutEngine;
+
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                grid: None,
+                grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
+                paged: Some(Arc::new(PagedLayoutEngine::default())),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}
+            #lanes{grid-template-columns:36px 40px;gap:4px}</style>
+            <div id="lanes"><div id="a" style="height:133px"></div>
+            <div id="b" style="height:88px"></div><div id="c" style="height:47px"></div>
+            <div id="d" style="height:22px"></div></div>"#,
+        )
+        .unwrap();
+        for height in [60., 80., 180., 60.] {
+            page.SetPrintPageArea(Some(Size { width: 80., height }))
+                .unwrap();
+            enable_grid_lanes(&mut page, |_| {});
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            foundation::CollectLayoutHeapForTesting();
+            let (c, d) = match height as i32 {
+                60 => (
+                    vec![vec![], vec![[40, 32, 40, 28]], vec![[40, 0, 40, 19]]],
+                    vec![vec![], vec![], vec![[0, 17, 36, 22]]],
+                ),
+                80 => (
+                    vec![vec![], vec![[40, 12, 40, 47]]],
+                    vec![vec![], vec![[0, 57, 36, 22]]],
+                ),
+                _ => (vec![vec![[40, 92, 40, 47]]], vec![vec![[0, 137, 36, 22]]]),
+            };
+            assert_eq!(printed_rects(&page, "c"), c, "page height {height}");
+            assert_eq!(printed_rects(&page, "d"), d, "page height {height}");
+        }
+    });
+}
+
 #[test]
 fn grid_lanes_resolves_author_rule_auto_repeat_against_each_lane() {
     crate::test_thread::run(|| {

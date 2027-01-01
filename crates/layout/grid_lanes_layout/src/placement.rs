@@ -118,7 +118,7 @@ impl RunningPositions {
         tracks: &GridLayoutTrackCollection,
         start: LayoutUnit,
         size: LayoutUnit,
-    ) -> LayoutUnit {
+    ) -> (LayoutUnit, bool) {
         let axis = tracks.Direction();
         let span = *item.Span(axis);
         if let Some(openings) = &mut self.openings {
@@ -129,17 +129,17 @@ impl RunningPositions {
                 size: (size + self.gap).ClampNegativeToZero(),
                 index,
             };
-            if let Some((packed, offset)) =
+            if let Some((packed, offset, nested)) =
                 openings.Pack(&mut self.ends, &placement, self.reverse, self.tolerance)
             {
                 // The chosen span already uses translated track indices.
                 GridItemDataUpdateSpanProvider(item, &packed, axis, 0, tracks);
-                return offset;
+                return (offset, nested);
             }
             openings.Record(&self.ends, &placement);
         }
         self.Advance(span, item.is_auto_placed, start, size);
-        start
+        (start, false)
     }
 
     // grid_lanes_layout_algorithm.cc:1379-1393,1533-1567. Negative

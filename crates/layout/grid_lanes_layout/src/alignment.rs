@@ -13,6 +13,7 @@ use grid_tracks::{
 use layout_base::{
     internal::constraint_space::LayoutResultCacheSlot, logical_fragment::LogicalFragment,
 };
+use layout_geometry::geometry::logical_offset::LogicalOffset;
 use layout_style::style::{
     computed_style::ComputedStyle,
     computed_style_constants::{
@@ -82,6 +83,7 @@ pub(super) fn Apply(
     items: &GridItems,
     tracks: &GridLayoutTrackCollection,
     extent: LayoutUnit,
+    mut offsets: Option<&mut [LogicalOffset]>,
 ) -> Option<LayoutUnit> {
     let columns = tracks.Direction() == kForColumns;
     let reverse = base.Style().IsReverseGridLanesFillDirection();
@@ -98,8 +100,18 @@ pub(super) fn Apply(
             base.container_builder_.FirstBaseline().unwrap_or_default(),
             reverse,
         );
-        base.container_builder_
-            .MoveChildrenInDirection(delta, columns, None);
+        if let Some(offsets) = offsets.as_deref_mut() {
+            for offset in offsets {
+                if columns {
+                    offset.block_offset += delta;
+                } else {
+                    offset.inline_offset += delta;
+                }
+            }
+        } else {
+            base.container_builder_
+                .MoveChildrenInDirection(delta, columns, None);
+        }
         Some(delta)
     } else {
         None
@@ -119,14 +131,21 @@ pub(super) fn Apply(
         } else {
             style.ResolvedJustifySelf(&normal, base.Style())
         };
-        let child = &base.container_builder_.Children()[index];
-        let mut offset = child.offset;
+        let mut offset = match &offsets {
+            Some(offsets) => offsets[index],
+            None => base.container_builder_.Children()[index].offset,
+        };
         let stack = if columns {
             &mut offset.block_offset
         } else {
             &mut offset.inline_offset
         };
         if alignment.GetPosition() == ItemPosition::kStretch {
+            // Lines 1070-1077. Collection has no builder child to replace.
+            if offsets.is_some() {
+                continue;
+            }
+            let child = &base.container_builder_.Children()[index];
             let automatic = if columns {
                 style.LogicalHeight()
             } else {
@@ -166,7 +185,11 @@ pub(super) fn Apply(
         let delta = AlignmentOffset(free, zero, zero, zero, zero, edge, false);
         if delta != zero {
             *stack += if reverse { -delta } else { delta };
-            base.container_builder_.SetChildOffset(index, offset);
+            if let Some(offsets) = offsets.as_deref_mut() {
+                offsets[index] = offset;
+            } else {
+                base.container_builder_.SetChildOffset(index, offset);
+            }
         }
     }
     translation

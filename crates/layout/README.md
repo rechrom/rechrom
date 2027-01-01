@@ -1236,6 +1236,17 @@ Style keeps author `repeat()` patterns in the computed rule lists.
 When a lane has three gaps, `row-rule: repeat(auto, 2px solid blue),
 4px solid black` paints two blue rules followed by one black rule.
 A lane with one gap paints only the black rule.
+
+In a multi-column container or a printed page, the first Layout pass
+sizes the tracks and assigns the items once. The [Grid Lanes break
+token](grid_lanes_layout/src/fragmentation.rs) keeps that placement,
+the next position in each lane and the identities of interrupted items.
+On each continuation the algorithm copies the cursors and resumes child
+break tokens before starting new items. A column spanner advances all
+its lanes together. Items in the same row can fragment in parallel.
+The parent multi-column or paged algorithm still controls the next
+fragmentainer.
+
 The experimental display value still requires a computed style supplied by the host. The
 [browser tests](../browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
 exercise the selection and the default exposure guard. See the

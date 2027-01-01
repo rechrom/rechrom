@@ -20,8 +20,8 @@ use layout_style::style::{
 
 // The builder and the completed result share one heap edge. Retain the
 // final tracks and line translation, never the placement cursor or items.
-struct GridLanesLayoutData {
-    tracks: GridLayoutTrackCollection,
+pub(super) struct GridLanesLayoutData {
+    pub tracks: GridLayoutTrackCollection,
     repetitions: u32,
     start_offset: u32,
 }
@@ -39,6 +39,14 @@ impl ILayoutAlgorithmData for GridLanesLayoutData {
 }
 
 impl GridLanesLayoutData {
+    pub fn new(sized: SizedTracks) -> *mut Self {
+        MakeGarbageCollected(Self {
+            tracks: sized.tracks,
+            repetitions: sized.repetitions,
+            start_offset: sized.start_offset,
+        })
+    }
+
     fn ContainingRect(
         &self,
         resolver: &GridLineResolver,
@@ -94,20 +102,14 @@ impl GridLanesLayoutData {
 
 pub(super) fn FinishPlacement(
     base: &mut Base,
-    sized: SizedTracks,
+    data: *const GridLanesLayoutData,
     block: LayoutUnit,
     children: Vec<BlockNode>,
 ) {
-    let data = GridLanesLayoutData {
-        tracks: sized.tracks,
-        repetitions: sized.repetitions,
-        start_offset: sized.start_offset,
-    };
     if !children.is_empty() {
-        data.PlaceOutOfFlowItems(base, block, children);
+        unsafe { &*data }.PlaceOutOfFlowItems(base, block, children);
     }
     // A later simplified layout can add a positioned descendant.
-    let data = MakeGarbageCollected(data);
     base.container_builder_
         .SetAlgorithmData(unsafe { LayoutAlgorithmData::FromHeap(data) });
 }

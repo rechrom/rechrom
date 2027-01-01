@@ -118,7 +118,9 @@ pub(super) fn SizeTracks(
     // Blink grid_lanes_layout_algorithm.cc:2466-2556. Resolve percentage
     // rows, gaps and flexible rows against the first pass's used height.
     // Keep the original intrinsic height and auto-repeat count.
-    let intrinsic_block_size = if axis == kForRows {
+    // Chromium 156 grid_lanes_layout_algorithm.cc:2643-2650. Empty row
+    // tracks still define grid lines but contribute no intrinsic height.
+    let intrinsic_block_size = if axis == kForRows && !items.IsEmpty() {
         tracks.base.CalculateSetSpanSize()
     } else {
         LayoutUnit::new()
