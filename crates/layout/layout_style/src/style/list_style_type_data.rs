@@ -103,6 +103,19 @@ impl ListStyleTypeData {
         self.type_ == ListStyleType::kCounterStyle && self.name_or_string_value_.empty()
     }
 
+    // longhands_custom.cc:6677-6695. Keep in sync with the protected
+    // names in ConsumeCounterStyleNameInPrelude.
+    pub fn IsOverridableCounterStyle(&self) -> bool {
+        use foundation::keywords::*;
+        self.IsCounterStyle() && !self.IsSymbolsFunction()
+            && ![&*kDecimal, &*kDisc, &*kSquare, &*kCircle, &*kDisclosureOpen, &*kDisclosureClosed]
+                .contains(&self.GetCounterStyleName())
+    }
+
+    pub fn CounterStyleReference(&self) -> *mut CounterStyle {
+        self.counter_style_.borrow().Get()
+    }
+
     // cpp: layoutng_style/style/list_style_type_data.h:55-58
     pub fn GetCounterStyleName(&self) -> &AtomicString {
         assert!(self.type_ == ListStyleType::kCounterStyle);
@@ -136,8 +149,8 @@ impl PartialEq for ListStyleTypeData {
         self.type_ == other.type_
             && self.name_or_string_value_ == other.name_or_string_value_
             && self.tree_scope_ == other.tree_scope_
-            && (!self.IsSymbolsFunction()
-                || self.counter_style_.borrow().Get() == other.counter_style_.borrow().Get())
+            // The bound rule can change without changing list-style-type.
+            && self.CounterStyleReference() == other.CounterStyleReference()
     }
 }
 

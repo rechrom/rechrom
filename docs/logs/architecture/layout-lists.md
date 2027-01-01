@@ -129,6 +129,60 @@ fragment resets its source range as in
 `layout/layout_text_fragment.cc:99–118`. A clean query reuses the
 resolved marker. No new algorithm slot or crate is involved.
 
+### Author counter styles
+
+The [descriptor parser](../../../crates/style/style_parser/src/property_parser/counter_style.rs)
+consumes the stylesheet token stream. It shares name validation and case
+folding with `list-style-type`. The
+[typed rule](../../../crates/style/style_sheets/src/style_rule_counter_style.rs)
+owns the descriptor property set. The sheet's existing `RuleSet` traversal
+selects active rules, including media conditions and cascade layers.
+
+The resolver's [CounterStyleMap](../../../crates/style/resolve/resolver/src/style_resolver/match_rules/counter_style_map.rs)
+belongs to one active author collection. It admits definitions with valid
+symbols and compares layer order before replacing an earlier definition.
+A direct declaration looks in the element's tree scope and then ancestor
+scopes. Inheritance retains the parent's binding. The map roots the selected
+`CounterStyle` and `ListStyleTypeData` traces the same value. Overridable
+names stay out of the matched properties cache.
+
+Replacing just a rule can change the marker's advance. The
+[rule change pass](../../../crates/style/invalidation/rule_changes/src/engine.rs)
+checks names in both generations of the changed sheets against the old list
+types. Replacing a binding changes the computed list type even if its name
+is unchanged. The selected list service regenerates the marker from the
+attached item's ordinal. A cyclic author style also needs that ordinal.
+The inline engine measures the resulting text with its ordinary font and
+line breaking path.
+
+[CounterStyle](../../../crates/layout/layout_style/src/style/counter_style.rs)
+handles string and identifier symbols for cyclic, fixed, symbolic, numeric,
+alphabetic and additive numbering. Padding counts grapheme clusters.
+Decimal fallback retains the marker's prefix and suffix. Cross-rule
+`extends` and named `fallback`, generated `counter()` content, page counters
+using author definitions, and references originating in a different scope
+through `::part` or `::slotted` still need work.
+
+The relevant Blink sources are `core/css/parser/at_rule_counter_style_descriptor_parser.cc`
+lines 19–357, `core/css/counter_style_map.cc` lines 70–138,
+`core/css/counter_style.cc` lines 124–225 and 751–1086, and
+`core/layout/list/list_marker.cc` lines 159–215.
+
+The Linux dev comparison used the repository Roboto Regular and Chromium
+156 at device scale 1. The baseline executable came from `30db6411d`,
+before the integration merge `ad9a800f3`. Each page retained the same DOM
+during edits. Both Chromium runs produced identical reference frames.
+
+| Author rule cases | States | Matching rectangles before | Matching rectangles after | Differing RGB pixels before | Differing RGB pixels after |
+|---|---:|---:|---:|---:|---:|
+| Four systems, media, case and replacement | 9 | 0/108 | 108/108 | 27,675 | 0 |
+| Additive, symbolic, ranges, padding, layer order and invalid rules | 9 | 12/108 | 108/108 | 27,698 | 0 |
+| Sibling shadow scopes, inherited types and ancestor lookup | 4 | 0/48 | 48/48 | 17,481 | 0 |
+
+The resolver regression `list_marker_uses_the_active_counter_style_and_retains_its_affixes_on_fallback`
+checks a multi-character symbol, the out-of-range representation, and a
+negative value. Wasm size and release performance were not measured.
+
 ### Dynamic list comparison
 
 Linux dev builds using the same toolchain and repository Roboto Regular

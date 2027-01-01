@@ -112,7 +112,7 @@ type StyleRuleFontPaletteValues = Unavailable;
 type StyleRuleKeyframes = ConcreteKeyframes;
 type StyleRuleFunctionDeclarations =
     crate::style_rule_function_declarations::StyleRuleFunctionDeclarations;
-type StyleRuleCounterStyle = Unavailable;
+use crate::style_rule_counter_style::StyleRuleCounterStyle;
 type StyleRuleViewTransition = Unavailable;
 type StyleRulePositionTry = Unavailable;
 type StyleRuleLocation = Unavailable;

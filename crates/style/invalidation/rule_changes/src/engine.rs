@@ -285,6 +285,37 @@ impl RuleSetInvalidationEngine {
         })
     }
 
+    // CounterStyleMap::AddCounterStyles / StyleEngine::UpdateCounterStyles.
+    // Include removed definitions and previously unresolved names even when
+    // none of the selectors affecting the element changed.
+    fn InvalidateCounterStyles(
+        context: &mut RuleSetInvalidationContext<'_>,
+        changed: &HashSet<(u64, u64)>,
+        elements: &[usize],
+    ) {
+        let Some(old) = context.active.old_rule_sets.as_ref() else { return };
+        let previous = context.sheets.previous_sheets.iter().zip(old)
+            .filter_map(|((sheet, _), rules)| Some((sheet, rules.as_ref()?)));
+        let current = context.sheets.active_sheets.iter()
+            .filter_map(|(sheet, _)| Some((sheet, context.sheets.rules.RuleSetForSheet(sheet)?)));
+        let names: HashSet<_> = previous.chain(current)
+            .filter(|(sheet, _)| changed.contains(&(sheet.Identity(), sheet.Revision())))
+            .flat_map(|(_, rules)| rules.CounterStyleRules())
+            .map(|entry| &entry.value.name)
+            .collect();
+        if names.is_empty() { return; }
+        for &index in elements {
+            let Some(style) = context.document.ResolvedStyleFor(index)
+                .and_then(|style| unsafe { style.computed_style_owner.Get().as_ref() })
+            else { continue };
+            if let Some(kind) = unsafe { style.ListStyleType().Get().as_ref() } {
+                if kind.IsCounterStyle() && names.contains(kind.GetCounterStyleName()) {
+                    context.dirty.insert(index);
+                }
+            }
+        }
+    }
+
     fn InvalidateDocumentRules(context: &mut RuleSetInvalidationContext<'_>) {
         let document = context.document;
         let active = context.active;
@@ -331,6 +362,9 @@ impl RuleSetInvalidationEngine {
         // step with that walk. Preserve the same order here; iterating
         // a HashSet rebuilds the ancestor filter for almost every node.
         let elements = ConnectedElements(document).collect::<Vec<_>>();
+        if let Some(changed) = &precise_changes {
+            Self::InvalidateCounterStyles(context, changed, &elements);
+        }
         let invalidated = changed_rules.and_then(|change| {
             let rules = &change.rules;
             // ApplyRuleSetChanges is scoped. A shadow sheet containing

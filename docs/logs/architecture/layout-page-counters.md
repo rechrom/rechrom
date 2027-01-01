@@ -76,8 +76,9 @@ repository Roboto font and checks the position and width of the inline
 box following each of six ordinal markers. The resolver tests verify
 that decimal and circle can be cached and overridable names are excluded.
 
-This covers page and margin scopes. Nested document counters, author
-`@counter-style` rules, the full set of language-specific numbering
+This covers page and margin scopes. [List markers](layout-lists.md#author-counter-styles)
+resolve author definitions from active stylesheets. Page counters still
+use predefined names. Nested document counters, language-specific numbering
 systems and generated images remain open.
 [Generated quotes](layout-page-quotes.md) share the same inline engine. Rechrom reads the
 resident fragments. The reference PDF comes from Chromium.

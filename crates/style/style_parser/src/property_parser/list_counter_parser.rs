@@ -124,6 +124,14 @@ fn ListType<T: TokenStreamTokenizer>(
             "ConsumeCounterStyleSymbolsFunction runtime feature/computed_style symbols collaborator",
         ));
     }
+    ConsumeCounterStyleName(id, stream, mode)
+}
+
+pub(super) fn ConsumeCounterStyleName<T: TokenStreamTokenizer>(
+    id: CSSPropertyID,
+    stream: &mut Stream<T>,
+    mode: CSSParserMode,
+) -> Result<ValueRef, PropertyParseError> {
     let value = CustomIdent(id, stream)?;
     let CSSValuePayload::kCustomIdentClass(name) = value.Payload() else {
         unreachable!()

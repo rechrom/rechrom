@@ -26,28 +26,96 @@
  * Boston, MA 02110-1301, USA.
  *
  */
-//! Predefined CSS counter representations. Blink core/css/counter_style.cc
+//! CSS counter representations. Blink core/css/counter_style.cc
 //! 149-219, 983-1081 and ua_counter_style_map.cc:32-470 at Chromium
 //! 6c1d401fcca5e1b0030563a90c2f2bba168e0c15.
 #![allow(non_snake_case)]
 
-pub struct CounterStyle {
-    system: System,
-    suffix: &'static str,
+use foundation::{Traceable, Visitor};
+use std::borrow::Cow;
+
+const COUNTER_LENGTH_LIMIT: usize = 120;
+
+// A predefined alphabet is packed as Unicode scalars. Each author symbol
+// is a whole string, including empty strings and multi-grapheme symbols.
+enum Symbols {
+    Characters(&'static str),
+    Strings(Vec<String>),
 }
 
-#[derive(Clone, Copy)]
-enum System {
-    Numeric(&'static str),
+impl Symbols {
+    fn len(&self) -> usize {
+        match self {
+            Self::Characters(text) => text.chars().count(),
+            Self::Strings(values) => values.len(),
+        }
+    }
+
+    fn get(&self, index: usize) -> Option<&str> {
+        match self {
+            Self::Characters(text) => {
+                let (offset, ch) = text.char_indices().nth(index)?;
+                Some(&text[offset..offset + ch.len_utf8()])
+            }
+            Self::Strings(values) => values.get(index).map(String::as_str),
+        }
+    }
+}
+
+pub enum CounterStyleSystem {
+    Numeric,
     DecimalLeadingZero,
     CjkDecimal,
-    Alphabetic(&'static str),
+    Alphabetic,
     Roman { lower: bool },
-    Cyclic(char),
-    Fixed(&'static str),
+    Cyclic,
+    Fixed(i32),
+    Symbolic,
+    Additive(Vec<u32>),
+}
+
+use CounterStyleSystem as System;
+
+pub struct CounterStyle {
+    system: System,
+    symbols: Symbols,
+    pub prefix: String,
+    pub suffix: Cow<'static, str>,
+    pub negative: Option<(String, String)>,
+    pub pad: Option<(usize, String)>,
+    pub ranges: Vec<(i32, i32)>,
+}
+
+impl Traceable for CounterStyle {
+    fn Trace(&self, _: &mut Visitor<'_>) {}
 }
 
 impl CounterStyle {
+    fn new(system: System, symbols: Symbols, suffix: &'static str) -> Self {
+        Self {
+            system,
+            symbols,
+            prefix: String::new(),
+            suffix: Cow::Borrowed(suffix),
+            negative: None,
+            pad: None,
+            ranges: Vec::new(),
+        }
+    }
+
+    // core/css/style_rule_counter_style.cc:93-120 HasValidSymbols. Invalid
+    // definitions never hide an earlier valid rule with the same name.
+    pub fn Create(system: System, symbols: Vec<String>) -> Option<Self> {
+        use System::*;
+        let valid = match &system {
+            Alphabetic | Numeric => symbols.len() >= 2,
+            Cyclic | Fixed(_) | Symbolic => !symbols.is_empty(),
+            Additive(weights) => !weights.is_empty() && weights.len() == symbols.len(),
+            _ => false,
+        };
+        valid.then(|| Self::new(system, Symbols::Strings(symbols), ". "))
+    }
+
     // CSS2.1 also accepts none. An unresolved name falls back to decimal.
     pub fn Resolve(name: &str) -> Option<Self> {
         if name == "none" {
@@ -58,100 +126,199 @@ impl CounterStyle {
 
     pub fn Predefined(name: &str) -> Option<Self> {
         use System::*;
-        let system = match name {
-            "decimal" => Numeric("0123456789"),
-            "decimal-leading-zero" => DecimalLeadingZero,
-            "cjk-decimal" => CjkDecimal,
-            "arabic-indic" => Numeric("٠١٢٣٤٥٦٧٨٩"),
-            "bengali" => Numeric("০১২৩৪৫৬৭৮৯"),
-            "cambodian" | "khmer" => Numeric("០១២៣៤៥៦៧៨៩"),
-            "devanagari" => Numeric("०१२३४५६७८९"),
-            "gujarati" => Numeric("૦૧૨૩૪૫૬૭૮૯"),
-            "gurmukhi" => Numeric("੦੧੨੩੪੫੬੭੮੯"),
-            "kannada" => Numeric("೦೧೨೩೪೫೬೭೮೯"),
-            "lao" => Numeric("໐໑໒໓໔໕໖໗໘໙"),
-            "malayalam" => Numeric("൦൧൨൩൪൫൬൭൮൯"),
-            "mongolian" => Numeric("᠐᠑᠒᠓᠔᠕᠖᠗᠘᠙"),
-            "myanmar" => Numeric("၀၁၂၃၄၅၆၇၈၉"),
-            "oriya" => Numeric("୦୧୨୩୪୫୬୭୮୯"),
-            "persian" | "urdu" => Numeric("۰۱۲۳۴۵۶۷۸۹"),
-            "tamil" => Numeric("௦௧௨௩௪௫௬௭௮௯"),
-            "telugu" => Numeric("౦౧౨౩౪౫౬౭౮౯"),
-            "thai" => Numeric("๐๑๒๓๔๕๖๗๘๙"),
-            "tibetan" => Numeric("༠༡༢༣༤༥༦༧༨༩"),
-            "lower-greek" => Alphabetic("αβγδεζηθικλμνξοπρστυφχψω"),
-            "hiragana" => Alphabetic("あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわゐゑをん"),
-            "hiragana-iroha" => Alphabetic("いろはにほへとちりぬるをわかよたれそつねならむうゐのおくやまけふこえてあさきゆめみしゑひもせす"),
-            "katakana" => Alphabetic("アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヰヱヲン"),
-            "katakana-iroha" => Alphabetic("イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセス"),
-            "cjk-earthly-branch" => Fixed("子丑寅卯辰巳午未申酉戌亥"),
-            "cjk-heavenly-stem" => Fixed("甲乙丙丁戊己庚辛壬癸"),
-            "ethiopic-halehame" => Alphabetic("ሀለሐመሠረሰቀበተኀነአከወዐዘየደገጠጰጸፀፈፐ"),
-            "ethiopic-halehame-am" => Alphabetic("ሀለሐመሠረሰሸቀበተቸኀነኘአከኸወዐዘዠየደጀገጠጨጰጸፀፈፐ"),
-            "ethiopic-halehame-ti-er" => Alphabetic("ሀለሐመረሰሸቀቐበተቸነኘአከኸወዐዘዠየደጀገጠጨጰጸፈፐ"),
-            "ethiopic-halehame-ti-et" => Alphabetic("ሀለሐመሠረሰሸቀቐበተቸኀነኘአከኸወዐዘዠየደጀገጠጨጰጸፀፈፐ"),
-            "hangul" => Alphabetic("가나다라마바사아자차카타파하"),
-            "hangul-consonant" => Alphabetic("ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"),
-            "lower-alpha" | "lower-latin" => Alphabetic("abcdefghijklmnopqrstuvwxyz"),
-            "upper-alpha" | "upper-latin" => Alphabetic("ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
-            "lower-roman" => Roman { lower: true },
-            "upper-roman" => Roman { lower: false },
-            "disc" => Cyclic('•'),
-            "circle" => Cyclic('◦'),
-            "square" => Cyclic('■'),
-            "disclosure-open" => Cyclic('▾'),
-            "disclosure-closed" => Cyclic('▸'),
+        let (system, symbols) = match name {
+            "decimal" => (Numeric, "0123456789"),
+            "decimal-leading-zero" => (DecimalLeadingZero, ""),
+            "cjk-decimal" => (CjkDecimal, ""),
+            "arabic-indic" => (Numeric, "٠١٢٣٤٥٦٧٨٩"),
+            "bengali" => (Numeric, "০১২৩৪৫৬৭৮৯"),
+            "cambodian" | "khmer" => (Numeric, "០១២៣៤៥៦៧៨៩"),
+            "devanagari" => (Numeric, "०१२३४५६७८९"),
+            "gujarati" => (Numeric, "૦૧૨૩૪૫૬૭૮૯"),
+            "gurmukhi" => (Numeric, "੦੧੨੩੪੫੬੭੮੯"),
+            "kannada" => (Numeric, "೦೧೨೩೪೫೬೭೮೯"),
+            "lao" => (Numeric, "໐໑໒໓໔໕໖໗໘໙"),
+            "malayalam" => (Numeric, "൦൧൨൩൪൫൬൭൮൯"),
+            "mongolian" => (Numeric, "᠐᠑᠒᠓᠔᠕᠖᠗᠘᠙"),
+            "myanmar" => (Numeric, "၀၁၂၃၄၅၆၇၈၉"),
+            "oriya" => (Numeric, "୦୧୨୩୪୫୬୭୮୯"),
+            "persian" | "urdu" => (Numeric, "۰۱۲۳۴۵۶۷۸۹"),
+            "tamil" => (Numeric, "௦௧௨௩௪௫௬௭௮௯"),
+            "telugu" => (Numeric, "౦౧౨౩౪౫౬౭౮౯"),
+            "thai" => (Numeric, "๐๑๒๓๔๕๖๗๘๙"),
+            "tibetan" => (Numeric, "༠༡༢༣༤༥༦༧༨༩"),
+            "lower-greek" => (Alphabetic, "αβγδεζηθικλμνξοπρστυφχψω"),
+            "hiragana" => (Alphabetic, "あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわゐゑをん"),
+            "hiragana-iroha" => (Alphabetic, "いろはにほへとちりぬるをわかよたれそつねならむうゐのおくやまけふこえてあさきゆめみしゑひもせす"),
+            "katakana" => (Alphabetic, "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヰヱヲン"),
+            "katakana-iroha" => (Alphabetic, "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセス"),
+            "cjk-earthly-branch" => (Fixed(1), "子丑寅卯辰巳午未申酉戌亥"),
+            "cjk-heavenly-stem" => (Fixed(1), "甲乙丙丁戊己庚辛壬癸"),
+            "ethiopic-halehame" => (Alphabetic, "ሀለሐመሠረሰቀበተኀነአከወዐዘየደገጠጰጸፀፈፐ"),
+            "ethiopic-halehame-am" => (Alphabetic, "ሀለሐመሠረሰሸቀበተቸኀነኘአከኸወዐዘዠየደጀገጠጨጰጸፀፈፐ"),
+            "ethiopic-halehame-ti-er" => (Alphabetic, "ሀለሐመረሰሸቀቐበተቸነኘአከኸወዐዘዠየደጀገጠጨጰጸፈፐ"),
+            "ethiopic-halehame-ti-et" => (Alphabetic, "ሀለሐመሠረሰሸቀቐበተቸኀነኘአከኸወዐዘዠየደጀገጠጨጰጸፀፈፐ"),
+            "hangul" => (Alphabetic, "가나다라마바사아자차카타파하"),
+            "hangul-consonant" => (Alphabetic, "ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"),
+            "lower-alpha" | "lower-latin" => (Alphabetic, "abcdefghijklmnopqrstuvwxyz"),
+            "upper-alpha" | "upper-latin" => (Alphabetic, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+            "lower-roman" => (Roman { lower: true }, ""),
+            "upper-roman" => (Roman { lower: false }, ""),
+            "disc" => (Cyclic, "•"),
+            "circle" => (Cyclic, "◦"),
+            "square" => (Cyclic, "■"),
+            "disclosure-open" => (Cyclic, "▾"),
+            "disclosure-closed" => (Cyclic, "▸"),
             _ => return None,
         };
         let suffix = match system {
-            Cyclic(_) => " ",
+            Cyclic => " ",
             Fixed(_) | CjkDecimal => "、",
-            Alphabetic(_) => match name {
+            Alphabetic => match name {
                 "hiragana" | "hiragana-iroha" | "katakana" | "katakana-iroha" => "、",
                 _ if name.starts_with("ethiopic-halehame") => "፦ ",
                 _ => ". ",
             },
             _ => ". ",
         };
-        Some(Self { system, suffix })
+        Some(Self::new(system, Symbols::Characters(symbols), suffix))
     }
 
     pub fn IsCyclic(&self) -> bool {
-        matches!(self.system, System::Cyclic(_))
+        matches!(self.system, System::Cyclic)
     }
 
-    // Predefined styles have an empty prefix.
     pub fn GenerateRepresentationWithPrefixAndSuffix(&self, value: i32) -> String {
-        let mut result = self.GenerateRepresentation(value);
-        result.push_str(self.suffix);
+        let mut result = self.prefix.clone();
+        result.push_str(&self.GenerateRepresentation(value));
+        result.push_str(&self.suffix);
         result
     }
 
-    // A representation excludes the prefix and suffix used by list markers.
+    // core/css/counter_style.cc:905-1017. Fallback replaces the representation
+    // alone. The marker always keeps the original style's prefix and suffix.
     pub fn GenerateRepresentation(&self, value: i32) -> String {
+        if self
+            .pad
+            .as_ref()
+            .is_some_and(|(count, _)| *count > COUNTER_LENGTH_LIMIT)
+        {
+            return value.to_string();
+        }
+        let Some(initial) = self.GenerateInitialRepresentation(value) else {
+            if matches!(self.symbols, Symbols::Characters(_))
+                && matches!(self.system, System::Fixed(_))
+            {
+                return Self::CjkDecimal(value);
+            }
+            return value.to_string();
+        };
+        let negative = value < 0 && !matches!(self.system, System::Cyclic | System::Fixed(_));
+        let (prefix, suffix) = if negative {
+            self.negative
+                .as_ref()
+                .map_or(("-", ""), |(a, b)| (a.as_str(), b.as_str()))
+        } else {
+            ("", "")
+        };
+        if self.pad.is_none() && !negative {
+            return initial;
+        }
+        let mut result = prefix.to_owned();
+        if let Some((count, symbol)) = &self.pad {
+            let length = |s: &str| {
+                foundation::unicode::NumGraphemeClusters(&s.encode_utf16().collect::<Vec<_>>(), c"")
+            };
+            let used = length(prefix) + length(&initial) + length(suffix);
+            for _ in used..*count {
+                result.push_str(symbol);
+            }
+        }
+        result.push_str(&initial);
+        result.push_str(suffix);
+        result
+    }
+
+    // core/css/counter_style.cc:124-225, 1019-1086. Work in unsigned
+    // magnitudes so that the minimum i32 and signed cyclic indices are safe.
+    fn GenerateInitialRepresentation(&self, value: i32) -> Option<String> {
         use System::*;
-        match self.system {
-            Numeric("0123456789") => value.to_string(),
-            Numeric(digits) => Self::Numeric(value, digits),
-            DecimalLeadingZero => format!("{value:02}"),
-            CjkDecimal => Self::CjkDecimal(value),
-            Fixed(symbols) => value
-                .checked_sub(1)
-                .and_then(|i| usize::try_from(i).ok())
-                .and_then(|i| symbols.chars().nth(i))
-                .map(|symbol| symbol.to_string())
-                .unwrap_or_else(|| Self::CjkDecimal(value)),
-            Cyclic(symbol) => symbol.to_string(),
-            Alphabetic(symbols) if value > 0 => {
-                let radix = symbols.chars().count();
-                let mut n = value as usize;
-                let mut result = Vec::new();
-                while n > 0 {
-                    n -= 1;
-                    result.push(symbols.chars().nth(n % radix).unwrap());
-                    n /= radix;
+        if !self.ranges.is_empty() {
+            if !self
+                .ranges
+                .iter()
+                .any(|&(low, high)| (low..=high).contains(&value))
+            {
+                return None;
+            }
+        } else if matches!(self.system, Alphabetic | Symbolic) && value <= 0
+            || matches!(self.system, Additive(_) | CjkDecimal) && value < 0
+        {
+            return None;
+        }
+        let mut n = value.unsigned_abs() as usize;
+        let count = self.symbols.len();
+        match &self.system {
+            Numeric if matches!(self.symbols, Symbols::Characters("0123456789")) => {
+                Some(n.to_string())
+            }
+            DecimalLeadingZero => Some(format!(
+                "{:0width$}",
+                n,
+                width = if value < 0 { 1 } else { 2 }
+            )),
+            CjkDecimal => Some(Self::CjkDecimal(value)),
+            Fixed(first) => self
+                .symbols
+                .get(usize::try_from(i64::from(value) - i64::from(*first)).ok()?)
+                .map(str::to_owned),
+            Cyclic => self
+                .symbols
+                .get((i64::from(value) - 1).rem_euclid(count as i64) as usize)
+                .map(str::to_owned),
+            Symbolic => {
+                let index = n.checked_sub(1)?;
+                let copies = index / count + 1;
+                if copies > COUNTER_LENGTH_LIMIT {
+                    return None;
                 }
-                result.into_iter().rev().collect()
+                Some(self.symbols.get(index % count)?.repeat(copies))
+            }
+            Numeric | Alphabetic => {
+                let alphabetic = matches!(self.system, Alphabetic);
+                let mut digits = Vec::new();
+                loop {
+                    if alphabetic {
+                        n = n.checked_sub(1)?;
+                    }
+                    digits.push(self.symbols.get(n % count)?);
+                    n /= count;
+                    if n == 0 {
+                        break;
+                    }
+                }
+                Some(digits.into_iter().rev().collect())
+            }
+            Additive(weights) => {
+                if n == 0 {
+                    return (weights.last() == Some(&0))
+                        .then(|| self.symbols.get(count - 1).unwrap().to_owned());
+                }
+                let mut text = String::new();
+                let mut length = 0;
+                for (index, &weight) in weights.iter().enumerate() {
+                    if n == 0 || weight == 0 {
+                        break;
+                    }
+                    let copies = n / weight as usize;
+                    length += copies;
+                    if length > COUNTER_LENGTH_LIMIT {
+                        return None;
+                    }
+                    text.push_str(&self.symbols.get(index)?.repeat(copies));
+                    n %= weight as usize;
+                }
+                (n == 0).then_some(text)
             }
             Roman { lower } if (1..=3999).contains(&value) => {
                 let mut remaining = value;
@@ -176,12 +343,12 @@ impl CounterStyle {
                     }
                     remaining %= weight;
                 }
-                if lower {
+                if *lower {
                     result.make_ascii_lowercase();
                 }
-                result
+                Some(result)
             }
-            _ => value.to_string(),
+            _ => None,
         }
     }
 
@@ -189,17 +356,15 @@ impl CounterStyle {
         if value < 0 {
             return value.to_string();
         }
-        Self::Numeric(value, "〇一二三四五六七八九")
-    }
-
-    fn Numeric(value: i32, digits: &str) -> String {
-        let mut result = String::new();
-        if value < 0 {
-            result.push('-');
-        }
-        for digit in value.unsigned_abs().to_string().bytes() {
-            result.push(digits.chars().nth((digit - b'0') as usize).unwrap());
-        }
-        result
+        value
+            .to_string()
+            .bytes()
+            .map(|digit| {
+                "〇一二三四五六七八九"
+                    .chars()
+                    .nth((digit - b'0') as usize)
+                    .unwrap()
+            })
+            .collect()
     }
 }

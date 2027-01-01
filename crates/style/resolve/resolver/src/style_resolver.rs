@@ -1568,6 +1568,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
             );
             self.RunUncacheableAdjustment(state, element, self.IsForPseudoElement(element, request));
         }
+        self.ResolveCounterStyle(state);
         self.ApplyAnchorData(state);
         self.ApplyInertness(state);
         if !self.IsForPseudoElement(element, request) {
@@ -2433,13 +2434,7 @@ impl<'d, 'services> StyleResolver<'d, 'services> {
         // The builder has no resolver state. Exclude overridable names
         // here so a cache hit cannot transplant a tree-scoped reference.
         let scoped_counter = unsafe { state.builder.ListStyleType().Get().as_ref() }
-            .filter(|kind| kind.IsCounterStyle())
-            .is_some_and(|kind| {
-                use foundation::keywords::*;
-                let name = kind.GetCounterStyleName();
-                ![&*kDecimal, &*kDisc, &*kSquare, &*kCircle, &*kDisclosureOpen, &*kDisclosureClosed]
-                    .contains(&name)
-            });
+            .is_some_and(|kind| kind.IsOverridableCounterStyle());
         if !MatchedPropertiesCache::<ElementTypeForCache>::IsStyleCacheable(&state.builder)
             || state.has_tree_scoped_reference
             || has_svg_reference

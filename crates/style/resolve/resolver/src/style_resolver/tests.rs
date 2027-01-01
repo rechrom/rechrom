@@ -1231,6 +1231,38 @@ fn overridable_list_counter_styles_stay_out_of_the_matched_properties_cache() {
 }
 
 #[test]
+fn list_marker_uses_the_active_counter_style_and_retains_its_affixes_on_fallback() {
+    let _heap = foundation::LayoutHeapScope::new();
+    let media = MediaValuesCachedData::default();
+    let owner = html_parser::html_parser::ParseHTML("<!doctype html><li id=target>Item</li>");
+    let target = element_with_id(owner.GetDocument(), "target");
+    let author = rule_set(r#"
+        @layer early, late;
+        @layer late {
+            @counter-style Steps {
+                system: numeric; symbols: "O" "II"; negative: "(" ")";
+                range: -3 3; pad: 4 "_"; prefix: "["; suffix: "] ";
+            }
+        }
+        @layer early { @counter-style Steps { system: cyclic; symbols: "early" } }
+        @counter-style Steps { system: alphabetic; symbols: "invalid" }
+        @counter-style steps { system: cyclic; symbols: "lowercase" }
+        #target { list-style-type: Steps }
+    "#, &media);
+    let output = StyleResolver::ResolveStyleForElement(BaseStyleInputs {
+        matching: matching_inputs(owner.GetDocument(), target, &media, rule_set("", &media), vec![author]),
+        parent: Some(InitialStyleForDocument(&media, ColorSchemeSettings::default())),
+        collaborators: StyleResolverInputs::ordinary(media.em_size),
+    }).unwrap();
+    let style = unsafe { &*output.style.Get() };
+    let kind = unsafe { style.ListStyleType().Get().as_ref() }.unwrap();
+    let counter = unsafe { kind.CounterStyleReference().as_ref() }.unwrap();
+    assert_eq!(counter.GenerateRepresentationWithPrefixAndSuffix(2), "[_IIO] ");
+    assert_eq!(counter.GenerateRepresentation(-1), "(II)");
+    assert_eq!(counter.GenerateRepresentationWithPrefixAndSuffix(4), "[4] ");
+}
+
+#[test]
 fn translated_match_all_rules_applies_ordinary_author_rules() {
     let _heap = foundation::LayoutHeapScope::new();
     let media = MediaValuesCachedData {

@@ -6,7 +6,6 @@ use foundation::{Member, ScopedRefPtr};
 use style_values::{QuotesData};
 use layout_style::style::{
     counter_directives::{CounterPropertyEntry, CounterPropertyList},
-    counter_style::CounterStyle,
     list_style_type_data::ListStyleTypeData,
 };
 
@@ -236,7 +235,7 @@ pub(super) fn Apply(
         } else {
             Quotes(value)?
         }),
-        // longhands_custom.cc:6654-6695. Author-defined styles require a scoped registry.
+        // longhands_custom.cc:6654-6695. StyleResolver binds author names in the active TreeScope.
         kListStyleType => {
             let pointer = if initial {
                 ComputedStyleInitialValues::InitialListStyleType().unwrap_or(std::ptr::null_mut())
@@ -251,9 +250,6 @@ pub(super) fn Apply(
                         &foundation::AtomicString::from_utf16(text.0.Span16().unwrap_or_default()),
                     ),
                     CSSValuePayload::kCustomIdentClass(name) => {
-                        if CounterStyle::Predefined(&name.name.Utf8()).is_none() {
-                            return Err(LonghandApplicationError::Unsupported(id));
-                        }
                         ListStyleTypeData::CreateCounterStyle(&name.name, name.tree_scope.Get())
                     }
                     _ => return Err(LonghandApplicationError::InvalidValue(id)),

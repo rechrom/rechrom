@@ -38,6 +38,8 @@ mod column_rule_parser;
 mod layout_misc_parser;
 mod line_parser;
 mod list_counter_parser;
+mod counter_style;
+pub use counter_style::{ConsumeCounterStyleNameInPrelude, ParseAtCounterStyleDescriptor};
 mod logical_border_parser;
 mod palette_internal_parser;
 mod reflect_parser;

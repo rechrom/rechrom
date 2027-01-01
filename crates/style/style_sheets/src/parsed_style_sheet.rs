@@ -345,6 +345,7 @@ impl SourceObserver {
                 CSSAtRuleID::kCSSAtRuleMedia
                     | CSSAtRuleID::kCSSAtRuleLayer
                     | CSSAtRuleID::kCSSAtRuleFontFace
+                    | CSSAtRuleID::kCSSAtRuleCounterStyle
                     | CSSAtRuleID::kCSSAtRuleFontFeatureValues
                     | CSSAtRuleID::kCSSAtRuleStylistic
                     | CSSAtRuleID::kCSSAtRuleStyleset
@@ -1585,6 +1586,10 @@ fn Flatten(
                 }
             }
         }
+        StyleRuleBase::CounterStyle(_) => {
+            // ScopedRuleCollection reads the retained RuleSet directly.
+            TakeRange(ranges, RuleType::kCounterStyle);
+        }
         StyleRuleBase::Page(_) => {
             // RuleSet keeps @page and its margin rules together. They apply to
             // page boxes and have no flat element-selector projection.
@@ -1656,6 +1661,9 @@ impl CSSParserImpl<'_> {
                 parser.ConsumeImportRule(uri, stream, &modifiers)
             }
             CSSAtRuleID::kCSSAtRuleNamespace => parser.ConsumeNamespaceRule(stream),
+            CSSAtRuleID::kCSSAtRuleCounterStyle if CSS_REGISTRY.Contains(CSSModule::Lists) => {
+                parser.ConsumeCounterStyleRule(stream)
+            }
             CSSAtRuleID::kCSSAtRuleFontFace => parser.ConsumeFontFaceRule(stream),
             CSSAtRuleID::kCSSAtRulePage => parser.ConsumePageRule(stream),
             id if CSSParserImpl::kPageMarginRules.Has(id) => parser.ConsumePageMarginRule(id, stream),
@@ -1804,6 +1812,25 @@ impl CSSParserImpl<'_> {
                     "AtRuleDescriptorParser::ParseAtFunctionOrMixinDescriptor",
                     577,
                 );
+            }
+            return;
+        }
+        if rule == RuleType::kCounterStyle {
+            use crate::parser::at_rule_descriptors::{AtRuleDescriptorID, AtRuleDescriptorIDAsCSSPropertyID};
+            if let Some(value) = style_parser::property_parser::ParseAtCounterStyleDescriptor(id, stream, context) {
+                if id == AtRuleDescriptorID::Fallback || matches!(value.Payload(),
+                    CSSValuePayload::kValuePairClass(pair) if matches!(pair.first.Payload(),
+                        CSSValuePayload::kIdentifierClass(id) if id.0 == CSSValueID::kExtends))
+                {
+                    ValueDiagnostic(DiagnosticKind::Unsupported, start, "CounterStyleMap::ResolveReferences", 310);
+                }
+                properties.push(CSSPropertyValue::new(
+                    &crate::css_property_name::CSSPropertyName::new(AtRuleDescriptorIDAsCSSPropertyID(id)),
+                    value, false, false, -1, false,
+                ));
+            } else {
+                stream.SkipUntilPeekedTypeIs(&[]);
+                ValueDiagnostic(DiagnosticKind::Invalid, start, "AtRuleDescriptorParser::ParseAtCounterStyleDescriptor", 354);
             }
             return;
         }
@@ -2519,15 +2546,13 @@ impl CSSParserImpl<'_> {
         stream: &mut CSSParserTokenStream<'_, T>,
         context: &CSSParserContext,
     ) -> AtomicString {
-        unavailable("CSSParserImpl::ConsumeCounterStyleNameInPrelude")
+        style_parser::property_parser::ConsumeCounterStyleNameInPrelude(stream, context)
     }
     pub fn NewCounterStyleRule(
         name: AtomicString,
         properties: PropertySetRef,
-    ) -> Rc<
-        crate::parsed_style_sheet::Unavailable,
-    > {
-        unavailable("CSSParserImpl::NewCounterStyleRule")
+    ) -> Rc<crate::style_rule_counter_style::StyleRuleCounterStyle> {
+        Rc::new(crate::style_rule_counter_style::StyleRuleCounterStyle { name, properties })
     }
     pub fn NewFontPaletteValuesRule(name: AtomicString, properties: PropertySetRef)
     -> Rc<crate::parsed_style_sheet::Unavailable>{
@@ -3086,7 +3111,7 @@ mod tests {
     #[test]
     fn translated_recovery_handles_bad_selectors_and_unsupported_rules() {
         let sheet = parse(
-            "!bad{width:99px}@counter-style bad{ignored{}} @font-face{font-family:missing;src:url('a}b')} @media screen; good{width:7px}",
+            "!bad{width:99px}@counter-style bad{ignored{}} @unknown {} @font-face{font-family:missing;src:url('a}b')} @media screen; good{width:7px}",
         );
         assert_eq!(sheet.rules.len(), 1);
         assert_eq!(sheet.rules[0].selector_source.Utf8(), "good");

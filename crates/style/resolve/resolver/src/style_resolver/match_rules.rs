@@ -18,6 +18,8 @@ use matching::part_names::PartNames;
 use style_sheets::active_style_sheets::ActiveStyleSheet;
 use style_sheets::cascade_layer_map::CascadeLayerMap;
 
+mod counter_style_map;
+use counter_style_map::CounterStyleMap;
 mod page;
 pub use page::{PageMarginSlotFor, PageStyleRequest};
 
@@ -83,6 +85,7 @@ pub(super) struct ScopedRuleCollection {
     inputs: Vec<ActiveStyleSheetRuleSet>,
     groups: Vec<RuleSetGroup>,
     resolver: ScopedStyleResolver,
+    counter_styles: CounterStyleMap,
 }
 
 impl ScopedRuleCollection {
@@ -114,6 +117,9 @@ impl ScopedRuleCollection {
             origin,
             inputs: inputs.to_vec(),
             groups,
+            counter_styles: layers.as_deref()
+                .map(|layers| CounterStyleMap::new(inputs, layers))
+                .unwrap_or_default(),
             resolver: ScopedStyleResolver::new(layers, implicit_roots),
         }
     }

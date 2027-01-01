@@ -61,7 +61,7 @@ pub type RuleSetHandle = Rc<RefCell<RuleSet>>;
 pub type SheetRules = Vec<StyleRuleBaseRef, memory_allocator::MemoryAllocator>;
 
 // The CSSStyleSheet client, its owner Node and TreeScope, the fetched
-// Resource and @counter-style are Blink classes that Rechrom's
+// Resource are Blink classes that Rechrom's
 // StyleSheetContents does not hold (uninhabited): the document style engine
 // keeps its own sheet owners, so no client ever registers here. The calls
 // StyleSheetContents makes on them keep their Blink names below.
@@ -69,7 +69,6 @@ type CSSStyleSheet = Unavailable;
 type Node = Unavailable;
 type TreeScope = Unavailable;
 type Resource = Unavailable;
-type StyleRuleCounterStyle = Unavailable;
 fn OwnerDocument(client: &CSSStyleSheet) -> Option<Rc<Document>> {
     match *client {}
 }
@@ -114,9 +113,6 @@ fn ParserDocument(document: &Rc<Document>) -> DocumentHandle {
 }
 fn ResourceErrorOccurred(resource: &Resource) -> bool {
     match *resource {}
-}
-fn CounterStyleHasFailedOrCanceledSubresources(rule: &StyleRuleCounterStyle) -> bool {
-    match *rule {}
 }
 
 // cpp: core/css/rule_set_diff.h:21-93. Records the rules a CSSOM mutation
@@ -1025,7 +1021,7 @@ fn ChildRulesHaveFailedOrCanceledSubresources(
                 }
             }
             StyleRuleBase::CounterStyle(counter) => {
-                if CounterStyleHasFailedOrCanceledSubresources(counter) {
+                if counter.properties.HasFailedOrCanceledSubresources() {
                     return true;
                 }
             }

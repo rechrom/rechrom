@@ -58,12 +58,12 @@ use crate::parsed_style_sheet::{
 };
 use crate::rule_feature_set::RuleFeatureSet;
 use crate::style_rule::MixinParameterBindings;
+use crate::style_rule_counter_style::StyleRuleCounterStyle;
 use crate::style_rule_font_feature_values::StyleRuleFontFeatureValues;
 use crate::style_scope::StyleScope;
 type StyleRuleKeyframes = crate::parsed_style_sheet::ConcreteKeyframes;
 // Blink rule classes not translated yet (uninhabited; never parsed).
 type StyleRuleViewTransition = Unavailable;
-type StyleRuleCounterStyle = Unavailable;
 type StyleRulePositionTry = Unavailable;
 type StyleRuleFontPaletteValues = Unavailable;
 use crate::style_sheet_contents::{MixinMap, StyleSheetContents};

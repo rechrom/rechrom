@@ -210,6 +210,11 @@ impl ListMarker {
         if kind.IsString() {
             return kind.GetStringValue().Utf8();
         }
+        // A cyclic author style can have multiple symbols. Only the UA
+        // symbol markers are independent of the list item's ordinal.
+        if let Some(counter) = unsafe { kind.CounterStyleReference().as_ref() } {
+            return counter.GenerateRepresentationWithPrefixAndSuffix(crate::ordinal::ValueForMarker(node));
+        }
         let Some(counter) = CounterStyle::Resolve(&kind.GetCounterStyleName().Utf8()) else {
             return String::new();
         };

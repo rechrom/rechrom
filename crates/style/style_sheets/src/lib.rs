@@ -54,6 +54,7 @@ pub mod seeker;
 pub mod selector_filter;
 pub mod style_resolver_utils;
 pub mod style_rule;
+pub mod style_rule_counter_style;
 pub mod style_rule_font_feature_values;
 pub mod style_rule_function_declarations;
 pub mod style_rule_import;
