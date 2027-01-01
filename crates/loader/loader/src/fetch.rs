@@ -21,8 +21,8 @@ pub mod decode {
     pub use decoder::{default_decode_engine, DecodeEngine, DecodeMutation};
     pub use decode_jobs::{
         BitmapDecoderFactory, DecodeEffect, DecodeJob, DecodeServices, DecodeWakeSlot,
-        DecodedImageResource, DecodedVideoFrame, FontDecodeServices, IDecodeEngine, IWebFontEngine,
-        ImageDecodeJob, VideoDecodeJob, Wake,
+        DecodedImageResource, DecodedVideoFrame, DeferredImageDecoder, FontDecodeServices,
+        IDecodeEngine, IWebFontEngine, ImageDecodeJob, VideoDecodeJob, Wake,
     };
 }
 

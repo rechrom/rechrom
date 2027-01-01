@@ -345,61 +345,19 @@ impl ResourceFetchContext {
             alpha_type: image.alpha_type,
             opaque: pixels.chunks_exact(4).all(|pixel| pixel[3] == 255),
         };
-        Ok(self.GeneratedBitmap(factory, &metadata, Vec::new(), encoded, mime_type))
+        let decoder = decode_jobs::DeferredImageDecoder::FromDecodedFrame(
+            factory, metadata, encoded, mime_type,
+        );
+        Ok(self.DeferredBitmapContent(decoder))
     }
 
     pub fn DeferredBitmapContent(
         &self,
-        metadata: &image_codec::StaticImageMetadata,
-        sizes: Vec<image_resource::IntrinsicSize>,
-        encoded: &image_resource::EncodedImageData,
-        mime_type: &str,
-    ) -> io::Result<image_resource::PaintImageContent> {
-        let factory = self
-            .decode
-            .BitmapFactory()
-            .ok_or_else(|| io::Error::other("deferred image lost its decoder factory"))?;
-        Ok(self.GeneratedBitmap(factory, metadata, sizes, encoded, mime_type))
-    }
-
-    // Blink deferred_image_decoder.cc:119-167,338-355. The generator holds
-    // encoded data and metadata. A local decoder supplies each raster size.
-    fn GeneratedBitmap(
-        &self,
-        factory: decode_jobs::BitmapDecoderFactory,
-        metadata: &image_codec::StaticImageMetadata,
-        sizes: Vec<image_resource::IntrinsicSize>,
-        encoded: &image_resource::EncodedImageData,
-        mime_type: &str,
+        decoder: decode_jobs::DeferredImageDecoder,
     ) -> image_resource::PaintImageContent {
-        use image_codec::ImageDecodeInput;
-        use image_resource::{PaintImageContent, PaintImageGenerator, PixelBuffer};
-        let metadata = *metadata;
-        let owner = self.image_pixels.clone();
-        let encoded = encoded.clone();
-        let mime_type = mime_type.to_owned();
-        let decode = {
-            let factory = factory.clone();
-            let owner = owner.clone();
-            let encoded = encoded.clone();
-            let mime_type = mime_type.clone();
-            move |size: image_resource::IntrinsicSize| {
-                let input = ImageDecodeInput { bytes: &encoded, mime_type: &mime_type };
-                let frame = if size == metadata.size {
-                    factory().Decode(&input)?
-                } else {
-                    factory().DecodeToSize(&input, size)?
-                };
-                metadata.ValidateFrame(&frame, size, frame.rgba8.len())?;
-                Ok(Arc::new(PixelBuffer::new_in(frame.rgba8, &owner)))
-            }
-        };
-        let generator = PaintImageGenerator::new(metadata.opaque, metadata.size, sizes, decode)
-            .with_destination(owner, move |size, target| {
-                let input = ImageDecodeInput { bytes: &encoded, mime_type: &mime_type };
-                factory().DecodeInto(&input, &metadata, size, target)
-            });
-        PaintImageContent::Generated(Arc::new(generator))
+        image_resource::PaintImageContent::Generated(Arc::new(
+            decoder.CreateGenerator(&self.image_pixels),
+        ))
     }
 
     pub fn BeginImageDecode(

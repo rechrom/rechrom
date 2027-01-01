@@ -146,7 +146,7 @@ checks](#assembly-checks) cover which installed instances receive calls.
 | `IPageLoaderEngine` | `page_contracts` | `page::browser` | `page::browser::BrowserLoader::new` |
 | `IFrameAttachmentEngine` | `frame_contracts` | `frame::attachment` | `frame::attachment::FrameAttachmentEngine::new` |
 | `IFrameLoaderEngine` | `frame_contracts` | `frame::loader` | `frame::loader::FrameLoader::new` |
-| `ILoaderEngine` | `loader_contracts::assembly` | `load_loop::assembly` | `load_loop::LoaderEngine::new` |
+| `ILoaderEngine` | `loader_contracts::assembly` | `load_loop::engine` | `load_loop::engine::LoaderEngine::new` |
 | `IDocumentLoaderEngine` | `document_state::assembly` | `document_loader::assembly` | `document_loader::loader::DocumentLoader::WithParserEngine` |
 | `IDocumentParserEngine` | `parser_contracts` | `document_parser` | `document_parser::DocumentParserEngine::new` |
 | `IHTMLParserEngine` | `parser_contracts` | `html` | `html::HTMLParserEngine` |
@@ -202,7 +202,7 @@ to [`page`](page/src/lib.rs) and [`page_contracts`](page_contracts/src/lib.rs).
 | [`fetch/resource_load`](fetch/resource_load/src/lib.rs) | ResourceLoader | Shared handles, cancellation, membership, raw clients and timing |
 | [`fetch/document_fetch`](fetch/document_fetch/src/lib.rs) | FrameFetchContext, FontResource | Document settings, URL and import map resolution, font observers |
 | [`fetch/fetcher`](fetch/fetcher/src/engine.rs) | ResourceFetcher | Cache reuse, raw quota, cancellation and polling |
-| [`decode/decode_jobs`](decode/decode_jobs/src/lib.rs) | platform/loader/fetch, FontResource | IDecodeEngine, decode jobs, cancellation and completion wake |
+| [`decode/decode_jobs`](decode/decode_jobs/src/lib.rs) | platform/loader/fetch, platform/graphics | IDecodeEngine, DeferredImageDecoder, decode jobs, cancellation and completion wake |
 | [`decode/decoder`](decode/decoder/src/lib.rs) | platform/graphics, SVGImage, video, fonts | DecodeEngine, codec selection and resident document images |
 | [`network/url_loader`](network/url_loader/src/loader.rs) | services/network/public | URLLoader, request and response values, operation and stream contracts, fetch policy |
 | [`network/transport`](network/transport/src/dispatcher.rs) | services/network, net | DefaultURLLoader for HTTP, file, data and memory |
@@ -548,8 +548,16 @@ The context allocates ids and lends a completion wake slot to each job.
 SVG images stay on their owning document thread. The context checks
 membership before mutation or release and restricts timeline advancement
 to its own images (`image_resource_content.cc:414–420`,
-`svg_image_chrome_client.cc:132–146`). Bitmap jobs can retain an encoded
-source for raster time (`deferred_image_decoder.cc:119–167,338–355`).
+`svg_image_chrome_client.cc:132–146`). For a complete static bitmap with header support,
+`DecodeEngine::BeginImageDecode` returns a per-resource
+[DeferredImageDecoder](decode/decode_jobs/src/deferred_image_decoder.rs).
+It reads the size and supported scales from the same codec in the response
+task. The resource can publish intrinsic dimensions before any pixels
+exist. At publication, the context supplies the pixel allocator and
+`CreateGenerator` moves the encoded source and selected factory into a
+shared raster producer (`deferred_image_decoder.cc:119–167,333–355`).
+Codecs without a static header still produce frames through the ordinary
+job. Confirmed still frames can use the same producer for regeneration.
 
 `IDecodeEngine::FontServices` selects the codec and task runner. The fetch
 context submits the job and sends both downloaded data and binary

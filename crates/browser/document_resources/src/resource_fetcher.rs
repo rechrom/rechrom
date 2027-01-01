@@ -1720,19 +1720,10 @@ impl DocumentResourceFetcher {
                 }
                 // Blink bitmap_image.cc:146-166,230-253. A complete static
                 // response can publish a generator before its first pixel read.
-                DecodedImageResource::DeferredBitmap {
-                    resource_id,
-                    metadata,
-                    supported_sizes,
-                    encoded_data,
-                    ..
-                } => {
-                    let content = self.engine.Context().DeferredBitmapContent(
-                        &metadata,
-                        supported_sizes,
-                        &encoded_data,
-                        mime_type,
-                    )?;
+                DecodedImageResource::DeferredBitmap { resource_id, decoder } => {
+                    let metadata = decoder.Metadata();
+                    let encoded_data = decoder.Data().clone();
+                    let content = self.engine.Context().DeferredBitmapContent(decoder);
                     image.content.SetDecodedMediaFacts(
                         metadata.filename_extension,
                         encoded_data.len() as u64,

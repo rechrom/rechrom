@@ -471,6 +471,12 @@ codec instances, raster service and the optional executor in
 `DecodeServices`. Use the context's typed operations. It guards ownership
 of live document images, lends the per-document wake slot and validates
 both binary and downloaded fonts through the same `web_font_base` checks.
+For complete static images with usable headers, `DecodeEngine` creates one
+`decode_jobs::DeferredImageDecoder` per resource. It carries the shared
+encoded data, metadata, supported sizes and the selected codec factory.
+The context supplies the pixel allocator when creating the
+`PaintImageGenerator`. Keep the Page codec on its owner thread and the
+decoded-image cache in the compositor.
 The Fetch and decode contracts may depend on `image_codec` and
 `web_font_base`. Keep bitmap codecs and the WOFF implementation out of their
 dependency trees. `image_decoders` and `web_font` expose the existing public

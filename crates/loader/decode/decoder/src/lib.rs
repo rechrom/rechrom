@@ -13,8 +13,8 @@ use image_resource::{
 };
 use decode_jobs::{
     BitmapDecoderFactory, DecodeEffect, DecodeJob, DecodeServices, DecodeWakeSlot,
-    DecodedImageResource, DecodedVideoFrame, FontDecodeServices, IDecodeEngine, ImageDecodeJob,
-    VideoDecodeJob,
+    DecodedImageResource, DecodedVideoFrame, DeferredImageDecoder, FontDecodeServices,
+    IDecodeEngine, ImageDecodeJob, VideoDecodeJob,
 };
 use std::{cell::RefCell, collections::BTreeMap, io, rc::Rc, sync::Arc, time::Instant};
 use web_font::IWebFontEngine;
@@ -263,19 +263,8 @@ impl IDecodeEngine for DecodeEngine {
                 });
             }
             // An explicit image download needs a detached pixel bitmap.
-            DecodedImageResource::DeferredBitmap {
-                resource_id,
-                encoded_data,
-                mime_type,
-                ..
-            } => {
-                let image = self
-                    .GetImageDecoder()?
-                    .borrow_mut()
-                    .Decode(&ImageDecodeInput {
-                        bytes: &encoded_data,
-                        mime_type: &mime_type,
-                    })?;
+            DecodedImageResource::DeferredBitmap { resource_id, decoder } => {
+                let image = self.GetImageDecoder()?.borrow_mut().Decode(&decoder.Input())?;
                 (resource_id, image)
             }
             DecodedImageResource::Bitmap {
@@ -339,37 +328,18 @@ impl IDecodeEngine for DecodeEngine {
             ) {
                 // ImageResourceContent::UpdateImage -> BitmapImage::SetData
                 // (image_resource_content.cc:523, bitmap_image.cc:230-253).
-                // DeferredImageDecoder::Create and PrepareLazyDecodedFrames
-                // publish the header in the response task, before raster
-                // requests any pixels (deferred_image_decoder.cc:67-84,
-                // 212-233,333-355,411-467). Keep size and supported scales
-                // on the same decoder. A codec without a static header still
-                // hands frame production to the executor.
-                {
-                    let mut decoder = decoder.borrow_mut();
-                    if !decoder.CanDecode(&bytes) {
-                        return ImageDecodeJob::Ready(Some(Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "image data has no recognized image signature",
-                        ))));
+                match DeferredImageDecoder::Create(
+                    &mut *decoder.borrow_mut(),
+                    factory,
+                    &bytes,
+                    mime_type,
+                ) {
+                    Ok(Some(decoder)) => {
+                        let image = DecodedImageResource::DeferredBitmap { resource_id, decoder };
+                        return ImageDecodeJob::Ready(Some(Ok(image)));
                     }
-                    match decoder.DecodeSize(&ImageDecodeInput {
-                        bytes: &bytes,
-                        mime_type,
-                    }) {
-                        Ok(Some(metadata)) => {
-                            let image = DecodedImageResource::DeferredBitmap {
-                                resource_id,
-                                metadata,
-                                supported_sizes: decoder.GetSupportedDecodeSizes().to_vec(),
-                                encoded_data: bytes,
-                                mime_type: mime_type.to_owned(),
-                            };
-                            return ImageDecodeJob::Ready(Some(Ok(image)));
-                        }
-                        Err(error) => return ImageDecodeJob::Ready(Some(Err(error))),
-                        Ok(None) => {}
-                    }
+                    Err(error) => return ImageDecodeJob::Ready(Some(Err(error))),
+                    Ok(None) => {}
                 }
                 let factory = factory.clone();
                 let mime_type = mime_type.to_owned();
@@ -654,24 +624,18 @@ mod tests {
         );
         let ImageDecodeJob::Ready(Some(Ok(DecodedImageResource::DeferredBitmap {
             resource_id,
-            metadata,
-            supported_sizes,
-            encoded_data,
-            ..
+            decoder,
         }))) = job
         else {
             panic!("static metadata needs to be available in the response task")
         };
         assert_eq!(resource_id, 7);
+        let metadata = decoder.Metadata();
         assert_eq!((metadata.size.width, metadata.size.height), (32, 16));
-        assert_eq!(
-            supported_sizes,
-            [IntrinsicSize {
-                width: 16,
-                height: 8
-            }]
-        );
-        assert_eq!(&*encoded_data, b"encoded");
+        assert_eq!(&**decoder.Data(), b"encoded");
+        let generator = decoder.CreateGenerator(&Default::default());
+        let half = IntrinsicSize { width: 16, height: 8 };
+        assert_eq!(generator.GetSupportedDecodeSize(half), half);
     }
 
     #[test]

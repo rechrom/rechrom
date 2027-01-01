@@ -4,23 +4,22 @@
 #![allow(non_snake_case)]
 
 mod assembly;
+mod deferred_image_decoder;
 mod job;
 
 pub use assembly::{DecodeServices, FontDecodeServices, IDecodeEngine};
+pub use deferred_image_decoder::DeferredImageDecoder;
 pub use job::{DecodeJob, DecodeWakeSlot, Wake};
 pub use web_font_base::IWebFontEngine;
 
-use image_codec::{DecodedImage, ImageDecoder, StaticImageMetadata};
+use image_codec::{DecodedImage, ImageDecoder};
 use image_resource::{DocumentImageFrame, ImageId, IntrinsicSize};
 use std::{io, sync::Arc};
 
 pub enum DecodedImageResource {
     DeferredBitmap {
         resource_id: ImageId,
-        metadata: StaticImageMetadata,
-        supported_sizes: Vec<IntrinsicSize>,
-        encoded_data: image_resource::EncodedImageData,
-        mime_type: String,
+        decoder: DeferredImageDecoder,
     },
     Bitmap {
         resource_id: ImageId,

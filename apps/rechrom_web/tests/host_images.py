@@ -67,6 +67,9 @@ def check(browser, url, *, canvas=False, avif=True):
             page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
                 .getImageData(450,130,1,1).data[1] === 255""")
         assert any(path.endswith("/white.avif") for path in requests) == avif
+        # When AVIF is unavailable the picture and the adjacent img select
+        # the same resource. Both draw the blue pixels from one request.
+        assert sum(path.endswith("/blue.png") for path in requests) == 1, requests
     finally:
         page.close()
 
