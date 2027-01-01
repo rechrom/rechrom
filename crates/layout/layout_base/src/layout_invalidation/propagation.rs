@@ -101,6 +101,15 @@ pub fn propagate_intrinsic_widths_dirty(source: *mut LayoutObject) -> usize {
 // cpp: layoutng/internal/layout_object_core_services.cc:232-260
 #[inline(never)]
 pub fn propagate_container_chain_for_layout(start: *mut LayoutObject) -> usize {
+    propagate_container_chain_for_layout_with_schedule(start, true)
+}
+
+// Chromium layout_object.cc:1606-1679.
+#[inline(never)]
+pub(crate) fn propagate_container_chain_for_layout_with_schedule(
+    start: *mut LayoutObject,
+    schedule_relayout: bool,
+) -> usize {
     let mut marked = 0;
     let mut current = Container(start);
     let mut last = start;
@@ -131,6 +140,16 @@ pub fn propagate_container_chain_for_layout(start: *mut LayoutObject) -> usize {
             current_object.SetChildNeedsFullLayout(true);
         }
         marked += 1;
+        current_object.MarkSelfPaintingLayerForVisualOverflowRecalc();
+        // A relayout root itself must be dirty. Its clean ancestors are
+        // updated through the fragment spine after all its siblings finish.
+        if schedule_relayout && current_object.IsRelayoutBoundary() {
+            if let Some(view) = unsafe { current_object.View().as_ref() } {
+                if view.ScheduleRelayoutOfSubtree(current_object) {
+                    break;
+                }
+            }
+        }
         last = object;
         current = container;
     }

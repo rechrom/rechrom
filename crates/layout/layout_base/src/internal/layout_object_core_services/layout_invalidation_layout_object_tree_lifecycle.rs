@@ -169,6 +169,7 @@ pub(super) fn LayoutObjectWillBeDestroyed(object: &mut LayoutObject) {
     // LayoutObject.cc:4260-4264: FrameView retains these original members;
     // remove both before this native object can be destroyed.
     if let Some(view) = unsafe { view.as_ref() } {
+        view.ClearLayoutSubtreeRoot(object);
         view.RemovePendingTransformUpdate(object);
         view.RemovePendingOpacityUpdate(object);
         if object.IsBackgroundAttachmentFixedObject() {

@@ -165,7 +165,7 @@ impl LayoutPaintPass<'_> {
             .expect("targeted paint update requires a layout tree");
         let root_box = DynamicTo::<LayoutBox>(root as *const _ as *mut LayoutObject);
         if root_box.is_null()
-            || root.NeedsLayout()
+            || root.FrameViewNeedsLayout()
             || unsafe { &*root_box }.GetLayoutResults().is_empty()
             || unsafe { &*root_box }.GetLayoutResult(0).is_null()
         {
@@ -191,7 +191,7 @@ impl LayoutPaintPass<'_> {
         let (Some(tree), Some(fragments)) = (&layout.tree_, &layout.fragments) else {
             return false;
         };
-        if tree.Root().NeedsLayout() {
+        if tree.Root().FrameViewNeedsLayout() {
             return false;
         }
         // Targeted updates mutate the canonical FragmentData sidecars in

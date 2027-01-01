@@ -31,10 +31,11 @@ impl LayoutObject {
 
     // cpp: layoutng/internal/layout_object_core_services.cc:232-260
     #[inline(never)]
-    pub fn MarkContainerChainForLayoutWithSchedule(&mut self, _schedule_relayout: bool) {
+    pub fn MarkContainerChainForLayoutWithSchedule(&mut self, schedule_relayout: bool) {
         self.CheckIsNotDestroyed();
-        crate::layout_invalidation::propagate_container_chain_for_layout(
+        crate::layout_invalidation::propagation::propagate_container_chain_for_layout_with_schedule(
             self,
+            schedule_relayout,
         );
     }
 

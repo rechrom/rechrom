@@ -6,10 +6,11 @@ use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
 use layout_style::style::computed_style_constants::PseudoId;
 use style_values::EDisplay;
 
+use super::super::layout_box_model_object::LayoutBoxModelObject;
 use super::super::layout_object::{LayoutObject, OverflowRecalcType};
 
 impl LayoutObject {
-    // cpp: layoutng/internal/layout_object_hot.cc:20-36
+    // Chromium core/layout/layout_object_inl.h:14-51.
     #[inline(never)]
     pub fn MarkContainerChainForOverflowRecalcIfNeeded(
         &mut self,
@@ -27,12 +28,24 @@ impl LayoutObject {
             if object.is_null() {
                 break;
             }
-            if mark_container_chain_scrollable_overflow_recalc {
-                let ancestor = unsafe { &mut *object };
-                if ancestor.ChildNeedsScrollableOverflowRecalc() {
-                    return;
-                }
+            let ancestor = unsafe { &mut *object };
+            let already_marked = mark_container_chain_scrollable_overflow_recalc
+                && ancestor.ChildNeedsScrollableOverflowRecalc();
+            if mark_container_chain_scrollable_overflow_recalc && !already_marked {
                 ancestor.SetChildNeedsScrollableOverflowRecalc();
+            }
+            // A local layout can stop below its painting layer. Only stop
+            // this walk when both kinds of overflow have already propagated.
+            if ancestor.HasLayer() {
+                let model = unsafe { &*foundation::To::<LayoutBoxModelObject>(object) };
+                if model.HasSelfPaintingLayer() {
+                    let layer = unsafe { &mut *model.Layer() };
+                    if !layer.NeedsVisualOverflowRecalc() {
+                        layer.SetNeedsVisualOverflowRecalc();
+                    } else if already_marked {
+                        return;
+                    }
+                }
             }
         }
     }

@@ -6,7 +6,7 @@ use super::*;
 pub(super) fn has_current_geometry(engine: &LayoutEngine) -> bool {
     engine.geometry_current_
         && engine.pending_subtree_layout_id_.is_none()
-        && engine.tree_.as_ref().is_some_and(|tree| !tree.Root().NeedsLayout())
+        && engine.tree_.as_ref().is_some_and(|tree| !tree.Root().FrameViewNeedsLayout())
 }
 
 #[inline(never)]

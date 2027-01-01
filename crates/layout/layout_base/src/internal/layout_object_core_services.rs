@@ -163,10 +163,44 @@ impl LayoutObject {
         self.DOMNodeHandle()
     }
 
-    // cpp: layoutng/internal/layout_object_core_services.cc:402-408
+    // Chromium layout_object.cc:1399-1507, ObjectIsRelayoutBoundary.
+    // Enable the SVG root branch. Other boxes still use the document pass
+    // until their containment and overflow eligibility is translated.
     pub fn IsRelayoutBoundary(&self) -> bool {
         self.CheckIsNotDestroyed();
-        false
+        if !self.IsSVGRoot() {
+            return false;
+        }
+        let Some(box_) = (unsafe { DynamicTo::<LayoutBox>(self as *const _).as_ref() }) else {
+            return false;
+        };
+        if box_.GetLayoutResults().len() != 1 {
+            return false;
+        }
+        let Some(result) = (unsafe { box_.GetLayoutResult(0).as_ref() }) else {
+            return false;
+        };
+        let fragment = result.GetPhysicalFragment();
+        if fragment.IsLayoutObjectDestroyedOrMoved()
+            || !fragment.GetBreakToken().is_null()
+            || fragment.HasPropagatedLayoutObjects()
+            || fragment.HasOutOfFlowPositionedDescendants()
+            || fragment.HasChildAnchors()
+            || !fragment.IsFormattingContextRoot()
+        {
+            return false;
+        }
+        let style = self.StyleRef();
+        if self.IsOutOfFlowPositioned()
+            && (style.HasAutoLeftAndRightIgnoringPositionArea()
+                || style.HasAutoTopAndBottomIgnoringPositionArea())
+        {
+            return false;
+        }
+        // An SVG root needs neither a self-painting layer nor fixed dimensions.
+        !box_.IsFlexItem()
+            && unsafe { box_.ContainingBlock().as_ref() }
+                .is_some_and(|block| !block.IsLayoutGridOrGridLanes())
     }
 
     // GetName() is pure virtual in the source header.

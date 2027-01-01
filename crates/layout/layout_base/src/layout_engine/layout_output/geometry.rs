@@ -85,7 +85,7 @@ impl<'a> LayoutOutput<'a> {
     pub fn from_resident(engine: &'a dyn LayoutGeometry) -> Option<Self> {
         let tree = engine.GetLayoutTree()?;
         let root = tree.Root();
-        if root.NeedsLayout() {
+        if root.FrameViewNeedsLayout() {
             return None;
         }
         let box_ = DynamicTo::<LayoutBox>(root as *const _);
