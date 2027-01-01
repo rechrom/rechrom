@@ -506,6 +506,7 @@ fn create_managed_object(
     } else {
         None
     };
+    storage.may_have_first_line_styles |= first_line.is_some();
     // Preserve the platform Font only when the canonical first-line
     // request is unchanged, just like the ordinary style above. Changing
     // the first-line color alone need not rebind fonts and relayout.

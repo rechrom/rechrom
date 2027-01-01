@@ -25,8 +25,30 @@ document.addEventListener('click', () => {
 });
 </script>"""
 
+# A declaration equal to the ordinary color still overrides a different
+# inherited first-line color (WPT first-line-change-inline-color).
+NESTED = """<!doctype html><meta charset=utf-8><style>
+body { margin:0; font:20px/42px monospace; color:blue }
+section { width:200px; float:left; --ink:red }
+.small::first-line { color:var(--ink) }
+.large::first-line { font-size:36px; color:lime }
+.own { color:blue }
+</style>
+<section class=small><span id=child><b>MMMM</b></span><br>MMMM</section>
+<section class=small><div><div style="--ink:lime">MMMM</div></div><div>MMMM</div></section>
+<section class=small><span style="display:inline-block">MMMM</span><br>MMMM</section>
+<script>
+const states = ['own', 'large', '', 'small'];
+document.addEventListener('click', () => {
+  const state = states.shift();
+  document.getElementById('child').className = state === 'own' ? 'own' : '';
+  if (state !== 'own')
+    for (const s of document.querySelectorAll('section')) s.className = state;
+});
+</script>"""
+
 # Use the second line as the control for the first line's ink width.
-# Read the three columns just below the example toolbar at device scale 1.
+# Measure each column independently, without a toolbar height or font file.
 READ = """state => {
   const error = document.body.innerText.match(/RuntimeError:.*/);
   if (error) throw new Error(error[0]);
@@ -43,27 +65,37 @@ READ = """state => {
         w[c] = Math.max(w[c], x % 200 + 1);
     }
   }
-  const colors = [state.color, 2, 0, 2, 2, 2];
+  const colors = [state.color, 2, state.middle, 2, 2, 2];
   if (!widths.every((w, i) => w.every((n, c) => c === colors[i] ? n > 20 : n === 0))) return;
   const ratio = widths[0][state.color] / widths[1][2];
   if (state.large ? ratio > 1.5 : Math.abs(ratio - 1) < .1) return widths;
 }"""
 
 
-def check(browser, url):
+def check_page(browser, url, html, steps):
     page = browser.new_page(viewport={"width": 800, "height": 460})
-    page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=PAGE))
+    page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=html))
     try:
         page.goto(url, wait_until="commit")
-        for step, (color, large) in enumerate([(0, False), (0, True), (1, True), (2, False), (0, False)]):
+        for step, (color, middle, large) in enumerate(steps):
             if step:
                 page.mouse.click(90, 130)
             widths = page.wait_for_function(
-                READ, arg={"color": color, "large": large}, timeout=10000 if step else 60000
+                READ, arg={"color": color, "middle": middle, "large": large},
+                timeout=10000 if step else 60000,
             ).json_value()
             print("first-line", step, widths)
     finally:
         page.close()
+
+
+def check(browser, url):
+    check_page(browser, url, PAGE, [
+        (0, 0, False), (0, 0, True), (1, 0, True), (2, 0, False), (0, 0, False),
+    ])
+    check_page(browser, url, NESTED, [
+        (0, 1, False), (2, 1, False), (1, 1, True), (2, 2, False), (0, 1, False),
+    ])
 
 
 if __name__ == "__main__":

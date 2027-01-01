@@ -281,7 +281,9 @@ fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation 
         // (element.cc), Element::DetachLayoutTree and Document::Shutdown's
         // DetachLayoutTree, all as LayoutTreeUpdate operations. Attachment
         // leaves layout dirty.
-        LayoutMutation::TreeUpdate(_) => LifecycleInvalidation::LAYOUT,
+        LayoutMutation::TreeUpdate(_) | LayoutMutation::ResolveFirstLineStyles(_) => {
+            LifecycleInvalidation::LAYOUT
+        }
         // Element::RecalcOwnStyle -> LayoutObject::SetStyle with a layout
         // StyleDifference (layout_object.cc).
         LayoutMutation::SetStyle {

@@ -163,6 +163,20 @@ pub(super) fn StyleImpact(
         paint: line.NeedsNormalPaintInvalidation(),
         reattach: false,
     };
+    // LayoutObject::SetStyle (layout_object.cc:3017-3029). A declaration
+    // may override the first line even if the ordinary color is unchanged.
+    // Merge that difference before deciding whether to send SetStyle.
+    if !std::ptr::eq(old_computed_style, new_computed_style) {
+        let cached = old_computed_style.GetCachedPseudoElementStyleWithoutArgument(
+            PseudoId::kPseudoIdFirstLineInherited,
+        );
+        if let Some(line) = unsafe { cached.as_ref() } {
+            let fields = ::recalc::style_difference::FieldInvalidationDiff(line, new_computed_style);
+            let layout = StyleFieldsNeedLayout(line, new_computed_style, fields);
+            pseudo_impact.layout |= layout;
+            pseudo_impact.paint |= layout || fields != 0;
+        }
+    }
     for (old, new) in [
         (&old.before, &new.before),
         (&old.after, &new.after),

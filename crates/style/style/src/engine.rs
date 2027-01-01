@@ -119,6 +119,11 @@ pub trait IStyleEngine: 'static {
         &'a mut self,
         document: &'a dom::Document,
     ) -> Option<Box<dyn layout_style::style::page_style::IPageStyleResolver + 'a>>;
+    fn StyleForFirstLine(
+        &mut self,
+        document: &dom::Document,
+        request: crate::FirstLineStyleRequest<'_>,
+    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError>;
     fn StyleForScrollbarPart(
         &mut self,
         document: &mut DOM,
@@ -404,6 +409,7 @@ mod recalc;
 mod resolve;
 mod rules;
 mod scrollbar;
+mod uncached;
 mod page;
 mod serialization;
 mod sheets;
@@ -637,6 +643,14 @@ impl IStyleEngine for DocumentStyleEngine {
         document: &'a dom::Document,
     ) -> Option<Box<dyn layout_style::style::page_style::IPageStyleResolver + 'a>> {
         self.BindPrintPageStyles(document)
+    }
+    #[inline]
+    fn StyleForFirstLine(
+        &mut self,
+        document: &dom::Document,
+        request: crate::FirstLineStyleRequest<'_>,
+    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
+        self.ResolveFirstLineStyle(document, request)
     }
     #[inline]
     fn StyleForScrollbarPart(
