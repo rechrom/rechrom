@@ -650,6 +650,9 @@ unsafe fn interrupt_on_close(_: *mut JSRuntime, opaque: *mut c_void) -> i32 {
 }
 
 struct AgentOwner {
+    // A host function may belong to another realm of the calling runtime.
+    // The VM exception and the panic that caused it have the same scope.
+    host_panic: RefCell<Option<Box<dyn std::any::Any + Send>>>,
     gc_target_bytes: Cell<usize>,
     termination: Option<Arc<AtomicBool>>,
     host_functions: MemoryAllocator,
@@ -1382,6 +1385,7 @@ impl Context {
             JS_SetGlobalObjectExoticMethods(rt, ptr::addr_of!(GLOBAL_OBJECT_EXOTIC));
             let slot = Rc::new(RefCell::new(None));
             let agent = Rc::new(AgentOwner {
+                host_panic: RefCell::new(None),
                 gc_target_bytes: Cell::new(usize::MAX),
                 termination,
                 host_graph: heap.as_ref().map(|a| a.child("HostGraph")).unwrap_or_default(),
@@ -1561,12 +1565,34 @@ impl Context {
     fn data(&self) -> &CallbackState {
         unsafe { &*self.owner.callbacks }
     }
+    // JS_CallInternal and JS_ExecutePendingJob release their arguments and
+    // restore VM state on normal return, including JS_EXCEPTION. Resume the
+    // original Rust failure only after the call has returned to the adapter.
+    fn resume_host_panic(&self) {
+        if self.owner.agent.host_panic.borrow().is_none() {
+            return;
+        }
+        if let Some(payload) = self.owner.agent.host_panic.take() {
+            unsafe {
+                let ctx = self.owner.ctx;
+                if JS_HasException(ctx) != 0 {
+                    JS_FreeValue(ctx, JS_GetException(ctx));
+                }
+                JS_SetUncatchableException(ctx, 0);
+            }
+            std::panic::resume_unwind(payload);
+        }
+    }
+
     fn accept(&mut self, raw: JSValue) -> JsResult<Value> {
         unsafe {
             if JS_IsException(raw) != 0 {
                 Err(self.take_exception())
             } else {
-                Ok(Value::take(&self.owner, raw))
+                // An async function may return a promise even on failure.
+                let value = Value::take(&self.owner, raw);
+                self.resume_host_panic();
+                Ok(value)
             }
         }
     }
@@ -1574,6 +1600,7 @@ impl Context {
         value.checked(self).map(|_| ())
     }
     fn take_exception(&mut self) -> Value {
+        self.resume_host_panic();
         unsafe {
             self.data()
                 .last_exception_location
@@ -2849,6 +2876,7 @@ impl Context {
                     .as_ref()
                     .map(|_| browser_tracing::span("javascript", "JobBoundary"));
                 let n = JS_ExecutePendingJob(self.owner.rt, &mut ctx);
+                self.resume_host_panic();
                 if let Some(trace) = boundary_trace.as_mut() {
                     trace.set("executed", (n != 0) as u8 as f64);
                     trace.set("failed", (n < 0) as u8 as f64);
@@ -3231,6 +3259,50 @@ impl HostCallable for Callback {
         (self.callback)(ctx, this, args, self.magic)
     }
 }
+
+#[cold]
+unsafe fn throw_host_panic(ctx: *mut JSContext) -> JSValue {
+    let result = JS_Throw(ctx, JS_UNDEFINED);
+    JS_SetUncatchableException(ctx, 1);
+    result
+}
+
+impl Context {
+    // The native caller owns the panic. JavaScript must unwind its frames
+    // without exposing that failure to script catch handlers.
+    unsafe fn invoke_host(
+        &mut self,
+        caller: *mut JSContext,
+        callable: &dyn HostCallable,
+        this: &Value,
+        args: &[Value],
+        captures: &[Value],
+    ) -> JSValue {
+        // An async function can reject its promise and return control to JS.
+        // Do not reenter a host that is still unwinding the first failure.
+        if self.owner.agent.host_panic.borrow().is_some() {
+            return throw_host_panic(caller);
+        }
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            callable.call(self, this, args, captures, &Value::Undefined)
+        }));
+        match outcome {
+            Ok(Ok(value)) => match value.checked(self) {
+                Ok(raw) => JS_DupValue(caller, raw),
+                Err(error) => JS_Throw(caller, JS_DupValue(caller, error.raw())),
+            },
+            Ok(Err(error)) => {
+                throw_value(caller, self, error);
+                JS_EXCEPTION
+            }
+            Err(payload) => {
+                self.owner.agent.host_panic.replace(Some(payload));
+                throw_host_panic(caller)
+            }
+        }
+    }
+}
+
 unsafe fn dispatch(
     ctx: *mut JSContext,
     this: JSValueConst,
@@ -3283,16 +3355,7 @@ unsafe fn dispatch(
             .collect::<Vec<_>>();
         heap_args.as_slice()
     };
-    match function.call(&mut context, &this, args, &captures, &Value::Undefined) {
-        Ok(value) => match value.checked(&mut context) {
-            Ok(raw) => JS_DupValue(ctx, raw),
-            Err(error) => JS_Throw(ctx, JS_DupValue(ctx, error.raw())),
-        },
-        Err(value) => match value.checked(&mut context) {
-            Ok(raw) => JS_Throw(ctx, JS_DupValue(ctx, raw)),
-            Err(error) => JS_Throw(ctx, JS_DupValue(ctx, error.raw())),
-        },
-    }
+    context.invoke_host(ctx, function.as_ref(), &this, args, &captures)
 }
 unsafe fn rejection_dispatch(
     ctx: *mut JSContext,
@@ -3303,6 +3366,11 @@ unsafe fn rejection_dispatch(
 ) {
     let data = &*(JS_GetContextOpaque(ctx) as *const CallbackState);
     let mut context = Context::borrowed(ctx);
+    // A rejected promise from a native failure must not call a tracker
+    // that can synchronously enter script while the VM is unwinding.
+    if context.owner.agent.host_panic.borrow().is_some() {
+        return;
+    }
     let promise = Value::take(&context.owner, JS_DupValue(ctx, promise));
     let reason = Value::take(&context.owner, JS_DupValue(ctx, reason));
     data.rejection_events
@@ -3351,16 +3419,7 @@ unsafe fn native_host_job(ctx: *mut JSContext, _: i32, argv: *mut JSValueConst) 
     let Some(callable) = callable else {
         return JS_UNDEFINED;
     }; // Realm teardown retired the payload.
-    match callable.call(&mut context, &Value::Undefined, &[], &[], &Value::Undefined) {
-        Ok(value) => match value.checked(&mut context) {
-            Ok(raw) => JS_DupValue(ctx, raw),
-            Err(error) => JS_Throw(ctx, JS_DupValue(ctx, error.raw())),
-        },
-        Err(value) => match value.checked(&mut context) {
-            Ok(raw) => JS_Throw(ctx, JS_DupValue(ctx, raw)),
-            Err(error) => JS_Throw(ctx, JS_DupValue(ctx, error.raw())),
-        },
-    }
+    context.invoke_host(ctx, callable.as_ref(), &Value::Undefined, &[], &[])
 }
 unsafe fn dynamic_import(
     ctx: *mut JSContext,
@@ -3942,6 +4001,57 @@ mod tests {
         assert!(target.evaluate_module(&foreign).is_err());
         drop(source);
         assert_eq!(target.eval("1+2").unwrap().as_number(), Some(3.0));
+    }
+
+    #[test]
+    #[cfg(panic = "unwind")]
+    fn host_failure_unwinds_the_calling_realm_and_job_before_resuming() {
+        struct Fail(Rc<Cell<u32>>);
+        impl HostCallable for Fail {
+            fn call(
+                &self,
+                _: &mut Context,
+                _: &Value,
+                _: &[Value],
+                _: &[Value],
+                _: &Value,
+            ) -> JsResult<Value> {
+                self.0.set(self.0.get() + 1);
+                std::panic::panic_any(73u32)
+            }
+        }
+
+        let mut caller = Context::new();
+        let mut child = caller.new_child();
+        let calls = Rc::new(Cell::new(0));
+        let fail = child.new_host_function(Fail(calls.clone()), Vec::new(), "fail", 0);
+        let global = caller.global();
+        caller.define_value(&global, "fail", Value::Object(fail), PropFlags::C_W_E);
+        for script in [
+            Some("try { fail() } catch (_) { globalThis.caught = true }"),
+            Some("(async () => { fail() })(); fail()"),
+            None,
+        ] {
+            calls.set(0);
+            let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if let Some(script) = script {
+                    let _ = caller.eval(script);
+                } else {
+                    child.enqueue_native_job(Rc::new(Fail(calls.clone()))).unwrap();
+                    caller.run_jobs_errors();
+                }
+            }))
+            .unwrap_err();
+            assert_eq!(payload.downcast_ref::<u32>(), Some(&73));
+            assert_eq!(calls.get(), 1);
+            assert!(!caller.is_in_context());
+            assert!(!caller.is_execution_terminating());
+            assert!(!caller.has_pending_jobs());
+            let value = caller
+                .eval("try { throw 1 } catch (e) { e === 1 && !globalThis.caught }")
+                .unwrap();
+            assert_eq!(value.as_boolean(), Some(true));
+        }
     }
 
     #[test]

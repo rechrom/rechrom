@@ -312,6 +312,55 @@ fn missing_pagination_is_reported_only_for_paged_printing() {
 }
 
 #[test]
+#[cfg(panic = "unwind")]
+fn modal_focus_preserves_the_missing_positioning_error_through_script_teardown() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::default();
+        let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
+            out_of_flow: None,
+            ..Default::default()
+        });
+        let mut rendering = PageRendering::default_in(
+            &context.memory_allocator,
+            context.options.fonts.render,
+            Some(crate::InteractionModule::default()),
+        );
+        rendering.initial.layout =
+            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        let mut config = PageConfig::new(&context, 320., 200., rendering);
+        config.scripts = crate::ScriptConfig::Enabled;
+        let mut page = Page::new(config).unwrap();
+        page.Navigate("data:text/html,%3C!doctype%20html%3E%3Cdialog%20id=box%3E%3C/dialog%3E")
+            .unwrap();
+        for _ in 0..100 {
+            page.RunTask().unwrap();
+            if !page.IsLoading() {
+                break;
+            }
+        }
+        assert!(!page.IsLoading());
+        page.SetPrintPageArea(Some(Size {
+            width: 160.,
+            height: 96.,
+        }))
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+
+        // Dialog focus requests synchronous layout inside a JS host callback.
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = page.Evaluate("document.getElementById('box').showModal()", "modal");
+        }))
+        .unwrap_err();
+        let error = failure
+            .downcast_ref::<foundation::UnsupportedLayout>()
+            .unwrap();
+        assert!(error.to_string().contains("out-of-flow package"));
+        // Before the callback unwound the VM frames, teardown panicked again.
+        drop(page);
+    });
+}
+
+#[test]
 fn a_blank_page_survives_rejected_sizes_and_screen_transitions() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

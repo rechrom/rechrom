@@ -99,6 +99,61 @@ checked the exact `UnsupportedLayout` payload.
 | Two columns without positioning | Passed | Passed |
 | Absolute child in a relative box spanning columns | Rejected on demand | Passed, two calls with pending fragmentainer data per document |
 
+### Synchronous layout from a script callback
+
+Opening a modal can require layout before the script call returns. In
+Chromium at `6c1d401fcca5e1b0030563a90c2f2bba168e0c15`,
+`core/html/html_dialog_element.cc:552–617` enters the dialog focusing
+steps. The legacy path checks focusability at lines 58–111. In Rechrom,
+`SetFocusForDialogLegacy` calls `IsFocusable`, which requests
+`UpdateStyleAndLayoutForNode`. If the host omitted positioning,
+`BoxFragmentBuilder::HandleOofsAndSpecialDescendants` reports
+`UnsupportedLayout` when the top-layer candidates appear. Omission is
+a Rechrom host configuration. Chromium provides the focus sequence only.
+
+In a Rust build with stack unwinding, letting this failure escape a
+native callback skipped frame and argument cleanup. Even after the host
+caught the expected failure, dropping the page hit a second assertion in
+`quickjs_gc.rs`. The [script adapter](../../../crates/script/javascript/src/quickjs_javascript_runtime/adapter.rs)
+keeps the original panic payload on the agent shared by the calling and
+function realms. The callback returns a QuickJS exception marked
+uncatchable after `JS_Throw`, which resets that flag. The VM can then
+restore its frames (`quickjs_vm_dispatch_short.rs:145–191`) or finish
+releasing the running job (`quickjs_runtime_init_jobs_gc.rs:43–83`).
+The adapter resumes the Rust panic on return, including when an async
+function returned a promise. Ordinary JavaScript exceptions retain their
+existing catch behavior.
+
+The [Page regression](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/paged.rs)
+lays out an in-flow document with a closed dialog in a 160 × 96 print
+area, opens it from script, checks the error type and drops the page.
+The adapter regression also checks cross-realm calls and native jobs.
+
+An async function can turn the QuickJS exception into a rejected promise.
+For example, a script can call `showModal()` in the async function, then
+call `close()` after the function returns. Reentering the failed document
+at that point produced a second error while rewinding the document
+lifecycle. While the first failure is pending, the adapter blocks further
+host function calls and skips rejection notifications that could reenter
+script. The adapter test verifies that only one call reached the host.
+
+An external Linux dev host exercised 12 entries on screen and in print.
+These included event dispatch, a synchronous geometry read, promise
+reactions, property access, queued microtasks and the reentry above.
+All 24 missing-service cases delivered the original typed failure and
+released the page's reference to the supplied pagination engine. Each was
+followed by a new page in the same browser context with positioning
+enabled. All 24 control pages caught an ordinary script exception and
+opened and closed a modal. These checks do not establish that the failed
+page itself can resume layout.
+
+With default services, a separate headless screen comparison used
+Chromium 156.0.8078.79 and the Linux dev application at 320 × 200.
+Each of two Rechrom navigations matched all ten Chromium states for
+the open flag, a script counter and the dialog rectangle. The open
+dialog occupied (7, 11) at 30 × 19 CSS pixels. This comparison checked
+geometry and script behavior only.
+
 ## Browser comparison
 
 Headless Chromium 156.0.8078.79 and the iteration application used the
@@ -195,10 +250,11 @@ supply separate execution evidence.
 
 ## Limits and next boundary
 
-The comparison covers screen layout, including columns. Printed page
-areas, repeated fixed roots, display locks and top-layer transitions
-did not receive end-to-end coverage. The private modules also expose
-existing unused anchor and pagination paths to Rust's dead-code warnings.
+The Chromium comparison above covers screen layout, including columns.
+The separate host checks cover modal focus and teardown in screen and
+print layout. They do not compare printed pixels or display locks. The private
+modules also expose existing unused anchor and pagination paths to
+Rust's dead-code warnings.
 The [multicol engine](layout-multicol.md) now owns spanner invalidation
 and [additional columns for positioned content](layout-column-continuation.md).
 Repeated roots and extra pages still have a separate optional contract.
