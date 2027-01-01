@@ -4,12 +4,15 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/core/input/widget_event_handler.cc:166-177,206-218
 use interaction_autoscroll::{AutoscrollEngine, IAutoscrollEngine};
-use interaction_cursor::{CursorEngine, CursorInput, CursorSelection, ICursorEngine};
+use interaction_cursor::{
+    CursorEngine, CursorInput, CursorRefresh, CursorSelection, CursorUpdateRegistration,
+    CursorUpdateRegistry, ICursorEngine,
+};
 use interaction_drag::{DragTargetEngine, IDragTargetEngine};
 use interaction_drag_source::{DragSourceEngine, IDragSourceEngine};
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
 use interaction_gesture_input::{GestureInput, GestureInputEngine, IGestureInputEngine};
-use interaction_hover::{HoverEngine, IHoverEngine};
+use interaction_hover::{HoverDispatch, HoverEngine, IHoverEngine};
 use interaction_input::host::input_preferences::InputPreferences;
 use interaction_input::platform::widget::input::frame_aligned_input_queue::BorrowedInputPacket;
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
@@ -17,10 +20,13 @@ use interaction_input::public::common::input::web_pointer_event::WebPointerEvent
 use interaction_input::public::common::input::{
     web_gesture_event::WebGestureEvent, web_keyboard_event::WebKeyboardEvent,
 };
+use interaction_input_frame::node_removal::{
+    ElementRemoval, NodeRemoval, NodeRemovalRegistration, NodeRemovalRegistry,
+};
 use interaction_input_frame::{
     core::{
         events::web_input_event_conversion::LocalFrameRootView,
-        input::event_handler::{EventHandler, EventHandlerTurn},
+        input::event_handler::{EventHandler, EventHandlerTimerTask, EventHandlerTurn},
     },
     InputFrame,
 };
@@ -36,6 +42,8 @@ use std::rc::Rc;
 /// The widget owns dispatch policy. It borrows the current frame, its
 /// keyboard state and its gesture target for one synchronous input.
 pub struct EventHandlingEngine {
+    removals: NodeRemovalRegistry,
+    _removal_registrations: [Option<NodeRemovalRegistration>; 2],
     pointer: Box<dyn IPointerInputEngine>,
     mouse: Box<dyn IMouseInputEngine>,
     keyboard: Box<dyn IKeyboardInputEngine>,
@@ -43,7 +51,9 @@ pub struct EventHandlingEngine {
     wheel: Box<dyn IWheelInputEngine>,
     scroll_controls: Box<dyn IScrollControlsEngine>,
     cursor: Box<dyn ICursorEngine>,
-    hover: Box<dyn IHoverEngine>,
+    cursor_updates: CursorUpdateRegistry,
+    _cursor_registration: Option<CursorUpdateRegistration>,
+    hover: HoverDispatch,
     drag_target: Box<dyn IDragTargetEngine>,
     drag_source: Box<dyn IDragSourceEngine>,
     // Layout and ScrollManager retain the Page's controller across input turns.
@@ -70,19 +80,30 @@ impl Default for EventHandlingEngine {
 
 impl EventHandlingEngine {
     pub fn new(
-        pointer: Box<dyn IPointerInputEngine>,
-        mouse: Box<dyn IMouseInputEngine>,
+        mut pointer: Box<dyn IPointerInputEngine>,
+        mut mouse: Box<dyn IMouseInputEngine>,
         keyboard: Box<dyn IKeyboardInputEngine>,
         gesture: Box<dyn IGestureInputEngine>,
         wheel: Box<dyn IWheelInputEngine>,
         scroll_controls: Box<dyn IScrollControlsEngine>,
-        cursor: Box<dyn ICursorEngine>,
+        mut cursor: Box<dyn ICursorEngine>,
         hover: Box<dyn IHoverEngine>,
         drag_target: Box<dyn IDragTargetEngine>,
         drag_source: Box<dyn IDragSourceEngine>,
         autoscroll: Box<dyn IAutoscrollEngine>,
     ) -> Self {
+        // EventHandler::NodeWillBeRemoved (event_handler.h:92-95) runs
+        // mouse before pointer, independently of the input constructor order.
+        let mut removals = NodeRemovalRegistry::default();
+        let registrations = [
+            mouse.RegisterNodeRemoval(&mut removals),
+            pointer.RegisterNodeRemoval(&mut removals),
+        ];
+        let mut cursor_updates = CursorUpdateRegistry::default();
+        let cursor_registration = cursor.RegisterCursorUpdates(&mut cursor_updates);
         Self {
+            removals,
+            _removal_registrations: registrations,
             pointer,
             mouse,
             keyboard,
@@ -90,11 +111,21 @@ impl EventHandlingEngine {
             wheel,
             scroll_controls,
             cursor,
-            hover,
+            cursor_updates,
+            _cursor_registration: cursor_registration,
+            hover: HoverDispatch::new(hover),
             drag_target,
             drag_source,
             autoscroll: Rc::from(autoscroll),
         }
+    }
+
+    pub fn NotifyNodeWillBeRemoved(&self, node: &NodeRemoval<'_>) {
+        self.removals.NodeWillBeRemoved(node);
+    }
+
+    pub fn NotifyElementRemoved(&self, element: &ElementRemoval<'_>) {
+        self.removals.ElementRemoved(element);
     }
 
     pub fn AutoscrollEngine(&self) -> Rc<dyn IAutoscrollEngine> {
@@ -109,9 +140,25 @@ impl EventHandlingEngine {
         self.drag_target.as_ref()
     }
 
-    /// Post-layout updates and timer callbacks borrow the same child.
-    pub fn HoverEngine(&self) -> &dyn IHoverEngine {
-        self.hover.as_ref()
+    pub fn ListensForCursorRefresh(&self, refresh: CursorRefresh) -> bool {
+        match refresh {
+            CursorRefresh::Lifecycle { .. } => self.cursor_updates.ListensForPostLayout(),
+            CursorRefresh::Timer => self.cursor_updates.ListensForTimer(),
+        }
+    }
+
+    pub fn ListensForPostLayoutHover(&self) -> bool {
+        self.hover.ListensForPostLayout()
+    }
+
+    pub fn ShouldScheduleHoverUpdate(&self, cursor_visible: bool) -> bool {
+        self.hover.HoveredElementDetached(cursor_visible)
+    }
+
+    /// All timer kinds still consume the original frame generation. Only
+    /// hover delivery depends on the lifetime of the hover subscription.
+    pub fn RunTimerTask(&self, frame: InputFrame<'_, '_>, task: &EventHandlerTimerTask) {
+        frame.handler.RunTimerTask(frame.turn, task, &self.hover);
     }
 
     pub fn SelectCursor(&self, input: CursorInput<'_>) -> CursorSelection {
@@ -181,9 +228,13 @@ impl EventHandlingEngine {
     }
 
     pub fn RecomputeHover(&self, frame: InputFrame<'_, '_>) -> Result<(), &'static str> {
+        // Frame binding can reenter the embedding after the scheduler's check.
+        if !self.ListensForPostLayoutHover() {
+            return Ok(());
+        }
         if let Some(event) = frame
             .handler
-            .RecomputeMouseHoverStateIfNeeded(frame.turn, self.hover.as_ref())
+            .RecomputeMouseHoverStateIfNeeded(frame.turn, &self.hover)
         {
             self.mouse.HandleInput(MouseInput::Hover(&event), frame)?;
         }

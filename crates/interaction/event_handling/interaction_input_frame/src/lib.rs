@@ -5,6 +5,7 @@
 
 pub mod core;
 pub mod event_handling_unit;
+pub mod node_removal;
 
 use core::input::event_handler::{EventHandler, EventHandlerTurn};
 

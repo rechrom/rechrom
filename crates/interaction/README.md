@@ -259,6 +259,34 @@ config.rendering.interaction = Some(browser::InteractionComponents {
 }.into());
 ```
 
+During construction, the widget calls `RegisterNodeRemoval` on the mouse
+child and then the pointer child, in Blink's pre-unlink order. Each child
+chooses its listener. The mouse listener uses `RegisterBeforeUnlink`.
+The pointer listener uses `Register` to also clear pending capture when
+each element leaves the tree. Both borrow the affected frame's existing
+state. During unlink, read the tree through `node.relations` because the
+Document is already mutably borrowed.
+
+A custom `IMouseInputEngine` can keep the default registration or override
+this method to manage its lifetime. For example, a child with a
+`removal: Option<browser::NodeRemovalRegistration>` field can install its
+own `INodeRemovalListener` and cancel it later with `self.removal.take()`.
+
+```rust,ignore
+fn RegisterNodeRemoval(
+    &mut self,
+    registry: &mut browser::NodeRemovalRegistry,
+) -> Option<browser::NodeRemovalRegistration> {
+    self.removal = Some(registry.RegisterBeforeUnlink(Box::new(MouseListener)));
+    None
+}
+```
+
+Returning the handle transfers ownership to the widget. Dropping it
+cancels subsequent callbacks, including nested dispatch during the current
+call. A replacement listener that uses native mouse state should call
+`node.UpdateMouseTargets()` in `NodeWillBeRemoved`.
+
 The full constructor accepts an `ICursorEngine`. Its default implementation
 in `event_handling/interaction_cursor` selects a cursor from CSS, images and
 the hit frame's input state. Mouse movement reuses the existing hit. The
@@ -266,6 +294,28 @@ cursor timer and lifecycle updates query from the local root, then lend
 the original hit to the same engine. Returning `Ok(None)` keeps the current
 cursor. A replacement can select a standard cursor without allocating CSS
 image diagnostics or querying editing positions.
+
+During assembly the widget calls `ICursorEngine::RegisterCursorUpdates`
+on the injected instance. The default `events.Register()` subscribes it
+to both lifecycle and timer refreshes. For example, a child can retain
+the timer subscription and leave lifecycle refreshes with the widget.
+
+```rust,ignore
+fn RegisterCursorUpdates(
+    &mut self,
+    events: &mut browser::CursorUpdateRegistry,
+) -> Option<browser::CursorUpdateRegistration> {
+    self.timer = Some(events.RegisterTimer());
+    Some(events.RegisterPostLayout())
+}
+```
+
+Dropping `self.timer.take()` suppresses even a previously queued cursor
+refresh. The frame still consumes the timer generation. A lifecycle pass
+flushes pending scrollbar activities before checking the subscription.
+Forced refreshes bypass the hit cache only for a subscribed listener.
+Returning `None` without retaining any handles keeps synchronous mouse
+selection alone. Cursor and Hover use separate widget registries.
 
 The `IHoverEngine` child in `event_handling/interaction_hover` handles two
 different updates. After layout the mouse manager consumes its dirty bit
@@ -276,6 +326,29 @@ state with a move hit test. Detaching the current hovered element (including
 a pseudo-element) moves the target to the surviving ancestor and schedules
 one zero-delay update for a visible, known mouse. A real move cancels the
 pending timer. The frame owns timer generation and cancellation.
+
+The widget calls `IHoverEngine::RegisterHover` once. By default,
+`HoverRegistry::Register()` subscribes that instance to both paths.
+`RegisterPostLayout()` selects synthetic moves. `RegisterTimer()` pairs
+the detach notification with its timer. A custom child can own one
+registration and let the widget retain the other.
+
+```rust,ignore
+fn RegisterHover(
+    &mut self,
+    events: &mut browser::HoverRegistry,
+) -> Option<browser::HoverRegistration> {
+    self.timer = Some(events.RegisterTimer());
+    Some(events.RegisterPostLayout())
+}
+```
+
+Dropping `self.timer.take()` stops further detach requests and hover timer
+callbacks. An already posted task still consumes its frame generation.
+It cannot hit-test through a cancelled subscription. Post-layout moves,
+cursor updates and the active interval timer continue independently.
+`HoveredElementDetached` runs inside the document mutation and only
+returns whether the frame should schedule a deferred update.
 
 The widget sends each action to `IDragTargetEngine::HandleDrag`. Its default
 implementation enters the Page controller once and calls `HandleInput` on

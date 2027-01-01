@@ -11,6 +11,7 @@ mod wheel;
 pub(crate) use wheel::DispatchWheel;
 
 use crate::event_handling_unit::event_handler_frame::PageEventHandlerFrameDomain;
+use crate::event_handling_unit::event_handler_operations::EventHandlerManagersFinish;
 use crate::native_interaction::WidgetInputView;
 use interaction_hit_testing::frame::{ChromeClient, FrameScheduler};
 use interaction_input::base::time::time::TimeTicks;
@@ -113,6 +114,7 @@ use crate::core::input::event_handler::{
     EventHandler, EventHandlerFrame,
     EventHandlerTimerTask, EventHandlerTurn,
 };
+use interaction_event_dispatch::bindings::script_invocation::ScriptInvocation;
 use interaction_event_dispatch::public::platform::web_input_event_result::WebInputEventResult;
 use interaction_input::public::common::input::web_keyboard_event::WebKeyboardEvent;
 use std::{cell::Cell, collections::HashMap, rc::Weak};
@@ -212,6 +214,14 @@ impl<'scope> crate::event_dispatcher::IInputDispatchTurn<'scope> for BoundFrame<
     }
 }
 
+/// IME enters the input scope without a widget packet. Timers, hover,
+/// drag callbacks and autoscroll borrow frame services outside that scope.
+enum TurnInput<'scope> {
+    None,
+    Editor,
+    Widget(&'scope InputEvent, &'scope dyn WebInputEventPayload),
+}
+
 /// The only scoped frame cache. Entries retain existing state handles and the
 /// current listener scope, never fragment snapshots or another interaction tree.
 /// It also serves the input's facade services the frame interfaces of
@@ -219,12 +229,10 @@ impl<'scope> crate::event_dispatcher::IInputDispatchTurn<'scope> for BoundFrame<
 /// dispatcher bound to the input, the input's modifiers and key, and the
 /// frame's Page activity, cursor visibility and LocalFrame domain.
 pub(crate) struct BindingRegistry<'scope> {
-    script_invocation:
-        Option<&'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation>,
+    script_invocation: Option<&'scope dyn ScriptInvocation>,
     root: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
-    input: Option<&'scope InputEvent>,
-    event: Option<&'scope dyn WebInputEventPayload>,
+    input: TurnInput<'scope>,
     result: Rc<Cell<DispatchEventResult>>,
     bindings: RefCell<HashMap<usize, Rc<BoundFrame<'scope>>>>,
     error: RefCell<Option<InteractionError>>,
@@ -292,9 +300,7 @@ impl<'scope> BindingRegistry<'scope> {
         );
         let input = source.Input();
         let owners = &input.source_input;
-        let handling = self
-            .input
-            .is_some()
+        let handling = (!matches!(self.input, TurnInput::None))
             .then(|| owners.pointer_frame.EnterHandlingInputEvent());
         let controls = stage.units.scrolling.Controls().ok_or_else(|| {
             InteractionError::SourceInput("EventHandler scroll controls are not bound".into())
@@ -346,40 +352,123 @@ impl<'scope> BindingRegistry<'scope> {
         self.bindings.borrow_mut().insert(key, bound.clone());
         Ok(bound)
     }
+}
+
+/// The entry owns the scope. Managers can retain the registry during
+/// listener reentry, but only the entry can finish or clear the turn.
+struct BindingScope<'scope> {
+    registry: Rc<BindingRegistry<'scope>>,
+}
+
+impl<'scope> BindingScope<'scope> {
+    fn new(
+        source: Rc<PageEventHandlerSource>,
+        listeners: Option<EventListenerDispatcher<'scope>>,
+        script_invocation: Option<&'scope dyn ScriptInvocation>,
+        input: TurnInput<'scope>,
+    ) -> Self {
+        let registry = Rc::new_cyclic(|weak| BindingRegistry {
+            script_invocation,
+            root: source,
+            listeners,
+            input,
+            result: Rc::new(Cell::new(Default::default())),
+            bindings: Default::default(),
+            error: Default::default(),
+            self_: weak.clone(),
+        });
+        Self { registry }
+    }
+
+    fn BindSource(&self) -> Result<Rc<BoundFrame<'scope>>, InteractionError> {
+        self.registry.Bind(&self.registry.root.Identity())
+    }
+
+    fn DispatchWidget(
+        &self,
+        binding: &BoundFrame<'scope>,
+        engine: &interaction_event_handling::EventHandlingEngine,
+        input: &InputEvent,
+        event: WidgetEvent<'_>,
+    ) -> Result<WebInputEventResult, InteractionError> {
+        let source = &self.registry.root;
+        let domain = source.Domain()?;
+        let root = domain.LocalFrameRootIdentity();
+        let local_root;
+        let widget_source = if Rc::ptr_eq(&source.Identity(), &root) {
+            source.as_ref()
+        } else {
+            local_root = domain.SourceOf(&root).ok_or(InteractionError::DetachedFrame)?;
+            local_root.as_ref()
+        };
+        let host = source.interaction.FrameHost().ok_or(InteractionError::DetachedFrame)?;
+        BoundWidget {
+            turn: &self.registry,
+            handler: binding.frame.GetEventHandler(),
+            domain,
+            widget_source,
+            widget: WidgetInputView::new(host),
+        }
+        .DispatchPacket(engine, input, event)
+    }
+
+    /// Both drag entries start on the widget's local root, even when the
+    /// host delivered the callback through a child frame.
+    fn BindLocalRoot(&self) -> Result<Rc<()>, InteractionError> {
+        let root = self.registry.root.Domain()?.LocalFrameRootIdentity();
+        self.registry.Bind(&root)?;
+        Ok(root)
+    }
+
     fn Finish(&self) -> Result<(), InteractionError> {
-        let mut first = self.error.borrow_mut().take();
-        for binding in self.bindings.borrow().values() {
-            if let Err(error) = crate::event_handling_unit::event_handler_operations::EventHandlerManagersFinish(&binding.operations) {
-                if first.is_none() {
-                    first = Some(error);
-                }
+        let mut first = self.registry.error.borrow_mut().take();
+        for binding in self.registry.bindings.borrow().values() {
+            if let Err(error) = EventHandlerManagersFinish(&binding.operations) {
+                first.get_or_insert(error);
             }
         }
         first.map_or(Ok(()), Err)
     }
-}
 
-// Managers resolve source frames synchronously through the registry. Clear its
-// scoped cache on all exits (including unwind) to break the cache/manager edge;
-// no listener runtime scope may be kept alive by an Rc cycle.
-struct RegistryCleanup<'scope>(Rc<BindingRegistry<'scope>>);
-impl Drop for RegistryCleanup<'_> {
-    fn drop(&mut self) {
-        self.0.bindings.borrow_mut().clear();
+    /// Drain every contacted frame even when packet dispatch failed.
+    /// A manager error takes precedence over the dispatch result.
+    fn FinishInput(
+        &self,
+        input_result: Result<Option<WebInputEventResult>, InteractionError>,
+    ) -> Result<InteractionResult, InteractionError> {
+        self.Finish()?;
+        let result = self.registry.result.get();
+        Ok(InteractionResult {
+            target_node_id: result.target_node_id,
+            default_prevented: result.default_prevented,
+            propagation_stopped: result.propagation_stopped,
+            input_result: input_result?,
+        })
     }
 }
+
+impl Drop for BindingScope<'_> {
+    fn drop(&mut self) {
+        // Break the cache/manager edge on every exit, including unwind.
+        self.registry.bindings.borrow_mut().clear();
+    }
+}
+
 impl<'scope> BindingRegistry<'scope> {
     pub(crate) fn InputDispatcher(&self, identity: &Rc<()>) -> EventDispatcher<'scope, 'scope> {
         self.Bound(identity).dispatcher.clone()
     }
     pub(crate) fn Modifiers(&self) -> i32 {
-        self.event.map_or(0, |event| event.Event().GetModifiers())
+        match self.input {
+            TurnInput::Widget(_, event) => event.Event().GetModifiers(),
+            TurnInput::None | TurnInput::Editor => 0,
+        }
     }
     pub(crate) fn CurrentKey(&self) -> Option<(&crate::input_event::KeyEvent, &WebKeyboardEvent)> {
-        let InputEvent::Key(host) = self.input? else {
+        let TurnInput::Widget(InputEvent::Key(host), event) = self.input else {
             return None;
         };
-        let key = self.event?.AsAny().downcast_ref::<WebKeyboardEvent>()?;
+        let key = event.AsAny().downcast_ref::<WebKeyboardEvent>()?;
         Some((host, key))
     }
     /// FocusController::IsActive's Page focus (page.cc), read from the
@@ -447,32 +536,17 @@ pub(crate) fn DispatchPageInput<'scope>(
     listeners: Option<EventListenerDispatcher<'scope>>,
     input: &'scope InputEvent,
     event: WidgetEvent<'scope>,
-    script_invocation: Option<
-        &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
-    >,
+    script_invocation: Option<&'scope dyn ScriptInvocation>,
 ) -> Result<InteractionResult, InteractionError> {
-    WithInputBinding(source, listeners, input, Some(event.Payload()), script_invocation, &|turn, binding| {
-        let source = &turn.root;
-        let domain = source.Domain()?;
-        let root = domain.LocalFrameRootIdentity();
-        let local_root;
-        let widget_source = if Rc::ptr_eq(&source.Identity(), &root) {
-            source.as_ref()
-        } else {
-            local_root = domain.SourceOf(&root).ok_or(InteractionError::DetachedFrame)?;
-            local_root.as_ref()
-        };
-        let host = source.interaction.FrameHost().ok_or(InteractionError::DetachedFrame)?;
-        BoundWidget {
-            turn,
-            handler: binding.frame.GetEventHandler(),
-            domain,
-            widget_source,
-            widget: WidgetInputView::new(host),
-        }
-        .DispatchPacket(engine, input, event)
-        .map(Some)
-    })
+    let scope = BindingScope::new(
+        source,
+        listeners,
+        script_invocation,
+        TurnInput::Widget(input, event.Payload()),
+    );
+    let binding = scope.BindSource()?;
+    let result = scope.DispatchWidget(&binding, engine, input, event);
+    scope.FinishInput(result.map(Some))
 }
 
 /// IME commits run in the focused frame's listener turn. They have no
@@ -480,59 +554,19 @@ pub(crate) fn DispatchPageInput<'scope>(
 pub(crate) fn WithEditorInputBinding<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
-    input: &'scope InputEvent,
-    script_invocation: Option<
-        &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
-    >,
+    script_invocation: Option<&'scope dyn ScriptInvocation>,
     dispatch: &dyn Fn(&EventDispatcher<'scope, 'scope>) -> DispatchEventResult,
 ) -> Result<InteractionResult, InteractionError> {
-    WithInputBinding(source, listeners, input, None, script_invocation, &|turn, binding| {
-        let outcome = dispatch(&binding.dispatcher);
-        // The controller can refuse a replacement before sending a DOM event.
-        // Keep any target and cancellation already recorded by listeners.
-        let mut result = turn.result.get();
-        result.target_node_id = result.target_node_id.or(outcome.target_node_id);
-        result.default_prevented |= outcome.default_prevented;
-        turn.result.set(result);
-        Ok(None)
-    })
-}
-
-/// The registry supplies the same result slot and drains every touched frame
-/// exactly once, including frames entered by a listener.
-fn WithInputBinding<'scope>(
-    source: Rc<PageEventHandlerSource>,
-    listeners: Option<EventListenerDispatcher<'scope>>,
-    input: &'scope InputEvent,
-    event: Option<&'scope dyn WebInputEventPayload>,
-    script_invocation: Option<
-        &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
-    >,
-    dispatch: &dyn Fn(&BindingRegistry<'scope>, &BoundFrame<'scope>) -> Result<Option<WebInputEventResult>, InteractionError>,
-) -> Result<InteractionResult, InteractionError> {
-    let identity = source.Identity();
-    let registry = Rc::new_cyclic(|self_| BindingRegistry {
-        script_invocation,
-        root: source,
-        listeners,
-        input: Some(input),
-        event,
-        result: Rc::new(Cell::new(Default::default())),
-        bindings: Default::default(),
-        error: Default::default(),
-        self_: self_.clone(),
-    });
-    let _cleanup = RegistryCleanup(registry.clone());
-    let binding = registry.Bind(&identity)?;
-    let input_result = dispatch(&registry, &binding);
-    registry.Finish()?;
-    let result = registry.result.get();
-    Ok(InteractionResult {
-        target_node_id: result.target_node_id,
-        default_prevented: result.default_prevented,
-        propagation_stopped: result.propagation_stopped,
-        input_result: input_result?,
-    })
+    let scope = BindingScope::new(source, listeners, script_invocation, TurnInput::Editor);
+    let binding = scope.BindSource()?;
+    let outcome = dispatch(&binding.dispatcher);
+    // The controller can refuse a replacement before sending a DOM event.
+    // Keep any target and cancellation already recorded by listeners.
+    let mut result = scope.registry.result.get();
+    result.target_node_id = result.target_node_id.or(outcome.target_node_id);
+    result.default_prevented |= outcome.default_prevented;
+    scope.registry.result.set(result);
+    scope.FinishInput(Ok(None))
 }
 
 /// Re-enter EventHandler's retained MouseEventManager for Blink's synthetic
@@ -547,35 +581,24 @@ pub(crate) fn RecomputePageMouseHoverState<'scope>(
     source: Rc<PageEventHandlerSource>,
     engine: &interaction_event_handling::EventHandlingEngine,
     listeners: Option<EventListenerDispatcher<'scope>>,
-    script_invocation: Option<
-        &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
-    >,
+    script_invocation: Option<&'scope dyn ScriptInvocation>,
 ) -> Result<(), InteractionError> {
-    let identity = source.Identity();
-    let registry = Rc::new_cyclic(|self_| BindingRegistry {
-        script_invocation,
-        root: source,
-        listeners,
-        input: None,
-        event: None,
-        result: Rc::new(Cell::new(Default::default())),
-        bindings: Default::default(),
-        error: Default::default(),
-        self_: self_.clone(),
-    });
-    let _cleanup = RegistryCleanup(registry.clone());
-    let binding = registry.Bind(&identity)?;
-    engine.RecomputeHover(InputFrame {
-        handler: binding.frame.GetEventHandler(), turn: &*registry,
-    }).map_err(|error| InteractionError::SourceInput(error.into()))?;
-    registry.Finish()
+    let scope = BindingScope::new(source, listeners, script_invocation, TurnInput::None);
+    let binding = scope.BindSource()?;
+    engine
+        .RecomputeHover(InputFrame {
+            handler: binding.frame.GetEventHandler(),
+            turn: scope.registry.as_ref(),
+        })
+        .map_err(|error| InteractionError::SourceInput(error.into()))?;
+    scope.Finish()
 }
 
 pub(crate) fn RunPageEventHandlerTimer<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
     task: &EventHandlerTimerTask,
-    hover: &dyn interaction_event_handling::IHoverEngine,
+    engine: &interaction_event_handling::EventHandlingEngine,
 ) -> Result<(), InteractionError> {
     let source = if Rc::ptr_eq(&task.frame_identity, &source.Identity()) {
         source
@@ -596,51 +619,16 @@ pub(crate) fn RunPageEventHandlerTimer<'scope>(
     {
         return Ok(());
     }
-    let registry = Rc::new_cyclic(|self_| BindingRegistry {
-        script_invocation: None,
-        root: source,
-        listeners,
-        input: None,
-        event: None,
-        result: Rc::new(Cell::new(Default::default())),
-        bindings: Default::default(),
-        error: Default::default(),
-        self_: self_.clone(),
-    });
-    let _cleanup = RegistryCleanup(registry.clone());
-    let binding = registry.Bind(&task.frame_identity)?;
-    binding.frame.GetEventHandler().RunTimerTask(&*registry, task, hover);
-    registry.Finish()
-}
-
-/// One turn for a widget entry that is not an input packet (a drag target
-/// action or the drag source's completion): the frame registry the entry's
-/// EventHandler and DragController calls bind their frames through.
-fn RunWidgetTurn<'scope, T>(
-    source: Rc<PageEventHandlerSource>,
-    listeners: Option<EventListenerDispatcher<'scope>>,
-    script_invocation: Option<
-        &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
-    >,
-    run: impl FnOnce(&dyn EventHandlerTurn<'scope>, &Rc<()>) -> T,
-) -> Result<T, InteractionError> {
-    let local_root = source.Domain()?.LocalFrameRootIdentity();
-    let registry = Rc::new_cyclic(|self_| BindingRegistry {
-        script_invocation,
-        root: source,
-        listeners,
-        input: None,
-        event: None,
-        result: Rc::new(Cell::new(Default::default())),
-        bindings: Default::default(),
-        error: Default::default(),
-        self_: self_.clone(),
-    });
-    let _cleanup = RegistryCleanup(registry.clone());
-    registry.Bind(&local_root)?;
-    let value = run(&*registry, &local_root);
-    registry.Finish()?;
-    Ok(value)
+    let scope = BindingScope::new(source, listeners, None, TurnInput::None);
+    let binding = scope.registry.Bind(&task.frame_identity)?;
+    engine.RunTimerTask(
+        InputFrame {
+            handler: binding.frame.GetEventHandler(),
+            turn: scope.registry.as_ref(),
+        },
+        task,
+    );
+    scope.Finish()
 }
 
 /// WebFrameWidgetImpl's drag target entries (web_frame_widget_impl.cc:
@@ -648,19 +636,21 @@ fn RunWidgetTurn<'scope, T>(
 pub(crate) fn RunPageDragTarget<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
-    script_invocation: Option<
-        &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
-    >,
+    script_invocation: Option<&'scope dyn ScriptInvocation>,
     event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
     action: &interaction_default::core::page::drag_controller::DragTargetAction,
     engine: &dyn interaction_event_handling::IDragTargetEngine,
 ) -> Result<interaction_default::core::page::drag_controller::DragTargetOperation, InteractionError> {
-    RunWidgetTurn(source, listeners, script_invocation, |turn, local_root| {
-        engine.HandleDrag(interaction_event_handling::DragTargetTurn {
-            turn, local_root, action, event,
-        })
-    })?
-    .map_err(|leaf| InteractionError::SourceInput(format!("DragController {leaf}")))
+    let scope = BindingScope::new(source, listeners, script_invocation, TurnInput::None);
+    let local_root = scope.BindLocalRoot()?;
+    let result = engine.HandleDrag(interaction_event_handling::DragTargetTurn {
+        turn: scope.registry.as_ref(),
+        local_root: &local_root,
+        action,
+        event,
+    });
+    scope.Finish()?;
+    result.map_err(|leaf| InteractionError::SourceInput(format!("DragController {leaf}")))
 }
 
 /// WebFrameWidgetImpl::DragSourceEndedAt (web_frame_widget_impl.cc:752-791)
@@ -668,18 +658,20 @@ pub(crate) fn RunPageDragTarget<'scope>(
 pub(crate) fn RunPageDragSourceEndedAt<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
-    script_invocation: Option<
-        &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
-    >,
+    script_invocation: Option<&'scope dyn ScriptInvocation>,
     event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
     operation: interaction_event_dispatch::core::clipboard::data_transfer::DragOperation,
     engine: &dyn interaction_event_handling::IDragSourceEngine,
 ) -> Result<(), InteractionError> {
-    RunWidgetTurn(source, listeners, script_invocation, |turn, local_root| {
-        engine.EndDrag(interaction_event_handling::DragSourceEnd {
-            turn, local_root, event, operation,
-        });
-    })
+    let scope = BindingScope::new(source, listeners, script_invocation, TurnInput::None);
+    let local_root = scope.BindLocalRoot()?;
+    engine.EndDrag(interaction_event_handling::DragSourceEnd {
+        turn: scope.registry.as_ref(),
+        local_root: &local_root,
+        event,
+        operation,
+    });
+    scope.Finish()
 }
 
 /// Page::Animate's AutoscrollController::Animate (page_animator.cc
@@ -690,29 +682,15 @@ pub(crate) fn RunPageDragSourceEndedAt<'scope>(
 pub(crate) fn RunPageAutoscrollAnimation<'scope>(
     source: Rc<PageEventHandlerSource>,
     listeners: Option<EventListenerDispatcher<'scope>>,
-    script_invocation: Option<
-        &'scope dyn interaction_event_dispatch::bindings::script_invocation::ScriptInvocation,
-    >,
+    script_invocation: Option<&'scope dyn ScriptInvocation>,
     now: interaction_input::base::time::time::TimeTicks,
 ) -> Result<(), InteractionError> {
-    let identity = source.Identity();
-    let registry = Rc::new_cyclic(|self_| BindingRegistry {
-        script_invocation,
-        root: source,
-        listeners,
-        input: None,
-        event: None,
-        result: Rc::new(Cell::new(Default::default())),
-        bindings: Default::default(),
-        error: Default::default(),
-        self_: self_.clone(),
-    });
-    let _cleanup = RegistryCleanup(registry.clone());
-    let binding = registry.Bind(&identity)?;
+    let scope = BindingScope::new(source, listeners, script_invocation, TurnInput::None);
+    let binding = scope.BindSource()?;
     binding
         .frame
         .GetEventHandler()
         .MouseEventManager()
-        .AnimateAutoscroll(&*registry, now);
-    registry.Finish()
+        .AnimateAutoscroll(scope.registry.as_ref(), now);
+    scope.Finish()
 }

@@ -415,6 +415,15 @@ pub type CursorSelection = Result<Option<Cursor>, ResidentCursorError>;
 // Kept: embedders can replace EventHandler::SelectCursor (event_handler.cc:573-844)
 // without replacing mouse dispatch, hit testing or the widget cursor sink.
 pub trait ICursorEngine: 'static {
+    /// Called once at widget assembly. A child may retain either handle
+    /// and drop it without disabling synchronous selection for mouse hits.
+    fn RegisterCursorUpdates(
+        &mut self,
+        events: &mut crate::CursorUpdateRegistry,
+    ) -> Option<crate::CursorUpdateRegistration> {
+        Some(events.Register())
+    }
+
     fn SelectCursor(&self, input: CursorInput<'_>) -> CursorSelection;
 }
 

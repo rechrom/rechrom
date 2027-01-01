@@ -743,7 +743,9 @@ impl MouseEventManager {
                 entered.as_ref(),
             );
     }
+}
 
+impl MouseEventManagerState {
     pub fn NodeChildrenWillBeRemovedWithRelations<N: MouseRemovalNodeRelations + ?Sized>(
         &self,
         nodes: &N,
@@ -843,7 +845,9 @@ impl MouseEventManager {
             self.original_element_under_mouse_removed_.set(true);
         }
     }
+}
 
+impl MouseEventManager {
     // Source: mouse_event_manager.cc:541-639.
     pub fn HandleMouseFocusWithPorts(
         &self,

@@ -14,6 +14,9 @@ use interaction_input::{
 
 pub use interaction_input_frame::core::events::web_input_event_conversion::PointerPacket;
 
+use interaction_input_frame::node_removal::{
+    ElementRemoval, INodeRemovalListener, NodeRemoval, NodeRemovalRegistration, NodeRemovalRegistry,
+};
 use interaction_input_frame::{
     core::events::web_input_event_conversion::LocalFrameRootView, InputFrame,
 };
@@ -28,9 +31,31 @@ pub struct PointerInput<'a, 'scope> {
 // Kept: platform/widget/input/widget_base_input_handler.cc:48-88,199-233.
 // A widget can supply its own pointer or touch packet delivery.
 pub trait IPointerInputEngine: 'static {
+    /// Called once during widget assembly. Wrappers inherit Blink's cleanup.
+    /// A replacement can retain its own registration and return None.
+    fn RegisterNodeRemoval(
+        &mut self,
+        registry: &mut NodeRemovalRegistry,
+    ) -> Option<NodeRemovalRegistration> {
+        Some(registry.Register(Box::new(PointerRemovalListener)))
+    }
+
     fn HandleInput(
         &self,
         packet: BorrowedInputPacket<'_>,
         input: &PointerInput<'_, '_>,
     ) -> Result<WebInputEventResult, &'static str>;
+}
+
+// pointer_event_manager.cc:307-369,1412-1434.
+struct PointerRemovalListener;
+
+impl INodeRemovalListener for PointerRemovalListener {
+    fn NodeWillBeRemoved(&self, node: &NodeRemoval<'_>) {
+        node.UpdatePointerTargets();
+    }
+
+    fn ElementRemoved(&self, element: &ElementRemoval<'_>) {
+        element.RemovePendingPointerCapture();
+    }
 }

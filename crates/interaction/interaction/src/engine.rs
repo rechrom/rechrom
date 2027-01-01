@@ -641,6 +641,13 @@ impl InteractionEngine {
             .find(|id| owner.NeedsAnimationInFrame(*id as usize))
     }
 
+    fn ListensForPostLayoutHover(&self) -> bool {
+        self.components
+            .handling
+            .as_ref()
+            .is_some_and(|handler| handler.ListensForPostLayoutHover())
+    }
+
     /// MouseEventManager::HoverStateDirty of `frame` (the local root's
     /// EventHandler, mouse_event_manager.cc:437-440): a scroll that ended
     /// marked it (ScrollableArea::OnScrollFinished →
@@ -648,6 +655,9 @@ impl InteractionEngine {
     /// `RecomputeMouseHoverState` (LocalFrameView::RunPostLifecycleSteps →
     /// EventHandler::RecomputeMouseHoverStateIfNeeded).
     pub fn HoverStateDirty(&self, frame: InteractionFrameId) -> bool {
+        if !self.ListensForPostLayoutHover() {
+            return false;
+        }
         self.event_handling()
             .Page()
             .Frame(frame)
@@ -663,6 +673,9 @@ impl InteractionEngine {
     /// view (IsMousePositionUnknown) marks nothing. Returns whether it
     /// marked.
     pub fn MayUpdateHoverWhenContentUnderMouseChanged(&self, frame: InteractionFrameId) -> bool {
+        if !self.ListensForPostLayoutHover() {
+            return false;
+        }
         let Some(handling) = self.event_handling().Page().Frame(frame) else {
             return false;
         };

@@ -397,8 +397,13 @@ impl AutoscrollStopServices for MiddleClickAutoscrollFrame {
         let timers = self
             .page
             .upgrade()
-            .and_then(|page| page.Frame(self.host.host.Root()))
-            .and_then(|handling| handling.Timers());
+            .and_then(|page| page.Source(self.host.host.Root()))
+            .filter(|source| {
+                source.interaction.units.EventHandlingEngine().is_some_and(|handler| {
+                    handler.ListensForCursorRefresh(super::CursorRefresh::Timer)
+                })
+            })
+            .and_then(|source| source.Input().Timers());
         if let Some(timers) = timers {
             if !timers.cursor_update.IsActive() {
                 timers.cursor_update.StartOneShotMilliseconds(20);

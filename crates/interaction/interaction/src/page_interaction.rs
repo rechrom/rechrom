@@ -188,6 +188,9 @@ impl<'listener> Interaction<'listener> {
                 let Some(handling) = engines.EventHandlingEngine() else {
                     return Ok(InteractionResult::default());
                 };
+                if !handling.ListensForPostLayoutHover() {
+                    return Ok(InteractionResult::default());
+                }
                 fragments.ok_or_else(|| {
                     InteractionError::SourceInput("hover needs the frame's fragments".into())
                 })?;
@@ -491,14 +494,14 @@ impl<'listener> Interaction<'listener> {
     pub(crate) fn RunEventHandlerTimer(
         &self,
         task: &crate::core::input::event_handler::EventHandlerTimerTask,
-        hover: &dyn interaction_event_handling::IHoverEngine,
+        engine: &interaction_event_handling::EventHandlingEngine,
     ) -> Result<(), InteractionError> {
         let source = self.units.Input().and_then(|input| input.Source()).ok_or_else(|| {
             InteractionError::SourceInput("EventHandler frame embedding is not bound".into())
         })?;
         let listeners = self.listeners.borrow().clone();
         crate::event_handling_unit::event_handler_binding::RunPageEventHandlerTimer(
-            source, listeners, task, hover,
+            source, listeners, task, engine,
         )
     }
     fn WidgetSource(

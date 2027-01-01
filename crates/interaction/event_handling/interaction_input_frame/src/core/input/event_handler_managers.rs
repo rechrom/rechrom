@@ -993,7 +993,7 @@ impl FrameMouseEventManager {
         let Some(target) = dispatcher.EventTargetForNode(container) else {
             return;
         };
-        MouseEventManager::WithState(self.state_.clone()).NodeChildrenWillBeRemovedWithRelations(
+        self.state_.NodeChildrenWillBeRemovedWithRelations(
             &*dispatcher.GetDocument(),
             foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
             &target,
@@ -1005,7 +1005,7 @@ impl FrameMouseEventManager {
         let Some(target) = dispatcher.EventTargetForNode(node) else {
             return;
         };
-        MouseEventManager::WithState(self.state_.clone()).NodeWillBeRemovedWithRelations(
+        self.state_.NodeWillBeRemovedWithRelations(
             &*dispatcher.GetDocument(),
             foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
             &target,
@@ -1017,7 +1017,7 @@ impl FrameMouseEventManager {
         let Some(target) = dispatcher.EventTargetForNode(pseudo) else {
             return;
         };
-        MouseEventManager::WithState(self.state_.clone()).HandlePseudoElementRemovalWithRelations(
+        self.state_.HandlePseudoElementRemovalWithRelations(
             &*dispatcher.GetDocument(),
             foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled(),
             &target,

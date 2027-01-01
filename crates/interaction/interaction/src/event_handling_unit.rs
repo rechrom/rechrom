@@ -98,18 +98,14 @@ pub(crate) struct PageInputControllers {
     cursor_hit_test: std::cell::Cell<Option<((u64, u64, u64), (u32, u32))>>,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum CursorRefresh {
-    Lifecycle { force: bool },
-    Timer,
-}
+pub(crate) use interaction_event_handling::CursorRefresh;
 
 /// What EventHandler::UpdateCursor did for the widget
 /// ([`PageInputControllers::UpdateCursor`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorUpdate {
-    /// The HitTestCache proof and the mouse point are unchanged: no hit test
-    /// ran.
+    /// No hit test ran. The refresh had no subscriber or the hit proof
+    /// and mouse point were unchanged.
     Coalesced,
     /// The cursor was selected and set (the widget hears only a change).
     Updated,
@@ -294,6 +290,14 @@ impl PageInputControllers {
         if matches!(refresh, CursorRefresh::Lifecycle { .. }) {
             Self::DispatchScrollbarActivities(&source.interaction, &host, root);
         }
+        // Scrollbar delivery may reenter the widget and cancel a subscription.
+        // A queued timer also needs a live listener when it actually fires.
+        let Some(handler) = source.interaction.units.EventHandlingEngine() else {
+            return CursorUpdate::Coalesced;
+        };
+        if !handler.ListensForCursorRefresh(refresh) {
+            return CursorUpdate::Coalesced;
+        }
         if self.CursorOverridden() {
             return CursorUpdate::Overridden;
         }
@@ -348,6 +352,10 @@ impl PageInputControllers {
             Ok(Err(update)) => return update,
             Err(_) => return CursorUpdate::Failed(ResidentCursorError::MissingFrameGeometry),
         };
+        // The embedding may have reentered during the prepared hit test.
+        if !handler.ListensForCursorRefresh(refresh) {
+            return CursorUpdate::Coalesced;
+        }
         // result.InnerNodeFrame()'s EventHandler selects the cursor; with no
         // node the local root's SelectAutoCursor picks the pointer.
         if let Some(frame_source) = hit.result

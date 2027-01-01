@@ -2,6 +2,8 @@
 //! Both borrow their frame synchronously. Only the former dispatches input.
 #![allow(non_snake_case)]
 
+mod registry;
+pub use registry::{HoverDispatch, HoverRegistration, HoverRegistry};
 use interaction_hit_testing::{
     core::layout::{hit_test_request::RequestType, hit_test_result::HitTestResultRequest},
     prepared::PointerHitResult,
@@ -50,6 +52,18 @@ pub trait IHoverTimerFrame {
 // Kept: mouse_event_manager.cc:376-430 and event_handler.cc:2418-2436.
 // The widget can replace hover independently of physical mouse delivery.
 pub trait IHoverEngine: 'static {
+    /// The widget installs this instance once. Return the registration for
+    /// the widget to retain, or keep it in the child for earlier cancellation.
+    fn RegisterHover(&mut self, events: &mut HoverRegistry) -> Option<HoverRegistration> {
+        Some(events.Register())
+    }
+
+    /// Document::UserActionTargetsDetached runs during mutation. Only
+    /// request a deferred update here, never hit-test or dispatch input.
+    fn HoveredElementDetached(&self, cursor_visible: bool) -> bool {
+        cursor_visible
+    }
+
     fn RecomputeMouseHoverState(&self, input: &HoverInput<'_>) -> Option<WebMouseEvent>;
     fn HoverTimerFired(&self, frame: &dyn IHoverTimerFrame);
 }
