@@ -126,7 +126,12 @@ impl LayoutTextFragment {
     pub fn SetContentString(&mut self, content: &String) {
         self.CheckIsNotDestroyed();
         self.content_string_ = content.clone();
-        self.text_.SetTextIfNeeded(content.clone());
+        // LayoutText::SetTextIfNeeded dispatches TextDidChange to the
+        // fragment so its original range follows the replacement text.
+        if self.TransformedText() != content {
+            self.text_.SetTextInternal(content.clone());
+            self.TextDidChange();
+        }
     }
     pub fn ContentString(&self) -> &String {
         self.CheckIsNotDestroyed();

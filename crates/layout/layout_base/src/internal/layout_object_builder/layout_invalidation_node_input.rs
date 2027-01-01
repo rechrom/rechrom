@@ -433,6 +433,15 @@ pub(super) fn update_from_element(tree: &mut LayoutObjectTree, id: u64) -> Vec<*
             let replaced = object.cast::<crate::internal::layout_replaced::LayoutReplaced>();
             factory.UpdateImageState(unsafe { &mut *replaced });
         }
+        // HTMLLIElement::ParseValue and HTMLOListElement::InvalidateItemValues.
+        // Attribute writes can retain both the item and its complete subtree.
+        if let Some(list) = storage.registry.objects.list.as_deref() {
+            if let Some(node) = current.GetNode().filter(|node| {
+                node.IsHTMLElement("ol") || (current.IsListItem() && node.IsHTMLElement("li"))
+            }) {
+                list.UpdateFromElement(node);
+            }
+        }
         if current.IsVideo() {
             current.UpdateFromElement();
         }

@@ -2,12 +2,13 @@
 
 use foundation::{AtomicString, LayoutUnit, MakeGarbageCollected};
 use layout_base::internal::layout_input::{LiveNode, NodeKind};
-use layout_base::internal::layout_object::LayoutObject;
+use layout_base::internal::layout_object::{LayoutObject, StyleChangeContext};
 use layout_base::internal::layout_object_factory_set::{
     ILayoutObjectFactory, IListLayoutEngine, LayoutObjectCreation,
 };
 use layout_base::layout_registry::LayoutRegistry;
 use layout_style::style::computed_style::ComputedStyle;
+use layout_style::style::style_difference::StyleDifference;
 use std::sync::Arc;
 
 use crate::inline_item::LayoutInlineListItem;
@@ -78,17 +79,11 @@ fn CreateListObject(
         } else {
             MakeGarbageCollected(LayoutOutsideListMarker::new(element)) as *mut LayoutObject
         };
-        // ListMarker::UpdateMarkerContentIfNeeded + UpdateMarkerText
-        // (list_marker.cc:147-215,267-335): the ::marker box is not
-        // style-generated (it carries its PseudoElement node), and its text
-        // child is built by the DOM's LayoutTreeBuilder already resolved, so
-        // the marker's text type is classified here from the same styles
-        // MarkerText reads. Without it a disc/circle/square marker stayed
-        // kNotText, SymbolMarkerLayoutText returned null and the bullet was
-        // shaped and painted as a font glyph instead of PaintSymbol's shape.
+        // The text child is attached empty. Its first measurement or
+        // inline collection will resolve the ordinal and classify symbols.
         if let Some(parent) = parent {
             let marker_data = ListMarker::GetMut(marker);
-            unsafe { &mut *marker_data }.ResolveMarkerTextType(style, parent.StyleRef());
+            unsafe { &mut *marker_data }.InitializeMarkerText(style, parent.StyleRef());
         }
         return marker;
     }
@@ -137,6 +132,27 @@ impl IListLayoutEngine for ListLayoutEngine {
     }
     fn ItemInsertedOrRemoved(&self, item: &LayoutObject) {
         ListItemOrdinal::ItemInsertedOrRemoved(item)
+    }
+    fn UpdateFromElement(&self, node: LiveNode<'_>) {
+        ListItemOrdinal::UpdateFromElement(node);
+    }
+    fn StyleDidChange(
+        &self,
+        item: &mut LayoutObject,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &StyleChangeContext,
+    ) {
+        let object = item as *mut LayoutObject;
+        if item.IsInlineListItem() {
+            unsafe { &mut *object.cast::<LayoutInlineListItem>() }
+                .StyleDidChange(difference, old_style, new_style, context);
+        } else {
+            debug_assert!(item.IsLayoutListItem());
+            unsafe { &mut *object.cast::<LayoutListItem>() }
+                .StyleDidChange(difference, old_style, new_style, context);
+        }
     }
     fn SubtreeDidChange(&self, object: &mut LayoutObject) {
         SubtreeDidChange(object)

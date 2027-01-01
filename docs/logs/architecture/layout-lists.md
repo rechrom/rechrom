@@ -32,8 +32,17 @@ a missing service reports `UnsupportedLayout` on demand.
 
 * A complete `LayoutOptions` literal needs the new `list` field.
   A literal using `..Default::default()` already selects the standard service.
-* Custom implementations supply `MarkerText`, `RelativeSymbolMarkerRect`
-  and `ItemInsertedOrRemoved` in addition to the previous operations.
+* Implement `IListLayoutEngine::StyleDidChange` for both list item classes.
+  A wrapper using the default constructors can delegate to
+  `ListLayoutEngine.StyleDidChange(item, difference, old_style, new_style, context)`.
+  This call includes the base object's style update. The engine receives
+  the item while the old and new computed styles are available.
+* Handle `UpdateFromElement(node)` on a retained HTML list item or
+  ordered list and when attaching an item with an explicit value.
+  An attribute edit can leave the computed style,
+  marker fragment and all layout object identities unchanged.
+* Implement `MarkerText` for an attached item. The default engine requests it
+  through the selected service when resolving a pending text fragment.
   The facade exports `LiveNode` through `layout::registry` for the borrowed
   node argument. Only the duration of the call is covered by that borrow.
 * `ComputedStyle::MarkerShouldBeInside()` now reads its own display and
@@ -55,8 +64,8 @@ References below use `third_party/blink/renderer/core/` at
    `css/resolver/style_adjuster.cc:489–525`. The two logical margins
    follow the marker's writing direction.
 2. `layout/list/list_marker.cc:147–215,267–335` describes text generation
-   and the single text child. DOM attaches the text returned by the
-   supplied service. An extra anonymous suffix box used to repeat the
+   and the single text child. DOM attaches an empty generated fragment.
+   The supplied service fills it during layout. An extra anonymous suffix box used to repeat the
    marker margins when the style correction was applied. With an injected
    13 px disc and a 16 px font the doubled margins gave 43 px. The single
    child produces the expected −1 + 13 + 16 = 28 px. Author content and
@@ -75,11 +84,79 @@ References below use `third_party/blink/renderer/core/` at
    including reversed lists. The next editing query reads the live item
    under a document lease. See `html/list_item_ordinal.cc:117–145,207–321,440–477`
    and `editing/commands/break_blockquote_command.cc:51–62`.
-5. During attachment later siblings can still lack layout objects.
-   `ValueDuringAttachment` preserves the direct HTML list-item scan for
-   generating numeric text. It does not write the lazy editing cache.
-   The two paths still need comparison for hidden siblings and changes
-   to `li[value]`, `ol[start]` and `reversed` on an existing document.
+5. `layout/list/layout_list_item.cc:40–62` and
+   `layout/list/layout_inline_list_item.cc:55–80` update marker content
+   after the respective base class handles a style change. For an inline
+   item, a change in list style also schedules inline collection.
+
+## Live marker text and display
+
+The desktop application at `e03be21de` exposed two paths that skipped
+part of the list service. First, the parser preserved a list of identifiers
+for `display: inline list-item` but the style builder only applied the
+single-identifier case. The [parser](../../../crates/style/style_parser/src/property_parser.rs)
+and [style builder](../../../crates/style/resolve/style_builder/src/style_builder.rs)
+now share the keyword validator from
+`css/properties/longhands/longhands_custom.cc:3663–3683,3745–3780,3910–3974`.
+The resulting display reaches the existing object factory. The two
+flow-root list displays select block flows, while an inline list item
+participates directly in its parent's inline context.
+
+Second, the old attachment helper counted direct HTML children before
+later items had layout objects. It counted hidden items and missed
+changes to preceding siblings when a retained marker kept its text.
+[DOM attachment](../../../crates/dom/dom/src/layout_mapping/persistent_tree_builder.rs)
+now gives a default marker one anonymous text child. Inside and outside
+markers both use the [inline object factory](../../../crates/layout/inline/inline_layout/src/objects.rs)
+to create a `LayoutTextFragment`. Images and author-supplied content
+retain their own attachment rules.
+
+The first request from Block or from inline collection resolves the
+marker through the item's installed `IListLayoutEngine::MarkerText`.
+Block and inline items both own a lazy `ListItemOrdinal`. The default
+marker and the editing query read the same resident ordinal for a block
+item. A retained attribute update reaches the selected list service
+from [UpdateFromElement](../../../crates/layout/layout_base/src/internal/layout_object_builder/layout_invalidation_node_input.rs).
+The element borrows the current document for the duration of that call.
+Changing an ordered list's start or direction invalidates its own items.
+Changes to an explicit value affect following items in DOM order.
+An item inserted with an explicit value also propagates that value
+in DOM order. Insertion and removal themselves follow ordinal order.
+In a reversed list the structural walk visits earlier items, even when
+the list has a start attribute. See `html/html_li_element.cc:118–148`
+and `html/list_item_ordinal.cc:281–357,440–477`. Updating the text
+fragment resets its source range as in
+`layout/layout_text_fragment.cc:99–118`. A clean query reuses the
+resolved marker. No new algorithm slot or crate is involved.
+
+### Dynamic list comparison
+
+Linux dev builds using the same toolchain and repository Roboto Regular
+compared three pages against Chromium 156 at device scale 1. Each
+mutation ran in the existing document. The reference geometry and RGB
+screenshots were identical between the two runs. A sample includes the
+child rectangle, or the computed display and child geometry on the
+display page. Each screenshot covers the whole viewport.
+
+| Page | Samples matching at `e03be21de` | Matching now | Matching frames before → after | Differing pixels before → after |
+|---|---:|---:|---:|---:|
+| Start, value, direction, marker style and visibility | 112/216 | 216/216 | 1 → 18 of 18 | 22,240 → 0 |
+| Compound and invalid displays, switching block and inline | 37/68 | 68/68 | 1 → 4 of 4 | 7,714 → 0 |
+| Nested lists, hidden items, reversed starts and author content | 118/144 | 144/144 | 1 → 12 of 12 | 5,753 → 0 |
+
+A separate 11-state page changed explicit values while items were hidden
+and then showed the items again. This isolated the direction of the
+invalidation walk. Invalidating both directions on a structural change
+matched 119 of 132 rectangles and six screenshots. Following ordinal
+order for structural changes and DOM order for explicit values matched
+all 132 rectangles and all eleven screenshots.
+
+The two Page tests for the supplied list service and four existing page
+quote tests passed. The list test changes a middle item to 8 on both
+block and inline lists and observes the selected service produce
+`8. ` and `9. `. These checks cover the Linux dev profile. The linked
+sizes below are historical. This change has no new Wasm or release
+measurements.
 
 ## Replacement through Page
 

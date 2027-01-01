@@ -6,6 +6,7 @@ use foundation::{
 };
 use layout_base::internal::layout_input::LiveNode;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectFromNode};
+use layout_base::layout_text_fragment::LayoutTextFragment;
 use layout_geometry::geometry::{
     logical_rect::LogicalRect, writing_mode_converter::WritingModeConverter,
 };
@@ -89,13 +90,39 @@ impl ListMarker {
             self.marker_text_type_ = MarkerTextType::kNotText;
             return;
         }
-        // Generated marker children are created by the document/layout-tree
-        // mapping boundary. Preserve an existing projected child and mark its
-        // text unresolved exactly when Chromium would create the text child.
-        if !self.GetContentChild(marker).is_null() {
+        // A subtree notification may refer to an existing text fragment.
+        // Keep its resolved type until the style or ordinal changes.
+        if self.marker_text_type_ == MarkerTextType::kNotText
+            && !self.GetContentChild(marker).is_null()
+        {
             self.marker_text_type_ = MarkerTextType::kUnresolved;
         }
     }
+
+    // core/layout/list/layout_list_item.cc:40-62 and
+    // layout_inline_list_item.cc:55-80. Inline items also recollect their run.
+    pub fn ItemStyleDidChange(
+        marker: *mut LayoutObject,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+    ) -> bool {
+        let Some(data) = (unsafe { Self::GetMut(marker).as_mut() }) else {
+            return false;
+        };
+        let marker = unsafe { &mut *marker };
+        data.UpdateMarkerContentIfNeeded(marker);
+        let Some(old_style) = (unsafe { old_style.as_ref() }) else {
+            return false;
+        };
+        let old = old_style.ListStyleType().Get();
+        let new = new_style.ListStyleType().Get();
+        if old == new || unsafe { old.as_ref() == new.as_ref() } {
+            return false;
+        }
+        data.ListStyleTypeChanged(marker);
+        true
+    }
+
     pub fn ListStyleTypeChanged(&mut self, marker: &mut LayoutObject) {
         debug_assert_eq!(Self::Get(marker), self as *const Self);
         if matches!(
@@ -174,7 +201,7 @@ impl ListMarker {
         self.GetContentChild(marker)
     }
 
-    // core/layout/list/list_marker.cc:159-215. The tree builder needs
+    // core/layout/list/list_marker.cc:159-215. The marker needs
     // the full marker including its suffix, unlike generated counter().
     pub fn MarkerText(node: LiveNode<'_>, style: &ComputedStyle) -> String {
         let Some(kind) = (unsafe { style.ListStyleType().Get().as_ref() }) else {
@@ -189,22 +216,24 @@ impl ListMarker {
         let value = if counter.IsCyclic() {
             0
         } else {
-            crate::ordinal::ValueDuringAttachment(node)
+            crate::ordinal::ValueForMarker(node)
         };
         counter.GenerateRepresentationWithPrefixAndSuffix(value)
     }
 
     // cpp: core/layout/list/list_marker.cc:147-157
-    // The marker's text child content is written by the DOM's
-    // LayoutTreeBuilder (MarkerText's string); this resolves the text type
-    // MarkerText returns for it.
     fn UpdateMarkerText(&mut self, marker: &mut LayoutObject) {
-        let list_item = self.ListItem(marker);
-        self.marker_text_type_ = if list_item.is_null() {
-            MarkerTextType::kNotText
-        } else {
-            Self::MarkerTextTypeFor(marker.StyleRef(), unsafe { &*list_item }.StyleRef())
+        let Some(item) = (unsafe { self.ListItem(marker).as_ref() }) else {
+            return;
         };
+        let Some(node) = item.GetNode() else { return };
+        let child = self.GetContentChild(marker);
+        let text = foundation::DynamicTo::<LayoutTextFragment>(child) as *mut LayoutTextFragment;
+        let Some(text) = (unsafe { text.as_mut() }) else { return };
+        let style = item.StyleRef();
+        let content = item.ListLayout().MarkerText(node, style);
+        self.marker_text_type_ = Self::MarkerTextTypeFor(marker.StyleRef(), style);
+        text.SetContentString(&foundation::String::from(content.as_str()));
     }
 
     /// The MarkerTextType ListMarker::MarkerText returns for these styles
@@ -224,15 +253,19 @@ impl ListMarker {
         }
     }
 
-    /// Classify the marker's text when its object is created over an
-    /// already-built text child (UpdateMarkerContentIfNeeded followed by
-    /// UpdateMarkerText, list_marker.cc:147-157,267-335).
-    pub fn ResolveMarkerTextType(
+    // core/layout/list/list_marker.cc:267-335. Images and author-supplied
+    // content are handled by the pseudo-element attachment path.
+    pub fn InitializeMarkerText(
         &mut self,
         marker_style: &ComputedStyle,
         list_item_style: &ComputedStyle,
     ) {
-        self.marker_text_type_ = Self::MarkerTextTypeFor(marker_style, list_item_style);
+        if marker_style.ContentBehavesAsNormal()
+            && !list_item_style.GeneratesMarkerImage()
+            && !list_item_style.ListStyleType().Get().is_null()
+        {
+            self.marker_text_type_ = MarkerTextType::kUnresolved;
+        }
     }
 
     // cpp: core/layout/list/list_marker.cc:469-483

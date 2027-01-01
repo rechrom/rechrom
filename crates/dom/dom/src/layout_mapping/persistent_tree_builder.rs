@@ -523,7 +523,6 @@ struct MarkerObjectBits {
 fn AppendListMarker(
     tree: &mut LayoutTreeBuilder<'_>,
     document: &Document,
-    originating_index: usize,
     id: u64,
     parent: *mut LayoutObject,
     item_style: &StyleComputedStyle,
@@ -551,18 +550,12 @@ fn AppendListMarker(
     let marker_image = (!marker_has_custom_content)
         .then(|| layout::values::ProjectListMarkerImage(marker_style))
         .flatten();
-    let marker_text = if marker_has_custom_content {
-        marker_pseudo.map_or_else(String::new, |pseudo| pseudo.text.clone())
-    } else {
-        // Use the installed list service before the generated text child
-        // exists. ListMarker::MarkerText reads the list item's style.
-        // The pseudo style still controls the generated box and text.
-        unsafe { &*parent }.ListLayout().MarkerText(
-            document.LiveNodeAt(originating_index),
-            item_style,
-        )
-    };
-    if !marker_has_custom_content && marker_image.is_none() && marker_text.is_empty() {
+    // core/layout/list/list_marker.cc:267-335. The default marker gets
+    // one anonymous text fragment. Resolve its text after sibling attachment.
+    if !marker_has_custom_content
+        && marker_image.is_none()
+        && item_style.ListStyleType().Get().is_null()
+    {
         return;
     }
     let replaced_image_shader = None;
@@ -595,11 +588,11 @@ fn AppendListMarker(
             );
             if marker_has_custom_content {
                 let pseudo = marker_pseudo.expect("custom marker content has resolved style");
-                if pseudo.content.is_empty() && !marker_text.is_empty() {
+                if pseudo.content.is_empty() && !pseudo.text.is_empty() {
                     tree.AddText(
                         unsafe { &mut *marker },
                         id | bits.text_bit,
-                        marker_text,
+                        pseudo.text.clone(),
                         format!("{name}-text"),
                         true,
                     );
@@ -663,7 +656,7 @@ fn AppendListMarker(
                 tree.AddText(
                     unsafe { &mut *marker },
                     id | bits.text_bit,
-                    marker_text,
+                    String::new(),
                     format!("{name}-text"),
                     true,
                 );
@@ -791,7 +784,6 @@ fn AppendPseudoElement(
         AppendListMarker(
             tree,
             document,
-            originating_index,
             id,
             object,
             source,
@@ -1676,7 +1668,6 @@ fn AppendSelectedChildren<'a>(
         AppendListMarker(
             tree,
             document,
-            child,
             node.Id(),
             object,
             source_style,

@@ -1740,7 +1740,14 @@ pub extern "Rust" fn DispatchLayoutObjectInsertedIntoTree(object: *mut LayoutObj
         // core/layout/list/layout_inline_list_item.cc:33-41.
         if matches!(class(object), LayoutObjectClass::ListItem | LayoutObjectClass::InlineListItem) {
             let item = unsafe { &*object };
-            item.ListLayout().ItemInsertedOrRemoved(item);
+            let list = item.ListLayout();
+            list.ItemInsertedOrRemoved(item);
+            // HTMLLIElement::AttachLayoutTree parses an explicit value on
+            // attachment, including when display:none becomes visible.
+            // core/html/html_li_element.cc:128-148.
+            if let Some(node) = item.GetNode().filter(|n| n.ExplicitListItemValue().is_some()) {
+                list.UpdateFromElement(node);
+            }
         }
     }
 }
@@ -1845,6 +1852,15 @@ pub extern "Rust" fn DispatchLayoutObjectStyleDidChange(
     context: &StyleChangeContext,
 ) {
     match class(object) {
+        LayoutObjectClass::ListItem | LayoutObjectClass::InlineListItem => {
+            unsafe { &*object }.ListLayout().StyleDidChange(
+                unsafe { &mut *object },
+                difference,
+                old_style,
+                new_style,
+                context,
+            )
+        }
         LayoutObjectClass::Grid => unsafe { &*object }
             .ObjectEngines()
             .Grid()
@@ -1886,7 +1902,6 @@ pub extern "Rust" fn DispatchLayoutObjectStyleDidChange(
         | LayoutObjectClass::SvgInline
         | LayoutObjectClass::SvgTSpan
         | LayoutObjectClass::SvgTextPath
-        | LayoutObjectClass::InlineListItem
         | LayoutObjectClass::InsideListMarker => {
             unsafe { &mut *object.cast::<LayoutInline>() }
                 .StyleDidChange(difference, old_style, new_style, context);
@@ -1903,7 +1918,6 @@ pub extern "Rust" fn DispatchLayoutObjectStyleDidChange(
         | LayoutObjectClass::SvgInline
         | LayoutObjectClass::SvgTSpan
         | LayoutObjectClass::SvgTextPath
-        | LayoutObjectClass::InlineListItem
         | LayoutObjectClass::InsideListMarker => {
             panic!("inline style dispatch requires the inline assembly")
         }
@@ -1914,7 +1928,6 @@ pub extern "Rust" fn DispatchLayoutObjectStyleDidChange(
             context,
         ),
         LayoutObjectClass::BlockFlow
-        | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
         | LayoutObjectClass::TextControlSingleLine

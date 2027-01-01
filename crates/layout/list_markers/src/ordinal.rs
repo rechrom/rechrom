@@ -51,14 +51,16 @@ impl ListItemOrdinal {
             return;
         };
         // Blink skips the scan while the list is being attached. Ordinals in
-        // this tree are resolved lazily by post-layout queries. A new owner
-        // cannot have any cached values to invalidate.
+        // this tree are first queried during layout. A new owner cannot
+        // have any cached values to invalidate.
         if !unsafe { LayoutObjectFromNode(list).as_ref() }
             .is_some_and(|owner| owner.EverHadLayout())
         {
             return;
         }
 
+        // Structural changes follow ordinal order even with an explicit
+        // start. A value attribute is handled separately in DOM order.
         let reversed = list.IsReversed();
         let mut current = node;
         loop {
@@ -71,23 +73,60 @@ impl ListItemOrdinal {
                 break;
             };
             // An already dirty ordinal marks the start of a dirty suffix.
-            if unsafe { &*ordinal }.needs_update.replace(true) {
+            if !Self::InvalidateSelf(sibling, ordinal) {
                 break;
-            }
-            let object = LayoutObjectFromNode(sibling);
-            // The ordinal was obtained from this live sibling. No callback
-            // can change its object between the lookup and this notification.
-            match unsafe { &*object }.RuntimeClass() {
-                LayoutObjectClass::ListItem => {
-                    unsafe { &mut *object.cast::<LayoutListItem>() }.OrdinalValueChanged();
-                }
-                LayoutObjectClass::InlineListItem => {
-                    unsafe { &mut *object.cast::<LayoutInlineListItem>() }.OrdinalValueChanged();
-                }
-                _ => unreachable!("ordinal without a list item"),
             }
             current = sibling;
         }
+    }
+
+    // core/html/html_li_element.cc:118-148, html_olist_element.cc:112-155,
+    // list_item_ordinal.cc:294-303,323-357,427-436. Unlike insertion order,
+    // explicit values always propagate in DOM order, even when reversed.
+    pub fn UpdateFromElement(node: LiveNode<'_>) {
+        let list = if node.IsHTMLElement("ol") {
+            node
+        } else {
+            let ordinal = Ordinal(node);
+            if ordinal.is_null() {
+                return;
+            }
+            Self::InvalidateSelf(node, ordinal);
+            let Some(list) = EnclosingList(node) else { return };
+            list
+        };
+        // Explicit values are also read on first attachment. Later siblings
+        // have no cached ordinals until the list has participated in layout.
+        if !unsafe { LayoutObjectFromNode(list).as_ref() }
+            .is_some_and(|owner| owner.EverHadLayout())
+        {
+            return;
+        }
+        let mut current = node;
+        while let Some((sibling, ordinal)) = NextListItem(list, current) {
+            Self::InvalidateSelf(sibling, ordinal);
+            current = sibling;
+        }
+    }
+
+    // core/html/list_item_ordinal.cc:281-292.
+    fn InvalidateSelf(node: LiveNode<'_>, ordinal: *const Self) -> bool {
+        if unsafe { &*ordinal }.needs_update.replace(true) {
+            return false;
+        }
+        let object = LayoutObjectFromNode(node);
+        // Ordinal was obtained from this attached item. No callback can
+        // change its layout object between the lookup and notification.
+        match unsafe { &*object }.RuntimeClass() {
+            LayoutObjectClass::ListItem => {
+                unsafe { &mut *object.cast::<LayoutListItem>() }.OrdinalValueChanged();
+            }
+            LayoutObjectClass::InlineListItem => {
+                unsafe { &mut *object.cast::<LayoutInlineListItem>() }.OrdinalValueChanged();
+            }
+            _ => unreachable!("ordinal without a list item"),
+        }
+        true
     }
 }
 
@@ -238,38 +277,11 @@ fn ListItemCount(list: LiveNode<'_>) -> i32 {
     count.min(i64::from(i32::MAX)) as i32
 }
 
-// dom_to_layout/layout_object_tree_builder.cc:806-851. The generated
-// text child is needed during attachment, before the list is complete.
-// Do not populate the resident ordinal cache from a partial sibling tree.
-pub(super) fn ValueDuringAttachment(item: LiveNode<'_>) -> i32 {
-    let Some(list) = item.parentNode().filter(|node| node.IsHTMLElement("ol")) else {
-        return 1;
-    };
-    let document = list.GetDocument();
-    let children = document.Node(list.Index()).Children();
-    let items = children
-        .iter()
-        .map(|&index| document.LiveNodeAt(index))
-        .filter(|node| node.IsHTMLElement("li"));
-    let reversed = list.IsReversed();
-    let mut value = list.OrderedListStart().unwrap_or_else(|| {
-        if reversed {
-            items.clone().count().min(i32::MAX as usize) as i32
-        } else {
-            1
-        }
-    });
-    let step = if reversed { -1 } else { 1 };
-    for node in items {
-        if let Some(explicit) = node.ExplicitListItemValue() {
-            value = explicit;
-        }
-        if node == item {
-            break;
-        }
-        value = value.saturating_add(step);
-    }
-    value
+// core/layout/list/list_marker.cc:179-195. Both block and inline list
+// items own their ordinal. A marker queries it only after attachment.
+pub(super) fn ValueForMarker(item: LiveNode<'_>) -> i32 {
+    let ordinal = unsafe { Ordinal(item).as_ref() }.expect("attached list item");
+    ordinal.Value(Some(item))
 }
 
 // list_item_ordinal.cc CalculateValue, reading HTMLLIElement's explicit

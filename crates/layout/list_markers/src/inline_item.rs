@@ -86,23 +86,8 @@ impl LayoutInlineListItem {
     ) {
         self.inline_
             .StyleDidChange(diff, old_style, new_style, style_change_context);
-        let marker = self.Marker();
-        let list_marker = ListMarker::GetMut(marker);
-        if list_marker.is_null() {
-            return;
-        }
-        unsafe { &mut *list_marker }.UpdateMarkerContentIfNeeded(unsafe { &mut *marker });
-        if !old_style.is_null() {
-            let old_list_style_type = unsafe { &*old_style }.ListStyleType().Get();
-            let new_list_style_type = new_style.ListStyleType().Get();
-            if old_list_style_type != new_list_style_type
-                && (old_list_style_type.is_null()
-                    || new_list_style_type.is_null()
-                    || unsafe { &*old_list_style_type } != unsafe { &*new_list_style_type })
-            {
-                unsafe { &mut *list_marker }.ListStyleTypeChanged(unsafe { &mut *marker });
-                self.SetNeedsCollectInlines();
-            }
+        if ListMarker::ItemStyleDidChange(self.Marker(), old_style, new_style) {
+            self.SetNeedsCollectInlines();
         }
     }
 

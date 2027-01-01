@@ -3513,20 +3513,17 @@ fn ConsumeGridLine<T: TokenStreamTokenizer>(
     }
     Ok(values::list_in(items, values::ListSeparator::Space, stream.ValueAllocator()))
 }
-// cpp: longhands_custom.cc ValidateDisplayKeywords:3663-3683 / AdjustDisplayKeywords:3689-3743 /
-// ParseDisplayMultipleKeywords:3745-3780. Source adjusts compatible pairs to
-// legacy identifiers; only residual compound values require CSSValueList.
-fn ConsumeDisplayMultiple<T: TokenStreamTokenizer>(
-    id: CSSPropertyID,
-    first: CSSValueID,
-    stream: &mut Stream<T>,
-) -> Result<ValueRef, PropertyParseError> {
-    let mut keywords = vec![first];
-    for _ in 0..2 {
-        if stream.Peek().GetType() == kIdentToken {
-            keywords.push(stream.ConsumeIncludingWhitespace().Id());
-        }
-    }
+// core/css/properties/longhands/longhands_custom.cc:3663-3683.
+// Both parsing and Display::ApplyValue inspect the same typed keywords.
+pub struct DisplayValidationResult {
+    pub outside: Option<CSSValueID>,
+    pub inside: Option<CSSValueID>,
+    pub list_item: bool,
+}
+
+pub fn ValidateDisplayKeywords(
+    keywords: impl IntoIterator<Item = CSSValueID>,
+) -> Option<DisplayValidationResult> {
     let mut outside = None;
     let mut inside = None;
     let mut list_item = false;
@@ -3542,9 +3539,28 @@ fn ConsumeDisplayMultiple<T: TokenStreamTokenizer>(
         } else if !list_item && keyword == CSSValueID::kListItem {
             list_item = true;
         } else {
-            return Err(invalid(id));
+            return None;
         }
     }
+    Some(DisplayValidationResult { outside, inside, list_item })
+}
+
+// cpp: longhands_custom.cc AdjustDisplayKeywords:3689-3743 /
+// ParseDisplayMultipleKeywords:3745-3780. Source adjusts compatible pairs to
+// legacy identifiers; only residual compound values require CSSValueList.
+fn ConsumeDisplayMultiple<T: TokenStreamTokenizer>(
+    id: CSSPropertyID,
+    first: CSSValueID,
+    stream: &mut Stream<T>,
+) -> Result<ValueRef, PropertyParseError> {
+    let mut keywords = vec![first];
+    for _ in 0..2 {
+        if stream.Peek().GetType() == kIdentToken {
+            keywords.push(stream.ConsumeIncludingWhitespace().Id());
+        }
+    }
+    let DisplayValidationResult { mut outside, mut inside, list_item } =
+        ValidateDisplayKeywords(keywords).ok_or_else(|| invalid(id))?;
     if list_item
         && inside
             .is_some_and(|keyword| !matches!(keyword, CSSValueID::kFlow | CSSValueID::kFlowRoot))

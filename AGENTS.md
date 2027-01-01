@@ -986,7 +986,11 @@ internal.
   the text control service.
   `list_markers` supplies the optional `LayoutOptions.list` object service
   for block and inline list items, marker text and geometry, and the
-  ordinals read by editing. Block and Inline own Measure and Layout.
+  ordinals read by editing. Both item classes dispatch style changes to
+  that service. Retained items and ordered lists use `UpdateFromElement`
+  for ordinal inputs. Resolve default marker text from the attached item's
+  ordinal during measurement or inline collection. Block and Inline own
+  Measure and Layout.
   Under `crates/layout/table/`,
   `table_layout` supplies `TableLayoutEngine::new(row, section)`. The host
   passes this engine in `LayoutOptions.table`. Its object and algorithm slots

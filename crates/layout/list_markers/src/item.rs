@@ -59,6 +59,7 @@ impl LayoutListItem {
     ) {
         self.flow
             .StyleDidChange(diff, old_style, new_style, style_change_context);
+        ListMarker::ItemStyleDidChange(self.Marker(), old_style, new_style);
     }
 
     // cpp: layoutng_list/layout_list_item.cc:42-46

@@ -123,9 +123,21 @@ pub trait IListLayoutEngine: ILayoutObjectFactory {
     /// Called after the base insertion or removal notification, while the
     /// item still belongs to the tree that supplied its factory.
     fn ItemInsertedOrRemoved(&self, item: &LayoutObject);
+    /// Read numeric attributes on a retained item or ordered list, and
+    /// an explicit value when an item is first attached.
+    fn UpdateFromElement(&self, node: LiveNode<'_>);
+    /// Dispatch the list item's base style change and refresh its marker.
+    fn StyleDidChange(
+        &self,
+        item: &mut LayoutObject,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &super::layout_object::StyleChangeContext,
+    );
     fn SubtreeDidChange(&self, object: &mut LayoutObject);
-    /// Generate default marker text during attachment, before the marker
-    /// or later siblings necessarily have layout objects.
+    /// Generate default marker text for an attached list item. Ordinals
+    /// and editing queries see the same live siblings, including in reversed lists.
     fn MarkerText(&self, node: LiveNode<'_>, style: &ComputedStyle) -> String;
     fn UpdateMarkerText(&self, object: &mut LayoutObject);
     fn MarkerOccupiesWholeLine(&self, marker: &LayoutObject) -> bool;

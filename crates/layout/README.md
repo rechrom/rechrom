@@ -1556,8 +1556,13 @@ let engine = LayoutEngine::new(&registry);
 `RegisterList` installs one `IListLayoutEngine` in `registry.objects.list`.
 It creates both kinds of list item and marker, formats default marker text
 and computes symbol width, outside offset and the painted symbol rectangle.
-Each item owns its ordinal. Insertion and removal invalidate dependent
-values before the next editing query. Default and cascaded marker styles
+Implementations handle both item classes through `StyleDidChange`, including
+their base style update. A retained list or item receives attribute changes
+through `UpdateFromElement`. Each item owns its ordinal. The default marker
+starts with an empty text fragment. Block measurement or inline collection
+requests `MarkerText` on the attached item after its siblings are available.
+Insertion and removal invalidate dependent values for layout and editing.
+Default and cascaded marker styles
 use the same logical margins. See the [assembly and rendering checks](../../docs/logs/architecture/layout-lists.md).
 
 ### Replaced elements

@@ -2351,6 +2351,32 @@ fn ApplyResolved(
         _ => {}
     }
     match v.Payload() {
+        // core/css/properties/longhands/longhands_custom.cc:3910-3974.
+        // AdjustDisplayKeywords collapses legacy pairs into identifiers.
+        // The remaining lists retain the outside, inside and list-item roles.
+        CSSValuePayload::kValueListClass(list) if id == CSSPropertyID::kDisplay => {
+            use style_parser::property_parser::ValidateDisplayKeywords;
+            use style_values::{CSSValueID as V, EDisplay as D};
+            let invalid = || LonghandApplicationError::InvalidValue(id);
+            let keywords = list.values.iter().map(|v| Identifier(id, v).unwrap_or(V::kInvalid));
+            let display = ValidateDisplayKeywords(keywords).ok_or_else(invalid)?;
+            let inline = display.outside == Some(V::kInline);
+            let (block, inline_type) = match (display.list_item, display.inside) {
+                (true, None | Some(V::kFlow)) => (D::kListItem, D::kInlineListItem),
+                (true, Some(V::kFlowRoot)) => (D::kFlowRootListItem, D::kInlineFlowRootListItem),
+                (false, Some(V::kFlow)) => (D::kBlock, D::kInline),
+                (false, Some(V::kFlowRoot)) => (D::kFlowRoot, D::kInlineBlock),
+                (false, Some(V::kTable)) => (D::kTable, D::kInlineTable),
+                (false, Some(V::kFlex)) => (D::kFlex, D::kInlineFlex),
+                (false, Some(V::kGrid)) => (D::kGrid, D::kInlineGrid),
+                (false, Some(V::kMath)) => (D::kBlockMath, D::kMath),
+                (false, Some(V::kRuby)) => (D::kBlockRuby, D::kRuby),
+                _ => return Err(invalid()),
+            };
+            b.SetDisplay(if inline { inline_type } else { block });
+            b.SetDisplayLayoutCustomName(&ComputedStyleInitialValues::InitialDisplayLayoutCustomName());
+            Ok(())
+        }
         CSSValuePayload::kIdentifierClass(value) => {
             use CSSValueID::*;
             if let Some(width) = match value.0 {

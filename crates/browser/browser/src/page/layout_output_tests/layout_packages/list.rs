@@ -2,12 +2,14 @@
 //! symbol width, the real ::marker box and the post-layout editing query.
 use super::*;
 use foundation::AtomicString;
-use layout::registry::{IListLayoutEngine, ListLayoutEngine};
+use layout::registry::{IListLayoutEngine, ListLayoutEngine, StyleChangeContext, StyleDifference};
 use std::sync::atomic::Ordering::Relaxed;
 
 #[derive(Default)]
 struct Markers {
     created: AtomicUsize,
+    styles: AtomicUsize,
+    inputs: AtomicUsize,
     attached_or_removed: AtomicUsize,
     texts: AtomicUsize,
     generated: std::sync::Mutex<Vec<String>>,
@@ -35,6 +37,21 @@ impl IListLayoutEngine for Markers {
     fn ItemInsertedOrRemoved(&self, item: &LayoutObject) {
         self.attached_or_removed.fetch_add(1, Relaxed);
         ListLayoutEngine.ItemInsertedOrRemoved(item);
+    }
+    fn UpdateFromElement(&self, node: layout::registry::LiveNode<'_>) {
+        self.inputs.fetch_add(1, Relaxed);
+        ListLayoutEngine.UpdateFromElement(node);
+    }
+    fn StyleDidChange(
+        &self,
+        item: &mut LayoutObject,
+        difference: StyleDifference,
+        old_style: *const ComputedStyle,
+        new_style: &ComputedStyle,
+        context: &StyleChangeContext,
+    ) {
+        self.styles.fetch_add(1, Relaxed);
+        ListLayoutEngine.StyleDidChange(item, difference, old_style, new_style, context);
     }
     fn SubtreeDidChange(&self, object: &mut LayoutObject) {
         ListLayoutEngine.SubtreeDidChange(object);
@@ -209,5 +226,30 @@ fn list_markers_use_predefined_counter_representations_with_suffixes() {
                 "{style} {texts:?}"
             );
         }
+        // A value change can retain the middle item. The last marker
+        // still has to see the new ordinal through the selected service.
+        for display in ["list-item", "inline list-item"] {
+            page.ParseDocumentSource(&format!(
+                r#"<!doctype html><style>li{{display:{display};list-style-position:inside}}</style>
+                <ol start="99"><li>a</li><li id="middle">b</li><li>c</li></ol>"#
+            )).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            list.generated.lock().unwrap().clear();
+            let inputs = list.inputs.load(Relaxed);
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "middle"),
+                name: "value".into(),
+                value: "8".into(),
+                ..Default::default()
+            }).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert!(list.inputs.load(Relaxed) > inputs);
+            let texts = list.generated.lock().unwrap();
+            for expected in ["8. ", "9. "] {
+                assert!(texts.iter().any(|text| text == expected), "{display} {texts:?}");
+            }
+        }
+        assert!(list.styles.load(Relaxed) > 0);
     });
 }
