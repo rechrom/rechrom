@@ -18,18 +18,23 @@ pub use interaction_input::platform::widget::input::gesture_detection::{
     GestureTouchInput, IGestureDetectionEngine,
 };
 pub use interaction_event_handling::{
-    EventHandlingEngine, GestureInputEngine, IGestureInputEngine, IGestureInputTarget,
+    EventHandlingEngine, GestureInputEngine, IGestureInputEngine, GestureInput,
     autoscroll, AutoscrollEngine, IAutoscrollEngine,
-    DragAndDropToolType, DragHandlingResult, DragSourceEngine, DragSourceInput,
-    IDragSourceEngine, IDragSourceFrame,
-    DragTargetEngine, DragTargetInput, DragTargetPhase, IDragTargetEngine, IDragTargetFrame,
-    HoverEngine, HoverInput, IHoverEngine, IHoverTimerFrame, IHoverView,
-    FocusedPluginKeyboardState, IKeyboardInputClient, IKeyboardInputEngine, IKeyboardInputFrame,
+    DragAndDropToolType, DragHandlingResult, DragSourceEngine, DragSourceEnd, DragSourceFrame,
+    DragSourceInput, IDragSourceEngine,
+    DragTargetEngine, DragTargetTurn, DragTargetInput, DragTargetPhase, IDragTargetEngine, IDragTargetFrame,
+    HoverEngine, HoverInput, HoverRegistration, HoverRegistry, IHoverEngine, IHoverTimerFrame,
+    IHoverView,
+    FocusedPluginKeyboardState, IKeyboardInputClient, IKeyboardInputEngine, InputFrame,
     KeyboardInputEngine, WidgetKeyboardState,
-    IMouseInputClient, IMouseInputEngine, MouseContextMenuSettings, MouseInputEngine, MousePacket,
-    IPointerInputClient, IPointerInputEngine, PointerInputEngine, PointerPacket,
+    ElementRemoval, INodeRemovalListener, NodeRemoval, NodeRemovalRegistration, NodeRemovalRegistry,
+    IMouseInputEngine, MouseInput, MouseInputEngine,
+    PointerInput, IPointerInputEngine, PointerInputEngine, PointerPacket,
     IWheelInputEngine, WheelInput, WheelInputEngine,
-    Cursor, CursorEngine, CursorInput, CursorSelection, CursorType, ICursorEngine,
+    FrameScrollControls, IFrameScrollbars, IScrollControlsClient, IScrollControlsEngine,
+    ScrollControlsEngine,
+    Cursor, CursorEngine, CursorInput, CursorRefresh, CursorSelection, CursorType,
+    CursorUpdateRegistration, CursorUpdateRegistry, ICursorEngine,
 };
 pub use interaction_editing::{
     CharacterInputContext, CharacterInputEngine, ICharacterInputEngine,
@@ -106,6 +111,9 @@ pub use interaction_default::{
     AnchorEngine, AnchorInput, IAnchorActions, IAnchorEngine,
     picker, ColorPickerEngine, FilePickerEngine, IColorPickerEngine, IColorPickerInput, IFilePickerEngine,
     IFilePickerInput, IFileSelection, IPickerActivation, IPickerEngine, PickerEngine, PickerReply, PickerTarget,
+    IRangeInputEngine, RangeInput, RangeInputEngine, RangeKeyResult,
+    IKeyboardDefaultEngine, IKeyboardDefaultFrame, KeyboardDefaultEngine, KeyboardDefaultInput,
+    KeyboardScroll,
     ISpinButtonEngine, ISpinButtonFrame, ISpinButtonOwner, SpinButtonEngine, SpinButtonEvent,
     SpinButtonInput, SpinButtonMouse, SpinButtonState, SpinButtonTimer,
     ITemporalInputEngine, ITemporalInputFrame, ITemporalInputSession, TemporalFocus, TemporalInput,
@@ -114,10 +122,10 @@ pub use interaction_default::{
     DefaultActionEngine, FormSubmissionEngine, FormValidationEngine,
     IFormSubmissionEngine, IFormValidationEngine, IValidationMessageEngine, ValidationMessageEngine,
     form_submission::{
-        FormSubmissionInput, FormSubmissionState, FormSubmissionTrigger,
-        IFormSubmissionFrame, ImplicitControl, RequestSubmitError,
+        FormSubmissionInput, FormSubmissionParameters, FormSubmissionState, FormSubmissionTrigger,
+        IFormSubmissionFrame, ImplicitControl, RequestSubmitError, ScheduledSubmission,
     },
-    form_validation::{FormValidationInput, IFormValidationFrame, ValidationRequired, ValidationTarget},
+    form_validation::{ControlValidation, ControlValidationInput, FormValidationInput, IFormValidationFrame, ValidationRequired, ValidationTarget},
 };
 pub use interaction_default::default_actions_unit::FrameDefaultActions;
 pub use actions::{

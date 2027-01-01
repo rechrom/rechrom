@@ -5,7 +5,7 @@ use std::io::{self, Cursor};
 
 use image::{AnimationDecoder as _, ImageDecoder as _};
 
-use image_codec::{DecodedImage, DecodedImageFrame, ImageDecodeInput, ImageDecoder};
+use image_codec::{DecodedImage, DecodedImageFrame, ImageDecodeInput, ImageDecoder, ImageFrameMetadata};
 
 // cpp: image_decoder/skia_image_decoder.h:9-13
 #[derive(Default)]
@@ -185,14 +185,7 @@ fn DecodeImage(
     let format = reader.format();
     let (mut decoder, animation): (Box<dyn image::ImageDecoder + '_>, _) = match format {
         Some(image::ImageFormat::Png) => {
-            let mut decoder = image::codecs::png::PngDecoder::with_limits(
-                Cursor::new(input.bytes),
-                image::Limits::default(),
-            )
-            .map_err(io::Error::other)?;
-            decoder
-                .set_limits(image::Limits::default())
-                .map_err(io::Error::other)?;
+            let decoder = crate::png::Reader(input.bytes).map_err(io::Error::other)?;
             let animation = if decoder.is_apng().map_err(io::Error::other)? {
                 image_resource::PaintImageAnimationMetadata::Unavailable(
                     image_resource::PaintImageMetadataUnavailable::EncodedAnimationTimeline {
@@ -255,8 +248,19 @@ fn DecodeImage(
     let orientation = decoder
         .orientation()
         .unwrap_or(image::metadata::Orientation::NoTransforms);
-    let decoded = image::DynamicImage::from_decoder(decoder)
-        .map_err(|error| io::Error::other(format!("image pixels could not be decoded: {error}")))?;
+    let decoded = image::DynamicImage::from_decoder(decoder).map_err(|error| {
+        // A valid header may precede damaged pixels. cc skips the image for
+        // invalid data while preserving allocation and other raster failures
+        // (software_image_decode_cache.cc:363-366,474-479).
+        let kind = match &error {
+            image::ImageError::Decoding(_) => io::ErrorKind::InvalidData,
+            image::ImageError::IoError(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
+                io::ErrorKind::InvalidData
+            }
+            _ => io::ErrorKind::Other,
+        };
+        io::Error::new(kind, format!("image pixels could not be decoded: {error}"))
+    })?;
     let alpha_type = if format == Some(image::ImageFormat::WebP) {
         image_resource::PaintImageAlphaType::Premultiplied
     } else {
@@ -329,6 +333,27 @@ fn IntoDecodedImageWithAlphaType(
     })
 }
 
+// DeferredImageDecoder::ActivateLazyDecoding (deferred_image_decoder.cc:333-355).
+// The built-in codecs produce original-size RGBA only. JPEG reduced sizes
+// belong to providers that implement DecodeToSize.
+fn StaticHeader(bytes: &[u8]) -> Option<ImageFrameMetadata> {
+    use crate::admission::{ImageCodec, SniffImageCodec};
+    let metadata = match SniffImageCodec(bytes, true)? {
+        ImageCodec::Png => crate::png::DecodeSize(bytes)?,
+        ImageCodec::Jpeg => crate::jpeg::ReadHeader(bytes)?.0,
+        _ => return None,
+    };
+    let (width, height) = (metadata.size.width, metadata.size.height);
+    if width == 0 || height == 0 {
+        return None;
+    }
+    // Leave out-of-policy input with the frame decoder for validation.
+    image::Limits::default()
+        .reserve_buffer(width, height, image::ColorType::Rgba8)
+        .ok()?;
+    Some(metadata)
+}
+
 // cpp: image_decoder/skia_image_decoder.cc:180-229
 impl ImageDecoder for SkiaImageDecoder {
     fn SupportedTypes(&self) -> &'static [&'static str] {
@@ -337,6 +362,10 @@ impl ImageDecoder for SkiaImageDecoder {
 
     fn CanDecode(&self, bytes: &[u8]) -> bool {
         crate::admission::SniffImageCodec(bytes, true).is_some()
+    }
+
+    fn DecodeSize(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<Option<ImageFrameMetadata>> {
+        Ok(StaticHeader(input.bytes))
     }
 
     fn BackgroundFactory(
@@ -369,6 +398,10 @@ impl ImageDecoder for BitmapDecoder {
             Some(crate::admission::ImageCodec::Avif) => self.avif.is_some(),
             codec => codec.is_some(),
         }
+    }
+
+    fn DecodeSize(&mut self, input: &ImageDecodeInput<'_>) -> io::Result<Option<ImageFrameMetadata>> {
+        Ok(StaticHeader(input.bytes))
     }
 
     fn BackgroundFactory(
@@ -444,12 +477,27 @@ mod tests {
                 mime_type: "image/png",
             })
             .expect("decode PNG");
+        let bytes = encoded.get_ref();
+        let input = ImageDecodeInput { bytes, mime_type: "image/png" };
+        let header = SkiaImageDecoder.DecodeSize(&input).unwrap().expect("static PNG header");
+        assert!(!header.opaque);
+        header.ValidateFrame(&result, header.size, result.rgba8.len()).unwrap();
+        assert!(crate::png::DecodeSize(&bytes[..bytes.len() - 1]).is_none());
         assert_eq!((result.width, result.height), (2, 1));
         assert_eq!(
             result.alpha_type,
             image_resource::PaintImageAlphaType::Unpremultiplied
         );
         assert_eq!(result.rgba8, [20, 40, 60, 128, 1, 2, 3, 255]);
+
+        // Header inspection stops before IDAT. A later decode failure must
+        // skip only this image in the software image cache.
+        let mut damaged = bytes.clone();
+        let idat = damaged.windows(4).position(|s| s == b"IDAT").unwrap();
+        damaged[idat + 4] ^= 0xff;
+        let bad = ImageDecodeInput { bytes: &damaged, ..input };
+        assert!(SkiaImageDecoder.DecodeSize(&bad).unwrap().is_some());
+        assert_eq!(SkiaImageDecoder.Decode(&bad).unwrap_err().kind(), io::ErrorKind::InvalidData);
     }
 
     #[test]
@@ -572,6 +620,11 @@ mod tests {
                     mime_type: "image/jpeg",
                 })
                 .unwrap();
+            let input = ImageDecodeInput { bytes: encoded, mime_type: "image/jpeg" };
+            let mut decoder = SkiaImageDecoder;
+            let header = decoder.DecodeSize(&input).unwrap().expect("complete JPEG");
+            header.ValidateFrame(&decoded, header.size, decoded.rgba8.len()).unwrap();
+            assert!(decoder.GetSupportedDecodeSizes().is_empty());
             assert_eq!((decoded.width, decoded.height), (35, 19), "{name}");
             let differences = decoded
                 .rgba8

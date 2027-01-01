@@ -57,9 +57,10 @@ impl DocumentImage for AnimatedDocumentImage {
     }
 }
 
-struct DocumentDecoder;
+struct DocumentDecoder(std::cell::Cell<usize>);
 impl DocumentImageDecoder for DocumentDecoder {
     fn can_decode(&self, _: &[u8], _: &str) -> bool {
+        self.0.set(self.0.get() + 1);
         true
     }
 
@@ -130,16 +131,50 @@ fn font_jobs_and_binary_faces_share_the_injected_decoder_and_validation() {
 
 #[test]
 fn routes_separate_decoders_and_retains_document_timeline() {
-    let engine = Rc::new(DecodeEngine::new(DecodeServices {
+    let selected = Rc::new(RefCell::new(DocumentDecoder(Default::default())));
+    let mut engine = DecodeEngine::new(DecodeParts {
+        documents: Box::new(DocumentImageEngine::new(Some(selected.clone()))),
+        ..DecodeParts::from(DecodeServices::default())
+    });
+    engine.BindServices(DecodeServices {
         bitmap_decoder: Some(Rc::new(RefCell::new(Bitmap))),
-        document_image_decoder: Some(Rc::new(RefCell::new(DocumentDecoder))),
+        document_image_decoder: Some(Rc::new(RefCell::new(DocumentDecoder(Default::default())))),
         ..Default::default()
-    }));
+    });
+    let engine = Rc::new(engine);
     let context = context(engine.clone());
     let sibling = context.ForDocument("https://example.test/child".into());
     assert!(context.DecodeFont(b"not a font".to_vec()).is_err());
     context.ObserveImageId(6);
-    let image = context
+    let mut job = context
+        .BeginImageDecode(
+            b"<svg/>".to_vec().into(),
+            "image/svg+xml",
+            &ContainerKey::new(10, 20, 1.0, 1.0),
+        )
+        .unwrap();
+    assert_eq!(selected.borrow().0.get(), 1);
+    assert!(context.HasDocumentImage(7));
+    assert!(matches!(
+        job.poll(),
+        Some(Ok(DecodedImageResource::Document { resource_id: 7, .. }))
+    ));
+    assert!(context.HasAnimatedImages());
+    assert!(!sibling.HasAnimatedImages());
+    assert!(sibling
+        .MutateDocumentImage(DecodeMutation::SetPreferredColorScheme {
+            resource_id: 7,
+            scheme: 1,
+        })
+        .is_err());
+    sibling.ReleaseDocumentImage(7);
+    assert!(sibling
+        .AdvanceDocumentImages(Instant::now(), 41)
+        .unwrap()
+        .is_empty());
+    // Both contexts now have a pending image. The empty-context fast path
+    // cannot mask an unscoped Update on the shared decoder.
+    let child = sibling
         .DecodeImage(
             b"<svg/>".to_vec().into(),
             "image/svg+xml",
@@ -147,31 +182,31 @@ fn routes_separate_decoders_and_retains_document_timeline() {
         )
         .unwrap();
     assert!(matches!(
-        image,
-        DecodedImageResource::Document { resource_id: 7, .. }
+        child,
+        DecodedImageResource::Document { resource_id: 8, .. }
+    ));
+    assert!(sibling.HasAnimatedImages());
+    let effects = context.AdvanceDocumentImages(Instant::now(), 42).unwrap();
+    assert!(matches!(
+        effects.as_slice(),
+        [
+            DecodeEffect::DocumentImageFrameChanged { frame },
+            DecodeEffect::RequestBeginFrame { resource_id: 7 },
+        ] if frame.resource_id == 7 && frame.revision == 2
     ));
     assert!(context.HasAnimatedImages());
-    assert!(!sibling.HasAnimatedImages());
-    assert!(sibling
-        .MutateDocumentImage(
-            7,
-            DocumentImageMutation::SetPreferredColorScheme { scheme: 1 },
-        )
-        .is_err());
-    sibling.ReleaseDocumentImage(7);
-    assert!(sibling
-        .AdvanceDocumentImages(Instant::now(), 41)
-        .unwrap()
-        .is_empty());
-    drop(sibling);
-    let effects = context.AdvanceDocumentImages(Instant::now(), 42).unwrap();
-    assert!(effects.iter().any(|effect| matches!(
-        effect,
-        DecodeEffect::DocumentImageFrameChanged { frame }
-            if frame.resource_id == 7 && frame.revision == 2
-    )));
-    assert!(context.HasAnimatedImages());
+    // This fixture stops requesting frames on a container change.
+    let effects = context
+        .MutateDocumentImage(DecodeMutation::SetContainer {
+            resource_id: 7,
+            container: ContainerKey::new(20, 40, 1.0, 1.0),
+        })
+        .unwrap();
+    assert!(effects.is_empty());
+    assert!(!context.HasAnimatedImages());
+    assert!(sibling.HasAnimatedImages());
     drop(context);
-    assert!(!engine.HasDocumentImage(7));
-    assert!(!engine.HasPendingBeginFrame());
+    assert!(sibling.HasDocumentImage(8));
+    assert!(!engine.Query().HasDocumentImage(7));
+    assert!(!engine.Query().HasPendingBeginFrameFor(&|id| id == 7));
 }

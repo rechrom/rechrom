@@ -30,7 +30,7 @@ impl InputTypeContext<'_> {
             document: &self.document,
             state: &self.default_action_state.select_controls,
             frame: self,
-            autoscroll: self.host.as_ref(),
+            autoscroll: self.host,
             open_select_with_arrows: preferences.open_select_with_arrows,
             meta_accelerator: preferences.keyboard.meta_accelerator,
             use_touch_select_menu: preferences.use_touch_select_menu,

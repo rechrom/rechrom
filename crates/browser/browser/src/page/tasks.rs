@@ -23,7 +23,7 @@ impl Page {
             .ok_or_else(|| io::Error::other("detached frame"))?;
         let interaction = main.EventFrame()
             .ok_or_else(|| io::Error::other("detached Document"))?;
-        let scripts = webapi::native::Scripts::new(&document, bindings.as_ref(), registry, &interaction);
+        let scripts = webapi::native::Scripts::new(&document, bindings.as_ref(), registry, interaction);
         main.native_scripts.replace(Some(scripts.clone()));
         Ok(scripts)
     }
@@ -247,6 +247,16 @@ impl Page {
             self.Lifecycle().UpdateCursor();
         }
         result
+    }
+
+    pub fn LayoutGarbageCollectionRequested(&self) -> bool {
+        foundation::IsLayoutHeapCollectionRequested()
+    }
+
+    /// cppgc::Sweeper::IncrementalSweepTask uses a 5 ms foreground
+    /// budget. Native pointers and finalizers stay on the heap's owner.
+    pub fn CollectLayoutGarbage(&mut self) {
+        foundation::CollectLayoutHeapIncrementally(std::time::Duration::from_millis(5));
     }
 
     /// Earliest ordinary Window task deadline. Document/resource, XMLHttpRequest

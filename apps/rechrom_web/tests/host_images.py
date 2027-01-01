@@ -17,6 +17,11 @@ BLUE = base64.b64decode(
 ANIMATED = base64.b64decode(
     "R0lGODlhAgACAPAAAP8AAAAAACH/C05FVFNDQVBFMi4wAwEAAAAh+QQAFAAAACwAAAAAAgACAAACAoRRACH5BAAUAAAALAAAAAACAAIAgAD/AAAAAAIChFEAOw=="
 )
+# Keep the same two 2x2 patches, with 66 frames on a 1024x1024 canvas.
+# Materializing all composited frames together exceeds the 256 MiB limit.
+FRAME_START = ANIMATED.index(b"\x21\xf9\x04")
+LARGE_ANIMATION = (ANIMATED[:6] + struct.pack("<HH", 1024, 1024) + ANIMATED[10:FRAME_START]
+                   + ANIMATED[FRAME_START:-1] * 33 + b";")
 # A 2x2 blue BGRA bitmap with a separate padded AND mask and a (1, 1) hotspot.
 DIB = struct.pack("<IiiHH6I", 40, 2, 4, 1, 32, 0, 16, 0, 0, 0, 0) + bytes([200, 90, 10, 255]) * 4 + bytes(8)
 CURSOR = struct.pack("<HHHBBBBHHII", 0, 2, 1, 2, 2, 0, 0, 1, 1, len(DIB), 22) + DIB
@@ -33,7 +38,15 @@ def check(browser, url, *, canvas=False, avif=True):
     page = browser.new_page(viewport={"width": 800, "height": 480})
     requests = []
     page.on("request", lambda req: requests.append(req.url))
-    page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=GUEST))
+    guest = GUEST
+    if not canvas:
+        guest += """<img id=large src="large.gif"
+            style="position:absolute;left:510px;top:0;width:1024px;height:1024px;display:none">
+            <script>document.addEventListener('click', () => {
+                document.getElementById('large').style.display = 'block';
+            });</script>"""
+        page.route("**/large.gif", lambda r: r.fulfill(content_type="image/gif", body=LARGE_ANIMATION))
+    page.route("**/welcome.html", lambda r: r.fulfill(content_type="text/html", body=guest))
     page.route("**/blue.png", lambda r: r.fulfill(content_type="image/png", body=BLUE))
     page.route("**/blue.ico", lambda r: r.fulfill(content_type="image/x-icon", body=ICON))
     page.route("**/blue.cur", lambda r: r.fulfill(content_type="image/x-icon", body=CURSOR))
@@ -66,7 +79,14 @@ def check(browser, url, *, canvas=False, avif=True):
         if not canvas:
             page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
                 .getImageData(450,130,1,1).data[1] === 255""")
+            page.mouse.click(180, 130)
+            for color in ("255,0,0", "0,255,0"):
+                page.wait_for_function("""color => document.querySelector('canvas').getContext('2d')
+                    .getImageData(510, 86, 1, 1).data.slice(0, 3).join() === color""", arg=color)
         assert any(path.endswith("/white.avif") for path in requests) == avif
+        # When AVIF is unavailable the picture and the adjacent img select
+        # the same resource. Both draw the blue pixels from one request.
+        assert sum(path.endswith("/blue.png") for path in requests) == 1, requests
     finally:
         page.close()
 

@@ -4,8 +4,8 @@
 // Chromium: 6c1d401fcca5e1b0030563a90c2f2bba168e0c15
 // Source: third_party/blink/renderer/platform/widget/input/widget_base_input_handler.cc:48-88,199-233
 use super::{
-    BorrowedInputPacket, IPointerInputClient, IPointerInputEngine, PointerPacket,
-    WebInputEventResult, WebPointerEvent,
+    BorrowedInputPacket, IPointerInputEngine, PointerInput, PointerPacket, WebInputEventResult,
+    WebPointerEvent,
 };
 use interaction_input::public::common::input::{
     web_input_event::{Type, WebInputEventPayload},
@@ -59,13 +59,13 @@ impl IPointerInputEngine for PointerInputEngine {
     fn HandleInput(
         &self,
         packet: BorrowedInputPacket<'_>,
-        client: &dyn IPointerInputClient,
+        input: &PointerInput<'_, '_>,
     ) -> Result<WebInputEventResult, &'static str> {
         let payload = packet.Event().AsAny();
         let unhandled = WebInputEventResult::kNotHandled;
         if let Some(pointer) = payload.downcast_ref::<WebPointerEvent>() {
-            return Ok(client
-                .HandlePointerEvent(PointerPacket {
+            return Ok(input
+                .DispatchPointer(PointerPacket {
                     event: pointer.clone(),
                     coalesced: PointerSamples(packet.CoalescedEvents())?,
                     predicted: PointerSamples(packet.PredictedEvents())?,
@@ -81,8 +81,8 @@ impl IPointerInputEngine for PointerInputEngine {
                 touch.TimeStamp(),
             );
             event.SetQueuedTimeStamp(touch.QueuedTimeStamp());
-            return Ok(client
-                .HandlePointerEvent(PointerPacket {
+            return Ok(input
+                .DispatchPointer(PointerPacket {
                     event,
                     coalesced: Vec::new(),
                     predicted: Vec::new(),
@@ -100,10 +100,10 @@ impl IPointerInputEngine for PointerInputEngine {
                 predicted: TouchSamples(&event, packet.PredictedEvents())?,
                 event,
             };
-            if client.HandlePointerEvent(converted).is_none() {
+            if input.DispatchPointer(converted).is_none() {
                 return Ok(unhandled);
             }
         }
-        Ok(client.DispatchBufferedTouchEvents())
+        Ok(input.DispatchBufferedTouchEvents())
     }
 }

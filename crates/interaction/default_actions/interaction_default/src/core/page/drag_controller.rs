@@ -1,6 +1,6 @@
 //! Retained source-side DragController state.
 //! Chromium core/page/drag_controller.h:154-166, .cc:1507-1515.
-use super::chrome_client::DragSourceChromeClient;
+use super::drag_image_frame::DragImageFrame;
 use super::drag_state::{DragSourceAction, DragState};
 use style_values::{EUserDrag};
 use interaction_event_dispatch::core::clipboard::data_transfer::{
@@ -89,8 +89,39 @@ impl DragController {
     pub fn ObservesExecutionContext(&self, context: usize) -> bool {
         self.execution_context.get() == Some(context)
     }
-    // Source: drag_controller.cc:1507-1511. Reentry returns this same owner.
-    pub fn GetDragState(&self) -> Rc<DragState> {
+    // Hover and external drops query the source without starting a drag.
+    // Clone only the identities the caller needs across DOM callbacks.
+    pub fn HasDragSource(&self) -> bool {
+        self.drag_state.borrow().as_ref().is_some_and(|state| state.drag_src.borrow().is_some())
+    }
+
+    pub fn DragSource(&self) -> Option<EventTargetRef> {
+        self.drag_state.borrow().as_ref()?.drag_src.borrow().clone()
+    }
+
+    pub fn SetDragSource(&self, source: Option<&EventTargetRef>) {
+        if source.is_some() || self.drag_state.borrow().is_some() {
+            self.GetDragState().drag_src.replace(source.cloned());
+        }
+    }
+
+    pub fn DataTransfer(&self) -> Option<Rc<DataTransfer>> {
+        self.drag_state.borrow().as_ref()?.drag_data_transfer.borrow().clone()
+    }
+
+    pub fn SetDataTransfer(&self, transfer: &Rc<DataTransfer>) {
+        self.GetDragState().drag_data_transfer.replace(Some(transfer.clone()));
+    }
+
+    pub fn DragTypeIsSelection(&self) -> bool {
+        self.drag_state.borrow().as_ref().is_some_and(|state| {
+            state.drag_type.get() == DragSourceAction::Selection
+        })
+    }
+
+    // Source: drag_controller.cc:1507-1511. A source transaction pins this
+    // state even if script destroys its execution context during dispatch.
+    fn GetDragState(&self) -> Rc<DragState> {
         self.drag_state
             .borrow_mut()
             .get_or_insert_with(|| Rc::new(DragState::default()))
@@ -207,9 +238,9 @@ pub trait DragSourceContext {
     fn ConvertFromRootFrame(&self, point: PointF) -> PointF;
     /// LocalFrameView::FrameToViewport(gfx::Point).
     fn FrameToViewport(&self, point: gfx::Point) -> gfx::Point;
-    /// frame_->GetPage()->GetChromeClient(); None without the frame's
-    /// client.
-    fn GetChromeClient(&self) -> Option<Rc<DragSourceChromeClient<'_>>>;
+    fn DragImageFrame(&self) -> Option<DragImageFrame>;
+    /// None when the source frame no longer has a ChromeClient.
+    fn StartDragging(&self, request: SystemDragRequest) -> Option<SystemDragSupport>;
     /// A source leaf that could not run fails the input.
     fn MissingSourceLeaf(&self, leaf: &'static str);
 }
@@ -450,8 +481,8 @@ impl DragController {
         self.drag_pointer_id.set(Some(event.pointer_properties.id));
         self.prepared_overlay.replace(Some(overlay));
         // frame->GetPage()->GetChromeClient().StartDragging(...).
-        let support = match context.GetChromeClient() {
-            Some(client) => client.StartDragging(request),
+        let support = match context.StartDragging(request) {
+            Some(support) => support,
             None => {
                 context.MissingSourceLeaf("ChromeClient::StartDragging");
                 SystemDragSupport::Unsupported
@@ -688,19 +719,19 @@ impl DragController {
         if let Some(overlay) = Self::DataTransferImageOverlay(context, state, Some(hit), origin, current) {
             return overlay;
         }
-        let Some(client) = context.GetChromeClient() else {
+        let Some(frame) = context.DragImageFrame() else {
             context.MissingSourceLeaf("ChromeClient drag image");
             return DragOverlay::default();
         };
         let result = match state.drag_type.get() {
             // LocalFrame::DragImageForSelection.
-            DragSourceAction::Selection => client.DragImageForSelection(),
+            DragSourceAction::Selection => frame.DragImageForSelection(),
             // DragImageForImage(element, ..., image_rect).
             DragSourceAction::Image => (|| {
                 let rect = hit.ImageRect();
                 let source = state.drag_src.borrow().clone();
                 let image = match source.as_ref().and_then(|source| interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(source)) {
-                    Some(id) => client.DragImageForImage(id, (rect.width(), rect.height()))?,
+                    Some(id) => frame.DragImageForImage(id, (rect.width(), rect.height()))?,
                     None => None,
                 };
                 let bounds = super::drag_image::DragRectForImage(
@@ -718,11 +749,11 @@ impl DragController {
                 let Some(url) = hit.AbsoluteLinkURL() else {
                     return Ok(DragOverlay::default());
                 };
-                let image = client.DragImageForLink(
+                let image = frame.DragImageForLink(
                     url.GetString(),
                     &hit.TextContent().encode_utf16().collect::<Vec<_>>(),
                 )?;
-                let scale = client.DeviceScaleFactor().unwrap_or(1.);
+                let scale = frame.DeviceScaleFactor().unwrap_or(1.);
                 let rect = image
                     .as_ref()
                     .map(|image| {
@@ -761,23 +792,23 @@ impl DragController {
     ) -> Option<DragOverlay> {
         use interaction_event_dispatch::core::clipboard::data_transfer::DragImageSource;
         let custom = state.drag_data_transfer.borrow().clone()?.DragImage()?;
-        let client = context.GetChromeClient();
+        let frame = context.DragImageFrame();
         let image = match custom.source {
             DragImageSource::Node(node) => {
                 let id = interaction_event_dispatch::core::dom::events::node_event_targets::HostTargetId(&node)?;
-                let Some(client) = client.as_ref() else {
+                let Some(frame) = frame.as_ref() else {
                     context.MissingSourceLeaf("ChromeClient drag image");
                     return None;
                 };
-                client.NodeImage(id).unwrap_or_else(|_| {
+                frame.NodeImage(id).unwrap_or_else(|_| {
                     context.MissingSourceLeaf("ChromeClient drag image painting");
                     None
                 })
             }
             DragImageSource::Resource(resource) => resource.BitmapScaled(
-                client
+                frame
                     .as_ref()
-                    .and_then(|client| client.DeviceScaleFactor())
+                    .and_then(|frame| frame.DeviceScaleFactor())
                     .unwrap_or(1.),
             ),
         }?;

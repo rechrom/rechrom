@@ -337,7 +337,6 @@ impl IEditingEngine for EditingEngine {
         crate::event_handling_unit::event_handler_binding::WithEditorInputBinding(
             focused,
             listeners,
-            input,
             frame.ScriptInvocation(),
             &|dispatch| {
                 let result = self.DispatchInputMethod(

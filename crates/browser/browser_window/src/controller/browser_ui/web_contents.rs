@@ -1,0 +1,143 @@
+//! Private WebIDL surface of the browser Page. Only the active content
+//! element has a command target. The host supplies this capability to the controls script.
+use crate::controller::{
+    viewport::Viewport,
+    page_presentation::Document,
+    page::{Event, EventSink},
+};
+use browser::page::{Page, PageHostInput};
+use interaction::input_events::Offset;
+use std::{cell::Cell, io};
+use webapi_bindings::idl::{DOMString, IDLResult};
+
+use super::{controls::Action, idl};
+
+#[derive(Clone)]
+pub(crate) enum Command {
+    Navigate(String),
+    Back,
+    Forward,
+    Reload,
+    Stop,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Target {
+    pub page_id: crate::PageId,
+    pub document: Document,
+    pub loading: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Geometry {
+    pub viewport: Viewport,
+    pub origin: Offset,
+}
+
+/// A mount point resolved by the trusted root document after layout.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MountLayout {
+    pub element: &'static str,
+    pub page: crate::PageId,
+    pub geometry: Geometry,
+    pub accepts_input: bool,
+}
+
+pub(crate) struct WebContentsElement {
+    element: dom::Element,
+    target: Cell<Target>,
+    // The displayed producer can differ from the navigation target during paint holding.
+    binding: Cell<Option<(Document, viz::adapter::SurfaceId)>>,
+    events: EventSink,
+}
+
+impl WebContentsElement {
+    /// Read the same untransformed box as the remote layer, even before the
+    /// first child Surface exists. Only the main slot sizes a tab.
+    pub fn geometry(page: &Page, scale: f64) -> Option<Geometry> {
+        let element = crate::controller::page_dom::find_web_contents(page, "content")?;
+        Some(Self::box_geometry(page, scale, element)?.0)
+    }
+
+    pub fn page_id(page: &Page, element: dom::Element) -> Option<crate::PageId> {
+        page.Query().Element(element, |node| crate::PageId::parse(node.Attribute("page")?))?
+    }
+
+    pub fn mounts(page: &Page, scale: f64) -> Vec<MountLayout> {
+        crate::controller::views::MOUNT_POINTS.iter().filter_map(|&name| {
+            let element = crate::controller::page_dom::find_web_contents(page, name)?;
+            let id = Self::page_id(page, element)?;
+            let (geometry, accepts_input) = Self::box_geometry(page, scale, element)?;
+            Some(MountLayout { element: name, page: id, geometry, accepts_input })
+        }).collect()
+    }
+
+    fn box_geometry(page: &Page, scale: f64, element: dom::Element) -> Option<(Geometry, bool)> {
+        let (size, bounds, visible) = page.Query().ElementBox(element, scale)?;
+        let origin = Offset {
+            x: bounds.x().into(),
+            y: bounds.y().into(),
+        };
+        let viewport = Viewport {
+            width: size.width().try_into().ok()?,
+            height: size.height().try_into().ok()?,
+            scale,
+            toolbar_height: 0,
+            toolbar_at_bottom: false,
+        };
+        viewport.valid().then_some((Geometry { viewport, origin }, visible))
+    }
+
+    pub fn input_binding(&self) -> Option<(u64, Document)> {
+        let (document, _) = self.binding.get()?;
+        Some((self.element.Id(), document))
+    }
+
+    pub fn new(element: dom::Element, target: Target, events: EventSink) -> Self {
+        Self { element, target: Cell::new(target), binding: Cell::new(None), events }
+    }
+
+    pub fn update(
+        &self,
+        page: &mut Page,
+        target: Target,
+        binding: Option<(Document, viz::adapter::SurfaceId)>,
+    ) -> io::Result<bool> {
+        if self.binding.get() != binding {
+            page.Apply(PageHostInput::EmbeddedSurface(self.element, binding.map(|(_, surface)| surface)))?;
+            self.binding.set(binding);
+        }
+        self.target.set(target);
+        Ok(true)
+    }
+
+    fn send(&self, command: Command) -> IDLResult<()> {
+        let action = Action::WebContents(self.target.get().document, command);
+        (self.events)(crate::controller::TOOLBAR, Event::BrowserUI(action));
+        Ok(())
+    }
+}
+
+impl idl::HTMLWebContentsElementImpl for &WebContentsElement {
+    fn navigate(&mut self, url: DOMString) -> IDLResult<()> {
+        self.send(Command::Navigate(match url {
+            DOMString::Text(text) => text,
+            DOMString::Units(units) => String::from_utf16_lossy(&units),
+        }))
+    }
+    fn goBack(&mut self) -> IDLResult<()> {
+        self.send(Command::Back)
+    }
+    fn goForward(&mut self) -> IDLResult<()> {
+        self.send(Command::Forward)
+    }
+    fn reload(&mut self) -> IDLResult<()> {
+        self.send(Command::Reload)
+    }
+    fn stop(&mut self) -> IDLResult<()> {
+        self.send(Command::Stop)
+    }
+    fn isLoading(&mut self) -> IDLResult<bool> {
+        Ok(self.target.get().loading)
+    }
+}

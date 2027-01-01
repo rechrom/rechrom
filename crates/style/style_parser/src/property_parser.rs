@@ -1952,6 +1952,20 @@ fn IsMathFunction<T: TokenStreamTokenizer>(stream: &mut Stream<T>) -> bool {
         )
     )
 }
+// css_parsing_utils.cc:1459-1496,2529-2543,3232,3380,5180-5241.
+// Fill positions, gradient centers and sizes all consume <length-percentage>.
+// Their computed-value owners convert the compiled CSS math tree to Length.
+fn IsFillGeometryProperty(id: CSSPropertyID) -> bool {
+    use CSSPropertyID::*;
+    matches!(
+        id,
+        kBackground | kBackgroundPosition | kMaskPosition
+            | kBackgroundPositionX | kBackgroundPositionY
+            | kWebkitMaskPositionX | kWebkitMaskPositionY
+            | kBackgroundSize | kMaskSize | kBackgroundImage | kMaskImage
+    )
+}
+
 // The translated expression tree understands advanced math syntax, but the
 // Rechrom production property boundary does not yet carry the corresponding
 // application capability. Keep that boundary explicit instead of silently
@@ -1993,7 +2007,12 @@ pub(crate) fn ConsumeMath<T: TokenStreamTokenizer>(
     categories: &[crate::css_math_expression_node::CalculationResultCategory],
     range: crate::css_math_function_value::ValueRange,
 ) -> Result<ValueRef, PropertyParseError> {
-    if IsRuntimeGatedMathFunction(stream) {
+    // css_math_expression_node.cc:4402-4443,4754-4772,4891-4914.
+    // Length conversion supports the basic math functions, including nested
+    // trigonometric and exponential terms. Keep other consumers gated.
+    let fill_length = IsFillGeometryProperty(id)
+        && categories.contains(&crate::css_math_expression_node::CalculationResultCategory::Length);
+    if !fill_length && IsRuntimeGatedMathFunction(stream) {
         return Err(unsupported(
             id,
             "CSSMathExpressionNode runtime-gated math functions",
@@ -2008,7 +2027,7 @@ pub(crate) fn ConsumeMath<T: TokenStreamTokenizer>(
             invalid(id)
         }
     })?;
-    if ContainsRuntimeGatedMathOperation(&expression) {
+    if !fill_length && ContainsRuntimeGatedMathOperation(&expression) {
         return Err(unsupported(
             id,
             "CSSMathExpressionNode nested runtime-gated math functions",
@@ -3016,37 +3035,21 @@ fn ConsumePositionLength<T: TokenStreamTokenizer>(
     quirks: bool,
     percent: bool,
 ) -> Result<Option<ValueRef>, PropertyParseError> {
-    if IsMathFunction(stream) {
-        if matches!(
-            id,
-            CSSPropertyID::kTransformOrigin
-                | CSSPropertyID::kPerspectiveOrigin
-                | CSSPropertyID::kWebkitTransformOriginX
-                | CSSPropertyID::kWebkitTransformOriginY
-                | CSSPropertyID::kWebkitPerspectiveOriginX
-                | CSSPropertyID::kWebkitPerspectiveOriginY
-                | CSSPropertyID::kClipPath
-                | CSSPropertyID::kBorderShape
-                | CSSPropertyID::kShapeOutside
-                | CSSPropertyID::kOffsetPath
-        ) {
-            use crate::css_math_expression_node::CalculationResultCategory as C;
-            return ConsumeMath(
-                id,
-                stream,
-                if percent {
-                    &[C::Length, C::Percent, C::LengthFunction]
-                } else {
-                    &[C::Length]
-                },
-                crate::css_math_function_value::ValueRange::All,
-            )
-            .map(Some);
-        }
-        return Err(unsupported(
-            id,
-            "ConsumePosition CSSMathFunctionValue / negative percentage reference",
-        ));
+    let math = IsMathFunction(stream);
+    if math && !IsFillGeometryProperty(id) && !matches!(
+        id,
+        CSSPropertyID::kTransformOrigin
+            | CSSPropertyID::kPerspectiveOrigin
+            | CSSPropertyID::kWebkitTransformOriginX
+            | CSSPropertyID::kWebkitTransformOriginY
+            | CSSPropertyID::kWebkitPerspectiveOriginX
+            | CSSPropertyID::kWebkitPerspectiveOriginY
+            | CSSPropertyID::kClipPath
+            | CSSPropertyID::kBorderShape
+            | CSSPropertyID::kShapeOutside
+            | CSSPropertyID::kOffsetPath
+    ) {
+        return Err(unsupported(id, "ConsumePosition CSSMathFunctionValue"));
     }
     match ConsumeLiteral(
         id,
@@ -3060,6 +3063,7 @@ fn ConsumePositionLength<T: TokenStreamTokenizer>(
         },
     ) {
         Ok(value) => Ok(Some(value)),
+        Err(error) if math => Err(error),
         // Other functions do not match the source math/length consumer.
         Err(_) => Ok(None),
     }
@@ -5901,13 +5905,24 @@ fn ParseShorthand<
         let mut xs = Vec::new();
         let mut ys = Vec::new();
         loop {
-            let (x, y) = ConsumePosition(
+            let (mut x, mut y) = ConsumePosition(
                 id,
                 stream,
                 mode,
                 true,
                 id == CSSPropertyID::kBackgroundPosition || unresolved != id,
             )?;
+            // css_parsing_utils.cc:5237-5267 ConsumeBackgroundPosition.
+            // The position basis is the area minus the tile and may be
+            // negative. Mark direct math values before sharing either axis.
+            for axis in [&mut x, &mut y] {
+                if axis.IsMathFunctionValue() {
+                    std::rc::Rc::get_mut(axis)
+                        .expect("new position math value")
+                        .StateMut()
+                        .SetAllowsNegativePercentageReference(true);
+                }
+            }
             xs.push(x);
             ys.push(y);
             if stream.Peek().GetType() != kCommaToken {
@@ -7473,10 +7488,18 @@ mod tests {
                 PropertyParseErrorKind::Invalid
             );
         }
-        assert_eq!(
-            rejected(CSSPropertyID::kBackgroundPosition, "calc(10% + 2px)").kind,
-            PropertyParseErrorKind::Unsupported
-        );
+        for id in [CSSPropertyID::kBackgroundPosition, CSSPropertyID::kMaskPosition] {
+            let axes = parse(id, "calc(10% + 2px) min(25%, 75%), center");
+            for axis in &axes {
+                let CSSValuePayload::kValueListClass(list) = axis.Value().Payload() else {
+                    panic!("position axis layers");
+                };
+                assert!(list.values[0].IsMathFunctionValue());
+                assert!(list.values[0].State().AllowsNegativePercentageReference());
+                assert!(!list.values[1].State().AllowsNegativePercentageReference());
+            }
+            assert_eq!(rejected(id, "calc(10deg)").kind, PropertyParseErrorKind::Invalid);
+        }
     }
     #[test]
     fn declaration_list_reaches_every_position_and_repeat_consumer() {

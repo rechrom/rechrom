@@ -26,7 +26,25 @@
 // Source: third_party/blink/renderer/core/html/forms/html_form_element.h:105-112,117,127-134,198,209-210,237,242,269,359-364,372
 // Source: third_party/blink/renderer/core/html/forms/html_form_element.cc:527-537,552-590,592-1043,1077-1110,1485-1532
 #![allow(non_snake_case)]
-use std::{cell::Cell, rc::Rc};
+mod navigation;
+pub use interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope;
+use navigation::Destination;
+pub use navigation::{
+    FormSubmissionAttributes, FormSubmissionParameters, FormSubmissionScheduling, SubmitMethod,
+};
+use std::{
+    cell::{Cell, Ref},
+    rc::Rc,
+};
+
+/// One scheduled submission. Only a deferred entry list or a listener can
+/// extend the form guard beyond this call. The task version also invalidates
+/// earlier navigations when submission ends in a dialog or a sandbox check.
+#[derive(Clone)]
+pub struct ScheduledSubmission {
+    pub scope: Rc<OwnedFormSubmissionScope>,
+    pub task: FormSubmissionTaskToken,
+}
 
 /// Source html_form_element.h:362-364. Both submission entry points and
 /// ConstructEntryList use this one form-owned transaction state. The state
@@ -193,7 +211,16 @@ pub trait IFormSubmissionFrame {
     fn SkipValidation(&self, submitter: Option<u64>) -> bool;
     fn ValidateInteractively(&self) -> bool;
     fn DispatchSubmit(&self, submitter: Option<u64>) -> bool;
-    fn Schedule(&self, state: &Rc<FormSubmissionState>, submitter: Option<u64>);
+    fn BeginEventQueueScope(&self) -> EventQueueScope<'_>;
+    fn Document(&self) -> Ref<'_, dom::Document>;
+    fn HasTransientUserActivation(&self) -> bool;
+    fn CloseDialog(&self, submitter: Option<u64>);
+    fn PrepareNavigation(
+        &self,
+        submission: &ScheduledSubmission,
+        parameters: FormSubmissionParameters,
+        encoding: &'static str,
+    );
 }
 
 // Kept: requestSubmit, activation, implicit submission and submit share
@@ -244,9 +271,32 @@ impl IFormSubmissionEngine for FormSubmissionEngine {
             }
         }
         if !state.SchedulingIsBlocked() {
-            frame.Schedule(&state, input.submitter);
+            self.Schedule(&state, input);
         }
         Ok(())
+    }
+}
+
+impl FormSubmissionEngine {
+    // HTMLFormElement::ScheduleFormSubmission, html_form_element.cc:901-952.
+    // Drop the submitting guard before the event queue flushes dialog events.
+    fn Schedule(&self, state: &Rc<FormSubmissionState>, input: &FormSubmissionInput<'_>) {
+        let frame = input.frame;
+        let _events = frame.BeginEventQueueScope();
+        let submission = ScheduledSubmission {
+            scope: state.EnterOwnedSubmission(),
+            task: state.BeginScheduledSubmission(),
+        };
+        // FormSubmission::Create, form_submission.cc:262-272. The dialog
+        // method never builds an entry list or emits formdata.
+        // Release the document before closing a dialog or running formdata.
+        match self.Destination(input) {
+            Some(Destination::Dialog) => frame.CloseDialog(input.submitter),
+            Some(Destination::Navigation(parameters, encoding)) if !frame.IsSandboxed() => {
+                frame.PrepareNavigation(&submission, parameters, encoding);
+            }
+            _ => {}
+        }
     }
 }
 

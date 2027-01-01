@@ -67,7 +67,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `discardable_memory`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_jobs`, `decoder`, `image_codec`, `avif_decoder`, `image_decoders` |
+| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_contracts`, `decoder`, `bitmap`, `document_images`, `image_codec`, `avif_decoder`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `surface_store`, `display_damage`, `aggregator`, `frame_resolution`, `display_scheduler`, `surface_data`, `viz_common` |
@@ -79,7 +79,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `drag/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
-| `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop` |
+| `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop`, `task_queue` |
 
 Engine owners write probes at the source through `browser_tracing`. The
 browser URLLoader shares a request ID with its optional resource observer.
@@ -196,8 +196,9 @@ keeps one `loader::LocalFrameClient` implementation.
 `BrowserSession` owns the `browser_profile::BrowserProfile` and a shared
 `BrowserContext`. Profile storage, the cookie store and User-Agent metadata
 belong to the profile. Check the offscreen viewport before opening it.
-`browser_renderer::BrowserRenderer::new` takes a live main scheduler,
-compositor scheduler and raster executor. Each Page gets its own queues.
+`browser_renderer::BrowserRenderer::new` takes a `PageThreadScheduler`,
+a `CompositorThread` and a raster executor. The scheduler assigns a thread
+to each Page. The renderer binds a separate event loop on that thread.
 `browser_window::BrowserWindow::new` connects a context and renderer to one
 window. Pass one `WindowTarget` prepared from the native binding or from
 an offscreen surface. The window owns the target's event handling and IME
@@ -316,7 +317,7 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, forty packages). A page load follows
+**Loader** (`crates/loader/`, forty-three packages). A page load follows
 network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
@@ -351,10 +352,12 @@ fetch/
   resource_load   transfer handles, membership, timing and cancellation
   fetcher         ResourceFetcher, cache, raw quota and cancellation
 decode/
-  image_codec     ImageDecoder, bitmap data and video frame validation
-  avif_decoder    optional AVIF signature check and still-image decoding
-  decode_jobs     IDecodeEngine, job submission, polling and completion wake
-  decoder         default bitmap, video, font and document image services
+  image_codec        ImageDecoder, bitmap data and video frame validation
+  avif_decoder       optional AVIF signature check and still-image decoding
+  decode_contracts   IDecodeEngine, typed requests, queries, effects and job handles
+  decoder            Page routing, binding, video and font services
+  bitmap             bitmap admission, frame jobs and regeneration policy
+  document_images    live document images, timeline updates and snapshots
 network/
   url_loader        URLLoader, requests, responses, streams and fetch security policy
   data_url          bounded data URL parsing and decoding
@@ -460,7 +463,7 @@ The Fetch packages and the document and loading engines use
 `url_loader` for URL operations. Keep the default scheme dispatcher
 and HTTP runtime out of those packages. A cache or loader-set handle
 must not count as a client of a shared transfer. Keep the Fetch
-packages independent of `decoder`. Only decode clients need `decode_jobs`.
+packages independent of `decoder`. Only decode clients need `decode_contracts`.
 `resource_load` receives the document's transport, response allocator and
 wake target through `LoadContext`. It has no decode or DOM dependency.
 The standalone transport constructor lives in `loader::fetch`, where both
@@ -471,6 +474,25 @@ codec instances, raster service and the optional executor in
 `DecodeServices`. Use the context's typed operations. It guards ownership
 of live document images, lends the per-document wake slot and validates
 both binary and downloaded fonts through the same `web_font_base` checks.
+Use `IDecodeEngine::Query` for capabilities and live state, `Apply` for
+one owned image's container or color scheme and `Update` for a rendering
+opportunity scoped to the calling Document. Only those last two produce
+`DecodeEffects`. Keep release infallible during teardown. Image and video
+requests return typed results or jobs. Synchronous and queued image paths
+share `ImageDecodeRequest`.
+`DecodeEngine::new` accepts `DecodeParts` with live `IBitmapDecodeEngine` and
+`IDocumentImageEngine` children. Passing `DecodeServices` selects the default
+pair. The document engine installs accepted images synchronously. The bitmap
+engine selects deferred sources, explicit pixels and frame jobs. A factory
+allows header publication even without an executor. For complete images
+with usable headers, the selected bitmap engine creates one
+`decode_contracts::DeferredImageDecoder` per resource. It carries the shared
+encoded data, metadata, supported sizes and the selected codec factory.
+An indexed codec can publish the frame durations, repetition count and
+an `ImageFrameDecoder` for the resource. The context supplies the pixel
+allocator when creating the `PaintImageGenerator`. The compositor's
+animation controller chooses the frame index. Its decode cache keys
+pixels by frame and size. Keep the Page codec on its owner thread.
 The Fetch and decode contracts may depend on `image_codec` and
 `web_font_base`. Keep bitmap codecs and the WOFF implementation out of their
 dependency trees. `image_decoders` and `web_font` expose the existing public
@@ -901,6 +923,10 @@ internal.
   intersection services. Published geometry and live queries consult the
   same instances. `intersection_geometry` computes observer geometry
   from the current tree and borrows the observation's rectangle cache.
+  For an implicit root in an embedded document, LocalFrame lends each
+  ancestor's LayoutOutput under its document lease. The intersection
+  engine clips through the frame owners and projects the result back
+  into the target document.
   Query services have no slot in `LayoutAlgorithmSet`.
 - Algorithm packages stay separate crates. Most register their slots
   through one function taking the mutable registry. `LayoutOptions.block`
@@ -1603,8 +1629,14 @@ host. No GPU playback backend exists yet.
 
 - **`event_loop`**: input is opaque `EventLoopMutation<Task, BeginFrame>` plus
   an injected `EventLoopExecutor`; output is `EventLoopEffect` and
-  `WakeRequest`. Selects turns and rendering opportunities. No Page, message
-  pump, OS wait, clock source, DOM or script semantics.
+  `WakeRequest`. The renderer binds one `IEventLoopEngine` per Page on its
+  owner thread. Its `NextTurn` admits at most one task or rendering opportunity,
+  incorporates the owner's deadline, discrete input response and registered
+  task requests, and returns the next wake. Suspend and resume affect that
+  loop only. The loop takes an `ITaskQueueEngine` from `task_queue` for ready
+  and delayed tasks, priority, cancellation and context teardown. The renderer
+  supplies time and waits. Both engines stay independent of Page, DOM, script
+  and the OS message pump.
 - **`interaction`**: input is host `InputEvent`, borrowed document
   interaction state and the live fragment cursor; output is
   `InteractionOutput` (`DOMMutation`, `InteractionStateMutation` or an
@@ -1663,7 +1695,8 @@ host. No GPU playback backend exists yet.
   `editing/interaction_editing` (frame owners, IME and caret assembly) →
   `default_actions/interaction_default` (controls, forms and popups, with
   activation, form validation, submission, entry list, reset, history, temporal
-  input, spin button, anchor, picker, popup, select control and validation message children, plus shared
+  input, spin button, range input, keyboard default, anchor, picker, popup,
+  select control and validation message children, plus shared
   input values and type-ahead matching. The activation branch assembles
   `activation/activation` with `activation/checkable_activation`,
   `activation/label_activation`, `activation/keyboard/keyboard_activation`
@@ -1677,9 +1710,9 @@ host. No GPU playback backend exists yet.
   `popup/popover`, `popup/popover_invoker`, `popup/interest`, `popup/menu_triangle` and `popup/details_toggle`
   over shared `popup/popup_context` contracts) /
   `interaction_scrolling` (blocking wheel regions, main-thread scroll update) →
-  `event_handling/interaction_event_handling` (widget dispatch and EventHandler
-  managers, with autoscroll, cursor, drag source and target, hover, pointer,
-  mouse, keyboard, gesture and wheel engines as siblings under `event_handling/`).
+  `event_handling/interaction_input_frame` (retained EventHandler managers
+  and synchronous frame operations) → device and drag engines →
+  `event_handling/interaction_event_handling` (widget assembly and routing).
   EventHandlingEngine shares one injected `IAutoscrollEngine` per Page with
   ScrollManager, Layout destruction and Page animation. Each input turn lends
   its frame services. A wheel-only widget can bind scroll owners independently.
@@ -1744,7 +1777,8 @@ host. No GPU playback backend exists yet.
   `select_popup`, `menu_list_selection`, `list_box_selection`, `option_selection`, `color_picker`, `file_picker`, `dialog`, `popover`, `popover_invoker`,
   `interest`, `menu_triangle`, `details_toggle` →
   `form_data`, `form_history`, `form_reset`, `activation`, `_form_submission`, `_form_validation`,
-  `anchor`, `picker`, `popup`, `spin_button`, `temporal_input`, `select_control`, `_validation_message` → `_default` →
+  `anchor`, `picker`, `popup`, `spin_button`, `range_input`, `keyboard_default`,
+  `temporal_input`, `select_control`, `_validation_message` → `_default` →
   `_autoscroll`, `_cursor`, `_drag`, `_drag_source`, `_gesture_input`, `_hover`,
   `_keyboard_input`, `_mouse_input`, `_pointer_input`,
   `_wheel_input` → `_event_handling` → facade).
@@ -2049,11 +2083,17 @@ host. No GPU playback backend exists yet.
   and the frame's focusability query. Group membership has no iteration order.
   Only `interaction_default` depends directly on `activation`,
   `form_data`, `form_history`, `form_reset`, `interaction_form_submission`, `interaction_form_validation`,
-  `anchor`, `picker`, `popup`, `spin_button`, `temporal_input`, `select_control` or
+  `anchor`, `picker`, `popup`, `spin_button`, `range_input`, `keyboard_default`,
+  `temporal_input`, `select_control` or
   `interaction_validation_message`. Build constructor, submission and POST
   navigation entries through the installed `IFormDataEngine`. Release DOM
   and layout borrows before dispatching formdata and keep the form guard
-  through the event. Route script and native form resets
+  through the event. The submission engine owns scheduling, including
+  the dialog branch, sandbox check and task version. Resolve submitter
+  overrides after submit listeners return. Freeze navigation parameters
+  before formdata and carry the form guard and version together across
+  deferred entry-list construction.
+  Route script and native form resets
   through the installed `IFormResetEngine`. Keep active forms with the
   Document and use the installed select engine to reset selects.
   Attach a fresh `IFormHistoryController` through the Page's
@@ -2062,8 +2102,13 @@ host. No GPU playback backend exists yet.
   attachments weak and preserve the installed select and temporal owners.
   Attach the installed `ITemporalInputEngine` once per frame. Route focus,
   keys, value changes, bad input and history through the same session.
-  Keep the frame borrowed during callbacks. Only `interaction_default` and
-  `temporal_input` share HTML conversion and step math in `input_values`.
+  Keep the frame borrowed during callbacks. Default actions, temporal input,
+  spin buttons and form validation share HTML conversion and step math in
+  `input_values`.
+  Route native, script and style validity queries through the installed
+  `IFormValidationEngine`. Only the script-only path supplies its own
+  evaluator. The frame commits validity and range flags to the live DOM
+  after evaluation and releases the borrow before dispatching invalid.
   Route popup input, invoker commands,
   script mutations, CloseWatcher calls and deferred events through the
   installed popup engine. Only the popup branch depends on `dialog`, `popover`,
@@ -2099,11 +2144,18 @@ host. No GPU playback backend exists yet.
   The browser's `IAnchorNavigationClient` resolves the actual target.
   Deferred work rechecks document and node identity and borrows no
   previous event or script invocation.
+  Route the early text-field keyboard default and the ordinary Node tail
+  through the same `IKeyboardDefaultEngine` once per event. Keep the
+  scrolling key and weak scrollend target on the frame's keyboard manager.
+  The installed `IRangeInputEngine` consumes recognized range keys even
+  at a bound. Release its Document borrow before committing a new value.
   Default actions route spin timers, button mouse events and the owner's
   keyboard, wheel and focus events to the same `ISpinButtonEngine`.
-  Keep numeric constraints and value changes with the number input. Check
-  the timer handle before rearming the repeat. Keep popup tasks with the
-  popup child and lifecycle state on the live Document.
+  Keep number stepping in the spin engine and value changes on the live
+  control. Share ApplyStep with script and dispatch cancelable beforeinput
+  only on the user-edit path. Check the timer handle before rearming the
+  repeat. Keep popup tasks with the popup child and lifecycle state on
+  the live Document.
   Only `temporal_input` and `select_control`
   use `interaction_type_ahead` directly. The installed select engine handles
   both menu lists and list boxes, including blur, popup completion, reset
@@ -2133,10 +2185,18 @@ host. No GPU playback backend exists yet.
   available to style and script. The validation message child reads them
   through `ValidationMessageSource` and owns the Page's overlay and accessibility
   notifications, including when no focus engine is installed.
-  Only `interaction_event_handling` depends directly on
-  `interaction_autoscroll`, `interaction_cursor`, `interaction_drag`, `interaction_drag_source`,
-  `interaction_gesture_input`, `interaction_hover`, `interaction_keyboard_input`,
-  `interaction_mouse_input`, `interaction_pointer_input` or `interaction_wheel_input`.
+  Only `interaction_event_handling` assembles the device, drag, wheel,
+  scroll controls, hover, cursor and autoscroll engines. The widget, device,
+  scroll controls and drag packages may borrow `interaction_input_frame`
+  operations.
+  The widget injects `interaction_scroll_controls` for per-document
+  scrollbar activity and timers. Only a full widget requests capture and
+  resize through the same registry. The frame package can name cursor,
+  hover and autoscroll contracts. It cannot import
+  the widget or any mouse, pointer, keyboard, gesture, wheel or drag engine
+  implementation. Keep device dispatch in the selected child. A parent
+  callback that runs default device handling retains it for every assembly.
+  Synthetic hover moves enter the selected mouse engine in frame coordinates.
   Interaction packages declare no adapter layer (`*Backend`,
   `*Family`, `*Adapter`, `Production*`, `Persistent*`, `adapter`
   modules). `tools/crate_ladder` (`interaction_three_doors`) enforces it.

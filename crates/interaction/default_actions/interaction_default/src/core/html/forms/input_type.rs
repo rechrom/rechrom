@@ -213,23 +213,6 @@ impl<'a> InputType<'a> {
 /// drains the queue.
 pub use interaction_event_dispatch::core::dom::events::scoped_event_queue::EventQueueScope;
 
-// Source: input_type.cc:1274-1282. The same HTML parser/Decimal owner is used
-// for min, value and the default, including range keyboard stepping.
-pub fn FindStepBase(
-    minimum: &str,
-    value: &str,
-    default_value: crate::platform::wtf::decimal::Decimal,
-    parser: &crate::core::html::parser::html_parser_idioms::NumberTypeParser,
-) -> crate::platform::wtf::decimal::Decimal {
-    let step_base =
-        parser.ParseToDecimalForNumberType(minimum, crate::platform::wtf::decimal::Decimal::Nan());
-    if step_base.IsFinite() {
-        step_base
-    } else {
-        parser.ParseToDecimalForNumberType(value, default_value)
-    }
-}
-
 // Source virtual dispatch: base_button_input_type.cc:91-93;
 // base_checkable_input_type.cc:106-108; hidden_input_type.cc:78-80;
 // file_input_type.cc:252-254; range_input_type.cc:96-98;

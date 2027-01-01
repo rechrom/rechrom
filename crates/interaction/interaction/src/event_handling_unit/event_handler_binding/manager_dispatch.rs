@@ -3,6 +3,8 @@
 //! EventHandler's manager members are constructed over for one call
 //! (pointer, keyboard, selection, mouse and gesture), over the frame's
 //! facade owners (`PageEventHandlerOperations`) and this input's binding.
+use interaction_default::core::page::drag_controller::{SystemDragRequest, SystemDragSupport};
+use interaction_default::core::page::drag_image_frame::DragImageFrame;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -230,8 +232,8 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
             .HasFrameView()
             .then(|| Rc::new(PageLocalFrameView { bound: self, frame }) as Rc<dyn LocalFrameView + '_>)
     }
-    fn GetPage(&self) -> Rc<dyn LocalFramePage + '_> {
-        Rc::new(PageLocalFramePage { bound: self })
+    fn GetPage(&self) -> &dyn LocalFramePage {
+        self
     }
     fn MouseCoordinateContext(
         &self,
@@ -583,25 +585,14 @@ impl LocalFrameView for PageLocalFrameView<'_, '_> {
 /// The frame's Page for one call: its Settings, the input's FocusController
 /// activity, ChromeClient cursor visibility and modifiers, and the frame
 /// view's pointer lock and visual viewport.
-struct PageLocalFramePage<'b, 'scope> {
-    bound: &'b BoundFrameDispatch<'scope>,
-}
-impl PageLocalFramePage<'_, '_> {
-    fn Frame(&self) -> Option<MouseFrameGeometryRef> {
-        self.bound.FrameGeometry()
-    }
-    fn Identity(&self) -> &Rc<()> {
-        &self.bound.operations.frame.identity
-    }
-}
-impl LocalFramePage for PageLocalFramePage<'_, '_> {
+impl LocalFramePage for BoundFrameDispatch<'_> {
     fn GetSettings(&self) -> Option<GestureSettings> {
-        Some(self.bound.FrameViewOwners().settings.get())
+        Some(self.FrameViewOwners().settings.get())
     }
     fn GetTextSettings(
         &self,
     ) -> Option<interaction_editing::core::editing::editing_behavior::InteractionTextSettings> {
-        self.bound
+        self
             .dispatcher
             .units
             .PointerGeometry()?
@@ -610,59 +601,57 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
     fn ContextMenuCoordinates(
         &self,
     ) -> Option<crate::core::frame::context_menu_coordinates::NativeContextMenuFrameCoordinates> {
-        self.Frame()?.NonLocatedContextMenuCoordinates()
+        self.FrameGeometry()?.NonLocatedContextMenuCoordinates()
     }
     fn IsPageActive(&self) -> bool {
-        self.bound.registry.PageActive(self.Identity())
+        self.registry.PageActive(&self.operations.frame.identity)
     }
     fn IsCursorVisible(&self) -> Option<bool> {
-        self.bound.registry.CursorVisible(self.Identity())
+        self.registry.CursorVisible(&self.operations.frame.identity)
     }
     fn IsPointerLocked(&self) -> Option<bool> {
-        Some(self.Frame()?.PointerLockPosition().is_some())
+        Some(self.FrameGeometry()?.PointerLockPosition().is_some())
     }
     fn CurrentModifierState(&self) -> i32 {
-        self.bound.registry.Modifiers()
+        self.registry.Modifiers()
     }
     fn FocusDocumentView(&self) {
-        if let Some(focus) = self.bound.dispatcher.InputFocus() {
+        if let Some(focus) = self.dispatcher.InputFocus() {
             focus.FocusDocumentView();
         }
     }
     fn GetDragController(
         &self,
-    ) -> Rc<interaction_default::core::page::drag_controller::DragController> {
-        self.bound.Input().DragController()
+    ) -> &interaction_default::core::page::drag_controller::DragController {
+        self.Input().DragController()
     }
-    fn GetAutoscrollController(&self) -> Option<Rc<dyn interaction_event_handling::IAutoscrollEngine>> {
-        Some(self.bound.Input().AutoscrollServices()?.Engine())
+    fn GetAutoscrollController(&self) -> Option<&dyn interaction_event_handling::IAutoscrollEngine> {
+        Some(self.Input().AutoscrollServices()?.Engine())
     }
-    fn GetChromeClient(
-        &self,
-    ) -> Option<Rc<interaction_default::core::page::chrome_client::DragSourceChromeClient<'_>>> {
-        // frame_->GetPage()->GetChromeClient() and the source LocalFrame.
-        let errors = &self.bound.operations.frame.errors;
-        let frame = self.Frame()?;
-        Some(Rc::new(
-            interaction_default::core::page::chrome_client::DragSourceChromeClient {
-                chrome: frame.chrome.clone(),
-                binding: frame.binding.clone(),
-                failed: Box::new(move || errors.Failed()),
-            },
-        ))
+    fn DragImageFrame(&self) -> Option<DragImageFrame> {
+        Some(DragImageFrame { binding: self.FrameGeometry()?.binding.clone() })
+    }
+    fn StartDragging(&self, request: SystemDragRequest) -> Option<SystemDragSupport> {
+        let frame = self.FrameGeometry()?;
+        // Painting or dragstart may have failed or detached the source.
+        // Check this turn immediately before entering the platform.
+        if self.operations.frame.errors.Failed() {
+            return Some(SystemDragSupport::Unsupported);
+        }
+        Some(frame.chrome.StartDragging(frame.binding.frame, request))
     }
     fn DeviceScaleFactor(&self) -> f32 {
-        self.bound.Geometry().map_or(1.0, |geometry| geometry.DeviceScaleFactor())
+        self.Geometry().map_or(1.0, |geometry| geometry.DeviceScaleFactor())
     }
     fn PageScaleFactor(&self) -> f32 {
-        self.bound.Geometry().map_or(1.0, |geometry| geometry.PageScaleFactor())
+        self.Geometry().map_or(1.0, |geometry| geometry.PageScaleFactor())
     }
     fn GetMouseSelectionSettings(
         &self,
     ) -> interaction_editing::MouseSelectionSettings {
         // Settings.json5:431,979,1260. A Page keeps its preferences across
         // LocalFrame and Document replacements.
-        let page = self.bound.Input().Page();
+        let page = self.Input().Page();
         interaction_editing::MouseSelectionSettings {
             select_trailing_whitespace: page.preferences.select_trailing_whitespace,
             left_click_to_handle_suggestion: page.preferences.left_click_to_handle_suggestion,
@@ -672,23 +661,22 @@ impl LocalFramePage for PageLocalFramePage<'_, '_> {
     }
     fn GetAutoscrollHost(
         &self,
-    ) -> Option<Rc<dyn interaction_event_handling::autoscroll::AutoscrollStopServices + '_>>
-    {
-        Some(self.bound.Input().AutoscrollServices()?.StopHost())
+    ) -> Option<&dyn interaction_event_handling::autoscroll::AutoscrollStopServices> {
+        Some(self.Input().AutoscrollServices()?.StopServices())
     }
     fn ScheduleAnimation(&self) {
-        if let Some(frame) = self.Frame() {
+        if let Some(frame) = self.FrameGeometry() {
             frame.ScheduleAutoscrollAnimation();
         }
     }
     fn ViewportToRootFrame(&self, point: PointF) -> Option<PointF> {
-        let coordinates = self.Frame()?.NonLocatedContextMenuCoordinates()?;
+        let coordinates = self.FrameGeometry()?.NonLocatedContextMenuCoordinates()?;
         Some(PointF::new(
             point.x() / coordinates.visual_viewport_scale + coordinates.visual_viewport_offset.x(),
             point.y() / coordinates.visual_viewport_scale + coordinates.visual_viewport_offset.y(),
         ))
     }
     fn RootFrameToViewport(&self, point: PointF) -> Option<PointF> {
-        self.Frame()?.RootFrameToViewport(point)
+        self.FrameGeometry()?.RootFrameToViewport(point)
     }
 }

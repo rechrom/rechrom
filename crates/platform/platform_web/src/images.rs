@@ -5,7 +5,8 @@
 use image_decoders::{
     decoder_admission::{ImageCodec, SniffImageCodec},
     image_decoder::{
-        DecodedImage, DecodedImageFrame, ImageDecodeInput, ImageDecoder, StaticImageMetadata,
+        DecodedImage, DecodedImageFrame, ImageAnimation, ImageDecodeInput, ImageDecoder,
+        ImageFrameDecoder, ImageFrameMetadata,
     },
     skia_image_decoder::BITMAP_TYPES,
     ImageEncoder, ImageProvider, SelectIconFrame,
@@ -40,6 +41,11 @@ extern "C" {
     // Frame duration in microseconds, negative on failure.
     fn copy_rgba(index: usize, pixels: *mut u8, len: usize) -> f64;
     fn discard();
+    fn decode_frame(
+        id: u64, bytes: *const u8, len: usize, index: usize,
+        width: u32, height: u32, count: usize, pixels: *mut u8, length: usize,
+    ) -> bool;
+    fn release_animation(id: u64);
     // Signed length. A negative length indicates host fallback to PNG.
     fn encode_rgba(
         width: u32, height: u32, ptr: *const u8, len: usize, premultiplied: bool,
@@ -90,6 +96,7 @@ struct WebImageDecoder {
 struct ImageBackends {
     types: Vec<&'static str>,
     jpeg_webcodecs: bool,
+    gif_webcodecs: bool,
 }
 
 impl ImageProvider for WebImageProvider {
@@ -130,6 +137,7 @@ impl WebImageDecoder {
         BACKENDS.get_or_init(|| {
             let mut types = Vec::new();
             let mut jpeg_webcodecs = false;
+            let mut gif_webcodecs = false;
             for &mime in BITMAP_TYPES {
                 let backend = unsafe { supports(mime.as_ptr(), mime.len()) };
                 if backend != 0 {
@@ -137,17 +145,54 @@ impl WebImageDecoder {
                 }
                 if mime == ImageCodec::Jpeg.MimeType() {
                     jpeg_webcodecs = backend == 2;
+                } else if mime == ImageCodec::Gif.MimeType() {
+                    gif_webcodecs = backend == 2;
                 }
             }
             ImageBackends {
                 types,
                 jpeg_webcodecs,
+                gif_webcodecs,
             }
         })
     }
 
     fn codec(&self, bytes: &[u8]) -> Option<ImageCodec> {
         SniffImageCodec(bytes, true).filter(|c| self.SupportedTypes().contains(&c.MimeType()))
+    }
+}
+
+/// ImageFrameGenerator::DecodeAndScale (image_frame_generator.cc:107-202).
+/// Raster workers share one indexed codec for this generator. Do not create
+/// a host decoder for an image that is never drawn.
+struct WebGifFrames {
+    id: OnceLock<u64>,
+    size: IntrinsicSize,
+    count: usize,
+}
+
+impl ImageFrameDecoder for WebGifFrames {
+    fn DecodeFrame(&self, bytes: &[u8], index: usize, pixels: &mut [u8]) -> io::Result<()> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+        let id = *self.id.get_or_init(|| NEXT_ID.fetch_add(1, Ordering::Relaxed));
+        if !unsafe {
+            decode_frame(
+                id, bytes.as_ptr(), bytes.len(), index, self.size.width, self.size.height,
+                self.count, pixels.as_mut_ptr(), pixels.len(),
+            )
+        } {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+impl Drop for WebGifFrames {
+    fn drop(&mut self) {
+        if let Some(&id) = self.id.get() {
+            unsafe { release_animation(id) };
+        }
     }
 }
 
@@ -164,20 +209,63 @@ impl ImageDecoder for WebImageDecoder {
         Some(Arc::new(|| Box::new(WebImageDecoder::default())))
     }
 
-    fn DecodeSize(
+    fn DecodeAnimation(
         &mut self,
         input: &ImageDecodeInput<'_>,
-    ) -> io::Result<Option<StaticImageMetadata>> {
-        self.supported_sizes.clear();
-        if self.codec(input.bytes) != Some(ImageCodec::Jpeg) {
+    ) -> io::Result<Option<ImageAnimation>> {
+        if !Self::backends().gif_webcodecs || self.codec(input.bytes) != Some(ImageCodec::Gif) {
             return Ok(None);
         }
         if input.bytes.len() > 64 * 1024 * 1024 {
             return Err(invalid());
         }
-        let Some((mut metadata, sizes)) =
+        let Some(track) = image_decoders::gif::AnimationTimeline(input.bytes, 65535) else {
+            return Ok(None);
+        };
+        // Only one raster destination is allocated per frame request.
+        let size = track.size;
+        if !(1..=32768).contains(&size.width)
+            || !(1..=32768).contains(&size.height)
+            || size.width * size.height > 64 * 1024 * 1024
+        {
+            return Err(invalid());
+        }
+        Ok(Some(ImageAnimation {
+            metadata: ImageFrameMetadata {
+                filename_extension: Some("gif"),
+                size,
+                orientation: ImageOrientation::kDefault,
+                alpha_type: image_resource::PaintImageAlphaType::Unpremultiplied,
+                opaque: false,
+            },
+            decoder: Box::new(WebGifFrames {
+                id: OnceLock::new(),
+                size,
+                count: track.durations.len(),
+            }),
+            durations: track.durations,
+            repetition_count: track.repetition_count,
+        }))
+    }
+
+    fn DecodeSize(
+        &mut self,
+        input: &ImageDecodeInput<'_>,
+    ) -> io::Result<Option<ImageFrameMetadata>> {
+        self.supported_sizes.clear();
+        let codec = self.codec(input.bytes);
+        if !matches!(codec, Some(ImageCodec::Jpeg | ImageCodec::Png)) {
+            return Ok(None);
+        }
+        if input.bytes.len() > 64 * 1024 * 1024 {
+            return Err(invalid());
+        }
+        let header = if codec == Some(ImageCodec::Png) {
+            image_decoders::png_image_decoder::DecodeSize(input.bytes).map(|m| (m, Vec::new()))
+        } else {
             image_decoders::jpeg_image_decoder::DecodeSize(input.bytes)
-        else {
+        };
+        let Some((mut metadata, sizes)) = header else {
             return Ok(None);
         };
         let size = metadata.size;
@@ -189,7 +277,7 @@ impl ImageDecoder for WebImageDecoder {
         }
         // createImageBitmap materializes an oriented snapshot. WebCodecs
         // supplies unrotated storage and a separate orientation instead.
-        if !Self::backends().jpeg_webcodecs {
+        if codec == Some(ImageCodec::Jpeg) && !Self::backends().jpeg_webcodecs {
             if metadata.orientation.uses_width_as_height() {
                 std::mem::swap(&mut metadata.size.width, &mut metadata.size.height);
             }
@@ -219,7 +307,7 @@ impl ImageDecoder for WebImageDecoder {
     fn DecodeInto(
         &mut self,
         input: &ImageDecodeInput<'_>,
-        metadata: &StaticImageMetadata,
+        metadata: &ImageFrameMetadata,
         size: IntrinsicSize,
         pixels: &mut [u8],
     ) -> io::Result<()> {
@@ -237,7 +325,7 @@ impl WebImageDecoder {
         &self,
         input: &ImageDecodeInput<'_>,
         desired_size: Option<IntrinsicSize>,
-        destination: Option<(&StaticImageMetadata, &mut [u8])>,
+        destination: Option<(&ImageFrameMetadata, &mut [u8])>,
     ) -> io::Result<DecodedImage> {
         let bytes = input.bytes;
         let codec = self.codec(bytes).ok_or_else(invalid)?;

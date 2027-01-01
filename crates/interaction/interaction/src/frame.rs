@@ -15,6 +15,7 @@ use crate::{
 use crate::engine::components::{DispatchContext, PopupInput};
 use crate::event_handling_unit::FrameEventHandling;
 use dom::InteractionStateMutation;
+use interaction_input::public::common::frame::history_user_activation_state::HistoryUserActivationState;
 use std::{cell::RefCell, rc::Rc};
 
 // cpp: interaction/interaction_engine.cc:88-118
@@ -80,6 +81,8 @@ pub(crate) struct FrameUnits {
     /// Lazily shared by hit nodes. The handle points weakly back to this frame.
     pub(crate) editing_positions:
         std::cell::OnceCell<Rc<crate::editing_unit::frame_editing_positions::FrameEditingPositions>>,
+    /// Navigation and CloseWatcher share LocalFrame's history activation.
+    pub(crate) history_activation: RefCell<HistoryUserActivationState>,
     pub(crate) default_actions: FrameDefaultActions,
     pub(crate) scrolling: FrameScrolling,
     /// The frame's handle on the engine's OutputUnit, given when it attaches.
@@ -269,10 +272,9 @@ impl<'a> Interaction<'a> {
                 interaction,
                 selections,
                 editing_positions: Default::default(),
-                default_actions: event_dispatch.InteractionActions().map_or_else(
-                    || FrameDefaultActions::new(None),
-                    |actions| actions.CreateFrame(),
-                ),
+                history_activation: Default::default(),
+                default_actions: event_dispatch.InteractionActions()
+                    .map_or_else(FrameDefaultActions::default, |actions| actions.CreateFrame()),
                 event_dispatch,
                 scrolling: FrameScrolling::default(),
                 output: RefCell::new(None),
@@ -429,9 +431,7 @@ impl<'a> Interaction<'a> {
         })
     }
     pub(crate) fn IsHistoryUserActivationActive(&self) -> bool {
-        self.units.default_actions.history_activation
-            .borrow()
-            .IsActive()
+        self.units.history_activation.borrow().IsActive()
     }
     pub(crate) fn NotifyHistoryUserActivationForFrame(
         &self,
@@ -445,9 +445,7 @@ impl<'a> Interaction<'a> {
     /// Page calls this on each live local frame after the typed consumption
     /// effect. It deliberately leaves transient activation unchanged.
     pub(crate) fn ConsumeHistoryUserActivationForFrame(&self) {
-        self.units.default_actions.history_activation
-            .borrow_mut()
-            .Consume();
+        self.units.history_activation.borrow_mut().Consume();
     }
     pub(crate) fn ConsumeHistoryUserActivation(&self) {
         (self.units.emit)(InteractionOutput::Effect(
@@ -557,7 +555,7 @@ impl<'a> Interaction<'a> {
         // DragController::ContextDestroyed (drag_controller.cc).
         let drag = input.DragController();
         if drag.ObservesExecutionContext(input.ExecutionContextKey()) {
-            if let Some(transfer) = drag.GetDragState().drag_data_transfer.borrow().clone() {
+            if let Some(transfer) = drag.DataTransfer() {
                 transfer.ClearDragImage();
                 transfer.SetAccessPolicyNumb();
             }
@@ -841,30 +839,16 @@ impl<'a> Interaction<'a> {
     pub(crate) fn ContinueFormSubmission(
         &self,
         document: &InteractionDocument,
-        result: Result<Option<crate::input_type::PrepareFormEntryListResult>, crate::input_type::FormDataAdmission>,
+        result: crate::input_type::FormSubmissionResult,
     ) {
         use crate::input_type::PrepareFormEntryListResult;
-        let prepared = match result {
-            Ok(Some(prepared)) => prepared,
-            Ok(None) => return,
+        let (prepared, parameters) = match result {
+            Ok(ready) => ready,
             Err(error) => {
                 self.EmitFormSubmissionError(error);
                 return;
             }
         };
-        let token = match &prepared {
-            PrepareFormEntryListResult::Ready(pending) => pending.Token(),
-            PrepareFormEntryListResult::NeedsLifecycle(token) => token,
-        };
-        let Some(mut parameters) = FormSubmissionParametersFor(
-            document,
-            token.Form(),
-            token.Submitter(),
-            self.HasTransientUserActivation(),
-        ) else {
-            return;
-        };
-        parameters.scheduling = token.Scheduling();
         match prepared {
             PrepareFormEntryListResult::Ready(pending) => {
                 // Append consumed the call-scoped geometry. Finish uses a
@@ -1760,50 +1744,4 @@ impl interaction_default::core::html::html_anchor_element::AnchorFrame for Frame
     fn Client(&self) -> Rc<dyn interaction_default::IAnchorNavigationClient> {
         self.client.clone()
     }
-}
-
-fn FormSubmissionParametersFor(
-    owner: &InteractionDocument,
-    form: u64,
-    submitter: Option<u64>,
-    has_activation: bool,
-) -> Option<crate::interaction_contract::FormSubmissionParameters> {
-    use interaction_default::core::loader::form_submission::FormSubmissionAttributes;
-    let owner = owner.borrow();
-    let document = owner.GetDocument();
-    let form_index = document.FindNodeById(form)?;
-    let submitter_index = submitter.and_then(|id| document.FindNodeById(id));
-    let attribute = |index: usize, name: &str| {
-        document
-            .Node(index)
-            .FindAttribute(name)
-            .map(|a| a.value.clone())
-    };
-    let value = |name: &str, override_name: &str| {
-        submitter_index
-            .and_then(|index| attribute(index, override_name))
-            .or_else(|| attribute(form_index, name))
-            .unwrap_or_default()
-    };
-    // Chromium 6c1d401fcca5 core/loader/form_submission.cc:272-275,400-414.
-    // Use the Document's effective base (including base-uri policy), and
-    // freeze the history decision before a delayed submission crosses load.
-    let mut target = value("target", "formtarget");
-    if target.is_empty() {
-        target = document.HTMLDocumentBaseTarget();
-    }
-    Some(crate::interaction_contract::FormSubmissionParameters {
-        scheduling: None,
-        form,
-        submitter,
-        action: value("action", "formaction")
-            .trim_matches(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c'))
-            .into(),
-        base_href: Some(document.BaseURL().AsStr().to_owned()),
-        replace_history_if_self: !document.LoadEventFinished() && !has_activation,
-        target,
-        method: FormSubmissionAttributes::ParseMethod(&value("method", "formmethod")),
-        enctype: FormSubmissionAttributes::ParseEncodingType(&value("enctype", "formenctype"))
-            .into(),
-    })
 }

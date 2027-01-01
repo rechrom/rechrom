@@ -9,7 +9,7 @@
 use interaction_output::core::editing::editing_behavior::InteractionTextSettings;
 use interaction_form_submission::{
     FormSubmissionInput, FormSubmissionTrigger, IFormSubmissionFrame, ImplicitControl,
-    OwnedEntryListScope,
+    OwnedEntryListScope, ScheduledSubmission,
 };
 pub use crate::select_frame::{
     RefreshSelectTextStyleAndContent, ResetSelectControl, SelectAllSelectControl,
@@ -23,7 +23,7 @@ use interaction_event_dispatch::core::dom::events::{
 use interaction_event_dispatch::core::fileapi::form_data_object::FormDataObject;
 use interaction_event_dispatch::core::events::submit_event::{SubmitEvent, SubmitEventInit};
 use super::{
-    Attribute, HasAttribute, InputTypeContext, InteractionDocument, IsElement, ReadNode,
+    HasAttribute, InputTypeContext, InteractionDocument, IsElement, ReadNode,
 };
 pub use crate::core::html::forms::html_form_element::RequestSubmitError;
 use crate::core::html::forms::{
@@ -120,9 +120,6 @@ impl DefaultActionState {
     }
 }
 
-fn AttributeValue(c: &InputTypeContext<'_>, id: u64, name: &str) -> String {
-    Attribute(&c.document, id, name)
-}
 /// The Blink class HTMLElementFactory constructed element `id` as
 /// (`HTMLElementClass`); control behaviour is chosen by it, not by tag strings.
 pub fn ElementClass(
@@ -297,48 +294,45 @@ impl IFormSubmissionFrame for SubmissionFrame<'_, '_> {
         let submit = EventRef::new(SubmitEvent::Create("submit", &init, c.clock.as_ref()));
         c.DispatchEvent(form, submit) == NativeDispatchEventResult::kNotCanceled
     }
-    fn Schedule(&self, state: &Rc<FormSubmissionState>, submitter: Option<u64>) {
-        let (c, form) = (self.c, self.form);
-        // Source cc:915-916: release is_submitting before flushing dialog events.
-        let _dialog_scope = c.host.BeginEventQueueScope();
-        let submit_scope = state.EnterOwnedSubmission();
-        let task_token = state.BeginScheduledSubmission();
-        // FormSubmission::Create cc:262-272: dialog returns before entry-list
-        // construction, so neither formdata nor URL/body encoding runs.
-        let method = submitter
-            .filter(|submitter| HasAttribute(&c.document, *submitter, "formmethod"))
-            .map(|submitter| AttributeValue(c, submitter, "formmethod"))
-            .unwrap_or_else(|| AttributeValue(c, form, "method"));
-        if crate::core::loader::form_submission::FormSubmissionAttributes::ParseMethod(
-            &method,
-        ) == crate::core::html::forms::html_form_element::SubmitMethod::Dialog
-        {
-            CloseFormDialog(c, form, submitter);
-            return;
-        }
-        if self.IsSandboxed() { return; }
-        // The typed entry-list continuation carries source ownership through
-        // lifecycle preparation; FrameLoader performs target scheduling only once.
-        let encoding = ReadNode(&c.document, form, |document, node, _| {
-            interaction_event_dispatch::core::fileapi::form_data::FormData::EncodingFromAcceptCharset(
-                node.FindAttribute("accept-charset")
-                    .map_or("", |attribute| attribute.value.as_str()),
-                document.EncodingName(),
-            )
-        })
-        .unwrap_or("UTF-8");
-        let mut prepared = PrepareFormEntryList(c, form, submitter, encoding);
-        if let Ok(Some(prepared)) = &mut prepared {
-            let token = match prepared {
-                PrepareFormEntryListResult::Ready(pending) => &mut pending.token,
-                PrepareFormEntryListResult::NeedsLifecycle(token) => token,
-            };
-            token.submission_scope = Some(submit_scope.clone());
-            token.task_token = Some(task_token);
-        }
-        c.host.ContinueFormSubmission(prepared);
+    fn BeginEventQueueScope(&self) -> interaction_form_submission::EventQueueScope<'_> {
+        self.c.host.BeginEventQueueScope()
+    }
+    fn Document(&self) -> std::cell::Ref<'_, dom::Document> {
+        std::cell::Ref::map(self.c.document.borrow(), |owner| owner.GetDocument())
+    }
+    fn HasTransientUserActivation(&self) -> bool {
+        self.c.host.HasTransientUserActivation()
+    }
+    fn CloseDialog(&self, submitter: Option<u64>) {
+        CloseFormDialog(self.c, self.form, submitter);
+    }
+    fn PrepareNavigation(
+        &self,
+        submission: &ScheduledSubmission,
+        mut parameters: FormSubmissionParameters,
+        encoding: &'static str,
+    ) {
+        let result = match PrepareFormEntryList(self.c, self.form, parameters.submitter, encoding) {
+            Ok(None) => return,
+            Ok(Some(mut prepared)) => {
+                let token = match &mut prepared {
+                    PrepareFormEntryListResult::Ready(pending) => &mut pending.token,
+                    PrepareFormEntryListResult::NeedsLifecycle(token) => token,
+                };
+                token.submission = Some(submission.clone());
+                parameters.scheduling = token.Scheduling();
+                Ok((prepared, parameters))
+            }
+            Err(error) => Err(error),
+        };
+        self.c.host.ContinueFormSubmission(result);
     }
 }
+
+/// Only navigation carries parameters. The FormData constructor and POST
+/// entry-list reads use the same preparation without a navigation request.
+pub type FormSubmissionResult =
+    Result<(PrepareFormEntryListResult, FormSubmissionParameters), FormDataAdmission>;
 
 /// HTMLFormElement::SubmitDialog cc:875-879. Ordinary ancestors, including
 /// the nearest closed dialog, are selected by the DOM owner. Closing itself
@@ -482,14 +476,8 @@ pub enum FormDataAdmission {
     StaleSubmission { form: u64 },
     NeedsValidation(super::form_validation::ValidationRequired),
 }
-/// The frame task retains the submission version and the source Document.
-/// Form attachment is checked synchronously by FinishEntryList, including
-/// after formdata dispatch (html_form_element.cc:892-899,942-952).
-#[derive(Clone, Debug)]
-pub struct FormSubmissionScheduling {
-    pub task: crate::core::html::forms::html_form_element::FormSubmissionTaskToken,
-    pub document_token: [u64; 2],
-}
+pub use interaction_form_submission::{FormSubmissionParameters, FormSubmissionScheduling};
+
 /// A source form submission's stable identity across lifecycle preparation.
 /// Values remain on the live DOM until the entry-list append stage.
 #[derive(Clone)]
@@ -497,15 +485,11 @@ pub struct FormSubmissionToken {
     identity: dom::Node,
     document_token: [u64; 2],
     require_active_connected: bool,
-    task_token:
-        Option<crate::core::html::forms::html_form_element::FormSubmissionTaskToken>,
     form: u64,
     submitter: Option<u64>,
     encoding: Rc<str>,
     state: Rc<FormSubmissionState>,
-    submission_scope: Option<
-        Rc<crate::core::html::forms::html_form_element::OwnedFormSubmissionScope>,
-    >,
+    submission: Option<ScheduledSubmission>,
 }
 impl FormSubmissionToken {
     pub fn SubmissionScope(
@@ -513,11 +497,11 @@ impl FormSubmissionToken {
     ) -> Option<
         Rc<crate::core::html::forms::html_form_element::OwnedFormSubmissionScope>,
     > {
-        self.submission_scope.clone()
+        Some(self.submission.as_ref()?.scope.clone())
     }
     pub fn Scheduling(&self) -> Option<FormSubmissionScheduling> {
         Some(FormSubmissionScheduling {
-            task: self.task_token.clone()?,
+            task: self.submission.as_ref()?.task.clone(),
             document_token: self.document_token,
         })
     }
@@ -674,12 +658,11 @@ fn PrepareFormEntryListForPurpose(
             identity,
             document_token,
             require_active_connected,
-            task_token: None,
             form,
             submitter,
             encoding: Rc::from(encoding),
             state,
-            submission_scope: None,
+            submission: None,
         },
     )
 }

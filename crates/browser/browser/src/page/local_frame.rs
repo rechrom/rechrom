@@ -263,8 +263,11 @@ impl FrameTree {
             .main_frame
             .Page()
             .ok_or_else(|| io::Error::other("local root detached"))?;
-        let parent_runtime = self
-            .FrameDocument(parent)
+        let parent_frame = self
+            .FrameOrMain(parent)
+            .ok_or_else(|| io::Error::other("child parent frame detached"))?;
+        let parent_runtime = parent_frame
+            .CurrentDocument()
             .ok_or_else(|| io::Error::other("child parent Document detached"))?;
         let parent_layout = parent_runtime.Layout().borrow();
         for frame in children {
@@ -288,9 +291,9 @@ impl FrameTree {
             {
                 continue;
             }
-            // FrameView owns the movement history. Use the same resident
-            // IntersectionGeometry path as FrameView::UpdateViewportIntersection,
-            // rather than substituting an embedded element's bounding box.
+            // FrameView::UpdateViewportIntersection (frame_view.cc:110-131).
+            // The owner is observed against the implicit local root, even
+            // when its own document is embedded in another frame.
             let standardized_zoom = parent_runtime.engines
                 .document
                 .borrow()
@@ -299,7 +302,7 @@ impl FrameTree {
             let geometry = parent_layout
                 .Query().ComputeIntersectionGeometryForNode(
                     owner.Id(),
-                    None,
+                    parent_frame.ImplicitIntersectionRoot(),
                     standardized_zoom,
                     intersection_observer::OcclusionState::Unknown,
                     &intersection_observer::IntersectionObserverParams {

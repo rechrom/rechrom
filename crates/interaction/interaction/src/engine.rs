@@ -324,6 +324,12 @@ impl InteractionEngine {
         delegate.units.event_dispatch.Detach(*frame);
         self.components.Detach(*frame);
         self.event_handling().DetachFrame(*frame, delegate.units.AttachedInput());
+        // The outgoing document owns the registry. DidBindDocument runs
+        // on a fresh frame and cannot cancel the previous owner's timers.
+        // Clear only after unpublishing the frame, since the client can reenter.
+        if let Some(controls) = delegate.units.scrolling.Scrollbars() {
+            controls.Clear();
+        }
     }
 
     fn IsCurrent(&self, frame: InteractionFrameId, interaction: &Interaction<'_>) -> bool {
@@ -603,17 +609,15 @@ impl InteractionEngine {
     fn EnsureAutoscrollController(&self) -> Option<Rc<dyn layout::queries::LayoutAutoscrollController>> {
         let handler = self.components.handling.as_ref()?;
         let page = self.event_handling().Page();
-        if let Some(existing) = page.autoscroll_services.borrow().clone() {
-            return Some(existing);
+        if page.AutoscrollServices().is_none() {
+            let host = self.attachments.borrow().first()?.1.host.clone();
+            handler.BindAutoscroll(components::AutoscrollBinding {
+                host,
+                controllers: page,
+                output: &self.output,
+            });
         }
-        let host = self.attachments.borrow().first()?.1.host.clone();
-        handler.BindAutoscroll(components::AutoscrollBinding {
-            host,
-            controllers: page,
-            output: &self.output,
-        });
-        let controller = page.autoscroll_services.borrow().clone()?;
-        Some(controller)
+        Some(page.AutoscrollServices()?.clone())
     }
 
     /// Page::Animate's AutoscrollController::Animate runs in the frame of
@@ -622,17 +626,17 @@ impl InteractionEngine {
     /// animation. The embedder applies `SelectionAutoscroll(now)` to it once
     /// per BeginFrame.
     pub fn AutoscrollAnimationFrame(&self) -> Option<InteractionFrameId> {
-        let owner = self
-            .event_handling()
-            .Page()
-            .autoscroll_services
-            .borrow()
-            .clone()?;
-        self.frames
-            .borrow()
-            .iter()
-            .map(|(id, _)| *id)
-            .find(|id| owner.NeedsAnimationInFrame(*id as usize))
+        // The engine may reenter and change frame membership. Query it
+        // before borrowing the list and validate against the live frames.
+        let target = self.event_handling().Page().AutoscrollServices()?.AnimationFrame()?;
+        self.frames.borrow().iter().any(|(id, _)| *id == target).then_some(target)
+    }
+
+    fn ListensForPostLayoutHover(&self) -> bool {
+        self.components
+            .handling
+            .as_ref()
+            .is_some_and(|handler| handler.ListensForPostLayoutHover())
     }
 
     /// MouseEventManager::HoverStateDirty of `frame` (the local root's
@@ -642,6 +646,9 @@ impl InteractionEngine {
     /// `RecomputeMouseHoverState` (LocalFrameView::RunPostLifecycleSteps →
     /// EventHandler::RecomputeMouseHoverStateIfNeeded).
     pub fn HoverStateDirty(&self, frame: InteractionFrameId) -> bool {
+        if !self.ListensForPostLayoutHover() {
+            return false;
+        }
         self.event_handling()
             .Page()
             .Frame(frame)
@@ -657,6 +664,9 @@ impl InteractionEngine {
     /// view (IsMousePositionUnknown) marks nothing. Returns whether it
     /// marked.
     pub fn MayUpdateHoverWhenContentUnderMouseChanged(&self, frame: InteractionFrameId) -> bool {
+        if !self.ListensForPostLayoutHover() {
+            return false;
+        }
         let Some(handling) = self.event_handling().Page().Frame(frame) else {
             return false;
         };

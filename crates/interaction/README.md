@@ -122,6 +122,7 @@ let components = browser::InteractionComponents {
     gesture_detection: None,
     handling: Some(Box::new(browser::WheelEventHandlingEngine::new(
         Box::new(browser::WheelInputEngine),
+        Box::new(browser::ScrollControlsEngine),
     ))),
     hit_testing: Some(Box::new(browser::HitTestingEngine::default())),
     scrolling: Some(Box::new(browser::ScrollingEngine::default())),
@@ -173,9 +174,17 @@ consult the existing pointer manager without creating one. The mouse state
 read by cursor queries and the keyboard state used by scroll completion
 remain available independently of the full handler.
 
-The wheel widget binds only the scrolling package's `IFrameScrollbars`
-for activity, timers and document teardown. The full widget binds one
-`FrameScrollControls` instance extending that interface. Hit testing,
+Both widgets inject the [scroll controls engine](event_handling/interaction_scroll_controls/src/lib.rs)
+next to wheel input. During attachment the selected engine receives a
+weak frame client and returns one registry per document. Rebinding the
+viewport keeps that registry. Navigation clears its timers and the new
+document receives a fresh registry.
+
+The wheel widget requests `IScrollControlsEngine<dyn IFrameScrollbars>`
+for activity, timers and document teardown. Its `ScrollbarRegistry` holds
+only scrollbar state. The full widget requests `IScrollControlsEngine`
+and receives one `FrameScrollControls` instance. Its `ScrollControlRegistry`
+adds resize handles to that same scrollbar registry. Hit testing,
 pointer capture and timer delivery all refer to the same native scrollbar.
 Only the full widget installs the frame view used to cancel scroll animations
 on gesture tap-down.
@@ -237,6 +246,7 @@ let handling = browser::EventHandlingEngine::new(
     Box::new(browser::KeyboardInputEngine),
     Box::new(browser::GestureInputEngine),
     Box::new(browser::WheelInputEngine),
+    Box::new(browser::ScrollControlsEngine),
     Box::new(browser::CursorEngine),
     Box::new(browser::HoverEngine),
     Box::new(browser::DragTargetEngine),
@@ -249,6 +259,34 @@ config.rendering.interaction = Some(browser::InteractionComponents {
 }.into());
 ```
 
+During construction, the widget calls `RegisterNodeRemoval` on the mouse
+child and then the pointer child, in Blink's pre-unlink order. Each child
+chooses its listener. The mouse listener uses `RegisterBeforeUnlink`.
+The pointer listener uses `Register` to also clear pending capture when
+each element leaves the tree. Both borrow the affected frame's existing
+state. During unlink, read the tree through `node.relations` because the
+Document is already mutably borrowed.
+
+A custom `IMouseInputEngine` can keep the default registration or override
+this method to manage its lifetime. For example, a child with a
+`removal: Option<browser::NodeRemovalRegistration>` field can install its
+own `INodeRemovalListener` and cancel it later with `self.removal.take()`.
+
+```rust,ignore
+fn RegisterNodeRemoval(
+    &mut self,
+    registry: &mut browser::NodeRemovalRegistry,
+) -> Option<browser::NodeRemovalRegistration> {
+    self.removal = Some(registry.RegisterBeforeUnlink(Box::new(MouseListener)));
+    None
+}
+```
+
+Returning the handle transfers ownership to the widget. Dropping it
+cancels subsequent callbacks, including nested dispatch during the current
+call. A replacement listener that uses native mouse state should call
+`node.UpdateMouseTargets()` in `NodeWillBeRemoved`.
+
 The full constructor accepts an `ICursorEngine`. Its default implementation
 in `event_handling/interaction_cursor` selects a cursor from CSS, images and
 the hit frame's input state. Mouse movement reuses the existing hit. The
@@ -256,6 +294,28 @@ cursor timer and lifecycle updates query from the local root, then lend
 the original hit to the same engine. Returning `Ok(None)` keeps the current
 cursor. A replacement can select a standard cursor without allocating CSS
 image diagnostics or querying editing positions.
+
+During assembly the widget calls `ICursorEngine::RegisterCursorUpdates`
+on the injected instance. The default `events.Register()` subscribes it
+to both lifecycle and timer refreshes. For example, a child can retain
+the timer subscription and leave lifecycle refreshes with the widget.
+
+```rust,ignore
+fn RegisterCursorUpdates(
+    &mut self,
+    events: &mut browser::CursorUpdateRegistry,
+) -> Option<browser::CursorUpdateRegistration> {
+    self.timer = Some(events.RegisterTimer());
+    Some(events.RegisterPostLayout())
+}
+```
+
+Dropping `self.timer.take()` suppresses even a previously queued cursor
+refresh. The frame still consumes the timer generation. A lifecycle pass
+flushes pending scrollbar activities before checking the subscription.
+Forced refreshes bypass the hit cache only for a subscribed listener.
+Returning `None` without retaining any handles keeps synchronous mouse
+selection alone. Cursor and Hover use separate widget registries.
 
 The `IHoverEngine` child in `event_handling/interaction_hover` handles two
 different updates. After layout the mouse manager consumes its dirty bit
@@ -267,7 +327,32 @@ a pseudo-element) moves the target to the surviving ancestor and schedules
 one zero-delay update for a visible, known mouse. A real move cancels the
 pending timer. The frame owns timer generation and cancellation.
 
-The full constructor takes an `IDragTargetEngine`. The Page's DragController
+The widget calls `IHoverEngine::RegisterHover` once. By default,
+`HoverRegistry::Register()` subscribes that instance to both paths.
+`RegisterPostLayout()` selects synthetic moves. `RegisterTimer()` pairs
+the detach notification with its timer. A custom child can own one
+registration and let the widget retain the other.
+
+```rust,ignore
+fn RegisterHover(
+    &mut self,
+    events: &mut browser::HoverRegistry,
+) -> Option<browser::HoverRegistration> {
+    self.timer = Some(events.RegisterTimer());
+    Some(events.RegisterPostLayout())
+}
+```
+
+Dropping `self.timer.take()` stops further detach requests and hover timer
+callbacks. An already posted task still consumes its frame generation.
+It cannot hit-test through a cancelled subscription. Post-layout moves,
+cursor updates and the active interval timer continue independently.
+`HoveredElementDetached` runs inside the document mutation and only
+returns whether the frame should schedule a deferred update.
+
+The widget sends each action to `IDragTargetEngine::HandleDrag`. Its default
+implementation enters the Page controller once and calls `HandleInput` on
+the installed instance for each target phase. The Page's DragController
 owns each transfer, its permissions and the accepted operation. It borrows
 two interfaces for the duration of the action.
 
@@ -313,9 +398,23 @@ and lends a `DragSourceInput` for each attempt. The default child resolves
 a draggable node at the press, checks per-axis distance for button drags,
 orders transfer preparation, `dragstart` and system drag initiation, and
 cleans up canceled attempts. Gesture drags use their gesture threshold.
-A canceled `dragstart` never reaches the system drag service.
+A canceled `dragstart` never reaches the system drag service. When a system
+drag finishes, the same engine receives `EndDrag`. The default child routes
+the end event before clearing the Page controller.
 
-The Page's DragController owns the source node, data and drag image.
+The Page owns one `DragController` directly. Local frames borrow it through
+`LocalFramePage::GetDragController`. The pointer and drag paths share the
+frame's mouse manager. An idle hover check reads `HasDragSource()` without
+creating a drag state. A source transaction retains the active state across
+script callbacks. Destroying its execution context detaches that state so a
+new document cannot inherit the old source or transfer.
+
+`DragImageFrame` holds the source frame binding during image painting.
+After publishing the source state, the controller calls `StartDragging`
+through the live frame. It resolves the current ChromeClient and checks for
+input errors immediately before entering the host. A missing frame and a
+host that does not support system drag keep their separate error paths.
+
 Selecting text or an editable image can use the frame's native selection.
 Element and link drags can reach DOM listeners without that binding.
 Only the fallback for extending a selection binds mouse selection geometry
@@ -331,6 +430,21 @@ ScrollManager or Layout destruction can stop the same operation. The Page
 attaches the local root's stop services once. A wheel-only widget leaves
 autoscroll out and still binds the viewport, wheel manager and animators.
 
+`LocalFrameEventDispatch::GetPage()` lends the current dispatcher's
+`LocalFramePage` interface for the duration of the call. Mouse selection,
+drag and pointer input use this same view. The Page installs the controller
+and its stop services together once, after resolving the local root. Input
+borrows both. Layout and ScrollManager can retain the controller across
+calls.
+
+For a selection or drag tick, Page animation asks the controller for its
+target once before reading the attached frames. A frame lookup can call
+back into the host and end the scroll. The default engine discards that
+answer if its active layout object changed. The Page then checks the target
+against current membership. `AutoscrollLayout::FrameIdentity` and
+`IAutoscrollEngine::AutoscrollFrameIdentity` return `Option<u64>` on every
+target, including WASM32. Layout object identity remains pointer-sized.
+
 Both constructors accept an `IWheelInputEngine`. The default child in
 `event_handling/interaction_wheel_input` handles phase changes, target
 selection and subframe delivery. Each frame lends a `WheelInput` to the
@@ -340,35 +454,50 @@ the adjacent managers on the latched path. Canceling a wheel in a child
 releases the parent latch. The next packet can hit another element even
 if its phase is `Changed`.
 
-The widget borrows the queue's packet for one call. The default child in
-`event_handling/interaction_pointer_input` delivers each changed contact
-with its own coalesced and predicted samples. The parent reads the live
-frame geometry for each contact because a listener can change the view.
-It transforms that contact and its samples together. After the last
-contact the child asks the parent to dispatch buffered touch events once.
+The [widget](event_handling/interaction_event_handling/src/widget_event_handler.rs)
+routes borrowed packets. [InputFrame](event_handling/interaction_input_frame/src/lib.rs)
+pairs the local frame's retained EventHandler with the current listener turn.
+A child may consume an input without entering the default handler. The frame
+retains capture, focus and timer state across calls. The widget and frame
+never construct another device engine during dispatch.
 
-For a mouse move, the parent reads the root view once and applies the
-same transform to the event and its coalesced and predicted samples.
-The child in `event_handling/interaction_mouse_input` sends the resulting
-`MousePacket` to the appropriate handler through `IMouseInputClient`.
+The [pointer child](event_handling/interaction_pointer_input/src/routing.rs)
+notifies the widget and reads the live view for each changed contact because
+the preceding listener may have changed it. It transforms the contact and
+its coalesced and predicted samples in place, tracks implicit capture across
+local frames and flushes each contacted frame once after the last contact.
+
+The [mouse child](event_handling/interaction_mouse_input/src/widget_event_handler.rs)
+accepts `MouseInput::Widget` for physical packets and `MouseInput::Hover`
+for a post-layout move. Physical samples share one root transform. The
+synthetic move already has frame coordinates and no platform samples.
 A press or release can run script. Before sending a context menu the
 child queries the live widget again and skips the menu if it detached.
-The browser test in [interaction_components.rs](../browser/browser/src/page/layout_output_tests/interaction_components.rs)
-changes the move result while retaining the original DOM target.
+The [browser tests](../browser/browser/src/page/layout_output_tests/interaction_components.rs)
+check both paths through the same injected instance.
 
-The `event_handling/interaction_keyboard_input` child uses the local root's
-`WidgetKeyboardState`. A consumed keydown can suppress the next character
-across separate input calls. `IKeyboardInputClient::WithFocusedFrame`
-lends one frame for both access-key handling and character dispatch.
+The `event_handling/interaction_keyboard_input` child converts a borrowed
+host key through `IKeyboardInputEngine::ConvertKey`. It needs no pointer
+scale or frame queue packet. An existing canonical packet bypasses this
+conversion, so its native codes, modifiers and timestamp survive dispatch.
+The default converter and DOM event construction use the same
+[UI Events key tables](interaction_input/src/ui/events/keycodes/dom/keycode_data.rs).
+Names are sorted for lookup. A compile-time index maps numeric values
+back to those rows. A single Unicode scalar takes the direct path.
+
+Both paths use the local root's `WidgetKeyboardState`. A consumed keydown
+can suppress the next character across separate input calls.
+`IKeyboardInputClient::WithFocusedFrame` lends one frame for both
+access-key handling and character dispatch.
 A keyboard context menu resolves focus again after the key listener runs.
 Composition and committed text enter `IEditingEngine::Input` in the focused
 frame. The listener binding lends a dispatcher to the editor and combines
 the input method's result with any DOM cancellation in that turn.
 
 Page routes double tap to zoom and scroll gestures to the compositor.
-For the remaining gestures the widget resolves one adjusted target.
-The `event_handling/interaction_gesture_input` child uses that same
-`IGestureInputTarget` to update the highlight and dispatch the event.
+For the remaining gestures, the widget passes the event and live view to
+`event_handling/interaction_gesture_input`. The child transforms the gesture
+and resolves one adjusted target for both highlighting and DOM dispatch.
 
 `IEditingEngine::HandleKeyboardEvent` receives a borrowed `KeyboardEditContext`.
 Use `TakeEditCommands()` to consume the current key's commands once, before
@@ -423,7 +552,7 @@ resets select type-ahead and dismisses an open native popup. Omitted
 engines receive no callbacks.
 
 The `default_actions/` branch assembles the Page's default actions. Its
-root crate `interaction_default` takes thirteen children through interfaces.
+root crate `interaction_default` takes fifteen children through interfaces.
 
 | Child interface | Sibling crate | Responsibility |
 | --- | --- | --- |
@@ -433,12 +562,14 @@ root crate `interaction_default` takes thirteen children through interfaces.
 | ├ `ISummaryActivationEngine` | [`activation/summary_activation`](default_actions/activation/summary_activation/src/lib.rs) | Check the main summary and nested controls before activation |
 | └ `IKeyboardActivationEngine` | [`activation/keyboard/keyboard_activation`](default_actions/activation/keyboard/keyboard_activation/src/lib.rs) | Handle keyboard clicks and coordinate radio focus and activation |
 |   └ `IRadioNavigationEngine` | [`activation/keyboard/radio_navigation`](default_actions/activation/keyboard/radio_navigation/src/lib.rs) | Find a focusable group member in DOM order, including wraparound |
-| `IFormValidationEngine` | `interaction_form_validation` | Check a control or form, dispatch invalid events and choose the first reportable control |
-| `IFormSubmissionEngine` | `interaction_form_submission` | Admit submission, run interactive checks, dispatch submit and guard scheduling |
+| `IFormValidationEngine` | `interaction_form_validation` | Evaluate control constraints, compute validation messages and range flags, dispatch invalid events and choose the first reportable control |
+| `IFormSubmissionEngine` | `interaction_form_submission` | Admit submission, run interactive checks, dispatch submit and schedule dialog or navigation work |
 | `IFormDataEngine` | [`form_data`](default_actions/form_data/src/lib.rs) | Construct the ordered entries for script, submission and POST navigation |
 | `IFormResetEngine` | [`form_reset`](default_actions/form_reset/src/lib.rs) | Run cancelable reset, restore associated controls and notify the frame |
 | `IFormHistoryEngine` | [`form_history`](default_actions/form_history/src/lib.rs) | Attach a document controller for lazy history snapshots, matching and restoration |
 | `ITemporalInputEngine` | [`temporal_input`](default_actions/temporal_input/src/lib.rs) | Share partial date and time edits across keyboard, focus, validation and history |
+| `IRangeInputEngine` | [`range_input`](default_actions/range_input/src/lib.rs) | Interpret range keys using the live step constraints, writing direction and slider appearance |
+| `IKeyboardDefaultEngine` | [`keyboard_default`](default_actions/keyboard_default/src/lib.rs) | Order editor, focus, dismissal and page scrolling actions for keyboard events |
 | `ISpinButtonEngine` | [`spin_button`](default_actions/spin_button/src/lib.rs) | Route spin button mouse input, arrow keys, wheel steps, capture and scheduled repeats |
 | `IAnchorEngine` | [`anchor`](default_actions/anchor/src/lib.rs) | Select live links and handle keyboard activation, clicks and deferred navigation |
 | `IPickerEngine` | [`picker/picker`](default_actions/picker/picker/src/lib.rs) | Route activation, script requests, native replies and file drops to the installed children |
@@ -476,6 +607,8 @@ let actions = browser::DefaultActionEngine::new(
     Box::new(browser::FormHistoryEngine),
     Box::new(browser::TemporalInputEngine),
     Box::new(browser::SpinButtonEngine),
+    Box::new(browser::RangeInputEngine),
+    Box::new(browser::KeyboardDefaultEngine),
     Box::new(browser::AnchorEngine),
     Box::new(browser::PickerEngine::new(
         Box::new(browser::FilePickerEngine),
@@ -505,7 +638,7 @@ config.rendering.interaction = Some(browser::InteractionComponents {
 ```
 
 `IDefaultActionEngine::CreateFrame` creates fresh form state for the
-Document. The built-in engine shares its nine selected control policies
+Document. The built-in engine shares its eleven selected control policies
 across frames. The validation client stays with the Page because it can
 retain a frame's form state. Event dispatch, nested listeners and history
 restoration use the choices installed on that frame. A frame without
@@ -549,6 +682,22 @@ order even after a listener moves a radio. It skips unfocusable members
 and wraps at the boundary without collecting the group. The keyboard
 parent focuses the returned node and dispatches its simulated click.
 Declining navigation leaves the key for subsequent default handlers.
+
+Script, style and native checks use the same `IFormValidationEngine`
+installed on the frame. The frame lends `EvaluateControl` the Document,
+pattern cache, number parser and access to the temporal and textarea
+editors. It writes the returned validity and range flags to the live
+control and releases the borrow before dispatching `invalid`. Script
+can also use the built-in evaluator on a frame without default actions.
+
+After `submit` listeners return, `IFormSubmissionEngine` borrows the live
+Document to resolve the form and submitter attributes. An empty override
+still wins. A dialog submission skips entry construction. For navigation,
+the engine freezes the target, action, method, encoding and history policy
+and releases its borrow before calling the frame. The frame carries these
+values with the form guard and task version through any layout update.
+The same submission parameters reach the loader even if a `formdata`
+listener changes the form.
 
 The Page selects one `IFormDataEngine` for `new FormData(form, submitter)`,
 native submission and the Navigation API's POST data. The
@@ -623,12 +772,34 @@ The same session reports bad input and saves the minute for restoration.
 substitutes a different digit through the public constructor, drives a
 native key at the minute field and restores the edit in a second Page.
 
+A range control lends its Document, index, number parser and key to
+[`IRangeInputEngine`](default_actions/range_input/src/lib.rs). The engine
+maps arrow keys through the writing direction, uses one percent of the
+interval for `step=any`, and clamps each step. `Handled` consumes a key
+at the limit without a value change. For `SetValue`, the view releases
+the Document borrow before the scoped input and change events. Only
+`Ignored` leaves the key available for the remaining default actions.
+
+[`IKeyboardDefaultEngine`](default_actions/keyboard_default/src/lib.rs)
+runs on the input turn. A text field calls the base handler early and
+skips the later Node call. Other controls get the first opportunity to
+consume the event. The installed engine orders focusgroup and editor
+handling, routes Tab and Escape, and maps navigation keys to scrolling.
+The frame lends the current event and mouse press node through a short
+adapter. It owns the scrolling key and weak scrollend target across
+events. This policy is independent of widget input conversion and
+keyboard activation of buttons and radio groups.
+
 The Page selects one [`ISpinButtonEngine`](default_actions/spin_button/src/lib.rs).
 A mouse event arrives at the inner shadow button. Arrow keys, wheel and
 focus events arrive at its owner. Both paths borrow `SpinButtonInput`.
-The button chooses the step direction. `ISpinButtonOwner` applies it through
-the live number input, preserving its step range, beforeinput and change
-events. `ISpinButtonFrame` provides layout reads, pointer capture, blocking
+The button chooses the direction and applies the number input's constraints
+using the live attributes. Script and user actions share decimal alignment
+and clamping in `input_values::step::StepRange::ApplyStep`. Script rejects
+`step=any` while a user action uses the default step. Only the spin path
+asks `ISpinButtonOwner` to dispatch cancelable `beforeinput`. The owner
+also commits the value and sends input, change and accessibility events.
+`ISpinButtonFrame` provides layout reads, pointer capture, blocking
 wheel registration and scheduling. The frame keeps button state by document
 identity and node ID.
 
@@ -1059,13 +1230,15 @@ size-sensitive embedder should name only the implementations it wants to link.
 | │ ├ `ISummaryActivationEngine` | Main summary eligibility and nested control exclusion |
 | │ └ `IKeyboardActivationEngine` | Button, summary, clickable input, checkbox and radio key handling |
 | │   └ `IRadioNavigationEngine` | Arrow direction, focusable group traversal and wraparound |
-| ├ `IFormValidationEngine` | Interactive validation and invalid event ordering |
-| ├ `IFormSubmissionEngine` | Script, button and implicit submission, reentry and scheduling admission |
+| ├ `IFormValidationEngine` | Control validity, messages, range flags and invalid event ordering |
+| ├ `IFormSubmissionEngine` | Script, button and implicit submission, reentry and task scheduling |
 | ├ `IFormDataEngine` | Layout preflight, ordered control entries, file identity and password metadata |
 | ├ `IFormResetEngine` | Script and native activation, cancellation, per-form reentry and control defaults |
 | ├ `IFormHistoryEngine` | Per-document controller, lazy serialization, duplicate control matching and queued restoration |
 | ├ `ITemporalInputEngine` | Frame editor session, field focus, numeric and symbolic input, validation and history |
-| ├ `ISpinButtonEngine` | Inner button input, owner events, pointer capture and repeat scheduling |
+| ├ `IRangeInputEngine` | Range key handling, direction and step constraints |
+| ├ `IKeyboardDefaultEngine` | Keyboard default order, focus, editor and scrolling requests |
+| ├ `ISpinButtonEngine` | Number stepping, owner events, pointer capture and repeat scheduling |
 | ├ `IAnchorEngine` | Link eligibility, Enter, clicks, download policy, audit pings and navigation continuations |
 | ├ `IPickerEngine` | File and color activation, script opening, replies and drops |
 | │ ├ `IFilePickerEngine` | File requests, selection identity, directory results and drops |
@@ -1335,8 +1508,15 @@ folded them into one per-Document owner, `page_focus_controller::DocumentFocus`
    owners onto `EditingUnit` (C5b), their host methods become direct calls
    on those units and the host keeps only the EventDispatchUnit edges, the
    turn's geometry and the C8b tails. EventDispatcher keeps the activation
-   result on the dispatch stack. The per-frame owner (`DefaultActionState`, the form navigation
-   preparation) is the unit's `FrameDefaultActions`.
+   result on the dispatch stack. `FrameUnits` owns history activation
+   so navigation and CloseWatcher borrow the same state. `FrameDefaultActions`
+   keeps Window bindings until the first control or validity query. Registered
+   actions provide the frame's control engines. Without them, an explicit
+   script validation request can still create form state on demand. Select
+   mutations only notify existing controls. Each dispatch borrows its
+   dispatcher and live control state through `InputTypeContext`. Validation
+   queries and document services that can outlive the turn retain their
+   own handles.
 3. *One InputType model.* Done for the InputTypes (C6b row (4)); the form,
    select, `<button>` and text-control value ports listed there remain.
    The facade types merge into the translated ones,
@@ -1791,7 +1971,7 @@ old preedit uses its offsets or the text iterator directly
 
 The keyboard reads a text node's writing mode from
 its own layout object. Pointer selection checks suggestion markers at
-the flat-tree caret. The [keyboard menu](event_handling/interaction_event_handling/src/core/input/event_handler/nonlocated_context_menu.rs)
+the flat-tree caret. The [keyboard menu](event_handling/interaction_input_frame/src/core/input/event_handler/nonlocated_context_menu.rs)
 caches selection facts for one placement. Dragging an editable link
 uses the same ordered endpoints and DOM link lookup without computing
 caret rectangles (event_handler.cc:2239–2382, drag_controller.cc:1175–1188).
@@ -2198,7 +2378,7 @@ A collapsed caret and a request to show just the extent go through
 the current selection. The second borrows the visible focus resolved after
 layout. Neither commits the whole range. Missing geometry skips the scroll.
 
-For a [keyboard context menu](event_handling/interaction_event_handling/src/core/input/event_handler/nonlocated_context_menu.rs),
+For a [keyboard context menu](event_handling/interaction_input_frame/src/core/input/event_handler/nonlocated_context_menu.rs),
 EventHandler updates layout and requests `ContextMenuSelection` through
 the installed selection engine. The geometry child reads both endpoints
 in one frame view. Return `Some(NonLocatedSelection::default())` for an
@@ -2210,7 +2390,7 @@ and repeated menu requests.
 
 For pointer input the parent checks that the frame has a live selection
 and lends the installed pointer child alongside its frame client.
-[Mouse and gesture dispatch](event_handling/interaction_event_handling/src/core/input/mouse_selection_frame.rs)
+[Mouse and gesture dispatch](event_handling/interaction_input_frame/src/core/input/mouse_selection_frame.rs)
 binds one [FrameMouseSelection](editing/selection/pointer/pointer_selection_frame/src/lib.rs)
 for the call. The pointer parent and both children share that view. Its
 [live positions](editing/selection/pointer/pointer_selection_frame/src/positions.rs)
@@ -2272,7 +2452,7 @@ an existing range and a press over a selected subframe can request
 (selection_controller.cc:955–1024,1222–1265,1428–1453).
 
 For a trusted `contextmenu`, the [raw target default action](default_actions/interaction_default/src/default_actions_unit.rs)
-runs after listeners and respects cancellation. The [event handler](event_handling/interaction_event_handling/src/core/input/event_handler.rs)
+runs after listeners and respects cancellation. The [event handler](event_handling/interaction_input_frame/src/core/input/event_handler.rs)
 reads the mouse fields and drops the event borrow before a fresh
 read-only hit test. The hit frame binds its own pointer engine. The
 controller preserves an existing selection under the pointer and consults
@@ -2730,6 +2910,8 @@ Form-control foundations and concrete types:
 | `default_actions/picker/color_picker/src/` | ColorInputType chooser and ColorChooserClient |
 | `default_actions/anchor/src/` | HTMLAnchorElementBase, HTMLAreaElement, anchor utilities and target admission |
 | `default_actions/navigation_request/src/` | FrameLoadRequest, ResourceRequest and navigation policy |
+| `default_actions/range_input/src/` | RangeInputType keyboard stepping |
+| `default_actions/keyboard_default/src/` | KeyboardEventManager default actions for DOM keys |
 | `default_actions/spin_button/src/` | SpinButtonElement and TextFieldInputType spin button defaults |
 | `default_actions/temporal_input/src/` | MultipleFieldsTemporalInputTypeView, DateTimeEditElement and field state |
 | `default_actions/interaction_type_ahead/src/lib.rs` | `core/html/forms/type_ahead.{h,cc}` incremental search |
@@ -2771,7 +2953,7 @@ scroll chaining/default action, and typed scroll updates. Compositor scrolling
 and pending/active-tree state remain in `compositor`.
 
 For a pointer resize (paint_layer_scrollable_area.cc:2442–2515), Layout
-plans pixel lengths. The [frame adapter](interaction/src/scrolling_unit/pointer_scroll_controls.rs)
+plans pixel lengths. The [scroll controls engine](event_handling/interaction_scroll_controls/src/controls.rs)
 asks the document's [Style query](../style/style/src/engine/queries.rs)
 for the next inline declaration. It releases the view before sending the
 DOM mutation. The second dimension reads the declaration left by the first.
@@ -2812,7 +2994,7 @@ keeps the per-frame unit assembly in its unit modules (`src/*_unit/`, `frame.rs`
 
 The host `InputEvent` values and the widget's input queue are
 `event_handling_unit/`, cursor selection `hit_testing_unit/cursor.rs`, the
-native scrollbar controls `scrolling_unit/pointer_scroll_controls.rs` (D2).
+native scrollbar controls in `interaction_scroll_controls` (D2).
 The frame's event dispatcher is `event_dispatch_unit/dispatcher.rs`, the frame
 binding (`Interaction`, `FrameUnits`) `frame.rs`, the Page-facing values
 `interaction_contract.rs` and `page_interaction.rs`. These modules convert the

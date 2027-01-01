@@ -1,7 +1,7 @@
 //! The embedded DevTools client uses the same window mounts and local CDP
 //! channels as a host. Its inspected target is independent of its own PageId.
 use crate::{mount::Request, CdpEndpoint, CdpError, CdpEvent, CdpTarget, MountedPage, PageId, PageOptions};
-use crate::controller::{chrome::browser_host::{BrowserMessage, Input}, protocol::Command};
+use crate::controller::{browser_ui::browser_host::{BrowserMessage, Input}, protocol::Command};
 use std::sync::Arc;
 
 /// The request belongs to this window. Closing or switching tabs invalidates
@@ -126,22 +126,17 @@ pub fn open(endpoint: &CdpEndpoint, html: String) -> Result<MountedPage, CdpErro
         let _ = sender.send(Command::Page(request));
     })?;
     let sender = endpoint.commands.clone();
-    let mut options = PageOptions::new(html).with_title("DevTools").on_action(move |control| {
-        if control == "close" {
-            let _ = sender.send(Command::Page(Request::Close(id)));
-        }
+    let options = PageOptions::sidebar(html, "DevTools", move || {
+        let _ = sender.send(Command::Page(Request::Close(id)));
     });
     let sender = endpoint.commands.clone();
-    options.host = Some(Arc::new(move |message| {
+    let options = options.on_message(move |message| {
         if let Err(error) = channel.send(message.to_owned()) {
             let _ = sender.send(Command::Page(Request::Message(
                 id,
                 error.reply_for(message),
             )));
         }
-    }));
-    let page =
-        MountedPage::create(&endpoint.commands, id, options).map_err(|_| CdpError::Closed)?;
-    page.show_in("sidebar").map_err(|_| CdpError::Closed)?;
-    Ok(page)
+    });
+    MountedPage::create(&endpoint.commands, id, options).map_err(|_| CdpError::Closed)
 }

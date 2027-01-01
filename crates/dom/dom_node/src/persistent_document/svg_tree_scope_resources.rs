@@ -38,6 +38,7 @@
 #![allow(non_snake_case)]
 
 use std::cell::RefCell;
+use std::rc::Rc;
 use std::collections::{HashMap, HashSet};
 
 use super::{DOMNamespace, DOMNodeType, PersistentDocument};
@@ -105,8 +106,10 @@ struct LocalSVGResource {
     id_observers: HashSet<u64>,
 }
 
+/// The root Document owns registrations across its tree scopes and the
+/// pending invalidation queue. A first invalidation can precede any client.
 #[derive(Default)]
-struct Registry {
+struct SVGTreeScopeResources {
     // SVGTreeScopeResources::resources_, keyed by TreeScope and id.
     resources: HashMap<(ResourceScope, String), LocalSVGResource>,
     // SVGElementRareData::IncomingReferences / OutgoingReferences by node id.
@@ -114,19 +117,17 @@ struct Registry {
     outgoing: HashMap<u64, HashSet<u64>>,
     // The ids each element observes (SVGURIReference::UnobserveTarget).
     observed: HashMap<u64, HashSet<(ResourceScope, String)>>,
-}
-
-/// The Document's SVGTreeScopeResources for every TreeScope, plus the
-/// pending invalidations (see the module comment).
-#[derive(Default)]
-pub(crate) struct SVGTreeScopeResources {
-    registry: RefCell<Registry>,
     // Document::svg_resources_needing_invalidation_, in schedule order.
     pending: Vec<SVGResourceInvalidation>,
     pending_set: HashSet<SVGResourceInvalidation>,
     // An id-bearing element was inserted, removed or changed its id: every
     // registered id re-resolves its target (IdTargetObserverRegistry).
     targets_dirty: bool,
+}
+
+impl crate::supplementable::Supplement<crate::document_metadata::DocumentMetadata>
+    for RefCell<SVGTreeScopeResources>
+{
 }
 
 /// The seven LayoutSVGResourceType owners (layout_svg_resource_container.h:
@@ -139,6 +140,14 @@ fn IsResourceElementName(name: &str) -> bool {
 }
 
 impl PersistentDocument {
+    fn ExistingSVGTreeScopeResources(&self) -> Option<Rc<RefCell<SVGTreeScopeResources>>> {
+        self.RootDocumentSupplements().Get()
+    }
+
+    fn EnsureSVGTreeScopeResources(&self) -> Rc<RefCell<SVGTreeScopeResources>> {
+        self.RootDocumentSupplements().Ensure()
+    }
+
     // SVGResource client registry, written by Layout's SVGResources.
 
     /// SVGTreeScopeResources::ResourceForId(id) -> SVGResource::AddClient
@@ -148,7 +157,8 @@ impl PersistentDocument {
             return;
         }
         let target = self.SVGResourceCurrentTarget(scope, id);
-        let mut registry = self.svg_tree_scope_resources.registry.borrow_mut();
+        let resources = self.EnsureSVGTreeScopeResources();
+        let mut registry = resources.borrow_mut();
         let resource = registry
             .resources
             .entry((scope, id.to_owned()))
@@ -168,7 +178,10 @@ impl PersistentDocument {
         id: &str,
         client: SVGResourceClient,
     ) -> bool {
-        let mut registry = self.svg_tree_scope_resources.registry.borrow_mut();
+        let Some(resources) = self.ExistingSVGTreeScopeResources() else {
+            return false;
+        };
+        let mut registry = resources.borrow_mut();
         let key = (scope, id.to_owned());
         let Some(resource) = registry.resources.get_mut(&key) else {
             return false;
@@ -192,9 +205,11 @@ impl PersistentDocument {
     /// The clients registered on `id` in `scope` (SVGResource::clients_,
     /// copied as NotifyContentChanged copies `clients_.Keys()`).
     pub fn SVGResourceClients(&self, scope: ResourceScope, id: &str) -> Vec<SVGResourceClient> {
-        self.svg_tree_scope_resources
-            .registry
-            .borrow()
+        let Some(resources) = self.ExistingSVGTreeScopeResources() else {
+            return Vec::new();
+        };
+        let registry = resources.borrow();
+        registry
             .resources
             .get(&(scope, id.to_owned()))
             .map(|resource| resource.clients.keys().copied().collect())
@@ -209,7 +224,8 @@ impl PersistentDocument {
         if source == target {
             return;
         }
-        let mut registry = self.svg_tree_scope_resources.registry.borrow_mut();
+        let resources = self.EnsureSVGTreeScopeResources();
+        let mut registry = resources.borrow_mut();
         registry.outgoing.entry(source).or_default().insert(target);
         registry.incoming.entry(target).or_default().insert(source);
     }
@@ -223,7 +239,8 @@ impl PersistentDocument {
             return;
         }
         let target = self.SVGResourceCurrentTarget(scope, id);
-        let mut registry = self.svg_tree_scope_resources.registry.borrow_mut();
+        let resources = self.EnsureSVGTreeScopeResources();
+        let mut registry = resources.borrow_mut();
         registry
             .resources
             .entry((scope, id.to_owned()))
@@ -245,7 +262,10 @@ impl PersistentDocument {
     /// svg_gradient_element.cc:87-90): before it collects again or when its
     /// resource LayoutObject is destroyed.
     pub fn ClearSVGReferences(&self, source: u64) {
-        let mut registry = self.svg_tree_scope_resources.registry.borrow_mut();
+        let Some(resources) = self.ExistingSVGTreeScopeResources() else {
+            return;
+        };
+        let mut registry = resources.borrow_mut();
         if let Some(targets) = registry.outgoing.remove(&source) {
             for target in targets {
                 if let Some(sources) = registry.incoming.get_mut(&target) {
@@ -271,9 +291,11 @@ impl PersistentDocument {
     /// SVGElement::SetOfIncomingReferences (svg_element.cc:1053-1057): the
     /// elements reading `target`, by node id.
     pub fn SVGIncomingReferences(&self, target: u64) -> Vec<u64> {
-        self.svg_tree_scope_resources
-            .registry
-            .borrow()
+        let Some(resources) = self.ExistingSVGTreeScopeResources() else {
+            return Vec::new();
+        };
+        let registry = resources.borrow();
+        registry
             .incoming
             .get(&target)
             .map(|sources| sources.iter().copied().collect())
@@ -293,9 +315,12 @@ impl PersistentDocument {
     // Pending invalidations (Document::ScheduleSVGResourceInvalidation).
 
     fn ScheduleSVGResourceInvalidation(&mut self, invalidation: SVGResourceInvalidation) {
-        let resources = &mut self.svg_tree_scope_resources;
-        if resources.pending_set.insert(invalidation.clone()) {
-            resources.pending.push(invalidation);
+        {
+            let state = self.EnsureSVGTreeScopeResources();
+            let mut resources = state.borrow_mut();
+            if resources.pending_set.insert(invalidation.clone()) {
+                resources.pending.push(invalidation);
+            }
         }
         // The invalidation is delivered with the next layout-tree update;
         // make sure a lifecycle runs (Document::ScheduleLayoutTreeUpdate).
@@ -317,16 +342,16 @@ impl PersistentDocument {
         if foundation::WEB_MODULES.svg.is_none() {
             return;
         }
-        if self
-            .svg_tree_scope_resources
-            .registry
-            .borrow()
-            .resources
-            .is_empty()
-        {
+        let Some(state) = self.ExistingSVGTreeScopeResources() else {
             return;
+        };
+        {
+            let mut registry = state.borrow_mut();
+            if registry.resources.is_empty() {
+                return;
+            }
+            registry.targets_dirty = true;
         }
-        self.svg_tree_scope_resources.targets_dirty = true;
         self.style_state
             .impact
             .Merge(crate::style_state::StyleUpdateImpact {
@@ -371,7 +396,8 @@ impl PersistentDocument {
         let mut scheduled = Vec::new();
         let mut dependents = Vec::new();
         {
-            let registry = self.svg_tree_scope_resources.registry.borrow();
+            let state = self.ExistingSVGTreeScopeResources();
+            let registry = state.as_ref().map(|state| state.borrow());
             let mut visited = HashSet::new();
             let mut worklist = vec![(node, own_attribute)];
             while let Some((start, own)) = worklist.pop() {
@@ -391,7 +417,9 @@ impl PersistentDocument {
                 let mut current = Some(start);
                 while let Some(index) = current {
                     // InvalidateDependentElements(*current).
-                    if let Some(sources) = registry.incoming.get(&self.arena[index].id) {
+                    if let Some(sources) = registry.as_ref()
+                        .and_then(|registry| registry.incoming.get(&self.arena[index].id))
+                    {
                         for &source in sources {
                             if let Some(source) = self.FindNodeById(source) {
                                 worklist.push((source, false));
@@ -441,8 +469,10 @@ impl PersistentDocument {
     /// entire invalidation walk, including its resource observer callbacks.
     #[inline]
     pub fn HasPendingSVGResourceInvalidations(&self) -> bool {
-        foundation::WEB_MODULES.svg.is_some() && (!self.svg_tree_scope_resources.pending.is_empty()
-            || self.svg_tree_scope_resources.targets_dirty)
+        foundation::WEB_MODULES.svg.is_some() && self.ExistingSVGTreeScopeResources().is_some_and(|state| {
+            let resources = state.borrow();
+            !resources.pending.is_empty() || resources.targets_dirty
+        })
     }
 
     /// Document::InvalidatePendingSVGResources (document.cc:3279-3285): swap
@@ -450,10 +480,14 @@ impl PersistentDocument {
     /// target changed become TargetChanged entries
     /// (LocalSVGResource::TargetChanged), and their id observers rebuild.
     pub fn TakePendingSVGResourceInvalidations(&mut self) -> Vec<SVGResourceInvalidation> {
-        if std::mem::take(&mut self.svg_tree_scope_resources.targets_dirty) {
-            let keys = self
-                .svg_tree_scope_resources
-                .registry
+        let Some(state) = self.ExistingSVGTreeScopeResources() else {
+            return Vec::new();
+        };
+        // Release the registry before re-resolving targets and notifying
+        // observers. Both can schedule more invalidations on this document.
+        let dirty = std::mem::take(&mut state.borrow_mut().targets_dirty);
+        if dirty {
+            let keys = state
                 .borrow()
                 .resources
                 .keys()
@@ -462,7 +496,7 @@ impl PersistentDocument {
             let mut changed = Vec::new();
             for (scope, id) in keys {
                 let target = self.SVGResourceCurrentTarget(scope, &id);
-                let mut registry = self.svg_tree_scope_resources.registry.borrow_mut();
+                let mut registry = state.borrow_mut();
                 let Some(resource) = registry.resources.get_mut(&(scope, id.clone())) else {
                     continue;
                 };
@@ -486,7 +520,8 @@ impl PersistentDocument {
                 });
             }
         }
-        self.svg_tree_scope_resources.pending_set.clear();
-        std::mem::take(&mut self.svg_tree_scope_resources.pending)
+        let mut resources = state.borrow_mut();
+        resources.pending_set.clear();
+        std::mem::take(&mut resources.pending)
     }
 }

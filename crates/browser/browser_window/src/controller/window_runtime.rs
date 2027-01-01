@@ -171,7 +171,7 @@ impl SurfaceReadiness {
                     });
                     let surface_available = selected.is_some()
                         || (selected.is_none()
-                            // The browser chrome must itself have a frame before
+                            // The browser UI must itself have a frame before
                             // a root can be presented. A newly selected content
                             // view is different: before its first frame Chromium
                             // draws the root with that child absent, exposing the

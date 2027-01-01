@@ -82,7 +82,7 @@ impl FrameDocument {
     /// do nothing.
     pub(super) fn ConnectResources(
         self: &Rc<Self>,
-        _frame: &Rc<LocalFrame>,
+        frame: &Rc<LocalFrame>,
         resources: Rc<DocumentResourceFetcher>,
     ) {
         // FrameFetchContext::AddResourceTiming (frame_fetch_context.cc:
@@ -141,6 +141,22 @@ impl FrameDocument {
         }));
         if self.engines.layout.is_some() {
             self.ConnectLayoutImages(&resources);
+            if let Some(tree) = frame.Tree() {
+                // LazyImageHelper::StartMonitoring (lazy_image_helper.cc:22-36).
+                let owner = Rc::downgrade(self);
+                resources.BindLazyImageObserver(
+                    tree.effective_connection_type.get(),
+                    Rc::new(move |node| {
+                        let doc = owner.upgrade()?;
+                        let frame = doc.CurrentFrame()?;
+                        let document = &doc.engines.document;
+                        let dom = document.borrow();
+                        frame.Tree()?.EnsureIntersectionTarget(
+                            frame.state.Identity(), document, dom.GetDocument(), node,
+                        ).ok()
+                    }),
+                );
+            }
         }
         style.style()
             .borrow()

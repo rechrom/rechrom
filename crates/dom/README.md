@@ -19,6 +19,51 @@ longer sits above Layout through `dom`. `layout_base` depends on
 Callers of the `Emit*` / `DetachLayoutTree` methods import
 `dom::DOMLayoutMutations`.
 
+## Node construction
+
+`PersistentDocument::AllocateNode` assigns identity, stores the node and its
+UTF-16 data in the document arena, and publishes node references. The caller
+selects the dynamic class before insertion. Document roots, fragments,
+character data, document types and processing instructions use
+`AllocateNonElement`. Creating a document alone therefore has no dependency
+on the HTML element constructors.
+
+`AllocateElement` selects the class by namespace and local name. It binds
+element-specific state after insertion, including form validity, frame
+loading and the parsed media query of an HTML source element. Ordinary
+clones and SVG use instances enter through `AllocateClone` and follow the
+same construction rules as new nodes. A clone retains its own element state.
+
+### Optional state and ownership
+
+`Supplementable<Host>` checks at compile time which services a host can
+own. Nodes and documents share the same storage implementation. The first
+service fits inline. Adding a second moves both references into a list
+that can be reused after invalidation. A snapshot has its own membership
+and shares the original owners. Removal releases the borrow before running
+the service's destructor so it can safely consult the host.
+
+The media element constructor installs its playback state on the element.
+The document keeps a single flag for selecting media UA styles. A cloned
+element receives its own state, and moving a node preserves its identity.
+
+The root document's supplements hold the canvas paint owners and published
+child records, the media source registry, and the picture-in-picture
+controller state. Canvas snapshots iterate the registered owners directly.
+Looking up a missing canvas owner or media source leaves the registry absent.
+Each document in the arena, including secondary documents, owns its own
+load delay counter. A lease keeps the same counter alive until release.
+
+An element owns its image loader through a node supplement. Adoption keeps
+the loader and releases the old document's load delay. Cloning creates a
+separate loader for the new element.
+
+SVG marker and filter region inputs are cached independently on first use.
+Snapshots share immutable inputs and retain their values when the original
+element invalidates a group. The root document creates its tree-scoped SVG
+resource registry on first registration or invalidation. Looking up clients
+or draining an empty queue leaves an absent registry unallocated.
+
 ## Node handles
 
 Blink has one `Node` object (and its `Element` subclass), and every core,
@@ -105,7 +150,7 @@ include imports and comments and are meant for sizing, not exactness.
 
 | Conversion | Where | Uses |
 |---|---|---|
-| `EventTargetForNode(&NodeRef)` / `NodeForEventTarget(&EventTargetRef)` | trait `event_handling/interaction_event_handling/src/core/input/event_handler.rs:952/955`; impls `interaction/src/event_dispatch_unit/dispatcher.rs:2066/2075`, `.../event_handler_binding/manager_dispatch.rs:74/77` | 29 / 13 |
+| `EventTargetForNode(&NodeRef)` / `NodeForEventTarget(&EventTargetRef)` | trait `event_handling/interaction_input_frame/src/core/input/event_handler.rs`; impls `interaction/src/event_dispatch_unit/dispatcher.rs:2066/2075`, `.../event_handler_binding/manager_dispatch.rs:74/77` | 29 / 13 |
 | `TargetNodeId` (target → u64) | `node_event_targets.rs:189`, `interaction_default/.../default_event.rs:63` | 44 in 23 files |
 | `DomEventTargets::ResolveTarget(u64)` / `Target(owner, id)` | `node_event_targets.rs` | 69 in 31 files |
 | `DOMNodeId()` (hit-test node → u64) | interaction_hit_testing `Node` | 39 |

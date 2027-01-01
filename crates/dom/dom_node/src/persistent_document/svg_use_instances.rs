@@ -469,12 +469,13 @@ impl PersistentDocument {
     }
 
     fn CloneSVGUseInstance(&mut self, plan: &InstanceNode) -> usize {
-        let clone = self.Allocate(
+        let clone = self.AllocateClone(
             plan.kind,
             plan.namespace,
             plan.name.clone(),
             plan.data.clone(),
             plan.attributes.clone(),
+            None,
         );
         if plan.kind == DOMNodeType::kElement {
             self.SetCorrespondingSVGElement(clone, Some(plan.source));

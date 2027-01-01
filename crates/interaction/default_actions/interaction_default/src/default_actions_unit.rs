@@ -43,8 +43,9 @@ use interaction_event_dispatch::{
     },
 };
 use interaction_focus::core::dom::focus_params::FocusParams;
+use interaction_input::host::input_preferences::InputPreferences;
 use std::{
-    cell::RefCell,
+    cell::{Cell, OnceCell, RefCell},
     rc::Rc,
 };
 
@@ -81,45 +82,84 @@ pub fn HasAttribute(document: &InteractionDocument, id: u64, name: &str) -> bool
     ReadNode(document, id, |_, node, _| node.FindAttribute(name).is_some()).unwrap_or(false)
 }
 
-/// LocalFrame's history activation is also used without control actions.
-/// The document sanitizer, dispatch turns and explicit validity queries all
-/// use the same control state once one of them requests it.
+/// A script can request validation without installing native input actions.
+/// Only the native owner observes select mutations.
+trait IFrameFormControls {
+    fn Controls(&self) -> Option<&Rc<DefaultActionState>>;
+    fn BindControls(&self, preferences: InputPreferences) -> &Rc<DefaultActionState>;
+    fn ListItemsChanged(&self, _select: u64, _removed_option: Option<u64>) {}
+}
+
+#[derive(Default)]
+struct ScriptFormControls {
+    controls: OnceCell<Rc<DefaultActionState>>,
+}
+
+impl IFrameFormControls for ScriptFormControls {
+    fn Controls(&self) -> Option<&Rc<DefaultActionState>> {
+        self.controls.get()
+    }
+
+    fn BindControls(&self, preferences: InputPreferences) -> &Rc<DefaultActionState> {
+        self.controls.get_or_init(|| Rc::new(DefaultActionState::new(None, preferences)))
+    }
+}
+
+struct FrameFormControls {
+    engines: Rc<crate::ControlEngines>,
+    controls: OnceCell<Rc<DefaultActionState>>,
+}
+
+impl IFrameFormControls for FrameFormControls {
+    fn Controls(&self) -> Option<&Rc<DefaultActionState>> {
+        self.controls.get()
+    }
+
+    fn BindControls(&self, preferences: InputPreferences) -> &Rc<DefaultActionState> {
+        self.controls.get_or_init(|| {
+            let temporal = self.engines.temporal_input.as_ref();
+            let mut state = DefaultActionState::new(Some(temporal), preferences);
+            state.controls = Some(self.engines.clone());
+            Rc::new(state)
+        })
+    }
+
+    fn ListItemsChanged(&self, select: u64, removed_option: Option<u64>) {
+        if let Some(state) = self.Controls() {
+            self.engines.select.ListItemsChanged(&state.select_controls, select, removed_option);
+        }
+    }
+}
+
+/// Window bindings may arrive before the first request for form state.
+/// A document without native defaults can still request validation from script.
 #[derive(Default)]
 pub struct FrameDefaultActions {
-    pending_engines: std::cell::Cell<Option<Rc<crate::ControlEngines>>>,
-    controls: std::cell::OnceCell<Rc<DefaultActionState>>,
-    pending_patterns: std::cell::Cell<Option<Rc<dyn ScriptRegexpFactory>>>,
-    pending_locale: std::cell::Cell<Option<Rc<temporal_input_locale::TemporalInputLocaleData>>>,
-    pub history_activation: Rc<
-        RefCell<
-            interaction_input::public::common::frame::history_user_activation_state::HistoryUserActivationState,
-        >,
-    >,
+    controls: OnceCell<Box<dyn IFrameFormControls>>,
+    pending_patterns: Cell<Option<Rc<dyn ScriptRegexpFactory>>>,
+    pending_locale: Cell<Option<Rc<temporal_input_locale::TemporalInputLocaleData>>>,
 }
 
 impl FrameDefaultActions {
     pub fn new(engine: Option<&crate::DefaultActionEngine>) -> Self {
+        let Some(engine) = engine else { return Self::default() };
+        let controls: Box<dyn IFrameFormControls> = Box::new(FrameFormControls {
+            engines: engine.controls.clone(),
+            controls: OnceCell::new(),
+        });
         Self {
-            pending_engines: std::cell::Cell::new(engine.map(|e| e.controls.clone())),
+            controls: OnceCell::from(controls),
             ..Self::default()
         }
     }
 
     pub fn Controls(&self) -> Option<&Rc<DefaultActionState>> {
-        self.controls.get()
+        self.controls.get()?.Controls()
     }
 
-    pub fn BindControls(
-        &self,
-        preferences: interaction_input::host::input_preferences::InputPreferences,
-    ) -> &Rc<DefaultActionState> {
-        let state = self.controls.get_or_init(|| {
-            let engines = self.pending_engines.take();
-            let temporal = engines.as_ref().map(|e| e.temporal_input.as_ref());
-            let mut state = DefaultActionState::new(temporal, preferences);
-            state.controls = engines;
-            Rc::new(state)
-        });
+    pub fn BindControls(&self, preferences: InputPreferences) -> &Rc<DefaultActionState> {
+        let controls = self.controls.get_or_init(|| Box::<ScriptFormControls>::default());
+        let state = controls.BindControls(preferences);
         if let Some(patterns) = self.pending_patterns.take() {
             state.SetValidationPatternEngine(patterns);
         }
@@ -151,9 +191,8 @@ impl FrameDefaultActions {
     }
 
     pub fn ListItemsChanged(&self, select: u64, removed_option: Option<u64>) {
-        let Some(state) = self.Controls() else { return };
-        if let Some(controls) = &state.controls {
-            controls.select.ListItemsChanged(&state.select_controls, select, removed_option);
+        if let Some(controls) = self.controls.get() {
+            controls.ListItemsChanged(select, removed_option);
         }
     }
 }
@@ -180,7 +219,7 @@ pub trait DefaultActionsHost: crate::ISpinButtonFrame + crate::select::IListBoxA
     /// Resume this listener turn after validation or entry-list preparation.
     fn ContinueFormSubmission(
         &self,
-        result: Result<Option<input_types::PrepareFormEntryListResult>, input_types::FormDataAdmission>,
+        result: input_types::FormSubmissionResult,
     );
     /// FormDataEvent dispatch retaining the mutable FormData owner.
     fn DispatchFormData(&self, target: u64, data: Rc<FormDataObject>);
@@ -265,7 +304,9 @@ pub trait DefaultActionsHost: crate::ISpinButtonFrame + crate::select::IListBoxA
     /// EventHandler::DefaultTextInputEventHandler for a TextEvent.
     fn TextEventDefaultHandler(&self, event: &EventRef);
     /// EventHandler::DefaultKeyboardEventHandler for a KeyboardEvent at `node`.
-    fn KeyboardEventDefaultHandler(&self, event: &KeyboardEventRef, node: u64);
+    fn KeyboardEventDefaultHandler(
+        &self, event: &KeyboardEventRef, engine: &dyn crate::IKeyboardDefaultEngine,
+    );
 
     /// TextControlElement::SetSelectionRange(start, end) on the text
     /// control `node` (text_field_input_type.cc:846).
@@ -286,7 +327,7 @@ pub struct InputTypeContext<'a> {
     pub event_targets: Rc<DomEventTargets>,
     pub script_invocation: Option<&'a dyn ScriptInvocation>,
     pub document: InteractionDocument,
-    pub default_action_state: Rc<DefaultActionState>,
+    pub default_action_state: &'a DefaultActionState,
     pub emit_mutation: InteractionDOMMutationEmitter,
     pub interaction_state: Rc<RefCell<UserInteractionState>>,
     /// The frame's EventDispatchUnit clock: an Event takes its timestamp from
@@ -296,14 +337,14 @@ pub struct InputTypeContext<'a> {
     /// AXObjectCache outputs of the default actions leave through it.
     pub output: Option<interaction_output::OutputEmitter>,
     /// The frame's dispatcher for this turn.
-    pub host: Rc<dyn DefaultActionsHost + 'a>,
+    pub host: &'a dyn DefaultActionsHost,
 }
 impl InputTypeContext<'_> {
     pub(crate) fn ActivationEngine(&self) -> Option<&dyn crate::IActivationEngine> {
         self.default_action_state.controls.as_ref().map(|c| c.activation.as_ref())
     }
     pub(crate) fn FormValidationEngine(&self) -> Option<&dyn crate::IFormValidationEngine> {
-        self.default_action_state.controls.as_ref().map(|c| c.form_validation.as_ref())
+        self.default_action_state.ValidationEngine()
     }
     pub(crate) fn FormSubmissionEngine(&self) -> Option<&dyn crate::IFormSubmissionEngine> {
         self.default_action_state.controls.as_ref().map(|c| c.form_submission.as_ref())
@@ -313,6 +354,15 @@ impl InputTypeContext<'_> {
     }
     pub(crate) fn FormResetEngine(&self) -> Option<&dyn crate::IFormResetEngine> {
         self.default_action_state.controls.as_ref().map(|c| c.form_reset.as_ref())
+    }
+    pub(crate) fn RangeInputEngine(&self) -> Option<&dyn crate::IRangeInputEngine> {
+        self.default_action_state.controls.as_ref().map(|c| c.range_input.as_ref())
+    }
+    // Both the early text-field branch and Node's normal tail use this frame's policy.
+    pub(crate) fn KeyboardDefault(&self, event: &KeyboardEventRef) {
+        if let Some(controls) = &self.default_action_state.controls {
+            self.host.KeyboardEventDefaultHandler(event, controls.keyboard_default.as_ref());
+        }
     }
     pub(crate) fn SpinButtonEngine(&self) -> Option<&dyn crate::ISpinButtonEngine> {
         self.default_action_state.controls.as_ref().map(|c| c.spin_button.as_ref())
@@ -541,8 +591,6 @@ impl DefaultActions<'_> {
                 return;
             }
         }
-        self.Context()
-            .host
-            .KeyboardEventDefaultHandler(&keyboard, node_id);
+        self.Context().KeyboardDefault(&keyboard);
     }
 }

@@ -311,3 +311,64 @@ impl StepRange {
         self.supports_reversed_range_ && self.Maximum() < self.Minimum()
     }
 }
+
+impl StepRange {
+    /// InputType::ApplyStep, input_type.cc:1038-1141, steps 3-10.
+    /// The caller handles missing steps (exception for script, no-op for
+    /// layout) and owns serialization, beforeinput and any value mutation.
+    pub fn ApplyStep(
+        &self,
+        current: Decimal,
+        current_was_invalid: bool,
+        n: f64,
+        step_is_any: bool,
+        parser: &NumberTypeParser,
+    ) -> Option<Decimal> {
+        debug_assert!(self.HasStep());
+        // 3.
+        if self.Minimum() > self.Maximum() {
+            return None;
+        }
+        // 4.
+        let aligned_maximum = self.StepSnappedMaximum();
+        if !aligned_maximum.IsFinite() {
+            return None;
+        }
+        let base = self.StepBase();
+        let step = self.Step();
+        let mut count = n;
+        let mut new_value = current;
+        if !step_is_any && self.StepMismatch(current) {
+            debug_assert!(!step.IsZero());
+            if count < 0.0 {
+                new_value = base + ((new_value - base) / step).Floor() * step;
+                count += 1.0;
+            } else if count > 0.0 {
+                new_value = base + ((new_value - base) / step).Ceil() * step;
+                count -= 1.0;
+            }
+        }
+        new_value = new_value + self.Step() * parser.FromDouble(count);
+        if !step_is_any {
+            new_value = self.AlignValueForStep(current, new_value);
+        }
+        // 8.
+        if new_value < self.Minimum() {
+            let aligned_minimum = base + ((self.Minimum() - base) / step).Ceil() * step;
+            debug_assert!(aligned_minimum >= self.Minimum());
+            new_value = aligned_minimum;
+        }
+        // 9.
+        if new_value > self.Maximum() {
+            new_value = aligned_maximum;
+        }
+        // 10.
+        debug_assert!(!current_was_invalid || current == Decimal::FromInt(0));
+        if !current_was_invalid
+            && ((count < 0.0 && current < new_value) || (count > 0.0 && current > new_value))
+        {
+            return None;
+        }
+        Some(new_value)
+    }
+}

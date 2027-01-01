@@ -2,7 +2,7 @@
 //! share the same frame units, including during nested dispatch.
 use crate::event_handling_unit::event_handler_binding::PageEventHandlerSource;
 use crate::frame::Interaction;
-use crate::frame_aligned_input_queue::{BorrowedInputPacket, OwnedInputPacket};
+use crate::frame_aligned_input_queue::{BorrowedInputPacket, ImmediateInput, OwnedInputPacket};
 use crate::input_event::InputEvent;
 use crate::interaction_contract::{InteractionDocument, InteractionResult};
 use crate::mutation::{InteractionBinding, InteractionMutation, TurnScope};
@@ -188,6 +188,9 @@ impl<'listener> Interaction<'listener> {
                 let Some(handling) = engines.EventHandlingEngine() else {
                     return Ok(InteractionResult::default());
                 };
+                if !handling.ListensForPostLayoutHover() {
+                    return Ok(InteractionResult::default());
+                }
                 fragments.ok_or_else(|| {
                     InteractionError::SourceInput("hover needs the frame's fragments".into())
                 })?;
@@ -419,13 +422,24 @@ impl<'listener> Interaction<'listener> {
         packet: Option<BorrowedInputPacket<'_>>,
     ) -> Result<InteractionResult, InteractionError> {
         let source = self.WidgetSource(document)?;
+        use crate::native_interaction::WidgetEvent;
         let immediate;
-        let packet = match packet {
-            Some(packet) => packet,
+        let key;
+        let event = match packet {
+            Some(packet) => WidgetEvent::Packet(packet),
             None => {
-                let scale = source.Domain()?.InputWidgetScale();
-                immediate = OwnedInputPacket::FromInput(input, source.InputTimestamp(input)?, scale)?;
-                immediate.Borrow()
+                let time = source.InputTimestamp(input)?;
+                match ImmediateInput::new(input)? {
+                    ImmediateInput::Frame(frame) => {
+                        let scale = source.Domain()?.InputWidgetScale();
+                        immediate = OwnedInputPacket::FromFrameInput(frame, time, scale)?;
+                        WidgetEvent::Packet(immediate.Borrow())
+                    }
+                    ImmediateInput::Key(host) => {
+                        key = engine.KeyboardInput().ConvertKey(host, time)?;
+                        WidgetEvent::Key(&key)
+                    }
+                }
             }
         };
         let _handling = source.Input()
@@ -436,19 +450,19 @@ impl<'listener> Interaction<'listener> {
             source,
             listeners,
             input,
-            packet,
+            event,
             self.ScriptInvocation(),
         )
     }
     pub(crate) fn RecomputeMouseHoverState(
         &self,
         document: &InteractionDocument,
-        hover: &dyn interaction_event_handling::IHoverEngine,
+        engine: &interaction_event_handling::EventHandlingEngine,
     ) -> Result<(), InteractionError> {
         let source = self.WidgetSource(document)?;
         crate::event_handling_unit::event_handler_binding::RecomputePageMouseHoverState(
             source,
-            hover,
+            engine,
             self.listeners.borrow().clone(),
             self.ScriptInvocation(),
         )
@@ -480,14 +494,14 @@ impl<'listener> Interaction<'listener> {
     pub(crate) fn RunEventHandlerTimer(
         &self,
         task: &crate::core::input::event_handler::EventHandlerTimerTask,
-        hover: &dyn interaction_event_handling::IHoverEngine,
+        engine: &interaction_event_handling::EventHandlingEngine,
     ) -> Result<(), InteractionError> {
         let source = self.units.Input().and_then(|input| input.Source()).ok_or_else(|| {
             InteractionError::SourceInput("EventHandler frame embedding is not bound".into())
         })?;
         let listeners = self.listeners.borrow().clone();
         crate::event_handling_unit::event_handler_binding::RunPageEventHandlerTimer(
-            source, listeners, task, hover,
+            source, listeners, task, engine,
         )
     }
     fn WidgetSource(
@@ -536,6 +550,7 @@ impl<'listener> Interaction<'listener> {
         document: &InteractionDocument,
         event: &interaction_input::public::common::input::web_mouse_event::WebMouseEvent,
         operation: interaction_event_dispatch::core::clipboard::data_transfer::DragOperation,
+        engine: &dyn interaction_event_handling::IDragSourceEngine,
     ) -> Result<(), InteractionError> {
         let source = self.WidgetSource(document)?;
         crate::event_handling_unit::event_handler_binding::RunPageDragSourceEndedAt(
@@ -544,6 +559,7 @@ impl<'listener> Interaction<'listener> {
             self.ScriptInvocation(),
             event,
             operation,
+            engine,
         )
     }
 }

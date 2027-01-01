@@ -51,7 +51,7 @@ impl CdpEndpoint {
         commands: mpsc::Sender<Command>,
         viewport: Viewport,
         mailbox: Option<FrameMailbox>,
-        tab: &crate::controller::tabs::Tab<P>,
+        tab: &crate::controller::tab::Tab<P>,
         address: &str,
         toolbar: bool,
     ) -> Self {
@@ -73,7 +73,7 @@ impl CdpEndpoint {
                 info: Arc::new(TargetInfo {
                     id: tab.id,
                     url: address.into(),
-                    title: tab.contents.status.title.clone(),
+                    title: tab.status().title.clone(),
                 }),
                 inspector: Arc::downgrade(&tab.inspector),
             })),
@@ -89,9 +89,9 @@ impl CdpEndpoint {
         self
     }
 
-    pub(crate) fn update<P>(&self, tab: &crate::controller::tabs::Tab<P>) {
+    pub(crate) fn update<P>(&self, tab: &crate::controller::tab::Tab<P>) {
         let mut target = self.target.lock().unwrap();
-        let status = &tab.contents.status;
+        let status = tab.status();
         if target.info.id != tab.id {
             Arc::make_mut(&mut target.info).id = tab.id;
             target.inspector = Arc::downgrade(&tab.inspector);

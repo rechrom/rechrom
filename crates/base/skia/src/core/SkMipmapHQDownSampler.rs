@@ -1,5 +1,7 @@
 // Copyright 2023 Google LLC. BSD-style license.
 use super::SkColorData::SK_G16_MASK_IN_PLACE;
+use std::simd::{num::SimdUint, u16x4, u32x4, u8x4, Simd, ToBytes};
+
 // Internal Rust traits replace C++ template-associated types and vector operations.
 // They preserve each scalar lane's integer width and wrapping arithmetic.
 pub(crate) trait Expanded: Copy {
@@ -24,17 +26,24 @@ macro_rules! expanded_scalar {
 }
 expanded_scalar!(u32);
 expanded_scalar!(u64);
+// Source: src/core/SkVx.h:279-284,310-311,628-640
+// Use the compiler's vector operations and lane casts for skvx::Vec<4,T>.
+// WebWasm's raster pipeline already requires SIMD128. Enable it at the row
+// kernels so the inlined filter expressions can use it there too.
 macro_rules! expanded_vector {
     ($t:ty) => {
-        impl Expanded for [$t; 4] {
+        impl Expanded for Simd<$t, 4> {
+            #[inline(always)]
             fn add(self, rhs: Self) -> Self {
-                std::array::from_fn(|i| self[i].wrapping_add(rhs[i]))
+                self + rhs
             }
+            #[inline(always)]
             fn shr(self, b: u32) -> Self {
-                self.map(|v| v >> b)
+                self >> (b as $t)
             }
+            #[inline(always)]
             fn shl(self, b: u32) -> Self {
-                self.map(|v| v << b)
+                self << (b as $t)
             }
         }
     };
@@ -51,12 +60,14 @@ pub(crate) trait ColorTypeFilter {
 pub(crate) struct ColorTypeFilter_8888;
 impl ColorTypeFilter for ColorTypeFilter_8888 {
     type Type = u32;
-    type Expanded = [u16; 4];
+    type Expanded = u16x4;
+    #[inline(always)]
     fn Expand(x: u32) -> Self::Expanded {
-        x.to_ne_bytes().map(|v| v as u16)
+        u8x4::from_array(x.to_ne_bytes()).cast()
     }
+    #[inline(always)]
     fn Compact(x: Self::Expanded) -> u32 {
-        u32::from_ne_bytes(x.map(|v| v as u8))
+        u32::from_ne_bytes(x.cast::<u8>().to_array())
     }
 }
 // Source: src/core/SkMipmapHQDownSampler.cpp:31-39
@@ -164,17 +175,14 @@ impl ColorTypeFilter for ColorTypeFilter_F16F16 {
 pub(crate) struct ColorTypeFilter_16161616;
 impl ColorTypeFilter for ColorTypeFilter_16161616 {
     type Type = u64;
-    type Expanded = [u32; 4];
+    type Expanded = u32x4;
+    #[inline(always)]
     fn Expand(x: u64) -> Self::Expanded {
-        let b = x.to_ne_bytes();
-        std::array::from_fn(|i| u16::from_ne_bytes([b[2 * i], b[2 * i + 1]]) as u32)
+        u16x4::from_ne_bytes(Simd::from_array(x.to_ne_bytes())).cast()
     }
+    #[inline(always)]
     fn Compact(x: Self::Expanded) -> u64 {
-        let mut b = [0u8; 8];
-        for i in 0..4 {
-            b[2 * i..2 * i + 2].copy_from_slice(&(x[i] as u16).to_ne_bytes());
-        }
-        u64::from_ne_bytes(b)
+        u64::from_ne_bytes(x.cast::<u16>().to_ne_bytes().to_array())
     }
 }
 // Source: src/core/SkMipmapHQDownSampler.cpp:131-139
@@ -243,6 +251,7 @@ impl Expanded for [f32; 4] {
 // Source: src/core/SkMipmapHQDownSampler.cpp:190-194
 // Source: src/core/SkMipmapHQDownSampler.cpp:196-198
 // Source: src/core/SkMipmapHQDownSampler.cpp:200-205
+#[cfg_attr(target_arch = "wasm32", target_feature(enable = "simd128"))]
 pub(crate) unsafe fn downsample_1_2<F: ColorTypeFilter>(
     dst: *mut F::Type,
     src: *const F::Type,
@@ -265,6 +274,7 @@ pub(crate) unsafe fn downsample_1_2<F: ColorTypeFilter>(
 // Source: src/core/SkMipmapHQDownSampler.cpp:207-212
 // Source: src/core/SkMipmapHQDownSampler.cpp:214-217
 // Source: src/core/SkMipmapHQDownSampler.cpp:219-225
+#[cfg_attr(target_arch = "wasm32", target_feature(enable = "simd128"))]
 pub(crate) unsafe fn downsample_1_3<F: ColorTypeFilter>(
     dst: *mut F::Type,
     src: *const F::Type,
@@ -290,6 +300,7 @@ pub(crate) unsafe fn downsample_1_3<F: ColorTypeFilter>(
 // Source: src/core/SkMipmapHQDownSampler.cpp:227-230
 // Source: src/core/SkMipmapHQDownSampler.cpp:232-234
 // Source: src/core/SkMipmapHQDownSampler.cpp:236-240
+#[cfg_attr(target_arch = "wasm32", target_feature(enable = "simd128"))]
 pub(crate) unsafe fn downsample_2_1<F: ColorTypeFilter>(
     dst: *mut F::Type,
     src: *const F::Type,
@@ -310,6 +321,7 @@ pub(crate) unsafe fn downsample_2_1<F: ColorTypeFilter>(
 // Source: src/core/SkMipmapHQDownSampler.cpp:242-246
 // Source: src/core/SkMipmapHQDownSampler.cpp:248-252
 // Source: src/core/SkMipmapHQDownSampler.cpp:254-259
+#[cfg_attr(target_arch = "wasm32", target_feature(enable = "simd128"))]
 pub(crate) unsafe fn downsample_2_2<F: ColorTypeFilter>(
     dst: *mut F::Type,
     src: *const F::Type,
@@ -334,6 +346,7 @@ pub(crate) unsafe fn downsample_2_2<F: ColorTypeFilter>(
 // Source: src/core/SkMipmapHQDownSampler.cpp:261-266
 // Source: src/core/SkMipmapHQDownSampler.cpp:268-274
 // Source: src/core/SkMipmapHQDownSampler.cpp:276-282
+#[cfg_attr(target_arch = "wasm32", target_feature(enable = "simd128"))]
 pub(crate) unsafe fn downsample_2_3<F: ColorTypeFilter>(
     dst: *mut F::Type,
     src: *const F::Type,
@@ -362,6 +375,7 @@ pub(crate) unsafe fn downsample_2_3<F: ColorTypeFilter>(
 // Source: src/core/SkMipmapHQDownSampler.cpp:284-287
 // Source: src/core/SkMipmapHQDownSampler.cpp:289-293
 // Source: src/core/SkMipmapHQDownSampler.cpp:295-299
+#[cfg_attr(target_arch = "wasm32", target_feature(enable = "simd128"))]
 pub(crate) unsafe fn downsample_3_1<F: ColorTypeFilter>(
     dst: *mut F::Type,
     src: *const F::Type,
@@ -386,6 +400,7 @@ pub(crate) unsafe fn downsample_3_1<F: ColorTypeFilter>(
 // Source: src/core/SkMipmapHQDownSampler.cpp:321-323
 // Source: src/core/SkMipmapHQDownSampler.cpp:325-327
 // Source: src/core/SkMipmapHQDownSampler.cpp:329-334
+#[cfg_attr(target_arch = "wasm32", target_feature(enable = "simd128"))]
 pub(crate) unsafe fn downsample_3_2<F: ColorTypeFilter>(
     dst: *mut F::Type,
     src: *const F::Type,
@@ -418,6 +433,7 @@ pub(crate) unsafe fn downsample_3_2<F: ColorTypeFilter>(
 // Source: src/core/SkMipmapHQDownSampler.cpp:359-362
 // Source: src/core/SkMipmapHQDownSampler.cpp:364-367
 // Source: src/core/SkMipmapHQDownSampler.cpp:369-375
+#[cfg_attr(target_arch = "wasm32", target_feature(enable = "simd128"))]
 pub(crate) unsafe fn downsample_3_3<F: ColorTypeFilter>(
     dst: *mut F::Type,
     src: *const F::Type,

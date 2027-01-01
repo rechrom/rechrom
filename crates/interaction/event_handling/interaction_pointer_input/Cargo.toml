@@ -7,3 +7,7 @@ publish = false
 [dependencies]
 interaction_input = { path = "../../interaction_input" }
 interaction_event_dispatch = { path = "../../interaction_event_dispatch" }
+interaction_input_frame = { path = "../interaction_input_frame" }
+interaction_hit_testing = { path = "../../hit_testing/interaction_hit_testing" }
+foundation = { path = "../../../base/foundation" }
+gfx = { path = "../../../base/gfx" }

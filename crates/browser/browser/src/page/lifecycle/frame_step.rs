@@ -749,6 +749,11 @@ impl PageState {
         }
         let (updated, laid_out) = self.UpdateFrameLayout(frame, doc, purpose);
         if laid_out {
+            // LocalFrameView::PerformPostLayoutTasks (local_frame_view.cc:
+            // 1914). Forced layouts count, scroll-only updates do not.
+            if let Some(resources) = doc.Resources() {
+                resources.UpdateImagePriorities(doc.Layout());
+            }
             // PreparedLayoutViewLifecycle::PreparedRevision: a new resident
             // layout result. Publishing a layout-clean result's PrePaint
             // inputs keeps the geometry a measurement already read.

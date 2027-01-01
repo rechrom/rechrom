@@ -8,3 +8,5 @@ publish = false
 dom = { path = "../../../dom/dom" }
 interaction_event_dispatch = { path = "../../interaction_event_dispatch" }
 interaction_input = { path = "../../interaction_input" }
+interaction_input_frame = { path = "../interaction_input_frame" }
+interaction_default = { path = "../../default_actions/interaction_default" }

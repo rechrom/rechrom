@@ -2,6 +2,7 @@
 //! current input while the widget delivers one pointer per changed contact.
 #![allow(non_snake_case)]
 
+mod routing;
 mod widget_base_input_handler;
 pub use widget_base_input_handler::PointerInputEngine;
 
@@ -11,28 +12,50 @@ use interaction_input::{
     public::common::input::web_pointer_event::WebPointerEvent,
 };
 
-/// WidgetEventHandler transforms these values in place. The queue keeps the
-/// original packet, its timestamps and its latency owner.
-pub struct PointerPacket {
-    pub event: WebPointerEvent,
-    pub coalesced: Vec<WebPointerEvent>,
-    pub predicted: Vec<WebPointerEvent>,
-}
+pub use interaction_input_frame::core::events::web_input_event_conversion::PointerPacket;
 
-// Kept: the widget supplies the handler and the current frame view on
-// each call (widget_base_input_handler.cc:199-233, widget_event_handler.cc:206-218).
-pub trait IPointerInputClient {
-    /// None ends delivery when the widget has lost its view.
-    fn HandlePointerEvent(&self, packet: PointerPacket) -> Option<WebInputEventResult>;
-    fn DispatchBufferedTouchEvents(&self) -> WebInputEventResult;
+use interaction_input_frame::node_removal::{
+    ElementRemoval, INodeRemovalListener, NodeRemoval, NodeRemovalRegistration, NodeRemovalRegistry,
+};
+use interaction_input_frame::{
+    core::events::web_input_event_conversion::LocalFrameRootView, InputFrame,
+};
+
+/// Each changed contact notifies the widget before reading its live view.
+pub struct PointerInput<'a, 'scope> {
+    pub frame: InputFrame<'a, 'scope>,
+    pub notify: &'a dyn Fn(&WebPointerEvent),
+    pub view: &'a dyn Fn() -> Option<LocalFrameRootView>,
 }
 
 // Kept: platform/widget/input/widget_base_input_handler.cc:48-88,199-233.
 // A widget can supply its own pointer or touch packet delivery.
 pub trait IPointerInputEngine: 'static {
+    /// Called once during widget assembly. Wrappers inherit Blink's cleanup.
+    /// A replacement can retain its own registration and return None.
+    fn RegisterNodeRemoval(
+        &mut self,
+        registry: &mut NodeRemovalRegistry,
+    ) -> Option<NodeRemovalRegistration> {
+        Some(registry.Register(Box::new(PointerRemovalListener)))
+    }
+
     fn HandleInput(
         &self,
         packet: BorrowedInputPacket<'_>,
-        client: &dyn IPointerInputClient,
+        input: &PointerInput<'_, '_>,
     ) -> Result<WebInputEventResult, &'static str>;
+}
+
+// pointer_event_manager.cc:307-369,1412-1434.
+struct PointerRemovalListener;
+
+impl INodeRemovalListener for PointerRemovalListener {
+    fn NodeWillBeRemoved(&self, node: &NodeRemoval<'_>) {
+        node.UpdatePointerTargets();
+    }
+
+    fn ElementRemoved(&self, element: &ElementRemoval<'_>) {
+        element.RemovePendingPointerCapture();
+    }
 }

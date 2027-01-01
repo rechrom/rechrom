@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use crate::base::time::time::TimeTicks;
 use crate::host::input_event::{
-    MouseEvent, WebGestureEvent, WebInputConversionError, WheelEvent,
+    HostOnlyInputKind, KeyEvent, MouseEvent, WebGestureEvent, WebInputConversionError, WheelEvent,
 };
 use crate::host::input_event::{
     ConvertedWebInputEvent, InputDispatchType, InputEvent, PointerEvent, PointerType, WheelPhase,
@@ -78,7 +78,7 @@ impl<'a> BorrowedInputPacket<'a> {
 /// Only these host values can enter the frame queue. A keyboard event is
 /// converted by immediate dispatch, never by a queue admission query.
 #[derive(Clone, Copy)]
-enum QueueInput<'a> {
+pub enum QueueInput<'a> {
     Mouse(&'a MouseEvent),
     Pointer(&'a PointerEvent),
     Touch(&'a TouchEvent),
@@ -88,15 +88,10 @@ enum QueueInput<'a> {
 
 impl<'a> QueueInput<'a> {
     fn FromInput(input: &'a InputEvent) -> Option<Self> {
-        Some(match input {
-            InputEvent::Mouse(event) => Self::Mouse(event),
-            InputEvent::Pointer(event) => Self::Pointer(event),
-            InputEvent::Touch(event) => Self::Touch(event),
-            InputEvent::Gesture(event) => Self::Gesture(event),
-            InputEvent::Wheel(event) => Self::Wheel(event),
-            InputEvent::Key(_) | InputEvent::Composition(_) | InputEvent::TextInput(_)
-            | InputEvent::Focus(_) => return None,
-        })
+        match ImmediateInput::new(input).ok()? {
+            ImmediateInput::Frame(frame) => Some(frame),
+            ImmediateInput::Key(_) => None,
+        }
     }
 
     // Keep conversion failures out of the queue without materializing a
@@ -130,6 +125,30 @@ impl<'a> QueueInput<'a> {
 
     fn IsFrameAligned(self) -> bool {
         self.WebType().is_some_and(|kind| IsRafAlignedInputEvent(kind, true, false, false, false))
+    }
+}
+
+/// Widget ingress without a queued packet. A key stays borrowed until the
+/// installed keyboard engine converts it. Only frame inputs carry samples.
+pub enum ImmediateInput<'a> {
+    Key(&'a KeyEvent),
+    Frame(QueueInput<'a>),
+}
+
+impl<'a> ImmediateInput<'a> {
+    pub fn new(input: &'a InputEvent) -> Result<Self, WebInputConversionError> {
+        use WebInputConversionError::HostOnly;
+        Ok(Self::Frame(match input {
+            InputEvent::Mouse(event) => QueueInput::Mouse(event),
+            InputEvent::Pointer(event) => QueueInput::Pointer(event),
+            InputEvent::Touch(event) => QueueInput::Touch(event),
+            InputEvent::Gesture(event) => QueueInput::Gesture(event),
+            InputEvent::Wheel(event) => QueueInput::Wheel(event),
+            InputEvent::Key(key) => return Ok(Self::Key(key)),
+            InputEvent::Composition(_) => return Err(HostOnly(HostOnlyInputKind::Composition)),
+            InputEvent::TextInput(_) => return Err(HostOnly(HostOnlyInputKind::TextInput)),
+            InputEvent::Focus(_) => return Err(HostOnly(HostOnlyInputKind::Focus)),
+        }))
     }
 }
 
@@ -171,13 +190,13 @@ impl OwnedInputPacket {
         time: TimeTicks,
         scale: f32,
     ) -> Result<Self, WebInputConversionError> {
-        match QueueInput::FromInput(input) {
-            Some(source) => Self::FromFrameInput(source, time, scale),
-            None => input.ToWebEventWithWidgetScale(time, scale).map(Self::FromCanonical),
+        match ImmediateInput::new(input)? {
+            ImmediateInput::Frame(frame) => Self::FromFrameInput(frame, time, scale),
+            ImmediateInput::Key(key) => Ok(Self::Single(Box::new(key.ToWebEvent(time)?))),
         }
     }
 
-    fn FromFrameInput(
+    pub fn FromFrameInput(
         input: QueueInput<'_>,
         time: TimeTicks,
         scale: f32,
@@ -1490,6 +1509,7 @@ mod tests {
         let queue = raw_queue();
         let key = InputEvent::Key(KeyEvent { key: "Enter".into(), ..Default::default() });
         assert!(!FrameAlignedInputQueue::IsQueueInput(&key));
+        assert!(matches!(ImmediateInput::new(&key), Ok(ImmediateInput::Key(k)) if k.key == "Enter"));
         let packet = OwnedInputPacket::FromInput(&key, TimeTicks::new(), 1.).unwrap();
         assert!(WebInputEvent::IsKeyboardEventType(packet.Borrow().Event().Event().GetType()));
         for input in [

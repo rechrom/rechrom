@@ -78,7 +78,10 @@ pub(super) fn ConvertLength(
     );
     if let CSSValuePayload::kMathFunctionClass(math) = value.Payload() {
         return math
-            .ConvertToLength(&mut resolver)
+            .ConvertToLengthWithPercentageReference(
+                &mut resolver,
+                value.State().AllowsNegativePercentageReference(),
+            )
             .map_err(|_| LonghandApplicationError::Unsupported(id));
     }
     let CSSValuePayload::kNumericLiteralClass(value) = value.Payload() else {

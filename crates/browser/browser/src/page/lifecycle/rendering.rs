@@ -67,8 +67,8 @@ pub(in crate::page) trait FramePaint {
     fn UpdateFrame(&self, cycle: &mut PageLifecycle<'_>, discover_images: bool) -> io::Result<()> {
         cycle.RunRenderingLifecycle()?;
         if discover_images {
-            let _trace = browser_tracing::span("lifecycle", "Page.StartVisibleDeferredImages");
-            cycle.StartVisibleDeferredImages()?;
+            let _trace = browser_tracing::span("lifecycle", "Page.StartUndiscoveredStyleImages");
+            cycle.StartUndiscoveredStyleImages()?;
         }
         Ok(())
     }

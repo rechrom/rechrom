@@ -2,7 +2,7 @@
 //! Surface bindings; it never calls DOM, JS, lifecycle, paint or raster.
 mod assembly;
 mod begin_frame_source;
-pub(super) mod chrome;
+pub(super) mod browser_ui;
 mod color_chooser;
 #[cfg(feature = "cdp")]
 mod devtools_drag;
@@ -12,7 +12,7 @@ mod display;
 mod document;
 mod favicon;
 mod file_chooser;
-mod mounted_pages;
+mod mounts;
 mod overlays;
 mod page;
 mod page_dom;
@@ -24,6 +24,7 @@ mod routing;
 #[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
 mod screencast;
 mod sidebar;
+mod tab;
 mod tabs;
 mod touch_selection;
 mod viewport;
@@ -43,45 +44,39 @@ pub(super) use page_presentation::Document as DocumentId;
 pub(super) use platform::display::DisplayProperties;
 pub(super) use protocol::{Command, FatalError, Output, UserEvent};
 pub(super) use viewport::{ResizeRequest, Viewport};
-pub(super) use views::MOUNT_POINTS;
+pub(super) use views::{MOUNT_POINTS, SIDEBAR};
 pub(super) use window_surface::DisplayTarget;
 
 use self::{
-    chrome::controls::Action as ChromeAction,
-    overlays::{Popup, SelectPopup, ValidationOverlay},
-    page::{Event, Handle, Patch},
+    browser_ui::{controls::Action as BrowserUIAction, omnibox::Action as AddressEdit},
+    mounts::Mounts,
+    overlays::{Overlays, SelectClient},
+    page::{Event, Handle},
     page_presentation::{Document, SurfaceUpdate},
     protocol::{Inbox, Message},
     root::BrowserRoot,
     routing::{InputSurfaceRouting, NativeDropRoute, SurfaceRoute},
     viewport::WindowGeometry,
-    views::{BrowserView, MenuKind, EMBEDDED_VIEWS},
+    views::MenuKind,
 };
-use base_containers::FlatMap;
-use interaction::input_events::*;
+use interaction::{
+    embedder::popup::{PopupMenuClose, PopupMenuRequest},
+    input_events::*,
+};
 use std::{
     io,
     sync::{mpsc, Arc},
     time::Instant,
 };
-use web_contents::HistoryNavigation;
 
 pub(crate) const TOOLBAR: Document = (0, 0);
-
-enum HandleCapture {
-    Dragging(Document),
-    // Consume the remainder of a cancelled sequence even after navigation.
-    Draining,
-}
 
 /// Lives on the browser sequence. The UI loop owns the corresponding
 /// BrowserWindow and keeps the native PlatformWindow on the UI sequence.
 pub(crate) struct Controller {
     pages: page::Host,
     context: Arc<browser::BrowserContext>,
-    mounted: FlatMap<crate::PageId, mounted_pages::Entry>,
-    mounted_focus: Option<crate::PageId>,
-    sidebar: sidebar::Divider,
+    mounts: Mounts,
     #[cfg(feature = "devtools-panel")]
     devtools: tools_page::Panel,
     #[cfg(feature = "cdp")]
@@ -90,28 +85,20 @@ pub(crate) struct Controller {
     picker: std::sync::Weak<crate::inspection::dom::Picker>,
     target_drag: Option<NativeDropRoute>,
     display: DisplayProperties,
-    widget_screen_origin: Option<(i32, i32, f64)>,
     viewport: Viewport,
     viewport_inset_bottom: u32,
     output: Output,
     toolbar: Option<BrowserRoot>,
     tabs: tabs::Tabs<Handle>,
-    validation_overlay: Option<ValidationOverlay>,
-    validation_generation: u64,
-    popup: Option<Popup>,
-    popup_generation: u64,
-    select_popup: Option<SelectPopup>,
-    select_popup_generation: u64,
-    in_toolbar: bool,
+    overlays: Overlays,
     input_surfaces: InputSurfaceRouting,
-    handle_capture: Option<HandleCapture>,
+    selection: touch_selection::Capture,
     text_input_owner: Option<Document>,
     active: bool,
     visible: bool,
     source: Arc<begin_frame_source::LogicalBeginFrameSource>,
     frames: mpsc::Sender<window_runtime::Command>,
     services: Arc<platform::host::WindowServices>,
-    input_regions: chrome::controls::InputRegions,
     wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler,
 }
 
@@ -120,7 +107,6 @@ pub(crate) struct Controller {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PageSource {
     Toolbar,
-    Menu,
     ActiveTab,
     BackgroundTab,
 }
@@ -143,9 +129,7 @@ impl Controller {
         Self {
             pages,
             context,
-            mounted: FlatMap::new(),
-            mounted_focus: None,
-            sidebar: Default::default(),
+            mounts: Mounts::default(),
             #[cfg(feature = "devtools-panel")]
             devtools: Default::default(),
             #[cfg(feature = "cdp")]
@@ -154,21 +138,14 @@ impl Controller {
             picker: Default::default(),
             target_drag: None,
             display,
-            widget_screen_origin: None,
             viewport,
             viewport_inset_bottom: 0,
             output,
             toolbar,
             tabs,
-            validation_overlay: None,
-            validation_generation: 0,
-            popup: None,
-            popup_generation: 0,
-            select_popup: None,
-            select_popup_generation: 0,
-            in_toolbar: false,
+            overlays: Overlays::default(),
             input_surfaces: InputSurfaceRouting::default(),
-            handle_capture: None,
+            selection: Default::default(),
             text_input_owner: None,
             active: true,
             visible: true,
@@ -176,7 +153,6 @@ impl Controller {
             frames,
             wheel_input: browser::mouse_wheel_phase_handler::MouseWheelPhaseHandler::new(scroll),
             services,
-            input_regions: Default::default(),
         }
     }
 
@@ -197,7 +173,11 @@ impl Controller {
         }
         loop {
             let now = Instant::now();
-            self.expire_validation_message(now);
+            let validation_deadline = self.overlays.validation_deadline();
+            if validation_deadline.is_some_and(|deadline| now >= deadline) {
+                self.dismiss_validation_message();
+                continue;
+            }
             let memory_deadline = self.context.maintain_discardable_memory(now);
             let paint_deadline = self.toolbar.as_ref().and_then(BrowserRoot::paint_deadline);
             if paint_deadline.is_some_and(|deadline| now >= deadline) {
@@ -210,11 +190,7 @@ impl Controller {
                 .into_iter()
                 .chain(paint_deadline)
                 .chain(memory_deadline)
-                .chain(
-                    self.validation_overlay
-                        .as_ref()
-                        .and_then(|overlay| overlay.hiding_deadline),
-                )
+                .chain(validation_deadline)
                 .min();
             let result = match inbox.recv(deadline) {
                 Ok(Message::Window(Command::Stop)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -238,49 +214,31 @@ impl Controller {
             .send(window_runtime::Command::Display(display::Message::Stop));
     }
 
-    fn send_widget_geometry(&self, page: &Handle, origin: Offset) {
-        let Some((x, y, scale)) = self.widget_screen_origin else {
-            return;
-        };
-        page.send(page::Command::ContextMenuWidgetGeometry(
-            interaction::embedder::event_handler::NativeContextMenuWidgetGeometry {
-                screen_origin_dip: gfx::Point::new(
-                    x.saturating_add(origin.x.round() as i32),
-                    y.saturating_add(origin.y.round() as i32),
-                ),
-                blink_to_dip_scale: (1.0 / scale) as f32,
-            },
-        ));
-    }
-
     fn publish_widget_screen_geometry(&self) {
-        if self.widget_screen_origin.is_none() {
+        if self.pages.widget_screen_origin.is_none() {
             return;
         }
         if let Some(toolbar) = &self.toolbar {
-            self.send_widget_geometry(&toolbar.page, Offset::default());
+            self.pages.send_widget_geometry(&toolbar.page, Offset::default());
         }
-        for tab in self.tabs.ordered() {
-            for page in tab.pages() {
-                self.send_widget_geometry(page, self.content_origin());
-            }
+        let origin = self.content_origin();
+        for page in self.tabs.pages() {
+            self.pages.send_widget_geometry(page, origin);
         }
-        for entry in self.mounted.values() {
-            if let Some(layout) = entry.layout {
-                self.send_widget_geometry(&entry.page, layout.geometry.origin);
-            }
+        for (page, geometry) in self.mounts.placed() {
+            self.pages.send_widget_geometry(page, geometry.origin);
         }
-        if let Some(popup) = &self.popup {
-            self.send_widget_geometry(&popup.page, self.viewport.overlay_origin());
+        for page in self.overlays.pages() {
+            self.pages.send_widget_geometry(page, self.viewport.overlay_origin());
         }
     }
 
     fn geometry(&self) -> WindowGeometry {
         WindowGeometry {
             root: self.viewport,
-            safe_area: self.display.safe_area,
+            display: self.display,
             toolbar_padding: self.toolbar.as_ref().map_or(0, |root| {
-                u32::from(root.view.layout.navigation.padding)
+                u32::from(root.layout().navigation.padding)
             }),
             keyboard: self.viewport_inset_bottom,
         }
@@ -293,121 +251,33 @@ impl Controller {
         }
     }
 
-    fn make_page(
-        &self,
-        document: Document,
-        viewport: Viewport,
-        request: loader::network::URLRequest,
-        url: String,
-        initial_title: String,
-        controls: bool,
-        transparent: bool,
-    ) -> io::Result<Handle> {
-        let _trace = browser_tracing::span("browser", "Host.CreatePage");
-        // The tab's SessionStorageNamespaceImpl (NavigationControllerImpl
-        // owns it per WebContents): each Page the tab creates shares it.
-        let tab = self.tabs.get(document.0);
-        let geometry = self.geometry();
-        let (origin, insets) = if controls {
-            (self.viewport.overlay_origin(), geometry.overlay_insets())
-        } else {
-            let origin = self.content_origin();
-            (origin, geometry.tab_insets(viewport, origin))
-        };
-        let page = self.pages.create(page::Params {
-            #[cfg(feature = "cdp")]
-            inspector: tab.map(|tab| tab.inspector.clone()).unwrap_or_default(),
-            session_storage: tab.map(|tab| tab.contents.session_storage().clone()),
-            load_favicon: tab.is_some(),
-            document,
-            url,
-            initial_title,
-            viewport,
-            request,
-            screen: self.display.screen,
-            insets,
-            controls,
-            transparent,
-        })?;
-        self.send_widget_geometry(&page, origin);
-        Ok(page)
-    }
-
-    fn make_overlay(
-        &self,
-        document: Document,
-        url: &str,
-        title: &str,
-        html: String,
-    ) -> io::Result<Handle> {
-        self.make_page(
-            document,
-            self.viewport.overlay(),
-            loader::network::URLRequest {
-                url: chrome::data_url(&html),
-                ..Default::default()
-            },
-            url.into(),
-            title.into(),
-            true,
-            true,
-        )
-    }
-
-    /// BrowserView paint order. Input remains routed to the child widget
-    /// and copy requests fence the same set of producers as the root.
-    fn child_views(&self) -> [Option<&Handle>; EMBEDDED_VIEWS.len()] {
-        let active = self.tabs.active.contents.primary_page();
-        let owner = active.map(|page| page.document);
-        [
-            active,
-            self.popup.as_ref().map(|p| &p.page),
-            self.select_popup.as_ref().filter(|p| Some(p.owner) == owner).map(|p| &p.page),
-            self.validation_overlay.as_ref().filter(|p| Some(p.owner) == owner).map(|p| &p.page),
-        ]
-    }
-
-    fn overlay_pages(&self) -> impl Iterator<Item = &Handle> {
-        [
-            self.popup.as_ref().map(|popup| &popup.page),
-            self.select_popup.as_ref().map(|popup| &popup.page),
-            self.validation_overlay.as_ref().map(|overlay| &overlay.page),
-        ].into_iter().flatten()
-    }
-
     fn scene(&mut self) {
         #[cfg(feature = "cdp")]
         self.cdp.update(&self.tabs.active);
-        let children = self.child_views().map(|page| page.map(|p| p.document));
+        let children = self.overlays
+            .child_views(self.tabs.active.primary_page())
+            .map(|page| page.map(|p| p.document));
         let mut scene = root::compose(
             self.geometry(),
             self.toolbar.as_mut(),
             &self.tabs,
-            &mut self.mounted,
+            &mut self.mounts,
             children,
-            &self.input_regions.drag,
         );
         #[cfg(feature = "devtools-panel")]
         if let Some(root) = &self.toolbar {
-            self.devtools.sync_loading(&root.page, |id| {
-                self.mounted.get(&id).is_some_and(|entry| entry.surface.is_some())
-            });
+            self.devtools.sync_loading(&root.page, |id| self.mounts.has_surface(id));
         }
-        scene.selection_target = self.selection_target();
-        if let Some(HandleCapture::Dragging(captured)) = self.handle_capture {
-            if scene.selection_target.map(|r| r.document) != Some(captured) {
-                if let Some(page) = self.input_surface(captured) {
-                    page.selection.cancel();
-                }
-                self.handle_capture = Some(HandleCapture::Draining);
+        scene.selection_target = self.selection_target().map(|(_, route)| route);
+        if let Some(document) = self.selection.release_if_changed(scene.selection_target) {
+            if let Some(page) = self.input_surface(document) {
+                page.selection.cancel();
             }
         }
         let _ = self.frames.send(window_runtime::Command::Display(display::Message::Scene(scene)));
         // Cross-thread frame delivery starts only after embedding metadata is
         // enqueued, so a fast new producer cannot be pruned as an orphan.
-        for entry in self.mounted.values() {
-            entry.page.visible(self.visible && entry.layout.is_some());
-        }
+        self.mounts.visible(self.visible);
         if let Some(toolbar) = &self.toolbar {
             toolbar.page.visible(self.visible);
         }
@@ -416,37 +286,26 @@ impl Controller {
         for page in self.tabs.active.pages() {
             page.visible(self.visible);
         }
-        for page in self.overlay_pages() {
+        for page in self.overlays.pages() {
             page.visible(self.visible);
         }
     }
-    fn refresh_interaction_text_settings(&mut self) -> io::Result<()> {
+
+    fn window_pages(&self) -> impl Iterator<Item = &Handle> {
+        self.toolbar.iter().map(|root| &root.page)
+            .chain(self.tabs.pages())
+            .chain(self.mounts.pages())
+            .chain(self.overlays.pages())
+    }
+
+    fn refresh_interaction_text_settings(&self) -> io::Result<()> {
         // Platform settings may have changed while the application was in the
         // background. Query on activation, outside the pointer/input hot path.
         let settings = self.services.locale.text_settings()?;
-        if let Some(toolbar) = &self.toolbar {
-            toolbar.page.send(page::Command::InteractionTextSettings(settings.clone()));
-        }
-        for tab in self.tabs.ordered() {
-            for page in tab.pages() {
-                page.send(page::Command::InteractionTextSettings(settings.clone()));
-            }
-        }
-        if let Some(popup) = &self.popup {
-            popup
-                .page
-                .send(page::Command::InteractionTextSettings(settings));
+        for page in self.window_pages() {
+            page.send(page::Command::InteractionTextSettings(settings.clone()));
         }
         Ok(())
-    }
-    fn active_pages(&mut self) {
-        self.set_active_pages();
-        self.update_address_focus();
-    }
-    fn update_address_focus(&mut self) {
-        if let Some(toolbar) = &self.toolbar {
-            self.patch_toolbar(vec![toolbar.view.address_focus(&self.tabs.active)]);
-        }
     }
     fn clear_text_input(&mut self) {
         if self.text_input_owner.take().is_some() {
@@ -457,53 +316,44 @@ impl Controller {
         // TextInputManager::UpdateTextInputState / Unregister
         // (text_input_manager.cc:275-296,480-495). Do not wait for the
         // new widget to publish an editor: it may still be loading.
-        let focused = if let Some(id) = self.mounted_focus {
-            self.mounted.get(&id).map(|entry| entry.page.document)
-        } else if self.tabs.active.omnibox.focused {
-            Some(TOOLBAR)
-        } else {
-            self.tabs.active.contents.primary_page().map(|page| page.document)
-        };
+        let focused = self.focus_owner().map(|page| page.document);
         if self.text_input_owner != focused {
             self.clear_text_input();
         }
-        for (&id, entry) in self.mounted.iter() {
-            entry.page.send(page::Command::Active(self.active && self.mounted_focus == Some(id)));
-        }
-        if let Some(toolbar) = &self.toolbar {
-            toolbar.page.send(page::Command::Active(self.active && self.mounted_focus.is_none() && self.tabs.active.omnibox.focused));
-        }
-        if let Some(page) = self.tabs.active.contents.primary_page() {
-            page.send(page::Command::Active(
-                self.active && self.mounted_focus.is_none() && !self.tabs.active.omnibox.focused,
-            ));
+        for page in self.mounts.pages()
+            .chain(self.toolbar.iter().map(|root| &root.page))
+            .chain(self.tabs.active.primary_page())
+        {
+            page.send(page::Command::Active(self.active && Some(page.document) == focused));
         }
     }
-    fn address(&mut self) {
-        if self.toolbar.is_some() {
-            self.patch_toolbar(vec![BrowserView::address(&self.tabs.active)]);
+
+    // Activation and IME feedback follow the owner across a navigation.
+    // Input delivery still waits for the replacement widget's first frame.
+    fn focus_owner(&self) -> Option<&Handle> {
+        if let Some(root) = self.toolbar.as_ref().filter(|root| root.menu_open()) {
+            return Some(&root.page);
+        }
+        if let Some(page) = self.mounts.focused_page() {
+            return Some(page);
+        }
+        if self.tabs.active.omnibox.focused {
+            self.toolbar.as_ref().map(|root| &root.page)
+        } else {
+            self.tabs.active.primary_page()
         }
     }
+
     fn refresh(&mut self) {
-        if let Some(surface) = &mut self.toolbar {
-            let patches = surface.view.update(&self.tabs);
-            self.patch_toolbar(patches);
+        if let Some(root) = &mut self.toolbar {
+            root.refresh(&self.tabs);
         }
     }
-    fn patch_toolbar(&mut self, patches: Vec<Patch>) {
-        if let Some(toolbar) = &self.toolbar {
-            toolbar.page.patches(patches);
-        }
-    }
-    /// Commit the browser-owned state for one user action as one toolbar
-    /// mutation batch. The toolbar Page still runs its normal lifecycle, but
-    /// the root scene no longer waits through several intermediate toolbar
-    /// frames before it can expose an already-ready tab Surface.
+
     fn sync_toolbar(&mut self) {
         self.set_active_pages();
-        if let Some(surface) = &mut self.toolbar {
-            let patches = surface.view.sync(&self.tabs);
-            self.patch_toolbar(patches);
+        if let Some(root) = &mut self.toolbar {
+            root.sync(&self.tabs);
         }
     }
     fn navigate(
@@ -522,19 +372,19 @@ impl Controller {
         record: bool,
         focus_address: bool,
     ) -> io::Result<()> {
-        crate::normalize_address(&request.url)?;
         let Some(tab) = self.tabs.get_mut(tab_id) else { return Ok(()) };
-        let intent = tabs::NavigationIntent { record, focus_address };
-        let Some(request) = tab.prepare_navigation(request, intent) else { return Ok(()) };
+        let intent = tab::NavigationIntent { record, focus_address };
+        let Some(request) = tab.navigate(request, intent)? else { return Ok(()) };
         self.navigate_prepared(tab_id, request, intent)
     }
+
     fn continue_prepared_navigation(
         &mut self,
         document: Document,
         token: Option<u64>,
     ) -> io::Result<()> {
         let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
-        let Some((request, intent)) = tab.contents.resume_navigation(document.1, token) else {
+        let Some((request, intent)) = tab.resume_navigation(document.1, token) else {
             return Ok(());
         };
         self.navigate_prepared(document.0, request, intent)
@@ -543,18 +393,18 @@ impl Controller {
     fn navigate_prepared(
         &mut self,
         tab_id: u64,
-        mut request: loader::network::URLRequest,
-        mut intent: tabs::NavigationIntent,
+        request: loader::network::URLRequest,
+        mut intent: tab::NavigationIntent,
     ) -> io::Result<()> {
         let _trace = browser_tracing::span("browser", "Host.Navigate");
-        let location = crate::normalize_address(&request.url)?;
+        let viewport = self.tab_viewport();
         // Selection can change while the outgoing document saves its state.
         let active = self.tabs.active.id == tab_id;
         let Some(tab) = self.tabs.get_mut(tab_id) else { return Ok(()) };
         // A touch-first new tab should open without summoning the keyboard.
-        let expandable = self.toolbar.as_ref().is_some_and(|bar| bar.view.expandable());
+        let expandable = self.toolbar.as_ref().is_some_and(BrowserRoot::expandable);
         intent.focus_address &= active && self.toolbar.is_some() && !expandable;
-        let document = tab.begin_navigation(&mut request, &location, intent, expandable);
+        let pending = tab.begin_navigation(request, intent, expandable, viewport)?;
 
         // Publish the pending entry before starting a potentially slow producer.
         if active {
@@ -566,16 +416,12 @@ impl Controller {
         }
         self.scene();
         if active {
-            (self.output.notify)(UserEvent::Location(location));
+            (self.output.notify)(UserEvent::Location(self.tabs.active.status().location.clone()));
         }
-        let Some(viewport) = self.tab_viewport() else {
-            // The root is already visible and can lay out an empty slot.
-            // Keep the pending navigation without inventing a first viewport.
-            return self.tabs.get_mut(tab_id).unwrap().contents
-                .defer_pending_request(document.1, request)
-                .map_err(|_| io::Error::other("navigation no longer pending"));
-        };
-        self.start_pending_page(document, viewport, request)
+        if let Some((document, viewport, request)) = pending {
+            self.start_pending_page(document, viewport, request)?;
+        }
+        Ok(())
     }
 
     fn start_pending_page(
@@ -586,24 +432,22 @@ impl Controller {
     ) -> io::Result<()> {
         let (tab_id, generation) = document;
         let active = self.tabs.active.id == tab_id;
-        let tab = self.tabs.get(tab_id).expect("pending tab");
-        let page = match self.make_page(
-            document,
-            viewport,
-            request,
-            tab.contents.status.location.clone(),
-            tab.contents.status.title.clone(),
-            false,
-            std::env::var("RECHROM_TRANSPARENT_BACKGROUND").as_deref() == Ok("1"),
-        ) {
+        let geometry = self.geometry();
+        let origin = self.content_origin();
+        let tab = self.tabs.get_mut(tab_id).expect("pending tab");
+        let params = tab.pending_page_params(
+            generation, request, viewport, origin, &geometry, self.pages.window.preferences,
+        );
+        let page = match self.pages.create(params, origin) {
             Ok(page) => page,
             Err(error) => {
-                self.cancel_pending_navigation(tab_id);
+                if tab.cancel_navigation() {
+                    self.navigation_restored(tab_id);
+                }
                 return Err(error);
             }
         };
-        self.tabs.get_mut(tab_id).expect("tab is owned by this sequence")
-            .attach_pending(generation, page, viewport, active)?;
+        tab.attach_pending(generation, page, viewport, active)?;
         if active {
             self.set_active_pages();
         }
@@ -620,15 +464,15 @@ impl Controller {
         self.sync_tab_geometry();
         self.sync_toolbar();
         self.scene();
-        (self.output.notify)(UserEvent::Location(self.tabs.active.contents.status.location.clone()));
+        (self.output.notify)(UserEvent::Location(self.tabs.active.status().location.clone()));
     }
     fn hide(&mut self) {
         #[cfg(feature = "devtools-panel")]
         self.devtools.close();
-        self.mounted_focus = None;
+        self.mounts.focus(None);
         self.dismiss_validation_message();
-        if let Some(page) = self.tabs.active.contents.primary_page() {
-            self.input_surfaces.SurfaceRemoved(page.document);
+        if let Some(page) = self.tabs.active.primary_page() {
+            self.input_surfaces.SurfaceHidden(page);
         }
         self.tabs.active.hide();
     }
@@ -677,14 +521,14 @@ impl Controller {
         } else if let Some(id) = self.tabs.target(source, &request.target) {
             // Selection may have changed since the source dispatched this navigation.
             let Some(tab) = self.tabs.get_mut(id) else { return Ok(()) };
-            tab.contents.navigation_host = host;
+            tab.set_navigation_host(host);
             id
         } else {
             self.new_tab(request.request, false)?;
             if let NavigationTarget::Named(name) = request.target {
-                self.tabs.active.contents.name = name;
+                self.tabs.active.set_name(name);
             }
-            self.tabs.active.contents.navigation_host = host;
+            self.tabs.active.set_navigation_host(host);
             return Ok(());
         };
         self.navigate_tab(destination, request.request, !request.replace_history, false)
@@ -732,7 +576,7 @@ impl Controller {
             if !metadata.noopener {
                 if let NavigationTarget::Named(name) = lookup.request.target {
                     let tab = self.tabs.get_mut(id).expect("new browsing context");
-                    tab.contents.name = name;
+                    tab.set_name(name);
                 }
             }
             id
@@ -741,7 +585,7 @@ impl Controller {
         Ok(true)
     }
     fn close(&mut self, id: u64) -> io::Result<()> {
-        if self.tabs.is_only(id) && self.toolbar.as_ref().is_some_and(|root| root.view.layout.replace_last_tab) {
+        if self.tabs.is_only(id) && self.toolbar.as_ref().is_some_and(|root| root.layout().replace_last_tab) {
             // Drop the old WebContents and its history just like any other
             // closed tab. Never stop a single-window host on its last close.
             self.new_tab(loader::network::URLRequest {
@@ -750,7 +594,7 @@ impl Controller {
             }, false)?;
         }
         if let Some(document) = self.tabs.get(id)
-            .and_then(|tab| tab.contents.primary_page())
+            .and_then(|tab| tab.primary_page())
             .map(|page| page.document)
         {
             self.input_surfaces.SurfaceRemoved(document);
@@ -768,101 +612,66 @@ impl Controller {
         Ok(())
     }
     fn history(&mut self, delta: isize) -> io::Result<()> {
-        self.history_for(self.tabs.active.id, delta)
+        self.history_for(self.tabs.active.id, delta).map(|_| ())
     }
-    fn history_for(&mut self, tab_id: u64, delta: isize) -> io::Result<()> {
-        let Some(action) = self.tabs.get(tab_id)
-            .and_then(|tab| tab.contents.controller.go_to_offset(delta))
-        else { return Ok(()) };
-        self.apply_history_navigation(tab_id, action)
+
+    /// System Back closes the tab only when no history action was available.
+    fn history_for(&mut self, tab_id: u64, delta: isize) -> io::Result<bool> {
+        let Some(effect) = self.tabs.get_mut(tab_id).and_then(|tab| tab.go_to_offset(delta)) else {
+            return Ok(false);
+        };
+        self.apply_history(tab_id, effect)?;
+        Ok(true)
     }
 
     fn reload(&mut self) -> io::Result<()> {
-        let tab = &self.tabs.active;
-        let action = tab.contents.controller.reload(&tab.contents.status.location);
-        self.apply_history_navigation(tab.id, action)
+        let effect = self.tabs.active.reload();
+        self.apply_history(self.tabs.active.id, effect)
     }
 
-    fn apply_history_navigation(&mut self, tab_id: u64, action: HistoryNavigation) -> io::Result<()> {
-        match action {
-            HistoryNavigation::CancelPending => {
-                self.cancel_pending_navigation(tab_id);
-            }
-            HistoryNavigation::Traverse(entry) => {
-                self.cancel_pending_navigation(tab_id);
-                if let Some(page) = self.tabs.get(tab_id).and_then(|tab| tab.contents.primary_page()) {
-                    page.send(page::Command::TraverseHistory(entry));
-                }
-            }
-            HistoryNavigation::Load { request, cancel_pending } => {
-                if cancel_pending {
-                    self.cancel_pending_navigation(tab_id);
-                }
-                self.navigate_tab(tab_id, *request, false, false)?;
-            }
+    fn apply_history(&mut self, tab_id: u64, effect: tab::HistoryEffect) -> io::Result<()> {
+        if effect.restored {
+            self.navigation_restored(tab_id);
+        }
+        if let Some(request) = effect.load {
+            self.navigate_tab(tab_id, *request, false, false)?;
         }
         Ok(())
     }
-    fn commit_history(
-        &mut self,
-        document: Document,
-        item: Arc<navigation_history::HistoryItemSnapshot>,
-        load_type: navigation_history::FrameLoadType,
-    ) {
+
+    fn update_tab(&mut self, document: Document, event: Event) {
+        let active = document.0 == self.tabs.active.id;
         let Some(tab) = self.tabs.get_mut(document.0) else { return };
-        let commit = tab.contents.commit_history(item, load_type);
-        let token = tab.contents.retarget_preparation(document.1);
-        self.publish_history(document.0, commit);
-        // The replacement Page must save the new entry, even if the old
-        // producer was already preparing a subsequent navigation.
-        if let Some(token) = token {
-            if let Some(page) = self.tabs.primary_page(document) {
-                page.send(page::Command::PrepareNavigation { token });
-            }
-        }
-    }
-
-    fn publish_history(&mut self, tab_id: u64, commit: web_contents::HistoryCommit) {
-        if let Some(page) = self.tabs.get(tab_id).and_then(|tab| tab.contents.primary_page()) {
-            page.send(page::Command::SessionHistoryState(commit.entry));
-        }
-        self.publish_tab_status(tab_id, commit.location_changed);
-    }
-
-    fn publish_tab_status(&mut self, tab_id: u64, location_changed: bool) {
-        if location_changed {
-            let Some(tab) = self.tabs.get_mut(tab_id) else { return };
-            // A hidden tab still updates its own omnibox selection.
-            let update_address = tab.omnibox.location_changed();
-            if self.tabs.active.id == tab_id {
-                if update_address {
-                    self.address();
+        match tab.update(document.1, event) {
+            tab::Update::None => return,
+            tab::Update::Progress => {
+                if let Some(root) = self.toolbar.as_mut().filter(|_| active) {
+                    root.update_progress(tab.status());
                 }
-                (self.output.notify)(UserEvent::Location(self.tabs.active.contents.status.location.clone()));
+                return;
             }
+            tab::Update::Location { update_address } if active => {
+                if let Some(root) = self.toolbar.as_ref().filter(|_| update_address) {
+                    root.update_address(&self.tabs);
+                }
+                (self.output.notify)(UserEvent::Location(self.tabs.active.status().location.clone()));
+            }
+            _ => {}
         }
         self.refresh();
         self.scene();
     }
 
-    fn cancel_pending_navigation(&mut self, tab_id: u64) -> bool {
-        let cancelled_preparation = self.tabs.get_mut(tab_id)
-            .is_some_and(|tab| tab.contents.cancel_preparation());
-        self.discard_pending_navigation(tab_id) || cancelled_preparation
-    }
-    fn discard_pending_navigation(&mut self, tab_id: u64) -> bool {
-        if !self.tabs.get_mut(tab_id).is_some_and(tabs::Tab::discard_pending) {
-            return false;
-        }
+    fn navigation_restored(&mut self, tab_id: u64) {
         if self.tabs.active.id == tab_id {
             self.sync_toolbar();
-            (self.output.notify)(UserEvent::Location(self.tabs.active.contents.status.location.clone()));
+            (self.output.notify)(UserEvent::Location(self.tabs.active.status().location.clone()));
         } else {
             self.refresh();
         }
         self.scene();
-        true
     }
+
     fn focus_address(&mut self) {
         if self.toolbar.is_none() {
             return;
@@ -870,200 +679,66 @@ impl Controller {
         self.dismiss_validation_message();
         self.input_surfaces.ReleaseMouseCapture();
         self.dismiss_popup();
-        self.mounted_focus = None;
-        self.tabs.active.omnibox.focus_all();
-        self.active_pages();
-        self.patch_toolbar(vec![Patch::FocusAddress]);
-        self.scene();
+        self.mounts.focus(None);
+        self.edit_address(self.tabs.active.document(), AddressEdit::Focus);
     }
-    fn focus_contents(&mut self) {
-        if !self.tabs.active.omnibox.focused {
-            return;
-        }
-        if self.toolbar.as_ref().is_some_and(|bar| bar.view.expandable()) {
-            // Discard the mobile draft when the reader returns to the site.
-            self.cancel_edit();
-        } else {
-            self.tabs.active.omnibox.focused = false;
-            self.active_pages();
-            self.patch_toolbar(vec![Patch::BlurAddress]);
+    fn edit_address(&mut self, owner: Document, edit: AddressEdit) {
+        let Some(root) = &mut self.toolbar else { return };
+        let focused = self.tabs.active.omnibox.focused;
+        if root.edit_address(&mut self.tabs, owner, edit) {
+            if !focused && self.tabs.active.omnibox.focused {
+                self.dismiss_validation_message();
+            }
+            self.set_active_pages();
             self.scene();
         }
     }
-    fn cancel_edit(&mut self) {
-        self.tabs.active.omnibox.reset(false);
-        self.sync_toolbar();
-        self.scene();
+    fn can_show_overlay(&self, document: Document) -> bool {
+        self.active
+            && document.0 == self.tabs.active.id
+            && self.focus_owner().is_some_and(|page| page.document == document)
     }
+
     fn dismiss_validation_message(&mut self) {
-        if self.validation_overlay.take().is_some() {
+        if self.overlays.dismiss_validation() {
             self.scene();
         }
     }
+
     fn validation_message(
         &mut self,
         document: Document,
         update: browser::page::ValidationMessageUpdate,
     ) -> io::Result<()> {
-        use browser::page::ValidationMessageUpdate;
-        match update {
-            ValidationMessageUpdate::Hide { control, immediate } => {
-                if let Some(overlay) = self.validation_overlay.as_mut()
-                    .filter(|overlay| overlay.matches(document, control))
-                {
-                    if immediate {
-                        self.dismiss_validation_message();
-                    } else {
-                        overlay.start_hiding(self.viewport.overlay());
-                    }
-                }
-            }
-            ValidationMessageUpdate::Show {
-                control,
-                anchor,
-                message,
-            } => {
-                if !self
-                    .tabs
-                    .active.contents.primary_page()
-                    .is_some_and(|page| page.document == document)
-                    || self.tabs.active.omnibox.focused
-                    || !self.active
-                {
-                    return Ok(());
-                }
-                if self
-                    .validation_overlay
-                    .as_ref()
-                    .is_some_and(|overlay| overlay.hiding_deadline.is_some())
-                {
-                    self.validation_overlay.take();
-                }
-                if let Some(overlay) = self.validation_overlay.as_mut()
-                    .filter(|overlay| overlay.matches(document, control))
-                {
-                    overlay.update(anchor, message, self.viewport.overlay());
-                } else {
-                    self.validation_generation += 1;
-                    let page = self.make_overlay(
-                        (u64::MAX - 1, self.validation_generation),
-                        "browser://validation-message",
-                        "Validation message",
-                        chrome::validation_bubble_document(&message),
-                    )?;
-                    self.validation_overlay = Some(ValidationOverlay::new(
-                        document, page, control, anchor, message,
-                    ));
-                }
-                self.scene();
-            }
-        }
-        Ok(())
-    }
-    fn expire_validation_message(&mut self, now: Instant) {
-        if self.validation_overlay.as_ref().is_some_and(|overlay| {
-            overlay
-                .hiding_deadline
-                .is_some_and(|deadline| deadline <= now)
-        }) {
-            self.dismiss_validation_message();
-        }
-    }
-    fn popup(&mut self, kind: MenuKind) -> io::Result<()> {
-        self.dismiss_validation_message();
-        if self.viewport.toolbar_at_bottom {
-            if let Some(root) = &mut self.toolbar {
-                root.menu = (root.menu != Some(kind)).then_some(kind);
-            }
-            self.scene();
+        if matches!(update, browser::page::ValidationMessageUpdate::Show { .. })
+            && !self.can_show_overlay(document)
+        {
             return Ok(());
         }
-        if self.popup.take().is_some() {
+        if self.overlays.validation_message(
+            &self.pages, &self.geometry(), document, update,
+        )? {
             self.scene();
-            return Ok(());
-        }
-        let Some(toolbar) = &self.toolbar else { return Ok(()) };
-        let menu = toolbar.view.menu(
-            kind, &self.tabs, self.viewport.logical_width(),
-        );
-        self.popup_generation += 1;
-        let page = self.make_overlay(
-            (u64::MAX, self.popup_generation),
-            "browser://popup",
-            match kind {
-                MenuKind::Browser => "Browser menu",
-                MenuKind::Tabs => "Tab menu",
-                MenuKind::Site => "Site information",
-            },
-            chrome::popup_document(&menu.rows, menu.width, menu.x, menu.row_height),
-        )?;
-        self.popup = Some(Popup::new(page, kind, menu));
-        self.scene();
-        Ok(())
-    }
-    fn stop_loading(&mut self) -> io::Result<()> {
-        if !self.cancel_pending_navigation(self.tabs.active.id) {
-            if let Some(page) = self.tabs.active.contents.primary_page() {
-                page.send(page::Command::StopLoading);
-            }
         }
         Ok(())
     }
 
-    fn action(&mut self, id: &str) -> io::Result<()> {
-        match id {
-            "cancel" => {
-                self.cancel_edit();
-                Ok(())
-            }
-            "clear" => {
-                self.tabs.active.omnibox.clear();
-                self.sync_toolbar();
-                self.scene();
-                Ok(())
-            }
-            "forward" => self.history(1),
-            "reload" if self.tabs.active.contents.status.loading => self.stop_loading(),
-            "reload" => self.reload(),
-            "home" => self.navigate(
-                loader::network::URLRequest {
-                    url: "about:home".into(),
-                    ..Default::default()
-                },
-                true,
-                false,
-            ),
-            "newtab" => self.new_tab(
-                loader::network::URLRequest {
-                    url: "about:home".into(),
-                    ..Default::default()
-                },
-                true,
-            ),
-            "close" => {
-                self.close(self.tabs.active.id)?;
-                Ok(())
-            }
-            #[cfg(feature = "devtools-panel")]
-            "devtools" => self.command(Command::ToggleDevTools),
-            "menu" => self.popup(MenuKind::Browser),
-            "tabsearch" => self.popup(MenuKind::Tabs),
-            "site" => self.popup(MenuKind::Site),
-            id if id.starts_with("close-") => {
-                if let Ok(id) = id[6..].parse() {
-                    self.close(id)?;
-                }
-                Ok(())
-            }
-            id if id.starts_with("activate-") || id.starts_with("tab-") => {
-                if let Some(id) = id.split_once('-').and_then(|(_, id)| id.parse().ok()) {
-                    self.activate(id);
-                }
-                Ok(())
-            }
-            _ => Ok(()),
+    fn toggle_menu(&mut self, kind: MenuKind) {
+        self.dismiss_validation_message();
+        self.close_select_popup(Some(PopupMenuClose::Cancel));
+        if let Some(root) = &mut self.toolbar {
+            root.toggle_menu(kind);
+            self.set_active_pages();
+            self.scene();
         }
     }
+
+    fn stop_loading(&mut self) {
+        if self.tabs.active.stop_loading() {
+            self.navigation_restored(self.tabs.active.id);
+        }
+    }
+
     fn sync_tab_geometry(&mut self) {
         if let Some(viewport) = self.tab_viewport() {
             self.resize_tab(ResizeRequest::new(self.viewport, Instant::now()), viewport);
@@ -1075,7 +750,7 @@ impl Controller {
         self.tabs.active.resize(resize.for_page(viewport, insets));
     }
 
-    fn apply_content_layout(&mut self, geometry: chrome::web_contents::Geometry, resize: Option<ResizeRequest>) {
+    fn apply_content_layout(&mut self, geometry: browser_ui::web_contents::Geometry, resize: Option<ResizeRequest>) {
         let Some(root) = &mut self.toolbar else { return };
         let previous = root.content_geometry.replace(geometry);
         if previous.map(|g| g.origin) != Some(geometry.origin) {
@@ -1113,13 +788,8 @@ impl Controller {
         }
         let previous_toolbar = self.viewport.widget();
         self.viewport = viewport;
-        self.close_select_popup(Some(interaction::embedder::popup::PopupMenuClose::Cancel));
-        if let (Some(toolbar), Some(popup)) = (&self.toolbar, &mut self.popup) {
-            popup.reposition(&toolbar.view, viewport);
-        }
-        if let Some(popup) = &self.popup {
-            popup.page.resize(self.geometry().resize_overlay(resize));
-        }
+        self.close_select_popup(Some(PopupMenuClose::Cancel));
+        self.resize_overlays(resize);
         if let Some(toolbar) = &mut self.toolbar {
             if viewport.widget() != previous_toolbar {
                 toolbar.content_geometry = None;
@@ -1129,12 +799,16 @@ impl Controller {
             // Content-only windows have no parent layout.
             self.resize_tab(resize, self.viewport.overlay());
         }
-        if let Some(overlay) = &self.validation_overlay {
-            overlay.page.resize(self.geometry().resize_overlay(resize));
-        }
         // Publish the new root immediately. Its next layout sizes the tab.
         self.scene();
         trace.set("accepted", 1.0);
+    }
+
+    fn resize_overlays(&self, resize: ResizeRequest) {
+        let overlay = self.geometry().resize_overlay(resize);
+        for page in self.overlays.pages() {
+            page.resize(overlay);
+        }
     }
 
     fn set_visible(&mut self, visible: bool) {
@@ -1168,17 +842,19 @@ impl Controller {
         }
         self.active = active;
         if !active {
-            self.reset_divider();
-            self.input_surfaces.ReleaseMouseCapture();
-            if self.in_toolbar {
-                // Button::OnMouseCaptureLost (button.cc:527-537).
-                self.leave_hovered_page(0, Instant::now());
+            if let Some(root) = &mut self.toolbar {
+                root.reset_divider(&self.output);
             }
+            self.input_surfaces.ReleaseMouseCapture();
+            self.update_hover(None, 0, Instant::now());
             self.dismiss_popup();
             self.dismiss_validation_message();
             self.scene();
         }
-        self.active_pages();
+        self.set_active_pages();
+        if let Some(root) = &self.toolbar {
+            root.update_focus(&self.tabs, false);
+        }
         self.scene();
         Ok(())
     }
@@ -1201,31 +877,21 @@ impl Controller {
         }
         // Screen characteristics are global. Local viewport geometry
         // follows the active slot, including the provisional Page.
-        let resize = ResizeRequest::new(self.viewport, Instant::now());
-        if let Some(toolbar) = &self.toolbar {
-            toolbar.page.send(page::Command::ScreenInfo(next.screen));
-            if insets_changed {
-                toolbar.resize(resize, &next);
-            }
-        }
-        for tab in self.tabs.ordered() {
-            for page in tab.pages() {
-                page.send(page::Command::ScreenInfo(next.screen));
-            }
-        }
-        for page in self.overlay_pages() {
+        for page in self.window_pages() {
             page.send(page::Command::ScreenInfo(next.screen));
-            if insets_changed {
-                page.resize(self.geometry().resize_overlay(resize));
-            }
         }
         if insets_changed {
+            let resize = ResizeRequest::new(self.viewport, Instant::now());
+            if let Some(toolbar) = &self.toolbar {
+                toolbar.resize(resize, &next);
+            }
+            self.resize_overlays(resize);
             self.insets_changed();
         }
     }
 
     fn active_page_command(&self, command: page::Command) {
-        match self.tabs.active.contents.primary_page() {
+        match self.tabs.active.primary_page() {
             Some(page) => page.send(command),
             None => command.reject("No active Page".into()),
         }
@@ -1238,13 +904,7 @@ impl Controller {
         reply: mpsc::Sender<Result<protocol::CopyOutputResult, String>>,
     ) -> io::Result<()> {
         let pages: Vec<&Handle> = match target {
-            protocol::CopyOutputTarget::Page => self
-                .tabs
-                .active
-                .contents
-                .primary_page()
-                .into_iter()
-                .collect(),
+            protocol::CopyOutputTarget::Page => self.tabs.active.primary_page().into_iter().collect(),
             protocol::CopyOutputTarget::Toolbar => {
                 let Some(root) = &self.toolbar else {
                     let _ = reply.send(Err("no toolbar in this window".into()));
@@ -1256,13 +916,11 @@ impl Controller {
                 .toolbar
                 .iter()
                 .map(|root| &root.page)
-                .chain(self.child_views().into_iter().flatten())
                 .chain(
-                    self.mounted
-                        .values()
-                        .filter(|m| m.layout.is_some())
-                        .map(|m| &m.page),
+                    self.overlays.child_views(self.tabs.active.primary_page())
+                        .into_iter().flatten(),
                 )
+                .chain(self.mounts.placed().map(|(page, _)| page))
                 .collect(),
         };
         // Register the display-side minimum before asking any Page to
@@ -1290,7 +948,7 @@ impl Controller {
             Command::BrowserMessage(message) => {
                 if let Some(root) = &self.toolbar {
                     root.page.send(page::Command::BrowserHost(
-                        chrome::browser_host::Input::Message(message),
+                        browser_ui::browser_host::Input::Message(message),
                     ));
                 }
             }
@@ -1298,7 +956,7 @@ impl Controller {
             Command::DevToolsClient(html) => self.devtools.set_client(html),
             #[cfg(feature = "devtools-panel")]
             Command::ToggleDevTools => {
-                if self.panel_open() || self.popup.is_some() || self.select_popup.is_some() {
+                if self.popup_open() {
                     self.dismiss_popup();
                 }
                 if let Some(root) = &self.toolbar {
@@ -1313,8 +971,12 @@ impl Controller {
                 if let crate::mount::Request::Close(id) = &request {
                     self.devtools.closed(*id);
                 }
-                if let Err(error) = self.page_request(request) {
-                    self.output.message(error);
+                let Some(root) = &self.toolbar else { return Ok(()) };
+                if self.mounts.request(
+                    request, &root.page, &self.pages, &self.geometry(), &mut self.input_surfaces,
+                )? {
+                    self.set_active_pages();
+                    self.scene();
                 }
             }
             #[cfg(feature = "cdp")]
@@ -1333,14 +995,12 @@ impl Controller {
             )?,
             Command::Reload => self.reload()?,
             Command::SystemBack => {
-                if self.panel_open() || self.popup.is_some() || self.select_popup.is_some() {
+                if self.popup_open() {
                     self.dismiss_popup();
                     self.scene();
                 } else if self.tabs.active.omnibox.focused {
-                    self.cancel_edit();
-                } else if let Some(action) = self.tabs.active.contents.controller.go_to_offset(-1) {
-                    self.apply_history_navigation(self.tabs.active.id, action)?;
-                } else {
+                    self.edit_address(self.tabs.active.document(), AddressEdit::Cancel);
+                } else if !self.history_for(self.tabs.active.id, -1)? {
                     self.close(self.tabs.active.id)?;
                 }
             }
@@ -1370,7 +1030,7 @@ impl Controller {
                         "invalid native window scale",
                     ));
                 }
-                self.widget_screen_origin = Some((x_dip, y_dip, scale));
+                self.pages.widget_screen_origin = Some((x_dip, y_dip, scale));
                 self.publish_widget_screen_geometry();
             }
             Command::ViewportInsetBottom(px) => {
@@ -1443,93 +1103,59 @@ impl Controller {
     }
 
     fn panel_open(&self) -> bool {
-        self.toolbar.as_ref().is_some_and(|root| root.menu.is_some())
+        self.toolbar.as_ref().is_some_and(BrowserRoot::menu_open)
+    }
+
+    fn popup_open(&self) -> bool {
+        self.panel_open() || self.overlays.select().is_some()
     }
 
     fn dismiss_popup(&mut self) {
-        if let Some(root) = &mut self.toolbar {
-            root.menu = None;
-        }
-        if let Some(popup) = self.popup.take() {
-            self.input_surfaces.SurfaceRemoved(popup.page.document);
+        if self.toolbar.as_mut().is_some_and(BrowserRoot::dismiss_menu) {
+            self.set_active_pages();
         }
         // The browser closing every popup widget cancels a select popup too
         // (WebViewImpl::CancelPagePopup → InternalPopupMenu::CancelPopup).
-        self.close_select_popup(Some(interaction::embedder::popup::PopupMenuClose::Cancel));
+        self.close_select_popup(Some(PopupMenuClose::Cancel));
     }
     /// WebViewImpl::OpenPagePopup for the InternalPopupMenu of `owner`'s
     /// select: the popup Page is built from the request's values
     /// (InternalPopupMenu::WriteDocument) and placed at its anchor.
-    fn open_select_popup(
-        &mut self,
-        owner: Document,
-        request: &interaction::embedder::popup::PopupMenuRequest,
-    ) -> io::Result<()> {
-        use interaction::embedder::popup::PopupMenuClose;
-        let active = self
-            .tabs
-            .active.contents.primary_page()
-            .is_some_and(|page| page.document == owner);
-        if !active || self.tabs.active.omnibox.focused || !self.active {
+    fn open_select_popup(&mut self, owner: Document, request: &PopupMenuRequest) -> io::Result<()> {
+        let client = SelectClient {
+            owner,
+            document: request.document,
+            select: request.select,
+        };
+        if !self.can_show_overlay(owner) {
             // Only the shown, focused content Page owns a popup widget.
-            self.send_popup_close(owner, request.document, request.select, PopupMenuClose::Cancel);
+            client.notify(&self.tabs, PopupMenuClose::Cancel);
             return Ok(());
         }
         self.dismiss_validation_message();
-        if let Some(popup) = self.popup.take() {
-            self.input_surfaces.SurfaceRemoved(popup.page.document);
-        }
-        self.close_select_popup(Some(PopupMenuClose::Cancel));
-        let layout = chrome::select_popup_layout(
-            request,
-            self.viewport.logical_width(),
-            self.viewport.content_height(),
-        );
-        self.select_popup_generation += 1;
-        let page = match self.make_overlay(
-            (u64::MAX - 2, self.select_popup_generation),
-            "browser://select-popup",
-            "Select menu",
-            chrome::select_popup_document(request, &layout),
+        self.dismiss_popup();
+        if let Err(error) = self.overlays.open_select(
+            &self.pages, &self.geometry(), client, request,
         ) {
-            Ok(page) => page,
-            Err(error) => {
-                self.send_popup_close(owner, request.document, request.select, PopupMenuClose::Cancel);
-                return Err(error);
-            }
-        };
-        self.select_popup = Some(SelectPopup::new(owner, page, request, layout));
+            client.notify(&self.tabs, PopupMenuClose::Cancel);
+            return Err(error);
+        }
         self.scene();
         Ok(())
     }
     /// The popup widget goes away. `notify` is how its PagePopupClient hears
     /// it (InternalPopupMenu::SetValueAndClosePopup / CancelPopup); None when
     /// the owner Page closed it itself (WebViewImpl::ClosePagePopup).
-    fn close_select_popup(&mut self, notify: Option<interaction::embedder::popup::PopupMenuClose>) {
-        let Some(popup) = self.select_popup.take() else {
+    fn close_select_popup(&mut self, notify: Option<PopupMenuClose>) {
+        let Some(client) = self.overlays.dismiss_select(&mut self.input_surfaces) else {
             return;
         };
-        self.input_surfaces.SurfaceRemoved(popup.page.document);
         if let Some(close) = notify {
-            self.send_popup_close(popup.owner, popup.document, popup.select, close);
+            client.notify(&self.tabs, close);
         }
         self.scene();
     }
-    fn send_popup_close(
-        &self,
-        owner: Document,
-        document: u128,
-        select: u64,
-        close: interaction::embedder::popup::PopupMenuClose,
-    ) {
-        if let Some(page) = self.tabs.primary_page(owner) {
-            page.send(page::Command::PopupMenuDidClose {
-                document,
-                select,
-                close,
-            });
-        }
-    }
+
     fn content_origin(&self) -> Offset {
         self.toolbar
             .as_ref()
@@ -1537,107 +1163,66 @@ impl Controller {
             .map_or_else(|| self.viewport.overlay_origin(), |geometry| geometry.origin)
     }
 
-    fn surface_route(&self, document: Document) -> Option<SurfaceRoute> {
-        if let Some(id) = crate::PageId::from_document(document) {
-            let layout = self.mounted.get(&id)?.layout?;
-            return Some(SurfaceRoute { document, origin: layout.geometry.origin });
-        }
-        self.input_surface(document).map(|_| SurfaceRoute {
-            document,
-            origin: if document == TOOLBAR {
-                Offset::default()
-            } else if self
-                .tabs
-                .active
-                .contents
-                .primary_page()
-                .is_some_and(|p| p.document == document)
-            {
-                self.content_origin()
-            } else {
-                self.viewport.overlay_origin()
-            },
-        })
-    }
-
-    // InputRouterImpl stays inactive for the replacement while the visible
-    // pixels still belong to the old widget. Browser controls remain live.
-    fn interactive_content(&self) -> Option<&Handle> {
-        let page = self.tabs.active.contents.primary_page()?;
-        (!self.toolbar.as_ref().is_some_and(|root| root.holding(page.document))).then_some(page)
-    }
-
-    fn popup_route(&self, point: Offset) -> Option<SurfaceRoute> {
-        let content_origin = self.viewport.overlay_origin();
-        if let Some(popup) = &self.select_popup {
-            if popup.contains(point, self.viewport) {
-                return Some(SurfaceRoute {
-                    document: popup.page.document,
-                    origin: content_origin,
-                });
-            }
-        }
-        if let Some(popup) = &self.popup {
-            if popup.contains(point, self.viewport) {
-                return Some(SurfaceRoute {
-                    document: popup.page.document,
-                    origin: content_origin,
-                });
-            }
-        }
-        None
-    }
-
     // Resolve the first contact in this host turn. Waiting for the browser
     // Document here would let BeginFrame overtake the original touch packet.
     fn input_surface_at(&self, point: Offset) -> Option<SurfaceRoute> {
-        if let Some(route) = self.popup_route(point) {
+        if let Some(route) = self.overlays.route(point, self.viewport) {
             return Some(route);
         }
-        if let Some(route) = self.mounted_at(point) {
-            return Some(route);
-        }
+        let active = self.tabs.active.primary_page().map(|page| page.document);
         if let Some(root) = &self.toolbar {
-            let Some(route) = self.input_regions.content_at(point) else {
-                return self.surface_route(TOOLBAR);
-            };
-            let page = self.interactive_content()?;
-            // A resize can change the LocalSurfaceId and invalidate the
-            // pending layout size without replacing the input producer.
-            // Never retarget the old hit region to a different document.
-            if route.document != page.document
-                || root.shown_document() != Some(route.document)
-            {
+            return root.hit_test(point, &self.mounts, active);
+        }
+        Some(SurfaceRoute { document: active?, origin: self.viewport.overlay_origin() })
+    }
+
+    fn input_target(&self, document: Document) -> Option<(&Handle, SurfaceRoute)> {
+        if let Some(id) = crate::PageId::from_document(document) {
+            return self.mounts.input(id);
+        }
+        let (page, origin) = if document == TOOLBAR {
+            (&self.toolbar.as_ref()?.page, Offset::default())
+        } else if let Some(page) = self.overlays.input_page(document) {
+            (page, self.viewport.overlay_origin())
+        } else {
+            let page = self.tabs.active.primary_page()?;
+            if page.document != document {
                 return None;
             }
-            return Some(route);
-        }
-        self.interactive_content().map(|page| SurfaceRoute {
-            document: page.document,
-            origin: self.content_origin(),
-        })
+            (page, self.content_origin())
+        };
+        Some((page, SurfaceRoute { document, origin }))
     }
 
     fn input_surface(&self, document: Document) -> Option<&Handle> {
-        if let Some(id) = crate::PageId::from_document(document) {
-            return self.mounted.get(&id).filter(|entry| entry.layout.is_some()).map(|entry| &entry.page);
+        self.input_target(document).map(|(page, _)| page)
+    }
+
+    /// Mouse, pointer and touch presses all transfer focus to the routed
+    /// widget. The HTML toolbar resolves its own control and address focus.
+    fn press(&mut self, target: Option<Document>) {
+        if self.mounts.focus(target) {
+            self.set_active_pages();
         }
-        if document == TOOLBAR {
-            return self.toolbar.as_ref().map(|toolbar| &toolbar.page);
+        // WebFrameWidgetImpl::HandleMouseDown lets the owner cancel its picker.
+        // A press on a different widget must be handled by the window.
+        if self.overlays.select().is_some_and(|picker| {
+            target != Some(picker.page.document) && target != Some(picker.client.owner)
+        }) {
+            self.close_select_popup(Some(PopupMenuClose::Cancel));
         }
-        if let Some(popup) = &self.popup {
-            if document == popup.page.document {
-                return Some(&popup.page);
-            }
+        // The controls document handles presses on its buttons. Only a
+        // press crossing into another widget needs host-side dismissal.
+        let dismiss = target != Some(TOOLBAR) && self.panel_open();
+        if dismiss {
+            self.dismiss_popup();
         }
-        if let Some(popup) = &self.select_popup {
-            if document == popup.page.document {
-                return Some(&popup.page);
-            }
+        if target.is_some_and(|document| document.0 == self.tabs.active.id) {
+            self.edit_address(self.tabs.active.document(), AddressEdit::Blur);
         }
-        self.tabs
-            .active.contents.primary_page()
-            .filter(|page| page.document == document)
+        if dismiss {
+            self.scene();
+        }
     }
 
     fn route_typed_surface_input(
@@ -1654,31 +1239,17 @@ impl Controller {
             self.input_surfaces.SurfaceRemoved(route.document);
             return;
         }
-        let pressed = matches!(&input, InputEvent::Pointer(event) if event.r#type == PointerEventType::kDown)
-            || matches!(&input, InputEvent::Touch(event) if event.r#type == TouchEventType::kStart);
-        // A select popup widget closes when input lands outside it: a press
-        // or wheel elsewhere in the browser cancels it. A press on its owner
-        // Page reaches that Page, whose widget cancels it
-        // (WebFrameWidgetImpl::HandleMouseDown).
-        let wheel = matches!(&input, InputEvent::Wheel(_));
-        let cancel_select_popup = self.select_popup.as_ref().is_some_and(|select_popup| {
-            route.document != select_popup.page.document
-                && (wheel || (pressed && route.document != select_popup.owner))
-        });
-        if cancel_select_popup {
-            self.close_select_popup(Some(interaction::embedder::popup::PopupMenuClose::Cancel));
-        }
-        let popup = self.popup.as_ref().map(|popup| popup.page.document);
-        if pressed && popup != Some(route.document) {
-            if popup.is_some() {
-                self.dismiss_popup();
+        match &input {
+            InputEvent::Pointer(event) if event.r#type == PointerEventType::kDown => {
+                self.press(Some(route.document));
             }
-            if route.document != TOOLBAR {
-                self.focus_contents();
+            InputEvent::Touch(event) if event.r#type == TouchEventType::kStart && !event.points.is_empty() => {
+                self.press(Some(route.document));
             }
-            if popup.is_some() {
-                self.scene();
-            }
+            InputEvent::Wheel(_) if self.overlays.select().is_some_and(|picker| {
+                route.document != picker.page.document
+            }) => self.close_select_popup(Some(PopupMenuClose::Cancel)),
+            _ => {}
         }
         if let Some(page) = self.input_surface(route.document) {
             page.input(input, queued_at, samples);
@@ -1708,77 +1279,27 @@ impl Controller {
             });
     }
 
-    fn selection_target(&self) -> Option<SurfaceRoute> {
-        if !self.active
-            || !self.visible
-            || self.popup.is_some()
-            || self.select_popup.is_some()
-            || self.panel_open()
-        {
+    fn selection_target(&self) -> Option<(&Handle, SurfaceRoute)> {
+        if !self.active || !self.visible || self.popup_open() {
             return None;
         }
-        let document = if self.tabs.active.omnibox.focused && self.toolbar.is_some() {
-            TOOLBAR
-        } else {
-            self.interactive_content()?.document
-        };
-        self.surface_route(document)
-    }
-
-    // RenderWidgetHostViewAndroid::OnTouchEvent / ShouldRouteEvents
-    // (render_widget_host_view_android.cc:1558-1588,1728-1733). A handle
-    // sequence never enters the Page's touch / gesture recognizer.
-    fn handle_selection_touch(&mut self, event: &TouchEvent, first: Option<Offset>) -> bool {
-        if self.handle_capture.is_none() && first.is_none() {
-            return false;
-        }
-        let target = self.selection_target().and_then(|route| {
-            self.input_surface(route.document).map(|page| (route, page))
-        });
-        let scale = self.viewport.scale;
-        if let Some(capture) = &self.handle_capture {
-            if let Some((route, page)) = target.filter(|(route, _)| {
-                matches!(capture, HandleCapture::Dragging(doc) if *doc == route.document)
-            }) {
-                if let Some(edit) = page.selection.update_drag(event, route.origin, scale) {
-                    page.send(page::Command::SelectionHandle(edit));
-                }
-            }
-            let ended = event.r#type == TouchEventType::kEnd
-                && event.points.iter().all(|p| {
-                    matches!(p.state, TouchPointState::kReleased | TouchPointState::kCancelled)
-                });
-            if ended || event.r#type == TouchEventType::kCancel {
-                self.handle_capture = None;
-            }
-            return true;
-        }
-        let (Some((route, page)), Some(first)) = (target, first) else {
-            return false;
-        };
-        if route.document != TOOLBAR
-            && (first.y < self.viewport.content_top_dip()
-                || first.y >= self.viewport.content_top_dip() + self.viewport.content_height())
-        {
-            return false;
-        }
-        let Some(start) = page.selection.begin(event, route.origin, scale) else {
-            return false;
-        };
-        if let touch_selection::DragStart::Range(edit) = start {
-            page.send(page::Command::SelectionHandle(edit));
-        }
-        self.handle_capture = Some(HandleCapture::Dragging(route.document));
-        true
+        self.input_target(self.focused_page()?.document)
     }
 
     fn input(&mut self, input: InputEvent, queued_at: Instant, samples: usize) -> io::Result<()> {
-        if self.divider_input(&input) {
-            return Ok(());
-        }
         let point = self.input_surfaces.HitTestPoint(&input);
+        if let Some(root) = &mut self.toolbar {
+            let divider_point = point.filter(|_| self.overlays.select().is_none());
+            if root.divider_input(&input, divider_point, &self.mounts, self.viewport.logical_width(), &self.output) {
+                if let InputEvent::Mouse(event) = input {
+                    self.update_hover(None, event.buttons, queued_at);
+                }
+                return Ok(());
+            }
+        }
         if let InputEvent::Touch(touch) = &input {
-            if self.handle_selection_touch(touch, point) {
+            if let Some(next) = self.selection.route(touch, point, self.viewport, self.selection_target()) {
+                self.selection = next;
                 return Ok(());
             }
         }
@@ -1804,11 +1325,9 @@ impl Controller {
     }
 
     fn focused_page(&self) -> Option<&Handle> {
-        if self.tabs.active.omnibox.focused {
-            self.toolbar.as_ref().map(|root| &root.page)
-        } else {
-            self.interactive_content()
-        }
+        self.focus_owner().filter(|page| {
+            !self.toolbar.as_ref().is_some_and(|root| root.holding(page.document))
+        })
     }
 
     fn keyboard_input(
@@ -1837,20 +1356,7 @@ impl Controller {
             }
             return Ok(());
         }
-        if let Some(entry) = self.mounted_focus.and_then(|id| self.mounted.get(&id)) {
-            entry.page.input(input, queued_at, samples);
-            return Ok(());
-        }
-        if self.panel_open() {
-            if down.is_some_and(|key| key.key == "Escape") {
-                self.dismiss_popup();
-                self.scene();
-            } else if let Some(root) = &self.toolbar {
-                root.page.input(input, queued_at, samples);
-            }
-            return Ok(());
-        }
-        if let Some(popup) = &mut self.select_popup {
+        if let Some(popup) = self.overlays.select_mut() {
             // WebFrameWidgetImpl::HandleKeyEvent / HandleCharEvent. The
             // popup consumes the whole sequence, including text and IME.
             if let Some(close) = down.and_then(|key| popup.key_down(key)) {
@@ -1859,11 +1365,7 @@ impl Controller {
             return Ok(());
         }
         if let InputEvent::Key(key) = &input {
-            let current = self
-                .popup
-                .as_ref()
-                .map(|popup| popup.page.document)
-                .or_else(|| self.focused_page().map(|page| page.document));
+            let current = self.focused_page().map(|page| page.document);
             let Some(target) = self.input_surfaces.Keyboard(key, current) else {
                 return Ok(());
             };
@@ -1878,26 +1380,7 @@ impl Controller {
                 return Ok(());
             }
         }
-        if let Some(popup) = &mut self.popup {
-            if let Some(key) = down {
-                if key.key == "Escape" {
-                    self.dismiss_popup();
-                    self.scene();
-                    return Ok(());
-                }
-                if popup.move_focus(key) {
-                    return Ok(());
-                }
-                if key.key == "Enter" {
-                    if let Some(action) = popup.selected_action().map(str::to_owned) {
-                        self.dismiss_popup();
-                        self.scene();
-                        return self.action(&action);
-                    }
-                }
-            }
-            popup.page.input(input, queued_at, samples);
-        } else if let Some(page) = self.focused_page() {
+        if let Some(page) = self.focused_page() {
             page.input(input, queued_at, samples);
         }
         Ok(())
@@ -1905,7 +1388,7 @@ impl Controller {
 
     fn mouse_input(
         &mut self,
-        mut event: MouseEvent,
+        event: MouseEvent,
         hit: Option<SurfaceRoute>,
         queued_at: Instant,
         samples: usize,
@@ -1913,10 +1396,7 @@ impl Controller {
         #[cfg(feature = "cdp")]
         if let Some(picker) = self.picker.upgrade() {
             use crate::inspection::dom::Pick;
-            if let Some(route) = hit.filter(|route| {
-                self.interactive_content()
-                    .is_some_and(|p| p.document == route.document)
-            }) {
+            if let Some(route) = hit.filter(|route| route.document.0 == self.tabs.active.id) {
                 let point = route.local(event.position);
                 // Consume the release too, so no part of the click reaches the page.
                 picker.input(if event.r#type == MouseEventType::kUp {
@@ -1928,103 +1408,98 @@ impl Controller {
             }
             picker.input(Pick::Leave);
         }
-        let pressed = event.r#type == MouseEventType::kDown;
-        if pressed {
-            let focus = hit.and_then(|route| crate::PageId::from_document(route.document));
-            if self.mounted_focus != focus {
-                self.mounted_focus = focus;
-                self.set_active_pages();
-            }
-        }
-        if let Some(popup) = &mut self.select_popup {
-            if popup.route_mouse(&mut event, self.viewport) {
-                popup
-                    .page
-                    .input(InputEvent::Mouse(event), queued_at, samples);
-                return;
-            }
-            // Presses on the owner reach its widget, which cancels the popup.
-            if pressed && hit.is_none_or(|route| route.document == TOOLBAR) {
-                self.close_select_popup(Some(interaction::embedder::popup::PopupMenuClose::Cancel));
-            }
-        }
-        if let Some(route) = self.input_surfaces.MouseCapture(&event, hit) {
-            if let Some(page) = self.input_surface(route.document) {
-                event.position = route.local(event.position);
-                page.input(InputEvent::Mouse(event), queued_at, samples);
-            } else {
-                self.input_surfaces.SurfaceRemoved(route.document);
-            }
+        if event.r#type == MouseEventType::kLeave {
+            self.update_hover(None, event.buttons, queued_at);
             return;
         }
-        if let Some(popup) = &self.popup {
-            if popup.contains(event.position, self.viewport) {
-                event.position.y -= self.viewport.content_top_dip();
-                popup
-                    .page
-                    .input(InputEvent::Mouse(event), queued_at, samples);
-                return;
-            }
-            if pressed {
-                self.dismiss_popup();
-                self.scene();
-            }
+        let picker = self.overlays.select().map(|popup| popup.page.document);
+        let target = self.input_surfaces.MouseTarget(&event, hit, picker);
+        let document = target.map(|route| route.document);
+        if event.r#type == MouseEventType::kDown {
+            self.press(document);
         }
-        if let Some(route) = hit.filter(|route| route.document.0 == crate::mount::MOUNTED) {
-            if let Some(page) = self.input_surface(route.document) {
-                event.position = route.local(event.position);
-                page.input(InputEvent::Mouse(event), queued_at, samples);
-            }
-            return;
-        }
-
-        let toolbar = if event.r#type == MouseEventType::kLeave {
-            self.in_toolbar
-        } else {
-            let Some(route) = hit else { return };
-            route.document == TOOLBAR
-        };
-        // Toolbar focus is reported by the Page after resolving the control.
-        if pressed && !toolbar {
-            self.focus_contents();
-        }
-        if self.in_toolbar != toolbar {
-            self.leave_hovered_page(event.buttons, queued_at);
-            self.in_toolbar = toolbar;
-        }
-        if toolbar {
-            if let Some(root) = &self.toolbar {
-                root.page
-                    .input(InputEvent::Mouse(event), queued_at, samples);
-            }
-        } else if let Some(page) = self.interactive_content() {
-            let origin = hit.map_or_else(|| self.content_origin(), |route| route.origin);
-            event.position.x -= origin.x;
-            event.position.y -= origin.y;
-            page.input(InputEvent::Mouse(event), queued_at, samples);
+        // RenderWidgetHostInputEventRouter::SendMouseEnterOrLeaveEvents:
+        // on capture loss, a move refreshes the widget underneath even if
+        // the physical mouse stops at the release position.
+        let released = event.r#type == MouseEventType::kUp
+            && document != hit.map(|route| route.document);
+        let enter = released.then(|| MouseEvent {
+            position: event.position,
+            screen_position: event.screen_position,
+            timestamp: event.timestamp,
+            modifiers: event.modifiers,
+            buttons: event.buttons,
+            ..Default::default()
+        });
+        self.deliver_mouse(target, event, queued_at, samples);
+        if let Some(enter) = enter {
+            self.deliver_mouse(hit, enter, queued_at, 1);
         }
     }
 
-    fn leave_hovered_page(&self, buttons: u16, queued_at: Instant) {
-        let previous = if self.in_toolbar {
-            self.toolbar.as_ref().map(|root| &root.page)
-        } else {
-            self.tabs.active.contents.primary_page()
+    fn deliver_mouse(
+        &mut self,
+        target: Option<SurfaceRoute>,
+        mut event: MouseEvent,
+        queued_at: Instant,
+        samples: usize,
+    ) {
+        self.update_hover(target.map(|route| route.document), event.buttons, queued_at);
+        let Some(route) = target else { return };
+        let Some(page) = self.input_surface(route.document) else {
+            self.input_surfaces.SurfaceRemoved(route.document);
+            return;
         };
-        if let Some(page) = previous {
-            let leave = MouseEvent {
-                r#type: MouseEventType::kLeave,
-                position: Offset { x: -1.0, y: -1.0 },
-                buttons,
-                ..Default::default()
-            };
-            page.input(InputEvent::Mouse(leave), queued_at, 1);
+        event.position = route.local(event.position);
+        page.input(InputEvent::Mouse(event), queued_at, samples);
+    }
+
+    fn update_hover(&mut self, target: Option<Document>, buttons: u16, queued_at: Instant) {
+        let Some(previous) = self.input_surfaces.UpdateMouseHover(target) else { return };
+        if let Some(page) = self.input_surface(previous) {
+            page.mouse_leave(buttons, queued_at);
         }
     }
 
     fn event(&mut self, document: Document, event: Event) -> io::Result<()> {
-        // Surface and selection changes also come from mounted Pages.
+        // Mounted widgets, the toolbar and tabs share the same input owner.
         match event {
+            Event::CursorChanged(cursor) => {
+                if self.input_surfaces.OwnsCursor(document) {
+                    (self.output.notify)(UserEvent::CursorChanged(cursor));
+                }
+                return Ok(());
+            }
+            Event::CaptureMouseEventsToWidget(capture) => {
+                if let Some((_, route)) = self.input_target(document) {
+                    self.input_surfaces
+                        .CaptureMouseEventsToWidget(route, capture && self.active);
+                }
+                return Ok(());
+            }
+            Event::TouchDisposition { unique_touch_event_id, consumed } => {
+                if consumed {
+                    self.input_surfaces.HandledTouchStartOrFirstTouchMove(document, unique_touch_event_id);
+                }
+                return Ok(());
+            }
+            Event::TouchTextInput { request, target } => {
+                if self.input_surface(document).is_some_and(|page| !page.failed()) {
+                    (self.output.notify)(UserEvent::TouchTextInput { request, target });
+                }
+                return Ok(());
+            }
+            Event::Feedback { mut caret, text_input } => {
+                if self.focus_owner().is_some_and(|page| page.document == document && !page.failed()) {
+                    if let (Some(rect), Some((_, route))) = (&mut caret, self.input_target(document)) {
+                        rect.x += route.origin.x;
+                        rect.y += route.origin.y;
+                    }
+                    self.text_input_owner = text_input.as_ref().map(|_| document);
+                    (self.output.notify)(UserEvent::TextInputChanged { caret, state: text_input });
+                }
+                return Ok(());
+            }
             Event::TopFixedColor(color) => {
                 if let Some(root) = &mut self.toolbar {
                     root.top_fixed_color(document, color);
@@ -2044,7 +1519,7 @@ impl Controller {
             _ => {}
         }
         if let Some(id) = crate::PageId::from_document(document) {
-            self.mounted_event(id, event);
+            self.mounts.event(id, event, &self.output);
             return Ok(());
         }
 
@@ -2059,26 +1534,28 @@ impl Controller {
             }
             Event::OpenPopupMenu(request) => return self.open_select_popup(document, request),
             Event::ClosePopupMenu { document: owner, select } => {
-                if self.select_popup.as_ref().is_some_and(|popup| {
-                    popup.owner == document && popup.document == *owner && popup.select == *select
-                }) {
+                let client = SelectClient {
+                    owner: document,
+                    document: *owner,
+                    select: *select,
+                };
+                if self.overlays.select().is_some_and(|popup| popup.client == client) {
                     self.close_select_popup(None);
                 }
                 return Ok(());
             }
             _ => {}
         }
-        if let Event::HistoryStateUpdated(item) = event {
-            if let Some(tab) = self.tabs.get_mut(document.0) {
-                tab.contents.controller.update_history_state(item);
-            }
+        // An outgoing Page may still update its saved history snapshot.
+        if matches!(event, Event::HistoryStateUpdated(_)) {
+            self.update_tab(document, event);
             return Ok(());
         }
-        if self.select_popup.as_ref().is_some_and(|popup| popup.page.document == document) {
+        if self.overlays.select().is_some_and(|popup| popup.page.document == document) {
             self.select_popup_event(event);
             return Ok(());
         }
-        if self.tabs.get(document.0).and_then(|tab| tab.contents.pending_generation()) == Some(document.1) {
+        if self.tabs.is_pending(document) {
             self.pending_event(document, event);
             return Ok(());
         }
@@ -2087,14 +1564,7 @@ impl Controller {
         match event {
             Event::ValidationMessageVisibility(visibility) => overlays::announce_validation(document, &visibility),
             Event::ValidationBubbleSize { width, height } => {
-                if let Some(overlay) = &mut self.validation_overlay {
-                    overlay.measured(document, (width, height), self.viewport.overlay());
-                }
-            }
-            Event::TouchDisposition { unique_touch_event_id, consumed } => {
-                if consumed {
-                    self.input_surfaces.HandledTouchStartOrFirstTouchMove(document, unique_touch_event_id);
-                }
+                self.overlays.validation_measured(document, (width, height), self.viewport.overlay());
             }
             Event::Error(error) => {
                 let terminal = error.terminal;
@@ -2114,8 +1584,8 @@ impl Controller {
 
     fn surface_changed(&mut self, document: Document, update: SurfaceUpdate) {
         if let SurfaceUpdate::Evicted(_) = update {
-            if let Some(entry) = crate::PageId::from_document(document).and_then(|id| self.mounted.get(&id)) {
-                entry.page.surface_evicted();
+            if let Some(id) = crate::PageId::from_document(document) {
+                self.mounts.surface_evicted(id);
             }
             if let Some(page) = self.tabs.primary_page(document) {
                 page.surface_evicted();
@@ -2129,23 +1599,16 @@ impl Controller {
     }
 
     fn select_popup_event(&mut self, event: Event) {
-        use interaction::embedder::popup::PopupMenuClose;
         match event {
             // PagePopupController::setValueAndClosePopup of a picked
             // entry (listPicker's mouseup on an option).
-            Event::ControlActivated { target } => {
-                if let Some(list_index) = target
-                    .as_deref()
-                    .and_then(chrome::select_popup_list_index)
-                {
+            Event::ControlActivated(id) => {
+                if let Some(list_index) = browser_ui::select_popup_list_index(&id) {
                     self.close_select_popup(Some(PopupMenuClose::SetValue {
                         list_index,
                         is_keyboard_event: false,
                     }));
                 }
-            }
-            Event::CursorChanged(cursor) => {
-                (self.output.notify)(UserEvent::CursorChanged(cursor));
             }
             Event::Error(error) => {
                 let terminal = error.terminal;
@@ -2163,29 +1626,17 @@ impl Controller {
             self.clear_text_input();
         }
         if document == TOOLBAR {
-            self.input_regions = Default::default();
+            if let Some(root) = &mut self.toolbar {
+                root.regions = Default::default();
+            }
         }
-        if self.validation_overlay.as_ref().is_some_and(|overlay| {
-            overlay.owner == document || overlay.page.document == document
-        }) {
-            self.dismiss_validation_message();
+        if self.overlays.dismiss_failed_validation(document) {
+            self.scene();
         }
-        if self
-            .select_popup
-            .as_ref()
-            .is_some_and(|popup| popup.owner == document)
-        {
+        if self.overlays.select().is_some_and(|popup| popup.client.owner == document) {
             self.close_select_popup(None);
         }
         self.input_surfaces.SurfaceRemoved(document);
-        if self
-            .popup
-            .as_ref()
-            .is_some_and(|p| p.page.document == document)
-        {
-            self.dismiss_popup();
-            self.scene();
-        }
         if self.tabs.fail_primary(document) {
             self.refresh();
             self.scene();
@@ -2196,7 +1647,7 @@ impl Controller {
     /// the provisional Page. The commit itself then updates joint history.
     fn pending_event(&mut self, document: Document, event: Event) {
         match event {
-            Event::HistoryCommitted { item, load_type } => {
+            Event::HistoryCommitted { ref item, .. } => {
                 let Some(commit) = self.tabs.commit_pending(document, &item.url) else { return };
                 let active = self.tabs.active.id == document.0;
                 if let Some(previous) = commit.previous {
@@ -2210,17 +1661,19 @@ impl Controller {
                 } else if let Some(page) = self.tabs.primary_page(document) {
                     page.send(page::Command::Active(false));
                 }
-                self.commit_history(document, item, load_type);
+                self.update_tab(document, event);
             }
-            Event::Error(error) => {
-                let terminal = error.terminal;
-                (self.output.notify)(UserEvent::PageError(error));
-                if terminal {
-                    self.discard_pending_navigation(document.0);
+            Event::Error(_) | Event::Status { loading: false, .. } => {
+                if let Event::Error(error) = event {
+                    let terminal = error.terminal;
+                    (self.output.notify)(UserEvent::PageError(error));
+                    if !terminal {
+                        return;
+                    }
                 }
-            }
-            Event::Status { loading: false, .. } => {
-                self.discard_pending_navigation(document.0);
+                if self.tabs.get_mut(document.0).is_some_and(tab::Tab::discard_pending) {
+                    self.navigation_restored(document.0);
+                }
             }
             _ => {}
         }
@@ -2229,8 +1682,6 @@ impl Controller {
     fn event_source(&self, document: Document, event: &Event) -> Option<PageSource> {
         let (source, page) = if document == TOOLBAR {
             (PageSource::Toolbar, &self.toolbar.as_ref()?.page)
-        } else if let Some(popup) = self.popup.as_ref().filter(|popup| popup.page.document == document) {
-            (PageSource::Menu, &popup.page)
         } else {
             let page = self.tabs.primary_page(document)?;
             let source = if self.tabs.active.id == document.0 {
@@ -2245,19 +1696,11 @@ impl Controller {
     }
 
     fn live_event(&mut self, source: PageSource, document: Document, event: Event) -> io::Result<()> {
-        let toolbar = source == PageSource::Toolbar;
-        let active = source == PageSource::ActiveTab;
         match event {
             Event::ValidationMessage(update) => self.validation_message(document, update)?,
-            Event::CaptureMouseEventsToWidget(capture) => {
-                if let Some(route) = self.surface_route(document) {
-                    self.input_surfaces
-                        .CaptureMouseEventsToWidget(route, capture && self.active);
-                }
-            }
             Event::AuxiliaryNavigationTarget(lookup) => {
                 let request_id = lookup.request_id;
-                let result = if matches!(source, PageSource::Toolbar | PageSource::Menu) {
+                let result = if source == PageSource::Toolbar {
                     Ok(false)
                 } else {
                     self.reserve_auxiliary_navigation_target(document, lookup)
@@ -2271,20 +1714,9 @@ impl Controller {
                 }
                 result?;
             }
-            Event::CursorChanged(cursor) => {
-                let owns_cursor = match source {
-                    PageSource::Toolbar => self.in_toolbar,
-                    PageSource::Menu => true,
-                    PageSource::ActiveTab => !self.in_toolbar,
-                    PageSource::BackgroundTab => false,
-                };
-                if owns_cursor {
-                    (self.output.notify)(UserEvent::CursorChanged(cursor));
-                }
-            }
             Event::StartSystemDrag(mut start) => {
                 if source != PageSource::BackgroundTab {
-                    if let Some(route) = self.surface_route(document) {
+                    if let Some((_, route)) = self.input_target(document) {
                         start.origin = (route.origin.x, route.origin.y);
                     }
                     (self.output.notify)(UserEvent::StartSystemDrag(start));
@@ -2300,80 +1732,21 @@ impl Controller {
                     }
                 }
             }
-            Event::EventHandlerChrome(effect) => {
-                self.input_surfaces.EventHandlerChrome(document, effect)
-            }
-            Event::TouchTextInput { request, target } if source != PageSource::BackgroundTab => {
-                (self.output.notify)(UserEvent::TouchTextInput { request, target });
-            }
-            Event::Feedback {
-                mut caret,
-                text_input,
-            } => {
-                if self.mounted_focus.is_none() && ((toolbar && self.tabs.active.omnibox.focused)
-                    || (active && !self.tabs.active.omnibox.focused))
-                {
-                    if !toolbar {
-                        if let Some(rect) = &mut caret {
-                            let origin = self.content_origin();
-                            rect.x += origin.x;
-                            rect.y += origin.y;
-                        }
-                    }
-                    self.text_input_owner = text_input.as_ref().map(|_| document);
-                    (self.output.notify)(UserEvent::TextInputChanged {
-                        caret,
-                        state: text_input,
-                    });
-                }
+            Event::PageClientEffect(effect) => {
+                self.input_surfaces.PageClientEffect(document, effect)
             }
             event => match source {
                 PageSource::ActiveTab | PageSource::BackgroundTab => return self.tab_event(document, event),
-                PageSource::Toolbar | PageSource::Menu => return self.controls_event(source, event),
+                PageSource::Toolbar => return self.controls_event(event),
             },
         }
         Ok(())
     }
 
     fn tab_event(&mut self, document: Document, event: Event) -> io::Result<()> {
-        let active = self.tabs.active.id == document.0;
         match event {
             Event::HistoryNavigation(delta) => {
                 self.history_for(document.0, delta as isize)?;
-            }
-            Event::HistoryCommitted { item, load_type } => self.commit_history(document, item, load_type),
-            Event::ChildHistoryCommitted { item, load_type } => {
-                let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
-                if let Some(commit) = tab.contents.commit_child_history(item, load_type) {
-                    self.publish_history(document.0, commit);
-                }
-            }
-            Event::LoadProgress(progress) => {
-                let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
-                let visible = tab.contents.update_load_progress(progress);
-                if active {
-                    if let (Some(chrome), Some(status)) = (&mut self.toolbar, visible) {
-                        chrome.update_progress(status);
-                    }
-                }
-            }
-            Event::Favicon(icon) => {
-                // The Page identity check above rejects retired generations.
-                let tab = self.tabs.get_mut(document.0).expect("current tab document");
-                if tab.favicon.is_some() || icon.is_some() {
-                    tab.favicon = icon;
-                    self.refresh();
-                    self.scene();
-                }
-            }
-            Event::Status { url, title, loading } => {
-                let Some(tab) = self.tabs.get_mut(document.0) else { return Ok(()) };
-                let changed = match tab.contents.update_primary_status(url, title, loading) {
-                    web_contents::StatusChange::Outgoing => return Ok(()),
-                    web_contents::StatusChange::Updated => false,
-                    web_contents::StatusChange::LocationChanged => true,
-                };
-                self.publish_tab_status(document.0, changed);
             }
             Event::DropNavigate(request) => {
                 if request.foreground {
@@ -2385,15 +1758,14 @@ impl Controller {
             Event::Navigate(request) => {
                 self.navigate_from_page(document, request)?;
             }
-            _ => {}
+            event => self.update_tab(document, event),
         }
         Ok(())
     }
 
-    fn controls_event(&mut self, source: PageSource, event: Event) -> io::Result<()> {
-        let toolbar = source == PageSource::Toolbar;
+    fn controls_event(&mut self, event: Event) -> io::Result<()> {
         match event {
-            Event::BrowserLayout { viewport, content, mounts, regions, resize } if toolbar => {
+            Event::BrowserLayout { viewport, content, mounts, regions, resize } => {
                 // Check every layout, including CSS-only commits that carry
                 // no resize acknowledgement, against the current root widget.
                 if viewport != self.viewport.widget() {
@@ -2402,108 +1774,65 @@ impl Controller {
                 if let Some(content) = content {
                     self.apply_content_layout(content, resize);
                 }
-                self.apply_mounted_layout(&mounts, resize);
-                self.input_regions = regions;
+                let request = resize.unwrap_or_else(|| ResizeRequest::new(self.viewport, Instant::now()));
+                if self.mounts.apply_layout(&mounts, request, &self.pages, &mut self.input_surfaces) {
+                    self.set_active_pages();
+                }
+                if let Some(root) = &mut self.toolbar {
+                    root.regions = regions;
+                    if self.mounts.sidebar().is_none() {
+                        root.reset_divider(&self.output);
+                    }
+                }
                 self.scene();
             }
-            Event::BrowserMessage(message) if toolbar => {
+            Event::BrowserMessage(message) => {
                 (self.output.notify)(UserEvent::BrowserMessage(message));
             }
             #[cfg(feature = "devtools-panel")]
-            Event::DevToolsReply { request, ready } if toolbar => {
+            Event::DevToolsReply { request, ready } => {
                 if let Err(error) = self.devtools.reply(request, ready, &self.cdp) {
                     self.output.message(error);
                 }
                 self.scene();
             }
-            Event::WebContents(owner, command) if toolbar => {
-                use chrome::web_contents::Command;
-                let tab = &self.tabs.active;
-                if owner != (tab.id, tab.contents.document_generation()) {
-                    return Ok(());
-                }
-                let dismiss = self.panel_open();
-                if dismiss {
-                    self.dismiss_popup();
-                }
-                match command {
-                    Command::Back => self.history(-1)?,
-                    Command::Forward => self.history(1)?,
-                    Command::Reload => self.reload()?,
-                    Command::Stop => self.stop_loading()?,
-                    Command::Navigate(input) => self.navigate(
-                        loader::network::URLRequest {
-                            url: chrome::omnibox::destination_for_input(input),
-                            ..Default::default()
-                        },
-                        true,
-                        false,
-                    )?,
-                }
-                if dismiss {
-                    self.scene();
-                }
-            }
-            Event::ControlActivated { target } => {
-                if toolbar && target.as_deref() == Some("address") {
-                    // A recognized tap has no preceding native mouse-down.
-                    // Select on first activation only, preserving later caret taps.
-                    if !self.tabs.active.omnibox.focused {
-                        self.focus_address();
-                    }
-                } else if let Some(action) = target {
-                    let action = action.strip_prefix("panel-").unwrap_or(&action);
-                    let dismiss = !toolbar || (self.panel_open()
-                        && !matches!(action, "tabsearch" | "menu" | "site"));
-                    if dismiss {
-                        self.dismiss_popup();
-                    }
-                    self.action(action)?;
-                    if dismiss {
-                        self.scene();
-                    }
-                }
-            }
-            Event::Chrome(ChromeAction::TabPressed(id)) if toolbar => self.activate(id),
-            Event::Chrome(ChromeAction::TabCloseRequested(id)) if toolbar => self.close(id)?,
-            Event::Chrome(ChromeAction::Omnibox(owner, action)) if toolbar => {
-                use chrome::omnibox::Action;
-                // This toolbar is shared by all WebContents. A queued edit
-                // belongs to the document displayed when it was dispatched.
-                let selected = owner.0 == self.tabs.active.id;
-                let Some(tab) = self.tabs.get_mut(owner.0) else {
-                    return Ok(());
-                };
-                if tab.contents.document_generation() != owner.1 {
-                    return Ok(());
-                }
-                match action {
-                    Action::Changed(text, selection) => {
-                        let acquired = !tab.omnibox.focused;
-                        tab.omnibox.changed(&tab.contents.status.location, text, selection);
-                        if selected && acquired {
-                            self.dismiss_validation_message();
-                            self.active_pages();
-                            self.scene();
-                        }
-                    }
-                    Action::Revert
-                        if selected && self.toolbar.as_ref().is_some_and(|t| t.view.expandable()) =>
-                    {
-                        self.cancel_edit();
-                    }
-                    Action::Revert => {
-                        tab.omnibox.reset(true);
-                        if selected {
-                            self.address();
-                            self.scene();
-                        }
-                    }
-                    Action::Blur if selected => self.focus_contents(),
-                    _ => {}
-                }
-            }
+            Event::BrowserUI(action) => self.browser_ui_action(action)?,
             _ => {}
+        }
+        Ok(())
+    }
+
+    fn browser_ui_action(&mut self, action: BrowserUIAction) -> io::Result<()> {
+        use browser_ui::web_contents::Command as Navigation;
+        let dismiss = match &action {
+            // Late navigation commands must not affect a replacement tab.
+            BrowserUIAction::WebContents(owner, _) if *owner != self.tabs.active.document() => return Ok(()),
+            BrowserUIAction::Menu(_) | BrowserUIAction::Omnibox(..) => false,
+            _ => self.panel_open(),
+        };
+        if dismiss {
+            self.dismiss_popup();
+        }
+        match action {
+            BrowserUIAction::WebContents(_, command) => match command {
+                Navigation::Back => self.history(-1)?,
+                Navigation::Forward => self.history(1)?,
+                Navigation::Reload => self.reload()?,
+                Navigation::Stop => self.stop_loading(),
+                Navigation::Navigate(url) => self.command(Command::Navigate(url))?,
+            },
+            BrowserUIAction::Omnibox(owner, edit) => self.edit_address(owner, edit),
+            BrowserUIAction::ActivateTab(id) => self.activate(id),
+            BrowserUIAction::CloseTab(id) => self.close(id)?,
+            BrowserUIAction::NewTab => self.command(Command::NewTab)?,
+            BrowserUIAction::CloseActiveTab => self.command(Command::CloseActiveTab)?,
+            #[cfg(feature = "devtools-panel")]
+            BrowserUIAction::ToggleDevTools => self.command(Command::ToggleDevTools)?,
+            BrowserUIAction::Dismiss => {}
+            BrowserUIAction::Menu(kind) => self.toggle_menu(kind),
+        }
+        if dismiss {
+            self.scene();
         }
         Ok(())
     }

@@ -1498,8 +1498,9 @@ webapi_<area>/doors.rs: callback types Page implements, carried to the area
     node_list, html_collection and the event-handler / focus mixins, so
     Document, SVGElement and MathMLElement get the generated
     GlobalEventHandlers attributes and Element / Document the fullscreen
-    event handlers. getTotalLength is native over `NodeBindingHost::PathLength` (its path
-    length is paint_skia's, which an area may not name; the facade answers).
+    event handlers. For path elements, getTotalLength and getPointAtLength
+    call the DOM's `SVGPathQuery` over normalized path segments. The facade
+    creates the detached SVGPoint in the Window store.
     requestFullscreen / exitFullscreen are host members answered by the
     facade's `fullscreen.rs`: the DOM owner's fullscreen stack, then a
     Window task fires `fullscreenchange` (or `fullscreenerror`; bubbles,
@@ -1927,8 +1928,8 @@ What stays in the facade, and why:
   other area through a port (store trait) the facade implements in
   `dom_bindings/area_ports.rs`:
   - `webapi_dom::node_binding::NodeBindingHost`: Document.hasFocus (the
-    Page's focus door), SVGGeometryElement.getTotalLength (Path::length
-    over `paint_skia`), ParentNode.querySelector / querySelectorAll,
+    Page's focus door), creation of detached SVG points and rectangles,
+    ParentNode.querySelector / querySelectorAll,
     Element.matches / closest (the CSS area's SelectorQuery and the
     static NodeList) and getElementsByTagName / getElementsByClassName /
     Document.getElementsByName (the facade's live collection table).

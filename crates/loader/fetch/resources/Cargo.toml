@@ -5,7 +5,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
-decode_jobs = { path = "../../decode/decode_jobs" }
+decode_contracts = { path = "../../decode/decode_contracts" }
 memory_allocator = { path = "../../../base/memory_allocator" }
 weborigin = { path = "../../../base/weborigin" }
 image_codec = { path = "../../decode/image_codec" }

@@ -1,9 +1,38 @@
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;font:13px sans-serif;color:#1f1f1f;background:transparent;overflow:hidden}
 body.inactive{background:#e8eaed;color:#5f6368}button{display:flex;align-items:center;justify-content:center;padding:0;border:0;background:transparent;color:#444746;cursor:default;flex-shrink:0}
-button.hovered{background:#d3d7dc}button[disabled]{opacity:1}button[disabled].hovered{background:transparent}button[disabled] path{fill:#bfc1c3;stroke:#bfc1c3}
-svg{display:block;flex-shrink:0;width:20px;height:20px}button.hovered.pressed:not([disabled]){background:#b8bec7}
-#omnibox.hovered{background:#e8eaed}#omnibox.focused,#omnibox.focused.hovered{border-color:#1a73e8;background:white}
+button:hover{background:#d3d7dc}button[disabled]{opacity:1}button[disabled]:hover{background:transparent}button[disabled] path{fill:#bfc1c3;stroke:#bfc1c3}
+svg{display:block;flex-shrink:0;width:20px;height:20px}button:hover:active:not([disabled]){background:#b8bec7}
+#omnibox:hover{background:#e8eaed}#omnibox.focused,#omnibox.focused:hover{border-color:#1a73e8;background:white}
 #site{height:28px;width:28px;min-width:28px;border-radius:14px;margin-left:2px;margin-right:4px}#site svg{height:16px;width:16px}
 #navigation #tabsearch{font:bold 16px sans-serif}
 #reload .stop-icon,#reload[aria-label="Stop"] .reload-icon{display:none}
 #reload[aria-label="Stop"] .stop-icon{display:block}
+
+/* BrowserUI owns the tab and the optional tool beside it. */
+#workspace{display:flex}
+#workspace>.embedded-view{position:relative;top:auto;bottom:auto;left:auto;right:auto;min-width:0}
+#content{flex:1 1 0}
+#sidebar{display:none}
+#sidebar[page]{display:block;flex:0 0 50%;max-width:50%;pointer-events:auto}
+@media(min-width:800px){#sidebar[page]{max-width:66.6667%}}
+
+/* The panel lets input through outside its visible controls. */
+#panel{position:absolute;z-index:2;left:0;right:0;pointer-events:none}
+#panel[hidden]{display:none}
+#panel .menu{
+  position:absolute;top:6px;right:8px;pointer-events:auto;max-width:calc(100% - 16px);
+  padding:6px;background:#fff;border:1px solid #dfe3e8;border-radius:12px;
+  box-shadow:0 4px 14px rgba(32,33,36,.16)
+}
+/* Keep the rounded frame outside the scrollable list. */
+#panel .items{overflow-y:auto;overscroll-behavior:contain}
+#panel .menu button{
+  width:100%;justify-content:flex-start;padding:0 10px;border-radius:7px;
+  color:#202124;text-align:left
+}
+#panel .menu button:hover{background:#f1f3f4}
+#panel .items button:focus-visible{background:#e8f0fe;outline:2px solid #1a73e8;outline-offset:-2px}
+#panel .menu .label{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#panel .menu .shortcut{margin-left:16px;color:#5f6368;font-size:12px}
+#panel .site-info strong{display:block;padding:8px 10px 2px}
+#panel .site-info .label{white-space:normal;overflow-wrap:anywhere;color:#5f6368;padding:6px 0}

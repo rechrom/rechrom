@@ -26,7 +26,20 @@
 // Source: third_party/blink/renderer/core/html/forms/html_form_element.h:105-112,117,127-134,198,209-210,237,242,269,359-364,372
 // Source: third_party/blink/renderer/core/html/forms/html_form_element.cc:527-537,552-590,592-1043,1077-1110,1485-1532
 // Source: listed_element.cc:436-510,582-665.
-#![allow(non_snake_case)]
+#![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
+pub mod base_text_input_type;
+pub mod constraint_validation_message;
+mod control;
+pub mod email_input_type;
+pub mod html_select_element;
+pub mod input_validation;
+pub mod listed_element;
+pub mod text_field_input_type;
+pub mod url_input_type;
+
+pub use control::{ControlValidation, ControlValidationInput, ValidationPatterns};
+pub use listed_element::ValidityState;
+
 
 use std::rc::Rc;
 
@@ -70,6 +83,9 @@ pub trait IFormValidationFrame {
 // Kept: ListedElement::checkValidity and HTMLFormElement::ValidateInteractively
 // are shared by script, native control reports and submission preparation.
 pub trait IFormValidationEngine {
+    /// Compute the live control flags without dispatching events or writing the DOM.
+    fn EvaluateControl(&self, input: ControlValidationInput<'_>)
+        -> Result<ControlValidation, ValidationRequired>;
     fn CheckValidity(&self, input: &FormValidationInput<'_>) -> Result<bool, ValidationRequired>;
 }
 
@@ -82,6 +98,11 @@ enum ControlResult {
 }
 
 impl IFormValidationEngine for FormValidationEngine {
+    fn EvaluateControl(&self, input: ControlValidationInput<'_>)
+        -> Result<ControlValidation, ValidationRequired> {
+        self.Evaluate(input)
+    }
+
     fn CheckValidity(&self, input: &FormValidationInput<'_>) -> Result<bool, ValidationRequired> {
         match input.target {
             ValidationTarget::Control(control) => match input.CheckControl(control)? {

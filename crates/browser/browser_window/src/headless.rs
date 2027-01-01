@@ -162,7 +162,7 @@ impl BrowserWindow<Headless> {
                 // Native UI effects have no displayless recipient.
                 UserEvent::BrowserMessage(_)
                 | UserEvent::FrameSwapCompleted(_)
-                | UserEvent::ChromeDragRegions { .. }
+                | UserEvent::WindowDragRegions { .. }
                 | UserEvent::CursorChanged(_)
                 | UserEvent::TouchTextInput { .. }
                 | UserEvent::TextInputChanged { .. } => {}

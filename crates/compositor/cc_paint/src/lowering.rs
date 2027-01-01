@@ -152,15 +152,8 @@ pub fn LowerPaintRecord(
                     output.push(CpuPaintOp::Atom(source));
                 }
             }
-            // Source: third_party/blink/renderer/platform/graphics/generated_image.cc:43-94.
             N::kDrawGradientRect | N::kDrawTiledGradient => {
-                let mut f = flags(op);
-                f.setColor(Color4f::new(0., 0., 0., 1.));
-                f.shader = Some(Arc::new(CpuPaintShader::GeneratedPattern {
-                    source,
-                    mask_layer: None,
-                }));
-                output.push(CpuPaintOp::DrawRect(rect(op.rect), f));
+                output.extend(source.DrawGradient(None, &values));
             }
             N::kStrokeLine
                 if op.decoration_paint_pass != paint_artifact::display_item::DecorationPaintPass::Html =>
@@ -820,6 +813,96 @@ fn LowerDocumentImageDraw(
     true
 }
 
+impl PaintSource {
+    /// Source: core/paint/box_painter_base.cc:719-740,803-874 and
+    /// platform/graphics/gradient_generated_image.cc:33-61. The gradient
+    /// is already resolved in the first tile's paint coordinates.
+    fn DrawGradient(
+        self,
+        mask_layer: Option<usize>,
+        values: &Arc<dyn super::CpuPaintValueServices>,
+    ) -> Option<CpuPaintOp> {
+        let op = self.op();
+        let (mut dest, tile, repeat_x, repeat_y, spacing, mut fill) = match mask_layer {
+            Some(index) => {
+                let layer = &op.mask_layers[index];
+                (
+                    layer.clip_rect,
+                    layer.tile_rect,
+                    layer.repeat_x,
+                    layer.repeat_y,
+                    layer.tile_spacing,
+                    CpuPaintFlags::default(),
+                )
+            }
+            None => (
+                op.rect,
+                op.tile_rect,
+                op.repeat_x,
+                op.repeat_y,
+                op.tile_spacing,
+                flags(op),
+            ),
+        };
+        // BackgroundImageGeometry::SetNoRepeatX/Y (background_image_geometry.cc:
+        // 111-177). Mask and table clips can extend beyond a non-repeating axis.
+        if !repeat_x {
+            dest = dest.intersection(PaintRect {
+                y: dest.y,
+                height: dest.height,
+                ..tile
+            });
+        }
+        if !repeat_y {
+            dest = dest.intersection(PaintRect {
+                x: dest.x,
+                width: dest.width,
+                ..tile
+            });
+        }
+        if tile.is_empty() || dest.is_empty() {
+            return None;
+        }
+
+        fill.setColor(Color4f::new(0., 0., 0., 1.));
+        let gradient = Arc::new(CpuPaintShader::GeneratedPattern {
+            source: self,
+            mask_layer,
+        });
+        if tile.contains(dest) {
+            fill.shader = Some(gradient);
+        } else {
+            // GeneratedImage::DrawPattern/CreateShader (generated_image.cc:43-83).
+            // Record DrawTile once in image space. The transparent remainder
+            // of the record is the gap for 'space'. Only the outer draw blends
+            // into the destination. Repeating the picture is independent of
+            // the gradient's own spread mode.
+            let mut record = super::CpuPaintOpBuffer::new(values.clone());
+            let (x, y) = (tile.x as f32, tile.y as f32);
+            record.push(CpuPaintOp::Translate(-x, -y));
+            let mut paint = CpuPaintFlags::default();
+            paint.setAntiAlias(true);
+            paint.shader = Some(gradient);
+            record.push(CpuPaintOp::DrawRect(rect(tile), paint));
+            let mut phase = compositor_values::transform::Transform::default();
+            phase.transform_mut().Translate3d(x, y, 0.);
+            fill.shader = Some(Arc::new(CpuPaintShader::PaintRecord {
+                record: CpuPaintRecord::from_buffer(record),
+                tile_rect: RectF::FromXYWH(
+                    0.,
+                    0.,
+                    (tile.width + spacing.width) as f32,
+                    (tile.height + spacing.height) as f32,
+                ),
+                tile_mode_x: TileMode::kRepeat,
+                tile_mode_y: TileMode::kRepeat,
+                local_matrix: Some(phase),
+            }));
+        }
+        Some(CpuPaintOp::DrawRect(rect(dest), fill))
+    }
+}
+
 fn DocumentImagePattern(
     source: &PaintSource,
     resource_id: u64,
@@ -954,6 +1037,13 @@ fn LowerMask(
                 difference: false,
                 antialias: false,
             });
+        }
+        if layer.paint_shader.as_ref().is_some_and(|shader| {
+            shader.kind != paint_input_types::paint_input::PaintShaderKind::kPattern
+        }) {
+            out.extend(source.clone().DrawGradient(Some(index), &values));
+            out.push(CpuPaintOp::Restore);
+            continue;
         }
         let mut f = CpuPaintFlags::default();
         f.shader = Some(Arc::new(if layer.paint_shader.is_some() {

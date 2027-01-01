@@ -25,8 +25,8 @@ The [desktop entry](../../apps/rechrom_desktop/src/main.rs) assembles
 ```rust,ignore
 let session = BrowserSession::new(options, context_options, headless)?;
 let renderer = BrowserRenderer::new(
-    session.main_scheduler(),
-    session.compositor_scheduler()?,
+    session.page_thread_scheduler(),
+    session.compositor_thread()?,
     session.raster_executor(),
 );
 let browser = BrowserApp::new(session, renderer);
@@ -46,7 +46,7 @@ it shows that separate ownership.
 ```text
 BrowserApp::new(session, renderer)
 ├─ BrowserSession::new(options, platform, headless)
-├─ BrowserRenderer::new(main, compositor, raster)
+├─ BrowserRenderer::new(page_threads, compositor, raster)
 └─ open_window(target)
    └─ BrowserWindow::new(context, renderer, options, target)
       └─ Connection::new
@@ -78,13 +78,19 @@ new Page to the selected renderer, frame routes and
 
 ```text
 pages.create(params)
-├─ renderer.queues(document.0, controls)
+├─ renderer.queues(document.0)
 ├─ routes.attach                      starts hidden until placement
 ├─ widget::run
 │  └─ Widget::new                      PageCompositor with the chosen impl
 └─ document::run
    └─ Page::new(PageConfig)            PageRendering with live children
 ```
+
+All Pages follow the same main thread policy, frame input queue and
+resize acknowledgement protocol. The profile selects the script runtime
+for every Page. The embedder supplies the viewport and background for
+each slot. A native script is registered on a specific document through
+`PageHostInput::RegisterNativeScript`, independently of the VM.
 
 The [widget](browser_window/src/controller/widget.rs) sends input results,
 frame acknowledgements and presentation feedback through its own client.
@@ -115,8 +121,8 @@ Application
 │  │  ├─ BrowserProfile                 storage and network configuration
 │  │  └─ Arc<BrowserContext>            shared platform and page services
 │  └─ BrowserRenderer
-│     ├─ MainScheduler                  document owner selection
-│     ├─ CompositorScheduler            shared compositor thread
+│     ├─ PageThreadScheduler            assigns each Page to a thread
+│     ├─ CompositorThread               shared compositor thread
 │     └─ Arc<dyn Executor>              raster pool
 └─ BrowserWindow<Native>                native surface, geometry and IME
    └─ Connection                        commands and window shutdown
@@ -128,20 +134,31 @@ Application
          │     ├─ primary Page handle         optional before the first commit
          │     └─ pending Page handle         optional during navigation
          ├─ BrowserRoot (when enabled)        BrowserView and the HTML toolbar Page
-         ├─ popup and overlay Page handles    as needed
+         │  ├─ BrowserView → #panel           menus, site information and tab picker
+         │  ├─ InputRegions                   hit testing against published layout
+         │  └─ sidebar::Divider               pointer and touch resizing
+         ├─ Overlays                          form UI for the active document
+         │  ├─ SelectPopup                    picker and its owning control
+         │  └─ ValidationOverlay              non-interactive alert
+         ├─ Mounts                            registered Pages and slot bindings
+         ├─ InputSurfaceRouting               input sequences and cursor ownership
+         ├─ touch_selection::Capture          selection handle drag ownership
          └─ frame channel → window_runtime    presentation for this output target
 ```
 
 [`BrowserContext`](browser/src/browser_context.rs) supplies profile-scoped
 services. Each window observes the same discardable memory deadline.
 The context samples platform pressure when the pool is due for maintenance.
-A [Tab](browser_window/src/controller/tabs.rs) owns its
+A [Tab](browser_window/src/controller/tab.rs) owns its
 [`WebContents`](web_contents/src/lib.rs), which can also be embedded
 without a tab strip. Each WebContents keeps the outgoing Page's state-save
 token, the request waiting for a viewport, and the status of both the primary
-and pending Pages. The window supplies the UI choices that accompany a
-navigation and updates the address bar when a visible address changes.
-The tab strip reserves auxiliary navigation targets by request ID and
+and pending Pages. The toolbar and menus ask the selected Tab which
+history directions are available. The Tab sends in-place traversals to
+its primary Page and asks the window for a new producer only for a load.
+The window supplies placement, updates the address bar and owns the
+system Back fallback when the tab has no earlier entry.
+The [tab strip](browser_window/src/controller/tabs.rs) reserves auxiliary navigation targets by request ID and
 source document. Closing either tab or replacing the source document
 retires the reservation. A delayed continuation cannot open a second tab.
 
@@ -152,23 +169,65 @@ and report errors. Its failure updates the saved status for that Page
 while the new address and loading indicator remain visible.
 
 The [browser root](browser_window/src/controller/root.rs) hosts the HTML toolbar
-and binds Page surfaces to its [`<web-contents>`](browser_window/src/controller/chrome/web_contents.rs)
+and binds Page surfaces to its [`<web-contents>`](browser_window/src/controller/browser_ui/web_contents.rs)
 slots. During a same-tab navigation it can keep the previous frame visible
 until the new Page submits a frame or the paint holding deadline expires.
 Hit testing skips the replacement while the old frame is held. A thumbnail
 shares its tab's browsing context. Content-only windows place their child
 surfaces directly in the scene.
 
-[Top-bar menus, select pickers and validation messages](browser_window/src/controller/overlays.rs)
-each use a separate HTML Page. The window routes input and publishes the
-scene before showing those Pages. A picker keeps its owner's list indices
-when it skips disabled options during keyboard navigation.
+The [BrowserUI document](browser_window/src/controller/views/page.rs) declares
+the tabs and address input. Its [native script](browser_window/src/controller/browser_ui/script.rs)
+listens for DOM events on the same Page input path as web content. The script
+sends tab and navigation commands to the window and tags address edits with
+the displayed document generation. Each tab retains its draft and selection.
+
+The [Page host](browser_window/src/controller/page.rs) creates both tab
+content and browser-owned HTML. Only a tab supplies its inspector and
+session storage namespace.
+
+[Mounts](browser_window/src/controller/mounts.rs) keeps registered Pages
+alive across changes to the HTML slots in the toolbar. A binding becomes
+visible when the root reports a layout for the matching slot and Page ID.
+A press can focus the widget once its surface is embedded and the slot
+accepts input. Detaching a slot releases its input routes and focus while
+preserving the Page. Dropping the handle releases that Page.
+
+Memory and DevTools register through the same `PageOptions::sidebar` interface.
+The browser document owns one `<web-contents id="sidebar">` slot and one divider.
+Replacing a tool ends its session. Each client keeps its own message channel.
+Touch and wheel events reach the embedded document through the same input
+router and compositor as the active tab.
+
+The [sidebar divider](browser_window/src/controller/sidebar.rs) handles
+drags before the window dispatches input to either Page. The window uses
+the same focus owner for keyboard dispatch, selection handles and IME
+feedback. A mounted editor reports its caret relative to its own widget.
+The window translates it using the slot origin.
+
+The trusted controls document owns a single [panel](browser_window/src/controller/views/panel.rs).
+The top bar uses an absolutely positioned HTML menu. CSS constrains its
+width and height, and long menus scroll inside the window. Only the visible
+menu box intercepts page input. The bottom bar uses the same element for
+actions and tab cards. The window routes keyboard input to the controls
+document while the menu is open. HTML buttons handle activation and Tab
+navigation. The menu uses the focused element for arrow keys and wrapping
+at the first and last row. CSS draws the keyboard focus ring.
+
+[Overlays](browser_window/src/controller/overlays.rs) keeps the select
+picker and validation message available even in a content-only window.
+Each has its own HTML Page. Only the picker receives input. Its reply
+identifies the owning Page generation, document and control and preserves
+the original list indices when skipping disabled options.
 
 The [input router](browser_window/src/controller/routing.rs) keeps document
 identities and surface origins across mouse capture, touch, gesture and
-wheel sequences. It translates coalesced and predicted samples with the
-same origin. A character paired with a key down follows the original
-document even if focus moved in between. The window resolves live Page
+wheel sequences. Only the hovered document can change the cursor. When the
+pointer crosses widgets or a live widget is hidden, the previous widget
+receives a mouse leave. A drag across the select picker stays with the
+widget where the press began. Coalesced and predicted samples use the same
+origin. A character paired with a key down follows the original document
+even if focus moved in between. The window resolves live Page
 handles and sends the events. A replaced document cannot pass its pending
 character to its successor.
 
@@ -228,15 +287,49 @@ initializes the threaded compositor at renderer scope. Rechrom's
 [`BrowserRenderer`](browser_renderer/src/lib.rs) runs one compositor
 thread. Each [Page producer](browser_window/src/controller/page.rs) has its own
 document queue, impl mailbox, input state and delayed tasks.
-The window batches viewport and toolbar updates. It passes a live event loop
-to [DocumentScheduler](browser_renderer/src/document.rs) for document turns,
-resource wakes and heap collection. [CompositorQueue](browser_renderer/src/compositor.rs)
-selects compositor work and handles delayed tasks and raster wakeups.
+
+[`PageThreadScheduler`](browser_renderer/src/scheduler.rs) selects or
+starts a thread and creates a mailbox for the Page. Pages can share a
+thread, use dedicated threads or run on a fixed pool. Each Page keeps
+its own event loop even when several Pages share a thread.
+
+On the selected thread, [`TaskQueue::register_document`](browser_renderer/src/document.rs)
+creates an [`EventLoopEngine`](event_loop/src/lib.rs) and injects it into
+`DocumentSequence`. Binding the Page moves the loop into the registered
+callback along with the Page, its deadline query and its command handler.
+
+```text
+DocumentSequence::bind                 one callback per Page
+└─ IEventLoopEngine                     NextTurn
+   └─ ITaskQueueEngine                  RunOne
+```
+
+The callback drains received commands before calling `NextTurn`. The
+window supplies the merge rules for viewport and toolbar updates.
+
+`NextTurn` lets [TaskQueueEngine](task_queue/src/lib.rs) run one eligible
+task or takes a pending rendering opportunity. The executor reports the
+completion time, the earliest Page deadline and any discrete input awaiting
+a frame. Each registered `TaskSource` can request one outstanding task.
+The Page's incremental layout sweep runs at normal priority and JavaScript
+collection at background priority. Independent resource completions retain
+their own turns. The event loop incorporates this feedback before returning
+its wake. The renderer continues, waits or retires the sequence accordingly.
+Suspending a loop retains its queued work. Resuming it recomputes the wake
+against current time.
+
+A producer can register a typed handler on its
+[TaskRunner](browser_renderer/src/sequence.rs). For example, the
+[file chooser](browser_window/src/controller/file_chooser.rs) sends the
+completion to the owning Page and calls `Page::Apply` during its turn.
+Only the payload and handler cross threads. Input and frame commands retain
+their own ordering and acknowledgements.
+[CompositorQueue](browser_renderer/src/compositor.rs) selects compositor
+work and handles delayed tasks and raster wakeups.
 The [widget input router](../interaction/interaction_input/src/host/frame.rs)
 owns touch admission, gesture acknowledgements and the input deadline for a
 deferred frame. The window connects those decisions to the Page and Viz.
-The main scheduler can dedicate a thread or share one across tabs. The
-[`renderer`](../renderer/renderer) drawing engine remains a separate product.
+The [`renderer`](../renderer/renderer) drawing engine remains a separate product.
 The renderer runs one command per ready producer per round and sleeps until
 a post or the earliest deadline. A slow command can delay the next turn,
 so a producer waiting for input acknowledgement yields to the renderer.
@@ -2349,22 +2442,27 @@ let contents: WebContents<_> = WebContents::new(
 The host chooses the Page handle `P` and any auxiliary navigation metadata
 `Host` in `WebContents<P, Host>`. The window supplies
 `browser::page::NavigationHostMetadata`. A standalone host may use the
-default `()`. For Back and Forward call `contents.controller.go_to_offset`
-with `-1` or `1`. For Reload call `contents.controller.reload` with the
-visible URL. Execute the returned `HistoryNavigation` on the host sequence.
+default `()`. The controller is private to WebContents. Read committed
+snapshots through `contents.history()`. For Back and Forward call
+`contents.go_to_offset(-1)` or `contents.go_to_offset(1)`. An unavailable
+destination returns `None`. Use `contents.reload()` to reload the committed
+entry or, before the first commit, the visible address. Execute the
+returned `HistoryNavigation` on the host sequence.
 
 - `CancelPending` keeps the current Page and drops the provisional load.
 - `Traverse` delivers the entry snapshot and position to the current Page.
 - `Load` supplies the request and indicates whether to cancel a pending load.
 
-After the outgoing Page saves its state, call `controller.prepare_navigation`
-to refresh the request's entry snapshots. Bind the same session storage
+Pass saved snapshots to `contents.update_history_state`. Once the
+outgoing Page has saved its state, call `contents.prepare_request` to
+refresh the destination and neighbouring entries. Bind the same session storage
 namespace to the replacement. Keep the primary Page visible while the new
 one loads. Use the generation from `begin_navigation` to attach the pending
 handle and commit or discard it. Report main and child commits through
 `commit_history` and `commit_child_history` and send the returned entry to
-the primary Page. See `browser_window/src/controller/mod.rs` for the asynchronous
-host and `web_contents/tests/navigation.rs` for a standalone host.
+the primary Page. See [Tab](browser_window/src/controller/tab.rs) for
+an asynchronous host and the [navigation tests](web_contents/tests/navigation.rs)
+for a standalone host.
 
 ## Driving animation
 

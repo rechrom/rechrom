@@ -6,7 +6,7 @@ edition = "2021"
 
 [dependencies]
 resources = { path = "../resources" }
-decode_jobs = { path = "../../decode/decode_jobs" }
+decode_contracts = { path = "../../decode/decode_contracts" }
 url_loader = { path = "../../network/url_loader" }
 browser_tracing = { path = "../../../base/tracing" }
 foundation = { path = "../../../base/foundation" }

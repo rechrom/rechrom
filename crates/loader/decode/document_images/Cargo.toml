@@ -1,0 +1,9 @@
+[package]
+name = "document_images"
+description = "Own document image identities, animation timelines and frame snapshots"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+decode_contracts = { path = "../decode_contracts" }
+image_resource = { path = "../../../base/image_resource" }

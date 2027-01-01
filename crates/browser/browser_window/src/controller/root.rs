@@ -1,16 +1,20 @@
 //! Compose the window scene and bind browser-owned HTML slots to Page surfaces.
 //! A window without browser controls presents the child surfaces directly.
 use super::{
-    chrome, mounted_pages,
+    browser_ui,
+    mounts::{self, Mounts},
     page::{self, Handle, Patch},
     page_presentation::{Document, Placement, Scene, SurfaceUpdate, Thumbnail},
+    routing::SurfaceRoute,
+    sidebar::Divider,
     tabs::Tabs,
     viewport::{PageInsets, ResizeRequest, Viewport, WindowGeometry},
     views::{BrowserView, FrameLayout, MenuKind, Panel, EMBEDDED_VIEWS},
-    DisplayProperties, TOOLBAR,
+    DisplayProperties, Output, TOOLBAR,
 };
 use crate::layout::BrowserLayout;
 use base_containers::FlatMap;
+use interaction::input_events::{InputEvent, Offset};
 use std::{
     io,
     sync::Arc,
@@ -19,10 +23,12 @@ use std::{
 
 pub(super) struct BrowserRoot {
     pub(super) page: Handle,
-    pub(super) view: BrowserView,
+    view: BrowserView,
+    pub(super) regions: browser_ui::controls::InputRegions,
+    divider: Divider,
     surfaces: FlatMap<Document, viz::adapter::SurfaceId>,
     thumbnails: FlatMap<Document, Thumbnail>,
-    pub(super) menu: Option<MenuKind>,
+    menu: Option<MenuKind>,
     panel: Arc<Panel>,
     dock_bottom: Option<u32>,
     top_colors: FlatMap<Document, u32>,
@@ -31,8 +37,8 @@ pub(super) struct BrowserRoot {
     paint_holding: Option<(Document, Instant)>,
     // Last usable layout of the main slot. This belongs to the browser
     // Page, independently of which tab currently supplies its pixels.
-    pub(super) content_geometry: Option<chrome::web_contents::Geometry>,
-    target: Option<chrome::web_contents::Target>,
+    pub(super) content_geometry: Option<browser_ui::web_contents::Geometry>,
+    target: Option<browser_ui::web_contents::Target>,
     bindings: [Option<(Document, viz::adapter::SurfaceId)>; EMBEDDED_VIEWS.len()],
 }
 
@@ -45,34 +51,24 @@ impl BrowserRoot {
         display: &DisplayProperties,
     ) -> io::Result<Self> {
         let view = BrowserView::new(layout, tabs);
-        let toolbar_document = view.document();
-        let page = pages.create(page::Params {
-            #[cfg(feature = "cdp")]
-            inspector: Default::default(),
-            document: TOOLBAR,
-            url: "browser://toolbar".into(),
-            initial_title: "Browser controls".into(),
-            viewport: viewport.widget(),
-            request: loader::network::URLRequest {
-                url: chrome::data_url(&toolbar_document),
-                ..Default::default()
-            },
-            screen: display.screen,
-            insets: PageInsets {
+        let toolbar = pages.html_params(
+            TOOLBAR,
+            "browser://toolbar",
+            "Browser controls",
+            &view.document(),
+            viewport.widget(),
+            display.screen,
+            PageInsets {
                 safe_area: display.safe_area,
                 ..Default::default()
             },
-            session_storage: None,
-            load_favicon: false,
-            // BrowserView owns the tab-strip/navigation backdrops in the root Viz
-            // frame. The BrowserView Page draws controls and embeds remote
-            // views above those quads, so its own background must preserve alpha.
-            transparent: true,
-            controls: true,
-        })?;
+        );
+        let page = pages.create(toolbar, Default::default())?;
         Ok(Self {
             page,
             view,
+            regions: Default::default(),
+            divider: Default::default(),
             surfaces: FlatMap::new(),
             thumbnails: FlatMap::new(),
             menu: None,
@@ -85,6 +81,104 @@ impl BrowserRoot {
             target: None,
             bindings: Default::default(),
         })
+    }
+
+    pub fn layout(&self) -> BrowserLayout {
+        self.view.layout
+    }
+
+    pub fn expandable(&self) -> bool {
+        self.view.expandable()
+    }
+
+    /// A queued edit belongs to the tab and document generation presented
+    /// by the browser Page at dispatch. Only the selected tab drives the UI.
+    pub fn edit_address(
+        &mut self,
+        tabs: &mut Tabs<Handle>,
+        owner: Document,
+        edit: browser_ui::omnibox::Action,
+    ) -> bool {
+        use browser_ui::omnibox::Action::*;
+        let selected = tabs.active.id == owner.0;
+        let Some(tab) = tabs.get_mut(owner.0).filter(|tab| tab.document() == owner) else {
+            return false;
+        };
+        match edit {
+            Changed(text, range) => {
+                let acquired = !tab.omnibox.focused;
+                tab.edit_address(text, range);
+                if !selected || !acquired {
+                    return false;
+                }
+                self.update_focus(tabs, false);
+            }
+            _ if !selected => return false,
+            Focus => {
+                tab.omnibox.focus_all();
+                self.update_focus(tabs, true);
+            }
+            Clear => {
+                tab.omnibox.clear();
+                self.sync(tabs);
+            }
+            // OmniboxEditModel::OnEscapeKeyPressed (omnibox_edit_model.cc:
+            // 1313-1367). Desktop reselects the permanent text. Returning
+            // to the site on mobile discards the draft and collapses the bar.
+            Revert if !self.expandable() => {
+                tab.omnibox.reset(true);
+                self.update_address(tabs);
+            }
+            Blur if !tab.omnibox.focused => return false,
+            Blur if !self.expandable() => {
+                tab.omnibox.focused = false;
+                self.update_focus(tabs, true);
+            }
+            Cancel | Revert | Blur => {
+                tab.omnibox.reset(false);
+                self.sync(tabs);
+            }
+        }
+        true
+    }
+
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    pub fn dismiss_menu(&mut self) -> bool {
+        self.menu.take().is_some()
+    }
+
+    pub fn toggle_menu(&mut self, kind: MenuKind) {
+        self.menu = (self.menu != Some(kind)).then_some(kind);
+    }
+
+    /// Keep background tab updates from overwriting an active edit.
+    pub fn refresh(&mut self, tabs: &Tabs<Handle>) {
+        self.page.patches(self.view.update(tabs));
+    }
+
+    pub fn sync(&mut self, tabs: &Tabs<Handle>) {
+        self.page.patches(self.view.sync(tabs));
+    }
+
+    pub fn update_address(&self, tabs: &Tabs<Handle>) {
+        self.page.patch(BrowserView::address(&tabs.active));
+    }
+
+    /// A focus change requested by the window updates both the style and
+    /// the HTML input in one batch. Native edits already have DOM focus.
+    pub fn update_focus(&self, tabs: &Tabs<Handle>, move_focus: bool) {
+        let tab = &tabs.active;
+        let style = self.view.address_focus(tab);
+        if move_focus {
+            use browser_ui::omnibox::Update;
+            let focus = if tab.omnibox.focused { Update::FocusAll } else { Update::Blur };
+            self.page.patches(vec![style, Patch::Omnibox(focus)]);
+        } else {
+            self.page.patch(style);
+        }
     }
 
     pub fn resize(&self, resize: ResizeRequest, display: &DisplayProperties) {
@@ -128,6 +222,55 @@ impl BrowserRoot {
 
     pub fn paint_deadline(&self) -> Option<Instant> {
         self.paint_holding.map(|(_, deadline)| deadline)
+    }
+
+    /// Use the browser document's last published boxes for this whole hit.
+    /// A resize may replace the LocalSurfaceId without changing the document.
+    /// Never deliver input to the new producer through a predecessor's box.
+    pub fn hit_test(
+        &self,
+        point: Offset,
+        mounts: &Mounts,
+        active: Option<Document>,
+    ) -> Option<SurfaceRoute> {
+        if !self.regions.overlay_at(point) {
+            if let Some(route) = mounts.hit_test(point) {
+                return Some(route);
+            }
+        }
+        let Some(route) = self.regions.content_at(point) else {
+            return Some(SurfaceRoute {
+                document: TOOLBAR,
+                origin: Offset::default(),
+            });
+        };
+        (active == Some(route.document)
+            && !self.holding(route.document)
+            && self.shown_document() == active)
+            .then_some(route)
+    }
+
+    pub fn divider_input(
+        &mut self,
+        input: &InputEvent,
+        point: Option<Offset>,
+        mounts: &Mounts,
+        width: f64,
+        output: &Output,
+    ) -> bool {
+        let sidebar = mounts
+            .sidebar()
+            .filter(|_| self.menu.is_none() && point.is_some_and(|p| !self.regions.overlay_at(p)));
+        self.divider
+            .input(input, sidebar, width, &self.page, output)
+    }
+
+    fn tab_switcher_open(&self) -> bool {
+        self.view.layout.navigation.at_bottom && self.menu == Some(MenuKind::Tabs)
+    }
+
+    pub fn reset_divider(&mut self, output: &Output) {
+        self.divider.reset(&self.page, output);
     }
 
     pub fn holding(&self, document: Document) -> bool {
@@ -175,7 +318,7 @@ impl BrowserRoot {
                     return false;
                 }
                 self.thumbnails.insert(document, thumbnail);
-                self.menu == Some(MenuKind::Tabs)
+                self.tab_switcher_open()
             }
         }
     }
@@ -207,7 +350,7 @@ impl BrowserRoot {
     fn embed(
         &mut self,
         documents: [Option<Document>; EMBEDDED_VIEWS.len()],
-        mounted: &mut FlatMap<crate::PageId, mounted_pages::Entry>,
+        mounts: &mut Mounts,
         tabs: &Tabs<Handle>,
         geometry: &WindowGeometry,
         live_documents: &[Document],
@@ -219,7 +362,7 @@ impl BrowserRoot {
             .retain(|doc, _| live_documents.contains(doc));
         let viewport = geometry.root;
         let dock_bottom = geometry.dock_bottom();
-        self.update_progress(&tabs.active.contents.status);
+        self.update_progress(tabs.active.status());
         // A tab change, the new frame or the deadline releases this fallback.
         // Unrelated toolbar changes must never renew the deadline.
         self.paint_holding = self.paint_holding.filter(|(target, deadline)| {
@@ -260,12 +403,12 @@ impl BrowserRoot {
                 // holding still shows its predecessor or it has no frame yet.
                 let tab = &tabs.active;
                 if self.target.map(|t| t.page_id) != Some(tab.page_id) {
-                    patches.push(mounted_pages::attribute("content", Some(tab.page_id)));
+                    patches.push(mounts::attribute("content", Some(tab.page_id)));
                 }
-                let target = chrome::web_contents::Target {
+                let target = browser_ui::web_contents::Target {
                     page_id: tab.page_id,
-                    document: (tab.id, tab.contents.document_generation()),
-                    loading: tab.contents.status.loading,
+                    document: tab.document(),
+                    loading: tab.status().loading,
                 };
                 if self.target != Some(target) || *binding != next {
                     self.target = Some(target);
@@ -282,18 +425,7 @@ impl BrowserRoot {
             }
             *binding = next;
         }
-        for (&page_id, entry) in mounted.iter_mut() {
-            let Some(layout) = entry.layout else { continue };
-            let surface = self.surfaces.get(&entry.page.document).copied();
-            if surface != entry.surface {
-                entry.surface = surface;
-                patches.push(Patch::MountedSurface {
-                    element: layout.element,
-                    page_id,
-                    surface,
-                });
-            }
-        }
+        mounts.embed(&self.surfaces, &mut patches);
         // Follow the surface that is actually shown, including paint holding.
         let shown = self.shown_document();
         if viewport.toolbar_at_bottom && shown != previous_document {
@@ -317,9 +449,8 @@ pub(super) fn compose(
     geometry: WindowGeometry,
     toolbar: Option<&mut BrowserRoot>,
     tabs: &Tabs<Handle>,
-    mounted: &mut FlatMap<crate::PageId, mounted_pages::Entry>,
+    mounts: &mut Mounts,
     children: [Option<Document>; EMBEDDED_VIEWS.len()],
-    metadata: &[chrome::DragRegion],
 ) -> Scene {
     let viewport = geometry.root;
     let FrameLayout {
@@ -337,42 +468,33 @@ pub(super) fn compose(
     let mut live_documents = Vec::new();
     let mut background_documents = Vec::new();
     for tab in tabs.ordered() {
-        if let Some(page) = tab.contents.primary_page() {
-            live_documents.push(page.document);
-            if tab.id != tabs.active.id {
-                background_documents.push(page.document);
-            }
-        }
-        if let Some(page) = tab.contents.pending_page() {
-            live_documents.push(page.document);
+        live_documents.extend(tab.pages().map(|page| page.document));
+        if tab.id != tabs.active.id {
+            background_documents.extend(tab.primary_page().map(|page| page.document));
         }
     }
     live_documents.extend(children.iter().skip(1).flatten().copied());
-    for entry in mounted.values() {
-        live_documents.push(entry.page.document);
-        if entry.layout.is_none() {
-            background_documents.push(entry.page.document);
-        }
-    }
+    mounts.collect_documents(&mut live_documents, &mut background_documents);
     let mut placements = Vec::new();
     let mut embedded = Vec::new();
     let mut root_revision = 0;
+    let metadata = toolbar
+        .as_ref()
+        .map(|root| root.regions.drag.clone())
+        .unwrap_or_default();
     let tab_switcher_open = toolbar
         .as_ref()
-        .is_some_and(|root| root.menu == Some(MenuKind::Tabs));
-    if let Some(chrome) = toolbar {
-        let document = chrome.page.document;
+        .is_some_and(|root| root.tab_switcher_open());
+    if let Some(browser_ui) = toolbar {
+        let document = browser_ui.page.document;
         live_documents.push(document);
         placements.push(Placement {
             document,
             destination: root,
         });
-        root_revision = chrome.embed(children, mounted, tabs, &geometry, &live_documents);
-        embedded.extend(mounted.values().filter_map(|entry| {
-            entry.layout?;
-            Some((entry.page.document, entry.surface?))
-        }));
-        embedded.extend(chrome.bindings.iter().flatten().copied());
+        root_revision = browser_ui.embed(children, mounts, tabs, &geometry, &live_documents);
+        embedded.extend(mounts.embedded());
+        embedded.extend(browser_ui.bindings.iter().flatten().copied());
     } else {
         // Content-only windows have no BrowserView Page to embed into.
         placements.extend(children.into_iter().flatten().map(|document| Placement {
@@ -391,7 +513,7 @@ pub(super) fn compose(
         live_documents,
         background_documents,
         tab_switcher_open,
-        metadata: metadata.to_vec(),
+        metadata,
         root_revision,
     }
 }

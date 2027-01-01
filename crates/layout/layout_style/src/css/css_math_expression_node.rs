@@ -585,6 +585,48 @@ impl CSSMathExpressionNode {
             }
         })
     }
+    // css_math_expression_node.cc:624-659,5279-5309. Keep a linear
+    // pixels/percent pair when possible. Probe unresolved expressions for
+    // non-finite values on both sides of zero when the basis can be negative.
+    pub(super) fn ToCalcValue(
+        &self,
+        resolver: &mut impl CSSMathLengthResolver,
+        range: foundation::LengthValueRange,
+        allows_negative_percentage_reference: bool,
+    ) -> Result<Arc<foundation::CalculationValue>, MathError> {
+        use super::css_value_clamping_utils::CSSValueClampingUtils;
+        use foundation::{CalculationValue, EvaluationInput};
+        let same_pixels_and_percent = |value: f32| {
+            let value = CSSValueClampingUtils::ClampLength(value);
+            CalculationValue::new(PixelsAndPercent::new(value, value, true, true), range)
+        };
+        let expression = self.ToCalculationExpression(resolver)?;
+        if let CalculationNode::PixelsAndPercent(mut pair) = *expression {
+            if (pair.pixels + pair.percent).is_nan()
+                || (allows_negative_percentage_reference && pair.percent.is_infinite())
+            {
+                return Ok(same_pixels_and_percent(f32::NAN));
+            }
+            pair.pixels = CSSValueClampingUtils::ClampLength(pair.pixels);
+            pair.percent = CSSValueClampingUtils::ClampLength(pair.percent);
+            return Ok(CalculationValue::new(pair, range));
+        }
+        if !expression.HasColorChannelKeyword() {
+            let input = EvaluationInput::default();
+            let positive = expression.Evaluate(1.0, &input);
+            if !positive.is_finite() {
+                return Ok(same_pixels_and_percent(positive));
+            }
+            if allows_negative_percentage_reference {
+                let negative = expression.Evaluate(-1.0, &input);
+                if !negative.is_finite() {
+                    return Ok(same_pixels_and_percent(negative));
+                }
+            }
+        }
+        Ok(CalculationValue::CreateSimplified(expression, range))
+    }
+
     pub fn CssText(&self) -> std::string::String {
         use CSSMathOperator::*;
         match self {

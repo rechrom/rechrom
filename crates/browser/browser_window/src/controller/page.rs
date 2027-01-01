@@ -1,13 +1,13 @@
 //! Window ownership of a Page. Connect its document and widget to the
 //! same renderer, frame route and shutdown path.
-pub(crate) use super::document::Command;
+pub(crate) use super::{document::Command, page_dom::Patch};
 use super::{
     document,
     widget::{self, ImplCommand},
 };
 use crate::controller::begin_frame_source::{BeginFrame, LogicalBeginFrameSource};
-use crate::controller::chrome::web_contents;
-use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport};
+use crate::controller::browser_ui::{self, web_contents};
+use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport, WindowGeometry};
 use crate::controller::page_error::{error_kind, panic_error, ConsoleMessage, PageError};
 use crate::controller::page_presentation::Document;
 use crate::controller::window_runtime;
@@ -137,8 +137,7 @@ pub(crate) enum Event {
     AuxiliaryNavigationTarget(browser::page::AuxiliaryNavigationTargetRequest),
     DropNavigate(browser::page::DropNavigationRequest),
     StartSystemDrag(platform::host::drag::Start),
-    Chrome(crate::controller::chrome::controls::Action),
-    WebContents(Document, web_contents::Command),
+    BrowserUI(crate::controller::browser_ui::controls::Action),
     BrowserMessage(crate::BrowserMessage),
     #[cfg(feature = "devtools-panel")]
     DevToolsReply {
@@ -160,10 +159,8 @@ pub(crate) enum Event {
         height: f64,
     },
     CursorChanged(interaction::output::Cursor),
-    ControlActivated {
-        target: Option<String>,
-    },
-    EventHandlerChrome(browser::page::EventHandlerChromeEffect),
+    ControlActivated(String),
+    PageClientEffect(browser::page::EventHandlerChromeEffect),
     CaptureMouseEventsToWidget(bool),
     Autoscroll(interaction::embedder::event_handler::AutoscrollHostEffect),
     TouchDisposition {
@@ -191,62 +188,10 @@ pub(crate) enum Event {
         viewport: Viewport,
         content: Option<web_contents::Geometry>,
         mounts: Vec<web_contents::MountLayout>,
-        regions: crate::controller::chrome::controls::InputRegions,
+        regions: crate::controller::browser_ui::controls::InputRegions,
         resize: Option<ResizeRequest>,
     },
     Error(PageError),
-}
-#[derive(Clone)]
-pub(crate) enum Patch {
-    /// The preceding patches retired a subtree in a long-lived document.
-    SubtreeRetired,
-    InstallHost(crate::mount::Action),
-    Panel(Arc<crate::controller::views::Panel>),
-    WebContents {
-        target: web_contents::Target,
-        binding: Option<(Document, viz::adapter::SurfaceId)>,
-    },
-    MountedSurface {
-        element: &'static str,
-        page_id: crate::PageId,
-        surface: Option<viz::adapter::SurfaceId>,
-    },
-    Embed {
-        id: String,
-        surface: Option<viz::adapter::SurfaceId>,
-    },
-    Image {
-        id: String,
-        source: String,
-        bitmap: image_resource::ImmutableImageBitmap,
-    },
-    Attribute {
-        id: String,
-        name: String,
-        value: Option<String>,
-    },
-    AppendHtml {
-        id: String,
-        value: String,
-    },
-    AppendChild {
-        id: String,
-        child: String,
-    },
-    Html {
-        id: String,
-        value: String,
-    },
-    Text {
-        id: String,
-        value: String,
-    },
-    Omnibox(crate::controller::chrome::omnibox::Presentation),
-    FocusAddress,
-    BlurAddress,
-    Focus {
-        id: String,
-    },
 }
 /// The Page's BeginFrameSource: Blink's ChromeClient::ScheduleAnimation ->
 /// LayerTreeHost::SetNeedsAnimate -> ProxyMain (proxy_main.cc:715-723) once
@@ -348,7 +293,6 @@ pub(crate) struct Handle {
     visible: Arc<AtomicBool>,
     routes: FrameRoutes,
     source: Arc<FrameDemand>,
-    controls: bool,
     failure: Arc<Mutex<Option<PageError>>>,
     surface_evicted: std::cell::Cell<bool>,
     next_patch_revision: AtomicU64,
@@ -378,6 +322,16 @@ impl Handle {
         let _ = self.impl_sender.send(ImplCommand::TouchArbitrationChanged(change));
     }
 
+    pub fn mouse_leave(&self, buttons: u16, queued_at: Instant) {
+        let leave = MouseEvent {
+            r#type: MouseEventType::kLeave,
+            position: Offset { x: -1.0, y: -1.0 },
+            buttons,
+            ..Default::default()
+        };
+        self.input(InputEvent::Mouse(leave), queued_at, 1);
+    }
+
     pub fn input(&self, input: InputEvent, queued_at: Instant, samples: usize) {
         if self.failed() {
             return;
@@ -403,11 +357,11 @@ impl Handle {
                 self.impl_sender.send(ImplCommand::Gesture { gesture: gesture.clone(), queued_at, samples });
             return;
         }
-        if !self.controls {
-            if let InputEvent::Wheel(wheel) = input {
-                let _ = self.impl_sender.send(ImplCommand::Wheel { wheel, queued_at, samples });
-                return;
-            }
+        // The controls document owns scrollable HTML too. Its scroll tree
+        // lives on the same compositor path as a content widget's.
+        if let InputEvent::Wheel(wheel) = input {
+            let _ = self.impl_sender.send(ImplCommand::Wheel { wheel, queued_at, samples });
+            return;
         }
         self.send(Command::Input { input, queued_at, samples });
     }
@@ -443,17 +397,7 @@ impl Handle {
         if self.failed() {
             return;
         }
-        if self.controls {
-            // BrowserView/ToolbarView consumes native bounds on the browser UI
-            // sequence; RenderWidgetHostImpl's one-in-flight renderer ACK does
-            // not apply to browser chrome. Our controls remain Page-backed,
-            // but their document queue already coalesces adjacent resize work.
-            // Applying the WebContents throttle here would add a renderer ACK
-            // round trip to every browser-root resize.
-            self.send(Command::Resize(resize));
-        } else {
-            self.visual_properties.lock().unwrap().resize(resize);
-        }
+        self.visual_properties.lock().unwrap().resize(resize);
     }
     /// Cosmetic changes must not fence child scrolling on a browser root
     /// commit. Keep their ordering with the surrounding embedding changes.
@@ -469,18 +413,13 @@ impl Handle {
         if patches.is_empty() {
             return self.next_patch_revision.load(Ordering::Acquire);
         }
-        let first = self.next_patch_revision.fetch_add(patches.len() as u64, Ordering::AcqRel) + 1;
-        let mut revision = first;
-        let patches = patches
-            .into_iter()
-            .map(|patch| {
-                let current = revision;
-                revision += 1;
-                (Some(current), patch)
-            })
+        let count = patches.len() as u64;
+        let previous = self.next_patch_revision.fetch_add(count, Ordering::AcqRel);
+        let batch = patches.into_iter().enumerate()
+            .map(|(i, patch)| (Some(previous + i as u64 + 1), patch))
             .collect();
-        self.send(Command::Patch(patches));
-        revision - 1
+        self.send(Command::Patch(batch));
+        previous + count
     }
 }
 impl Drop for Handle {
@@ -501,19 +440,27 @@ impl Drop for Handle {
         // the WebLocalFrame before destroying its owning renderer objects.
     }
 }
-/// Set up once per window. A new Page can choose its content and geometry,
-/// but always uses this window's renderer, frame sink and engine selection.
+/// All Pages use the window's renderer, frame sink and engine selection.
 pub(super) struct Host {
     pub renderer: BrowserRenderer,
     pub routes: FrameRoutes,
     pub source: Arc<LogicalBeginFrameSource>,
     pub frames: mpsc::Sender<window_runtime::Command>,
     pub window: document::Window,
+    pub widget_screen_origin: Option<(i32, i32, f64)>,
+}
+
+/// Only a WebContents supplies a storage namespace and inspection target.
+#[derive(Clone)]
+pub(super) struct TabServices {
+    pub session_storage: Arc<browser::page::SessionStorageNamespace>,
+    #[cfg(feature = "cdp")]
+    pub inspector: Arc<crate::inspection::Inspector>,
 }
 
 pub(super) struct Params {
-    #[cfg(feature = "cdp")]
-    pub inspector: Arc<crate::inspection::Inspector>,
+    pub tab: Option<TabServices>,
+    pub preferences: browser::PagePreferences,
     pub document: Document,
     pub url: String,
     pub initial_title: String,
@@ -521,23 +468,91 @@ pub(super) struct Params {
     pub request: loader::network::URLRequest,
     pub screen: platform::display::ScreenInfo,
     pub insets: PageInsets,
-    /// The tab's session storage namespace (SessionStorageNamespaceImpl of
-    /// the WebContents), shared by every Page of the tab; None for Pages
-    /// outside a tab.
-    pub session_storage: Option<Arc<browser::page::SessionStorageNamespace>>,
-    /// ContentFaviconDriver is installed for tab WebContents only.
-    pub load_favicon: bool,
     pub transparent: bool,
-    pub controls: bool,
 }
 
 impl Host {
-    pub(super) fn create(&self, params: Params) -> io::Result<Handle> {
+    /// The embedding owns the CSS viewport of a browser UI slot. Mobile
+    /// viewport negotiation inside it would rescale its input coordinates.
+    pub fn html_params(
+        &self,
+        document: Document,
+        url: impl Into<String>,
+        title: impl Into<String>,
+        html: &str,
+        viewport: Viewport,
+        screen: platform::display::ScreenInfo,
+        insets: PageInsets,
+    ) -> Params {
+        Params {
+            tab: None,
+            preferences: browser::PagePreferences {
+                touch_zoom: false,
+                viewport_enabled: false,
+                viewport_meta_enabled: false,
+                main_frame_clips_content: true,
+                ..self.window.preferences
+            },
+            document,
+            url: url.into(),
+            initial_title: title.into(),
+            viewport,
+            request: loader::network::URLRequest {
+                url: browser_ui::data_url(html),
+                ..Default::default()
+            },
+            screen,
+            insets,
+            // BrowserView paints the backdrop below the toolbar and overlays.
+            // A mounted Page paints its own background inside its slot.
+            transparent: document.0 != crate::mount::MOUNTED,
+        }
+    }
+
+    pub fn send_widget_geometry(&self, page: &Handle, origin: Offset) {
+        let Some((x, y, scale)) = self.widget_screen_origin else {
+            return;
+        };
+        page.send(Command::ContextMenuWidgetGeometry(
+            interaction::embedder::event_handler::NativeContextMenuWidgetGeometry {
+                screen_origin_dip: gfx::Point::new(
+                    x.saturating_add(origin.x.round() as i32),
+                    y.saturating_add(origin.y.round() as i32),
+                ),
+                blink_to_dip_scale: (1.0 / scale) as f32,
+            },
+        ));
+    }
+
+    /// Popups and hidden mounts start in the window's overlay viewport.
+    pub fn create_child(
+        &self,
+        geometry: &WindowGeometry,
+        document: Document,
+        url: impl Into<String>,
+        title: impl Into<String>,
+        html: &str,
+    ) -> io::Result<Handle> {
+        self.create(
+            self.html_params(
+                document,
+                url,
+                title,
+                html,
+                geometry.root.overlay(),
+                geometry.display.screen,
+                geometry.overlay_insets(),
+            ),
+            geometry.root.overlay_origin(),
+        )
+    }
+
+    pub fn create(&self, params: Params, origin: Offset) -> io::Result<Handle> {
+        let _trace = browser_tracing::span("browser", "Host.CreatePage");
         let window = self.window.clone();
         let page_services = window.services.page_services()?;
         let document = params.document;
-        let controls = params.controls;
-        let (doc_queue, impl_queue) = self.renderer.queues(document.0, controls)?;
+        let (doc_queue, impl_queue) = self.renderer.queues(document.0)?;
         let doc_sender = doc_queue.runner();
         let impl_sender = impl_queue.runner();
         let visual_properties = Arc::new(Mutex::new(VisualPropertiesThrottle::new(
@@ -636,16 +651,17 @@ impl Host {
         let doc_reporter = reporter.clone();
         let finished = reporter.clone();
         doc_queue
-            .register(
+            .register_document(
                 target_id,
+                page_allocator.child("EventLoop"),
                 panic_error,
-                move |doc_receiver, wake| {
+                move |sequence, wake| {
                     document::run(
                         page_allocator,
                         window,
                         page_services,
                         params,
-                        doc_receiver,
+                        sequence,
                         wake,
                         doc_source,
                         doc_reporter,
@@ -668,7 +684,7 @@ impl Host {
                 error
             })?;
         source.request_begin_frame();
-        Ok(Handle {
+        let page = Handle {
             terminate_script,
             selection: Default::default(),
             subscription,
@@ -678,12 +694,13 @@ impl Host {
             visible,
             routes: self.routes.clone(),
             source,
-            controls,
             failure,
             surface_evicted: std::cell::Cell::new(false),
             next_patch_revision: AtomicU64::new(0),
             visual_properties,
-        })
+        };
+        self.send_widget_geometry(&page, origin);
+        Ok(page)
     }
 }
 

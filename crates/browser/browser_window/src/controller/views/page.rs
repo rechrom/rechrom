@@ -6,16 +6,14 @@ use super::{
     BrowserView,
 };
 use crate::layout::{AddressLayout, NavigationButton, TabStripLayout};
-use crate::controller::chrome::escape;
-use crate::controller::{page::Patch, tabs::Tab};
+use crate::controller::browser_ui::{escape, omnibox};
+use crate::controller::{page::Patch, tab::Tab};
 use std::fmt::Write;
 
 impl BrowserView {
     pub fn address<P>(tab: &Tab<P>) -> Patch {
-        Patch::Omnibox(tab.omnibox.presentation(
-            (tab.id, tab.contents.document_generation()),
-            &tab.contents.status.location,
-        ))
+        let state = tab.omnibox.presentation(tab.document(), &tab.status().location);
+        Patch::Omnibox(omnibox::Update::Show(state))
     }
 
     pub fn address_focus<P>(&self, tab: &Tab<P>) -> Patch {
@@ -94,9 +92,6 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
             ".embedded-view{{display:block;position:absolute;left:0;right:0;top:{}px;bottom:0;overflow:hidden;pointer-events:none}}.embedded-view[native-input]{{pointer-events:auto}}",
             self.layout.top_height(),
         ).unwrap();
-        // The parent layout owns the child widgets' geometry. The main
-        // content fills all remaining space when no page is displayed.
-        html.push_str("#workspace{display:flex}#workspace>.embedded-view{position:relative;top:auto;bottom:auto;left:auto;right:auto;min-width:0}#content{flex:1 1 0}#sidebar{display:none}#sidebar[page]{display:block;flex:0 0 50%;max-width:50%;pointer-events:auto}@media(min-width:800px){#sidebar[page]{max-width:66.6667%}}");
         if nav.at_bottom {
             html.push_str(include_str!("bottom.css"));
             write!(
@@ -106,7 +101,8 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
                 usize::from(size) * self.navigation.after.len(),
             ).unwrap();
         }
-        html.push_str(r#"</style></head><body id="chrome">"#);
+        self.menu_style(&mut html);
+        html.push_str(r#"</style></head><body id="browser_ui">"#);
         if let Some(strip) = &self.tab_strip {
             write!(html, r#"<div id="dragstrip" data-window-drag></div><div id="tabrow"><div id="tabs">{tabs}</div><button id="newtab" aria-label="New tab" title="New tab (⌘T)">{add}</button><div id="dragspace" data-window-drag></div></div>"#,
                 tabs = strip.html(), add = include_str!("icons/add.svg")
@@ -188,9 +184,7 @@ input{{flex:1;min-width:8px;width:100%;height:{input}px;padding:0 10px 0 {left}p
         for id in &super::EMBEDDED_VIEWS[1..] {
             write!(html, r#"<web-contents id="{id}" class="embedded-view"></web-contents>"#).unwrap();
         }
-        if nav.at_bottom {
-            html.push_str(r#"<div id="panel"></div>"#);
-        }
+        html.push_str(r#"<div id="panel"></div>"#);
         html.push_str(r#"<script type="application/x-rechrom-rust" id="controls"></script>"#);
         html.push_str("</body></html>");
         html

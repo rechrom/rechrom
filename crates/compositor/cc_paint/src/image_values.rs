@@ -233,7 +233,7 @@ impl PaintImageLease {
     ) -> Option<std::sync::Weak<dyn Send + Sync>> {
         let input = self.image();
         let identity: std::sync::Weak<dyn Send + Sync> = match &input.content {
-            image_resource::PaintImageContent::Generated(generator) if frame_index == 0 => {
+            image_resource::PaintImageContent::Generated(generator) if frame_index < generator.FrameCount() => {
                 let weak = Arc::downgrade(generator);
                 weak
             }
@@ -286,7 +286,7 @@ impl PaintImageLease {
     pub fn PixelAllocator(&self, frame: usize) -> std::io::Result<&memory_allocator::MemoryAllocator> {
         let input = self.image();
         match &input.content {
-            image_resource::PaintImageContent::Generated(generator) if frame == 0 => {
+            image_resource::PaintImageContent::Generated(generator) if frame < generator.FrameCount() => {
                 Ok(generator.allocator())
             }
             _ => input.BitmapFramePixels(frame)
@@ -310,8 +310,8 @@ impl PaintImageLease {
         let width = size.width() as u32;
         let height = size.height() as u32;
         match &input.content {
-            image_resource::PaintImageContent::Generated(generator) if frame_index == 0 => {
-                generator.GetPixelsInto(image_resource::IntrinsicSize { width, height }, target)?;
+            image_resource::PaintImageContent::Generated(generator) if frame_index < generator.FrameCount() => {
+                generator.GetPixelsInto(image_resource::IntrinsicSize { width, height }, frame_index, target)?;
             }
             _ => {
                 let pixels = input.BitmapFramePixels(frame_index)
@@ -349,7 +349,7 @@ impl PaintImageLease {
         let height = size.height() as u32;
         let pixels = match &input.content {
             image_resource::PaintImageContent::Generated(generator) => {
-                generator.GetPixelsForSize(image_resource::IntrinsicSize { width, height })?
+                generator.GetPixelsForSize(image_resource::IntrinsicSize { width, height }, frame_index)?
             }
             _ => input
                 .BitmapFramePixels(frame_index)

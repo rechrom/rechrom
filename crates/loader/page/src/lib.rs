@@ -2,7 +2,7 @@
 mod browser;
 
 pub use browser::BrowserLoader;
-use decode_jobs::{DecodeServices, IDecodeEngine};
+use decode_contracts::{DecodeServices, IDecodeEngine};
 use decoder::DecodeEngine;
 use fetcher::ResourceFetcher;
 pub use page_contracts::{IPageLoaderEngine, PageLoadServices, PageLoading};

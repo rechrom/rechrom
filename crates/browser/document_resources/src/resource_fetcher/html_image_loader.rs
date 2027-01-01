@@ -39,7 +39,6 @@ impl ImageRequestKey {
 pub(super) struct HTMLImageFetchContext {
     contents: RefCell<HashMap<ImageRequestKey, (String, Rc<DOMImageResourceContent>)>>,
     pub(super) tasks: RefCell<Vec<HTMLImageLoaderTask>>,
-    visible_contents: RefCell<Vec<Rc<DOMImageResourceContent>>>,
     pub(super) ready_events: RefCell<Vec<dom::persistent_document::HTMLImageLoaderEventTicket>>,
     pub(super) security:
         RefCell<Option<Rc<dyn Fn() -> Arc<loader::network::fetch_policy::RawFetchSecurityContext>>>>,
@@ -562,6 +561,7 @@ impl DocumentResourceFetcher {
         force_blocking: bool,
         from_microtask: bool,
     ) -> io::Result<()> {
+        self.SetHTMLImageLazyMonitored(node_id, false);
         let (loader, active) = {
             let owner = self.document.borrow();
             let d = owner.GetDocument();
@@ -577,7 +577,6 @@ impl DocumentResourceFetcher {
         let Some(task) = loader.ResumeDeferredImage(active, force_blocking, from_microtask) else {
             return Ok(());
         };
-        self.SetHTMLImageLazyMonitored(node_id, false);
         if task.synchronous {
             return self.RunHTMLImageLoaderTask(task);
         }
@@ -660,47 +659,6 @@ impl DocumentResourceFetcher {
             self.DeliverHTMLImageLoaderCompletion(loader, false, completion.as_ref());
         }
         (started, 0)
-    }
-    pub fn StartVisibleHTMLImages(&self, nodes: &[u64]) -> (usize, usize) {
-        let visible = {
-            let owner = self.document.borrow();
-            let d = owner.GetDocument();
-            nodes
-                .iter()
-                .filter_map(|node| {
-                    d.FindNodeById(*node)
-                        .and_then(|node| d.ExistingHTMLImageLoader(node))
-                        .and_then(|loader| loader.GetContent())
-                })
-                .collect::<Vec<_>>()
-        };
-        let next = visible.iter().map(Rc::as_ptr).collect::<HashSet<_>>();
-        let previous = self
-            .html_images
-            .visible_contents
-            .replace(visible)
-            .iter()
-            .map(Rc::as_ptr)
-            .collect::<HashSet<_>>();
-        let started = nodes
-            .iter()
-            .map(|node| self.LoadDeferredHTMLImage(*node).0)
-            .sum();
-        let mut prioritized = 0;
-        for image in self.pending_images.borrow_mut().iter_mut() {
-            let identity = Rc::as_ptr(&image.content);
-            if next.contains(&identity) {
-                image
-                    .resource
-                    .SetPriority(loader::network::ResourceLoadPriority::High);
-                prioritized += 1;
-            } else if previous.contains(&identity) {
-                image
-                    .resource
-                    .SetPriority(loader::network::ResourceLoadPriority::Normal);
-            }
-        }
-        (started, prioritized)
     }
 }
 

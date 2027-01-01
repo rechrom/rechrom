@@ -32,7 +32,7 @@ impl CursorUpdateRequest<'_> {
     pub fn Refresh(self) -> CursorUpdate {
         self.controllers.UpdateCursor(
             self.root,
-            crate::event_handling_unit::CursorRefresh::Lifecycle { force: self.force },
+            CursorRefresh::Lifecycle { force: self.force },
             self.failures,
         )
     }
@@ -61,10 +61,7 @@ impl AutoscrollBinding<'_> {
             self.controllers,
             Some(self.output.Emitter()),
         );
-        // Root lookup may have reentered and installed the shared owner.
-        self.controllers.autoscroll_services.borrow_mut().get_or_insert_with(|| {
-            crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll::new(engine, stop)
-        });
+        self.controllers.InstallAutoscroll(engine, stop);
     }
 }
 
@@ -74,6 +71,9 @@ pub trait IEventHandlingEngine: 'static {
     fn DragSourceEngine(&self) -> Option<&dyn interaction_event_handling::IDragSourceEngine> {
         None
     }
+    fn ListensForCursorRefresh(&self, _refresh: CursorRefresh) -> bool {
+        true
+    }
     fn SelectCursor(&self, _input: CursorInput<'_>) -> CursorSelection {
         Ok(None)
     }
@@ -81,6 +81,10 @@ pub trait IEventHandlingEngine: 'static {
         false
     }
     fn NodeWillBeRemoved(&self, _ctx: &ObservedDocument<'_>, _node: usize) {}
+    // Existing custom handlers receive post-layout updates unless they opt out.
+    fn ListensForPostLayoutHover(&self) -> bool {
+        true
+    }
     fn HoveredElementDetached(&self, _ctx: &ObservedDocument<'_>) {}
     fn ElementRemoved(&self, _ctx: &ObservedDocument<'_>, _node: usize) {}
     fn ValidateInput(
@@ -158,26 +162,36 @@ fn AttachWidget(
 /// Other device classes stay unhandled.
 pub struct WheelEventHandlingEngine {
     wheel: Box<dyn IWheelInputEngine>,
+    scroll_controls: Box<dyn IScrollControlsEngine<dyn IFrameScrollbars>>,
 }
 
 impl WheelEventHandlingEngine {
-    pub fn new(wheel: Box<dyn IWheelInputEngine>) -> Self {
-        Self { wheel }
+    pub fn new(
+        wheel: Box<dyn IWheelInputEngine>,
+        scroll_controls: Box<dyn IScrollControlsEngine<dyn IFrameScrollbars>>,
+    ) -> Self {
+        Self { wheel, scroll_controls }
     }
 }
 
 impl Default for WheelEventHandlingEngine {
     fn default() -> Self {
-        Self::new(Box::new(WheelInputEngine))
+        Self::new(Box::new(WheelInputEngine), Box::new(ScrollControlsEngine))
     }
 }
 
 impl IEventHandlingEngine for WheelEventHandlingEngine {
+    fn ListensForCursorRefresh(&self, _refresh: CursorRefresh) -> bool {
+        false
+    }
+    fn ListensForPostLayoutHover(&self) -> bool {
+        false
+    }
     fn Attach(&self, ctx: AttachedFrame<'_>) -> Option<HandlerRegistration> {
         ctx.frame
             .units
             .scrolling
-            .BindScrollbars(Rc::downgrade(&ctx.frame.units));
+            .BindScrollbars(&ctx.frame.units, self.scroll_controls.as_ref());
         AttachWidget(ctx, None)
     }
     fn Input(
@@ -204,6 +218,9 @@ impl IEventHandlingEngine for EventHandlingEngine {
     fn DragSourceEngine(&self) -> Option<&dyn interaction_event_handling::IDragSourceEngine> {
         Some(EventHandlingEngine::DragSourceEngine(self))
     }
+    fn ListensForCursorRefresh(&self, refresh: CursorRefresh) -> bool {
+        EventHandlingEngine::ListensForCursorRefresh(self, refresh)
+    }
     fn SelectCursor(&self, input: CursorInput<'_>) -> CursorSelection {
         EventHandlingEngine::SelectCursor(self, input)
     }
@@ -214,23 +231,24 @@ impl IEventHandlingEngine for EventHandlingEngine {
     }
     fn NodeWillBeRemoved(&self, ctx: &ObservedDocument<'_>, node: usize) {
         let Some(frame) = ctx.units.Input() else { return };
-        let input = &frame.source_input;
         let target = ctx.targets.Target(ctx.document.NodeHandle(node));
         let relations = crate::event_dispatcher::MouseRemovalRelations {
             document: ctx.document,
             targets: ctx.targets,
         };
-        let track =
-            foundation::RuntimeEnabledFeatures::BoundaryEventDispatchTracksNodeRemovalEnabled();
-        crate::core::input::mouse_event_manager::MouseEventManager::WithState(input.mouse.clone())
-            .NodeWillBeRemovedWithRelations(&relations, track, &target);
-        if let Some(pointer) = frame.PointerState() {
-            pointer.NodeWillBeRemovedWithRelations(&relations, track, &target);
-        }
+        self.NotifyNodeWillBeRemoved(&NodeRemoval::new(
+            &target,
+            &relations,
+            &frame.source_input.mouse,
+            frame.PointerState(),
+        ));
+    }
+    fn ListensForPostLayoutHover(&self) -> bool {
+        EventHandlingEngine::ListensForPostLayoutHover(self)
     }
     fn HoveredElementDetached(&self, ctx: &ObservedDocument<'_>) {
         let Some(frame) = ctx.units.Input() else { return };
-        if frame.Page().IsCursorVisible() {
+        if self.ShouldScheduleHoverUpdate(frame.Page().IsCursorVisible()) {
             if let Some(handler) = frame.Handler() {
                 handler.ScheduleHoverStateUpdate();
             }
@@ -239,7 +257,7 @@ impl IEventHandlingEngine for EventHandlingEngine {
     fn ElementRemoved(&self, ctx: &ObservedDocument<'_>, node: usize) {
         if let Some(pointer) = ctx.units.Input().and_then(|input| input.PointerState()) {
             let target = ctx.targets.Target(ctx.document.NodeHandle(node));
-            pointer.ElementRemoved(&target);
+            self.NotifyElementRemoved(&ElementRemoval::new(&target, pointer));
         }
     }
     fn ValidateInput(
@@ -262,7 +280,7 @@ impl IEventHandlingEngine for EventHandlingEngine {
         ctx.frame
             .units
             .scrolling
-            .BindPointerControls(&ctx.frame.units);
+            .BindPointerControls(&ctx.frame.units, self.ScrollControls());
         AttachWidget(ctx, Some(Box::new(FrameEventHandler::default())))
     }
     fn Input(
@@ -295,7 +313,7 @@ impl IEventHandlingEngine for EventHandlingEngine {
         event: &WebMouseEvent,
         operation: DragOperation,
     ) -> Result<(), InteractionError> {
-        frame.DragSourceEndedAt(document, event, operation)
+        frame.DragSourceEndedAt(document, event, operation, EventHandlingEngine::DragSourceEngine(self))
     }
     fn CaptureMouse(&self, frame: &Interaction<'_>, capture: bool) {
         frame.CaptureMouseEventsToWidget(capture)
@@ -305,14 +323,14 @@ impl IEventHandlingEngine for EventHandlingEngine {
         frame: &Interaction<'_>,
         document: &InteractionDocument,
     ) -> Result<(), InteractionError> {
-        frame.RecomputeMouseHoverState(document, self.HoverEngine())
+        frame.RecomputeMouseHoverState(document, self)
     }
     fn Timer(
         &self,
         frame: &Interaction<'_>,
         task: &EventHandlerTimerTask,
     ) -> Result<(), InteractionError> {
-        frame.RunEventHandlerTimer(task, self.HoverEngine())
+        frame.RunEventHandlerTimer(task, self)
     }
     fn UpdateCursor(&self, request: CursorUpdateRequest<'_>) -> CursorUpdate {
         request.Refresh()

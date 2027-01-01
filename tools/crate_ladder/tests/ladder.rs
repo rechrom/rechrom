@@ -345,7 +345,7 @@ const ENGINES: &[Engine] = &[
         name: "event_loop",
         pipeline: false,
         facades: &["event_loop"],
-        internals: &[],
+        internals: &["task_queue"],
         uses: &[],
     },
     Engine {
@@ -362,7 +362,7 @@ const ENGINES: &[Engine] = &[
             "resources", "resource_load", "document_fetch", "fetcher", "url_loader",
             "data_url", "file_url", "cors", "http_client", "http_exchange",
             "xhr_contracts", "xhr", "transport", "websocket",
-            "native_websocket", "decode_jobs", "decoder",
+            "native_websocket", "decode_contracts", "decoder", "bitmap", "document_images",
         ],
         uses: &["dom"],
     },
@@ -451,6 +451,8 @@ const ENGINES: &[Engine] = &[
             "picker",
             "file_picker",
             "color_picker",
+            "range_input",
+            "keyboard_default",
             "spin_button",
             "temporal_input",
             "form_reset",
@@ -491,6 +493,8 @@ const ENGINES: &[Engine] = &[
             "interaction_mouse_input",
             "interaction_pointer_input",
             "interaction_wheel_input",
+            "interaction_input_frame",
+            "interaction_scroll_controls",
             "interaction_event_handling",
         ],
         // Hit testing walks the live fragments and PaintLayers (Layout), and
@@ -983,7 +987,8 @@ fn window_page_paths_do_not_reselect_engines() {
 #[test]
 fn window_controls_use_page_input_and_queries() {
     let dir = root().join("crates/browser/browser_window/src/controller");
-    for name in ["document.rs", "page_dom.rs", "chrome/controls.rs", "chrome/omnibox.rs", "chrome/web_contents.rs",
+    for name in ["document.rs", "page_dom.rs", "browser_ui/controls.rs", "browser_ui/omnibox.rs",
+        "browser_ui/script.rs", "browser_ui/web_contents.rs",
         "devtools_host.rs", "devtools_host/document.rs", "devtools_host/web/document.rs"] {
         let source = std::fs::read_to_string(dir.join(name)).unwrap();
         let code: String = source.lines()
@@ -3120,21 +3125,25 @@ const INTERACTION_LAYERS: &[&[&str]] = &[
     &["popup_context", "radio_navigation"],
     &["keyboard_activation", "checkable_activation", "label_activation", "summary_activation", "select_popup", "menu_list_selection", "list_box_selection", "option_selection", "color_picker", "file_picker", "details_toggle", "dialog", "interest", "menu_triangle", "popover", "popover_invoker"],
     &[
-        "anchor", "picker", "form_data", "form_history", "form_reset", "spin_button", "temporal_input", "activation", "interaction_form_submission", "interaction_form_validation",
+        "anchor", "picker", "form_data", "form_history", "form_reset", "range_input", "keyboard_default", "spin_button", "temporal_input", "activation", "interaction_form_submission", "interaction_form_validation",
         "popup", "select_control", "interaction_validation_message",
     ],
     &["interaction_default"],
     &[
         "interaction_autoscroll",
         "interaction_cursor",
+        "interaction_hover",
+    ],
+    &["interaction_input_frame"],
+    &[
         "interaction_drag",
         "interaction_drag_source",
         "interaction_gesture_input",
-        "interaction_hover",
         "interaction_keyboard_input",
         "interaction_mouse_input",
         "interaction_pointer_input",
         "interaction_wheel_input",
+        "interaction_scroll_controls",
     ],
     &["interaction_event_handling"],
     &["interaction"],
@@ -3243,18 +3252,24 @@ fn interaction_three_doors() {
                 "interaction_hit_testing_core" if INTERACTION_HIT_TEST_ALGORITHMS.contains(&name.as_str()) => None,
                 "interaction_hit_testing_core" => Some("interaction_hit_testing"),
                 leaf if INTERACTION_HIT_TEST_ALGORITHMS.contains(&leaf) => Some("interaction_hit_testing"),
-                "interaction_autoscroll" | "interaction_cursor" | "interaction_drag" | "interaction_drag_source"
+                "interaction_autoscroll" | "interaction_cursor" | "interaction_hover"
+                    if name == "interaction_input_frame" => None,
+                "interaction_input_frame" if matches!(name.as_str(),
+                    "interaction_gesture_input" | "interaction_keyboard_input" |
+                    "interaction_mouse_input" | "interaction_pointer_input" |
+                    "interaction_drag" | "interaction_drag_source" | "interaction_scroll_controls") => None,
+                "interaction_input_frame" | "interaction_autoscroll" | "interaction_cursor" | "interaction_drag" | "interaction_drag_source"
                 | "interaction_gesture_input" | "interaction_hover"
                 | "interaction_keyboard_input"
                 | "interaction_mouse_input" | "interaction_pointer_input"
-                | "interaction_wheel_input" => Some("interaction_event_handling"),
-                "input_values" if name == "temporal_input" => None,
+                | "interaction_wheel_input" | "interaction_scroll_controls" => Some("interaction_event_handling"),
+                "input_values" if matches!(name.as_str(), "temporal_input" | "interaction_form_validation" | "spin_button" | "range_input") => None,
                 "navigation_request" if name == "anchor" => None,
                 "select_popup" | "menu_list_selection" | "list_box_selection" | "option_selection" => Some("select_control"),
                 "radio_navigation" => Some("keyboard_activation"),
                 "keyboard_activation" | "checkable_activation" | "label_activation" | "summary_activation" => Some("activation"),
                 "color_picker" | "file_picker" => Some("picker"),
-                "picker" | "anchor" | "navigation_request" | "input_values" | "spin_button" | "temporal_input" | "form_data" | "form_history" | "form_reset" | "activation" | "interaction_form_submission" | "interaction_form_validation"
+                "picker" | "anchor" | "navigation_request" | "input_values" | "range_input" | "keyboard_default" | "spin_button" | "temporal_input" | "form_data" | "form_history" | "form_reset" | "activation" | "interaction_form_submission" | "interaction_form_validation"
                 | "popup" | "select_control" | "interaction_validation_message" => Some("interaction_default"),
                 "close_watcher" if matches!(name.as_str(), "popup_context" | "dialog" | "popover") => None,
                 "popup_context" if matches!(name.as_str(), "details_toggle" | "dialog" | "interest" | "menu_triangle" | "popover" | "popover_invoker") => None,
@@ -4039,7 +4054,7 @@ fn loader_three_doors() {
                 match from.as_str() {
                     "loader" => matches!(to.as_str(),
                         "page" | "frame" | "load_loop" | "loader_contracts" |
-                        "document_loader" | "document_state" | "decoder" | "decode_jobs" |
+                        "document_loader" | "document_state" | "decoder" | "decode_contracts" |
                         "fetcher" | "resources" | "document_fetch" | "transport" | "html_parser" | "image_codec"),
                     "html_parser" => matches!(to.as_str(),
                         "document_parser" | "dom_parser" | "parser_contracts" | "html"),
@@ -4052,12 +4067,12 @@ fn loader_three_doors() {
                     "xml_parser" => to == "parser_contracts",
                     "page" => matches!(to.as_str(),
                         "page_contracts" | "frame" | "fetcher" | "resources" |
-                        "decoder" | "decode_jobs" | "url_loader" | "xhr_contracts"),
+                        "decoder" | "decode_contracts" | "url_loader" | "xhr_contracts"),
                     "frame" => matches!(to.as_str(),
                         "frame_contracts" | "load_loop" | "loader_contracts" | "document_loader" |
                         "document_state" | "document_parser" | "resources" | "url_loader"),
                     "page_contracts" => matches!(to.as_str(),
-                        "frame_contracts" | "resources" | "decode_jobs" | "url_loader" | "xhr_contracts"),
+                        "frame_contracts" | "resources" | "decode_contracts" | "url_loader" | "xhr_contracts"),
                     "frame_contracts" => matches!(to.as_str(),
                         "loader_contracts" | "document_state" | "resources" | "url_loader"),
                     "load_loop" => matches!(to.as_str(),
@@ -4069,10 +4084,10 @@ fn loader_three_doors() {
                     "document_state" => matches!(to.as_str(),
                         "parser_contracts" | "resources" | "url_loader"),
                     "fetcher" => matches!(to.as_str(),
-                        "resources" | "decode_jobs" | "image_codec" | "url_loader"),
+                        "resources" | "decode_contracts" | "image_codec" | "url_loader"),
                     "resources" => matches!(to.as_str(),
-                        "resource_load" | "decode_jobs" | "image_codec" | "url_loader"),
-                    "document_fetch" => matches!(to.as_str(), "resources" | "decode_jobs" | "url_loader"),
+                        "resource_load" | "decode_contracts" | "image_codec" | "url_loader"),
+                    "document_fetch" => matches!(to.as_str(), "resources" | "decode_contracts" | "url_loader"),
                     "resource_load" | "file_url" => to == "url_loader",
                     "transport" => matches!(to.as_str(),
                         "url_loader" | "cookies" | "filename" | "file_url" | "data_url" | "http_client" | "xhr" | "cors"),
@@ -4086,9 +4101,12 @@ fn loader_three_doors() {
                     "cors" | "data_url" => to == "url_loader",
                     "websocket" => to == "url_loader",
                     "native_websocket" => matches!(to.as_str(), "websocket" | "cookies"),
-                    "decoder" => matches!(to.as_str(), "decode_jobs" | "image_codec"),
+                    "decoder" => matches!(to.as_str(),
+                        "decode_contracts" | "image_codec" | "bitmap" | "document_images"),
+                    "bitmap" => matches!(to.as_str(), "decode_contracts" | "image_codec"),
+                    "document_images" => to == "decode_contracts",
                     "image_decoders" => matches!(to.as_str(), "image_codec" | "avif_decoder"),
-                    "decode_jobs" | "avif_decoder" => to == "image_codec",
+                    "decode_contracts" | "avif_decoder" => to == "image_codec",
                     _ => false,
                 }
             } else {

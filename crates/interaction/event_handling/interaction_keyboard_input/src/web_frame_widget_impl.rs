@@ -64,7 +64,9 @@ impl IKeyboardInputEngine for KeyboardInputEngine {
                 WebInputEventResult::kHandledSystem
             };
         }
-        let Some(result) = client.WithFocusedFrame(&|frame| frame.KeyEvent(event)) else {
+        let Some(result) =
+            client.WithFocusedFrame(&|frame| frame.handler.KeyEvent(frame.turn, event))
+        else {
             return WebInputEventResult::kNotHandled;
         };
         if !client.HasLocalRoot() {
@@ -119,7 +121,7 @@ fn HandleCharEvent(
             if !event.IsCharacterKey() {
                 return WebInputEventResult::kHandledSuppressed;
             }
-            if frame.HandleAccessKey(event) {
+            if frame.handler.HandleAccessKey(frame.turn, event) {
                 return WebInputEventResult::kHandledSystem;
             }
             if event.is_system_key {
@@ -128,7 +130,7 @@ fn HandleCharEvent(
             if suppress {
                 return WebInputEventResult::kHandledSuppressed;
             }
-            frame.KeyEvent(event)
+            frame.handler.KeyEvent(frame.turn, event)
         })
         .unwrap_or(if suppress {
             WebInputEventResult::kHandledSuppressed

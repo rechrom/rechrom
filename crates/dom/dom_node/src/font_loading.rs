@@ -651,12 +651,7 @@ impl LoadFontCallback for FontFaceSetCallback {
 
 impl crate::persistent_document::PersistentDocument {
     pub fn FontLoading(&self) -> Rc<FontLoadingDocument> {
-        let owner = self
-            .document_metadata
-            .get(&self.Node(self.Root()).Id())
-            .expect("Document font loading supplement")
-            .supplements
-            .Ensure::<FontLoadingDocument>();
+        let owner = self.RootDocumentSupplements().Ensure::<FontLoadingDocument>();
         owner.BindDocument(
             self.NativeExecutionContextLifetime(),
             self.GetRenderBlockingResourceManager(),

@@ -159,12 +159,9 @@ impl DOMNodeClass {
             _ => None,
         }
     }
-    pub(super) fn Allocate(kind: DOMNodeType, namespace: DOMNamespace, name: &str) -> Self {
-        match kind {
-            DOMNodeType::kDocument => Self::Document,
-            DOMNodeType::kDocumentFragment => Self::DocumentFragment,
-            DOMNodeType::kText => Self::Text,
-            DOMNodeType::kElement if namespace == DOMNamespace::kHTML => match name {
+    pub(super) fn ForElement(namespace: DOMNamespace, name: &str) -> Self {
+        match namespace {
+            DOMNamespace::kHTML => match name {
                 "script" => Self::ScriptElement,
                 "style" => Self::StyleElement,
                 "a" => Self::HTMLAnchorElement { link_relations: 0 },
@@ -223,26 +220,16 @@ impl DOMNodeClass {
                 "object" => Self::HTMLObjectElement(HTMLObjectElement::default()),
                 _ => Self::Element,
             },
-            DOMNodeType::kElement if namespace == DOMNamespace::kSVG && name == "style" => {
-                Self::StyleElement
-            }
-            DOMNodeType::kElement if namespace == DOMNamespace::kSVG && name == "script" => {
-                Self::ScriptElement
-            }
-            DOMNodeType::kElement if namespace == DOMNamespace::kSVG && name == "text" => {
-                Self::SVGTextElement
-            }
-            DOMNodeType::kElement if namespace == DOMNamespace::kSVG && name == "foreignObject" => {
-                Self::SVGForeignObjectElement
-            }
-            DOMNodeType::kElement if namespace == DOMNamespace::kSVG && name == "a" => {
-                Self::SVGAElement { link_relations: 0 }
-            }
-            DOMNodeType::kElement if namespace == DOMNamespace::kMathML && name == "a" => {
-                Self::MathMLAnchorElement { link_relations: 0 }
-            }
-            DOMNodeType::kElement => Self::Element,
-            _ => Self::Node,
+            DOMNamespace::kSVG => match name {
+                "style" => Self::StyleElement,
+                "script" => Self::ScriptElement,
+                "text" => Self::SVGTextElement,
+                "foreignObject" => Self::SVGForeignObjectElement,
+                "a" => Self::SVGAElement { link_relations: 0 },
+                _ => Self::Element,
+            },
+            DOMNamespace::kMathML if name == "a" => Self::MathMLAnchorElement { link_relations: 0 },
+            _ => Self::Element,
         }
     }
 

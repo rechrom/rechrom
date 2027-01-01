@@ -1,7 +1,8 @@
 //! Shared menu models. Menu actions are executed by the browser host.
 use super::BrowserView;
 use crate::layout::NavigationButton;
-use crate::controller::tabs::Tabs;
+use crate::controller::{browser_ui::escape, tabs::Tabs};
+use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MenuKind {
@@ -10,15 +11,83 @@ pub(crate) enum MenuKind {
     Site,
 }
 
+#[derive(PartialEq)]
 pub(crate) struct Menu {
-    pub x: f64,
-    pub width: f64,
-    pub row_height: u16,
-    pub rows: Vec<(String, String, String)>,
+    kind: MenuKind,
+    bottom: bool,
+    pub(super) rows: Vec<(String, String, String)>,
+}
+
+impl Menu {
+    pub fn html(&self) -> String {
+        let title = match self.kind {
+            MenuKind::Browser => "Browser menu",
+            MenuKind::Tabs => "Tabs",
+            MenuKind::Site => "Site information",
+        };
+        let (shade, frame) = if self.bottom {
+            (super::panel::SHADE, "bubble")
+        } else {
+            ("", "menu")
+        };
+        let site = if self.kind == MenuKind::Site { " site-info" } else { "" };
+        let mut html = format!(
+            r#"{shade}<div id="actions" class="{frame}{site}" role="group" aria-label="{title}" data-input-overlay><div class="items">"#
+        );
+        if self.kind == MenuKind::Site {
+            write!(html, "<strong>{title}</strong>").unwrap();
+        }
+        for (action, label, shortcut) in &self.rows {
+            write!(html, r#"<button class="action" id="panel-{}">"#, escape(action)).unwrap();
+            if self.bottom {
+                html.push_str(match action.as_str() {
+                    "newtab" => include_str!("icons/add.svg"),
+                    "close" => include_str!("icons/close.svg"),
+                    "reload" => include_str!("icons/reload.svg"),
+                    "forward" => include_str!("icons/forward.svg"),
+                    "home" => include_str!("icons/home.svg"),
+                    _ => "",
+                });
+            }
+            write!(html, r#"<span class="label">{}</span>"#, escape(label)).unwrap();
+            if !self.bottom && !shortcut.is_empty() {
+                write!(html, r#"<span class="shortcut">{}</span>"#, escape(shortcut)).unwrap();
+            }
+            html.push_str("</button>");
+        }
+        html.push_str("</div></div>");
+        html
+    }
+
+    // HTML buttons handle activation and ordinary Tab traversal. Only the
+    // arrow keys and crossing the menu boundary need a focus destination.
+    pub fn focus_target(&self, focused: Option<&str>, key: &str, shift: bool) -> Option<String> {
+        let reverse = match key {
+            "ArrowUp" => true,
+            "ArrowDown" => false,
+            "Tab" => shift,
+            _ => return None,
+        };
+        let current = focused
+            .and_then(|id| id.strip_prefix("panel-"))
+            .and_then(|id| self.rows.iter().position(|row| row.0 == id));
+        let next = if reverse {
+            current.and_then(|i| i.checked_sub(1))
+        } else {
+            current.map(|i| i + 1).filter(|&i| i < self.rows.len())
+        };
+        let row = match next {
+            Some(_) if key == "Tab" => return None,
+            Some(i) => &self.rows[i],
+            None if reverse => self.rows.last()?,
+            None => self.rows.first()?,
+        };
+        Some(format!("panel-{}", row.0))
+    }
 }
 
 impl BrowserView {
-    pub fn menu<P>(&self, kind: MenuKind, tabs: &Tabs<P>, window_width: f64) -> Menu {
+    pub(super) fn menu<P>(&self, kind: MenuKind, tabs: &Tabs<P>) -> Menu {
         let nav = self.layout.navigation;
         let active = &tabs.active;
         let action =
@@ -35,17 +104,13 @@ impl BrowserView {
                     if !nav
                         .buttons()
                         .any(|button| button == NavigationButton::Forward)
-                        && active
-                            .contents
-                            .controller
-                            .history_index_for_offset(1)
-                            .is_some()
+                        && active.can_go_forward()
                     {
                         rows.push(action("forward", "Forward", ""));
                     }
                 }
                 for tab in tabs.ordered() {
-                    let status = &tab.contents.status;
+                    let status = tab.status();
                     let label = if status.title.is_empty() {
                         &status.location
                     } else {
@@ -60,20 +125,15 @@ impl BrowserView {
                 }
                 rows
             }
-            MenuKind::Site => vec![action("info", &active.contents.status.location, "")],
+            MenuKind::Site => vec![action("info", &active.status().location, "")],
             MenuKind::Browser if nav.expandable() => {
                 let mut rows = vec![action("newtab", "New tab", "+")];
-                if active
-                    .contents
-                    .controller
-                    .history_index_for_offset(1)
-                    .is_some()
-                {
+                if active.can_go_forward() {
                     rows.push(action("forward", "Forward", ""));
                 }
                 rows.push(action(
                     "reload",
-                    if active.contents.status.loading {
+                    if active.status().loading {
                         "Stop"
                     } else {
                         "Reload"
@@ -95,29 +155,33 @@ impl BrowserView {
                 action("close", "Close tab", "⌘W"),
             ],
         };
-        let (x, width) = self.menu_bounds(kind, window_width);
-        let row_height = if nav.expandable() { nav.button_size } else { 32 };
-        Menu { x, width, rows, row_height }
+        Menu { kind, bottom: nav.at_bottom, rows }
     }
 
-    pub fn menu_bounds(&self, kind: MenuKind, window_width: f64) -> (f64, f64) {
+    // CSS constrains the menu to the viewport and tracks resizes. Only
+    // layout preset metrics belong here, never a second hit-test rectangle.
+    pub(super) fn menu_style(&self, html: &mut String) {
         let nav = self.layout.navigation;
-        let width = f64::from(self.layout.menu_width).min((window_width - 16.0).max(1.0));
-        let right = (window_width - width - 8.0).max(0.0);
-        let x = match kind {
-            MenuKind::Site => {
-                let n = nav.before_address.len() as f64;
-                let buttons =
-                    n * f64::from(nav.button_size) + (n - 1.0).max(0.0) * f64::from(nav.button_gap);
-                let gap = if n > 0.0 {
-                    f64::from(nav.address_gap)
-                } else {
-                    0.0
-                };
-                (f64::from(nav.padding) + buttons + gap).min(right)
-            }
-            MenuKind::Browser | MenuKind::Tabs => right,
-        };
-        (x, width)
+        // Allow for the frame's padding, borders and viewport insets.
+        let inset = if nav.at_bottom { 34 } else { 26 };
+        write!(html, "#panel .items{{max-height:calc(100vh - {}px)}}",
+            self.layout.controls_height() + inset).unwrap();
+        if nav.at_bottom {
+            return;
+        }
+        let n = nav.before_address.len();
+        let site = usize::from(nav.padding)
+            + n * usize::from(nav.button_size)
+            + n.saturating_sub(1) * usize::from(nav.button_gap)
+            + if n > 0 { usize::from(nav.address_gap) } else { 0 };
+        let row = if nav.expandable() { nav.button_size } else { 34 };
+        let font = if row >= 44 { "15px system-ui,sans-serif" } else { "13px sans-serif" };
+        let width = self.layout.menu_width;
+        write!(html, r#"
+#panel{{top:{}px;bottom:0;overflow:hidden}}
+#panel .menu{{width:{width}px}}
+#panel .site-info{{left:clamp(8px,100% - {width}px - 8px,{site}px);right:auto}}
+#panel .menu button{{min-height:{row}px;font:{font}}}
+"#, self.layout.top_height()).unwrap();
     }
 }

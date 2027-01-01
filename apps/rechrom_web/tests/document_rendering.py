@@ -1,5 +1,6 @@
 """Compare HTML presentation and image loading in Chromium and the local Web build."""
 import base64
+from contextlib import ExitStack
 import json
 import os
 import sys
@@ -14,6 +15,8 @@ PAGE = """<!doctype html><meta charset=utf-8>
 body { margin:0 }
 #tile { background:url(http://render.test//icons/tile.png); height:40px }
 #menu { display:none }
+#clip { position:absolute; top:80px; left:660px; width:60px; height:40px; overflow:clip }
+#clip img { position:absolute; top:40px }
 #sample { font:20px ui-sans-serif, system-ui, sans-serif }
 #lines { font:16px Helvetica, sans-serif }
 #poster { position:absolute; left:500px; top:100px }
@@ -27,6 +30,7 @@ body { margin:0 }
   height:var(--size, 3px) }
 </style>
 <div id=tile></div>
+<div id=clip><img loading=lazy width=32 height=32 src="/edge.png"></div>
 <div id=menu><img loading=lazy width=32 height=32 src="/badge.png"></div>
 <img loading=lazy width=32 height=32 src="/visible.png">
 <p><center>Release<p><font size="+2" id=large>Version</font>
@@ -163,6 +167,18 @@ function report(event) {
     return punctuation.getBoundingClientRect().width;
   });
   lines.remove();
+  // SVGPathElement normalizes arcs and quadratics for length queries. A
+  // detached path also clamps distances and reflects mutations of d.
+  const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  const pathMetrics = ['M10 0A10 10 0 0 1 0 10', 'M0 0Q20 40 24 2T62 8'].map(d => {
+    path.setAttribute('d', d);
+    const length = path.getTotalLength();
+    const round = v => Math.round(v * 100);
+    return [round(length), ...[-1, length / 2, length + 1].map(distance => {
+      const point = path.getPointAtLength(distance);
+      return [round(point.x), round(point.y)];
+    })];
+  });
   const result = [
     byId('large').parentElement.parentElement.tagName,
     getComputedStyle(byId('large')).fontSize,
@@ -177,11 +193,14 @@ function report(event) {
     Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag,
     accessors, document.URL, parsed.documentURI, created.URL, domainError,
     event.type, event.target.isConnected, event.target.naturalWidth, fontIteration, firstLetter,
-    canvasSizes, backgrounds, lineHeights, punctuationWidths
+    canvasSizes, backgrounds, lineHeights, punctuationWidths, pathMetrics
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }
-document.addEventListener('click', () => document.getElementById('menu').style.display = 'block');
+document.addEventListener('click', () => {
+  document.getElementById('menu').style.display = 'block';
+  document.getElementById('clip').style.overflow = 'visible';
+});
 window.addEventListener('load', () => {
   // The loader keeps a detached image with a pending event alive even
   // after the last script reference disappears.
@@ -190,14 +209,48 @@ window.addEventListener('load', () => {
   image.src = '/preload.png';
 });
 </script>"""
+# Two frames have identical content, but only one may see the root bounds.
+FRAMES = """<!doctype html>
+<style>
+#clip { display:flex; height:24px; overflow:clip; margin-top:80px }
+iframe { width:120px; height:100px; border:4px solid }
+</style>
+<div id=clip><iframe src="/child"></iframe><iframe src="https://other.test/child"></iframe></div>
+<script>
+document.addEventListener('click', () => document.getElementById('clip').style.height = '120px');
+</script>"""
+CHILD = """<!doctype html>
+<body style="margin:0">
+<div id=target style="height:40px"></div>
+<img loading=lazy width=32 height=32 src="/child.png">
+<script>
+new IntersectionObserver(([entry]) => {
+  const root = entry.rootBounds;
+  fetch('/intersection/' + [entry.intersectionRect.height, entry.intersectionRatio,
+                            root && root.width].join('/'));
+}, {threshold:[0, 1]}).observe(document.getElementById('target'));
+</script>"""
 # Border and mask images must use the current style even when the same
-# physical fragments survive every frame. Keep unrelated layout changes out.
+# physical fragments survive every frame. A color-only final background
+# layer keeps the preceding tiles. Exercise both sides of the sweep seam
+# while shifting the mask independently of its clip. The last tile is
+# wider than its box, so min(25%, 75%) must resolve against -40px.
 REPAINT = """<!doctype html>
 <style>
 body { margin:0 }
 div { position:absolute; top:24px; box-sizing:border-box; width:160px; height:100px }
 #box { left:24px; border:12px solid red }
 #mask { left:208px; background:blue }
+#stripes { left:24px; top:136px;
+  background:linear-gradient(red 50%, transparent 50%) 0 -4px / 100% calc(12px * sqrt(4)) repeat-y, blue }
+#cutouts { left:208px; top:136px; background:blue;
+  mask:conic-gradient(at calc(100% / 2) 50%, black 25%, transparent 0 50%, black 0 75%, transparent 0)
+       0 0 / 32px 100% repeat-x }
+#wide { left:24px; top:248px;
+  background:linear-gradient(90deg, red 50%, blue 50%) 0 0 / 200px 100% no-repeat }
+.b #stripes { background-position:0 calc(16px / 4) }
+.b #cutouts { mask-position:calc(8px * tan(45deg)) 0 }
+.b #wide { background-position:min(25%, 75%) 0 }
 #scroll { left:400px; overflow-y:scroll }
 #scroll::-webkit-scrollbar { width:20px }
 #scroll::-webkit-scrollbar-thumb { background:blue }
@@ -209,6 +262,7 @@ div { position:absolute; top:24px; box-sizing:border-box; width:160px; height:10
 .b #mask { -webkit-mask-box-image:linear-gradient(90deg, transparent 50%, black 50%) 0 fill }
 </style>
 <body class=a><div id=box></div><div id=mask></div>
+<div id=stripes></div><div id=cutouts></div><div id=wide></div>
 <div id=scroll><section style="height:300px"></section></div>
 <script>
 let frame = 0;
@@ -233,6 +287,10 @@ def check(browser, host):
             route.fulfill(content_type="text/html", body=PAGE)
         elif url == ORIGIN + "/repaint":
             route.fulfill(content_type="text/html", body=REPAINT)
+        elif url == ORIGIN + "/frames":
+            route.fulfill(content_type="text/html", body=FRAMES)
+        elif url.endswith("/child"):
+            route.fulfill(content_type="text/html", body=CHILD)
         elif url.endswith(".png"):
             route.fulfill(content_type="image/png", body=base64.b64decode(BLUE))
         else:
@@ -251,6 +309,9 @@ def check(browser, host):
                         return new Response(window.html, {headers:{'Content-Type':'text/html'}});
                     if (url === 'https://render.test/repaint')
                         return new Response(window.repaint, {headers:{'Content-Type':'text/html'}});
+                    if (url.endsWith('/frames') || url.endsWith('/child'))
+                        return new Response(url.endsWith('/frames') ? window.framesPage : window.childPage,
+                                            {headers:{'Content-Type':'text/html'}});
                     if (url.endsWith('/poster.png'))
                         await new Promise(resolve => window.deliverPoster = resolve);
                     if (url.endsWith('.png'))
@@ -265,6 +326,8 @@ def check(browser, host):
             """))
             page.add_init_script(f"""
                 window.html = {json.dumps(PAGE)};
+                window.framesPage = {json.dumps(FRAMES)};
+                window.childPage = {json.dumps(CHILD)};
                 window.repaint = {json.dumps(REPAINT)};
                 window.png = Uint8Array.from(atob({json.dumps(BLUE)}), c => c.charCodeAt(0));
             """)
@@ -290,6 +353,9 @@ def check(browser, host):
         assert ORIGIN + "/cells/paper.png" in requests, requests
         assert ORIGIN + "/preload.png" in requests, requests
         assert ORIGIN + "/badge.png" not in requests, requests
+        # The lazy observer expands scrollports, but overflow:clip still
+        # clips the target. A nonempty image touching the edge has zero area.
+        assert ORIGIN + "/edge.png" not in requests, requests
         if host:
             page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
                 .getImageData(545, 219, 1, 1).data.slice(0, 3).join() === '10,90,200'""")
@@ -300,10 +366,12 @@ def check(browser, host):
                 return pixel(515) === '255,0,0' && pixel(605) === '0,0,255';
             }""")
             assert not page.evaluate("requests.includes('https://render.test/badge.png')")
+            assert not page.evaluate("requests.includes('https://render.test/edge.png')")
             page.mouse.click(100, 105)
+            page.wait_for_function("requests.includes('https://render.test/edge.png')")
             page.wait_for_function("requests.includes('https://render.test/badge.png')")
         else:
-            with page.expect_request("**/badge.png"):
+            with page.expect_request("**/badge.png"), page.expect_request("**/edge.png"):
                 page.mouse.click(100, 30)
         if host:
             page.evaluate("instance.navigate('https://render.test/repaint')")
@@ -330,8 +398,32 @@ def check(browser, host):
                 page.goto(ORIGIN + "/repaint")
         # Chromium captures both surfaces at device scale 1. Skip the Web
         # build's 86px toolbar to compare the complete painted boxes.
-        clip = dict(x=24, y=24 + (86 if host else 0), width=344, height=100)
-        return metrics, page.screenshot(clip=clip)
+        clip = dict(x=24, y=24 + (86 if host else 0), width=344, height=324)
+        boxes = page.screenshot(clip=clip)
+        # The parent initially exposes exactly half of each target and no
+        # image pixels. Removing that clip must resume both image requests.
+        other = "https://other.test"
+        half = [ORIGIN + "/intersection/20/0.5/800", other + "/intersection/20/0.5/"]
+        full = [ORIGIN + "/intersection/40/1/800", other + "/intersection/40/1/"]
+        images = [origin + "/child.png" for origin in (ORIGIN, other)]
+        if host:
+            page.evaluate("instance.navigate('https://render.test/frames')")
+            ready = "urls => urls.every(url => requests.includes(url))"
+            page.wait_for_function(ready, arg=half)
+            assert not page.evaluate("urls => urls.some(url => requests.includes(url))", images)
+            page.mouse.click(100, 105)
+            page.wait_for_function(ready, arg=full + images)
+        else:
+            with ExitStack() as stack:
+                for url in half:
+                    stack.enter_context(page.expect_request(url))
+                page.goto(ORIGIN + "/frames")
+            assert not set(images).intersection(requests)
+            with ExitStack() as stack:
+                for url in full + images:
+                    stack.enter_context(page.expect_request(url))
+                page.mouse.click(100, 30)
+        return metrics, boxes
     finally:
         page.close()
 
@@ -343,6 +435,6 @@ if __name__ == "__main__":
         host = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080/"
         actual, boxes = check(browser, host)
         assert actual == reference, (actual, reference)
-        assert boxes == expected_boxes, "Retained border or mask image differs from Chromium"
+        assert boxes == expected_boxes, "Retained border, gradient or mask differs from Chromium"
         print("Image requests and presentation match Chromium", actual)
         browser.close()

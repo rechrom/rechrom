@@ -15,7 +15,7 @@ loader_contracts = { path = "../loading/loader_contracts" }
 document_state = { path = "../loading/document/document_state" }
 document_loader = { path = "../loading/document/document_loader" }
 load_loop = { path = "../loading/load_loop" }
-decode_jobs = { path = "../decode/decode_jobs" }
+decode_contracts = { path = "../decode/decode_contracts" }
 decoder = { path = "../decode/decoder" }
 document_fetch = { path = "../fetch/document_fetch" }
 resources = { path = "../fetch/resources" }

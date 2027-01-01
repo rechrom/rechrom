@@ -288,8 +288,8 @@ animation_pending={
     'TransitionTimingFunction': 'extended CSSMath functions/typed exponent arithmetic; element-dependent easing arguments; CSSLinearEasing use counter',
 }
 position_pending={
-    'BackgroundPosition': 'CSSMathFunctionValue / negative percentage reference; three-valued position use counter',
-    'MaskPosition': 'CSSMathFunctionValue / negative percentage reference; alias three-valued position use counter',
+    'BackgroundPosition': 'three-valued position use counter',
+    'MaskPosition': 'alias three-valued position use counter',
     'ObjectPosition': 'ConsumePosition CSSMathFunctionValue',
     'PerspectiveOrigin': 'ConsumePosition CSSMathFunctionValue',
     'OffsetAnchor': 'ConsumePosition CSSMathFunctionValue',

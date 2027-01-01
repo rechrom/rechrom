@@ -1,10 +1,11 @@
 use super::*;
 use super::tab_strip::TabIcon;
 use crate::controller::{
-    chrome::{
+    browser_ui::{
         data_url,
         controls::{input_regions, Action, Controls},
-        omnibox::OmniboxState,
+        omnibox::{OmniboxState, Update},
+        web_contents::Target,
     },
     viewport::Viewport,
     favicon::FaviconHandler,
@@ -14,6 +15,39 @@ use browser::page::Page;
 use interaction::input_events::*;
 use std::{cell::RefCell, rc::Rc};
 
+struct Toolbar {
+    controls: Controls,
+    actions: std::sync::mpsc::Receiver<Action>,
+}
+
+impl Toolbar {
+    fn bind(page: &mut Page) -> Self {
+        use crate::controller::page::{Event, EventSink};
+        let mut controls = Controls::default();
+        let (sender, actions) = std::sync::mpsc::channel();
+        let events: EventSink = std::sync::Arc::new(move |_, event| {
+            if let Event::BrowserUI(action) = event {
+                sender.send(action).unwrap();
+            }
+        });
+        let target = Target { page_id: crate::PageId::new(), document: (2, 1), loading: false };
+        assert!(controls.bind(page, target, None, &events).unwrap());
+        Self { controls, actions }
+    }
+
+    fn address(&self, page: &mut Page, update: Update) {
+        assert!(self.controls.update_address(page, &update).unwrap());
+    }
+
+    fn dispatch(&self, page: &mut Page, input: &InputEvent) -> std::io::Result<Option<Action>> {
+        page.Apply(browser::page::PageHostInput::FrameInput(
+            input.clone(), std::time::Instant::now(), 1,
+        ))?;
+        page.TakeDispatchedFrameInputs();
+        Ok(self.actions.try_iter().last())
+    }
+}
+
 fn toolbar(scale: f64) -> Page {
     let mut tabs = Tabs::<()>::new();
     tabs.add();
@@ -21,7 +55,11 @@ fn toolbar(scale: f64) -> Page {
 }
 
 fn fixture(scale: f64, html: &str) -> Page {
-    let mut host = browser::CreatePageHostEnvironment(900, 86);
+    fixture_at(900, 86, scale, html)
+}
+
+fn fixture_at(width: u32, height: u32, scale: f64, html: &str) -> Page {
+    let mut host = browser::CreatePageHostEnvironment(width, height);
     host.environment.device_pixel_ratio = scale;
     host.environment.layout_zoom_factor = scale;
     let mut page = Page::Create(
@@ -67,7 +105,7 @@ fn fixture(scale: f64, html: &str) -> Page {
 
 #[test]
 fn embedded_viewport_uses_the_untransformed_layout_box_before_any_surface() {
-    use crate::controller::chrome::web_contents::WebContentsElement;
+    use crate::controller::browser_ui::web_contents::WebContentsElement;
 
     std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
@@ -125,6 +163,61 @@ fn native_input_regions_follow_the_bound_box_and_foreground_controls() {
                 let preview = find_id(&page, "preview").unwrap();
                 let unbound = input_regions(&page, scale, Some((preview, route.document)));
                 assert_eq!(unbound.content_at(Offset { x: 15., y: 16. }), None);
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn long_menus_scroll_inside_the_controls_document() {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let mut tabs = Tabs::<()>::new();
+            for _ in 0..8 {
+                tabs.add_background();
+            }
+            for (layout, kind) in [
+                (BrowserLayout::MOBILE_TOP, MenuKind::Tabs),
+                (BrowserLayout::MOBILE, MenuKind::Browser),
+            ] {
+                let view = BrowserView::new(layout, &tabs);
+                let menu = view.menu(kind, &tabs).html();
+                let html = view.document().replace(
+                    r#"<div id="panel"></div>"#,
+                    &format!(r#"<div id="panel">{menu}</div>"#),
+                );
+                // Measure the settled menu without the bottom bar opening animation.
+                let html = html.replace("</style>", "#panel .bubble{animation:none}</style>");
+                let mut page = fixture_at(260, 190, 1., &html);
+                let panel = page.Query().ElementById("actions", None).unwrap();
+                let (_, bounds, visible) = page.Query().ElementBox(panel, 1.).unwrap();
+                assert!(visible && bounds.x() >= 8. && bounds.right() <= 252.);
+                assert!(bounds.y() >= layout.top_height() as f32);
+                assert!(bounds.bottom() <= if layout.navigation.at_bottom { 126. } else { 190. });
+                let point = Offset { x: 80., y: f64::from(bounds.y()) + 32. };
+                let regions = input_regions(&page, 1., None);
+                assert!(regions.overlay_at(point));
+                assert_eq!(regions.overlay_at(Offset { x: 3., y: point.y }), layout.navigation.at_bottom);
+                // Commit the scroll tree before sending input to the test presenter.
+                page.PaintInto(
+                    260, 190, 1., &mut vec![0; 260 * 190],
+                    platform::host::output::PixelFormat::Rgba8888, 260,
+                ).unwrap();
+                let first = page.HitTestNode(point).unwrap().unwrap();
+                for (phase, y) in [(WheelPhase::kBegan, 250.), (WheelPhase::kEnded, 0.)] {
+                    page.Dispatch(&InputEvent::Wheel(WheelEvent {
+                        phase,
+                        position: point,
+                        delta: Offset { x: 0., y },
+                        delta_units: ScrollGranularity::kScrollByPrecisePixel,
+                        ..Default::default()
+                    })).unwrap();
+                }
+                assert_ne!(page.HitTestNode(point).unwrap().unwrap(), first);
+                assert_eq!(page.Query().ElementBox(panel, 1.).unwrap().1, bounds);
             }
         })
         .unwrap()
@@ -289,22 +382,21 @@ fn navigation_button_feedback_tracks_the_original_press() {
             // Return to the first entry. Back must be disabled and Forward
             // enabled on the first frame, before any incremental changes.
             let mut tabs = Tabs::<()>::new();
-            let contents = &mut tabs.active.contents;
+            let contents = tabs.active.fixture();
             for url in ["https://first.test/", "https://second.test/"] {
                 let item = HistoryItemOwner::Create();
                 item.SetURL(url.into());
                 contents.commit_history(item.Snapshot(), FrameLoadType::Standard);
             }
-            let first = contents.controller.history()[0].clone();
+            let first = contents.history()[0].clone();
             contents.commit_history(first, FrameLoadType::BackForward);
             let mut page = fixture(1., &BrowserView::new(BrowserLayout::DESKTOP, &tabs).document());
-            let mut controls = Controls::default();
-            let address = find_id(&page, "address").unwrap();
+            let controls = Toolbar::bind(&mut page);
             let state = tabs
                 .active
                 .omnibox
                 .presentation((tabs.active.id, 1), "https://first.test/");
-            controls.omnibox.show(&mut page, address, &state).unwrap();
+            controls.address(&mut page, Update::Show(state));
             let mut sample = |kind, x, buttons| {
                 let input = InputEvent::Mouse(MouseEvent {
                     r#type: kind,
@@ -349,11 +441,11 @@ fn tab_hits_and_address_mouse_selection_use_the_toolbar_page() {
         .spawn(|| {
             use MouseEventType::{kDown, kMove, kUp};
             let mut page = toolbar(1.);
-            let mut controls = Controls::default();
+            let controls = Toolbar::bind(&mut page);
             let id = find_id(&page, "address").unwrap();
             let url = "https://example.test/path";
             let state = OmniboxState::default().presentation((2, 1), url);
-            controls.omnibox.show(&mut page, id, &state).unwrap();
+            controls.address(&mut page, Update::Show(state));
             let mouse = |kind, x, y| {
                 InputEvent::Mouse(MouseEvent {
                     r#type: kind,
@@ -372,17 +464,18 @@ fn tab_hits_and_address_mouse_selection_use_the_toolbar_page() {
             for x in [28., 73.] {
                 assert!(matches!(
                     controls.dispatch(&mut page, &mouse(kDown, x, 23.)).unwrap(),
-                    Some(Action::TabPressed(1))
+                    Some(Action::ActivateTab(1))
                 ));
-                controls.dispatch(&mut page, &mouse(kUp, x, 23.)).unwrap();
+                assert!(controls.dispatch(&mut page, &mouse(kUp, x, 23.)).unwrap().is_none());
             }
             assert!(controls
                 .dispatch(&mut page, &mouse(kDown, 226., 23.))
                 .unwrap()
                 .is_none());
-            controls
-                .dispatch(&mut page, &mouse(kUp, 226., 23.))
-                .unwrap();
+            assert!(matches!(
+                controls.dispatch(&mut page, &mouse(kUp, 226., 23.)).unwrap(),
+                Some(Action::CloseTab(1))
+            ));
             let range = |page: &Page| {
                 let s = page.TextControlSelection(id).unwrap();
                 s.start..s.end
@@ -401,7 +494,7 @@ fn tab_hits_and_address_mouse_selection_use_the_toolbar_page() {
                 controls
                     .dispatch(&mut page, &mouse(kDown, 28., 23.))
                     .unwrap(),
-                Some(Action::TabPressed(1))
+                Some(Action::ActivateTab(1))
             ));
             controls
                 .dispatch(&mut page, &mouse(kUp, 28., 23.))
@@ -426,13 +519,13 @@ fn tab_hits_and_address_mouse_selection_use_the_toolbar_page() {
                     .is_none());
                 let result = controls.dispatch(&mut page, &middle(kUp, x)).unwrap();
                 assert_eq!(
-                    matches!(result, Some(Action::TabCloseRequested(1))),
+                    matches!(result, Some(Action::CloseTab(1))),
                     should_close
                 );
             }
-            controls.omnibox.blur(&mut page, id).unwrap();
+            controls.address(&mut page, Update::Blur);
             assert!(range(&page).is_empty());
-            controls.omnibox.focus_all(&mut page, id).unwrap();
+            controls.address(&mut page, Update::FocusAll);
             controls
                 .dispatch(&mut page, &mouse(kDown, 190., 63.))
                 .unwrap();
@@ -440,7 +533,7 @@ fn tab_hits_and_address_mouse_selection_use_the_toolbar_page() {
                 .dispatch(&mut page, &mouse(kUp, 190., 63.))
                 .unwrap();
             assert!(range(&page).is_empty());
-            controls.omnibox.blur(&mut page, id).unwrap();
+            controls.address(&mut page, Update::Blur);
             controls
                 .dispatch(&mut page, &mouse(kDown, 185., 63.))
                 .unwrap();
@@ -453,7 +546,7 @@ fn tab_hits_and_address_mouse_selection_use_the_toolbar_page() {
             assert!(!range(&page).is_empty() && range(&page).len() < url.len());
             // Typing before mouse-up replaces the URL exactly once
             // (omnibox_view_views_unittest.cc:982-992).
-            controls.omnibox.blur(&mut page, id).unwrap();
+            controls.address(&mut page, Update::Blur);
             controls
                 .dispatch(&mut page, &mouse(kDown, 192., 63.))
                 .unwrap();
@@ -475,4 +568,52 @@ fn tab_hits_and_address_mouse_selection_use_the_toolbar_page() {
         .unwrap()
         .join()
         .unwrap()
+}
+
+#[test]
+fn address_script_preserves_document_and_ime_ownership() {
+    use crate::controller::browser_ui::{omnibox::Action as Edit, web_contents::Command};
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            let mut page = toolbar(1.);
+            let controls = Toolbar::bind(&mut page);
+            let mut model = OmniboxState::default();
+            model.focus_all();
+            controls.address(&mut page, Update::Show(model.presentation((2, 1), "https://a.test/")));
+            assert!(controls.actions.try_recv().is_err());
+            let text = InputEvent::TextInput(TextInputEvent {
+                text: "a🙂b".into(),
+                ..Default::default()
+            });
+            assert!(matches!(
+                controls.dispatch(&mut page, &text).unwrap(),
+                Some(Action::Omnibox((2, 1), Edit::Changed(value, range)))
+                    if value == "a🙂b" && range.start == 4 && range.end == 4
+            ));
+            let key = |key: &str, code| InputEvent::Key(KeyEvent {
+                key: key.into(),
+                code: DomCodeForKey(key),
+                key_code: code,
+                ..Default::default()
+            });
+            for name in ["Enter", "Escape"] {
+                assert!(controls.dispatch(&mut page, &key(name, 229)).unwrap().is_none());
+            }
+            assert!(matches!(
+                controls.dispatch(&mut page, &key("Enter", 13)).unwrap(),
+                Some(Action::WebContents((2, 1), Command::Navigate(url)))
+                    if url == crate::controller::browser_ui::omnibox::destination_for_input("a🙂b".into())
+            ));
+            controls.address(&mut page, Update::Show(model.presentation((3, 7), "https://b.test/")));
+            assert!(matches!(
+                controls.dispatch(&mut page, &key("Escape", 27)).unwrap(),
+                Some(Action::Omnibox((3, 7), Edit::Revert))
+            ));
+            controls.address(&mut page, Update::Blur);
+            assert!(controls.actions.try_recv().is_err());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }

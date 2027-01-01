@@ -3,8 +3,7 @@
 use super::css_math_expression_node::{
     CSSMathExpressionNode, CSSMathLengthResolver, CalculationResultCategory, MathError,
 };
-use foundation::{String};
-use foundation::{CalculationValue, Length, LengthValueRange};
+use foundation::{Length, LengthValueRange, String};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ValueRange {
     All,
@@ -52,11 +51,20 @@ impl CSSMathFunctionValue {
     ) -> Result<f64, MathError> {
         Ok(self.ClampToPermittedRange(self.expression.ComputeValue(resolver, percentage_basis)?))
     }
-    // cpp: css_math_function_value.cc:123-139,ConvertToLength; computed style
-    // CalculationValue applies NaN censoring and range at used-value time.
     pub fn ConvertToLength(
         &self,
         resolver: &mut impl CSSMathLengthResolver,
+    ) -> Result<Length, MathError> {
+        self.ConvertToLengthWithPercentageReference(resolver, false)
+    }
+
+    // css_primitive_value.cc:550-563 and css_math_function_value.cc:150-156,
+    // 220-232. If the percentage basis can be negative, even a purely
+    // percentage comparison must wait until the used value is known.
+    pub fn ConvertToLengthWithPercentageReference(
+        &self,
+        resolver: &mut impl CSSMathLengthResolver,
+        allows_negative_percentage_reference: bool,
     ) -> Result<Length, MathError> {
         use CalculationResultCategory::*;
         Ok(match self.Category() {
@@ -68,20 +76,22 @@ impl CSSMathFunctionValue {
             Length => foundation::Length::Fixed(super::css_primitive_value::ClampToCSSLengthRange(
                 self.ComputeValue(resolver, None)?,
             )),
-            Percent => foundation::Length::Percent(
+            Percent if !allows_negative_percentage_reference => foundation::Length::Percent(
                 super::css_value_clamping_utils::CSSValueClampingUtils::ClampLength(
                     self.ComputeValue(resolver, None)?,
                 ),
             ),
-            Number | LengthFunction => {
-                foundation::Length::from_calculation_value(CalculationValue::CreateSimplified(
-                    self.expression.ToCalculationExpression(resolver)?,
-                    if self.range == ValueRange::NonNegative {
-                        LengthValueRange::kNonNegative
-                    } else {
-                        LengthValueRange::kAll
-                    },
-                ))
+            Percent | Number | LengthFunction => {
+                let range = if self.range == ValueRange::NonNegative {
+                    LengthValueRange::kNonNegative
+                } else {
+                    LengthValueRange::kAll
+                };
+                foundation::Length::from_calculation_value(self.expression.ToCalcValue(
+                    resolver,
+                    range,
+                    allows_negative_percentage_reference,
+                )?)
             }
             _ => return Err(MathError::Invalid),
         })

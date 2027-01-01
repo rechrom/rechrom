@@ -13,10 +13,10 @@ use loader::document_loader::{DecodeText, RequireResponse, ResolveUrl, ResourceL
 use cssom::{CSSFontFaceRule, CSSStyleSheet};
 use dom::font_loading::WEB_FONT_RESOURCES;
 use style_values::css_registry::{CSSModule, CSS_REGISTRY};
-use loader::fetch::decode::DecodeEffect;
+use loader::fetch::decode::{DecodeEffect, DecodeMutation};
 use dom::{Document, DOM};
 use image_resource::{
-    ContainerKey, DocumentImageMutation, DocumentPaintContent, PaintImageContent,
+    ContainerKey, DocumentPaintContent, PaintImageContent,
 };
 use layout::values::{FontFace, FrameEnvironment, PaintImage};
 use foundation::LifecycleInvalidation;
@@ -267,7 +267,6 @@ pub struct DocumentResourceFetcher {
     pending_videos: RefCell<RequestList<PendingVideo>>,
     attempted_video_nodes: RefCell<RequestSet<u64>>,
     deferred_images: RefCell<RequestList<DeferredImage>>,
-    visible_image_sources: RefCell<HashSet<String>>,
     document_image_sources: RefCell<RequestMap<u64, String>>,
     responsive_image_selector: RefCell<Option<Rc<ResponsiveImageSelector>>>,
     preload_image_selector: RefCell<Option<Rc<PreloadImageSelector>>>,
@@ -427,7 +426,6 @@ impl DocumentResourceFetcher {
             pending_videos: RefCell::new(Vec::new_in(requests.clone())),
             attempted_video_nodes: RefCell::new(HashSet::new_in(requests.clone())),
             deferred_images: RefCell::new(Vec::new_in(requests.clone())),
-            visible_image_sources: RefCell::new(HashSet::new()),
             document_image_sources: RefCell::new(HashMap::new_in(requests.clone())),
             responsive_image_selector: RefCell::new(None),
             preload_image_selector: RefCell::new(None),
@@ -1523,11 +1521,9 @@ impl DocumentResourceFetcher {
         Ok(())
     }
 
-    /// Promote lazy images whose layout boxes have entered the viewport.
-    ///
-    /// A visible image must not wait behind every earlier below-the-fold image
-    /// in a long document; Blink's lazy-load observer gives these requests
-    /// immediate high-priority admission when their intersection state changes.
+    /// Start deferred style dependencies and raise the priority of visible
+    /// requests. A request keeps the boost after its owner scrolls away
+    /// (resource_fetcher.cc:3018-3028).
     pub fn StartDeferredImageSources(&self, sources: &HashSet<String>) -> (usize, usize) {
         if sources.is_empty() {
             return (0, 0);
@@ -1537,7 +1533,10 @@ impl DocumentResourceFetcher {
             let mut deferred = self.deferred_images.borrow_mut();
             let mut index = 0;
             while index < deferred.len() {
-                if sources.contains(&deferred[index].source) {
+                if sources.contains(&deferred[index].source)
+                    && !deferred[index].request.fetch.as_ref()
+                        .is_some_and(|fetch| fetch.mode == loader::network::FetchMode::Cors)
+                {
                     promoted.push(deferred.remove(index));
                 } else {
                     index += 1;
@@ -1547,17 +1546,13 @@ impl DocumentResourceFetcher {
         let count = promoted.len();
         let mut prioritized = 0;
         for image in self.pending_images.borrow_mut().iter_mut() {
-            if sources.contains(&image.source) {
-                image
-                    .resource
-                    .SetPriority(loader::network::ResourceLoadPriority::High);
+            if sources.contains(&image.source) && !image.content.CORSEnabled() && image.BoostPriority() {
                 prioritized += 1;
             }
         }
         for image in promoted {
-            let (mut resource, content) = self.StartImageRequest(&image.source, image.request);
-            resource.SetPriority(loader::network::ResourceLoadPriority::High);
-            self.pending_images.borrow_mut().push(PendingImage {
+            let (resource, content) = self.StartImageRequest(&image.source, image.request);
+            let mut pending = PendingImage {
                 source: image.source,
                 url: image.url,
                 resource,
@@ -1567,7 +1562,9 @@ impl DocumentResourceFetcher {
                 is_cors_same_origin: None,
                 content_dpr: None,
                 blocks_load: false,
-            });
+            };
+            pending.BoostPriority();
+            self.pending_images.borrow_mut().push(pending);
         }
         // A transport wake identifies that some resource progressed, while
         // this fetcher owns the pending-image collection and polls it with a
@@ -1577,7 +1574,7 @@ impl DocumentResourceFetcher {
         // preserves completion/event order within each visibility class.
         self.pending_images
             .borrow_mut()
-            .stable_sort_by_key(|image| !sources.contains(&image.source));
+            .stable_sort_by_key(|image| image.content.CORSEnabled() || !sources.contains(&image.source));
         (count, prioritized)
     }
 
@@ -1591,20 +1588,6 @@ impl DocumentResourceFetcher {
         &self,
         sources: &HashSet<String>,
     ) -> io::Result<(usize, usize)> {
-        let previous = self.visible_image_sources.replace(sources.clone());
-        if previous != *sources {
-            for image in self.pending_images.borrow_mut().iter_mut() {
-                if previous.contains(&image.source) && !sources.contains(&image.source) {
-                    // Dynamic viewport priority is reversible. Keeping an
-                    // offscreen transfer in the critical class lets the old
-                    // viewport monopolize its reserved connections after a
-                    // long scroll, starving the resources visible now.
-                    image
-                        .resource
-                        .SetPriority(loader::network::ResourceLoadPriority::Normal);
-                }
-            }
-        }
         for source in sources {
             if !self.loaded_image_sources.borrow().contains(source) {
                 // Visibility discovery happens after the document's load
@@ -1718,34 +1701,25 @@ impl DocumentResourceFetcher {
                     };
                     (resource_id, paint_image, true)
                 }
-                // Blink bitmap_image.cc:146-166,230-253. A complete static
+                // Blink bitmap_image.cc:146-166,230-253. A complete
                 // response can publish a generator before its first pixel read.
-                DecodedImageResource::DeferredBitmap {
-                    resource_id,
-                    metadata,
-                    supported_sizes,
-                    encoded_data,
-                    ..
-                } => {
-                    let content = self.engine.Context().DeferredBitmapContent(
-                        &metadata,
-                        supported_sizes,
-                        &encoded_data,
-                        mime_type,
-                    )?;
+                DecodedImageResource::DeferredBitmap { resource_id, decoder } => {
+                    let metadata = decoder.Metadata();
+                    let encoded_data = decoder.Data().clone();
+                    let animation = decoder.AnimationInfo();
+                    let animation_frames = decoder.AnimationFrames();
+                    let content = self.engine.Context().DeferredBitmapContent(decoder);
                     image.content.SetDecodedMediaFacts(
                         metadata.filename_extension,
                         encoded_data.len() as u64,
-                        false,
+                        animation.should_animate(),
                         true,
                     );
                     let paint_image = PaintImage {
                         id: resource_id,
                         paint_image_id: image_resource::PaintImageId::allocate(),
                         compositor_metadata: Ok(image_resource::PaintImageMetadata {
-                            animation: image_resource::PaintImageAnimationMetadata::Known(
-                                image_resource::PaintImageAnimationInfo::confirmed_static(),
-                            ),
+                            animation: image_resource::PaintImageAnimationMetadata::Known(animation),
                             completion_state: image_resource::PaintImageCompletionState::Done,
                             is_multipart,
                         }),
@@ -1759,6 +1733,7 @@ impl DocumentResourceFetcher {
                         is_lazy_generated: true,
                         encoded_data: Some(encoded_data),
                         content,
+                        animation_frames,
                         ..Default::default()
                     };
                     (resource_id, paint_image, false)
@@ -1798,7 +1773,7 @@ impl DocumentResourceFetcher {
                                 .into_iter()
                                 .map(|frame| image_resource::PaintImageFrame {
                                     duration: frame.duration,
-                                    pixels: self.engine.Context().RetainImagePixels(frame.rgba8),
+                                    pixels: Some(self.engine.Context().RetainImagePixels(frame.rgba8)),
                                 })
                                 .collect(),
                         )
@@ -2399,10 +2374,11 @@ impl DocumentResourceFetcher {
             container.preferred_color_scheme = preferred_color_scheme;
             container.preferred_color_scheme_is_explicit = true;
         }
-        for effect in self.engine.Context().MutateDocumentImage(
+        let effects = self.engine.Context().MutateDocumentImage(DecodeMutation::SetContainer {
             resource_id,
-            DocumentImageMutation::SetContainer { container },
-        )? {
+            container,
+        })?;
+        for effect in effects {
             match effect {
                 DecodeEffect::DocumentImageFrameChanged { frame } => {
                     self.DocumentImageFrameChanged(&source, frame, client)
@@ -2413,11 +2389,6 @@ impl DocumentResourceFetcher {
                     size,
                 } => self.DocumentImageSizeChanged(&source, resource_id, revision, size, client),
                 DecodeEffect::RequestBeginFrame { .. } => {}
-                DecodeEffect::ImageReady(_) => {
-                    return Err(io::Error::other(
-                        "container mutation produced a non-container decode effect",
-                    ));
-                }
             }
         }
         Ok(true)
@@ -2470,11 +2441,6 @@ impl DocumentResourceFetcher {
                     self.DocumentImageSizeChanged(&source, resource_id, revision, size, client);
                 }
                 DecodeEffect::RequestBeginFrame { .. } => {}
-                DecodeEffect::ImageReady(_) => {
-                    return Err(io::Error::other(
-                        "timeline mutation produced a non-timeline decode effect",
-                    ));
-                }
             }
         }
         Ok(sampled)
@@ -2754,6 +2720,7 @@ fn ImageResultBoundary<T>(work: impl FnOnce() -> io::Result<T>) -> io::Result<T>
 }
 
 mod html_image_loader;
+mod image_priority;
 mod lazy_load_image_observer;
 pub use lazy_load_image_observer::LazyLoadImageObserver;
 mod auto_sizes_resize_observer;

@@ -545,7 +545,7 @@ impl<'listener, 'frame> PageEventDispatcher<'listener, 'frame> {
             event_targets: &self.targets,
             emit_mutation: self.emit.as_ref(),
             interaction_state: &self.units.state,
-            history_activation: &self.units.default_actions.history_activation,
+            history_activation: &self.units.history_activation,
             focus: self.BoundFocus().map(Rc::as_ref),
             navigation: self.units.Navigation(),
             services: interaction_default::action_tasks::DocumentTasks::Get(&self.document)
@@ -640,7 +640,7 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     }
     fn ContinueFormSubmission(
         &self,
-        result: Result<Option<crate::input_type::PrepareFormEntryListResult>, crate::input_type::FormDataAdmission>,
+        result: crate::input_type::FormSubmissionResult,
     ) {
         self.FrameForTurn().ContinueFormSubmission(&self.document, result);
     }
@@ -853,12 +853,12 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
     fn KeyboardEventDefaultHandler(
         &self,
         event: &interaction_event_dispatch::core::events::keyboard_event::KeyboardEventRef,
-        _node: u64,
+        engine: &dyn interaction_default::IKeyboardDefaultEngine,
     ) {
         // Source: node.cc:3406-3413: frame->GetEventHandler().
         // DefaultKeyboardEventHandler(keyboard_event).
         if let Some((handler, turn)) = self.EventHandlerForTurn() {
-            handler.DefaultKeyboardEventHandler(&*turn, event);
+            handler.DefaultKeyboardEventHandler(&*turn, event, engine);
         }
     }
     fn SetTextControlSelectionRange(&self, node: u64, start: usize, end: usize) {

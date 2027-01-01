@@ -328,38 +328,23 @@ fn ImagesChangedOnLayout(main: &FrameDocument, resources: &DocumentResourceFetch
 }
 
 impl super::lifecycle::PageLifecycle<'_> {
-    /// Admit or prioritize image requests from current client geometry.
-    /// ClientRects is evaluated after pending scroll offsets reach Layout, so
-    /// this covers both programmatic and compositor-owned viewport scrolling
-    /// without asking script to rediscover the same DOM state. CSS images are
-    /// included with replaced images: a late mask/background in a long page
-    /// must not remain behind earlier offscreen image transfers once its owner
-    /// becomes visible. Each local frame's Document runs its own pass
-    /// (LazyLoadImageObserver is per Document), in its frame's viewport.
-    pub(super) fn StartVisibleDeferredImages(&self) -> io::Result<usize> {
-        let mut admitted = 0;
+    /// IntersectionObserver now handles deferred HTML images. Only style
+    /// dependencies first exposed after discovery need late admission here.
+    pub(super) fn StartUndiscoveredStyleImages(&self) -> io::Result<()> {
         for frame in self.state.FrameTree().FramesInTreeOrder() {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
-            admitted += frame.StartVisibleDeferredImages(&doc)?;
+            let Some(resources) = doc.Resources() else {
+                continue;
+            };
+            if resources.HasViewportImageWork()
+                && doc.discovered_style_image_revision.get()
+                    != doc.engines.document.borrow().GetDocument().StyleImageReferenceRevision()
+            {
+                resources.StartUndiscoveredStyleImages(doc.Layout())?;
+            }
         }
-        Ok(admitted)
-    }
-}
-
-impl local_frame::LocalFrame {
-    /// One frame's lazy-image admission against its LocalFrameView's
-    /// layout viewport.
-    fn StartVisibleDeferredImages(&self, doc: &FrameDocument) -> io::Result<usize> {
-        let Some(resources) = doc.Resources() else {
-            return Ok(0);
-        };
-        let size = doc.view.layout_size.get();
-        resources.UpdateLazyLoadIntersections(
-            doc.Layout(),
-            (size.width, size.height),
-            matches!(self.Loader().Query().Status(), LoaderStatus::Finished),
-        )
+        Ok(())
     }
 }

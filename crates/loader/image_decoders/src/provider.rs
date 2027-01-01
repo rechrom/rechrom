@@ -1,5 +1,6 @@
 pub use image_codec::{
-    DecodedImage, DecodedImageFrame, ImageDecodeInput, ImageDecoder, StaticImageMetadata,
+    DecodedImage, DecodedImageFrame, ImageAnimation, ImageDecodeInput, ImageDecoder,
+    ImageFrameDecoder, ImageFrameMetadata,
 };
 
 /// A profile's optional, independent codecs. Create them on the owning thread.

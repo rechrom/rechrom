@@ -64,6 +64,7 @@ pub use range::{DOMBoundaryPoint, DOMRangeError, DOMRangeHandle, DOMStaticRange}
 pub mod style_state;
 pub mod svg_element_layout;
 pub mod svg_path_parser;
+pub mod svg_path_query;
 pub use persistent_document::{
     DOMAutofillState, DOMInputType, DOMNamespace, DOMNodeType, PersistentDocument,
     PersistentDocument as Document, DOM,

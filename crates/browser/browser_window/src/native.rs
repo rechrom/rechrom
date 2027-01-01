@@ -200,7 +200,7 @@ impl BrowserWindow<Native> {
     }
 
     fn send(&self, command: Command) {
-        let changes_chrome = matches!(
+        let changes_browser_ui = matches!(
             &command,
             Command::NewTab
                 | Command::CloseActiveTab
@@ -217,7 +217,7 @@ impl BrowserWindow<Native> {
             let y = event.position.y - f64::from(v.toolbar_top()) / v.scale;
             y >= 0. && y < v.toolbar_dip()
         }) || matches!(&command, Command::Input(InputEvent::Key(event)) if event.key == "Enter");
-        if changes_chrome {
+        if changes_browser_ui {
             self.host.controls.clear_caption();
         }
         Self::enqueue(self.controller.commands(), command);
@@ -263,7 +263,7 @@ impl BrowserWindow<Native> {
             Event::StartSystemDrag(start) => window.start_drag(start),
             Event::CloseWindow => return WindowAction::Close,
             Event::FrameReady => {}
-            Event::ChromeDragRegions {
+            Event::WindowDragRegions {
                 viewport,
                 frame_sequence,
                 regions,

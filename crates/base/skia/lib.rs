@@ -5,7 +5,7 @@
 // This source translation currently requires nightly for that language mapping.
 #![feature(extern_types)]
 #![feature(explicit_tail_calls)]
-#![feature(repr_simd, core_intrinsics, simd_ffi, abi_vectorcall)]
+#![feature(repr_simd, portable_simd, core_intrinsics, simd_ffi, abi_vectorcall)]
 #![feature(c_variadic)]
 #![feature(const_eval_select)]
 #![feature(generic_const_exprs)]

@@ -57,7 +57,8 @@ impl IFormHistoryFrame for Frame {
         )
     }
     fn SetChecked(&self, node: u64, checked: bool) {
-        let c = self.engine.Dispatcher(&self.document, None).Context();
+        let dispatcher = self.engine.Dispatcher(&self.document, None);
+        let c = dispatcher.Context();
         (c.emit_mutation)(&DOMMutation {
             mutation_type: DOMMutationType::kSetControlChecked,
             target_node_id: node,
@@ -66,7 +67,8 @@ impl IFormHistoryFrame for Frame {
         });
     }
     fn SetValue(&self, node: u64, value: StateString) {
-        let c = self.engine.Dispatcher(&self.document, None).Context();
+        let dispatcher = self.engine.Dispatcher(&self.document, None);
+        let c = dispatcher.Context();
         (c.emit_mutation)(&DOMMutation {
             mutation_type: DOMMutationType::kSetControlValue,
             target_node_id: node,

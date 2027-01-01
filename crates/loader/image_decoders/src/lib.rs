@@ -3,8 +3,10 @@
 
 pub mod admission;
 pub mod encoder;
+pub mod gif;
 mod icon;
 pub mod jpeg;
+pub mod png;
 pub mod provider;
 pub mod skia;
 
@@ -18,5 +20,6 @@ pub use skia::DefaultImageProvider;
 pub use admission as decoder_admission;
 pub use encoder as image_encoder;
 pub use jpeg as jpeg_image_decoder;
+pub use png as png_image_decoder;
 pub use provider as image_decoder;
 pub use skia as skia_image_decoder;

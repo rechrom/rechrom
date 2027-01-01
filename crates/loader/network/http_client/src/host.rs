@@ -19,6 +19,14 @@ use std::{
 use http_exchange::{self as policy, protocol_error, Exchange, TransferError};
 use url::{Origin, Url};
 
+// services/network/public/cpp/loading_params.h:16-21 and Blink
+// response_body_loader.cc:590-664. Budget already available response bytes
+// across all successful reads in a buffered loading task.
+const MAX_NUM_CONSUMED_BYTES_IN_TASK: usize = 1024 * 1024;
+
+// Streaming callers consume one wire chunk at a time (net_adapters.cc:17-44).
+const MAX_STREAM_CHUNK: usize = 64 * 1024;
+
 #[derive(Debug)]
 struct Host {
     anonymous_origin: Option<Origin>,
@@ -169,7 +177,7 @@ impl Session {
                 Active {
                     body: start.incoming,
                     _slot: slot,
-                    pending: bytes::Bytes::new(),
+                    pending: WireBytes::new(),
                     requested: None,
                 },
                 start.response,
@@ -222,7 +230,7 @@ impl Wake for Signal {
 struct Active {
     body: Box<dyn HTTPTransfer>,
     _slot: ScheduledSlot,
-    pending: bytes::Bytes,
+    pending: WireBytes,
     requested: Option<usize>,
 }
 type Opening = Pin<Box<dyn Future<Output = io::Result<(Active, HTTPResponseData)>>>>;
@@ -252,22 +260,18 @@ impl Operation {
         self.signal.clone().wake();
         Ok(true)
     }
-    fn read(&mut self, max: usize) -> Poll<io::Result<Option<Vec<u8>>>> {
+    fn read(&mut self, max: usize) -> Poll<io::Result<Option<WireBytes>>> {
         let waker = Waker::from(self.signal.clone());
         let active = self.active.as_mut().unwrap();
         // The consumer can shrink its read buffer while a pull is pending.
         // Preserve the original budget and drain any remainder before reading again.
         if !active.pending.is_empty() {
-            return Poll::Ready(Ok(Some(
-                active
-                    .pending
-                    .split_to(max.min(active.pending.len()))
-                    .to_vec(),
-            )));
+            let count = max.min(active.pending.len());
+            return Poll::Ready(Ok(Some(active.pending.split_to(count))));
         }
         let budget = *active
             .requested
-            .get_or_insert_with(|| max.min(64 * 1024).min(self.remaining.saturating_add(1)));
+            .get_or_insert_with(|| max.min(self.remaining.saturating_add(1)));
         let Poll::Ready(result) = active
             .body
             .poll_read(&mut Context::from_waker(&waker), budget)
@@ -288,7 +292,7 @@ impl Operation {
                 if data.len() > max {
                     active.pending = data.split_off(max);
                 }
-                Poll::Ready(Ok(Some(data.into())))
+                Poll::Ready(Ok(Some(data)))
             }
             Ok(None) => {
                 self.active = None;
@@ -316,10 +320,10 @@ impl HTTPStreamOperation for Operation {
         if let Some(head) = self.response.take() {
             return Ok(Some(head.into_head()));
         }
-        match self.read(max) {
+        match self.read(max.min(MAX_STREAM_CHUNK)) {
             Poll::Pending => Ok(None),
             Poll::Ready(chunk) => Ok(Some(match chunk? {
-                Some(bytes) => HTTPStreamEvent::Data(bytes, Instant::now()),
+                Some(bytes) => HTTPStreamEvent::Data(bytes.into(), Instant::now()),
                 None => HTTPStreamEvent::Finished(None, Instant::now()),
             })),
         }
@@ -342,11 +346,18 @@ impl HTTPRequestOperation for Operation {
         if !self.poll_head()? {
             return Ok(None);
         }
-        loop {
-            match self.read(64 * 1024) {
+        let mut budget = MAX_NUM_CONSUMED_BYTES_IN_TASK;
+        while budget != 0 {
+            match self.read(budget) {
                 Poll::Pending => return Ok(None),
                 Poll::Ready(chunk) => match chunk? {
-                    Some(bytes) => self.response.as_mut().unwrap().body.extend(bytes),
+                    Some(bytes) => {
+                        budget -= bytes.len();
+                        // ResourceLoader::DidReceiveDataImpl passes a span to
+                        // Resource::AppendData. Keep the wire owner alive for
+                        // the append, without first materializing another Vec.
+                        self.response.as_mut().unwrap().body.extend_from_slice(&bytes);
+                    }
                     None => {
                         let mut response = self.response.take().unwrap();
                         response.response_end = Some(Instant::now());
@@ -355,5 +366,9 @@ impl HTTPRequestOperation for Operation {
                 },
             }
         }
+        // A synchronous source may still be readable. No pending wire read
+        // will wake the client after yielding at the task boundary.
+        self.signal.wake_by_ref();
+        Ok(None)
     }
 }

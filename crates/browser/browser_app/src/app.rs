@@ -208,21 +208,13 @@ impl Application {
         };
         let close = send("memory.close");
         let sample = send("memory.sample");
-        let options = crate::PageOptions::new(html)
-            .with_title("Memory panel")
-            .on_action(move |action| {
-                if action == "close" {
-                    close();
+        let options = crate::PageOptions::sidebar(html, "Memory panel", close)
+            .on_message(move |message| {
+                if message == "sample" {
+                    sample();
                 }
             });
-        let options = options.on_message(move |message| {
-            if message == "sample" {
-                sample();
-            }
-        });
-        let panel = self.mount(options)?;
-        panel.show_in("sidebar")?;
-        Ok(panel)
+        self.mount(options)
     }
 
     /// Deliver to the attached browser controls, never the selected tab.

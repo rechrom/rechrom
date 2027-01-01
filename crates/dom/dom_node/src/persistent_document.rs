@@ -34,6 +34,7 @@ pub(crate) fn ShareUTF16(units: &[u16], owner: &MemoryAllocator) -> SharedUTF16 
 }
 
 mod element_tracking;
+mod svg_animated_lengths;
 mod svg_document_extensions;
 mod svg_use_instances;
 pub use svg_use_instances::SVGUseInstanceStatus;
@@ -706,6 +707,14 @@ impl std::fmt::Debug for ElementStyleSlot {
     }
 }
 
+/// Dynamic class selected by the constructor before a node enters the arena.
+struct NodeKind {
+    node_type: DOMNodeType,
+    namespace: DOMNamespace,
+    class: DOMNodeClass,
+    svg_element_kind: Option<svg_element_kind::SVGElementKind>,
+}
+
 #[derive(Clone)]
 pub struct DOMNode {
     id: u64,
@@ -752,7 +761,6 @@ pub struct DOMNode {
     name: String,
     data: AllocatedString,
     attributes: Vec<DOMAttribute, MemoryAllocator>,
-    image_loader: RefCell<Option<Rc<HTMLImageLoader>>>,
     html_image_layout_disposition: Cell<html_image_element::HTMLImageLayoutDisposition>,
     html_image_is_lcp_element: Cell<bool>,
     // Node::node_flags_ StyleChangeType and (Child)NeedsStyleInvalidation
@@ -774,14 +782,6 @@ pub struct DOMNode {
         Vec<DOMAttribute, MemoryAllocator>,
         Vec<DOMAttributeUTF16, MemoryAllocator>,
     )>>,
-    // SVGAnimatedLength owns the compiled CSS value, retained across unrelated
-    // style/layout updates and replaced only by its authored attribute change.
-    svg_marker_lengths:
-        std::cell::OnceCell<std::sync::Arc<style_parser::svg_length_parser::SVGMarkerLengthInputs>>,
-    // The x/y/width/height SVGAnimatedLengths of a <filter> element or a
-    // filter primitive, with the same lifetime as `svg_marker_lengths`.
-    svg_region_lengths:
-        std::cell::OnceCell<std::sync::Arc<style_parser::svg_length_parser::SVGRegionLengthInputs>>,
     // Chromium stores the canonical ComputedStyle on Element. Keep the same
     // element-local lifetime and O(1) arena lookup instead of a document-wide
     // NodeId hash table. The Arc roots the immutable boundary record while
@@ -988,94 +988,6 @@ impl DOMNode {
     /// storage; the dirty flag (and the retained declaration) stay.
     pub(crate) fn AttributeStorageWillChange(&mut self) {
         self.synchronized_attributes.take();
-    }
-    // SVGAnimatedLength listens to attributes in the null namespace.
-    // A prefixed attribute with the same local name must not seed the cache.
-    fn SVGLengthAttribute(&self, name: &str) -> Option<String> {
-        self.AttributesWithoutUpdate()
-            .iter()
-            .find(|attr| attr.namespace_uri.is_empty() && attr.local_name == name)
-            .map(|attr| attr.value.clone())
-    }
-
-    // SVGAnimatedLength retains the authored value across style changes.
-    // Both attribute replacement and removal invalidate the same input group.
-    fn InvalidateSVGLengthInputs(&mut self, name: &str) {
-        match name {
-            "markerWidth" | "markerHeight" | "refX" | "refY" => {
-                self.svg_marker_lengths.take();
-            }
-            "x" | "y" | "width" | "height" => {
-                self.svg_region_lengths.take();
-            }
-            _ => {}
-        }
-    }
-
-    pub fn SVGLengthContainerSizes(
-        &self,
-    ) -> Option<layout_style::css::css_to_length_conversion_data::ContainerSizes> {
-        self.resolved_style.Resources().svg_length_container_sizes
-    }
-    pub fn SVGMarkerLengthInputs(
-        &self,
-    ) -> std::sync::Arc<style_parser::svg_length_parser::SVGMarkerLengthInputs> {
-        self.svg_marker_lengths
-            .get_or_init(|| {
-                std::sync::Arc::new(
-                    style_parser::svg_length_parser::SVGMarkerLengthInputs::Parse(|name| {
-                        self.SVGLengthAttribute(name)
-                    }),
-                )
-            })
-            .clone()
-    }
-    pub fn SVGMarkerLengthValues(
-        &self,
-    ) -> std::sync::Arc<layout_style::css::svg_length_value::SVGMarkerLengthValues> {
-        self.resolved_style
-            .Resources()
-            .svg_marker_resolved_lengths
-            .clone()
-            .unwrap_or_else(|| self.SVGMarkerLengthInputs().Fallback())
-    }
-    /// Some for a `<filter>` element or a filter primitive: its x, y, width
-    /// and height SVGAnimatedLengths (svg_filter_element.cc:36-60,
-    /// svg_filter_primitive_standard_attributes.cc:41-65).
-    pub fn SVGRegionLengthInputs(
-        &self,
-    ) -> Option<std::sync::Arc<style_parser::svg_length_parser::SVGRegionLengthInputs>> {
-        if self.node_type != DOMNodeType::kElement || self.namespace != DOMNamespace::kSVG {
-            return None;
-        }
-        let filter_element =
-            style_parser::svg_length_parser::SVGFilterRegionElementKind(self.name.as_str())?;
-        Some(
-            self.svg_region_lengths
-                .get_or_init(|| {
-                    std::sync::Arc::new(
-                        style_parser::svg_length_parser::SVGRegionLengthInputs::Parse(
-                            filter_element,
-                            |name| self.SVGLengthAttribute(name),
-                        ),
-                    )
-                })
-                .clone(),
-        )
-    }
-    /// The region lengths after Style's token substitution, or the parsed
-    /// values while Style has not resolved them.
-    pub fn SVGRegionLengthValues(
-        &self,
-    ) -> Option<std::sync::Arc<layout_style::css::svg_length_value::SVGRegionLengthValues>> {
-        let inputs = self.SVGRegionLengthInputs()?;
-        Some(
-            self.resolved_style
-                .Resources()
-                .svg_region_resolved_lengths
-                .clone()
-                .unwrap_or_else(|| inputs.Fallback()),
-        )
     }
 
     /// ElementData retains parsed inline declarations. Initializing their
@@ -1636,15 +1548,10 @@ pub struct PersistentDocument {
     // Parsing arena handoff transfers this SAME lifecycle owner with Document.
     lifecycle: Rc<crate::document_lifecycle::DocumentLifecycle>,
     view_transitions: RefCell<Option<Rc<ViewTransitionSupplement>>>,
+    has_media_elements: bool,
     // Arena indices, Node handles and node IDs are allocated by the document.
     // Keep randomized hashing for author-controlled keys, including names in
     // nested tables such as tree_scope_elements_by_id and slots_by_name.
-    media_elements: RefCell<TrustedIdMap<u64, Rc<HTMLMediaElementState>>>,
-    media_source_attachments: RefCell<HashMap<String, Rc<dyn DOMMediaSourceAttachment>>>,
-    load_event_delay_counts:
-        RefCell<TrustedIdentityHashMap<crate::Node, Rc<crate::load_event_delay_count::LoadEventDelayCounter>>>,
-    picture_in_picture_state: std::cell::OnceCell<Rc<DOMPictureInPictureState>>,
-    canvas_elements: RefCell<TrustedIdMap<u64, Rc<RefCell<canvas::HTMLCanvasElementState>>>>,
     canvas_transforms: TrustedIdMap<u64, gfx::Transform>,
     canvas_runtime_features: std::cell::Cell<(bool, bool)>,
     canvas_document_owner_state: TrustedIdentityHashMap<crate::Node, bool>,
@@ -1672,7 +1579,6 @@ pub struct PersistentDocument {
     // scroll-target-group focus group (html_anchor_element.cc:665-666).
     scroll_target_group_anchor_targets: TrustedIdentityHashMap<usize, usize>,
     date_time_custom_styles: TrustedIdMap<u64, date_time_custom_style::DateTimeCustomStyleEntry>,
-    canvas_child_records: RefCell<Option<std::sync::Arc<canvas::CanvasChildRecordPublication>>>,
     display_lock_document_state: RefCell<DisplayLockDocumentState>,
     focusgroup_features: dom_values::focusgroup_flags::FocusgroupFeatures,
     unload_started: std::cell::Cell<bool>,
@@ -1731,9 +1637,6 @@ pub struct PersistentDocument {
     next_id: u64,
     editing_mutations: Option<Vec<DocumentEditingMutation>>,
     layout_tree_detachments: Vec<DocumentLayoutTreeDetachment>,
-    // SVGTreeScopeResources of every TreeScope and
-    // Document::svg_resources_needing_invalidation_ (document.h).
-    svg_tree_scope_resources: svg_tree_scope_resources::SVGTreeScopeResources,
     dom_tree_version: std::cell::Cell<u64>,
     compatibility: CompatibilityMode,
     // cpp: Settings::GetTextAreasAreResizable. Resize::ApplyValue consumes
@@ -2089,11 +1992,7 @@ impl PersistentDocument {
             )),
             lifecycle: Rc::new(crate::document_lifecycle::DocumentLifecycle::Inactive()),
             view_transitions: RefCell::new(None),
-            media_elements: RefCell::default(),
-            media_source_attachments: RefCell::new(HashMap::new()),
-            load_event_delay_counts: RefCell::default(),
-            picture_in_picture_state: std::cell::OnceCell::new(),
-            canvas_elements: RefCell::default(),
+            has_media_elements: false,
             canvas_transforms: Default::default(),
             canvas_runtime_features: std::cell::Cell::new((false, false)),
             canvas_document_owner_state: Default::default(),
@@ -2105,7 +2004,6 @@ impl PersistentDocument {
             scroll_target_group_roots: std::collections::BTreeSet::new(),
             scroll_target_group_anchor_targets: Default::default(),
             date_time_custom_styles: Default::default(),
-            canvas_child_records: RefCell::new(None),
             display_lock_document_state: RefCell::new(DisplayLockDocumentState::default()),
             focusgroup_features: Default::default(),
             unload_started: std::cell::Cell::new(false),
@@ -2129,7 +2027,6 @@ impl PersistentDocument {
             next_id: 1,
             editing_mutations: Some(Vec::new()),
             layout_tree_detachments: Vec::new(),
-            svg_tree_scope_resources: Default::default(),
             dom_tree_version: std::cell::Cell::new(0),
             execution_context_isolation: ExecutionContextIsolation::ForNonIsolatedAgentCluster(),
             navigation_security_initialized: false,
@@ -2261,13 +2158,7 @@ impl PersistentDocument {
             svg_use_input_revision: 0,
             has_svg_use_elements: false,
         };
-        document.root = document.Allocate(
-            DOMNodeType::kDocument,
-            DOMNamespace::kNone,
-            "#document".into(),
-            String::new(),
-            Vec::new(),
-        );
+        document.root = document.AllocateDocument();
         let root_id = document.arena[document.root].id;
         document.lifecycle.document_node_id.set(root_id);
         document.document_types.insert(root_id, DOMDocumentType::kHTML);
@@ -3465,40 +3356,140 @@ impl PersistentDocument {
         }
         &mut self.arena[index]
     }
-    // cpp: dom/document.cc:11-22
-    // cpp: dom/document.cc:41-51
-    fn Allocate(
-        &mut self,
-        node_type: DOMNodeType,
-        namespace: DOMNamespace,
-        name: String,
-        data: String,
-        attributes: Vec<DOMAttribute>,
-    ) -> usize {
-        let units = self.ShareCharacterData(&data.encode_utf16().collect::<Vec<_>>());
-        self.AllocateWithData(node_type, namespace, name, data, attributes, units, false)
-    }
 
     fn ShareCharacterData(&self, units: &[u16]) -> CharacterData {
         ShareUTF16(units, &self.character_data_allocator)
     }
 
-    fn AllocateWithData(
+    fn AllocateDocument(&mut self) -> usize {
+        self.AllocateNonElement(
+            DOMNodeType::kDocument,
+            "#document".into(),
+            String::new(),
+            Vec::new(),
+            None,
+            false,
+        )
+    }
+
+    fn AllocateNonElement(
+        &mut self,
+        node_type: DOMNodeType,
+        name: String,
+        data: String,
+        attributes: Vec<DOMAttribute>,
+        units: Option<CharacterData>,
+        text_content_child: bool,
+    ) -> usize {
+        let class = match node_type {
+            DOMNodeType::kDocument => DOMNodeClass::Document,
+            DOMNodeType::kDocumentFragment => DOMNodeClass::DocumentFragment,
+            DOMNodeType::kText => DOMNodeClass::Text,
+            DOMNodeType::kDocumentType
+            | DOMNodeType::kComment
+            | DOMNodeType::kProcessingInstruction => DOMNodeClass::Node,
+            DOMNodeType::kElement => unreachable!("elements have their own constructor"),
+        };
+        let kind = NodeKind {
+            node_type,
+            namespace: DOMNamespace::kNone,
+            class,
+            svg_element_kind: None,
+        };
+        self.AllocateNode(kind, name, data, attributes, units, text_content_child)
+    }
+
+    /// Cloning reconstructs the concrete class from the original payload,
+    /// including for SVG use instances. No live element state is copied.
+    fn AllocateClone(
         &mut self,
         node_type: DOMNodeType,
         namespace: DOMNamespace,
         name: String,
         data: String,
         attributes: Vec<DOMAttribute>,
-        units: CharacterData,
+        units: Option<CharacterData>,
+    ) -> usize {
+        if node_type == DOMNodeType::kElement {
+            self.AllocateElement(namespace, name, data, attributes, units)
+        } else {
+            debug_assert_eq!(namespace, DOMNamespace::kNone);
+            self.AllocateNonElement(node_type, name, data, attributes, units, false)
+        }
+    }
+
+    /// Document::CreateElement selects the dynamic class. Only elements run
+    /// the corresponding HTML and SVG construction steps.
+    fn AllocateElement(
+        &mut self,
+        namespace: DOMNamespace,
+        name: String,
+        data: String,
+        attributes: Vec<DOMAttribute>,
+        units: Option<CharacterData>,
+    ) -> usize {
+        let mut class = DOMNodeClass::ForElement(namespace, &name);
+        if let DOMNodeClass::HTMLButtonElement(kind) = &mut class {
+            *kind = DOMButtonType::FromAttributes(&attributes);
+        }
+        if let Some(relations) = class.AnchorLinkRelationsMut() {
+            *relations = dom_values::anchor_element_utils::ParseRelAttribute(
+                attributes
+                    .iter()
+                    .find(|a| a.namespace_uri.is_empty() && a.local_name == "rel")
+                    .map_or("", |a| a.value.as_str()),
+            );
+        }
+        let svg_element_kind = if foundation::WEB_MODULES.svg.is_some()
+            && namespace == DOMNamespace::kSVG
+        {
+            if name == "use" {
+                self.has_svg_use_elements = true;
+            }
+            Some(svg_element_kind::SVGElementKind::FromFactoryName(&name))
+        } else {
+            None
+        };
+        let kind = NodeKind {
+            node_type: DOMNodeType::kElement,
+            namespace,
+            class,
+            svg_element_kind,
+        };
+        let index = self.AllocateNode(kind, name, data, attributes, units, false);
+        if self.arena[index].IsHTMLElement("input") || self.arena[index].IsHTMLElement("button") {
+            if let Some(elements) = self.form_observer_elements.as_mut() {
+                elements.push(index);
+            }
+        }
+        if self.IsMediaElement(index) {
+            self.ConstructMediaElementState(index);
+            self.AttributeLifecycle().RecordMediaInitialized(self.arena[index].id);
+        }
+        self.InitializeHTMLSourceElement(index);
+        self.InitializeFrameElementLoading(index);
+        if self.FormControlClass(index).is_some() {
+            self.SetControlNeedsValidityCheck(index);
+        }
+        index
+    }
+
+    // cpp: dom/document.cc:11-22
+    // cpp: dom/document.cc:41-51
+    fn AllocateNode(
+        &mut self,
+        kind: NodeKind,
+        name: String,
+        data: String,
+        attributes: Vec<DOMAttribute>,
+        units: Option<CharacterData>,
         text_content_child: bool,
     ) -> usize {
+        let NodeKind { node_type, namespace, class, svg_element_kind } = kind;
+        let units = units.unwrap_or_else(|| {
+            self.ShareCharacterData(&data.encode_utf16().collect::<Vec<_>>())
+        });
         self.BumpCollectionMembershipRevision();
-        if foundation::WEB_MODULES.svg.is_some() && node_type == DOMNodeType::kElement
-            && namespace == DOMNamespace::kSVG && name == "use"
-        {
-            self.has_svg_use_elements = true;
-        }
         let index = if text_content_child {
             debug_assert_eq!(node_type, DOMNodeType::kText);
             self.free_text_slots.pop().unwrap_or(self.arena.len())
@@ -3526,18 +3517,6 @@ impl PersistentDocument {
                 foundation::AtomicString::from_str(namespace_uri)
             },
         );
-        let mut class = DOMNodeClass::Allocate(node_type, namespace, &name);
-        if let DOMNodeClass::HTMLButtonElement(kind) = &mut class {
-            *kind = DOMButtonType::FromAttributes(&attributes);
-        }
-        if let Some(relations) = class.AnchorLinkRelationsMut() {
-            *relations = dom_values::anchor_element_utils::ParseRelAttribute(
-                attributes
-                    .iter()
-                    .find(|a| a.namespace_uri.is_empty() && a.local_name == "rel")
-                    .map_or("", |a| a.value.as_str()),
-            );
-        }
         let attributes = self.attribute_allocator.adopt_vec(attributes);
         let mut attribute_utf16 =
             Vec::with_capacity_in(attributes.len(), self.attribute_allocator.clone());
@@ -3549,9 +3528,7 @@ impl PersistentDocument {
             id,
             node_type,
             class,
-            svg_element_kind: (foundation::WEB_MODULES.svg.is_some() && node_type == DOMNodeType::kElement
-                && namespace == DOMNamespace::kSVG)
-                .then(|| svg_element_kind::SVGElementKind::FromFactoryName(&name)),
+            svg_element_kind,
             supplements: Default::default(),
             select_related_parts: None,
             content_frame: None,
@@ -3576,7 +3553,6 @@ impl PersistentDocument {
             name,
             data: AllocatedString::new_in(data, &self.character_data_allocator),
             attributes,
-            image_loader: RefCell::new(None),
             html_image_is_lcp_element: Cell::new(false),
             style_flags: Cell::new(0),
             html_image_layout_disposition: Cell::new(
@@ -3585,8 +3561,6 @@ impl PersistentDocument {
             inline_style: RefCell::new(None),
             style_attribute_needs_sync: false,
             synchronized_attributes: std::cell::OnceCell::new(),
-            svg_marker_lengths: Default::default(),
-            svg_region_lengths: Default::default(),
             resolved_style: Default::default(),
             tracking: None,
             owner_document_handle,
@@ -3628,20 +3602,6 @@ impl PersistentDocument {
                 node: id,
                 document: owner.node_id,
             });
-        }
-        if self.arena[index].IsHTMLElement("input") || self.arena[index].IsHTMLElement("button") {
-            if let Some(elements) = self.form_observer_elements.as_mut() {
-                elements.push(index);
-            }
-        }
-        if self.IsMediaElement(index) {
-            self.ConstructMediaElementState(index);
-            self.AttributeLifecycle().RecordMediaInitialized(id);
-        }
-        self.InitializeHTMLSourceElement(index);
-        self.InitializeFrameElementLoading(index);
-        if self.FormControlClass(index).is_some() {
-            self.SetControlNeedsValidityCheck(index);
         }
         index
     }
@@ -3708,13 +3668,7 @@ impl PersistentDocument {
 
     // cpp: dom/document.cc:60-68
     pub fn CreateHTMLDocument(&mut self, title: Option<String>) -> usize {
-        let root = self.Allocate(
-            DOMNodeType::kDocument,
-            DOMNamespace::kNone,
-            "#document".into(),
-            String::new(),
-            Vec::new(),
-        );
+        let root = self.AllocateDocument();
         self.document_types
             .insert(self.arena[root].id, DOMDocumentType::kHTML);
         let doctype = self.CreateDocumentType("html".into(), String::new(), String::new());
@@ -3737,13 +3691,7 @@ impl PersistentDocument {
     /// DOMImplementation::createDocument: XMLDocument::CreateSVG /
     /// CreateXHTML / XMLDocument, before its children are appended).
     pub fn CreateXMLDocument(&mut self, kind: DOMDocumentType) -> usize {
-        let root = self.Allocate(
-            DOMNodeType::kDocument,
-            DOMNamespace::kNone,
-            "#document".into(),
-            String::new(),
-            Vec::new(),
-        );
+        let root = self.AllocateDocument();
         self.document_types.insert(self.arena[root].id, kind);
         root
     }
@@ -3762,13 +3710,7 @@ impl PersistentDocument {
         if let Some(&template_document) = self.template_documents.get(&id) {
             return template_document;
         }
-        let template_document = self.Allocate(
-            DOMNodeType::kDocument,
-            DOMNamespace::kNone,
-            "#document".into(),
-            String::new(),
-            Vec::new(),
-        );
+        let template_document = self.AllocateDocument();
         let template_id = self.arena[template_document].id;
         if self.document_types.get(&id) == Some(&DOMDocumentType::kHTML) {
             self.document_types
@@ -3827,12 +3769,13 @@ impl PersistentDocument {
                 ..Default::default()
             },
         ];
-        self.Allocate(
+        self.AllocateNonElement(
             DOMNodeType::kDocumentType,
-            DOMNamespace::kNone,
             name,
             String::new(),
             identifiers,
+            None,
+            false,
         )
     }
 
@@ -3907,13 +3850,7 @@ impl PersistentDocument {
             .find(|a| a.namespace_uri.is_empty() && a.prefix.is_empty() && a.local_name == "is")
             .map(|a| Rc::<[u16]>::from(a.value.encode_utf16().collect::<Vec<_>>()));
         let name = tag.LocalName().Utf8();
-        let element = self.Allocate(
-            DOMNodeType::kElement,
-            namespace,
-            name,
-            String::new(),
-            attributes,
-        );
+        let element = self.AllocateElement(namespace, name, String::new(), attributes, None);
         self.arena[element].tag_qname = tag;
         if let Some(is_value) = is_value {
             self.SetElementIsValueUTF16(element, is_value);
@@ -3981,12 +3918,13 @@ impl PersistentDocument {
 
     // cpp: dom/document.cc:91-109
     pub fn CreateDocumentFragment(&mut self) -> usize {
-        self.Allocate(
+        self.AllocateNonElement(
             DOMNodeType::kDocumentFragment,
-            DOMNamespace::kNone,
             "#document-fragment".into(),
             String::new(),
             Vec::new(),
+            None,
+            false,
         )
     }
     pub fn CharacterDataUTF16Slice(&self, node: usize) -> &[u16] {
@@ -4004,23 +3942,23 @@ impl PersistentDocument {
         self.AllocateTextUTF16(units, false)
     }
     pub(crate) fn AllocateTextUTF16(&mut self, units: &[u16], text_content_child: bool) -> usize {
-        self.AllocateWithData(
+        self.AllocateNonElement(
             DOMNodeType::kText,
-            DOMNamespace::kNone,
             "#text".into(),
             String::from_utf16_lossy(units),
             Vec::new(),
-            self.ShareCharacterData(units),
+            Some(self.ShareCharacterData(units)),
             text_content_child,
         )
     }
     pub fn CreateText(&mut self, data: String) -> usize {
-        self.Allocate(
+        self.AllocateNonElement(
             DOMNodeType::kText,
-            DOMNamespace::kNone,
             "#text".into(),
             data,
             Vec::new(),
+            None,
+            false,
         )
     }
     // CDATASection is a Text subclass, with its own retained dynamic class.
@@ -4030,13 +3968,12 @@ impl PersistentDocument {
         node
     }
     pub fn CreateCommentUTF16(&mut self, units: &[u16]) -> usize {
-        self.AllocateWithData(
+        self.AllocateNonElement(
             DOMNodeType::kComment,
-            DOMNamespace::kNone,
             "#comment".into(),
             String::from_utf16_lossy(units),
             Vec::new(),
-            self.ShareCharacterData(units),
+            Some(self.ShareCharacterData(units)),
             false,
         )
     }
@@ -4046,21 +3983,23 @@ impl PersistentDocument {
         node
     }
     pub fn CreateComment(&mut self, data: String) -> usize {
-        self.Allocate(
+        self.AllocateNonElement(
             DOMNodeType::kComment,
-            DOMNamespace::kNone,
             "#comment".into(),
             data,
             Vec::new(),
+            None,
+            false,
         )
     }
     pub fn CreateProcessingInstruction(&mut self, target: String, data: String) -> usize {
-        self.Allocate(
+        self.AllocateNonElement(
             DOMNodeType::kProcessingInstruction,
-            DOMNamespace::kNone,
             target,
             data,
             Vec::new(),
+            None,
+            false,
         )
     }
 
@@ -4208,8 +4147,7 @@ impl PersistentDocument {
             value_dirty,
             value_state,
         } = original;
-        let units = original_units.unwrap_or_else(|| self.ShareCharacterData(&data.encode_utf16().collect::<Vec<_>>()));
-        let clone = self.AllocateWithData(kind, namespace, name, data, attributes, units, false);
+        let clone = self.AllocateClone(kind, namespace, name, data, attributes, original_units);
         self.VTTElementCloned(vtt, clone);
         self.arena[clone].tag_qname = tag;
         self.arena[clone].attribute_utf16 = self.attribute_allocator.adopt_vec(attribute_utf16);
@@ -12730,6 +12668,16 @@ impl PersistentDocument {
     pub fn StyleImageReferenceRevision(&self) -> u64 {
         self.style_image_reference_revision
     }
+    /// The live ComputedStyle clients of a single image request. An
+    /// invalidated snapshot can stay in the reverse index until restyle.
+    pub fn StyleImageConsumersFor(&self, source: &str) -> impl Iterator<Item = usize> + '_ {
+        self.style_image_consumers
+            .get(source)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|&node| self.ResolvedStyleFor(node).is_some())
+    }
     /// Resolved-style owners with pending image dependencies. The source list
     /// preserves source ComputedStyle field order; callers may place owners in
     /// shadow-including document order without scanning unrelated DOM nodes.
@@ -13053,7 +13001,7 @@ impl PersistentDocument {
                 id: node.id,
                 document_root: index == self.root,
             });
-            if node.image_loader.borrow().as_ref().is_some_and(|loader| loader.HasPendingActivity()) {
+            if self.ExistingHTMLImageLoader(index).is_some_and(|loader| loader.HasPendingActivity()) {
                 queue.push(C::ImageActivity { id: node.id, pending: true });
             }
             if let Some(owner) = node

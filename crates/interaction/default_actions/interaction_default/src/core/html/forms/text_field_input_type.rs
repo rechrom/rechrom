@@ -6,70 +6,7 @@
 // WTF::String indexing, including unpaired surrogates supplied by bindings.
 
 use super::input_type::Type;
-use std::rc::Rc;
-
-pub type TextString = Vec<u16>;
-pub type TextValue = Rc<[u16]>;
-
-/// TextFieldInputType's value predicates that the live input view and
-/// validation read; the element owns its value, selection and shadow tree.
-pub struct TextFieldInputType;
-
-impl TextFieldInputType {
-    // Source: text_field_input_type.cc:146-159.
-    pub fn ValueMissingWithState(
-        value: &[u16],
-        required: bool,
-        disabled_or_readonly: bool,
-    ) -> bool {
-        required && value.is_empty() && !disabled_or_readonly
-    }
-
-    // Source: text_field_input_type.cc:438-446. TextEvent supplies these exact
-    // scalar flags; the caller retains the original EventRef during dispatch.
-    pub fn ShouldSubmitImplicitlyFor(
-        text_event: Option<(bool, bool, &[u16])>,
-        base_result: bool,
-    ) -> bool {
-        if let Some((paste, drop, data)) = text_event {
-            if !paste && !drop && data == [b'\n' as u16] {
-                return true;
-            }
-        }
-        base_result
-    }
-
-    // Source: text_field_input_type.cc:636-646.
-    pub fn SanitizeValueFor(proposed: &[u16]) -> TextString {
-        if !proposed.iter().any(|&c| MayBeASCIILineBreak(c)) && proposed.len() < i32::MAX as usize {
-            return proposed.to_vec();
-        }
-        let removed: TextString = proposed
-            .iter()
-            .copied()
-            .filter(|&c| !IsASCIILineBreak(c))
-            .collect();
-        LimitLength(&removed, i32::MAX as usize)
-    }
-}
-
-// Source: text_field_input_type.cc:616-634.
-pub fn IsASCIILineBreak(c: u16) -> bool {
-    c == 13 || c == 10
-}
-fn MayBeASCIILineBreak(c: u16) -> bool {
-    c <= 13
-}
-pub fn LimitLength(string: &[u16], max_length: usize) -> TextString {
-    let mut len = max_length.min(string.len());
-    if len == string.len() {
-        return string.to_vec();
-    }
-    if len > 0 && (0xd800..=0xdbff).contains(&string[len - 1]) {
-        len -= 1;
-    }
-    string[..len].to_vec()
-}
+pub use interaction_form_validation::text_field_input_type::*;
 
 /// TextFieldInputType as the input's InputTypeView for one dispatch over the
 /// live element. Text insertion, deletion and caret movement are the

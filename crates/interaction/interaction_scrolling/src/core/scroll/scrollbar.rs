@@ -38,7 +38,7 @@ pub struct ScrollOffsets {
 }
 /// Required leaves of the same native Scrollbar/ScrollableArea. This port
 /// owns no duplicate position, pressed state, geometry, target or gesture queue.
-// Kept: Blink Scrollbar / ScrollbarTheme (virtual, scrollbar.h), impl in interaction (scrolling_unit pointer_scroll_controls).
+// Kept: Blink Scrollbar / ScrollbarTheme (virtual, scrollbar.h), impl in interaction_scroll_controls.
 pub trait ScrollbarSource {
     // Pointer leaves (scrollbar.cc:655-737).
     fn InputState(&self) -> &ScrollbarInputState;

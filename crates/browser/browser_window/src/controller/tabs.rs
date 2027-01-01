@@ -1,192 +1,13 @@
-//! Tab-strip state belongs to the embedding. The WebContents it holds can
-//! also be used independently of browser chrome.
+//! The tab strip owns selection, ordering and auxiliary browsing contexts.
 use super::{
-    chrome,
-    page::{Command, Handle},
+    page::Handle,
     page_presentation::Document,
-    viewport::{ResizeRequest, Viewport},
+    tab::{PageCommit, Tab},
 };
 use base_containers::FlatMap;
 use browser::page::{NavigationHostMetadata, NavigationTarget};
 use foundation::StableSort;
 use loader::network::URLRequest;
-use navigation_history::FrameLoadType;
-use web_contents::{NavigationController, PageStatus, SessionStorageNamespace, WebContents};
-
-/// UI choices retained across the outgoing document's UpdateState.
-#[derive(Clone, Copy)]
-pub struct NavigationIntent {
-    pub record: bool,
-    pub focus_address: bool,
-}
-
-pub struct Tab<P> {
-    pub page_id: crate::PageId,
-    #[cfg(feature = "cdp")]
-    pub inspector: std::sync::Arc<crate::inspection::Inspector>,
-    pub id: u64,
-    pub contents: WebContents<P, NavigationHostMetadata, NavigationIntent>,
-    pub omnibox: crate::controller::chrome::omnibox::OmniboxState,
-    pub favicon: Option<image_resource::ImmutableImageBitmap>,
-    /// Last widget size synchronized to this tab, retained while hidden.
-    pub viewport: Option<Viewport>,
-    pub title_node_id: Option<u64>,
-    pub metadata_nodes: usize,
-    pub metadata_sequence: u64,
-}
-
-impl<P> Tab<P> {
-    fn new(id: u64) -> Self {
-        Self {
-            id,
-            page_id: crate::PageId::new(),
-            #[cfg(feature = "cdp")]
-            inspector: Default::default(),
-            contents: WebContents::new(
-                None,
-                PageStatus {
-                    location: "about:home".into(),
-                    title: "New tab".into(),
-                    loading: false,
-                    load_progress: 0,
-                },
-                NavigationController::default(),
-                SessionStorageNamespace::new(),
-            ),
-            omnibox: Default::default(),
-            favicon: None,
-            viewport: None,
-            title_node_id: None,
-            metadata_nodes: 0,
-            metadata_sequence: 0,
-        }
-    }
-
-    fn mark_page_failed(&mut self) {
-        // An error can unblock a deferred navigation before the window
-        // reports it. The pending address still belongs to the new load.
-        let status = self.contents.primary_status_mut();
-        status.loading = false;
-        status.title = "Page error".into();
-        self.favicon = None;
-    }
-
-    pub fn pages(&self) -> impl Iterator<Item = &P> {
-        self.contents
-            .primary_page()
-            .into_iter()
-            .chain(self.contents.pending_page())
-    }
-}
-
-impl Tab<Handle> {
-    /// Keep the current Page until its UpdateState reply. A tab without a
-    /// functioning producer can begin the navigation synchronously.
-    pub fn prepare_navigation(
-        &mut self,
-        request: URLRequest,
-        intent: NavigationIntent,
-    ) -> Option<URLRequest> {
-        let Some(page) = self.contents.primary_page().filter(|page| !page.failed()) else {
-            return Some(request);
-        };
-        let token = self
-            .contents
-            .prepare_navigation(page.document.1, request, intent);
-        self.contents
-            .primary_page()
-            .expect("preparation keeps the current Page")
-            .send(Command::PrepareNavigation { token });
-        None
-    }
-
-    /// Record the display URL before translating an internal navigation to
-    /// the data document that supplies its HTML.
-    pub fn begin_navigation(
-        &mut self,
-        request: &mut URLRequest,
-        location: &str,
-        intent: NavigationIntent,
-        expandable: bool,
-    ) -> Document {
-        let load = if intent.record {
-            FrameLoadType::Standard
-        } else {
-            FrameLoadType::ReplaceCurrentItem
-        };
-        self.contents.controller.prepare_navigation(request, load);
-        let generation =
-            self.contents
-                .begin_navigation(request, location.to_owned(), location_title(location));
-        self.omnibox.reset(intent.focus_address);
-        request.url = match location {
-            "about:home" => chrome::home_url(!expandable),
-            "about:blank" => chrome::data_url("<!doctype html><html><body></body></html>"),
-            _ => location.to_owned(),
-        };
-        (self.id, generation)
-    }
-
-    pub fn attach_pending(
-        &mut self,
-        generation: u64,
-        page: Handle,
-        viewport: Viewport,
-        active: bool,
-    ) -> std::io::Result<()> {
-        if !active {
-            page.visible(false);
-            page.send(Command::Active(false));
-        }
-        self.contents
-            .attach_pending_page(generation, page)
-            .map_err(|_| std::io::Error::other("navigation no longer pending"))?;
-        self.viewport = Some(viewport);
-        Ok(())
-    }
-
-    /// A failed provisional load must not cancel a newer UpdateState that
-    /// is still waiting on the current Page.
-    pub fn discard_pending(&mut self) -> bool {
-        let Some(generation) = self.contents.pending_generation() else {
-            return false;
-        };
-        if let Some(page) = self.contents.pending_page() {
-            page.send(Command::StopLoading);
-        }
-        self.contents.discard_pending_navigation(generation);
-        if let Some(page) = self.contents.primary_page() {
-            page.send(Command::StopLoading);
-        }
-        self.contents.status.loading = false;
-        true
-    }
-
-    pub fn hide(&self) {
-        for page in self.pages() {
-            page.visible(false);
-            page.send(Command::Active(false));
-        }
-    }
-
-    pub fn resize(&mut self, resize: ResizeRequest) {
-        for page in self.pages() {
-            page.resize(resize);
-        }
-        self.viewport = Some(resize.viewport);
-    }
-}
-
-fn location_title(location: &str) -> String {
-    match location {
-        "about:home" => "New tab".into(),
-        "about:blank" => "Blank page".into(),
-        _ => url::Url::parse(location)
-            .ok()
-            .and_then(|u| u.host_str().map(str::to_owned))
-            .unwrap_or_else(|| "Document".into()),
-    }
-}
 
 /// The host reserves an actual browsing context before the source anchor
 /// continuation resumes. A later navigation consumes this exact target;
@@ -314,7 +135,7 @@ impl<P> Tabs<P> {
         let tab = self
             .get_mut(tab_id)
             .expect("reserved browsing context exists");
-        tab.contents.navigation_host = Some(host.clone());
+        tab.set_navigation_host(Some(host.clone()));
         self.auxiliary.insert(
             request_id,
             AuxiliaryNavigationTarget {
@@ -333,7 +154,7 @@ impl<P> Tabs<P> {
         }
         let target = self.auxiliary.remove(&request_id)?;
         let tab = self.get_mut(target.tab_id)?;
-        tab.contents.navigation_host = Some(target.host);
+        tab.set_navigation_host(Some(target.host));
         Some(target.tab_id)
     }
 
@@ -347,19 +168,16 @@ impl<P> Tabs<P> {
         self.background
             .iter()
             .chain(std::iter::once(&self.active))
-            .filter(|tab| tab.contents.name == name)
+            .filter(|tab| tab.name() == name)
             .map(|tab| tab.id)
             .min()
     }
 
-    pub fn take_pending_requests(&mut self) -> Vec<(Document, URLRequest)> {
-        std::iter::once(&mut self.active)
-            .chain(&mut self.background)
-            .filter_map(|tab| {
-                let (generation, request) = tab.contents.take_pending_request()?;
-                Some(((tab.id, generation), request))
-            })
-            .collect()
+    /// Window-wide updates visit both committed and provisional Pages.
+    pub fn pages(&self) -> impl Iterator<Item = &P> {
+        self.active
+            .pages()
+            .chain(self.background.iter().flat_map(Tab::pages))
     }
 
     pub fn ordered(&self) -> Vec<&Tab<P>> {
@@ -373,33 +191,25 @@ impl<P> Tabs<P> {
     }
 }
 
-/// A successful first commit has no outgoing Page. A stale or unbound
-/// destination cannot produce a commit at all.
-pub(super) struct PageCommit {
-    pub previous: Option<Handle>,
-    pub hold_previous: bool,
-}
-
 impl Tabs<Handle> {
+    pub fn take_pending_requests(&mut self) -> Vec<(Document, URLRequest)> {
+        std::iter::once(&mut self.active)
+            .chain(&mut self.background)
+            .filter_map(Tab::take_pending_request)
+            .collect()
+    }
+
     /// The outgoing handle stays alive until the root and input router
     /// release it. A first commit has no previous surface to hold.
-    pub fn commit_pending(&mut self, document: Document, url: &str) -> Option<PageCommit> {
+    pub(super) fn commit_pending(&mut self, document: Document, url: &str) -> Option<PageCommit> {
         let active = self.active.id == document.0;
-        let tab = self.get_mut(document.0)?;
-        if tab.contents.pending_page()?.document != document {
-            return None;
-        }
-        // ContentFaviconDriver::DidFinishNavigation keeps the old icon until commit.
-        let hold = active && tab.contents.can_hold_previous_paint(url);
-        tab.favicon = None;
-        let previous = tab.contents.commit_pending_navigation(document.1);
-        if let Some(page) = &previous {
+        let commit = self
+            .get_mut(document.0)?
+            .commit_pending(document, url, active)?;
+        if let Some(page) = &commit.previous {
             self.retire_document(page.document);
         }
-        Some(PageCommit {
-            previous,
-            hold_previous: hold,
-        })
+        Some(commit)
     }
 
     /// Retire that producer's auxiliary requests even if the tab has since
@@ -410,7 +220,6 @@ impl Tabs<Handle> {
             return false;
         };
         if !tab
-            .contents
             .primary_page()
             .is_some_and(|page| page.document == document)
         {
@@ -421,9 +230,13 @@ impl Tabs<Handle> {
     }
 
     /// Queued events must still belong to the current document generation.
+    pub fn is_pending(&self, document: Document) -> bool {
+        self.get(document.0)
+            .is_some_and(|tab| tab.is_pending(document.1))
+    }
+
     pub fn primary_page(&self, document: Document) -> Option<&Handle> {
         self.get(document.0)?
-            .contents
             .primary_page()
             .filter(|page| page.document == document)
     }
@@ -439,27 +252,8 @@ impl Tabs<Handle> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn failed_outgoing_page_does_not_replace_the_pending_title() {
-        let mut tab = Tab::<()>::new(1);
-        let request = URLRequest::default();
-        let first = tab
-            .contents
-            .begin_navigation(&request, "about:blank".into(), "First".into());
-        tab.contents.attach_pending_page(first, ()).unwrap();
-        tab.contents.commit_pending_navigation(first);
-        let next =
-            tab.contents
-                .begin_navigation(&request, "https://next.test/".into(), "Next".into());
-
-        tab.mark_page_failed();
-        assert_eq!(tab.contents.status.title, "Next");
-        assert!(tab.contents.status.loading);
-        assert!(tab.contents.discard_pending_navigation(next));
-        assert_eq!(tab.contents.status.title, "Page error");
-        assert!(!tab.contents.status.loading);
-    }
+    use navigation_history::FrameLoadType;
+    use web_contents::{NavigationController, PageStatus, SessionStorageNamespace, WebContents};
 
     #[test]
     fn closing_selects_the_right_neighbor_even_across_a_gap() {
@@ -478,21 +272,20 @@ mod tests {
     #[test]
     fn inactive_tab_retains_owned_document_history_and_order() {
         let mut tabs = Tabs::<Box<String>>::new();
-        tabs.active.contents = WebContents::new(
+        *tabs.active.fixture() = WebContents::new(
             Some(Box::new("first document".into())),
             PageStatus::default(),
             NavigationController::default(),
             SessionStorageNamespace::new(),
         );
-        let identity = tabs.active.contents.primary_page().unwrap().as_ref() as *const String;
+        let identity = tabs.active.primary_page().unwrap().as_ref() as *const String;
         let item = navigation_history::HistoryItemOwner::Create();
         item.SetURL("https://first.test".into());
         tabs.active
-            .contents
+            .fixture()
             .commit_history(item.Snapshot(), FrameLoadType::Standard);
-        tabs.active.contents.status.location = "https://first.test".into();
         let second = tabs.add();
-        tabs.active.contents = WebContents::new(
+        *tabs.active.fixture() = WebContents::new(
             Some(Box::new("second document".into())),
             PageStatus::default(),
             NavigationController::default(),
@@ -500,14 +293,11 @@ mod tests {
         );
         assert!(tabs.activate(1));
         assert_eq!(
-            tabs.active.contents.primary_page().unwrap().as_ref() as *const String,
+            tabs.active.primary_page().unwrap().as_ref() as *const String,
             identity
         );
-        assert_eq!(
-            tabs.active.contents.controller.history()[0].url,
-            "https://first.test"
-        );
-        assert_eq!(tabs.active.contents.status.location, "https://first.test");
+        assert_eq!(tabs.active.fixture().history()[0].url, "https://first.test");
+        assert_eq!(tabs.active.status().location, "https://first.test");
         assert_eq!(
             tabs.ordered().iter().map(|tab| tab.id).collect::<Vec<_>>(),
             [1, second]
@@ -517,14 +307,14 @@ mod tests {
         assert!(tabs.close(1));
         assert_eq!(tabs.active.id, second);
         assert_eq!(
-            tabs.active.contents.primary_page().map(|s| s.as_str()),
+            tabs.active.primary_page().map(|s| s.as_str()),
             Some("second document")
         );
         assert!(tabs.is_only(second));
         assert!(!tabs.close(second));
         assert_eq!(tabs.active.id, second);
         assert_eq!(
-            tabs.active.contents.primary_page().map(|s| s.as_str()),
+            tabs.active.primary_page().map(|s| s.as_str()),
             Some("second document")
         );
         assert!(tabs.background.is_empty());

@@ -29,9 +29,6 @@ pub trait NodeBindingHost {
     fn DocumentHasFocus(&self, document: &Document) -> bool;
     /// Whether the document is attached to a visible Page.
     fn IsPageVisible(&self) -> bool;
-    /// Path::length (platform/geometry/path.cc) of parsed SVG path data,
-    /// over the platform path value service; `None` for invalid geometry.
-    fn PathLength(&self, path: &dom::svg_path_parser::ParsedSVGPath) -> Option<f32>;
     /// ContainerNode::QuerySelectorAll (container_node.cc ->
     /// SelectorQuery::QueryAll, the CSS area's): the static NodeList of
     /// node `index` (wrapper `root`) for `selectors`, the converted
@@ -109,17 +106,6 @@ pub trait NodeBindingHost {
     /// TreeScope::GetSelection): the document's DOMSelection wrapper.
     fn Selection(&self) -> HostResult {
         webapi_bindings::host_result::type_error("Illegal invocation")
-    }
-    /// Path::PointAtLength (platform/geometry/path.cc) of parsed SVG path
-    /// data, over the platform path value service; `None` for invalid
-    /// geometry. The default is the host without that service.
-    fn PathPointAtLength(
-        &self,
-        path: &dom::svg_path_parser::ParsedSVGPath,
-        length: f32,
-    ) -> Option<(f32, f32)> {
-        let _ = (path, length);
-        None
     }
     /// An SVG element's animated property (svg_element.h: the element owns
     /// its SVGAnimatedPropertyBase objects, so each is the same object on
@@ -233,7 +219,7 @@ pub enum ElementsCollectionKind {
 }
 
 /// The host of a binding the facade's services do not reach (a generated
-/// constructor): no focus, no path geometry, no selector queries.
+/// constructor): no focus or selector queries.
 pub struct NoNodeBindingHost;
 
 impl NodeBindingHost for NoNodeBindingHost {
@@ -242,9 +228,6 @@ impl NodeBindingHost for NoNodeBindingHost {
     }
     fn DocumentHasFocus(&self, _: &Document) -> bool {
         false
-    }
-    fn PathLength(&self, _: &dom::svg_path_parser::ParsedSVGPath) -> Option<f32> {
-        None
     }
     fn QuerySelectorAll(
         &self,
@@ -2474,59 +2457,37 @@ fn NamespacesUsed() -> [&'static str; 2] {
     [XML_NAMESPACE, XMLNS_NAMESPACE]
 }
 
-// SVGGeometryElement::getTotalLength (core/svg/svg_geometry_element.cc) ->
-// Path::length (platform/geometry/path.cc), over the facade's path value
-// port. Only the path element's geometry is answered (its `d` data parsed
-// by the DOM engine); the other geometry elements have no script-side path
-// yet and keep the former "not installed" TypeError.
+// SVGPathElement overrides SVGGeometryElement's platform Path queries.
+// Source: core/svg/svg_path_element.cc:93-123. The DOM supplies path data.
+// Non-path shapes still have no script-visible geometry in this binding.
+impl NodeBinding<'_> {
+    fn SVGPathQuery(&self) -> IDLResult<dom::svg_path_query::SVGPathQuery> {
+        let node = self.Node();
+        if node.Name() != "path" {
+            return Err(IDLException::TypeError("host method is not installed".into()));
+        }
+        let data = node.FindAttribute("d").map_or("", |attr| attr.value.as_str());
+        Ok(dom::svg_path_query::SVGPathQuery::new(data))
+    }
+}
+
 impl SVGGeometryElementImpl for NodeBinding<'_> {
     fn getTotalLength(&mut self) -> IDLResult<f32> {
-        let node = self.Node();
-        if node.Name() != "path" {
-            return Err(IDLException::TypeError("host method is not installed".into()));
-        }
-        let Some(data) = node.FindAttribute("d").map(|attribute| attribute.value.as_str()) else {
-            return Ok(0.0);
-        };
-        let Some(parsed) = dom::svg_path_parser::ParseSVGPathDefault(data) else {
-            return Ok(0.0);
-        };
-        self.host
-            .PathLength(&parsed)
-            .ok_or_else(|| IDLException::TypeError("invalid SVG path geometry".into()))
+        Ok(self.SVGPathQuery()?.GetTotalLength())
     }
 
-    // SVGGeometryElement::getPointAtLength (svg_geometry_element.cc:
-    // 244-276): an empty path throws InvalidStateError; the distance is
-    // clamped to [0, Path::length()], then Path::PointAtLength gives the
-    // detached SVGPoint. As getTotalLength, only the path element's
-    // geometry is answered.
     fn getPointAtLength(&mut self, distance: f32) -> IDLResult<HostObjectRef> {
-        let node = self.Node();
-        if node.Name() != "path" {
-            return Err(IDLException::TypeError("host method is not installed".into()));
-        }
-        let parsed = node
-            .FindAttribute("d")
-            .and_then(|attribute| dom::svg_path_parser::ParseSVGPathDefault(&attribute.value))
-            .filter(|parsed| !parsed.commands.is_empty());
-        let Some(parsed) = parsed else {
+        let query = self.SVGPathQuery()?;
+        if query.IsEmpty() {
             return Err(IDLException::DOM("InvalidStateError", "The element's path is empty."));
-        };
+        }
         let length = if distance < 0.0 {
             0.0
         } else {
-            let total = self
-                .host
-                .PathLength(&parsed)
-                .ok_or_else(|| IDLException::TypeError("invalid SVG path geometry".into()))?;
-            distance.min(total)
+            distance.min(query.GetTotalLength())
         };
-        let (x, y) = self
-            .host
-            .PathPointAtLength(&parsed, length)
-            .ok_or_else(|| IDLException::TypeError("invalid SVG path geometry".into()))?;
-        match FromHostResult(self.host.CreateSVGPoint(x, y))? {
+        let p = query.GetPointAtLength(length);
+        match FromHostResult(self.host.CreateSVGPoint(p.x(), p.y()))? {
             HostValue::Object(point) => Ok(point),
             _ => Err(IDLException::TypeError("Illegal invocation".into())),
         }

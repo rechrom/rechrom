@@ -1,4 +1,4 @@
-//! The scheduler chooses an owner when a queue is created. Only the
+//! PageThreadScheduler selects a thread when a Page requests a queue. Only the
 //! factory and commands cross threads. Page state stays on that owner.
 //! Chromium 6c1d401f, third_party/blink/renderer/platform/scheduler/
 //! main_thread/main_thread_scheduler_impl.cc:796-819,2515-2541.
@@ -9,28 +9,30 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-/// Execution placement for content Pages within one renderer. Each Page
+/// Execution placement for Pages within one renderer. Each Page
 /// keeps its own queues and stays on its owner thread until destruction.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum MainThreadPolicy {
-    /// One main thread for all content Pages.
+    /// One main thread for all Pages.
     Shared,
     /// A separate main thread for each Page.
     #[default]
     Dedicated,
-    /// Assign tabs to a bounded set of owner threads, started on first use.
+    /// Assign Pages to a bounded set of owner threads, started on first use.
     FixedPool(std::num::NonZeroUsize),
 }
 
-/// Each tab keeps its document owner across navigations in shared or pool mode.
+/// Select or start the thread for a Page. Shared and pool modes reuse the
+/// same thread across navigations. Each document binds its own event loop
+/// when the renderer registers its queue on that thread.
 #[derive(Clone)]
-pub struct MainScheduler {
+pub struct PageThreadScheduler {
     policy: MainThreadPolicy,
     initialize: platform::ThreadInitializer,
     threads: Arc<Mutex<BTreeMap<usize, SequenceManager>>>,
 }
 
-impl MainScheduler {
+impl PageThreadScheduler {
     pub fn new(policy: MainThreadPolicy, initialize: platform::ThreadInitializer) -> Self {
         Self {
             policy,
@@ -39,18 +41,15 @@ impl MainScheduler {
         }
     }
 
-    pub(super) fn queue<T>(&self, tab: u64, controls: bool) -> io::Result<TaskQueue<T>> {
-        // Controls stay responsive during synchronous guest script. Reuse
-        // the same pool slot for successive navigations in a content tab.
+    pub(super) fn queue<T>(&self, owner: u64) -> io::Result<TaskQueue<T>> {
         let slot = match self.policy {
             MainThreadPolicy::Dedicated => None,
-            _ if controls => None,
             MainThreadPolicy::Shared => Some(0),
-            MainThreadPolicy::FixedPool(count) => Some(tab as usize % count.get()),
+            MainThreadPolicy::FixedPool(count) => Some(owner as usize % count.get()),
         };
         let Some(slot) = slot else {
             return Ok(SequenceManager::start(
-                format!("page-document-{tab}"),
+                format!("page-document-{owner}"),
                 stack::SCRIPT,
                 self.initialize.clone(),
                 true,
@@ -71,11 +70,11 @@ impl MainScheduler {
     }
 }
 
-/// One compositor sequence manager per renderer, one queue per widget.
+/// One shared compositor thread per renderer with a queue for each widget.
 #[derive(Clone)]
-pub struct CompositorScheduler(Arc<SequenceManager>);
+pub struct CompositorThread(Arc<SequenceManager>);
 
-impl CompositorScheduler {
+impl CompositorThread {
     pub fn new(initialize: platform::ThreadInitializer) -> io::Result<Self> {
         SequenceManager::start(
             "page-compositor".into(),

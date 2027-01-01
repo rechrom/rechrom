@@ -71,14 +71,13 @@ use crate::InteractionFrameId;
 pub(crate) struct PageInputControllers {
     pub(crate) preferences: crate::embedder::InputPreferences,
     /// Page::GetDragController() (drag_controller.h).
-    pub drag_controller: Rc<interaction_default::core::page::drag_controller::DragController>,
+    drag_controller: interaction_default::core::page::drag_controller::DragController,
     /// The AutoscrollController with its host (the local root's
     /// WebFrameWidget and ChromeClient autoscroll and cursor notifications,
     /// ScrollManager's stop), created once by `InteractionEngine::
     /// EnsureScrollOwners` when the Page's first frame assembles its scroll
     /// owners.
-    pub autoscroll_services:
-        RefCell<Option<Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>>>,
+    autoscroll: OnceCell<Rc<mouse_autoscroll::PageMouseAutoscroll>>,
     /// The Page's LocalFrames by frame-tree identity, as EventHandler reaches
     /// other frames (FrameTree::Parent, HTMLFrameOwnerElement::ContentFrame,
     /// Node::GetDocument().GetFrame()). Each entry is the frame's EventHandler
@@ -98,18 +97,14 @@ pub(crate) struct PageInputControllers {
     cursor_hit_test: std::cell::Cell<Option<((u64, u64, u64), (u32, u32))>>,
 }
 
-#[derive(Clone, Copy)]
-pub(crate) enum CursorRefresh {
-    Lifecycle { force: bool },
-    Timer,
-}
+pub(crate) use interaction_event_handling::CursorRefresh;
 
 /// What EventHandler::UpdateCursor did for the widget
 /// ([`PageInputControllers::UpdateCursor`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CursorUpdate {
-    /// The HitTestCache proof and the mouse point are unchanged: no hit test
-    /// ran.
+    /// No hit test ran. The refresh had no subscriber or the hit proof
+    /// and mouse point were unchanged.
     Coalesced,
     /// The cursor was selected and set (the widget hears only a change).
     Updated,
@@ -199,12 +194,24 @@ impl PageInputControllers {
         );
     }
 
-    /// A same-document navigation stops the active controller. Release
-    /// the service borrow before calling back into the frame.
+    /// Install after resolving the root. A nested bind may have already
+    /// installed the Page's controller while the host was running.
+    pub(crate) fn InstallAutoscroll(
+        &self,
+        engine: Rc<dyn interaction_event_handling::IAutoscrollEngine>,
+        stop: Rc<dyn interaction_event_handling::autoscroll::AutoscrollStopServices>,
+    ) {
+        self.autoscroll.get_or_init(|| mouse_autoscroll::PageMouseAutoscroll::new(engine, stop));
+    }
+
+    pub(crate) fn AutoscrollServices(&self) -> Option<&Rc<mouse_autoscroll::PageMouseAutoscroll>> {
+        self.autoscroll.get()
+    }
+
+    /// A same-document navigation stops the active controller.
     pub(crate) fn StopAutoscroll(&self) {
         use crate::embedder::scroll::ScrollAutoscrollController;
-        let controller = self.autoscroll_services.borrow().clone();
-        if let Some(controller) = controller {
+        if let Some(controller) = self.AutoscrollServices() {
             controller.StopAutoscroll();
         }
     }
@@ -294,6 +301,14 @@ impl PageInputControllers {
         if matches!(refresh, CursorRefresh::Lifecycle { .. }) {
             Self::DispatchScrollbarActivities(&source.interaction, &host, root);
         }
+        // Scrollbar delivery may reenter the widget and cancel a subscription.
+        // A queued timer also needs a live listener when it actually fires.
+        let Some(handler) = source.interaction.units.EventHandlingEngine() else {
+            return CursorUpdate::Coalesced;
+        };
+        if !handler.ListensForCursorRefresh(refresh) {
+            return CursorUpdate::Coalesced;
+        }
         if self.CursorOverridden() {
             return CursorUpdate::Overridden;
         }
@@ -348,6 +363,10 @@ impl PageInputControllers {
             Ok(Err(update)) => return update,
             Err(_) => return CursorUpdate::Failed(ResidentCursorError::MissingFrameGeometry),
         };
+        // The embedding may have reentered during the prepared hit test.
+        if !handler.ListensForCursorRefresh(refresh) {
+            return CursorUpdate::Coalesced;
+        }
         // result.InnerNodeFrame()'s EventHandler selects the cursor; with no
         // node the local root's SelectAutoCursor picks the pointer.
         if let Some(frame_source) = hit.result
@@ -448,15 +467,13 @@ impl FrameEventHandling {
     /// Page::GetDragController().
     pub(crate) fn DragController(
         &self,
-    ) -> Rc<interaction_default::core::page::drag_controller::DragController> {
-        self.page.drag_controller.clone()
+    ) -> &interaction_default::core::page::drag_controller::DragController {
+        &self.page.drag_controller
     }
 
     /// The Page's AutoscrollController host, once the embedding set it.
-    pub(crate) fn AutoscrollServices(
-        &self,
-    ) -> Option<Rc<crate::event_handling_unit::mouse_autoscroll::PageMouseAutoscroll>> {
-        self.page.autoscroll_services.borrow().clone()
+    pub(crate) fn AutoscrollServices(&self) -> Option<&mouse_autoscroll::PageMouseAutoscroll> {
+        self.page.AutoscrollServices().map(Rc::as_ref)
     }
 
     /// The key DragController observes this frame's Document by
@@ -574,7 +591,7 @@ impl EventHandlingUnit {
     ) -> Self {
         Self {
             page: Rc::new(PageInputControllers {
-                drag_controller: Rc::new(interaction_default::core::page::drag_controller::DragController::new(preferences.drag)),
+                drag_controller: interaction_default::core::page::drag_controller::DragController::new(preferences.drag),
                 preferences,
                 ..Default::default()
             }),

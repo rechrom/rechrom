@@ -512,9 +512,8 @@ fn main() {
             native: &["className"],
             host: &["focus", "blur", "style", "dataset"],
         },
-        // getTotalLength / getPointAtLength: Path::length and
-        // Path::PointAtLength through `NodeBindingHost` (the facade's port
-        // over the paint_skia value root, which an area may not name).
+        // SVGPathElement queries DOM path data. The Window store creates
+        // the detached SVGPoint returned by getPointAtLength.
         Binding {
             interface: "SVGGeometryElement",
             native: &["getTotalLength", "getPointAtLength"],

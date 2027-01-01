@@ -648,6 +648,14 @@ orientation, composited frames, frame durations and loop count. Only the
 calling Wasm Worker waits via `Atomics.wait`. The codec Worker writes RGBA
 pixels into shared Wasm memory and wakes the caller. No JSPI is required.
 
+For complete JPEG and static PNG files with a supported header, the
+response task publishes the natural dimensions and retains the encoded
+bytes. The raster client asks the codec Worker for pixels when it needs
+them. A JPEG header can advertise reduced sizes. A PNG header only
+advertises the original size. Animated PNG files, PNG files with a
+non-default orientation and images without a usable header stay on
+the regular frame decode path. No extra cache or executor is required.
+
 ICO/CUR and formats without WebCodecs support use `createImageBitmap`
 and a 2D `OffscreenCanvas`. This path returns an oriented snapshot, so
 animated files display their first frame. When WebCodecs lacks AVIF, the
@@ -1150,6 +1158,19 @@ outer browser's credentials.
 - `close()` is optional and called on browser disposal. The embedder owns
   cleanup if startup fails before browser construction.
 
+For a buffered resource, the Web adapter offers at most 512 KiB per BYOB
+read. A stream can return a short view immediately. Only one read is
+outstanding per response. When the reader confirms that the queue is
+drained, the adapter can report completion with the final bytes. A short
+read by itself never signals completion. The [response body test](tests/response_body.py)
+loads a script across a short read and multiple full views.
+
+The UI worker lends the transferred view to Fetch during the synchronous
+`resource` call. Fetch checks for a live request before copying the bytes
+directly into its own allocation. The worker drops the view on return,
+including when the request has been cancelled. Deploy `worker.js` and
+`rechrom.wasm` together.
+
 The Rust entry point uses `NetworkTransport::http` with the injected adapter.
 The [Node relay example](../../examples/browser-in-browser/README.md#node-relay)
 implements the JS interface without adding a server dependency to this package.
@@ -1204,16 +1225,16 @@ reactor continues to use the Preview 1 import in `wasi.js`.
 
 The executor starts pool threads as tasks arrive, up to each pool's
 concurrency limit. It reuses started threads and creates a timer thread
-only when a pool receives delayed work. The compositor and browser
-controls run separately from content. Each content Page keeps its own
-task queues and stays on its assigned Worker for its lifetime.
+only when a pool receives delayed work. The compositor runs separately.
+Each Page keeps its own task queues and stays on its assigned Worker
+for its lifetime.
 
-Set `mainThreadPolicy` when calling `createBrowser` to choose how content
-Pages share Workers. The default `'shared'` runs them on one renderer main
-thread. A long synchronous script can delay other Pages on that thread.
-Use `'dedicated'` for one Worker per Page or a positive integer for a
-fixed pool, started on demand and assigned by tab ID. The experimental
-`--host-script` backend always uses `'dedicated'`.
+Set `mainThreadPolicy` when calling `createBrowser` to choose how Pages
+share Workers. The default `'shared'` runs all Pages on one renderer main
+thread. A long synchronous script can delay other Pages on that thread,
+including the browser controls. Use `'dedicated'` for one Worker per Page
+or a positive integer for a pool that starts Workers on demand and assigns
+them by Page owner ID. The experimental `--host-script` backend always uses `'dedicated'`.
 
 For uncaught Worker failures, `onError` receives an Error whose message
 includes the cause, Worker ID, phase, linear memory size and Worker count.

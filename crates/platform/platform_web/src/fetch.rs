@@ -9,6 +9,12 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
+// network::URLLoader creates a bounded response pipe (url_loader.cc:
+// 1218-1224, loading_params.cc:14-20,31-45). wasm32 uses the 32-bit limit.
+// The outer browser has already performed wire reads and content decoding.
+// A BYOB read may return any available prefix, without waiting to fill it.
+const RESPONSE_PIPE_CAPACITY: usize = 512 * 1024;
+
 #[link(wasm_import_module = "rechrom")]
 extern "C" {
     fn fetch_start(
@@ -23,6 +29,7 @@ extern "C" {
         body_len: usize,
     );
     fn fetch_read(id: u32, max: usize);
+    fn fetch_copy(ptr: *mut u8, len: usize) -> bool;
     fn fetch_cancel(id: u32);
 }
 
@@ -34,7 +41,7 @@ struct Slot {
 }
 enum Reply {
     Headers(WireResponse),
-    Data(network_transport::WireBytes),
+    Data { bytes: network_transport::WireBytes, complete: bool },
     End,
 }
 #[derive(Default)]
@@ -51,10 +58,30 @@ impl std::fmt::Debug for Fetch {
     }
 }
 
-fn decode(status: u32, data: &[u8], allocator: &MemoryAllocator) -> io::Result<Reply> {
+fn decode(status: u32, len: usize, allocator: &MemoryAllocator) -> io::Result<Reply> {
+    if matches!(status, 1 | 3) && !(1..=RESPONSE_PIPE_CAPACITY).contains(&len) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    // Copy directly into the wire owner's allocation. The worker holds the
+    // transferred view only for this call, never a pointer into Wasm.
+    let mut data = Vec::new_in(allocator.clone());
+    data.try_reserve_exact(len).map_err(|_| io::ErrorKind::OutOfMemory)?;
+    if len != 0 {
+        // SAFETY: fetch_copy verifies the exact view length and writes all
+        // len bytes synchronously before returning true.
+        unsafe {
+            if !fetch_copy(data.as_mut_ptr(), len) {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            data.set_len(len);
+        }
+    }
     match status {
-        0 => Err(io::Error::other(String::from_utf8_lossy(data).into_owned())),
-        1 => Ok(Reply::Data(network_transport::WireBytes::from_owner(data.to_vec_in(allocator.clone())))),
+        0 => Err(io::Error::other(String::from_utf8_lossy(&data).into_owned())),
+        1 | 3 => Ok(Reply::Data {
+            bytes: network_transport::WireBytes::from_owner(data),
+            complete: status == 3,
+        }),
         2 => Ok(Reply::End),
         _ => {
             let mut response = WireResponse::default();
@@ -92,7 +119,9 @@ impl Fetch {
         Self(Default::default(), allocator)
     }
 
-    pub fn receive(&self, id: u32, kind: u32, data: &[u8]) {
+    /// Accept the current worker message. A cancelled request does not
+    /// allocate or copy its late payload.
+    pub fn receive(&self, id: u32, kind: u32, len: usize) {
         let Some(slot) = self
             .0
             .lock()
@@ -107,7 +136,7 @@ impl Fetch {
         s.reply = Some(if s.reply.is_some() {
             Err(io::ErrorKind::InvalidData.into())
         } else {
-            decode(kind, data, &self.1)
+            decode(kind, len, &self.1)
         });
         let waker = s.waker.take();
         drop(s);
@@ -194,7 +223,15 @@ impl HTTPTransfer for Transfer {
         if let Some(result) = s.reply.take() {
             s.reading = false;
             return Poll::Ready(match result? {
-                Reply::Data(bytes) => Ok(Some(bytes)),
+                Reply::Data { bytes, complete } => {
+                    // Blink DataPipeBytesConsumer::EndRead (data_pipe_bytes_consumer.cc:
+                    // 101-128). Consume the final bytes before exposing completion
+                    // through HTTPTransfer's separate EOF result.
+                    if complete {
+                        s.reply = Some(Ok(Reply::End));
+                    }
+                    Ok(Some(bytes))
+                }
                 Reply::End => Ok(None),
                 _ => Err(io::ErrorKind::InvalidData.into()),
             });
@@ -203,7 +240,7 @@ impl HTTPTransfer for Transfer {
         if !s.reading {
             s.reading = true;
             drop(s);
-            unsafe { fetch_read(self.id, max) }
+            unsafe { fetch_read(self.id, max.min(RESPONSE_PIPE_CAPACITY)) }
         }
         Poll::Pending
     }

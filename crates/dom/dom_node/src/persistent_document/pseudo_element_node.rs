@@ -202,12 +202,12 @@ impl PersistentDocument {
         let node = if let Some(node) = self.GeneratedPseudoElement(parent, kind) {
             node
         } else {
-            let node = self.Allocate(
-                DOMNodeType::kElement,
+            let node = self.AllocateElement(
                 self.Node(parent).Namespace(),
                 String::from("::pseudo"),
                 String::new(),
                 Vec::new(),
+                None,
             );
             self.arena[node].parent = Some(parent);
             self.generated_pseudo_elements

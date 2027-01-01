@@ -91,7 +91,7 @@ fn page_engine_slots_keep_supplied_instances() {
     check_slots(
         &items("browser/browser_renderer/src/lib.rs"),
         "BrowserRenderer",
-        &["MainScheduler", "CompositorScheduler", "Arc<dyn Executor>"],
+        &["PageThreadScheduler", "CompositorThread", "Arc<dyn Executor>"],
     );
     check_slots(
         &items("browser/browser/src/page/page_rendering.rs"),

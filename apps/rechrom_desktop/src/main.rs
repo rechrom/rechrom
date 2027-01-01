@@ -87,8 +87,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let create_timer = context_options.create_timer.clone();
     let session = browser_app::BrowserSession::new(options, context_options, headless)?;
     let renderer = browser_app::BrowserRenderer::new(
-        session.main_scheduler(),
-        session.compositor_scheduler()?,
+        session.page_thread_scheduler(),
+        session.compositor_thread()?,
         session.raster_executor(),
     );
     let browser = browser_app::BrowserApp::new(session, renderer);

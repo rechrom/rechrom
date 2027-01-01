@@ -397,8 +397,13 @@ impl AutoscrollStopServices for MiddleClickAutoscrollFrame {
         let timers = self
             .page
             .upgrade()
-            .and_then(|page| page.Frame(self.host.host.Root()))
-            .and_then(|handling| handling.Timers());
+            .and_then(|page| page.Source(self.host.host.Root()))
+            .filter(|source| {
+                source.interaction.units.EventHandlingEngine().is_some_and(|handler| {
+                    handler.ListensForCursorRefresh(super::CursorRefresh::Timer)
+                })
+            })
+            .and_then(|source| source.Input().Timers());
         if let Some(timers) = timers {
             if !timers.cursor_update.IsActive() {
                 timers.cursor_update.StartOneShotMilliseconds(20);
@@ -573,9 +578,8 @@ impl PageEventHandlerFrame {
         })
         .expect("attached Frame Document")
     }
-    fn MiddleClickController(&self) -> Option<Rc<dyn IAutoscrollEngine>> {
-        let services = self.owners.page.autoscroll_services.borrow();
-        Some(services.as_ref()?.Engine())
+    fn MiddleClickController(&self) -> Option<&dyn IAutoscrollEngine> {
+        Some(self.owners.page.AutoscrollServices()?.Engine())
     }
     /// Element::DefaultToolTip and the form-control overrides
     /// (html_form_control_element.cc, file_input_type.cc,
@@ -771,7 +775,7 @@ impl<'scope> EventHandlerFrame<'scope> for PageEventHandlerFrame {
     }
     fn MiddleClickAutoscrollEnabled(&self) -> bool {
         foundation::RuntimeEnabledFeatures::MiddleClickAutoscrollEnabled()
-            && self.owners.page.autoscroll_services.borrow().is_some()
+            && self.MiddleClickController().is_some()
     }
     fn HandleMouseMoveForMiddleClickAutoscroll(&self, _event: &WebMouseEvent) {
         if let Some(engine) = self.MiddleClickController() {

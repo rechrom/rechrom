@@ -26,6 +26,7 @@ struct TextInput {
     commands: ImeCommands,
     state: Rc<Cell<Option<TextInputState>>>,
     cancellations: Rc<Cell<usize>>,
+    prepared_touch: Rc<Cell<Option<u32>>>,
 }
 
 impl TextInputProvider for TextInput {
@@ -36,6 +37,9 @@ impl TextInputProvider for TextInput {
         self.state.set(state);
     }
     fn update_geometry(&self, _: Option<CaretRect>) {}
+    fn prepare_touch(&self, request: u32, _: platform::text_input::TextInputTarget) {
+        self.prepared_touch.set(Some(request));
+    }
     fn cancel_composition(&self) {
         self.cancellations.set(self.cancellations.get() + 1);
     }
@@ -201,8 +205,8 @@ fn attach_window(
         tasks: raster_tasks.clone(),
     });
     let renderer = BrowserRenderer::new(
-        session.main_scheduler(),
-        session.compositor_scheduler().unwrap(),
+        session.page_thread_scheduler(),
+        session.compositor_thread().unwrap(),
         raster,
     );
     let browser = BrowserApp::new(session, renderer);
@@ -523,8 +527,9 @@ fn mobile_without_viewport_meta_fits_the_wide_layout() {
 
 #[test]
 fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
-    // Observe execution, not just construction. The controls, the initial
-    // content and each replacement must start the loader selected at the app.
+    // The toolbar, sidebar, tab and replacements use the selected engines.
+    // Shared placement still gives each Page its own script runtime.
+    static RUNTIMES: AtomicUsize = AtomicUsize::new(0);
     static LOADS: AtomicUsize = AtomicUsize::new(0);
     static PAGES: AtomicUsize = AtomicUsize::new(0);
     static PAINTS: AtomicUsize = AtomicUsize::new(0);
@@ -535,6 +540,21 @@ fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
     static PRESENTERS: AtomicUsize = AtomicUsize::new(0);
     static DISPLAYS: AtomicUsize = AtomicUsize::new(0);
     static WIDGETS: AtomicUsize = AtomicUsize::new(0);
+    struct SelectedScript;
+    impl browser::ScriptRuntimeProvider for SelectedScript {
+        fn initialize_thread(&self, owner: &browser::MemoryAllocator) {
+            browser::QuickJsProvider.initialize_thread(owner);
+        }
+
+        fn create_runtime(&self, options: browser::RuntimeOptions) -> Box<dyn browser::JavaScriptRuntime> {
+            static OWNER: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
+            let owner = std::thread::current().id();
+            assert_eq!(*OWNER.get_or_init(|| owner), owner, "all Pages share a document thread");
+            RUNTIMES.fetch_add(1, Ordering::Relaxed);
+            browser::QuickJsProvider.create_runtime(options)
+        }
+    }
+
     struct SelectedLoader;
     impl browser::PageLoader for SelectedLoader {
         fn start(
@@ -548,6 +568,8 @@ fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
 
     let layout = BrowserLayout::MOBILE_TOP;
     let options = Options {
+        main_thread_policy: browser_app::MainThreadPolicy::Shared,
+        script: Some(Arc::new(SelectedScript)),
         page: browser_app::PageFactories {
             document: |allocator, style| {
                 PAGES.fetch_add(1, Ordering::Relaxed);
@@ -597,6 +619,7 @@ fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
     exercise_window(options, layout.top_height() as usize, 2);
     let pages = PAGES.load(Ordering::Relaxed);
     assert!(pages >= 4, "expected toolbar, initial page, navigation and new tab, got {pages}");
+    assert_eq!(RUNTIMES.load(Ordering::Relaxed), pages);
     assert_eq!(STYLES.load(Ordering::Relaxed), pages);
     assert_eq!(MAINS.load(Ordering::Relaxed), pages);
     assert_eq!(LAYERIZERS.load(Ordering::Relaxed), pages);
@@ -680,6 +703,7 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
                     r#type: kind,
                     points,
                     unique_touch_event_id: sequence.get(),
+                    text_input_request: (kind == TouchEventType::kStart).then_some(sequence.get()),
                     touch_start_or_first_touch_move: kind == TouchEventType::kStart,
                     ..Default::default()
                 })),
@@ -724,6 +748,91 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
                     }
                 }
             };
+        // The mounted document owns the editor selected by the first contact.
+        // Detaching its slot returns input to the tab and preserves the editor.
+        let sidebar = app
+            .mount(browser_app::PageOptions::sidebar(
+                r#"<!doctype html><style>
+                   section{height:180px;overflow:auto}
+                   button{display:block;width:100%;height:180px;border:0;background:red}
+                   button+button{background:blue}
+                   button:hover{background:yellow}
+                   span{position:relative}</style>
+                   <body style="margin:0;background:red">
+                   <input value="side" style="width:160px;height:64px">
+                   <section><button><span>First row</span></button>
+                   <button><span>Second row</span></button></section>"#,
+                "Inspector",
+                || {},
+            ))
+            .unwrap();
+        let edit_sidebar = |app: &mut Application| {
+            wait_for_pixel(app, "sidebar displayed", &|p| p.search[3] == [255, 0, 0]);
+            tap(app, 290., 82.);
+        };
+        edit_sidebar(&mut app);
+        wait_for_editor(&mut app, "sidebar editor", |s| {
+            String::from_utf16_lossy(&s.text) == "side"
+        });
+        assert_eq!(client.prepared_touch.take(), Some(sequence.get() - 1));
+        ime.send(ImeCommand::CommitText("!".into()));
+        wait_for_editor(&mut app, "sidebar edit", |s| {
+            String::from_utf16_lossy(&s.text).contains('!')
+        });
+        let before_detach = client.cancellations.get();
+        app.set_page("sidebar", None).unwrap();
+        wait_for_pixel(&mut app, "sidebar detached", &|p| p.search[3] == [0, 255, 0]);
+        assert!(client.cancellations.get() > before_detach);
+        sidebar.show_in("sidebar").unwrap();
+        edit_sidebar(&mut app);
+        wait_for_editor(&mut app, "sidebar restored", |s| {
+            String::from_utf16_lossy(&s.text).contains('!')
+        });
+        // Both surfaces are below the toolbar. Crossing between them must
+        // still send a mouse leave to the previously hovered document.
+        let hover = |app: &mut Application, x| {
+            app.handle_event(
+                &window,
+                WindowEvent::Input(InputEvent::Mouse(MouseEvent {
+                    r#type: MouseEventType::kMove,
+                    position: Offset { x, y: 200. },
+                    ..Default::default()
+                })),
+            );
+        };
+        hover(&mut app, 290.);
+        wait_for_pixel(&mut app, "sidebar hover", &|p| p.search[3] == [255, 255, 0]);
+        hover(&mut app, 100.);
+        wait_for_pixel(&mut app, "sidebar leave", &|p| p.search[3] == [255, 0, 0]);
+        // Scroll the nested list and drag back over a positioned inline label.
+        for (phase, delta) in [(WheelPhase::kBegan, -180.), (WheelPhase::kEnded, 0.)] {
+            app.handle_event(
+                &window,
+                WindowEvent::Wheel(platform::host::wheel::WheelSample {
+                    position: Offset { x: 290., y: 210. },
+                    delta: Offset { x: 0., y: delta * f64::from(scale) },
+                    precise: true,
+                    phase,
+                    native: None,
+                    modifiers: EventModifiers::default(),
+                    scale: scale.into(),
+                    observed_at: Instant::now(),
+                }),
+            );
+        }
+        wait_for_pixel(&mut app, "sidebar wheel", &|p| p.search[3] == [0, 0, 255]);
+        touch(&mut app, TouchEventType::kStart, 290., 210.);
+        for y in [240., 270., 300., 330., 360.] {
+            std::thread::sleep(Duration::from_millis(16));
+            touch(&mut app, TouchEventType::kMove, 290., y);
+        }
+        touch(&mut app, TouchEventType::kEnd, 290., 360.);
+        wait_for_pixel(&mut app, "sidebar touch", &|p| {
+            p.search[3] == [255, 0, 0] && p.search[0] == [0, 255, 0]
+        });
+        drop(sidebar);
+        wait_for_pixel(&mut app, "sidebar released", &|p| p.search[3] == [0, 255, 0]);
+
         let edit_address = |app: &mut Application| {
             tap(app, 120., 26.);
             wait_for_editor(app, "selected address", |s| {
@@ -880,6 +989,11 @@ fn exercise_window(mut options: Options, toolbar_height: usize, scale: u32) {
                 p.menu == [255; 3] && p.top == background
             });
         };
+        open_picker(&mut app);
+        // A second tap on the trigger closes the picker. Its release must
+        // not reopen it before the next intentional tap.
+        tap(&mut app, 320., 26.);
+        wait_for_pixel(&mut app, "picker closed", &|p| p.menu == [0, 255, 255]);
         open_picker(&mut app);
         tap(&mut app, 175., 87.); // New tab
         wait_for_pixel(&mut app, "inset search field", &|p| {

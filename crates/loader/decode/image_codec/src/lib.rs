@@ -20,10 +20,10 @@ pub struct ImageDecodeInput<'a> {
     pub mime_type: &'a str,
 }
 
-/// Blink deferred_image_decoder.cc:338-355. A known static bitmap can
+/// Blink deferred_image_decoder.cc:338-355. A complete bitmap can
 /// publish its natural dimensions without materializing a pixel buffer.
 #[derive(Clone, Copy)]
-pub struct StaticImageMetadata {
+pub struct ImageFrameMetadata {
     pub filename_extension: Option<&'static str>,
     pub size: IntrinsicSize,
     pub orientation: image_resource::ImageOrientation,
@@ -31,7 +31,7 @@ pub struct StaticImageMetadata {
     pub opaque: bool,
 }
 
-impl StaticImageMetadata {
+impl ImageFrameMetadata {
     /// A deferred decode must reproduce the admitted still image, including
     /// alpha and orientation. The target may be a supported smaller size.
     pub fn ValidateFrame(&self, frame: &DecodedImage, size: IntrinsicSize, len: usize) -> io::Result<()> {
@@ -74,7 +74,36 @@ pub struct DecodedImage {
 }
 
 // cpp: image_decoder/image_decoder.h:25-29
+/// ImageFrameGenerator::DecodeAndScale, image_frame_generator.cc:110-202.
+/// The codec owns the frame dependency state. The generator supplies its
+/// encoded input and the raster consumer lends a destination for one frame.
+pub trait ImageFrameDecoder: Send + Sync {
+    fn DecodeFrame(
+        &self,
+        bytes: &[u8],
+        index: usize,
+        pixels: &mut [u8],
+    ) -> io::Result<()>;
+}
+
+/// Complete timeline from the metadata decoder, before any pixel requests.
+pub struct ImageAnimation {
+    pub metadata: ImageFrameMetadata,
+    pub durations: Vec<std::time::Duration>,
+    pub repetition_count: i32,
+    pub decoder: Box<dyn ImageFrameDecoder>,
+}
+
 pub trait ImageDecoder {
+    /// DeferredImageDecoder::PrepareLazyDecodedFrames, cc:411-467. Providers
+    /// without indexed decode keep their normal frame production path.
+    fn DecodeAnimation(
+        &mut self,
+        _input: &ImageDecodeInput<'_>,
+    ) -> io::Result<Option<ImageAnimation>> {
+        Ok(None)
+    }
+
     /// Lowercase MIME types advertised to source selection and HTTP.
     fn SupportedTypes(&self) -> &'static [&'static str] {
         &[]
@@ -91,12 +120,13 @@ pub trait ImageDecoder {
         None
     }
 
-    /// Blink image_decoder.cc:533-553. None keeps the regular frame path
-    /// for codecs that cannot determine static metadata from headers alone.
+    /// Blink image_decoder.cc:533-553. The response task calls this on the
+    /// installed decoder before submitting a frame job. Inspect headers only.
+    /// None keeps the regular frame path for codecs without static metadata.
     fn DecodeSize(
         &mut self,
         _input: &ImageDecodeInput<'_>,
-    ) -> io::Result<Option<StaticImageMetadata>> {
+    ) -> io::Result<Option<ImageFrameMetadata>> {
         Ok(None)
     }
 
@@ -122,7 +152,7 @@ pub trait ImageDecoder {
     fn DecodeInto(
         &mut self,
         input: &ImageDecodeInput<'_>,
-        metadata: &StaticImageMetadata,
+        metadata: &ImageFrameMetadata,
         size: IntrinsicSize,
         pixels: &mut [u8],
     ) -> io::Result<()> {

@@ -646,6 +646,8 @@ impl HTMLImageLoader {
         std::mem::take(&mut self.state.borrow_mut().decode_results)
     }
 }
+impl crate::supplementable::Supplement<DOMNode> for HTMLImageLoader {}
+
 impl PersistentDocument {
     /// HTMLImageLoader's ShouldSkipEventDispatch helper, cc:37-43. The
     /// original virtual class decides; Page only routes the resulting fact.
@@ -653,30 +655,25 @@ impl PersistentDocument {
         self.IsVideoElement(node)
     }
     pub fn EnsureHTMLImageLoader(&self, node: usize) -> Rc<HTMLImageLoader> {
-        let mut slot = self.arena[node].image_loader.borrow_mut();
-        slot.get_or_insert_with(|| {
-            let loader = HTMLImageLoader::new(
-                crate::Node {
-                    arena_id: self.arena_id,
-                    node_id: self.arena[node].id,
-                },
-                self.LoadEventDelayCounterForDocument(
-                    self.arena[node]
-                        .OwnerDocumentNode()
-                        .expect("image owner Document"),
-                ),
-                self.node_reference_observers.clone(),
-            );
-            let observer: Rc<
-                dyn crate::native_execution_context_lifetime::NativeExecutionContextObserver,
-            > = loader.clone();
-            self.NativeExecutionContextObservers().Register(&observer);
-            loader
-        })
-        .clone()
+        if let Some(loader) = self.ExistingHTMLImageLoader(node) {
+            return loader;
+        }
+        let owner = self.arena[node].OwnerDocumentNode().expect("image owner Document");
+        let loader = HTMLImageLoader::new(
+            self.NodeHandle(node),
+            self.LoadEventDelayCounterForDocument(owner),
+            self.node_reference_observers.clone(),
+        );
+        // Register may synchronously notify a destroyed execution context.
+        self.arena[node].supplements.Provide(loader.clone());
+        let observer: Rc<dyn crate::native_execution_context_lifetime::NativeExecutionContextObserver> =
+            loader.clone();
+        self.NativeExecutionContextObservers().Register(&observer);
+        loader
     }
+
     pub fn ExistingHTMLImageLoader(&self, node: usize) -> Option<Rc<HTMLImageLoader>> {
-        self.arena[node].image_loader.borrow().clone()
+        self.arena[node].supplements.Get()
     }
 }
 

@@ -41,10 +41,38 @@ impl LayoutWrite<'_> {
     }
 }
 
+/// FrameTree lends each owner document in child-to-root order. The final
+/// owner lives in LocalFrameRoot. No layout borrow outlives its document lease.
+pub trait NativeIntersectionFrames {
+    fn VisitAncestors(&self, visit: &mut dyn FnMut(LayoutOutput<'_>, u64, bool) -> bool) -> bool;
+}
+
+impl dyn NativeIntersectionFrames + '_ {
+    /// Enter the parent's dispatch and SVG scopes for exactly one step of
+    /// LayoutView::MapToVisualRectInAncestorSpaceInternal (layout_view.cc:501-527).
+    pub fn VisitOwners(&self, mut visit: impl FnMut(&LayoutObjectTree, u64, bool) -> bool) -> bool {
+        self.VisitAncestors(&mut |output, owner, outermost| {
+            let _scope = output.engine.NativeScrollPassScope();
+            let Some(tree) = output.engine.GetLayoutTree() else {
+                return false;
+            };
+            let _svg_resources = SVGResourceQueryScope::new(tree);
+            !tree.Root().NeedsLayout() && visit(tree, owner, outermost)
+        })
+    }
+}
+
+impl std::fmt::Debug for dyn NativeIntersectionFrames + '_ {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NativeIntersectionFrames")
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
-pub enum NativeIntersectionRoot {
+pub enum NativeIntersectionRoot<'a> {
     Document,
     Element(u64),
+    ImplicitFrame(&'a dyn NativeIntersectionFrames),
 }
 
 // Kept: embedders can replace or omit intersection operations on resident layout.

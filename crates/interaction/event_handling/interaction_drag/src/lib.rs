@@ -3,16 +3,20 @@
 //! EventHandler's target drag transaction, event_handler.cc:1376-1520.
 //! Call-scoped ports dispatch against canonical DOM identities; no borrows of
 //! retained state survive author callbacks.
+use interaction_default::core::page::drag_controller::{DragTargetAction, DragTargetOperation};
 use interaction_event_dispatch::core::{
-    clipboard::data_transfer::DataTransfer, dom::events::event::EventTargetRef,
-    dom::events::node_event_targets::DomEventTargets,
+    dom::events::event::EventTargetRef, dom::events::node_event_targets::DomEventTargets,
     input::event_handling_util::WebInputEventResult,
 };
 use interaction_input::public::common::input::web_mouse_event::WebMouseEvent;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
+pub use interaction_input_frame::core::input::event_handler_drag::{
+    DragTargetInput, DragTargetPhase, IDragTargetFrame,
 };
+use interaction_input_frame::core::input::{
+    event_handler::EventHandlerTurn, mouse_drag_frame::FrameDragTarget,
+};
+use std::rc::Rc;
+
 /// The drag target out of its user-agent shadow trees, as
 /// HitTestResult::SetToShadowHostIfInUAShadowRoot (hit_test_result.cc:
 /// 282-302) does for the hit's node; author shadow roots keep their
@@ -33,68 +37,40 @@ fn DragTargetOutOfUserAgentShadow(
         Some(node)
     })
 }
-#[derive(Default)]
-pub struct EventHandlerDragState {
-    target: RefCell<Option<EventTargetRef>>,
-    only_drag_over: Cell<bool>,
-}
-impl EventHandlerDragState {
-    pub fn Clear(&self) {
-        self.target.borrow_mut().take();
-        self.only_drag_over.set(false);
-    }
-    pub fn Target(&self) -> Option<EventTargetRef> {
-        self.target.borrow().clone()
-    }
-    pub fn SetTarget(&self, target: Option<EventTargetRef>) {
-        self.target.replace(target);
-    }
-}
-
-// Kept: EventHandler's frame operations in event_handler.cc:1376-1523.
-// Each local frame lends hit testing, scrolling and dispatch for one call.
-pub trait IDragTargetFrame {
-    fn HasView(&self) -> bool;
-    fn GetDocument(&self) -> Rc<DomEventTargets>;
-    fn HitTestInnerElement(&self, event: &WebMouseEvent) -> Option<EventTargetRef>;
-    fn UpdateAutoscroll(&self, target: Option<&EventTargetRef>, event: &WebMouseEvent);
-    /// None means a local DOM target. A child may return kNotHandled,
-    /// which must not cause a second dispatch to the frame owner.
-    fn DispatchToLocalFrame(
-        &self,
-        target: &EventTargetRef,
-        input: &DragTargetInput<'_>,
-    ) -> Option<WebInputEventResult>;
-    fn DispatchSourceDrag(&self, event: &WebMouseEvent);
-    fn DispatchDrag(
-        &self,
-        kind: &str,
-        target: &EventTargetRef,
-        related: Option<&EventTargetRef>,
-        event: &WebMouseEvent,
-        data: &Rc<DataTransfer>,
-    ) -> WebInputEventResult;
-    fn ClearDragState(&self);
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum DragTargetPhase {
-    Update,
-    Cancel,
-    Drop,
-}
-
-pub struct DragTargetInput<'a> {
-    pub phase: DragTargetPhase,
-    pub state: &'a EventHandlerDragState,
-    pub frame: &'a dyn IDragTargetFrame,
+/// One widget transaction. DOM phases across local frames use the same engine.
+pub struct DragTargetTurn<'a, 'scope> {
+    pub turn: &'a dyn EventHandlerTurn<'scope>,
+    pub local_root: &'a Rc<()>,
     pub event: &'a WebMouseEvent,
-    pub data: &'a Rc<DataTransfer>,
+    pub action: &'a DragTargetAction,
 }
 
 // Kept: the replaceable target side of EventHandler::UpdateDragAndDrop,
 // CancelDragAndDrop and PerformDragAndDrop (event_handler.cc:1376-1523).
 pub trait IDragTargetEngine {
+    // web_frame_widget_impl.cc:650-750,1499-1525. Enter the Page controller
+    // once and use this same engine for updates in each destination frame.
+    fn HandleDrag(
+        &self,
+        input: DragTargetTurn<'_, '_>,
+    ) -> Result<DragTargetOperation, &'static str> {
+        let DragTargetTurn {
+            turn,
+            local_root,
+            action,
+            event,
+        } = input;
+        let dispatcher = turn.Dispatcher(local_root);
+        let handler = turn.Frame(local_root).Handler();
+        let drag = dispatcher.GetPage().GetDragController();
+        // The Page's DragController observes this frame's Document while it runs
+        // the drop target (ExecutionContextLifecycleObserver).
+        drag.SetExecutionContext(dispatcher.ExecutionContextIdentity());
+        let dispatch = |input: &DragTargetInput<'_>| self.HandleInput(input);
+        let target = FrameDragTarget::new(turn, &*dispatcher, &handler, &dispatch);
+        target.HandleTargetDrag(drag, action, event)
+    }
+
     fn HandleInput(&self, input: &DragTargetInput<'_>) -> WebInputEventResult;
 }
 
@@ -164,15 +140,15 @@ impl DragTargetEngine {
                 }
             }
             if target.is_some() {
-                state.only_drag_over.set(true);
+                state.SetOnlyDragOver(true);
             }
         } else if let Some(target) = &target {
             result = port.DispatchToLocalFrame(target, input).unwrap_or_else(|| {
-                if !state.only_drag_over.get() {
+                if !state.OnlyDragOver() {
                     port.DispatchSourceDrag(event);
                 }
                 let result = port.DispatchDrag("dragover", target, None, event, data);
-                state.only_drag_over.set(false);
+                state.SetOnlyDragOver(false);
                 result
             });
         }

@@ -297,6 +297,8 @@ fn actions_page(
                 history,
                 temporal,
                 spin,
+                Box::new(crate::RangeInputEngine),
+                Box::new(crate::KeyboardDefaultEngine),
                 anchor,
                 Box::new(crate::PickerEngine::default()),
                 popup,
@@ -1379,6 +1381,8 @@ fn picker_policy_routes_click_script_chooser_replies_and_directory_results() {
                     Box::new(crate::FormHistoryEngine),
                     Box::new(crate::TemporalInputEngine),
                     Box::new(crate::SpinButtonEngine),
+                    Box::new(crate::RangeInputEngine),
+                    Box::new(crate::KeyboardDefaultEngine),
                     Box::new(crate::AnchorEngine),
                     Box::new(Pickers {
                         children: PickerEngine::new(
@@ -1798,6 +1802,99 @@ fn anchor_policy_routes_activation_delayed_clicks_and_pending_targets() {
 }
 
 #[test]
+fn range_and_keyboard_defaults_share_one_turn_without_double_handling() {
+    use interaction::input_events::{InputEvent, KeyEvent};
+
+    #[derive(Default)]
+    struct Calls {
+        range: Cell<usize>,
+        keyboard: Cell<usize>,
+    }
+    struct Keys(Rc<Calls>);
+    impl crate::IRangeInputEngine for Keys {
+        fn HandleKey(&self, input: &crate::RangeInput<'_>) -> crate::RangeKeyResult {
+            self.0.range.set(self.0.range.get() + 1);
+            crate::RangeInputEngine.HandleKey(input)
+        }
+    }
+    impl crate::IKeyboardDefaultEngine for Keys {
+        fn HandleKey(&self, input: &crate::KeyboardDefaultInput<'_>) {
+            if input.event.borrow().r#type() == "keydown" {
+                self.0.keyboard.set(self.0.keyboard.get() + 1);
+            }
+            crate::KeyboardDefaultEngine.HandleKey(input);
+        }
+    }
+
+    crate::test_thread::run(|| {
+        let calls = Rc::new(Calls::default());
+        let context = crate::BrowserContext::default();
+        let mut config = PageConfig::new(
+            &context, 320., 200.,
+            PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None),
+        );
+        config.scripts = ScriptConfig::Enabled;
+        config.rendering.interaction = Some(InteractionComponents {
+            default_actions: Some(Rc::new(crate::DefaultActionEngine::new(
+                Box::new(crate::ActivationEngine::default()),
+                Box::new(crate::FormValidationEngine),
+                Box::new(crate::FormSubmissionEngine),
+                Box::new(crate::FormDataEngine),
+                Box::new(crate::FormResetEngine),
+                Box::new(crate::FormHistoryEngine),
+                Box::new(crate::TemporalInputEngine),
+                Box::new(crate::SpinButtonEngine),
+                Box::new(Keys(calls.clone())),
+                Box::new(Keys(calls.clone())),
+                Box::new(crate::AnchorEngine),
+                Box::new(crate::PickerEngine::default()),
+                Box::new(crate::PopupEngine::default()),
+                Box::new(crate::SelectControlEngine::default()),
+                Box::new(crate::ValidationMessageEngine::default()),
+            ))),
+            ..Default::default()
+        }.into());
+        let mut page = Page::new(config).unwrap();
+        page.ParseDocumentSource(concat!(
+            "<!doctype html><input type=range id=level min=0 max=200 step=any value=198>",
+            "<input id=field>",
+        )).unwrap();
+        page.RunTask().unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        page.SetActive(true).unwrap();
+        editor_commands::eval(&mut page, r#"
+            window.slider = document.getElementById('level');
+            window.changes = [];
+            slider.addEventListener('input', () => changes.push('input:' + slider.value));
+            slider.addEventListener('change', () => changes.push('change:' + slider.value));
+            slider.focus();
+        "#);
+        let press = |page: &mut Page, key: &str, key_code| {
+            page.Dispatch(&InputEvent::Key(KeyEvent {
+                key: key.into(), code: key.into(), key_code, ..Default::default()
+            })).unwrap();
+        };
+        press(&mut page, "ArrowRight", 39);
+        press(&mut page, "ArrowRight", 39);
+        assert_eq!(calls.range.get(), 2);
+        assert_eq!(calls.keyboard.get(), 0, "a clamped key cannot scroll the page");
+        editor_commands::eval(&mut page, r#"
+            if (changes.join() !== 'input:200,change:200') throw Error(changes.join());
+        "#);
+        press(&mut page, "PageDown", 34);
+        editor_commands::eval(&mut page, r#"
+            if (slider.value !== '180') throw Error(slider.value);
+        "#);
+        press(&mut page, "Escape", 27);
+        assert_eq!(calls.range.get(), 4);
+        assert_eq!(calls.keyboard.get(), 1, "unclaimed key reaches the Node default");
+        editor_commands::eval(&mut page, "document.getElementById('field').focus()");
+        press(&mut page, "Escape", 27);
+        assert_eq!(calls.keyboard.get(), 2, "text-field early dispatch runs exactly once");
+    });
+}
+
+#[test]
 fn spin_button_policy_routes_owner_mouse_and_scheduled_repeat_through_one_engine() {
     crate::test_thread::run(|| {
         use crate::{
@@ -1972,6 +2069,42 @@ fn spin_button_policy_routes_owner_mouse_and_scheduled_repeat_through_one_engine
         frame.DispatchNativeDOMEvent(EventRef::new(wheel), node, &document);
         assert_eq!(calls.wheel.get(), Some(120));
         assert_eq!(value(), before + 1);
+        drop(frame);
+
+        // Script and button steps share decimal alignment. Only the button
+        // enters beforeinput, where a listener may edit or veto the value.
+        let setup = page.Evaluate(r#"
+            const amountField = document.getElementById('amount');
+            amountField.setAttribute('min', '0.1');
+            amountField.setAttribute('step', '0.2');
+            amountField.value = '0.2';
+            let pendingStep = [];
+            document.addEventListener('beforeinput', event => {
+                pendingStep.push(event.data);
+                event.preventDefault();
+            }, true);
+            amountField.stepUp();
+            if (amountField.value !== '0.3' || pendingStep.length)
+                throw new Error('script alignment ' + amountField.value);
+        "#, "test:spin-step").unwrap();
+        assert!(setup.Succeeded(), "{:?}", setup.exception);
+        // The injected owner policy maps ArrowUp to ArrowDown.
+        let event = EventRef::new(KeyboardEvent::CreateWithInitializer(
+            false, "keydown",
+            &KeyboardEventInit { key: "ArrowUp".into(), key_code: 38, ..Default::default() },
+            clock.as_ref(),
+        ));
+        let window = page.MainWindow().unwrap();
+        window.WithHostRuntime(&mut |host| {
+            window.interaction.WithScriptRuntime(host, |engine| {
+                engine.DispatchNativeDOMEvent(event.clone(), node, &document);
+            });
+        }).unwrap();
+        let result = page.Evaluate(r#"
+            if (pendingStep.join() !== '0.1' || amountField.value !== '0.3')
+                throw new Error('canceled spin ' + pendingStep + '/' + amountField.value);
+        "#, "test:spin-cancel").unwrap();
+        assert!(result.Succeeded(), "{:?}", result.exception);
     });
 }
 
@@ -2297,6 +2430,16 @@ fn form_data_policy_builds_constructor_submission_and_navigation_entries() {
             const second = new FormData(f);
             if (second.has('send') || second.get('policy') !== 'installed')
                 throw new Error('submitter leaked');
+            // Resolve overrides after submit listeners and before formdata.
+            // The dialog branch must skip entry construction. A present
+            // empty override on the next submit means GET, even on a dialog form.
+            f.setAttribute('method', 'dialog');
+            let override = 'dialog';
+            send.setAttribute('formmethod', 'post');
+            f.addEventListener('submit', () => send.setAttribute('formmethod', override));
+            f.requestSubmit(send);
+            if (seen.length !== 2) throw new Error('dialog constructed entries');
+            override = '';
             f.requestSubmit(send);
             if (seen.join(',') !== 'installed/go,installed/null,installed/go')
                 throw new Error('event order ' + seen);
@@ -2542,6 +2685,8 @@ fn select_popup_policy_owns_native_open_reply_cancel_and_blur() {
                     Box::new(crate::FormHistoryEngine),
                     Box::new(crate::TemporalInputEngine),
                     Box::new(crate::SpinButtonEngine),
+                    Box::new(crate::RangeInputEngine),
+                    Box::new(crate::KeyboardDefaultEngine),
                     Box::new(crate::AnchorEngine),
                     Box::new(crate::PickerEngine::default()),
                     Box::new(crate::PopupEngine::default()),
@@ -2842,6 +2987,8 @@ fn list_box_selection_uses_the_installed_child_for_ranges_and_type_ahead() {
                     Box::new(crate::FormHistoryEngine),
                     Box::new(crate::TemporalInputEngine),
                     Box::new(crate::SpinButtonEngine),
+                    Box::new(crate::RangeInputEngine),
+                    Box::new(crate::KeyboardDefaultEngine),
                     Box::new(crate::AnchorEngine),
                     Box::new(crate::PickerEngine::default()),
                     Box::new(crate::PopupEngine::default()),
@@ -3209,6 +3356,8 @@ fn select_control_routes_keys_blur_reset_and_history_through_the_installed_engin
                         Box::new(crate::FormHistoryEngine),
                         Box::new(crate::TemporalInputEngine),
                         Box::new(crate::SpinButtonEngine),
+                        Box::new(crate::RangeInputEngine),
+                        Box::new(crate::KeyboardDefaultEngine),
                         Box::new(crate::AnchorEngine),
                         Box::new(crate::PickerEngine::default()),
                         Box::new(crate::PopupEngine::default()),
@@ -3402,6 +3551,8 @@ fn summary_activation_and_details_toggle_share_the_live_document() {
                     Box::new(crate::FormHistoryEngine),
                     Box::new(crate::TemporalInputEngine),
                     Box::new(crate::SpinButtonEngine),
+                    Box::new(crate::RangeInputEngine),
+                    Box::new(crate::KeyboardDefaultEngine),
                     Box::new(crate::AnchorEngine),
                     Box::new(crate::PickerEngine::default()),
                     Box::new(crate::PopupEngine::new(
@@ -3676,6 +3827,8 @@ fn activation_retains_each_click_and_handles_text_input_before_listeners() {
                 Box::new(crate::FormHistoryEngine),
                 Box::new(crate::TemporalInputEngine),
                 Box::new(crate::SpinButtonEngine),
+                Box::new(crate::RangeInputEngine),
+                Box::new(crate::KeyboardDefaultEngine),
                 Box::new(crate::AnchorEngine),
                 Box::new(crate::PickerEngine::default()),
                 Box::new(crate::PopupEngine::default()),
@@ -3903,6 +4056,8 @@ fn request_submit_reports_the_installed_engines_decision_to_script() {
                 Box::new(crate::FormHistoryEngine),
                 Box::new(crate::TemporalInputEngine),
                 Box::new(crate::SpinButtonEngine),
+                Box::new(crate::RangeInputEngine),
+                Box::new(crate::KeyboardDefaultEngine),
                 Box::new(crate::AnchorEngine),
                 Box::new(crate::PickerEngine::default()),
                 Box::new(crate::PopupEngine::default()),
@@ -4410,6 +4565,40 @@ fn pointer_resize_applies_both_dimensions_to_the_current_inline_style() {
 
 #[test]
 fn native_scroll_owners_work_without_focus_selection_or_editor() {
+    // A wheel widget needs no implementation of the pointer/resize surface.
+    #[derive(Default)]
+    struct Bars {
+        cleared: Cell<bool>,
+    }
+
+    impl crate::IFrameScrollbars for Bars {
+        fn Clear(&self) {
+            self.cleared.set(true);
+        }
+        fn RunTimer(&self, _: interaction::mutation::ScrollbarTimerTask) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn HandleNativeActivities(
+            &self,
+            _: Vec<layout::values::NativeScrollbarActivity>,
+        ) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct WheelControls(Rc<std::cell::RefCell<Option<Rc<Bars>>>>);
+    impl crate::IScrollControlsEngine<dyn crate::IFrameScrollbars> for WheelControls {
+        fn Attach(
+            &self,
+            client: Box<dyn crate::IScrollControlsClient>,
+        ) -> Rc<dyn crate::IFrameScrollbars> {
+            assert!(client.Host().is_some());
+            let bars = Rc::new(Bars::default());
+            self.0.replace(Some(bars.clone()));
+            bars
+        }
+    }
+
     struct WheelOnly;
     impl crate::IWheelInputEngine for WheelOnly {
         fn HandleInput(&self, input: &crate::WheelInput<'_>) -> interaction::output::WebInputEventResult {
@@ -4423,10 +4612,14 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
         let probe = Rc::new(ScrollProbe::default());
+        let controls = Rc::new(std::cell::RefCell::new(None));
         let interaction = Some(
             InteractionComponents {
                 gesture_detection: None,
-                handling: Some(Box::new(crate::WheelEventHandlingEngine::new(Box::new(WheelOnly)))),
+                handling: Some(Box::new(crate::WheelEventHandlingEngine::new(
+                    Box::new(WheelOnly),
+                    Box::new(WheelControls(controls.clone())),
+                ))),
                 hit_testing: Some(Box::new(crate::HitTestingEngine::default())),
                 scrolling: Some(Box::new(ProbeScrolling(
                     crate::ScrollingEngine::default(),
@@ -4454,6 +4647,8 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
             .unwrap();
         page.EnsureInteractionScrollOwners();
         let root = page.state.FrameTree().root;
+        let attached = || controls.borrow().as_ref().unwrap().clone();
+        let first = attached();
         let alive = page
             .state
             .InteractionEngine()
@@ -4552,6 +4747,8 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
 
         // Reusing the root frame must not let its old source bind the new
         // viewport. A turn that already acquired the pair may still finish.
+        assert!(Rc::ptr_eq(&first, &attached()));
+        assert!(!first.cleared.get());
         let previous = source();
         let pinned = previous.Bind().unwrap();
         page.ParseDocumentSource("<!doctype html><div style='height:1000px'>new</div>")
@@ -4561,6 +4758,8 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
             .unwrap();
         page.EnsureInteractionScrollOwners();
         assert_eq!(page.state.FrameTree().root, root);
+        assert!(first.cleared.get());
+        assert!(!Rc::ptr_eq(&first, &attached()));
         assert!(previous.Bind().is_none());
         assert!(!Rc::ptr_eq(&pinned, &source().Bind().unwrap()));
         drop(pinned);
@@ -4608,7 +4807,12 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             selections: Cell<usize>,
             fail_selection: Cell<bool>,
             hover_positions: Cell<Option<(f32, f32)>>,
+            converted_keys: Cell<usize>,
+            controls: std::cell::RefCell<Option<std::rc::Weak<dyn crate::FrameScrollControls>>>,
+            packet_key_seen: Cell<bool>,
+            synthetic_moves: Cell<usize>,
             hover_timers: Cell<usize>,
+            decline_drag: Cell<bool>,
             source_calls: std::cell::RefCell<Vec<crate::DragAndDropToolType>>,
             drag_starts: Cell<usize>,
             drag_phases: std::cell::RefCell<Vec<crate::DragTargetPhase>>,
@@ -4616,8 +4820,15 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         }
         struct Observe(Rc<ObservedTraversal>);
         impl crate::IDragSourceEngine for Observe {
-            fn HandleInput(&self, input: &crate::DragSourceInput<'_>) -> crate::DragHandlingResult {
+            fn EndDrag(&self, input: crate::DragSourceEnd<'_, '_>) {
+                crate::DragSourceEngine.EndDrag(input);
+            }
+            fn HandleInput(&self, input: &crate::DragSourceInput<'_, '_>) -> crate::DragHandlingResult {
                 self.0.source_calls.borrow_mut().push(input.initiator);
+                if self.0.decline_drag.get() {
+                    assert!(!input.frame.HasSource());
+                    return crate::DragHandlingResult::kNotHandled;
+                }
                 crate::DragSourceEngine.HandleInput(input)
             }
         }
@@ -4680,7 +4891,33 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
                 Ok(Some(crate::Cursor::Standard(crate::CursorType::kCross)))
             }
         }
+        impl crate::IScrollControlsEngine for Observe {
+            fn Attach(
+                &self,
+                client: Box<dyn crate::IScrollControlsClient>,
+            ) -> Rc<dyn crate::FrameScrollControls> {
+                let controls: Rc<dyn crate::FrameScrollControls> =
+                    crate::ScrollControlsEngine.Attach(client);
+                self.0.controls.replace(Some(Rc::downgrade(&controls)));
+                controls
+            }
+        }
+
         impl crate::IKeyboardInputEngine for Observe {
+            fn ConvertKey(
+                &self,
+                key: &interaction::input_events::KeyEvent,
+                time: interaction::events::TimeTicks,
+            ) -> Result<
+                interaction::input_events::web::WebKeyboardEvent,
+                interaction::input_events::WebInputConversionError,
+            > {
+                let mut event = crate::KeyboardInputEngine.ConvertKey(key, time)?;
+                self.0.converted_keys.set(self.0.converted_keys.get() + 1);
+                event.native_key_code = 0x1e; // physical A on a PC keyboard
+                Ok(event)
+            }
+
             fn HandleInput(
                 &self,
                 event: &interaction::input_events::web::WebKeyboardEvent,
@@ -4689,6 +4926,12 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
                 client: &dyn crate::IKeyboardInputClient,
             ) -> interaction::output::WebInputEventResult {
                 use interaction::input_events::web::Type;
+                if event.native_key_code == 0x30 {
+                    assert_eq!(event.TimeStamp(), interaction::events::TimeTicks::FromInternalValue(12345));
+                    self.0.packet_key_seen.set(true);
+                } else {
+                    assert_eq!(event.native_key_code, 0x1e);
+                }
                 // A consumed key suppresses exactly the next Char. The same
                 // widget must lend the bit across separate input turns.
                 assert_eq!(
@@ -4707,24 +4950,31 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         impl crate::IMouseInputEngine for Observe {
             fn HandleInput(
                 &self,
-                packet: crate::MousePacket,
-                client: &dyn crate::IMouseInputClient,
-            ) -> interaction::output::WebInputEventResult {
+                input: crate::MouseInput<'_>,
+                frame: crate::InputFrame<'_, '_>,
+            ) -> Result<interaction::output::WebInputEventResult, &'static str> {
                 use interaction::input_events::web::Type;
-                let moving = packet.event.GetType() == Type::kMouseMove;
-                let result = crate::MouseInputEngine.HandleInput(packet, client);
+                let moving = match &input {
+                    crate::MouseInput::Widget { event, .. } => event.GetType() == Type::kMouseMove,
+                    crate::MouseInput::Hover(event) => {
+                        assert_eq!(event.GetType(), Type::kMouseMove);
+                        self.0.synthetic_moves.set(self.0.synthetic_moves.get() + 1);
+                        false
+                    }
+                };
+                let result = crate::MouseInputEngine.HandleInput(input, frame)?;
                 if moving {
                     // Preserve the actual target and override the widget ack.
-                    return interaction::output::WebInputEventResult::kHandledApplication;
+                    return Ok(interaction::output::WebInputEventResult::kHandledApplication);
                 }
-                result
+                Ok(result)
             }
         }
         impl crate::IPointerInputEngine for Observe {
             fn HandleInput(
                 &self,
                 packet: interaction::input_events::BorrowedInputPacket<'_>,
-                client: &dyn crate::IPointerInputClient,
+                client: &crate::PointerInput<'_, '_>,
             ) -> Result<interaction::output::WebInputEventResult, &'static str> {
                 self.0.packets.set(self.0.packets.get() + 1);
                 if packet.Event().AsAny().is::<interaction::input_events::web::WebPointerEvent>() {
@@ -4807,6 +5057,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
                     Box::new(Observe(traversal.clone())),
                     Box::new(Observe(traversal.clone())),
                     Box::new(Observe(traversal.clone())),
+                    Box::new(Observe(traversal.clone())),
                     Box::new(crate::AutoscrollEngine::default()),
                 ))),
                 hit_testing: Some(Box::new(crate::HitTestingEngine::new(
@@ -4860,6 +5111,8 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             let tree = doc.GetDocument();
             tree.Node(tree.BodyElement().unwrap()).Id()
         };
+        let current_controls = || traversal.controls.borrow().as_ref().unwrap().upgrade().unwrap();
+        let controls = current_controls();
         let binds = probe.bindings.get();
         for kind in [KeyEventType::kDown, KeyEventType::kChar, KeyEventType::kUp] {
             let result = page
@@ -4895,6 +5148,30 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
             assert_eq!(result.target_node_id, Some(body));
             assert!(!result.default_prevented);
         }
+        // A producer can also supply a canonical packet. Its native code
+        // and timestamp must survive even when the host projection lacks both.
+        let host = KeyEvent {
+            r#type: KeyEventType::kUp,
+            key: "b".into(),
+            code: "KeyB".into(),
+            key_code: 66,
+            ..Default::default()
+        };
+        let mut canonical = host
+            .ToWebEvent(interaction::events::TimeTicks::FromInternalValue(12345))
+            .unwrap();
+        canonical.native_key_code = 0x30;
+        let packet = interaction::input_events::OwnedInputPacket::FromCanonical(
+            interaction::input_events::ConvertedWebInputEvent::Keyboard(canonical),
+        );
+        page.Lifecycle()
+            .Input()
+            .unwrap()
+            .HandleInputEvent(&InputEvent::Key(host), Some(packet.Borrow()), false)
+            .unwrap();
+        assert!(traversal.packet_key_seen.get());
+        assert_eq!(traversal.converted_keys.get(), 3);
+        assert!(Rc::ptr_eq(&controls, &current_controls()));
         assert!(
             probe.bindings.get() > binds,
             "keyboard must use the installed source"
@@ -4990,6 +5267,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         // A stationary pointer goes through the selected hover engine
         // during BeginFrame, without a physical widget packet.
         traversal.hover_positions.set(None);
+        let moves = traversal.synthetic_moves.get();
         assert!(engine.MayUpdateHoverWhenContentUnderMouseChanged(binding.frame));
         let now = std::time::Instant::now();
         page.UpdateRendering(foundation::begin_frame::BeginFrameArgs {
@@ -5001,6 +5279,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         })
         .unwrap();
         assert_eq!(traversal.hover_positions.get(), Some((16., 16.)));
+        assert_eq!(traversal.synthetic_moves.get(), moves + 1);
         // Detaching a hovered subtree posts the frame's own one-shot
         // timer during a DOM write. No listener or hit may run in that borrow.
         let frame = page.state.RootInteraction().unwrap();
@@ -5128,7 +5407,16 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
                 ..Default::default()
             })).unwrap();
         };
+        // A replacement can decline without resolving the default source
+        // or starting a transfer. The next press still uses the same frame.
         traversal.source_calls.borrow_mut().clear();
+        traversal.decline_drag.set(true);
+        mouse(MouseEventType::kDown, 160.);
+        mouse(MouseEventType::kMove, 168.);
+        mouse(MouseEventType::kUp, 168.);
+        assert_eq!(traversal.source_calls.take(), [kMouse]);
+        assert_eq!(traversal.drag_starts.get(), 0);
+        traversal.decline_drag.set(false);
         for attempt in 0..2 {
             mouse(MouseEventType::kDown, 160.);
             mouse(MouseEventType::kMove, 163.);
@@ -5397,7 +5685,7 @@ fn nested_frame_and_svg_reenter_the_installed_hit_traversal() {
         PointF, SelectionAutoscrollFrame, TimeTicks,
     };
     #[derive(Default)]
-    struct DragAutoscroll(Cell<Option<usize>>);
+    struct DragAutoscroll(Cell<Option<u64>>);
     impl crate::IAutoscrollEngine for DragAutoscroll {
         fn Mode(&self) -> AutoscrollType {
             if self.0.get().is_some() { AutoscrollType::DragAndDrop } else { AutoscrollType::None }
@@ -5405,7 +5693,7 @@ fn nested_frame_and_svg_reenter_the_installed_hit_traversal() {
         fn AutoscrollInProgressFor(&self, _: &dyn AutoscrollLayout) -> bool {
             false
         }
-        fn AutoscrollFrameIdentity(&self) -> Option<usize> {
+        fn AutoscrollFrameIdentity(&self) -> Option<u64> {
             self.0.get()
         }
         fn UpdateDragAndDrop(
@@ -5482,10 +5770,11 @@ fn nested_frame_and_svg_reenter_the_installed_hit_traversal() {
     impl crate::IGestureInputEngine for Gesture {
         fn HandleInput(
             &self,
-            target: &dyn crate::IGestureInputTarget,
+            target: crate::GestureInput<'_, '_>,
         ) -> interaction::output::WebInputEventResult {
-            assert!(self.0.adjusted_child.get());
+            assert!(!self.0.adjusted_child.get());
             crate::GestureInputEngine.HandleInput(target);
+            assert!(self.0.adjusted_child.get());
             interaction::output::WebInputEventResult::kHandledApplication
         }
     }
@@ -5600,6 +5889,7 @@ fn nested_frame_and_svg_reenter_the_installed_hit_traversal() {
                     Box::new(crate::KeyboardInputEngine),
                     Box::new(Gesture(walk.clone())),
                     Box::new(FrameInput(walk.clone())),
+                    Box::new(crate::ScrollControlsEngine),
                     Box::new(crate::CursorEngine),
                     Box::new(crate::HoverEngine),
                     Box::new(FrameInput(walk.clone())),
@@ -5918,11 +6208,18 @@ fn control_binding_and_spin_button_reach_the_installed_selection_engine() {
 
     #[derive(Default)]
     struct FormCalls {
+        evaluated: Cell<usize>,
         checks: std::cell::RefCell<Vec<(ValidationTarget, bool)>>,
         submissions: std::cell::RefCell<Vec<(FormSubmissionTrigger, Option<u64>)>>,
     }
     struct Forms(Rc<FormCalls>);
     impl IFormValidationEngine for Forms {
+        fn EvaluateControl(
+            &self, input: crate::ControlValidationInput<'_>,
+        ) -> Result<crate::ControlValidation, interaction::forms::ValidationRequired> {
+            self.0.evaluated.set(self.0.evaluated.get() + 1);
+            crate::FormValidationEngine.EvaluateControl(input)
+        }
         fn CheckValidity(
             &self, input: &crate::FormValidationInput<'_>,
         ) -> Result<bool, interaction::forms::ValidationRequired> {
@@ -6011,6 +6308,8 @@ fn control_binding_and_spin_button_reach_the_installed_selection_engine() {
                     Box::new(crate::FormHistoryEngine),
                     Box::new(crate::TemporalInputEngine),
                     Box::new(crate::SpinButtonEngine),
+                    Box::new(crate::RangeInputEngine),
+                    Box::new(crate::KeyboardDefaultEngine),
                     Box::new(crate::AnchorEngine),
                     Box::new(crate::PickerEngine::default()),
                     Box::new(crate::PopupEngine::default()),
@@ -6069,7 +6368,12 @@ fn control_binding_and_spin_button_reach_the_installed_selection_engine() {
         // A real ListedElement report travels through the Page's ChromeClient
         // and the supplied validation child, including its overlay and AX sink.
         let missing = id(&page.state, "missing");
+        forms.evaluated.set(0);
+        let value = frame.Query().FormValidation().ControlValidity(&document, missing).unwrap();
+        assert!(value.validity.value_missing);
+        assert_eq!(forms.evaluated.take(), 1, "script validity must reach the installed evaluator");
         assert!(!frame.CheckValidity(&document, missing, false).unwrap());
+        assert!(forms.evaluated.take() > 0, "native checks must use the same evaluator");
         assert_eq!(visible.get(), None);
         let form = id(&page.state, "order");
         let skip = id(&page.state, "skip");

@@ -31,10 +31,5 @@ pub use interaction_form_submission::{
 };
 pub use form_reset::FormResetState;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SubmitMethod {
-    Get,
-    Post,
-    Dialog,
-}
+pub use interaction_form_submission::SubmitMethod;
 pub type CancelSubmission = Box<dyn FnOnce()>;

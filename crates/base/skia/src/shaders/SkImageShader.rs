@@ -257,11 +257,12 @@ impl SkShader for SkImageShader {
     }
 }
 
-// Source: src/shaders/SkImageShader.cpp:191-192
+// Source: src/shaders/SkImageShader.cpp:189-192
 // Source: src/shaders/SkImageShader.cpp:195-196
 // Source: src/shaders/SkImageShader.cpp:201-202
 // Source: src/shaders/SkImageShader.cpp:205-208
 // Source: src/shaders/SkImageShader.cpp:212-212
+#[cfg(SK_ENABLE_LEGACY_SHADERCONTEXT)]
 pub(crate) fn legacy_shader_can_handle(inv: &crate::src::core::SkMatrix::SkMatrix) -> bool {
     crate::SkASSERT!(@source b"src/shaders/SkImageShader.cpp\0".as_ptr(),192; @condition b"!inv.hasPerspective()\0".as_ptr(); !inv.hasPerspective());
     if crate::src::core::SkOpts::S32_alpha_D32_filter_DXDY.is_none() && !inv.isScaleTranslate() {
@@ -300,7 +301,7 @@ pub(crate) fn legacy_shader_can_handle(inv: &crate::src::core::SkMatrix::SkMatri
 // Source: src/shaders/SkImageShader.cpp:273-274
 // Source: src/shaders/SkImageShader.cpp:277-278
 impl SkImageShader {
-    #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), target_pointer_width = "64"))]
+    #[cfg(SK_ENABLE_LEGACY_SHADERCONTEXT)]
     unsafe fn legacy_context(
         &self,
         rec: &ContextRec<'_>,
@@ -1075,8 +1076,8 @@ impl SkShaderBase for SkImageShader {
     ) -> Result<bool, crate::RasterError> {
         unsafe { self.append_stages(rec, mRec) }
     }
-    #[cfg(all(any(target_arch = "aarch64", target_arch = "x86_64"), target_pointer_width = "64"))]
-    // Source: src/shaders/SkImageShader.h:89-89
+    #[cfg(SK_ENABLE_LEGACY_SHADERCONTEXT)]
+    // Source: src/shaders/SkImageShader.h:88-90
     unsafe fn onMakeContext(
         &self,
         rec: &ContextRec<'_>,

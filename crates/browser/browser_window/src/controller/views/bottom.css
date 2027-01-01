@@ -42,7 +42,7 @@
 
 /* The controls supply their own press state in place of the web tap overlay. */
 #navigation,#panel,#navigation *,#panel *{-webkit-tap-highlight-color:transparent}
-#navigation button:not([disabled]):active,#navigation button.hovered.pressed,#panel button:not(#shade):active,#panel #switcher #panel-newtab:active{background-color:#dce4ef}
+#navigation button:not([disabled]):active,#panel button:not(#shade):active,#panel #switcher #panel-newtab:active{background-color:#dce4ef}
 @media (prefers-reduced-motion:no-preference){
   /* UIKit reports the destination inset once. Animate within the root
      Page so intermediate positions never need a new window scene. */
@@ -56,7 +56,7 @@
   #navigation.editing #cancel{transform:translateX(0px);transition:opacity 155ms ease-out 60ms,transform 220ms cubic-bezier(.2,.8,.2,1),background-color 180ms ease-out}
   #navigation #address,#navigation #clear{animation:reveal-address 180ms ease-out}
   #navigation button,#panel button:not(#shade){transition:transform 210ms cubic-bezier(.2,.85,.3,1),background-color 180ms ease-out}
-  #navigation button:not([disabled]):active,#navigation button.hovered.pressed,#panel button:not(#shade):active{transform:scale(.89);transition:transform 65ms ease-out,background-color 55ms ease-out}
+  #navigation button:not([disabled]):active,#panel button:not(#shade):active{transform:scale(.89);transition:transform 65ms ease-out,background-color 55ms ease-out}
   #panel .choose:active,#panel .action:active{transform:scale(.96)}
   #panel .bubble{animation:show-controls 195ms cubic-bezier(.18,.85,.28,1)}
 }
@@ -64,8 +64,7 @@
 /* Keep the shadow at a constant raster scale so every frame can reuse its blur mask. */
 @keyframes show-controls{from{transform:translateY(9px)}to{transform:translateY(0px)}}
 
-#panel{position:absolute;z-index:2;left:0;right:0;top:0;pointer-events:none;font:15px system-ui,sans-serif;color:#17263d}
-#panel[hidden]{display:none}
+#panel{top:0;font:15px system-ui,sans-serif;color:#17263d}
 #panel button{font:inherit;color:inherit}
 #shade{position:absolute;left:0;top:0;width:100%;height:150%;background:rgba(18,29,48,.24);pointer-events:auto}
 .bubble{position:absolute;bottom:10px;right:10px;background:#f6f8fc;border:1px solid #fff;border-radius:24px;box-shadow:0 6px 24px rgba(20,36,62,.18);pointer-events:auto;overflow:hidden}
@@ -89,7 +88,7 @@
 .close-card{position:absolute;bottom:0;right:0;width:40px;height:44px;border-radius:50%}
 .close-card svg{width:18px;height:18px}
 .close-card path{stroke:currentColor;stroke-width:3}
-#actions{width:252px;max-width:94%;max-height:95%;overflow-y:auto;padding:6px}
+#actions{width:252px;max-width:calc(100% - 22px);overflow:visible;padding:6px}
 #actions.site-info{left:12px;right:auto;width:310px}
 #panel .action{width:100%;min-height:46px;justify-content:flex-start;padding:0 14px;border-radius:16px;text-align:left;overflow-wrap:anywhere}
 .action svg{margin-right:12px}

@@ -1,6 +1,6 @@
 //! Page loading owns the shared services. Each LocalFrame attaches after
 //! it has an initial DOM and a live client, including newly created children.
-use decode_jobs::DecodeServices;
+use decode_contracts::DecodeServices;
 use resources::IResourceFetchEngine;
 use frame_contracts::IFrameAttachmentEngine;
 use url_loader::URLLoader;
