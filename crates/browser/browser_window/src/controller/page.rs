@@ -651,16 +651,17 @@ impl Host {
         let doc_reporter = reporter.clone();
         let finished = reporter.clone();
         doc_queue
-            .register(
+            .register_document(
                 target_id,
+                page_allocator.child("EventLoop"),
                 panic_error,
-                move |doc_receiver, wake| {
+                move |sequence, wake| {
                     document::run(
                         page_allocator,
                         window,
                         page_services,
                         params,
-                        doc_receiver,
+                        sequence,
                         wake,
                         doc_source,
                         doc_reporter,

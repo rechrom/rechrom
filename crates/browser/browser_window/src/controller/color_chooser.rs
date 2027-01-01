@@ -1,8 +1,7 @@
 //! The browser side of a color input's ColorChooser: WebContentsImpl::
 //! OpenColorChooser → WebContentsDelegate::OpenColorChooser, whose chooser
 //! reports each picked color (WebContentsImpl::DidChooseColorInColorChooser)
-//! and its end (DidEndColorChooser) to the Page's document sequence as
-//! `Command::ColorChooserReplied`.
+//! and its end (DidEndColorChooser) to the Page's document sequence.
 //!
 //! The chooser is one of:
 //! - DevTools' held chooser while the Rechrom extension
@@ -24,7 +23,7 @@ use browser_renderer::TaskRunner;
 #[cfg(feature = "cdp")]
 use std::sync::Arc;
 
-use browser::page::{ColorChooserCompletion, RunColorChooserRequest};
+use browser::page::{ColorChooserCompletion, Page, PageHostInput, RunColorChooserRequest};
 use interaction::embedder::color_chooser::ColorChooserReply;
 
 use crate::controller::page::Command;
@@ -37,18 +36,15 @@ pub(crate) fn run(
     #[cfg(feature = "cdp")] inspector: &crate::inspection::Inspector,
 ) {
     let chooser_id = request.chooser_id;
-    let send = move |reply_sender: &TaskRunner<Command>, color: Option<u32>, end: bool| {
+    let complete = reply.register(|page: &mut Page, completion| {
+        page.Apply(PageHostInput::ColorChooserReplied(completion))
+    });
+    let send = move |color: Option<u32>, end: bool| {
         if let Some(color) = color {
-            let _ = reply_sender.send(Command::ColorChooserReplied(ColorChooserCompletion {
-                chooser_id,
-                reply: ColorChooserReply::DidChooseColor(color),
-            }));
+            complete(ColorChooserCompletion { chooser_id, reply: ColorChooserReply::DidChooseColor(color) });
         }
         if end {
-            let _ = reply_sender.send(Command::ColorChooserReplied(ColorChooserCompletion {
-                chooser_id,
-                reply: ColorChooserReply::DidEndChooser,
-            }));
+            complete(ColorChooserCompletion { chooser_id, reply: ColorChooserReply::DidEndChooser });
         }
     };
     // IdentifiersFactory::FrameId: "1" is the main frame, the frame token
@@ -65,10 +61,7 @@ pub(crate) fn run(
         .map(|suggestion| (suggestion.color, suggestion.label.clone()))
         .collect();
     #[cfg(feature = "cdp")]
-    let devtools_reply = {
-        let reply = reply.clone();
-        Arc::new(move |color: Option<u32>, end: bool| send(&reply, color, end))
-    };
+    let devtools_reply = Arc::new(send.clone());
     #[cfg(feature = "cdp")]
     if inspector.report_color_chooser_opened(
         chooser_id,
@@ -80,7 +73,7 @@ pub(crate) fn run(
     ) {
         return;
     }
-    let completion = platform::host::Reply::new(move |color| send(&reply, color, true));
+    let completion = platform::host::Reply::new(move |color| send(color, true));
     if let Some(chooser) = &services.color_chooser {
         chooser.choose(request.color, suggestions, completion);
     }

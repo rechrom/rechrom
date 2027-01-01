@@ -79,7 +79,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `drag/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
-| `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop` |
+| `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop`, `task_queue` |
 
 Engine owners write probes at the source through `browser_tracing`. The
 browser URLLoader shares a request ID with its optional resource observer.
@@ -1586,8 +1586,14 @@ host. No GPU playback backend exists yet.
 
 - **`event_loop`**: input is opaque `EventLoopMutation<Task, BeginFrame>` plus
   an injected `EventLoopExecutor`; output is `EventLoopEffect` and
-  `WakeRequest`. Selects turns and rendering opportunities. No Page, message
-  pump, OS wait, clock source, DOM or script semantics.
+  `WakeRequest`. The renderer binds one `IEventLoopEngine` per Page on its
+  owner thread. Its `NextTurn` admits at most one task or rendering opportunity,
+  incorporates the owner's deadline, discrete input response and registered
+  task requests, and returns the next wake. Suspend and resume affect that
+  loop only. The loop takes an `ITaskQueueEngine` from `task_queue` for ready
+  and delayed tasks, priority, cancellation and context teardown. The renderer
+  supplies time and waits. Both engines stay independent of Page, DOM, script
+  and the OS message pump.
 - **`interaction`**: input is host `InputEvent`, borrowed document
   interaction state and the live fragment cursor; output is
   `InteractionOutput` (`DOMMutation`, `InteractionStateMutation` or an

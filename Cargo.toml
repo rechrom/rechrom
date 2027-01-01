@@ -6,6 +6,7 @@ members = [
     "crates/base/discardable_memory",
     "crates/base/tracing",
     "crates/browser/event_loop",
+    "crates/browser/task_queue",
     "devtools/backend",
     "crates/browser/inspection",
     "devtools/client",

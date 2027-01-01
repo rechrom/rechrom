@@ -2086,6 +2086,7 @@ name = "event_loop"
 version = "0.0.1"
 dependencies = [
  "memory_allocator",
+ "task_queue",
 ]
 
 [[package]]
@@ -8325,6 +8326,13 @@ dependencies = [
  "foundation",
  "layout_base",
  "layout_geometry",
+]
+
+[[package]]
+name = "task_queue"
+version = "0.0.1"
+dependencies = [
+ "memory_allocator",
 ]
 
 [[package]]

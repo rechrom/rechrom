@@ -342,7 +342,7 @@ const ENGINES: &[Engine] = &[
         name: "event_loop",
         pipeline: false,
         facades: &["event_loop"],
-        internals: &[],
+        internals: &["task_queue"],
         uses: &[],
     },
     Engine {

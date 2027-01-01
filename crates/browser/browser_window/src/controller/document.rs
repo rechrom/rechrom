@@ -14,7 +14,7 @@ use crate::controller::page_dom::{control_id, find_id, Patches};
 use crate::controller::page_presentation::{ContentFrameProvenance, Document, ResizeProvenance};
 use ::web_contents::{HistoryEntry, PageStatus};
 use browser::page::{FindScrollTargetRequest, Page, WebLocalFrameClient, WebViewClient};
-use browser_renderer::{DocumentCommand, DocumentScheduler, DocumentTask, Next, TaskRunner};
+use browser_renderer::{DocumentCommand, DocumentSequence, DocumentTask, Next, OwnerTask, TaskRunner, TaskSource};
 use foundation::begin_frame::BeginFrameSource;
 use interaction::input_events::web::{InputEventResultState, WebMouseWheelEvent};
 use interaction::input_events::*;
@@ -45,26 +45,12 @@ pub(crate) enum Command {
         request_id: u64,
         accepted: bool,
     },
-    DirectoryFilesChosen(browser::page::DirectoryEnumerationResult),
-    /// FileChooser::DidChooseFiles: the host's file dialog for the shown
-    /// FileChooser closed (`crate::controller::file_chooser::run`).
-    FileChooserCompleted(browser::page::FileChooserCompletion),
-    /// The host's color chooser picked a color or closed
-    /// (WebContentsImpl::DidChooseColorInColorChooser / DidEndColorChooser;
-    /// `crate::controller::color_chooser::run`).
-    ColorChooserReplied(browser::page::ColorChooserCompletion),
+    PageTask(OwnerTask<Page>),
     /// DevTools DOM.setFileInputFiles (InspectorDOMAgent::setFileInputFiles).
     #[cfg(feature = "cdp")]
     SetFileInputFiles {
         request: crate::inspection::FileInputFiles,
         reply: mpsc::Sender<Result<(), String>>,
-    },
-    /// FileChooser::EnumerateChosenDirectory's reply for a webkitdirectory
-    /// input DOM.setFileInputFiles named.
-    FileInputDirectoryFiles {
-        frame: Option<u64>,
-        input: u64,
-        result: Option<interaction::embedder::file_chooser::FileChooserResult>,
     },
     /// The host's select popup Page closed (WebPagePopupImpl's
     /// PagePopupClient: InternalPopupMenu::SetValueAndClosePopup or
@@ -141,7 +127,6 @@ pub(crate) enum Command {
     ProxyMain(compositor::ImplToMainTask),
     Resize(ResizeRequest),
     ScreenInfo(platform::display::ScreenInfo),
-    SystemCursorSize(platform::host::SystemCursorSize),
     ContextMenuWidgetGeometry(interaction::embedder::event_handler::NativeContextMenuWidgetGeometry),
     InteractionTextSettings(platform::host::InteractionTextSettings),
     ResizeTask,
@@ -175,12 +160,14 @@ pub(crate) enum Command {
         source_document: u128,
         target_node_id: u64,
     },
-    #[cfg(test)]
-    TestTask(Box<dyn FnOnce() + Send>),
     Task,
-    CollectLayoutHeap,
-    CollectJavaScriptHeap,
     Stop,
+}
+
+impl From<OwnerTask<Page>> for Command {
+    fn from(task: OwnerTask<Page>) -> Self {
+        Self::PageTask(task)
+    }
 }
 
 impl Command {
@@ -204,88 +191,55 @@ impl Command {
     }
 }
 
+// The window owns viewport merging and toolbar patch batches.
+#[derive(Default)]
+pub(crate) struct Batch {
+    resize: Option<ResizeRequest>,
+    patches: Option<Vec<(Option<u64>, Patch)>>,
+}
+
 impl DocumentCommand for Command {
+    type Batch = Batch;
     const ORDINARY: Self = Self::Task;
-    const LAYOUT_COLLECTION: Self = Self::CollectLayoutHeap;
-    const SCRIPT_COLLECTION: Self = Self::CollectJavaScriptHeap;
 
     fn kind(&self) -> DocumentTask {
         match self {
+            Self::Stop => DocumentTask::Stop,
             Self::BeginMainFrame { .. } => DocumentTask::Frame,
             Self::Task => DocumentTask::Ordinary,
             Self::Wake => DocumentTask::Resource,
-            Self::CollectLayoutHeap => DocumentTask::LayoutCollection,
-            Self::CollectJavaScriptHeap => DocumentTask::ScriptCollection,
             _ => DocumentTask::UserBlocking,
         }
     }
-}
 
-// Only the window understands viewport merging and toolbar patch batches.
-struct DocumentQueue {
-    scheduler: DocumentScheduler<Command>,
-    pending_resize: Option<ResizeRequest>,
-    pending_patches: Option<Vec<(Option<u64>, Patch)>>,
-}
-
-impl DocumentQueue {
-    #[cfg(test)]
-    fn new() -> Self {
-        Self::new_in(Default::default())
-    }
-
-    fn new_in(owner: crate::MemoryAllocator) -> Self {
-        Self {
-            scheduler: DocumentScheduler::new_in(owner),
-            pending_resize: None,
-            pending_patches: None,
-        }
-    }
-
-    fn post(&mut self, command: Command) {
-        let command = match command {
-            Command::Resize(resize) => {
-                if let Some(pending) = &mut self.pending_resize {
+    fn stage(self, batch: &mut Batch) -> Option<Self> {
+        match self {
+            Self::Resize(resize) => {
+                if let Some(pending) = &mut batch.resize {
                     pending.merge(resize);
-                    return;
+                    return None;
                 }
-                self.pending_resize = Some(resize);
-                Command::ResizeTask
+                batch.resize = Some(resize);
+                Some(Self::ResizeTask)
             }
-            Command::Patch(mut patches) => {
-                if let Some(pending) = &mut self.pending_patches {
+            Self::Patch(mut patches) => {
+                if let Some(pending) = &mut batch.patches {
                     pending.append(&mut patches);
-                    return;
+                    return None;
                 }
-                self.pending_patches = Some(patches);
-                Command::Patch(Vec::new())
+                batch.patches = Some(patches);
+                Some(Self::Patch(Vec::new()))
             }
-            command => command,
-        };
-        self.scheduler.post(command);
+            command => Some(command),
+        }
     }
 
-    /// Select one complete task without parking the renderer thread.
-    /// Only the thread dispatcher waits, across all registered Pages.
-    fn next(
-        &mut self,
-        receiver: &mpsc::Receiver<Command>,
-        task_deadline: Option<Instant>,
-    ) -> Result<Command, Next> {
-        // Admit pending input before selecting ordinary work. A resource
-        // completion is a distinct task, even when a Task is already queued.
-        loop {
-            match receiver.try_recv() {
-                Ok(Command::Stop) | Err(mpsc::TryRecvError::Disconnected) => return Err(Next::Stop),
-                Ok(command) => self.post(command),
-                Err(mpsc::TryRecvError::Empty) => break,
-            }
-        }
-        Ok(match self.scheduler.next(task_deadline)? {
-            Command::ResizeTask => Command::Resize(self.pending_resize.take().unwrap()),
-            Command::Patch(_) => Command::Patch(self.pending_patches.take().unwrap()),
+    fn resolve(self, batch: &mut Batch) -> Self {
+        match self {
+            Self::ResizeTask => Self::Resize(batch.resize.take().unwrap()),
+            Self::Patch(_) => Self::Patch(batch.patches.take().unwrap()),
             command => command,
-        })
+        }
     }
 }
 
@@ -353,13 +307,12 @@ impl WebViewClient for Client {
     }
 
     fn EnumerateDroppedDirectory(&self, request: browser::page::DirectoryEnumerationRequest) -> bool {
-        let sender = self.document_sender.clone();
+        let complete = self.document_sender.register(|page: &mut Page, result| {
+            page.Apply(PageHostInput::DirectoryFilesChosen(result))
+        });
         let directory = request.directory.clone();
         directory.EnumerateDirectory(Box::new(move |files| {
-            let _ = sender.send(Command::DirectoryFilesChosen(browser::page::DirectoryEnumerationResult {
-                request,
-                files,
-            }));
+            complete(browser::page::DirectoryEnumerationResult { request, files });
         }));
         true
     }
@@ -702,43 +655,6 @@ impl WebLocalFrameClient for Client {
         self.reporter.emit(event);
     }
 }
-/// InspectorDOMAgent::setFileInputFiles (inspector_dom_agent.cc:1789-1811)
-/// on this Page: the node is a DOM node id of the frame's current Document
-/// or, as a Rechrom extension, the `id` attribute of a main-frame element.
-/// A webkitdirectory input's directory is enumerated off this sequence and
-/// applied when the enumeration returns.
-#[cfg(feature = "cdp")]
-fn set_file_input_files(
-    services: &platform::host::WindowServices,
-    page: &mut Page,
-    request: crate::inspection::FileInputFiles,
-    wake: &TaskRunner<Command>,
-) -> Result<(), String> {
-    let (frame, input) = match (request.backend_node_id, &request.element_id) {
-        (Some(node), _) => (request.frame_id, node),
-        (None, Some(id)) => {
-            (None, find_id(page, id).ok_or("Could not find node with given id")?)
-        }
-        (None, None) => return Err("Either backendNodeId or elementId must be specified".into()),
-    };
-    match page.SetFileInputFiles(frame, input, request.files).map_err(|error| error.to_string())? {
-        browser::page::SetFileInputFilesOutcome::Done => Ok(()),
-        browser::page::SetFileInputFilesOutcome::NotFileInput => {
-            Err("Node is not a file input element".into())
-        }
-        browser::page::SetFileInputFilesOutcome::EnumerateDirectory { directory } => {
-            crate::controller::file_chooser::enumerate_for_input(
-                services,
-                frame,
-                input,
-                directory,
-                wake.clone(),
-            );
-            Ok(())
-        }
-    }
-}
-
 /// All widgets enter the Page's MainThreadEventQueue. In particular,
 /// mouse-up drains the preceding frame-aligned moves before dispatch.
 pub(super) fn frame_input(
@@ -764,7 +680,7 @@ pub(super) fn run(
     window: Window,
     page_services: platform::host::PageServices,
     params: Params,
-    receiver: mpsc::Receiver<Command>,
+    sequence: DocumentSequence<Command>,
     wake: TaskRunner<Command>,
     source: Arc<FrameDemand>,
     reporter: ErrorReporter,
@@ -777,9 +693,10 @@ pub(super) fn run(
         height: f64::from(insets.viewport.layout_height(viewport.height)) / viewport.scale,
     };
     let mut text_settings = page_services.text.clone();
-    let cursor_wake = wake.clone();
     let cursor_metrics_subscription = window.services.input.subscribe_cursor(
-        Box::new(move |size| cursor_wake.send(Command::SystemCursorSize(size)).is_ok()),
+        Box::new(wake.register(|page: &mut Page, size: platform::host::SystemCursorSize| {
+            page.Apply(size.into())
+        })),
         page_services.cursor_size,
     );
     #[cfg(feature = "cdp")]
@@ -810,7 +727,6 @@ pub(super) fn run(
     } else {
         browser::ScriptConfig::Disabled
     };
-    let event_loop_owner = page_allocator.child("EventLoop");
     let config = browser::PageConfig {
         rendering: window.assembly.rendering(window.context.options.fonts.render, &page_allocator),
         allocator: Some(page_allocator),
@@ -938,22 +854,31 @@ pub(super) fn run(
     let mut press_discarded = false;
     let mut pending_resize_provenance: Option<ResizeProvenance> = None;
     let mut copy_output_fence_pending = false;
-    let mut queue = DocumentQueue::new_in(event_loop_owner);
-    Ok(move || {
+    let sources = [
+        TaskSource::foreground(Page::LayoutGarbageCollectionRequested, || {
+            Command::PageTask(Box::new(|page| {
+                page.CollectLayoutGarbage();
+                Ok(())
+            }))
+        }),
+        TaskSource::background(Page::JavaScriptGarbageCollectionRequested, || {
+            Command::PageTask(Box::new(|page| {
+                page.CollectJavaScriptGarbage();
+                Ok(())
+            }))
+        }),
+    ];
+    Ok(sequence.bind(page, Page::NextTaskDeadline, sources, move |page, command, turn| {
         // Keep the input subscription until this sequence is dropped.
         let _subscription = &cursor_metrics_subscription;
         let params = &params;
-        let command = match queue.next(&receiver, page.NextTaskDeadline(Instant::now())) {
-            Ok(command) => command,
-            Err(next) => return Ok(next),
-        };
         // Blink controller/blink_initializer.cc:104-110, WillProcessTask.
         browser::document_animation::NotifyAnimationTaskStart();
         // A drag DevTools intercepted during the previous turn starts once
         // that turn has returned (the StartDragging message arrives after the
         // renderer's input turn), before any later protocol input.
         #[cfg(feature = "cdp")]
-        devtools_drag.StartInterceptedDrag(&mut page)?;
+        devtools_drag.StartInterceptedDrag(page)?;
         let processing_main_frame = matches!(&command, Command::BeginMainFrame { .. });
         let frame_context = match &command {
             Command::BeginMainFrame { frame, .. } => browser_tracing::Context {
@@ -972,7 +897,7 @@ pub(super) fn run(
         let _frame = page.TraceFrameScope();
         let _run_task = browser_tracing::timeline::task();
         match command {
-            Command::Stop => return Ok(Next::Stop),
+            Command::Stop => unreachable!("stop is handled before dispatch"),
             Command::PrepareNavigation { token } => {
                 page.SaveHistoryState();
                 (window.events)(params.document, Event::NavigationPrepared { token });
@@ -989,23 +914,12 @@ pub(super) fn run(
                     state: entry.state,
                 })?;
             }
-            Command::DirectoryFilesChosen(result) => {
-                page.Apply(PageHostInput::DirectoryFilesChosen(result))?;
-            }
-            Command::FileChooserCompleted(completion) => {
-                page.Apply(PageHostInput::FileChooserCompleted(completion))?;
-            }
-            Command::ColorChooserReplied(completion) => {
-                page.Apply(PageHostInput::ColorChooserReplied(completion))?;
-            }
+            Command::PageTask(task) => task(page)?,
             #[cfg(feature = "cdp")]
             Command::SetFileInputFiles { request, reply } => {
                 let _task = browser_tracing::span("owner_task", "Page.SetFileInputFiles");
-                let result = set_file_input_files(&window.services, &mut page, request, &wake);
+                let result = super::file_chooser::set_file_input_files(&window.services, page, request, &wake);
                 let _ = reply.send(result);
-            }
-            Command::FileInputDirectoryFiles { frame, input, result } => {
-                page.Apply(PageHostInput::SetFileInputDirectoryFiles(frame, input, result))?;
             }
             Command::PopupMenuDidClose { document, select, close } => {
                 page.Apply(PageHostInput::PopupMenuDidClose(document, select, close))?;
@@ -1056,21 +970,7 @@ pub(super) fn run(
                     )?;
                 }
             }
-            Command::Wake => {
-                page.RunTask()?;
-            }
-            #[cfg(test)]
-            Command::TestTask(task) => task(),
-            Command::Task => {
-                page.RunTask()?;
-            }
-            Command::CollectLayoutHeap => {
-                // cppgc::Sweeper::IncrementalSweepTask uses a 5 ms foreground
-                // budget. User-blocking input/rendering is selected first;
-                // native pointers and finalizers stay on this heap's owner.
-                foundation::CollectLayoutHeapIncrementally(Duration::from_millis(5));
-            }
-            Command::CollectJavaScriptHeap => page.CollectJavaScriptGarbage(),
+            Command::Wake | Command::Task => page.RunTask()?,
             Command::CopyOutputFence => {
                 copy_output_fence_pending = true;
                 source.request_begin_frame();
@@ -1123,7 +1023,7 @@ pub(super) fn run(
                         .map_err(|_| io::Error::other("Page compositor executor stopped"))?;
                     copy_output_fence_pending = false;
                     if let Some(controls) = &mut toolbar {
-                        if let Some(layout) = controls.layout(&page, viewport, committed || embedder_revision_changed) {
+                        if let Some(layout) = controls.layout(page, viewport, committed || embedder_revision_changed) {
                             (window.events)(params.document, layout);
                         }
                     }
@@ -1158,7 +1058,7 @@ pub(super) fn run(
             }
             Command::ClickActivated { source_document, target_node_id } => {
                 if page.Query().DocumentVersion().0 == source_document {
-                    if let Some(id) = control_id(&page, target_node_id) {
+                    if let Some(id) = control_id(page, target_node_id) {
                         (window.events)(params.document, Event::ControlActivated(id));
                     }
                 }
@@ -1171,8 +1071,8 @@ pub(super) fn run(
                 #[cfg(feature = "cdp")]
                 if window.services.drag_support.is_none() {
                     if let InputEvent::Mouse(event) = &input {
-                        if devtools_drag.HandleMouseEvent(&mut page, event, queued_at)? {
-                            return Ok(Next::Again);
+                        if devtools_drag.HandleMouseEvent(page, event, queued_at)? {
+                            return Ok(());
                         }
                     }
                 }
@@ -1190,14 +1090,14 @@ pub(super) fn run(
                     if matches!(&input,InputEvent::Mouse(e) if e.r#type==MouseEventType::kDown) {
                         press_discarded = true;
                     }
-                    return Ok(Next::Again);
+                    return Ok(());
                 }
                 if press_discarded
                     && matches!(&input,InputEvent::Mouse(e) if matches!(e.r#type,MouseEventType::kUp|MouseEventType::kContextMenu))
                 {
                     // Retain the discarded sequence through any platform
                     // context-menu notification; the next down starts a new one.
-                    return Ok(Next::Again);
+                    return Ok(());
                 }
                 if matches!(&input,InputEvent::Mouse(e) if e.r#type==MouseEventType::kDown) {
                     press_discarded = false;
@@ -1207,7 +1107,7 @@ pub(super) fn run(
                 let discrete_input = matches!(&input, InputEvent::Key(_))
                     || matches!(&input, InputEvent::Mouse(e)
                         if matches!(e.r#type, MouseEventType::kDown | MouseEventType::kUp));
-                if let Some(action) = frame_input(&mut page, toolbar.as_mut(), input, queued_at, samples)? {
+                if let Some(action) = frame_input(page, toolbar.as_mut(), input, queued_at, samples)? {
                     (window.events)(params.document, Event::Chrome(action));
                 }
                 // MainThreadSchedulerImpl::DidHandleInputEventOnMainThread
@@ -1216,7 +1116,7 @@ pub(super) fn run(
                 // (main_thread_scheduler_impl.cc:1489-1495,2840-2846;
                 // user_model.h kDiscreteInputResponseDeadline).
                 if discrete_input && page.RequestedMainFramePending() {
-                    queue.scheduler.wait_for_input_response(Instant::now());
+                    turn.input_response = Some(Instant::now());
                 }
             }
             Command::ExternalWheel { document_generation, wheel, queued_at, samples, effects } => {
@@ -1337,8 +1237,7 @@ pub(super) fn run(
             Command::ScreenInfo(screen) => {
                 page.Apply(PageHostInput::ScreenInfo(screen))?;
             }
-            Command::SystemCursorSize(size) => page.Apply(size.into())?,
-            Command::ResizeTask => unreachable!("DocumentQueue resolves resize tasks"),
+            Command::ResizeTask => unreachable!("the viewport batch resolves resize tasks"),
             Command::SelectionHandle(edit) => {
                 page.Apply(PageHostInput::SelectionHandle(edit))?;
             }
@@ -1379,11 +1278,11 @@ pub(super) fn run(
             Command::Inspect { command, reply } => {
                 #[cfg(not(target_arch = "wasm32"))]
                 if let Some(tab) = &params.tab {
-                    let _ = reply.send(agents.dispatch_cdp_document(&mut page, &tab.inspector, command));
+                    let _ = reply.send(agents.dispatch_cdp_document(page, &tab.inspector, command));
                 }
                 #[cfg(target_arch = "wasm32")]
                 if reply.send(Ok(())).is_ok() {
-                    agents.serve(&mut page, command);
+                    agents.serve(page, command);
                 }
             }
             Command::EvaluateInAllFrames { source, reply } => {
@@ -1394,14 +1293,14 @@ pub(super) fn run(
         }
         #[cfg(feature = "cdp")]
         if let Some(tab) = &params.tab {
-            agents.after_task(&mut page, &tab.inspector);
+            agents.after_task(page, &tab.inspector);
         }
-        if patches.flush(&mut page, toolbar.as_mut(), &window.events, mounted.then_some(&wake))? {
+        if patches.flush(page, toolbar.as_mut(), &window.events, mounted.then_some(&wake))? {
             source.request_begin_frame();
         }
         for event in page.TakeDispatchedFrameInputs() {
             if let Some(toolbar) = &mut toolbar {
-                if let Some(action) = toolbar.did_dispatch(&mut page, &event.input, event.default_prevented)? {
+                if let Some(action) = toolbar.did_dispatch(page, &event.input, event.default_prevented)? {
                     (window.events)(params.document, Event::Chrome(action));
                 }
             }
@@ -1415,38 +1314,21 @@ pub(super) fn run(
                 }
                 _ => (0.0, 0.0, 0.0),
             };
-            browser_tracing::interval(
-                "input",
-                "InputQueue",
-                event.queued_at,
-                event.dispatch_started,
-                &[
-                    ("samples", event.samples as f64),
-                    ("frame_aligned", 1.0),
-                    ("kind", kind),
-                    ("compositor_owned", compositor_owned),
-                    ("compositor_nonblocking", compositor_nonblocking),
-                ],
-            );
-            browser_tracing::interval(
-                "input",
-                "InputDispatch",
-                event.dispatch_started,
-                event.dispatch_finished,
-                &[
-                    ("samples", event.samples as f64),
-                    ("frame_aligned", 1.0),
-                    ("kind", kind),
-                    ("compositor_owned", compositor_owned),
-                    ("compositor_nonblocking", compositor_nonblocking),
-                ],
-            );
+            let args = [
+                ("samples", event.samples as f64),
+                ("frame_aligned", 1.0),
+                ("kind", kind),
+                ("compositor_owned", compositor_owned),
+                ("compositor_nonblocking", compositor_nonblocking),
+            ];
+            browser_tracing::interval("input", "InputQueue", event.queued_at, event.dispatch_started, &args);
+            browser_tracing::interval("input", "InputDispatch", event.dispatch_started, event.dispatch_finished, &args);
         }
         if params.document.0 == super::overlays::VALIDATION {
             // Browser UI reads only its own resident Layout result. The
             // embedding routes this small immutable size back to the overlay
             // owner; neither document reaches into the other's engine.
-            if let Some(control) = find_id(&page, "container") {
+            if let Some(control) = find_id(page, "container") {
                 let size = page.Query().FirstClientSize(control);
                 if let Some((width, height)) =
                     size.filter(|size| Some(*size) != validation_bubble_size && size.0 > 0.0 && size.1 > 0.0)
@@ -1462,7 +1344,7 @@ pub(super) fn run(
         // domains never borrow another Page's mutable timing state.
         // A request from an ordinary task asks for its own main frame
         // (ProxyMain::SetNeedsAnimate); a rendering turn already answered one.
-        send_event_timing_requests(&mut page, &impl_sender, !processing_main_frame)?;
+        send_event_timing_requests(page, &impl_sender, !processing_main_frame)?;
         // ProgressTracker::ProgressCompleted (progress_tracker.cc:100-108)
         // reports the stop on the loading turn, even if the widget has never
         // committed a frame. Include the current title and URL on that edge.
@@ -1483,7 +1365,7 @@ pub(super) fn run(
             let mut changed = loading_changed || url != status.location;
             if loading || changed || status_title_key != Some(title_key) {
                 status_title_key = Some(title_key);
-                let title = title(&page);
+                let title = title(page);
                 if title != status.title {
                     // Publish the Page's own title on the document sequence.
                     // Trusted controls keep their embedder-supplied names.
@@ -1504,7 +1386,7 @@ pub(super) fn run(
                 );
             }
         }
-        if let Some(icon) = favicon.as_mut().and_then(|driver| driver.update(&page, viewport)) {
+        if let Some(icon) = favicon.as_mut().and_then(|driver| driver.update(page, viewport)) {
             (window.events)(params.document, Event::Favicon(icon));
         }
         // Page's document executor can run many resource and BeginFrame tasks
@@ -1536,10 +1418,6 @@ pub(super) fn run(
             }
             text_input_feedback = Some(next_text_input);
         }
-        queue.scheduler.request_collections(
-            foundation::IsLayoutHeapCollectionRequested(),
-            page.JavaScriptGarbageCollectionRequested(),
-        );
         // Keep the existing opt-in accounting on this Page's owner thread.
         // The independent host cannot synchronously inspect another Page's heaps.
         if crate::controller::protocol::memory_diagnostics_enabled()
@@ -1554,8 +1432,8 @@ pub(super) fn run(
                 page.MemoryDiagnostics()
             );
         }
-        Ok(Next::Again)
-    })
+        Ok(())
+    }))
 }
 fn send_event_timing_requests(
     page: &mut Page,
@@ -1581,6 +1459,25 @@ fn title(page: &Page) -> String {
 mod queue_tests {
     use super::*;
 
+    fn channel(gc: bool) -> (TaskRunner<Command>, impl FnMut() -> Result<Command, Next>) {
+        let (runner, sequence) = DocumentSequence::test_channel();
+        let (log, ran) = mpsc::channel();
+        let source = TaskSource::background(|pending| *pending, || Command::PageTask(Box::new(|_| Ok(()))));
+        let mut turn = sequence.bind(gc, |_, _| None, [source], move |pending, command, _| {
+            if matches!(command, Command::PageTask(_)) {
+                *pending = false;
+            }
+            log.send(command).unwrap();
+            Ok(())
+        });
+        (runner, move || {
+            let next = turn().unwrap();
+            let task = ran.try_recv().map_err(|_| next);
+            assert!(ran.try_recv().is_err());
+            task
+        })
+    }
+
     #[cfg(feature = "cdp")]
     #[test]
     fn rejected_file_input_reports_the_page_error() {
@@ -1603,9 +1500,9 @@ mod queue_tests {
 
     #[test]
     fn queued_input_precedes_gc_even_behind_transport_wakes() {
-        let (sender, receiver) = TaskRunner::test_channel();
-        let mut queue = DocumentQueue::new();
-        queue.post(Command::CollectLayoutHeap);
+        let (sender, mut next) = channel(true);
+        // Bootstrap first, so a registered sweep is pending before input.
+        assert!(matches!(next(), Ok(Command::Task)));
         sender.send(Command::Wake).unwrap();
         sender
             .send(Command::Input {
@@ -1614,35 +1511,33 @@ mod queue_tests {
                 samples: 1,
             })
             .unwrap();
-        assert!(matches!(queue.next(&receiver, None), Ok(Command::Input { .. })));
+        assert!(matches!(next(), Ok(Command::Input { .. })));
         // The transport wake is its own ordinary task (it is never folded into
         // the queued Task), so both Normal tasks run before Background GC.
-        let normal = [queue.next(&receiver, None).unwrap(), queue.next(&receiver, None).unwrap()];
+        let normal = [next().unwrap(), next().unwrap()];
         assert!(normal.iter().any(|c| matches!(c, Command::Task)));
         assert!(normal.iter().any(|c| matches!(c, Command::Wake)));
-        assert!(matches!(queue.next(&receiver, None), Ok(Command::CollectLayoutHeap)));
+        assert!(matches!(next(), Ok(Command::PageTask(_))));
     }
 
     #[test]
     fn each_resource_wake_retains_its_own_page_task() {
-        let (sender, receiver) = TaskRunner::test_channel();
-        let mut queue = DocumentQueue::new();
+        let (sender, mut next) = channel(false);
         sender.send(Command::Wake).unwrap();
         sender.send(Command::Wake).unwrap();
 
         // The initial bootstrap task remains first.  The two completion tasks
         // must both survive the mailbox drain because Page's loading budget
         // consumes at most one completion in each of them.
-        assert!(matches!(queue.next(&receiver, None), Ok(Command::Task)));
-        assert!(matches!(queue.next(&receiver, None), Ok(Command::Wake)));
-        assert!(matches!(queue.next(&receiver, None), Ok(Command::Wake)));
+        assert!(matches!(next(), Ok(Command::Task)));
+        assert!(matches!(next(), Ok(Command::Wake)));
+        assert!(matches!(next(), Ok(Command::Wake)));
     }
 
     #[test]
     fn independent_loading_completions_survive_bootstrap_task() {
-        let (sender, receiver) = TaskRunner::test_channel();
+        let (sender, mut next) = channel(false);
         let wake = loading_wake_callback(sender);
-        let mut queue = DocumentQueue::new();
 
         // An image response and a module worker can become ready before the
         // owner selects either. They are independent Chromium tasks: the
@@ -1650,15 +1545,14 @@ mod queue_tests {
         // consume the second completion's identity.
         wake();
         wake();
-        assert!(matches!(queue.next(&receiver, None), Ok(Command::Task)));
-        assert!(matches!(queue.next(&receiver, None), Ok(Command::Wake)));
-        assert!(matches!(queue.next(&receiver, None), Ok(Command::Wake)));
+        assert!(matches!(next(), Ok(Command::Task)));
+        assert!(matches!(next(), Ok(Command::Wake)));
+        assert!(matches!(next(), Ok(Command::Wake)));
     }
 
     #[test]
     fn resize_tasks_coalesce_to_the_latest_viewport() {
-        let (sender, receiver) = TaskRunner::test_channel();
-        let mut queue = DocumentQueue::new();
+        let (sender, mut next) = channel(false);
         let started = Instant::now();
         for (sample, width) in [900, 901, 902].into_iter().enumerate() {
             sender
@@ -1668,7 +1562,7 @@ mod queue_tests {
                 )))
                 .unwrap();
         }
-        let Ok(Command::Resize(resize)) = queue.next(&receiver, None) else {
+        let Ok(Command::Resize(resize)) = next() else {
             panic!("expected a coalesced resize");
         };
         assert_eq!(resize.viewport.width, 902);

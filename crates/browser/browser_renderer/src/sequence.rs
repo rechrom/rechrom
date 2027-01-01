@@ -47,6 +47,9 @@ struct Sequence {
     finished: Box<dyn FnOnce(io::Result<()>) + Send>,
 }
 
+/// Only the payload crosses threads. The owner itself may be thread-affine.
+pub type OwnerTask<S> = Box<dyn FnOnce(&mut S) -> io::Result<()> + Send>;
+
 pub struct TaskRunner<T> {
     commands: mpsc::Sender<T>,
     ready: Arc<AtomicBool>,
@@ -72,6 +75,22 @@ impl<T> TaskRunner<T> {
             let _ = self.thread.send(Signal::Wake);
         }
         Ok(())
+    }
+
+    /// Register a typed producer on this sequence. The handler runs only
+    /// when the scheduler admits its command. False means the owner is gone.
+    pub fn register<S: 'static, A: Send + 'static>(
+        &self,
+        handler: fn(&mut S, A) -> io::Result<()>,
+    ) -> impl Fn(A) -> bool + Clone
+    where
+        T: From<OwnerTask<S>>,
+    {
+        let runner = self.clone();
+        move |value| {
+            let task: OwnerTask<S> = Box::new(move |owner| handler(owner, value));
+            runner.send(task.into()).is_ok()
+        }
     }
 
     #[cfg(any(test, feature = "testing"))]
@@ -240,5 +259,39 @@ fn run(inbox: mpsc::Receiver<Signal>, dedicated: bool) {
         if dedicated && registered && sequences.is_empty() {
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registered_sources_post_to_the_owner_and_expire_with_its_mailbox() {
+        use std::rc::Rc;
+
+        let (runner, mailbox) = TaskRunner::<OwnerTask<Vec<Rc<String>>>>::test_channel();
+        let append = runner.register(|owner: &mut Vec<Rc<String>>, text: String| {
+            owner.push(Rc::new(text));
+            Ok(())
+        });
+        let duplicate = runner.register(|owner: &mut Vec<Rc<String>>, index: usize| {
+            owner.push(owner[index].clone());
+            Ok(())
+        });
+        let producer = append.clone();
+        std::thread::spawn(move || {
+            assert!(producer("from worker".into()));
+            assert!(duplicate(0));
+        })
+        .join()
+        .unwrap();
+        let mut owner = Vec::new();
+        mailbox.try_recv().unwrap()(&mut owner).unwrap();
+        assert_eq!(owner.len(), 1);
+        mailbox.try_recv().unwrap()(&mut owner).unwrap();
+        assert!(Rc::ptr_eq(&owner[0], &owner[1]));
+        drop(mailbox);
+        assert!(!append("late".into()));
     }
 }

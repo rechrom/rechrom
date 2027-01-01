@@ -9,10 +9,10 @@ mod sequence;
 pub mod stack;
 
 pub use compositor::{CompositorCommand, CompositorQueue, TaskKind};
-pub use document::{DocumentCommand, DocumentScheduler, DocumentTask};
+pub use document::{DocumentCommand, DocumentSequence, DocumentTask, TaskSource};
 pub use executor::{Executor, Task as ExecutorTask};
 pub use scheduler::{CompositorScheduler, MainScheduler, MainThreadPolicy};
-pub use sequence::{Next, TaskQueue, TaskRunner};
+pub use sequence::{Next, OwnerTask, TaskQueue, TaskRunner};
 
 use std::{io, sync::Arc};
 

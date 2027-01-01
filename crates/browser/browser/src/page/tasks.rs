@@ -249,6 +249,16 @@ impl Page {
         result
     }
 
+    pub fn LayoutGarbageCollectionRequested(&self) -> bool {
+        foundation::IsLayoutHeapCollectionRequested()
+    }
+
+    /// cppgc::Sweeper::IncrementalSweepTask uses a 5 ms foreground
+    /// budget. Native pointers and finalizers stay on the heap's owner.
+    pub fn CollectLayoutGarbage(&mut self) {
+        foundation::CollectLayoutHeapIncrementally(std::time::Duration::from_millis(5));
+    }
+
     /// Earliest ordinary Window task deadline. Document/resource, XMLHttpRequest
     /// and fetch() transports and dedicated workers wake the owner through
     /// `SetLoadingWakeCallback` (their posted tasks then report now); this

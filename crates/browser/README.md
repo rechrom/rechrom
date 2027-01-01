@@ -122,6 +122,8 @@ Application
 │  │  └─ Arc<BrowserContext>            shared platform and page services
 │  └─ BrowserRenderer
 │     ├─ MainScheduler                  document owner selection
+│     │  └─ IEventLoopEngine            one per Page, NextTurn
+│     │     └─ ITaskQueueEngine         ready and delayed tasks, RunOne
 │     ├─ CompositorScheduler            shared compositor thread
 │     └─ Arc<dyn Executor>              raster pool
 └─ BrowserWindow<Native>                native surface, geometry and IME
@@ -281,10 +283,32 @@ initializes the threaded compositor at renderer scope. Rechrom's
 [`BrowserRenderer`](browser_renderer/src/lib.rs) runs one compositor
 thread. Each [Page producer](browser_window/src/controller/page.rs) has its own
 document queue, impl mailbox, input state and delayed tasks.
-The window batches viewport and toolbar updates. It passes a live event loop
-to [DocumentScheduler](browser_renderer/src/document.rs) for document turns,
-resource wakes and heap collection. [CompositorQueue](browser_renderer/src/compositor.rs)
-selects compositor work and handles delayed tasks and raster wakeups.
+On the thread selected by `MainScheduler`, the renderer creates a
+[DocumentSequence](browser_renderer/src/document.rs) with one injected
+[EventLoopEngine](event_loop/src/lib.rs). The window binds the Page,
+its deadline query and its command handler. The sequence drains received
+commands before calling `NextTurn`. The window supplies the merge rules
+for viewport and toolbar updates.
+
+`NextTurn` lets [TaskQueueEngine](task_queue/src/lib.rs) run one eligible
+task or takes a pending rendering opportunity. The executor reports the
+completion time, the earliest Page deadline and any discrete input awaiting
+a frame. Each registered `TaskSource` can request one outstanding task.
+The Page's incremental layout sweep runs at normal priority and JavaScript
+collection at background priority. Independent resource completions retain
+their own turns. The event loop incorporates this feedback before returning
+its wake. The renderer continues, waits or retires the sequence accordingly.
+Suspending a loop retains its queued work. Resuming it recomputes the wake
+against current time.
+
+A producer can register a typed handler on its
+[TaskRunner](browser_renderer/src/sequence.rs). For example, the
+[file chooser](browser_window/src/controller/file_chooser.rs) sends the
+completion to the owning Page and calls `Page::Apply` during its turn.
+Only the payload and handler cross threads. Input and frame commands retain
+their own ordering and acknowledgements.
+[CompositorQueue](browser_renderer/src/compositor.rs) selects compositor
+work and handles delayed tasks and raster wakeups.
 The [widget input router](../interaction/interaction_input/src/host/frame.rs)
 owns touch admission, gesture acknowledgements and the input deadline for a
 deferred frame. The window connects those decisions to the Page and Viz.
