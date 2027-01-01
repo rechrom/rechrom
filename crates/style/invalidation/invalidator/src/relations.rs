@@ -9,14 +9,18 @@ impl StyleInvalidationEngine {
     // Height and depth are read during style resolution, but changing
     // either alone does not request it. Keep ordinary selector and attr()
     // invalidation, including changes batched with other attributes.
-    pub(super) fn UnobservedPaddedMetrics(
+    // HTMLImageElement::ParseAttribute (html_image_element.cc:327-338)
+    // updates the shadow text without requesting local style recalc.
+    // StyleEngine::AttributeChangedForElement (style_engine.cc:1889-1939)
+    // can still invalidate the host when CSS observes alt or title.
+    pub(super) fn UnobservedAttributeChange(
         document: &Document,
         index: usize,
         dependencies: &SelectorDependencies,
     ) -> bool {
-        if !document
-            .Node(index)
-            .IsElement("mpadded", dom::persistent_document::DOMNamespace::kMathML)
+        let node = document.Node(index);
+        let fallback = node.HTMLImageUsesFallbackContent();
+        if !fallback && !node.IsElement("mpadded", dom::persistent_document::DOMNamespace::kMathML)
         {
             return false;
         }
@@ -25,8 +29,10 @@ impl StyleInvalidationEngine {
         };
         !change.names.is_empty()
             && change.names.iter().all(|name| match name.as_str() {
-                "height" => !dependencies.height_selector,
-                "depth" => !dependencies.depth_selector,
+                "height" if !fallback => !dependencies.height_selector,
+                "depth" if !fallback => !dependencies.depth_selector,
+                "alt" if fallback => !dependencies.alt_selector,
+                "title" if fallback => !dependencies.title_selector,
                 _ => false,
             })
             && document

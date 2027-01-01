@@ -65,6 +65,18 @@ pub(crate) fn CreateLayoutObject(
         return MakeGarbageCollected(LayoutBlockFlow::new(node)) as *mut LayoutObject;
     }
     let live = creation.LiveNode();
+    // HTMLImageElement::CreateLayoutObject (html_image_element.cc:548-557)
+    // uses CreateBlockFlowOrListItem (layout_object.cc:466-480), even for
+    // display:inline. A LayoutInline would let the icon float outside the
+    // fallback text. List items already go through the list factory below.
+    if creation.kind == NodeKind::kBox
+        && live.is_some_and(|element| {
+            element.IsHTMLImageElement()
+                && element.GetDocument().HTMLImageUsesFallbackContent(element.Index())
+        })
+    {
+        return MakeGarbageCollected(LayoutBlockFlow::new(node)) as *mut LayoutObject;
+    }
     // VTTCueBox::CreateLayoutObject (vtt_cue_box.cc142-153). Region cues
     // keep the ordinary HTMLDivElement path; other cues always construct the
     // standard block-flow selected by their original source owner.
