@@ -20,6 +20,7 @@ body { margin:0 }
 #spectrum { position:absolute; left:500px; top:200px; width:120px; height:50px;
   background:-webkit-linear-gradient(0deg, red 30%, blue 70%) }
 #generated { --size:17px }
+#generated::before { content:""; display:block; height:9px }
 #generated::after { --size:var(--missing, inherit); content:""; display:block;
   height:var(--size, 3px) }
 </style>
@@ -77,6 +78,15 @@ function report(event) {
     if (v === face) fontIteration.push(k === face, owner === fonts);
   });
   fonts.delete(face);
+  // Pseudo-elements have a parent but are visited outside its child list.
+  const generated = byId('generated');
+  const heights = [generated.offsetHeight];
+  const child = document.createElement('div');
+  child.style.height = '13px';
+  generated.appendChild(child);
+  heights.push(generated.offsetHeight);
+  child.remove();
+  heights.push(generated.offsetHeight);
   const result = [
     byId('large').parentElement.parentElement.tagName,
     getComputedStyle(byId('large')).fontSize,
@@ -86,7 +96,7 @@ function report(event) {
     byId('poster').offsetWidth, byId('poster').offsetHeight,
     getComputedStyle(byId('poster')).aspectRatio,
     getComputedStyle(byId('spectrum')).backgroundImage, tracks,
-    byId('generated').offsetHeight,
+    heights,
     new Date(2026, 2, 5).toLocaleString('default', {month: 'long'}),
     Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag,
     accessors, document.URL, parsed.documentURI, created.URL, domainError,

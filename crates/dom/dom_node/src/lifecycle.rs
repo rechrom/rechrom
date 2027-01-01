@@ -114,6 +114,7 @@ impl DOM {
         state.impact = Default::default();
         state.layout_inputs_require_tree = false;
         state.layout_tree_roots.clear();
+        state.child_needs_reattach_layout_tree.clear();
         state.layout_reattach_nodes.clear();
         state.layout_style_nodes.clear();
         state.paint_style_nodes.clear();

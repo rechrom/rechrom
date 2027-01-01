@@ -55,6 +55,14 @@ pub struct LayoutObjectTree {
 
 pub use crate::layout_reuse::LayoutTreeUpdateStats;
 
+/// Element::RebuildLayoutTree, core/dom/element.cc:6096-6116. DOM owns
+/// the dirty paths. Layout verifies the live attachment and source style
+/// before leaving a clean branch outside the transaction.
+pub(crate) struct ChildLayoutTreeUpdate<'a> {
+    pub style: &'a StyleComputedStyle,
+    pub can_visit: &'a dyn Fn(u64, &StyleComputedStyle) -> bool,
+}
+
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct InputKey(u64, i32, bool, Arc<str>, usize);
 
@@ -350,7 +358,37 @@ impl LayoutObjectTree {
         parent_id: u64,
         build: impl FnOnce(&mut Self, &mut LayoutObject),
     ) -> bool {
-        layout_invalidation_package::update_subtree(self, id, parent_id, build)
+        layout_invalidation_package::update_subtree(self, id, parent_id, None, build)
+    }
+
+    pub(crate) fn RebuildChildrenLayoutTrees(
+        &mut self,
+        id: u64,
+        parent_id: u64,
+        children: ChildLayoutTreeUpdate<'_>,
+        build: impl FnOnce(&mut Self, &mut LayoutObject),
+    ) -> bool {
+        layout_invalidation_package::update_subtree(self, id, parent_id, Some(children), build)
+    }
+
+    // ContainerNode::RebuildLayoutTreeForChild (container_node.cc:1622-1642).
+    // Only the direct children deliberately left in the live index by
+    // update_subtree can be visited here. Advance the normal insertion cursor
+    // so text sees the same preceding in-flow sibling as on attachment.
+    pub(crate) fn DidVisitElement(&mut self, parent: &mut LayoutObject, id: u64) -> bool {
+        let storage = unsafe { &mut *self.storage_ };
+        let Some(keys) = storage.partial_index.as_ref().and_then(|index| index.by_id.get(&id)) else {
+            return false;
+        };
+        let [key] = keys.as_slice() else { return false };
+        let Some(record) = storage.managed.get(key) else { return false };
+        if !std::ptr::eq(record.parent, parent) || record.input.style_generated {
+            return false;
+        }
+        let object = record.object;
+        storage.Place(parent, object);
+        storage.stats.reused += 1;
+        true
     }
 
     fn CompleteUpdate<T>(&mut self, build: impl FnOnce(&mut Self) -> T) -> T {

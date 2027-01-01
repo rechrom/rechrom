@@ -294,6 +294,7 @@ impl DOMLayoutMutations for DOM {
             let state = self.GetDocumentMut().StyleStateMut();
             state.layout_inputs_require_tree = false;
             state.layout_tree_roots.clear();
+            state.child_needs_reattach_layout_tree.clear();
             state.layout_reattach_nodes.clear();
             state.layout_style_nodes.clear();
             state.geometry_input_nodes.clear();

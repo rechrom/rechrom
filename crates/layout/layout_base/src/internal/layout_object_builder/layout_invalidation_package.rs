@@ -197,6 +197,7 @@ pub(super) fn update_subtree(
     tree: &mut LayoutObjectTree,
     id: u64,
     parent_id: u64,
+    children: Option<ChildLayoutTreeUpdate<'_>>,
     build: impl FnOnce(&mut LayoutObjectTree, &mut LayoutObject),
 ) -> bool {
     let storage = unsafe { &mut *tree.storage_ };
@@ -232,10 +233,47 @@ pub(super) fn update_subtree(
     if !parent_is_parent_node {
         return false;
     }
-    let previous = previous_attached_sibling(storage, object);
     let mut collect_trace =
         crate::layout_invalidation::trace_span(crate::layout_invalidation::TracePhase::CollectSubtree);
-    let mut affected = keys;
+    // ContainerNode::RebuildChildrenLayoutTrees (container_node.cc:1622-1661).
+    // When only the children need a visit, the element keeps its own box.
+    // Do not withdraw clean child subtrees from the managed index. Text and
+    // anonymous/flattened contexts still go through the attachment builder.
+    let (parent, previous, mut affected) = if let Some(children) = children {
+        if !std::ptr::eq(record.input.computed_style, children.style)
+            || record.input.kind != NodeKind::kBox
+            || record.input.identity != ElementLayoutIdentity::OfId(id)
+            || !unsafe { &*object }.CanHaveChildren()
+        {
+            return false;
+        }
+        let mut affected = Vec::new();
+        for key in storage.ChildKeys(object) {
+            let Some(child) = storage.managed.get(key) else {
+                storage.input_index.take();
+                return false;
+            };
+            if child.parent != object {
+                storage.input_index.take();
+                return false;
+            }
+            if !child.input.style_generated
+                && child.input.kind != NodeKind::kText
+                && !unsafe { &*child.object }.WasDestroyedForTreeUpdate()
+                && unsafe { &*child.object }.Parent() == object
+                && storage.InputKeys(child.input.id) == std::slice::from_ref(key)
+                // The managed record roots its source style until retirement.
+                && unsafe { child.input.computed_style.as_ref() }
+                    .is_some_and(|style| (children.can_visit)(child.input.id, style))
+            {
+                continue;
+            }
+            affected.push(key.clone());
+        }
+        (object, std::ptr::null_mut(), affected)
+    } else {
+        (parent, previous_attached_sibling(storage, object), keys)
+    };
     let mut seen = std::collections::HashSet::new();
     let mut position = 0;
     while position < affected.len() {

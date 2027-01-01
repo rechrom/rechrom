@@ -428,7 +428,7 @@ impl PersistentDocument {
             }
             let id = self.arena[dependent].id;
             self.style_state.geometry_input_nodes.insert(id);
-            self.style_state.layout_tree_roots.insert(id);
+            self.style_state.MarkLayoutTreeRoot(id);
             self.style_state
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);

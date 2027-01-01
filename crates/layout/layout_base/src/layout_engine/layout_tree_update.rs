@@ -342,6 +342,11 @@ impl<'a> LayoutTreeBuilder<'a> {
             .WithHitTestNodeOwner(self.hit_test_owner)
     }
 
+    /// WhitespaceAttacher::DidVisitElement (core/dom/whitespace_attacher.cc:89-108).
+    pub fn DidVisitElement(&mut self, parent: &mut LayoutObject, id: u64) -> bool {
+        self.tree.DidVisitElement(parent, id)
+    }
+
     pub fn NeedsCollapsibleWhitespace(&self, parent: &LayoutObject) -> bool {
         self.tree.NeedsCollapsibleWhitespace(parent)
     }

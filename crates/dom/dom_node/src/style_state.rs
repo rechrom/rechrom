@@ -279,6 +279,9 @@ pub struct StyleState {
     /// Known dirty attachment roots. An unknown or document-wide input still
     /// sets layout_inputs_require_tree; these identities never replace DOM.
     pub layout_tree_roots: UpdateSet<u64>,
+    /// Subset of layout_tree_roots needing only a visit to the children.
+    /// A change to the element itself always takes precedence.
+    pub child_needs_reattach_layout_tree: UpdateSet<u64>,
     /// Style's NeedsReattachLayoutTree result for individual source objects.
     pub layout_reattach_nodes: UpdateSet<u64>,
     pub impact: StyleUpdateImpact,
@@ -316,6 +319,21 @@ impl Default for StyleState {
 }
 
 impl StyleState {
+    // Node::MarkAncestorsWithChildNeedsReattachLayoutTree / SetNeedsReattachLayoutTree
+    // (core/dom/node.cc:1634-1686), Element::RebuildLayoutTree
+    // (core/dom/element.cc:6096-6116). Keep the distinction until attachment,
+    // independently of the style recalc flags cleared by FinishUpdate.
+    pub(crate) fn MarkChildLayoutTreeRoot(&mut self, id: u64) {
+        if self.layout_tree_roots.insert(id) {
+            self.child_needs_reattach_layout_tree.insert(id);
+        }
+    }
+
+    pub(crate) fn MarkLayoutTreeRoot(&mut self, id: u64) {
+        self.layout_tree_roots.insert(id);
+        self.child_needs_reattach_layout_tree.remove(&id);
+    }
+
     pub(crate) fn new_in(owner: MemoryAllocator) -> Self {
         Self {
             sheet_revision: 0,
@@ -341,6 +359,7 @@ impl StyleState {
             append_affected_subtrees: HashSet::new_in(owner.clone()),
             layout_inputs_require_tree: true,
             layout_tree_roots: HashSet::new_in(owner.clone()),
+            child_needs_reattach_layout_tree: HashSet::new_in(owner.clone()),
             layout_reattach_nodes: HashSet::new_in(owner.clone()),
             impact: StyleUpdateImpact::TREE,
             stats: Default::default(),

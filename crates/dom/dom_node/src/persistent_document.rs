@@ -6293,14 +6293,15 @@ impl PersistentDocument {
         if !self.IsConnectedToDocument(node) {
             return;
         }
-        self.style_state
-            .layout_tree_roots
-            .insert(self.arena[node].id);
+        self.style_state.MarkLayoutTreeRoot(self.arena[node].id);
         self.style_state
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
     }
     fn RecordLayoutGeometryChange(&mut self, node: usize) -> bool {
+        self.RecordLayoutGeometryChangeFor(node, false)
+    }
+    fn RecordLayoutGeometryChangeFor(&mut self, node: usize, children_only: bool) -> bool {
         // SVG content inside a resource (its children, text, image loads)
         // invalidates the resource and through it only the resource's
         // clients (SVGElement::ChildrenChanged and the resource element
@@ -6311,9 +6312,11 @@ impl PersistentDocument {
         if !self.MayHaveRenderedSubtree(node) {
             return false;
         }
-        self.style_state
-            .layout_tree_roots
-            .insert(self.arena[node].id);
+        if children_only {
+            self.style_state.MarkChildLayoutTreeRoot(self.arena[node].id);
+        } else {
+            self.style_state.MarkLayoutTreeRoot(self.arena[node].id);
+        }
         self.style_state
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
@@ -6331,7 +6334,7 @@ impl PersistentDocument {
             // IdTargetObserver -> LocalSVGResource::TargetChanged).
             self.SVGResourceTargetsMayHaveChanged();
         }
-        if self.RecordLayoutGeometryChange(node) {
+        if self.RecordLayoutGeometryChangeFor(node, true) {
             self.style_state
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::TREE);
@@ -8126,9 +8129,7 @@ impl PersistentDocument {
                     .geometry_input_nodes
                     .insert(self.arena[element].id);
             }
-            self.style_state
-                .layout_tree_roots
-                .insert(self.arena[element].id);
+            self.style_state.MarkLayoutTreeRoot(self.arena[element].id);
             self.style_state
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
@@ -8598,9 +8599,7 @@ impl PersistentDocument {
                     .geometry_input_nodes
                     .insert(self.arena[element].id);
             }
-            self.style_state
-                .layout_tree_roots
-                .insert(self.arena[element].id);
+            self.style_state.MarkLayoutTreeRoot(self.arena[element].id);
             self.style_state
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
@@ -12779,14 +12778,11 @@ impl PersistentDocument {
             // Generated/flattened children need attachment context once. A
             // newly styled element has no resident attachment yet, so start
             // at its parent rather than enqueueing every new child separately.
-            let root = if has_committed_style {
-                node
+            if let Some(parent) = self.FlatTreeParentElement(node).filter(|_| !has_committed_style) {
+                self.style_state.MarkChildLayoutTreeRoot(self.arena[parent].id);
             } else {
-                self.FlatTreeParentElement(node).unwrap_or(node)
-            };
-            self.style_state
-                .layout_tree_roots
-                .insert(self.arena[root].id);
+                self.style_state.MarkLayoutTreeRoot(self.arena[node].id);
+            }
         }
         self.style_state.paint_style_requires_export |= needs_visual_update && requires_export;
         if needs_visual_update {
