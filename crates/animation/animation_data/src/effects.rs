@@ -232,12 +232,62 @@ pub struct CSSTransitionTiming {
     pub easing: CSSTimingFunction,
 }
 
+/// Blink core/animation/property_handle.h:29-65. Style has already
+/// resolved aliases and logical properties. Keep the physical ID across
+/// the style/animation boundary and the canonical name for interpolation
+/// and the animation's position in composite order.
+#[derive(Clone, Debug, Eq)]
+pub struct PropertyHandle {
+    name: std::borrow::Cow<'static, str>,
+    id: style_values::CSSPropertyID,
+}
+
+impl PropertyHandle {
+    pub fn CSSProperty(id: style_values::CSSPropertyID, name: &'static str) -> Self {
+        debug_assert_ne!(id, style_values::CSSPropertyID::kInvalid);
+        debug_assert_ne!(id, style_values::CSSPropertyID::kVariable);
+        Self {
+            name: name.into(),
+            id,
+        }
+    }
+
+    pub fn CustomProperty(name: String) -> Self {
+        Self {
+            name: name.into(),
+            id: style_values::CSSPropertyID::kVariable,
+        }
+    }
+
+    pub fn Name(&self) -> &str {
+        &self.name
+    }
+}
+
+impl PartialEq for PropertyHandle {
+    // PropertyHandle::operator== (core/animation/property_handle.cc:11-23).
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && (self.id != style_values::CSSPropertyID::kVariable || self.name == other.name)
+    }
+}
+
+impl foundation::hash_table::HashTableKey for PropertyHandle {
+    // PropertyHandle::GetHash (core/animation/property_handle.cc:25-33).
+    fn GetHash(&self) -> u32 {
+        if self.id == style_values::CSSPropertyID::kVariable {
+            foundation::AtomicString::from_str(self.Name()).Hash()
+        } else {
+            self.id as u32
+        }
+    }
+}
+
 /// One property of CSSAnimations::CalculateTransitionUpdateForPropertyHandle
 /// whose before-change and after-change computed values differ.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CSSTransitionPropertyUpdate {
-    /// The physical longhand (or custom property) name: PropertyHandle.
-    pub property: String,
+    pub property: PropertyHandle,
     /// The property's computed value in the before-change style, without
     /// running transitions (the old style's base computed style).
     pub before: String,

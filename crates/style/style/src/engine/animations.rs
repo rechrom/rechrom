@@ -898,7 +898,7 @@ fn CalculateTransitionUpdate(
             return;
         }
         properties.push(CSSTransitionPropertyUpdate {
-            property: name.to_owned(),
+            property: animation::PropertyHandle::CSSProperty(physical, name),
             before: before_value,
             after: after_value,
             timing: timing.cloned(),

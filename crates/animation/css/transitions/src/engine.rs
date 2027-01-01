@@ -28,9 +28,9 @@ use animation_data::{
     *,
 };
 use cssom::CSSDeclaration;
-use foundation::StableSort;
+use foundation::{hash_table::HashTable, StableSort};
 use playback::{CSSAnimationObjectState, CSSAnimationPlayback, CSSPlaybackMut};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use web_animations::ScriptAnimationSlot;
 /// css_animations.cc:723-726 StartTimeFromDelay.
 fn StartTimeFromDelay(delay: f64) -> f64 {
@@ -195,7 +195,7 @@ fn TransitionValue(property: &str, from: &str, to: &str, progress: f64) -> Strin
 /// element and PropertyHandle.
 #[derive(Default)]
 pub struct CSSTransitionEngine {
-    transitions: BTreeMap<(u64, String), RunningTransition>,
+    transitions: BTreeMap<u64, HashTable<PropertyHandle, Box<RunningTransition>>>,
     /// DocumentAnimations::transition_generation_: advanced by each style
     /// update that starts transitions.
     generation: u64,
@@ -275,6 +275,24 @@ pub trait ICSSTransitionEngine {
     fn ImageSamples(&self) -> Box<dyn Iterator<Item = (u64, &[CSSDeclaration])> + '_>;
 }
 impl CSSTransitionEngine {
+    fn Running(&self) -> impl Iterator<Item = (u64, &PropertyHandle, &RunningTransition)> {
+        self.transitions.iter().flat_map(|(&node, table)| {
+            table
+                .Entries()
+                .map(move |(key, value)| (node, key, value.as_ref()))
+        })
+    }
+
+    fn RunningMut(
+        &mut self,
+    ) -> impl Iterator<Item = (u64, &PropertyHandle, &mut RunningTransition)> {
+        self.transitions.iter_mut().flat_map(|(&node, table)| {
+            table
+                .EntriesMut()
+                .map(move |(key, value)| (node, key, value.as_mut()))
+        })
+    }
+
     fn Object<'a>(
         node_id: u64,
         property: &'a str,
@@ -298,10 +316,9 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
     }
     fn ImageSamples(&self) -> Box<dyn Iterator<Item = (u64, &[CSSDeclaration])> + '_> {
         Box::new(
-            self.transitions
-                .iter()
-                .filter(|(_, transition)| !transition.last_sample.is_empty())
-                .map(|((node, _), transition)| (*node, transition.last_sample.as_slice())),
+            self.Running()
+                .filter(|(_, _, transition)| !transition.last_sample.is_empty())
+                .map(|(node, _, transition)| (node, transition.last_sample.as_slice())),
         )
     }
     /// The transition half of CSSAnimations::CalculateTransitionUpdate that
@@ -324,22 +341,24 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
         let mut trace = browser_tracing::span("animation", "Animation.ApplyCSSTransitionUpdate");
         trace.set("elements", elements.len() as f64);
         let mut started = 0usize;
-        let mut generation = None;
         let mut cancelled_count = 0usize;
         for element in elements {
             let node_id = element.node_id;
-            let mut cancelled = BTreeSet::<String>::new();
-            let mut new_transitions = BTreeMap::<String, NewTransition>::new();
+            // CSSAnimationUpdate::NewTransitionMap and CancelledTransitions
+            // (css_animation_update.h:279-283,384-385). Event delegates
+            // observe these tables' iteration order during the style update.
+            let mut cancelled = HashTable::<PropertyHandle, ()>::default();
+            let mut new_transitions = HashTable::<PropertyHandle, Box<NewTransition>>::default();
+            let active = self.transitions.get(&node_id);
             for entry in element.properties {
-                let key = (node_id, entry.property.clone());
-                let running = self.transitions.get(&key);
+                let running = active.and_then(|table| table.Get(&entry.property));
                 // css_animations.cc:2589-2605: a running transition that
                 // already ends at the after-change value continues.
                 if let Some(running) = running {
                     if running.to == entry.after {
                         continue;
                     }
-                    cancelled.insert(entry.property.clone());
+                    cancelled.Set(entry.property.clone(), ());
                 }
                 // css_animations.cc:2607-2611.
                 let Some(mut timing) = entry.timing else {
@@ -349,7 +368,7 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
                 // the base value under the running transition sampled now.
                 let before = running
                     .and_then(|running| {
-                        running.SampleValue(&entry.property, running.LocalTime(now))
+                        running.SampleValue(entry.property.Name(), running.LocalTime(now))
                     })
                     .unwrap_or_else(|| entry.before.clone());
                 // css_animations.cc:2613-2618.
@@ -358,14 +377,15 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
                 }
                 // css_animations.cc:2654-2664: no smooth interpolation and no
                 // allow-discrete starts no transition.
-                if !entry.allow_discrete && !CanInterpolate(&entry.property, &before, &entry.after)
+                if !entry.allow_discrete
+                    && !CanInterpolate(entry.property.Name(), &before, &entry.after)
                 {
-                    new_transitions.remove(&entry.property);
+                    new_transitions.erase(&entry.property);
                     continue;
                 }
                 // css_animations.cc:2735-2747.
                 if timing.delay + timing.duration <= 0.0 {
-                    new_transitions.remove(&entry.property);
+                    new_transitions.erase(&entry.property);
                     continue;
                 }
                 // css_animations.cc:2749-2773: an interrupted transition
@@ -387,45 +407,41 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
                         }
                     }
                 }
-                new_transitions.insert(
+                new_transitions.Set(
                     entry.property,
-                    NewTransition {
+                    Box::new(NewTransition {
                         from: before,
                         to: entry.after,
                         reversing_adjusted_start_value,
                         reversing_shortening_factor,
                         timing,
-                    },
+                    }),
                 );
             }
             // css_animations.cc:3064-3073: running transitions of properties
             // the transition-property list no longer names are cancelled.
             // A listed running transition that is inactive (its after phase)
             // finishes (css_animations.cc:3070-3072).
-            let mut finished = Vec::new();
-            for ((key_node, property), running) in &self.transitions {
-                if *key_node != node_id {
-                    continue;
-                }
+            if active.is_none() && new_transitions.IsEmpty() {
+                continue;
+            }
+            let transitions = self.transitions.entry(node_id).or_default();
+            let mut finished = HashTable::<PropertyHandle, ()>::default();
+            for (property, running) in transitions.Entries() {
                 let listed = element
                     .listed_properties
                     .as_ref()
-                    .is_none_or(|listed| listed.iter().any(|name| name == property));
+                    .is_none_or(|listed| listed.iter().any(|name| name == property.Name()));
                 if !listed {
-                    cancelled.insert(property.clone());
-                } else if running.Phase(running.LocalTime(now)) == Phase::After
-                    && !cancelled.contains(property)
-                {
-                    finished.push(property.clone());
+                    cancelled.Set(property.clone(), ());
+                } else if running.Phase(running.LocalTime(now)) == Phase::After {
+                    finished.Set(property.clone(), ());
                 }
-            }
-            for property in finished {
-                self.transitions.remove(&(node_id, property));
             }
             // MaybeApplyPendingUpdate (css_animations.cc:2416-2439): the
             // cancelled transitions, with their transitioncancel event.
-            for property in cancelled {
-                if let Some(mut running) = self.transitions.remove(&(node_id, property.clone())) {
+            for (property, ()) in cancelled.IntoEntries() {
+                if let Some(mut running) = transitions.Take(&property) {
                     cancelled_count += 1;
                     let local_time = running.LocalTime(now);
                     // MaybeApplyPendingUpdate cancels the CSSTransition
@@ -437,7 +453,7 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
                         .Cancel(script, running.effect_id, pending, timeline_time);
                     running.OnEventCondition(
                         node_id,
-                        &property,
+                        property.Name(),
                         Phase::None,
                         local_time,
                         &mut output.events,
@@ -454,32 +470,50 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
                     }
                 }
             }
-            // css_animations.cc:2461-2503: each new transition plays on the
-            // document timeline from now.
-            for (property, transition) in new_transitions {
+            // css_animations.cc:2441-2452. A cancelled transition may
+            // also have finished. Take it only after processing cancellation.
+            for (property, ()) in finished.IntoEntries() {
+                transitions.erase(&property);
+            }
+            // CSSAnimations::MaybeApplyPendingUpdate (css_animations.cc:
+            // 2455-2503). One generation for this element's new transitions.
+            let mut generation = None;
+            for (property, transition) in new_transitions.IntoEntries() {
                 started += 1;
                 let generation = *generation.get_or_insert_with(|| {
                     self.generation += 1;
                     self.generation
                 });
                 let effect_id = NextCSSEffectId();
-                self.transitions.insert(
-                    (node_id, property),
-                    RunningTransition {
-                        effect_id,
-                        from: transition.from,
-                        to: transition.to,
-                        reversing_adjusted_start_value: transition.reversing_adjusted_start_value,
-                        reversing_shortening_factor: transition.reversing_shortening_factor,
-                        timing: transition.timing,
-                        start_time: start_now.then_some(now),
-                        hold_time: 0.0,
-                        last_sample: Vec::new(),
-                        previous_phase: Phase::None,
-                        generation,
-                        object: CSSAnimationObjectState::default(),
-                    },
+                let mut running = RunningTransition {
+                    effect_id,
+                    from: transition.from,
+                    to: transition.to,
+                    reversing_adjusted_start_value: transition.reversing_adjusted_start_value,
+                    reversing_shortening_factor: transition.reversing_shortening_factor,
+                    timing: transition.timing,
+                    start_time: start_now.then_some(now),
+                    hold_time: 0.0,
+                    last_sample: Vec::new(),
+                    previous_phase: Phase::None,
+                    generation,
+                    object: CSSAnimationObjectState::default(),
+                };
+                // EventTimingMatchingHTML (css_animations.cc:2491-2502).
+                // Queue the initial event conditions here. Later timeline
+                // samples use composite order and see the recorded phase.
+                let local = running.LocalTime(now);
+                running.OnEventCondition(
+                    node_id,
+                    property.Name(),
+                    running.Phase(local),
+                    local,
+                    &mut output.events,
                 );
+                transitions.Set(property, Box::new(running));
+            }
+            if transitions.IsEmpty() {
+                self.transitions.remove(&node_id);
             }
         }
         trace.set("started", started as f64);
@@ -493,7 +527,7 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
     /// a style update between frames played: their start time is the
     /// timeline time `now` of the first frame that renders them.
     fn ResolvePendingStartTimes(&mut self, now: f64, script: &mut ScriptAnimationSlot) {
-        for running in self.transitions.values_mut() {
+        for (_, _, running) in self.RunningMut() {
             if !running.Playback().Pending() {
                 continue;
             }
@@ -511,9 +545,8 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
     /// them that way within one owning element).
     fn Objects(&self) -> Vec<CSSTransitionObject<'_>> {
         let mut objects = self
-            .transitions
-            .iter()
-            .map(|((node_id, property), running)| Self::Object(*node_id, property, running))
+            .Running()
+            .map(|(node_id, property, running)| Self::Object(node_id, property.Name(), running))
             .collect::<Vec<_>>();
         objects.stable_sort_by(|left, right| {
             (left.node_id, left.generation, &left.property).cmp(&(
@@ -527,19 +560,17 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
 
     /// The running CSSTransition whose object (effect) id is `id`.
     fn Find(&self, id: u64) -> Option<CSSTransitionObject<'_>> {
-        self.transitions
-            .iter()
-            .find(|(_, running)| running.effect_id == id)
-            .map(|((node_id, property), running)| Self::Object(*node_id, property, running))
+        self.Running()
+            .find(|(_, _, running)| running.effect_id == id)
+            .map(|(node_id, property, running)| Self::Object(node_id, property.Name(), running))
     }
 
     /// The Animation state of the CSSTransition `id`, for one script
     /// operation (`css_animation_objects`).
     fn PlaybackMut(&mut self, id: u64) -> Option<CSSPlaybackMut<'_>> {
-        let running = self
-            .transitions
-            .values_mut()
-            .find(|running| running.effect_id == id)?;
+        let (_, _, running) = self
+            .RunningMut()
+            .find(|(_, _, running)| running.effect_id == id)?;
         let effect_end = running.Playback().effect_end;
         Some(CSSPlaybackMut {
             start_time: &mut running.start_time,
@@ -563,18 +594,20 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
         timeline_time: Option<f64>,
         output: &mut AnimationOutput,
     ) -> bool {
-        let Some(key) = self
-            .transitions
-            .iter()
-            .find(|(_, running)| running.effect_id == id)
-            .map(|(key, _)| key.clone())
+        let Some((node_id, property)) = self
+            .Running()
+            .find(|(_, _, running)| running.effect_id == id)
+            .map(|(node, key, _)| (node, key.clone()))
         else {
             return false;
         };
-        let Some(mut running) = self.transitions.remove(&key) else {
+        let transitions = self.transitions.get_mut(&node_id).unwrap();
+        let Some(mut running) = transitions.Take(&property) else {
             return false;
         };
-        let (node_id, property) = key;
+        if transitions.IsEmpty() {
+            self.transitions.remove(&node_id);
+        }
         let local_time = running.LocalTime(now);
         let pending = running.Playback().Pending();
         running
@@ -582,7 +615,7 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
             .Cancel(script, running.effect_id, pending, timeline_time);
         running.OnEventCondition(
             node_id,
-            &property,
+            property.Name(),
             Phase::None,
             local_time,
             &mut output.events,
@@ -617,7 +650,14 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
     ) -> TransitionSample {
         let mut result = TransitionSample::default();
         let mut samples = Vec::new();
-        for ((node_id, property), running) in self.transitions.iter_mut() {
+        // AnimationTimeline::ServiceAnimations (animation_timeline.cc:118-142)
+        // samples in composite order, independently of the order of updates.
+        let mut animations = self.RunningMut().collect::<Vec<_>>();
+        animations.stable_sort_by(|(a, p, left), (b, q, right)| {
+            (a, left.generation, p.Name()).cmp(&(b, right.generation, q.Name()))
+        });
+        for (node_id, property, running) in animations {
+            let property = property.Name();
             if reason == TimingUpdateReason::ForAnimationFrame {
                 running.object.UpdateFinishHold(running.Playback(), now);
             }
@@ -627,7 +667,7 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
                 .SampleValue(property, local_time)
                 .map(|value| {
                     vec![CSSDeclaration {
-                        property: property.clone(),
+                        property: property.to_owned(),
                         value,
                         important: false,
                     }]
@@ -636,7 +676,7 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
             if reason == TimingUpdateReason::ForAnimationFrame {
                 result.in_effect_changed |=
                     (phase == Phase::After) != (running.previous_phase == Phase::After);
-                running.OnEventCondition(*node_id, property, phase, local_time, &mut output.events);
+                running.OnEventCondition(node_id, property, phase, local_time, &mut output.events);
                 // A transition script paused holds its value and needs no
                 // frames (DocumentTimeline::ScheduleNextService).
                 let playback = running.Playback();
@@ -657,7 +697,7 @@ impl ICSSTransitionEngine for CSSTransitionEngine {
             if declarations != running.last_sample {
                 running.last_sample = declarations.clone();
                 samples.push(AnimationStyleSample {
-                    node_id: *node_id,
+                    node_id,
                     effect_id: running.effect_id,
                     cascade_origin: AnimationCascadeOrigin::Transition,
                     declarations,

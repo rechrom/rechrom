@@ -3,6 +3,7 @@ use compositor_animation::keyframed_animation_curve::TransformOperation;
 use cssom::CSSDeclaration;
 use foundation::LayoutSize;
 use std::time::Instant;
+use style_values::CSSPropertyID;
 
 #[test]
 fn accumulates_targeted_properties_until_commit() {
@@ -340,25 +341,152 @@ fn composited_opacity_updates_document_samples_without_requesting_every_frame() 
     }
 }
 
-fn transition_update(property: &str, from: &str, to: &str, delay: f64) -> AnimationMutation {
+fn transition_property(
+    property: PropertyHandle,
+    from: &str,
+    to: &str,
+    delay: f64,
+) -> CSSTransitionPropertyUpdate {
+    CSSTransitionPropertyUpdate {
+        property,
+        before: from.into(),
+        after: to.into(),
+        timing: Some(CSSTransitionTiming {
+            delay,
+            duration: 1.,
+            easing: CSSTimingFunction::Linear,
+        }),
+        allow_discrete: false,
+    }
+}
+
+fn transition_update(properties: Vec<CSSTransitionPropertyUpdate>) -> AnimationMutation {
     AnimationMutation::ApplyCSSAnimationUpdate(CSSAnimationUpdate {
         elements: Vec::new(),
         transitions: vec![ElementCSSTransitionUpdate {
             node_id: 7,
             listed_properties: None,
-            properties: vec![CSSTransitionPropertyUpdate {
-                property: property.into(),
-                before: from.into(),
-                after: to.into(),
-                timing: Some(CSSTransitionTiming {
-                    delay,
-                    duration: 1.,
-                    easing: CSSTimingFunction::Linear,
-                }),
-                allow_discrete: false,
-            }],
+            properties,
         }],
     })
+}
+
+fn opacity_transition() -> AnimationMutation {
+    transition_update(vec![transition_property(
+        PropertyHandle::CSSProperty(CSSPropertyID::kOpacity, "opacity"),
+        "0",
+        "1",
+        0.,
+    )])
+}
+
+#[test]
+fn removing_transition_property_cancels_in_running_table_order() {
+    use CSSPropertyID::*;
+    // Both properties start at bucket 1. With the opposite insertion
+    // order the two cancel events must also reverse (Chrome 154.0.8026.0).
+    for reverse in [false, true] {
+        let mut engine = AnimationEngine::default();
+        let mut properties = vec![
+            transition_property(
+                PropertyHandle::CSSProperty(kOpacity, "opacity"),
+                "0",
+                "1",
+                0.,
+            ),
+            transition_property(
+                PropertyHandle::CSSProperty(kBorderTopWidth, "border-top-width"),
+                "1px",
+                "2px",
+                0.,
+            ),
+        ];
+        if reverse {
+            properties.reverse();
+        }
+        let expected = properties
+            .iter()
+            .map(|p| p.property.Name().to_owned())
+            .collect::<Vec<_>>();
+        engine.ApplyMutation(transition_update(properties)).unwrap();
+        let output = engine
+            .ApplyMutation(AnimationMutation::ApplyCSSAnimationUpdate(
+                CSSAnimationUpdate {
+                    elements: Vec::new(),
+                    transitions: vec![ElementCSSTransitionUpdate {
+                        node_id: 7,
+                        listed_properties: Some(Vec::new()),
+                        properties: Vec::new(),
+                    }],
+                },
+            ))
+            .unwrap();
+        let cancelled = output
+            .events
+            .into_iter()
+            .filter(|e| e.event_type == "transitioncancel")
+            .map(|e| match e.detail {
+                CSSAnimationEventDetail::Transition { property_name, .. } => property_name,
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(cancelled, expected);
+    }
+}
+
+#[test]
+fn new_transitions_queue_initial_events_before_composite_order_sampling() {
+    use CSSPropertyID::*;
+    let mut engine = AnimationEngine::default();
+    let start = Instant::now();
+    let frame = |ms| AnimationMutation::BeginFrame {
+        source_id: 1,
+        begin_frame_sequence: ms,
+        frame_time: start + std::time::Duration::from_millis(ms),
+    };
+    let names = |output: AnimationOutput, event_type: &str| {
+        output
+            .events
+            .into_iter()
+            .filter(|e| e.event_type == event_type)
+            .map(|e| match e.detail {
+                CSSAnimationEventDetail::Transition { property_name, .. } => property_name,
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>()
+    };
+    engine.ApplyMutation(frame(0)).unwrap();
+    let property = |id, name, from, to| {
+        transition_property(PropertyHandle::CSSProperty(id, name), from, to, 0.25)
+    };
+    let update = transition_update(vec![
+        property(kColor, "color", "rgb(0, 0, 0)", "rgb(255, 255, 255)"),
+        property(kHeight, "height", "10px", "20px"),
+        property(
+            kTransform,
+            "transform",
+            "translateX(0px)",
+            "translateX(10px)",
+        ),
+        property(kOpacity, "opacity", "1", "0.5"),
+    ]);
+    let first = engine.ApplyMutation(update).unwrap();
+    // Chrome 154.0.8026.0, the pinned property IDs. The fourth entry
+    // triggers HashTable::Expand. The initial phase has backwards fill.
+    assert_eq!(
+        names(first, "transitionrun"),
+        ["height", "opacity", "color", "transform"]
+    );
+    assert!(engine.ApplyMutation(frame(100)).unwrap().events.is_empty());
+    let composite = ["color", "height", "opacity", "transform"];
+    assert_eq!(
+        names(engine.ApplyMutation(frame(250)).unwrap(), "transitionstart"),
+        composite
+    );
+    assert_eq!(
+        names(engine.ApplyMutation(frame(1250)).unwrap(), "transitionend"),
+        composite
+    );
 }
 
 #[test]
@@ -382,12 +510,12 @@ fn transition_shares_property_flags_and_releases_its_model_at_end() {
     fade.timing.play_state = CSSPlayState::Paused;
     install_effects(&mut engine, vec![fade]);
     let update = engine
-        .ApplyMutation(transition_update(
-            "transform",
+        .ApplyMutation(transition_update(vec![transition_property(
+            PropertyHandle::CSSProperty(CSSPropertyID::kTransform, "transform"),
             "translate3d(-100px, 0px, 0px)",
             "translate3d(-300px, 0px, 0px)",
             -0.25,
-        ))
+        )]))
         .unwrap();
     let check_flags = |output: &AnimationOutput, transform| {
         assert!(output.document.iter().any(|mutation| matches!(mutation,
@@ -469,9 +597,7 @@ fn transition_script_changes_replace_the_model_and_conflicts_return_to_main() {
         frame_time: start + std::time::Duration::from_millis(ms),
     };
     engine.ApplyMutation(frame(0)).unwrap();
-    engine
-        .ApplyMutation(transition_update("opacity", "0", "1", 0.))
-        .unwrap();
+    engine.ApplyMutation(opacity_transition()).unwrap();
     let binding = CompositorAnimationBinding {
         node_id: 7,
         property: CompositorTargetProperty::Opacity,
@@ -532,9 +658,7 @@ fn hidden_transition_keeps_event_deadline_and_rebinds_when_painted() {
         frame_time: start + std::time::Duration::from_millis(ms),
     };
     engine.ApplyMutation(frame(0)).unwrap();
-    engine
-        .ApplyMutation(transition_update("opacity", "0", "1", 0.))
-        .unwrap();
+    engine.ApplyMutation(opacity_transition()).unwrap();
     let mut binding = CompositorAnimationBinding {
         node_id: 7,
         property: CompositorTargetProperty::Opacity,
@@ -586,9 +710,7 @@ fn transition_playback_and_window_observe_the_same_document() {
         frame_time: start + Duration::from_millis(ms),
     };
     engine.ApplyMutation(frame(0)).unwrap();
-    engine
-        .ApplyMutation(transition_update("opacity", "0", "1", 0.0))
-        .unwrap();
+    engine.ApplyMutation(opacity_transition()).unwrap();
     let first = engine.ImageSample();
     finish_rendering(&mut engine, 0., false);
     NotifyAnimationTaskStart();
