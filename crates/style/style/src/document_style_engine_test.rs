@@ -4640,17 +4640,9 @@ fn translated_style_cascade_publishes_pseudo_computed_style_style_with_exact_sta
     assert_eq!(computed_style.StyleType(), PseudoId::kPseudoIdBefore);
     assert_eq!(computed_style.Display(), style_values::EDisplay::kBlock);
     assert_eq!(computed_style.GetFontDescription().ComputedSize(), 19.0);
-    // Space-separated rgb() preserves normalized sRGB channels.
-    assert_eq!(
-        computed_style.Color().GetColor(),
-        Color::FromColorSpace(
-            foundation::ColorSpace::kSRGB,
-            Some(0.0),
-            Some(0.0),
-            Some(1.0),
-            Some(1.0),
-        )
-    );
+    // css_color_function_parser.cc:48-51,375-397. rgb() uses legacy
+    // sRGB channels with either separator. color(srgb ...) uses 0..1.
+    assert_eq!(computed_style.Color().GetColor(), Color::FromRGB(0, 0, 255));
     let content = computed_style
         .GetContentData()
         .expect("computed_style pseudo content");
