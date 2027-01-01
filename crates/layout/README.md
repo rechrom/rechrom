@@ -1127,14 +1127,14 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `BlockLayoutEngine::new(flow)` | `Box<BlockAlgorithm>` | Intrinsic sizing and full layout on ordinary blocks |
 | `algorithms.inline` | `IInlineLayoutEngine` | Inline layout, intrinsic sizing, input preparation and lazy offset mapping |
 | `algorithms.grid`, `objects.grid` | `IGridLayoutEngine` | Grid boxes, sizing, layout, child mutation, track queries, gaps and anchor geometry |
-| `algorithms.flex`, `objects.flex` | `IFlexLayoutEngine` | Flex boxes, intrinsic sizing, layout and stitched row gaps |
+| `algorithms.flex`, `objects.flex` | `IFlexLayoutEngine` | Flex boxes, intrinsic sizing, layout, overflow sides and stitched row gaps |
 | `algorithms.fieldset`, `objects.fieldset` | `IFieldsetLayoutEngine` | Fieldset creation, legend and content layout, intrinsic widths and scroll metrics |
 | `algorithms.multicol` | `IMulticolLayoutEngine` | Size, balance and extend columns with the same instance used for spanner invalidation |
 | `MulticolLayoutEngine::new(content)` | `Box<BlockAlgorithm>` | Measure one anonymous column and lay out each balancing or final fragment |
 | `algorithms.table` | `ITableLayoutEngine` | Table objects, layout and measurement, row and section dispatch, borders, caption sizing and cell finalization |
 | `algorithms.replaced` | `IReplacedLayoutEngine` | Replaced layout, measurement and natural dimensions |
 | `algorithms.mathml`, `objects.mathml` | `IMathMLLayoutEngine` | MathML blocks, intrinsic widths, layout and math metrics |
-| `algorithms.grid_lanes`, `objects.grid_lanes` | `IGridLanesLayoutEngine` | Grid Lanes blocks, intrinsic widths, layout and anchor containing blocks |
+| `algorithms.grid_lanes`, `objects.grid_lanes` | `IGridLanesLayoutEngine` | Grid Lanes blocks, intrinsic widths, layout, overflow sides and anchor containing blocks |
 | `algorithms.repeater` | `IFragmentRepeaterEngine` | Repeated table sections and fixed-position roots |
 | `algorithms.paged` | `IPagedLayoutEngine` | Fixed page sequence and extra pages for positioning |
 | `objects.forms` | `IFormLayoutEngine` | Text control construction, editor operations and intrinsic control sizes |
@@ -1245,7 +1245,23 @@ in-flow items on the sized tracks to collect baselines. It skips subgrid
 containers and [measures their contributing descendants](grid_lanes_layout/src/contributions.rs)
 separately. Final placement retains the assigned spans, starts with fresh
 running positions and publishes the container's own baselines separately.
-For [positioned descendants](grid_lanes_layout/src/positioned.rs),
+
+The box asks its selected `IFlexLayoutEngine` or `IGridLanesLayoutEngine`
+for `OverflowSides(&ComputedStyle)`. Return `layout::registry::LogicalBoxSides`
+with exactly one side per axis. A host using the ordinary direction
+returns `LogicalBoxSides::new(false, true, false, true)`. A decorator can
+forward to `self.inner.OverflowSides(style)`. The base maps those sides
+to the box's writing direction before computing the scrollable area.
+
+Grid Lanes translates reversed overflowing tracks once during Layout.
+Normal flow, positioned children, gap rules and continuations all use
+the same translated lines. The scrollable track area includes empty
+tracks. The other axis ends at the last occupied position before the
+trailing gap. In a 92 px content box with 14 px of inline padding,
+three empty columns of 56, 68 and 46 px and two 7 px gaps therefore
+give a scroll width of 198 px and a scroll range of 92 px.
+
+For [positioned descendants](grid_lanes_layout/src/geometry.rs),
 the result retains final geometry on the track axis. The selected engine
 uses the same [grid lines](grid_tracks/src/positioned.rs) for the static
 position and for the containing block used by insets and percentages.

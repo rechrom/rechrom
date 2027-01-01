@@ -2,7 +2,7 @@
 
 use std::ops::{Deref, DerefMut};
 
-use foundation::{DynamicTo, LogicalToPhysical, Traceable, Visitor, WtfSizeT};
+use foundation::{DynamicTo, Traceable, Visitor, WtfSizeT};
 use crate::devtools::DevtoolsFlexInfo;
 use layout_base::internal::fragmentation_utils::FindPreviousBreakToken;
 use layout_base::internal::gap::gap_geometry::GapGeometry;
@@ -10,7 +10,6 @@ use layout_base::internal::layout_block::LayoutBlock;
 use layout_base::internal::layout_invalidation_reason;
 use layout_base::internal::layout_object::{LayoutObject, LayoutObjectClass};
 use layout_base::physical_box_fragment::PhysicalBoxFragment;
-use layout_style::style::computed_style::ComputedStyle;
 use layout_style::style::grid_enums::GridTrackSizingDirection;
 
 use crate::token::FlexBreakTokenData;
@@ -39,16 +38,6 @@ impl LayoutFlexibleBox {
     pub fn IsFlexibleBox(&self) -> bool {
         self.CheckIsNotDestroyed();
         true
-    }
-
-    // cpp: layoutng_flex/layout_flexible_box.cc:76-78
-    pub fn HasTopOverflow(&self) -> bool {
-        GetOverflowConverter(self.StyleRef()).Top()
-    }
-
-    // cpp: layoutng_flex/layout_flexible_box.cc:80-82
-    pub fn HasLeftOverflow(&self) -> bool {
-        GetOverflowConverter(self.StyleRef()).Left()
     }
 
     // cpp: layoutng_flex/layout_flexible_box.cc:88-91
@@ -148,36 +137,6 @@ impl Traceable for LayoutFlexibleBox {
     fn Trace(&self, visitor: &mut Visitor<'_>) {
         self.block.Trace(visitor);
     }
-}
-
-// cpp: layoutng_flex/layout_flexible_box.cc:20-47
-fn GetOverflowConverter(style: &ComputedStyle) -> LogicalToPhysical<bool> {
-    let is_wrap_reverse = style.ResolvedIsFlexWrapReverse();
-    let is_direction_reverse = style.ResolvedIsReverseFlexDirection();
-    let (mut inline_start, mut inline_end, mut block_start, mut block_end) =
-        (false, true, false, true);
-    if style.ResolvedIsColumnFlexDirection() {
-        if is_direction_reverse {
-            std::mem::swap(&mut block_start, &mut block_end);
-        }
-        if is_wrap_reverse {
-            std::mem::swap(&mut inline_start, &mut inline_end);
-        }
-    } else {
-        if is_direction_reverse {
-            std::mem::swap(&mut inline_start, &mut inline_end);
-        }
-        if is_wrap_reverse {
-            std::mem::swap(&mut block_start, &mut block_end);
-        }
-    }
-    LogicalToPhysical::new(
-        style.GetWritingDirection(),
-        inline_start,
-        inline_end,
-        block_start,
-        block_end,
-    )
 }
 
 // cpp: layoutng_flex/layout_flexible_box.cc:51-72

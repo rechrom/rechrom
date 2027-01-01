@@ -1,7 +1,7 @@
 use crate::algorithm_data::LayoutAlgorithmData;
 use std::ops::{Deref, DerefMut};
 
-use foundation::{kIndefiniteSize, AtomicString, DynamicTo, HeapVector, LayoutUnit, MakeGarbageCollected, MarginStrut, Member, PhysicalToLogical, RuntimeEnabledFeatures, To, ToLineWritingMode, WritingDirectionMode, WritingMode};
+use foundation::{kIndefiniteSize, AtomicString, DynamicTo, HeapVector, LayoutUnit, MakeGarbageCollected, MarginStrut, Member, RuntimeEnabledFeatures, To, ToLineWritingMode, WritingDirectionMode, WritingMode};
 use style_values::{EBoxDecorationBreak, EBreakBetween, EPosition, ETextBoxTrim};
 use crate::internal::block_node::BlockNode;
 use crate::internal::break_appeal::{kBreakAppealPerfect, BreakAppeal};
@@ -1192,23 +1192,16 @@ impl BoxFragmentBuilder {
                     let fragment = LogicalFragment::new(self.GetWritingDirection(), child);
                     let mut bounds = LogicalRect::new(child_offset, fragment.Size());
                     if !margins.IsEmpty() {
-                        let has_top_overflow = node.HasTopOverflow();
-                        let has_left_overflow = node.HasLeftOverflow();
-                        let converter = PhysicalToLogical::new(
-                            self.GetWritingDirection(),
-                            has_top_overflow,
-                            !has_left_overflow,
-                            !has_top_overflow,
-                            has_left_overflow,
-                        );
-                        if converter.InlineStart() {
+                        // Blink core/layout/box_fragment_builder.cc:328-337.
+                        let overflow = node.OverflowSides().ToLogical(self.GetWritingDirection());
+                        if overflow.inline_start {
                             margins.inline_end = margins.inline_end.ClampNegativeToZero();
                             margins.inline_start = margins.inline_start.max(-fragment.InlineSize());
                         } else {
                             margins.inline_start = margins.inline_start.ClampNegativeToZero();
                             margins.inline_end = margins.inline_end.max(-fragment.InlineSize());
                         }
-                        if converter.BlockStart() {
+                        if overflow.block_start {
                             margins.block_end = margins.block_end.ClampNegativeToZero();
                             margins.block_start = margins.block_start.max(-fragment.BlockSize());
                         } else {

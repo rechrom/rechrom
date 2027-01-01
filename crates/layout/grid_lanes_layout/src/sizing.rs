@@ -116,25 +116,8 @@ pub(super) fn SizeTracks(
                 && style.LogicalMinHeight().HasAuto()))
     {
         let space = base.GetConstraintSpace();
-        let edges = base.BorderScrollbarPadding();
         let inline = base.container_builder_.InlineSize();
-        let intrinsic = ClampIntrinsicBlockSize(
-            space,
-            base.Node(),
-            base.GetBreakToken(),
-            edges,
-            intrinsic_block_size + edges.BlockSum(),
-            None,
-        );
-        let height = ComputeBlockSizeForFragment(
-            space,
-            base.Node(),
-            base.BorderPadding(),
-            intrinsic,
-            inline,
-            kIndefiniteSize,
-        );
-        available.block_size = (height - edges.BlockSum()).ClampNegativeToZero();
+        available.block_size = sizing.RowContentSize(intrinsic_block_size);
         min.block_size = available.block_size;
         if NeedsAdditionalLayoutPass(
             style,
@@ -149,6 +132,9 @@ pub(super) fn SizeTracks(
             Finalize(base, &mut pass.tracks, &available);
         }
     }
+    // Translate the owned collection before sharing it with subgrids,
+    // fragment continuations, position resolution and gap decoration.
+    sizing.ApplyTrackReverseOverflowShift(&mut pass.tracks, intrinsic_block_size);
     // Blink grid_lanes_layout_algorithm.cc:2560-2579,2917-2977.
     // Collect only after the final geometry is known, including in Measure.
     let mut tracks = LaneTracks::new(pass.tracks.base, repetitions, pass.groups.offset);
@@ -171,6 +157,53 @@ struct TrackPass<'a> {
 }
 
 impl TrackSizing<'_> {
+    fn RowContentSize(&self, intrinsic: LayoutUnit) -> LayoutUnit {
+        let base = self.base;
+        let edges = base.BorderScrollbarPadding();
+        let intrinsic = ClampIntrinsicBlockSize(
+            base.GetConstraintSpace(),
+            base.Node(),
+            base.GetBreakToken(),
+            edges,
+            intrinsic + edges.BlockSum(),
+            None,
+        );
+        let block = ComputeBlockSizeForFragment(
+            base.GetConstraintSpace(),
+            base.Node(),
+            base.BorderPadding(),
+            intrinsic,
+            base.container_builder_.InlineSize(),
+            kIndefiniteSize,
+        );
+        (block - edges.BlockSum()).ClampNegativeToZero()
+    }
+
+    // Blink grid_lanes_layout_algorithm.cc:181-218,263-266.
+    // Anchor overflowing reversed tracks to the end of the content box.
+    fn ApplyTrackReverseOverflowShift(
+        &self,
+        tracks: &mut GridSizingTrackCollection,
+        intrinsic: LayoutUnit,
+    ) {
+        let base = self.base;
+        if self.constraint != SizingConstraint::kLayout
+            || !base.Node().IsScrollContainer()
+            || !base.Style().IsReverseGridLanesTrackDirection()
+        {
+            return;
+        }
+        let extent = if self.axis == kForColumns {
+            base.container_builder_.InlineSize() - base.BorderScrollbarPadding().InlineSum()
+        } else {
+            self.RowContentSize(intrinsic)
+        };
+        let overflow = tracks.base.CalculateSetSpanSize() - extent;
+        if overflow > LayoutUnit::default() {
+            tracks.base.AdjustSetOffsets(0, -overflow);
+        }
+    }
+
     // Blink grid_lanes_node.cc:318-342, grid_lanes_layout_algorithm.cc:3020-3134.
     // One repetition estimates line-dependent spans. The trial grid then
     // covers every possible placement, including explicitly placed items.

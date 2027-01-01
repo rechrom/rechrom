@@ -131,6 +131,7 @@ pub mod registry {
         SvgLayoutEngine, SvgTextAttributesEngine, SvgTextLayoutEngine,
     };
     pub use layout_base::{block_break_token::BlockBreakToken, offset_mapping::OffsetMapping, physical_box_fragment::PhysicalBoxFragment};
+    pub use layout_geometry::geometry::box_sides::LogicalBoxSides;
     pub use layout_geometry::geometry::box_strut::{BoxStrut, PhysicalBoxStrut};
     pub use layout_style::style::style_difference::StyleDifference;
     pub use layout_style::style::natural_sizing_info::PhysicalNaturalSizingInfo;

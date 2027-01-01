@@ -299,6 +299,13 @@ pub trait IGridLanesLayoutEngine:
     IAnonymousLayoutObjectFactory
     + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
 {
+    /// Select one overflow side on each logical axis. The box maps the
+    /// result to physical sides using its own writing direction.
+    fn OverflowSides(
+        &self,
+        style: &ComputedStyle,
+    ) -> layout_geometry::geometry::box_sides::LogicalBoxSides;
+
     /// Hosts without track geometry use the ordinary padding box.
     fn AdjustAnchorContainingBlock(
         &self,

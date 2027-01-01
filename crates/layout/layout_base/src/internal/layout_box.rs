@@ -8,7 +8,7 @@ use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 
 use super::algorithm_forward::CustomLayoutChild;
-use foundation::{kIndefiniteSize, DynamicTo, GCedHeapHashSet, GCedHeapVector, HeapVector, InfiniteIntRect, LayoutUnit, LogicalToPhysical, MakeGarbageCollected, Member, OverlayScrollbarClipBehavior, PhysicalOffset, PhysicalRect, PhysicalSize, TextDirection, To, TransformAccumulation, TransformState, Vector, WritingDirectionMode, WritingMode};
+use foundation::{kIndefiniteSize, DynamicTo, GCedHeapHashSet, GCedHeapVector, HeapVector, InfiniteIntRect, LayoutUnit, MakeGarbageCollected, Member, OverlayScrollbarClipBehavior, PhysicalOffset, PhysicalRect, PhysicalSize, TextDirection, To, TransformAccumulation, TransformState, Vector, WritingDirectionMode, WritingMode};
 use style_values::{EColumnSpan, EOverflow, EPosition, EReadingFlow, ScopedCSSName};
 use foundation::{ValueForLength};
 use graphics_types::graphics::paint::display_item_client_types::RasterEffectOutset;
@@ -20,7 +20,7 @@ use crate::inline_cursor::InlineCursor;
 use crate::layout_result::{EStatus, LayoutResult};
 use crate::logical_fragment::LogicalFragment;
 use crate::physical_box_fragment::PhysicalBoxFragment;
-use layout_geometry::geometry::box_sides::PhysicalBoxSides;
+use layout_geometry::geometry::box_sides::{LogicalBoxSides, PhysicalBoxSides};
 use layout_geometry::geometry::box_strut::{BoxStrut, PhysicalBoxStrut};
 use layout_geometry::geometry::fragment_geometry::FragmentGeometry;
 use layout_geometry::geometry::logical_offset::LogicalOffset;
@@ -138,39 +138,6 @@ pub use layout_algo_block_layout_box_autoscroll::{
     NativeScrollBubble, NativeScrollOffset, NativeScrollResult, ScrollAlignment,
     ScrollAlignmentBehavior, ScrollIntoViewParams,
 };
-
-// The base-first Rust representation cannot use C++'s LayoutBox virtual
-// table. Keep the flex overflow conversion at this call boundary so callers
-// through BlockNode and LayoutBox observe LayoutFlexibleBox's override.
-// cpp: layoutng_flex/layout_flexible_box.cc:20-47
-fn FlexOverflowConverter(style: &ComputedStyle) -> LogicalToPhysical<bool> {
-    let is_wrap_reverse = style.ResolvedIsFlexWrapReverse();
-    let is_direction_reverse = style.ResolvedIsReverseFlexDirection();
-    let (mut inline_start, mut inline_end, mut block_start, mut block_end) =
-        (false, true, false, true);
-    if style.ResolvedIsColumnFlexDirection() {
-        if is_direction_reverse {
-            std::mem::swap(&mut block_start, &mut block_end);
-        }
-        if is_wrap_reverse {
-            std::mem::swap(&mut inline_start, &mut inline_end);
-        }
-    } else {
-        if is_direction_reverse {
-            std::mem::swap(&mut inline_start, &mut inline_end);
-        }
-        if is_wrap_reverse {
-            std::mem::swap(&mut block_start, &mut block_end);
-        }
-    }
-    LogicalToPhysical::new(
-        style.GetWritingDirection(),
-        inline_start,
-        inline_end,
-        block_start,
-        block_end,
-    )
-}
 
 // C++ stores traced const results. The Rust member retains the same object
 // identity; readers borrow it immutably at use sites.
@@ -2143,41 +2110,19 @@ impl LayoutBox {
         LayoutBoxGetSingleCachedLayoutResult(self)
     }
 
-    // cpp: layoutng/internal/layout_box_fragment_data.cc:642-658
-    pub fn HasTopOverflow(&self) -> bool {
+    // Blink core/layout/layout_box.cc:3138-3171. Dispatch both virtual
+    // overflow queries together through the instance that created the box.
+    pub fn OverflowSides(&self) -> PhysicalBoxSides {
         self.CheckIsNotDestroyed();
-        // C++ virtual dispatch selects LayoutFlexibleBox::HasTopOverflow.
-        // cpp: layoutng_flex/layout_flexible_box.cc:76-78
-        if self.RuntimeClass() == LayoutObjectClass::FlexibleBox {
-            return FlexOverflowConverter(self.StyleRef()).Top();
-        }
-        if self.IsHorizontalWritingMode() {
-            return false;
-        }
-        match self.StyleRef().GetWritingMode() {
-            WritingMode::kHorizontalTb => false,
-            WritingMode::kSidewaysLr => self.StyleRef().IsLeftToRightDirection(),
-            WritingMode::kVerticalLr | WritingMode::kVerticalRl | WritingMode::kSidewaysRl => {
-                !self.StyleRef().IsLeftToRightDirection()
-            }
-        }
-    }
-
-    // cpp: layoutng/internal/layout_box_fragment_data.cc:660-676
-    pub fn HasLeftOverflow(&self) -> bool {
-        self.CheckIsNotDestroyed();
-        // cpp: layoutng_flex/layout_flexible_box.cc:80-82
-        if self.RuntimeClass() == LayoutObjectClass::FlexibleBox {
-            return FlexOverflowConverter(self.StyleRef()).Left();
-        }
-        if self.IsHorizontalWritingMode() {
-            return !self.StyleRef().IsLeftToRightDirection();
-        }
-        match self.StyleRef().GetWritingMode() {
-            WritingMode::kHorizontalTb => !self.StyleRef().IsLeftToRightDirection(),
-            WritingMode::kVerticalLr | WritingMode::kSidewaysLr => false,
-            WritingMode::kVerticalRl | WritingMode::kSidewaysRl => true,
-        }
+        let style = self.StyleRef();
+        let sides = match self.RuntimeClass() {
+            LayoutObjectClass::FlexibleBox => self.ObjectEngines().Flex().OverflowSides(style),
+            LayoutObjectClass::GridLanes => self.ObjectEngines().GridLanes().OverflowSides(style),
+            _ => LogicalBoxSides::new(false, true, false, true),
+        };
+        debug_assert_ne!(sides.inline_start, sides.inline_end);
+        debug_assert_ne!(sides.block_start, sides.block_end);
+        sides.ToPhysical(style.GetWritingDirection())
     }
 
     // cpp: layoutng/internal/layout_box_fragment_data.cc:678-763

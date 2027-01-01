@@ -54,14 +54,9 @@ impl BlockNode {
         unsafe { &*self.GetLayoutBox() }.IsOverscrollAreaParent()
     }
 
-    // cpp: layoutng/internal/block_node_data.cc:38
-    pub fn HasLeftOverflow(&self) -> bool {
-        unsafe { &*self.GetLayoutBox() }.HasLeftOverflow()
-    }
-
-    // cpp: layoutng/internal/block_node_data.cc:40
-    pub fn HasTopOverflow(&self) -> bool {
-        unsafe { &*self.GetLayoutBox() }.HasTopOverflow()
+    // Blink core/layout/block_node.h:146-147.
+    pub fn OverflowSides(&self) -> layout_geometry::geometry::box_sides::PhysicalBoxSides {
+        unsafe { &*self.GetLayoutBox() }.OverflowSides()
     }
 
     // cpp: layoutng/internal/block_node_data.cc:42

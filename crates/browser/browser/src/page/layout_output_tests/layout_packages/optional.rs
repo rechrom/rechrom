@@ -86,7 +86,11 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>> f
     }
 }
 
-impl IGridLanesLayoutEngine for HostBlock {}
+impl IGridLanesLayoutEngine for HostBlock {
+    fn OverflowSides(&self, _: &ComputedStyle) -> layout::registry::LogicalBoxSides {
+        layout::registry::LogicalBoxSides::new(false, true, false, true)
+    }
+}
 
 impl IMathMLLayoutEngine for HostBlock {
     fn AxisHeight(&self, _: &ComputedStyle) -> LayoutUnit {

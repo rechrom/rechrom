@@ -64,8 +64,13 @@ impl ScrollableOverflowCalculator {
         let is_scroll_container_ = is_css_box && node_.IsScrollContainer();
         let is_view_ = node_.IsView();
         let scrolls_all_directions_ = is_css_box && node_.IsOverscrollAreaParent();
-        let has_left_overflow_ = is_css_box && node_.HasLeftOverflow();
-        let has_top_overflow_ = is_css_box && node_.HasTopOverflow();
+        // Blink core/layout/scrollable_overflow_calculator.cc:85-86.
+        let (has_left_overflow_, has_top_overflow_) = if is_css_box {
+            let sides = node_.OverflowSides();
+            (sides.left, sides.top)
+        } else {
+            (false, false)
+        };
         let has_non_visible_overflow_ = is_css_box && node_.HasNonVisibleOverflow();
         let border_scrollbar = *borders + *scrollbar;
         let padding_rect_ = PhysicalRect::new(

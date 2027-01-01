@@ -157,6 +157,10 @@ impl IReplacedLayoutObjectFactory for PackageProbe<ReplacedLayoutEngine, Replace
 }
 
 impl IFlexLayoutEngine for PackageProbe<FlexLayoutEngine, FlexLayoutEngine> {
+    fn OverflowSides(&self, style: &ComputedStyle) -> layout::registry::LogicalBoxSides {
+        self.factory.OverflowSides(style)
+    }
+
     fn StitchedRowGapIndex(
         &self,
         object: *const LayoutObject,

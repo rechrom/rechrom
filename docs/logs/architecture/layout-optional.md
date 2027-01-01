@@ -362,7 +362,8 @@ positioned descendants. Simplified layout retains the same heap edge.
 | Align on the stacking axis | `grid_lanes_layout/src/alignment.rs` translates the stack and applies item alignment in the space that remains after placement. |
 | Place gap rules | `grid_tracks/src/gaps.rs` computes track centers for both engines. `grid_lanes_layout/src/gaps.rs` uses the final lane occupants to locate cross gaps and block segments under spanning items. |
 | Align on a track baseline | `grid_tracks/src/baselines.rs` stores group baselines and computes offsets for both engines. Grid Lanes collects a fresh table in `algorithm.rs` once the track sizes are known. |
-| Position absolute and fixed children | `grid_lanes_layout/src/positioned.rs` selects the containing area and static edge. `grid_tracks/src/positioned.rs` resolves the lines for each participating axis. |
+| Determine scrollable bounds | The installed Flex and Grid Lanes engines return logical overflow sides. `grid_lanes_layout/src/geometry.rs` supplies the track area to the shared builder. |
+| Position absolute and fixed children | `grid_lanes_layout/src/geometry.rs` selects the containing area and static edge. `grid_tracks/src/positioned.rs` resolves the lines for each participating axis. |
 | Continue across columns or pages | `grid_lanes_layout/src/fragmentation.rs` retains placement and the next item in each occupied interval. `iteration.rs` orders the children in one attempt. The parent chooses the next fragmentainer. |
 
 In `core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:91-179`, columns
@@ -741,6 +742,47 @@ missing zero baseline and moves the item to x = 0. The trace describes
 the Rust calculation. The Chromium comparison observes rectangles and
 pixels.
 
+#### Overflow sides and scrollable tracks
+
+Blink uses two virtual queries on `LayoutBox` in
+`core/layout/layout_box.cc:3138-3171`. The [box](../../../crates/layout/layout_base/src/internal/layout_box.rs)
+now asks the instance that created it for both axes at once.
+`IFlexLayoutEngine::OverflowSides` selects main and cross directions
+from direction and wrapping (`flex/layout_flexible_box.cc:20-47,76-82`).
+`IGridLanesLayoutEngine::OverflowSides` selects track and stacking
+directions independently (`grid_lanes/layout_grid_lanes.cc:14-50,100-108`).
+Each returns one side per logical axis in `registry::LogicalBoxSides`.
+A host implementing either interface supplies this method. Other boxes
+overflow toward inline-end and block-end.
+
+The box converts to physical sides once per query. The scrollable
+overflow calculator uses the resulting top and left flags. The fragment
+builder and the positioning service read the same sides in the writing
+direction of their constraint space. The two engines keep their own
+placement rules. No additional registry slot or per-box state is needed.
+
+In `grid_lanes_layout_algorithm.cc:181-218,263-266` track reversal
+shifts the whole overflowing collection. [Sizing](../../../crates/layout/grid_lanes_layout/src/sizing.rs)
+applies the shift to the final owned geometry before publishing it to
+children. Measure leaves offsets alone. Previously only the direct child
+offset changed, so positioned items used different lines. Following
+lines 341-376 and 712-725, the [geometry](../../../crates/layout/grid_lanes_layout/src/geometry.rs)
+now publishes explicit inflow bounds on scroll containers. The grid
+axis uses the first set offset and the span of all sets. The stacking
+axis uses the content start and the occupied extent without a trailing
+gap. Child overflow still contributes independently. The geometry
+handle keeps the same tracks alive through the fragment result and
+any saved placement.
+
+A Linux Page host wrapped each installed engine and recorded object
+creation, layout and overflow calls. Forwarding every call reproduced
+all 48 states on four Flex and four Grid Lanes pages. Substituting
+ordinary inline-end and block-end overflow alone changed every state.
+For instance a track-reversed column scrolled to −90 px, and a reversed
+Flex row to −91 px. Both stopped at zero with the replacement. Each
+wrapper received calls after an edit. Dropping the Page left only the
+host's reference to each engine.
+
 #### Continuing Grid Lanes across columns and pages
 
 At the pinned revision, `grid_lanes_layout_algorithm.cc:225-256,310-377`
@@ -816,7 +858,7 @@ provides this decision through `ShouldBreak()` after `FinishFragmentation`.
 Flex, Grid and Grid Lanes use it when placing positioned children.
 
 The pinned `grid_lanes_layout_algorithm.cc:1770-1772` leaves fragmented
-positioning open. The [positioning code](../../../crates/layout/grid_lanes_layout/src/positioned.rs)
+positioning open. The [positioning code](../../../crates/layout/grid_lanes_layout/src/geometry.rs)
 follows Chromium 156 lines 1840-1937 and `grid_lanes_break_token_data.h:14-43`.
 First compute the static position in the whole container, including
 alignment and fill reversal. Subtract the previously consumed block
@@ -911,6 +953,40 @@ The three print sequences covered the same flow, positioned and
 subgrid paths at page heights of 60, 80, 180 and 60 CSS pixels. Both
 Rust revisions matched all 76 item rectangles on 34 Chromium PDF
 pages. This compares geometry only.
+
+The scroll comparison sampled six states per page at the same viewport
+and scale. Dimensions are the `scrollWidth` and `scrollHeight` pair,
+and offsets are `scrollLeft` and `scrollTop`. For instance a 92 px
+content box with 14 px of inline padding and empty columns of 56, 68
+and 46 px separated by two 7 px gaps now scrolls 92 px. Its scroll
+width was 106 px and is now 198 px, matching Chromium 156.0.8078.79.
+
+| Scroll cases | States | Matching dimensions | Matching offsets | Matching rectangles | Matching RGBA frames |
+|---|---:|---:|---:|---:|---:|
+| Grid Lanes at `00fa9972a` | 300 | 36 | 150 | 1,038 / 1,464 | 162 |
+| Grid Lanes after the change | 300 | 300 | 298 | 1,458 / 1,464 | 296 |
+| Ordinary Grid, both builds | 12 | 12 | 12 | 48 / 48 | 12 |
+| Flex, both builds | 48 | 48 | 48 | 384 / 384 | 45 |
+| Ordinary blocks, both builds | 30 | 30 | 30 | 120 / 120 | 30 |
+
+Two edits to the row template changed scroll anchoring. In both cases
+the experimental style host created a second Grid Lanes box. After
+the edit the Rust scroll offset stayed at 110 px, while Chromium kept
+the last visible item in place at 139 px. With `overflow-anchor: none`
+both stayed at 110 px. Growing a child on an automatic track retained
+the original box and both engines adjusted to 139 px. The comparison
+counts the template edits as differences. It does not exercise the
+experimental CSS exposure gate.
+
+Switching to RTL also left five frames with the same geometry but
+different pixels, two with absolutely positioned Grid Lanes children
+and three with Flex. All five matched separate Chromium pages loaded
+directly in RTL. The live comparison retains these differences. The
+four Grid Lanes frames that still differed had more differing pixels
+than before. Across all 390 states the total fell from 284,048 to
+26,300. The 157 separate multi-column cases retained every rectangle
+and pixel from `00fa9972a`. The three print sequences retained all
+76 item rectangles.
 
 The 13 group cases cover both axes with intrinsic, flexible, capped,
 auto-fill, auto-fit and baseline-aligned tracks, plus a percentage row
@@ -1140,6 +1216,20 @@ and 24 bytes respectively.
 | Block, Inline, painting and Grid Lanes | 15,320,952 | 15,342,120 | +21,168 |
 | Default | 17,695,832 | 17,695,832 | 0 |
 | Default and Grid Lanes | 17,999,608 | 18,020,040 | +20,432 |
+
+The overflow changes kept the same 13 exported Layout methods on each
+Linux x86-64 test client. The minimal Grid Lanes client still omitted
+the ordinary Grid algorithm. The sizes below are for the native test
+libraries. Each cell gives the previous and current byte counts. Gzip
+uses level 1 on the stripped library with no timestamp.
+
+| Client | Raw bytes | Stripped bytes | Gzip bytes |
+|---|---:|---:|---:|
+| External registry | 21,064,976 → 21,063,744 | 9,976,696 → 9,975,992 | 4,624,931 → 4,624,951 |
+| Block, Inline and painting | 28,978,168 → 28,975,816 | 14,728,568 → 14,727,096 | 6,278,926 → 6,277,959 |
+| Block, Inline, painting and Grid Lanes | 30,051,840 → 30,052,552 | 15,342,120 → 15,342,248 | 6,505,420 → 6,505,825 |
+| Default | 33,978,392 → 33,977,696 | 17,695,832 → 17,695,352 | 7,370,913 → 7,372,367 |
+| Default and Grid Lanes | 34,575,688 → 34,576,712 | 18,020,040 → 18,020,376 | 7,492,112 → 7,493,361 |
 
 ### Text drawings and partial raster
 

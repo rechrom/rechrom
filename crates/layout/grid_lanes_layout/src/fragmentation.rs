@@ -1,10 +1,7 @@
 //! Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:225-256,
 //! 310-377,423-436,832-1006 and grid_lanes_break_token_data.h:11-42.
 use crate::{
-    algorithm::Base,
-    iteration::LaneOrder,
-    positioned::{FinishPlacement, GridLanesLayoutData},
-    sizing::SizedTracks,
+    algorithm::Base, geometry::GridLanesGeometry, iteration::LaneOrder, sizing::SizedTracks,
 };
 use foundation::{
     kIndefiniteSize, DowncastFrom, LayoutUnit, MakeGarbageCollected, Member, To, Traceable, Visitor,
@@ -29,7 +26,7 @@ use std::{ops::Range, ptr::null};
 // One immutable placement for the entire fragmented container. The token
 // keeps no measured results or pointers into a previous fragment builder.
 struct Placement {
-    geometry: Member<GridLanesLayoutData>,
+    geometry: GridLanesGeometry,
     items: GridItems,
     offsets: Vec<LogicalOffset>,
     lanes: LaneOrder,
@@ -109,6 +106,7 @@ impl FragmentPlacement {
         sized: SizedTracks,
         items: GridItems,
         intrinsic: LayoutUnit,
+        stacking_size: LayoutUnit,
         positioned: Vec<BlockNode>,
     ) -> *const LayoutResult {
         debug_assert_eq!(self.axis, sized.tracks.Direction());
@@ -117,13 +115,13 @@ impl FragmentPlacement {
         let lanes = LaneOrder::new(self.spans, reverse);
         let next = vec![0; lanes.len()];
         let placement = MakeGarbageCollected(Placement {
-            geometry: Member::from_ptr(GridLanesLayoutData::new(sized)),
+            geometry: GridLanesGeometry::new(sized),
             items,
             offsets: self.offsets,
             lanes,
             intrinsic,
         });
-        LayoutFragment(base, placement, next, &[], positioned)
+        LayoutFragment(base, placement, stacking_size, next, &[], positioned)
     }
 }
 
@@ -136,6 +134,9 @@ impl GridLanesBreakTokenData {
         LayoutFragment(
             base,
             self.placement.Get(),
+            // Lines 245-256,714-725. Only initial placement measures
+            // the stacking axis. A resumed pass starts with zero extent.
+            LayoutUnit::default(),
             self.next.clone(),
             &self.pending,
             self.positioned.clone(),
@@ -146,16 +147,17 @@ impl GridLanesBreakTokenData {
 fn LayoutFragment(
     base: &mut Base,
     placement: *mut Placement,
+    stacking_size: LayoutUnit,
     next: Vec<u32>,
     previous: &[u32],
     mut positioned: Vec<BlockNode>,
 ) -> *const LayoutResult {
     let plan = unsafe { &*placement };
-    let data = unsafe { &*plan.geometry.Get() };
+    let tracks = plan.geometry.Tracks();
     let parent = unsafe { base.GetBreakToken().as_ref() };
     let consumed = parent.map_or(LayoutUnit::default(), BlockBreakToken::ConsumedBlockSize);
     let edges = *base.BorderScrollbarPadding();
-    let columns = data.tracks.Direction() == kForColumns;
+    let columns = tracks.Direction() == kForColumns;
     let space_left = base.FragmentainerSpaceLeftForChildren();
     let adjustment = if IsBreakInside(base.GetBreakToken()) {
         consumed - edges.block_start
@@ -177,7 +179,7 @@ fn LayoutFragment(
         } else {
             offset.block_offset -= adjustment;
         }
-        let space = crate::space::ForFragment(base, item, &data.tracks, offset.block_offset);
+        let space = crate::space::ForFragment(base, item, tracks, offset.block_offset);
         let result = unsafe { &*item.node.Layout(&space, token, null(), null()) };
         debug_assert_eq!(result.Status(), EStatus::kSuccess);
         let physical = unsafe { &*To::<PhysicalBoxFragment>(result.GetPhysicalFragment()) };
@@ -215,7 +217,7 @@ fn LayoutFragment(
     if columns {
         cursor.PlaceColumns(|index| place(index, null()));
     } else {
-        cursor.PlaceRows(&plan.items, &data.tracks, adjustment, space_left, |index| {
+        cursor.PlaceRows(&plan.items, tracks, adjustment, space_left, |index| {
             place(index, null())
         });
         intrinsic = intrinsic.max(plan.intrinsic - edges.block_end - adjustment);
@@ -249,11 +251,10 @@ fn LayoutFragment(
         base.container_builder_.InlineSize(),
         kIndefiniteSize,
     );
-    let builder = &mut base.container_builder_;
-    builder.SetFragmentsTotalBlockSize(block);
-    builder.SetIntrinsicBlockSize(intrinsic);
-    FinishFragmentation(builder);
-    FinishPlacement(base, plan.geometry.Get(), block, &mut positioned);
+    plan.geometry
+        .SetFragmentGeometry(base, block, intrinsic, stacking_size);
+    FinishFragmentation(&mut base.container_builder_);
+    plan.geometry.FinishPlacement(base, block, &mut positioned);
     let builder = &mut base.container_builder_;
     let snapshot = GridLanesBreakTokenData {
         base: BreakTokenAlgorithmData::new(BreakTokenAlgorithmDataType::kGridLanesData),

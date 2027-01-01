@@ -431,22 +431,6 @@ fn GetPositionAnchorElement(
     }
 }
 
-// cpp: layoutng_out_of_flow/out_of_flow_layout_part.cc:361-369
-fn CalculateScrollDirection(
-    node: &BlockNode,
-    writing_direction: WritingDirectionMode,
-) -> LogicalBoxSides {
-    let has_top_overflow = node.HasTopOverflow();
-    let has_left_overflow = node.HasLeftOverflow();
-    PhysicalBoxSides::new(
-        has_top_overflow,
-        !has_left_overflow,
-        !has_top_overflow,
-        has_left_overflow,
-    )
-    .ToLogical(writing_direction)
-}
-
 // cpp: layoutng_out_of_flow/out_of_flow_layout_part.cc:371-402
 fn CalculateScrollRect(
     scroll_direction: LogicalBoxSides,
@@ -3110,7 +3094,8 @@ impl OutOfFlowLayoutPart {
         };
         let container_rect = LogicalRect::new(border_scrollbar.StartOffset(), container_size);
         let scroll_direction = if is_scroll_container {
-            CalculateScrollDirection(&node, writing_direction)
+            // Blink core/layout/out_of_flow_layout_part.cc:485-493,577-579.
+            node.OverflowSides().ToLogical(writing_direction)
         } else {
             LogicalBoxSides::with_value(false)
         };

@@ -6,8 +6,8 @@ use crate::{
     baselines::Baselines,
     fragmentation::{FragmentPlacement, GridLanesBreakTokenData},
     gaps::GridLanesGapAccumulator,
+    geometry::GridLanesGeometry,
     placement::RunningPositions,
-    positioned::{FinishPlacement, GridLanesLayoutData},
     sizing::{SizeTracks, Tolerance},
 };
 use foundation::{kIndefiniteSize, LayoutUnit, To};
@@ -135,8 +135,9 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
             PlacementPhase::Layout(&mut children),
         );
         let edges = *base.BorderScrollbarPadding();
+        let stacking_size = positions.Size();
         let mut content = if columns {
-            positions.Size()
+            stacking_size
         } else {
             sized.intrinsic_block_size
         };
@@ -152,50 +153,30 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
             content + edges.BlockSum(),
             None,
         );
-        let block = ComputeBlockSizeForFragment(
-            base.GetConstraintSpace(),
-            base.Node(),
-            base.BorderPadding(),
-            intrinsic,
-            base.container_builder_.InlineSize(),
-            kIndefiniteSize,
-        );
-        let block_content = (block - edges.BlockSum()).ClampNegativeToZero();
         let inline_content = base.ChildAvailableSize().inline_size;
-        let stack_size = if !columns {
+        let stack_space = if !columns {
             inline_content
         } else if base.ChildAvailableSize().block_size == kIndefiniteSize {
             content
         } else {
             base.ChildAvailableSize().block_size
         };
-        // Lines 181-218. Reversed scroll containers anchor overflowing
-        // tracks to the opposite edge without changing their sizes.
-        let shift =
-            if base.Node().IsScrollContainer() && base.Style().IsReverseGridLanesTrackDirection() {
-                let extent = if columns {
-                    inline_content
-                } else {
-                    block_content
-                };
-                (tracks.CalculateSetSpanSize() - extent).ClampNegativeToZero()
-            } else {
-                LayoutUnit::new()
-            };
         let reverse = base.Style().IsReverseGridLanesFillDirection();
         let child_offset = |child: &Child| {
             let stack = if reverse {
-                stack_size - child.start - child.outer_size
+                stack_space - child.start - child.outer_size
             } else {
                 child.start
             };
-            let grid = child.grid - shift;
             if columns {
-                LogicalOffset::new(grid, edges.block_start + stack + child.margins.block_start)
+                LogicalOffset::new(
+                    child.grid,
+                    edges.block_start + stack + child.margins.block_start,
+                )
             } else {
                 LogicalOffset::new(
                     edges.inline_start + stack + child.margins.inline_start,
-                    grid,
+                    child.grid,
                 )
             }
         };
@@ -211,12 +192,20 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
                 &positions,
                 &items,
                 tracks,
-                stack_size,
+                stack_space,
                 Some(&mut placement.offsets),
             );
-            return placement.Layout(base, sized, items, intrinsic, positioned);
+            return placement.Layout(base, sized, items, intrinsic, stacking_size, positioned);
         }
 
+        let block = ComputeBlockSizeForFragment(
+            base.GetConstraintSpace(),
+            base.Node(),
+            base.BorderPadding(),
+            intrinsic,
+            base.container_builder_.InlineSize(),
+            kIndefiniteSize,
+        );
         let mut gaps = base
             .Style()
             .HasGapRule()
@@ -224,8 +213,6 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         let mut baselines = Baselines::new(base.Style(), tracks);
         let direction = base.GetConstraintSpace().GetWritingDirection();
         let builder = &mut base.container_builder_;
-        builder.SetIntrinsicBlockSize(intrinsic);
-        builder.SetFragmentsTotalBlockSize(block);
         for (index, child) in children.into_iter().enumerate() {
             let item = items.AtConst(index as u32);
             if let Some(gaps) = &mut gaps {
@@ -243,16 +230,19 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
             builder.AddResult(result, offset, Some(child.margins), None, null());
         }
         baselines.Publish(builder);
-        let translation = alignment::Apply(base, &positions, &items, tracks, stack_size, None);
+        let translation = alignment::Apply(base, &positions, &items, tracks, stack_space, None);
+        let geometry = GridLanesGeometry::new(sized);
+        geometry.SetFragmentGeometry(base, block, intrinsic, stacking_size);
         if let Some(gaps) = gaps {
-            gaps.Finalize(base, tracks, &positions, stack_size, translation);
+            gaps.Finalize(
+                base,
+                geometry.Tracks(),
+                &positions,
+                stack_space,
+                translation,
+            );
         }
-        FinishPlacement(
-            base,
-            GridLanesLayoutData::new(sized),
-            block,
-            &mut positioned,
-        );
+        geometry.FinishPlacement(base, block, &mut positioned);
         let builder = &mut base.container_builder_;
         builder.HandleOofsAndSpecialDescendants();
         builder.ToBoxFragment()

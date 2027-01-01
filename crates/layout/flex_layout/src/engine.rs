@@ -16,6 +16,7 @@ use layout_base::{
     },
     layout_result::LayoutResult,
 };
+use layout_geometry::geometry::box_sides::LogicalBoxSides;
 use layout_style::style::computed_style::ComputedStyle;
 use std::sync::Arc;
 
@@ -57,6 +58,17 @@ impl IAnonymousLayoutBlockFactory for FlexLayoutEngine {
     }
 }
 impl IFlexLayoutEngine for FlexLayoutEngine {
+    // Blink core/layout/flex/layout_flexible_box.cc:20-47,76-82.
+    fn OverflowSides(&self, style: &ComputedStyle) -> LogicalBoxSides {
+        let main = style.ResolvedIsReverseFlexDirection();
+        let cross = style.ResolvedIsFlexWrapReverse();
+        if style.ResolvedIsColumnFlexDirection() {
+            LogicalBoxSides::new(cross, !cross, main, !main)
+        } else {
+            LogicalBoxSides::new(main, !main, cross, !cross)
+        }
+    }
+
     fn StitchedRowGapIndex(
         &self,
         o: *const LayoutObject,

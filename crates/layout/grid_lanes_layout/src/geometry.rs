@@ -1,7 +1,7 @@
-//! Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:423-428,
+//! Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:341-376,423-428,
 //! 1701-1776 and 3381-3426.
 use crate::{algorithm::Base, sizing::SizedTracks};
-use foundation::{LayoutUnit, MakeGarbageCollected, Traceable, Visitor};
+use foundation::{LayoutUnit, MakeGarbageCollected, Member, Traceable, Visitor};
 use grid_tracks::{items::GridItemData, lanes::LaneTracks, lines::GridLineResolver};
 use layout_base::{
     algorithm_data::{ILayoutAlgorithmData, LayoutAlgorithmData, SimplifiedLayoutReuse},
@@ -11,6 +11,7 @@ use layout_base::{
     },
 };
 use layout_geometry::geometry::{
+    logical_offset::LogicalOffset,
     logical_rect::LogicalRect,
     logical_size::LogicalSize,
     static_position::{BlockEdge, InlineEdge},
@@ -21,8 +22,8 @@ use layout_style::style::{
 
 // The builder and the completed result share one heap edge. Retain the
 // final tracks and line translation, never the placement cursor or items.
-pub(super) struct GridLanesLayoutData {
-    pub tracks: LaneTracks,
+struct GridLanesLayoutData {
+    tracks: LaneTracks,
 }
 
 impl Traceable for GridLanesLayoutData {
@@ -37,13 +38,80 @@ impl ILayoutAlgorithmData for GridLanesLayoutData {
     }
 }
 
-impl GridLanesLayoutData {
-    pub fn new(sized: SizedTracks) -> *mut Self {
-        MakeGarbageCollected(Self {
-            tracks: sized.tracks,
-        })
+// The retained result only needs tracks. The placement and the builder
+// both publish this same allocation, including on a fragment retry.
+pub(super) struct GridLanesGeometry(Member<GridLanesLayoutData>);
+
+impl Traceable for GridLanesGeometry {
+    fn Trace(&self, visitor: &mut Visitor<'_>) {
+        visitor.Trace(&self.0);
+    }
+}
+
+impl GridLanesGeometry {
+    pub fn new(sized: SizedTracks) -> Self {
+        Self(Member::from_ptr(MakeGarbageCollected(
+            GridLanesLayoutData {
+                tracks: sized.tracks,
+            },
+        )))
     }
 
+    pub fn Tracks(&self) -> &LaneTracks {
+        // The handle is created above and traced by any saved placement.
+        unsafe { &(*self.0.Get()).tracks }
+    }
+
+    // Lines 341-376. The track area includes unoccupied tracks. The
+    // opposite axis ends at the last placed item, before its trailing gap.
+    pub fn SetFragmentGeometry(
+        &self,
+        base: &mut Base,
+        block: LayoutUnit,
+        intrinsic: LayoutUnit,
+        stacking_size: LayoutUnit,
+    ) {
+        if base.Node().IsScrollContainer() {
+            let tracks = self.Tracks();
+            let start = tracks.GetSetOffset(0);
+            let extent = tracks.CalculateSetSpanSize();
+            let edges = base.BorderScrollbarPadding();
+            let bounds = if tracks.Direction() == kForColumns {
+                LogicalRect::new(
+                    LogicalOffset::new(start, edges.block_start),
+                    LogicalSize::new(extent, stacking_size),
+                )
+            } else {
+                LogicalRect::new(
+                    LogicalOffset::new(edges.inline_start, start),
+                    LogicalSize::new(stacking_size, extent),
+                )
+            };
+            base.container_builder_.SetInflowBounds(bounds);
+        }
+        let builder = &mut base.container_builder_;
+        builder.SetFragmentsTotalBlockSize(block);
+        builder.SetIntrinsicBlockSize(intrinsic);
+        builder.SetMayHaveDescendantAboveBlockStart(false);
+    }
+
+    pub fn FinishPlacement(
+        &self,
+        base: &mut Base,
+        block: LayoutUnit,
+        children: &mut Vec<BlockNode>,
+    ) {
+        let data = self.0.Get();
+        if !children.is_empty() {
+            unsafe { &*data }.PlaceOutOfFlowItems(base, block, children);
+        }
+        // A simplified layout can add a positioned descendant later.
+        base.container_builder_
+            .SetAlgorithmData(unsafe { LayoutAlgorithmData::FromHeap(data) });
+    }
+}
+
+impl GridLanesLayoutData {
     fn ContainingRect(
         &self,
         resolver: &GridLineResolver,
@@ -113,20 +181,6 @@ impl GridLanesLayoutData {
             }
         }
     }
-}
-
-pub(super) fn FinishPlacement(
-    base: &mut Base,
-    data: *const GridLanesLayoutData,
-    block: LayoutUnit,
-    children: &mut Vec<BlockNode>,
-) {
-    if !children.is_empty() {
-        unsafe { &*data }.PlaceOutOfFlowItems(base, block, children);
-    }
-    // A later simplified layout can add a positioned descendant.
-    base.container_builder_
-        .SetAlgorithmData(unsafe { LayoutAlgorithmData::FromHeap(data) });
 }
 
 // Blink core/layout/anchor_evaluator_impl.cc:658-683. Use the active

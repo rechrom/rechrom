@@ -11,6 +11,10 @@ use layout_style::style::{
 };
 
 impl IGridLanesLayoutEngine for PackageProbe<GridLanesLayoutEngine, GridLanesLayoutEngine> {
+    fn OverflowSides(&self, style: &ComputedStyle) -> layout::registry::LogicalBoxSides {
+        self.factory.OverflowSides(style)
+    }
+
     fn AdjustAnchorContainingBlock(
         &self,
         object: &LayoutBox,

@@ -998,6 +998,13 @@ internal.
   `LayoutOptions.grid_lanes` and `LayoutOptions.mathml` each take one
   host engine for named and anonymous blocks, Measure and Layout.
   Both options default to `None`. Grid Lanes uses the `GridLanes` class.
+  The Flex and Grid Lanes engines select the logical overflow sides
+  through `OverflowSides` on the same instance that created the box.
+  LayoutBox converts the pair to physical sides for the box's writing
+  direction. The fragment builder, positioning and scrollable overflow
+  calculation consume that choice. Grid Lanes applies any track reversal
+  shift to the final collection before sharing it. Its inflow bounds
+  include empty tracks and the occupied extent of the stacking axis.
   The opt-in `mathml_layout` engine uses `MathMLBlock` for rows, spaces,
   padded content, fractions, radicals, scripts and anonymous blocks.
   Block insertion calls the owning document's
