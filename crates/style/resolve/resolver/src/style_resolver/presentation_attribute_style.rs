@@ -249,7 +249,7 @@ impl<'d> StyleResolver<'d, '_> {
                 attribute_name,
                 "width" | "height" | "border" | "vspace" | "hspace" | "align" | "valign"
             ),
-            "video" => matches!(attribute_name, "width" | "height"),
+            "video" | "canvas" => matches!(attribute_name, "width" | "height"),
             "iframe" => matches!(attribute_name, "width" | "height" | "align" | "frameborder"),
             _ => false,
         }
@@ -597,7 +597,7 @@ impl<'d> StyleResolver<'d, '_> {
             }
         }
 
-        if matches!(element_name, "img" | "video") {
+        if matches!(element_name, "img" | "video" | "canvas") {
             // cpp: core/html/media/html_video_element.cc:318-340 and
             // core/html/html_image_element.cc
             // HTMLImageElement::CollectStyleForPresentationAttribute: each of
@@ -605,8 +605,17 @@ impl<'d> StyleResolver<'d, '_> {
             // w / h` (HTMLElement::ApplyAspectRatioToStyle) when the other one
             // is present.
             let aspect_ratio = |this: &Self, width: &str, height: &str| {
-                let (Some(width), Some(height)) =
-                    (HTMLAbsoluteDimension(width), HTMLAbsoluteDimension(height))
+                // HTMLCanvasElement::CollectStyleForPresentationAttribute
+                // (html_canvas_element.cc:1466-1488) maps the integer pair to
+                // aspect-ratio only (html_element.cc:1104-1131).
+                let dimension = |value: &str| {
+                    if element_name == "canvas" {
+                        dom::html_parser_idioms::ParseHTMLNonNegativeInteger(value).map(f64::from)
+                    } else {
+                        HTMLAbsoluteDimension(value)
+                    }
+                };
+                let (Some(width), Some(height)) = (dimension(width), dimension(height))
                 else {
                     return;
                 };
@@ -618,14 +627,18 @@ impl<'d> StyleResolver<'d, '_> {
             };
             match attribute_name {
                 "width" => {
-                    length(self, CSSPropertyID::kWidth, true, true);
+                    if element_name != "canvas" {
+                        length(self, CSSPropertyID::kWidth, true, true);
+                    }
                     if let Some(height) = other_attribute("height") {
                         aspect_ratio(self, value, &height);
                     }
                     return;
                 }
                 "height" => {
-                    length(self, CSSPropertyID::kHeight, true, true);
+                    if element_name != "canvas" {
+                        length(self, CSSPropertyID::kHeight, true, true);
+                    }
                     if let Some(width) = other_attribute("width") {
                         aspect_ratio(self, &width, value);
                     }

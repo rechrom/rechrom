@@ -115,6 +115,21 @@ function report(event) {
   heights.push(generated.offsetHeight);
   child.remove();
   heights.push(generated.offsetHeight);
+  // Canvas bitmap dimensions supply the natural size without getContext().
+  // The integer attribute pair contributes aspect-ratio, not CSS width or height.
+  const canvas = document.createElement('canvas');
+  canvas.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden';
+  document.body.appendChild(canvas);
+  const canvasSize = () => [canvas.offsetWidth, canvas.offsetHeight,
+                            getComputedStyle(canvas).aspectRatio];
+  canvas.width = 480;
+  const canvasSizes = [canvasSize()];
+  canvas.height = 320;
+  canvas.style.width = '240px';
+  canvasSizes.push(canvasSize());
+  canvas.height = 240;
+  canvasSizes.push(canvasSize());
+  canvas.remove();
   const result = [
     byId('large').parentElement.parentElement.tagName,
     getComputedStyle(byId('large')).fontSize,
@@ -128,7 +143,7 @@ function report(event) {
     new Date(2026, 2, 5).toLocaleString('default', {month: 'long'}),
     Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag,
     accessors, document.URL, parsed.documentURI, created.URL, domainError,
-    event.type, event.target.isConnected, event.target.naturalWidth, fontIteration, firstLetter
+    event.type, event.target.isConnected, event.target.naturalWidth, fontIteration, firstLetter, canvasSizes
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }
