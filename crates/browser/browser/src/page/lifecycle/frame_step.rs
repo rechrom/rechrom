@@ -442,7 +442,7 @@ impl PageState {
                         (result, images)
                     };
                     if let Some(sources) = page_images {
-                        doc.engines.document.borrow_mut().GetDocumentMut().SetPageImageSources(sources);
+                        doc.engines.document.Apply(document::DocumentInput::PageImageSources(sources));
                     }
                     updated |= result.updated;
                     laid_out |= result.laid_out;

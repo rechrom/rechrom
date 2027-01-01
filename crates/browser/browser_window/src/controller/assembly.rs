@@ -94,7 +94,7 @@ impl Connection {
             scheduler,
         } = options;
         let config = DisplayConfig::new(&target, raster, engines, max_saved_frames);
-        let (sender, commands) = mpsc::channel();
+        let (sender, inbox) = Inbox::new();
         let queue = sender.clone();
         let sources = frame_source.bind(Arc::new(move |frame| {
             let _ = queue.send(Command::BeginFrame(frame));
@@ -112,7 +112,6 @@ impl Connection {
             Arc::new(output.clone()),
             sources,
         )?;
-        let (inbox, events) = Inbox::connect(commands, initialize.clone())?;
         // The initial tab must exist when BrowserRoot builds the toolbar HTML.
         let tabs = Tabs::new();
         #[cfg(feature = "cdp")]
@@ -125,11 +124,12 @@ impl Connection {
             layout.is_some(),
         );
         let handle = Self {
-            commands: Rc::new(sender),
+            commands: Rc::new(sender.clone()),
             #[cfg(feature = "cdp")]
             cdp: Some(cdp.clone()),
         };
         let pages = page::Host {
+            commands: sender,
             widget_screen_origin: None,
             renderer,
             compositor,
@@ -138,7 +138,6 @@ impl Connection {
                 preferences,
                 context,
                 services,
-                events,
             },
         };
         let toolbar = layout

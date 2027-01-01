@@ -113,7 +113,7 @@ impl WebContentsElement {
 
     fn send(&self, command: Command) -> IDLResult<()> {
         let action = Action::WebContents(self.target.get().document, command);
-        (self.events)(crate::controller::TOOLBAR, Event::BrowserUI(action));
+        (self.events)(Event::BrowserUI(action));
         Ok(())
     }
 }

@@ -4,7 +4,7 @@ use super::{document::Command, page::{Event, EventSink}};
 use crate::controller::viewport::Viewport;
 use window_compositor::{BeginFrame, BeginFrameId, ContentFrameProvenance, FrameProvenance, PageFrame, PageFrameSink};
 use browser::page::{
-    CompositorThreadTask as Task, CompositorWheelResult, FindScrollTargetRequest, PageChildCompositorFrame,
+    CompositorMessage, CompositorThreadTask as Task, CompositorWheelResult, PageChildCompositorFrame,
     PageReturnedResource,
 };
 use browser::{FrameSignal, PageCompositor};
@@ -12,7 +12,7 @@ use browser_renderer::{
     CompositorCommand, CompositorQueue, Executor, ExecutorTask, Next, TaskKind, TaskRunner,
 };
 use interaction::input_events::router::{
-    DebounceEffect, FlingControllerOutput, ForwardedGesture, GeneratedFlingEvent, GestureEventAck,
+    DebounceEffect, FlingControllerOutput, ForwardedGesture, GeneratedFlingEvent,
 };
 use interaction::input_events::web::{
     GestureTouchActionFilterHandle, InputEventResultSource, InputEventResultState, WebMouseWheelEvent,
@@ -29,7 +29,6 @@ pub(crate) enum ImplCommand {
     Touch {
         touch: TouchEvent,
         queued_at: Instant,
-        samples: usize,
         pending: Option<PendingInput>,
     },
     DebounceExpired,
@@ -64,7 +63,6 @@ pub(crate) enum ImplCommand {
         task: Task,
         blocking: bool,
         queued_at: Instant,
-        samples: usize,
     },
     Reclaim(Vec<PageReturnedResource>),
     /// A task posted to this compositor thread's own task runner (the impl
@@ -79,7 +77,7 @@ pub(crate) enum ImplCommand {
 
 impl ImplCommand {
     pub(super) fn page_task(task: Task, blocking: bool) -> Self {
-        Self::PageTask { task, blocking, queued_at: Instant::now(), samples: 1 }
+        Self::PageTask { task, blocking, queued_at: Instant::now() }
     }
 }
 
@@ -133,13 +131,14 @@ pub(super) struct Client {
     pub visual_properties_ack: Arc<dyn Fn() + Send + Sync>,
     pub viewport: Viewport,
     pub scroll: platform::ScrollPreferences,
-    /// The browser's DispatchEventCallback for the input this compositor
-    /// thread acknowledges. WidgetInputHandlerManager runs it here when
-    /// InputHandlerProxy handles or drops the event
-    /// (widget_input_handler_manager.cc:1147-1155) and when a main-thread
-    /// result's CallCallback runs here (cc:1209-1218); the ack never waits
-    /// behind document tasks.
+    /// Report host-visible changes without waiting behind document tasks.
     pub events: EventSink,
+}
+
+impl Client {
+    fn post(&self, message: CompositorMessage) {
+        let _ = self.main.send(Command::Compositor(message));
+    }
 }
 
 struct Widget {
@@ -175,7 +174,6 @@ impl Widget {
         clock: browser::page::PageCompositorClockMapping,
         sender: TaskRunner<ImplCommand>,
     ) -> Self {
-        let document = client.sink.document();
         let reclaim = sender.clone();
         Self {
             router: WidgetInputRouter::new(1),
@@ -194,11 +192,11 @@ impl Widget {
             }),
             selection_changed: {
                 let events = client.events.clone();
-                Arc::new(move |handles| events(document, Event::Selection(handles)))
+                Arc::new(move |handles| events(Event::Selection(handles)))
             },
             surface_changed: {
                 let events = client.events.clone();
-                Arc::new(move |id| events(document, Event::SurfaceChanged(id)))
+                Arc::new(move |id| events(Event::SurfaceChanged(id)))
             },
             client,
         }
@@ -242,7 +240,7 @@ impl Widget {
             wheel.compositor_ack.push(request);
         }
         self.gesture_acks(&result.gesture_acks);
-        let _ = self.client.main.send(Command::ExternalWheel {
+        self.client.post(CompositorMessage::Wheel {
             document_generation: self.router.generation(),
             event,
             wheel,
@@ -252,18 +250,20 @@ impl Widget {
         });
     }
 
-    fn event_timing_did_not_swap(&mut self) {
+    fn finish_swap(&mut self, frame_token: Option<u32>) {
         if !self.pending_event_timing_requests.is_empty() {
-            let _ = self.client.main.send(Command::EventTimingDidNotSwap {
+            self.client.post(CompositorMessage::Swap {
                 requests: std::mem::take(&mut self.pending_event_timing_requests),
-                swap_time: Instant::now(),
+                frame_token,
+                at: Instant::now(),
             });
         }
     }
 
-    fn deliver_input_effects(&mut self, effects: Vec<FindScrollTargetRequest>) {
-        if !effects.is_empty() {
-            let _ = self.client.main.send(Command::CompositorEffects { effects });
+    fn deliver_input_result(&mut self, result: CompositorWheelResult) {
+        self.gesture_acks(&result.gesture_acks);
+        if !result.effects.is_empty() {
+            self.client.post(CompositorMessage::FindScrollTargets(result.effects));
         }
     }
 
@@ -318,14 +318,6 @@ impl Widget {
                 }
             }
         }
-        if let Some(gesture) = output.acknowledged {
-            // The fling controller's ack of its own generated gesture, run
-            // on this thread like every compositor-handled ack.
-            (self.client.events)(
-                self.client.sink.document(),
-                Event::FlingDisposition { gesture, result: InputEventResultState::kConsumed },
-            );
-        }
         Ok(())
     }
 
@@ -347,24 +339,16 @@ impl Widget {
         source: InputEventResultSource,
         result: InputEventResultState,
     ) {
-        for ack in self.router.input(GestureDisposition::Ack(dispatch_id, source, result)) {
-            self.dispatch_gesture_ack(ack);
-        }
-    }
-    /// Runs the browser's DispatchEventCallback on this thread.
-    fn dispatch_gesture_ack(&mut self, ack: GestureEventAck) {
-        (self.client.events)(
-            self.client.sink.document(),
-            Event::GestureDisposition { gesture: ack.event, source: ack.source, result: ack.result },
-        );
+        // The router retires the dispatch here. No window state consumes
+        // the returned gesture acknowledgements.
+        self.router.input(GestureDisposition::Ack(dispatch_id, source, result));
     }
     fn ack_touch(&mut self, ack: TouchDisposition) -> io::Result<()> {
         let scale = browser::page::InputWidgetScale(self.input_scale);
         let gestures = self.router.input(AckTouch(ack, scale, |unique_touch_event_id, consumed| {
-            (self.client.events)(
-                self.client.sink.document(),
-                Event::TouchDisposition { unique_touch_event_id, consumed },
-            );
+            if consumed {
+                (self.client.events)(Event::TouchHandled(unique_touch_event_id));
+            }
         }));
         for gesture in gestures {
             #[cfg(feature = "detailed_input_tracing")]
@@ -398,7 +382,7 @@ impl Widget {
         browser::page::ScaleGestureForRenderer(&mut dispatch.event);
         match self.router.input(RouteGesture(&dispatch.event)) {
             GestureRoute::MainThread => {
-                let _ = self.client.main.send(Command::ExternalGesture {
+                self.client.post(CompositorMessage::Gesture {
                     document_generation: self.router.generation(),
                     dispatch_id: dispatch.dispatch_id,
                     gesture: dispatch.event,
@@ -430,7 +414,9 @@ impl Widget {
 
     fn finish_gesture_input(&mut self, result: CompositorWheelResult) -> io::Result<()> {
         self.gesture_acks(&result.gesture_acks);
-        self.deliver_input_effects(result.effects);
+        if !result.effects.is_empty() {
+            self.client.post(CompositorMessage::FindScrollTargets(result.effects));
+        }
         if let Some(output) = self.router.input(GestureFeedback {
             interrupted: result.touch_return_interrupted,
             target_changed: result.touch_target_changed,
@@ -542,13 +528,7 @@ impl Widget {
             // for this exact frame token. Post it before handing the frame to
             // Display: a native presenter may return feedback synchronously.
             // This is a swap timestamp, never a presentation timestamp.
-            if !self.pending_event_timing_requests.is_empty() {
-                let _ = self.client.main.send(Command::EventTimingDidSwap {
-                    requests: std::mem::take(&mut self.pending_event_timing_requests),
-                    frame_token: frame.frame.metadata.frame_token,
-                    swap_time: Instant::now(),
-                });
-            }
+            self.finish_swap(Some(frame.frame.metadata.frame_token));
             self.client.sink.submit(PageFrame {
                 provenance: FrameProvenance { document: self.client.sink.document(), content: Some(content) },
                 viewport,
@@ -585,7 +565,7 @@ impl Drop for Widget {
         // Break unswapped promises on executor failure or teardown as well as
         // explicit Stop. Already-swapped requests remain owned solely by the
         // widget timing owner and die with that widget's weak registrations.
-        self.event_timing_did_not_swap();
+        self.finish_swap(None);
     }
 }
 
@@ -640,7 +620,7 @@ pub(super) fn run(
     let (compositor, clock) = engines.presenter(
         compositor_executor, raster_executor, font_render, raster_allocator, discardable_memory, signal,
     );
-    let _ = client.main.send(Command::BindCompositorPresentationClock(clock));
+    client.post(CompositorMessage::Clock(clock));
     let mut presentation = Widget::new(client, compositor, clock, self_sender);
     let mut host_pan = HostPanFrame::default();
     let mut sampled_input = false;
@@ -679,7 +659,7 @@ pub(super) fn run(
             ImplCommand::BindTouchInput(router, filter) => {
                 presentation.router.input(WidgetUpdate::Bind(router, filter));
             }
-            ImplCommand::PageTask { task, queued_at, samples, .. } => match task {
+            ImplCommand::PageTask { task, queued_at, .. } => match task {
                 Task::WheelEventAck { document_generation, result } => {
                     presentation.router.input(WidgetUpdate::WheelAck(document_generation, result));
                 }
@@ -699,9 +679,7 @@ pub(super) fn run(
                         presentation.did_not_produce_frame(stale.source_id, stale.sequence_number);
                     }
                     sampled_input = false;
-                    for ack in presentation.router.input(GestureDisposition::Detach(generation)) {
-                        presentation.dispatch_gesture_ack(ack);
-                    }
+                    presentation.router.input(GestureDisposition::Detach(generation));
                 }
                 Task::Gesture(mut gesture) => {
                     // As for generated touch gestures, scale the anchor only after
@@ -715,7 +693,7 @@ pub(super) fn run(
                             "InputOwnerQueue",
                             queued_at,
                             Instant::now(),
-                            &[("samples", samples as f64)],
+                            &[("samples", 1.0)],
                         );
                     }
                     presentation.handle_gesture(gesture)?;
@@ -729,7 +707,7 @@ pub(super) fn run(
             ImplCommand::TouchArbitrationChanged(change) => {
                 presentation.router.input(WidgetUpdate::Arbitration(change));
             }
-            ImplCommand::Touch { mut touch, queued_at, samples, pending } => {
+            ImplCommand::Touch { mut touch, queued_at, pending } => {
                 let scale = browser::page::InputWidgetScale(presentation.input_scale);
                 let Some(TouchAdmission { packet, ack, contact, cancel_fling }) =
                     presentation.router.input(AdmitTouch {
@@ -787,12 +765,11 @@ pub(super) fn run(
                 }
                 // InputRouterImpl::SendTouchEvent: keep the renderer's packet
                 // in order even when this ACK does not wait for the document.
-                let _ = presentation.client.main.send(Command::ExternalTouch {
+                presentation.client.post(CompositorMessage::Touch {
                     touch,
                     packet,
                     ack,
                     queued_at,
-                    samples,
                 });
                 if asynchronous {
                     presentation.ack_touch(ack)?;
@@ -814,7 +791,7 @@ pub(super) fn run(
                 if let Some(stale) = host_pan.reset() {
                     presentation.did_not_produce_frame(stale.source_id, stale.sequence_number);
                 }
-                presentation.event_timing_did_not_swap();
+                presentation.finish_swap(None);
                 presentation.compositor.stop();
                 presentation.client.sink.subscribe(false);
                 return Ok(Next::Stop);
@@ -836,14 +813,13 @@ pub(super) fn run(
                     // ProxyMain::Stop -> DestroyProxyImplOnImplThread
                     // (proxy_main.cc:916-946).
                     compositor::MainToImplTask::Stop { completion } => {
-                        presentation.event_timing_did_not_swap();
+                        presentation.finish_swap(None);
                         presentation.compositor.stop();
                         completion.Signal();
                     }
                     task => {
                         let result = presentation.compositor.run_main_thread_task(task)?;
-                        presentation.gesture_acks(&result.gesture_acks);
-                        presentation.deliver_input_effects(result.effects);
+                        presentation.deliver_input_result(result);
                         presentation.flush_frames()?;
                     }
                 }
@@ -856,8 +832,7 @@ pub(super) fn run(
                 let _impl_trace = browser_tracing::span("compositor", "Impl.Pump");
                 queue.poll(|| -> io::Result<()> {
                     let result = presentation.compositor.poll()?;
-                    presentation.gesture_acks(&result.gesture_acks);
-                    presentation.deliver_input_effects(result.effects);
+                    presentation.deliver_input_result(result);
                     presentation.flush_frames()?;
                     Ok(())
                 })?;
@@ -874,10 +849,9 @@ pub(super) fn run(
                 // Keep the platform timestamp, interval, failure and flags
                 // intact. WidgetPresentationTiming, on the document owner,
                 // resolves only valid successful presentation feedback.
-                let _ = presentation.client.main.send(Command::EventTimingDidPresent(feedback));
+                presentation.client.post(CompositorMessage::Presented(feedback));
                 let result = presentation.compositor.receive_presentation_feedback(feedback)?;
-                presentation.gesture_acks(&result.gesture_acks);
-                presentation.deliver_input_effects(result.effects);
+                presentation.deliver_input_result(result);
                 presentation.flush_frames()?;
             }
             ImplCommand::RunTask { task, .. } => task(),
@@ -907,8 +881,7 @@ pub(super) fn run(
                 presentation.deliver_fling_output(output)?;
                 if presentation.compositor.needs_begin_frames() {
                     let result = presentation.compositor.begin_frame(frame.args, has_input)?;
-                    presentation.gesture_acks(&result.gesture_acks);
-                    presentation.deliver_input_effects(result.effects);
+                    presentation.deliver_input_result(result);
                 } else {
                     // cc does not observe BeginFrames, so it will neither
                     // submit nor ack this one. In Chromium the expectation
@@ -963,7 +936,7 @@ pub(super) fn run(
         // Main-thread hit-test requests of outputs not returned to an input
         // call (the ProxyImpl -> ProxyMain notifications are posted tasks).
         let leftover = presentation.compositor.take_input_result();
-        presentation.deliver_input_effects(leftover.effects);
+        presentation.deliver_input_result(leftover);
         if presentation.compositor.needs_poll() {
             queue.request_poll();
         }

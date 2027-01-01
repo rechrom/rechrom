@@ -46,7 +46,7 @@ use self::{
     mounts::Mounts,
     overlays::{Overlays, SelectClient},
     page::{Event, Handle},
-    protocol::{Inbox, Message},
+    protocol::Inbox,
     root::BrowserRoot,
     routing::{InputSurfaceRouting, NativeDropRoute, SurfaceRoute},
     viewport::WindowGeometry,
@@ -179,16 +179,13 @@ impl Controller {
                 .chain(validation_deadline)
                 .min();
             let result = match inbox.recv(deadline) {
-                Ok(Message::Window(Command::Stop)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    break
-                }
-                Ok(Message::Window(command)) => self.command(command),
-                Ok(Message::Page(document, event)) => self.event(document, event),
+                Ok(Command::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Ok(command) => self.command(command),
                 Err(mpsc::RecvTimeoutError::Timeout) => {
                     let Some(end) = self.wheel_input.take_due_wheel_end(Instant::now()) else {
                         continue;
                     };
-                    self.command(Command::Input(end))
+                    self.input(end, Instant::now())
                 }
             };
             if let Err(error) = result {
@@ -813,7 +810,7 @@ impl Controller {
         if active {
             self.refresh_interaction_text_settings()?;
         } else if let Some(end) = self.wheel_input.focus_lost() {
-            self.input(end, Instant::now(), 1)?;
+            self.input(end, Instant::now())?;
         }
         self.active = active;
         if !active {
@@ -865,13 +862,6 @@ impl Controller {
         }
     }
 
-    fn active_page_command(&self, command: page::Command) {
-        match self.tabs.active.primary_page() {
-            Some(page) => page.send(command),
-            None => command.reject("No active Page".into()),
-        }
-    }
-
     fn copy_output(
         &self,
         expected_viewport: Viewport,
@@ -913,6 +903,7 @@ impl Controller {
 
     fn command(&mut self, command: Command) -> io::Result<()> {
         match command {
+            Command::PageEvent(document, event) => self.event(document, event)?,
             Command::BrowserMessage(message) => {
                 if let Some(root) = &self.toolbar {
                     root.page.send(page::Command::BrowserHost(
@@ -951,6 +942,8 @@ impl Controller {
             Command::ForTab(id, command) => {
                 if id == self.tabs.active.id {
                     self.command(*command)?;
+                } else if let Command::Inspect(request) = *command {
+                    request.reject("Target is not active".into());
                 }
             }
             Command::Navigate(url) => self.navigate(
@@ -1024,16 +1017,10 @@ impl Controller {
                 }
             }
             #[cfg(feature = "cdp")]
-            Command::Inspect { command, reply } => {
-                self.active_page_command(page::Command::Inspect { command, reply });
-            }
-            Command::EvaluateInAllFrames { source, reply } => {
-                self.active_page_command(page::Command::EvaluateInAllFrames { source, reply });
-            }
-            #[cfg(feature = "cdp")]
-            Command::SetFileInputFiles { request, reply } => {
-                self.active_page_command(page::Command::SetFileInputFiles { request, reply });
-            }
+            Command::Inspect(request) => match self.tabs.active.primary_page() {
+                Some(page) => page.send(page::Command::Inspect(request)),
+                None => request.reject("No active Page".into()),
+            },
             Command::CopyOutput {
                 expected_viewport,
                 target,
@@ -1042,7 +1029,7 @@ impl Controller {
                 self.copy_output(expected_viewport, target, reply)?;
             }
             Command::TargetDrag(target) => self.target_drag(target),
-            Command::Input(input) => self.input(input, Instant::now(), 1)?,
+            Command::Input(input, queued_at) => self.input(input, queued_at)?,
             Command::TouchArbitrationChanged(change) => {
                 if let Some(route) = self.input_surfaces.TouchArbitrationChanged(change) {
                     if let Some(page) = self.input_surface(route.document) {
@@ -1054,14 +1041,9 @@ impl Controller {
                 let _scope = protocol::trace_wheel(&sample);
                 let queued_at = sample.observed_at;
                 for input in self.wheel_input.accept_wheel_sample(sample, Instant::now()) {
-                    self.input(input, queued_at, 1)?;
+                    self.input(input, queued_at)?;
                 }
             }
-            Command::QueuedInput {
-                input,
-                queued_at,
-                samples,
-            } => self.input(input, queued_at, samples)?,
             Command::BeginFrame(frame) => self.pages.compositor.dispatch_queued(frame),
             Command::Stop => {}
         }
@@ -1195,7 +1177,6 @@ impl Controller {
         &mut self,
         mut input: InputEvent,
         queued_at: Instant,
-        samples: usize,
         hit: Option<SurfaceRoute>,
     ) {
         let Some((route, initial)) = self.input_surfaces.Route(&mut input, hit) else {
@@ -1218,7 +1199,7 @@ impl Controller {
             _ => {}
         }
         if let Some(page) = self.input_surface(route.document) {
-            page.input(input, queued_at, samples);
+            page.input(input, queued_at);
             if let Some(change) = initial {
                 // The recognizer now exists. This precedes the first move
                 // on the same ordered compositor input channel.
@@ -1252,7 +1233,7 @@ impl Controller {
         self.input_target(self.focused_page()?.document)
     }
 
-    fn input(&mut self, input: InputEvent, queued_at: Instant, samples: usize) -> io::Result<()> {
+    fn input(&mut self, input: InputEvent, queued_at: Instant) -> io::Result<()> {
         let point = self.input_surfaces.HitTestPoint(&input);
         if let Some(root) = &mut self.toolbar {
             let divider_point = point.filter(|_| self.overlays.select().is_none());
@@ -1271,20 +1252,20 @@ impl Controller {
         }
         let hit = point.and_then(|point| self.input_surface_at(point));
         match input {
-            InputEvent::Mouse(event) => self.mouse_input(event, hit, queued_at, samples),
+            InputEvent::Mouse(event) => self.mouse_input(event, hit, queued_at),
             InputEvent::Key(_) | InputEvent::TextInput(_) | InputEvent::Composition(_) => {
-                self.keyboard_input(input, queued_at, samples)?;
+                self.keyboard_input(input, queued_at)?;
             }
             InputEvent::Focus(_) => {
                 if let Some(page) = self.focused_page() {
-                    page.input(input, queued_at, samples);
+                    page.input(input, queued_at);
                 }
             }
             InputEvent::Pointer(_)
             | InputEvent::Touch(_)
             | InputEvent::Gesture(_)
             | InputEvent::Wheel(_) => {
-                self.route_typed_surface_input(input, queued_at, samples, hit);
+                self.route_typed_surface_input(input, queued_at, hit);
             }
         }
         Ok(())
@@ -1300,7 +1281,6 @@ impl Controller {
         &mut self,
         input: InputEvent,
         queued_at: Instant,
-        samples: usize,
     ) -> io::Result<()> {
         let down = match &input {
             InputEvent::Key(key) => {
@@ -1341,13 +1321,13 @@ impl Controller {
                     .input_surface(target)
                     .or_else(|| self.tabs.background_page(target))
                 {
-                    origin.input(input, queued_at, samples);
+                    origin.input(input, queued_at);
                 }
                 return Ok(());
             }
         }
         if let Some(page) = self.focused_page() {
-            page.input(input, queued_at, samples);
+            page.input(input, queued_at);
         }
         Ok(())
     }
@@ -1357,7 +1337,6 @@ impl Controller {
         event: MouseEvent,
         hit: Option<SurfaceRoute>,
         queued_at: Instant,
-        samples: usize,
     ) {
         #[cfg(feature = "cdp")]
         if let Some(picker) = self.picker.upgrade() {
@@ -1397,9 +1376,9 @@ impl Controller {
             buttons: event.buttons,
             ..Default::default()
         });
-        self.deliver_mouse(target, event, queued_at, samples);
+        self.deliver_mouse(target, event, queued_at);
         if let Some(enter) = enter {
-            self.deliver_mouse(hit, enter, queued_at, 1);
+            self.deliver_mouse(hit, enter, queued_at);
         }
     }
 
@@ -1408,7 +1387,6 @@ impl Controller {
         target: Option<SurfaceRoute>,
         mut event: MouseEvent,
         queued_at: Instant,
-        samples: usize,
     ) {
         self.update_hover(target.map(|route| route.document), event.buttons, queued_at);
         let Some(route) = target else { return };
@@ -1417,7 +1395,7 @@ impl Controller {
             return;
         };
         event.position = route.local(event.position);
-        page.input(InputEvent::Mouse(event), queued_at, samples);
+        page.input(InputEvent::Mouse(event), queued_at);
     }
 
     fn update_hover(&mut self, target: Option<Document>, buttons: u16, queued_at: Instant) {
@@ -1434,26 +1412,18 @@ impl Controller {
                 if self.input_surfaces.OwnsCursor(document) {
                     (self.output.notify)(UserEvent::CursorChanged(cursor));
                 }
-                return Ok(());
             }
             Event::CaptureMouseEventsToWidget(capture) => {
                 if let Some((_, route)) = self.input_target(document) {
                     self.input_surfaces
                         .CaptureMouseEventsToWidget(route, capture && self.active);
                 }
-                return Ok(());
             }
-            Event::TouchDisposition { unique_touch_event_id, consumed } => {
-                if consumed {
-                    self.input_surfaces.HandledTouchStartOrFirstTouchMove(document, unique_touch_event_id);
-                }
-                return Ok(());
-            }
+            Event::TouchHandled(id) => self.input_surfaces.HandledTouchStartOrFirstTouchMove(document, id),
             Event::TouchTextInput { request, target } => {
                 if self.input_surface(document).is_some_and(|page| !page.failed()) {
                     (self.output.notify)(UserEvent::TouchTextInput { request, target });
                 }
-                return Ok(());
             }
             Event::Feedback { mut caret, text_input } => {
                 if self.focus_owner().is_some_and(|page| page.document == document && !page.failed()) {
@@ -1464,80 +1434,63 @@ impl Controller {
                     self.text_input_owner = text_input.as_ref().map(|_| document);
                     (self.output.notify)(UserEvent::TextInputChanged { caret, state: text_input });
                 }
-                return Ok(());
             }
             Event::TopFixedColor(color) => {
                 if let Some(root) = &mut self.toolbar {
                     root.top_fixed_color(document, color);
                 }
-                return Ok(());
             }
             Event::Selection(handles) => {
                 if let Some(page) = self.input_surface(document).or_else(|| self.tabs.primary_page(document)) {
                     page.selection.update(handles);
                 }
-                return Ok(());
             }
-            Event::SurfaceChanged(update) => {
-                self.surface_changed(document, update);
-                return Ok(());
-            }
-            _ => {}
+            Event::SurfaceChanged(update) => self.surface_changed(document, update),
+            event => match crate::PageId::from_document(document) {
+                Some(id) => self.mounts.event(id, event, &self.output),
+                None => return self.page_event(document, event),
+            },
         }
-        if let Some(id) = crate::PageId::from_document(document) {
-            self.mounts.event(id, event, &self.output);
-            return Ok(());
-        }
+        Ok(())
+    }
 
-        // The outgoing producer can still complete UpdateState or release
-        // its own navigation after failure. Its identity is checked by WebContents.
-        match &event {
-            Event::NavigationPrepared { token } => {
-                return self.continue_prepared_navigation(document, Some(*token));
-            }
-            Event::Error(error) if error.terminal => {
-                self.continue_prepared_navigation(document, None)?;
-            }
-            Event::OpenPopupMenu(request) => return self.open_select_popup(document, request),
-            Event::ClosePopupMenu { document: owner, select } => {
-                let client = SelectClient {
-                    owner: document,
-                    document: *owner,
-                    select: *select,
-                };
-                if self.overlays.select().is_some_and(|popup| popup.client == client) {
-                    self.close_select_popup(None);
-                }
-                return Ok(());
-            }
-            _ => {}
-        }
-        // An outgoing Page may still update its saved history snapshot.
-        if matches!(event, Event::HistoryStateUpdated(_)) {
-            self.update_tab(document, event);
-            return Ok(());
-        }
-        if self.overlays.select().is_some_and(|popup| popup.page.document == document) {
-            self.select_popup_event(event);
-            return Ok(());
-        }
-        if self.tabs.is_pending(document) {
-            self.pending_event(document, event);
-            return Ok(());
-        }
-
-        // These notifications retain their document identity across replacement.
+    fn page_event(&mut self, document: Document, event: Event) -> io::Result<()> {
+        // An outgoing producer can still save history or release a navigation.
+        // WebContents checks that it belongs to this request.
         match event {
-            Event::ValidationMessageVisibility(visibility) => overlays::announce_validation(document, &visibility),
-            Event::ValidationBubbleSize { width, height } => {
-                self.overlays.validation_measured(document, (width, height), self.viewport.overlay());
-            }
+            Event::NavigationPrepared { token } => self.continue_prepared_navigation(document, Some(token))?,
+            Event::HistoryStateUpdated(_) => self.update_tab(document, event),
             Event::Error(error) => {
                 let terminal = error.terminal;
+                if terminal {
+                    self.continue_prepared_navigation(document, None)?;
+                }
                 (self.output.notify)(UserEvent::PageError(error));
                 if terminal {
                     self.page_failed(document);
                 }
+            }
+            Event::OpenPopupMenu(request) => self.open_select_popup(document, &request)?,
+            Event::ClosePopupMenu { document: owner, select } => {
+                let client = SelectClient { owner: document, document: owner, select };
+                if self.overlays.select().is_some_and(|popup| popup.client == client) {
+                    self.close_select_popup(None);
+                }
+            }
+            event if self.overlays.select().is_some_and(|p| p.page.document == document) => {
+                if let Event::ControlActivated(id) = event {
+                    if let Some(list_index) = browser_ui::select_popup_list_index(&id) {
+                        self.close_select_popup(Some(PopupMenuClose::SetValue {
+                            list_index,
+                            is_keyboard_event: false,
+                        }));
+                    }
+                }
+            }
+            event if self.tabs.is_pending(document) => self.pending_event(document, event),
+            Event::ValidationMessageVisibility(visibility) => overlays::announce_validation(document, &visibility),
+            Event::ValidationBubbleSize { width, height } => {
+                self.overlays.validation_measured(document, (width, height), self.viewport.overlay());
             }
             event => {
                 if let Some(source) = self.event_source(document, &event) {
@@ -1564,30 +1517,21 @@ impl Controller {
         }
     }
 
-    fn select_popup_event(&mut self, event: Event) {
-        match event {
-            // PagePopupController::setValueAndClosePopup of a picked
-            // entry (listPicker's mouseup on an option).
-            Event::ControlActivated(id) => {
-                if let Some(list_index) = browser_ui::select_popup_list_index(&id) {
-                    self.close_select_popup(Some(PopupMenuClose::SetValue {
-                        list_index,
-                        is_keyboard_event: false,
-                    }));
-                }
-            }
-            Event::Error(error) => {
-                let terminal = error.terminal;
-                (self.output.notify)(UserEvent::PageError(error));
-                if terminal {
-                    self.close_select_popup(Some(PopupMenuClose::Cancel));
-                }
-            }
-            _ => {}
+    fn discard_pending(&mut self, tab_id: u64) {
+        if self.tabs.get_mut(tab_id).is_some_and(tab::Tab::discard_pending) {
+            self.navigation_restored(tab_id);
         }
     }
 
     fn page_failed(&mut self, document: Document) {
+        if self.overlays.select().is_some_and(|p| p.page.document == document) {
+            self.close_select_popup(Some(PopupMenuClose::Cancel));
+            return;
+        }
+        if self.tabs.is_pending(document) {
+            self.discard_pending(document.0);
+            return;
+        }
         if self.text_input_owner == Some(document) {
             self.clear_text_input();
         }
@@ -1629,18 +1573,7 @@ impl Controller {
                 }
                 self.update_tab(document, event);
             }
-            Event::Error(_) | Event::Status { loading: false, .. } => {
-                if let Event::Error(error) = event {
-                    let terminal = error.terminal;
-                    (self.output.notify)(UserEvent::PageError(error));
-                    if !terminal {
-                        return;
-                    }
-                }
-                if self.tabs.get_mut(document.0).is_some_and(tab::Tab::discard_pending) {
-                    self.navigation_restored(document.0);
-                }
-            }
+            Event::Status { loading: false, .. } => self.discard_pending(document.0),
             _ => {}
         }
     }
@@ -1694,7 +1627,7 @@ impl Controller {
                 let gestures = self.input_surfaces.Autoscroll(document, effect);
                 if let Some(page) = self.input_surface(document).or_else(|| self.tabs.background_page(document)) {
                     for gesture in gestures {
-                        page.input(InputEvent::Gesture(gesture), Instant::now(), 1);
+                        page.input(InputEvent::Gesture(gesture), Instant::now());
                     }
                 }
             }

@@ -6,17 +6,16 @@ use super::{
 };
 use crate::controller::browser_ui::controls;
 #[cfg(feature = "cdp")]
-use crate::controller::devtools_host::document::DocumentTools;
+use super::devtools_host::{document::DocumentTools, Inspection};
 use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport};
 use crate::controller::page_dom::{control_id, find_id, Patches};
 use window_compositor::{BeginFrame, ContentFrameProvenance, Document, ResizeProvenance};
 use ::web_contents::{HistoryEntry, PageStatus};
 use browser::page::{
-    CompositorThreadTask, FindScrollTargetRequest, Page, PageHostInput, WebLocalFrameClient, WebViewClient,
+    CompositorMessage, Page, PageHostInput, WebLocalFrameClient, WebViewClient,
 };
 use browser_renderer::{DocumentCommand, DocumentSequence, DocumentTask, Next, OwnerTask, TaskRunner, TaskSource};
 use foundation::begin_frame::BeginFrameSource;
-use interaction::input_events::web::{InputEventResultState, WebMouseWheelEvent};
 use interaction::input_events::*;
 use std::cell::RefCell;
 use std::io;
@@ -33,7 +32,6 @@ pub(super) struct Window {
     pub preferences: browser::PagePreferences,
     pub context: Arc<browser::BrowserContext>,
     pub services: Arc<platform::host::WindowServices>,
-    pub events: EventSink,
 }
 
 pub(crate) enum Command {
@@ -46,12 +44,6 @@ pub(crate) enum Command {
         accepted: bool,
     },
     PageTask(OwnerTask<Page>),
-    /// DevTools DOM.setFileInputFiles (InspectorDOMAgent::setFileInputFiles).
-    #[cfg(feature = "cdp")]
-    SetFileInputFiles {
-        request: crate::inspection::FileInputFiles,
-        reply: mpsc::Sender<Result<(), String>>,
-    },
     /// The host's select popup Page closed (WebPagePopupImpl's
     /// PagePopupClient: InternalPopupMenu::SetValueAndClosePopup or
     /// CancelPopup).
@@ -65,17 +57,7 @@ pub(crate) enum Command {
         action: interaction::mutation::DragTargetAction,
     },
     SystemDragEnded(platform::host::drag::Completion),
-    BindCompositorPresentationClock(browser::page::PageCompositorClockMapping),
-    EventTimingDidSwap {
-        requests: Vec<u64>,
-        frame_token: u32,
-        swap_time: Instant,
-    },
-    EventTimingDidNotSwap {
-        requests: Vec<u64>,
-        swap_time: Instant,
-    },
-    EventTimingDidPresent(browser::page::PageFramePresentationFeedback),
+    Compositor(CompositorMessage),
     RestoreEvictedSurface,
     Visibility {
         visible: bool,
@@ -84,30 +66,6 @@ pub(crate) enum Command {
     Input {
         input: InputEvent,
         queued_at: Instant,
-        samples: usize,
-    },
-    ExternalWheel {
-        document_generation: u64,
-        event: Option<WebMouseWheelEvent>,
-        wheel: WheelEvent,
-        queued_at: Instant,
-        samples: usize,
-        effects: Vec<FindScrollTargetRequest>,
-    },
-    ExternalTouch {
-        touch: TouchEvent,
-        packet: OwnedInputPacket,
-        ack: TouchDisposition,
-        queued_at: Instant,
-        samples: usize,
-    },
-    ExternalGesture {
-        document_generation: u64,
-        dispatch_id: u64,
-        gesture: WebGestureEvent,
-    },
-    CompositorEffects {
-        effects: Vec<FindScrollTargetRequest>,
     },
     /// ProxyImpl posted ProxyMain::BeginMainFrame (proxy_impl.cc:801-848):
     /// the document's rendering opportunity, with the physical frame that
@@ -134,16 +92,7 @@ pub(crate) enum Command {
     TraverseHistory(HistoryEntry),
     SessionHistoryState(HistoryEntry),
     #[cfg(feature = "cdp")]
-    Inspect {
-        command: crate::inspection::DocumentCommand,
-        reply: mpsc::Sender<Result<crate::controller::devtools_host::DocumentReply, String>>,
-    },
-    /// Page.addScriptToEvaluateOnNewDocument's runImmediately: `source` in
-    /// every frame's main world now.
-    EvaluateInAllFrames {
-        source: String,
-        reply: mpsc::Sender<Result<(), String>>,
-    },
+    Inspect(Inspection),
     /// Document-sequence half of an offscreen CopyOutput ordering fence. The
     /// impl input owner posts this only after it has consumed all preceding
     /// compositor input, so reaching it also follows preceding direct Page
@@ -167,20 +116,10 @@ impl From<OwnerTask<Page>> for Command {
 impl Command {
     /// Complete every request that expects a reply even when the document
     /// cannot receive it. Fire-and-forget notifications need no response.
-    pub(super) fn reject(self, error: String) {
-        match self {
-            #[cfg(feature = "cdp")]
-            Self::Inspect { reply, .. } => {
-                let _ = reply.send(Err(error));
-            }
-            #[cfg(feature = "cdp")]
-            Self::SetFileInputFiles { reply, .. } => {
-                let _ = reply.send(Err(error));
-            }
-            Self::EvaluateInAllFrames { reply, .. } => {
-                let _ = reply.send(Err(error));
-            }
-            _ => {}
+    pub(super) fn reject(self, _error: String) {
+        #[cfg(feature = "cdp")]
+        if let Self::Inspect(request) = self {
+            request.reject(_error);
         }
     }
 }
@@ -265,6 +204,9 @@ impl WebViewClient for Client {
     fn ScriptTerminationSignal(&self) -> Option<Arc<AtomicBool>> {
         Some(self.reporter.terminate_script.clone())
     }
+    fn DidFindTouchTextInputTarget(&mut self, request: u32, target: interaction::queries::TextInputTarget) {
+        (self.events)(Event::TouchTextInput { request, target });
+    }
     fn DidDispatchClick(&mut self, source_document: u128, target_node_id: u64) {
         // The browser Page handles its own clicks in the controls script.
         if self.tab.is_none() && self.document != super::TOOLBAR {
@@ -272,7 +214,7 @@ impl WebViewClient for Client {
         }
     }
     fn DidEventHandlerChromeEffect(&mut self, effect: browser::page::EventHandlerChromeEffect) {
-        (self.events)(self.document, Event::PageClientEffect(effect));
+        (self.events)(Event::PageClientEffect(effect));
     }
 
     fn CurrentKeyboardModifiers(
@@ -281,10 +223,10 @@ impl WebViewClient for Client {
         self.services.input.modifiers()
     }
     fn DidChangeValidationMessageVisibility(&mut self, event: browser::page::ValidationMessageVisibility) {
-        (self.events)(self.document, Event::ValidationMessageVisibility(event));
+        (self.events)(Event::ValidationMessageVisibility(event));
     }
     fn DidChangeValidationMessage(&mut self, update: browser::page::ValidationMessageUpdate) {
-        (self.events)(self.document, Event::ValidationMessage(update));
+        (self.events)(Event::ValidationMessage(update));
     }
     /// WebViewImpl::OpenPagePopup (web_view_impl.cc): the browser creates
     /// the popup widget for the content Page's InternalPopupMenu. Browser UI
@@ -293,11 +235,11 @@ impl WebViewClient for Client {
         if self.tab.is_none() {
             return false;
         }
-        (self.events)(self.document, Event::OpenPopupMenu(Arc::new(request.clone())));
+        (self.events)(Event::OpenPopupMenu(Arc::new(request.clone())));
         true
     }
     fn ClosePopupMenu(&mut self, document: u128, select: u64) {
-        (self.events)(self.document, Event::ClosePopupMenu { document, select });
+        (self.events)(Event::ClosePopupMenu { document, select });
     }
 
     fn EnumerateDroppedDirectory(&self, request: browser::page::DirectoryEnumerationRequest) -> bool {
@@ -387,7 +329,6 @@ impl WebViewClient for Client {
             .map_or(SystemDragSupport::Unsupported, |support| support(&request));
         if support == SystemDragSupport::Supported {
             (self.events)(
-                self.document,
                 Event::StartSystemDrag(platform::host::drag::Start {
                     document: self.document,
                     request: Arc::new(request),
@@ -413,13 +354,13 @@ impl WebViewClient for Client {
         SystemDragSupport::Unsupported
     }
     fn DidAutoscroll(&mut self, effect: interaction::embedder::event_handler::AutoscrollHostEffect) {
-        (self.events)(self.document, Event::Autoscroll(effect));
+        (self.events)(Event::Autoscroll(effect));
     }
     fn DidChangeTopFixedColor(&mut self, color: Option<foundation::Color>) {
-        (self.events)(self.document, Event::TopFixedColor(color.map(|c| c.Rgb())));
+        (self.events)(Event::TopFixedColor(color.map(|c| c.Rgb())));
     }
     fn DidChangeCursor(&mut self, cursor: interaction::output::Cursor) {
-        (self.events)(self.document, Event::CursorChanged(cursor));
+        (self.events)(Event::CursorChanged(cursor));
     }
     fn AcceptsLoadDrops(&self) -> bool {
         self.tab.is_some() && self.services.drag_support.is_some()
@@ -428,7 +369,7 @@ impl WebViewClient for Client {
         &mut self,
         request: &browser::page::AuxiliaryNavigationTargetRequest,
     ) {
-        (self.events)(self.document, Event::AuxiliaryNavigationTarget(request.clone()));
+        (self.events)(Event::AuxiliaryNavigationTarget(request.clone()));
     }
     fn DidPresentFrame(&mut self, frame: &browser::page::PageFrame, artifact: &browser::page::PaintArtifact) {
         browser_tracing::instant(
@@ -461,7 +402,7 @@ impl WebLocalFrameClient for Client {
         }
     }
     fn CaptureMouseEventsToWidget(&mut self, capture: bool) {
-        (self.events)(self.document, Event::CaptureMouseEventsToWidget(capture));
+        (self.events)(Event::CaptureMouseEventsToWidget(capture));
     }
     fn ReadPrimarySelection(
         &self,
@@ -486,13 +427,13 @@ impl WebLocalFrameClient for Client {
         self.services.clipboard.WriteClipboard(snapshot)
     }
     fn DidRequestDropNavigation(&mut self, request: &browser::page::DropNavigationRequest) {
-        (self.events)(self.document, Event::DropNavigate(request.clone()));
+        (self.events)(Event::DropNavigate(request.clone()));
     }
     fn DidRequestNavigation(&mut self, request: &browser::page::NavigationRequest) {
-        (self.events)(self.document, Event::Navigate(request.clone()));
+        (self.events)(Event::Navigate(request.clone()));
     }
     fn DidRequestHistoryNavigation(&mut self, delta: i32) {
-        (self.events)(self.document, Event::HistoryNavigation(delta));
+        (self.events)(Event::HistoryNavigation(delta));
     }
     fn DidCommit(&mut self, url: &str) {
         if !url.starts_with("data:") {
@@ -555,17 +496,17 @@ impl WebLocalFrameClient for Client {
         item: Arc<navigation_history::HistoryItemSnapshot>,
         load_type: navigation_history::FrameLoadType,
     ) {
-        (self.events)(self.document, Event::HistoryCommitted { item, load_type });
+        (self.events)(Event::HistoryCommitted { item, load_type });
     }
     fn DidUpdateHistoryState(&mut self, item: Arc<navigation_history::HistoryItemSnapshot>) {
-        (self.events)(self.document, Event::HistoryStateUpdated(item));
+        (self.events)(Event::HistoryStateUpdated(item));
     }
     fn DidCommitChildHistory(
         &mut self,
         item: Arc<navigation_history::HistoryItemSnapshot>,
         load_type: navigation_history::FrameLoadType,
     ) {
-        (self.events)(self.document, Event::ChildHistoryCommitted { item, load_type });
+        (self.events)(Event::ChildHistoryCommitted { item, load_type });
     }
     fn DidFinishLoad(&mut self) {
         #[cfg(feature = "cdp")]
@@ -683,12 +624,13 @@ pub(super) fn run(
     #[cfg(feature = "cdp")]
     let agents = Rc::new(DocumentTools::default());
     let source = reporter.sink.clone();
+    let events = reporter.events.clone();
     let client = Rc::new(RefCell::new(Client {
         document_sender: wake.clone(),
         tab: params.tab.clone(),
         services: window.services.clone(),
         document: params.document,
-        events: window.events.clone(),
+        events: events.clone(),
         reporter,
         #[cfg(feature = "cdp")]
         agents: agents.clone(),
@@ -855,7 +797,7 @@ pub(super) fn run(
             Command::Stop => unreachable!("stop is handled before dispatch"),
             Command::PrepareNavigation { token } => {
                 page.SaveHistoryState();
-                (window.events)(params.document, Event::NavigationPrepared { token });
+                events(Event::NavigationPrepared { token });
             }
             Command::CompleteAuxiliaryNavigationTarget { request_id, accepted } => {
                 page.CompleteAuxiliaryNavigationTarget(request_id, accepted)
@@ -870,12 +812,6 @@ pub(super) fn run(
                 })?;
             }
             Command::PageTask(task) => task(page)?,
-            #[cfg(feature = "cdp")]
-            Command::SetFileInputFiles { request, reply } => {
-                let _task = browser_tracing::span("owner_task", "Page.SetFileInputFiles");
-                let result = super::file_chooser::set_file_input_files(&window.services, page, request, &wake);
-                let _ = reply.send(result);
-            }
             Command::PopupMenuDidClose { document, select, close } => {
                 page.Apply(PageHostInput::PopupMenuDidClose(document, select, close))?;
             }
@@ -979,7 +915,7 @@ pub(super) fn run(
                     copy_output_fence_pending = false;
                     if let Some(controls) = &mut toolbar {
                         if let Some(layout) = controls.layout(page, viewport, committed || embedder_revision_changed) {
-                            (window.events)(params.document, layout);
+                            events(layout);
                         }
                     }
                 }
@@ -997,16 +933,7 @@ pub(super) fn run(
                     );
                 }
             }
-            Command::BindCompositorPresentationClock(clock) => {
-                page.Apply(PageHostInput::PresentationClock(clock))?
-            }
-            Command::EventTimingDidSwap { requests, frame_token, swap_time } => {
-                page.EventTimingDidSwap(requests, frame_token, swap_time)
-            }
-            Command::EventTimingDidNotSwap { requests, swap_time } => {
-                page.EventTimingDidNotSwap(requests, swap_time)
-            }
-            Command::EventTimingDidPresent(feedback) => page.EventTimingDidPresent(feedback),
+            Command::Compositor(message) => page.Apply(PageHostInput::Compositor(message))?,
             Command::RestoreEvictedSurface => page.RestoreEvictedSurface()?,
             Command::Visibility { visible, changed_at } => {
                 page.Apply(PageHostInput::Visibility(visible, changed_at))?;
@@ -1014,11 +941,11 @@ pub(super) fn run(
             Command::ClickActivated { source_document, target_node_id } => {
                 if page.Query().DocumentVersion().0 == source_document {
                     if let Some(id) = control_id(page, target_node_id) {
-                        (window.events)(params.document, Event::ControlActivated(id));
+                        events(Event::ControlActivated(id));
                     }
                 }
             }
-            Command::Input { input, queued_at, samples } => {
+            Command::Input { input, queued_at } => {
                 // InputHandler::DispatchMouseEvent hands a protocol mouse event
                 // to its DragController first: during an intercepted drag the
                 // moves and the release drive the drag instead of the page
@@ -1062,7 +989,7 @@ pub(super) fn run(
                 let discrete_input = matches!(&input, InputEvent::Key(_))
                     || matches!(&input, InputEvent::Mouse(e)
                         if matches!(e.r#type, MouseEventType::kDown | MouseEventType::kUp));
-                page.Apply(PageHostInput::FrameInput(input, queued_at, samples))?;
+                page.Apply(PageHostInput::FrameInput(input, queued_at, 1))?;
                 // MainThreadSchedulerImpl::DidHandleInputEventOnMainThread
                 // (is_frame_expected) and OnTaskCompleted for the input task:
                 // the deferrable task queues wait for the response frame
@@ -1071,59 +998,6 @@ pub(super) fn run(
                 if discrete_input && page.RequestedMainFramePending() {
                     turn.input_response = Some(Instant::now());
                 }
-            }
-            Command::ExternalWheel { document_generation, event, wheel, queued_at, samples, effects } => {
-                if document_generation != page.InputDocumentGeneration() {
-                    page.DiscardWheelForDetachedDocument(&wheel)?;
-                } else {
-                    page.FindScrollTargetsOnMainThread(effects)?;
-                    let input = InputEvent::Wheel(wheel);
-                    page.Apply(match event {
-                        Some(event) => {
-                            let packet = OwnedInputPacket::FromCanonical(ConvertedWebInputEvent::Wheel(event));
-                            PageHostInput::CanonicalFrameInput(input, packet, queued_at, samples)
-                        }
-                        None => PageHostInput::FrameInput(input, queued_at, samples),
-                    })?;
-                }
-            }
-            Command::ExternalTouch { touch, packet, mut ack, queued_at, samples } => {
-                browser_tracing::instant(
-                    "input",
-                    "Touch.Document",
-                    &[("id", ack.unique_touch_event_id as f64)],
-                );
-                if ack.document_generation == page.InputDocumentGeneration() {
-                    if page.HasPresentedFrame() {
-                        if let (Some(request), TouchEventType::kStart, [point]) =
-                            (touch.text_input_request, touch.r#type, touch.points.as_slice())
-                        {
-                            if let Some(target) = page.TextInputTargetAt(point.position) {
-                                (window.events)(params.document, Event::TouchTextInput { request, target });
-                            }
-                        }
-                        page.Apply(PageHostInput::CanonicalFrameInput(InputEvent::Touch(touch), packet, queued_at, samples))?;
-                    } else if !touch.compositor_nonblocking {
-                        // Suppressed input must still retire its gesture packet.
-                        ack.consumed = true;
-                        let task = CompositorThreadTask::TouchEventAck(ack);
-                        let _ = impl_sender.send(ImplCommand::page_task(task, false));
-                    }
-                }
-            }
-            Command::ExternalGesture { document_generation, dispatch_id, gesture } => {
-                if document_generation == page.InputDocumentGeneration() {
-                    page.Apply(PageHostInput::BrowserGesture(gesture, dispatch_id, Instant::now()))?;
-                } else {
-                    let ack = CompositorThreadTask::GestureEventAck {
-                        dispatch_id,
-                        result: InputEventResultState::kNoConsumerExists,
-                    };
-                    let _ = impl_sender.send(ImplCommand::page_task(ack, false));
-                }
-            }
-            Command::CompositorEffects { effects } => {
-                page.FindScrollTargetsOnMainThread(effects)?;
             }
             // ProxyImpl -> ProxyMain (DidCompleteCommit, view-transition
             // results, ...).
@@ -1226,27 +1100,36 @@ pub(super) fn run(
             }
             Command::StopLoading => page.StopLoading(),
             #[cfg(feature = "cdp")]
-            Command::Inspect { command, reply } => {
-                #[cfg(not(target_arch = "wasm32"))]
-                if let Some(tab) = &params.tab {
-                    let _ = reply.send(agents.dispatch_cdp_document(page, &tab.inspector, command));
+            Command::Inspect(request) => match request {
+                Inspection::Document(command, reply) => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if let Some(tab) = &params.tab {
+                        let _ = reply.send(agents.dispatch_cdp_document(page, &tab.inspector, command));
+                    } else {
+                        let _ = reply.send(Err("Page has no inspector".into()));
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    if reply.send(Ok(())).is_ok() {
+                        agents.serve(page, command);
+                    }
                 }
-                #[cfg(target_arch = "wasm32")]
-                if reply.send(Ok(())).is_ok() {
-                    agents.serve(page, command);
+                Inspection::EvaluateInAllFrames(source, reply) => {
+                    let _task = browser_tracing::span("owner_task", "Page.EvaluateInAllFrames");
+                    let result = page.EvaluateInAllFramesForInspector(&source).map_err(|e| e.to_string());
+                    let _ = reply.send(result);
                 }
-            }
-            Command::EvaluateInAllFrames { source, reply } => {
-                let _task = browser_tracing::span("owner_task", "Page.EvaluateInAllFrames");
-                let result = page.EvaluateInAllFramesForInspector(&source).map_err(|e| e.to_string());
-                let _ = reply.send(result);
-            }
+                Inspection::SetFileInputFiles(request, reply) => {
+                    let _task = browser_tracing::span("owner_task", "Page.SetFileInputFiles");
+                    let result = super::file_chooser::set_file_input_files(&window.services, page, request, &wake);
+                    let _ = reply.send(result);
+                }
+            },
         }
         #[cfg(feature = "cdp")]
         if let Some(tab) = &params.tab {
             agents.after_task(page, &tab.inspector);
         }
-        if patches.flush(page, toolbar.as_mut(), &window.events, mounted.then_some(&wake))? {
+        if patches.flush(page, toolbar.as_mut(), &events, mounted.then_some(&wake))? {
             source.request_begin_frame();
         }
         for event in page.TakeDispatchedFrameInputs() {
@@ -1280,7 +1163,7 @@ pub(super) fn run(
                     size.filter(|size| Some(*size) != validation_bubble_size && size.0 > 0.0 && size.1 > 0.0)
                 {
                     validation_bubble_size = Some((width, height));
-                    (window.events)(params.document, Event::ValidationBubbleSize { width, height });
+                    events(Event::ValidationBubbleSize { width, height });
                 }
             }
         }
@@ -1299,7 +1182,7 @@ pub(super) fn run(
             let progress = page.EstimatedLoadProgress();
             if progress >= status.load_progress + 2 || progress == 90 {
                 status.load_progress = progress;
-                (window.events)(params.document, Event::LoadProgress(progress));
+                events(Event::LoadProgress(progress));
             }
         }
         let loading_changed = loading != status.loading;
@@ -1326,14 +1209,13 @@ pub(super) fn run(
             if changed {
                 status.location = url;
                 status.loading = loading;
-                (window.events)(
-                    params.document,
+                events(
                     Event::Status { url: status.location.clone(), title: status.title.clone(), loading },
                 );
             }
         }
         if let Some(icon) = favicon.as_mut().and_then(|driver| driver.update(page, viewport)) {
-            (window.events)(params.document, Event::Favicon(icon));
+            events(Event::Favicon(icon));
         }
         // Page's document executor can run many resource and BeginFrame tasks
         // between native input events. Enqueue caret feedback only when its
@@ -1354,8 +1236,7 @@ pub(super) fn run(
             || caret_feedback.as_ref() != Some(&next_caret)
             || text_input_feedback.as_ref() != Some(&next_text_input)
         {
-            (window.events)(
-                params.document,
+            events(
                 Event::Feedback { caret: next_caret, text_input: next_text_input.clone() },
             );
             caret_feedback = Some(next_caret);
@@ -1428,15 +1309,15 @@ mod queue_tests {
     #[test]
     fn rejected_file_input_reports_the_page_error() {
         let (reply, result) = mpsc::channel();
-        let command = Command::SetFileInputFiles {
-            request: crate::inspection::FileInputFiles {
+        let command = Command::Inspect(Inspection::SetFileInputFiles(
+            crate::inspection::FileInputFiles {
                 files: Vec::new(),
                 backend_node_id: Some(1),
                 frame_id: None,
                 element_id: None,
             },
             reply,
-        };
+        ));
         command.reject("Page document executor disconnected".into());
         assert_eq!(
             result.try_recv().unwrap(),
@@ -1454,7 +1335,6 @@ mod queue_tests {
             .send(Command::Input {
                 input: InputEvent::Key(KeyEvent { key: "a".into(), ..Default::default() }),
                 queued_at: Instant::now(),
-                samples: 1,
             })
             .unwrap();
         assert!(matches!(next(), Ok(Command::Input { .. })));

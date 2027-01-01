@@ -50,11 +50,11 @@ BrowserApp::new(session, renderer)
 └─ open_window(target)
    └─ BrowserWindow::new(context, renderer, options, target)
       └─ Connection::new
+         ├─ Inbox::new                        one queue for commands and Page events
          ├─ frame_source.bind                 queue pulses behind input
          ├─ WindowCompositor::new
          │  ├─ compositor phase               visible PageFrameSinks
          │  └─ display phase                  DisplayScheduler → Display::New
-         ├─ Inbox::connect                    commands and Page events
          ├─ Tabs::new
          ├─ page::Host                        shared by this window's Pages
          ├─ BrowserRoot::new                  optional toolbar Page
@@ -62,14 +62,17 @@ BrowserApp::new(session, renderer)
             └─ controller.run(address, inbox)
 ```
 
-The [connection](browser_window/src/controller/assembly.rs) binds the
-[ordered clock](window_compositor/src/source.rs)
-before starting the window. A pulse enters the command queue behind
-earlier input. The [inbox](browser_window/src/controller/protocol.rs)
-merges adjacent resize samples and preserves the first intervening
-message for the next turn. When the controller dispatches the pulse,
-the compositor phase posts to visible Pages before the display phase
-checks for outstanding damage.
+The [connection](browser_window/src/controller/assembly.rs) creates one
+[inbox](browser_window/src/controller/protocol.rs) for the window. Native
+input, DevTools commands, [frame pulses](window_compositor/src/source.rs)
+and Page events post directly to it. The browser host thread consumes the
+queue. On Web each Rust thread requires a host Worker, so a forwarding
+thread would cost a Worker per window.
+
+The inbox merges adjacent resize samples and preserves the first intervening
+message for the next turn. A pulse follows previously queued input. When
+the controller dispatches it, the compositor phase posts to visible Pages
+before the display phase checks for outstanding damage.
 
 The toolbar, tabs, overlays and mounted views all use the same
 [Page host](browser_window/src/controller/page.rs). It connects each
@@ -93,8 +96,15 @@ for every Page. The embedder supplies the viewport and background for
 each slot. A native script is registered on a specific document through
 `PageHostInput::RegisterNativeScript`, independently of the VM.
 
-The [widget](browser_window/src/controller/widget.rs) sends input results,
-frame acknowledgements and presentation feedback through its own client.
+Each Page receives an event sink bound to its document generation at
+creation. Its document, native scripts and widget send events through that
+sink. A stale producer therefore keeps its original identity after navigation.
+
+The [widget](browser_window/src/controller/widget.rs) posts owned
+[compositor messages](browser/src/page/begin_frame.rs) to the document
+sequence. `Page::Apply(PageHostInput::Compositor(message))` handles input
+generation checks, scroll hit tests and presentation timing. The Page
+returns acknowledgements through its bound compositor task runner.
 The [Page compositor](browser/src/presenter.rs) drives the impl engine,
 acknowledges submitted frames and holds new frames until their commit
 metadata arrives.

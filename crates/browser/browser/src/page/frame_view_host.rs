@@ -645,13 +645,7 @@ impl LocalFrame {
                         .InvalidateStyleAndPaintForSelection()
                         .selection_pseudo_elements
                 });
-                let mut owner = doc.engines.document.borrow_mut();
-                let document = owner.GetDocumentMut();
-                for id in nodes {
-                    if let Some(node) = document.FindNodeById(id) {
-                        document.InvalidateSelectionPseudo(node);
-                    }
-                }
+                doc.engines.document.Apply(document::DocumentInput::InvalidateSelectionPseudo(nodes));
                 return;
             }
             M::SelectionFocus { owner, contains, changed } => {

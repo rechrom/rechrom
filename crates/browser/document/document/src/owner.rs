@@ -160,6 +160,14 @@ impl IDocumentEngine for DocumentEngine {
                     tree.UpdateScrollMarkersAfterLayout();
                 }
             }
+            InvalidateSelectionPseudo(ids) => {
+                for id in ids {
+                    if let Some(node) = tree.FindNodeById(id) {
+                        tree.InvalidateSelectionPseudo(node);
+                    }
+                }
+            }
+            PageImageSources(sources) => tree.SetPageImageSources(sources),
             PaintedImages(images) => {
                 for id in images {
                     if tree.ImageResourceMaybeAnimated(id)

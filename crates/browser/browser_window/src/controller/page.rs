@@ -11,7 +11,6 @@ use crate::controller::page_error::{error_kind, panic_error, ConsoleMessage, Pag
 use window_compositor::{Document, PageFrameSink, WindowCompositor};
 use browser_renderer::{BrowserRenderer, PageClient, TaskRunner};
 use foundation::begin_frame::BeginFrameSource;
-use interaction::input_events::web::{InputEventResultSource, InputEventResultState};
 use interaction::input_events::*;
 use std::io;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -21,9 +20,9 @@ use std::time::Instant;
 // The trace context of ordinary WebContents, independent of a tab's PageId.
 pub(crate) const CONTENT_TRACE_TARGET: u64 = 1;
 
-pub(super) type EventSink = Arc<dyn Fn(Document, Event) + Send + Sync>;
+/// Bound at creation so a producer can only report its own document generation.
+pub(super) type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
 
-#[derive(Clone)]
 pub(crate) enum Event {
     SurfaceChanged(window_compositor::SurfaceUpdate),
     Selection(crate::controller::touch_selection::Handles),
@@ -78,19 +77,7 @@ pub(crate) enum Event {
     PageClientEffect(browser::page::EventHandlerChromeEffect),
     CaptureMouseEventsToWidget(bool),
     Autoscroll(interaction::embedder::event_handler::AutoscrollHostEffect),
-    TouchDisposition {
-        unique_touch_event_id: u32,
-        consumed: bool,
-    },
-    FlingDisposition {
-        gesture: WebGestureEvent,
-        result: InputEventResultState,
-    },
-    GestureDisposition {
-        gesture: WebGestureEvent,
-        source: InputEventResultSource,
-        result: InputEventResultState,
-    },
+    TouchHandled(u32),
     TouchTextInput {
         request: u32,
         target: interaction::queries::TextInputTarget,
@@ -221,45 +208,38 @@ impl Handle {
             buttons,
             ..Default::default()
         };
-        self.input(InputEvent::Mouse(leave), queued_at, 1);
+        self.input(InputEvent::Mouse(leave), queued_at);
     }
 
-    pub fn input(&self, input: InputEvent, queued_at: Instant, samples: usize) {
+    pub fn input(&self, input: InputEvent, queued_at: Instant) {
         if self.failed() {
             return;
         }
-        if matches!(&input, InputEvent::Key(_)) {
-            let _ = self.impl_sender.send(ImplCommand::StopFling);
-        }
-        if let InputEvent::Touch(touch) = input {
-            let pending = touch.sample_time.map(|_| self.sink.admit_input());
-            let sampled = pending.is_some();
-            let command = ImplCommand::Touch { touch, queued_at, samples, pending };
-            if self.impl_sender.send(command).is_ok() && sampled {
-                // InputHandler::SetNeedsAnimateInput requests an impl frame
-                // (cc/trees/layer_tree_host_impl.cc:943-944). The input ticket
-                // already covers this Page. Routing through SetNeedsAnimate
-                // would also request a BeginMainFrame for every contact.
-                self.sink.request_impl_frame();
+        let command = match input {
+            InputEvent::Touch(touch) => {
+                let pending = touch.sample_time.map(|_| self.sink.admit_input());
+                ImplCommand::Touch { touch, queued_at, pending }
             }
-            return;
-        }
-        if let InputEvent::Gesture(gesture) = input {
-            let _ = self.impl_sender.send(ImplCommand::PageTask {
+            InputEvent::Gesture(gesture) => ImplCommand::PageTask {
                 task: browser::page::CompositorThreadTask::Gesture(gesture),
                 blocking: false,
                 queued_at,
-                samples,
-            });
-            return;
+            },
+            InputEvent::Wheel(wheel) => ImplCommand::Wheel { wheel, queued_at, samples: 1 },
+            input => {
+                if matches!(input, InputEvent::Key(_)) {
+                    let _ = self.impl_sender.send(ImplCommand::StopFling);
+                }
+                self.send(Command::Input { input, queued_at });
+                return;
+            }
+        };
+        // Only sampled touches request an impl frame. Asking ProxyMain to
+        // animate here would also schedule a document frame per contact.
+        let sampled = matches!(command, ImplCommand::Touch { pending: Some(_), .. });
+        if self.impl_sender.send(command).is_ok() && sampled {
+            self.sink.request_impl_frame();
         }
-        // The controls document owns scrollable HTML too. Its scroll tree
-        // lives on the same compositor path as a content widget's.
-        if let InputEvent::Wheel(wheel) = input {
-            let _ = self.impl_sender.send(ImplCommand::Wheel { wheel, queued_at, samples });
-            return;
-        }
-        self.send(Command::Input { input, queued_at, samples });
     }
 
     pub fn surface_evicted(&self) {
@@ -337,6 +317,7 @@ impl Drop for Handle {
 }
 /// All Pages use the window's renderer, frame sink and engine selection.
 pub(super) struct Host {
+    pub commands: mpsc::Sender<super::Command>,
     pub renderer: BrowserRenderer,
     pub compositor: WindowCompositor,
     pub window: document::Window,
@@ -462,11 +443,15 @@ impl Host {
         });
         let failure = Arc::new(Mutex::new(None));
         let terminate_script = Arc::new(AtomicBool::new(false));
+        let commands = self.commands.clone();
+        let events: EventSink = Arc::new(move |event| {
+            let _ = commands.send(super::Command::PageEvent(document, event));
+        });
         let reporter = ErrorReporter {
             terminate_script: terminate_script.clone(),
             document,
             url: Arc::new(Mutex::new(params.url.clone())),
-            events: window.events.clone(),
+            events: events.clone(),
             failure: failure.clone(),
             sink: sink.clone(),
             document_sender: doc_sender.clone(),
@@ -478,7 +463,7 @@ impl Host {
             visual_properties_ack,
             viewport: params.viewport,
             scroll: window.context.options.input.scroll,
-            events: window.events.clone(),
+            events,
         };
         let page_allocator = window.context.memory_allocator.child_with_title("Page", &params.initial_title);
         let discardable_memory = window.context.discardable_memory.clone();
@@ -526,7 +511,7 @@ pub(super) struct ErrorReporter {
     pub(super) terminate_script: Arc<AtomicBool>,
     document: Document,
     pub(super) url: Arc<Mutex<String>>,
-    events: EventSink,
+    pub(super) events: EventSink,
     failure: Arc<Mutex<Option<PageError>>>,
     pub(super) sink: Arc<PageFrameSink>,
     document_sender: TaskRunner<Command>,
@@ -564,7 +549,7 @@ impl ErrorReporter {
                 ],
             );
         }
-        (self.events)(self.document, Event::Error(error));
+        (self.events)(Event::Error(error));
     }
     /// WebLocalFrameClient::DidAddMessageToConsole: logged by the embedder,
     /// never a PageError.

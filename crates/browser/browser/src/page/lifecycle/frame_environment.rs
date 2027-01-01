@@ -305,7 +305,7 @@ impl Page {
         }
         doc.view.print_initial_containing_block.set(None);
         if area.is_none() {
-            doc.engines.document.borrow_mut().GetDocumentMut().SetPageImageSources(Vec::new());
+            doc.engines.document.Apply(document::DocumentInput::PageImageSources(Vec::new()));
         }
         let invalidation = layout.Apply(
             &doc.engines.document.borrow(),

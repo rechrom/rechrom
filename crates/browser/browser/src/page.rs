@@ -559,6 +559,10 @@ pub trait WebViewClient {
     /// (`SetToolTip`, `OpenPopupMenu`, `ShowPopup`, ...).
     fn DidEventHandlerChromeEffect(&mut self, effect: EventHandlerChromeEffect);
 
+    /// Report the text client under an initial touch before dispatch, without
+    /// moving focus. The widget retains responsibility for showing the IME.
+    fn DidFindTouchTextInputTarget(&mut self, _request: u32, _target: interaction::queries::TextInputTarget) {}
+
     /// The widget's current keyboard modifier state (Blink reads it from the
     /// widget's input events; chrome_client.h is the page-level widget host).
     fn CurrentKeyboardModifiers(
@@ -1312,6 +1316,7 @@ pub use interaction::embedder::validation::{
 };
 
 mod begin_frame;
+pub use begin_frame::CompositorMessage;
 mod drag_image;
 mod event_timing;
 mod paint_timing;
