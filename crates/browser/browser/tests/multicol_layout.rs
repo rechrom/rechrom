@@ -380,20 +380,41 @@ fn column_layout_survives_style_content_and_width_mutations() {
 }
 
 #[test]
-fn untranslated_column_rules_fail_explicitly() {
+fn column_rules_follow_balanced_columns_and_stop_at_spanners() {
     test_thread::run(|| {
-        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _heap = foundation::LayoutHeapScope::new();
-            fixture("column-rule:1px solid red", ITEMS)
-        }));
-        let payload = match failure {
-            Err(value) => value,
-            Ok(_) => panic!("gap decorations silently accepted"),
-        };
-        let failure = payload
-            .downcast_ref::<foundation::UnsupportedLayout>()
-            .expect("typed capability error");
-        assert!(failure.to_string().contains("gap decorations"), "{failure}");
+        let _heap = foundation::LayoutHeapScope::new();
+        let css = "column-rule:4px solid blue";
+        let page = fixture(css, ITEMS);
+        let rules = column_fragments(&page).GapRules().unwrap().rules;
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].offset, Offset { x: 108., y: 0. });
+        assert_eq!(rules[0].size, Size { width: 4., height: 40. });
+
+        let html = format!("{ITEMS}<div style='column-span:all;height:12px'></div>{ITEMS}");
+        let page = fixture(css, &html);
+        let rules = column_fragments(&page).GapRules().unwrap().rules;
+        assert_eq!(rules.len(), 2);
+        for (rule, y) in rules.iter().zip([0., 52.]) {
+            assert_eq!(rule.offset, Offset { x: 108., y });
+            assert_eq!(rule.size, Size { width: 4., height: 40. });
+        }
+    });
+}
+
+#[test]
+fn wrapped_rules_stop_at_the_last_occupied_column() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let page = fixture(
+            "column-height:40px;column-fill:auto;row-gap:12px;column-rule:4px solid blue;row-rule:2px solid green",
+            &format!("{ITEMS}<div class=item></div>"),
+        );
+        let rules = column_fragments(&page).GapRules().unwrap().rules;
+        assert_eq!(rules.len(), 2);
+        assert!(rules.iter().any(|rule| rule.offset == Offset { x: 108., y: 0. }
+            && rule.size == Size { width: 4., height: 40. }));
+        assert!(rules.iter().any(|rule| rule.offset == Offset { x: 0., y: 45. }
+            && rule.size == Size { width: 100., height: 2. }));
     });
 }
 

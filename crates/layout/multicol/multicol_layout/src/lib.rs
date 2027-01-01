@@ -15,6 +15,7 @@
 #![allow(non_snake_case)]
 
 mod algorithm;
+mod gaps;
 mod geometry;
 mod parts;
 mod spanners;

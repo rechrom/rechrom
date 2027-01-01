@@ -25,7 +25,8 @@ pub(super) struct ColumnGeometry {
     block_start: LayoutUnit,
     content_height: LayoutUnit,
     column_height: Option<LayoutUnit>,
-    row_gap: LayoutUnit,
+    pub column_gap: LayoutUnit,
+    pub row_gap: LayoutUnit,
 }
 
 impl ColumnGeometry {
@@ -41,6 +42,7 @@ impl ColumnGeometry {
         let count = ResolveUsedColumnCount(style, available.inline_size);
         let gaps = CombinedColumnGapSize(style, available.inline_size, count - 1);
         let combined_width = (available.inline_size - gaps).ClampNegativeToZero();
+        let gaps_until_overflow = CombinedColumnGapSize(style, available.inline_size, count);
         let column_height =
             (!style.HasAutoColumnHeight()).then(|| LayoutUnit::from_f32(style.ColumnHeight()));
         let wrap = match style.ColumnWrap() {
@@ -63,8 +65,8 @@ impl ColumnGeometry {
             consumed,
             row_progress,
             count,
-            inline_stride: combined_width
-                + CombinedColumnGapSize(style, available.inline_size, count),
+            inline_stride: combined_width + gaps_until_overflow,
+            column_gap: gaps_until_overflow / count,
             percentage_size: LogicalSize::new(combined_width / count, available.block_size),
             wrap,
             block_start,
