@@ -3,11 +3,11 @@
 use crate::{
     internal::{
         layout_box_model_object::LayoutBoxModelObject, layout_object::LayoutObject,
-        map_coordinates_flags::MapCoordinatesFlags,
+        layout_object_builder::LayoutObjectTree,
     },
-    layout_engine::LayoutEngine,
+    layout_engine::{LayoutEngine, LayoutRead},
 };
-use foundation::{DynamicTo, Persistent, PhysicalOffset, };
+use foundation::{DynamicTo, Persistent};
 /// DraggedNodeImageBuilder's geometry, computed by the original Layout
 /// ancestry/coordinate owner. Paint reads its own FirstFragment offset/slots.
 pub struct NativeDragResourceImageFacts {
@@ -49,27 +49,16 @@ impl NativeMouseCoordinateLayout {
         let box_ = DynamicTo::<crate::internal::layout_box::LayoutBox>(self.object.Get());
         (!box_.is_null()).then(|| unsafe { (&*box_).PhysicalContentBoxRect().size })
     }
-    /// SimulatedEventUtil::PopulateMouseEventInitCoordinates, cc:55-60.
-    /// Borrow the original LayoutBox and its coordinate owner; no AX or
-    /// document-wide geometry projection is needed for an accessible click.
-    pub fn SimulatedClickRootFrameCenter(
-        &self,
-        engine: &LayoutEngine,
-    ) -> Option<(PhysicalOffset, f32)> {
-        let _scope = engine.NativeScrollPassScope();
-        let box_ = unsafe {
-            DynamicTo::<crate::internal::layout_box::LayoutBox>(self.object.Get()).as_ref()
-        }?;
-        let center = box_.PhysicalBorderBoxRect().Center();
-        let root_center = self.object().LocalToAncestorPointPhysical(
-            &center,
-            std::ptr::null(),
-            MapCoordinatesFlags::from_mode(
-                crate::internal::map_coordinates_flags::MapCoordinatesMode::kTraverseDocumentBoundaries,
-            ),
-        );
-        Some((root_center, self.object().StyleRef().EffectiveZoom()))
+    pub fn IsDetached(&self) -> bool {
+        self.object().WasDestroyedForTreeUpdate()
     }
+
+    /// The handle roots the object. Its coordinate transforms use the
+    /// factories of the document serving this event.
+    pub fn WithObject<R>(&self, pass: LayoutRead<'_>, query: impl FnOnce(&LayoutObject) -> R) -> R {
+        pass.WithLayoutTables(|| query(self.object()))
+    }
+
     pub fn NonPseudoNodeId(&self) -> Option<u64> {
         // LayoutObject::NonPseudoNode (layout_object.h:1726-1752): node_
         // unless this is a pseudo element's object.
@@ -111,45 +100,6 @@ impl NativeMouseCoordinateLayout {
             })
     }
 
-    pub fn AbsoluteBoundingBoxIncludingDescendants(&self, engine: &LayoutEngine) -> gfx::Rect {
-        let _scope = engine.NativeScrollPassScope();
-        self.object().AbsoluteBoundingBoxRectIncludingDescendants()
-    }
-    /// Source data_transfer.cc:109-134. The caller updates lifecycle before
-    /// obtaining this handle; no native PaintOffset is projected here because
-    /// its canonical committed value belongs to PrePaint's FragmentData slot.
-    pub fn DragNodeImageGeometry(
-        &self,
-        engine: &LayoutEngine,
-    ) -> Option<NativeDragNodeImageGeometry> {
-        if self.object().WasDestroyedForTreeUpdate() {
-            return None;
-        }
-        let _scope = engine.NativeScrollPassScope();
-        let mut layer = unsafe { self.object().EnclosingLayer().as_ref() }
-            .expect("source laid-out node has its enclosing PaintLayer");
-        if !layer.GetLayoutObject().IsStackingContext() {
-            layer = unsafe { layer.AncestorStackingContext().as_ref() }
-                .expect("source enclosing layer has a root stacking context");
-        }
-        let bounds = self.object().AbsoluteBoundingBoxRectIncludingDescendants();
-        let bounds = gfx::Rect::new(
-            gfx::Point::new(bounds.x(), bounds.y()),
-            gfx::Size::new(bounds.width().min(8192), bounds.height().min(8192)),
-        );
-        let bounds = gfx::RectF::new(
-            gfx::PointF::new(bounds.x() as f32, bounds.y() as f32),
-            gfx::SizeF::new(bounds.width() as f32, bounds.height() as f32),
-        );
-        let bounds = layer
-            .GetLayoutObject()
-            .AbsoluteToLocalQuad(&gfx::QuadF::from(bounds), MapCoordinatesFlags::empty())
-            .BoundingBox();
-        Some(NativeDragNodeImageGeometry {
-            layer_client_id: layer.Id(),
-            bounding_box: bounds,
-        })
-    }
     pub fn IsSVG(&self) -> bool {
         self.object().IsSVG()
     }
@@ -162,52 +112,16 @@ impl NativeMouseCoordinateLayout {
     pub fn NodeId(&self) -> Option<u64> {
         self.object().DOMNodeHandle().map(dom_node::Node::Id)
     }
-    pub fn AbsoluteToLocalPoint(&self, engine: &dyn crate::layout_engine::layout_output::LayoutGeometry, point: gfx::PointF) -> gfx::PointF {
-        let _scope = engine.NativeScrollPassScope();
-        self.object()
-            .AbsoluteToLocalPointF(&point, MapCoordinatesFlags::empty())
-    }
     pub fn BorderOffset(&self) -> Option<(f32, f32)> {
         let box_ = unsafe { DynamicTo::<LayoutBoxModelObject>(self.object.Get()).as_ref() }?;
         let outsets = box_.BorderOutsets();
         Some((outsets.left.ToFloat(), outsets.top.ToFloat()))
     }
-    pub fn EnclosingSelfPaintingLayerAbsoluteOrigin(&self, engine: &dyn crate::layout_engine::layout_output::LayoutGeometry) -> (f32, f32) {
-        let _scope = engine.NativeScrollPassScope();
-        let layer = unsafe { self.object().EnclosingLayer().as_ref() }
-            .expect("source laid-out object has enclosing layer");
-        let layer = unsafe { layer.EnclosingSelfPaintingLayer().as_ref() }
-            .expect("source root self-painting layer");
-        let p = layer
-            .GetLayoutObject()
-            .LocalToAbsolutePointPhysical(&PhysicalOffset::default(), MapCoordinatesFlags::empty());
-        (p.left.ToFloat(), p.top.ToFloat())
-    }
 }
-impl LayoutEngine {
-    pub fn MouseLayoutViewportScrollOffset(&self) -> Option<(f32, f32)> {
-        let root = self.GetLayoutTree()?.Root();
-        let root = unsafe {
-            DynamicTo::<crate::internal::layout_box::LayoutBox>(root as *const _).as_ref()
-        }?;
-        let area = unsafe { root.GetScrollableArea().as_ref() }?;
-        let offset = area.GetScrollOffset();
-        Some((offset.x() as f32, offset.y() as f32))
-    }
 
-    pub fn MouseLayoutViewportScrollOffsetInt(&self) -> Option<(i32, i32)> {
-        let root = self.GetLayoutTree()?.Root();
-        let root = unsafe {
-            DynamicTo::<crate::internal::layout_box::LayoutBox>(root as *const _).as_ref()
-        }?;
-        let area = unsafe { root.GetScrollableArea().as_ref() }?;
-        let offset = area.ScrollOffsetInt();
-        Some((offset.x(), offset.y()))
-    }
-    pub fn MouseCoordinateLayout(&self, id: u64) -> Option<NativeMouseCoordinateLayout> {
-        NativeMouseCoordinateLayout::new(
-            self.GetLayoutTree()?.OutputNode(id)? as *const _ as *mut LayoutObject
-        )
+impl LayoutObjectTree {
+    pub fn MouseTarget(&self, id: u64) -> Option<NativeMouseCoordinateLayout> {
+        NativeMouseCoordinateLayout::new(std::ptr::from_ref(self.OutputNode(id)?).cast_mut())
     }
 }
 /// The same LayoutObject handle and descendant bounding box through the
@@ -221,19 +135,27 @@ impl crate::layout_engine::LayoutOutput<'_> {
     }
     /// mouse_event.cc:479-522. Borrow the same resident pass as the
     /// target lookup, including its current scroll and transform state.
-    pub fn MouseLocalPoint(&self, object: &NativeMouseCoordinateLayout, point: gfx::PointF) -> gfx::PointF {
-        object.AbsoluteToLocalPoint(self.engine, point)
+    pub fn MouseLocalPoint(
+        &self,
+        object: &NativeMouseCoordinateLayout,
+        point: gfx::PointF,
+    ) -> Option<gfx::PointF> {
+        let (engine, pass) = self.engine.PointerEngine()?;
+        Some(engine.MouseLocalPoint(pass, object, point))
     }
-    pub fn MouseLayerOrigin(&self, object: &NativeMouseCoordinateLayout) -> (f32, f32) {
-        object.EnclosingSelfPaintingLayerAbsoluteOrigin(self.engine)
+    pub fn MouseLayerOrigin(&self, object: &NativeMouseCoordinateLayout) -> Option<(f32, f32)> {
+        let (engine, pass) = self.engine.PointerEngine()?;
+        Some(engine.MouseLayerOrigin(pass, object))
     }
     pub fn AbsoluteBoundingBoxIncludingDescendants(
         &self,
         object: &NativeMouseCoordinateLayout,
     ) -> gfx::Rect {
-        self.engine.PointerEngine().map_or_else(Default::default, |(engine, pass)| {
-            engine.AbsoluteBoundingBoxIncludingDescendants(pass, object)
-        })
+        self.engine
+            .PointerEngine()
+            .map_or_else(Default::default, |(engine, pass)| {
+                engine.AbsoluteBoundingBoxIncludingDescendants(pass, object)
+            })
     }
 }
 
@@ -241,6 +163,13 @@ pub struct NativeRegisteredScrollableArea {
     source: Persistent<crate::internal::layout_scrollable_area::PaintLayerScrollableArea>,
 }
 impl NativeRegisteredScrollableArea {
+    pub fn new(
+        source: Persistent<crate::internal::layout_scrollable_area::PaintLayerScrollableArea>,
+    ) -> Self {
+        assert!(!source.Get().is_null(), "registered area must be live");
+        Self { source }
+    }
+
     /// The same ScrollableArea identity used by the user animator registry.
     pub fn Identity(&self) -> usize {
         self.source.Get() as usize
@@ -253,23 +182,6 @@ impl NativeRegisteredScrollableArea {
         unsafe { &*self.source.Get() }.GetScrollElementId()
     }
 }
-impl LayoutEngine {
-    pub fn RegisteredScrollableAreas(&self) -> Vec<NativeRegisteredScrollableArea> {
-        let Some(tree) = self.GetLayoutTree() else {
-            return Vec::new();
-        };
-        let _scope = self.NativeScrollPassScope();
-        let view = unsafe {
-            DynamicTo::<crate::internal::layout_view::LayoutView>(tree.Root() as *const _).as_ref()
-        }
-        .expect("source LayoutView root");
-        view.RegisteredScrollableAreas()
-            .into_iter()
-            .map(|source| NativeRegisteredScrollableArea { source })
-            .collect()
-    }
-}
-
 impl LayoutEngine {
     /// LocalFrameView::ViewportWidth (cc4716-4719), reading its resident
     /// LayoutView viewport input. The caller performs source absolute-zoom

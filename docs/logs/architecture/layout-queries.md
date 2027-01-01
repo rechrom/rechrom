@@ -19,10 +19,20 @@ linking, specify all fields explicitly. A Rust struct update with
 |---|---|---|---|
 | Assembly | One entry in the facade | `layout/src/lib.rs` constructed four concrete services in `CreateLayoutRegistry` | Complete in the same file. Only `LayoutOptions::default()` selects the built-ins |
 | Document borrows and observer dispatch | Shared contracts in the base | `layout_base/src/layout_engine/layout_query_engines.rs` | Complete in `layout_base/src/layout_engine/queries.rs` |
-| `ILayoutPointerEngine`, `ILayoutSelectionEngine`, `ILayoutScrollEngine` | Modules next to private state | Contracts and built-ins shared `layout_query_engines.rs` | Moved to `layout_base/src/layout_engine/engine/{pointer,selection,scroll}/queries.rs`. Deliberately kept in `layout_base` for native handles, editing invalidation and exclusive scroll sources |
+| `ILayoutPointerEngine` | Pointer leaf with borrowed targets | Contract and built-in shared `layout_query_engines.rs` | [pointer_queries/src/pointer.rs](../../../crates/layout/pointer_queries/src/pointer.rs) transforms points, finds the layer origin and resolves drag, scrollbar and resize geometry |
+| `ILayoutSelectionEngine` | Selection leaf with a document transaction | Contract and built-in shared `layout_query_engines.rs` | [selection_queries/src/selection.rs](../../../crates/layout/selection_queries/src/selection.rs) handles selection mutations, bounds and focus. [wrap.rs](../../../crates/layout/selection_queries/src/wrap.rs) reads committed line breaks |
+| `ILayoutScrollEngine` | Exclusive scroll source | Contract and built-in shared `layout_query_engines.rs` | `layout_base/src/layout_engine/engine/scroll/queries.rs` still selects and lends sources from private document state |
 | `ILayoutIntersectionEngine` | One independent leaf | `layout_base/src/layout_engine/engine/observers/intersection_observer_geometry.rs` and a forwarding implementation | Moved to `intersection_geometry/src/observer.rs`. The public name remains `layout::registry::LayoutIntersectionEngine` |
 
-The [package entry](../../../crates/layout/intersection_geometry/src/lib.rs)
+The facade exports `LayoutPointerEngine` and `LayoutSelectionEngine` from
+`layout::registry`. Each depends on `layout_base` and `gfx`. The pointer
+package also uses `foundation`. The three contracts remain in
+`layout_base/src/layout_engine/engine/{pointer,selection,scroll}/queries.rs`.
+The document owns the registry, native handles and editing state. Each
+`pass.WithLayoutTables` visit installs the document's dispatch tables for
+the duration of the operation and restores the caller's tables on return.
+
+The [intersection package entry](../../../crates/layout/intersection_geometry/src/lib.rs)
 exports a single implementation. Each file owns part of the same synchronous
 operation.
 
@@ -50,13 +60,23 @@ Source citations below refer to Chromium
 `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` under
 `third_party/blink/renderer/core/`.
 
-- `events/mouse_event.cc:63-64,479-522` reads the target's live layout
-  object and transforms. Both `Pointer()` and the published `LayoutOutput`
-  now use the selected service for object lookup and descendant bounds.
-  Previously the published result looked up the node and walked the object
-  directly, even when the service was omitted. Pure geometry publishers
-  can omit pointer access. Local point conversion still uses the borrowed
-  object's own transform.
+- `events/mouse_event.cc:453-526` maps a point into the target padding box
+  and computes a separate origin on the enclosing self-painting layer.
+  The published result calls `pointer.MouseCoordinateLayout`,
+  `pointer.MouseLocalPoint` and `pointer.MouseLayerOrigin` on the instance
+  supplied to the document. The latter two are required trait methods.
+  Both published reads return `None` when pointer access is omitted.
+  The target roots the object and lends it to these queries. Neither
+  the query engine nor the event caches a layout tree.
+- `selection_controller.cc:145-160` and `selection_editor.cc:196-212` under
+  `editing/` distinguish endpoint repaint from deferred text overflow
+  invalidation. `selection.Apply` chooses the operation. The document's
+  `pass.CommitLayoutSelection` updates selection state and refreshes the
+  changed paint objects under one exclusive borrow.
+  `selection.TextControlValueWithHardLineBreaks` follows
+  `html/forms/text_control_element.cc:82-129,1215-1251` over the current
+  line boxes, break tokens and UTF-16 offset mapping. It returns no
+  override if the editor lacks a usable inline formatting context.
 - `html/forms/select_type.cc:1720-1754` scrolls just the list box. In
   Rechrom the select task reaches `FormControl().ScrollSelectOptionIntoView`.
   That operation and `ScrollMut()` now enter the same
@@ -80,7 +100,9 @@ Source citations below refer to Chromium
 
 The [Page regression](../../../crates/browser/browser/src/page/layout_output_tests/queries.rs)
 uses a live document, a published result and a real frame observer target.
-The injected pointer service adds seven pixels to descendant bounds. The
+The injected pointer service adds seven pixels to descendant bounds,
+(11, 13) to the local point and (17, 19) to the layer origin. The two
+offsets make a bypass of either coordinate operation visible. The
 scroll service returns a distinguishable document width and delegates
 both a mutable scroll borrow and the list-box request to the resident
 source. The observer service halves the native ratio. After a ten-pixel
@@ -90,10 +112,10 @@ a different document width and checks reference release when the Page
 closes. A separate configuration replaces selection alone and checks
 empty pointer and scroll results and the missing-intersection error.
 
-## Linked size
+## Historical linked size before the pointer and selection split
 
-The same constructor probe was linked against `488f8a246` and the revision
-with these changes. It exports creation and destruction of a boxed
+The same constructor probe was linked against `488f8a246` and the initial
+query assembly revision. It exports creation and destruction of a boxed
 `ILayoutEngine`. The base reads a caller-supplied registry. The minimal
 composition adds Block, Inline and publication. The full probe includes
 the browser's shape, SVG and paint services. The host-provided queries
@@ -144,7 +166,7 @@ Node 24 created and destroyed the engine twice for each self-contained
 composition. The two external-input configurations were link checks only.
 The native Page tests above exercise the selected implementations.
 
-## Verification on the updated Page assembly
+## Historical verification of the initial Page assembly
 
 The browser library checked successfully. Under the normal renderer
 settings 46 browser unit tests and 35 integration tests passed. The

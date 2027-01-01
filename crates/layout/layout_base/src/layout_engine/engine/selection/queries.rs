@@ -1,3 +1,4 @@
+use crate::internal::layout_pass_scope::LayoutPassScope;
 use crate::layout_engine::{LayoutRead, LayoutWrite};
 use crate::layout_selection::SelectionStyleAndPaintInvalidation;
 use std::rc::Rc;
@@ -32,72 +33,62 @@ pub trait ILayoutSelectionEngine: Send + Sync {
     ) -> Option<Rc<[u16]>>;
 }
 
-pub struct LayoutSelectionEngine;
-impl ILayoutSelectionEngine for LayoutSelectionEngine {
-    fn Apply(
-        &self,
-        pass: LayoutWrite<'_>,
-        mutation: crate::layout_selection::SelectionMutation<'_>,
+// Keep native edit state and its corresponding paint update in one
+// exclusive document transaction, including when the producer is omitted.
+impl LayoutWrite<'_> {
+    /// Commit the canonical FrameSelection's borrowed flat-tree projection.
+    /// Layout owns SelectionPaintRange and the resident SelectionState bits.
+    pub fn CommitLayoutSelection<I: Iterator<Item = u64> + Clone>(
+        self,
+        range: Option<crate::layout_selection::LayoutSelectionRange<I>>,
+        hidden: bool,
     ) -> bool {
-        let engine = pass.0;
-        use crate::layout_selection::SelectionMutation;
-        match mutation {
-            SelectionMutation::CommitLayoutSelection { range, hidden } => {
-                engine.CommitLayoutSelection(range, hidden)
-            }
-            SelectionMutation::MarkSelectionEndpointPaintingLayerNeedsRepaint { node_id } => {
-                engine.MarkSelectionEndpointPaintingLayerNeedsRepaint(node_id);
-                false
-            }
-            SelectionMutation::InvalidateBlockCaretText { anchors } => {
-                engine.InvalidateBlockCaretText(anchors);
-                false
-            }
-            SelectionMutation::InvalidateTextOverflowLayoutForNode { node_id } => {
-                engine.InvalidateTextOverflowLayoutForNode(node_id)
-            }
-            SelectionMutation::InvalidateDocumentMarkerPaint { id } => {
-                engine.InvalidateDocumentMarkerPaint(id)
-            }
-            SelectionMutation::MomentarilyRevealLastTypedCharacterIfSecure {
-                node_id,
-                offset,
-                settings,
-                scheduler,
-            } => engine
-                .MomentarilyRevealLastTypedCharacterIfSecure(node_id, offset, settings, scheduler),
+        let layout = self.0;
+        let _scope = LayoutPassScope::new(&layout.registry_.algorithms, &layout.registry_.objects);
+        let Some(tree) = layout.tree_.as_mut() else {
+            return false;
+        };
+        let editing = tree.EditingState();
+        let changed = editing
+            .selections
+            .layout_selection
+            .borrow_mut()
+            .Commit(tree, range, hidden);
+        layout.RefreshSelectionPaintInputs(&changed.paint_objects);
+        changed.committed
+    }
+    pub fn InvalidateStyleAndPaintForSelection(
+        self,
+    ) -> crate::layout_selection::SelectionStyleAndPaintInvalidation {
+        let layout = self.0;
+        let _scope = LayoutPassScope::new(&layout.registry_.algorithms, &layout.registry_.objects);
+        let Some(tree) = layout.tree_.as_mut() else {
+            return Default::default();
+        };
+        let editing = tree.EditingState();
+        let mut effects = editing
+            .selections
+            .layout_selection
+            .borrow()
+            .InvalidateStyleAndPaintForSelection(tree);
+        layout.RefreshSelectionPaintInputs(&effects.paint_objects);
+        effects.paint_objects.clear();
+        effects
+    }
+
+    /// CaretDisplayItemClient::UpdateStyleAndLayout, cc:272-299. Page routes
+    /// only the previous/current anchor ids; Layout retains native ownership,
+    /// kCaret invalidation and targeted resident PrePaint input publication.
+    pub fn InvalidateBlockCaretText(self, anchors: &[u64]) {
+        let layout = self.0;
+        let _scope = LayoutPassScope::new(&layout.registry_.algorithms, &layout.registry_.objects);
+        let Some(tree) = layout.tree_.as_mut() else {
+            return;
+        };
+        let mut objects = Vec::new();
+        for &anchor in anchors {
+            objects.extend(tree.InvalidateCaretTextPaint(anchor));
         }
-    }
-    fn SelectionTextOverflowOwnerIdentity(
-        &self,
-        pass: LayoutRead<'_>,
-        node_id: u64,
-    ) -> Option<usize> {
-        pass.0.SelectionTextOverflowOwnerIdentity(node_id)
-    }
-    fn InvalidateStyleAndPaintForSelection(
-        &self,
-        pass: LayoutWrite<'_>,
-    ) -> SelectionStyleAndPaintInvalidation {
-        pass.0.InvalidateStyleAndPaintForSelection()
-    }
-    fn SetContainsSelectionFocusByIdentity(
-        &self,
-        pass: LayoutWrite<'_>,
-        owner_identity: usize,
-        contains_focus: bool,
-    ) -> Option<u64> {
-        pass.0
-            .SetContainsSelectionFocusByIdentity(owner_identity, contains_focus)
-    }
-    fn AbsoluteLayoutSelectionBounds(&self, pass: LayoutRead<'_>) -> gfx::Rect {
-        pass.0.AbsoluteLayoutSelectionBounds()
-    }
-    fn TextControlValueWithHardLineBreaks(
-        &self,
-        pass: LayoutRead<'_>,
-        inner_editor: u64,
-    ) -> Option<Rc<[u16]>> {
-        pass.0.TextControlValueWithHardLineBreaks(inner_editor)
+        layout.RefreshSelectionPaintInputs(&objects);
     }
 }

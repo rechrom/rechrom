@@ -88,8 +88,8 @@ pub enum LayoutEngineError {
 
 mod queries;
 pub use queries::{ILayoutIntersectionEngine, LayoutRead, LayoutWrite, NativeIntersectionRoot};
-pub use engine::pointer::queries::{ILayoutPointerEngine, LayoutPointerEngine};
-pub use engine::selection::queries::{ILayoutSelectionEngine, LayoutSelectionEngine};
+pub use engine::pointer::queries::ILayoutPointerEngine;
+pub use engine::selection::queries::ILayoutSelectionEngine;
 pub use engine::scroll::queries::{ILayoutScrollEngine, LayoutScrollEngine};
 mod paint;
 pub use paint::{
@@ -990,30 +990,6 @@ impl LayoutEngine {
         LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects)
     }
 
-    /// Commit the canonical FrameSelection's borrowed flat-tree projection.
-    /// Layout owns SelectionPaintRange and the resident SelectionState bits.
-    pub fn CommitLayoutSelection<I: Iterator<Item = u64> + Clone>(
-        &mut self,
-        range: Option<crate::layout_selection::LayoutSelectionRange<I>>,
-        hidden: bool,
-    ) -> bool {
-        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
-        let Some(tree) = self.tree_.as_mut() else {
-            return false;
-        };
-        let editing = tree.EditingState();
-        let changed = editing
-            .selections
-            .layout_selection
-            .borrow_mut()
-            .Commit(tree, range, hidden);
-        self.RefreshSelectionPaintInputs(&changed.paint_objects);
-        changed.committed
-    }
-    /// Read the original committed LayoutSelection. The Page adapter runs
-    /// Commit against canonical raw positions before entering this query.
-    /// selection_controller.cc145-160: only the two original endpoint
-    /// objects/layers are queried; no full-tree scan or DOM dirty flag.
     /// PickerIndicatorElement open/close, picker_indicator_element.cc109,127.
     pub fn InvalidateTemporalPickerOwnerPaint(&self, node_id: u64) {
         let _scope = self.NativeScrollPassScope();
@@ -1027,70 +1003,12 @@ impl LayoutEngine {
                 .SetShouldDoFullPaintInvalidation(foundation::PaintInvalidationReason::kLayout);
         }
     }
-    pub fn MarkSelectionEndpointPaintingLayerNeedsRepaint(&mut self, node_id: u64) {
-        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
-        let Some(tree) = self.tree_.as_ref() else {
-            return;
-        };
-        let Some(object) = tree.GetLayoutObjectForNode(node_id) else {
-            return;
-        };
-        if let Some(layer) = unsafe { object.PaintingLayerDefault().as_mut() } {
-            layer.SetNeedsRepaint();
-        }
-    }
-    pub fn AbsoluteLayoutSelectionBounds(&self) -> gfx::Rect {
-        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
-        let Some(tree) = self.tree_.as_ref() else {
-            return gfx::Rect::default();
-        };
-        let editing = tree.EditingState();
-        let bounds = editing
-            .selections
-            .layout_selection
-            .borrow()
-            .AbsoluteSelectionBounds(tree);
-        bounds
-    }
-    pub fn InvalidateStyleAndPaintForSelection(
-        &mut self,
-    ) -> crate::layout_selection::SelectionStyleAndPaintInvalidation {
-        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
-        let Some(tree) = self.tree_.as_mut() else {
-            return Default::default();
-        };
-        let editing = tree.EditingState();
-        let mut effects = editing
-            .selections
-            .layout_selection
-            .borrow()
-            .InvalidateStyleAndPaintForSelection(tree);
-        self.RefreshSelectionPaintInputs(&effects.paint_objects);
-        effects.paint_objects.clear();
-        effects
-    }
-
     pub(crate) fn RefreshSelectionPaintInputs(&mut self, objects: &[*mut LayoutObject]) {
         if let (Some(paint), Some(fragments)) = (&self.registry_.paint, &self.fragments) {
             // Each pointer belongs to this tree for the current selection walk.
             let mut live = objects.iter().filter_map(|object| unsafe { object.as_ref() });
             paint.UpdateSelection(fragments, &mut live);
         }
-    }
-
-    /// CaretDisplayItemClient::UpdateStyleAndLayout, cc:272-299. Page routes
-    /// only the previous/current anchor ids; Layout retains native ownership,
-    /// kCaret invalidation and targeted resident PrePaint input publication.
-    pub fn InvalidateBlockCaretText(&mut self, anchors: &[u64]) {
-        let _scope = LayoutPassScope::new(&self.registry_.algorithms, &self.registry_.objects);
-        let Some(tree) = self.tree_.as_mut() else {
-            return;
-        };
-        let mut objects = Vec::new();
-        for &anchor in anchors {
-            objects.extend(tree.InvalidateCaretTextPaint(anchor));
-        }
-        self.RefreshSelectionPaintInputs(&objects);
     }
 
     /// Chromium supplies laid-out content sizes to SizeContainerChanged.

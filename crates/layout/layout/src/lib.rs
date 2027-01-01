@@ -53,12 +53,14 @@ pub use layout_base::layout_registry::LayoutRegistry;
 pub mod registry {
     pub use layout_base::layout_engine::{
         LayoutRead, LayoutWrite,
-        ILayoutPointerEngine, LayoutPointerEngine,
-        ILayoutSelectionEngine, LayoutSelectionEngine,
+        ILayoutPointerEngine,
+        ILayoutSelectionEngine,
         ILayoutScrollEngine, LayoutScrollEngine,
         ILayoutIntersectionEngine,
     };
     pub use intersection_geometry::LayoutIntersectionEngine;
+    pub use pointer_queries::LayoutPointerEngine;
+    pub use selection_queries::LayoutSelectionEngine;
     pub use layout_paint::{
         LayoutPaintEngine, LayoutPublicationEngine, RetainedPaintEngine, ScrollPaintPropertyEngine,
     };

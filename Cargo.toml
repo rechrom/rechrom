@@ -26,6 +26,8 @@ members = [
     "crates/layout/paint_input_types",
     "crates/layout/layout_base",
     "crates/layout/intersection_geometry",
+    "crates/layout/pointer_queries",
+    "crates/layout/selection_queries",
     "crates/layout/paint/layout_paint",
     "crates/layout/paint/paint_publication",
     "crates/layout/paint/retained_paint",

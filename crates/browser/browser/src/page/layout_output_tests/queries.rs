@@ -216,6 +216,23 @@ impl ILayoutPointerEngine for Probe {
         self.lookups.fetch_add(1, Relaxed);
         LayoutPointerEngine.MouseCoordinateLayout(pass, id)
     }
+    fn MouseLocalPoint(
+        &self,
+        pass: LayoutRead<'_>,
+        target: &NativeMouseCoordinateLayout,
+        point: gfx::PointF,
+    ) -> gfx::PointF {
+        let local = LayoutPointerEngine.MouseLocalPoint(pass, target, point);
+        gfx::PointF::new(local.x() + 11., local.y() + 13.)
+    }
+    fn MouseLayerOrigin(
+        &self,
+        pass: LayoutRead<'_>,
+        target: &NativeMouseCoordinateLayout,
+    ) -> (f32, f32) {
+        let (x, y) = LayoutPointerEngine.MouseLayerOrigin(pass, target);
+        (x + 17., y + 19.)
+    }
     fn AbsoluteBoundingBoxIncludingDescendants(
         &self,
         pass: LayoutRead<'_>,
@@ -329,7 +346,7 @@ fn page_and_output_share_selected_queries_across_documents() {
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         for width in [37, 58] {
             page.ParseDocumentSource(&format!(
-                "<!doctype html><div id='box' style='width:{width}px;height:30px;overflow:hidden'><div id='inner' style='height:20px'></div><div style='height:80px'></div></div>
+                "<!doctype html><body style='margin:0'><div id='box' style='width:{width}px;height:30px;overflow:hidden'><div id='inner' style='height:20px'></div><div style='height:80px'></div></div>
                  <select id='list' size='2'><option>one<option>two<option id='last'>three</select>"
             )).unwrap();
             page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
@@ -353,6 +370,14 @@ fn page_and_output_share_selected_queries_across_documents() {
                 let live = layout.Pointer().MouseCoordinateLayout(node).unwrap();
                 let published = output.MouseCoordinateLayout(node).unwrap();
                 assert_eq!(probe.lookups.load(Relaxed), before + 2);
+                // MouseEvent computes both coordinates lazily through the
+                // published view. A direct object transform skips this probe.
+                let point = gfx::PointF::new(12., 14.);
+                assert_eq!(
+                    output.MouseLocalPoint(&published, point),
+                    Some(gfx::PointF::new(23., 27.))
+                );
+                assert_eq!(output.MouseLayerOrigin(&published), Some((17., 19.)));
                 assert_eq!(
                     layout
                         .Pointer()

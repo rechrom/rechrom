@@ -1,18 +1,16 @@
 //! TextControlElement::ValueWithHardLineBreaks, cc:82-129,1215-1251.
 //! Native InlineCursor/OffsetMapping and Node/Text owners remain in Layout;
 //! only the final lossless value crosses its boundary.
-use crate::{
+use crate::LayoutSelectionEngine;
+use layout_base::inline_cursor::InlineCursor;
+use layout_base::internal::layout_input::LiveNode;
+use layout_base::{
+    internal::layout_object_builder::LayoutObjectTree,
     internal::{
-        algorithm_forward::OffsetMapping,
-        editing::forward::Position,
-        inline_node::InlineNode,
-        layout_block_flow::LayoutBlockFlow,
-        layout_object::LayoutObjectFromNode,
+        algorithm_forward::OffsetMapping, editing::forward::Position, inline_node::InlineNode,
+        layout_block_flow::LayoutBlockFlow, layout_object::LayoutObjectFromNode,
     },
-    layout_engine::LayoutEngine,
 };
-use crate::inline_cursor::InlineCursor;
-use dom_node::LiveNode;
 use std::rc::Rc;
 fn GetNextSoftBreak(mapping: &OffsetMapping, cursor: &mut InlineCursor) -> Position {
     while cursor.IsNotNull() {
@@ -48,8 +46,7 @@ fn AppendWrappedNode(
         // CharacterData::data (character_data.h).
         let data = node.DataUTF16();
         let mut position = 0;
-        while break_position.node_id == Some(node.Id()) && break_position.offset <= data.len()
-        {
+        while break_position.node_id == Some(node.Id()) && break_position.offset <= data.len() {
             let offset = break_position.offset;
             if offset > position {
                 result.extend_from_slice(&data[position..offset]);
@@ -64,12 +61,15 @@ fn AppendWrappedNode(
         *break_position = GetNextSoftBreak(mapping, cursor);
     }
 }
-impl LayoutEngine {
+impl LayoutSelectionEngine {
     /// None is the source's no LayoutObject/no valid IFC branch; the control
     /// then returns its own unchanged Value(), as cc:1220-1225,1251 specifies.
-    pub fn TextControlValueWithHardLineBreaks(&self, inner_editor: u64) -> Option<Rc<[u16]>> {
-        let _scope = self.NativeScrollPassScope();
-        let object = self.GetLayoutTree()?.GetLayoutObjectForNode(inner_editor)?;
+    pub(crate) fn HardWrappedValue(
+        &self,
+        tree: &LayoutObjectTree,
+        inner_editor: u64,
+    ) -> Option<Rc<[u16]>> {
+        let object = tree.GetLayoutObjectForNode(inner_editor)?;
         assert!(object.IsLayoutBlockFlow());
         let mut anonymous = object.SlowFirstChild();
         let mut result = Vec::new();

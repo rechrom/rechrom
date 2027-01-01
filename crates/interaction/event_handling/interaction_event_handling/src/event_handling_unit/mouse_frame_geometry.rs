@@ -120,10 +120,10 @@ impl MouseFrame {
                     object = o.Parent();
                 }
             }
-            let offset = object.as_ref().map(|o| {
-                let local = layout.MouseLocalPoint(o, absolute);
+            let offset = object.as_ref().and_then(|o| {
+                let local = layout.MouseLocalPoint(o, absolute)?;
                 let (left, top) = o.BorderOffset().unwrap_or_default();
-                PointF::new((local.x() - left) / zoom, (local.y() - top) / zoom)
+                Some(PointF::new((local.x() - left) / zoom, (local.y() - top) / zoom))
             });
             // A node without a box still has its nearest ancestor's layer.
             if object.is_none() {
@@ -134,7 +134,7 @@ impl MouseFrame {
                     object = layout.MouseCoordinateLayout(document.Node(index).Id());
                 }
             }
-            let (x, y) = layout.MouseLayerOrigin(object.as_ref()?);
+            let (x, y) = layout.MouseLayerOrigin(object.as_ref()?)?;
             let (sx, sy) = view.layout.Pointer().MouseLayoutViewportScrollOffset().unwrap_or_default();
             let layer = PointF::new(
                 (page.x() * zoom - sx - x) / zoom,

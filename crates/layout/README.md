@@ -320,6 +320,12 @@ old `layoutng_*` source-package names at the repository boundary.
   variants. The module is a child of `layout_engine`, re-exported as
   `layout_base::engine`, so the families keep the engine's private state;
   files that extend `LayoutNode` are declared from `layout_output.rs`.
+- [`pointer_queries`](pointer_queries/src/pointer.rs) implements the default
+  mouse, drag image, scrollbar and resize queries. The base roots the
+  target and scroll area for each borrow.
+- [`selection_queries`](selection_queries/src/selection.rs) handles selection
+  changes, bounds, focus invalidation and [text control wrapping](selection_queries/src/wrap.rs).
+  The document commits editing state and updates resident paint inputs together.
 - [`intersection_geometry`](intersection_geometry/src/lib.rs) implements the
   observer query on the borrowed tree. Its flat modules cover
   [bounds](intersection_geometry/src/bounds.rs),
@@ -1104,8 +1110,8 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `FloatPlacementEngine::new(shapes)` | `IShapeOutsideEngine` | Placement handles `UpdateShape` and `CreateShape` with the same selected child |
 | `objects.out_of_flow` | `IOutOfFlowLayoutEngine` | Process positioned descendants on the current fragment builder |
 | `paint` | `ILayoutPaintEngine` | Publish and refresh PrePaint inputs on the resident result |
-| `pointer` | `ILayoutPointerEngine` | Mouse coordinates, drag images, scrollbar interaction and resizing |
-| `selection` | `ILayoutSelectionEngine` | Commit selections, invalidate style and paint, resolve bounds and hard wraps |
+| `pointer` | `ILayoutPointerEngine` | `pointer.MouseLocalPoint`, `pointer.MouseLayerOrigin`, drag images, scrollbar interaction and resizing |
+| `selection` | `ILayoutSelectionEngine` | `selection.Apply`, `selection.AbsoluteLayoutSelectionBounds` and `selection.TextControlValueWithHardLineBreaks` |
 | `scroll` | `ILayoutScrollEngine` | Wheel and autoscroll sources, zoom, scroll markers and compositor interaction |
 | `intersection` | `ILayoutIntersectionEngine` | Resolve observer geometry against the resident layout |
 | `objects.replaced` | `IReplacedLayoutEngine` | Create replaced objects and dispatch image, poster, video and overflow updates |
@@ -1148,7 +1154,11 @@ let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
 `LayoutRead` lends the current tree, zoom and completed geometry.
 `LayoutWrite` lends exclusive access for mutations and scroll sources.
 Live and published queries consult the same services, including mouse
-target lookup and descendant bounds. Omitting them leaves the resident
+target lookup, local coordinates, layer origins and descendant bounds.
+Implement both coordinate methods on custom pointer engines. The published
+`output.MouseLocalPoint` and `output.MouseLayerOrigin` return `None` when
+the pointer service is absent. Import both built-ins from `layout::registry`.
+Omitting queries leaves the resident
 tree, viewport dimensions, CSS scroll offsets, anchoring, sticky constraints
 and SVG paint resource resolution available. Input queries return empty
 results when their service is absent. A missing intersection service

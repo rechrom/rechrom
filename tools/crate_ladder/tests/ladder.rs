@@ -203,6 +203,8 @@ const ENGINES: &[Engine] = &[
         internals: &[
             "layout_base",
             "intersection_geometry",
+            "pointer_queries",
+            "selection_queries",
             "layout_paint",
             "paint_publication",
             "retained_paint",
@@ -3438,9 +3440,9 @@ const LAYOUT_TOPICS: &[&str] = &["registry", "mutation", "lifecycle", "result", 
 const LAYOUT_FACADE: &str = "layout";
 const LAYOUT_BASE: &str = "layout_base";
 
-/// Synchronous readers of resident layout. These services have no
+/// Synchronous services over resident layout. These services have no
 /// Measure/Layout slot and cannot depend on concrete layout algorithms.
-const LAYOUT_QUERIES: &[&str] = &["intersection_geometry"];
+const LAYOUT_QUERIES: &[&str] = &["intersection_geometry", "pointer_queries", "selection_queries"];
 
 /// Layout publishes inputs to PrePaint after geometry has settled.
 const LAYOUT_PAINT_SERVICES: &[&str] = &[

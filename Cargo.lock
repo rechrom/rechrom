@@ -4376,8 +4376,10 @@ dependencies = [
  "out_of_flow",
  "paged_layout",
  "paint_input_types",
+ "pointer_queries",
  "replaced_layout",
  "scroll_snap",
+ "selection_queries",
  "table_layout",
 ]
 
@@ -6201,6 +6203,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pointer_queries"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "gfx",
+ "layout_base",
+]
+
+[[package]]
 name = "pointer_selection"
 version = "0.0.1"
 dependencies = [
@@ -7327,6 +7338,14 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "layout",
+]
+
+[[package]]
+name = "selection_queries"
+version = "0.0.1"
+dependencies = [
+ "gfx",
+ "layout_base",
 ]
 
 [[package]]

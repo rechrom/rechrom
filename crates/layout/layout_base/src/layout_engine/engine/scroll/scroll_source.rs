@@ -767,64 +767,6 @@ impl LayoutEngine {
             .collect()
     }
 
-    /// SelectionEditor::SetSelectionAndEndTyping keeps the actual anonymous
-    /// containing-block identity while comparing old/new text-overflow owners.
-    /// The opaque value is call-scoped to the synchronous FrameSelection
-    /// transaction; no LayoutObject pointer is retained by the caller.
-    pub fn SelectionTextOverflowOwnerIdentity(&self, node_id: u64) -> Option<usize> {
-        let _scope = self.NativeScrollPassScope();
-        let object = self.GetLayoutTree()?.GetLayoutObjectForNode(node_id)?;
-        let owner = object.ContainingBlockForTextOverflow();
-        (!owner.is_null()).then_some(owner as usize)
-    }
-
-    /// Consume the call-scoped identity returned immediately above. The Page
-    /// holds this engine for the entire synchronous transaction, so the native
-    /// tree cannot retire the anonymous owner between lookup and mutation.
-    pub fn SetContainsSelectionFocusByIdentity(
-        &mut self,
-        owner_identity: usize,
-        contains_focus: bool,
-    ) -> Option<u64> {
-        let _scope = self.NativeScrollPassScope();
-        let owner = owner_identity as *mut LayoutObject;
-        assert!(!owner.is_null(), "selection text-overflow owner");
-        let owner = unsafe { &mut *owner };
-        if owner.StyleRef().TextOverflow().IsClip()
-            || owner.ContainsSelectionFocus() == contains_focus
-        {
-            return None;
-        }
-        owner.SetContainsSelectionFocus(contains_focus);
-        owner.DOMNodeHandle().map(dom_node::Node::Id)
-    }
-
-    /// SelectionEditor::InvalidateTextOverflowLayoutForNode,
-    /// selection_editor.cc:196-212. This is invoked by Page only after the
-    /// deferred internal-default task has begun; the synchronous selection
-    /// transaction never dirties Layout during hit testing.
-    pub fn InvalidateTextOverflowLayoutForNode(&mut self, node_id: u64) -> bool {
-        let _scope = self.NativeScrollPassScope();
-        let Some(owner) = self
-            .GetLayoutTree()
-            .and_then(|tree| tree.GetLayoutObjectForNode(node_id))
-            .map(|owner| owner as *const LayoutObject as *mut LayoutObject)
-        else {
-            return false;
-        };
-        let reason = std::ptr::addr_of!(crate::internal::layout_invalidation_reason::kStyleChange);
-        unsafe { &mut *owner }.SetNeedsLayout(reason);
-        let mut child = unsafe { &*owner }.SlowFirstChild();
-        while let Some(current) = unsafe { child.as_mut() } {
-            let next = current.NextSibling();
-            if current.IsLayoutBlock() {
-                current.SetNeedsLayout(reason);
-            }
-            child = next;
-        }
-        true
-    }
-
     pub fn BoundingBoxForScrollIntoView(&self, id: u64) -> PhysicalRect {
         let _scope = self.NativeScrollPassScope();
         self.GetLayoutTree()
@@ -832,19 +774,6 @@ impl LayoutEngine {
             .map_or_else(PhysicalRect::default, |o| {
                 o.AbsoluteBoundingBoxRectForScrollIntoView()
             })
-    }
-    /// Source: Scrollbar::ConvertFromRootFrame after its FrameView conversion,
-    /// scrollbar.cc:808-830; paint_layer_scrollable_area.cc:388-398.
-    pub fn ScrollbarPointFromContainingFrame(
-        &self,
-        scrollbar: &crate::internal::scrollbar::Scrollbar,
-        point: gfx::Point,
-    ) -> gfx::Point {
-        if self.GetLayoutTree().is_none() {
-            return point;
-        }
-        let _scope = self.NativeScrollPassScope();
-        scrollbar.ConvertContainingFramePointToScrollbar(point)
     }
     /// ScrollMut and ListBoxSelectType::ScrollToOptionTask must borrow the
     /// same service, including when the host omitted interactive scrolling.

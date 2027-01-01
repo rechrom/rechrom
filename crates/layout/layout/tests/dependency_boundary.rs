@@ -32,6 +32,8 @@ const INTERNAL: &[&str] = &[
     "table_row",
     "table_section",
     "intersection_geometry",
+    "pointer_queries",
+    "selection_queries",
     "layout_paint",
     "paint_publication",
     "retained_paint",

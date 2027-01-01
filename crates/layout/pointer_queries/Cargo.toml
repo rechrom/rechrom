@@ -1,0 +1,9 @@
+[package]
+name = "pointer_queries"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../base/foundation" }
+gfx = { path = "../../base/gfx" }
+layout_base = { path = "../layout_base", features = ["translation_in_progress"] }

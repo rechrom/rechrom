@@ -469,7 +469,7 @@ impl LayoutObject {
     /// ancestor's node_ (for generated content its PseudoElement, as
     /// layout_object.cc:4547-4590 walks the same ancestry). Reads the node_
     /// handles only, so it needs no Document lease.
-    pub(crate) fn NearestDOMNodeId(&self) -> Option<u64> {
+    pub fn NearestDOMNodeId(&self) -> Option<u64> {
         let mut current = self;
         loop {
             if let Some(node) = current.DOMNodeHandle() {

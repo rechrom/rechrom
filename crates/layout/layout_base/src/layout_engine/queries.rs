@@ -15,6 +15,12 @@ impl<'a> LayoutRead<'a> {
     pub fn Geometry(self) -> Option<LayoutOutput<'a>> {
         self.0.Output()
     }
+    /// Install this document's virtual dispatch tables only while visiting
+    /// resident objects. A nested query restores the previous document.
+    pub fn WithLayoutTables<R>(self, query: impl FnOnce() -> R) -> R {
+        let _scope = self.0.NativeScrollPassScope();
+        query()
+    }
     pub fn LayoutZoomFactor(self) -> f64 {
         self.0.LayoutZoomFactor()
     }

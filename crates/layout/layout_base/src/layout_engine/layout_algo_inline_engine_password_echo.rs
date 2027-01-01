@@ -7,16 +7,17 @@ use super::*;
 use crate::password_echo::{
     PasswordEchoLayoutSettings, PasswordEchoTimerScheduler, PasswordEchoTimerToken,
 };
-impl LayoutEngine {
+impl LayoutWrite<'_> {
     pub fn MomentarilyRevealLastTypedCharacterIfSecure(
-        &mut self,
+        self,
         node_id: u64,
         offset: usize,
         settings: Option<PasswordEchoLayoutSettings>,
         scheduler: &dyn PasswordEchoTimerScheduler,
     ) -> bool {
-        let _scope = self.NativeScrollPassScope();
-        let Some(object) = self
+        let layout = self.0;
+        let _scope = layout.NativeScrollPassScope();
+        let Some(object) = layout
             .tree_
             .as_mut()
             .and_then(|tree| tree.OutputNodeMut(node_id))
@@ -33,17 +34,20 @@ impl LayoutEngine {
         }
         // The sequence belongs to this LayoutEngine/Page, and survives tree
         // replacement so delayed callbacks cannot address a replacement text.
-        self.next_password_echo_timer_serial_ = self
+        layout.next_password_echo_timer_serial_ = layout
             .next_password_echo_timer_serial_
             .checked_add(1)
             .expect("password timer serial exhausted");
         let token = PasswordEchoTimerToken {
             node_id,
-            serial: self.next_password_echo_timer_serial_,
+            serial: layout.next_password_echo_timer_serial_,
         };
         text.MomentarilyRevealLastTypedCharacter(offset as u32, settings, token, scheduler);
         true
     }
+}
+
+impl LayoutEngine {
     /// Called by the document UserInteraction one-shot with its original
     /// opaque target. Stopped/restarted/destroyed timers return false.
     pub fn PasswordEchoTimerFired(&mut self, token: PasswordEchoTimerToken) -> bool {
