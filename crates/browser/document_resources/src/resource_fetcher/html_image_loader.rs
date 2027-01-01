@@ -400,22 +400,10 @@ impl DocumentResourceFetcher {
             return Ok(());
         }
 
-        if matches!(task.kind, ImageLoaderTaskKind::ResumeDeferred) {
-            let content = loader.GetContent();
-            let already_loaded = content.as_ref().is_some_and(|content| content.IsLoaded());
-            loader.DoUpdateFromElement(&task, content, active);
-            self.LoadDeferredHTMLImageWithBlocking(loader.Element().Id(), task.force_blocking);
-            // A deferred element can share a resource already completed by
-            // another element. The original update still completes this
-            // loader and queues its own load/error event after resumption.
-            if already_loaded {
-                self.NotifyHTMLImageLoaderLayout(&loader);
-                let completion = self.html_images.finished.borrow().clone();
-                self.DeliverHTMLImageLoaderCompletion(loader, false, completion.as_ref());
-            }
-            return Ok(());
-        }
-
+        // ImageLoader::LoadDeferredImage calls UpdateFromElement again
+        // (image_loader.cc:1028-1040). A resize may have selected a new
+        // source while the loader still observes the old deferred content.
+        // Resolve the current source and request key before sharing a fetch.
         let source_present = source.is_some();
         let source = source.filter(|source| {
             !source
@@ -494,10 +482,19 @@ impl DocumentResourceFetcher {
             .borrow()
             .get(&key)
             .map(|(_, content)| content.clone());
+        // ImageLoader::DoUpdateFromElement (image_loader.cc:531-548).
+        // FullImage survives a later sizes/srcset change. It cannot become
+        // deferred again and normally does not block the document load.
+        let full_image = loader.IsLazyFullImage();
+        let defer = lazy
+            && !full_image
+            && !task.force_blocking
+            && task.update != ImageLoaderUpdate::ForcedReload;
+        let blocks_load = !full_image || task.force_blocking;
         let content = if let Some(content) = content {
             content
         } else {
-            if lazy && !task.force_blocking && task.update != ImageLoaderUpdate::ForcedReload {
+            if defer {
                 let content = self.ImageContentForRequest(&source, &request);
                 content.SetDeferred();
                 loader.SetLazyDeferred();
@@ -515,7 +512,7 @@ impl DocumentResourceFetcher {
                 &source,
                 request,
                 task.update == ImageLoaderUpdate::ForcedReload,
-                if !lazy || task.force_blocking {
+                if blocks_load {
                     loader::fetch::ResourceLoadEventPolicy::Regular
                 } else {
                     loader::fetch::ResourceLoadEventPolicy::ForceNonBlockingImage
@@ -535,17 +532,17 @@ impl DocumentResourceFetcher {
                 response_mime_type: None,
                 is_cors_same_origin: None,
                 content_dpr: None,
-                blocks_load: !lazy || task.force_blocking,
+                blocks_load,
             });
             content
         };
-        if lazy && !content.IsLoaded() {
+        if defer && !content.IsLoaded() {
             loader.SetLazyDeferred();
         }
-        let promote = !lazy && !content.IsLoading() && !content.IsLoaded();
+        let promote = !defer && !content.IsLoading() && !content.IsLoaded();
         loader.DoUpdateFromElement(&task, Some(content.clone()), active);
         if promote {
-            self.LoadDeferredHTMLImage(loader.Element().Id());
+            self.LoadDeferredHTMLImageWithBlocking(loader.Element().Id(), task.force_blocking);
         }
 
         self.NotifyHTMLImageLoaderLayout(&loader);
@@ -562,8 +559,8 @@ impl DocumentResourceFetcher {
 impl DocumentResourceFetcher {
     /// LazyImageHelper's callback identifies the actual element/loader. A
     /// second lazy element sharing this resource remains independently deferred.
-    /// HTMLImageElement's two source resume paths share the loader, original
-    /// pending request and Agent task runner. No URL re-admission occurs.
+    /// Both resume paths use the element's loader and Agent task runner.
+    /// Only reuse the deferred request if it still matches the selected source.
     pub fn ResumeDeferredHTMLImage(
         &self,
         node_id: u64,
