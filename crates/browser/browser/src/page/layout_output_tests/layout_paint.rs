@@ -271,6 +271,48 @@ fn animated_style_only_rebinds_published_occurrences_of_the_source() {
 }
 
 #[test]
+fn viewport_scroll_preserves_unvisited_fragment_bindings() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let probe = Probe::default();
+        let mut page = probe.page(&context);
+        page.ParseDocumentSource(
+            "<!doctype html><html id=viewport><body style='margin:0'>
+             <div style='height:4000px'></div>
+             <div id=unrelated style='height:20px;opacity:.5'></div></body></html>",
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let viewport = id(&page.state, "viewport");
+        let unrelated = id(&page.state, "unrelated");
+        let frame = main_document(&page.state);
+        let owner = frame.engines.document.borrow();
+        let mut layout = frame.Layout().borrow_mut();
+        let mut heap = foundation::LayoutHeapScope::new();
+        heap.DeferCollection();
+        assert!(owner.UpdateAnimatedPaintInputs(&mut *layout, &[unrelated]));
+        assert_eq!(probe.0.lock().unwrap().animation_bindings, [0]);
+        probe.events();
+        let doc = owner.GetDocument();
+        layout.Apply(doc, LayoutMutation::ScrollOffset {
+            node_id: viewport,
+            offset: Offset { x: 0., y: 40. },
+            scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+        });
+        let result = layout.Update(
+            doc,
+            Until::Scroll { offset_only: true, refresh_cull_rect: false },
+        );
+        assert_eq!(result.scroll, Some(ScrollLayoutResult::Retained()));
+        assert_eq!(probe.events(), ["index"]);
+        // A viewport offset change updates the LayoutView. It must not
+        // materialize an occurrence of an unrelated, unpainted object.
+        assert!(owner.UpdateAnimatedPaintInputs(&mut *layout, &[unrelated]));
+        assert_eq!(probe.0.lock().unwrap().animation_bindings, [0, 0]);
+    });
+}
+
+#[test]
 fn scroll_dispatches_miss_rebuild_coverage_and_mixed_input_in_order() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
