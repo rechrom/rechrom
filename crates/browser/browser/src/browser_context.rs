@@ -200,13 +200,13 @@ impl BrowserContext {
         }
         // The transport and the document must advertise the same codec.
         // Only ask the platform for a decoder if this slot is still open.
-        let selected_types = rendering.loader.bitmap_types();
+        let selected_types = rendering.decoder.Query().BitmapTypes();
         let images = match (selected_types, &rendering.initial.layout) {
             (None, Some(_)) => host.web_api.images.as_ref().and_then(|p| p.create_decoder()),
             _ => None,
         };
         let observer = client.as_ref().and_then(|client| client.borrow().ResourceObserver());
-        let loader = match rendering.loader.transport() {
+        let loader = match rendering.transport.take() {
             Some(loader) => loader,
             None => self.default_page_loader(
                 selected_types.unwrap_or_else(|| {
@@ -223,7 +223,7 @@ impl BrowserContext {
             threads.workers = scripting.workers;
             let environment = ScriptEnvironment {
                 runtime: scripting.runtime,
-                xhr: match rendering.loader.take_xhr() {
+                xhr: match rendering.xhr.take() {
                     Some(xhr) => xhr,
                     None => loader::fetch::xhr_transport::CreateObservedHTTPTransport(
                         &self.network,

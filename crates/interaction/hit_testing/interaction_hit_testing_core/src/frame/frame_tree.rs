@@ -63,7 +63,7 @@ impl FrameView<'_> {
         let output = self.LayoutOutput()?;
         layout::lifecycle::WithNativeFragments(self.layout.0, |cursor| {
             // A nested SVG query restores the parent scope on return.
-            let _svg_resources = self.layout.Pointer().SVGResourceQueryScope();
+            let _svg_resources = self.layout.Query().SVGResourceQueryScope();
             let child_frames = FrameTreeChildFrames { tree: self.tree };
             read(output, cursor, &child_frames)
         })
@@ -136,7 +136,7 @@ impl LocalChildFrameHitTest for ChildFrameQuery<'_> {
                     should_throttle_rendering: view.view.should_throttle_rendering,
                     has_document: true,
                     is_prepaint_clean: view.IsPrePaintClean(),
-                    has_layout_view: view.layout.Pointer().HasLayoutView(),
+                    has_layout_view: view.layout.Query().HasLayoutView(),
                 })
             })
             .ok()
@@ -177,7 +177,7 @@ impl ChildFrameQuery<'_> {
         view.WithHitTestGeometry(|_, cursor, child_frames| {
             let layout_view = view
                 .layout
-                .Pointer()
+                .Query()
                 .ResidentLayoutView()
                 .ok_or_else(|| self.Required())?;
             let nodes = ResidentDOMNodes::new(
@@ -247,7 +247,7 @@ impl PreparedLayoutViewLifecycle for FrameViewLifecycle<'_, '_> {
         -self
             .view
             .layout
-            .Pointer()
+            .Query()
             .LayoutViewScrolledContentOffset()
             .expect("prepared child LayoutView")
     }

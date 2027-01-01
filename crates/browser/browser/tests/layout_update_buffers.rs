@@ -11,7 +11,7 @@ use layout::{
     LayoutEngine,
     result::{LayoutResultHandle, PaintFragmentCursor},
     values::{NodeKind, PaintImage, StyleResourceBindings},
-    testing::{LayoutObject, LayoutObjectTree, StyleResourceData},
+    testing::{LayoutObject, StyleResourceData},
     mutation::{LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate},
 };
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};
@@ -48,10 +48,13 @@ fn box_style(width: Option<f64>, height: Option<f64>) -> &'static ComputedStyle 
     unsafe { &*style }
 }
 
-fn create_root(tree: &mut LayoutTreeBuilder<'_>, style: &ComputedStyle) -> *mut LayoutObject {
-    let none = StyleResourceData::default();
-    tree.CreateRootFromStyle(1, style, &StyleResourceBindings::FromData(&none), None, String::new())
-        as *mut LayoutObject
+fn attach(engine: &mut LayoutEngine, children: &mut dyn FnMut(&mut LayoutTreeBuilder<'_>, &mut LayoutObject)) {
+    let mut owner = dom::DOM::new();
+    let style = box_style(Some(200.), Some(200.));
+    owner.GetDocumentMut().SetViewportStyle(foundation::Persistent::from_ptr(
+        (style as *const ComputedStyle).cast_mut(),
+    ));
+    engine.UpdateTree(owner.GetDocument(), LayoutTreeUpdate::Attach(children));
 }
 
 fn add_box(
@@ -74,23 +77,17 @@ fn add_box(
 }
 
 fn project(engine: &mut LayoutEngine, ids: &[u64]) {
-    engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update: &mut LayoutTreeUpdate<'_>| {
-        update.AttachLayoutTree(|tree: &mut LayoutTreeBuilder<'_>| {
-            let root = create_root(tree, box_style(Some(200.), Some(200.)));
-            for &id in ids {
-                add_box(tree, unsafe { &mut *root }, id, box_style(Some(20. + id as f64), Some(10.)));
-            }
-        })
-    }));
+    attach(engine, &mut |tree, root| {
+        for &id in ids {
+            add_box(tree, root, id, box_style(Some(20. + id as f64), Some(10.)));
+        }
+    });
 }
 
 fn new_engine(space: &PageHostEnvironment) -> LayoutEngine {
     let registry = browser::CreateLayoutRegistry();
     let mut engine = LayoutEngine::new(&registry);
     ApplyFixtureEnvironment(&mut engine, dom::DOM::new().GetDocument(), space);
-    // The tree over Layout's own frame state, which the doors installed.
-    let tree = LayoutObjectTree::new_with_factories(layout::testing::FrameState(&engine), &registry.objects);
-    layout::testing::ReplaceLayoutTree(&mut engine, tree);
     engine
 }
 
@@ -110,10 +107,14 @@ fn layout_persistent_document(
     ApplyFixtureEnvironment(engine, owner.GetDocument(), space);
     // ImageResourceContent::NotifyObservers: the frame's image catalog.
     if let Some(images) = images {
-        engine.Apply(owner.GetDocument(), LayoutMutation::ImagesChanged(images.clone()));
+        engine.UpdateFrame(layout::mutation::FrameUpdate::Input(owner.GetDocument(), LayoutMutation::ImagesChanged(images.clone())));
     }
     owner.UpdateLayoutTree(engine, interaction);
-    engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+    {
+        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+        engine.Layout();
+        engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+    }
     heap_scope.DeferCollection();
     engine
         .WithPaintInput(|input| input.Handle().clone()).unwrap()
@@ -141,7 +142,7 @@ fn geometry(handle: &LayoutResultHandle, out: &mut Vec<(u64, f64, f64, f64, f64)
 /// lifecycle door (Until::Paint) and rasterizes the committed artifact.
 fn paint_pixels(engine: &LayoutEngine, owner: &dom::DOM) -> Vec<u8> {
     engine.WithPaintInput(|layout| {
-        let _svg_resources = engine.Pointer().SVGResourceQueryScope();
+        let _svg_resources = engine.Query().SVGResourceQueryScope();
         let mut paint = paint::PaintEngine::default();
         let update = paint.Update(
             paint::PaintUpdateInput {
@@ -160,10 +161,65 @@ fn paint_pixels(engine: &LayoutEngine, owner: &dom::DOM) -> Vec<u8> {
 }
 
 fn layout_geometry(engine: &mut LayoutEngine) -> Vec<(u64, f64, f64, f64, f64)> {
-    engine.Update(dom::DOM::new().GetDocument(), layout::lifecycle::Until::PrePaint);
+    {
+        let owner = dom::DOM::new();
+        let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+        engine.Layout();
+        engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+    }
     let mut result = Vec::new();
     engine.WithPaintInput(|input| geometry(input.Handle(), &mut result)).unwrap();
     result
+}
+
+#[test]
+fn layout_update_buffers_accept_root_size_without_document_or_page() {
+    test_thread::run(|| {
+        use layout::mutation::FrameUpdate;
+        let registry = layout::CreateLayoutRegistry(Default::default());
+        let mut engine = LayoutEngine::new(&registry);
+        let engine: &mut dyn layout::lifecycle::ILayoutEngine = &mut engine;
+        let size = layout::values::Size { width: 320., height: 180. };
+        let resize = || FrameUpdate::SetLayoutSize { available_size: size, viewport: None };
+        assert!(engine.UpdateFrame(resize()).layout);
+        assert!(engine.UpdateFrame(resize()).is_empty());
+        assert_eq!(engine.Query().LayoutSize(), (size, None));
+        assert!(!engine.Layout().updated);
+        assert!(engine.Query().Output().is_none());
+        assert!(engine.Fragments().is_none());
+    });
+}
+
+#[test]
+fn empty_document_owns_one_view_until_detach() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let space = browser::CreatePageHostEnvironment(320, 240);
+        let mut engine = new_engine(&space);
+        let owner = dom::DOM::new();
+        let doc = owner.GetDocument();
+        assert!(engine.UpdateTree(doc, LayoutTreeUpdate::Initialize).layout);
+        assert!(layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root().IsLayoutView());
+        assert!(engine.UpdateTree(doc, LayoutTreeUpdate::Initialize).is_empty());
+        assert!(engine.Fragments().is_none());
+        let root = layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root() as *const LayoutObject;
+        assert!(engine.UpdateTree(doc, LayoutTreeUpdate::EnsureAttached(&mut |_, _| {
+            panic!("a clean document must not reattach")
+        })).is_empty());
+        assert_eq!(root, layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root() as *const LayoutObject);
+        {
+            let _lease = layout::lifecycle::DocumentLease::new(doc);
+            assert!(engine.Layout().updated);
+            assert!(engine.Query().Output().is_some());
+            assert!(engine.Fragments().is_none());
+            assert!(engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint).paint);
+            assert_eq!(engine.Fragments().unwrap().Ids().unwrap().count(), 1);
+            assert!(!engine.Layout().laid_out);
+        }
+        assert!(engine.UpdateTree(doc, LayoutTreeUpdate::DetachDocument).layout);
+        assert!(layout::testing::ResidentLayoutTree(engine.Query()).is_none());
+        assert!(engine.Fragments().is_none());
+    });
 }
 
 #[test]
@@ -184,33 +240,26 @@ fn complete_tree_updates_survive_reorder_removal_and_failed_build() {
             let mut fresh = new_engine(&space);
             project(&mut fresh, ids);
             assert_eq!(actual, layout_geometry(&mut fresh));
-            let root = engine.Pointer().ResidentLayoutTree().unwrap().Root() as *const LayoutObject;
+            let root = layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root() as *const LayoutObject;
             project(&mut engine, ids);
             assert_eq!(
                 root,
-                engine.Pointer().ResidentLayoutTree().unwrap().Root() as *const LayoutObject
+                layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root() as *const LayoutObject
             );
             assert_eq!(
-                engine.Pointer().ResidentLayoutTree().unwrap().UpdateStats().reused,
+                layout::testing::ResidentLayoutTree(engine.Query()).unwrap().UpdateStats().reused,
                 ids.len() + 1
             );
-            assert_eq!(engine.Pointer().ResidentLayoutTree().unwrap().UpdateStats().created, 0);
+            assert_eq!(layout::testing::ResidentLayoutTree(engine.Query()).unwrap().UpdateStats().created, 0);
             assert_eq!(actual, layout_geometry(&mut engine));
         }
         let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(
-                &mut |update: &mut LayoutTreeUpdate<'_>| {
-                    update.AttachLayoutTree(|tree: &mut LayoutTreeBuilder<'_>| {
-                        create_root(tree, box_style(None, None));
-                        panic!("intentional failed projection");
-                    })
-                },
-            ));
+            attach(&mut engine, &mut |_, _| panic!("intentional failed projection"));
         }));
         assert!(failure.is_err());
         project(&mut engine, &[8, 9]);
         assert_eq!(
-            engine.Pointer().ResidentLayoutTree().unwrap().UpdateStats().created,
+            layout::testing::ResidentLayoutTree(engine.Query()).unwrap().UpdateStats().created,
             3,
             "failed-build cleanup removes both maps' records"
         );
@@ -219,7 +268,7 @@ fn complete_tree_updates_survive_reorder_removal_and_failed_build() {
         project(&mut fresh, &[8, 9]);
         assert_eq!(actual, layout_geometry(&mut fresh));
         project(&mut engine, &[8, 9]);
-        assert_eq!(engine.Pointer().ResidentLayoutTree().unwrap().UpdateStats().reused, 3);
+        assert_eq!(layout::testing::ResidentLayoutTree(engine.Query()).unwrap().UpdateStats().reused, 3);
         assert_eq!(actual, layout_geometry(&mut engine));
     });
 }
@@ -369,7 +418,7 @@ fn retained_style_inputs_survive_dom_replacement_and_collection() {
                 .Get();
             old = foundation::WeakPersistent::from_ptr(canonical);
             assert_ne!(
-                engine.Pointer().ResidentLayoutTree().unwrap().Root().StyleRef() as *const _,
+                layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root().StyleRef() as *const _,
                 canonical.cast_const(),
                 "font binding must exercise a distinct native style"
             );
@@ -600,40 +649,26 @@ fn dirty_subtree_updates_match_fresh_and_retain_clean_sibling_identity() {
             }
         }
         fn complete(engine: &mut LayoutEngine, ids: &[u64], width: f64) {
-            engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
-                update.AttachLayoutTree(|tree| {
-                    let parent = create_root(tree, box_style(Some(200.), Some(200.)));
-                    branch(tree, unsafe { &mut *parent }, ids, width);
-                    add_box(tree, unsafe { &mut *parent }, 3, box_style(Some(150.), Some(20.)));
-                })
-            }));
-        }
-        fn has_layout_view(engine: &mut LayoutEngine) -> bool {
-            let mut resident = false;
-            engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
-                resident = update.HasLayoutView();
-            }));
-            resident
+            attach(engine, &mut |tree, parent| {
+                branch(tree, parent, ids, width);
+                add_box(tree, parent, 3, box_style(Some(150.), Some(20.)));
+            });
         }
         fn reattach(
             engine: &mut LayoutEngine,
             parent_id: u64,
             attach: &mut dyn FnMut(&mut LayoutTreeBuilder<'_>, &mut LayoutObject),
         ) -> bool {
-            let mut applied = false;
-            engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
-                applied = update.ReattachLayoutTree(2, parent_id, |tree, parent| {
-                    attach(tree, parent)
-                });
-            }));
-            applied
+            !engine.UpdateTree(dom::DOM::new().GetDocument(), LayoutTreeUpdate::Rebuild {
+                node_id: 2, parent_id, attach,
+            }).is_empty()
         }
         let space = browser::CreatePageHostEnvironment(320, 240);
         let mut engine = new_engine(&space);
-        assert!(!has_layout_view(&mut engine));
+        assert!(layout::testing::ResidentLayoutTree(engine.Query()).is_none());
         complete(&mut engine, &[7, 8], 80.);
         let before = layout_geometry(&mut engine);
-        assert!(has_layout_view(&mut engine));
+        assert!(layout::testing::ResidentLayoutTree(engine.Query()).is_some());
         let clean = engine.Query().Output().unwrap().Node(3).unwrap().PaintClientId();
         assert!(!reattach(&mut engine, 999, &mut |_, _| {
             panic!("invalid parent was admitted")
@@ -671,14 +706,11 @@ fn reattaching_a_parent_preserves_only_unchanged_child_font_requests() {
         let mut engine = new_engine(&space);
         let style = box_style(Some(100.), Some(30.));
         let mut child = std::ptr::null_mut();
-        engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
-            update.AttachLayoutTree(|tree| {
-                let root = create_root(tree, box_style(Some(200.), Some(200.)));
-                let parent = add_box(tree, unsafe { &mut *root }, 2, style);
-                child = add_box(tree, unsafe { &mut *parent }, 3, style);
-                add_box(tree, unsafe { &mut *parent }, 4, style);
-            })
-        }));
+        attach(&mut engine, &mut |tree, root| {
+            let parent = add_box(tree, root, 2, style);
+            child = add_box(tree, unsafe { &mut *parent }, 3, style);
+            add_box(tree, unsafe { &mut *parent }, 4, style);
+        });
         layout_geometry(&mut engine);
         let bound = unsafe { &*child }.StyleRef().GetFont();
         assert!(!bound.is_null());
@@ -694,8 +726,10 @@ fn reattaching_a_parent_preserves_only_unchanged_child_font_requests() {
         )));
         let changed = foundation::Persistent::from_ptr(builder.TakeStyle().cast_mut());
         let mut changed_child = std::ptr::null_mut();
-        engine.Apply(dom::DOM::new().GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
-            assert!(update.ReattachLayoutTree(2, 1, |tree, root| {
+        let update = engine.UpdateTree(dom::DOM::new().GetDocument(), LayoutTreeUpdate::Rebuild {
+            node_id: 2,
+            parent_id: 1,
+            attach: &mut |tree, root| {
                 tree.Reattach(&[2]);
                 let parent = add_box(tree, root, 2, style);
                 let same = add_box(tree, unsafe { &mut *parent }, 3, box_style(Some(90.), Some(30.)));
@@ -704,8 +738,9 @@ fn reattaching_a_parent_preserves_only_unchanged_child_font_requests() {
                 assert_ne!(same, child);
                 assert_eq!(unsafe { &*same }.StyleRef().GetFont(), bound);
                 assert_ne!(unsafe { &*changed_child }.StyleRef().GetFont(), bound);
-            }));
-        }));
+            },
+        });
+        assert!(update.layout);
         layout_geometry(&mut engine);
         assert_eq!(unsafe { &*changed_child }.StyleRef().ComputedFontSize(), 27.);
     });
@@ -723,15 +758,9 @@ fn animated_opacity_keeps_the_resolved_font_only_for_the_same_font_request() {
         let initial = foundation::Persistent::from_ptr(builder.TakeStyle().cast_mut());
         let style = unsafe { &*initial.Get() };
         let mut child = std::ptr::null_mut();
-        engine.Apply(
-            dom.GetDocument(),
-            LayoutMutation::TreeUpdate(&mut |update| {
-                update.AttachLayoutTree(|tree| {
-                    let root = create_root(tree, box_style(Some(200.), Some(200.)));
-                    child = add_box(tree, unsafe { &mut *root }, 2, style);
-                })
-            }),
-        );
+        attach(&mut engine, &mut |tree, root| {
+            child = add_box(tree, root, 2, style);
+        });
         layout_geometry(&mut engine);
         let bound = unsafe { &*child }.StyleRef().GetFont();
         assert!(!bound.is_null());
@@ -755,14 +784,14 @@ fn animated_opacity_keeps_the_resolved_font_only_for_the_same_font_request() {
             }
             let sample = foundation::Persistent::from_ptr(builder.TakeStyle().cast_mut());
             let sample = unsafe { &*sample.Get() };
-            engine.Apply(
+            engine.UpdateFrame(layout::mutation::FrameUpdate::Input(
                 dom.GetDocument(),
                 LayoutMutation::PaintStyle {
                     node_id: 2,
                     style: sample,
                     resources: &StyleResourceBindings::FromData(&resources),
                 },
-            );
+            ));
             let resident = unsafe { &*child }.StyleRef();
             assert_eq!(resident.Opacity(), opacity);
             if change_font {

@@ -51,7 +51,7 @@ fn block_page(context: &crate::BrowserContext, block: Arc<dyn IBlockLayoutEngine
         &block
     ));
     let mut rendering = styled_engines();
-    rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+    rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
     Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()
 }
 
@@ -142,14 +142,14 @@ fn supplied_block_controls_simplified_layout_and_full_retry() {
         // constant. Fixed descendants make the root eligible for reuse.
         for (attempt, width) in [(1, 310), (2, 320)] {
             let doc = main_document(&page.state);
-            assert!(doc.SetLayoutSize(
+            assert!(page.state.MainFrame().SetLayoutSize(
                 Size {
                     width: 320.,
                     height: 200.
                 },
                 Some(crate::CreateViewportGeometry(width, 200)),
             ));
-            doc.engines.document.borrow_mut().InvalidateLayoutGeometry();
+            doc.document.borrow_mut().InvalidateLayoutGeometry();
             page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
             assert_eq!(block.updates.load(Relaxed), attempt);
             assert_eq!(block.layouts.load(Relaxed) > calls[2], attempt == 2);

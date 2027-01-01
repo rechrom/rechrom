@@ -313,7 +313,7 @@ impl FrameScrollOwner {
     }
 
     fn LayoutForNode(&self, node_id: u64) -> Option<NativeAutoscrollLayout> {
-        self.Layout(|engine| engine.Scroll().LogicalScrollLayoutFor(node_id))?
+        self.Layout(|engine| engine.Query().LogicalScrollLayoutFor(node_id))?
     }
 
     fn Node(self: &Rc<Self>, layout: NativeAutoscrollLayout) -> ScrollNodeRef {
@@ -617,7 +617,7 @@ impl ProgrammaticScrollAnimatorSink for FrameProgrammaticScrollAnimatorSink {
         if self.doors.host.ScrollAnimationTimeline(request.element).is_some() {
             return None;
         }
-        let offset = self.doors.Layout(|engine| engine.Scroll().ScrollOffset(request.node_id))??;
+        let offset = self.doors.Layout(|engine| engine.Query().ScrollOffset(request.node_id))??;
         Some(gfx::Vector2dF::new(offset.x as f32, offset.y as f32))
     }
 
@@ -1003,7 +1003,7 @@ impl ScrollFrame {
                 .map(|layout| self.owner.Node(layout)),
             layout_view_node: self
                 .owner
-                .Layout(|engine| engine.Scroll().LogicalScrollLayoutView())
+                .Layout(|engine| engine.Query().LogicalScrollLayoutView())
                 .flatten()
                 .map(|layout| self.owner.Node(layout)),
             // The frame has no resident VisualViewport ScrollableArea.
@@ -1058,7 +1058,7 @@ impl FrameScrollServices {
                 debug_assert!(engine.Query().Output().is_some());
                 if let Some(node_id) = node_id {
                     debug_assert!(engine
-                        .EventRegistry()
+                        .Query().events
                         .EventRegistryLayout(Some(node_id))
                         .is_some());
                 }

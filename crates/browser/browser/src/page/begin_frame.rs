@@ -417,7 +417,7 @@ impl super::input::WidgetInputHandler<'_, '_> {
         // inactive Page (mouse_event_manager.cc RecomputeMouseHover-
         // StateIfNeeded), so listeners that force layout re-dirty it for
         // the following frame.
-        let root = self.lifecycle.state.FrameTree().root;
+        let root = self.lifecycle.state.MainFrame().state.Identity();
         // While a new Document has no first frame its widget defers
         // main-frame updates (WidgetInputHandlerManager's
         // kDeferMainFrameUpdates window), so Chromium runs no
@@ -442,7 +442,7 @@ impl super::input::WidgetInputHandler<'_, '_> {
                 // PrePaint revision, so prove resident layer order before
                 // entering EventHandler's no-lifecycle hit test.
                 super::frame_view_host::PreparePrePaintClean(
-                    &self.lifecycle.state.FrameTree().main_frame,
+                    self.lifecycle.state.MainFrame(),
                 )
                 .map_err(|error| {
                     io::Error::other(format!("synthetic hover geometry: {error:?}"))
@@ -477,7 +477,7 @@ impl super::input::WidgetInputHandler<'_, '_> {
                 cycle.UpdateFrameAndStartVisibleDeferredImages()?;
             }
             cycle.Input()?.DrainFrameInputsWith(raf_aligned)?;
-            for frame in cycle.state.FrameTree().FramesInTreeOrder() {
+            for frame in cycle.state.MainFrame().FramesInTreeOrder() {
                 if let Some(window) = frame.DomWindow() {
                     window.DispatchScrollEvents();
                     window.DispatchAnimationFrameEvents();

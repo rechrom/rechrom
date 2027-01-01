@@ -54,12 +54,7 @@ pub fn ViewportStyleForDocument(
         &DocumentLocale(),
         media.layout_zoom_factor,
     );
-    builder.SetZIndex(0);
-    builder.SetForcesStackingContext(true);
-    builder.SetDisplay(EDisplay::kBlock);
-    builder.SetPosition(EPosition::kAbsolute);
-    builder.SetOverflowX(EOverflow::kAuto);
-    builder.SetOverflowY(EOverflow::kAuto);
+    builder.SetViewportDefaults();
     TakeBuilderStyle(builder)
 }
 

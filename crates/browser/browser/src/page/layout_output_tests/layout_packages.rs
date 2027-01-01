@@ -227,8 +227,7 @@ fn replaced_measurement_and_image_updates_use_the_same_engine() {
         });
         // The page paint service supplies the SVG document image decoder.
         let mut rendering = PageRendering::default_in(&context.memory_allocator, context.options.fonts.render, None);
-        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-        drop(registry);
+        rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         let src = |w: usize| format!(
             "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='{w}' height='12'/%3E"
@@ -286,8 +285,7 @@ fn injected_grid_and_flex_engines_follow_the_page_across_documents() {
             ..Default::default()
         });
         let mut rendering = styled_engines();
-        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-        drop(registry);
+        rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         for width in [40., 75.] {
             let before = [flex.counts(), grid.counts()];
@@ -376,8 +374,7 @@ fn out_of_flow_engine_receives_positioned_candidates() {
             ..Default::default()
         });
         let mut rendering = styled_engines();
-        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-        drop(registry);
+        rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         let x = |page: &Page, name| geometry(&page.state, id(&page.state, name))[0].x;
         for left in [10, 24] {
@@ -471,8 +468,7 @@ fn published_grid_tracks_and_table_geometry_survive_layout_heap_collection() {
             ..Default::default()
         });
         let mut rendering = styled_engines();
-        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-        drop(registry);
+        rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
 
         for width in [60, 90] {

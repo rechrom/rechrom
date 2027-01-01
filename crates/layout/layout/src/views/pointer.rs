@@ -13,8 +13,6 @@ pub use layout_base::engine::pointer::pointer_scroll_controls::{
     NativeResizePlan, NativeScrollbarInteraction,
 };
 use layout_base::internal::layout_box::LayoutBox;
-use layout_base::internal::layout_object::LayoutObject;
-use layout_base::internal::layout_object_builder::LayoutObjectTree;
 use layout_base::internal::layout_pass_scope::SVGResourceQueryScope;
 use layout_base::internal::layout_view::LayoutView;
 use layout_base::internal::scrollbar::Scrollbar;
@@ -43,9 +41,6 @@ pub trait PointerQueries {
     /// Whether `node_id` currently has an attached LayoutObject.
     fn HasLayoutObjectForNode(&self, node_id: u64) -> bool;
 
-    /// The resident LayoutView root object.
-    fn LayoutViewRoot(&self) -> Option<&LayoutObject>;
-
     /// The resident root downcast to its LayoutView, for hit-test queries
     /// that enter the LayoutView directly (`LayoutView::HitTest*`). `None`
     /// when no tree exists or the root is not a LayoutView.
@@ -60,9 +55,6 @@ pub trait PointerQueries {
     /// for the whole Paint/PrePaint call; dropping it leaves the scope.
     fn SVGResourceQueryScope(&self) -> Option<SVGResourceQueryGuard<'_>>;
 
-    /// The whole resident LayoutObject tree. Test fixtures and diagnostics
-    /// only; production consumers use the narrow facts above.
-    fn ResidentLayoutTree(&self) -> Option<&LayoutObjectTree>;
     fn MouseCoordinateLayout(&self, id: u64) -> Option<NativeMouseCoordinateLayout>;
 
     fn MouseLayoutViewportScrollOffset(&self) -> Option<(f32, f32)>;
@@ -88,25 +80,6 @@ pub trait PointerQueries {
         &self,
         object: &NativeMouseCoordinateLayout,
     ) -> Option<NativeDragNodeImageGeometry>;
-    fn PointerScrollbarInteraction(
-        &self,
-        scrollbar: &Scrollbar,
-        interaction: NativeScrollbarInteraction,
-        is_popup: bool,
-    ) -> Option<(NativePointerResizeArea, NativeOverlayVisibilityUpdate)>;
-
-    #[allow(clippy::too_many_arguments)]
-    fn PublishPointerMacScrollbarAnimation(
-        &self,
-        scrollbar: &Scrollbar,
-        thumb: f32,
-        track: f32,
-        width: i32,
-        thumb_dirty: bool,
-        track_dirty: bool,
-        hidden: Option<bool>,
-    ) -> Option<NativeMacScrollbarAnimationUpdate>;
-
     fn PointerScrollbarTargetThumbGeometry(
         &self,
         scrollbar: &Scrollbar,
@@ -146,13 +119,6 @@ pub trait PointerQueries {
     ) -> Option<NativeResizePlan>;
 }
 
-impl LayoutEngine {
-    #[inline]
-    pub fn Pointer(&self) -> &dyn PointerQueries {
-        self
-    }
-}
-
 impl PointerQueries for LayoutEngine {
     #[inline]
     fn HasLayoutView(&self) -> bool {
@@ -170,18 +136,14 @@ impl PointerQueries for LayoutEngine {
             .is_some()
     }
     #[inline]
-    fn LayoutViewRoot(&self) -> Option<&LayoutObject> {
-        self.engine.GetLayoutTree().map(LayoutObjectTree::Root)
-    }
-    #[inline]
     fn ResidentLayoutView(&self) -> Option<&LayoutView> {
-        let root = self.LayoutViewRoot()?;
+        let root = self.engine.GetLayoutTree()?.Root();
         // SAFETY: the downcast target is the root object, borrowed from self.
         unsafe { foundation::DynamicTo::<LayoutView>(root).as_ref() }
     }
     #[inline]
     fn LayoutViewScrolledContentOffset(&self) -> Option<PhysicalOffset> {
-        let root = self.LayoutViewRoot()?;
+        let root = self.engine.GetLayoutTree()?.Root();
         // SAFETY: the downcast target is the root object, borrowed from self.
         let box_ = unsafe { foundation::DynamicTo::<LayoutBox>(root).as_ref() }?;
         Some(box_.ScrolledContentOffset())
@@ -193,10 +155,6 @@ impl PointerQueries for LayoutEngine {
             .map(|tree| SVGResourceQueryGuard {
                 _scope: SVGResourceQueryScope::new(tree),
             })
-    }
-    #[inline]
-    fn ResidentLayoutTree(&self) -> Option<&LayoutObjectTree> {
-        self.engine.GetLayoutTree()
     }
     #[inline]
     fn MouseCoordinateLayout(&self, id: u64) -> Option<NativeMouseCoordinateLayout> {
@@ -247,39 +205,6 @@ impl PointerQueries for LayoutEngine {
     ) -> Option<NativeDragNodeImageGeometry> {
         let (engine, pass) = self.engine.PointerEngine()?;
         engine.DragNodeImageGeometry(pass, object)
-    }
-    #[inline]
-    fn PointerScrollbarInteraction(
-        &self,
-        scrollbar: &Scrollbar,
-        interaction: NativeScrollbarInteraction,
-        is_popup: bool,
-    ) -> Option<(NativePointerResizeArea, NativeOverlayVisibilityUpdate)> {
-        let (engine, pass) = self.engine.PointerEngine()?;
-        engine.PointerScrollbarInteraction(pass, scrollbar, interaction, is_popup)
-    }
-    #[inline]
-    fn PublishPointerMacScrollbarAnimation(
-        &self,
-        scrollbar: &Scrollbar,
-        thumb: f32,
-        track: f32,
-        width: i32,
-        thumb_dirty: bool,
-        track_dirty: bool,
-        hidden: Option<bool>,
-    ) -> Option<NativeMacScrollbarAnimationUpdate> {
-        let (engine, pass) = self.engine.PointerEngine()?;
-        engine.PublishPointerMacScrollbarAnimation(
-            pass,
-            scrollbar,
-            thumb,
-            track,
-            width,
-            thumb_dirty,
-            track_dirty,
-            hidden,
-        )
     }
     #[inline]
     fn PointerScrollbarTargetThumbGeometry(

@@ -46,6 +46,10 @@ impl PersistentDocument {
         }
     }
 
+    pub fn HasLayoutTreeDetachments(&self) -> bool {
+        !self.layout_tree_detachments.is_empty()
+    }
+
     pub fn TakeLayoutTreeDetachments(&mut self) -> Vec<DocumentLayoutTreeDetachment> {
         std::mem::take(&mut self.layout_tree_detachments)
     }

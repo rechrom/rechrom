@@ -15,7 +15,7 @@ fn printed_page(
         ..Default::default()
     });
     let mut rendering = styled_engines();
-    rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+    rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
     Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()
 }
 
@@ -328,8 +328,7 @@ fn modal_focus_preserves_the_missing_positioning_error_through_script_teardown()
             context.options.fonts.render,
             Some(crate::InteractionModule::default()),
         );
-        rendering.initial.layout =
-            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
         let mut config = PageConfig::new(&context, 320., 200., rendering);
         config.scripts = crate::ScriptConfig::Enabled;
         let mut page = Page::new(config).unwrap();
@@ -426,11 +425,11 @@ fn subframes_use_print_media_without_a_page_sequence() {
         )).unwrap();
         for _ in 0..100 {
             page.RunTask().unwrap();
-            if !page.IsLoading() && page.state.FrameTree().FramesInTreeOrder().len() == 2 {
+            if !page.IsLoading() && page.state.MainFrame().FramesInTreeOrder().len() == 2 {
                 break;
             }
         }
-        let frames = page.state.FrameTree().FramesInTreeOrder();
+        let frames = page.state.MainFrame().FramesInTreeOrder();
         assert_eq!(frames.len(), 2);
         let child = frames[1].CurrentDocument().unwrap();
         for area in [
@@ -443,11 +442,11 @@ fn subframes_use_print_media_without_a_page_sequence() {
         ] {
             page.SetPrintPageArea(area).unwrap();
             page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
-            let facts = child.MediaFacts(&page.state);
+            let facts = frames[1].MediaFacts(&page.state);
             assert_eq!(facts.printing, area.is_some());
             assert_eq!(facts.print_initial_containing_block, None);
             assert_eq!(
-                page.MainDocument()
+                page.state.MainFrame()
                     .MediaFacts(&page.state)
                     .print_initial_containing_block,
                 area.map(|_| Size {
@@ -833,17 +832,15 @@ fn the_selected_page_resolver_handles_named_retries_and_releases_its_inputs() {
         let context = crate::BrowserContext::with_script_provider(None);
         let resolver = Rc::new(super::super::engine_lifecycle::FixtureResolver::default());
         let mut rendering = navigation_engines();
-        let style = style::StyleEngine::new(
+        let style = crate::style_instances(
             &rendering.initial.document.borrow(),
             crate::StyleComponents {
                 resolver: resolver.clone(),
                 ..Default::default()
             },
         );
-        rendering.initial.style = Some(Rc::new(RefCell::new(style)));
-        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(
-            &crate::CreateLayoutRegistry(),
-        ))));
+        rendering.initial.SetTestStyle(style);
+        rendering.initial.SetTestLayout(crate::layout_instances(crate::CreateLayoutRegistry(), Default::default()));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         let html = "<!doctype html><style>body{margin:0}@page Inset{margin:4px}</style><div id=flow style='page:Inset;height:18px'></div>";
         page.ParseDocumentSource(html).unwrap();
@@ -1591,13 +1588,11 @@ fn page_margin_images_use_the_selected_replaced_engine_and_release_their_sources
             context.options.fonts.render,
             None,
         );
-        rendering.initial.layout =
-            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-        drop(registry);
+        rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         let sources = |page: &Page| {
             let doc = page.MainDocument();
-            let owner = doc.engines.document.borrow();
+            let owner = doc.document.borrow();
             let document = owner.GetDocument();
             document
                 .ReferencedStyleImageConsumers()
@@ -1632,7 +1627,7 @@ fn page_margin_images_use_the_selected_replaced_engine_and_release_their_sources
             let doc = page.MainDocument();
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
             let resource_id = loop {
-                let owner = doc.engines.document.borrow();
+                let owner = doc.document.borrow();
                 if let Some(image) = owner.GetDocument().ImageResourceFor(url) {
                     break image.id;
                 }

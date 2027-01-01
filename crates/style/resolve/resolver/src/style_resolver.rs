@@ -69,7 +69,7 @@ use dom::persistent_document::{CompatibilityMode, DOMNamespace, DOMNodeType, DOM
 use dom::{Document, UserInteractionState};
 use text_break::layout_locale::LayoutLocale;
 use foundation::{AtomicString, HashFloat, HashInt, Persistent, TextDirection};
-use style_values::{CSSBitset, CSSPropertyID, CSSValueID, EDisplay, EInsideLink, EInteractivity, EOrder, EOverflow, EPosition, EUserModify};
+use style_values::{CSSBitset, CSSPropertyID, CSSValueID, EDisplay, EInsideLink, EInteractivity, EOrder, EOverflow, EUserModify};
 #[cfg(test)]
 use layout_style::style::appearance::AppearanceValue;
 use layout_style::style::computed_style::{ComputedStyle, ComputedStyleBuilder};

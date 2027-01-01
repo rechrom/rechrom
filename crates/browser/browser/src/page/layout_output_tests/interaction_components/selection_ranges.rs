@@ -205,7 +205,7 @@ fn raw_and_primary_range_reads_validate_the_document_before_dispatch() {
             let mut heap = foundation::LayoutHeapScope::new();
             heap.DeferCollection();
             let frame = page.state.RootInteraction().unwrap();
-            let document = page.MainDocument().engines.document.Handle();
+            let document = page.MainDocument().document.Handle();
             let node_id = id(&page.state, "para");
             let range = dom::DOMStaticRange {
                 start: dom::DOMBoundaryPoint { node_id, offset: 0 },
@@ -283,7 +283,7 @@ fn focus_restores_the_injected_controls_backward_utf16_selection() {
                 field.selectionDirection !== 'backward') throw Error('lost direction');",
                 );
                 let frame = page.state.RootInteraction().unwrap();
-                let document = page.MainDocument().engines.document.Handle();
+                let document = page.MainDocument().document.Handle();
                 trace.reject.set(true);
                 assert!(!frame.SetTextControlSelectionRange(&document, field, 0, 1, false));
                 assert_eq!(
@@ -425,7 +425,7 @@ fn reset_and_spin_default_reach_the_installed_control_child() {
                 document.getElementById('owner').reset();");
             assert_eq!(trace.reset.take(),Some(text));
             let frame=page.state.RootInteraction().unwrap();
-            let document=page.MainDocument().engines.document.Handle();
+            let document=page.MainDocument().document.Handle();
             let read=frame.Query().TextControlSelectionSnapshot(&document,text).unwrap();
             assert_eq!((read.start,read.end),(3,3));
             let spin={

@@ -85,7 +85,7 @@ pub struct WebFrameWidget {
     /// PrePaint records the targets. Only the subsequent artifact push
     /// knows which property nodes survived layerization (local_frame_view.cc:2975-3005).
     pending_animation_bindings: Cell<Vec<(
-        Weak<FrameDocument>,
+        WeakDocument,
         Vec<paint::artifact::CompositedAnimationPropertyBinding>,
     )>>,
     // The compositor clock and the raster workers WidgetBase hands cc
@@ -164,7 +164,7 @@ impl WebFrameWidget {
 
     pub(super) fn TextInputInfo(&self) -> Option<interaction::queries::TextInputState> {
         let doc = self.LocalRoot()?.CurrentDocument()?;
-        doc.Interaction()?.Query().TextInputState(&doc.engines.document.Handle())
+        doc.Interaction()?.Query().TextInputState(&doc.document.Handle())
     }
 
     // WebFrameWidgetImpl::DidHandleGestureEvent (web_frame_widget_impl.cc:4484-4496).
@@ -186,7 +186,7 @@ impl WebFrameWidget {
         let target = self.LocalRoot().and_then(|root| {
             let doc = root.CurrentDocument()?;
             let node = doc.Interaction()?.Query().State().focused_element?;
-            let token = doc.engines.document.borrow().GetDocument().Token();
+            let token = doc.document.borrow().GetDocument().Token();
             Some((token, node.Id()))
         });
         self.show_ime_for.set(target);
@@ -402,7 +402,7 @@ impl<'a> WidgetClient<'a> {
 
     fn CommitCompositorScrollOffsets(&mut self) {
         if std::mem::take(&mut self.commit_scroll_offsets) {
-            if let Some(tree) = self.widget.LocalRoot().and_then(|frame| frame.Tree()) {
+            if let Some(tree) = self.widget.LocalRoot() {
                 tree.CommitCompositorScrollOffsets();
             }
         }
@@ -462,7 +462,7 @@ impl<'a> WidgetClient<'a> {
                 let document = frame.CurrentDocument()?;
                 Some((frame, document))
             })
-            .filter(|(_, document)| document.engines.document.HasRenderableRoot())
+            .filter(|(_, document)| document.document.HasRenderableRoot())
         else {
             processed.set(sequence);
             return Ok(None);
@@ -478,37 +478,24 @@ impl<'a> WidgetClient<'a> {
         // already the value ScrollingCoordinator must reflect. Multiplying it
         // again here made every main-thread commit reset the active tree to a
         // different offset, observed as a jump or rebound at DPR != 1.
-        let local = root_document
-            .Layout()
-            .borrow_mut()
-            .ScrollMut()
-            .DidCompositorScroll(native_element, offset, source_type);
+        let changes = root_document.UpdateScroll(
+            document::ScrollInput::Compositor(native_element, offset, source_type), true,
+        );
         // ScrollableArea::DidCompositorScroll -> UpdateScrollOffset also runs
         // ScrollingCoordinator::UpdateCompositorScrollOffset
         // (paint_layer_scrollable_area.cc:478-482); the main cc ScrollTree
         // already holds the impl offset unless Blink clamped it.
-        root_document.UpdateCompositorScrollOffsets();
-        let Some(update) = local else {
+        local_root.UpdateCompositorScrollOffsets(&root_document);
+        let Some(target) = changes.scroll_target else {
             // The other frames' areas share the same cc scroll tree.
-            let target = local_root.Tree().and_then(|tree| {
-                tree.ReflectCompositorScrollElement(native_element, offset, source_type)
-            });
+            let target = local_root.ReflectCompositorScrollElement(native_element, offset, source_type);
             processed.set(sequence);
             return Ok(target);
         };
         local_root.ApplyAnimationMutation(animation::AnimationMutation::InvalidatePaintBatch);
-        // DidCompositorScroll has already committed the resident native area,
-        // the offset's only owner; the Document enqueues the scroll event and
-        // queues the compositor acknowledgement for the retained
-        // fragment/property state.
-        let invalidation = root_document.engines.document.DidCompositorScroll(
-            update.target_node_id,
-            update.before,
-            update.offset,
-        );
-        local_root.ApplyInvalidation(invalidation);
+        local_root.ApplyInvalidation(changes.invalidation);
         processed.set(sequence);
-        Ok(Some(update.target_node_id))
+        Ok(Some(target))
     }
 }
 
@@ -599,7 +586,7 @@ impl LayerTreeHostClient for WidgetClient<'_> {
         if gesture_ended || !scroll.done_containers.is_empty() {
             // The final native offsets precede completion; active commits
             // keep their compositor-only route.
-            if let Some(tree) = widget.LocalRoot().and_then(|frame| frame.Tree()) {
+            if let Some(tree) = widget.LocalRoot() {
                 tree.CommitCompositorScrollOffsets();
             }
         }
@@ -696,7 +683,7 @@ impl LayerTreeHostClient for WidgetClient<'_> {
             return;
         };
         if page
-            .FrameTree()
+            .MainFrame()
             .UpdateCompositorScrollbarsHiddenElement(native_element, hidden)
         {
             self.commit_scroll_offsets = true;
@@ -712,19 +699,11 @@ impl LayerTreeHostClient for WidgetClient<'_> {
             .CompositorScrollArea(native_element)
             .map(|area| area.target_node_id);
         if target.is_some_and(|target| {
-            !main
-                .Layout()
-                .borrow_mut()
-                .Apply(
-                    main.engines.document.borrow().GetDocument(),
-                    layout::mutation::LayoutMutation::Scroll(
-                        layout::mutation::ScrollMutation::UpdateScrollbarsHiddenIfOverlay {
-                            node_id: target,
-                            hidden,
-                        },
-                    ),
-                )
-                .is_empty()
+            let mut changed = false;
+            main.Layout().borrow_mut().UpdateScroll(layout::mutation::ScrollUpdate::OverlayVisibility(
+                target, hidden, &mut changed,
+            ));
+            changed
         }) {
             page.InvalidateLayoutOutput();
             page.ScheduleFrame();
@@ -885,10 +864,10 @@ impl WebFrameWidget {
 
     pub(super) fn SetAnimationBindings(
         &self,
-        bindings: Vec<(Rc<FrameDocument>, Vec<paint::artifact::CompositedAnimationPropertyBinding>)>,
+        bindings: Vec<(DocumentEngines, Vec<paint::artifact::CompositedAnimationPropertyBinding>)>,
     ) {
         self.pending_animation_bindings.set(bindings.into_iter()
-            .map(|(doc, properties)| (Rc::downgrade(&doc), properties))
+            .map(|(doc, properties)| (doc.downgrade(), properties))
             .collect());
     }
 
@@ -1101,7 +1080,7 @@ impl super::lifecycle::PageLifecycle<'_> {
             // frame by frame.
             || self
                 .state
-                .FrameTree()
+                .MainFrame()
                 .FramesInTreeOrder()
                 .into_iter()
                 .any(|frame| {
@@ -1149,7 +1128,7 @@ impl WebFrameWidget {
         if self.scroll_finished_hover_dirty.take() {
             let Some(page) = self.Page() else { return };
             if let Some(engine) = page.InteractionEngine() {
-                engine.MayUpdateHoverWhenContentUnderMouseChanged(page.FrameTree().root);
+                engine.MayUpdateHoverWhenContentUnderMouseChanged(page.MainFrame().state.Identity());
             }
         }
     }
@@ -1369,13 +1348,13 @@ impl Page {
         let time = self.state.widget.CompositorClock().InputTime(changed_at);
         if !visible {
             self.state
-                .FrameTree()
+                .MainFrame()
                 .ForEachWindowPerformance(|performance| performance.PageHidden(time));
         }
         // WindowPerformance::PageVisibilityChangedWithTimestamp's
         // AddVisibilityStateEntry (window_performance.cc:1636-1650), every
         // local frame's Window.
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
+        for frame in self.state.MainFrame().FramesInTreeOrder() {
             if let Some(window) = frame.DomWindow() {
                 if window.web_api.HasPerformanceTimeline() {
                     window.web_api.ReportPerformanceTimelineEntry(

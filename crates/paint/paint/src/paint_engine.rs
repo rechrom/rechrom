@@ -1461,7 +1461,7 @@ impl PaintEngine {
         let mut trace = browser_tracing::span("prepaint", "CullRectUpdater.ScrollAdmission");
         let _document_lease = layout::lifecycle::DocumentLease::new(document);
         layout.WithPaintInput(|result| {
-            let scroll = layout.Scroll();
+            let scroll = layout.Query();
             let refresh_cull_rect = scrollers.iter().any(|update| {
                 let id = update.node_id;
                 let (Some(scroller), Some(offset)) =

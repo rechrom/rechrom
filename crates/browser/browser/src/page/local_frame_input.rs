@@ -5,7 +5,7 @@
 //! EventHandler, DragController, user activation and hit testing are
 //! Interaction's; Document/Interaction/Layout owners stay resident in the
 //! same Page domain.
-use super::local_frame::{LocalFrame, FrameTree};
+use super::local_frame::LocalFrame;
 use super::*;
 
 impl LocalFrame {
@@ -15,13 +15,13 @@ impl LocalFrame {
     /// first URL in the foreground and later URLs in the background. The
     /// local root's client asks its host (LocalFrameClient::BeginNavigation).
     pub(super) fn NavigateDroppedURL(&self, url: &str, foreground: bool, user_activation: bool) {
-        let Some(root) = self.Tree().map(|tree| tree.main_frame.clone()) else {
+        let Some(root) = self.LocalFrameRoot() else {
             return;
         };
         let Some(main) = root.CurrentDocument() else {
             return;
         };
-        let origin = main.engines
+        let origin = main
             .document
             .borrow()
             .GetDocument()
@@ -54,7 +54,7 @@ impl LocalFrame {
     }
 }
 
-impl FrameTree {
+impl LocalFrame {
     /// The host close-listener endpoint is registered exactly while at least
     /// one watcher is enabled. Clone the endpoint before synchronous dispatch.
     pub(super) fn SignalCloseWatchers(&self, token: u64) -> bool {
@@ -83,7 +83,6 @@ impl FrameTree {
     ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError>
     {
         let page = self
-            .main_frame
             .Page()
             .ok_or(interaction::output::InteractionError::DetachedFrame)?;
         page.WithFrameTurn(token, |engine, document, script| {
@@ -99,11 +98,11 @@ impl FrameTree {
     /// child frame complete after the turn's fragment borrow, in that
     /// frame's Window (InteractionEngine::CompleteFormSubmissions).
     pub(super) fn CompleteChildInputEffects(&self) {
-        let Some(page) = self.main_frame.Page() else {
+        let Some(page) = self.Page() else {
             return;
         };
-        let frames: Vec<u64> = self.frames.borrow().keys().copied().collect();
-        for token in frames {
+        for frame in self.Descendants() {
+            let token = frame.state.Identity();
             if !page.InteractionEngine().is_some_and(|engine| engine.HasPendingFormSubmissions(token)) {
                 continue;
             }
@@ -119,7 +118,7 @@ impl FrameTree {
     }
     pub(super) fn TakeChildUnbufferedInputRequest(&self) -> bool {
         let mut requested = false;
-        for frame in self.frames.borrow().values() {
+        for frame in self.Descendants() {
             if let Some(engine) = self.FocusInteraction(frame.state.Identity()) {
                 requested |= engine.TakeUnbufferedInputRequest();
             }

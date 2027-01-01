@@ -60,7 +60,6 @@ impl ILayoutPaintEngine for LayoutPaintEngine {
         refresh_cull_rect: bool,
     ) -> ScrollLayoutResult {
         pass.UpdateScroll(
-            self.publication.as_ref(),
             offset_only,
             refresh_cull_rect,
             |update, mode| self.RefreshScroll(update, mode),

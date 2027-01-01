@@ -7,7 +7,7 @@ use crate::engine::scroll::autoscroll_source::{
 use crate::engine::scroll::page_scale_geometry::NativePageScaleGeometry;
 use crate::engine::scroll::scroll_source::NativeCompositorScrollArea;
 use crate::engine::scroll::scroll_source::{
-    NativeCompositorScrollUpdate, NativeScrollFrameGeometry, NativeScrollSource,
+    ScrollOffsetUpdate, NativeScrollFrameGeometry, NativeScrollSource,
 };
 use crate::engine::scroll::user_scroll_source::NativeUserScrollSource;
 use crate::engine::scroll::wheel_scrollable_traversal::NativeWheelScrollableAreaTraversal;
@@ -107,7 +107,7 @@ pub trait ILayoutScrollEngine: Send + Sync {
         expected: CompositorElementId,
         position: Offset,
         source_type: scroll_snap::scroll_source_type::ScrollSourceType,
-    ) -> Option<NativeCompositorScrollUpdate>;
+    ) -> Option<ScrollOffsetUpdate>;
     fn ScrollSelectedScrollMarkerIntoView(
         &self,
         pass: LayoutWrite<'_>,

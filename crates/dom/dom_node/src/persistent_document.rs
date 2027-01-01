@@ -11172,7 +11172,7 @@ impl PersistentDocument {
     /// LayoutImage::AreaElementFocusChanged ->
     /// InvalidatePaintAndMarkForLayoutIfNeeded (layout_image.cc): the image
     /// element's LayoutImage reads its map's areas, so it is notified as
-    /// element state it reads (LayoutMutation::UpdateFromElement, a full
+    /// element state it reads (LayoutTreeUpdate::UpdateFromElement, a full
     /// paint invalidation), not as a style change.
     fn RecordImageMapPaintOwnerChanges(&mut self, owners: impl IntoIterator<Item = Option<u64>>) {
         let mut changed = false;

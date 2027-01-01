@@ -53,7 +53,7 @@ fn shape(page: &Page) -> *const font_engine::shaping::ShapeResult {
         })
         .unwrap();
     let engine = page.GetLayoutEngine();
-    let tree = engine.Pointer().ResidentLayoutTree().unwrap();
+    let tree = layout::testing::ResidentLayoutTree(engine.Query()).unwrap();
     let root = tree.Root() as *const LayoutObject as *mut LayoutObject;
     let mut object = root;
     while !object.is_null() {

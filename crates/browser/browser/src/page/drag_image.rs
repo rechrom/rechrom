@@ -89,17 +89,17 @@ fn Packet(bitmap: image_resource::ImmutableImageBitmap) -> Arc<DragImageBitmap> 
 /// `:-webkit-drag` while the image paints, and unmarked when dropped.
 struct DraggedNode {
     frame: Rc<local_frame::LocalFrame>,
-    doc: Rc<FrameDocument>,
+    doc: DocumentEngines,
     node: u64,
 }
 impl DraggedNode {
     fn Set(&self, dragged: bool) {
         let changed = {
             let layout = self.doc.Layout().borrow();
-            self.doc.engines.document.Update(document::DocumentUpdate::DraggedSubtree {
+            self.doc.document.Update(document::DocumentUpdate::DraggedSubtree {
                 node: self.node,
                 dragged,
-                has_layout: &|id| layout.Pointer().MouseCoordinateLayout(id).is_some(),
+                has_layout: &|id| layout.Query().MouseCoordinateLayout(id).is_some(),
             })
         };
         if !changed {
@@ -107,7 +107,7 @@ impl DraggedNode {
         }
         // The dragged style change recalculates the frame's style in its
         // next lifecycle.
-        self.doc.engines.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
+        self.doc.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
         self.frame.ScheduleVisualUpdate();
     }
 }
@@ -119,7 +119,7 @@ impl Drop for DraggedNode {
 impl local_frame::LocalFrame {
     fn RasterDragRecording(
         &self,
-        doc: &FrameDocument,
+        doc: &DocumentEngines,
         recording: paint::artifact::drag_image::DragImageRecording,
         opacity: f32,
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {
@@ -160,7 +160,7 @@ impl local_frame::LocalFrame {
     /// PaintController after the PrePaintClean barrier.
     pub(super) fn PaintDragImage(
         self: &Rc<Self>,
-        doc: &Rc<FrameDocument>,
+        doc: &DocumentEngines,
         request: DragImageRequest,
     ) -> io::Result<DragImageResult> {
         Ok(match request {
@@ -187,7 +187,7 @@ impl local_frame::LocalFrame {
     /// with its subtree marked dragged.
     fn NodeDragImage(
         self: &Rc<Self>,
-        doc: &Rc<FrameDocument>,
+        doc: &DocumentEngines,
         node: u64,
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {
         let page = self.Page().ok_or_else(|| io::Error::other("drag image of a detached frame"))?;
@@ -201,9 +201,9 @@ impl local_frame::LocalFrame {
         let geometry = {
             let layout = doc.Layout().borrow();
             layout
-                .Pointer()
+                .Query()
                 .MouseCoordinateLayout(node)
-                .and_then(|source| layout.Pointer().DragNodeImageGeometry(&source))
+                .and_then(|source| layout.Query().DragNodeImageGeometry(&source))
         };
         let Some(geometry) = geometry else {
             return Ok(None);
@@ -211,7 +211,7 @@ impl local_frame::LocalFrame {
         let b = geometry.bounding_box;
         // LocalFrameView::PaintOutsideOfLifecycle still paints on the
         // document's sequence (LayoutObject::GetNode).
-        let document_lease = super::LeaseLayoutDocument(&doc.engines.document);
+        let document_lease = super::LeaseLayoutDocument(&doc.document);
         let recording = page.PaintEngine().borrow_mut().RecordNodeDragImage(
             geometry.layer_client_id,
             paint::artifact::PaintRect {
@@ -220,7 +220,7 @@ impl local_frame::LocalFrame {
                 width: f64::from(b.width()),
                 height: f64::from(b.height()),
             },
-            { let dom = doc.engines.document.borrow(); doc.editing.PaintState(dom.GetDocument()) },
+            { let dom = doc.document.borrow(); doc.editing.PaintState(dom.GetDocument()) },
             &PagePaintLifecycle(page.DocumentLifecycle()),
         );
         drop(document_lease);
@@ -237,12 +237,12 @@ impl local_frame::LocalFrame {
     /// ClipByVisualViewport), painted at 0.75 opacity, with its rect.
     fn SelectionDragImage(
         self: &Rc<Self>,
-        doc: &Rc<FrameDocument>,
+        doc: &DocumentEngines,
     ) -> io::Result<(Option<Arc<DragImageBitmap>>, gfx::Rect)> {
         let page = self.Page().ok_or_else(|| io::Error::other("drag image of a detached frame"))?;
         let frame = self;
         let selection = {
-            let owner = doc.engines.document.borrow();
+            let owner = doc.document.borrow();
             doc.Interaction()
                 .and_then(|frame| frame.Query().CurrentSelection(owner.GetDocument()))
         };
@@ -263,8 +263,8 @@ impl local_frame::LocalFrame {
         // ConvertFromRootFrame and the frame's layout-viewport scroll.
         let visible = {
             let view = page.MainFrame().View();
-            let size = view.layout_size.get();
-            let viewport = view.layout_viewport.get();
+            let size = view.LayoutSize();
+            let viewport = view.LayoutViewport();
             gfx::RectF::new(
                 gfx::PointF::default(),
                 gfx::SizeF::new(
@@ -277,7 +277,7 @@ impl local_frame::LocalFrame {
         let scroll = doc
             .Layout()
             .borrow()
-            .Pointer()
+            .Query()
             .MouseLayoutViewportScrollOffsetInt()
             .unwrap_or_default();
         let rect = DataTransfer::ClipByVisualViewport(gfx::RectF::from(bounds), visible, |rect| {
@@ -295,7 +295,7 @@ impl local_frame::LocalFrame {
                 rect.size(),
             )
         });
-        let document_lease = super::LeaseLayoutDocument(&doc.engines.document);
+        let document_lease = super::LeaseLayoutDocument(&doc.document);
         let recording = page.PaintEngine().borrow_mut().RecordSelectionDragImage(
             paint::artifact::PaintRect {
                 x: f64::from(rect.x()),
@@ -303,7 +303,7 @@ impl local_frame::LocalFrame {
                 width: f64::from(rect.width()),
                 height: f64::from(rect.height()),
             },
-            { let dom = doc.engines.document.borrow(); doc.editing.PaintState(dom.GetDocument()) },
+            { let dom = doc.document.borrow(); doc.editing.PaintState(dom.GetDocument()) },
             &PagePaintLifecycle(page.DocumentLifecycle()),
         );
         drop(document_lease);
@@ -318,21 +318,21 @@ impl local_frame::LocalFrame {
     /// element's resource, clamped and scaled to `size`, at 0.75 opacity.
     fn ResourceDragImage(
         &self,
-        doc: &Rc<FrameDocument>,
+        doc: &DocumentEngines,
         node: u64,
         size: (i32, i32),
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {
         let Some(facts) = doc
             .Layout()
             .borrow()
-            .Pointer()
+            .Query()
             .MouseCoordinateLayout(node)
             .and_then(|source| source.DragResourceImageFacts())
         else {
             return Ok(None);
         };
         let Some(content) = facts.resource_id.and_then(|id| {
-            doc.engines.document
+            doc.document
                 .borrow()
                 .GetDocument()
                 .ImageResourceContentById(id)
@@ -399,7 +399,7 @@ impl local_frame::LocalFrame {
     /// system-font session completes before the layout runs again.
     fn LinkDragImage(
         &self,
-        doc: &Rc<FrameDocument>,
+        doc: &DocumentEngines,
         url: &str,
         label: &[u16],
     ) -> io::Result<Option<Arc<DragImageBitmap>>> {

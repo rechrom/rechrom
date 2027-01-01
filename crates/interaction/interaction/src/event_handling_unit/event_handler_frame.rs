@@ -224,7 +224,7 @@ impl PageEventHandlerFrameDomain {
             .ReadFrameView(frame, |view| {
                 let embedded = view
                     .layout
-                    .EventRegistry()
+                    .Query().events
                     .EventRegistryLayout(Some(focused))
                     .is_some_and(|layout| layout.IsEmbeddedObject());
                 if !embedded {
@@ -1089,7 +1089,7 @@ impl EventHandlerHitTest for PageEventHandlerHitTest {
     /// LocalFrame::ContentLayoutObject is not null.
     fn HasContentLayoutObject(&self) -> bool {
         self.geometry.host
-            .ReadView(|view| view.layout.Pointer().HasLayoutView())
+            .ReadView(|view| view.layout.Query().HasLayoutView())
             .unwrap_or(false)
     }
     /// LocalFrame::View is not null on an attached frame.

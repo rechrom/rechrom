@@ -16,10 +16,22 @@ pub mod document_loader;
 pub use document_fetch::font as font_resource;
 
 pub use frame as frame_loader;
-pub use page::{
-    page_decode_engine, page_resource_fetch_engine, BrowserLoader, IPageLoaderEngine,
-    PageLoadServices, PageLoading,
-};
+pub use html_parser::document_parser::{DocumentParserEngine, IDocumentParserEngine};
+use decode_contracts::{DecodeServices, IDecodeEngine};
+use decoder::DecodeEngine;
+use fetcher::ResourceFetcher;
+use resources::IResourceFetchEngine;
+
+/// Return the initial request engine with its own cache and cancellation
+/// membership. Page binds its document context at startup.
+pub fn page_resource_fetch_engine() -> Box<dyn IResourceFetchEngine> {
+    Box::new(ResourceFetcher::default())
+}
+
+/// Install selected codecs now and leave the open slots to the Page host.
+pub fn page_decode_engine(services: DecodeServices) -> Box<dyn IDecodeEngine> {
+    Box::new(DecodeEngine::new(services))
+}
 
 /// platform/loader/fetch as the embedding and its resource clients name it:
 /// ResourceFetcher, its resources, decode jobs and the XHR transport.
@@ -50,8 +62,8 @@ pub use frame::{
     ChildFrameNavigation, HistoryItemRequest, RestoreChildFrameNavigation, RestoreHistoryRequest,
 };
 pub use frame_loader::{
-    default_loader_engine, loader_engine_with_document, DecodeJavaScriptURL, FrameAttachmentEngine,
-    FrameLoader, FrameLoaderQueries, FrameLoaderQuery, IFrameAttachmentEngine, IFrameLoaderEngine,
+    default_loader_engine, loader_engine_with_document, DecodeJavaScriptURL,
+    FrameLoader, FrameLoaderQueries, FrameLoaderQuery, IFrameLoaderEngine,
     ILoaderEngine, LocalFrameClient, ProvisionalFrameOwner, ProvisionalNavigation,
 };
 pub use load_loop::{

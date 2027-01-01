@@ -1,5 +1,5 @@
 //! The frame tree's `FrameHost` for Interaction
-//! (`interaction::embedder::frame`): the FrameTree, the one lifecycle door,
+//! (`interaction::embedder::frame`): the LocalFrame, the one lifecycle door,
 //! the borrowed per-query `FrameView` (LocalFrameView + Document + LayoutView
 //! + the Page's PaintLayers + StyleEngine, built under the Document lease),
 //! Layout's mutation door, ScrollableArea::SetScrollOffset, scroll-result
@@ -8,12 +8,13 @@
 //! Interaction; this file resolves the frame's owners, borrows them and
 //! routes the doors to the Page lifecycle.
 mod queries;
+use layout::mutation::{FrameUpdate, ScrollUpdate};
 
-use super::local_frame::{FrameTree, LocalFrame};
+use super::local_frame::LocalFrame;
 use super::*;
 use interaction::embedder::frame::{
     AssertNoFrameViewOpen, DragImageRequest, DragImageResult, EditingStyleAnswer,
-    EditingStyleQuery, FrameHost, FrameMutation, ScrollQuery, ScrollIntoView, FrameRef, FrameView, FrameViewError, FrameViewProof,
+    EditingStyleQuery, FrameHost, FrameMutation, ScrollQuery, FrameRef, FrameView, FrameViewError, FrameViewProof,
     FrameViewScope, FrameViewState, InteractionFrameId, LifecycleTarget, PageViewState,
     PaintedDragImage, ScrollOffsetMutation, ScrollbarPaintInvalidation, WidgetScreenGeometry,
 };
@@ -23,12 +24,12 @@ use interaction::embedder::frame::{
 /// identity). Holds the tree weakly: the tree owns the frames whose
 /// Interactions hold this host.
 pub(crate) struct FrameViewHost {
-    tree: Weak<FrameTree>,
+    tree: Weak<LocalFrame>,
 }
 
 #[allow(non_snake_case)]
 impl FrameViewHost {
-    pub(crate) fn For(tree: &Rc<FrameTree>) -> Rc<Self> {
+    pub(crate) fn For(tree: &Rc<LocalFrame>) -> Rc<Self> {
         Rc::new(Self {
             tree: Rc::downgrade(tree),
         })
@@ -36,7 +37,7 @@ impl FrameViewHost {
 
     /// A frame binding for calls that originate in the Page.
     pub(crate) fn Binding(frame: &Rc<LocalFrame>) -> Option<interaction::mutation::FrameHostBinding> {
-        let tree = frame.Tree()?;
+        let tree = frame.LocalFrameRoot()?;
         Some(interaction::mutation::FrameHostBinding {
             frame: frame.state.Identity(),
             host: Self::For(&tree),
@@ -57,14 +58,14 @@ impl FrameViewHost {
     fn Owners(
         &self,
         frame: InteractionFrameId,
-    ) -> Result<(Rc<FrameTree>, Rc<LocalFrame>, Rc<FrameDocument>), FrameViewError> {
+    ) -> Result<(Rc<LocalFrame>, Rc<LocalFrame>, DocumentEngines), FrameViewError> {
         let tree = self.tree.upgrade().ok_or(FrameViewError::Detached)?;
-        let local = tree.FrameOrMain(frame).ok_or(FrameViewError::Detached)?;
+        let local = tree.FindFrame(frame).ok_or(FrameViewError::Detached)?;
         let doc = local.CurrentDocument().ok_or(FrameViewError::Detached)?;
         if !local.IsCurrentRuntime(&doc) || local.Page().is_none() {
             return Err(FrameViewError::Detached);
         }
-        if doc.engines.layout.is_none() { return Err(FrameViewError::NoLayout); }
+        if doc.layout.is_none() { return Err(FrameViewError::NoLayout); }
         Ok((tree, local, doc))
     }
 }
@@ -76,18 +77,18 @@ fn InvalidateCompositedScrollbarPaint(frame: &LocalFrame, element: foundation::C
     let Some(page) = frame.Page() else {
         return;
     };
-    let frames = page.FrameTree();
+    let frames = page.MainFrame();
     // The child frames' scrollbars first, then the local root's own.
-    let local_root = frames.main_frame.CurrentDocument();
+    let local_root = frames.CurrentDocument();
     let requested_main_frame = frames.InvalidateCompositorScrollbarElement(element)
         || local_root.is_some_and(|main| {
         let target = {
-            let _document_lease = super::LeaseLayoutDocument(&main.engines.document);
+            let _document_lease = super::LeaseLayoutDocument(&main.document);
             let target = main.Layout().borrow().Query().CompositorScrollbarOwner(element);
             target
         };
         let invalidated =
-            target.is_some_and(|target| main.engines.document.borrow_mut().InvalidatePaintForNode(target));
+            target.is_some_and(|target| main.document.borrow_mut().InvalidatePaintForNode(target));
         if invalidated {
             page.ScheduleFrame();
         }
@@ -170,8 +171,7 @@ pub(super) fn PreparePrePaintClean(frame: &LocalFrame) -> Result<(), FrameViewEr
     let state = frame.Page().ok_or(FrameViewError::Detached)?;
     if state.paint.is_none() { return Err(FrameViewError::NoLayout); }
     let has_layout = state
-        .FrameTree()
-        .main_frame
+        .MainFrame()
         .CurrentDocument()
         .ok_or(FrameViewError::Detached)?
         .Layout()
@@ -183,7 +183,7 @@ pub(super) fn PreparePrePaintClean(frame: &LocalFrame) -> Result<(), FrameViewEr
     }
     // The same synchronous lifecycle barrier used by native geometry
     // bindings completes before borrowing a source output or running JS.
-    let _ = state.UpdateStyleAndLayoutForFrame(state.FrameTree().root);
+    let _ = state.UpdateStyleAndLayoutForFrame(state.MainFrame().state.Identity());
     // LayoutView::HitTest updates the LocalFrameView lifecycle to
     // PrePaintClean before its resident layer query.
     super::lifecycle::UpdateLifecycleToPrePaintClean(&state).ok_or(FrameViewError::NoLayout)?;
@@ -196,11 +196,11 @@ pub(super) fn PreparePrePaintClean(frame: &LocalFrame) -> Result<(), FrameViewEr
 /// the existing attachment owner. A child frame's cursor is admitted only
 /// after its own lifecycle preparation.
 #[allow(non_snake_case)]
-pub(super) fn UpdateStyleAndLayoutTreeForNode(frame: &LocalFrame, doc: &FrameDocument, node: u64) {
+pub(super) fn UpdateStyleAndLayoutTreeForNode(frame: &LocalFrame, doc: &DocumentEngines, node: u64) {
     // A child frame's lifecycle runs inside its local root's
     // (LocalFrameView::UpdateLifecyclePhases walks every local frame).
     if !frame.IsLocalRoot() {
-        let document = doc.engines.document.borrow();
+        let document = doc.document.borrow();
         assert!(
             document.GetDocument().Lifecycle().GetState()
                 >= dom::document_lifecycle::LifecycleState::PrePaintClean,
@@ -209,7 +209,7 @@ pub(super) fn UpdateStyleAndLayoutTreeForNode(frame: &LocalFrame, doc: &FrameDoc
         return;
     }
     let state = frame.Page().expect("live selection document");
-    let Some(scope) = doc.engines.document.BeginForcedUpdate(
+    let Some(scope) = doc.document.BeginForcedUpdate(
         node,
         dom::persistent_document::DisplayLockForcedPhase::StyleAndLayoutTree,
         false,
@@ -218,8 +218,8 @@ pub(super) fn UpdateStyleAndLayoutTreeForNode(frame: &LocalFrame, doc: &FrameDoc
     };
     // Document::UpdateStyleAndLayoutTree for the selection's frame.
     state.UpdateStyleAndLayoutTree(frame.state.Identity());
-    dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.engines.document.Handle());
-    doc.engines.document.Apply(document::DocumentInput::EndForcedUpdate(scope));
+    dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
+    doc.document.Apply(document::DocumentInput::EndForcedUpdate(scope));
 }
 
 #[allow(non_snake_case)]
@@ -237,18 +237,18 @@ impl FrameHost for FrameViewHost {
         Some(self)
     }
 
-    // --- The Page's FrameTree. ---
+    // --- The Page's LocalFrame. ---
     fn Root(&self) -> InteractionFrameId {
-        self.tree.upgrade().map_or(0, |tree| tree.root)
+        self.tree.upgrade().map_or(0, |tree| tree.state.Identity())
     }
     fn Parent(&self, frame: InteractionFrameId) -> Option<InteractionFrameId> {
         let tree = self.tree.upgrade()?;
-        let parent = tree.FrameOrMain(frame)?.Parent()?;
+        let parent = tree.FindFrame(frame)?.Parent()?;
         Some(parent.state.Identity())
     }
     fn Children(&self, frame: InteractionFrameId) -> Vec<InteractionFrameId> {
         self.tree.upgrade().map_or_else(Vec::new, |tree| {
-            tree.Children(frame)
+            tree.ChildrenOf(frame)
                 .iter()
                 .map(|child| child.state.Identity())
                 .collect()
@@ -261,27 +261,27 @@ impl FrameHost for FrameViewHost {
             if !frame.IsCurrentRuntime(&doc) {
                 return None;
             }
-            let dom = doc.engines.document.Cell().try_borrow().ok()?;
+            let dom = doc.document.Cell().try_borrow().ok()?;
             node.Index(dom.GetDocument())?;
             Some(frame.state.Identity())
         };
-        owner(&tree.main_frame).or_else(|| tree.frames.borrow().values().find_map(owner))
+        owner(&tree).or_else(|| tree.Descendants().iter().find_map(owner))
     }
     fn OwnerElement(&self, frame: InteractionFrameId) -> Option<dom::Node> {
-        self.tree.upgrade()?.Frame(frame)?.state.Owner()
+        self.tree.upgrade()?.FindSubframe(frame)?.state.Owner()
     }
     fn ContentFrame(&self, parent: InteractionFrameId, owner: &dom::Node) -> FrameRef {
         let Some(tree) = self.tree.upgrade() else {
             return FrameRef::None;
         };
-        tree.Children(parent)
+        tree.ChildrenOf(parent)
             .iter()
             .find(|child| child.state.Owner() == Some(*owner))
             .map_or(FrameRef::None, |child| FrameRef::Local(child.state.Identity()))
     }
     fn Generation(&self, frame: InteractionFrameId) -> Option<u64> {
         let tree = self.tree.upgrade()?;
-        let frame = tree.FrameOrMain(frame)?;
+        let frame = tree.FindFrame(frame)?;
         Some(frame.generation.get())
     }
     /// The view under the frame Document's lease: shared borrows of the
@@ -305,7 +305,7 @@ impl FrameHost for FrameViewHost {
         let size = if local.IsLocalRoot() {
             page.MainFrameSize()
         } else {
-            doc.view.size.get()
+            local.View().size.get()
         };
         let physical_size = foundation::PhysicalSize::new(
             foundation::LayoutUnit::from_f64(size.width() as f64),
@@ -318,13 +318,13 @@ impl FrameHost for FrameViewHost {
         heap_scope.DeferCollection();
         // LayoutObject::GetNode reads the live node on the frame Document's
         // sequence for as long as the view lives.
-        let lease = super::LeaseLayoutDocument(&doc.engines.document).ok_or(FrameViewError::Busy)?;
+        let lease = super::LeaseLayoutDocument(&doc.document).ok_or(FrameViewError::Busy)?;
         let _heap = Self::EnterLayoutHeap();
-        let dom_ref = doc.engines.document.Cell().try_borrow().map_err(|_| FrameViewError::Busy)?;
+        let dom_ref = doc.document.Cell().try_borrow().map_err(|_| FrameViewError::Busy)?;
         let layout = doc.Layout().try_borrow().map_err(|_| FrameViewError::Busy)?;
         let paint = page.PaintEngine().try_borrow().map_err(|_| FrameViewError::Busy)?;
         let style = doc.Style().try_borrow().map_err(|_| FrameViewError::Busy)?;
-        let document = doc.engines.document.Handle();
+        let document = doc.document.Handle();
         // When the local root's cursor update re-selects the cursor: Blink
         // runs EventHandler::UpdateCursor only from its cursor update timer,
         // which LayoutObject::StyleWillChange schedules when an object's
@@ -335,7 +335,7 @@ impl FrameHost for FrameViewHost {
         // not change keeps the cursor instead of hit testing again after
         // every DOM or layout change.
         let cursor_style_generation = page
-            .FrameTree()
+            .MainFrame()
             .FramesInTreeOrder()
             .into_iter()
             .filter_map(|frame| frame.CurrentDocument())
@@ -343,7 +343,7 @@ impl FrameHost for FrameViewHost {
                 frame_doc
                     .Layout()
                     .try_borrow()
-                    .map_or(0, |layout| layout.Pointer().CursorStyleGeneration())
+                    .map_or(0, |layout| layout.Query().CursorStyleGeneration())
             })
             .fold(0u64, u64::wrapping_add);
         let cursor_cache_key = {
@@ -370,20 +370,22 @@ impl FrameHost for FrameViewHost {
             attached: local.state.Lifecycle().GetState()
                 == dom::frame_lifecycle::FrameLifecycleState::Attached,
             has_view: dom_ref.GetDocument().IsActive(),
-            did_first_layout: doc.view.DidFirstLayout(),
-            lifecycle_updates_active: doc.view.LifecycleUpdatesActive(),
-            should_throttle_rendering: doc.view.should_throttle.get(),
-            size: doc.view.size.get(),
+            did_first_layout: local.DidFirstLayout(),
+            lifecycle_updates_active: local.LifecycleUpdatesActive(),
+            // This host only defers lifecycle for render-blocking resources.
+            // No separate hidden-frame rendering policy is installed.
+            should_throttle_rendering: false,
+            size: local.View().size.get(),
             generation: local.generation.get(),
-            local_root: tree.root,
-            prepared_revision: doc.view.revision.get(),
+            local_root: tree.state.Identity(),
+            prepared_revision: local.layout_revision.get(),
             device_pixel_ratio,
             layout_zoom_factor,
             physical_size,
-            needs_occlusion_tracking: doc.view.needs_occlusion_tracking.get(),
-            rect_in_parent_stable_since: doc.view.rect_in_parent_stable_since.get(),
-            rect_in_parent_stable_since_for_iov2: doc
-                .view
+            needs_occlusion_tracking: local.needs_occlusion_tracking.get(),
+            rect_in_parent_stable_since: local.View().rect_in_parent_stable_since.get(),
+            rect_in_parent_stable_since_for_iov2: local
+                .View()
                 .rect_in_parent_stable_since_for_iov2
                 .get(),
             cursor_cache_key,
@@ -435,7 +437,7 @@ impl FrameHost for FrameViewHost {
             // active Document flushes nothing.
             LifecycleTarget::StyleAndLayoutForNode(node) => {
                 let connected = {
-                    let owner = doc.engines.document.borrow();
+                    let owner = doc.document.borrow();
                     let document = owner.GetDocument();
                     document.IsActive()
                         && document
@@ -474,43 +476,24 @@ impl FrameHost for FrameViewHost {
     fn QueryScroll(&self, frame: InteractionFrameId, query: ScrollQuery<'_>) {
         AssertNoFrameViewOpen("FrameHost::QueryScroll");
         let Ok((_, _, doc)) = self.Owners(frame) else { return };
-        let _lease = super::LeaseLayoutDocument(&doc.engines.document);
+        let _lease = super::LeaseLayoutDocument(&doc.document);
         let _heap = Self::EnterLayoutHeap();
-        let mut layout = doc.Layout().borrow_mut();
         let _scope = FrameViewScope::Enter();
-        match query {
-            ScrollQuery::Autoscroll(object, read) => {
-                if let Some(source) = layout
-                    .ScrollMut()
-                    .NativeAutoscrollSource(object, Default::default())
-                {
-                    read(&source);
-                }
-            }
-            ScrollQuery::User(area, read) => {
-                if let Some(source) = layout.ScrollMut().NativeUserScrollSource(area) {
-                    read(&source);
-                }
-            }
+        let update = match query {
+            ScrollQuery::Autoscroll(object, read) => ScrollUpdate::ReadAuto(object, read),
+            ScrollQuery::User(area, read) => ScrollUpdate::ReadUser(area, read),
             ScrollQuery::Offset { node, result } => {
-                let element = layout
-                    .ScrollMut()
-                    .NativeScrollSource(node)
-                    .and_then(|mut source| source.ScrollElementIdentity());
+                let mut element = None;
+                doc.Layout().borrow_mut().UpdateScroll(ScrollUpdate::ReadElement(node, &mut element));
                 *result = element.map(|element| {
-                    let offset = layout.Scroll().ScrollOffset(node).unwrap_or_default();
+                    let offset = doc.Layout().borrow().Query().ScrollOffset(node).unwrap_or_default();
                     (element, gfx::Vector2dF::new(offset.x as f32, offset.y as f32))
                 });
+                return;
             }
-            ScrollQuery::Origin { node, element, result } => {
-                *result = layout.ScrollMut().NativeScrollSource(node).and_then(|mut source| {
-                    if source.ScrollElementIdentity()? != element {
-                        return None;
-                    }
-                    source.ScrollOffsetToPosition(gfx::Vector2dF::default())
-                });
-            }
-        }
+            ScrollQuery::Origin { node, element, result } => ScrollUpdate::ReadOrigin(node, element, result),
+        };
+        doc.Layout().borrow_mut().UpdateScroll(update);
     }
 
     fn ScrollAnimationTimeline(&self, element: foundation::CompositorElementId) -> Option<i32> {
@@ -532,7 +515,7 @@ impl FrameHost for FrameViewHost {
         // Document::UpdateStyleAndLayout before EditingStyle reads computed
         // values (editing_style.cc).
         page.UpdateStyleAndLayoutForFrameOrFail(frame);
-        let owner = doc.engines.document.borrow();
+        let owner = doc.document.borrow();
         let document = owner.GetDocument();
         match query {
             EditingStyleQuery::Apply(operation) => {
@@ -545,10 +528,12 @@ impl FrameHost for FrameViewHost {
             } => style::editing_style::QueryEditingStyleApplication(document, declaration, originals)
                 .map(EditingStyleAnswer::Application),
             EditingStyleQuery::Replacement(operation) => {
-                let mut style = doc.Style().borrow_mut();
-                let result = style.ReplacementStyle(document, operation)
-                .map(EditingStyleAnswer::Replacement);
-                result
+                let mut result = None;
+                doc.Style().borrow_mut().UpdateTree(style::mutation::StyleTreeUpdate::Replacement {
+                    document, operation, result: &mut result,
+                });
+                result.expect("style engine must answer an editing request")
+                    .map(EditingStyleAnswer::Replacement)
             }
             EditingStyleQuery::Style(operation) => {
                 style::editing_style::QueryEditingStyle(document, operation)
@@ -556,10 +541,12 @@ impl FrameHost for FrameViewHost {
             }
             // StyledMarkupSerializer's inline styles (styled_markup_serializer.cc).
             EditingStyleQuery::Serialization(operation) => {
-                let mut style = doc.Style().borrow_mut();
-                let result = style.SerializationStyle(document, operation)
-                .map(EditingStyleAnswer::Serialization);
-                result
+                let mut result = None;
+                doc.Style().borrow_mut().UpdateTree(style::mutation::StyleTreeUpdate::Serialization {
+                    document, operation, result: &mut result,
+                });
+                result.expect("style engine must answer an editing request")
+                    .map(EditingStyleAnswer::Serialization)
             }
         }
     }
@@ -584,32 +571,35 @@ impl LocalFrame {
     /// Release the layout and document leases before scheduling work or
     /// handing a scroll result back to a programmatic animator.
     pub(super) fn ApplyFrameMutation(
-        &self, doc: &Rc<FrameDocument>, mutation: FrameMutation<'_>,
+        &self, doc: &DocumentEngines, mutation: FrameMutation<'_>,
     ) {
         use FrameMutation as M;
-        if !self.IsCurrentRuntime(doc) || doc.engines.layout.is_none() {
+        if !self.IsCurrentRuntime(doc) || doc.layout.is_none() {
             return;
         }
         let Some(page) = self.Page() else { return };
-        let result = match mutation {
+        let mut result = None;
+        let mut did_scroll = None;
+        let update = match mutation {
             M::Layout(mutation) => {
-                let invalidation = doc.WithInteractionLayout(|layout| {
-                    let owner = doc.engines.document.borrow();
-                    layout.Apply(owner.GetDocument(), mutation)
-                });
+                let invalidation = {
+                    let _lease = super::LeaseLayoutDocument(&doc.document);
+                    let _heap = FrameViewHost::EnterLayoutHeap();
+                    doc.UpdateFrame(mutation)
+                };
                 self.ApplyInvalidation(invalidation);
                 return;
             }
-            M::Style(mutation) => {
-                let invalidation = doc
-                    .Style()
-                    .borrow_mut()
-                    .Apply(&mut doc.engines.document.borrow_mut(), mutation);
+            M::PageFocusChanged { focused_and_active, page_active } => {
+                let invalidation = doc.Style().borrow_mut().UpdateFrame(
+                    style::mutation::StyleFrameUpdate::PageFocusChanged { focused_and_active, page_active },
+                );
                 if invalidation.needs_lifecycle() {
                     self.ScheduleVisualUpdate();
                 }
                 return;
             }
+            M::SetAutoscrollController(controller) => ScrollUpdate::SetAutoscrollController(controller),
             M::ScrollOffset(mutation) => return self.ApplyInteractionScrollOffset(doc, mutation),
             M::ScrollAnimation(mutation) => return page.widget.ApplyScrollAnimation(mutation),
             M::ScrollbarPaint(update) => return self.ApplyScrollbarPaint(doc, update),
@@ -625,92 +615,69 @@ impl LocalFrame {
                 return;
             }
             M::InvalidateSelection => {
-                let nodes = doc.WithInteractionLayout(|layout| {
-                    layout
-                        .SelectionMut()
-                        .InvalidateStyleAndPaintForSelection()
-                        .selection_pseudo_elements
+                let mut invalidation = Default::default();
+                doc.WithInteractionLayout(|layout| {
+                    layout.UpdateFrame(FrameUpdate::InvalidateSelection(&mut invalidation));
                 });
-                doc.engines.document.Apply(document::DocumentInput::InvalidateSelectionPseudo(nodes));
+                doc.document.Apply(document::DocumentInput::InvalidateSelectionPseudo(
+                    invalidation.selection_pseudo_elements,
+                ));
                 return;
             }
             M::SelectionFocus { owner, contains, changed } => {
-                *changed = doc.WithInteractionLayout(|layout| {
-                    layout
-                        .SelectionMut()
-                        .SetContainsSelectionFocusByIdentity(owner, contains)
+                doc.WithInteractionLayout(|layout| {
+                    layout.UpdateFrame(FrameUpdate::SelectionFocus { owner, contains, changed });
                 });
                 return;
             }
             M::SuppressScrollAnchoring { document, node, scope } => {
                 // Only the original scroller's suppression counter survives
                 // the call. A later navigation cannot redirect its release.
-                *scope = doc.WithBoundLayout(document, |_, layout| {
-                    layout.Scroll().SuppressScrollAnchoringForNode(node)
+                *scope = doc.WithBoundDocument(document, |_| {
+                    let _lease = super::LeaseLayoutDocument(&doc.document)?;
+                    let _heap = FrameViewHost::EnterLayoutHeap();
+                    let mut result = None;
+                    doc.Layout().try_borrow_mut().ok()?.UpdateScroll(
+                        ScrollUpdate::SuppressAnchor(node, &mut result),
+                    );
+                    result
+                }).flatten();
+                return;
+            }
+            M::Scrollbar(update) => {
+                doc.WithInteractionLayout(|layout| {
+                    layout.UpdateFrame(FrameUpdate::Scrollbar(update));
                 });
                 return;
             }
-            M::FocusSnapAreas(nodes) => {
-                return doc.WithInteractionLayout(|layout| {
-                    for &node in nodes {
-                        if let Some(mut source) = layout.ScrollMut().NativeScrollSource(node) {
-                            source.UpdateFocusDataForSnapAreas();
-                        }
-                    }
-                });
-            }
+            M::FocusSnapAreas(nodes) => ScrollUpdate::FocusSnapAreas(nodes),
             M::TakeScrollbarActivities(activities) => {
-                *activities = Some(doc.WithInteractionLayout(|layout| {
-                    layout.ScrollMut().TakeNativeScrollbarActivities()
-                }));
-                return;
+                ScrollUpdate::TakeActivities(activities.insert(Vec::new()))
             }
             M::UserScroll { area, granularity, delta, source, animation, plan } => {
-                *plan = doc.WithInteractionLayout(|layout| {
-                    layout
-                        .ScrollMut()
-                        .NativeUserScrollSource(area)
-                        .map(|mut scroll| scroll.UserScroll(granularity, delta, source, animation))
-                });
-                return;
+                ScrollUpdate::User { area, granularity, delta, source, animation, plan }
             }
             M::Snap { area, kind, direction, line_step, animation, plan } => {
-                *plan = doc.WithInteractionLayout(|layout| {
-                    layout.ScrollMut().NativeUserScrollSource(area)
-                        .map(|mut scroll| scroll.PlanSnapForUserScroll(kind, direction, line_step, animation))
-                });
-                return;
+                ScrollUpdate::Snap { area, kind, direction, line_step, animation, plan }
             }
             M::ScrollFinished { area, enqueue_scrollend, plan } => {
-                *plan = doc.WithInteractionLayout(|layout| {
-                    layout
-                        .ScrollMut()
-                        .NativeUserScrollSource(area)
-                        .and_then(|mut scroll| scroll.OnScrollFinished(enqueue_scrollend))
-                });
-                return;
+                ScrollUpdate::Finished(area, enqueue_scrollend, plan)
             }
-            M::ScrollOption { container, option } => doc.WithInteractionLayout(|layout| {
-                Some(layout.FormControl().ScrollSelectOptionIntoView(container, option))
-            }),
-            M::Autoscroll { object, point, moved } => doc.WithInteractionLayout(|layout| {
-                let mut source = layout.ScrollMut().NativeAutoscrollSource(object, Default::default())?;
-                let result = source.Autoscroll(point);
-                *moved = result.did_scroll;
-                Some(result)
-            }),
-            M::ScrollIntoView { node, request } => doc.WithInteractionLayout(|layout| {
-                let mut source = layout.ScrollMut().NativeScrollSource(node)?;
-                Some(match request {
-                    ScrollIntoView::Focus => source.ScrollFocusIntoView(true),
-                    ScrollIntoView::IfNeeded => source.ScrollIntoViewIfNeeded(false),
-                    ScrollIntoView::Options(options) => source.ScrollIntoViewWithOptions(options),
-                    ScrollIntoView::Rect(rect, params) => source.ScrollRectToVisible(rect, params),
-                    ScrollIntoView::Marker { group, include_self } =>
-                        source.ScrollMarkerTargetIntoView(group, include_self),
-                })
-            }),
+            M::ScrollOption { container, option } => ScrollUpdate::OptionIntoView(container, option, &mut result),
+            M::Autoscroll { object, point, moved } => {
+                did_scroll = Some(moved);
+                ScrollUpdate::Auto(object, point, &mut result)
+            }
+            M::ScrollIntoView { node, request } => ScrollUpdate::IntoView(node, request, &mut result),
         };
+        {
+            let _lease = super::LeaseLayoutDocument(&doc.document);
+            let _heap = FrameViewHost::EnterLayoutHeap();
+            doc.Layout().borrow_mut().UpdateScroll(update);
+        }
+        if let Some(moved) = did_scroll {
+            *moved = result.as_ref().is_some_and(|scroll| scroll.did_scroll);
+        }
         if let Some(result) = result {
             self.ApplyNativeScrollResult(doc, result);
         }
@@ -718,7 +685,7 @@ impl LocalFrame {
 
     /// PaintLayerScrollableArea::UpdateScrollOffset, including the owning
     /// document's scroll event and the local root's retained-scroll queue.
-    fn ApplyInteractionScrollOffset(&self, doc: &FrameDocument, mutation: ScrollOffsetMutation) {
+    fn ApplyInteractionScrollOffset(&self, doc: &DocumentEngines, mutation: ScrollOffsetMutation) {
         let mut trace = browser_tracing::span("input", "Page.SetScrollOffset");
         trace.set("node", mutation.node_id as f64);
         let programmatic = mutation.scroll_type
@@ -737,7 +704,6 @@ impl LocalFrame {
         // animator dies with its ScrollableArea, so an offset for a removed
         // node has no area to apply to.
         if doc
-            .engines
             .document
             .borrow()
             .GetDocument()
@@ -750,7 +716,7 @@ impl LocalFrame {
         if self.IsLocalRoot() {
             self.EndAnimationPaintBatch();
         }
-        let invalidation = doc.SetScrollOffset(mutation);
+        let invalidation = self.ApplyScrollOffset(doc, mutation);
         if self.IsLocalRoot() {
             // The local root's lifecycle drains its retained-scroll update
             // queue; the offset change reaches its frame's owners.
@@ -761,16 +727,16 @@ impl LocalFrame {
         // invalidation below; only the main frame's lifecycle drains the
         // retained-scroll update queue (PageState::ApplyPendingScrollUpdates),
         // so the child's entry ends here.
-        doc.engines.document.DropPendingScrollUpdate(target);
+        doc.document.DropPendingScrollUpdate(target);
         if invalidation != LifecycleInvalidation::NONE {
-            doc.engines.document.borrow_mut().InvalidatePaint();
+            doc.document.borrow_mut().InvalidatePaint();
             self.ScheduleVisualUpdate();
         }
     }
 
     /// ScrollableArea::SetScrollbarNeedsPaintInvalidation. A composited
     /// scrollbar can update immediately, otherwise invalidate its paint.
-    fn ApplyScrollbarPaint(&self, doc: &FrameDocument, update: ScrollbarPaintInvalidation) {
+    fn ApplyScrollbarPaint(&self, doc: &DocumentEngines, update: ScrollbarPaintInvalidation) {
         let Some(page) = self.Page() else { return };
         let composited = page.widget.LayerTree().is_some_and(|tree| tree.ApplyScrollbarPaint(
             compositor_values::input_types::ElementId::new(
@@ -794,7 +760,6 @@ impl LocalFrame {
         // the painted layer snapshot and is admitted the same way.
         if ((composited && update.needs_repaint) || update.hidden_changed)
             && doc
-                .engines
                 .document
                 .borrow_mut()
                 .InvalidatePaintForNode(update.target_node_id)
@@ -806,12 +771,12 @@ impl LocalFrame {
 }
 
 #[allow(non_snake_case)]
-impl FrameDocument {
+impl DocumentEngines {
     fn WithInteractionLayout<T>(
         &self,
         apply: impl FnOnce(&mut dyn layout::lifecycle::ILayoutEngine) -> T,
     ) -> T {
-        let _lease = super::LeaseLayoutDocument(&self.engines.document);
+        let _lease = super::LeaseLayoutDocument(&self.document);
         let _heap = FrameViewHost::EnterLayoutHeap();
         apply(&mut *self.Layout().borrow_mut())
     }

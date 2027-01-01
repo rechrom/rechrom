@@ -555,17 +555,6 @@ fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
         }
     }
 
-    struct SelectedLoader;
-    impl browser::PageLoader for SelectedLoader {
-        fn start(
-            self: Box<Self>,
-            services: browser::PageLoadServices,
-        ) -> io::Result<browser::PageLoading> {
-            LOADS.fetch_add(1, Ordering::Relaxed);
-            Box::new(browser::BrowserLoader::default()).start(services)
-        }
-    }
-
     let layout = BrowserLayout::MOBILE_TOP;
     let options = Options {
         main_thread_policy: browser_app::MainThreadPolicy::Shared,
@@ -575,7 +564,10 @@ fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
                 PAGES.fetch_add(1, Ordering::Relaxed);
                 browser::DocumentEngines::default_in(allocator, style)
             },
-            loader: || Box::new(SelectedLoader),
+            parser: || {
+                LOADS.fetch_add(1, Ordering::Relaxed);
+                std::rc::Rc::new(browser::DocumentParserEngine::default())
+            },
             paint: |allocator, style| {
                 PAINTS.fetch_add(1, Ordering::Relaxed);
                 browser::default_page_paint(allocator, style)
@@ -588,6 +580,7 @@ fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
                 STYLES.fetch_add(1, Ordering::Relaxed);
                 browser::StyleComponents::default()
             },
+            ..Default::default()
         },
         compositor: browser_app::CompositorFactories {
             main: |layerize, raster| {

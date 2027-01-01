@@ -291,8 +291,8 @@ impl FrameHostBinding {
     pub fn ApplyLayout(&self, mutation: layout::mutation::LayoutMutation<'_>) {
         self.Apply(FrameMutation::Layout(mutation));
     }
-    pub fn ApplyStyle(&self, mutation: style::mutation::StyleMutation<'_>) {
-        self.Apply(FrameMutation::Style(mutation));
+    pub fn PageFocusChanged(&self, focused_and_active: bool, page_active: bool) {
+        self.Apply(FrameMutation::PageFocusChanged { focused_and_active, page_active });
     }
 }
 

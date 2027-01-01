@@ -1,12 +1,12 @@
 //! Test fixtures over the engines' doors, without a Page, and the tests that
 //! use them: a Document's style through its StyleEngine, its layout through
-//! the DOM's layout-tree update and LayoutEngine::Update, and Paint over the
+//! the DOM's layout-tree update and LayoutEngine::Layout, and Paint over the
 //! resident result. They drive the same doors the Page's lifecycle
 //! (`frame_step`) drives.
 #![allow(non_snake_case)]
 use layout::lifecycle::PaintInputScope as _;
 use dom::{DOMLayoutMutations, UserInteractionState, DOM};
-use layout::lifecycle::{ScrollLayoutFallback, ScrollLayoutResult, Until};
+use layout::lifecycle::{ScrollLayoutFallback, ScrollLayoutResult};
 use layout::result::{LayoutResultHandle, PaintFragmentCursor};
 use crate::PageHostEnvironment;
 use layout::mutation::LayoutMutation;
@@ -70,17 +70,11 @@ pub(crate) fn ApplyFixtureEnvironment(
     document: &dom::Document,
     host: &PageHostEnvironment,
 ) {
-    engine.Apply(
+    engine.UpdateFrame(layout::mutation::FrameUpdate::Input(
         document,
         LayoutMutation::SetFrameEnvironment(FixtureFrameEnvironment(host)),
-    );
-    engine.Apply(
-        document,
-        LayoutMutation::SetLayoutSize {
-            available_size: host.layout_size,
-            viewport: host.viewport,
-        },
-    );
+    ));
+    engine.UpdateFrame(layout::mutation::FrameUpdate::SetLayoutSize { available_size: host.layout_size, viewport: host.viewport });
 }
 
 /// Document::UpdateStyleAndLayoutTree's layout-tree stage over `owner`
@@ -134,15 +128,12 @@ pub(crate) fn LayoutDocumentWithEngineAtStage(
 ) -> bool {
     let mut heap_scope = foundation::LayoutHeapScope::new();
     SynchronizeLayoutTreeWithEngine(engine, owner, interaction, constraints);
-    let updated = engine
-        .Update(
-            owner.GetDocument(),
-            match purpose {
-                layout::lifecycle::LayoutUpdateKind::Paint => Until::PrePaint,
-                layout::lifecycle::LayoutUpdateKind::Layout => Until::LayoutClean,
-            },
-        )
-        .updated;
+    let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+    let result = engine.Layout();
+    let mut updated = result.updated;
+    if !result.font_pending && purpose == layout::lifecycle::LayoutUpdateKind::Paint {
+        updated |= engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint).paint;
+    }
     heap_scope.DeferCollection();
     updated
 }
@@ -176,7 +167,7 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
         engine.WithPaintInput(|result| {
             let refresh_cull_rect = scrollers.iter().any(|&id| {
                 let (Some(scroller), Some(offset)) =
-                    (result.ScrollerPaintCursor(id), engine.Scroll().ScrollOffset(id))
+                    (result.ScrollerPaintCursor(id), engine.Query().ScrollOffset(id))
                 else {
                     return false;
                 };
@@ -205,16 +196,14 @@ pub(crate) fn LayoutPersistentScrollDocumentWithMode(
     if !scroll_only {
         ApplyFixtureEnvironment(engine, owner.GetDocument(), constraints);
     }
-    engine
-        .Update(
-            owner.GetDocument(),
-            Until::Scroll {
-                offset_only: scroll_only,
-                refresh_cull_rect,
-            },
-        )
-        .scroll
-        .expect("Until::Scroll reports its scroll outcome")
+    let mut result = ScrollLayoutResult::Refused(ScrollLayoutFallback::NoResidentResult);
+    engine.UpdateFrame(layout::mutation::FrameUpdate::ScrollPaint {
+        document: owner.GetDocument(),
+        offset_only: scroll_only,
+        refresh_cull_rect,
+        result: &mut result,
+    });
+    result
 }
 
 thread_local! {
@@ -285,7 +274,7 @@ thread_local! {
     /// Each fixture Document's one StyleEngine (Document::GetStyleEngine:
     /// created with the Document and kept across its style updates, so its
     /// active sheets, RuleSets and invalidation state carry from one update
-    /// to the next as a Page's FrameDocument keeps them), keyed by the
+    /// to the next as a Page's DocumentEngines keeps them), keyed by the
     /// Document's process-unique arena identity.
     static FIXTURE_STYLE_ENGINES: RefCell<std::collections::HashMap<dom::Node, Rc<RefCell<style::StyleEngine>>>> =
         RefCell::new(std::collections::HashMap::new());
@@ -381,7 +370,7 @@ pub(crate) fn PaintCurrentLayout(
     document: &layout::lifecycle::LayoutDocument,
 ) -> Arc<paint::artifact::PaintArtifact> {
     engine.WithPaintInput(|layout| {
-        let _svg_resources = engine.Pointer().SVGResourceQueryScope();
+        let _svg_resources = engine.Query().SVGResourceQueryScope();
         let mut paint_engine = paint::PaintEngine::default();
         paint_engine
             .Update(
@@ -533,11 +522,12 @@ pub(crate) fn CreateLayoutBindingsHost(
 
 #[cfg(test)]
 mod layout_tests {
+    use layout::mutation::ScrollUpdate;
+    use layout_style::style::scroll_enums::mojom::blink::ScrollType;
     use super::*;
     use dom::persistent_document::DOMNodeType;
     use layout::result::PaintFragmentCursor;
     use layout::testing::LayoutObject;
-    use layout::mutation::LayoutMutation;
 
     fn resolve(owner: &mut DOM) {
         resolve_for(owner, 800, 600);
@@ -602,7 +592,7 @@ mod layout_tests {
             let id = owner.GetDocument().Node(index).Id();
             let origin = fragment(&fragments, id).paint.LastCullRectUpdateScrollPosition();
             let offset = Offset { x: 0.0, y: 700.0 };
-            engine.ScrollMut().SetScrollOffset(id, offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic);
+            engine.UpdateScroll(ScrollUpdate::Offset(id, offset, ScrollType::kProgrammatic));
 
             assert_eq!(
                 LayoutPersistentScrollDocumentWithMode(&mut engine, &mut owner, &cs, &[id], true),
@@ -638,7 +628,7 @@ mod layout_tests {
             let same_root =
                 crate::test_thread::BuildDOMProjection(&mut owner, &interaction, &mut engine);
             assert_eq!(root, same_root);
-            let stats = engine.Pointer().ResidentLayoutTree().unwrap().UpdateStats();
+            let stats = layout::testing::ResidentLayoutTree(engine.Query()).unwrap().UpdateStats();
             assert!(stats.reused >= 3, "{stats:?}");
             assert_eq!((stats.created, stats.updated, stats.removed), (0, 0, 0));
             // Document no longer roots native objects. Engine independently
@@ -648,13 +638,16 @@ mod layout_tests {
             // as Blink's Document outlives its LayoutView.
             foundation::CollectLayoutHeapForTesting();
             assert_eq!(
-                engine.Pointer().ResidentLayoutTree().unwrap().Root() as *const LayoutObject,
+                layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root() as *const LayoutObject,
                 root.cast_const()
             );
-            engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+            {
+                let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+                engine.Layout();
+                engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+            }
             assert_eq!(engine.Fragments().unwrap().Root().unwrap().Size().width.ToDouble(), 320.0);
-            assert!(!engine
-                .Pointer().ResidentLayoutTree()
+            assert!(!layout::testing::ResidentLayoutTree(engine.Query())
                 .unwrap()
                 .Root()
                 .SlowFirstChild()
@@ -691,10 +684,12 @@ mod layout_tests {
                 let output = query.Output().unwrap();
                 std::ptr::from_ref(output.FragmentRoot().unwrap().PhysicalFragment().unwrap())
             };
-            assert!(!engine.Update(owner.GetDocument(), Until::LayoutClean).updated);
+            let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+            assert!(!engine.Layout().updated);
             assert!(engine.Fragments().is_none());
-            assert!(engine.Update(owner.GetDocument(), Until::PrePaint).updated);
+            assert!(engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint).paint);
             assert!(engine.WithPaintInput(|input| std::ptr::eq(root, input.FragmentRoot())).unwrap());
+            drop(_lease);
             drop(heap);
             let first = engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
             owner.GetDocumentMut().StyleStateMut().impact = Default::default();
@@ -735,7 +730,7 @@ mod layout_tests {
             let id = owner.GetDocument().Node(index).Id();
 
             let root =
-                engine.Pointer().ResidentLayoutTree().unwrap().Root() as *const LayoutObject as *mut LayoutObject;
+                layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root() as *const LayoutObject as *mut LayoutObject;
             let before = cached(root);
             let object = native(root, id);
             let object_result = cached(object);
@@ -744,7 +739,7 @@ mod layout_tests {
                 Offset { x: 100.0, y: 80.0 },
                 Offset::default(),
             ] {
-                engine.ScrollMut().SetScrollOffset(id, offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic);
+                engine.UpdateScroll(ScrollUpdate::Offset(id, offset, ScrollType::kProgrammatic));
                 assert!(LayoutPersistentScrollDocument(
                     &mut engine,
                     &mut owner,
@@ -772,11 +767,7 @@ mod layout_tests {
                 );
                 // The fresh tree's area owns its offset; scroll it, then lay
                 // out again as the Page's lifecycle would.
-                fresh_engine.ScrollMut().SetScrollOffset(
-                    id,
-                    offset,
-                    layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
-                );
+                fresh_engine.UpdateScroll(ScrollUpdate::Offset(id, offset, ScrollType::kProgrammatic));
                 LayoutPersistentDocument(
                     &mut fresh_engine,
                     &mut owner,
@@ -811,7 +802,7 @@ mod layout_tests {
                 let index = dom_id(&owner, "s");
                 let id = owner.GetDocument().Node(index).Id();
                 let offset = Offset { x: 0.0, y: 10.0 };
-                engine.ScrollMut().SetScrollOffset(id, offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic);
+                engine.UpdateScroll(ScrollUpdate::Offset(id, offset, ScrollType::kProgrammatic));
                 assert!(
                     LayoutPersistentScrollDocument(
                         &mut engine,
@@ -857,7 +848,7 @@ mod layout_tests {
                         &cs,
                     );
 
-                    let root = engine.Pointer().ResidentLayoutTree().unwrap().Root() as *const LayoutObject
+                    let root = layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root() as *const LayoutObject
                         as *mut LayoutObject;
                     let index = if root_scroll {
                         (0..owner.GetDocument().NodeCount())
@@ -879,7 +870,7 @@ mod layout_tests {
                     .into_iter()
                     .enumerate()
                     {
-                        engine.ScrollMut().SetScrollOffset(scroller_id, offset, layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic);
+                        engine.UpdateScroll(ScrollUpdate::Offset(scroller_id, offset, ScrollType::kProgrammatic));
                         // The full normal lifecycle still synchronizes the tree and calls Layout.
                         if step == 0 {
                             persistent = LayoutPersistentDocument(
@@ -916,11 +907,7 @@ mod layout_tests {
                         );
                         // The fresh tree's area owns its offset; scroll it,
                         // then lay out again as the Page's lifecycle would.
-                        fresh_engine.ScrollMut().SetScrollOffset(
-                            scroller_id,
-                            offset,
-                            layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
-                        );
+                        fresh_engine.UpdateScroll(ScrollUpdate::Offset(scroller_id, offset, ScrollType::kProgrammatic));
                         LayoutPersistentDocument(
                             &mut fresh_engine,
                             &mut owner,
@@ -960,7 +947,7 @@ mod layout_tests {
             // The resident result is live: paint it before the mutation.
             let before = RasterizeCurrentLayout(&engine, owner.GetDocument(), 320, 200);
             let root =
-                engine.Pointer().ResidentLayoutTree().unwrap().Root() as *const LayoutObject as *mut LayoutObject;
+                layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root() as *const LayoutObject as *mut LayoutObject;
             let a = dom_id(&owner, "a");
             let id = owner.GetDocument().Node(a).Id();
             let object = native(root, id);
@@ -1113,7 +1100,11 @@ mod layout_tests {
                 &mut engine,
             );
 
-            engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+            {
+                let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+                engine.Layout();
+                engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+            }
             let a_id = owner.GetDocument().Node(dom_id(&owner, "a")).Id();
             let a = native(root, a_id);
             let result = cached(root);
@@ -1133,10 +1124,14 @@ mod layout_tests {
             assert_eq!(root, root_again);
             assert_eq!(a, native(root_again, a_id));
             assert_eq!(style, unsafe { &*a }.StyleRef() as *const _);
-            let stats = engine.Pointer().ResidentLayoutTree().unwrap().UpdateStats().clone();
+            let stats = layout::testing::ResidentLayoutTree(engine.Query()).unwrap().UpdateStats().clone();
             assert!(stats.reused >= 5, "{stats:?}");
             assert_eq!((stats.created, stats.updated, stats.removed), (0, 0, 0));
-            engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+            {
+                let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+                engine.Layout();
+                engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+            }
             assert_eq!(result, cached(root), "root must hit layout cache");
             assert_eq!(a_result, cached(a), "child must hit layout cache");
             foundation::CollectLayoutHeapForTesting();
@@ -1171,7 +1166,11 @@ mod layout_tests {
                 &UserInteractionState::default(),
                 &mut engine,
             );
-            engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+            {
+                let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+                engine.Layout();
+                engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+            }
             let a_index = dom_id(&owner, "a");
             let b_index = dom_id(&owner, "b");
             let a_id = owner.GetDocument().Node(a_index).Id();
@@ -1202,7 +1201,11 @@ mod layout_tests {
             assert_eq!(a, native(again, a_id));
             assert_eq!(b, native(again, b_id));
             assert_eq!(text_object, native(again, text_id));
-            engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+            {
+                let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+                engine.Layout();
+                engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+            }
             engine.WithPaintInput(|input| {
                 assert_eq!(fragment(input.Handle(), a_id).ViewSize().width, 120.0);
             }).unwrap();
@@ -1235,7 +1238,11 @@ mod layout_tests {
             // its object; b's new object is the one retained from here.
             let b = native(again, b_id);
             assert!(!b.is_null());
-            engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+            {
+                let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+                engine.Layout();
+                engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+            }
             engine.WithPaintInput(|input| {
                 assert!(fragment(input.Handle(), b_id).ViewOffsetInContainer().y < fragment(input.Handle(), a_id).ViewOffsetInContainer().y);
             }).unwrap();
@@ -1259,7 +1266,11 @@ mod layout_tests {
             assert_eq!(b, native(again, b_id));
             assert!(unsafe { &*native(again, a_id) }.IsFlexibleBox());
             assert!(native(again, c_id).is_null());
-            engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+            {
+                let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+                engine.Layout();
+                engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+            }
             foundation::CollectLayoutHeapForTesting();
             assert!(
                 removed.Get().is_null(),

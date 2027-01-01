@@ -15,14 +15,13 @@ use dom::{
 };
 
 pub(super) struct LocalFrameOwnerLoadingClient {
-    pub domain: std::rc::Weak<super::local_frame::FrameTree>,
-    pub parent: u64,
+    pub parent: Weak<super::local_frame::LocalFrame>,
 }
 struct LocalFrameOwnerLoadingServices {
     document: dom::Node,
     parent: Result<Option<FrameOwnerParentFacts>, FrameOwnerLoadError>,
     origin: Rc<SecurityOrigin>,
-    domain: Rc<super::local_frame::FrameTree>,
+    domain: Rc<super::local_frame::LocalFrame>,
     parent_identity: u64,
     has_origin_window: bool,
     public_urls: Rc<dom::public_url_manager::PublicURLManager>,
@@ -35,49 +34,42 @@ impl FrameOwnerLoadingClient for LocalFrameOwnerLoadingClient {
         &self,
         node: dom::Node,
     ) -> Result<Box<dyn FrameOwnerLoadingServices + '_>, FrameOwnerLoadError> {
-        let domain = self
-            .domain
-            .upgrade()
-            .ok_or(FrameOwnerLoadError::MissingClient)?;
-        let document_owner = domain
-            .Document(self.parent)
-            .ok_or(FrameOwnerLoadError::ParentFrameFacts)?;
+        let parent_frame = self.parent.upgrade().ok_or(FrameOwnerLoadError::MissingClient)?;
+        let page = parent_frame.Page().ok_or(FrameOwnerLoadError::MissingClient)?;
+        let domain = page.MainFrame();
+        let parent_identity = parent_frame.state.Identity();
+        let document_owner = parent_frame.CurrentDocument()
+            .ok_or(FrameOwnerLoadError::ParentFrameFacts)?.document.clone();
         let owner = document_owner.borrow();
         let document = owner.GetDocument();
         // FrameLoader::GetDocumentLoader()->LoadType() of the parent frame
         // (kStandard before its first navigation).
-        let load_type = domain
-            .FrameOrMain(self.parent)
-            .map(|parent| parent.Loader().LoadType());
+        let load_type = parent_frame.Loader().LoadType();
         let target =
-            domain.EnsureIntersectionTarget(self.parent, &document_owner, document, node)?;
+            domain.EnsureIntersectionTarget(parent_identity, &document_owner, document, node)?;
         let parent = if !document.IsActive() {
             Ok(None)
         } else {
-            load_type
-                .ok_or(FrameOwnerLoadError::ParentFrameFacts)
-                .map(|load_type| {
-                    Some(FrameOwnerParentFacts {
-                        subframe_count: domain.SubframeCount(),
-                        // Source page.cc:117,899-904. This host exposes no testing override.
-                        maximum_frames: 1000,
-                        load_type,
-                        // Source settings.json5:1059-1062; no host override exists yet.
-                        lazy_load_enabled: true,
-                        page_visible: domain.IsVisible(),
-                        can_execute_scripts: document.ScriptingEnabled()
-                            && !document
-                                .SecurityContext()
-                                .IsSandboxed(weborigin::security::SandboxFlags::SCRIPTS),
-                    })
-                })
+            Ok(Some(FrameOwnerParentFacts {
+                subframe_count: page.SubframeCount(),
+                // Source page.cc:117,899-904. This host exposes no testing override.
+                maximum_frames: 1000,
+                load_type,
+                // Source settings.json5:1059-1062; no host override exists yet.
+                lazy_load_enabled: true,
+                page_visible: domain.IsVisible(),
+                can_execute_scripts: document.ScriptingEnabled()
+                    && !document
+                        .SecurityContext()
+                        .IsSandboxed(weborigin::security::SandboxFlags::SCRIPTS),
+            }))
         };
         Ok(Box::new(LocalFrameOwnerLoadingServices {
             document: document.RootHandle(),
             parent,
             origin: document.SecurityContext().Origin().clone(),
             domain: domain.clone(),
-            parent_identity: self.parent,
+            parent_identity,
             has_origin_window: document.HasDOMWindow(),
             public_urls: document.SecurityContext().PublicURLManager().clone(),
             csp: document.ContentSecurityPolicy(),
@@ -90,18 +82,14 @@ impl FrameOwnerLoadingClient for LocalFrameOwnerLoadingClient {
         name: &[u16],
         is_created_by_script: bool,
     ) -> Result<Option<Rc<dyn ContentFrameSource>>, FrameOwnerLoadError> {
-        let domain = self
-            .domain
+        self.parent
             .upgrade()
-            .ok_or(FrameOwnerLoadError::MissingClient)?;
-        domain
-            .Create(self.parent, owner, name, is_created_by_script)
+            .ok_or(FrameOwnerLoadError::MissingClient)?
+            .CreateChild(owner, name, is_created_by_script)
             .map(|frame| Some(frame as Rc<dyn ContentFrameSource>))
     }
     fn RouteEffect(&self, effect: &FrameOwnerLoadEffect) -> Result<(), FrameOwnerLoadError> {
-        let domain = self
-            .domain
-            .upgrade()
+        let domain = self.parent.upgrade().and_then(|parent| parent.LocalFrameRoot())
             .ok_or(FrameOwnerLoadError::MissingClient)?;
         domain.RouteEffect(effect)
     }
@@ -127,7 +115,7 @@ impl FrameOwnerLoadingServices for LocalFrameOwnerLoadingServices {
         // cc:2191-2224,2233-2243,2320-2340 then reaches CanAccessAncestor(self).
         let frame = self
             .domain
-            .Frame(target.State().Identity())
+            .FindSubframe(target.State().Identity())
             .ok_or(FrameOwnerLoadError::NavigationPolicy)?;
         if frame.parent != self.parent_identity {
             return Err(FrameOwnerLoadError::NavigationPolicy);
@@ -171,7 +159,7 @@ impl FrameOwnerLoadingServices for LocalFrameOwnerLoadingServices {
     ) -> Result<Rc<dyn LazyLoadFrameObserverSource>, FrameOwnerLoadError> {
         let frame = self
             .domain
-            .Frame(frame.State().Identity())
+            .FindSubframe(frame.State().Identity())
             .ok_or(FrameOwnerLoadError::LazyLoadObserver)?;
         if frame.parent != self.parent_identity || frame.State().Owner() != Some(owner) {
             return Err(FrameOwnerLoadError::LazyLoadObserver);
@@ -199,7 +187,7 @@ impl FrameOwnerLoadingServices for LocalFrameOwnerLoadingServices {
         }
         let child = self
             .domain
-            .Frame(frame.State().Identity())
+            .FindSubframe(frame.State().Identity())
             .ok_or(FrameOwnerLoadError::RequestAdmission)?;
         if child.parent != self.parent_identity || child.State().Owner() != Some(navigation.owner) {
             return Err(FrameOwnerLoadError::RequestAdmission);
@@ -216,7 +204,7 @@ impl FrameOwnerLoadingServices for LocalFrameOwnerLoadingServices {
     }
 }
 struct NativeLazyLoadFrameClient {
-    domain: Weak<super::local_frame::FrameTree>,
+    domain: Weak<super::local_frame::LocalFrame>,
     frame: Weak<super::local_frame::LocalFrame>,
     owner: dom::Node,
     target: Rc<dyn intersection_observer::IntersectionObserverTarget>,

@@ -7,13 +7,13 @@
 //! requested while an animation needs one. The main frame's door is an
 //! iframe's.
 
-use super::FrameDocument;
-use std::rc::{Rc, Weak};
+use super::{DocumentEngines, WeakDocument};
+use std::rc::Rc;
 
 pub(super) struct FrameAnimationHost {
     /// The Document this door serves: a replaced Document's door does
     /// nothing.
-    document: Weak<FrameDocument>,
+    document: WeakDocument,
 }
 
 impl webapi::AnimationHost for FrameAnimationHost {
@@ -33,8 +33,7 @@ impl webapi::AnimationHost for FrameAnimationHost {
         // AnimationClock::CurrentTime's dynamic update reads the Window's
         // clock (the DOMHighResTimeStamp of now).
         let now = frame.window_performance_timing.borrow().Now();
-        let output = doc
-            .engines.animation
+        let output = doc.animation
             .borrow_mut()
             .RunScriptAnimations(now, operation);
         page.ApplyFrameAnimationOutput(&frame, &doc, output);
@@ -65,7 +64,7 @@ impl webapi::AnimationHost for FrameAnimationHost {
         // getAnimations() or computed style flush in this task.
         page.UpdateAnimationTimingIfNeeded(&frame, &doc);
         let output = {
-            let mut animations = doc.engines.animation.borrow_mut();
+            let mut animations = doc.animation.borrow_mut();
             let output = animations.RunCSSAnimationObjects(operation);
             animations.UpdateCompositorAnimations(&|time| page.compositor_executor.TimeTicks(time));
             output
@@ -84,12 +83,9 @@ impl webapi::AnimationHost for FrameAnimationHost {
         let Some(frame) = doc.CurrentFrame() else {
             return;
         };
-        let Some(page) = frame.Page() else {
-            return;
-        };
-        page.UpdateFrameStyle(&frame, &doc);
-        let mut document = doc.engines.document.borrow_mut();
+        frame.UpdateStyle();
         let element = {
+            let document = doc.document.borrow();
             let owner = document.GetDocument();
             owner
                 .FindNodeById(node)
@@ -99,9 +95,7 @@ impl webapi::AnimationHost for FrameAnimationHost {
             return;
         };
         let mut heap_scope = foundation::LayoutHeapScope::new();
-        doc.Style()
-            .borrow_mut()
-            .UpdateForElement(&mut document, element)
+        doc.EnsureComputedStyle(element)
             .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
         heap_scope.DeferCollection();
     }
@@ -110,14 +104,14 @@ impl webapi::AnimationHost for FrameAnimationHost {
 /// The Web Animations door of `document`'s frame (bound into the frame's
 /// DOMBindingsHost when its Window installs).
 pub(super) fn CreateFrameAnimationHost(
-    document: &Rc<FrameDocument>,
+    document: &DocumentEngines,
 ) -> Option<Rc<dyn webapi::AnimationHost>> {
-    let mut engine = document.engines.animation.borrow_mut();
+    let mut engine = document.animation.borrow_mut();
     engine.EnableScriptAnimations();
     if !engine.HasScriptAnimations() {
         return None;
     }
     Some(Rc::new(FrameAnimationHost {
-        document: Rc::downgrade(document),
+        document: document.downgrade(),
     }))
 }

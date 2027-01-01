@@ -452,7 +452,7 @@ fn interest_and_menu_policies_defer_pointer_interest_and_replay_in_order() {
         )).unwrap();
         page.RunTask().unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let node = id(&page.state, "card");
         let open = || {
             let owner = document.borrow();
@@ -590,7 +590,7 @@ fn popover_policy_controls_invocation_watcher_and_dialog_stack_on_one_page() {
         .unwrap();
         page.RunTask().unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let outer = id(&page.state, "outer");
         let inner = id(&page.state, "inner");
         let opener = id(&page.state, "opener");
@@ -856,7 +856,7 @@ fn dialog_policy_controls_modal_commands_watcher_callbacks_and_toggle_delivery()
             .unwrap();
         page.RunTask().unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let node = id(&page.state, "box");
         let modal = || {
             let owner = document.borrow();
@@ -1006,7 +1006,7 @@ fn watcher_policy_controls_native_signals_and_script_requests_on_the_same_page()
             let result = page.Evaluate(script, "test:watchers").unwrap();
             assert!(result.Succeeded(), "{:?}", result.exception);
         };
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let card = id(&page.state, "card");
         let is_open = || {
             let owner = document.borrow();
@@ -1161,7 +1161,7 @@ fn popup_policy_controls_script_mutations_and_queued_toggle_delivery() {
         page.RunTask().unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
         let card = id(&page.state, "card");
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let open = || {
             let owner = document.borrow();
             let d = owner.GetDocument();
@@ -1718,7 +1718,7 @@ fn anchor_policy_routes_activation_delayed_clicks_and_pending_targets() {
         let area = id(&page.state, "area");
         let skip = id(&page.state, "skip");
         let frame = page.state.RootInteraction().unwrap();
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let clock = frame.Query().EventClock();
         let click = |node, alt| {
             let mut init = PointerEventInit::default();
@@ -1990,7 +1990,7 @@ fn spin_button_policy_routes_owner_mouse_and_scheduled_repeat_through_one_engine
         page.RunTask().unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
         let node = id(&page.state, "amount");
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let spin = {
             let dom = document.borrow();
             let d = dom.GetDocument();
@@ -2212,7 +2212,7 @@ fn temporal_input_policy_shares_partial_edits_with_validity_and_history() {
         item.SetDocumentStateOwner(first.ControlStates());
         let host = id(&page.state, "t");
         {
-            let document = page.MainDocument().engines.document.Handle();
+            let document = page.MainDocument().document.Handle();
             let minute = {
                 let dom = document.borrow();
                 let d = dom.GetDocument();
@@ -2304,7 +2304,7 @@ fn form_history_policy_attaches_per_document_and_restores_live_duplicate_control
                 .borrow()
                 .iter()
                 .any(|weak| weak.ptr_eq(&Rc::downgrade(&controller))));
-            let bound = doc.engines
+            let bound = doc
                 .document
                 .borrow()
                 .GetDocument()
@@ -2393,7 +2393,7 @@ fn form_data_policy_builds_constructor_submission_and_navigation_entries() {
         let form = id(&page.state, "post");
         let nav = id(&page.state, "nav");
         let send = id(&page.state, "send");
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let frame = page.state.RootInteraction().unwrap();
         let post = frame
             .ConstructFormEntryList(&document, nav, "UTF-8")
@@ -2715,7 +2715,7 @@ fn select_popup_policy_owns_native_open_reply_cancel_and_blur() {
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
         page.SetActive(true).unwrap();
         let node = id(&page.state, "fruit");
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let identity = document.borrow().GetDocument().RootHandle().Identity();
         let state = || {
             let owner = document.borrow();
@@ -3050,7 +3050,7 @@ fn list_box_selection_uses_the_installed_child_for_ranges_and_type_ahead() {
         page.SetActive(true).unwrap();
         let select = id(&page.state, "fruit");
         let apple = id(&page.state, "apple");
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let frame = page.state.RootInteraction().unwrap();
         let clock = frame.Query().EventClock();
         let key = |name: &str, code: u32, shift: bool, press: bool| {
@@ -3423,7 +3423,7 @@ fn select_control_routes_keys_blur_reset_and_history_through_the_installed_engin
             .unwrap();
         assert!(focus.Succeeded(), "{:?}", focus.exception);
         let select = id(&page.state, "fruit");
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let frame = page.state.RootInteraction().unwrap();
         let clock = frame.Query().EventClock();
         let key = |kind: &str, name: &str, key_code: u32, char_code: u32| {
@@ -3500,7 +3500,7 @@ fn select_control_routes_keys_blur_reset_and_history_through_the_installed_engin
         let fruit = id(&restored.state, "fruit");
         assert_eq!(trace.restored.take(), Some(fruit));
         assert_eq!(trace.selection.label.take(), Some(fruit));
-        let owner = target.engines.document.borrow();
+        let owner = target.document.borrow();
         let d = owner.GetDocument();
         let options = d.SelectCollection(d.FindNodeById(fruit).unwrap());
         assert!(d.OptionSelected(d.FindNodeById(options.OptionNodeIds()[3]).unwrap()));
@@ -3650,7 +3650,7 @@ fn summary_activation_and_details_toggle_share_the_live_document() {
             &mut page,
             "if (parsedToggles.join() !== 'closed-open,open-closed') throw new Error(parsedToggles)",
         );
-        assert!(!page.MainDocument().engines.document.Handle().borrow()
+        assert!(!page.MainDocument().document.Handle().borrow()
             .GetDocument().DetailsToggleDuringParsing());
 
         trace.skip_summary.set(true);
@@ -3720,7 +3720,7 @@ fn summary_activation_and_details_toggle_share_the_live_document() {
         "#,
         );
         assert_eq!(trace.deliveries.take(), [(node, false), (node, false)]);
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         assert!(!document
             .borrow()
             .GetDocument()
@@ -3956,7 +3956,7 @@ fn activation_retains_each_click_and_handles_text_input_before_listeners() {
         let query = id(&page.state, "query");
         let go = id(&page.state, "go");
         let frame = page.state.RootInteraction().unwrap();
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let mut text = TextEvent::Create(frame.Query().EventClock().as_ref());
         text.initTextEvent("textInput", true, true, None, &[10]);
         frame.DispatchNativeDOMEvent(EventRef::new(text), query, &document);
@@ -4278,7 +4278,7 @@ fn reduced_interaction_binds_patterns_before_and_after_a_validity_query() {
         page.ParseDocumentSource("<!doctype html><input id=code pattern=x value=x>").unwrap();
         page.RunTask().unwrap();
         let frame = page.state.RootInteraction().unwrap();
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let input = id(&page.state, "code");
         let bind = |accept| {
             assert!(frame.Bind(InteractionBinding::ValidationPatternEngine(Rc::new(Pattern(accept)))));
@@ -4327,7 +4327,7 @@ fn reduced_interaction_reuses_components_across_document_turns() {
             page.RunTask().unwrap();
             assert!(calls.attached.get() > previous);
             let frame = page.state.RootInteraction().unwrap();
-            let document = page.MainDocument().engines.document.Handle();
+            let document = page.MainDocument().document.Handle();
             assert!(page.MainDocument().form_controller.get().is_none());
             {
                 let mut owner = document.borrow_mut();
@@ -4350,7 +4350,7 @@ fn reduced_interaction_reuses_components_across_document_turns() {
             assert_eq!(calls.prepaint.get(), calls.observed.get());
             assert!(!pending.LayoutSelection().HasPendingSelection());
             let engine = page.state.InteractionEngine().unwrap();
-            let root = page.state.FrameTree().root;
+            let root = page.state.MainFrame().state.Identity();
             let scrolls = calls.scrolls.get();
             engine.ApplyPage(PageInteractionMutation::SetProgrammaticScrollOffset {
                 frame: root,
@@ -4672,7 +4672,7 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
         page.PaintInto(320, 200, 1., &mut pixels, PixelFormat::Rgba8888, 320)
             .unwrap();
         page.EnsureInteractionScrollOwners();
-        let root = page.state.FrameTree().root;
+        let root = page.state.MainFrame().state.Identity();
         let attached = || controls.borrow().as_ref().unwrap().clone();
         let first = attached();
         let alive = page
@@ -4686,7 +4686,7 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
         // Capture must reject inactive pointers before resolving an element.
         {
             let frame = page.state.RootInteraction().unwrap();
-            let document = page.MainDocument().engines.document.Handle();
+            let document = page.MainDocument().document.Handle();
             let inactive = Err(interaction::pointer::PointerCaptureError::NoActivePointer);
             assert_eq!(frame.SetPointerCapture(&document, 1, 0), inactive);
             assert_eq!(frame.ReleasePointerCapture(&document, 1, 0), inactive);
@@ -4747,7 +4747,7 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
         assert!(frame.Query().AbsoluteSelectionBounds().is_none());
         let mut visited = false;
         frame.Query().WithLayoutSelection(
-            page.MainDocument().engines.document.borrow().GetDocument(),
+            page.MainDocument().document.borrow().GetDocument(),
             &mut |range| {
                 assert!(range.is_none());
                 visited = true;
@@ -4758,7 +4758,7 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
         assert!(frame.Query().DOMSelectionText().is_empty());
         assert!(!frame
             .Query()
-            .HasTextInputState(&page.MainDocument().engines.document.Handle()));
+            .HasTextInputState(&page.MainDocument().document.Handle()));
         drop(frame);
         wheel.phase = interaction::input_events::WheelPhase::kEnded;
         wheel.delta.y = 0.;
@@ -4783,7 +4783,7 @@ fn native_scroll_owners_work_without_focus_selection_or_editor() {
         page.PaintInto(320, 200, 1., &mut pixels, PixelFormat::Rgba8888, 320)
             .unwrap();
         page.EnsureInteractionScrollOwners();
-        assert_eq!(page.state.FrameTree().root, root);
+        assert_eq!(page.state.MainFrame().state.Identity(), root);
         assert!(first.cleared.get());
         assert!(!Rc::ptr_eq(&first, &attached()));
         assert!(previous.Bind().is_none());
@@ -5311,7 +5311,7 @@ fn keyboard_and_mouse_reach_the_document_without_native_selection_or_editor() {
         let frame = page.state.RootInteraction().unwrap();
         let timer_count = traversal.hover_timers.get();
         assert_eq!(frame.Query().State().hover_element.map(dom::Element::Id), Some(button));
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let next = {
             let mut owner = document.borrow_mut();
             let doc = owner.GetDocumentMut();
@@ -5521,7 +5521,7 @@ fn focus_works_without_widget_input_selection_editor_or_default_actions() {
             assert!(frame.Query().DOMSelectionText().is_empty());
             assert!(!frame
                 .Query()
-                .HasTextInputState(&page.MainDocument().engines.document.Handle()));
+                .HasTextInputState(&page.MainDocument().document.Handle()));
             page.Dispatch(&InputEvent::Focus(FocusEvent {
                 r#type: FocusEventType::kBlur,
                 ..Default::default()
@@ -5949,11 +5949,11 @@ fn nested_frame_and_svg_reenter_the_installed_hit_traversal() {
         )).unwrap();
         for _ in 0..100 {
             page.RunTask().unwrap();
-            if !page.IsLoading() && page.state.FrameTree().FramesInTreeOrder().len() == 2 {
+            if !page.IsLoading() && page.state.MainFrame().FramesInTreeOrder().len() == 2 {
                 break;
             }
         }
-        assert_eq!(page.state.FrameTree().FramesInTreeOrder().len(), 2);
+        assert_eq!(page.state.MainFrame().FramesInTreeOrder().len(), 2);
         page.PaintInto(
             320,
             200,
@@ -5987,7 +5987,7 @@ fn nested_frame_and_svg_reenter_the_installed_hit_traversal() {
         );
         // A hit on the child button must use its scroll chain and its
         // enclosing block. The iframe itself is 120x70 at the same origin.
-        let frames = page.state.FrameTree().FramesInTreeOrder();
+        let frames = page.state.MainFrame().FramesInTreeOrder();
         let child = crate::page::frame_view_host::FrameViewHost::Binding(&frames[1]).unwrap();
         let child_point = layout::values::Offset { x: 16., y: 34. };
         let child_scroller = engine.ScrollableContainerAt(child.frame, child_point).unwrap();
@@ -6361,7 +6361,7 @@ fn control_binding_and_spin_button_reach_the_installed_selection_engine() {
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
 
         let frame = page.state.RootInteraction().unwrap();
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let input = id(&page.state, "amount");
         let spin = {
             let owner = document.borrow();
@@ -6426,7 +6426,7 @@ fn control_binding_and_spin_button_reach_the_installed_selection_engine() {
             (ValidationTarget::Control(missing), true),
         ]);
         assert_eq!(visible.get(), Some(missing));
-        page.state.InteractionEngine().unwrap().DidUpdateLifecycle(page.state.FrameTree().root);
+        page.state.InteractionEngine().unwrap().DidUpdateLifecycle(page.state.MainFrame().state.Identity());
         assert_eq!(visible.get(), Some(missing));
         page.state.MainFrame().DetachFocus();
         assert_eq!(visible.get(), None);
@@ -6490,7 +6490,7 @@ fn selecting_the_same_endpoints_again_discards_the_previous_api_range() {
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
         let frame = page.state.RootInteraction().unwrap();
-        let document = page.MainDocument().engines.document.Handle();
+        let document = page.MainDocument().document.Handle();
         let execute = |name: &str| {
             let result = frame.DocumentEditorCommand(
                 &document,
@@ -6554,7 +6554,7 @@ fn frame_mutations_apply_synchronously_and_ignore_detached_frames() {
         let node = id(&page, "scroller");
         let binding = crate::page::frame_view_host::FrameViewHost::Binding(page.MainFrame()).unwrap();
         let offset = || binding.ReadView(|view| {
-            view.layout.Scroll().ScrollOffset(node).unwrap().y
+            view.layout.Query().ScrollOffset(node).unwrap().y
         }).unwrap();
         let scroll = |y| FrameMutation::ScrollOffset(ScrollOffsetMutation {
             node_id: node,
@@ -6580,7 +6580,7 @@ fn frame_mutations_apply_synchronously_and_ignore_detached_frames() {
         };
         page.ApplyInteractionOutput(binding.frame, InteractionOutput::DocumentMutation(&attr));
         let doc = main_document(&page);
-        let owner = doc.engines.document.borrow();
+        let owner = doc.document.borrow();
         let document = owner.GetDocument();
         let index = document.FindNodeById(node).unwrap();
         assert_eq!(
@@ -6639,7 +6639,7 @@ fn interaction_output_reentry_and_replacement_share_one_frame_route() {
         let calls = Rc::new(RefCell::new(Vec::new()));
         engine.SetOutput(Rc::new(Trace { next: original.clone(), calls: calls.clone() }));
         let binding = crate::page::frame_view_host::FrameViewHost::Binding(page.MainFrame()).unwrap();
-        let document = main_document(&page).engines.document.Handle();
+        let document = main_document(&page).document.Handle();
         let mut previous = true;
         dom::UserActionMutation::Keyboard { previous: &mut previous }.Emit(&document);
         assert!(!previous);

@@ -103,7 +103,7 @@ fn image(page: &Page, id: u64) -> &LayoutInputReplaced {
     let registry = browser::CreateLayoutRegistry();
     let _scope = LayoutObjectFactoryScope::new(&registry.objects);
     let engine = page.GetLayoutEngine();
-    let root = engine.Pointer().ResidentLayoutTree().unwrap().Root();
+    let root = layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root();
     let mut object = root as *const LayoutObject;
     while !object.is_null() {
         let current = unsafe { &*object };

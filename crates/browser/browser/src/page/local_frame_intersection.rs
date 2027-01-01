@@ -1,7 +1,7 @@
 //! Native Document/Element bindings for the original IntersectionObserver
 //! owners. Geometry is calculated by LayoutNG's resident source translation;
 //! delivery stays after released-borrow local-root lifecycle completion.
-use super::local_frame::{FrameTree, LocalFrame};
+use super::local_frame::LocalFrame;
 use layout::result::{LayoutOutput, NativeIntersectionFrames, NativeIntersectionRoot};
 use super::*;
 use dom::{frame_owner_loading::FrameOwnerLoadError};
@@ -13,13 +13,12 @@ use std::{
 };
 
 struct FrameIntersectionEnvironment {
-    domain: Weak<FrameTree>,
+    domain: Weak<LocalFrame>,
     frame: u64,
     document: Weak<dyn document::engine::IDocumentEngine>,
     identity: u128,
     clock: Rc<webapi::realm_global::WindowPerformanceTiming>,
     controller: OnceCell<Weak<IntersectionObserverController>>,
-    needs_occlusion_tracking: Cell<bool>,
 }
 impl IntersectionObserverEnvironment for FrameIntersectionEnvironment {
     fn Controller(&self) -> Rc<IntersectionObserverController> {
@@ -44,19 +43,19 @@ impl IntersectionObserverEnvironment for FrameIntersectionEnvironment {
             .MonotonicTimeToDOMHighResTimeStamp(self.clock.MonotonicOrigin() + time)
     }
     fn PostTask(&self, task: Box<dyn FnOnce()>) {
-        if let Some(domain) = self.domain.upgrade() {
-            domain
+        if let Some(page) = self.domain.upgrade().and_then(|root| root.Page()) {
+            page
                 .intersection_tasks
                 .borrow_mut()
                 .push_back((self.document.clone(), task));
-            domain.intersection_deadline.set(Some(Instant::now()));
+            page.intersection_deadline.set(Some(Instant::now()));
         }
     }
     fn ScheduleDelayedIntersection(&self, delay: Duration) {
-        if let Some(domain) = self.domain.upgrade() {
+        if let Some(page) = self.domain.upgrade().and_then(|root| root.Page()) {
             let deadline = Instant::now() + delay;
-            domain.intersection_deadline.set(Some(
-                domain
+            page.intersection_deadline.set(Some(
+                page
                     .intersection_deadline
                     .get()
                     .map_or(deadline, |old| old.min(deadline)),
@@ -64,14 +63,11 @@ impl IntersectionObserverEnvironment for FrameIntersectionEnvironment {
         }
     }
     fn SetNeedsOcclusionTracking(&self) {
-        self.needs_occlusion_tracking.set(true);
-        if let Some(domain) = self.domain.upgrade() {
-            if self.frame == domain.root {
-                domain.MainFrameView().needs_occlusion_tracking.set(true);
-            } else if let Some(frame) = domain.Frame(self.frame) {
-                if let Some(runtime) = frame.runtime.borrow().as_ref() {
-                    runtime.view.needs_occlusion_tracking.set(true);
-                }
+        if let Some(frame) = self.domain.upgrade().and_then(|tree| tree.FindFrame(self.frame)) {
+            if frame.CurrentDocument().is_some_and(|doc| {
+                self.document.ptr_eq(&Rc::downgrade(&doc.document))
+            }) {
+                frame.needs_occlusion_tracking.set(true);
             }
         }
     }
@@ -87,12 +83,12 @@ impl NativeIntersectionFrames for LocalFrame {
         &self,
         visit: &mut dyn FnMut(LayoutOutput<'_>, u64, bool) -> bool,
     ) -> bool {
-        let Some(domain) = self.Tree() else {
+        let Some(domain) = self.LocalFrameRoot() else {
             return false;
         };
         let mut id = self.state.Identity();
-        while id != domain.root {
-            let Some(frame) = domain.Frame(id) else {
+        while id != domain.state.Identity() {
+            let Some(frame) = domain.FindSubframe(id) else {
                 return false;
             };
             let Some(owner) = frame.state.Owner() else {
@@ -101,7 +97,7 @@ impl NativeIntersectionFrames for LocalFrame {
             id = frame.parent;
             let visited = domain.WithLayout(id, |layout| {
                 layout.Query().Output().is_some_and(|output| {
-                    visit(output, owner.Id(), id == domain.root)
+                    visit(output, owner.Id(), id == domain.state.Identity())
                 })
             });
             if visited != Some(true) {
@@ -115,7 +111,7 @@ impl NativeIntersectionFrames for LocalFrame {
 struct FrameIntersectionTarget {
     document: Weak<dyn document::engine::IDocumentEngine>,
     controller: Weak<IntersectionObserverController>,
-    domain: Weak<FrameTree>,
+    domain: Weak<LocalFrame>,
     frame: u64,
     owner: dom::Node,
     data: Rc<ElementIntersectionObserverData>,
@@ -155,7 +151,7 @@ impl IntersectionObserverTarget for FrameIntersectionTarget {
     fn HasFrame(&self) -> bool {
         self.domain
             .upgrade()
-            .is_some_and(|d| self.frame == d.root || d.Frame(self.frame).is_some())
+            .is_some_and(|d| self.frame == d.state.Identity() || d.FindSubframe(self.frame).is_some())
     }
     fn OcclusionState(&self) -> OcclusionState {
         OcclusionState::Unknown
@@ -163,7 +159,7 @@ impl IntersectionObserverTarget for FrameIntersectionTarget {
     fn ScheduleRequiredUpdate(&self) {
         if let Some(domain) = self.domain.upgrade() {
             // LocalFrameView::ScheduleAnimation through the main frame.
-            domain.main_frame.ScheduleAnimation();
+            domain.ScheduleAnimation();
         }
     }
     fn ComputeGeometry(
@@ -216,7 +212,7 @@ impl FrameIntersectionTarget {
             cache.valid = false;
             return Ok(Default::default());
         }
-        let Some(frame) = domain.FrameOrMain(self.frame) else {
+        let Some(frame) = domain.FindFrame(self.frame) else {
             cache.valid = false;
             return Ok(Default::default());
         };
@@ -258,7 +254,7 @@ impl FrameIntersectionTarget {
 struct LazyFrameDelegate {
     owner: dom::Node,
     observer: Weak<dom::lazy_load_frame_observer::LazyLoadFrameObserver>,
-    domain: Weak<FrameTree>,
+    domain: Weak<LocalFrame>,
 }
 impl IntersectionObserverDelegate for LazyFrameDelegate {
     fn Deliver(&self, entries: &[IntersectionObserverEntry], _: &Rc<IntersectionObserver>) {
@@ -268,8 +264,8 @@ impl IntersectionObserverDelegate for LazyFrameDelegate {
             if let Err(error) =
                 observer.LoadIfNearViewport(self.owner, entry.geometry.IsIntersecting())
             {
-                if let Some(domain) = self.domain.upgrade() {
-                    *domain.intersection_error.borrow_mut() = Some(error);
+                if let Some(page) = self.domain.upgrade().and_then(|root| root.Page()) {
+                    *page.intersection_error.borrow_mut() = Some(error);
                 }
             }
         }
@@ -279,22 +275,23 @@ impl IntersectionObserverDelegate for LazyFrameDelegate {
 /// (display_lock_document_state.cc:140-180), the callback of the
 /// Document's display-lock IntersectionObserver.
 struct DisplayLockActivationDelegate {
-    frame_document: Weak<FrameDocument>,
+    document_engines: WeakDocument,
     /// The observer's Document environment, for the posted
     /// ScheduleAnimation task.
     environment: Rc<dyn IntersectionObserverEnvironment>,
 }
 impl IntersectionObserverDelegate for DisplayLockActivationDelegate {
     fn Deliver(&self, entries: &[IntersectionObserverEntry], _: &Rc<IntersectionObserver>) {
-        let Some(doc) = self.frame_document.upgrade() else {
+        let Some(doc) = self.document_engines.upgrade() else {
             return;
         };
+        let Some(frame) = doc.CurrentFrame() else { return };
         let mut had_asynchronous_notifications = false;
         for entry in entries {
             let node_id = entry.target.NodeId();
             let intersecting = entry.geometry.IsIntersecting();
             let had_notifications = {
-                let owner = doc.engines.document.borrow();
+                let owner = doc.document.borrow();
                 let document = owner.GetDocument();
                 document
                     .FindNodeById(node_id)
@@ -305,8 +302,8 @@ impl IntersectionObserverDelegate for DisplayLockActivationDelegate {
             };
             if had_notifications {
                 // Delivered before the next lifecycle (cc:149-158).
-                let weak = Rc::downgrade(&doc);
-                doc.view.EnqueueStartOfLifecycleTask(Box::new(move || {
+                let weak = doc.downgrade();
+                frame.EnqueueStartOfLifecycleTask(Box::new(move || {
                     if let Some(doc) = weak.upgrade() {
                         NotifyDisplayLockViewportIntersection(&doc, node_id, intersecting);
                     }
@@ -315,14 +312,14 @@ impl IntersectionObserverDelegate for DisplayLockActivationDelegate {
             } else if NotifyDisplayLockViewportIntersection(&doc, node_id, intersecting) {
                 // The first observation of a context is synchronous
                 // (cc:160-164); its lock change reruns the lifecycle.
-                doc.view.post_layout_display_lock_changed.set(true);
+                frame.post_layout_display_lock_changed.set(true);
             }
         }
         if had_asynchronous_notifications {
             // Processing runs inside the lifecycle: post a task to schedule
             // the next frame (cc:167-178), DisplayLockDocumentState::
             // ScheduleAnimation (cc:182-185).
-            let weak = Rc::downgrade(&doc);
+            let weak = doc.downgrade();
             self.environment.PostTask(Box::new(move || {
                 if let Some(frame) = weak.upgrade().and_then(|doc| doc.CurrentFrame()) {
                     frame.ScheduleAnimation();
@@ -336,8 +333,8 @@ impl IntersectionObserverDelegate for DisplayLockActivationDelegate {
 /// its Document is still active and the context still exists
 /// (WrapWeakPersistent(context)). Returns whether it dirtied the lifecycle.
 #[allow(non_snake_case)]
-fn NotifyDisplayLockViewportIntersection(doc: &FrameDocument, node_id: u64, intersecting: bool) -> bool {
-    doc.engines.document.Update(document::DocumentUpdate::DisplayLockIntersection {
+fn NotifyDisplayLockViewportIntersection(doc: &DocumentEngines, node_id: u64, intersecting: bool) -> bool {
+    doc.document.Update(document::DocumentUpdate::DisplayLockIntersection {
         node: node_id,
         intersecting,
     })
@@ -348,7 +345,7 @@ impl dom::lazy_load_frame_observer::LazyFrameIntersectionSubscription for LazyFr
         self.0.Disconnect();
     }
 }
-impl FrameTree {
+impl LocalFrame {
     pub(super) fn WithLayout<T>(
         &self,
         frame: u64,
@@ -356,9 +353,9 @@ impl FrameTree {
     ) -> Option<T> {
         // The frame's LayoutObjects read their nodes on its document's
         // sequence (LayoutObject::GetNode).
-        let frame = self.FrameDocument(frame)?;
-        let _document_lease = super::LeaseLayoutDocument(&frame.engines.document);
-        let result = read(&*frame.engines.layout.as_ref()?.layout().borrow());
+        let frame = self.EnginesForFrame(frame)?;
+        let _document_lease = super::LeaseLayoutDocument(&frame.document);
+        let result = read(&*frame.layout.as_ref()?.borrow());
         Some(result)
     }
     pub(super) fn EnsureIntersectionTarget(
@@ -406,10 +403,10 @@ impl FrameTree {
                 .page
                 .upgrade()
                 .ok_or(FrameOwnerLoadError::MissingClient)?;
-            let clock = if frame == self.root {
+            let clock = if frame == self.state.Identity() {
                 page.MainWindowPerformanceTiming()
             } else {
-                self.Frame(frame)
+                self.FindSubframe(frame)
                     .and_then(|frame| frame.WindowPerformanceTiming())
                     .ok_or(FrameOwnerLoadError::LazyLoadObserver)?
             };
@@ -420,7 +417,6 @@ impl FrameTree {
                 identity: doc.RootHandle().Identity(),
                 clock,
                 controller: Default::default(),
-                needs_occlusion_tracking: Cell::new(false),
             });
             let controller = IntersectionObserverController::Create(environment.clone());
             assert!(environment
@@ -444,7 +440,7 @@ impl FrameTree {
             .Controller()
             .ok_or(FrameOwnerLoadError::LazyLoadObserver)?;
         let params =
-            dom::lazy_load_frame_observer::IntersectionParams(self.effective_connection_type.get());
+            dom::lazy_load_frame_observer::IntersectionParams(self.Page().ok_or(FrameOwnerLoadError::MissingClient)?.effective_connection_type.get());
         let observer = IntersectionObserver::Create(
             controller.Environment(),
             Rc::new(LazyFrameDelegate {
@@ -459,11 +455,8 @@ impl FrameTree {
         observer.Observe(target);
         Ok(Rc::new(LazyFrameSubscription(observer)))
     }
-    pub(super) fn HasIntersectionTask(&self) -> bool {
-        !self.intersection_tasks.borrow().is_empty()
-    }
     pub(super) fn RunIntersectionTask(&self) {
-        let next = self.intersection_tasks.borrow_mut().pop_front();
+        let next = self.Page().and_then(|page| page.intersection_tasks.borrow_mut().pop_front());
         if let Some((document, task)) = next {
             if document
                 .upgrade()
@@ -478,7 +471,7 @@ impl FrameTree {
     fn IntersectionObservationFlags(&self, frame: u64, doc: &dom::Document) -> u32 {
         let mut flags = compute_flags::IMPLICIT_ROOT_NEEDS_UPDATE
             | compute_flags::EXPLICIT_ROOT_NEEDS_UPDATE;
-        if frame == self.root || self.Document(self.root).is_some_and(|root| {
+        if frame == self.state.Identity() || self.Document(self.state.Identity()).is_some_and(|root| {
             doc.SecurityContext().Origin().CanAccess(
                 root.borrow().GetDocument().SecurityContext().Origin(),
             )
@@ -489,11 +482,11 @@ impl FrameTree {
     }
 
     pub(super) fn UpdateIntersections(&self) -> io::Result<()> {
-        let mut frames = VecDeque::from([self.root]);
+        let mut frames = VecDeque::from([self.state.Identity()]);
         let mut controllers = Vec::new();
         while let Some(frame) = frames.pop_front() {
             frames.extend(
-                self.Children(frame)
+                self.ChildrenOf(frame)
                     .iter()
                     .map(|frame| frame.state.Identity()),
             );
@@ -512,7 +505,8 @@ impl FrameTree {
                 controllers.push((controller, self.IntersectionObservationFlags(frame, doc)));
             }
         }
-        self.intersection_deadline.set(None);
+        let Some(page) = self.Page() else { return Ok(()) };
+        page.intersection_deadline.set(None);
         for (controller, flags) in &controllers {
             controller.UpdateIntersectionObserverStatus();
             let mut context =
@@ -530,10 +524,10 @@ impl FrameTree {
         for (controller, _) in controllers {
             controller.DeliverNotifications(DeliveryBehavior::PostLifecycle);
         }
-        if !self.intersection_tasks.borrow().is_empty() {
-            self.intersection_deadline.set(Some(Instant::now()));
+        if !page.intersection_tasks.borrow().is_empty() {
+            page.intersection_deadline.set(Some(Instant::now()));
         }
-        if let Some(error) = self.intersection_error.borrow_mut().take() {
+        if let Some(error) = page.intersection_error.borrow_mut().take() {
             return Err(io::Error::other(format!(
                 "lazy frame navigation required: {error:?}"
             )));
@@ -543,15 +537,15 @@ impl FrameTree {
 
     /// The local root's non-throttled frames with their current Documents
     /// (ForAllNonThrottledLocalFrameViews), in tree order.
-    fn NonThrottledFrameDocuments(&self) -> Vec<(u64, Rc<FrameDocument>)> {
+    fn NonThrottledFrameDocuments(self: &Rc<Self>) -> Vec<(Rc<LocalFrame>, DocumentEngines)> {
         self.FramesInTreeOrder()
             .into_iter()
             .filter_map(|frame| {
                 let doc = frame.CurrentDocument()?;
-                if !frame.IsLocalRoot() && doc.view.ShouldSkipLifecycle(&doc) {
+                if !frame.IsLocalRoot() && frame.ShouldSkipLifecycle(&doc) {
                     return None;
                 }
-                Some((frame.state.Identity(), doc))
+                Some((frame, doc))
             })
             .collect()
     }
@@ -561,13 +555,16 @@ impl FrameTree {
     /// observers get WillStartLifecycleUpdate (the Document's
     /// DisplayLockContexts registered for lifecycle notifications), then
     /// each view runs its start-of-lifecycle tasks.
-    pub(super) fn WillStartLifecycleUpdate(&self) {
+    pub(super) fn WillStartLifecycleUpdate(self: &Rc<Self>) {
         let frames = self.NonThrottledFrameDocuments();
         for (_, doc) in &frames {
-            doc.engines.document.Apply(document::DocumentInput::WillStartLifecycle);
+            doc.document.Apply(document::DocumentInput::WillStartLifecycle);
         }
-        for (_, doc) in &frames {
-            for task in doc.view.TakeStartOfLifecycleTasks() {
+        for (frame, doc) in &frames {
+            if !frame.IsCurrentRuntime(doc) {
+                continue;
+            }
+            for task in frame.TakeStartOfLifecycleTasks() {
                 task();
             }
         }
@@ -588,18 +585,18 @@ impl FrameTree {
             .NonThrottledFrameDocuments()
             .into_iter()
             .filter(|(_, doc)| {
-                let state = doc.engines.document.borrow().GetDocument().Lifecycle().GetState();
+                let state = doc.document.borrow().GetDocument().Lifecycle().GetState();
                 state >= dom::document_lifecycle::LifecycleState::LayoutClean
                     && state < dom::document_lifecycle::LifecycleState::Stopping
             })
             .collect::<Vec<_>>();
         let mut controllers = Vec::new();
         for (frame, doc) in &frames {
-            self.ApplyDisplayLockActivationObservations(*frame, doc)?;
-            let dom = doc.engines.document.borrow();
+            self.ApplyDisplayLockActivationObservations(frame.state.Identity(), doc)?;
+            let dom = doc.document.borrow();
             let document = dom.GetDocument();
             if let Some(controller) = document.IntersectionController(document.RootHandle()) {
-                let flags = self.IntersectionObservationFlags(*frame, document);
+                let flags = self.IntersectionObservationFlags(frame.state.Identity(), document);
                 controllers.push((controller, flags));
             }
         }
@@ -621,8 +618,10 @@ impl FrameTree {
             controller.DeliverNotifications(DeliveryBehavior::PostLayout);
         }
         let mut needs_more_lifecycle_steps = false;
-        for (_, doc) in &frames {
-            needs_more_lifecycle_steps |= doc.view.post_layout_display_lock_changed.replace(false);
+        for (frame, doc) in &frames {
+            if frame.IsCurrentRuntime(doc) {
+                needs_more_lifecycle_steps |= frame.post_layout_display_lock_changed.replace(false);
+            }
         }
         Ok(needs_more_lifecycle_steps)
     }
@@ -634,16 +633,16 @@ impl FrameTree {
     fn ApplyDisplayLockActivationObservations(
         self: &Rc<Self>,
         frame: u64,
-        doc: &Rc<FrameDocument>,
+        doc: &DocumentEngines,
     ) -> io::Result<()> {
-        let changes = doc.engines.document.TakeDisplayLockObservations();
+        let changes = doc.document.TakeDisplayLockObservations();
         if changes.is_empty() {
             return Ok(());
         }
         let observer = self.EnsureDisplayLockActivationObserver(frame, doc)?;
         for (node_id, observe) in changes {
             let target = {
-                let dom = doc.engines.document.borrow();
+                let dom = doc.document.borrow();
                 let document = dom.GetDocument();
                 let Some(index) = document.FindNodeById(node_id) else {
                     continue;
@@ -654,7 +653,7 @@ impl FrameTree {
                     }
                     let owner = document.NodeHandle(index);
                     Some(
-                        self.EnsureIntersectionTarget(frame, &doc.engines.document, document, owner)
+                        self.EnsureIntersectionTarget(frame, &doc.document, document, owner)
                             .map_err(|error| {
                                 io::Error::other(format!(
                                     "display-lock activation observation: {error:?}"
@@ -684,14 +683,14 @@ impl FrameTree {
     fn EnsureDisplayLockActivationObserver(
         self: &Rc<Self>,
         frame: u64,
-        doc: &Rc<FrameDocument>,
+        doc: &DocumentEngines,
     ) -> io::Result<Rc<IntersectionObserver>> {
-        if let Some(observer) = doc.engines.document.borrow().GetDocument().DisplayLockActivationObserver() {
+        if let Some(observer) = doc.document.borrow().GetDocument().DisplayLockActivationObserver() {
             return Ok(observer);
         }
         let controller = {
-            let dom = doc.engines.document.borrow();
-            self.EnsureIntersectionController(frame, &doc.engines.document, dom.GetDocument())
+            let dom = doc.document.borrow();
+            self.EnsureIntersectionController(frame, &doc.document, dom.GetDocument())
         }
         .map_err(|error| io::Error::other(format!("display-lock intersection controller: {error:?}")))?;
         let environment = controller.Environment();
@@ -700,7 +699,7 @@ impl FrameTree {
         let observer = IntersectionObserver::Create(
             environment.clone(),
             Rc::new(DisplayLockActivationDelegate {
-                frame_document: Rc::downgrade(doc),
+                document_engines: doc.downgrade(),
                 environment,
             }),
             None,
@@ -714,7 +713,7 @@ impl FrameTree {
             },
         )
         .map_err(|error| io::Error::other(format!("display-lock intersection observer: {error:?}")))?;
-        doc.engines.document
+        doc.document
             .borrow()
             .GetDocument()
             .SetDisplayLockActivationObserver(observer.clone());
@@ -728,7 +727,7 @@ impl FrameTree {
 /// targets over this frame's Document and resident Layout, and Document::
 /// EnsureIntersectionObserverController's environment.
 pub(super) struct FrameObserverTargets {
-    pub(super) domain: Weak<FrameTree>,
+    pub(super) domain: Weak<LocalFrame>,
     pub(super) frame: u64,
 }
 impl FrameObserverTargets {
@@ -738,7 +737,7 @@ impl FrameObserverTargets {
         &self,
         node: dom::Node,
         document_root: bool,
-    ) -> Option<(Rc<FrameTree>, Rc<dyn document::engine::IDocumentEngine>, usize)> {
+    ) -> Option<(Rc<LocalFrame>, Rc<dyn document::engine::IDocumentEngine>, usize)> {
         let domain = self.domain.upgrade()?;
         let document = domain.Document(self.frame)?;
         let index = {
@@ -799,7 +798,7 @@ impl webapi::dom_bindings::ObserverTargets for FrameObserverTargets {
 /// `LayoutNode::ResizeObserverGeometry`).
 struct FrameResizeTarget {
     document: Weak<dyn document::engine::IDocumentEngine>,
-    domain: Weak<FrameTree>,
+    domain: Weak<LocalFrame>,
     frame: u64,
     owner: dom::Node,
     data: Rc<resize_observer::ResizeObserverData>,
@@ -868,7 +867,7 @@ impl resize_observer::ResizeObserverTarget for FrameResizeTarget {
     fn ScheduleAnimation(&self) {
         if let Some(domain) = self.domain.upgrade() {
             // LocalFrameView::ScheduleAnimation through the main frame.
-            domain.main_frame.ScheduleAnimation();
+            domain.ScheduleAnimation();
         }
     }
     fn NodeId(&self) -> u64 {

@@ -162,7 +162,11 @@ fn run_matrix(smoke: bool) {
         collect(unsafe { &*root }, &mut grids);
         let fragments =
             if stage < 3 {
-                engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+                {
+                    let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+                    engine.Layout();
+                    engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+                }
                 let fragments = engine
                     .WithPaintInput(|input| input.Handle().clone()).unwrap();
                 fragments

@@ -74,7 +74,11 @@ impl MarkupStyleQueries for MarkupStyles<'_> {
         operation: cssom::editing_style::SerializationStyleOperation,
     ) -> Result<cssom::CSSInlineStyle, cssom::editing_style::EditingStyleError> {
         style::editing_style::RequireEnabled()?;
-        self.style.borrow_mut().SerializationStyle(self.document, operation)
+        let mut result = None;
+        self.style.borrow_mut().UpdateTree(style::mutation::StyleTreeUpdate::Serialization {
+            document: self.document, operation, result: &mut result,
+        });
+        result.expect("style engine must answer a serialization request")
     }
 }
 impl MarkupSanitizationLifecycle for StagingLifecycle {
@@ -89,18 +93,12 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
         if !std::mem::replace(&mut self.environment_attached, true) {
             // LocalFrameView::SetLayoutSizeInternal and the frame's
             // environment for the staging LayoutView.
-            self.layout.Apply(
+            self.layout.UpdateFrame(layout::mutation::FrameUpdate::Input(
                 document.GetDocument(),
                 LayoutMutation::SetFrameEnvironment(self.environment.clone()),
-            );
-            self.layout.Apply(document.GetDocument(), LayoutMutation::FontCatalogChanged);
-            self.layout.Apply(
-                document.GetDocument(),
-                LayoutMutation::SetLayoutSize {
-                    available_size: self.layout_size,
-                    viewport: self.viewport,
-                },
-            );
+            ));
+            self.layout.UpdateFrame(layout::mutation::FrameUpdate::Input(document.GetDocument(), LayoutMutation::FontCatalogChanged));
+            self.layout.UpdateFrame(layout::mutation::FrameUpdate::SetLayoutSize { available_size: self.layout_size, viewport: self.viewport });
             let facts = crate::page::lifecycle::frame_environment::MediaFactsForLayoutSize(
                 self.layout_size,
                 self.viewport,
@@ -141,10 +139,8 @@ impl MarkupSanitizationLifecycle for StagingLifecycle {
             let mut heap = foundation::LayoutHeapScope::new();
             heap.DeferCollection();
             document.UpdateLayoutTree(&mut self.layout, &dom::UserInteractionState::default());
-            let _ = self.layout.Update(
-                document.GetDocument(),
-                layout::lifecycle::Until::LayoutClean,
-            );
+            let _lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
+            self.layout.Layout();
         }
         let document = &*document;
         let _document_lease = layout::lifecycle::DocumentLease::new(document.GetDocument());

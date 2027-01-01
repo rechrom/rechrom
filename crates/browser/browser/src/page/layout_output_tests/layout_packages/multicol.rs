@@ -79,7 +79,7 @@ fn multicol_page(context: &crate::BrowserContext, engine: Arc<dyn IMulticolLayou
     });
     assert!(registry.algorithms.paged.is_none());
     let mut rendering = styled_engines();
-    rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+    rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
     Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()
 }
 
@@ -253,9 +253,7 @@ fn positioned_content_contributes_to_balancing_before_a_spanner() {
             ..Default::default()
         });
         let mut rendering = styled_engines();
-        rendering.initial.layout =
-            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-        drop(registry);
+        rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
         let mut page = Page::new(PageConfig::new(&context, 480., 300., rendering)).unwrap();
         page.ParseDocumentSource(
             r#"<!doctype html><style>

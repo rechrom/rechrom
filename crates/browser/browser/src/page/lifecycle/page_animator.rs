@@ -15,7 +15,7 @@ impl PageAnimator<'_> {
         // frame. Painted frames take it at their paint commit; a frame this
         // update cannot paint (not laid out yet, throttled, or committed
         // after the Page's last paint) takes it here.
-        self.state.FrameTree().DidBeginRenderingForUnpaintedFrames();
+        self.state.MainFrame().DidBeginRenderingForUnpaintedFrames();
         let prologue_trace = browser_tracing::span("lifecycle", "Page.BeginMainFramePrologue");
         let render_start = self.state.InteractionEventClock().Now();
         // WindowPerformance::OnBeginMainFrame / SetRenderStartTime of every
@@ -25,8 +25,8 @@ impl PageAnimator<'_> {
             main.OnBeginMainFrame(args.source_id);
             main.SetRenderStartTimeForPendingEvents(render_start);
         }
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
-            if Rc::ptr_eq(&frame, &self.state.FrameTree().main_frame) {
+        for frame in self.state.MainFrame().FramesInTreeOrder() {
+            if Rc::ptr_eq(&frame, self.state.MainFrame()) {
                 continue;
             }
             if let Some(performance) = frame
@@ -45,7 +45,7 @@ impl PageAnimator<'_> {
         let args = self.args;
         // BitmapImage / SVGImage animation: every frame's Document
         // advances its animated images at this BeginFrame.
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
+        for frame in self.state.MainFrame().FramesInTreeOrder() {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
@@ -107,7 +107,7 @@ impl PageAnimator<'_> {
         // top-level Document (element.cc:617-621), the local root's.
         {
             let _trace = browser_tracing::span("lifecycle", "Page.FlushAutofocusCandidates");
-            let root = self.state.FrameTree().root;
+            let root = self.state.MainFrame().state.Identity();
             let result = self.state.WithFrameTurn(root, |engine, document, script| {
                 engine.Apply(
                     root,
@@ -124,7 +124,7 @@ impl PageAnimator<'_> {
         }
         // Step 8 (page_animator.cc:256-262). Dispatch trusted Window
         // resize events before scroll and rAF, never during layout.
-        let frames = self.state.FrameTree().FramesInTreeOrder();
+        let frames = self.state.MainFrame().FramesInTreeOrder();
         for frame in &frames {
             if let Some(window) = frame.DomWindow() {
                 // Blink: DOMVisualViewport (dom_visual_viewport.cc) uses the Page's
@@ -219,7 +219,7 @@ impl PageAnimator<'_> {
                 // A Document without a current Window has no listeners;
                 // its queue empties.
                 None => {
-                    doc.engines.document
+                    doc.document
                         .borrow()
                         .GetDocument()
                         .TakePendingAnimationFrameEvents();
@@ -253,7 +253,7 @@ impl PageAnimator<'_> {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
-            if doc.engines.animation.borrow().HasScriptAnimations() {
+            if doc.animation.borrow().HasScriptAnimations() {
                 // PendingAnimations::Update (pending_animations.cc:62-200).
                 let _trace = browser_tracing::span("lifecycle", "Page.UpdatePendingAnimations");
                 self.state.ApplyFrameAnimationMutation(
@@ -261,7 +261,7 @@ impl PageAnimator<'_> {
                     &doc,
                     animation::AnimationMutation::UpdatePendingAnimations,
                 );
-                let notified = doc.engines.animation.borrow().ScriptAnimations().HasNotifications();
+                let notified = doc.animation.borrow().ScriptAnimations().HasNotifications();
                 if let (Some(window), true) = (frame.DomWindow(), notified) {
                     window.PostAnimationNotifications();
                 }
@@ -285,7 +285,7 @@ impl PageAnimator<'_> {
         // the CSS transitions this frame's style update played started
         // at its timeline time; a style update forced before the next
         // frame leaves the transitions it plays pending until then.
-        let frames = self.state.FrameTree().FramesInTreeOrder();
+        let frames = self.state.MainFrame().FramesInTreeOrder();
         for frame in &frames {
             if let Some(doc) = frame.CurrentDocument() {
                 self.state.ApplyFrameAnimationMutation(
@@ -313,12 +313,12 @@ impl PageLifecycle<'_> {
         }
         let _trace = browser_tracing::span("lifecycle", "Page.ApplyPendingPropertyAnimations");
         let mut mutated = false;
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
+        for frame in self.state.MainFrame().FramesInTreeOrder() {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
             let (replacements, mut removals) = {
-                let mut animations = doc.engines.animation.borrow_mut();
+                let mut animations = doc.animation.borrow_mut();
                 (
                     animations.TakeCompositorAnimationReplacements(),
                     animations.TakeCompositorAnimationRemovals(),
@@ -351,7 +351,7 @@ impl PageState {
     /// and the models (animation_host.cc:485-518).
     pub(in crate::page) fn StartCompositorAnimations(
         &self,
-        doc: &FrameDocument,
+        doc: &DocumentEngines,
         bindings: &[paint::artifact::CompositedAnimationPropertyBinding],
     ) -> io::Result<()> {
         if !animation::CSS_ANIMATIONS_ENABLED || bindings.is_empty() {
@@ -381,7 +381,7 @@ impl PageState {
             .collect::<Vec<_>>();
         let executor = self.compositor_executor.clone();
         let (starts, removals) = {
-            let mut animations = doc.engines.animation.borrow_mut();
+            let mut animations = doc.animation.borrow_mut();
             let starts = animations.PlanCompositorAnimationStarts(
                 &bindings,
                 &|time| executor.TimeTicks(time),
@@ -406,7 +406,7 @@ impl PageState {
         if started.is_empty() {
             return Ok(());
         }
-        let mut animations = doc.engines.animation.borrow_mut();
+        let mut animations = doc.animation.borrow_mut();
         for (key, property, installation) in started {
             animations.DidStartAnimationOnCompositor(key, property, installation);
         }

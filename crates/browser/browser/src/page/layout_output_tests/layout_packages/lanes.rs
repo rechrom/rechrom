@@ -319,7 +319,7 @@ fn paint_dense_lanes(context: &crate::BrowserContext, source: &str) -> Vec<u32> 
         context.options.fonts.render,
         None,
     );
-    rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+    rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
     let mut page = Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap();
     // Supply the experimental display before the first paint artifact
     // is recorded. ParseDocumentSource would already have painted it.

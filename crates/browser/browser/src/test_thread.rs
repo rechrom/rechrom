@@ -41,8 +41,8 @@ pub(crate) fn BuildDOMProjection(
     interaction: &dom::UserInteractionState,
     engine: &mut layout::LayoutEngine,
 ) -> *mut layout::testing::LayoutObject {
-    owner.EmitLayoutMutations(interaction, |document, mutation| !engine.Apply(document, mutation).is_empty());
-    engine.Pointer().ResidentLayoutTree().expect("projected tree").Root() as *const _ as *mut _
+    owner.EmitLayoutMutations(interaction, |document, mutation| !engine.UpdateTree(document, mutation).is_empty());
+    layout::testing::ResidentLayoutTree(engine.Query()).expect("projected tree").Root() as *const _ as *mut _
 }
 
 /// The renderer preferences the app host installs before any input

@@ -39,9 +39,8 @@ fn layout_geometry_instances_follow_their_own_documents() {
             let mut registry = crate::CreateLayoutRegistry();
             registry.geometry.shape_coverage = Some(probe.clone());
             registry.geometry.path_measure = Some(probe.clone());
-            let layout = layout::LayoutEngine::new(&registry);
             let mut rendering = styled_engines();
-            rendering.initial.layout = Some(Rc::new(RefCell::new(layout)));
+            rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
             Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap()
         };
         let first = Arc::new(GeometryProbe::default());

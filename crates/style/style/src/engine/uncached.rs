@@ -15,7 +15,7 @@ pub(super) enum UncachedStyle {
 impl DocumentStyleEngine {
     // LayoutObject::FirstLineStyleWithoutFallback and GetUncachedPseudoElementStyle
     // (layout_object.cc:4497-4548,4573-4595).
-    pub(super) fn ResolveFirstLineStyle(
+    pub(crate) fn ResolveFirstLineStyle(
         &mut self,
         document: &Document,
         request: crate::FirstLineStyleRequest<'_>,

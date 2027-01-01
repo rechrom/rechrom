@@ -12,7 +12,7 @@
 //! (InitializeWindow), bindings/core/v8/window_proxy_manager.cc,
 //! core/html/html_frame_owner_element.cc (contentWindow, contentDocument),
 //! core/editing/element_inner_text.cc.
-use super::local_frame::{FrameTree, LocalFrame};
+use super::local_frame::LocalFrame;
 use super::*;
 use navigation_history::FrameLoadType;
 use javascript::javascript_runtime::{
@@ -33,7 +33,7 @@ mod image_drag_tests;
 pub(crate) struct WindowBindings {
     pub(super) attach_events: fn(
         &Rc<LocalFrame>,
-        &Rc<FrameDocument>,
+        &DocumentEngines,
         &crate::DocumentEventEngine,
         Rc<dyn interaction::events::EventClock>,
     ),
@@ -41,14 +41,14 @@ pub(crate) struct WindowBindings {
     initialize: fn(
         &Rc<LocalFrame>,
         &Rc<WindowAgent>,
-        &Rc<FrameDocument>,
+        &DocumentEngines,
         Option<Rc<LocalDOMWindow>>,
         loader::document_loader::StaticDocumentWindowDisposition,
     ) -> io::Result<Rc<LocalDOMWindow>>,
     ensure_in_host: fn(
         &Rc<LocalFrame>,
         &Rc<WindowAgent>,
-        &Rc<FrameDocument>,
+        &DocumentEngines,
         &mut dyn JavaScriptHostRuntime,
     ) -> Result<Rc<LocalDOMWindow>, JavaScriptException>,
     pub(super) initialize_navigation: fn(
@@ -65,7 +65,7 @@ impl WindowBindings {
             agent.InitializeWindow(
                 Rc::downgrade(frame) as Weak<dyn DOMWindowFrame>,
                 frame.Loader().clone(),
-                &doc.engines.document,
+                &doc.document,
                 frame.WindowDOMHost(agent, doc),
                 previous,
                 disposition,
@@ -76,7 +76,7 @@ impl WindowBindings {
             agent.EnsureWindowInHost(
                 Rc::downgrade(frame) as Weak<dyn DOMWindowFrame>,
                 frame.Loader().clone(),
-                &doc.engines.document,
+                &doc.document,
                 frame.WindowDOMHost(agent, doc),
                 frame.WindowInit(doc),
                 host,
@@ -93,18 +93,16 @@ impl LocalFrame {
     /// widget queue, register an EventHandler or allocate a form controller.
     fn AttachDocumentEvents(
         self: &Rc<Self>,
-        doc: &Rc<FrameDocument>,
+        doc: &DocumentEngines,
         engine: &crate::DocumentEventEngine,
         clock: Rc<dyn interaction::events::EventClock>,
     ) {
-        let owner = Rc::downgrade(doc);
+        let owner = doc.downgrade();
         let events = doc.RegisterEvents(engine, None).Attach(
             self.state.Identity(),
-            &doc.engines.document.Handle(),
+            &doc.document.Handle(),
             Rc::new(move |output| {
-                let Some(doc) = owner.upgrade() else { return };
-                let Some(frame) = doc.Frame() else { return };
-                if frame.CurrentDocument().is_some_and(|live| Rc::ptr_eq(&live, &doc)) {
+                if let Some(frame) = owner.upgrade().and_then(|doc| doc.Frame()) {
                     frame.ApplyInteractionOutput(output);
                 }
             }),
@@ -124,7 +122,7 @@ impl LocalFrame {
     /// Page without script.
     pub(super) fn InitializeWindow(
         self: &Rc<Self>,
-        doc: &Rc<FrameDocument>,
+        doc: &DocumentEngines,
         previous: Option<Rc<LocalDOMWindow>>,
         disposition: loader::document_loader::StaticDocumentWindowDisposition,
     ) -> io::Result<Option<Rc<LocalDOMWindow>>> {
@@ -183,7 +181,7 @@ impl LocalFrame {
     /// pays for one. None on a Page without script.
     pub(super) fn EnsureDomWindow(
         self: &Rc<Self>,
-        doc: &Rc<FrameDocument>,
+        doc: &DocumentEngines,
     ) -> io::Result<Option<Rc<LocalDOMWindow>>> {
         if let Some(window) = doc.Window() {
             return Ok(Some(window));
@@ -231,14 +229,14 @@ impl LocalFrame {
     fn WindowDOMHost(
         self: &Rc<Self>,
         agent: &Rc<WindowAgent>,
-        doc: &Rc<FrameDocument>,
+        doc: &DocumentEngines,
     ) -> DOMBindingsHost {
         let invalidation_frame = Rc::downgrade(self);
         let page = self.Page().expect("live Window Page");
         super::frame_dom_host::FrameWindowDOMHost(
             doc.clone(),
             agent,
-            self.domain.clone(),
+            Rc::downgrade(page.MainFrame()),
             self.state.Identity(),
             page.InteractionEventClock(),
             page.widget.RasterEngine().ok().map(|engine| engine.Query().ImageDrag()),
@@ -260,10 +258,10 @@ impl LocalFrame {
     /// discovery and fetcher, the owner's credentialless policy, the frame's
     /// WindowProxyManager and script client, the Page-side Interaction
     /// services and the Window's publication on the Document.
-    fn WindowInit(self: &Rc<Self>, doc: &Rc<FrameDocument>) -> WindowInit {
+    fn WindowInit(self: &Rc<Self>, doc: &DocumentEngines) -> WindowInit {
         let page = self.Page().expect("live Window Page");
         let environment = {
-            let size = doc.view.layout_size.get();
+            let size = self.View().LayoutSize();
             WindowEnvironment {
                 width: size.width,
                 height: size.height,
@@ -280,7 +278,7 @@ impl LocalFrame {
         };
         let kill_ring = page.chrome_client.kill_ring.borrow().clone();
         let file_reader = page.chrome_client.native_file_reader.borrow().clone();
-        let event_doc = Rc::downgrade(doc);
+        let event_doc = doc.downgrade();
         let canvas_frame = Rc::downgrade(self);
         let begin_frame_source = page.begin_frame_source.borrow().clone();
         WindowInit {
@@ -298,7 +296,7 @@ impl LocalFrame {
                 .EventFrame()
                 .expect("LocalFrame::DidAttachDocument precedes the Window"),
             form_controller: doc.form_controller.get().cloned(),
-            connected: doc.connected_resources.clone(),
+            connected: doc.ConnectedResources().clone(),
             resources: doc.Resources(),
             credentialless: FrameCredentialless(self),
             proxy: self.WindowProxy().clone(),
@@ -387,8 +385,8 @@ impl DOMWindowFrame for LocalFrame {
         let mut trace = browser_tracing::span("dom", "Page.ApplyDOMMutation");
         trace.set("mutation_type", mutation.mutation_type as u8 as f64);
         trace.set("node_id", mutation.target_node_id as f64);
-        let result = doc.engines.document.ApplyDOMMutationInTurn(mutation, turn);
-        doc.connected_resources.ProcessRenderBlockingMutations();
+        let result = doc.document.ApplyDOMMutationInTurn(mutation, turn);
+        doc.ConnectedResources().ProcessRenderBlockingMutations();
         // Canonical CharacterData/Element removal supplements run even when
         // a throwing compound mutation already changed part of the DOM.
         let effect = result?;
@@ -398,12 +396,12 @@ impl DOMWindowFrame for LocalFrame {
             let client = self.WebClient();
             if let Ok(client) = client.try_borrow() {
                 if let Some(observer) = client.DocumentObserver() {
-                    let owner = doc.engines.document.borrow();
+                    let owner = doc.document.borrow();
                     observer.mutation(super::inspector::InspectorTree(owner.GetDocument()), mutation);
                 }
             };
         }
-        dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.engines.document.Handle());
+        dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.document.Handle());
         self.ApplyInvalidation(effect.invalidation);
         self.DrainPopupLifecycleWithoutScript();
         let resources = doc.Resources();
@@ -422,7 +420,7 @@ impl DOMWindowFrame for LocalFrame {
                 | ResourceRequest::ImageReferrerPolicyChanged { node_id, .. } => *node_id,
                 _ => continue,
             };
-            let Some(index) = ({ doc.engines.document.borrow().GetDocument().FindNodeById(node_id) })
+            let Some(index) = ({ doc.document.borrow().GetDocument().FindNodeById(node_id) })
             else {
                 continue;
             };
@@ -452,7 +450,7 @@ impl DOMWindowFrame for LocalFrame {
         else {
             return Ok(());
         };
-        let node = doc.engines
+        let node = doc
             .document
             .borrow()
             .GetDocument()
@@ -463,13 +461,13 @@ impl DOMWindowFrame for LocalFrame {
             // request attributes; insertion and content replacement prepare
             // the connected subtree.
             let result = if mutation.mutation_type == DOMMutationType::kSetAttribute {
-                doc.connected_resources.PrepareNode(
+                doc.ConnectedResources().PrepareNode(
                     index,
                     connected.prepare_scripts,
                     connected.image_request,
                 )
             } else {
-                doc.connected_resources.PrepareSubtree(index, connected.prepare_scripts)
+                doc.ConnectedResources().PrepareSubtree(index, connected.prepare_scripts)
             };
             let resource_effects = result.unwrap_or_else(|error| std::panic::panic_any(error));
             if resource_effects.style_sheet_changed {
@@ -493,7 +491,7 @@ impl DOMWindowFrame for LocalFrame {
         if !animation::DOCUMENT_ANIMATIONS_ENABLED {
             return;
         }
-        let last_time = doc.engines.animation.borrow().LastTime();
+        let last_time = doc.animation.borrow().LastTime();
         self.ApplyAnimationMutation(animation::AnimationMutation::Tick(animation::AnimationTick {
             monotonic_time: (monotonic_time_ms / 1000.0).max(last_time),
             ..Default::default()
@@ -524,19 +522,17 @@ impl DOMWindowFrame for LocalFrame {
         let Some(document) = self.CurrentDocument() else {
             return false;
         };
-        let Some(frame) = self.Tree().and_then(|tree| tree.FrameOrMain(self.state.Identity()))
-        else {
+        let Some(frame) = self.FindFrame(self.state.Identity()) else {
             return false;
         };
         // The update borrows the Document mutably: no Document borrow is held.
-        let lifecycle = document.engines.document.borrow().GetDocument().Lifecycle().clone();
+        let lifecycle = document.document.borrow().GetDocument().Lifecycle().clone();
         lifecycle.UpdateStyleAndLayoutForNode(target);
-        let result = document
-            .Layout()
-            .borrow_mut()
-            .ScrollMut()
-            .NativeScrollSource(target)
-            .map(|mut source| source.ScrollFragmentAnchorIntoView());
+        use layout::mutation::{ScrollUpdate, ScrollIntoView};
+        let mut result = None;
+        document.Layout().borrow_mut().UpdateScroll(
+            ScrollUpdate::IntoView(target, ScrollIntoView::Anchor, &mut result),
+        );
         let Some(result) = result else {
             return false;
         };
@@ -604,10 +600,7 @@ impl script_runner::window_proxy::WindowProxyTarget for LocalFrame {
             value: HostValue::Null(Default::default()),
             ..Default::default()
         };
-        let Some(tree) = self.Tree() else {
-            return null();
-        };
-        let Some(frame) = tree.FrameOrMain(self.state.Identity()) else {
+        let Some(frame) = self.FindFrame(self.state.Identity()) else {
             return null();
         };
         match relation {
@@ -626,34 +619,34 @@ impl script_runner::window_proxy::WindowProxyTarget for LocalFrame {
                 }
                 WindowValueFor(&top, observer, host)
             }
-            // Frame::Opener(): the native FrameTree has no opener Frame
+            // Frame::Opener(): the native LocalFrame has no opener Frame
             // owner (auxiliary contexts stay with the embedding,
             // anchor_navigation.rs NativeNavigationContext::Opener).
             RelatedWindow::Opener => null(),
-            // FrameTree::ScopedChild(index)'s Window; no own property past
+            // LocalFrame::ScopedChild(index)'s Window; no own property past
             // the last child.
             RelatedWindow::Child(index) => {
-                match tree.Children(frame.state.Identity()).get(index as usize) {
+                match frame.Children().get(index as usize) {
                     Some(child) => WindowValueFor(child, observer, host),
                     None => HostResult::default(),
                 }
             }
         }
     }
-    /// FrameTree::ScopedChildCount.
+    /// LocalFrame::ScopedChildCount.
     fn ChildCount(&self) -> u32 {
-        self.Tree()
-            .map_or(0, |tree| tree.Children(self.state.Identity()).len() as u32)
+        self.LocalFrameRoot()
+            .map_or(0, |tree| tree.ChildrenOf(self.state.Identity()).len() as u32)
     }
     /// LocalFrame::CanNavigate (location.cc:293-302) of the frame whose
     /// current Document is `observer`, toward this frame.
     fn CanBeNavigatedBy(&self, observer: &Rc<dyn document::engine::IDocumentEngine>, url: &str) -> bool {
-        let Some(tree) = self.Tree() else {
+        let Some(tree) = self.LocalFrameRoot() else {
             return false;
         };
         let source = tree.FramesInTreeOrder().into_iter().find_map(|frame| {
             let document = frame.CurrentDocument()?;
-            Rc::ptr_eq(&document.engines.document, observer).then_some((frame, document))
+            Rc::ptr_eq(&document.document, observer).then_some((frame, document))
         });
         let Some((frame, document)) = source else {
             return false;
@@ -713,7 +706,7 @@ fn PostMessageSourceValue(
 }
 
 fn IncumbentFrame(
-    domain: &FrameTree,
+    domain: &Rc<LocalFrame>,
     host: &mut dyn JavaScriptHostRuntime,
 ) -> Option<Rc<LocalFrame>> {
     let incumbent = host.IncumbentRealmIdentity();
@@ -736,7 +729,7 @@ fn IncumbentFrame(
 /// target dispatches). None when the incumbent realm is no frame's current
 /// Window.
 pub(super) fn PostMessageSourceReader(
-    domain: Weak<FrameTree>,
+    domain: Weak<LocalFrame>,
     document: Rc<dyn document::engine::IDocumentEngine>,
 ) -> ReadPostMessageSource {
     let observer = Rc::downgrade(&document);
@@ -771,11 +764,11 @@ pub(super) fn PostMessageSourceReader(
 /// HTMLFrameOwnerElement::contentWindow / contentDocument for the owners of
 /// `document`, and DOMWindow::parent / top and LocalDOMWindow::frameElement
 /// for the Window of `document` in frame `frame`: the frames resolved
-/// through the FrameTree registry, their Window values (`WindowValueFor`)
+/// through the LocalFrame registry, their Window values (`WindowValueFor`)
 /// and the owner element's wrapper in its own Document's realm. No second
 /// DOM tree or numeric document projection crosses into script.
 pub(super) fn FrameReader(
-    domain: Weak<FrameTree>,
+    domain: Weak<LocalFrame>,
     frame: u64,
     document: Rc<dyn document::engine::IDocumentEngine>,
 ) -> FramePropertyGetter {
@@ -816,7 +809,7 @@ pub(super) fn FrameReader(
             // DOMWindow::Wrap (dom_window.cc:248-260). A same-origin
             // caller holding the child Document sees its existing proxy.
             FrameProperty::DefaultView => {
-                let Some(target) = domain.FrameOrMain(frame) else { return null() };
+                let Some(target) = domain.FindFrame(frame) else { return null() };
                 let current = target.DomWindow().is_some_and(|w| Rc::ptr_eq(&w.document, &document));
                 let active = {
                     let owner = document.borrow();
@@ -836,7 +829,7 @@ pub(super) fn FrameReader(
             }
             // LocalDOMWindow::name (local_dom_window.cc:1886-1892).
             FrameProperty::Name => {
-                let name = domain.FrameOrMain(frame)
+                let name = domain.FindFrame(frame)
                     .filter(|current| current.DomWindow().is_some_and(|w| Rc::ptr_eq(&w.document, &document)))
                     .map(|current| current.name.borrow().clone())
                     .unwrap_or_default();
@@ -853,7 +846,7 @@ pub(super) fn FrameReader(
             // embedding's).
             FrameProperty::Closed => {
                 return HostResult {
-                    value: HostValue::Boolean(domain.FrameOrMain(frame).is_none()),
+                    value: HostValue::Boolean(domain.FindFrame(frame).is_none()),
                     ..Default::default()
                 };
             }
@@ -861,12 +854,12 @@ pub(super) fn FrameReader(
             // Tree().ScopedChildCount().
             FrameProperty::Length => {
                 return HostResult {
-                    value: HostValue::Number(domain.Children(frame).len() as f64),
+                    value: HostValue::Number(domain.ChildrenOf(frame).len() as f64),
                     ..Default::default()
                 };
             }
             // DOMWindow::openerForBindings / opener (dom_window.cc:347-362):
-            // Frame::Opener()'s Window. The native FrameTree has no opener
+            // Frame::Opener()'s Window. The native LocalFrame has no opener
             // Frame owner (auxiliary contexts stay with the embedding, as
             // for the cross-origin WindowProxy's opener), so it is null.
             FrameProperty::Opener => return null(),
@@ -876,7 +869,7 @@ pub(super) fn FrameReader(
             // WindowProxy); past the last child the global has no such
             // property.
             FrameProperty::Child(index) => {
-                return match domain.Children(frame).get(index as usize) {
+                return match domain.ChildrenOf(frame).get(index as usize) {
                     Some(child) => WindowValueFor(child, &document, host),
                     None => HostResult {
                         handled: false,
@@ -887,7 +880,7 @@ pub(super) fn FrameReader(
             // DOMWindow::parent (dom_window.cc:408-417): the parent frame's
             // Window, or this Window for a frame without a parent.
             FrameProperty::Parent => {
-                let parent = domain.FrameOrMain(frame).and_then(|frame| frame.Parent());
+                let parent = domain.FindFrame(frame).and_then(|frame| frame.Parent());
                 return match parent {
                     Some(parent) => WindowValueFor(&parent, &document, host),
                     None => own(),
@@ -895,7 +888,7 @@ pub(super) fn FrameReader(
             }
             // DOMWindow::top (dom_window.cc:419-427): Tree().Top()'s Window.
             FrameProperty::Top => {
-                let Some(mut top) = domain.FrameOrMain(frame) else {
+                let Some(mut top) = domain.FindFrame(frame) else {
                     return own();
                 };
                 let mut ancestor = false;
@@ -916,7 +909,7 @@ pub(super) fn FrameReader(
             // ShouldAllowAccessTo). The wrapper is the owner Document's own
             // (its realm's DOMDataStore entry).
             FrameProperty::FrameElement => {
-                let Some(current) = domain.FrameOrMain(frame) else {
+                let Some(current) = domain.FindFrame(frame) else {
                     return null();
                 };
                 let (Some(owner), Some(parent)) = (current.state.Owner(), current.Parent()) else {
@@ -950,7 +943,7 @@ pub(super) fn FrameReader(
                 "remote WindowProxy requires its remote Frame owner",
             );
         }
-        let Some(frame) = domain.Frame(source.State().Identity()) else {
+        let Some(frame) = domain.FindSubframe(source.State().Identity()) else {
             return HostResult::Failure(JavaScriptExceptionKind::kTypeError, "detached LocalFrame");
         };
         if property == FrameProperty::ContentWindow {
@@ -972,7 +965,7 @@ pub(super) fn FrameReader(
     })
 }
 
-/// FrameTree::ScopedChild(name) (frame_tree.cc) of frame `frame`, for
+/// LocalFrame::ScopedChild(name) (frame_tree.cc) of frame `frame`, for
 /// WindowProperties::AnonymousNamedGetter (window_properties.cc) on the
 /// Window of `document`: the first child frame, in tree order, whose name is
 /// `name` (Frame::Tree().GetName(), kept from the owner's name attribute),
@@ -980,7 +973,7 @@ pub(super) fn FrameReader(
 /// returns the child's Window even when its origin differs from this
 /// Window's (crbug.com/701489), so no origin filter applies.
 pub(super) fn NamedChildFrameReader(
-    domain: Weak<FrameTree>,
+    domain: Weak<LocalFrame>,
     frame: u64,
     document: Rc<dyn document::engine::IDocumentEngine>,
 ) -> webapi::dom_bindings::NamedChildFrameGetter {
@@ -991,7 +984,7 @@ pub(super) fn NamedChildFrameReader(
         let domain = domain.upgrade()?;
         let name = name.encode_utf16().collect::<Vec<_>>();
         let child = domain
-            .Children(frame)
+            .ChildrenOf(frame)
             .into_iter()
             .find(|child| child.name.borrow().as_ref() == name.as_slice())?;
         // WindowProperties::AnonymousNamedGetter (window_properties.cc:37-61).

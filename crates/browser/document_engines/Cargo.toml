@@ -7,7 +7,6 @@ edition = "2021"
 animation = { path = "../../animation/animation" }
 document = { path = "../document/document" }
 dom = { path = "../../dom/dom" }
-foundation = { path = "../../base/foundation" }
 layout = { path = "../../layout/layout", default-features = false }
 memory_allocator = { path = "../../base/memory_allocator" }
 paint_skia = { path = "../../paint/paint_skia" }

@@ -199,15 +199,6 @@ impl<'v> FrameLayout<'v> {
     pub fn Query(&self) -> ::layout::queries::LayoutQuery<'v> {
         self.0.Query()
     }
-    pub fn Pointer(&self) -> &'v dyn ::layout::queries::pointer::PointerQueries {
-        self.0.Pointer()
-    }
-    pub fn Scroll(&self) -> ::layout::queries::ScrollView<'v> {
-        self.0.Scroll()
-    }
-    pub fn EventRegistry(&self) -> &'v dyn ::layout::queries::event_registry::EventRegistryQueries {
-        self.0.EventRegistry()
-    }
     pub fn Fragments(&self) -> Option<::layout::result::FragmentTree<'_>> {
         self.0.Fragments()
     }

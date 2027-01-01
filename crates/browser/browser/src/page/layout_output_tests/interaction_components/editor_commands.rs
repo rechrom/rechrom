@@ -216,7 +216,7 @@ fn value_conversion_allows_queries_but_rejects_recursive_execution() {
             let mut heap = foundation::LayoutHeapScope::new();
             heap.DeferCollection();
             let frame = page.state.RootInteraction().unwrap();
-            let document = page.MainDocument().engines.document.Handle();
+            let document = page.MainDocument().document.Handle();
             let run = |operation, name: &str| {
                 frame
                     .DocumentEditorCommand(&document, operation, name, "")

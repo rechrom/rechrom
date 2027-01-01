@@ -1,6 +1,6 @@
 //! Style backend and attachment to a live frame.
 use super::super::*;
-use super::local_frame::{LocalFrame, LocalFrameView};
+use super::local_frame::LocalFrameView;
 
 /// Parsing without a live Page uses the same DocumentEngine.
 pub fn parse_html(html: &str) -> DocumentEngine {
@@ -19,7 +19,8 @@ impl PageState {
     ) {
         let Some(engine) = &engines.style else { return };
         let document = &engines.document;
-        let mut style = engine.style().borrow_mut();
+        let mut style = engine.borrow_mut();
+        style.UpdateTree(style::mutation::StyleTreeUpdate::Attach(document.arena()));
         if style.Query().FontEngine().is_none() {
             let fonts = if main {
                 Some(CreateFontEngine(self))
@@ -27,9 +28,8 @@ impl PageState {
                 self.FrameEnvironment().font_engine.clone()
             };
             if let Some(fonts) = fonts {
-                let _ = style.Apply(
-                    &mut document.borrow_mut(),
-                    style::mutation::StyleMutation::AttachFontEngine(fonts),
+                let _ = style.UpdateFrame(
+                    style::mutation::StyleFrameUpdate::AttachFontEngine(fonts),
                 );
             }
         }
@@ -41,21 +41,28 @@ impl PageState {
                 self.settings.forced_colors.get(),
                 self.settings.pointer_device.get(),
             );
-            let _ = style.Apply(
-                &mut document.borrow_mut(),
-                style::mutation::StyleMutation::FrameMediaChanged(&facts),
+            let _ = style.UpdateFrame(
+                style::mutation::StyleFrameUpdate::FrameMediaChanged(&facts),
             );
         }
     }
 }
 
-impl FrameDocument {
+impl DocumentEngines {
+    pub(in crate::page) fn EnsureComputedStyle(&self, element: dom::Element) -> Result<(), style::DocumentStyleError> {
+        let mut result = Err(style::DocumentStyleError::DetachedDocument);
+        self.Style().borrow_mut().UpdateTree(style::mutation::StyleTreeUpdate::EnsureElement {
+            element, result: &mut result,
+        });
+        result
+    }
+
     /// Only for paths whose registration requires style (layout and Windows).
     pub(in crate::page) fn Style(&self) -> &RefCell<dyn style::queries::IStyleEngine> {
-        self.engines.style
+        self.style
             .as_ref()
             .expect("this lifecycle requires style")
-            .style()
+            .as_ref()
     }
 }
 
@@ -64,7 +71,7 @@ impl Page {
     pub fn UpdateStyle(&mut self) -> io::Result<()> {
         self.RequireStyle()?;
         self.state
-            .UpdateStyleAndLayoutTree(self.state.FrameTree().root);
+            .UpdateStyleAndLayoutTree(self.state.MainFrame().state.Identity());
         Ok(())
     }
 
@@ -78,15 +85,7 @@ impl Page {
         Ok(())
     }
     pub fn HasStyle(&self) -> bool {
-        self.MainDocument().engines.style.is_some()
-    }
-}
-
-impl PageState {
-    pub(crate) fn UpdateFrameStyle(&self, frame: &LocalFrame, doc: &FrameDocument) {
-        if doc.engines.style.is_some() {
-            self.ResolveFrameStyle(frame, doc);
-        }
+        self.state.MainFrame().style.borrow().is_some()
     }
 }
 

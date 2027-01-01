@@ -63,7 +63,7 @@ fn document_permissions_precede_both_child_operations() {
             let mut heap = foundation::LayoutHeapScope::new();
             heap.DeferCollection();
             let frame = page.state.RootInteraction().unwrap();
-            let document = page.MainDocument().engines.document.Handle();
+            let document = page.MainDocument().document.Handle();
             for name in [
                 "Paste",
                 "PasteAndMatchStyle",

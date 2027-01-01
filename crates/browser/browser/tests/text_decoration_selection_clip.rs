@@ -332,9 +332,7 @@ fn selection_splits_originating_and_selection_decoration_passes() {
             ..Default::default()
         }))
         .unwrap();
-        let document_selection = page
-            .GetLayoutEngine()
-            .Pointer().ResidentLayoutTree()
+        let document_selection = layout::testing::ResidentLayoutTree(page.GetLayoutEngine().Query())
             .expect("layout tree")
             .EditingState()
             .selections
@@ -1015,8 +1013,7 @@ fn visible_selection_handles_publish_compositor_bounds() {
         }
         // SelectionBoundsRecorder is active only while touch-style selection
         // handles are visible. This retained-state transition invalidates paint.
-        page.GetLayoutEngine()
-            .Pointer().ResidentLayoutTree()
+        layout::testing::ResidentLayoutTree(page.GetLayoutEngine().Query())
             .expect("layout tree")
             .EditingState()
             .selections
@@ -1049,9 +1046,7 @@ fn visible_selection_handles_publish_compositor_bounds() {
             }
         }
 
-        let document_selection = page
-            .GetLayoutEngine()
-            .Pointer().ResidentLayoutTree()
+        let document_selection = layout::testing::ResidentLayoutTree(page.GetLayoutEngine().Query())
             .expect("layout tree")
             .EditingState()
             .selections

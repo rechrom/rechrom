@@ -1,141 +1,69 @@
-//! Document, style, layout and animation instances installed together in a frame.
-//! The same assembly owns the initial instances, replacement and detach.
-//! The frame supplies the arena and schedules rendering on the live instances.
+//! Assemble live engines for the first document. Only the algorithm
+//! selection is shared with new documents, never the layout tree.
 #![allow(non_snake_case)]
 
-mod layout;
 mod registry;
-mod style;
-
-pub use self::layout::PageLayout;
-pub use self::style::PageStyle;
 pub use registry::CreateLayoutRegistry;
 
-use ::layout::LayoutEngine;
-use ::style::{embedder::StyleComponents, StyleEngine};
+use ::layout::{lifecycle::ILayoutEngine, LayoutEngine, LayoutRegistry};
+use ::style::{embedder::StyleComponents, queries::IStyleEngine, StyleEngine};
 use document::{DocumentComponents, DocumentEngine};
 use dom::DOM;
 use memory_allocator::MemoryAllocator;
-use std::{cell::RefCell, io, rc::Rc};
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
-/// Move the supplied engines into the first Document. Replacement Documents
-/// inherit the implementation choices without sharing live document state.
-pub struct DocumentEngines {
-    pub document: Rc<dyn document::engine::IDocumentEngine>,
-    pub style: Option<Rc<dyn PageStyle>>,
-    pub layout: Option<Rc<dyn PageLayout>>,
-    pub animation: RefCell<Box<dyn animation::IAnimationEngine>>,
+/// Keep the selected algorithms across commits without borrowing a retired
+/// engine. The initial instance and every replacement own distinct state.
+pub type StyleInstances = (
+    Rc<RefCell<dyn IStyleEngine>>,
+    Rc<dyn Fn(&DOM) -> Rc<RefCell<dyn IStyleEngine>>>,
+);
+
+pub fn style_instances(owner: &DOM, components: StyleComponents) -> StyleInstances {
+    let create = move |owner: &DOM| -> Rc<RefCell<dyn IStyleEngine>> {
+        Rc::new(RefCell::new(StyleEngine::new(owner, components.clone())))
+    };
+    (create(owner), Rc::new(create))
 }
 
-impl DocumentEngines {
-    pub fn new(
-        document: Rc<dyn document::engine::IDocumentEngine>,
-        style: Option<Rc<dyn PageStyle>>,
-        layout: Option<Rc<dyn PageLayout>>,
-        animation: Box<dyn animation::IAnimationEngine>,
-    ) -> Self {
-        Self {
-            document,
-            style,
-            layout,
-            animation: RefCell::new(animation),
-        }
-    }
+/// Initial live instance and the assembly code for later documents.
+/// Only the first element is installed in a frame's layout slot.
+pub type LayoutInstances = (
+    Rc<RefCell<dyn ILayoutEngine>>,
+    Rc<dyn Fn(MemoryAllocator) -> Rc<RefCell<dyn ILayoutEngine>>>,
+);
 
-    pub fn default_in(allocator: &MemoryAllocator, components: StyleComponents) -> Self {
-        let dom = DOM::new_in(allocator.child("DOM")).WithoutEditingMutationQueue();
-        let document = Rc::new(DocumentEngine::new(
-            Rc::new(RefCell::new(dom)),
-            DocumentComponents::default(),
-        ));
-        let style = StyleEngine::new(&document.borrow(), components);
-        let layout = LayoutEngine::new_in(&CreateLayoutRegistry(), allocator.child("Layout"));
-        Self::new(
-            document,
-            Some(Rc::new(RefCell::new(style))),
-            Some(Rc::new(RefCell::new(layout))),
-            Box::new(animation::AnimationEngine::WithoutScript()),
-        )
-    }
+pub fn layout_instances(registry: LayoutRegistry, allocator: MemoryAllocator) -> LayoutInstances {
+    let registry = Arc::new(registry);
+    let create = move |allocator| -> Rc<RefCell<dyn ILayoutEngine>> {
+        Rc::new(RefCell::new(LayoutEngine::new_in(registry.clone(), allocator)))
+    };
+    (create(allocator), Rc::new(create))
+}
 
-    /// Check the document-local dependencies before attaching any host services.
-    pub fn validate(&self) -> io::Result<()> {
-        if let Some(style) = &self.style {
-            if !style
-                .style()
-                .borrow()
-                .Query()
-                .BelongsTo(self.document.borrow().GetDocument())
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "StyleEngine must belong to its Document",
-                ));
-            }
-        } else if self.layout.is_some() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "layout requires style",
-            ));
-        }
-        Ok(())
-    }
-
-    /// LocalFrame::Init (local_frame.cc:425) and DocumentLoader::CommitNavigation
-    /// (document_loader.cc:3180). Use the incoming arena while this document is
-    /// still current. A failed replacement must leave the current engines intact.
-    pub fn for_document(
-        &self,
-        arena: Rc<RefCell<DOM>>,
-        allocator: MemoryAllocator,
-    ) -> io::Result<Self> {
-        let document = self.document.for_document(arena.clone());
-        if !Rc::ptr_eq(&arena, document.arena()) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "document must adopt the loader arena",
-            ));
-        }
-        let style = self.style.as_ref().map(|s| s.for_document(&arena.borrow()));
-        let layout = if let Some(previous) = &self.layout {
-            let layout = previous.for_document(allocator);
-            if std::ptr::addr_eq(previous.layout(), layout.layout()) {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    "a replacement Document requires its own LayoutEngine",
-                ));
-            }
-            Some(layout)
-        } else {
-            None
-        };
-        let animation = self.animation.borrow().for_document();
-        let next = Self::new(document, style, layout, animation);
-        next.validate()?;
-        Ok(next)
-    }
-
-    /// Document::Shutdown (core/dom/document.cc:3428-3432) detaches layout
-    /// before style. The outer frame has already disconnected resource clients.
-    pub fn detach(&self) {
-        if self
-            .style
-            .as_ref()
-            .is_some_and(|s| s.style().borrow().Query().IsDetached())
-        {
-            return;
-        }
-        {
-            let mut heap = foundation::LayoutHeapScope::new();
-            heap.DeferCollection();
-            if let Some(layout) = &self.layout {
-                layout.Detach(&self.document.borrow());
-            }
-            if let Some(style) = &self.style {
-                style.Detach(&self.document);
-            }
-        }
-        // Post the owner's low-priority collection after leaving the detach scope.
-        foundation::RequestLayoutHeapCollection();
-    }
+/// Construct a matched DOM, style, layout and animation set. The host
+/// supplies its constructor so this package never owns frame services.
+pub fn assemble<T>(
+    allocator: &MemoryAllocator,
+    components: StyleComponents,
+    install: impl FnOnce(
+        Rc<dyn document::engine::IDocumentEngine>,
+        Option<StyleInstances>,
+        Option<LayoutInstances>,
+        Box<dyn animation::IAnimationEngine>,
+    ) -> T,
+) -> T {
+    let dom = DOM::new_in(allocator.child("DOM")).WithoutEditingMutationQueue();
+    let document = Rc::new(DocumentEngine::new(
+        Rc::new(RefCell::new(dom)),
+        DocumentComponents::default(),
+    ));
+    let style = style_instances(&document.borrow(), components);
+    let layout = layout_instances(CreateLayoutRegistry(), allocator.child("Layout"));
+    install(
+        document,
+        Some(style),
+        Some(layout),
+        Box::new(animation::AnimationEngine::WithoutScript()),
+    )
 }

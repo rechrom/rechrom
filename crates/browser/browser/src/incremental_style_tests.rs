@@ -876,10 +876,10 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
                 ..Default::default()
             },
         );
-        layout_engine.Apply(
+        layout_engine.UpdateFrame(layout::mutation::FrameUpdate::Input(
             owner.GetDocument(),
             layout::mutation::LayoutMutation::ImagesChanged(images.clone()),
-        );
+        ));
         assert!(!owner.GetDocument().StyleState().layout_inputs_require_tree);
         assert!(owner
             .GetDocument()

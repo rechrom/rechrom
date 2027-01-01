@@ -287,10 +287,8 @@ impl ScrollingUnit {
         }
         // Page::GetAutoscrollController() for the frame's LayoutObjects.
         if let Some(autoscroll) = autoscroll {
-            state.doors.host.Apply(frame, crate::frame_host::FrameMutation::Layout(
-                layout::mutation::LayoutMutation::Scroll(
-                    layout::mutation::ScrollMutation::SetAutoscrollController(autoscroll.clone()),
-                ),
+            state.doors.host.Apply(frame, crate::frame_host::FrameMutation::SetAutoscrollController(
+                autoscroll.clone(),
             ));
         }
         let animators = Rc::new(LocalFrameScrollOwners::UserScrollAnimators(
@@ -522,7 +520,7 @@ impl crate::core::frame::local_frame_view::LocalFrameViewScrollableAreas
             .Input()
             .map(|input| input.Animators().clone());
         let areas = host
-            .ReadView(|view| view.layout.Pointer().RegisteredScrollableAreas())
+            .ReadView(|view| view.layout.Query().RegisteredScrollableAreas())
             .unwrap_or_default();
         areas
             .into_iter()

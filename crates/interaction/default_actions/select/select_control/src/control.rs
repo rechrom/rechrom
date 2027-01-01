@@ -320,7 +320,7 @@ impl PageSelectOperations<'_, '_> {
             .state
             .ReadSelectFrameView(|view| {
                 view.layout
-                    .EventRegistry()
+                    .Query().events
                     .EventRegistryLayout(Some(id))
                     .is_some()
             })

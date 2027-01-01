@@ -13,11 +13,43 @@ use navigation_history::{FrameLoadType, HistoryItemSnapshot};
 use std::{io, rc::Rc};
 
 pub(super) struct Frame {
-    pub inner: Rc<dyn IFrameLoaderEngine>,
+    inner: crate::FrameLoaderEngine,
     pub calls: Rc<Calls>,
 }
 
+impl Frame {
+    pub(super) fn new(observer: Rc<super::ObservedLoader>) -> Rc<Self> {
+        let calls = Rc::new(Calls::default());
+        let frame = Rc::new(Self {
+            inner: crate::FrameLoaderEngine::default(),
+            calls: calls.clone(),
+        });
+        *calls.frame.borrow_mut() = Rc::downgrade(&frame);
+        observer.frames.borrow_mut().push(calls);
+        frame
+    }
+}
+
 impl IFrameLoaderEngine for Frame {
+    fn Init(
+        &self,
+        fetcher: Rc<dyn crate::IResourceFetchEngine>,
+        owner: Rc<std::cell::RefCell<DOM>>,
+        client: Rc<dyn LocalFrameClient>,
+    ) -> io::Result<()> {
+        let document = super::document::ObservedDocument {
+            inner: crate::document_loader_with_parser(
+                fetcher,
+                Rc::new(super::document::ObservedSelection::new(self.calls.clone())),
+            ),
+            calls: self.calls.clone(),
+        };
+        let engine = super::ObservedEngine {
+            inner: crate::loader_engine_with_document(Box::new(document)),
+            calls: self.calls.clone(),
+        };
+        self.inner.InitWithEngine(Box::new(engine), owner, client)
+    }
     fn AllowRequestForThisFrame(
         &self,
         origin: &dom::persistent_document::SecurityOrigin,

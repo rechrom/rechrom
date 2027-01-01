@@ -2,9 +2,9 @@
 
 use crate::{Document, UserInteractionState, DOM};
 use layout::values::LayoutEditingState;
-use layout::values::{CompatibilityMode as LayoutCompatibilityMode, Offset};
-use layout::lifecycle::{PrePaintInputUpdate, Until};
-use layout::mutation::LayoutMutation;
+use layout::values::CompatibilityMode as LayoutCompatibilityMode;
+use layout::lifecycle::PrePaintInputUpdate;
+use layout::mutation::{LayoutMutation, LayoutTreeUpdate};
 use std::rc::Rc;
 
 // DOM owns style/input state. Chromium tree ownership and application of these
@@ -18,36 +18,29 @@ use std::rc::Rc;
 // Callers bring it into scope with `use dom::DOMLayoutMutations`.
 //
 // Each receiver gets the Document borrowed shared with the mutation, so the
-// caller passes it straight to `LayoutEngine::Apply(document, mutation)`:
+// caller forwards it to UpdateTree or UpdateFrame.
 // Blink's Layout runs inside Document's lifecycle and reads the live nodes
 // (LayoutObject::GetNode) without mutating the DOM tree. The emitters hold
 // no `&mut` borrow of the Document while a receiver runs.
 pub trait DOMLayoutMutations {
-    fn DetachLayoutTree(&self, receive: impl FnMut(&Document, LayoutMutation<'_>));
+    fn DetachLayoutTree(&self, receive: impl FnMut(&Document, LayoutTreeUpdate<'_>));
     fn EmitLayoutMutations(
         &mut self,
         interaction: &UserInteractionState,
-        receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
+        receive: impl FnMut(&Document, LayoutTreeUpdate<'_>) -> bool,
     );
     fn EmitPaintStyle(&self, node_id: u64, receive: impl FnMut(&Document, LayoutMutation<'_>)) -> bool;
     fn EmitGeometryInput(
         &self,
         node_id: u64,
         interaction: &UserInteractionState,
-        receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
+        receive: impl FnMut(&Document, LayoutTreeUpdate<'_>) -> bool,
     ) -> bool;
     fn EmitPaintInputs(
         &self,
         node_id: u64,
         interaction: &UserInteractionState,
-        receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
-    ) -> bool;
-    fn EmitScrollOffset(
-        &mut self,
-        node_id: u64,
-        offset: Offset,
-        scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
-        receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
+        receive: impl FnMut(&Document, LayoutTreeUpdate<'_>) -> bool,
     ) -> bool;
     fn EmitEditing(&self, node_id: u64, receive: impl FnMut(&Document, LayoutMutation<'_>)) -> bool;
     fn EmitEditingState(
@@ -86,10 +79,8 @@ impl DOMLayoutMutations for DOM {
     /// (core/dom/document.cc:3315-3428, DetachLayoutTree at 3428): Layout
     /// destroys the LayoutView and the whole resident tree now, before
     /// StyleEngine::DidDetach.
-    fn DetachLayoutTree(&self, mut receive: impl FnMut(&Document, LayoutMutation<'_>)) {
-        receive(self.GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
-            update.DetachDocumentLayoutTree()
-        }));
+    fn DetachLayoutTree(&self, mut receive: impl FnMut(&Document, LayoutTreeUpdate<'_>)) {
+        receive(self.GetDocument(), LayoutTreeUpdate::DetachDocument);
     }
 
     /// Document::UpdateStyleAndLayoutTree's layout-tree stage
@@ -99,7 +90,7 @@ impl DOMLayoutMutations for DOM {
     fn EmitLayoutMutations(
         &mut self,
         interaction: &UserInteractionState,
-        mut receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
+        mut receive: impl FnMut(&Document, LayoutTreeUpdate<'_>) -> bool,
     ) {
         // ContainerNode::RemoveBetween -> Node::DetachLayoutTree
         // (container_node.cc:1039-1065, element.cc:4894-4959): a removed
@@ -114,14 +105,12 @@ impl DOMLayoutMutations for DOM {
             let mut trace = browser_tracing::span("layout", "DOM.DetachRemovedLayoutTrees");
             trace.set("roots", detachments.len() as f64);
             let document = self.GetDocument();
-            receive(document, LayoutMutation::TreeUpdate(&mut |update| {
-                for detachment in &detachments {
-                    for &node in &detachment.nodes {
-                        update.DetachLayoutTree(node, false);
-                        document.DidDetachRemovedNode(node);
-                    }
+            for detachment in &detachments {
+                for &node in &detachment.nodes {
+                    receive(document, LayoutTreeUpdate::Detach(node));
+                    document.DidDetachRemovedNode(node);
                 }
-            }));
+            }
             self.GetDocumentMut().DidDetachLayoutTrees();
         }
         // CharacterData::DidModifyData -> Text::UpdateTextLayoutObject.
@@ -131,7 +120,7 @@ impl DOMLayoutMutations for DOM {
         let document = self.GetDocument();
         let state = document.StyleState();
         if !state.layout_inputs_require_tree && !state.layout_tree_roots.is_empty() {
-            let mut edits = state.editing_input_nodes.iter().filter_map(|&id| {
+            let edits = state.editing_input_nodes.iter().filter_map(|&id| {
                 let index = document.FindNodeById(id)?;
                 let node = document.Node(index);
                 if node.Type() != crate::persistent_document::DOMNodeType::kText
@@ -141,13 +130,9 @@ impl DOMLayoutMutations for DOM {
                     return None;
                 }
                 Some(node)
-            }).peekable();
-            if edits.peek().is_some() {
-                receive(document, LayoutMutation::TreeUpdate(&mut |update| {
-                    for node in edits.by_ref() {
-                        update.UpdateTextLayoutObject(node.Id(), node.Data());
-                    }
-                }));
+            });
+            for node in edits {
+                receive(document, LayoutTreeUpdate::SetText { node_id: node.Id(), value: node.Data() });
             }
         }
         // LayoutObjects read editing facts (Node::IsEditable,
@@ -185,10 +170,8 @@ impl DOMLayoutMutations for DOM {
             && state.geometry_input_nodes.is_empty()
         {
             let owner: &DOM = self;
-            receive(owner.GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
-                if !update.HasLayoutView() {
-                    super::AttachLayoutTree(owner, interaction, update);
-                }
+            receive(owner.GetDocument(), LayoutTreeUpdate::EnsureAttached(&mut |tree, view| {
+                super::AttachLayoutTree(owner, interaction, tree, view);
             }));
             self.GetDocumentMut().ApplyPendingScrollMarkerGroupPopulations();
             EmitPendingSVGResourceInvalidations(self, &mut receive);
@@ -313,8 +296,8 @@ impl DOMLayoutMutations for DOM {
         if !accepted {
             // The whole-document attach always applies.
             let owner: &DOM = self;
-            receive(owner.GetDocument(), LayoutMutation::TreeUpdate(&mut |update| {
-                super::AttachLayoutTree(owner, interaction, update)
+            receive(owner.GetDocument(), LayoutTreeUpdate::Attach(&mut |tree, view| {
+                super::AttachLayoutTree(owner, interaction, tree, view);
             }));
             accepted = true;
         }
@@ -372,13 +355,13 @@ impl DOMLayoutMutations for DOM {
         &self,
         node_id: u64,
         _interaction: &UserInteractionState,
-        mut receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
+        mut receive: impl FnMut(&Document, LayoutTreeUpdate<'_>) -> bool,
     ) -> bool {
         let document = self.GetDocument();
         if document.FindNodeById(node_id).is_none() {
             return false;
         }
-        receive(document, LayoutMutation::UpdateFromElement { node_id })
+        receive(document, LayoutTreeUpdate::UpdateFromElement { node_id })
     }
 
     /// Element::RecalcOwnStyle in the paint-only lifecycle: the element's
@@ -389,30 +372,9 @@ impl DOMLayoutMutations for DOM {
         &self,
         node_id: u64,
         _interaction: &UserInteractionState,
-        receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
+        receive: impl FnMut(&Document, LayoutTreeUpdate<'_>) -> bool,
     ) -> bool {
         EmitSetStyleWithTextChildren(self, node_id, true, receive)
-    }
-
-    /// Return whether a live DOM node was found and its resident
-    /// ScrollableArea took the scroll mutation. The offset lives only on
-    /// that PaintLayerScrollableArea (paint_layer_scrollable_area.h
-    /// `scroll_offset_`); the Document keeps no copy to replay later.
-    fn EmitScrollOffset(
-        &mut self,
-        node_id: u64,
-        offset: Offset,
-        scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
-        mut receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
-    ) -> bool {
-        if self.GetDocument().FindNodeById(node_id).is_none() {
-            return false;
-        }
-        receive(self.GetDocument(), LayoutMutation::ScrollOffset {
-            node_id,
-            offset,
-            scroll_type,
-        })
     }
 
     fn EmitEditing(&self, node_id: u64, mut receive: impl FnMut(&Document, LayoutMutation<'_>)) -> bool {
@@ -442,16 +404,16 @@ impl DOMLayoutMutations for DOM {
         heap_scope.DeferCollection();
         // Document::SetCompatibilityMode is parser-owned document state that
         // LayoutView reads; Layout rejects an unchanged mode.
-        engine.Apply(
+        engine.UpdateFrame(layout::mutation::FrameUpdate::Input(
             self.GetDocument(),
             LayoutMutation::CompatibilityModeChanged(LayoutCompatibilityModeOf(self.GetDocument())),
-        );
+        ));
         // A style change may dirty the LayoutView while the document is
         // already at StyleClean. That path never rewinds ScheduleLayout.
         let mut trace_style = browser_tracing::enabled();
         self.EmitLayoutMutations(interaction, |document, mutation| {
-            let set_style = trace_style && matches!(mutation, LayoutMutation::SetStyle { .. });
-            let invalidation = engine.Apply(document, mutation);
+            let set_style = trace_style && matches!(mutation, LayoutTreeUpdate::SetStyle { .. });
+            let invalidation = engine.UpdateTree(document, mutation);
             if set_style && invalidation.layout {
                 trace_style = false;
                 dom_node::document_lifecycle::DocumentLifecycle::TraceInvalidateLayout(
@@ -465,7 +427,7 @@ impl DOMLayoutMutations for DOM {
 
     fn DetachLayoutTreeFromEngine(&self, engine: &mut dyn layout::lifecycle::ILayoutEngine) {
         self.DetachLayoutTree(|document, mutation| {
-            engine.Apply(document, mutation);
+            engine.UpdateTree(document, mutation);
         });
         RecordLayoutDetachEffects(engine, self);
     }
@@ -502,27 +464,23 @@ impl DOMLayoutMutations for DOM {
             && !nodes.is_empty()
             && nodes.iter().all(|&id| {
                 self.EmitPaintInputs(id, interaction, |document, mutation| {
-                    !engine.Apply(document, mutation).is_empty()
+                    !engine.UpdateTree(document, mutation).is_empty()
                 })
             })
-            && engine
-                .Update(self.GetDocument(), Until::PaintInputs(PrePaintInputUpdate::PendingNodes))
-                .updated;
+            && engine.UpdateFrame(layout::mutation::FrameUpdate::PaintInputs(self.GetDocument(), PrePaintInputUpdate::PendingNodes)).paint;
         if targeted {
             return true;
         }
         for image in area_images {
             self.EmitGeometryInput(image, interaction, |document, mutation| {
-                !engine.Apply(document, mutation).is_empty()
+                !engine.UpdateTree(document, mutation).is_empty()
             });
         }
         self.EmitLayoutMutations(interaction, |document, mutation| {
-            !engine.Apply(document, mutation).is_empty()
+            !engine.UpdateTree(document, mutation).is_empty()
         });
         RecordLayoutDetachEffects(engine, self);
-        engine
-            .Update(self.GetDocument(), Until::PaintInputs(PrePaintInputUpdate::Document))
-            .updated
+        engine.UpdateFrame(layout::mutation::FrameUpdate::PaintInputs(self.GetDocument(), PrePaintInputUpdate::Document)).paint
     }
 
     fn UpdateAnimatedPaintInputs(&self, engine: &mut dyn layout::lifecycle::ILayoutEngine, nodes: &[u64]) -> bool {
@@ -533,15 +491,13 @@ impl DOMLayoutMutations for DOM {
         for &node_id in nodes {
             let mut applied = false;
             if !self.EmitPaintStyle(node_id, |document, mutation| {
-                applied = !engine.Apply(document, mutation).is_empty();
+                applied = !engine.UpdateFrame(layout::mutation::FrameUpdate::Input(document, mutation)).is_empty();
             }) || !applied
             {
                 return false;
             }
         }
-        engine
-            .Update(self.GetDocument(), Until::PaintInputs(PrePaintInputUpdate::AnimatedNodes))
-            .updated
+        engine.UpdateFrame(layout::mutation::FrameUpdate::PaintInputs(self.GetDocument(), PrePaintInputUpdate::AnimatedNodes)).paint
     }
 }
 
@@ -562,7 +518,9 @@ fn LayoutCompatibilityModeOf(document: &Document) -> LayoutCompatibilityMode {
 /// (Element::DetachLayoutTree's effects).
 fn RecordLayoutDetachEffects(engine: &mut dyn layout::lifecycle::ILayoutEngine, owner: &DOM) {
     let queue = owner.GetDocument().AttributeLifecycle();
-    for id in engine.TakeDetachedElements() {
+    let mut detached = Vec::new();
+    engine.UpdateFrame(layout::mutation::FrameUpdate::TakeDetachedElements(&mut detached));
+    for id in detached {
         queue.RecordElementLayoutDetached(id);
     }
 }
@@ -577,7 +535,7 @@ fn EmitSetStyleWithTextChildren(
     owner: &DOM,
     node_id: u64,
     retain_layout_result: bool,
-    mut receive: impl FnMut(&Document, LayoutMutation<'_>) -> bool,
+    mut receive: impl FnMut(&Document, LayoutTreeUpdate<'_>) -> bool,
 ) -> bool {
     use crate::persistent_document::{DOMNamespace, DOMNodeType};
     let document = owner.GetDocument();
@@ -598,7 +556,7 @@ fn EmitSetStyleWithTextChildren(
         };
         let replaced_image_shader = None;
         let style_resources = layout::values::StyleResourceBindings::FromParts(&replaced_image_shader);
-        return receive(document, LayoutMutation::SetStyle {
+        return receive(document, LayoutTreeUpdate::SetStyle {
             node_id,
             style,
             resources: &style_resources,
@@ -622,7 +580,7 @@ fn EmitSetStyleWithTextChildren(
     };
     let replaced_image_shader = None;
     let style_resources = layout::values::StyleResourceBindings::FromParts(&replaced_image_shader);
-    if !receive(document, LayoutMutation::SetStyle {
+    if !receive(document, LayoutTreeUpdate::SetStyle {
         node_id,
         style,
         resources: &style_resources,
@@ -645,7 +603,7 @@ fn EmitSetStyleWithTextChildren(
         let node = document.Node(child);
         if node.Type() == DOMNodeType::kText
             && !node.Data().is_empty()
-            && !receive(document, LayoutMutation::SetStyle {
+            && !receive(document, LayoutTreeUpdate::SetStyle {
                 node_id: node.Id(),
                 style,
                 resources: &style_resources,
@@ -671,7 +629,7 @@ fn EmitSetStyleWithTextChildren(
 /// invalidations, each delivered to the resource LayoutObject it names.
 fn EmitPendingSVGResourceInvalidations(
     owner: &mut DOM,
-    receive: &mut impl FnMut(&Document, LayoutMutation<'_>) -> bool,
+    receive: &mut impl FnMut(&Document, LayoutTreeUpdate<'_>) -> bool,
 ) {
     if !owner.GetDocument().HasPendingSVGResourceInvalidations() {
         return;
@@ -682,7 +640,7 @@ fn EmitPendingSVGResourceInvalidations(
     let document = owner.GetDocument();
     let mut applied = 0usize;
     for invalidation in &pending {
-        applied += receive(document, LayoutMutation::SVGResourceInvalidation(invalidation)) as usize;
+        applied += receive(document, LayoutTreeUpdate::SVGResourceInvalidation(invalidation)) as usize;
     }
     trace.set("applied", applied as f64);
 }

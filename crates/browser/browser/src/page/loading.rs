@@ -7,7 +7,7 @@ use super::*;
 impl Page {
     /// Select the LocalFrame for document tasks, independent of cc frame ids.
     pub fn TraceFrameScope(&self) -> browser_tracing::timeline::FrameScope {
-        let root = self.state.FrameTree().root;
+        let root = self.state.MainFrame().state.Identity();
         browser_tracing::timeline::enter(root, root)
     }
 
@@ -81,7 +81,7 @@ impl Page {
     }
     pub fn IsLoading(&self) -> bool {
         self.state.MainFrameLoader().Query().IsLoading()
-            || self.state.FrameTree().HasPendingNavigations()
+            || self.state.MainFrame().HasPendingNavigations()
     }
     /// A body-stream failure after parser initialization keeps this document.
     /// The host can report the failure without replacing its received content.
@@ -121,8 +121,8 @@ impl Page {
         if let Some(agent) = self.state.WindowAgent() {
             agent.Factory().SetDocumentThreadWake(callback.clone());
         }
-        let tree = self.state.FrameTree();
-        *tree.loading_wake.borrow_mut() = Some(callback.clone());
+        let tree = self.state.MainFrame();
+        *self.state.loading_wake.borrow_mut() = Some(callback.clone());
         for frame in tree.FramesInTreeOrder() {
             frame.Loader().SetWakeCallback(callback.clone());
         }
@@ -160,7 +160,7 @@ impl Page {
     pub(super) fn DidInstallNewDocument(&mut self) {
         self.presentation.DidCommitDocument();
         if let Some(engine) = self.state.InteractionEngine() {
-            engine.MayUpdateHoverWhenContentUnderMouseChanged(self.state.FrameTree().root);
+            engine.MayUpdateHoverWhenContentUnderMouseChanged(self.state.MainFrame().state.Identity());
         }
         self.state.widget.DidCommitNavigation();
     }
@@ -174,7 +174,7 @@ impl super::lifecycle::PageLifecycle<'_> {
         if !dom::font_loading::WEB_FONT_RESOURCES {
             return;
         }
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
+        for frame in self.state.MainFrame().FramesInTreeOrder() {
             self.ProcessFrameFontLoadingEffects(&frame);
         }
     }
@@ -183,7 +183,7 @@ impl super::lifecycle::PageLifecycle<'_> {
             let Some(doc) = frame.CurrentDocument() else {
                 break;
             };
-            let font_loading = doc.engines.document.borrow().GetDocument().FontLoading();
+            let font_loading = doc.document.borrow().GetDocument().FontLoading();
             let effects = font_loading.TakeEffects();
             if effects.is_empty() {
                 break;

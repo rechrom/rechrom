@@ -16,29 +16,6 @@ pub trait SelectionQueries {
     fn SelectionTextOverflowOwnerIdentity(&self, node_id: u64) -> Option<usize>;
 }
 
-// Kept: embedders implement this query surface for their own resident state.
-pub trait SelectionQueriesMut: SelectionQueries {
-    fn InvalidateStyleAndPaintForSelection(&mut self) -> SelectionStyleAndPaintInvalidation;
-
-    fn SetContainsSelectionFocusByIdentity(
-        &mut self,
-        owner_identity: usize,
-        contains_focus: bool,
-    ) -> Option<u64>;
-}
-
-impl LayoutEngine {
-    #[inline]
-    pub fn Selection(&self) -> &dyn SelectionQueries {
-        self
-    }
-
-    #[inline]
-    pub fn SelectionMut(&mut self) -> &mut dyn SelectionQueriesMut {
-        self
-    }
-}
-
 impl SelectionQueries for LayoutEngine {
     #[inline]
     fn SelectionTextOverflowOwnerIdentity(&self, node_id: u64) -> Option<usize> {
@@ -47,9 +24,9 @@ impl SelectionQueries for LayoutEngine {
     }
 }
 
-impl SelectionQueriesMut for LayoutEngine {
+impl LayoutEngine {
     #[inline]
-    fn InvalidateStyleAndPaintForSelection(&mut self) -> SelectionStyleAndPaintInvalidation {
+    pub(crate) fn InvalidateStyleAndPaintForSelection(&mut self) -> SelectionStyleAndPaintInvalidation {
         self.engine
             .SelectionEngineMut()
             .map_or_else(Default::default, |(engine, pass)| {
@@ -57,7 +34,7 @@ impl SelectionQueriesMut for LayoutEngine {
             })
     }
     #[inline]
-    fn SetContainsSelectionFocusByIdentity(
+    pub(crate) fn SetContainsSelectionFocusByIdentity(
         &mut self,
         owner_identity: usize,
         contains_focus: bool,

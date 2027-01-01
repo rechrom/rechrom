@@ -1330,7 +1330,7 @@ pub fn CommitLayoutSelectionForFocus(
 ) -> bool {
     WithLayoutSelection(document, selection, |range| {
         !engine
-            .Apply(
+            .UpdateFrame(layout::mutation::FrameUpdate::Input(
                 document,
                 layout::mutation::LayoutMutation::Selection(
                     layout::queries::selection::SelectionMutation::CommitLayoutSelection {
@@ -1338,7 +1338,7 @@ pub fn CommitLayoutSelectionForFocus(
                         hidden,
                     },
                 ),
-            )
+            ))
             .is_empty()
     })
 }

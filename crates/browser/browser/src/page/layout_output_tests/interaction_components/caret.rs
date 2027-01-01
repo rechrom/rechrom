@@ -108,7 +108,7 @@ fn update(page: &Page, restart: bool) -> bool {
     page.state
         .InteractionEngine()
         .unwrap()
-        .UpdateAppearance(page.state.FrameTree().root, restart)
+        .UpdateAppearance(page.state.MainFrame().state.Identity(), restart)
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn scheduler_and_frame_use_the_same_injected_blink_deadline() {
     crate::test_thread::run(|| {
         with_caret(|page, trace| {
             update(page, false);
-            let root = page.state.FrameTree().root;
+            let root = page.state.MainFrame().state.Identity();
             let engine = page.state.InteractionEngine().unwrap();
             assert!(!engine.NeedsAppearanceUpdate(root));
             let now = Instant::now();
@@ -220,7 +220,7 @@ fn frame_queries_use_resident_geometry_without_borrowing_paint() {
             let node = super::id(&page.state, "edit");
             let doc = page.MainDocument();
             let (focused, text_id) = {
-                let owner = doc.engines.document.borrow();
+                let owner = doc.document.borrow();
                 let native = owner.GetDocument();
                 let index = native.FindNodeById(node).unwrap();
                 let text = native.Node(index).Children()[0];

@@ -89,10 +89,7 @@ impl SelectionFocusEffects<FrameSelectionValue> for SelectionFocusFrame {
     fn PublishFocusState(&self, focused_and_active: bool, page_active: bool) {
         self.host
             .Binding()
-            .ApplyStyle(style::mutation::StyleMutation::PageFocusChanged {
-                focused_and_active,
-                page_active,
-            });
+            .PageFocusChanged(focused_and_active, page_active);
     }
     /// The focused element's focus-state style (Element::FocusStateChanged
     /// over the UserActionElementSet, frame_selection.cc:1213-1216), with
@@ -112,7 +109,7 @@ impl SelectionFocusEffects<FrameSelectionValue> for SelectionFocusFrame {
                     if !Rc::ptr_eq(view.document, self.host.DocumentOwner()) {
                         return;
                     }
-                    let registry = view.layout.EventRegistry();
+                    let registry = view.layout.Query().events;
                     for (node, has_layout) in &mut focused {
                         *has_layout = registry
                             .EventRegistryLayout(Some(document.Node(*node).Id()))

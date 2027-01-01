@@ -87,71 +87,8 @@ mod custom_properties_test;
 
 pub use crate::document_style_error::DocumentStyleError;
 
-/// Operations exposed by a document style engine to its embedder.
-// Kept: the embedder can supply a different engine for each Page.
-pub trait IStyleEngine: 'static {
-    fn for_document(&self, owner: &DOM) -> Self
-    where
-        Self: Sized;
-    fn SerializationStyle(
-        &mut self,
-        document: &dom::Document,
-        operation: cssom::editing_style::SerializationStyleOperation,
-    ) -> Result<cssom::CSSInlineStyle, cssom::editing_style::EditingStyleError>;
-    fn ReplacementStyle(
-        &mut self,
-        document: &dom::Document,
-        operation: cssom::editing_style::ReplacementStyleOperation,
-    ) -> Result<cssom::editing_style::ReplacementStyleResult, cssom::editing_style::EditingStyleError>;
-    fn Apply(&mut self, document: &mut DOM, mutation: StyleMutation<'_>) -> LifecycleInvalidation;
-    fn Update(
-        &mut self,
-        document: &mut DOM,
-    ) -> Result<crate::StyleUpdateResult, DocumentStyleError>;
-    fn UpdateForElement(
-        &mut self,
-        document: &mut DOM,
-        element: dom::Element,
-    ) -> Result<(), DocumentStyleError>;
-    fn Query(&self) -> crate::queries::StyleQuery<'_>;
-    /// Lend the document's active page rules for one paginated update.
-    fn PrintPageStyles<'a>(
-        &'a mut self,
-        document: &'a dom::Document,
-    ) -> Option<Box<dyn layout_style::style::page_style::IPageStyleResolver + 'a>>;
-    fn StyleForFirstLine(
-        &mut self,
-        document: &dom::Document,
-        request: crate::FirstLineStyleRequest<'_>,
-    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError>;
-    fn StyleForScrollbarPart(
-        &mut self,
-        document: &mut DOM,
-        source_node_id: u64,
-        part: foundation::scrollbar_part::ScrollbarPart,
-        scrollbar: foundation::scrollbar_part::ScrollbarPartStyleState,
-    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError>;
-    fn StyleForScrollCorner(
-        &mut self,
-        document: &mut DOM,
-        source_node_id: u64,
-    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError>;
-    fn TakeFontMetricsPending(&mut self) -> bool;
-    fn TakePendingAnimationUpdate(&mut self) -> animation::CSSAnimationUpdate;
-    #[cfg(feature = "inspector")]
-    fn InspectorRulesForElement(
-        &mut self,
-        document: &Document,
-        index: usize,
-    ) -> Result<
-        Vec<(
-            String,
-            Vec<cssom::CSSDeclaration>,
-            Option<(u64, [u32; 4], String)>,
-        )>,
-        DocumentStyleError,
-    >;
-}
+mod lifecycle;
+pub use lifecycle::IStyleEngine;
 
 /// Per-update evidence from the retained translated
 /// stylesheet/RuleSet/SelectorChecker path. Ordinary standards-mode author
@@ -238,6 +175,7 @@ pub struct DocumentStyleEngine {
     detached: bool,
     pub(crate) cssom_document: Rc<crate::cssom_execution_context::DocumentCSSOMSource>,
     document: dom::Node,
+    arena: std::rc::Weak<RefCell<DOM>>,
     selectors: Rc<RefCell<SelectorDocumentState>>,
     style_sheets: Rc<dyn IStyleSheetEngine>,
     invalidation: Rc<dyn IStyleInvalidationEngine>,
@@ -458,6 +396,7 @@ impl DocumentStyleEngine {
             Rc::new(crate::cssom_execution_context::DocumentCSSOMSource::default());
         Self {
             document: owner.GetDocument().RootHandle(),
+            arena: Default::default(),
             detached: false,
             resolver_state: ::resolver::style_resolver::DocumentResolverState::new(
                 cssom_document.clone(),
@@ -521,6 +460,7 @@ impl DocumentStyleEngine {
     /// sheets and script property registrations still belong to the detached
     /// Document; this operation never mutates those original owners.
     pub(crate) fn DidDetach(&mut self) {
+        self.arena = Default::default();
         if self.detached {
             return;
         }
@@ -582,116 +522,5 @@ impl DocumentStyleEngine {
         } else {
             Ok(())
         }
-    }
-}
-
-impl IStyleEngine for DocumentStyleEngine {
-    fn for_document(&self, owner: &DOM) -> Self {
-        Self::new(
-            owner,
-            StyleComponents {
-                fonts: self.font_selector.Components().clone(),
-                style_sheets: self.style_sheets.clone(),
-                invalidation: self.invalidation.clone(),
-                recalc: self.recalc.clone(),
-                resolver: self.resolver.clone(),
-                container_query: self.container_query.clone(),
-                matching: self.matching.clone(),
-            },
-        )
-    }
-    fn SerializationStyle(
-        &mut self,
-        document: &dom::Document,
-        operation: cssom::editing_style::SerializationStyleOperation,
-    ) -> Result<cssom::CSSInlineStyle, cssom::editing_style::EditingStyleError> {
-        crate::editing_style::QuerySerializationEditingStyle(self, document, operation, None)
-    }
-    fn ReplacementStyle(
-        &mut self,
-        document: &dom::Document,
-        operation: cssom::editing_style::ReplacementStyleOperation,
-    ) -> Result<cssom::editing_style::ReplacementStyleResult, cssom::editing_style::EditingStyleError>
-    {
-        crate::editing_style::QueryReplacementEditingStyle(self, document, operation, None)
-    }
-    #[inline]
-    fn Apply(&mut self, document: &mut DOM, mutation: StyleMutation<'_>) -> LifecycleInvalidation {
-        DocumentStyleEngine::Apply(self, document, mutation)
-    }
-    #[inline]
-    fn Update(
-        &mut self,
-        document: &mut DOM,
-    ) -> Result<crate::StyleUpdateResult, DocumentStyleError> {
-        DocumentStyleEngine::Update(self, document)
-    }
-    #[inline]
-    fn UpdateForElement(
-        &mut self,
-        document: &mut DOM,
-        element: dom::Element,
-    ) -> Result<(), DocumentStyleError> {
-        DocumentStyleEngine::UpdateForElement(self, document, element)
-    }
-    #[inline]
-    fn Query(&self) -> crate::queries::StyleQuery<'_> {
-        DocumentStyleEngine::Query(self)
-    }
-    fn PrintPageStyles<'a>(
-        &'a mut self,
-        document: &'a dom::Document,
-    ) -> Option<Box<dyn layout_style::style::page_style::IPageStyleResolver + 'a>> {
-        self.BindPrintPageStyles(document)
-    }
-    #[inline]
-    fn StyleForFirstLine(
-        &mut self,
-        document: &dom::Document,
-        request: crate::FirstLineStyleRequest<'_>,
-    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
-        self.ResolveFirstLineStyle(document, request)
-    }
-    #[inline]
-    fn StyleForScrollbarPart(
-        &mut self,
-        document: &mut DOM,
-        source_node_id: u64,
-        part: foundation::scrollbar_part::ScrollbarPart,
-        scrollbar: foundation::scrollbar_part::ScrollbarPartStyleState,
-    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
-        DocumentStyleEngine::StyleForScrollbarPart(self, document, source_node_id, part, scrollbar)
-    }
-    #[inline]
-    fn StyleForScrollCorner(
-        &mut self,
-        document: &mut DOM,
-        source_node_id: u64,
-    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
-        DocumentStyleEngine::StyleForScrollCorner(self, document, source_node_id)
-    }
-    #[inline]
-    fn TakeFontMetricsPending(&mut self) -> bool {
-        DocumentStyleEngine::TakeFontMetricsPending(self)
-    }
-    #[inline]
-    fn TakePendingAnimationUpdate(&mut self) -> animation::CSSAnimationUpdate {
-        DocumentStyleEngine::TakePendingAnimationUpdate(self)
-    }
-    #[cfg(feature = "inspector")]
-    #[inline]
-    fn InspectorRulesForElement(
-        &mut self,
-        document: &Document,
-        index: usize,
-    ) -> Result<
-        Vec<(
-            String,
-            Vec<cssom::CSSDeclaration>,
-            Option<(u64, [u32; 4], String)>,
-        )>,
-        DocumentStyleError,
-    > {
-        DocumentStyleEngine::InspectorRulesForElement(self, document, index)
     }
 }

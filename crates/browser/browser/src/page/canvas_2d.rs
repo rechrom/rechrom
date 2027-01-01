@@ -1,7 +1,7 @@
 //! Source Canvas2D factory assembly. The host lends the same DOM canvas owner
 //! and current Layout attachment; recorder and PaintOp decisions stay in their
 //! owning Canvas and Raster packages.
-use super::FrameDocument;
+use super::{DocumentEngines, WeakDocument};
 use canvas::{
     canvas_2d::{Canvas2DContextFactory, Canvas2DHost, Canvas2DShapedText},
     canvas_rendering_context_2d_state::Canvas2DFont,
@@ -12,7 +12,7 @@ use canvas::{
 };
 use std::{
     collections::BTreeMap,
-    rc::{Rc, Weak},
+    rc::Rc,
     sync::Arc,
 };
 
@@ -21,7 +21,7 @@ mod canvas_font;
 struct PageCanvas2DHost {
     // The canvas's Document: once it is no longer its frame's current
     // Document, the canvas reaches no Page.
-    document: Weak<FrameDocument>,
+    document: WeakDocument,
     canvas: canvas::CanvasElementIdentity,
     /// The canvas element's DOM node id (its computed style supplies the
     /// font base, `currentcolor` and `direction: inherit`).
@@ -31,10 +31,8 @@ struct PageCanvas2DHost {
 impl PageCanvas2DHost {
     /// The canvas's Document while it is its frame's current Document
     /// (LocalFrame::GetDocument).
-    fn Document(&self) -> Option<Rc<FrameDocument>> {
-        let document = self.document.upgrade()?;
-        let current = document.Frame()?.CurrentDocument()?;
-        Rc::ptr_eq(&document, &current).then_some(document)
+    fn Document(&self) -> Option<DocumentEngines> {
+        self.document.upgrade()
     }
 }
 impl DrawElementImageGeometryHost for PageCanvas2DHost {
@@ -60,11 +58,11 @@ impl DrawElementImageGeometryHost for PageCanvas2DHost {
 impl Canvas2DHost for PageCanvas2DHost {
     fn HasDocumentView(&self) -> bool {
         self.Document()
-            .is_some_and(|document| document.engines.document.borrow().GetDocument().IsActive())
+            .is_some_and(|document| document.document.borrow().GetDocument().IsActive())
     }
     fn CanvasDrawElementEnabled(&self) -> bool {
         self.Document().is_some_and(|document| {
-            document.engines
+            document
                 .document
                 .borrow()
                 .GetDocument()
@@ -74,7 +72,7 @@ impl Canvas2DHost for PageCanvas2DHost {
     }
     fn ElementCanvasTransformEnabled(&self) -> bool {
         self.Document().is_some_and(|document| {
-            document.engines
+            document
                 .document
                 .borrow()
                 .GetDocument()
@@ -87,7 +85,7 @@ impl Canvas2DHost for PageCanvas2DHost {
         element: CanvasElementIdentity,
     ) -> Option<PublishedCanvasChildRecord> {
         let document = self.Document()?;
-        let mut record = document.engines
+        let mut record = document
             .document
             .borrow()
             .GetDocument()
@@ -113,7 +111,7 @@ impl Canvas2DHost for PageCanvas2DHost {
     /// (CanvasFontCache::GetFontUsingDefaultStyle).
     fn ResolveFont(&self, font: &str) -> Option<Canvas2DFont> {
         let document = self.document.upgrade()?;
-        let owner = document.engines.document.borrow();
+        let owner = document.document.borrow();
         let tree = owner.GetDocument();
         let style_of = |node: usize| {
             tree.ResolvedStyleFor(node)
@@ -179,7 +177,7 @@ impl Canvas2DHost for PageCanvas2DHost {
 /// completed through the Page's platform font service and the shape
 /// retried (FontEngine's compute contract).
 fn ShapeCanvasText(
-    document: &Weak<FrameDocument>,
+    document: &WeakDocument,
     font: &Canvas2DFont,
     text: &[u16],
     direction: foundation::TextDirection,
@@ -394,14 +392,12 @@ pub fn CreateWorkerCanvasServicesWithFonts(fonts: &platform::font::FontServices)
 /// each draw, so the placeholder takes the pushed frame at the next
 /// rendering opportunity (OffscreenCanvas::DidDraw -> SetNeedsBeginFrame).
 struct PageOffscreenCanvas2DHost {
-    document: Weak<FrameDocument>,
+    document: WeakDocument,
     placeholder: Option<u64>,
 }
 impl PageOffscreenCanvas2DHost {
-    fn Document(&self) -> Option<Rc<FrameDocument>> {
-        let document = self.document.upgrade()?;
-        let current = document.Frame()?.CurrentDocument()?;
-        Rc::ptr_eq(&document, &current).then_some(document)
+    fn Document(&self) -> Option<DocumentEngines> {
+        self.document.upgrade()
     }
 }
 impl DrawElementImageGeometryHost for PageOffscreenCanvas2DHost {
@@ -427,7 +423,7 @@ impl DrawElementImageGeometryHost for PageOffscreenCanvas2DHost {
 impl Canvas2DHost for PageOffscreenCanvas2DHost {
     fn HasDocumentView(&self) -> bool {
         self.Document()
-            .is_some_and(|document| document.engines.document.borrow().GetDocument().IsActive())
+            .is_some_and(|document| document.document.borrow().GetDocument().IsActive())
     }
     fn CanvasDrawElementEnabled(&self) -> bool {
         false
@@ -452,7 +448,7 @@ impl Canvas2DHost for PageOffscreenCanvas2DHost {
     }
     fn ResolveFont(&self, font: &str) -> Option<Canvas2DFont> {
         let document = self.document.upgrade()?;
-        let owner = document.engines.document.borrow();
+        let owner = document.document.borrow();
         let tree = owner.GetDocument();
         let root_size = tree
             .DocumentElement()
@@ -473,7 +469,7 @@ impl Canvas2DHost for PageOffscreenCanvas2DHost {
         let Some(document) = self.document.upgrade() else {
             return foundation::TextDirection::kLtr;
         };
-        let owner = document.engines.document.borrow();
+        let owner = document.document.borrow();
         let tree = owner.GetDocument();
         tree.DocumentElement()
             .and_then(|node| tree.ResolvedStyleFor(node))
@@ -489,7 +485,7 @@ impl PageCanvas2DHost {
         read: impl FnOnce(&layout_style::style::computed_style::ComputedStyle) -> R,
     ) -> Option<R> {
         let document = self.document.upgrade()?;
-        let owner = document.engines.document.borrow();
+        let owner = document.document.borrow();
         let tree = owner.GetDocument();
         let node = tree
             .FindNodeById(self.canvas_node)
@@ -499,7 +495,7 @@ impl PageCanvas2DHost {
         Some(read(style))
     }
 }
-impl FrameDocument {
+impl DocumentEngines {
     /// Visit only source-referenced CustomData, retaining actual canvas
     /// snapshots at this call. No document collection or display-list copy.
     pub(super) fn SnapshotCanvasCustomData(
@@ -514,9 +510,9 @@ impl FrameDocument {
             let attached = self
                 .Layout()
                 .borrow()
-                .Pointer()
+                .Query()
                 .HasLayoutObjectForNode(u64::from(id));
-            let replacement = self.engines
+            let replacement = self
                 .document
                 .borrow()
                 .GetDocument()
@@ -532,10 +528,10 @@ impl FrameDocument {
     /// on HTMLCanvasElementState; its returned API handle aliases that context.
     /// The Window's bindings reach it through the `create_canvas_2d` door.
     pub(super) fn CreateCanvas2DContextFactory(
-        self: &Rc<Self>,
+        &self,
         canvas_node: u64,
     ) -> Option<Canvas2DContextFactory> {
-        let document = self.engines.document.borrow();
+        let document = self.document.borrow();
         let document = document.GetDocument();
         let node = document.FindNodeById(canvas_node)?;
         if !document.Node(node).IsHTMLElement("canvas") {
@@ -543,12 +539,12 @@ impl FrameDocument {
         }
         let canvas = document.CanvasElementIdentity(node);
         let geometry = dom::persistent_document::DOMCanvasDrawElementGeometry::new(
-            &self.engines.document.Handle(),
+            &self.document.Handle(),
             node,
         );
         Some(Canvas2DContextFactory::new(
             Rc::new(PageCanvas2DHost {
-                document: Rc::downgrade(self),
+                document: self.downgrade(),
                 canvas,
                 canvas_node,
                 geometry,
@@ -566,12 +562,12 @@ impl FrameDocument {
     /// The Window's bindings reach it through the
     /// `create_offscreen_canvas_2d` door.
     pub(super) fn CreateOffscreenCanvas2DContextFactory(
-        self: &Rc<Self>,
+        &self,
         placeholder: Option<u64>,
     ) -> Option<Canvas2DContextFactory> {
         Some(Canvas2DContextFactory::new(
             Rc::new(PageOffscreenCanvas2DHost {
-                document: Rc::downgrade(self),
+                document: self.downgrade(),
                 placeholder,
             }),
             Rc::new(raster::Canvas2DRasterBackendFactory::new(

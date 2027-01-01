@@ -3,8 +3,8 @@
 //! Blink's readers call the resident LayoutObjects and LayoutView directly
 //! (LayoutView::GetPhysicalFragment, LayoutBox geometry, the
 //! PaintLayerScrollableArea owners, IntersectionGeometry); Layout's facade
-//! lends the same live engine for one read instead. [`LayoutQuery`] is a shared
-//! reference to the supplied query implementation. Borrowed results keep
+//! lends the same live engine for one read instead. [`LayoutQuery`] borrows the supplied
+//! query implementations. Borrowed results keep
 //! the original lifetime, so `engine.Query().Output()?` lives as long as the engine borrow.
 //!
 //! Blink runs these reads on the document's sequence, where
@@ -30,7 +30,39 @@ use paint_input_types::paint_resources::CanvasPaintResource;
 use crate::LayoutEngine;
 
 /// Borrowed read view over the live Layout engine (`LayoutEngine::Query`).
-pub type LayoutQuery<'a> = &'a dyn LayoutQueries;
+#[derive(Clone, Copy)]
+pub struct LayoutQuery<'a> {
+    facts: &'a dyn LayoutQueries,
+    pub(crate) native: Option<&'a LayoutEngine>,
+    pub events: &'a dyn crate::views::event_registry::EventRegistryQueries,
+}
+
+impl<'a> std::ops::Deref for LayoutQuery<'a> {
+    type Target = dyn LayoutQueries + 'a;
+
+    fn deref(&self) -> &Self::Target {
+        self.facts
+    }
+}
+
+// Keep the lifetime of the engine borrow, even when the view is temporary.
+impl<'a> LayoutQuery<'a> {
+    pub fn new(facts: &'a dyn LayoutQueries, events: &'a dyn crate::views::event_registry::EventRegistryQueries) -> Self {
+        Self { facts, events, native: None }
+    }
+
+    pub fn Output(self) -> Option<LayoutOutput<'a>> { self.facts.Output() }
+    pub fn CurrentLayoutNode(self, id: u64) -> Option<LayoutNode<'a>> { self.facts.CurrentLayoutNode(id) }
+    pub fn Canvases(self) -> &'a [CanvasPaintResource] { self.facts.Canvases() }
+    pub fn Images(self) -> &'a [PaintImage] { self.facts.Images() }
+    pub fn SVGResourceQueryScope(self) -> Option<crate::views::pointer::SVGResourceQueryGuard<'a>> {
+        self.facts.SVGResourceQueryScope()
+    }
+    pub fn ResidentLayoutView(self) -> Option<&'a layout_base::internal::layout_view::LayoutView> {
+        self.facts.ResidentLayoutView()
+    }
+
+}
 
 /// Node queries work before publication. A fragment read requires the
 /// publication that issued its ID. Batch readers use FragmentTree::Query.
@@ -50,7 +82,11 @@ pub enum LayoutQueryRequest<'a> {
 }
 
 // Kept: embedders implement this query surface for their own resident state.
-pub trait LayoutQueries {
+pub trait LayoutQueries:
+    crate::views::pointer::PointerQueries
+    + crate::views::scroll::ScrollQueries
+    + crate::views::selection::SelectionQueries
+{
     /// LayoutView::GetPhysicalFragment(0) and the resident LayoutObjects
     /// behind it, when layout is clean.
     fn Output(&self) -> Option<LayoutOutput<'_>>;
@@ -154,10 +190,10 @@ impl LayoutEngine {
     /// The read door: synchronous geometry, scroll, selection, client-rect,
     /// intersection and hit-test readiness queries over the resident
     /// LayoutObjects and fragments. No lifecycle runs here; callers that need
-    /// clean geometry run `Update` first (Document::UpdateStyleAndLayout).
+    /// clean geometry run `Layout()` first (Document::UpdateStyleAndLayout).
     #[inline]
     pub fn Query(&self) -> LayoutQuery<'_> {
-        self
+        LayoutQuery { facts: self, events: self, native: Some(self) }
     }
 }
 

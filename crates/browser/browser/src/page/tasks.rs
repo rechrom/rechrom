@@ -15,7 +15,7 @@ impl Page {
         if let Some(scripts) = main.native_scripts.borrow().clone() {
             return Ok(scripts);
         }
-        let document = main.engines.document.Handle();
+        let document = main.document.Handle();
         let bindings = frame.EnsureDomWindow(&main)?.map(|window| {
             window.interaction.BindingsForDocument(&document)
                 .ok_or_else(|| io::Error::other("detached Window"))
@@ -116,7 +116,7 @@ impl Page {
     /// context to run in. Exceptions are reported by the frame, not returned.
     pub fn EvaluateInAllFramesForInspector(&mut self, source: &str) -> io::Result<()> {
         let main = self.MainFrame();
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
+        for frame in self.state.MainFrame().FramesInTreeOrder() {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
@@ -222,7 +222,7 @@ impl Page {
             // IntersectionObserverController::DeliverNotifications posted on
             // kInternalIntersectionObserver: the root Window's callbacks run
             // in its invocation.
-            let domain = self.state.FrameTree().clone();
+            let domain = self.state.MainFrame().clone();
             match self.MainFrame().DomWindow() {
                 Some(window) => window.RunIntersectionTask(&mut || domain.RunIntersectionTask()),
                 None => domain.RunIntersectionTask(),
@@ -236,9 +236,9 @@ impl Page {
         drop(prologue_trace);
         let result = (|| {
             // The main frame's task turn (each child frame's runs in
-            // FrameTree::RunChildLoaderTaskTurns).
+            // LocalFrame::RunChildLoaderTaskTurns).
             if let Some(main) = self.state.MainFrame().CurrentDocument() {
-                main.engines.document
+                main.document
                     .borrow()
                     .GetDocument()
                     .FireDueRenderBlockingTimers(std::time::Instant::now());
@@ -327,7 +327,7 @@ impl Page {
 
     pub(super) fn Scheduler(&self) -> PageScheduler<'_> {
         PageScheduler {
-            frames: self.state.FrameTree(),
+            root_frame: self.state.MainFrame(),
             input: self.MainThreadEventQueue(),
             popup_tasks: &self.state.chrome_client.popup_tasks,
         }
@@ -337,7 +337,7 @@ impl Page {
 /// PageSchedulerImpl selects work from the frame schedulers. Each Window
 /// and loader retains its own queue. A turn borrows them in frame-tree order.
 pub(super) struct PageScheduler<'a> {
-    pub(super) frames: &'a Rc<local_frame::FrameTree>,
+    pub(super) root_frame: &'a Rc<local_frame::LocalFrame>,
     input: Option<interaction::input_events::WidgetInput<'a>>,
     pub(super) popup_tasks: &'a super::popup_tasks::PagePopupTasks,
 }
@@ -349,7 +349,7 @@ impl PageScheduler<'_> {
         ran_popup_task: bool,
         render_on_task: bool,
     ) -> io::Result<()> {
-        let main_loader = self.frames.main_frame.Loader();
+        let main_loader = self.root_frame.Loader();
         // The main frame's loader-owned module script work runs first (a
         // module evaluation is one task). It no longer holds back the
         // main Window's own task sources: Blink's loading and module
@@ -359,19 +359,19 @@ impl PageScheduler<'_> {
         // (MainThreadSchedulerImpl / SequenceManager), so a page that
         // keeps loading or evaluating modules never starves its Window
         // (its fetch() and XMLHttpRequest completions included).
-        let main_window = self.frames.main_frame.DomWindow();
+        let main_window = self.root_frame.DomWindow();
         let module_turn_open = match (&main_window, ran_popup_task) {
             (Some(window), false) => main_loader.RunScriptTaskTurn(milliseconds, Some(&**window))?,
             _ => false,
         };
         // Document::ExecuteJavaScriptUrls, the main frame's kNetworking
         // task (each child frame's runs in its loader task turn).
-        let main_frame = &self.frames.main_frame;
+        let main_frame = self.root_frame;
         if main_frame.NeedsJavaScriptUrlTask() {
             main_frame.ExecuteJavaScriptUrls()?;
         }
         // One task turn of every frame's Window, in frame tree order.
-        for frame in self.frames.FramesInTreeOrder() {
+        for frame in self.root_frame.FramesInTreeOrder() {
             let Some(window) = frame.DomWindow() else {
                 continue;
             };
@@ -399,7 +399,7 @@ impl PageScheduler<'_> {
         // rendering opportunity. Native hosts dispatch the same queue in
         // Page::UpdateRendering before rAF.
         if render_on_task {
-            for frame in self.frames.FramesInTreeOrder() {
+            for frame in self.root_frame.FramesInTreeOrder() {
                 if let Some(window) = frame.DomWindow() {
                     window.DispatchScrollEvents();
                     window.DispatchAnimationFrameEvents();
@@ -408,21 +408,21 @@ impl PageScheduler<'_> {
         }
         {
             let _trace = browser_tracing::span("lifecycle", "Page.AdvanceNavigations");
-            self.frames.RunChildLoaderTaskTurns(milliseconds)?;
+            self.root_frame.RunChildLoaderTaskTurns(milliseconds)?;
         }
         Ok(())
     }
 
     fn NextTaskDeadline(&self, now: std::time::Instant) -> Option<std::time::Instant> {
-        let frames = self.frames.FramesInTreeOrder();
+        let frames = self.root_frame.FramesInTreeOrder();
         let script_deadline = frames
             .iter()
             .filter_map(|frame| frame.DomWindow()?.NextTaskDeadline(now))
             .min();
         // The main frame's task turn fires its Document's render-blocking
         // timers (`RunTaskTurn`).
-        let render_blocking_deadline = self.frames.main_frame.CurrentDocument().and_then(|doc| {
-            doc.engines.document
+        let render_blocking_deadline = self.root_frame.CurrentDocument().and_then(|doc| {
+            doc.document
                 .borrow()
                 .GetDocument()
                 .NextRenderBlockingTimerDeadline()
@@ -437,8 +437,7 @@ impl PageScheduler<'_> {
             .iter()
             .filter_map(|frame| {
                 frame
-                    .CurrentDocument()?
-                    .engines.animation
+                    .CurrentDocument()?.animation
                     .borrow()
                     .NextServiceDeadline()
             })
@@ -452,7 +451,7 @@ impl PageScheduler<'_> {
             render_blocking_deadline,
             caret_deadline,
             self.popup_tasks.NextDeadline(),
-            self.frames.intersection_deadline.get(),
+            self.root_frame.Page().and_then(|page| page.intersection_deadline.get()),
         ]
         .into_iter()
         .flatten()

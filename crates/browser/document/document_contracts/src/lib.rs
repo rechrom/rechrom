@@ -7,8 +7,8 @@ use dom::{
     dom_mutation::{DOMMutation, DOMMutationError},
     Document, DOM,
 };
-use layout::values::{Offset, Size};
-use layout_style::style::scroll_enums::mojom::blink::ScrollType;
+use layout::values::Offset;
+pub use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 use std::{
     cell::{Ref, RefCell, RefMut},
     rc::Rc,
@@ -20,10 +20,8 @@ use std::{
 pub use dom::document_mutation::{ConnectedSubtreeRequest, DocumentEffects, ResourceRequest};
 use foundation::LifecycleInvalidation;
 
-/// An external scroll offset for one scroller: the compositor's reflected
-/// offset, a ProgrammaticScrollAnimator tick or an Element.scrollTop write.
-/// The Page applies it to Layout's resident PaintLayerScrollableArea, the
-/// offset's only owner, and records it with `IDocumentEngine::SetScrollOffset`.
+/// A programmatic or user scroll in the target document's coordinates.
+/// Layout owns the offset. Document owns events and invalidation.
 #[derive(Clone, Default)]
 pub struct ScrollMutation {
     pub target_node_id: u64,
@@ -32,14 +30,6 @@ pub struct ScrollMutation {
     /// resident ScrollableArea can distinguish explicit scrolls from layout
     /// side effects and notify the macOS painted-scrollbar animator.
     pub scroll_type: ScrollType,
-}
-
-/// The host's new frame size (WebFrameWidgetImpl::SetVisualProperties ->
-/// WebViewImpl::Resize -> LocalFrameView::Resize). It reaches the frame only
-/// through `IDocumentEngine::ResizeViewport`.
-#[derive(Clone, Default)]
-pub struct ViewportMutation {
-    pub size: Size,
 }
 
 pub use layout::values::PendingScrollUpdate;
@@ -95,6 +85,36 @@ pub enum DocumentUpdate<'a> {
     },
 }
 
+pub use layout::mutation::ScrollUpdate;
+
+/// Owned position inputs can cross the document boundary. Borrowed
+/// operations such as hit queries or scroll planning stay synchronous.
+pub enum ScrollInput {
+    Offset(ScrollMutation),
+    Compositor(foundation::CompositorElementId, Offset, layout::values::ScrollSourceType),
+}
+
+/// A passive change set. An offset request has priority over structural
+/// work so input dispatch cannot consume an upcoming tree update. Each
+/// request is delivered once, even if the compositor repeats a position.
+#[derive(Default)]
+#[must_use]
+pub struct DocumentLayoutUpdate {
+    pub tree_changed: bool,
+    /// Fullscreen can change whether the root view accepts user scrolling.
+    /// Some(false) restores scrolling. The view supplies its own dimensions.
+    pub fullscreen_scroll_block_changed: Option<bool>,
+    pub scroll_changed: Option<ScrollInput>,
+}
+
+/// A compositor acknowledgement may invalidate paint even without movement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LayoutChanges {
+    pub scroll_changed: bool,
+    pub scroll_target: Option<u64>,
+    pub invalidation: LifecycleInvalidation,
+}
+
 /// A new frame or commit adopts the exact arena created for that document.
 // Kept: embedders supply their document owner through DocumentEngines.
 pub trait IDocumentEngine: 'static {
@@ -104,6 +124,16 @@ pub trait IDocumentEngine: 'static {
         registry.RegisterDocumentActions(Rc::new(dom::default_actions::NodeDefaultActionEngine));
     }
     fn for_document(&self, dom: Rc<RefCell<DOM>>) -> Rc<dyn IDocumentEngine>;
+    fn UpdateScroll(&self, input: ScrollInput);
+    /// Take the next scroll input, or inspect the current tree and fullscreen
+    /// inputs on a lifecycle pass. A scroll never forces style or layout.
+    fn GetUpdate(&self) -> DocumentLayoutUpdate;
+    fn DidScrollOffset(
+        &self,
+        change: layout::queries::scroll::ScrollOffsetUpdate,
+        compositor: bool,
+        is_local_root: bool,
+    ) -> LifecycleInvalidation;
     fn arena(&self) -> &Rc<RefCell<DOM>>;
     fn Apply(&self, input: DocumentInput<'_>);
     fn Update(&self, update: DocumentUpdate<'_>) -> bool;
@@ -143,19 +173,6 @@ pub trait IDocumentEngine: 'static {
     /// Layout already published these offsets during clamping or anchoring.
     /// Retire the corresponding paint work before delivering scroll events.
     fn DidLayoutScroll(&self, scrollers: &[u64]);
-    fn SetScrollOffset(
-        &self,
-        target_node_id: u64,
-        before: Offset,
-        offset: Offset,
-        _scroll_type: ScrollType,
-    ) -> LifecycleInvalidation;
-    fn DidCompositorScroll(
-        &self,
-        target_node_id: u64,
-        before: Offset,
-        offset: Offset,
-    ) -> LifecycleInvalidation;
     fn HasPendingScrollUpdates(&self) -> bool;
     fn PendingScrollUpdateCount(&self) -> usize;
     fn TakePendingScrollUpdates(&self) -> PendingScrollUpdates;
@@ -163,7 +180,6 @@ pub trait IDocumentEngine: 'static {
     fn EnqueueScrollEventForNode(&self, node_id: u64);
     fn HasPendingScrollEvents(&self) -> bool;
     fn TakePendingScrollEvents(&self) -> Vec<u64>;
-    fn ResizeViewport(&self, layout_size: &mut Size, size: Size) -> LifecycleInvalidation;
     fn ApplyDOMMutation(
         &self,
         mutation: &DOMMutation,

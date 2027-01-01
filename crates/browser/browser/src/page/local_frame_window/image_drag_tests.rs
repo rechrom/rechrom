@@ -60,7 +60,11 @@ fn resource_drag_uses_the_live_image_without_retaining_page_raster() {
         let styles = crate::StyleComponents::default();
         let rendering = PageRendering::new(
             DocumentEngines::default_in(&allocator, styles.clone()),
-            Box::new(BrowserLoader::default()),
+            std::rc::Rc::new(crate::DocumentParserEngine::default()),
+            crate::page_resource_fetch_engine(),
+            crate::page_decode_engine(Default::default()),
+            None,
+            None,
             Some(default_page_paint(&allocator, styles)),
             Some(Box::new(MainCompositor::new(
                 Rc::new(RefCell::new(crate::LayerizeEngine::default())),

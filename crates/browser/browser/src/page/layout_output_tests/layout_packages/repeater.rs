@@ -79,7 +79,7 @@ fn table_page(
     });
     assert!(registry.algorithms.paged.is_none());
     let mut rendering = styled_engines();
-    rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+    rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
     Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()
 }
 

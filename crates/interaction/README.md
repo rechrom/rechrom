@@ -61,7 +61,7 @@ Page
       └─ IDocumentInteraction → bound focus and selection, when present
 ```
 
-`FrameDocument::RegisterEvents` opens one registration scope on the Page's
+`DocumentEngines::RegisterEvents` opens one registration scope on the Page's
 `DocumentEventEngine` before each attachment. Both owners register with
 the event engine. The returned registration has no mutation API.
 
@@ -85,7 +85,7 @@ actions as listeners would run them too early.
 A scripted preview attaches the registration directly. Interactive frames
 also install `IFrameInteraction` for input, focus, editing, timers and the
 document removal observer. Each event turn borrows the installed engines.
-Both paths use `FrameDocument::EventFrame` for native and JS delivery.
+Both paths use `DocumentEngines::EventFrame` for native and JS delivery.
 Custom dispatchers
 receive the frame id and borrowed `InteractionDocument` in `Attach`. Each
 registration ends with `Detach` at replacement or shutdown.

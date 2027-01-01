@@ -1,112 +1,58 @@
-//! The document layout contract. Views and fragments are borrowed for
-//! one call chain, with no access to the backend's concrete owner.
+//! Layout owns its resident state. The document supplies edits and the
+//! frame supplies constraints and commands. Neither creates another engine.
 #![allow(non_snake_case)]
-use crate::views::{
-    event_registry::EventRegistryQueries,
-    form_control::FormControlQueries,
-    pointer::PointerQueries,
-    resource::ResourceQueries,
-    scroll::{ScrollQueries, ScrollQueriesMut},
-    selection::{SelectionQueries, SelectionQueriesMut},
-};
 use crate::{
-    lifecycle::{LayoutDocument, LayoutUpdateResult, Until},
-    mutation::LayoutMutation,
+    lifecycle::{LayoutDocument, LayoutUpdateResult},
+    mutation::{FrameUpdate, LayoutTreeUpdate, ScrollResult, ScrollUpdate},
     queries::LayoutQuery,
     result::FragmentTree,
-    LayoutEngine as NativeLayoutEngine,
+    LayoutEngine,
 };
 use foundation::LifecycleInvalidation;
 
-pub type SelectionView<'a> = &'a dyn SelectionQueries;
-pub type SelectionViewMut<'a> = &'a mut dyn SelectionQueriesMut;
-pub type ScrollView<'a> = &'a dyn ScrollQueries;
-pub type ScrollViewMut<'a> = &'a mut dyn ScrollQueriesMut;
-
-/// Operations exposed by a document layout engine to its embedder.
 // Kept: the embedder can supply a different engine for each Page.
 pub trait ILayoutEngine: 'static {
-    /// Create independent document state with this implementation's algorithm set.
-    fn for_document(&self, allocator: memory_allocator::MemoryAllocator) -> Self
-    where
-        Self: Sized;
-    fn Apply(
+    fn UpdateTree(
         &mut self,
         document: &LayoutDocument,
-        mutation: LayoutMutation<'_>,
+        update: LayoutTreeUpdate<'_>,
     ) -> LifecycleInvalidation;
-    fn Update(&mut self, document: &LayoutDocument, until: Until) -> LayoutUpdateResult;
-    fn Fragments(&self) -> Option<FragmentTree<'_>>;
-    fn TakeDetachedElements(&mut self) -> Vec<u64>;
+    fn UpdateFrame(&mut self, update: FrameUpdate<'_, '_>) -> LifecycleInvalidation;
+    /// Submit scroll work without entering layout or publishing paint data.
+    fn UpdateScroll(&mut self, update: ScrollUpdate<'_>) -> ScrollResult;
+    /// Advance to kLayoutClean under the current document lease.
+    fn Layout(&mut self) -> LayoutUpdateResult;
     fn Query(&self) -> LayoutQuery<'_>;
-    fn Scroll(&self) -> ScrollView<'_>;
-    fn ScrollMut(&mut self) -> ScrollViewMut<'_>;
-    fn Pointer(&self) -> &dyn PointerQueries;
-    fn FormControl(&mut self) -> &mut dyn FormControlQueries;
-    fn Resources(&mut self) -> &mut dyn ResourceQueries;
-    fn Selection(&self) -> SelectionView<'_>;
-    fn SelectionMut(&mut self) -> SelectionViewMut<'_>;
-    fn EventRegistry(&self) -> &dyn EventRegistryQueries;
+    fn Fragments(&self) -> Option<FragmentTree<'_>>;
 }
 
-impl ILayoutEngine for NativeLayoutEngine {
-    fn for_document(&self, allocator: memory_allocator::MemoryAllocator) -> Self {
-        Self { engine: self.engine.ForDocument(allocator) }
-    }
+impl ILayoutEngine for LayoutEngine {
     #[inline]
-    fn Apply(
+    fn UpdateTree(
         &mut self,
         document: &LayoutDocument,
-        mutation: LayoutMutation<'_>,
+        update: LayoutTreeUpdate<'_>,
     ) -> LifecycleInvalidation {
-        NativeLayoutEngine::Apply(self, document, mutation)
+        LayoutEngine::UpdateTree(self, document, update)
     }
     #[inline]
-    fn Update(&mut self, document: &LayoutDocument, until: Until) -> LayoutUpdateResult {
-        NativeLayoutEngine::Update(self, document, until)
+    fn UpdateFrame(&mut self, update: FrameUpdate<'_, '_>) -> LifecycleInvalidation {
+        LayoutEngine::UpdateFrame(self, update)
     }
     #[inline]
-    fn Fragments(&self) -> Option<FragmentTree<'_>> {
-        NativeLayoutEngine::Fragments(self)
+    fn UpdateScroll(&mut self, update: ScrollUpdate<'_>) -> ScrollResult {
+        LayoutEngine::UpdateScroll(self, update)
     }
     #[inline]
-    fn TakeDetachedElements(&mut self) -> Vec<u64> {
-        NativeLayoutEngine::TakeDetachedElements(self)
+    fn Layout(&mut self) -> LayoutUpdateResult {
+        LayoutEngine::Layout(self)
     }
     #[inline]
     fn Query(&self) -> LayoutQuery<'_> {
-        NativeLayoutEngine::Query(self)
+        LayoutEngine::Query(self)
     }
     #[inline]
-    fn Scroll(&self) -> ScrollView<'_> {
-        NativeLayoutEngine::Scroll(self)
-    }
-    #[inline]
-    fn ScrollMut(&mut self) -> ScrollViewMut<'_> {
-        NativeLayoutEngine::ScrollMut(self)
-    }
-    #[inline]
-    fn Pointer(&self) -> &dyn PointerQueries {
-        NativeLayoutEngine::Pointer(self)
-    }
-    #[inline]
-    fn FormControl(&mut self) -> &mut dyn FormControlQueries {
-        NativeLayoutEngine::FormControl(self)
-    }
-    #[inline]
-    fn Resources(&mut self) -> &mut dyn ResourceQueries {
-        NativeLayoutEngine::Resources(self)
-    }
-    #[inline]
-    fn Selection(&self) -> SelectionView<'_> {
-        NativeLayoutEngine::Selection(self)
-    }
-    #[inline]
-    fn SelectionMut(&mut self) -> SelectionViewMut<'_> {
-        NativeLayoutEngine::SelectionMut(self)
-    }
-    #[inline]
-    fn EventRegistry(&self) -> &dyn EventRegistryQueries {
-        NativeLayoutEngine::EventRegistry(self)
+    fn Fragments(&self) -> Option<FragmentTree<'_>> {
+        LayoutEngine::Fragments(self)
     }
 }

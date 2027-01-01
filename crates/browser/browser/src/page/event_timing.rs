@@ -38,7 +38,7 @@ impl PageEventTimingWidget {
 struct WindowEventTimingEnvironment {
     artificial_pointer_event_fallback: bool,
     /// The frame tree of the Window's frame (LocalDOMWindow::GetFrame).
-    domain: Weak<super::local_frame::FrameTree>,
+    domain: Weak<super::local_frame::LocalFrame>,
     document: Weak<dyn document::engine::IDocumentEngine>,
     identity: dom::Node,
     frame: u64,
@@ -113,7 +113,7 @@ impl super::local_frame::LocalFrame {
         document: &Rc<dyn document::engine::IDocumentEngine>,
         timing: &webapi::realm_global::WindowPerformanceTiming,
     ) {
-        let (Some(page), Some(tree)) = (self.Page(), self.Tree()) else {
+        let (Some(page), Some(tree)) = (self.Page(), self.LocalFrameRoot()) else {
             return;
         };
         let environment = Rc::new(WindowEventTimingEnvironment {
@@ -149,9 +149,9 @@ impl super::local_frame::LocalFrame {
         }
     }
 }
-impl super::local_frame::FrameTree {
+impl super::local_frame::LocalFrame {
     /// Every local frame's WindowPerformance, the main frame's first.
-    pub(super) fn ForEachWindowPerformance(&self, mut callback: impl FnMut(&Rc<WindowPerformance>)) {
+    pub(super) fn ForEachWindowPerformance(self: &Rc<Self>, mut callback: impl FnMut(&Rc<WindowPerformance>)) {
         for frame in self.FramesInTreeOrder() {
             if let Some(performance) = frame
                 .window_performance_timing
@@ -172,8 +172,8 @@ impl Page {
             .MainWindowPerformanceTiming()
             .EventTimingSource()
             .SetCommitFinishTimeStampForPendingEvents(time);
-        let main = Rc::as_ptr(&self.state.FrameTree().main_frame);
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
+        let main = Rc::as_ptr(self.state.MainFrame());
+        for frame in self.state.MainFrame().FramesInTreeOrder() {
             if Rc::as_ptr(&frame) == main {
                 continue;
             }

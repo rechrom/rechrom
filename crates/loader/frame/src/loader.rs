@@ -16,7 +16,9 @@
 use document_state::{
     DocumentLoadBudget, DocumentLoaderNavigationState, InitialScrollState,
 };
-use crate::default_loader_engine;
+use document_loader::document_loader_with_parser;
+use document_parser::{DocumentParserEngine, IDocumentParserEngine};
+use load_loop::loader_engine_with_document;
 use loader_contracts::{
     ChildFrameOwner, ILoaderEngine,
     LoaderCommitReason, LoaderCommitRequest, LoaderCommittedDocument, LoaderDocumentLifecycleState,
@@ -33,7 +35,7 @@ use resources::IResourceFetchEngine;
 use url_loader::{URLRequest, URLWakeCallback};
 use navigation_history::{FrameLoadType, HistoryItemSnapshot};
 use std::{
-    cell::{Cell, Ref, RefCell},
+    cell::{Cell, OnceCell, Ref, RefCell},
     io,
     rc::Rc,
 };
@@ -45,11 +47,12 @@ use frame_contracts::{
 /// core/loader/frame_loader.h: one LocalFrame's loader.
 pub struct FrameLoader {
     /// The frame's DocumentLoader and its commit/resource/load state.
-    engine: RefCell<Box<dyn ILoaderEngine>>,
-    client: Rc<dyn LocalFrameClient>,
+    parser: Rc<dyn IDocumentParserEngine>,
+    engine: OnceCell<RefCell<Box<dyn ILoaderEngine>>>,
+    client: OnceCell<Rc<dyn LocalFrameClient>>,
     /// The engine's current DocumentLoader owners, readable while the engine
     /// runs a parser-blocking script (its `RefCell` is then borrowed).
-    owners: RefCell<LoaderDocumentOwners>,
+    owners: OnceCell<RefCell<LoaderDocumentOwners>>,
     provisional: RefCell<Option<ProvisionalNavigation>>,
     /// StopAllLoaders ran while the engine was borrowed (a script inside the
     /// frame's own parser); the stop applies when the borrow returns.
@@ -68,41 +71,56 @@ pub struct FrameLoader {
     committed_document: RefCell<Option<Rc<RefCell<DOM>>>>,
 }
 
-impl FrameLoader {
-    /// FrameLoader::Init (frame_loader.cc): the frame's loader over its
-    /// initial empty Document, fetching through `fetcher` until its first
-    /// navigation derives the navigation's own FetchContext. The script
-    /// executor is chosen at each commit by the committed Window.
-    pub fn Init(
-        fetcher: Rc<dyn IResourceFetchEngine>,
-        initial: Rc<RefCell<DOM>>,
-        client: Rc<dyn LocalFrameClient>,
-    ) -> Rc<Self> {
-        Self::new(default_loader_engine(fetcher), initial, client)
+impl Default for FrameLoader {
+    fn default() -> Self {
+        Self::new(Rc::new(DocumentParserEngine::default()))
     }
+}
 
-    /// Attach an exclusive loading engine to this frame. The initial DOM is
-    /// bound once, before any navigation or frame client callback.
-    pub fn new(
-        mut engine: Box<dyn ILoaderEngine>,
-        initial: Rc<RefCell<DOM>>,
-        client: Rc<dyn LocalFrameClient>,
-    ) -> Rc<Self> {
-        engine
-            .Apply(LoaderMutation::BindDocument(initial))
-            .expect("binding the initial document cannot fail");
-        let owners = engine.Query().DocumentOwners();
-        Rc::new(Self {
-            engine: RefCell::new(engine),
-            client,
-            owners: RefCell::new(owners),
+impl FrameLoader {
+    pub fn new(parser: Rc<dyn IDocumentParserEngine>) -> Self {
+        Self {
+            parser,
+            engine: OnceCell::new(),
+            client: OnceCell::new(),
+            owners: OnceCell::new(),
             provisional: RefCell::new(None),
             stop_requested: Cell::new(false),
             parent_load_delay: RefCell::new(None),
             on_initial_empty_document: Cell::new(true),
             is_loading: Cell::new(false),
             committed_document: RefCell::new(None),
-        })
+        }
+    }
+
+    /// Embedders supplying a custom load loop use the same one-time binding.
+    pub fn InitWithEngine(
+        &self,
+        mut engine: Box<dyn ILoaderEngine>,
+        initial: Rc<RefCell<DOM>>,
+        client: Rc<dyn LocalFrameClient>,
+    ) -> io::Result<()> {
+        if self.client.get().is_some() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "loader already attached"));
+        }
+        engine.Apply(LoaderMutation::BindDocument(initial))?;
+        let owners = engine.Query().DocumentOwners();
+        assert!(self.client.set(client).is_ok());
+        assert!(self.owners.set(RefCell::new(owners)).is_ok());
+        assert!(self.engine.set(RefCell::new(engine)).is_ok());
+        Ok(())
+    }
+
+    fn Engine(&self) -> &RefCell<Box<dyn ILoaderEngine>> {
+        self.engine.get().expect("FrameLoader::Init")
+    }
+
+    fn Owners(&self) -> &RefCell<LoaderDocumentOwners> {
+        self.owners.get().expect("FrameLoader::Init")
+    }
+
+    fn FrameClient(&self) -> &Rc<dyn LocalFrameClient> {
+        self.client.get().expect("FrameLoader::Init")
     }
 
     /// FrameLoader::Init (frame_loader.cc:251-306). A child has its owner
@@ -116,7 +134,7 @@ impl FrameLoader {
     }
 
     pub fn Client(&self) -> Rc<dyn LocalFrameClient> {
-        self.client.clone()
+        self.FrameClient().clone()
     }
 
     /// The task-runner wake the URL loaders and module compilation post to.
@@ -158,7 +176,7 @@ impl FrameLoader {
     ) -> io::Result<()> {
         self.ApplyDeferredStop();
         self.provisional.borrow_mut().take();
-        self.client.DidUpdateCurrentHistoryItem();
+        self.FrameClient().DidUpdateCurrentHistoryItem();
         let result = self.OpenRequest(request, budget);
         match &result {
             Ok(()) => self.is_loading.set(true),
@@ -177,7 +195,7 @@ impl FrameLoader {
         credentialless: bool,
     ) -> io::Result<()> {
         self.ApplyDeferredStop();
-        self.client.DidUpdateCurrentHistoryItem();
+        self.FrameClient().DidUpdateCurrentHistoryItem();
         let effects = self.Apply(LoaderMutation::CommitJavaScriptURL {
             source,
             result,
@@ -299,7 +317,7 @@ impl FrameLoader {
         if self.stop_requested.get() {
             return Ok(false);
         }
-        self.engine.borrow_mut().RunScriptTaskTurn(milliseconds, client)
+        self.Engine().borrow_mut().RunScriptTaskTurn(milliseconds, client)
     }
 
     /// FrameLoader::StopAllLoaders (frame_loader.cc): drop the provisional
@@ -326,7 +344,7 @@ impl FrameLoader {
     /// first rendering opportunity. Skipped while the frame's own parser
     /// runs (the next opportunity repeats it).
     pub fn DidBeginRendering(&self) {
-        let engine = self.engine.try_borrow_mut();
+        let engine = self.Engine().try_borrow_mut();
         browser_tracing::instant(
             "loader",
             "FrameRenderingOpportunity",
@@ -342,32 +360,32 @@ impl FrameLoader {
     /// Rendering may resolve styles, but it must not admit unrelated network
     /// completions: hold the resource admission until `EndRenderingOpportunity`.
     pub fn BeginRenderingOpportunity(&self) -> LoaderResourceCompletionScope {
-        self.engine.borrow_mut().BeginRenderingOpportunity()
+        self.Engine().borrow_mut().BeginRenderingOpportunity()
     }
 
     pub fn EndRenderingOpportunity(&self, scope: LoaderResourceCompletionScope) {
-        self.engine.borrow_mut().EndRenderingOpportunity(scope);
+        self.Engine().borrow_mut().EndRenderingOpportunity(scope);
     }
 
     /// FrameLoader::GetDocumentLoader: the current DocumentLoader's
     /// navigation state (HistoryItem, load type, navigation API facts).
     pub fn GetDocumentLoader(&self) -> Rc<DocumentLoaderNavigationState> {
-        self.owners.borrow().navigation.clone()
+        self.Owners().borrow().navigation.clone()
     }
 
     pub fn InitialScrollState(&self) -> Rc<InitialScrollState> {
-        self.owners.borrow().initial_scroll.clone()
+        self.Owners().borrow().initial_scroll.clone()
     }
 
     /// The current DocumentLoader's open/load state (Document::IsLoading
     /// readers retain it).
     pub fn LifecycleState(&self) -> Rc<LoaderDocumentLifecycleState> {
-        self.owners.borrow().lifecycle.clone()
+        self.Owners().borrow().lifecycle.clone()
     }
 
     /// The current DocumentLoader's owners as one snapshot of aliases.
     pub fn DocumentOwners(&self) -> LoaderDocumentOwners {
-        self.owners.borrow().clone()
+        self.Owners().borrow().clone()
     }
 
     /// LocalFrame::IsLoading.
@@ -386,7 +404,7 @@ impl FrameLoader {
     /// FrameLoader::GetDocumentLoader()->LoadType(); `Standard` before the
     /// frame's first navigation.
     pub fn LoadType(&self) -> FrameLoadType {
-        self.owners
+        self.Owners()
             .borrow()
             .navigation
             .LoadType()
@@ -395,7 +413,7 @@ impl FrameLoader {
 
     /// The borrowed read view of the DocumentLoader (status, failure, URL).
     pub fn Query(&self) -> FrameLoaderQuery<'_> {
-        Ref::map(self.engine.borrow(), |engine| engine.Query())
+        Ref::map(self.Engine().borrow(), |engine| engine.Query())
     }
 
     /// Whether this host task turn may still deliver a resource completion
@@ -403,7 +421,7 @@ impl FrameLoader {
     /// loader itself is driving (script run from its own turn) keeps the
     /// turn's allowance.
     pub fn HasResourceCompletionAllowance(&self) -> bool {
-        self.engine
+        self.Engine()
             .try_borrow()
             .map_or(true, |engine| engine.Query().HasResourceCompletionAllowance())
     }
@@ -432,7 +450,7 @@ impl FrameLoader {
         let loader = self.GetDocumentLoader();
         loader.CommitHistoryTraversalWithoutScript(dom, item);
         if let Some(current) = loader.CurrentHistoryItem() {
-            self.client
+            self.FrameClient()
                 .DidCommitSameDocumentNavigation(&current, FrameLoadType::BackForward);
         }
     }
@@ -440,16 +458,16 @@ impl FrameLoader {
     /// One engine input; the cached DocumentLoader owners follow the engine
     /// (PrepareForDocumentNavigation installs a new DocumentLoader).
     fn Apply(&self, mutation: LoaderMutation) -> io::Result<Vec<LoaderEffect>> {
-        let mut engine = self.engine.borrow_mut();
+        let mut engine = self.Engine().borrow_mut();
         let effects = engine.Apply(mutation);
-        *self.owners.borrow_mut() = engine.Query().DocumentOwners();
+        *self.Owners().borrow_mut() = engine.Query().DocumentOwners();
         effects
     }
 
     /// The selected pipeline borrows its client only inside a parser step.
     /// Release the engine before routing the effects back to the frame.
     fn Update(&self, update: LoaderUpdate<'_>) -> io::Result<Vec<LoaderEffect>> {
-        self.engine.borrow_mut().Update(update)
+        self.Engine().borrow_mut().Update(update)
     }
 
     /// Route one batch of engine effects. A commit or resource request is
@@ -477,8 +495,7 @@ impl FrameLoader {
                         allowance,
                         drain_render_blocking_styles,
                     } => {
-                        let report = self
-                            .client
+                        let report = self.FrameClient()
                             .UpdateDocumentResources(allowance, drain_render_blocking_styles)?;
                         self.Apply(LoaderMutation::DocumentResourcesUpdated(report))?;
                         resume = true;
@@ -528,15 +545,15 @@ impl FrameLoader {
         } else {
             None
         };
-        let installation = self.client.InstallNewDocument(&request)?;
+        let installation = self.FrameClient().InstallNewDocument(&request)?;
         self.on_initial_empty_document.set(initial_blank);
         if let Some((commit, created)) = replacement {
             commit.InstallDocumentSecurity(created.document.borrow_mut().GetDocumentMut());
         }
         if !matches!(request.reason, LoaderCommitReason::Supplied) {
-            self.client.DidCommitNavigation(&request);
+            self.FrameClient().DidCommitNavigation(&request);
         }
-        let services = self.client.PrepareDocumentServices(&request.url);
+        let services = self.FrameClient().PrepareDocumentServices(&request.url);
         *self.committed_document.borrow_mut() = Some(services.document.clone());
         Ok(LoaderCommittedDocument {
             installation,
@@ -557,7 +574,7 @@ impl FrameLoader {
             owner,
         } = navigation;
         if !load_type.IsTraversal() {
-            self.client.DidUpdateCurrentHistoryItem();
+            self.FrameClient().DidUpdateCurrentHistoryItem();
         }
         self.Apply(LoaderMutation::PrepareForDocumentNavigation)?;
         if let Some(owner) = &owner {
@@ -615,7 +632,7 @@ impl FrameLoader {
     /// load (Document::CheckCompleted).
     fn DidFinishLoad(&self) {
         self.is_loading.set(false);
-        self.client.DispatchDidFinishLoad();
+        self.FrameClient().DispatchDidFinishLoad();
     }
 
     /// DocumentLoader::LoadFailed: record the failure on the engine and, when
@@ -633,19 +650,19 @@ impl FrameLoader {
             self.is_loading.set(false);
             let delay = self.parent_load_delay.borrow_mut().take();
             drop(delay);
-            self.client.DispatchDidFailLoad(&message);
+            self.FrameClient().DispatchDidFailLoad(&message);
         }
     }
 
     /// Stop the DocumentLoader now, or when the frame's own parser step that
     /// holds the engine returns.
     fn StopEngine(&self) {
-        match self.engine.try_borrow_mut() {
+        match self.Engine().try_borrow_mut() {
             Ok(mut engine) => {
                 engine
                     .Apply(LoaderMutation::Stop)
                     .expect("stopping a navigation cannot fail");
-                *self.owners.borrow_mut() = engine.Query().DocumentOwners();
+                *self.Owners().borrow_mut() = engine.Query().DocumentOwners();
             }
             Err(_) => self.stop_requested.set(true),
         }
@@ -704,6 +721,16 @@ pub fn AboutDocumentSource(
 }
 
 impl IFrameLoaderEngine for FrameLoader {
+    fn Init(
+        &self,
+        fetcher: Rc<dyn IResourceFetchEngine>,
+        owner: Rc<RefCell<DOM>>,
+        client: Rc<dyn LocalFrameClient>,
+    ) -> io::Result<()> {
+        let document = document_loader_with_parser(fetcher, self.parser.clone());
+        self.InitWithEngine(loader_engine_with_document(document), owner, client)
+    }
+
     /// FrameLoader::AllowRequestForThisFrame (frame_loader.cc:600-630) over
     /// the requesting Document's origin: a javascript: URL needs the origin
     /// Window's AllowInlineJavascriptUrl (its CSP over the decoded URL) and

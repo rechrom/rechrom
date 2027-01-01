@@ -1,6 +1,6 @@
 //! Read only the current frame's requested facts. Selection queries need
 //! neither the Page's paint state nor a new lifecycle pass.
-use super::{FrameDocument, FrameViewHost, FrameViewScope, InteractionFrameId, LocalFrame};
+use super::{DocumentEngines, FrameViewHost, FrameViewScope, InteractionFrameId, LocalFrame};
 use interaction::embedder::{
     editing::{
         CaretBoundsForSelectionForFocus, CommandQueryError, CreateVisibleDOMSelectionForFocus,
@@ -21,23 +21,23 @@ use layout::{
     values::{DOMSelection, SelectionState, TextCaret},
 };
 
-impl FrameDocument {
+impl DocumentEngines {
     /// Keep the DOM lease and deferred Layout collection inside the call.
     /// A busy owner declines the operation, including anchor suppression.
     fn WithResidentLayout<T>(&self, read: impl FnOnce(&dyn ILayoutEngine) -> T) -> Option<T> {
-        let _lease = super::super::LeaseLayoutDocument(&self.engines.document)?;
+        let _lease = super::super::LeaseLayoutDocument(&self.document)?;
         let _heap = FrameViewHost::EnterLayoutHeap();
         let layout = self.Layout().try_borrow().ok()?;
         Some(read(&*layout))
     }
 
     /// Only the original active document can interpret frame-local node IDs.
-    fn WithBoundDocument<T>(
+    pub(super) fn WithBoundDocument<T>(
         &self,
         root: dom::Node,
         read: impl FnOnce(&dom::Document) -> T,
     ) -> Option<T> {
-        let owner = self.engines.document.Cell().try_borrow().ok()?;
+        let owner = self.document.Cell().try_borrow().ok()?;
         let document = owner.GetDocument();
         if !document.IsActive() || document.RootHandle() != root {
             return None;
@@ -74,7 +74,7 @@ impl FrameDocument {
     }
 
     fn ActiveDocumentRoot(&self) -> Option<dom::Node> {
-        let owner = self.engines.document.Cell().try_borrow().ok()?;
+        let owner = self.document.Cell().try_borrow().ok()?;
         let document = owner.GetDocument();
         document.IsActive().then(|| document.RootHandle())
     }
@@ -183,7 +183,7 @@ struct FrameLayoutQuery<'a> {
 impl FrameLayoutQuery<'_> {
     fn HasLayoutObject(&self, node: u64) -> bool {
         self.layout
-            .EventRegistry()
+            .Query().events
             .EventRegistryLayout(Some(node))
             .is_some()
     }
@@ -245,7 +245,7 @@ impl FrameLayoutQuery<'_> {
             SelectionQuery::TextOverflowOwner { node, result } => {
                 *result = self
                     .layout
-                    .Selection()
+                    .Query()
                     .SelectionTextOverflowOwnerIdentity(node);
             }
             SelectionQuery::AbsoluteBounds { result } => {

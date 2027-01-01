@@ -11,7 +11,7 @@ impl super::lifecycle::PageLifecycle<'_> {
     pub(super) fn ReconcileResponsiveAutoSizes(&mut self) -> io::Result<()> {
         // ResizeObserverController::GatherObservations runs for every frame's
         // Document (LocalFrameView::RunResizeObserverSteps).
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
+        for frame in self.state.MainFrame().FramesInTreeOrder() {
             if let Some(doc) = frame.CurrentDocument() {
                 frame.ReconcileResponsiveAutoSizes(&doc)?;
             }
@@ -22,15 +22,15 @@ impl super::lifecycle::PageLifecycle<'_> {
 
 impl super::local_frame::LocalFrame {
     /// The responsive auto sizes of this frame's Document `doc`.
-    fn ReconcileResponsiveAutoSizes(&self, doc: &FrameDocument) -> io::Result<()> {
-        let Some(page) = self.Page() else {
+    fn ReconcileResponsiveAutoSizes(&self, doc: &DocumentEngines) -> io::Result<()> {
+        if self.Page().is_none() {
             return Ok(());
-        };
+        }
         // ResizeObserverController::GatherObservations visits observer
         // targets only. Without a lazy-loaded auto-sized <img> target
         // (Document::ObserveForLazyLoadedAutoSizedImg) Blink has no such
         // observer, so no fragment walk runs.
-        if !doc.engines.document.borrow().GetDocument().HasLazyLoadedAutoSizedImages() {
+        if !doc.document.borrow().GetDocument().HasLazyLoadedAutoSizedImages() {
             return Ok(());
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.ReconcileResponsiveAutoSizes");
@@ -63,7 +63,7 @@ impl super::local_frame::LocalFrame {
         loop {
             let widths = {
                 let _trace = browser_tracing::span("lifecycle", "Page.CollectResponsiveAutoSizes");
-                let owner = doc.engines.document.borrow();
+                let owner = doc.document.borrow();
                 let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
                 let layout = doc.Layout().borrow();
                 let Some(output) = layout.Fragments() else {
@@ -87,7 +87,7 @@ impl super::local_frame::LocalFrame {
             }
             let width_changed = {
                 let _trace = browser_tracing::span("lifecycle", "Page.PublishResponsiveAutoSizes");
-                doc.engines.document.Update(document::DocumentUpdate::ResponsiveImages(&widths))
+                doc.document.Update(document::DocumentUpdate::ResponsiveImages(&widths))
             };
             if !width_changed {
                 break;
@@ -104,7 +104,7 @@ impl super::local_frame::LocalFrame {
             }
             let _trace = browser_tracing::span("lifecycle", "Page.RelayoutResponsiveImages");
             // The frame's Document::UpdateStyleAndLayout step.
-            page.UpdateFrameStyleAndLayout(self, doc, LayoutUpdateKind::Paint);
+            self.UpdateStyleAndLayout(LayoutUpdateKind::Paint);
         }
         trace.set("iterations", iterations as f64);
         trace.set("responsive_images", responsive_images as f64);
@@ -190,7 +190,7 @@ impl super::lifecycle::PageLifecycle<'_> {
             // Only document (SVG) images have per-container variants
             // (SVGImageForContainer); without one the walk finds nothing.
             if images.iter().any(|image| image.IsDocumentImage()) {
-                let _document_lease = LeaseLayoutDocument(&main.engines.document);
+                let _document_lease = LeaseLayoutDocument(&main.document);
                 let layout = main.Layout().borrow();
                 let output = layout
                     .Fragments()
@@ -293,7 +293,7 @@ fn DocumentImageVariantPublished(
 /// (`LayoutMutation::ImagesChanged`) at the next rendering update, so a
 /// variant that changes intrinsic geometry relays out then, not inside this
 /// Paint. Returns whether the resources changed.
-fn ImagesChangedOnLayout(main: &FrameDocument, resources: &DocumentResourceFetcher) -> bool {
+fn ImagesChangedOnLayout(main: &DocumentEngines, resources: &DocumentResourceFetcher) -> bool {
     let images = resources.Images();
     let (previous, next) = {
         let layout = main.Layout().borrow();
@@ -310,10 +310,9 @@ fn ImagesChangedOnLayout(main: &FrameDocument, resources: &DocumentResourceFetch
         let Some(pair) = updated.flatten() else { return false };
         pair
     };
-    main.Layout()
-        .borrow_mut()
-        .Resources()
-        .NotifyPaintResourcesChanged(&[previous], &next);
+    main.Layout().borrow_mut().UpdateFrame(
+        layout::mutation::FrameUpdate::PaintResources(&[previous], &next),
+    );
     true
 }
 
@@ -321,7 +320,7 @@ impl super::lifecycle::PageLifecycle<'_> {
     /// IntersectionObserver now handles deferred HTML images. Only style
     /// dependencies first exposed after discovery need late admission here.
     pub(super) fn StartUndiscoveredStyleImages(&self) -> io::Result<()> {
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
+        for frame in self.state.MainFrame().FramesInTreeOrder() {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
@@ -330,7 +329,7 @@ impl super::lifecycle::PageLifecycle<'_> {
             };
             if resources.HasViewportImageWork()
                 && doc.discovered_style_image_revision.get()
-                    != doc.engines.document.borrow().GetDocument().StyleImageReferenceRevision()
+                    != doc.document.borrow().GetDocument().StyleImageReferenceRevision()
             {
                 resources.StartUndiscoveredStyleImages(doc.Layout())?;
             }

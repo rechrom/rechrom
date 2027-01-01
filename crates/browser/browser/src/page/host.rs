@@ -251,7 +251,7 @@ impl Page {
             }
             PageHostInput::TemporalInputLocale(locale) => self.SetTemporalInputLocale(locale),
             PageHostInput::SessionStorageNamespace(namespace) => {
-                *self.state.FrameTree().session_storage.borrow_mut() = namespace
+                *self.state.session_storage.borrow_mut() = namespace
             }
             PageHostInput::ContextMenuWidgetGeometry(geometry) => {
                 return self.SetContextMenuWidgetGeometry(geometry);

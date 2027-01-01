@@ -203,7 +203,6 @@ impl LayerTreeViewDelegate for WebFrameWidget {
         if let Some(records) = records {
             if let Some(document) = self.LocalRoot().and_then(|frame| frame.CurrentDocument()) {
                 document
-                    .engines
                     .document
                     .borrow()
                     .GetDocument()

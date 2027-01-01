@@ -190,8 +190,6 @@ members = [
     "crates/base/network_transport",
     "crates/base/liburlpattern",
     "crates/loader/loader",
-    "crates/loader/page",
-    "crates/loader/page_contracts",
     "crates/loader/frame",
     "crates/loader/frame_contracts",
     "crates/loader/loading/load_loop",

@@ -32,7 +32,16 @@ pub(super) fn check_slots(source: &[Item], owner: &str, args: &[&str]) {
             _ => None,
         })
         .unwrap_or_else(|| panic!("missing {owner}::new"));
-    let [Stmt::Expr(Expr::Struct(init), None)] = new.block.stmts.as_slice() else {
+    let mut statements = new.block.stmts.as_slice();
+    if owner == "DocumentEngines" {
+        // The frame receives the actual instances, not their constructors.
+        for slot in ["style", "layout"] {
+            let split = syn::parse_str::<Stmt>(&format!("let ({slot}, new_{slot}) = {slot}.unzip();")).unwrap();
+            assert_eq!(statements.first(), Some(&split));
+            statements = &statements[1..];
+        }
+    }
+    let [Stmt::Expr(Expr::Struct(init), None)] = statements else {
         panic!("{owner}::new must retain the injected instances");
     };
     assert_eq!(new.sig.inputs.len(), args.len(), "{owner}::new");
@@ -49,12 +58,20 @@ pub(super) fn check_slots(source: &[Item], owner: &str, args: &[&str]) {
             syn::parse_str::<Type>(expected).unwrap(),
             "{owner}.{name}"
         );
-        // The animation slot permits mutation through a shared FrameDocument.
+        if owner == "DocumentEngines" && (name == "layout" || name == "style") {
+            let engine = if name == "style" { "IStyleEngine" } else { "ILayoutEngine" };
+            let ty = syn::parse_str::<Type>(&format!("Option<Rc<RefCell<dyn {engine}>>>")).unwrap();
+            assert!(fields.iter().any(|f| f.ident.as_ref() == Some(name) && f.ty == ty));
+            assert!(init.fields.iter().any(|f| f.member == Member::Named(name.clone())
+                && f.expr == syn::parse_str::<Expr>(&name.to_string()).unwrap()));
+            continue;
+        }
+        // Frame and active readers share the same animation timeline.
         // Check both the exact field type and the value passed into RefCell.
         if owner == "DocumentEngines" && name == "animation" {
-            let field_ty = syn::parse_str::<Type>(&format!("RefCell<{expected}>")).unwrap();
+            let field_ty = syn::parse_str::<Type>(&format!("Rc<RefCell<{expected}>>")).unwrap();
             assert!(fields.iter().any(|f| f.ident.as_ref() == Some(name) && f.ty == field_ty));
-            let wrapped = syn::parse_str::<Expr>("RefCell::new(animation)").unwrap();
+            let wrapped = syn::parse_str::<Expr>("Rc::new(RefCell::new(animation))").unwrap();
             assert!(init.fields.iter().any(|f| f.member == Member::Named(name.clone())
                 && f.expr == wrapped));
             continue;
@@ -98,7 +115,11 @@ fn page_engine_slots_keep_supplied_instances() {
         "PageRendering",
         &[
             "DocumentEngines",
-            "Box<dyn PageLoader>",
+            "Rc<dyn IDocumentParserEngine>",
+            "Box<dyn IResourceFetchEngine>",
+            "Box<dyn IDecodeEngine>",
+            "Option<Rc<RefCell<dyn URLLoader>>>",
+            "Option<Box<dyn XMLHttpRequestTransport>>",
             "Option<Rc<dyn PagePaint>>",
             "Option<Box<dyn ICompositorEngine>>",
             "Option<InteractionModule>",
@@ -106,12 +127,12 @@ fn page_engine_slots_keep_supplied_instances() {
         ],
     );
     check_slots(
-        &items("browser/document_engines/src/lib.rs"),
+        &items("browser/browser/src/page/document_engines.rs"),
         "DocumentEngines",
         &[
             "Rc<dyn document::engine::IDocumentEngine>",
-            "Option<Rc<dyn PageStyle>>",
-            "Option<Rc<dyn PageLayout>>",
+            "Option<StyleInstances>",
+            "Option<LayoutInstances>",
             "Box<dyn animation::IAnimationEngine>",
         ],
     );
@@ -160,7 +181,7 @@ fn page_engine_slots_keep_supplied_instances() {
 }
 
 /// Each row names the actual contract and concrete owner under crates/.
-/// Loader's own table checks the descendants of IPageLoaderEngine.
+/// Loader's own table checks the loading subtrees.
 #[test]
 fn page_engine_modules_follow_the_assembly_tree() {
     let crates = normalize(&root()).join("crates");
@@ -296,7 +317,9 @@ fn page_engine_modules_follow_the_assembly_tree() {
         ("│     │  ├─ ICSSTransitionEngine", "CSSTransitionEngine"),
         ("│     │  └─ ICompositorAnimationPlanningEngine", "CompositorAnimationPlanningEngine"),
         ("│     └─ IWebAnimationEngine", "WebAnimationEngine"),
-        ("├─ IPageLoaderEngine", "BrowserLoader"),
+        ("├─ IDocumentParserEngine", "DocumentParserEngine"),
+        ("├─ IResourceFetchEngine", "ResourceFetcher"),
+        ("├─ IDecodeEngine", "DecodeEngine"),
         ("├─ IPaintEngine", "PaintEngine"),
         ("├─ ICompositorEngine", "MainCompositor"),
         ("├─ IInteractionEngine", "InteractionEngine"),
@@ -411,7 +434,7 @@ fn document_packages_follow_the_assembly_tree() {
             name == "document_mutations",
             "{name}"
         );
-        // FrameDocument owns animation sampling. Its document receives only values.
+        // DocumentEngines owns animation sampling. Its document receives only values.
         assert!(
             !graph[name].contains("animation"),
             "{name} selects the animation engine"
@@ -441,4 +464,41 @@ fn document_packages_follow_the_assembly_tree() {
         }
     }
     assert!(graph["script_runner"].contains("document_contracts"));
+}
+
+/// LocalFrame owns each installed engine. A temporary document snapshot
+/// may cross script dispatch, but the frame never stores it as a unit.
+#[test]
+fn page_engine_slots_are_resident_on_local_frame() {
+    let source = items("browser/browser/src/page/local_frame.rs");
+    let fields = source.iter().find_map(|item| match item {
+        Item::Struct(frame) if frame.ident == "LocalFrame" => Some(&frame.fields),
+        _ => None,
+    }).expect("LocalFrame");
+    for (name, ty) in [
+        ("document", "RefCell<Option<Rc<dyn document::engine::IDocumentEngine>>>"),
+        ("style", "RefCell<Option<Rc<RefCell<dyn IStyleEngine>>>>"),
+        ("layout", "RefCell<Option<Rc<RefCell<dyn ILayoutEngine>>>>"),
+        ("animation", "RefCell<Option<Rc<RefCell<Box<dyn animation::IAnimationEngine>>>>>"),
+        ("loader", "std::cell::OnceCell<Rc<dyn loader::IFrameLoaderEngine>>"),
+    ] {
+        let expected = syn::parse_str::<Type>(ty).unwrap();
+        assert!(fields.iter().any(|f| f.ident.as_ref().is_some_and(|id| id == name)
+            && f.ty == expected), "LocalFrame.{name} should hold {ty}");
+    }
+}
+
+#[test]
+fn page_engine_style_lifecycle_has_four_methods() {
+    let source = items("style/style/src/engine/lifecycle.rs");
+    let contract = source.iter().find_map(|item| match item {
+        Item::Trait(t) if t.ident == "IStyleEngine" => Some(t),
+        _ => None,
+    }).expect("IStyleEngine");
+    let mut methods: Vec<_> = contract.items.iter().filter_map(|item| match item {
+        syn::TraitItem::Fn(f) => Some(f.sig.ident.to_string()),
+        _ => None,
+    }).collect();
+    methods.sort();
+    assert_eq!(methods, ["Query", "RecalcStyle", "UpdateFrame", "UpdateTree"]);
 }

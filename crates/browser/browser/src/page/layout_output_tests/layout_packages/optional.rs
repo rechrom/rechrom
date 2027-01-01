@@ -121,7 +121,7 @@ impl IMathMLLayoutEngine for HostBlock {
 pub(super) fn host_page(context: &crate::BrowserContext, options: layout::LayoutOptions) -> Page {
     let registry = layout::CreateLayoutRegistry(options);
     let mut rendering = styled_engines();
-    rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+    rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
     Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()
 }
 
@@ -132,7 +132,7 @@ pub(super) fn enable_grid_lanes(page: &mut Page, configure: impl FnOnce(&mut Com
     let _heap = foundation::LayoutHeapScope::new();
     let node = id(&page.state, "lanes");
     let main = page.MainDocument();
-    let mut owner = main.engines.document.borrow_mut();
+    let mut owner = main.document.borrow_mut();
     let document = owner.GetDocumentMut();
     let index = document.FindNodeById(node).unwrap();
     let mut style = document.ResolvedStyleFor(index).unwrap().clone();

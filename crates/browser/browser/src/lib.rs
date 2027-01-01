@@ -29,8 +29,7 @@ pub use loader::{
     default_document_loader_engine, default_loader_engine, document_loader_with_parser,
     loader_engine_with_document, page_decode_engine, page_resource_fetch_engine,
     DocumentParserDriver, FrameLoader as FrameLoaderEngine, FrameLoaderQueries, IDocumentLoaderEngine,
-    FrameAttachmentEngine, IFrameAttachmentEngine, IFrameLoaderEngine, ILoaderEngine,
-    PageLoadServices, PageLoading,
+    DocumentParserEngine, IDocumentParserEngine, IFrameLoaderEngine, ILoaderEngine,
 };
 pub use interaction::{embedder::{DocumentEventEngine, IInteractionEngine, PageInteractionQueries}, InteractionEngine};
 pub use interaction::embedder::validation;
@@ -342,10 +341,10 @@ pub use main_compositor::{default_raster, LayerTreeViewDelegate, RasterFactory};
 pub use display_engines::{DisplayEngines, DisplayReadback, DisplayRenderer, SynchronousEngines};
 pub mod page;
 pub use page::{
-    default_page_compositor, default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, ILayerTreeView,
+    default_page_compositor, default_page_paint, parse_html, DocumentEngines, MainCompositor, ILayerTreeView,
     FrameTarget, WebFrameWidget,
-    InteractionModule, Page, PageConfig, PageLayout, PageLoader, ICompositorEngine,
-    CompositorFactories, PageAssembly, PageFactories, PagePaint, PagePreferences, PageRendering, PageStyle, ScriptConfig,
+    InteractionModule, Page, PageConfig, ICompositorEngine,
+    CompositorFactories, PageAssembly, PageFactories, PagePaint, PagePreferences, PageRendering, ScriptConfig,
     SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,
 };
 #[cfg(test)]
@@ -364,7 +363,7 @@ mod table_layout_tests;
 mod test_thread;
 
 
-pub use document_engines::CreateLayoutRegistry;
+pub use document_engines::{layout_instances, style_instances, CreateLayoutRegistry, LayoutInstances, StyleInstances};
 
 #[cfg(test)]
 #[test]
@@ -541,7 +540,7 @@ pub fn UpdateWebNativeThemeScrollbarPartSizes(environment: &mut FrameEnvironment
 /// WebPreferences, WebFrameWidgetImpl::Resize, and the FontCache's platform
 /// faces): the page-level environment every frame's Layout shares
 /// (`LayoutMutation::SetFrameEnvironment`), the local root widget's initial
-/// size (`LayoutMutation::SetLayoutSize` through the main LocalFrameView) and
+/// size (`FrameUpdate::SetLayoutSize` through the main LocalFrameView) and
 /// the platform face catalog each Document's FontCache starts from.
 #[derive(Clone)]
 pub struct PageHostEnvironment {

@@ -14,12 +14,12 @@ impl interaction::output::IInteractionOutput for PageInteractionOutput {
         match mutation {
             M::Frame { frame, mutation } => page.ApplyInteractionOutput(frame, mutation),
             M::Host(output) => {
-                if let Some(doc) = page.FrameTree().FrameOrMain(output.frame).and_then(|f| f.CurrentDocument()) {
-                    output.Apply(doc.engines.document.Cell());
+                if let Some(doc) = page.FindFrame(output.frame).and_then(|f| f.CurrentDocument()) {
+                    output.Apply(doc.document.Cell());
                 }
             }
             M::Editing { frame, output } => {
-                if let Some(doc) = page.FrameTree().FrameOrMain(frame).and_then(|f| f.CurrentDocument()) {
+                if let Some(doc) = page.FindFrame(frame).and_then(|f| f.CurrentDocument()) {
                     output.Apply(&doc.editing);
                 }
             }
@@ -126,12 +126,6 @@ impl Page {
                     .then(|| threads.script_compile_executor.clone()),
             );
         }
-        let services = loader::PageLoadServices {
-            transport: loader,
-            decode,
-            resources: host.memory_allocator.child("Resources"),
-            fonts: host.font_services.decoded_allocator.clone(),
-        };
         let compositor_executors = (
             if threads.raster {
                 threads.compositor_executor.clone()
@@ -145,7 +139,8 @@ impl Page {
             },
         );
         let state = PageState::WithEngines(
-            services,
+            loader,
+            decode,
             compositor_executors,
             host,
             client,
@@ -166,7 +161,7 @@ impl Page {
 /// commit.
 impl PageState {
     /// Page::Page: the Page's owners and its main LocalFrame, initialized as
-    /// FrameTree::Create initializes a child (LocalFrame::InitMainFrame:
+    /// LocalFrame::CreateChild initializes a child (LocalFrame::InitMainFrame:
     /// FrameLoader::Init on the frame's initial empty Document, the
     /// Document's install and the frame's Interaction attach), plus the host
     /// binding: the main frame's LocalFrameClientImpl wraps the host's
@@ -174,15 +169,26 @@ impl PageState {
     /// frame's as a child frame's, is created when script first reaches it
     /// (LocalFrame::EnsureDomWindow) or by the first commit.
     pub(super) fn WithEngines(
-        services: loader::PageLoadServices,
+        transport: Rc<RefCell<dyn URLLoader>>,
+        decode: loader::fetch::decode::DecodeServices,
         compositor_executors: (Arc<dyn executor::Executor>, Arc<dyn executor::Executor>),
         host: crate::PageHostEnvironment,
         client: Rc<RefCell<dyn PageClient>>,
         scripting: Option<Scripted<ScriptEnvironment>>,
         workers: Option<Arc<dyn WorkerThreadHost>>,
-        rendering: PageRendering,
+        mut rendering: PageRendering,
     ) -> io::Result<Rc<Self, crate::MemoryAllocator>> {
-        let loader::PageLoading { fetcher: resource_engine, frames } = rendering.loader.start(services)?;
+        // Bind host services once. Each later document derives a fresh
+        // request context retaining this decoder and transport.
+        rendering.decoder.BindServices(decode);
+        let context = loader::fetch::ResourceFetchContext::new(
+            transport,
+            Rc::from(rendering.decoder),
+            String::new(),
+            host.memory_allocator.child("Resources"),
+        ).WithFontAllocator(host.font_services.decoded_allocator.clone());
+        rendering.fetcher.BindContext(context)?;
+        let resource_engine: Rc<dyn IResourceFetchEngine> = Rc::from(rendering.fetcher);
         let crate::PageHostEnvironment {
             memory_allocator,
             discardable_memory,
@@ -277,7 +283,19 @@ impl PageState {
             system_cursor_size_dip: Cell::new(None),
             // The Frame tree lives for the Page; navigations replace only a
             // frame's Document.
-            local_frames: local_frame::FrameTree::new(page.clone(), registry),
+            main_frame: local_frame::LocalFrame::new_main(page.clone(), registry),
+            subframes_by_id: Default::default(),
+            session_entry_id: Cell::new(None),
+            session_history_state: Default::default(),
+            frames_dirty: Cell::new(false),
+            intersection_tasks: Default::default(),
+            intersection_error: Default::default(),
+            intersection_deadline: Cell::new(None),
+            effective_connection_type: Cell::new(
+                weborigin::network_connection_type::WebEffectiveConnectionType::Unknown,
+            ),
+            loading_wake: Default::default(),
+            session_storage: RefCell::new(webapi::dom_storage::SessionStorageNamespace::new()),
             window_agent,
             document_events: rendering.document_events.map(Into::into).unwrap_or_default(),
             code_cache_host,
@@ -306,7 +324,7 @@ impl PageState {
             })),
             should_clear_document_background: Rc::new(Cell::new(true)),
             dom_allocator,
-            frame_attachment: frames,
+            parser: rendering.parser,
             layout_allocator,
             paint: rendering.paint,
             event_timing_widget: Rc::new_in(Default::default(), timing_allocator),
@@ -355,8 +373,7 @@ impl PageState {
         let main_frame = state.MainFrame().clone();
         // WebFrameWidgetImpl::Resize: the widget sizes the local root's
         // LocalFrameView before its first Document lays out.
-        main_frame.View().layout_size.set(main_layout_size);
-        main_frame.View().layout_viewport.set(main_layout_viewport);
+        main_frame.SetLayoutSize(main_layout_size, main_layout_viewport);
         let web_client: Rc<RefCell<dyn WebLocalFrameClient>> = client;
         // The initial empty Document's Window is not created here: Blink
         // initializes a Window's script context only when script first
@@ -382,7 +399,7 @@ impl PageState {
         engine.SetOutput(Rc::new(PageInteractionOutput(Rc::downgrade(state))));
         frame_selection_host::InstallMarkupHost(
             engine,
-            state.FrameTree(),
+            state.MainFrame(),
             state.FrameEnvironment().font_components.clone(),
         );
     }
@@ -407,7 +424,7 @@ impl PageState {
         // The code cache partition follows the new top-level site.
         if let Some(code_cache_host) = &self.code_cache_host {
             code_cache_host
-                .DidCommitMainFrameDocument(main.engines.document.borrow().GetDocument().DocumentURL());
+                .DidCommitMainFrameDocument(main.document.borrow().GetDocument().DocumentURL());
         }
         self.ApplyPageInteraction(interaction::mutation::PageInteractionMutation::HideValidationMessageImmediately);
         if let Some(paint) = &self.paint { paint.ResetForDocument(); }
@@ -426,14 +443,14 @@ impl PageState {
         if let Some(generation) = generation.filter(|_| self.widget.IsExternal()) {
             self.widget.PostCompositorTask(CompositorThreadTask::DocumentDetached { generation });
         }
-        self.FrameTree().AttachStyleEnvironment();
+        self.MainFrame().AttachStyleEnvironment();
         // The previous main Document's posted tasks run nothing; the new
         // Document's popup task runner was installed when it attached
         // (InteractionEngine::Attach).
         let Some(main) = self.MainFrame().CurrentDocument() else {
             return;
         };
-        let document = main.engines.document.borrow().GetDocument().RootHandle();
+        let document = main.document.borrow().GetDocument().RootHandle();
         self.chrome_client.popup_tasks.RetainDocument(document);
     }
 
@@ -454,12 +471,8 @@ impl PageState {
             Some(InteractionModule::default()),
         );
         Self::WithEngines(
-            loader::PageLoadServices {
-                transport: Rc::new(RefCell::new(NoNetwork)),
-                decode: Default::default(),
-                resources: host.memory_allocator.child("Resources"),
-                fonts: host.font_services.decoded_allocator.clone(),
-            },
+            Rc::new(RefCell::new(NoNetwork)),
+            Default::default(),
             (executor::inline(), executor::inline()),
             host,
             client,

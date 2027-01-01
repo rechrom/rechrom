@@ -243,10 +243,10 @@ fn body() {
     let mut layout_engine = crate::LayoutEngine::new(&crate::CreateLayoutRegistry());
     // The fetcher keeps its own image catalog; it reaches the fixture Layout
     // as ImageResourceContent::NotifyObservers reaches the Page's.
-    layout_engine.Apply(
+    layout_engine.UpdateFrame(layout::mutation::FrameUpdate::Input(
         document.borrow().GetDocument(),
         layout::mutation::LayoutMutation::ImagesChanged(resources.Images()),
-    );
+    ));
     crate::page::lifecycle::test_support::LayoutPersistentDocument(
         &mut layout_engine,
         &mut document.borrow_mut(),

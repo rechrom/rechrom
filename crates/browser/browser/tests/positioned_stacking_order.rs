@@ -100,7 +100,7 @@ fn node_id(page: &Page, name: &str) -> u64 {
 fn layout_object(page: &Page, name: &str) -> *mut LayoutObject {
     let wanted = node_id(page, name);
     let engine = page.GetLayoutEngine();
-    let root = engine.Pointer().ResidentLayoutTree().unwrap().Root();
+    let root = layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root();
     let mut object = root as *const LayoutObject as *mut LayoutObject;
     while !object.is_null() {
         let current = unsafe { &*object };

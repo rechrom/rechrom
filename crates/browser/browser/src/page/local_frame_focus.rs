@@ -7,46 +7,41 @@
 //! ValidationMessageClient all live in Interaction and serve the main frame
 //! and every iframe alike. Chromium: focus_controller.cc:1911-1914,
 //! local_frame.cc Detach, document.cc:6257-6351.
-use super::local_frame::{LocalFrame, FrameTree};
+use super::local_frame::LocalFrame;
 use super::*;
 
-impl FrameTree {
+impl LocalFrame {
     /// The Interaction (EventHandler, FrameSelection, Editor) of frame
     /// `token`'s current Document, the main frame's as an iframe's.
     pub(super) fn FocusInteraction(&self, token: u64) -> Option<interaction::Interaction<'static>> {
-        self.FrameDocument(token)?.Interaction()
+        self.EnginesForFrame(token)?.Interaction()
     }
 }
 
 impl LocalFrame {
-    pub(super) fn IsCurrentRuntime(&self, runtime: &Rc<FrameDocument>) -> bool {
-        self.state.Lifecycle().GetState() == dom::frame_lifecycle::FrameLifecycleState::Attached
-            && self
-                .runtime
-                .borrow()
-                .as_ref()
-                .is_some_and(|current| Rc::ptr_eq(current, runtime))
+    pub(super) fn IsCurrentRuntime(&self, runtime: &DocumentEngines) -> bool {
+        self.HasBindings(&runtime.clients)
     }
     pub(super) fn ApplyNativeScrollResult(
         &self,
-        runtime: &Rc<FrameDocument>,
+        runtime: &DocumentEngines,
         result: layout::values::NativeScrollResult,
     ) {
         // The areas `result.offsets` names already ran UpdateScrollOffset,
         // whose ScrollingCoordinator::UpdateCompositorScrollOffset writes the
         // main cc ScrollTree in the same call (paint_layer_scrollable_area.cc:
         // 478-482).
-        runtime.UpdateCompositorScrollOffsets();
         if !self.IsCurrentRuntime(runtime) {
             return;
         }
+        self.UpdateCompositorScrollOffsets(runtime);
         // `result.offsets` already moved the child's resident
         // PaintLayerScrollableAreas, the offsets' only owners; each moved
         // scroller's event is enqueued on the child's own Document
         // (EnqueueScrollEventIfNeeded -> Document::EnqueueScrollEventForNode),
         // as the main frame's PageState::ApplyNativeScrollResult does.
         for update in &result.offsets {
-            runtime.engines.document.EnqueueScrollEventForScroller(update.node_id);
+            runtime.document.EnqueueScrollEventForScroller(update.node_id);
         }
         for request in result.programmatic_requests {
             self.SetProgrammaticScrollOffset(
@@ -67,7 +62,7 @@ impl LocalFrame {
             );
         }
         if result.did_scroll {
-            runtime.engines.document.borrow_mut().InvalidatePaint();
+            runtime.document.borrow_mut().InvalidatePaint();
             self.ScheduleVisualUpdate();
         }
         if let Some(bubble) = result.bubble {
@@ -88,7 +83,7 @@ impl LocalFrame {
     /// UpdateStyleAndLayoutForFrame).
     fn ScrollRectToVisibleInParentFrame(
         &self,
-        runtime: &Rc<FrameDocument>,
+        runtime: &DocumentEngines,
         bubble: layout::values::NativeScrollBubble,
     ) {
         let Some(owner) = self.state.Owner() else {
@@ -101,14 +96,14 @@ impl LocalFrame {
             return;
         };
         if !bubble.params.cross_origin_boundaries {
-            let can_access = parent_document.engines
+            let can_access = parent_document
                 .document
                 .borrow()
                 .GetDocument()
                 .SecurityContext()
                 .Origin()
                 .CanAccess(
-                    runtime.engines
+                    runtime
                         .document
                         .borrow()
                         .GetDocument()
@@ -121,12 +116,11 @@ impl LocalFrame {
             }
         }
         let owner_id = owner.Id();
-        let result = parent_document
-            .Layout()
-            .borrow_mut()
-            .ScrollMut()
-            .NativeScrollSource(owner_id)
-            .map(|mut source| source.ScrollRectToVisibleFromChildFrame(bubble));
+        use layout::mutation::{ScrollUpdate, ScrollIntoView};
+        let mut result = None;
+        parent_document.Layout().borrow_mut().UpdateScroll(
+            ScrollUpdate::IntoView(owner_id, ScrollIntoView::Child(bubble), &mut result),
+        );
         if let Some(result) = result {
             parent.ApplyNativeScrollResult(&parent_document, result);
         }
@@ -141,52 +135,13 @@ impl LocalFrame {
     }
 }
 
-impl FrameDocument {
-    /// StyleEngine::MediaQueryAffectingValueChanged with this frame's media
-    /// facts (Document::MediaQueryAffectingValueChanged, core/dom/
-    /// document.cc:1204-1211): the frame's LayoutTheme and MediaValues under
-    /// the Page's color-scheme and forced-colors preferences. The Document's
-    /// own CSSFontSelector is kept (its StyleEngine created it).
-    fn ApplyFrameMediaFacts(&self, environment: &super::frame_api::FrameStyleEnvironment) {
-        let Some(style) = &self.engines.style else { return };
-        let facts = crate::page::lifecycle::FrameMediaFactsFor(
-            &self.view,
-            &environment.frame_environment,
-            environment.preferred_color_scheme,
-            environment.forced_colors,
-            environment.pointer_device,
-        );
-        let invalidation = style.MediaChanged(&self.engines.document, &facts);
-        // The frame's next style update recalcs.
-        if invalidation.style {
-            self.engines.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
-        }
-    }
-    /// StyleEngine::StyleEngine / the Document attaching to this frame: bind
-    /// this frame's LayoutTheme and MediaValues.
-    pub(super) fn AttachStyleEnvironment(
-        &self,
-        environment: &super::frame_api::FrameStyleEnvironment,
-    ) {
-        self.ApplyFrameMediaFacts(environment);
-    }
-    /// Document::MediaQueryAffectingValueChanged (core/dom/document.cc:1204-1211) for
-    /// this frame's Document.
-    pub(super) fn MediaQueryAffectingValueChanged(
-        &self,
-        environment: &super::frame_api::FrameStyleEnvironment,
-    ) {
-        self.ApplyFrameMediaFacts(environment);
-    }
-}
-
-impl FrameTree {
+impl LocalFrame {
     pub(super) fn DocumentFocusState(
         &self,
         token: u64,
         document_node: dom::Node,
     ) -> Option<webapi::dom_bindings::DocumentFocusState> {
-        let page = self.main_frame.Page()?;
+        let page = self.Page()?;
         let document = self.Document(token)?;
         if document.borrow().GetDocument().RootHandle() != document_node {
             return None;

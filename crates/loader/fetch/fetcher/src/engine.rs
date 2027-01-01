@@ -49,7 +49,7 @@ impl From<&URLRequest> for ResourceRequestKey {
 
 /// The default per-document request engine. No DOM or client borrows survive
 /// an admission, completion or cancellation callback. Pass Default to
-/// BrowserLoader for initial binding. Standalone callers use WithContext
+/// Page for initial binding. Standalone callers use WithContext
 /// before performing any requests.
 #[derive(Default)]
 pub struct ResourceFetcher {

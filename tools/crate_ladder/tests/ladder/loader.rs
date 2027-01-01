@@ -5,8 +5,6 @@ use syn::{FnArg, ImplItem, Item, Type, Visibility};
 
 pub(super) const PACKAGES: &[(&str, &str)] = &[
     ("loader", "loader"),
-    ("page", "page"),
-    ("page_contracts", "page_contracts"),
     ("frame", "frame"),
     ("frame_contracts", "frame_contracts"),
     ("loading/load_loop", "load_loop"),
@@ -81,25 +79,23 @@ fn loader_packages_match_rust_layout() {
 }
 
 const TREE: &[&str] = &[
-    "IPageLoaderEngine",
-    "├─ IFrameAttachmentEngine",
-    "│  └─ IFrameLoaderEngine",
-    "│     └─ ILoaderEngine",
-    "│        ├─ IDocumentLoaderEngine",
-    "│        │  └─ IDocumentParserEngine",
-    "│        │     ├─ IHTMLParserEngine",
-    "│        │     └─ IXMLParserEngine",
-    "│        └─ LoaderDocumentPipeline",
-    "├─ IResourceFetchEngine",
-    "├─ IDecodeEngine",
-    "│  ├─ IBitmapDecodeEngine",
-    "│  │  └─ ImageDecoder",
-    "│  ├─ IDocumentImageEngine",
-    "│  │  └─ DocumentImageDecoder",
-    "│  └─ IWebFontEngine",
-    "├─ URLLoader",
-    "│  └─ file: URLLoader",
-    "└─ XMLHttpRequestTransport",
+    "IFrameLoaderEngine",
+    "└─ ILoaderEngine",
+    "   ├─ IDocumentLoaderEngine",
+    "   │  └─ IDocumentParserEngine",
+    "   │     ├─ IHTMLParserEngine",
+    "   │     └─ IXMLParserEngine",
+    "   └─ LoaderDocumentPipeline",
+    "IResourceFetchEngine",
+    "IDecodeEngine",
+    "├─ IBitmapDecodeEngine",
+    "│  └─ ImageDecoder",
+    "├─ IDocumentImageEngine",
+    "│  └─ DocumentImageDecoder",
+    "└─ IWebFontEngine",
+    "URLLoader",
+    "└─ file: URLLoader",
+    "XMLHttpRequestTransport",
     "WebSocketTransport",
     "IMarkupParserEngine",
     "├─ IHTMLFragmentParserEngine",
@@ -263,24 +259,7 @@ fn check_binding(interface: &str, implementation: &str, entry: &str) {
             "NativeWebSockets",
             &["Arc<dyn HTTPPoolProvider>", "Handle", "HandshakeOptions"],
         ),
-        "IPageLoaderEngine" => (
-            "BrowserLoader",
-            &[
-                "Box<dyn IFrameAttachmentEngine>",
-                "Box<dyn IResourceFetchEngine>",
-                "Box<dyn IDecodeEngine>",
-                "Option<Rc<RefCell<dyn URLLoader>>>",
-            ],
-        ),
-        "IFrameAttachmentEngine" => ("FrameAttachmentEngine", &["Rc<dyn IDocumentParserEngine>"]),
-        "IFrameLoaderEngine" => (
-            "FrameLoader",
-            &[
-                "Box<dyn ILoaderEngine>",
-                "Rc<RefCell<DOM>>",
-                "Rc<dyn LocalFrameClient>",
-            ],
-        ),
+        "IFrameLoaderEngine" => ("FrameLoader", &["Rc<dyn IDocumentParserEngine>"]),
         "ILoaderEngine" => (
             "LoaderEngine",
             &["Box<dyn IDocumentLoaderEngine>", "Option<ScriptExecutor>"],
@@ -390,7 +369,7 @@ fn check_binding(interface: &str, implementation: &str, entry: &str) {
     let source = items(module);
     if matches!(
         interface,
-        "IPageLoaderEngine" | "IFrameAttachmentEngine" | "IMarkupParserEngine" | "IDOMParserEngine"
+        "IFrameLoaderEngine" | "IMarkupParserEngine" | "IDOMParserEngine"
     ) {
         assert_eq!(method, "::new");
         super::page::check_slots(&source, owner, args);

@@ -309,7 +309,7 @@ fn native_selection_operates_alone_and_reports_changes_to_the_installed_editor()
             let mut heap = foundation::LayoutHeapScope::new();
             heap.DeferCollection();
             let frame = page.state.RootInteraction().unwrap();
-            let document = page.MainDocument().engines.document.Handle();
+            let document = page.MainDocument().document.Handle();
             trace.document.replace(Some(document.clone()));
             let node_id = id(&page.state, "para");
             let range = dom::DOMStaticRange {

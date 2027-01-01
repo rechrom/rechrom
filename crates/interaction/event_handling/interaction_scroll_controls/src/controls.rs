@@ -2,6 +2,8 @@
 //! Scrollbar algorithms stay in InteractionScroll; Layout owns resize used
 //! values and geometry. Page supplies only scoped native calls and effects.
 use foundation::Persistent;
+use layout::mutation::ScrollbarUpdate;
+use interaction_hit_testing::frame::FrameMutation;
 use interaction_input::public::common::input::{
     web_gesture_event::WebGestureEvent, web_input_event::Type, web_mouse_event::WebMouseEvent,
     web_pointer_event::WebPointerEvent,
@@ -104,7 +106,7 @@ impl FrameScrollbarServices {
             .unwrap_or(input.current_offset);
         self.ReadView(|view| {
             view.layout
-                .Pointer()
+                .Query()
                 .PointerScrollbarTargetThumbGeometry(scrollbar, target)
         })
         .unwrap_or_else(|| {
@@ -122,7 +124,7 @@ impl FrameScrollbarServices {
         self.ReadView(|view| {
             let point = Self::PointFromRoot(view, point);
             view.layout
-                .Pointer()
+                .Query()
                 .PointerScrollbarPointFromRootFrame(unsafe { &*owner.Get() }, point)
         })
         .unwrap_or(point)
@@ -172,15 +174,14 @@ impl FrameScrollbarServices {
     ) -> io::Result<()> {
         // A Browser Page is an ordinary LocalFrame, including browser chrome.
         // It is not Blink's separate PagePopup widget.
-        let update = self
-            .ReadView(|view| {
-                view.layout.Pointer().PointerScrollbarInteraction(
-                    unsafe { &*owner.Get() },
-                    event,
-                    false,
-                )
-            })
-            .flatten();
+        let mut update = None;
+        if let Some(host) = self.Host() {
+            host.Apply(FrameMutation::Scrollbar(ScrollbarUpdate::Interaction {
+                scrollbar: unsafe { &*owner.Get() },
+                event, is_popup: false,
+                result: &mut update,
+            }));
+        }
         let Some((area, update)) = update else {
             return Ok(());
         };
@@ -262,19 +263,14 @@ impl FrameScrollbarServices {
         values: (f32, f32, i32, bool, bool, Option<bool>),
     ) {
         let (thumb, track, width, thumb_dirty, track_dirty, hidden) = values;
-        let update = self
-            .ReadView(|view| {
-                view.layout.Pointer().PublishPointerMacScrollbarAnimation(
-                    unsafe { &*owner.Get() },
-                    thumb,
-                    track,
-                    width,
-                    thumb_dirty,
-                    track_dirty,
-                    hidden,
-                )
-            })
-            .flatten();
+        let mut update = None;
+        if let Some(host) = self.Host() {
+            host.Apply(FrameMutation::Scrollbar(ScrollbarUpdate::Animation {
+                scrollbar: unsafe { &*owner.Get() },
+                thumb, track, width, thumb_dirty, track_dirty, hidden,
+                result: &mut update,
+            }));
+        }
         if let (Some(update), Some(host)) = (update, self.Host()) {
             host.Apply(interaction_hit_testing::frame::FrameMutation::ScrollbarPaint(
                 ScrollbarPaintInvalidation {
@@ -305,7 +301,7 @@ impl FrameScrollbarServices {
             .ReadView(|view| {
                 let point = Self::PointFromRoot(view, point);
                 view.layout
-                    .Pointer()
+                    .Query()
                     .PlanPointerResize(area, point, transform)
             })
             .map_err(|_| detached())?;
@@ -363,7 +359,7 @@ impl FrameScrollbarServices {
     fn ResizeAreaForNode(&self, node: u64) -> Option<NativePointerResizeArea> {
         let host = self.Host()?;
         let _ = host.UpdateLifecycle(LifecycleTarget::StyleAndLayout);
-        host.ReadView(|view| view.layout.Pointer().PointerResizeAreaForNode(node))
+        host.ReadView(|view| view.layout.Query().PointerResizeAreaForNode(node))
             .ok()
             .flatten()
     }
@@ -376,7 +372,7 @@ impl FrameScrollbarServices {
         self.ReadView(|view| {
             let point = Self::PointFromRoot(view, point);
             view.layout
-                .Pointer()
+                .Query()
                 .PointerResizeAreaContainsPoint(area, point, hit_test_type)
         })
         .unwrap_or(false)
@@ -392,13 +388,13 @@ impl FrameScrollbarServices {
         }
     }
     fn InResizeMode(&self, area: &NativePointerResizeArea) -> bool {
-        self.ReadView(|view| view.layout.Pointer().PointerResizeAreaInResizeMode(area))
+        self.ReadView(|view| view.layout.Query().PointerResizeAreaInResizeMode(area))
             .unwrap_or(false)
     }
     fn HasLayerAndLayoutBox(&self, area: &NativePointerResizeArea) -> bool {
         self.ReadView(|view| {
             view.layout
-                .Pointer()
+                .Query()
                 .PointerResizeAreaHasLayerAndLayoutBox(area)
         })
         .unwrap_or(false)
@@ -411,7 +407,7 @@ impl FrameScrollbarServices {
         self.ReadView(|view| {
             let point = Self::PointFromRoot(view, point);
             view.layout
-                .Pointer()
+                .Query()
                 .InitializePointerResizeTransform(area, point)
         })
         .unwrap_or_default()

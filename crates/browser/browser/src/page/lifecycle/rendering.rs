@@ -89,7 +89,7 @@ pub(in crate::page) fn NoRendering() -> io::Error {
 
 impl Page {
     pub fn HasLayout(&self) -> bool {
-        self.MainDocument().engines.layout.is_some()
+        self.state.MainFrame().layout.borrow().is_some()
     }
     pub fn HasPaint(&self) -> bool {
         self.state.paint.is_some()
@@ -109,7 +109,7 @@ impl Page {
         }
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
-        self.state.UpdateStyleAndLayoutRecursive(purpose)
+        self.state.MainFrame().UpdateStyleAndLayoutIfNeededRecursive(purpose)
     }
 }
 

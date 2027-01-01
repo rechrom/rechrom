@@ -112,7 +112,7 @@ fn native<'a>(page: &'a Page, name: &str) -> &'a LayoutObject {
     let registry = browser::CreateLayoutRegistry();
     let _factories = LayoutObjectFactoryScope::new(&registry.objects);
     let engine = page.GetLayoutEngine();
-    let root = engine.Pointer().ResidentLayoutTree().unwrap().Root();
+    let root = layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root();
     let mut object = root as *const LayoutObject;
     while !object.is_null() {
         let current = unsafe { &*object };
@@ -445,9 +445,13 @@ fn canonical_inherited_reference_keeps_originating_scope_across_shadow_root() {
             &browser::CreatePageHostEnvironment(320, 240),
         );
         owner.EmitLayoutMutations(&Default::default(), |document, mutation| {
-            !engine.Apply(document, mutation).is_empty()
+            !engine.UpdateTree(document, mutation).is_empty()
         });
-        engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+        {
+            let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+            engine.Layout();
+            engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+        }
         // The live LayoutSVGResourceClippers resolve each reference against
         // the client's TreeScope through the leased Document.
         let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
@@ -586,8 +590,12 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
             .Update(&mut owner)
             .unwrap();
         support::layout_environment::ApplyFixtureEnvironment(&mut engine, owner.GetDocument(), &constraints);
-        owner.EmitLayoutMutations(&Default::default(), |document, m| !engine.Apply(document, m).is_empty());
-        engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+        owner.EmitLayoutMutations(&Default::default(), |document, m| !engine.UpdateTree(document, m).is_empty());
+        {
+            let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+            engine.Layout();
+            engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+        }
         owner.DidCommitPaint();
         let old = engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
         let index = |owner: &dom::DOM, name: &str| {
@@ -622,7 +630,7 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
             .paint
             .glyph_runs
             .clone();
-        let label_root = engine.Pointer().ResidentLayoutTree().unwrap().Root();
+        let label_root = layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root();
         let mut object = label_root as *const LayoutObject;
         while unsafe { &*object }.OwnerNodeIdDefault() as u64 != label_id {
             object = unsafe { &*object }.NextInPreOrder(label_root);
@@ -640,8 +648,8 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
         styles
             .Update(&mut owner)
             .unwrap();
-        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |document, m| !engine.Apply(document, m).is_empty()));
-        assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes)).updated);
+        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |document, m| !engine.UpdateTree(document, m).is_empty()));
+        assert!(engine.UpdateFrame(layout::mutation::FrameUpdate::PaintInputs(owner.GetDocument(), layout::lifecycle::PrePaintInputUpdate::PendingNodes)).paint);
         let current = &engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
         let text = find_fragment(current, text_id).unwrap();
         {
@@ -667,15 +675,15 @@ fn html_paint_input_updates_retain_text_geometry_fonts_and_clip_resource() {
         styles
             .Update(&mut owner)
             .unwrap();
-        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |document, m| !engine.Apply(document, m).is_empty()));
-        assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::PendingNodes)).updated);
+        assert!(owner.EmitPaintInputs(label_id, &Default::default(), |document, m| !engine.UpdateTree(document, m).is_empty()));
+        assert!(engine.UpdateFrame(layout::mutation::FrameUpdate::PaintInputs(owner.GetDocument(), layout::lifecycle::PrePaintInputUpdate::PendingNodes)).paint);
         let retained = engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
         let text = find_fragment(&retained, text_id).unwrap();
         assert!(
             text.Style().unwrap().HasAppliedTextDecorations()
         );
         assert!(text.paint.glyph_runs == glyphs);
-        assert!(engine.Update(owner.GetDocument(), layout::lifecycle::Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::Document)).updated);
+        assert!(engine.UpdateFrame(layout::mutation::FrameUpdate::PaintInputs(owner.GetDocument(), layout::lifecycle::PrePaintInputUpdate::Document)).paint);
         let published = engine.WithPaintInput(|input| input.Handle().clone()).unwrap();
         let exported = find_fragment(&published, text_id).unwrap();
         assert!(
@@ -780,9 +788,13 @@ mod resource_filter_data {
             &browser::CreatePageHostEnvironment(320, 240),
         );
         owner.EmitLayoutMutations(&Default::default(), |document, mutation| {
-            !layout.Apply(document, mutation).is_empty()
+            !layout.UpdateTree(document, mutation).is_empty()
         });
-        layout.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+        {
+            let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+            layout.Layout();
+            layout.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+        }
         let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
         find_fragment(&layout.WithPaintInput(|input| input.Handle().clone()).unwrap(), client)
             .expect("filter client fragment")

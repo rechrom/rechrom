@@ -1,5 +1,5 @@
 //! A frame Document's ResourceFetcher (FrameFetchContext) and its resource
-//! clients, one set per FrameDocument, the main frame's as an iframe's: the
+//! clients, one set per DocumentEngines, the main frame's as an iframe's: the
 //! fetcher's creation at commit, the Document hooks it reports through
 //! (style sheet receiver, lazy images, LayoutImage updates), the resource
 //! pass that discovers and completes the Document's resources, and the
@@ -7,7 +7,7 @@
 use super::local_frame::LocalFrame;
 use super::*;
 
-impl FrameDocument {
+impl DocumentEngines {
     /// FrameFetchContext for the Document a commit created in
     /// `frame`, over the navigation's request context `fetcher`: the
     /// Document's security sources and the Page's responsive-image and
@@ -81,7 +81,7 @@ impl FrameDocument {
     /// bound to this Document: once its frame shows another Document, they
     /// do nothing.
     pub(super) fn ConnectResources(
-        self: &Rc<Self>,
+        &self,
         frame: &Rc<LocalFrame>,
         resources: Rc<DocumentResourceFetcher>,
     ) {
@@ -89,16 +89,16 @@ impl FrameDocument {
         // 503-517): the Document's finished subresource loads reach its
         // Window's Performance.
         resources.SetResourceTimingContext(Some(Rc::new(FrameResourceTimingContext {
-            document: Rc::downgrade(self),
+            document: self.downgrade(),
         })));
-        let Some(style) = &self.engines.style else {
+        let Some(style) = &self.style else {
             *self.resources.borrow_mut() = Some(resources);
             return;
         };
         // LocalFontFaceSource (core/css/local_font_face_source.cc:43-109).
         // Resolve local() only when the source is used. A detached Document
         // must never ask the replacement Document's provider for a font.
-        let owner = Rc::downgrade(self);
+        let owner = self.downgrade();
         resources.SetLocalFontResolver(Rc::new(move |name| {
             let Some(doc) = owner.upgrade() else {
                 return Ok(None);
@@ -124,12 +124,12 @@ impl FrameDocument {
                     .map_err(std::io::Error::other)?;
             })
         }));
-        let receiver = Rc::downgrade(self);
+        let receiver = self.downgrade();
         resources.SetStyleSheetReceiver(Rc::new(move |document, sheet| {
             let Some(owner) = receiver.upgrade() else {
                 return;
             };
-            let effects = owner.engines.document.AppendStyleSheetTo(document, sheet);
+            let effects = owner.document.AppendStyleSheetTo(document, sheet);
             // A newly connected sheet can change both geometry and the set of
             // referenced @font-face/image resources. CSSOM owns rule
             // invalidation; the frame owns lifecycle and resource discovery.
@@ -139,40 +139,40 @@ impl FrameDocument {
                 frame.ApplyInvalidation(effects.invalidation);
             }
         }));
-        if self.engines.layout.is_some() {
+        if self.layout.is_some() {
             self.ConnectLayoutImages(&resources);
-            if let Some(tree) = frame.Tree() {
+            if let Some(page) = frame.Page() {
                 // LazyImageHelper::StartMonitoring (lazy_image_helper.cc:22-36).
-                let owner = Rc::downgrade(self);
+                let owner = self.downgrade();
                 resources.BindLazyImageObserver(
-                    tree.effective_connection_type.get(),
+                    page.effective_connection_type.get(),
                     Rc::new(move |node| {
                         let doc = owner.upgrade()?;
                         let frame = doc.CurrentFrame()?;
-                        let document = &doc.engines.document;
+                        let document = &doc.document;
                         let dom = document.borrow();
-                        frame.Tree()?.EnsureIntersectionTarget(
+                        frame.LocalFrameRoot()?.EnsureIntersectionTarget(
                             frame.state.Identity(), document, dom.GetDocument(), node,
                         ).ok()
                     }),
                 );
             }
         }
-        style.style()
+        style
             .borrow()
             .Query()
             .CSSOMSource()
             .BindReferrerPolicy(resources.ReferrerPolicyReadHandle());
-        self.connected_resources.SetResources(resources.clone());
+        self.ConnectedResources().SetResources(resources.clone());
         *self.resources.borrow_mut() = Some(resources);
     }
 
-    pub(super) fn ConnectLayoutImages(self: &Rc<Self>, resources: &DocumentResourceFetcher) {
+    pub(super) fn ConnectLayoutImages(&self, resources: &DocumentResourceFetcher) {
         // ImageLoader::UpdateLayoutObject and LayoutImage::ImageChanged:
         // ImageResourceContent completion updates the resident LayoutImage
         // which observes that exact content owner (LayoutImageResource keeps
         // its native object identity across lifecycle updates).
-        let image_layout = Rc::downgrade(self);
+        let image_layout = self.downgrade();
         resources.SetHTMLImageLoaderLayoutUpdate(Rc::new(move |node, update| {
             let Some(doc) = image_layout.upgrade() else {
                 return;
@@ -180,15 +180,16 @@ impl FrameDocument {
             let Some(frame) = doc.CurrentFrame() else {
                 return;
             };
-            // ImageLoader runs outside LayoutEngine::Update. LayoutVideo::
+            // ImageLoader runs outside LayoutEngine::Layout. LayoutVideo::
             // ImageChanged reads the live element to select poster or player
             // dimensions (core/layout/layout_video.cc:56-105).
             let result = {
-                let _document_lease = LeaseLayoutDocument(&doc.engines.document);
-                doc.Layout()
-                    .borrow_mut()
-                    .Resources()
-                    .UpdateHTMLImageResource(node, update)
+                let _document_lease = LeaseLayoutDocument(&doc.document);
+                let mut result = None;
+                doc.Layout().borrow_mut().UpdateFrame(
+                    layout::mutation::FrameUpdate::Image(node, update, &mut result),
+                );
+                result
             };
             let Some(result) = result else {
                 return;
@@ -204,12 +205,12 @@ impl FrameDocument {
 
     /// The Document's resource client (ImageLoader / HTMLLinkElement event
     /// tasks and the fetcher's host).
-    pub(super) fn ResourceClient(self: &Rc<Self>) -> FrameResourceClient {
+    pub(super) fn ResourceClient(&self) -> FrameResourceClient {
         FrameResourceClient {
             host: FrameResourceHost {
-                document: Rc::downgrade(self),
+                document: self.downgrade(),
             },
-            document: Rc::downgrade(self),
+            document: self.downgrade(),
         }
     }
 
@@ -221,10 +222,10 @@ impl FrameDocument {
             // Page margins resolve after the frame's image discovery pass.
             // A newly referenced style image still needs a resource turn
             // even when no earlier request is in flight.
-            (self.engines.style.is_some()
-                && self.engines.layout.is_some()
+            (self.style.is_some()
+                && self.layout.is_some()
                 && self.discovered_style_image_revision.get()
-                    != self.engines.document.borrow().GetDocument().StyleImageReferenceRevision())
+                    != self.document.borrow().GetDocument().StyleImageReferenceRevision())
                 || resources.HasPendingStyleSheets()
                 || resources.HasPendingImages()
                 || resources.HasPendingFonts()
@@ -241,12 +242,12 @@ impl FrameDocument {
     /// requests a resolved style's images from that element's recalc).
     /// Returns the number of completions delivered.
     pub(super) fn LoadResources(
-        self: &Rc<Self>,
+        &self,
         allowance: usize,
         rendering_opportunity: bool,
         drain_render_blocking_styles: bool,
     ) -> io::Result<usize> {
-        if self.engines.style.is_none() {
+        if self.style.is_none() {
             return Ok(0);
         }
         let mut trace = browser_tracing::span("lifecycle", "Page.ResolveStylesAndLoadResources");
@@ -284,7 +285,7 @@ impl FrameDocument {
         // the last pass, or a resolved style naming new image sources.
         trace.set("dirty_flags_from_invalidations", discovery.0 as f64);
         if discover_now {
-            let revision = self.engines
+            let revision = self
                 .document
                 .borrow()
                 .GetDocument()
@@ -306,7 +307,7 @@ impl FrameDocument {
                 return Err(error);
             }
         }
-        if self.engines.layout.is_some() && discovery.Contains(super::ResourceReferenceDirty::IMAGES) {
+        if self.layout.is_some() && discovery.Contains(super::ResourceReferenceDirty::IMAGES) {
             let _discovery = browser_tracing::span("lifecycle", "Page.DiscoverImages");
             if let Err(error) = resources.QueueReferencedImages() {
                 self.MarkResourceReferencesDirty(super::ResourceReferenceDirty(
@@ -318,7 +319,7 @@ impl FrameDocument {
         // SVGUseElement::UpdateTargetReference requests a structurally
         // external use element's resource document from the style update
         // that built its instance plan (Document::UpdateUseShadowTreesIfNeeded).
-        if self.engines.layout.is_some() { resources.QueueSVGResourceDocuments(); }
+        if self.layout.is_some() { resources.QueueSVGResourceDocuments(); }
         // Web font admission (FontFaceSetDocument / CSSFontSelector demand)
         // runs in PollPendingFontsWithBudget below on every pass. Raw
         // keepalive fetches share the completion turn without entering
@@ -353,7 +354,7 @@ impl FrameDocument {
             let responses = resources.PollPendingSVGResourceDocuments();
             let completed = responses.len();
             for (url, markup) in responses {
-                let invalidation = self.engines.document.DidLoadSVGResourceDocument(&url, markup);
+                let invalidation = self.document.DidLoadSVGResourceDocument(&url, markup);
                 if let Some(frame) = self.CurrentFrame() {
                     frame.ApplyInvalidation(invalidation);
                 }
@@ -379,17 +380,17 @@ impl FrameDocument {
 /// merges the invalidation, and the local root's compositor and paint
 /// engine take the frames they own.
 pub(super) struct FrameResourceHost {
-    document: Weak<FrameDocument>,
+    document: WeakDocument,
 }
 
 #[allow(non_snake_case)]
 impl FrameResourceHost {
-    pub(super) fn For(document: &Rc<FrameDocument>) -> Self {
+    pub(super) fn For(document: &DocumentEngines) -> Self {
         Self {
-            document: Rc::downgrade(document),
+            document: document.downgrade(),
         }
     }
-    fn Owners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
+    fn Owners(&self) -> Option<(Rc<LocalFrame>, DocumentEngines)> {
         let document = self.document.upgrade()?;
         let frame = document.CurrentFrame()?;
         Some((frame, document))
@@ -444,9 +445,9 @@ pub(super) struct LayoutResourceClient {
     host: FrameResourceHost,
 }
 
-impl FrameDocument {
+impl DocumentEngines {
     /// The Document's resource client inside its layout.
-    pub(super) fn LayoutResourceClient(self: &Rc<Self>) -> LayoutResourceClient {
+    pub(super) fn LayoutResourceClient(&self) -> LayoutResourceClient {
         LayoutResourceClient {
             host: FrameResourceHost::For(self),
         }
@@ -474,7 +475,7 @@ impl DocumentResourceFetcherClient for LayoutResourceClient {
 /// AddResourceTiming(info, initiator_type)` on the Document's current
 /// Window. A Document without a Window (or gone) reports nothing.
 struct FrameResourceTimingContext {
-    document: Weak<FrameDocument>,
+    document: WeakDocument,
 }
 
 impl loader::fetch::ResourceTimingContext for FrameResourceTimingContext {
@@ -499,7 +500,7 @@ impl loader::fetch::ResourceTimingContext for FrameResourceTimingContext {
 /// their load and error events).
 pub(super) struct FrameResourceClient {
     host: FrameResourceHost,
-    document: Weak<FrameDocument>,
+    document: WeakDocument,
 }
 
 impl DocumentResourceFetcherClient for FrameResourceClient {

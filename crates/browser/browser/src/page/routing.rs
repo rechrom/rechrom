@@ -62,7 +62,7 @@ impl LocalFrame {
         let Some(doc) = self.CurrentDocument() else {
             return;
         };
-        let invalidation = doc.SetScrollOffset(m);
+        let invalidation = self.ApplyScrollOffset(&doc, m);
         self.ApplyInvalidation(invalidation);
     }
     /// One animation-clock tick of the frame Document's AnimationEngine.
@@ -76,7 +76,7 @@ impl LocalFrame {
     pub(super) fn InvalidateStyle(&self) {
         if let Some(doc) = self.CurrentDocument() {
             {
-                let owner = doc.engines.document.borrow();
+                let owner = doc.document.borrow();
                 let lifecycle = owner.GetDocument().Lifecycle();
                 lifecycle.ScheduleLayout();
                 lifecycle.ScheduleVisualUpdate();
@@ -90,7 +90,7 @@ impl LocalFrame {
     /// frame's Document repaints at its next lifecycle.
     pub(super) fn InvalidatePaint(&self) {
         if let Some(doc) = self.CurrentDocument() {
-            doc.engines.document.borrow_mut().InvalidatePaint();
+            doc.document.borrow_mut().InvalidatePaint();
         }
     }
     /// A text-measurement input changed (FontCache::Invalidate, device
@@ -98,7 +98,7 @@ impl LocalFrame {
     /// longer current, while its DOM-to-LayoutObject attachment stays.
     pub(super) fn InvalidateLayoutGeometry(&self) {
         if let Some(doc) = self.CurrentDocument() {
-            doc.engines.document.borrow_mut().InvalidateLayoutGeometry();
+            doc.document.borrow_mut().InvalidateLayoutGeometry();
         }
     }
 }
@@ -114,7 +114,7 @@ impl LocalFrame {
             return;
         };
         for mutation in output.document {
-            let effects = doc.engines.document.ApplyAnimationMutation(mutation);
+            let effects = doc.document.ApplyAnimationMutation(mutation);
             self.ApplyInvalidation(effects.invalidation);
         }
         // LocalFrameView::SetNeedsUpdateDeferredPaintProperties /
@@ -141,7 +141,7 @@ impl LocalFrame {
         // CSS transition / animation events (Document::
         // EnqueueAnimationFrameEvent).
         if animation::CSS_ANIMATIONS_ENABLED && !output.events.is_empty() {
-            let invalidation = doc.engines.document.EnqueueCSSAnimationEvents(output.events);
+            let invalidation = doc.document.EnqueueCSSAnimationEvents(output.events);
             self.ApplyInvalidation(invalidation);
         }
     }
@@ -153,8 +153,7 @@ impl LocalFrame {
         };
         let begin_frame_sample =
             matches!(&mutation, animation::AnimationMutation::BeginFrame { .. });
-        let output = doc
-            .engines.animation
+        let output = doc.animation
             .borrow_mut()
             .ApplyMutation(mutation)
             .unwrap_or_else(|_| {
@@ -167,7 +166,7 @@ impl LocalFrame {
             trace.set("requested_begin_frame", output.effects.len() as f64);
             if browser_tracing::enabled() {
                 use animation::compositor_animations::CompositorTargetProperty;
-                let animations = doc.engines.animation.borrow();
+                let animations = doc.animation.borrow();
                 for mutation in &output.document {
                     if let animation::DocumentMutation::ApplyStyleBatch(samples) = mutation {
                         for sample in samples {
@@ -218,7 +217,7 @@ impl LocalFrame {
         output: ::interaction::output::InteractionOutput,
     ) {
         use ::interaction::output::{InteractionEffect as E, InteractionOutput as O};
-        let (Some(page), Some(tree)) = (self.Page(), self.Tree()) else {
+        let (Some(page), Some(tree)) = (self.Page(), self.LocalFrameRoot()) else {
             return;
         };
         let frame: InteractionFrameId = self.state.Identity();
@@ -228,10 +227,10 @@ impl LocalFrame {
         };
         match output {
             O::Fragment(mutation) => document_fragments::DocumentFragmentEngine
-                .Apply(doc.engines.document.Cell(), mutation),
+                .Apply(doc.document.Cell(), mutation),
             O::DocumentState { owner, mutation } => {
                 // A callback may have navigated while keeping the same frame token.
-                if std::ptr::eq(owner, doc.engines.document.Cell()) {
+                if std::ptr::eq(owner, doc.document.Cell()) {
                     owner.borrow_mut().ApplyInteraction(mutation);
                 }
             }
@@ -250,7 +249,7 @@ impl LocalFrame {
             O::StateMutation(mutation) => {
                 let invalidation = {
                     let layout = doc.Layout().borrow();
-                    doc.engines.document.borrow_mut().SetUserInteractionState(
+                    doc.document.borrow_mut().SetUserInteractionState(
                         &mut doc.interaction_state.borrow_mut(),
                         mutation.state,
                         &|id| layout.Query().HasEffectiveAppearance(id),
@@ -269,7 +268,7 @@ impl LocalFrame {
             O::Effect(E::SetTapHighlight(target)) => page.SetTapHighlight(target),
             O::Effect(E::FadeTapHighlight) => page.FadeTapHighlight(),
             O::Effect(E::MouseClickActivation { target_node_id }) => {
-                let document = doc.engines.document.borrow().GetDocument().RootHandle().Identity();
+                let document = doc.document.borrow().GetDocument().RootHandle().Identity();
                 page.view_client
                     .borrow_mut()
                     .DidDispatchClick(document, target_node_id);
@@ -339,7 +338,7 @@ impl LocalFrame {
             }) => {
                 // FormSubmission::Create, form_submission.cc:272-275. Only
                 // non-empty actions resolve against the saved base URL.
-                let document_url = doc.engines
+                let document_url = doc
                     .document
                     .borrow()
                     .GetDocument()
@@ -390,7 +389,7 @@ impl LocalFrame {
     ) -> Option<R> {
         let page = self.Page()?;
         let doc = self.CurrentDocument()?;
-        let document = doc.engines.document.Handle();
+        let document = doc.document.Handle();
         let engine = page.InteractionEngine()?;
         match self.DomWindow() {
             Some(window) => window

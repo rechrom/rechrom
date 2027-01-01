@@ -275,15 +275,51 @@ describes nested browsing contexts in that Page.
 
 ```text
 Page / PageState
-├─ FrameTree
-│  └─ main LocalFrame
-│     ├─ current FrameDocument → DOM, optional style, layout and Window
-│     └─ child LocalFrame per local iframe, recursively
-│        └─ current FrameDocument → shared Page services, separate Document
+├─ MainFrame() → LocalFrame
+│  ├─ LocalFrameView → size, viewport and geometry in the parent
+│  ├─ current document → DOM, optional style, layout and Window
+│  └─ child LocalFrame per local iframe, recursively
+│     └─ its own view and current document
 └─ WebFrameWidget → optional ICompositorEngine
    ├─ MainCompositor → LayerTreeView → cc main side
    └─ SnapshotCompositor → root picture → borrowed raster target
 ```
+
+The Page owns the main frame directly. Each parent owns its children in
+insertion order. `PageState::FindFrame` checks the main frame's identity,
+then looks up a weak reference in the Page's subframe index. Each frame
+owns its view across navigation.
+
+For a normal rendering opportunity, `Page::UpdateRendering` coordinates
+input, animation and the rendering lifecycle. A style and layout pass starts
+at `MainFrame()`. Each [`LocalFrame`](browser/src/page/lifecycle/frame_step.rs)
+calls its own `UpdateViewSize`, `UpdateStyle`, `UpdateScrollOffsets` and
+`UpdateLayout` in order. Then it takes a snapshot of its children and
+recurses, following Blink's
+[`LocalFrameView::UpdateStyleAndLayoutIfNeededRecursive`](https://chromium.googlesource.com/chromium/src/+/6c1d401fcca5e1b0030563a90c2f2bba168e0c15/third_party/blink/renderer/core/frame/local_frame_view.cc#3380).
+The parent layout supplies the iframe's content size through `Query()`.
+The child layout receives its viewport through `UpdateFrame`. Each layout
+engine owns its own `LayoutObject` tree and decides how much to reflow.
+Even when inputs are current, a layout pass calls `Layout()` and lets
+the engine reuse clean geometry. A synchronous geometry query follows
+`Parent()` to update the target frame's ancestors first.
+
+For top-level navigations started by [Tab](browser_window/src/controller/tab.rs),
+[WebContents](web_contents/src/lib.rs) keeps the primary Page while the
+pending Page loads. [HistoryCommitted](browser_window/src/controller/mod.rs)
+promotes the pending Page. Cancelling before commit leaves the primary Page
+in place. A navigation within an existing frame, such as an iframe loading
+another document, keeps the containing Page.
+
+A `WeakDocument` callback checks the identity of the installed document
+bindings before accessing a frame. Holding an old document handle across a
+commit cannot redirect an old callback to the new document. Each frame lends
+a reference to its view through `View()`. The view holds the layout size,
+viewport, safe area, printing constraints and parent-relative geometry.
+Layout revisions, render-blocking state and lifecycle tasks live on the frame.
+A commit clears pending tasks for the retiring document before it publishes
+the replacement. The new Layout receives the current view size even when the
+window has stayed the same size.
 
 The DOM `window` belongs to a frame's script environment. A child frame
 can navigate independently inside the same Page. The local root's
@@ -300,7 +336,7 @@ frame tree lives on the document sequence.
 | --- | --- | --- |
 | Switch tabs | The tabs, their WebContents and live Pages | Selection, visibility, input and embedded Surface |
 | Same-document navigation | Page, frame and document | URL and history state |
-| Commit a new document in an existing LocalFrame | Page, frame and root widget | That frame's FrameDocument and its descendants |
+| Commit a new document in an existing LocalFrame | Page, frame and root widget | That frame's document, style, layout, animation, Window bindings and child frames |
 | Commit a pending Page in WebContents | Tab, WebContents, history controller and session storage namespace | The matching pending handle becomes primary. The host receives the previous handle |
 | Suspend and resume the window | BrowserWindow and WebContents | Visibility, activation and display metrics |
 
@@ -493,8 +529,11 @@ Pass [`PageRendering`](browser/src/page/page_rendering.rs) in
 frame uses the supplied document, style, layout and animation instances
 directly. Bind style to the same DOM as the document. A mismatch returns
 `InvalidInput`.
-Each [FrameDocument](browser/src/page/frame_document.rs) stores the entire
-group. [Child frame creation](browser/src/page/local_frame.rs) and
+Each LocalFrame holds its document, style, layout and animation instances
+in separate fields. [DocumentEngines](browser/src/page/document_engines.rs)
+carries the inputs at construction and holds handles for a synchronous
+operation that might cross a commit. Layout borrows the installed slot
+directly. A host DOM or layout read pins only the requested instance. [Child frame creation](browser/src/page/local_frame.rs) and
 [navigation](browser/src/page/local_frame_client.rs) call the group's
 `for_document` while the previous document is live. The group checks the
 incoming DOM, the new style owner and the identity of the layout instance.
@@ -515,7 +554,7 @@ loader, parser, fetch, decode and transport slots.
 | Constructor tree | Interface file | Owner file | Default owner |
 | --- | --- | --- | --- |
 | `PageRendering` | `—` | `browser/browser/src/page/page_rendering.rs` | `PageRendering` |
-| `├─ DocumentEngines` | `—` | `browser/document_engines/src/lib.rs` | `DocumentEngines` |
+| `├─ DocumentEngines` | `—` | `browser/browser/src/page/document_engines.rs` | `DocumentEngines` |
 | `│  ├─ IDocumentEngine` | `browser/document/document_contracts/src/lib.rs` | `browser/document/document/src/owner.rs` | `DocumentEngine` |
 | `│  │  ├─ IDocumentMutationEngine` | `browser/document/document_mutations/src/lib.rs` | `browser/document/document_mutations/src/lib.rs` | `DocumentMutationEngine` |
 | `│  │  │  └─ IMarkupParserEngine` | `loader/loading/document/parser/parser_contracts/src/markup.rs` | `loader/loading/document/parser/html_parser/src/markup.rs` | `MarkupParserEngine` |
@@ -527,7 +566,7 @@ loader, parser, fetch, decode and transport slots.
 | `│  │  │  └─ ICSSAnimationEventEngine` | `browser/document/animation/animation_events/src/lib.rs` | `browser/document/animation/animation_events/src/lib.rs` | `CSSAnimationEventEngine` |
 | `│  │  └─ IDocumentScrollEngine` | `browser/document/scroll/document_scroll/src/lib.rs` | `browser/document/scroll/document_scroll/src/lib.rs` | `DocumentScrollEngine` |
 | `│  │     └─ IScrollEventEngine` | `browser/document/scroll/scroll_events/src/lib.rs` | `browser/document/scroll/scroll_events/src/lib.rs` | `ScrollEventEngine` |
-| `│  ├─ IStyleEngine` | `style/style/src/engine.rs` | `style/style/src/engine.rs` | `DocumentStyleEngine` |
+| `│  ├─ IStyleEngine` | `style/style/src/engine/lifecycle.rs` | `style/style/src/engine.rs` | `DocumentStyleEngine` |
 | `│  ├─ ILayoutEngine` | `layout/layout/src/engine_lifecycle.rs` | `layout/layout/src/engine.rs` | `LayoutEngine` |
 | `│  └─ IAnimationEngine` | `animation/animation/src/engine.rs` | `animation/animation/src/engine.rs` | `AnimationEngine` |
 | `│     ├─ IAnimationTimelineEngine` | `animation/animation_data/src/timeline.rs` | `animation/document_timeline/src/engine.rs` | `AnimationTimelineEngine` |
@@ -535,7 +574,9 @@ loader, parser, fetch, decode and transport slots.
 | `│     │  ├─ ICSSTransitionEngine` | `animation/css/transitions/src/engine.rs` | `animation/css/transitions/src/engine.rs` | `CSSTransitionEngine` |
 | `│     │  └─ ICompositorAnimationPlanningEngine` | `animation/css/compositor_planning/src/engine.rs` | `animation/css/compositor_planning/src/engine.rs` | `CompositorAnimationPlanningEngine` |
 | `│     └─ IWebAnimationEngine` | `animation/web_animations/src/engine.rs` | `animation/web_animations/src/engine.rs` | `WebAnimationEngine` |
-| `├─ IPageLoaderEngine` | `loader/page_contracts/src/lib.rs` | `loader/page/src/browser.rs` | `BrowserLoader` |
+| `├─ IDocumentParserEngine` | `loader/loading/document/parser/parser_contracts/src/lib.rs` | `loader/loading/document/parser/document_parser/src/lib.rs` | `DocumentParserEngine` |
+| `├─ IResourceFetchEngine` | `loader/fetch/resources/src/assembly.rs` | `loader/fetch/fetcher/src/engine.rs` | `ResourceFetcher` |
+| `├─ IDecodeEngine` | `loader/decode/decode_contracts/src/engine.rs` | `loader/decode/decoder/src/engine.rs` | `DecodeEngine` |
 | `├─ IPaintEngine` | `paint/paint/src/paint_engine/engine_lifecycle.rs` | `paint/paint/src/paint_engine.rs` | `PaintEngine` |
 | `├─ ICompositorEngine` | `compositor/main_compositor/src/lib.rs` | `compositor/main_compositor/src/lib.rs` | `MainCompositor` |
 | `├─ IInteractionEngine` | `interaction/interaction/src/engine/lifecycle.rs` | `interaction/interaction/src/engine.rs` | `InteractionEngine` |
@@ -584,9 +625,9 @@ Neither depends on `browser` or the impl-side `compositor` package.
 
 | File under `document_engines/src/` | Responsibility |
 | --- | --- |
-| [lib.rs](document_engines/src/lib.rs) | Assemble the live group, validate ownership, create replacements and detach. |
+| [lib.rs](document_engines/src/lib.rs) | Construct the default engines and pass them to the host constructor. |
 | [style.rs](document_engines/src/style.rs) | Bind the selected style implementation to each new DOM. |
-| [layout.rs](document_engines/src/layout.rs) | Create and detach a resident layout tree for each document. |
+| [layout.rs](document_engines/src/layout.rs) | Provide the factory for a resident layout tree per document. |
 | [registry.rs](document_engines/src/registry.rs) | Select the default layout, SVG and geometry services. |
 
 | File under `../compositor/main_compositor/src/` | Responsibility |
@@ -597,19 +638,18 @@ Neither depends on `browser` or the impl-side `compositor` package.
 | [snapshot.rs](../compositor/main_compositor/src/snapshot.rs) | Build and submit one root picture to the target. |
 
 ```rust
-use browser::{BrowserLoader, DecodeServices, DocumentEngines,
-              FrameAttachmentEngine, InteractionEngine, InteractionModule,
+use browser::{DecodeServices, DocumentEngines,
+              DocumentParserEngine, InteractionEngine, InteractionModule,
               default_page_compositor, PageRendering, page_decode_engine, page_resource_fetch_engine};
 
 let components = browser::StyleComponents::default();
 let rendering = PageRendering::new(
     DocumentEngines::default_in(&allocator, components.clone()),
-    Box::new(BrowserLoader::new(
-        Box::new(FrameAttachmentEngine::default()),
-        page_resource_fetch_engine(),
-        page_decode_engine(DecodeServices::default()),
-        None,
-    )),
+    std::rc::Rc::new(DocumentParserEngine::default()),
+    page_resource_fetch_engine(),
+    page_decode_engine(DecodeServices::default()),
+    None,
+    None,
     Some(browser::default_page_paint(&allocator, components)),
     Some(Box::new(default_page_compositor(&allocator, context.options.fonts.render))),
     Some(InteractionModule::new(Box::new(InteractionEngine::default()))),
@@ -701,8 +741,31 @@ scroll engine owns each document's queues. An unchanged main-thread offset
 queues nothing. A compositor acknowledgement still reaches the paint
 update queue. Draining events leaves that batch intact.
 
+The frame owns the connection between Document and Layout. Document
+keeps no Layout handle. `IDocumentEngine::GetUpdate()` returns the next
+offset request first, leaving tree and frame changes pending. The frame
+can apply an offset synchronously during input handling. It releases
+the Layout borrow before reporting the result to `DidScrollOffset`.
+
+```rust
+let update = engines.document.GetUpdate();
+if let Some(input) = update.scroll_changed {
+    let changes = engines.ApplyScrollUpdate(input, is_local_root);
+    // A request can be clamped to the current position.
+    return changes;
+}
+```
+
+During lifecycle synchronization the frame drains any remaining offsets,
+then checks `fullscreen_scroll_block_changed` for root scrolling and `tree_changed`
+for DOM and style updates. The view independently supplies root constraints
+on document adoption and resize through `LocalFrame::InstallPreparedDocument` and
+`LocalFrame::SetLayoutSize`.
+Environment, font and image updates also reach `UpdateFrame` independently
+of these flags. A clean DOM can still need new geometry.
+
 After clamping or scroll anchoring, Layout reports the moved scrollers
-through `ILayoutEngine::Scroll().TakeScrollEventTargets()`. The frame
+through `UpdateScroll(ScrollUpdate::TakeEvents(...))`. The frame
 releases that borrow before calling `IDocumentEngine::DidLayoutScroll`.
 This replaces `ILayoutEngine::EnqueueScrollEvents` and the separate
 `PersistentDocument` scroll queue. The document rejects missing nodes and
@@ -855,7 +918,9 @@ performance remain unmeasured.
 
 | Field | Instance and lifetime |
 | --- | --- |
-| `loader` | One `Box<dyn PageLoader>` consumed at Page startup. Each frame receives its own `Rc<dyn IFrameLoaderEngine>` and borrows its status through `FrameLoaderQueries`. |
+| `parser` | Every frame uses the selected parser implementation with its own parse state. |
+| `fetcher`, `decoder` | Page binds the initial request context and host decoding services once. |
+| `transport`, `xhr` | Optional URL and script transports. |
 | `interaction` | An optional `InteractionModule` owns one boxed engine and the widget and frame entry points. Page binds its output sinks to that engine before installing the initial document. |
 | `initial.document` | `Rc<dyn IDocumentEngine>` owns the initial DOM. The result of `for_document` must adopt the exact arena committed by the loader. |
 | `initial.animation` | A `Box<dyn IAnimationEngine>` owns one document's effects and clock. See [animation assembly](../animation/README.md) for the constructor and nested selections. |
@@ -870,8 +935,6 @@ The names below refer to the public exports of `browser`.
 
 | Interface | Default implementation |
 | --- | --- |
-| `PageLoader` (Loader’s `IPageLoaderEngine`) | `BrowserLoader::default()` |
-| `IFrameAttachmentEngine` | `FrameAttachmentEngine` |
 | `IFrameLoaderEngine` | `FrameLoaderEngine` |
 | `IDecodeEngine` | `page_decode_engine(services)` returns a boxed instance |
 | `ILoaderEngine` | `default_loader_engine(fetcher)` returns a boxed instance |
@@ -924,17 +987,17 @@ The names below refer to the public exports of `browser`.
 | `IVizEngine` | `VizEngine` |
 | `IRendererEngine<T>` | [`RendererEngine<T>`](../renderer/README.md) with a culler and direct renderer |
 
-For document requests, `BrowserLoader::new` takes the frame attachment,
-initial fetcher, decoder and optional transport. The browser resolves open
-platform services and calls `PageLoader::start` once. The selected fetcher
+Pass the parser, fetcher, decoder and optional transports directly
+to `PageRendering::new`. Page construction binds platform services. The selected fetcher
 receives the first context via `BindContext`. A previously bound fetcher
 returns `InvalidInput`. The [fetch example](browser/src/page/layout_output_tests/loader_assembly/fetch.rs)
 keeps its selection through `ForDocument`, observes both the navigation
 stream and an external stylesheet, and checks the old context on detach.
 
-To retain the built-in frame navigation and client routing, implement
-`IFrameAttachmentEngine::attach` and return `FrameLoaderEngine::new(engine, owner, client)`.
-Choose one `Box<dyn ILoaderEngine>` per attachment. A decorator can wrap
+Each frame binds its own loader with `IFrameLoaderEngine::Init`. A host
+can supply an exclusive instance via `WebViewClient::TakeFrameLoader`.
+To retain built-in navigation with a different loop, call `InitWithEngine`
+in the custom loader's `Init` implementation. A decorator can wrap
 `default_loader_engine(fetcher)`. The selected instance receives the child's
 initial empty document, subsequent navigations, rendering scopes, script
 turns and cancellation. A full `IFrameLoaderEngine` replacement implements
@@ -943,22 +1006,23 @@ turns and cancellation. A full `IFrameLoaderEngine` replacement implements
 
 To keep the default commit loop and change just the document load, pass
 a `Box<dyn IDocumentLoaderEngine>` to `loader_engine_with_document`. Pass
-the resulting `Box<dyn ILoaderEngine>` to `FrameLoaderEngine::new`. The
+the resulting `Box<dyn ILoaderEngine>` to `FrameLoaderEngine::InitWithEngine`. The
 [document example](browser/src/page/layout_output_tests/loader_assembly/document.rs)
 observes the initial empty document, request failure, fetch-context changes,
 supplied input and parser progress from inside this boundary. The script
 host borrows the document engine as `&mut dyn DocumentParserDriver`.
 
-To supply a different engine, implement `browser::IStyleEngine`,
-`browser::ILayoutEngine` or `browser::IPaintEngine` and pass the instance
-in `Rc<RefCell<T>>` in the corresponding field. Page adapts it to the
-frame lifecycle. Style, layout and animation implement `for_document` to create new
-state for each commit or child frame. Paint receives `ResetForDocument`
-on the existing instance.
+Pass the live style and layout instances together with constructors for
+child frames and later documents. The built-in `browser::style_instances`
+and `browser::layout_instances` provide these pairs. LocalFrame holds the
+initial `Rc<RefCell<dyn IStyleEngine>>` and `Rc<RefCell<dyn ILayoutEngine>>`
+directly. Animation creates a fresh timeline through `for_document`.
+Paint receives `ResetForDocument` on the existing instance.
 
-Changes enter through `Apply`. The lifecycle calls `Update`, then consumes
-borrowed views through `Query`, layout fragments through `Fragments`,
-and the current painting through `Artifact`. The three read interfaces are
+Style and layout receive tree and frame inputs through `UpdateTree` and
+`UpdateFrame`. Style advances through `RecalcStyle()`, layout through
+`Layout()`, and paint through `Update`. Read the published layout via
+`Fragments` and the current painting via `Artifact`. The three read interfaces are
 `style::queries::StyleQueries`, `layout::queries::LayoutQueries` and
 `paint::queries::PaintQueries`. Each `Query()` returns a shared reference.
 An engine can lend itself or a separate object. Layout also lends focused
@@ -1015,7 +1079,11 @@ fn rendering(
 ) -> browser::PageRendering {
     browser::PageRendering::new(
         browser::DocumentEngines::default_in(allocator, components.clone()),
-        Box::new(browser::BrowserLoader::default()),
+        std::rc::Rc::new(browser::DocumentParserEngine::default()),
+        browser::page_resource_fetch_engine(),
+        browser::page_decode_engine(Default::default()),
+        None,
+        None,
         Some(browser::default_page_paint(allocator, components)),
         Some(Box::new(browser::default_page_compositor(allocator, fonts))),
         None,
@@ -1495,7 +1563,11 @@ let output = browser::MainCompositor::new(
 let components = browser::StyleComponents::default();
 let rendering = browser::PageRendering::new(
     browser::DocumentEngines::default_in(&context.memory_allocator, components.clone()),
-    Box::new(browser::BrowserLoader::default()),
+    std::rc::Rc::new(browser::DocumentParserEngine::default()),
+    browser::page_resource_fetch_engine(),
+    browser::page_decode_engine(Default::default()),
+    None,
+    None,
     Some(browser::default_page_paint(&context.memory_allocator, components)),
     Some(Box::new(output)),
     None,
@@ -1689,16 +1761,20 @@ assert_eq!(document.borrow().GetDocument().Title(), "Example");
 let context = browser::BrowserContext::with_script_provider(None);
 use std::{cell::RefCell, rc::Rc};
 let document = Rc::new(browser::DocumentEngine::default());
-let style = browser::StyleEngine::new(&document.borrow(), Default::default());
-let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
+let style = browser::style_instances(&document.borrow(), Default::default());
+let layout = browser::layout_instances(browser::CreateLayoutRegistry(), Default::default());
 let rendering = browser::PageRendering::new(
     browser::DocumentEngines::new(
         document,
-        Some(Rc::new(RefCell::new(style))),
-        Some(Rc::new(RefCell::new(layout))),
+        Some(style),
+        Some(layout),
         Box::new(browser::AnimationEngine::WithoutScript()),
     ),
-    Box::new(browser::BrowserLoader::default()),
+    std::rc::Rc::new(browser::DocumentParserEngine::default()),
+    browser::page_resource_fetch_engine(),
+    browser::page_decode_engine(Default::default()),
+    None,
+    None,
     None,
     None,
     None,
@@ -1750,7 +1826,7 @@ let fonts = browser::FontServices::new(
 );
 let context = browser::BrowserContext::new(None, browser::ContextOptions::new(fonts.into()));
 let document = Rc::new(browser::DocumentEngine::default());
-let style = browser::StyleEngine::new(
+let style = browser::style_instances(
     &document.borrow(),
     browser::StyleComponents {
         fonts: browser::StyleFontComponents {
@@ -1763,11 +1839,15 @@ let style = browser::StyleEngine::new(
 let rendering = browser::PageRendering::new(
     browser::DocumentEngines::new(
         document,
-        Some(Rc::new(RefCell::new(style))),
+        Some(style),
         None,
         Box::new(browser::AnimationEngine::WithoutScript()),
     ),
-    Box::new(browser::BrowserLoader::default()),
+    std::rc::Rc::new(browser::DocumentParserEngine::default()),
+    browser::page_resource_fetch_engine(),
+    browser::page_decode_engine(Default::default()),
+    None,
+    None,
     None,
     None,
     None,
@@ -1880,17 +1960,21 @@ compositor and layer tree commit path at link time.
 let context = browser::BrowserContext::with_script_provider(None);
 use std::{cell::RefCell, rc::Rc};
 let document = Rc::new(browser::DocumentEngine::default());
-let style = browser::StyleEngine::new(&document.borrow(), Default::default());
-let layout = browser::LayoutEngine::new(&browser::CreateLayoutRegistry());
+let style = browser::style_instances(&document.borrow(), Default::default());
+let layout = browser::layout_instances(browser::CreateLayoutRegistry(), Default::default());
 let paint = browser::PaintEngine::default();
 let rendering = browser::PageRendering::new(
     browser::DocumentEngines::new(
         document,
-        Some(Rc::new(RefCell::new(style))),
-        Some(Rc::new(RefCell::new(layout))),
+        Some(style),
+        Some(layout),
         Box::new(browser::AnimationEngine::WithoutScript()),
     ),
-    Box::new(browser::BrowserLoader::default()),
+    std::rc::Rc::new(browser::DocumentParserEngine::default()),
+    browser::page_resource_fetch_engine(),
+    browser::page_decode_engine(Default::default()),
+    None,
+    None,
     Some(Rc::new(RefCell::new(paint))),
     Some(Box::new(browser::SnapshotCompositor)),
     None,
@@ -1984,16 +2068,20 @@ let paint = paint::PaintEngine::new(
 );
 use std::{cell::RefCell, rc::Rc};
 let document = Rc::new(browser::DocumentEngine::default());
-let style = browser::StyleEngine::new(&document.borrow(), Default::default());
-let layout = browser::LayoutEngine::new(&layout);
+let style = browser::style_instances(&document.borrow(), Default::default());
+let layout = browser::layout_instances(layout, Default::default());
 let rendering = browser::PageRendering::new(
     browser::DocumentEngines::new(
         document,
-        Some(Rc::new(RefCell::new(style))),
-        Some(Rc::new(RefCell::new(layout))),
+        Some(style),
+        Some(layout),
         Box::new(browser::AnimationEngine::WithoutScript()),
     ),
-    Box::new(browser::BrowserLoader::default()),
+    std::rc::Rc::new(browser::DocumentParserEngine::default()),
+    browser::page_resource_fetch_engine(),
+    browser::page_decode_engine(Default::default()),
+    None,
+    None,
     Some(Rc::new(RefCell::new(paint))),
     Some(Box::new(browser::SnapshotCompositor)),
     None,

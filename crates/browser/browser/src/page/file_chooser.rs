@@ -66,7 +66,7 @@ impl Page {
         input: u64,
         paths: Vec<String>,
     ) -> io::Result<SetFileInputFilesOutcome> {
-        let frame = frame.unwrap_or(self.state.FrameTree().root);
+        let frame = frame.unwrap_or(self.state.MainFrame().state.Identity());
         let Some((directory, multiple)) = self.FileInputAttributes(frame, input) else {
             return Ok(SetFileInputFilesOutcome::NotFileInput);
         };
@@ -102,7 +102,7 @@ impl Page {
         input: u64,
         result: Option<FileChooserResult>,
     ) -> io::Result<()> {
-        let frame = frame.unwrap_or(self.state.FrameTree().root);
+        let frame = frame.unwrap_or(self.state.MainFrame().state.Identity());
         self.ApplyFilesChosen(frame, None, input, result, true)?;
         self.Lifecycle().UpdateFrameAndStartVisibleDeferredImages()
     }
@@ -110,8 +110,8 @@ impl Page {
     /// The `webkitdirectory` and `multiple` attributes of the file input
     /// `input` in `frame`'s current Document; None when it is not one.
     fn FileInputAttributes(&self, frame: u64, input: u64) -> Option<(bool, bool)> {
-        let doc = self.state.FrameTree().FrameOrMain(frame)?.CurrentDocument()?;
-        let owner = doc.engines.document.borrow();
+        let doc = self.state.FindFrame(frame)?.CurrentDocument()?;
+        let owner = doc.document.borrow();
         let document = owner.GetDocument();
         let index = document.FindNodeById(input)?;
         if document.InputType(index) != Some(dom::persistent_document::DOMInputType::kFile) {
@@ -137,12 +137,12 @@ impl Page {
     ) -> io::Result<()> {
         let current = self
             .state
-            .FrameTree()
-            .FrameOrMain(frame)
+            .MainFrame()
+            .FindFrame(frame)
             .and_then(|local| local.CurrentDocument())
             .is_some_and(|doc| {
                 document_identity.is_none_or(|identity| {
-                    doc.engines.document.borrow().GetDocument().RootHandle().Identity() == identity
+                    doc.document.borrow().GetDocument().RootHandle().Identity() == identity
                 })
             });
         if !current {

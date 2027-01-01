@@ -182,14 +182,12 @@ fn style_children_independently_change_committed_results_across_navigation() {
         ] {
             let probe = Probe::default();
             let mut rendering = navigation_engines();
-            let style = crate::StyleEngine::new(
+            let style = crate::style_instances(
                 &rendering.initial.document.borrow(),
                 components(branch, probe.clone()),
             );
-            rendering.initial.style = Some(Rc::new(RefCell::new(style)));
-            rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(
-                &crate::CreateLayoutRegistry(),
-            ))));
+            rendering.initial.SetTestStyle(style);
+            rendering.initial.SetTestLayout(crate::layout_instances(crate::CreateLayoutRegistry(), Default::default()));
             let mut page = context
                 .assemble_page(constraints(), None, None, rendering)
                 .unwrap();

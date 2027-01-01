@@ -1,6 +1,6 @@
 //! LocalFrameClient's navigation half as a frame's Interaction reaches it
 //! (core/frame/local_frame_client.h, implemented by LocalFrameClientImpl):
-//! LocalFrame::Navigate, FrameTree::FindOrCreateFrameForNavigation with the
+//! LocalFrame::Navigate, LocalFrame::FindOrCreateFrameForNavigation with the
 //! frame-tree facts Frame::CanNavigate reads, DownloadURL, the link-audit
 //! ping (PingLoader), the Navigation API's download navigate event, the
 //! FrameLoader's form-submission preconditions, the DocumentLoader's
@@ -21,7 +21,7 @@
 //! (Navigate), core/page/frame_tree.cc (FindOrCreateFrameForNavigation),
 //! core/loader/ping_loader.cc, core/loader/frame_loader.cc
 //! (ScheduleFormSubmission preconditions).
-use super::local_frame::{FrameTree, LocalFrame};
+use super::local_frame::LocalFrame;
 use super::*;
 use navigation_history::FrameLoadType;
 use interaction::embedder::navigation::{
@@ -80,22 +80,22 @@ fn ResourceURLRequest(request: &ResourceRequest) -> URLRequest {
 pub(crate) struct FrameNavigationClient {
     self_: Weak<Self>,
     frame: Weak<LocalFrame>,
-    document: Weak<FrameDocument>,
+    document: WeakDocument,
 }
 
 #[allow(non_snake_case)]
 impl FrameNavigationClient {
     /// The client of `frame` for its Document `document`.
-    pub(crate) fn new(frame: &Rc<LocalFrame>, document: &Rc<FrameDocument>) -> Rc<Self> {
+    pub(crate) fn new(frame: &Rc<LocalFrame>, document: &DocumentEngines) -> Rc<Self> {
         Rc::new_cyclic(|self_| Self {
             self_: self_.clone(),
             frame: Rc::downgrade(frame),
-            document: Rc::downgrade(document),
+            document: document.downgrade(),
         })
     }
     /// The client of the frame `token` of `domain` for its current Document.
-    fn ForFrame(domain: &Rc<FrameTree>, token: u64) -> Option<Rc<Self>> {
-        let frame = domain.FrameOrMain(token)?;
+    fn ForFrame(domain: &Rc<LocalFrame>, token: u64) -> Option<Rc<Self>> {
+        let frame = domain.FindFrame(token)?;
         let document = frame.CurrentDocument()?;
         Some(Self::new(&frame, &document))
     }
@@ -105,14 +105,12 @@ impl FrameNavigationClient {
     fn Frame(&self) -> Option<Rc<LocalFrame>> {
         self.frame.upgrade()
     }
-    fn Tree(&self) -> Option<Rc<FrameTree>> {
-        self.Frame()?.Tree()
+    fn LocalFrameRoot(&self) -> Option<Rc<LocalFrame>> {
+        self.Frame()?.LocalFrameRoot()
     }
     /// The bound Document while it is the frame's current Document.
-    fn Document(&self) -> Option<Rc<FrameDocument>> {
-        let current = self.Frame()?.CurrentDocument()?;
-        let bound = self.document.upgrade()?;
-        Rc::ptr_eq(&bound, &current).then_some(bound)
+    fn Document(&self) -> Option<DocumentEngines> {
+        self.document.upgrade()
     }
     fn Token(&self) -> u64 {
         self.Frame()
@@ -125,12 +123,12 @@ impl FrameNavigationClient {
     }
     fn DocumentEngine(&self) -> Rc<dyn document::engine::IDocumentEngine> {
         self.Document()
-            .map(|document| document.engines.document.clone())
+            .map(|document| document.document.clone())
             .expect("live Frame Document")
     }
     fn Live(&self) -> bool {
         self.Document()
-            .is_some_and(|document| document.engines.document.borrow().GetDocument().IsActive())
+            .is_some_and(|document| document.document.borrow().GetDocument().IsActive())
     }
     /// The frame's Interaction (its EventHandler's activation state).
     fn Engine(&self) -> Option<interaction::Interaction<'static>> {
@@ -155,7 +153,7 @@ impl FrameNavigationClient {
     /// LocalFrame::DomWindow()'s navigation owner while it serves the bound
     /// Document.
     fn WindowNavigation(&self) -> Option<Rc<NavigationWindowEnvironment>> {
-        let document = self.Document()?.engines.document.clone();
+        let document = self.Document()?.document.clone();
         let window = self.Frame()?.DomWindow()?;
         let navigation = window.navigation.clone();
         (navigation.Live() && Rc::ptr_eq(&navigation.Document(), &document))
@@ -231,13 +229,13 @@ impl FrameNavigationClient {
     /// target lookup's check and Location::SetLocation's
     /// (location.cc:293-302) for a WindowProxy's Location.
     pub(crate) fn CanNavigateTo(&self, target: u64, url: &str) -> bool {
-        let (Some(domain), Some(document)) = (self.Tree(), self.Document()) else {
+        let (Some(domain), Some(document)) = (self.LocalFrameRoot(), self.Document()) else {
             return false;
         };
         let Ok(parsed) = url::Url::parse(url) else {
             return false;
         };
-        let source_origin = document.engines
+        let source_origin = document
             .document
             .borrow()
             .GetDocument()
@@ -271,7 +269,7 @@ impl IAnchorNavigationClient for FrameNavigationClient {
         target: &str,
     ) -> AnchorNavigationLookup {
         let request = request.clone();
-        let Some(domain) = self.Tree() else {
+        let Some(domain) = self.LocalFrameRoot() else {
             return AnchorNavigationLookup::Denied;
         };
         let Some(source) = self.FrameToken() else {
@@ -342,7 +340,7 @@ impl IAnchorNavigationClient for FrameNavigationClient {
         invocation: Option<&dyn ScriptInvocation>,
         request: Rc<ResourceRequest>,
     ) {
-        let (Some(domain), Some(document)) = (self.Tree(), self.Document()) else {
+        let (Some(domain), Some(document)) = (self.LocalFrameRoot(), self.Document()) else {
             return;
         };
         let Some(resources) = document.Resources() else {
@@ -353,12 +351,12 @@ impl IAnchorNavigationClient for FrameNavigationClient {
             .map_or(weborigin::content_security_policy::CSPWorld::Main, |invocation| {
                 weborigin::content_security_policy::CSPWorld::Isolated(invocation.WorldIdentity())
             });
-        let source = document.engines.document.borrow();
+        let source = document.document.borrow();
         // PingLoader::SendLinkAuditPing reads the top frame's Document
         // (Frame::Tree().Top()) when the source is not that Document.
         let top = domain
-            .Document(domain.root)
-            .filter(|top| !Rc::ptr_eq(top, &document.engines.document));
+            .Document(domain.state.Identity())
+            .filter(|top| !Rc::ptr_eq(top, &document.document));
         let top = top.as_ref().map(|top| top.borrow());
         document_resources::ping_loader::SendLinkAuditPing(
             &resources,
@@ -602,7 +600,7 @@ impl AnchorNavigationTarget for LocalNavigationTarget {
 /// navigation's source frame.
 struct NativeNavigationContext<'a> {
     client: &'a FrameNavigationClient,
-    domain: Rc<FrameTree>,
+    domain: Rc<LocalFrame>,
 }
 impl interaction::embedder::navigation::LocalFrameNavigationContext
     for NativeNavigationContext<'_>
@@ -612,9 +610,9 @@ impl interaction::embedder::navigation::LocalFrameNavigationContext
         self.client.Token()
     }
     fn Parent(&self, frame: &u64) -> Option<u64> {
-        self.domain.Frame(*frame).map(|frame| frame.parent)
+        self.domain.FindSubframe(*frame).map(|frame| frame.parent)
     }
-    // The native FrameTree currently has no cross-Page opener Frame owner.
+    // The native LocalFrame currently has no cross-Page opener Frame owner.
     // Auxiliary context creation and its opener policy stay with the embedding.
     fn Opener(&self, _frame: &u64) -> Option<u64> {
         None
@@ -633,7 +631,7 @@ impl interaction::embedder::navigation::LocalFrameNavigationContext
             .clone()
     }
     fn IsMainFrame(&self, frame: &u64) -> bool {
-        *frame == self.domain.root
+        *frame == self.domain.state.Identity()
     }
     fn IsPageMainFrameFencedFrameRoot(&self, _frame: &u64) -> bool {
         false

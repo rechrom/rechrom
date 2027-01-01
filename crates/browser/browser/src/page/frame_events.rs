@@ -1,5 +1,5 @@
 //! The element event tasks a frame's Document posts to its Window, for the
-//! main frame and every child frame over the frame's `FrameDocument`:
+//! main frame and every child frame over the frame's `DocumentEngines`:
 //! ImageLoader's load/error event, HTMLLinkElement's stylesheet load/error
 //! event and the Document's or text control's selectionchange event. Each is
 //! posted on the Window's task runner when Blink posts it and dispatched with
@@ -67,7 +67,7 @@ impl FrameEventTasks {
 /// One posted event task's turn: its Document, the frame's interaction owner
 /// and the runtime the Window lends the task.
 struct EventTaskTurn<'a> {
-    doc: Rc<FrameDocument>,
+    doc: DocumentEngines,
     window: Weak<LocalDOMWindow>,
     runtime: &'a mut dyn JavaScriptRuntime,
     realm: &'a JavaScriptRealm,
@@ -84,7 +84,7 @@ impl EventTaskTurn<'_> {
         let Some(window) = self.window.upgrade() else {
             return;
         };
-        let document = self.doc.engines.document.Handle();
+        let document = self.doc.document.Handle();
         let interaction = window.interaction.clone();
         let mut event = Some(event);
         // The listeners run in this Window's ScriptState; an exception is
@@ -130,7 +130,7 @@ fn SelectionchangeEvent(
     })
 }
 
-impl FrameDocument {
+impl DocumentEngines {
     /// LocalDOMWindow::InstallNewDocument: the Window whose task runner this
     /// Document's element event tasks post to, and the interaction owner
     /// whose listeners run them. A later Window for the same Document
@@ -147,12 +147,12 @@ impl FrameDocument {
     }
     /// Post `task` on the Window's task runner. The task holds the Document
     /// weakly: a retired Document's tasks do nothing.
-    fn PostEventTask(self: &Rc<Self>, task: impl FnOnce(&mut EventTaskTurn<'_>) + 'static) {
+    fn PostEventTask(&self, task: impl FnOnce(&mut EventTaskTurn<'_>) + 'static) {
         let window = self.events.window.borrow();
         let Some(window) = window.as_ref() else {
             return;
         };
-        let doc = Rc::downgrade(self);
+        let doc = self.downgrade();
         let window_ref = window.window.clone();
         window.task_runner.EnqueueTaskWithRuntime(
             Box::new(move |runtime, realm| {
@@ -174,12 +174,12 @@ impl FrameDocument {
     /// task (blink/renderer/core/loader/image_loader.cc); the loader's event
     /// ticket names the event (load or error) and holds its load-event delay
     /// until dispatch.
-    pub(crate) fn QueueImageEvent(self: &Rc<Self>, id: u64) {
+    pub(crate) fn QueueImageEvent(&self, id: u64) {
         if !self.HasEventWindow() {
             return;
         }
         let ticket = {
-            let owner = self.engines.document.borrow();
+            let owner = self.document.borrow();
             let doc = owner.GetDocument();
             doc.FindNodeById(id)
                 .and_then(|node| doc.ExistingHTMLImageLoader(node))
@@ -195,7 +195,7 @@ impl FrameDocument {
                 return;
             }
             let delay = {
-                let owner = turn.doc.engines.document.borrow();
+                let owner = turn.doc.document.borrow();
                 let doc = owner.GetDocument();
                 if doc
                     .FindNodeById(id)
@@ -208,7 +208,7 @@ impl FrameDocument {
             };
             if let Some(_delay) = delay {
                 let skip = {
-                    let owner = turn.doc.engines.document.borrow();
+                    let owner = turn.doc.document.borrow();
                     let doc = owner.GetDocument();
                     doc.FindNodeById(id)
                         .is_some_and(|node| doc.HTMLImageLoaderShouldSkipEventDispatch(node))
@@ -239,12 +239,12 @@ impl FrameDocument {
     // than synchronously dispatches, HTMLLinkElement's load/error event. Preserve
     // the request signature so an event from an obsolete href cannot complete a
     // newer Rspack/Webpack stylesheet request on the same element.
-    pub(crate) fn QueueStyleSheetEvent(self: &Rc<Self>, id: u64, signature: String, loaded: bool) {
+    pub(crate) fn QueueStyleSheetEvent(&self, id: u64, signature: String, loaded: bool) {
         if !self.HasEventWindow() {
             return;
         }
         let request = {
-            let owner = self.engines.document.borrow();
+            let owner = self.document.borrow();
             let tree = owner.GetDocument();
             if !tree.FindNodeById(id).is_some_and(|i| tree.Node(i).IsHTMLElement("link")) {
                 return;
@@ -259,7 +259,7 @@ impl FrameDocument {
                 return;
             }
             let current_request = {
-                let owner = turn.doc.engines.document.borrow();
+                let owner = turn.doc.document.borrow();
                 let tree = owner.GetDocument();
                 tree.FindNodeById(id).is_some_and(|i| {
                     let node = tree.Node(i);
@@ -298,14 +298,14 @@ impl FrameDocument {
 
     /// Coalesce on the Document's Window task runner until dispatch starts.
     /// A listener can schedule the next event for this very same target.
-    pub(crate) fn QueueSelectionchangeEvent(self: &Rc<Self>, target: u64) {
+    pub(crate) fn QueueSelectionchangeEvent(&self, target: u64) {
         if !self.HasEventWindow() || !self.events.selectionchange.borrow_mut().insert(target) {
             return;
         }
         self.PostEventTask(move |turn| {
             turn.doc.events.selectionchange.borrow_mut().remove(&target);
             let on_document = {
-                let owner = turn.doc.engines.document.borrow();
+                let owner = turn.doc.document.borrow();
                 let document = owner.GetDocument();
                 if !document.IsActive() || document.FindNodeById(target).is_none() {
                     return;
@@ -317,25 +317,14 @@ impl FrameDocument {
     }
 }
 
-impl super::local_frame::FrameTree {
-    /// The child frames in frame-tree order (FrameTree::TraverseNext from
-    /// the main frame, which is not included).
-    fn ChildFramesInTreeOrder(&self) -> Vec<Rc<super::local_frame::LocalFrame>> {
-        let mut order = Vec::new();
-        let mut stack: Vec<_> = self.Children(self.root).into_iter().rev().collect();
-        while let Some(frame) = stack.pop() {
-            stack.extend(self.Children(frame.state.Identity()).into_iter().rev());
-            order.push(frame);
-        }
-        order
-    }
+impl super::local_frame::LocalFrame {
     /// Some local frame's Document, the main frame's included, has a
     /// scroll event queued for the next rendering opportunity's scroll steps.
-    pub(super) fn HasPendingScrollEvents(&self) -> bool {
+    pub(super) fn HasPendingScrollEvents(self: &Rc<Self>) -> bool {
         self.FramesInTreeOrder().iter().any(|frame| {
             frame
                 .CurrentDocument()
-                .is_some_and(|runtime| runtime.engines.document.HasPendingScrollEvents())
+                .is_some_and(|runtime| runtime.document.HasPendingScrollEvents())
         })
     }
     /// The child half of "run the scroll steps" in update the rendering:
@@ -346,18 +335,18 @@ impl super::local_frame::FrameTree {
     /// Document's events run in that child's Window and realm; a Document
     /// without a current Window has no listeners, and its queue empties.
     pub(super) fn DispatchChildFramesPendingScrollEvents(&self) {
-        for frame in self.ChildFramesInTreeOrder() {
+        for frame in self.Descendants() {
             let Some(runtime) = frame.CurrentDocument() else {
                 continue;
             };
-            if !runtime.engines.document.HasPendingScrollEvents() {
+            if !runtime.document.HasPendingScrollEvents() {
                 continue;
             }
             // A Document without a current Window has no listeners; its
             // queue empties.
             let Some(window) = runtime.Window() else {
-                runtime.engines.document.TakePendingScrollEvents();
-                runtime.engines
+                runtime.document.TakePendingScrollEvents();
+                runtime
                     .document
                     .borrow()
                     .GetDocument()

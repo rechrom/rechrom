@@ -14,11 +14,31 @@ example, use `StyleComponents { resolver, matching, ..Default::default() }`
 to supply a resolver and the matcher shared across the document. If every
 field is supplied, no default assembly runs.
 
-[Document replacement](style/src/engine.rs)
+[Document replacement](../browser/document_engines/src/lib.rs)
 calls the same constructor with the chosen services. Each new document
 owns its selector, pending mutations and caches. Attach the document's
-font cache through `StyleMutation::AttachFontEngine` when one is available.
+font cache through `StyleFrameUpdate::AttachFontEngine` when one is available.
 The optional metrics and text measurement services stay in `components.fonts`.
+
+## Frame lifecycle
+
+The [injected interface](style/src/engine/lifecycle.rs) has four methods.
+
+| Method | Responsibility |
+|---|---|
+| `UpdateTree` | Attach or detach a DOM, deliver interaction and container changes, and resolve element, pseudo and editing requests synchronously. |
+| `UpdateFrame` | Deliver media, focus and font facts or borrow a resolver for one print pass. |
+| `RecalcStyle()` | Recalculate dirty styles and return the impact, pending font work and CSS animation changes. |
+| `Query()` | Borrow a read-only `StyleQueries` view. |
+
+The frame owns the document and style engine. The style engine keeps a
+weak reference to the matching DOM. During recalc, a parent publishes
+its computed style before a child inherits it. The document retains
+changed node IDs for layout. Font retries merge animation work by node.
+Standalone callers with a stack-owned DOM can still use the concrete
+engine's borrowed-DOM operations.
+
+## Components
 
 The tree shows who selects each child. The right column names the package
 or module that implements the default. Use the [embedder exports](style/src/lib.rs)

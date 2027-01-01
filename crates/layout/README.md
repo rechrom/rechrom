@@ -3,6 +3,75 @@
 Layout is being separated by lifecycle responsibility instead of mirroring the
 old `layoutng_*` source-package names at the repository boundary.
 
+## Document lifecycle
+
+Construct a standalone engine with `LayoutEngine::new(&registry)`.
+Each browser `LocalFrame` holds the live [ILayoutEngine](layout/src/engine_lifecycle.rs)
+directly. The [document assembly](../browser/document_engines/src/lib.rs)
+supplies that instance and a constructor for later documents. It calls
+`LayoutEngine::new_in(registry.clone(), allocator)` with an `Arc<LayoutRegistry>`.
+Only the immutable registry is shared. Each child frame and navigation gets
+a fresh object tree, scroll state and fragment output.
+
+| Operation | Owner and result |
+|---|---|
+| `UpdateTree(document, update)` | The document sends attachment, edits and detachment. Layout owns the resident tree. |
+| `UpdateFrame(update)` | The host supplies root constraints, frame facts and typed commands. Synchronous results use borrowed slots. |
+| `UpdateScroll(update)` | Apply scroll commands synchronously. For offsets, report the target, previous and applied positions and whether the scroller moved. |
+| `Layout()` | The engine consumes dirty state and reports work and pending font requests. |
+| `Query()` | Borrow current facts, including node dimensions and input geometry. |
+| `Fragments()` | Traverse a published tree with `Ids()` or `Iter()` and query its fragment IDs. |
+
+The frame installs a document with `UpdateTree(document, LayoutTreeUpdate::Initialize)`.
+Layout owns the empty LayoutView even before the parser creates an element.
+DOM selects the dirty roots and supplies a synchronous child builder. Layout
+retains compatible objects. A declined `RebuildChildren` can retry as `Rebuild`,
+then widen to an ancestor. `Attach` reconciles the whole document. Each
+`Detach(id)` removes the named subtree, and `DetachDocument` releases the view.
+This follows Document::Initialize and Document::Shutdown (document.cc:3292-3428)
+and Element::RebuildLayoutTree (element.cc:6096-6186).
+
+```rust
+use layout::mutation::{FrameUpdate, LayoutTreeUpdate};
+use layout::values::Size;
+use layout::lifecycle::DocumentLease;
+
+let mut layout = layout::LayoutEngine::new(&registry);
+layout.UpdateFrame(FrameUpdate::SetLayoutSize {
+    available_size: Size { width: 320., height: 240. },
+    viewport: None,
+});
+layout.UpdateTree(document, LayoutTreeUpdate::Initialize);
+layout.UpdateTree(document, LayoutTreeUpdate::Attach(&mut attach_children));
+
+let _lease = DocumentLease::new(document);
+let result = layout.Layout();
+if !result.font_pending {
+    let output = layout.Query().Output();
+    let node = output.as_ref().and_then(|tree| tree.Node(node_id));
+    // A rendering host also sends FrameUpdate::PreparePaint before painting.
+}
+```
+
+Root size can arrive before a document exists. Attaching live nodes and
+reading them still require the document. The hosting lifecycle leases it
+for each pass, or uses `WithPageStyles` for a printed document.
+If `font_pending` is set, complete the host font requests before calling
+`Layout()` again. The current font catalog and font engine still come
+from frame inputs.
+
+Both script reads and rendering enter the same no-argument `Layout()`.
+Only the engine decides whether to run the algorithms. It reuses clean
+geometry and services pending sticky updates. This follows
+LocalFrameView::UpdateLayout (local_frame_view.cc:854,2786).
+`FrameUpdate::PreparePaint` publishes paint inputs under the same lease.
+`FrameUpdate::PaintInputs` and `FrameUpdate::ScrollPaint` refresh retained
+inputs only. A scroll that dirties geometry returns a refusal so the
+frame can run `Layout()`. Writes by the paint lifecycle use
+`PaintInputScope::WriteFragmentPaintData` with a current fragment ID.
+
+## Packages
+
 - `layout_invalidation` owns stable invalidation vocabulary and tree-agnostic
   propagation policy. The base crate implements a narrow adapter for its
   private `LayoutObject` identity; container-chain, intrinsic-width, anchor,

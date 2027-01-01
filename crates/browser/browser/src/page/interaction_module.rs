@@ -3,7 +3,7 @@ use super::*;
 
 type AttachInteraction = fn(
     &Rc<local_frame::LocalFrame>,
-    &Rc<FrameDocument>,
+    &DocumentEngines,
     &dyn interaction::embedder::IInteractionEngine,
 );
 
@@ -77,7 +77,7 @@ impl InteractionModule {
         }
     }
 
-    pub(super) fn Attach(&self, frame: &Rc<local_frame::LocalFrame>, doc: &Rc<FrameDocument>) {
+    pub(super) fn Attach(&self, frame: &Rc<local_frame::LocalFrame>, doc: &DocumentEngines) {
         (self.entries.attach)(frame, doc, self.engine.as_ref());
     }
 

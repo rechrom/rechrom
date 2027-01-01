@@ -81,8 +81,9 @@ impl IDocumentEngine for Owner {
         fn ScrollEventTarget(id: u64) -> Option<u64>;
         fn EnqueueScrollEventForScroller(id: u64);
         fn DidLayoutScroll(ids: &[u64]);
-        fn SetScrollOffset(id: u64, before: Offset, after: Offset, kind: ScrollType) -> LifecycleInvalidation;
-        fn DidCompositorScroll(id: u64, before: Offset, after: Offset) -> LifecycleInvalidation;
+        fn UpdateScroll(input: document::ScrollInput);
+        fn GetUpdate() -> document::DocumentLayoutUpdate;
+        fn DidScrollOffset(change: layout::queries::scroll::ScrollOffsetUpdate, compositor: bool, is_local_root: bool) -> LifecycleInvalidation;
         fn HasPendingScrollUpdates() -> bool;
         fn PendingScrollUpdateCount() -> usize;
         fn TakePendingScrollUpdates() -> PendingScrollUpdates;
@@ -90,7 +91,6 @@ impl IDocumentEngine for Owner {
         fn EnqueueScrollEventForNode(id: u64);
         fn HasPendingScrollEvents() -> bool;
         fn TakePendingScrollEvents() -> Vec<u64>;
-        fn ResizeViewport(layout_size: &mut Size, size: Size) -> LifecycleInvalidation;
     }
 }
 
@@ -114,7 +114,11 @@ fn page_uses_the_selected_owner_after_each_commit() {
         );
         let rendering = PageRendering::new(
             initial,
-            Box::new(BrowserLoader::default()),
+            std::rc::Rc::new(crate::DocumentParserEngine::default()),
+            crate::page_resource_fetch_engine(),
+            crate::page_decode_engine(Default::default()),
+            None,
+            None,
             None,
             None,
             None,
@@ -123,14 +127,14 @@ fn page_uses_the_selected_owner_after_each_commit() {
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         assert!(std::ptr::addr_eq(
             owner.as_ref(),
-            page.MainDocument().engines.document.as_ref()
+            page.MainDocument().document.as_ref()
         ));
         drop(owner);
         for generation in 1..=2 {
             page.ParseDocumentSource("<p id=target></p>").unwrap();
             let current = page.MainDocument();
             let committed = commits.borrow()[generation - 1].upgrade().unwrap();
-            assert!(Rc::ptr_eq(current.engines.document.arena(), &committed));
+            assert!(Rc::ptr_eq(current.document.arena(), &committed));
             let target = id(&page.state, "target");
             page.ApplyDOMMutation(DOMMutation {
                 mutation_type: DOMMutationType::kSetAttribute,
@@ -413,19 +417,20 @@ fn selected_scroll_service_keeps_its_policy_and_replaces_both_queues() {
             let previous = (generation == 2).then(|| {
                 let scroller = id(&page.state, "s");
                 let root = page.Document().GetDocument().RootHandle().Id();
-                old.engines.document
-                    .DidCompositorScroll(scroller, offset, Offset::default());
+                old.UpdateScroll(document::ScrollInput::Offset(ScrollMutation {
+                    target_node_id: scroller, offset: Offset::default(), scroll_type: ScrollType::kCompositor,
+                }), true);
                 (scroller, root)
             });
             page.ParseDocumentSource("<div id=s style='height:20px;overflow:hidden'><div style='height:100px'></div></div>").unwrap();
             page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
             let current = page.MainDocument();
             assert_eq!(created.get(), generation);
-            assert!(!current.engines.document.HasPendingScrollEvents());
-            assert!(!current.engines.document.HasPendingScrollUpdates());
+            assert!(!current.document.HasPendingScrollEvents());
+            assert!(!current.document.HasPendingScrollUpdates());
             if let Some((scroller, root)) = previous {
-                assert_eq!(old.engines.document.TakePendingScrollEvents(), [root]);
-                let pending = old.engines.document.TakePendingScrollUpdates();
+                assert_eq!(old.document.TakePendingScrollEvents(), [root]);
+                let pending = old.document.TakePendingScrollUpdates();
                 assert_eq!(pending.updates.len(), 1);
                 assert_eq!(pending.updates[0].node_id, scroller);
             }
@@ -436,12 +441,14 @@ fn selected_scroll_service_keeps_its_policy_and_replaces_both_queues() {
                 scroll_type: ScrollType::kProgrammatic,
             });
             let root = page.Document().GetDocument().RootHandle().Id();
-            assert_eq!(current.engines.document.TakePendingScrollEvents(), [root]);
-            current
-                .engines.document
-                .DidCompositorScroll(node_id, offset, offset);
-            assert!(!current.engines.document.HasPendingScrollEvents());
-            let pending = current.engines.document.TakePendingScrollUpdates();
+            assert_eq!(current.document.TakePendingScrollEvents(), [root]);
+            let ack = current.UpdateScroll(document::ScrollInput::Offset(ScrollMutation {
+                target_node_id: node_id, offset, scroll_type: ScrollType::kCompositor,
+            }), true);
+            assert!(!ack.scroll_changed);
+            assert_eq!(ack.invalidation, LifecycleInvalidation::SCROLL_OFFSET);
+            assert!(!current.document.HasPendingScrollEvents());
+            let pending = current.document.TakePendingScrollUpdates();
             assert!(pending.compositor_owned);
             assert_eq!(pending.updates.len(), 1);
             assert_eq!(pending.updates[0].node_id, node_id);
