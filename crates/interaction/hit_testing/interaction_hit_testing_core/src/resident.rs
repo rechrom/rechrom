@@ -154,7 +154,10 @@ impl<'a> ResidentFragment<'a> {
             floating_descendants: physical.is_some_and(|f| f.HasFloatingDescendantsForPaint()),
             destroyed_or_moved: physical.is_some_and(|f| f.IsLayoutObjectDestroyedOrMoved()),
             clip_overflow: self.cursor.ViewHitTestOverflowClip().is_some(),
-            scroll_container: self.Object().IsScrollContainer(),
+            // BoxFragmentPainter::NodeAtPoint (box_fragment_painter.cc:
+            // 2322-2334) reads the fragment. A column borrows its owner's
+            // LayoutObject but does not scroll its contents a second time.
+            scroll_container: physical.is_some_and(|fragment| fragment.IsScrollContainer()),
             non_overlay_overscroll_container: physical
                 .is_some_and(|fragment| fragment.IsNonOverlayOverscrollScrollContainer()),
             non_visible_overflow: self.Object().ShouldClipOverflowAlongEitherAxis(),

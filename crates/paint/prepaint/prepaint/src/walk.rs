@@ -1521,6 +1521,7 @@ impl PrePaintTreeWalk {
         data: &PrePaintFragmentData,
         force_subtree: bool,
         context_changed: bool,
+        cull_changed: bool,
         base: &ChildContext,
         parent_invalidation: &PaintInvalidatorContext,
         display_item_fragment: u32,
@@ -1529,14 +1530,8 @@ impl PrePaintTreeWalk {
         let record = data.WalkRecord();
         let invalidation = fragment.pre_paint_invalidation;
         let client = fragment.paint.DisplayItemClientId();
-        if self.document.full_walk || force_subtree || context_changed || !record.walked {
+        if context_changed || !data.WasWalked() {
             return Err(SKIP_REJECT_FORCED);
-        }
-        if invalidation.own() {
-            return Err(SKIP_REJECT_OWN);
-        }
-        if invalidation.descendants() {
-            return Err(SKIP_REJECT_DESCENDANTS);
         }
         if base.blocking_wheel_event_handler_changed
             || base.canvas_contents.is_some()
@@ -1547,6 +1542,36 @@ impl PrePaintTreeWalk {
             || self.document.must_visit_clients.contains(&client)
         {
             return Err(SKIP_REJECT_WALK_STATE);
+        }
+        // PrePaintTreeWalk::Walk (pre_paint_tree_walk.cc:1340-1344,
+        // 1499-1512,1588-1589) clears an object's flags after the last
+        // fragment. Two columns can link that same completed fragment.
+        // Our clears run after the walk, so the second link must ignore
+        // those already-consumed flags. A paint-only walk retains the
+        // previous link until another layout supplies new geometry.
+        // A change to the inherited context above can move both links.
+        // Full walks and cull updates below apply once to this box.
+        if fragmentainer != 0
+            && record.fragmentainer != fragmentainer
+            && (record.last_walk == self.document.consuming_walks
+                || !self.document.source_result_changed)
+            && record.walked_owner == WalkedOwner(fragment.Cursor())
+            && fragment
+                .Cursor()
+                .Cursor()
+                .PhysicalFragment()
+                .is_some_and(|f| f.IsCSSBox() && f.GetBreakToken().is_null())
+        {
+            return Ok(());
+        }
+        if self.document.full_walk || force_subtree || cull_changed {
+            return Err(SKIP_REJECT_FORCED);
+        }
+        if invalidation.own() {
+            return Err(SKIP_REJECT_OWN);
+        }
+        if invalidation.descendants() {
+            return Err(SKIP_REJECT_DESCENDANTS);
         }
         let owner = WalkedOwner(fragment.Cursor());
         if owner == (0, 0) || record.walked_owner != owner {
@@ -1995,7 +2020,7 @@ impl PrePaintTreeWalk {
             )
         });
         let mut record = PrePaintWalkRecord {
-            walked: true,
+            last_walk: self.document.consuming_walks,
             walked_owner: WalkedOwner(cursor),
             link_offset: cursor.ViewOffsetInContainer(),
             size: fragment.ViewSize(),
@@ -3226,13 +3251,15 @@ impl PrePaintTreeWalk {
             let walked_owner = WalkedOwner(cursor);
             let child_context_digest = digest.unwrap_or(record.child_context_digest);
             let child_cull = child_cull.unwrap_or(record.child_cull);
-            if record.walked_owner != walked_owner
+            if record.fragmentainer != 0
+                || record.walked_owner != walked_owner
                 || record.child_context_digest != child_context_digest
                 || record.child_cull != child_cull
                 || record.subtree_inherits_cull != subtree_inherits_cull
                 || record.subtree_has_out_of_flow != subtree_has_out_of_flow
             {
                 data.SetWalkRecord(PrePaintWalkRecord {
+                    last_walk: self.document.consuming_walks,
                     walked_owner,
                     subtree_inherits_cull,
                     subtree_has_out_of_flow,
@@ -3336,10 +3363,10 @@ impl PrePaintTreeWalk {
                         &child,
                         data,
                         force_children,
+                        children_context_changed,
                         // A cull-only change needs a walk only down to
                         // independent cull rects (CullRectUpdater::UpdateForSelf).
-                        children_context_changed
-                            || (children_cull_changed && !data.WalkRecord().subtree_inherits_cull),
+                        children_cull_changed && !data.WalkRecord().subtree_inherits_cull,
                         base,
                         &invalidation_context,
                         child_display_item_fragment,
@@ -4112,7 +4139,7 @@ impl PrePaintTreeWalk {
                 .PrePaintData::<PrePaintFragmentData>()
                 .is_some_and(|data| {
                     let record = data.WalkRecord();
-                    record.walked
+                    record.last_walk != 0
                         && record.walked_owner == WalkedOwner(root.Cursor())
                         && record.display_item_fragment == root_display_item_fragment
                         && record.fragmentainer == root_fragmentainer
@@ -4128,7 +4155,7 @@ impl PrePaintTreeWalk {
         self.document.display_item_fragment_scope = Some(root_display_item_fragment);
         self.document.fragmentainer_scope = Some(root_fragmentainer);
         // This walk visits objects and clears their paint flags.
-        self.document.consuming_walks = self.document.consuming_walks.wrapping_add(1);
+        self.document.consuming_walks = self.document.consuming_walks.wrapping_add(1).max(1);
         self.WalkObject(
             root,
             WalkContext {

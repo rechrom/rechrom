@@ -121,8 +121,9 @@ impl std::fmt::Debug for PrePaintFragmentData {
 /// hands it a context with the same digest may keep its FragmentData.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PrePaintWalkRecord {
-    /// A PrePaint walk visited this occurrence at least once.
-    pub walked: bool,
+    /// The document walk that consumed this occurrence's flags. Zero
+    /// means the occurrence has no committed visit yet.
+    pub last_walk: u64,
     /// The PhysicalFragment (or FragmentItem and its container) address the
     /// visit walked; compared, never dereferenced.
     pub walked_owner: (usize, usize),
@@ -322,7 +323,7 @@ impl PrePaintFragmentData {
 
     /// Whether a PrePaint walk produced this occurrence's state.
     pub fn WasWalked(&self) -> bool {
-        self.walk_record.walked
+        self.walk_record.last_walk != 0
     }
 
     /// LayoutBox::PreviousGapGeometries (see `previous_gap_rules`).

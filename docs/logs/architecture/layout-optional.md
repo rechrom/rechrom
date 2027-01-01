@@ -1082,7 +1082,59 @@ two engines agreed on the target of `elementFromPoint(50, 10)` and
 on that child's bounding box. Initially both showed the container
 background there. After resizing, Chromium showed the child's new
 color on repaint. The Rechrom display list contained no 44 by 26 px
-drawing for the child. This remains an open painting difference.
+drawing for the child in `4f99779bf`.
+
+##### Painting a completed child linked by several columns
+
+A tall item can keep the first track open while the second track has
+already finished its child. The cursor returns to the earlier group
+before the spanning item can start. In the two-track Page regression,
+two columns link the same completed 44 by 26 px box. Its links have
+different offsets, while its LayoutBox has one physical fragment and
+one FragmentData. The CSSOM projection uses the final layout position.
+The paint offset depends on which links required a PrePaint visit.
+
+* Blink 156 `pre_paint_tree_walk.cc:1340-1357,1499-1512,1588-1589`
+  checks the break token to identify the last piece and clears its
+  object's flags on exit. Rechrom defers the clears until the walk
+  finishes. The walk record stores the consuming walk number in place
+  of its visited bit. When the same completed physical owner recurs in
+  another column, the second link sees the flags as consumed. A
+  paint-only update preserves the previous link. A changed ancestor
+  context can still move both links. Separate fragments of a continuing
+  child retain their own records.
+* `box_fragment_painter.cc:396-403,1209-1216` opens a display-item
+  scope for each fragmentainer. Paint now takes this value from the
+  current cursor. A non-self-painting layer inherits that scope. A
+  self-painting layer uses the index in its LayoutBox, as in
+  `paint_layer_painter.cc:355-361,758-778`. Layout, PrePaint and Paint
+  use the same calculation for boxes. The walk needs no extra pass over
+  the fragment tree or map of occurrences.
+* For hit testing, `box_fragment_painter.cc:2322-2334` reads
+  `IsScrollContainer()` from the physical fragment. A column inside
+  an overflow-hidden multicol container has no LayoutObject of its
+  own. Inheriting the owner's scroll bit used to make hit testing
+  request an overscroll offset from the anonymous column.
+
+On the first full walk the background is visible at (50, 10). After
+changing the column height from 60 to 47 px the orange child paints at
+(36, 0), its CSSOM box starts at (128, -47), and the hit still targets
+the child. The regression also changes the tall sibling, hides and
+shows the painted item and restores the column height.
+
+The same-page Chromium 156 comparison on Linux now matches all 9,501
+rectangles and 576 frames on the previous 228 pages. All 30 steps in
+the extended three-page check agree on pixels, hit target and CSSOM
+geometry. The separate overflow-hidden case completed all five steps.
+In a further 38 cases, 2,973 rectangles and 186 hit targets agree.
+Exact images increased from 72 to 181 of 186. The remaining five are
+three changes under `overflow:clip`, one size change with both children
+fragmented, and one initial load with a 135 px first item. Three
+independent reruns matched that initial load. The first capture is
+included in the five differences. Four additional cases with a tall
+second item triggered the existing PostLayout assertion. Two Chromium
+reference sequences stopped before completion, one overlapping those
+four cases. These five inputs are outside the comparison counts.
 
 #### Browser comparisons
 

@@ -234,16 +234,16 @@ impl<'n, 'f> PaintObject<'n, 'f> {
         }
     }
 
-    /// The active ScopedDisplayItemFragment (box_fragment_painter.cc:394-403,
-    /// paint_layer_painter.cc:776-778, inline_box_fragment_painter.cc:63-64):
-    /// Layout resolves it on the paint sidecar from the scope the fragment
-    /// cursor walk carries (layout_output.rs PhysicalDisplayItemFragment).
+    /// A physical fragment may be linked by more than one fragmentainer.
+    /// ScopedDisplayItemFragment belongs to the current paint walk
+    /// (box_fragment_painter.cc:1209-1216), while FragmentData is shared.
     pub fn DisplayItemFragment(self) -> u32 {
         if let Some(node) = self.FixtureNode() {
             return node.DisplayItemFragment();
         }
-        self.fragment
-            .map_or(0, |fragment| fragment.ViewDisplayItemFragment())
+        self.cursor
+            .and_then(PaintFragmentCursor::DisplayItemFragmentScope)
+            .unwrap_or_else(|| self.fragment.map_or(0, |fragment| fragment.ViewDisplayItemFragment()))
     }
 
     /// Whether ObjectPaintProperties holds the slot of `role`

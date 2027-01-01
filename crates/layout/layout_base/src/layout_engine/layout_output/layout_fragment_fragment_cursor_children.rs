@@ -195,7 +195,7 @@ impl<'a> PaintFragmentChildren<'a> {
         Self {
             sources: FragmentChildren::new(cursor.source),
             state: cursor.state,
-            display_item_fragment: cursor.ChildDisplayItemFragmentScope(),
+            display_item_fragment: cursor.DisplayItemFragmentScope(),
         }
     }
 }

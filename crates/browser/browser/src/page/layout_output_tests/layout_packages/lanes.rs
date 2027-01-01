@@ -6,6 +6,7 @@ use super::optional::{enable_grid_lanes, host_page};
 use super::*;
 use layout::registry::{GridLanesLayoutEngine, IGridLanesLayoutEngine};
 use layout_style::style::{
+    computed_style::ComputedStyleBuilder,
     flow_tolerance::FlowTolerance,
     grid_lanes_direction::{GridLanesDirection, GridLanesOrientation},
 };
@@ -334,6 +335,17 @@ fn paint_dense_lanes(context: &crate::BrowserContext, source: &str) -> Vec<u32> 
 }
 
 fn dense_lanes_for_paint(context: &crate::BrowserContext, source: &str) -> Page {
+    lanes_for_paint(context, source, None, |builder| {
+        builder.SetGridLanesPack(style_values::EGridLanesPack::kDense);
+    })
+}
+
+fn lanes_for_paint(
+    context: &crate::BrowserContext,
+    source: &str,
+    interaction: Option<crate::InteractionModule>,
+    configure: impl FnOnce(&mut ComputedStyleBuilder),
+) -> Page {
     let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
         grid: None,
         grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
@@ -342,16 +354,14 @@ fn dense_lanes_for_paint(context: &crate::BrowserContext, source: &str) -> Page 
     let mut rendering = PageRendering::default_in(
         &context.memory_allocator,
         context.options.fonts.render,
-        None,
+        interaction,
     );
     rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
     let mut page = Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap();
     // Supply the experimental display before the first paint artifact
     // is recorded. ParseDocumentSource would already have painted it.
     page.ParseDocument(source, 16 * 1024, 4096).unwrap();
-    enable_grid_lanes(&mut page, |builder| {
-        builder.SetGridLanesPack(style_values::EGridLanesPack::kDense);
-    });
+    enable_grid_lanes(&mut page, configure);
     page
 }
 
@@ -728,6 +738,78 @@ fn grid_lanes_redraw_dense_gap_rules_after_leaving_multicol() {
                 );
                 assert_eq!(sample(&pixels), [[200, 226, 219, 255]; 3]);
             }
+        }
+    });
+}
+
+#[test]
+fn grid_lanes_keep_the_completed_items_paint_offset_on_column_reentry() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = lanes_for_paint(
+            &context,
+            r#"<!doctype html><style>body{margin:0}
+            #wrap{columns:3;column-gap:12px;column-fill:auto;width:264px;height:60px;overflow:hidden}
+            #lanes{background:#c8e2db;grid-template-columns:36px 44px}
+            #a{grid-column:1;height:84px;background:#1e4277}
+            #b{grid-column:2;height:26px;background:#da603c}
+            #c{grid-column:1/3;height:36px;background:#3d854c}
+            #d{grid-column:2;height:19px;background:#85346e}</style>
+            <section id="wrap"><div id="lanes"><div id="a"></div><div id="b"></div>
+            <div id="c"></div><div id="d"></div></div></section>"#,
+            Some(crate::InteractionModule::default()),
+            |_| {},
+        );
+        let sample = |page: &mut Page| paint_lanes(page)[10 * 320 + 50].to_ne_bytes();
+        // The initial full walk visits both links to b. On relayout the
+        // first visit consumes its flags. The CSSOM box still belongs to
+        // the last layout result, whose offset is above the second column.
+        assert_eq!(sample(&mut page), [200, 226, 219, 255]);
+        for (node, style, x, y, color) in [
+            ("wrap", "height:47px", 128., -47., [218, 96, 60, 255]),
+            ("a", "height:103px", 220., -94., [218, 96, 60, 255]),
+            ("a", "", 128., -47., [218, 96, 60, 255]),
+            ("b", "background:#1122bb", 128., -47., [17, 34, 187, 255]),
+            ("b", "visibility:hidden", 128., -47., [200, 226, 219, 255]),
+            ("b", "background:#1122bb", 128., -47., [17, 34, 187, 255]),
+            ("wrap", "", 128., -60., [17, 34, 187, 255]),
+        ] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, node),
+                name: "style".into(),
+                value: style.into(),
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(sample(&mut page), color, "{node} {style}");
+            let b = id(&page.state, "b");
+            let target = if style == "visibility:hidden" {
+                "lanes"
+            } else {
+                "b"
+            };
+            let hits = crate::page::frame_dom_host::HitTestPoint(
+                &page.MainDocument(),
+                50.,
+                10.,
+                false,
+            )
+            .unwrap();
+            assert_eq!(hits.first().copied(), Some(id(&page.state, target)));
+            let rects = main_document(&page.state)
+                .Layout()
+                .borrow()
+                .Query()
+                .Output()
+                .unwrap()
+                .Node(b)
+                .unwrap()
+                .HTMLClientRectsForDocument(1., true);
+            let [r] = rects.as_slice() else {
+                panic!("expected one CSSOM box for b, got {}", rects.len());
+            };
+            assert_eq!([r.x, r.y, r.width, r.height], [x, y, 44., 26.]);
         }
     });
 }

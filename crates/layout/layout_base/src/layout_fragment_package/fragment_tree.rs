@@ -793,6 +793,37 @@ fn ClientInstanceId(object: *const LayoutObject) -> Option<u64> {
     (!object.is_null()).then(|| unsafe { &*(object as *const DisplayItemClient) }.Id() as u64)
 }
 
+/// The display-item scope opened by a box, if any. A non-self-painting
+/// layer still paints with its parent. Only PaintLayerPainter opens the
+/// layer's index scope (paint_layer_painter.cc:355-361,758-778).
+pub(crate) fn BoxDisplayItemFragment(
+    fragment: &crate::physical_box_fragment::PhysicalBoxFragment,
+) -> Option<u32> {
+    if fragment.IsFragmentainerBox() {
+        // box_fragment_painter.cc:396-403,1209-1216.
+        let token = fragment.GetBreakToken();
+        return Some(if token.is_null() {
+            0
+        } else {
+            unsafe { &*token }.SequenceNumber() + 1
+        });
+    }
+    if !fragment.HasSelfPaintingLayer() {
+        return None;
+    }
+    let object = unsafe { fragment.GetLayoutObject().as_ref() }?;
+    let mut fragments = crate::fragment_data_iterator::AccompaniedFragmentIterator::new(object);
+    let mut index = 0;
+    while let Some(physical) = fragments.GetPhysicalBoxFragment() {
+        if std::ptr::eq(physical, fragment) {
+            return Some(index);
+        }
+        index += 1;
+        fragments.Advance();
+    }
+    None
+}
+
 /// Identity of a fragmentainer box (column or page area): its owner's
 /// DisplayItemClient and the display-item fragment BoxFragmentPainter
 /// scopes it with (break token SequenceNumber + 1). The last fragmentainer
@@ -1720,7 +1751,7 @@ impl FragmentPaintData {
     /// paint descendants, or `None` when it paints in its paint parent's
     /// scope. A fragmentainer box opens its break token's SequenceNumber()+1
     /// (0 without a token; core/paint/box_fragment_painter.cc:394-403), a
-    /// layer box its index in LayoutBox::PhysicalFragments()
+    /// self-painting layer box its index in LayoutBox::PhysicalFragments()
     /// (core/paint/paint_layer_painter.cc:776-778), an inline item its
     /// FragmentItem::FragmentId() (core/paint/inline_box_fragment_painter.cc:63-64).
     /// Detached fixtures without an owner keep the stored value.
@@ -1730,34 +1761,7 @@ impl FragmentPaintData {
             ResidentFragmentOwner::None => Some(self.paint.display_item_fragment),
             ResidentFragmentOwner::InlineItem { .. } => Some(self.ViewDisplayItemFragment()),
             ResidentFragmentOwner::Physical(_) => {
-                let box_fragment = self.ResidentBoxFragment()?;
-                if box_fragment.IsFragmentainerBox() {
-                    // cpp: core/paint/box_fragment_painter.cc:398-403,1211-1212
-                    let token = box_fragment.GetBreakToken();
-                    return Some(if token.is_null() {
-                        0
-                    } else {
-                        unsafe { &*token }.SequenceNumber() + 1
-                    });
-                }
-                // PaintLayerPainter scopes each physical fragment using its
-                // index in the owning LayoutBox.
-                // cpp: core/paint/paint_layer_painter.cc:776-778
-                let object = unsafe { box_fragment.GetLayoutObject().as_ref() }?;
-                if !object.HasLayer() {
-                    return None;
-                }
-                let mut fragments =
-                    crate::fragment_data_iterator::AccompaniedFragmentIterator::new(object);
-                let mut index = 0;
-                while let Some(physical) = fragments.GetPhysicalBoxFragment() {
-                    if std::ptr::eq(physical, box_fragment) {
-                        return Some(index);
-                    }
-                    index += 1;
-                    fragments.Advance();
-                }
-                None
+                BoxDisplayItemFragment(self.ResidentBoxFragment()?)
             }
         }
     }

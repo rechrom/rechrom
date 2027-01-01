@@ -925,7 +925,7 @@ impl LayoutPaintState {
 
 /// The display-item fragment a physical fragment paints under: its own scope
 /// (a fragmentainer's break-token sequence, box_fragment_painter.cc:398-403,
-/// 1211-1212; a layered box's fragment index in its LayoutBox,
+/// 1211-1212; a self-painting box's fragment index in its LayoutBox,
 /// paint_layer_painter.cc:776-778), else the scope `inherited` from the walk
 /// that reached it.
 fn PhysicalDisplayItemFragment(
@@ -937,30 +937,7 @@ fn PhysicalDisplayItemFragment(
     }
     let box_fragment =
         unsafe { &*(fragment as *const PhysicalFragment as *const PhysicalBoxFragment) };
-    if box_fragment.IsFragmentainerBox() {
-        let token = box_fragment.GetBreakToken();
-        return Some(if token.is_null() {
-            0
-        } else {
-            unsafe { &*token }.SequenceNumber() + 1
-        });
-    }
-    let Some(object) = (unsafe { box_fragment.GetLayoutObject().as_ref() }) else {
-        return inherited;
-    };
-    if !object.HasLayer() {
-        return inherited;
-    }
-    let mut fragments = crate::fragment_data_iterator::AccompaniedFragmentIterator::new(object);
-    let mut index = 0;
-    while let Some(physical) = fragments.GetPhysicalBoxFragment() {
-        if std::ptr::eq(physical, box_fragment) {
-            return Some(index);
-        }
-        index += 1;
-        fragments.Advance();
-    }
-    inherited
+    crate::fragment_tree::BoxDisplayItemFragment(box_fragment).or(inherited)
 }
 
 /// Opaque, publication-scoped identity of a physical or inline occurrence.
@@ -2191,11 +2168,12 @@ impl<'a> PaintFragmentCursor<'a> {
         Some(unsafe { &*state.Slot(self.source.PaintOwner(), self.display_item_fragment) })
     }
 
-    /// The display-item fragment scope this cursor's children inherit: an
+    /// The active ScopedDisplayItemFragment for this occurrence and its
+    /// children (box_fragment_painter.cc:1209-1216). An
     /// atomic inline's FragmentItem::FragmentId (box_fragment_painter.cc:
     /// 2025-2026,2071-2072), a box's own scope, else this cursor's inherited
     /// one.
-    pub(crate) fn ChildDisplayItemFragmentScope(self) -> Option<u32> {
+    pub fn DisplayItemFragmentScope(self) -> Option<u32> {
         match self.source {
             FragmentCursor::Physical { fragment, .. } => {
                 PhysicalDisplayItemFragment(fragment, self.display_item_fragment)
