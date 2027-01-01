@@ -2575,16 +2575,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "grid_lanes_layout"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "grid_tracks",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
+]
+
+[[package]]
 name = "grid_layout"
 version = "0.0.1"
 dependencies = [
  "browser_tracing",
  "font_engine",
  "foundation",
+ "grid_tracks",
  "layout_base",
  "layout_geometry",
  "layout_style",
  "style_values",
+]
+
+[[package]]
+name = "grid_tracks"
+version = "0.0.1"
+dependencies = [
+ "font_engine",
+ "foundation",
+ "layout_base",
+ "layout_geometry",
+ "layout_style",
 ]
 
 [[package]]
@@ -4386,6 +4409,7 @@ dependencies = [
  "foundation",
  "fragment_repeater",
  "gfx",
+ "grid_lanes_layout",
  "grid_layout",
  "image_resource",
  "inline_layout",

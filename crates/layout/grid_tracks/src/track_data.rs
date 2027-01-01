@@ -223,7 +223,7 @@ impl GridRangeBuilder {
     // cpp: layoutng/internal/grid_track_collection.h:125-128
     // The ComputedStyle constructor is grid code
     // (layoutng_grid/grid_track_collection_style.cc) only the grid package
-    // calls: `grid_layout::tracks_style::GridRangeBuilderNew`.
+    // calls: `grid_tracks::track_style::GridRangeBuilderNew`.
 
     // cpp: layoutng/internal/grid_track_collection.h:159-162
     pub fn new_from_tracks(
@@ -250,6 +250,14 @@ impl GridRangeBuilder {
         Self::new_from_tracks(explicit_tracks, implicit_tracks, auto_repetitions, 0)
     }
 
+    /// Grid Lanes covers every candidate before it knows the occupied
+    /// lines. Only final placement needs the indices for a real item.
+    pub fn EnsureUncachedTrackCoverage(&mut self, start: u32, span: u32) {
+        GridRangeBuilderEnsureTrackCoverage(
+            self, start, span, std::ptr::null_mut(), std::ptr::null_mut(),
+        );
+    }
+
     // cpp: layoutng/internal/grid_track_collection.h:134-144
     pub fn EnsureTrackCoverage(
         &mut self,
@@ -258,15 +266,8 @@ impl GridRangeBuilder {
         start_index: *mut u32,
         end_index: *mut u32,
     ) {
-        unsafe {
-            GridRangeBuilderEnsureTrackCoverage(
-                self,
-                start_line,
-                span_length,
-                start_index,
-                end_index,
-            )
-        }
+        debug_assert!(!start_index.is_null() && !end_index.is_null());
+        GridRangeBuilderEnsureTrackCoverage(self, start_line, span_length, start_index, end_index);
     }
 
     pub fn FinalizeRanges(&mut self, needs_intrinsic_track_size: bool) -> GridRangeVector {
@@ -781,7 +782,7 @@ impl GridSizingTrackCollection {
 
     // BuildSets(const ComputedStyle&, ...) is grid code
     // (layoutng_grid/grid_track_collection_style.cc:43-58):
-    // `grid_layout::tracks_style::GridSizingTrackCollectionBuildSets`.
+    // `grid_tracks::track_style::GridSizingTrackCollectionBuildSets`.
 
     pub fn SetIndefiniteGrowthLimitsToBaseSize(&mut self) {
         unsafe { GridSizingTrackCollectionSetIndefiniteGrowthLimitsToBaseSize(self) }

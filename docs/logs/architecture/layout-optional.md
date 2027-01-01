@@ -3,8 +3,8 @@
 A host can select either block family independently and have the same
 engine construct its objects, measure their intrinsic widths and lay
 them out. Both default to absent. The layout facade also offers an
-opt-in implementation for rows, spaces, padded content, fractions,
-radicals, scripts, text tokens and operators. See the
+opt-in Grid Lanes engine for definite tracks and a MathML engine for
+rows, spaces, padded content, fractions, radicals, scripts, text tokens and operators. See the
 [host example](../../../crates/layout/README.md#host-supplied-grid-lanes-and-mathml)
 and the [page test](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/optional.rs).
 
@@ -36,7 +36,8 @@ the assembly change from physical package ownership.
 | Private creation paths in `layout_base/src/internal` | `boundary/layout_boundary/layout_invalidation_layout_object_factory.rs`, `layout_block/layout_algo_block_layout_block.rs` | Check factory results at both entry points |
 | Private selector in `layout_base/src/internal` | `block_node/layout_algo_block_block_node.rs` | Keep one selector for the two algorithm calls |
 | MathML implementation | [mathml_layout](../../../crates/layout/mathml_layout/src/lib.rs) | The facade exposes `registry::MathMLLayoutEngine`. The leaf depends on layout_base, layout_geometry, layout_style, style_values, foundation and font_engine. |
-| Grid Lanes implementation | The host supplies the concrete engine. | The browser fixture lives outside production Layout. Add a leaf crate when the implementation exists. |
+| Grid Lanes implementation | [grid_lanes_layout](../../../crates/layout/grid_lanes_layout/src/lib.rs) | The facade exposes `registry::GridLanesLayoutEngine`. The host can omit Grid independently. |
+| Shared track operations | [grid_tracks](../../../crates/layout/grid_tracks/src/lib.rs) | The two grid algorithms share this package and own separate placement state. |
 
 `LayoutOptions.mathml` and `LayoutOptions.grid_lanes` take an optional
 `Arc` each. Manual hosts use `RegisterMathML` and `RegisterGridLanes`.
@@ -331,8 +332,58 @@ out of sync after a `displaystyle` change.
   checks compact and normal sizes with an explicit denominator font
   size, and confirms release after a clean update.
 
-Grid Lanes placement, its invalidation, reversed overflow and recursive
-subgrid operations remain open.
+The host fixture measured dispatch only. The following checks exercise
+the bundled implementation.
+
+### Grid Lanes on definite tracks
+
+Blink at the pinned revision uses a single grid axis. The other axis
+stacks children. The [engine](../../../crates/layout/grid_lanes_layout/src/lib.rs)
+is an opt-in implementation of `IGridLanesLayoutEngine`. It creates named
+and anonymous `LayoutBlock` objects with the Grid Lanes class. Each
+`Measure` or `Layout` call creates a fresh algorithm. No placement data
+survives the pass. The document's ordinary block cache can reuse a clean
+result.
+
+| Operation | Owner and data flow |
+|---|---|
+| Choose the family | `layout/src/lib.rs` registers the host's Arc for the two factories and the algorithm. Both default slots for Grid Lanes stay empty. |
+| Resolve lines and size tracks | `grid_tracks/src/{lines,names,track_style,track_sizing,tracks,track_data}.rs` supplies shared line and sizing operations. `items.rs`, `item_data.rs` and `baselines.rs` provide item geometry and row baselines. |
+| Place a two-dimensional grid | `grid_layout/src/{algorithm,placement,positioned,builder,tree}.rs` retains the ordinary grid's placement, sizing tree and recursive calls. |
+| Size a single track axis | `grid_lanes_layout/src/sizing.rs` resolves the explicit grid, implicit start offset and candidate spans. Definite tracks need only the range boundaries of the virtual items. |
+| Choose and place a span | `grid_lanes_layout/src/placement.rs` maintains an open end per track. `algorithm.rs` supplies child constraints, accounts for margins and gaps and builds the fragment. `baselines.rs` accumulates the resulting baselines. |
+
+In `core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:91-179`, columns
+get their intrinsic widths from the tracks. For rows both widths equal
+the max-content inline stack. In `grid_lanes_running_positions.cc:124-236`,
+a span starts at the maximum occupied position across its tracks. The
+minimum of these maxima plus the resolved flow tolerance determines
+the eligible starts. Search from the cursor in track order and wrap once.
+Only automatic placement advances the cursor. The implementation reads
+single-track ends directly and maintains a decreasing queue of maxima
+for wider spans.
+
+The current scope includes explicit definite sizes, fixed implicit tracks,
+integer repetition, definite auto-fill, order, named and negative lines,
+spans, margins, ordinary alignment and reversed directions. The engine
+reports `UnsupportedLayout` for content-dependent and flexible tracks,
+auto-fit, dense packing, inherited or recursive subgrids and block
+fragmentation. Stacking-axis alignment, baseline-sharing groups, explicit
+out-of-flow grid lines and gap decorations still need separate work.
+
+The Linux dev Page comparison used Chromium 156.0.8078.79 with
+`CSSGridLanesLayout` enabled. The Rechrom test host selected Grid Lanes
+without ordinary Grid and supplied the experimental values on the resolved
+root style. Author CSS stays disabled in the default host. All 269 DOM
+rectangles and all 51 RGBA frames matched across 33 pages at 320 × 200
+and DPR 1. The updates included changing templates, spans, order,
+child removal and resizing an auto-fill grid.
+
+The native Layout client exported the same 13 methods in five builds.
+With Block, Inline and painting selected, adding Grid Lanes increased
+the stripped shared library by 347,120 bytes. With the default engines
+including Grid the increase was 127,872 bytes. These measurements use
+Linux dev dependencies and cover the client library alone.
 
 ### Text drawings and partial raster
 

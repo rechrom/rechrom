@@ -1,6 +1,7 @@
 use crate::{
     positions::GridPlacementData,
-    items::ComputeOutOfFlowItemPlacement,
+    placement::GridPlacement,
+    tracks::GridLayoutTrackCollection,
     sizing::{TrackEndOffset, TrackStartOffset},
 };
 use crate::items::GridItemData;
@@ -9,6 +10,73 @@ use layout_geometry::geometry::logical_rect::LogicalRect;
 use layout_style::style::{
     computed_style::ComputedStyle, grid_enums::GridTrackSizingDirection::kForColumns,
 };
+
+// cpp: layoutng_grid/grid_item.cc:383-452
+fn ComputeOutOfFlowItemPlacement(
+    item: &mut GridItemData,
+    tracks: &GridLayoutTrackCollection,
+    placement_data: &GridPlacementData,
+    grid_style: &ComputedStyle,
+) {
+    debug_assert!(item.IsOutOfFlow());
+    let direction = tracks.Direction();
+    let columns = direction == kForColumns;
+    let placement = if columns {
+        &mut item.column_placement
+    } else {
+        &mut item.row_placement
+    };
+    let start = &mut placement.offset_in_range.begin;
+    let end = &mut placement.offset_in_range.end;
+    GridPlacement::ResolveOutOfFlowItemGridLines(
+        tracks,
+        &placement_data.line_resolver,
+        grid_style,
+        item.node.Style(),
+        placement_data.StartOffset(direction),
+        start,
+        end,
+    );
+    if cfg!(debug_assertions) {
+        if *start != u32::MAX && *end != u32::MAX {
+            debug_assert!(*end <= tracks.EndLineOfImplicitGrid());
+            debug_assert!(*start < *end);
+        } else if *start != u32::MAX {
+            debug_assert!(*start <= tracks.EndLineOfImplicitGrid());
+        } else if *end != u32::MAX {
+            debug_assert!(*end <= tracks.EndLineOfImplicitGrid());
+        }
+    }
+    let count = tracks.RangeCount();
+    let start_range = &mut placement.range_index.begin;
+    if *start != u32::MAX {
+        if count == 0 {
+            debug_assert_eq!(*start, 0);
+            *start_range = 0;
+        } else {
+            *start_range = if *start < tracks.EndLineOfImplicitGrid() {
+                tracks.RangeIndexFromGridLine(*start)
+            } else {
+                count - 1
+            };
+            *start -= tracks.RangeStartLine(*start_range);
+        }
+    }
+    let end_range = &mut placement.range_index.end;
+    if *end != u32::MAX {
+        if count == 0 {
+            debug_assert_eq!(*end, 0);
+            *end_range = 0;
+        } else {
+            *end_range = if *end != 0 {
+                tracks.RangeIndexFromGridLine(*end - 1)
+            } else {
+                0
+            };
+            *end -= tracks.RangeStartLine(*end_range);
+        }
+    }
+}
 
 // cpp: layoutng_grid/grid_oof_placement.h:16-21
 // cpp: layoutng_grid/grid_oof_placement.cc:12-61

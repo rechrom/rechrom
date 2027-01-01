@@ -1,8 +1,9 @@
+use grid_tracks::baselines::GridBaselineAccumulator;
+use grid_tracks::track_style::{CalculateAutomaticRepetitions, ComputeAvailableSizes};
 use crate::gaps::GapSegmentStateAggregator;
 use crate::geometry::{GridLayoutData, GridLayoutSubtree, GridLayoutTree};
 use foundation::StableSort;
 use crate::{
-    baselines::GridBaselineAccumulator,
     token::{GridBreakTokenData, GridItemPlacementData},
     sizing::*,
     lines::GridLineResolver,
@@ -18,7 +19,7 @@ use crate::{
 };
 use foundation::{kIndefiniteSize, HeapVector, IsParallelWritingMode, LayoutUnit, MakeGarbageCollected, Member, To};
 use style_values::{EBoxDecorationBreak, EBreakBetween, EReadingFlow};
-use crate::items::{GridItemData, GridItemIndices, GridItems};
+use crate::items::{AlignmentOffset, GridItemData, GridItemIndices, GridItems};
 use crate::groups::VirtualItems;
 use crate::tracks::{
     GridLayoutTrackCollection, GridSizingTrackCollection,

@@ -1,0 +1,13 @@
+//! Grid and Grid Lanes share line resolution, item sizing and track geometry.
+//! Each algorithm owns its placement order and supplies item contributions.
+#![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
+
+pub mod baselines;
+mod item_data;
+pub mod items;
+pub mod lines;
+mod names;
+mod track_data;
+pub mod track_sizing;
+pub mod track_style;
+pub mod tracks;

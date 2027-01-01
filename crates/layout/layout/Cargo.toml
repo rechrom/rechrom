@@ -31,6 +31,7 @@ paged_layout = { path = "../paged/paged_layout" }
 fragment_repeater = { path = "../fragment_repeater" }
 flex_layout = { path = "../flex_layout" }
 grid_layout = { path = "../grid_layout" }
+grid_lanes_layout = { path = "../grid_lanes_layout" }
 mathml_layout = { path = "../mathml_layout" }
 table_layout = { path = "../table/table_layout" }
 float_placement = { path = "../floats/float_placement" }

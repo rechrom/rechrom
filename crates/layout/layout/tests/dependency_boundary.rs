@@ -27,6 +27,8 @@ const INTERNAL: &[&str] = &[
     "fragment_repeater",
     "flex_layout",
     "grid_layout",
+    "grid_lanes_layout",
+    "grid_tracks",
     "mathml_layout",
     "replaced_layout",
     "table_layout",

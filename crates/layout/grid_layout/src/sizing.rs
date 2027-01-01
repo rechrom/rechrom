@@ -7,15 +7,14 @@ use crate::{
 };
 use font_engine::description::FontBaseline;
 use foundation::LayoutUnit;
-use foundation::{kIndefiniteSize, HashMap, WritingMode};
-use foundation::{LengthType, MinimumValueForLength};
+use foundation::{kIndefiniteSize, WritingMode};
+use foundation::LengthType;
 use crate::items::GridItemData;
 use crate::tracks::GridLayoutTrackCollection;
 use layout_base::logical_box_fragment::LogicalBoxFragment;
 use crate::items::{AxisEdge, GridItems};
 use crate::tracks::{GridSizingTrackCollection, GridTrackBaselines, PropertyId};
 use layout_base::{
-    box_fragment_builder::BoxFragmentBuilder,
     internal::{
         baseline_utils::BaselineGroup,
         block_node::BlockNode,
@@ -24,7 +23,7 @@ use layout_base::{
         gap::gap_geometry::GapGeometry,
         layout_input_node::MinMaxSizesFloatInput,
         length_utils::*,
-        min_max_sizes::{MinMaxSizes, MinMaxSizesResult},
+        min_max_sizes::MinMaxSizesResult,
     },
     layout_result::LayoutResult,
     physical_box_fragment::PhysicalBoxFragment,
@@ -40,32 +39,8 @@ use layout_style::style::{
     computed_style::ComputedStyle,
     grid_area::{GridArea, GridSpan},
     grid_enums::GridTrackSizingDirection::{self, *},
-    grid_track_list::{GridTrackList, GridTrackRepeatType},
-    grid_track_size::{GridTrackSize, GridTrackSizeHashTraits},
 };
 
-// cpp: layoutng_grid/grid_layout_utils.h:41-48
-// cpp: layoutng_grid/grid_layout_utils.cc:30-56
-pub fn AlignmentOffset(
-    container: LayoutUnit,
-    size: LayoutUnit,
-    start: LayoutUnit,
-    end: LayoutUnit,
-    baseline: LayoutUnit,
-    edge: AxisEdge,
-    safe: bool,
-) -> LayoutUnit {
-    let mut free = container - size - start - end;
-    if safe {
-        free = free.ClampNegativeToZero();
-    }
-    match edge {
-        AxisEdge::kStart => start,
-        AxisEdge::kCenter => start + free / 2,
-        AxisEdge::kEnd => start + free,
-        AxisEdge::kFirstBaseline | AxisEdge::kLastBaseline => baseline,
-    }
-}
 // cpp: layoutng_grid/grid_layout_utils.h:50-68
 #[derive(Clone, Copy)]
 pub struct GridTrackGap {
@@ -299,128 +274,6 @@ pub fn LayoutGridItemForMeasure(
     item.node
         .Layout(space, std::ptr::null(), std::ptr::null(), std::ptr::null())
 }
-// cpp: layoutng_grid/grid_layout_utils.cc:295-341
-pub fn ComputeAvailableSizes(
-    bsp: &BoxStrut,
-    node: &BlockNode,
-    space: &ConstraintSpace,
-    builder: &BoxFragmentBuilder,
-    available: &mut LogicalSize,
-    min: &mut LogicalSize,
-    max: &mut LogicalSize,
-) {
-    if available.inline_size == kIndefiniteSize {
-        let sum = bsp.InlineSum();
-        let sizes = ComputeMinMaxInlineSizes(
-            space,
-            node,
-            builder.BorderPadding(),
-            None,
-            &|_| {
-                MinMaxSizesResult::new(
-                    MinMaxSizes {
-                        min_size: kIndefiniteSize,
-                        max_size: kIndefiniteSize,
-                    },
-                    false,
-                )
-            },
-            TransferredSizesMode::kNormal,
-            FitContentMode::kNormal,
-            kIndefiniteSize,
-        );
-        min.inline_size = (sizes.min_size - sum).ClampNegativeToZero();
-        max.inline_size = if sizes.max_size == LayoutUnit::Max() {
-            sizes.max_size
-        } else {
-            (sizes.max_size - sum).ClampNegativeToZero()
-        };
-    }
-    if available.block_size == kIndefiniteSize {
-        let sum = bsp.BlockSum();
-        let sizes =
-            ComputeInitialMinMaxBlockSizes(space, node, builder.BorderPadding(), kIndefiniteSize);
-        min.block_size = (sizes.min_size - sum).ClampNegativeToZero();
-        max.block_size = if sizes.max_size == LayoutUnit::Max() {
-            sizes.max_size
-        } else {
-            (sizes.max_size - sum).ClampNegativeToZero()
-        };
-    }
-}
-// cpp: layoutng_grid/grid_layout_utils.cc:343-460
-pub fn CalculateAutomaticRepetitions(
-    tracks: &GridTrackList,
-    gutter: LayoutUnit,
-    mut available: LayoutUnit,
-    min: LayoutUnit,
-    mut max: LayoutUnit,
-    intrinsic: Option<&HashMap<GridTrackSize, LayoutUnit, GridTrackSizeHashTraits>>,
-) -> u32 {
-    debug_assert!(tracks.HasAutoRepeater());
-    if available == kIndefiniteSize {
-        available = min;
-    } else {
-        max = available;
-    }
-    let mut auto_size = LayoutUnit::default();
-    let mut non_auto = LayoutUnit::default();
-    for repeat in 0..tracks.RepeaterCount() {
-        let auto = matches!(
-            tracks.RepeatType(repeat),
-            GridTrackRepeatType::kAutoFill | GridTrackRepeatType::kAutoFit
-        );
-        let mut repeat_size = LayoutUnit::default();
-        for i in 0..tracks.RepeatSize(repeat) {
-            let size = tracks.RepeatTrackSize(repeat, i);
-            let is_intrinsic = size.IsTrackDefinitionIntrinsic();
-            if is_intrinsic && intrinsic.is_none() {
-                return 0;
-            }
-            let min = size
-                .HasFixedMinTrackBreadth()
-                .then(|| MinimumValueForLength(size.MinTrackBreadth(), available));
-            let max = size
-                .HasFixedMaxTrackBreadth()
-                .then(|| MinimumValueForLength(size.MaxTrackBreadth(), available));
-            let mut contribution = if is_intrinsic {
-                *intrinsic
-                    .unwrap()
-                    .get(size)
-                    .expect("intrinsic repeat track size is absent")
-            } else {
-                match (min, max) {
-                    (Some(a), Some(b)) => a.max(b),
-                    (Some(a), None) | (None, Some(a)) => a,
-                    _ => LayoutUnit::default(),
-                }
-            };
-            if auto {
-                contribution = contribution.max(LayoutUnit::from_signed(1));
-            }
-            repeat_size += contribution + gutter;
-        }
-        if !auto {
-            non_auto += repeat_size * tracks.RepeatCount(repeat, 0);
-        } else {
-            debug_assert_eq!(auto_size, LayoutUnit::default());
-            auto_size = repeat_size;
-        }
-    }
-    debug_assert!(auto_size > LayoutUnit::default());
-    non_auto -= gutter;
-    let count = if max != LayoutUnit::Max() {
-        ((max - non_auto) / auto_size).Floor()
-    } else {
-        ((available - non_auto) / auto_size).Ceil()
-    };
-    if count <= 0 {
-        1
-    } else {
-        count as u32
-    }
-}
-
 // cpp: layoutng_grid/grid_layout_utils.cc:467-494
 fn ComputeTrackSizesInRange(
     tracks: &GridLayoutTrackCollection,

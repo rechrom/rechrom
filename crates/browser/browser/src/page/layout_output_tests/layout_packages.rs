@@ -8,6 +8,8 @@ mod forms;
 #[cfg(feature = "inline_layout")]
 mod inline;
 #[cfg(feature = "inline_layout")]
+mod lanes;
+#[cfg(feature = "inline_layout")]
 mod list;
 #[cfg(feature = "inline_layout")]
 mod multicol;

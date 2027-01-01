@@ -14,7 +14,7 @@ The grouping directory contains the following sibling packages.
 |---|---|---|---|
 | Host selects engines | One optional instance per family | `layout/src/lib.rs` called fixed registration functions | `LayoutOptions.grid` and `LayoutOptions.flex` in the same facade |
 | Layout measures and lays out a grid | One leaf owning the Grid implementation | `layout_algo_grid/src/registration.rs` created two owners | [grid_layout/src/engine.rs](../../../crates/layout/grid_layout/src/engine.rs) implements `IGridLayoutEngine` |
-| Grid retains placements and tracks | Private sibling files | `grid_item/data.rs` and `grid_track_collection/types.rs` | `grid_layout/src/{items,item_data,tracks,track_data}.rs` next to `placement.rs` and `track_sizing.rs` |
+| Grid retains placements and tracks | Private sibling files | `grid_item/data.rs` and `grid_track_collection/types.rs` | `grid_layout/src/placement.rs` uses `grid_tracks/src/{items,item_data,tracks,track_data,track_sizing}.rs` |
 | Layout measures and lays out a flex container | One leaf owning the Flex implementation | `layout_algo_flex/src/registration.rs` created two owners | [flex_layout/src/engine.rs](../../../crates/layout/flex_layout/src/engine.rs) implements `IFlexLayoutEngine` |
 | Flex breaks lines and distributes space | Private sibling files | `flex_line_breaker.rs` and `line_flexer.rs` | `flex_layout/src/{wrapping,distribution}.rs` next to `algorithm.rs` |
 | Layout freezes the registration | Shared base | Only Table checked instance identity | [layout_base/src/layout_registry.rs](../../../crates/layout/layout_base/src/layout_registry.rs) checks Grid, Flex and Table |
@@ -24,7 +24,10 @@ The direct package edges are `layout → grid_layout → layout_base` and
 and foundational types. The facade's defaults choose `GridLayoutEngine` and
 `FlexLayoutEngine`. An embedding may replace either instance, omit the
 capability or use `RegisterGrid` and `RegisterFlex` for selective assembly.
-Grid Lanes stays independently optional.
+Grid Lanes stays independently optional. Both `grid_layout` and
+`grid_lanes_layout` now depend on [grid_tracks](../../../crates/layout/grid_tracks/src/lib.rs).
+The [single-axis algorithm](layout-optional.md#grid-lanes-on-definite-tracks)
+shares the line resolver, item data and track machinery with Grid.
 
 Both contracts require `ILayoutAlgorithmEngine<BlockLayoutParams<'a>,
 BlockMeasureParams<'a>>`, named and anonymous creation, and the family

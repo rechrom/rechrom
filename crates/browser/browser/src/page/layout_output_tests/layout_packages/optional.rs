@@ -125,6 +125,27 @@ pub(super) fn host_page(context: &crate::BrowserContext, options: layout::Layout
     Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()
 }
 
+// CSSGridLanesLayout is experimental. Supply its computed values at
+// the style boundary without changing author CSS exposure.
+pub(super) fn enable_grid_lanes(page: &mut Page, configure: impl FnOnce(&mut ComputedStyleBuilder)) {
+    page.UpdateStyle().unwrap();
+    let _heap = foundation::LayoutHeapScope::new();
+    let node = id(&page.state, "lanes");
+    let main = page.MainDocument();
+    let mut owner = main.engines.document.borrow_mut();
+    let document = owner.GetDocumentMut();
+    let index = document.FindNodeById(node).unwrap();
+    let mut style = document.ResolvedStyleFor(index).unwrap().clone();
+    let mut builder =
+        ComputedStyleBuilder::from_style(unsafe { &*style.computed_style_owner.Get() });
+    builder.SetDisplay(EDisplay::kGridLanes);
+    configure(&mut builder);
+    style.SetComputedStyleOwner(foundation::Persistent::from_ptr(
+        builder.TakeStyle().cast_mut(),
+    ));
+    document.SetResolvedStyle(index, style);
+}
+
 fn axis_height(cursor: FragmentCursor<'_>) -> Option<LayoutUnit> {
     if unsafe { cursor.GetLayoutObject().as_ref() }.is_some_and(|o| o.IsMathMLRoot()) {
         let fragment = cursor.PhysicalFragment()?;
@@ -163,25 +184,7 @@ fn host_blocks_select_their_own_factory_measure_and_layout() {
             <div id="lanes"></div><math id="math"></math>"#,
         )
         .unwrap();
-        // CSSGridLanesLayout is experimental. Supply the computed display at
-        // the style boundary without changing author CSS exposure.
-        page.UpdateStyle().unwrap();
-        {
-            let _heap = foundation::LayoutHeapScope::new();
-            let node = id(&page.state, "lanes");
-            let main = page.MainDocument();
-            let mut owner = main.engines.document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            let index = document.FindNodeById(node).unwrap();
-            let mut style = document.ResolvedStyleFor(index).unwrap().clone();
-            let mut builder =
-                ComputedStyleBuilder::from_style(unsafe { &*style.computed_style_owner.Get() });
-            builder.SetDisplay(EDisplay::kGridLanes);
-            style.SetComputedStyleOwner(foundation::Persistent::from_ptr(
-                builder.TakeStyle().cast_mut(),
-            ));
-            document.SetResolvedStyle(index, style);
-        }
+        enable_grid_lanes(&mut page, |_| {});
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
         for (name, engine) in [("lanes", &lanes), ("math", &math)] {
             assert!(

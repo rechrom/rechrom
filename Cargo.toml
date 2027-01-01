@@ -46,6 +46,8 @@ members = [
     "crates/layout/fragment_repeater",
     "crates/layout/flex_layout",
     "crates/layout/grid_layout",
+    "crates/layout/grid_lanes_layout",
+    "crates/layout/grid_tracks",
     "crates/layout/mathml_layout",
     "crates/layout/table/table_layout",
     "crates/layout/table/table_row",

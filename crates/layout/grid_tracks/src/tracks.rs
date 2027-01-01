@@ -78,7 +78,7 @@ pub extern "Rust" fn GridRangeBuilderEnsureTrackCoverage(
 ) {
     debug_assert_ne!(start, u32::MAX);
     debug_assert_ne!(span, u32::MAX);
-    debug_assert!(!start_index.is_null() && !end_index.is_null());
+    debug_assert_eq!(start_index.is_null(), end_index.is_null());
     this.must_sort_grid_lines_ = true;
     this.start_lines_
         .push(TrackBoundaryToRangePair::new(start, start_index));

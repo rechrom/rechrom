@@ -229,11 +229,8 @@ impl Clone for GridItemData {
 }
 
 impl GridItemData {
-    // The constructor and SetAlignmentFallback, UpdateSpan, ComputeSetIndices,
-    // ComputeOutOfFlowItemPlacement and CalculateAvailableSize
-    // (layoutng/internal/grid_item.h:37-107) are grid algorithms
-    // (layoutng_grid/grid_item.cc) that only the grid package calls, as the
-    // `GridItemData*Provider` functions of `grid_layout::items`.
+    // Shared operations from grid_item.h:37-107 live in grid_tracks::items.
+    // Grid's out-of-flow placement stays in grid_layout::positioned.
 
     // cpp: layoutng/internal/grid_item.h:58-87
     pub fn Alignment(&self, direction: GridTrackSizingDirection) -> AxisEdge {
@@ -602,7 +599,7 @@ impl GridItems {
         self.item_data_.len() as u32
     }
     // Append and SortByOrderProperty (grid_item.cc:471-480) are grid
-    // algorithms: the `GridItems*Provider` functions of `grid_layout::items`.
+    // algorithms: the `GridItems*Provider` functions of `grid_tracks::items`.
 
     // cpp: layoutng/internal/grid_item.h:526-535
     pub fn AppendItem(&mut self, new_item_data: *mut GridItemData) {

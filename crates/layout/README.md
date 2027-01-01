@@ -494,9 +494,10 @@ old `layoutng_*` source-package names at the repository boundary.
   implemented by `grid_track_list_input.rs`; public value-type methods
   inline into package-qualified Grid sampling functions, and the shared
   `layout_input.rs` retains only the input schema and owner-module loader.
-  `grid_layout` owns the grid tree, subtree cursors, track and baseline
-  storage, item groups and gap aggregation. `tracks.rs` and
-  `track_data.rs` live beside `track_sizing.rs`. The Grid Lanes
+  `grid_layout` owns the grid tree, subtree cursors, two-dimensional
+  placement, item groups and gap aggregation. The [grid_tracks](grid_tracks/src/lib.rs)
+  package owns line resolution, item data, track sizes and baseline storage.
+  Both Grid and Grid Lanes use it. The Grid Lanes
   registry forwards opaque request and item pointers. Only the algorithms
   interpret them. Constraint-space reuse checks pointer identity first and
   delegates structural equality to the producer for distinct subtrees.
@@ -1186,6 +1187,19 @@ A host can install either family separately. The default registry
 leaves both absent. Layout reports `foundation::UnsupportedLayout` on a
 request for an uninstalled family. Style owns the experimental CSS gate
 for Grid Lanes.
+
+For single-axis placement on definite tracks, select
+`grid_lanes: Some(Arc::new(layout::registry::GridLanesLayoutEngine))`.
+The [Grid Lanes algorithm](grid_lanes_layout/src/algorithm.rs) runs
+with `grid: None`. It uses [shared track sizing](grid_tracks/src/track_sizing.rs)
+and keeps its own [running positions](grid_lanes_layout/src/placement.rs).
+Column layouts measure the combined track extent. Row layouts measure
+the inline stack by placing the children's max-content contributions.
+Both passes exclude the trailing stacking gap. The experimental display
+value still requires a computed style supplied by the host. The
+[browser tests](../browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
+exercise the selection and the default exposure guard. See the
+[scope and remaining work](../../docs/logs/architecture/layout-optional.md#grid-lanes-on-definite-tracks).
 
 For math rows, spaces, padded content, fractions, radicals, scripts, text
 and operators, select
@@ -1922,6 +1936,8 @@ The placement and contour services come from the object's registry.
   installed, but its input-sized payload-copy support already has a custom
   sampling frame. The optional MathML implementation owns
   `mathml_layout.Measure` and `mathml_layout.Layout` when installed.
+  The optional Grid Lanes engine owns `grid_lanes_layout.Measure` and
+  `grid_lanes_layout.Layout`. Shared track code runs under its caller.
 - Lifecycle work is traced with its owning package prefix:
   `layout_invalidation.*`, `layout_reuse.*`, `layout_fragment.*`, and
   `layout_commit.*`. Invalidation adapters select a package-owned `TracePhase`

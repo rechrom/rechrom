@@ -153,6 +153,7 @@ pub mod registry {
     pub use multicol_layout::{ColumnContentEngine, MulticolLayoutEngine, Register as RegisterMulticol};
     pub use paged_layout::{PageAreaEngine, PagedLayoutEngine};
     pub use flex_layout::{Register as RegisterFlex, FlexLayoutEngine};
+    pub use grid_lanes_layout::GridLanesLayoutEngine;
     pub use grid_layout::{Register as RegisterGrid, GridLayoutEngine};
     pub use mathml_layout::MathMLLayoutEngine;
     pub use table_layout::{Register as RegisterTable, TableLayoutEngine, TableRowEngine, TableSectionEngine};
@@ -607,7 +608,8 @@ pub struct LayoutOptions {
     pub flex: Option<std::sync::Arc<dyn registry::IFlexLayoutEngine>>,
     /// One instance creates grid boxes, measures them and lays them out.
     pub grid: Option<std::sync::Arc<dyn registry::IGridLayoutEngine>>,
-    /// Host-supplied GridLanes object creation, intrinsic sizing and layout.
+    /// Opt in to registry::GridLanesLayoutEngine for definite tracks
+    /// or supply a host engine. Style controls author CSS exposure.
     pub grid_lanes: Option<std::sync::Arc<dyn registry::IGridLanesLayoutEngine>>,
     /// Opt in to registry::MathMLLayoutEngine or supply another implementation.
     /// The bundled engine supports rows, spaces, padded content, fractions,

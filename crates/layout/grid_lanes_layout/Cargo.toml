@@ -1,0 +1,11 @@
+[package]
+name = "grid_lanes_layout"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+grid_tracks = { path = "../grid_tracks" }
+foundation = { path = "../../base/foundation" }
+layout_base = { path = "../layout_base", features = ["translation_in_progress"] }
+layout_geometry = { path = "../layout_geometry" }
+layout_style = { path = "../layout_style" }

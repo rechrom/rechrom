@@ -13,20 +13,17 @@
 //! ```
 #![allow(non_snake_case, non_camel_case_types, non_upper_case_globals)]
 
+use grid_tracks::{items, lines, track_sizing, track_style, tracks};
+
 mod algorithm;
-mod baselines;
 mod builder;
 mod cache;
 mod engine;
 mod gaps;
 mod geometry;
 mod groups;
-mod item_data;
-mod items;
 mod lanes;
-mod lines;
 mod list;
-mod names;
 mod node;
 mod object;
 mod placement;
@@ -35,10 +32,6 @@ mod positions;
 mod sizing;
 mod subtree;
 mod token;
-mod track_data;
-mod track_sizing;
-mod track_style;
-mod tracks;
 mod tree;
 
 pub use engine::{GridLayoutEngine, Register};

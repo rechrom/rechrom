@@ -221,6 +221,8 @@ const ENGINES: &[Engine] = &[
             "inline_runs",
             "flex_layout",
             "grid_layout",
+            "grid_lanes_layout",
+            "grid_tracks",
             "mathml_layout",
             "table_layout",
             "table_row",
@@ -3484,6 +3486,8 @@ const LAYOUT_PACKAGE_EDGES: &[(&str, &str, &str)] = &[
     // collection and conversion to physical fragment items.
     ("layout_algo_svg", "layout_algo_svg_text_attributes", "core/layout/inline/inline_node.cc:1126-1214"),
     ("layout_algo_svg", "layout_algo_svg_text", "core/layout/inline/fragment_items_builder.cc:444-455"),
+    ("grid_layout", "grid_tracks", "core/layout/grid/grid_layout_algorithm.cc:1192-1262"),
+    ("grid_lanes_layout", "grid_tracks", "core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:2595-2656,2884-2916"),
     ("inline_layout", "line_layout", "core/layout/inline/inline_layout_algorithm.cc:1240-1251"),
     ("inline_layout", "inline_runs", "core/layout/inline/text_fit_utils.cc"),
     ("inline_formatting", "inline_runs", "core/layout/inline/inline_node.cc:298-314"),
@@ -3605,7 +3609,7 @@ fn layout_three_doors() {
     );
     let layout_engine = engine_packages("Layout");
     let is_algo = |name: &str| name.starts_with("layout_algo_")
-        || matches!(name, "inline_layout" | "inline_formatting" | "line_layout" | "inline_runs" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "paged_layout" | "page_area" | "fieldset_layout" | "flex_layout" | "grid_layout" | "mathml_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section");
+        || matches!(name, "inline_layout" | "inline_formatting" | "line_layout" | "inline_runs" | "grid_tracks" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "paged_layout" | "page_area" | "fieldset_layout" | "flex_layout" | "grid_layout" | "grid_lanes_layout" | "mathml_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section");
     let is_service = |name: &str| {
         LAYOUT_QUERIES.contains(&name) || LAYOUT_OBJECT_SERVICES.contains(&name)
             || LAYOUT_PAINT_SERVICES.contains(&name)

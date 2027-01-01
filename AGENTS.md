@@ -855,6 +855,7 @@ shared roots and the cited algorithm edges (
 `inline_formatting` and `line_layout` → `inline_runs`,
 `multicol_layout` → `column_content` → `block_flow`,
 `table_layout` → `table_row` and `table_section`,
+`grid_layout` and `grid_lanes_layout` → `grid_tracks`,
 SVG → text attributes and text layout). The service edge
 `float_placement` → `shape_outside` belongs to the float branch.
 The facade assembles that branch through `float_placement`. A query package such as `intersection_geometry` reads
@@ -869,7 +870,7 @@ applied by the base crate `layout_base` (attach, style binding) → invalidation
 (LayoutObject dirty bits and their container-chain walks) → cache reuse
 (LayoutBox::CachedLayoutResult) → algorithms
 (`block_layout`, `block_flow`, `inline_layout`, `inline_formatting`, `line_layout`,
-`flex_layout`, `grid_layout`, `mathml_layout`,
+`flex_layout`, `grid_layout`, `grid_lanes_layout`, `mathml_layout`,
 `multicol_layout`, `column_content`,
 `replaced_layout`, `_svg`, `fieldset_layout`,
 `table_layout`, `table_row`, `table_section`) →
@@ -932,8 +933,10 @@ internal.
   and `LayoutOptions.flex` each accept one engine covering named and
   anonymous object creation, object operations, Measure and Layout.
   The defaults live in `grid_layout` and `flex_layout`. Both registry
-  views of a family must share one instance. Grid auto-placement, track
-  sizing and subgrid sizing operate on private Grid state.
+  views of a family must share one instance. Grid owns two-dimensional
+  placement, its sizing tree and its subgrid cache. Grid and Grid Lanes
+  use `grid_tracks` for line resolution, item data, alignment, track
+  geometry and sizing. Each algorithm owns its placement state.
   `LayoutOptions.grid_lanes` and `LayoutOptions.mathml` each take one
   host engine for named and anonymous blocks, Measure and Layout.
   Both options default to `None`. Grid Lanes uses the `GridLanes` class.
@@ -959,6 +962,9 @@ internal.
   The selected font supplies token ink bounds and shared math metrics
   for Layout, Paint and Table.
   Grid Lanes remains independent of Grid. Style owns its CSS exposure gate.
+  The opt-in `grid_lanes_layout` engine sizes definite tracks on one
+  axis and stacks children on the other. Keep running positions local
+  to each pass. Move the cursor only for auto-placed items.
   The `replaced_layout` engine in
   `LayoutOptions.replaced` owns creation, image and video updates,
   natural sizing, Measure and Layout. BlockNode passes the intrinsic
