@@ -306,6 +306,16 @@ pub trait IGridLanesLayoutEngine:
         style: &ComputedStyle,
     ) -> layout_geometry::geometry::box_sides::LogicalBoxSides;
 
+    /// A host with no retained geometry leaves the computed value intact.
+    fn TrackMetricsForComputedStyle(
+        &self,
+        _result: &LayoutResult,
+        _direction: layout_style::style::grid_enums::GridTrackSizingDirection,
+        _index: Option<usize>,
+    ) -> Option<super::layout_object_factory_set::GridTrackMetrics> {
+        None
+    }
+
     /// Hosts without track geometry use the ordinary padding box.
     fn AdjustAnchorContainingBlock(
         &self,

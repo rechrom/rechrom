@@ -25,7 +25,8 @@ mod shaping;
 use super::*;
 use layout::object::LayoutReplaced;
 use layout::registry::{
-    ComputedStyle, FlexLayoutEngine, GridLayoutEngine, IAnonymousLayoutBlockFactory,
+    ComputedStyle, FlexLayoutEngine, GridLayoutEngine, GridTrackMetrics, GridTrackSizingDirection,
+    IAnonymousLayoutBlockFactory,
     IFlexLayoutEngine, IGridLayoutEngine, GridSubgridItemsRequest, ILayoutAlgorithmEngine, ILayoutObjectFactory,
     IReplacedLayoutEngine, IReplacedLayoutObjectFactory, LayoutInputNode, PhysicalNaturalSizingInfo,
     ReplacedImageResourceFacts, ReplacedLayoutEngine,
@@ -212,13 +213,14 @@ impl IGridLayoutEngine for PackageProbe<GridLayoutEngine, GridLayoutEngine> {
         self.reads.fetch_add(1, Ordering::Relaxed);
         self.factory.VisitSubgridItems(request);
     }
-    fn TrackSizesForComputedStyle(
+    fn TrackMetricsForComputedStyle(
         &self,
-        object: *const LayoutObject,
-        columns: bool,
-    ) -> Option<Vec<LayoutUnit>> {
+        result: &LayoutResult,
+        direction: GridTrackSizingDirection,
+        index: Option<usize>,
+    ) -> Option<GridTrackMetrics> {
         self.reads.fetch_add(1, Ordering::Relaxed);
-        self.factory.TrackSizesForComputedStyle(object, columns)
+        self.factory.TrackMetricsForComputedStyle(result, direction, index)
     }
 }
 #[cfg(feature = "inline_layout")]

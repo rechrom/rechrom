@@ -331,6 +331,14 @@ pub struct GridSubgridItemsRequest<'a> {
     pub visit: &'a mut dyn FnMut(&BlockNode, &ComputedStyle, GridSpan, GridSubgridItemMargins),
 }
 
+/// One CSSOM read from the retained track collection. A count-only
+/// query and an out-of-range index both leave the size absent.
+#[derive(Clone, Copy, Default)]
+pub struct GridTrackMetrics {
+    pub count: usize,
+    pub size: Option<foundation::LayoutUnit>,
+}
+
 // Kept: LayoutGrid, impl in grid_layout.
 pub trait IGridLayoutEngine:
     ILayoutObjectFactory
@@ -367,11 +375,12 @@ pub trait IGridLayoutEngine:
     fn VisitSubgridItems(&self, _request: GridSubgridItemsRequest<'_>) {
         std::panic::panic_any(foundation::UnsupportedLayout::new("Grid subgrid item placement"))
     }
-    fn TrackSizesForComputedStyle(
+    fn TrackMetricsForComputedStyle(
         &self,
-        o: *const LayoutObject,
-        columns: bool,
-    ) -> Option<Vec<foundation::LayoutUnit>>;
+        result: &crate::layout_result::LayoutResult,
+        direction: layout_style::style::grid_enums::GridTrackSizingDirection,
+        index: Option<usize>,
+    ) -> Option<GridTrackMetrics>;
 }
 
 // Kept: LayoutTextControlInnerEditor, impl in form_controls.

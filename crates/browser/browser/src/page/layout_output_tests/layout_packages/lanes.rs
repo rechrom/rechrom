@@ -5,6 +5,7 @@ mod subgrid;
 use super::optional::{enable_grid_lanes, host_page};
 use super::*;
 use layout::registry::{GridLanesLayoutEngine, IGridLanesLayoutEngine};
+use layout::result::LayoutMetric;
 use layout_style::style::{
     flow_tolerance::FlowTolerance,
     grid_lanes_direction::{GridLanesDirection, GridLanesOrientation},
@@ -13,6 +14,16 @@ use layout_style::style::{
 impl IGridLanesLayoutEngine for PackageProbe<GridLanesLayoutEngine, GridLanesLayoutEngine> {
     fn OverflowSides(&self, style: &ComputedStyle) -> layout::registry::LogicalBoxSides {
         self.factory.OverflowSides(style)
+    }
+
+    fn TrackMetricsForComputedStyle(
+        &self,
+        result: &LayoutResult,
+        direction: GridTrackSizingDirection,
+        index: Option<usize>,
+    ) -> Option<GridTrackMetrics> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        self.factory.TrackMetricsForComputedStyle(result, direction, index)
     }
 
     fn AdjustAnchorContainingBlock(
@@ -57,6 +68,21 @@ fn grid_lanes_measure_place_and_reflow_without_grid() {
         page.ParseDocumentSource(html).unwrap();
         enable_grid_lanes(&mut page, |_| {});
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let check_tracks = |page: &Page| {
+            let _lease = page.LeaseLayoutDocument().unwrap();
+            let engine = page.TryGetLayoutEngine().unwrap();
+            let query = engine.Query();
+            let output = query.Output().unwrap();
+            let node = output.Node(id(&page.state, "lanes")).unwrap();
+            let reads = lanes.reads.load(Ordering::Relaxed);
+            assert_eq!(node.Metric(LayoutMetric::GridTrackCount { columns: true }), Some(2.));
+            assert_eq!(node.Metric(LayoutMetric::GridTrackCount { columns: false }), Some(0.));
+            for (index, size) in [Some(40.), Some(20.), None].into_iter().enumerate() {
+                assert_eq!(node.Metric(LayoutMetric::GridTrackSize { columns: true, index }), size);
+            }
+            assert_eq!(lanes.reads.load(Ordering::Relaxed), reads + 5);
+        };
+        check_tracks(&page);
         assert_eq!(rect(&page, "lanes"), [0., 0., 64., 43.]);
         assert_eq!(rect(&page, "c"), [44., 16., 20., 15.]);
         let clean = lanes.counts();
@@ -73,6 +99,7 @@ fn grid_lanes_measure_place_and_reflow_without_grid() {
         })
         .unwrap();
         page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        check_tracks(&page);
         assert_eq!(rect(&page, "lanes"), [0., 0., 64., 77.]);
         assert_eq!(rect(&page, "c"), [0., 34., 40., 15.]);
         assert_eq!(rect(&page, "d"), [44., 68., 20., 9.]);

@@ -4,6 +4,7 @@ pub use crate::ranges::{
 };
 pub use crate::sets::{GridSet, GridSizingTrackCollection};
 use foundation::{kIndefiniteSize, LayoutUnit, Vector, Visitor};
+use layout_base::internal::layout_object_factory_set::GridTrackMetrics;
 use layout_style::style::grid_enums::GridTrackSizingDirection;
 
 pub use crate::baselines::GridTrackBaselines;
@@ -315,23 +316,44 @@ impl PartialEq for GridLayoutTrackCollection {
 }
 
 impl GridLayoutTrackCollection {
+    // Blink layout_grid.cc:288-365. CSSOM asks for the count and then
+    // individual sizes. Find just the requested entry in the repeated
+    // sequence instead of allocating and expanding all tracks per read.
+    pub fn TrackMetricsForComputedStyle(
+        &self,
+        index: Option<usize>,
+    ) -> GridTrackMetrics {
+        use layout_style::style::grid_area::K_GRID_MAX_TRACKS;
+        let count = (self.EndLineOfImplicitGrid() as usize).min(K_GRID_MAX_TRACKS as usize);
+        let size = index.filter(|&i| i < count).map(|i| {
+            let line = i as u32;
+            let range = self.RangeIndexFromGridLine(line);
+            let sets = self.RangeSetCount(range);
+            if sets == 0 {
+                return LayoutUnit::default();
+            }
+            let offset = (line - self.RangeStartLine(range)) % sets;
+            self.TrackSizeForSet(self.RangeBeginSetIndex(range) + offset)
+        });
+        GridTrackMetrics { count, size }
+    }
+
+    fn TrackSizeForSet(&self, index: u32) -> LayoutUnit {
+        let size = self.GetSetOffset(index + 1) - self.GetSetOffset(index);
+        let count = self.GetSetTrackCount(index);
+        debug_assert!(size >= LayoutUnit::default());
+        debug_assert!(count > 0);
+        (size - self.GutterSize() * count).ClampNegativeToZero() / count
+    }
+
     // cpp: layoutng_grid/layout_grid.cc:331-365
     pub fn ComputeTrackSizeRepeaterForRange(&self, index: u32) -> Vec<LayoutUnit> {
         let count = self.RangeSetCount(index);
         if count == 0 {
             return vec![LayoutUnit::default()];
         }
-        let mut sizes = Vec::with_capacity(count as usize);
         let begin = self.RangeBeginSetIndex(index);
-        for i in begin..begin + count {
-            let size = self.GetSetOffset(i + 1) - self.GetSetOffset(i);
-            let track_count = self.GetSetTrackCount(i);
-            debug_assert!(size >= LayoutUnit::default());
-            let size = (size - self.GutterSize() * track_count).ClampNegativeToZero();
-            debug_assert!(track_count > 0);
-            sizes.push(size / track_count);
-        }
-        sizes
+        (begin..begin + count).map(|i| self.TrackSizeForSet(i)).collect()
     }
     // cpp: layoutng_grid/layout_grid.cc:368-409
     pub fn ComputeExpandedPositions(&self) -> Vec<LayoutUnit> {

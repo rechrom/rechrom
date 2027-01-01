@@ -108,19 +108,22 @@ pub(super) fn metric(node: &LayoutNode<'_>, metric: LayoutMetric) -> Option<f64>
             _ => Some(0.),
         };
     }
-    // computed_style_utils.cc:2121-2246 ValueForGridTrackList: a grid
-    // container's resolved track list is its used track sizes.
+    let box_ = unsafe { DynamicTo::<LayoutBox>(node.object as *const _).as_ref() };
+    // computed_style_utils.cc:2121-2246 ValueForGridTrackList.
     if let GridTrackCount { columns } | GridTrackSize { columns, .. } = metric {
-        let sizes = crate::block_virtual_dispatch::GridTrackSizesForComputedStyle(
-            node.object as *const LayoutObject,
-            columns,
-        )?;
-        return match metric {
-            GridTrackSize { index, .. } => sizes.get(index).map(|size| unzoom(size.ToDouble())),
-            _ => Some(sizes.len() as f64),
+        use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
+        let direction = if columns { kForColumns } else { kForRows };
+        let index = match metric {
+            GridTrackSize { index, .. } => Some(index),
+            _ => None,
+        };
+        let tracks = box_?.GridTrackMetricsForComputedStyle(direction, index)?;
+        return match index {
+            Some(_) => tracks.size.map(|size| unzoom(size.ToDouble())),
+            None => Some(tracks.count as f64),
         };
     }
-    let Some(box_) = (unsafe { DynamicTo::<LayoutBox>(node.object as *const _).as_ref() }) else {
+    let Some(box_) = box_ else {
         return Some(0.);
     };
     // longhands_custom.cc:6796-6866 / 7964-8038: MarginOutsets and

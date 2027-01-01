@@ -2737,21 +2737,6 @@ pub extern "Rust" fn DispatchLayoutObjectUpdateFromElement(object: *mut LayoutOb
     }
 }
 
-// cpp: layoutng_grid/layout_grid.h:87-96,108-109
-/// LayoutGrid::TrackSizesForComputedStyle (layout_grid.cc:281-320) of a
-/// grid container; `None` for any other object or before grid layout.
-pub(crate) fn GridTrackSizesForComputedStyle(
-    object: *const LayoutObject,
-    columns: bool,
-) -> Option<Vec<foundation::LayoutUnit>> {
-    if class(object) != LayoutObjectClass::Grid {
-        return None;
-    }
-    unsafe { &*object }
-        .ObjectEngines()
-        .Grid()
-        .TrackSizesForComputedStyle(object, columns)
-}
 // cpp: layoutng_grid/layout_grid.h:102-105
 pub extern "Rust" fn DispatchLayoutObjectIsLayoutGrid(object: *const LayoutObject) -> bool {
     class(object) == LayoutObjectClass::Grid

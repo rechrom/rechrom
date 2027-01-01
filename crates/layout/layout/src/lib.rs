@@ -109,7 +109,7 @@ pub mod registry {
             AnonymousLayoutBlockFactory, IAnonymousLayoutBlockFactory, ILayoutObjectFactory,
             IAnonymousLayoutObjectFactory, ICustomLayoutObjectEngine,
             IFieldsetLayoutEngine, IFlexLayoutEngine, IGridLayoutEngine, GridSubgridItemMargins,
-            GridSubgridItemsRequest, IInnerEditorLayout,
+            GridSubgridItemsRequest, GridTrackMetrics, IInnerEditorLayout,
             ColumnBalancing, IInlineLayoutObjectEngine, IOutOfFlowLayoutEngine, ISvgLayoutTree, ITableLayoutObjectEngine,
             TextFragmentSelectionFacts,
             IFormLayoutEngine, IListLayoutEngine, IReplacedLayoutObjectFactory, ReplacedImageResourceFacts,
@@ -119,6 +119,7 @@ pub mod registry {
     };
     pub use layout_base::internal::{layout_text::LayoutText, svg_resource_hooks::ISvgResources};
     pub use layout_base::internal::text_diff_range::TextDiffRange;
+    pub use layout_style::style::grid_enums::GridTrackSizingDirection;
     pub use layout_base::inline_cursor::InlineCursor;
     pub use layout_base::layout_quote::{LayoutQuote, QuoteType};
     pub use layout_style::style::computed_style::ComputedStyleBuilder;

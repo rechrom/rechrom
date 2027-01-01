@@ -1,4 +1,6 @@
 use crate::{algorithm::GridLayoutAlgorithm, object::LayoutGrid};
+use layout_base::internal::layout_object_factory_set::GridTrackMetrics;
+use layout_style::style::grid_enums::GridTrackSizingDirection;
 use foundation::MakeGarbageCollected;
 use layout_base::internal::layout_object::StyleChangeContext;
 use layout_base::{
@@ -105,17 +107,14 @@ impl IGridLayoutEngine for GridLayoutEngine {
     fn VisitSubgridItems(&self, request: GridSubgridItemsRequest<'_>) {
         crate::lanes::VisitSubgridItems(request);
     }
-    fn TrackSizesForComputedStyle(
+    fn TrackMetricsForComputedStyle(
         &self,
-        o: *const LayoutObject,
-        columns: bool,
-    ) -> Option<Vec<foundation::LayoutUnit>> {
-        use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
-        let grid = unsafe { &*o.cast::<LayoutGrid>() };
-        if grid.LayoutData().is_null() {
-            return None;
-        }
-        Some(grid.TrackSizesForComputedStyle(if columns { kForColumns } else { kForRows }))
+        result: &LayoutResult,
+        direction: GridTrackSizingDirection,
+        index: Option<usize>,
+    ) -> Option<GridTrackMetrics> {
+        let data = result.AlgorithmDataAs::<crate::geometry::GridLayoutData>()?;
+        Some(data.Tracks(direction).TrackMetricsForComputedStyle(index))
     }
 }
 // cpp: layoutng_grid/assembly.h:3-3

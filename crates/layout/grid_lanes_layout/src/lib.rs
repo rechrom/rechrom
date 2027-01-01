@@ -17,6 +17,8 @@ mod sizing;
 mod space;
 
 use algorithm::GridLanesLayoutAlgorithm;
+use layout_base::internal::layout_object_factory_set::GridTrackMetrics;
+use layout_style::style::grid_enums::GridTrackSizingDirection;
 use foundation::{MakeGarbageCollected, UnsupportedLayout};
 use layout_base::internal::{
     algorithm_entry::{MeasureAlgorithm, RunAlgorithm},
@@ -87,6 +89,20 @@ impl IGridLanesLayoutEngine for GridLanesLayoutEngine {
         } else {
             LogicalBoxSides::new(fill, !fill, track, !track)
         }
+    }
+
+    // Blink layout_grid_lanes.cc:181-189. The stacking axis has no tracks.
+    fn TrackMetricsForComputedStyle(
+        &self,
+        result: &LayoutResult,
+        direction: GridTrackSizingDirection,
+        index: Option<usize>,
+    ) -> Option<GridTrackMetrics> {
+        let tracks = &result.AlgorithmDataAs::<geometry::GridLanesLayoutData>()?.tracks;
+        if tracks.Direction() != direction {
+            return Some(GridTrackMetrics::default());
+        }
+        Some(tracks.TrackMetricsForComputedStyle(index))
     }
 
     fn AdjustAnchorContainingBlock(

@@ -86,8 +86,13 @@ impl ComputedStyle {
             return unsafe { &*ptr };
         }
         thread_local! {
-            static DEFAULT_TRACK_LIST: Persistent<ComputedGridTrackList> =
-                Persistent::from_ptr(MakeGarbageCollected(ComputedGridTrackList::default()));
+            // The first read can be CSSOM serialization after the layout
+            // query scope has closed. Only initialization needs a heap scope.
+            static DEFAULT_TRACK_LIST: Persistent<ComputedGridTrackList> = {
+                let mut heap = foundation::LayoutHeapScope::new();
+                heap.DeferCollection();
+                Persistent::from_ptr(MakeGarbageCollected(ComputedGridTrackList::default()))
+            };
         }
         DEFAULT_TRACK_LIST.with(|persistent| unsafe { &*persistent.Get() })
     }

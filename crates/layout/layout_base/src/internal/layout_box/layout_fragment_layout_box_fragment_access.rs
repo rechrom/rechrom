@@ -16,6 +16,25 @@ impl LayoutBox {
         self.layout_results_[i].Get()
     }
 
+    // Blink layout_grid.cc:218-227, layout_grid_lanes.cc:110-112.
+    // Query the last completed fragment. Its engine alone knows the
+    // concrete algorithm data, including after simplified layout.
+    pub(crate) fn GridTrackMetricsForComputedStyle(
+        &self,
+        direction: layout_style::style::grid_enums::GridTrackSizingDirection,
+        index: Option<usize>,
+    ) -> Option<crate::internal::layout_object_factory_set::GridTrackMetrics> {
+        let last = self.PhysicalFragmentCount().checked_sub(1)?;
+        let result = unsafe { self.GetLayoutResult(last).as_ref()? };
+        match self.RuntimeClass() {
+            LayoutObjectClass::Grid => self.ObjectEngines().Grid()
+                .TrackMetricsForComputedStyle(result, direction, index),
+            LayoutObjectClass::GridLanes => self.ObjectEngines().GridLanes()
+                .TrackMetricsForComputedStyle(result, direction, index),
+            _ => None,
+        }
+    }
+
     pub fn InvalidateCachedGeometry(&self) {
         self.CheckIsNotDestroyed();
         self.SetHasValidCachedGeometry(false);

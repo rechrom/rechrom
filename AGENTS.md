@@ -995,6 +995,10 @@ internal.
   placement, its sizing tree and its subgrid cache. Grid and Grid Lanes
   use `grid_tracks` for line resolution, item data, alignment, track
   geometry and sizing. Each algorithm owns its placement state.
+  For CSSOM, LayoutBox lends the last completed result to its selected
+  Grid or Grid Lanes engine. Only that engine interprets its algorithm
+  data. Return a count and an optional indexed size from the retained
+  tracks. Keep unzooming in Layout output and serialization in Style.
   `LayoutOptions.grid_lanes` and `LayoutOptions.mathml` each take one
   host engine for named and anonymous blocks, Measure and Layout.
   Both options default to `None`. Grid Lanes uses the `GridLanes` class.

@@ -2469,7 +2469,7 @@ pub enum LayoutMetric {
     InsetRight,
     InsetBottom,
     InsetLeft,
-    /// LayoutGrid::TrackSizesForComputedStyle, the used track sizes
+    /// LayoutGrid and LayoutGridLanes supply the used track sizes
     /// grid-template-columns/rows resolve to (computed_style_utils.cc:
     /// 2121-2246): their count ("gridColumnTrackCount", "gridRowTrackCount";
     /// `None` when the box is not a laid-out grid container) and one size,

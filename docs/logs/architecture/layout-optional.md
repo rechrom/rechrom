@@ -363,6 +363,7 @@ positioned descendants. Simplified layout retains the same heap edge.
 | Place gap rules | `grid_tracks/src/gaps.rs` computes track centers for both engines. `grid_lanes_layout/src/gaps.rs` uses the final lane occupants to locate cross gaps and block segments under spanning items. |
 | Align on a track baseline | `grid_tracks/src/baselines.rs` stores group baselines and computes offsets for both engines. Grid Lanes collects a fresh table in `algorithm.rs` once the track sizes are known. |
 | Determine scrollable bounds | The installed Flex and Grid Lanes engines return logical overflow sides. `grid_lanes_layout/src/geometry.rs` supplies the track area to the shared builder. |
+| Read resolved track sizes | The selected engine borrows the final `LayoutResult`. `grid_tracks/src/tracks.rs` reads the requested size from the range and set geometry. |
 | Position absolute and fixed children | `grid_lanes_layout/src/geometry.rs` selects the containing area and static edge. `grid_tracks/src/positioned.rs` resolves the lines for each participating axis. |
 | Continue across columns or pages | `grid_lanes_layout/src/fragmentation.rs` retains placement and the next item in each occupied interval. `iteration.rs` orders the children in one attempt. The parent chooses the next fragmentainer. |
 
@@ -742,6 +743,28 @@ missing zero baseline and moves the item to x = 0. The trace describes
 the Rust calculation. The Chromium comparison observes rectangles and
 pixels.
 
+#### Resolved track lists
+
+Blink's `computed_style_utils.cc:2121-2259` asks the layout container
+for its used track sizes. `layout_grid_lanes.cc:181-189` returns an
+empty list on the stacking axis. The two engines in Rechrom implement
+`TrackMetricsForComputedStyle` on the instance selected by the host.
+LayoutBox lends that instance its final fragment result. Each engine
+checks its own retained data type. A count query reads the end line
+of the implicit grid. An indexed query finds the range, selects the
+set modulo the range's set count and subtracts gutters before dividing
+by the set's track count. A collapsed range contributes zero for each
+track. The same arithmetic drives expanded positions.
+
+The script binding reads one scalar per call. A count followed by
+all sizes takes one binary search per track and no expanded list per
+query. The result contains no pointers. Layout output removes zoom,
+and Style serializes used sizes in CSS pixels. A host without retained
+track geometry can leave the computed value in place. A Grid Lanes
+stacking axis serializes as an empty string. An empty track axis with
+no declared tracks serializes as `none`. Named lines and subgrid
+serialization are separate work.
+
 #### Overflow sides and scrollable tracks
 
 Blink uses two virtual queries on `LayoutBox` in
@@ -988,6 +1011,34 @@ than before. Across all 390 states the total fell from 284,048 to
 and pixel from `00fa9972a`. The three print sequences retained all
 76 item rectangles.
 
+The next comparison moved the experimental value into the host's
+style adjuster, before Style compares the old and new displays.
+Replaying the same 390 states with the unchanged `cc603aa81` library
+then matched every offset and all 2,016 rectangles. On both row
+template edits the original box survived and the offset reached 139 px.
+The five live RTL pixel differences remained. This isolates the
+anchoring discrepancy to the timing of the host's style adjustment.
+
+The track query comparison used the adjusted host on both builds.
+It read `grid-template-columns` and `grid-template-rows` through
+`getComputedStyle` on 28 pages. Each page changed size, replaced the
+template and restored its initial state. Four pages at `cc603aa81`
+required an explicit heap scope in the host after a first read of the
+default track list failed. The old values below include that workaround.
+The current build ran all pages through the same unmodified script
+entry point.
+
+| Chromium 156.0.8078.79 comparison | Matching longhands | Matching rectangles | Matching RGBA frames |
+|---|---:|---:|---:|
+| `cc603aa81` | 35 / 224 | 284 / 284 | 112 / 112 |
+| Indexed queries | 224 / 224 | 284 / 284 | 112 / 112 |
+
+A wrapper added 7 px to each reported Grid Lanes track size. The
+resolved property changed in all eight row and column states. The
+rectangles did not change. Neither the ordinary Grid nor the block
+control invoked the wrapper. These probes use a host-supplied
+experimental display. Author CSS exposure stays disabled.
+
 The 13 group cases cover both axes with intrinsic, flexible, capped,
 auto-fill, auto-fit and baseline-aligned tracks, plus a percentage row
 case. Each page first changes the order of two items, then moves one
@@ -1230,6 +1281,20 @@ uses level 1 on the stripped library with no timestamp.
 | Block, Inline, painting and Grid Lanes | 30,051,840 → 30,052,552 | 15,342,120 → 15,342,248 | 6,505,420 → 6,505,825 |
 | Default | 33,978,392 → 33,977,696 | 17,695,832 → 17,695,352 | 7,370,913 → 7,372,367 |
 | Default and Grid Lanes | 34,575,688 → 34,576,712 | 18,020,040 → 18,020,376 | 7,492,112 → 7,493,361 |
+
+The same five native clients with indexed track queries linked as
+follows. The build also includes upstream SVG and geometry changes
+through `e9c8a2017`, so the difference from the preceding table
+includes both changes. The minimal Grid Lanes client still omitted
+ordinary Grid. All five exposed 13 Layout methods.
+
+| Linux test client | Raw bytes | Stripped bytes | gzip bytes |
+|---|---:|---:|---:|
+| External registry | 21,066,496 | 9,977,176 | 4,625,368 |
+| Block, Inline and painting | 28,978,584 | 14,728,296 | 6,278,491 |
+| Block, Inline, painting and Grid Lanes | 30,069,224 | 15,347,368 | 6,507,335 |
+| Default | 33,989,808 | 17,697,256 | 7,368,681 |
+| Default and Grid Lanes | 34,590,568 | 18,023,032 | 7,490,834 |
 
 ### Text drawings and partial raster
 

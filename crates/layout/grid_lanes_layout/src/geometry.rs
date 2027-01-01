@@ -22,8 +22,8 @@ use layout_style::style::{
 
 // The builder and the completed result share one heap edge. Retain the
 // final tracks and line translation, never the placement cursor or items.
-struct GridLanesLayoutData {
-    tracks: LaneTracks,
+pub(super) struct GridLanesLayoutData {
+    pub(super) tracks: LaneTracks,
 }
 
 impl Traceable for GridLanesLayoutData {

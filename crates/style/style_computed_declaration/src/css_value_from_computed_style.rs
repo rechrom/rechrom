@@ -79,7 +79,7 @@ impl ComputedStyleLayoutObject {
 /// (or a non-box one).
 #[derive(Clone, Debug, Default)]
 pub struct ComputedStyleLayoutObject {
-    /// LayoutGrid::TrackSizesForComputedStyle of a laid-out grid
+    /// Used sizes from a laid-out Grid or Grid Lanes
     /// container: columns, rows.
     pub grid_tracks: style_model::css_module_storage!(Grid, GridTracks),
     /// ComputedStyleUtils::UsedBoxSize, computed_style_utils.cc:2360-2391:
@@ -976,9 +976,17 @@ fn BoxModelValue(
             if computed.IsSubgriddedAxis() {
                 return Err(ComputedStyleValueError::UnsupportedProperty(property));
             }
+            // Blink computed_style_utils.cc:2131-2140,2175-2179. An
+            // empty grid axis has one grid line. The stacking axis has
+            // no grid lines and serializes as an empty list.
+            use layout_style::style::grid_enums::GridTrackSizingDirection::{kForColumns, kForRows};
+            let direction = if columns { kForColumns } else { kForRows };
             let is_track_list_empty = track_list.RepeaterCount() == 0
-                && container_tracks.is_none_or(|tracks| tracks.is_empty());
-            if is_track_list_empty || track_list.HasIntrinsicSizedRepeater() {
+                && container_tracks.is_none_or(|tracks| tracks.is_empty())
+                && (!style.IsDisplayGridLanes() || style.HasGridTrackAxis(direction));
+            if is_track_list_empty
+                || (!style.IsDisplayGridLanes() && track_list.HasIntrinsicSizedRepeater())
+            {
                 Ident(V::kNone)
             } else {
                 match container_tracks {

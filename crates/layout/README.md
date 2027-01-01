@@ -1134,7 +1134,7 @@ cannot silently leave the previous algorithm's sizing or reuse code installed.
 | `algorithms.table` | `ITableLayoutEngine` | Table objects, layout and measurement, row and section dispatch, borders, caption sizing and cell finalization |
 | `algorithms.replaced` | `IReplacedLayoutEngine` | Replaced layout, measurement and natural dimensions |
 | `algorithms.mathml`, `objects.mathml` | `IMathMLLayoutEngine` | MathML blocks, intrinsic widths, layout and math metrics |
-| `algorithms.grid_lanes`, `objects.grid_lanes` | `IGridLanesLayoutEngine` | Grid Lanes blocks, intrinsic widths, layout, overflow sides and anchor containing blocks |
+| `algorithms.grid_lanes`, `objects.grid_lanes` | `IGridLanesLayoutEngine` | Grid Lanes blocks, intrinsic widths, layout, track queries, overflow sides and anchor containing blocks |
 | `algorithms.repeater` | `IFragmentRepeaterEngine` | Repeated table sections and fixed-position roots |
 | `algorithms.paged` | `IPagedLayoutEngine` | Fixed page sequence and extra pages for positioning |
 | `objects.forms` | `IFormLayoutEngine` | Text control construction, editor operations and intrinsic control sizes |
@@ -1268,6 +1268,23 @@ position and for the containing block used by insets and percentages.
 Custom engines with their own track geometry implement
 `IGridLanesLayoutEngine::AdjustAnchorContainingBlock`. Its default keeps
 the supplied padding box.
+
+For `grid-template-columns` and `grid-template-rows`, LayoutBox calls
+`TrackMetricsForComputedStyle(result, direction, index)` on the same
+Grid or Grid Lanes instance that created the box. The result is a
+borrow of the last completed fragment. The engine returns
+`Option<layout::registry::GridTrackMetrics>`. A host without geometry
+returns `None`, keeping the computed value. A count request passes
+`index: None`. Size requests use zero-based indices. A collapsed
+track has size `Some(0)` and an out-of-bounds index has size `None`.
+The Grid Lanes stacking axis has count zero. Ordinary Grid hosts
+previously implementing `TrackSizesForComputedStyle` need to forward
+the new method to their selected engine.
+
+The shared [collection](grid_tracks/src/tracks.rs) finds the range
+containing the index and reads one set from its repeating pattern.
+This keeps the CSSOM scalar reads independent of the total size of the
+expanded list. Layout output divides by the effective zoom once.
 
 When an ordinary Grid child uses `subgrid` on the Grid Lanes track axis,
 install both engines. Grid Lanes supplies the inherited span and the
