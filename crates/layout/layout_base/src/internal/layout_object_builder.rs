@@ -834,7 +834,7 @@ impl LayoutObjectTree {
 
     /// Deliver ImageResourceObserver::ImageChanged to source document-image
     /// clients when an embedding environment value changes.
-    pub(crate) fn InvalidateDocumentImageClients(
+    pub fn InvalidateDocumentImageClients(
         &mut self,
         images: &[super::layout_input::PaintImage],
     ) -> usize {
@@ -844,7 +844,7 @@ impl LayoutObjectTree {
     /// Deliver the paint-client invalidations (ImageChanged, canvas DidDraw,
     /// base background, viewport and paint-environment changes) for the
     /// difference between two immutable document paint-resource catalogs.
-    pub(crate) fn InvalidatePaintResourceClients(
+    pub fn InvalidatePaintResourceClients(
         &mut self,
         before: &PaintResourceFacts<'_>,
         after: &PaintResourceFacts<'_>,

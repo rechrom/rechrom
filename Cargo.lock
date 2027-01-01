@@ -4367,6 +4367,7 @@ dependencies = [
  "layout_algo_svg",
  "layout_base",
  "layout_geometry",
+ "layout_paint",
  "layout_style",
  "layout_style_paint",
  "list_markers",
@@ -4450,6 +4451,18 @@ version = "0.0.1"
 dependencies = [
  "foundation",
  "gfx",
+]
+
+[[package]]
+name = "layout_paint"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout_base",
+ "layout_style",
+ "paint_publication",
+ "retained_paint",
+ "scroll_properties",
 ]
 
 [[package]]
@@ -5755,6 +5768,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "paint_publication"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout_base",
+]
+
+[[package]]
 name = "paint_replay"
 version = "0.0.1"
 dependencies = [
@@ -6913,6 +6934,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "retained_paint"
+version = "0.0.1"
+dependencies = [
+ "layout_base",
+ "layout_style",
+]
+
+[[package]]
 name = "rfc6979"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7163,6 +7192,15 @@ name = "scroll_events"
 version = "0.0.1"
 dependencies = [
  "dom",
+]
+
+[[package]]
+name = "scroll_properties"
+version = "0.0.1"
+dependencies = [
+ "foundation",
+ "layout_base",
+ "style_values",
 ]
 
 [[package]]

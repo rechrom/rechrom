@@ -1,15 +1,13 @@
-//! The selected PrePaint producer. Each child borrows just the live inputs
-//! for its operation. Admission, retries and publication lifetime stay here.
+//! Document transactions for Layout's PrePaint producer. The registry owns
+//! the selected engines. The document owns the tree, publication and caches.
 mod publication;
 mod retained;
 mod scroll;
 
-pub use publication::{
-    ILayoutPublicationEngine, LayoutPublication, LayoutPublicationEngine, PublishLayoutResult,
-};
-pub use retained::{IRetainedPaintEngine, RetainedPaintEngine, RetainedPaintInputs};
+pub use publication::{ILayoutPublicationEngine, LayoutPublication, PublishLayoutResult};
+pub use retained::{IRetainedPaintEngine, RetainedPaintInputs};
 pub(super) use scroll::ScrollPaintCache;
-pub use scroll::{IScrollPaintPropertyEngine, ScrollPaintPropertyEngine, ScrollPaintUpdate};
+pub use scroll::{IScrollPaintPropertyEngine, ScrollPaintMode, ScrollPaintUpdate};
 
 use super::*;
 
@@ -17,7 +15,7 @@ use crate::internal::layout_object_builder::{PaintInputUpdate, PaintResourceFact
 use crate::style_projection::StyleResourceBindings;
 
 /// One exclusive borrow during publication. A package can inspect the
-/// resident layout or delegate to LayoutPaintEngine without acquiring a
+/// resident layout or delegate to the selected producer without acquiring a
 /// second document borrow or taking ownership of its fragments.
 pub struct LayoutPaintPass<'a>(pub(super) &'a mut LayoutEngine);
 
@@ -79,113 +77,14 @@ pub trait ILayoutPaintEngine: Send + Sync {
     ) -> usize;
 }
 
-pub struct LayoutPaintEngine {
-    publication: Box<dyn ILayoutPublicationEngine>,
-    retained: Box<dyn IRetainedPaintEngine>,
-    scroll: Box<dyn IScrollPaintPropertyEngine>,
-}
-
-impl LayoutPaintEngine {
-    pub fn new(
-        publication: Box<dyn ILayoutPublicationEngine>,
-        retained: Box<dyn IRetainedPaintEngine>,
-        scroll: Box<dyn IScrollPaintPropertyEngine>,
-    ) -> Self {
-        Self {
-            publication,
-            retained,
-            scroll,
-        }
-    }
-}
-
-impl Default for LayoutPaintEngine {
-    fn default() -> Self {
-        Self::new(
-            Box::new(LayoutPublicationEngine),
-            Box::new(RetainedPaintEngine),
-            Box::new(ScrollPaintPropertyEngine),
-        )
-    }
-}
-
-impl ILayoutPaintEngine for LayoutPaintEngine {
-    fn Update(&self, pass: LayoutPaintPass<'_>, update: PrePaintInputUpdate) -> bool {
-        let layout = pass.0;
-        match update {
-            PrePaintInputUpdate::Document => self.publish_paint_data(layout),
-            PrePaintInputUpdate::PendingNodes => self.refresh_targeted_paint_inputs(layout),
-            PrePaintInputUpdate::AnimatedNodes => self.refresh_targeted_paint_data(layout),
-        }
-    }
-
-    fn UpdateScroll(
+impl LayoutResultHandle {
+    /// Preserve the resource catalog held by previous leases and replace only
+    /// this publication's live bindings.
+    pub fn UpdateDocumentResources(
         &self,
-        pass: LayoutPaintPass<'_>,
-        offset_only: bool,
-        refresh_cull_rect: bool,
-    ) -> ScrollLayoutResult {
-        self.update_scroll_paint(pass.0, offset_only, refresh_cull_rect)
-    }
-
-    fn UpdateStyle(
-        &self,
-        tree: &mut LayoutObjectTree,
-        node_id: u64,
-        style: &StyleComputedStyle,
-        resources: &StyleResourceBindings<'_>,
-    ) -> Option<PaintInputUpdate> {
-        self.retained.UpdateStyle(tree, node_id, style, resources)
-    }
-
-    fn UpdateAnimatedStyle(
-        &self,
-        fragments: &LayoutResultHandle,
-        objects: &LayoutObjectFactorySet,
-        node_id: u64,
-        style: &StyleComputedStyle,
-    ) -> Option<f32> {
-        // Physical fragments retain their source objects. Keep the document’s
-        // factory table in scope for the whole visit.
-        let _scope = LayoutObjectFactoryScope::new(objects);
-        self.retained.UpdateAnimatedStyle(fragments, node_id, style)
-    }
-
-    fn UpdateSelection(
-        &self,
-        fragments: &LayoutResultHandle,
-        objects: &mut dyn Iterator<Item = &LayoutObject>,
-    ) {
-        let root = PaintFragmentCursor::FromHandle(fragments);
-        let mut seen_objects = std::collections::HashSet::new();
-        let mut seen_fragments = std::collections::HashSet::new();
-        for object in objects {
-            let mut current = std::ptr::from_ref(object);
-            while let Some(object) = unsafe { current.as_ref() } {
-                if !seen_objects.insert(current) {
-                    break;
-                }
-                root.VisitSelectionInputsForObject(object, &mut |cursor| {
-                    if cursor.PaintDataOption().is_none()
-                        || !seen_fragments.insert(cursor.FragmentInstanceId())
-                    {
-                        return;
-                    }
-                    let source = cursor.Cursor().GetLayoutObject();
-                    let data = unsafe { cursor.PaintDataMut() };
-                    data.pre_paint_invalidation = crate::internal::boundary::layout_boundary::ExportSelectionPrePaintInvalidation(source);
-                });
-                current = object.Parent();
-            }
-        }
-    }
-
-    fn UpdateResources(
-        &self,
-        fragments: &LayoutResultHandle,
         update: &mut dyn FnMut(&mut crate::fragment_tree::PaintResources),
     ) {
-        let Some(state) = fragments.PaintState::<LayoutPaintState>() else {
+        let Some(state) = self.PaintState::<LayoutPaintState>() else {
             return;
         };
         let Some(current) = state.DocumentResources() else {
@@ -195,28 +94,25 @@ impl ILayoutPaintEngine for LayoutPaintEngine {
         update(&mut next);
         state.SetDocumentResources(Arc::new(next));
     }
+}
 
-    fn InvalidateDocumentImages(
-        &self,
-        tree: &mut LayoutObjectTree,
-        images: &[crate::internal::layout_input::PaintImage],
-    ) -> usize {
-        tree.InvalidateDocumentImageClients(images)
-    }
-
-    fn InvalidateResources(
-        &self,
-        tree: &mut LayoutObjectTree,
-        before: &PaintResourceFacts<'_>,
-        after: &PaintResourceFacts<'_>,
-    ) -> usize {
-        tree.InvalidatePaintResourceClients(before, after)
+impl PaintFragmentCursor<'_> {
+    /// Refresh this selection occurrence from the cursor's LayoutObject.
+    ///
+    /// # Safety
+    /// The caller must hold the exclusive paint-data update for this cursor.
+    pub unsafe fn RefreshSelectionInvalidation(self) {
+        let source = self.Cursor().GetLayoutObject();
+        let data = unsafe { self.PaintDataMut() };
+        data.pre_paint_invalidation =
+            crate::internal::boundary::layout_boundary::ExportSelectionPrePaintInvalidation(source);
     }
 }
 
-impl LayoutPaintEngine {
+impl LayoutPaintPass<'_> {
     #[inline(never)]
-    fn publish_paint_data(&self, layout: &mut LayoutEngine) -> bool {
+    pub fn PublishDocument(self, publication: &dyn ILayoutPublicationEngine) -> bool {
+        let layout = self.0;
         let mut trace = crate::layout_commit::fragment_trace::span(
             crate::layout_commit::fragment_trace::TracePhase::PublishPaintData,
         );
@@ -234,7 +130,7 @@ impl LayoutPaintEngine {
             trace.set("needs_layout", 1.0);
             return false;
         }
-        let fragments = self.Publish(layout, unsafe { &mut *root });
+        let fragments = Self::Publish(publication, layout, unsafe { &mut *root });
         layout.pending_scroll_ids_.clear();
         // The new publication carries every scroller's current offset.
         layout.scrolled_ids_.clear();
@@ -252,7 +148,8 @@ impl LayoutPaintEngine {
     }
 
     #[inline(never)]
-    fn refresh_targeted_paint_data(&self, layout: &mut LayoutEngine) -> bool {
+    pub fn RefreshAnimated(self) -> bool {
+        let layout = self.0;
         let mut trace = crate::layout_commit::fragment_trace::span(
             crate::layout_commit::fragment_trace::TracePhase::RefreshTargetedPaintData,
         );
@@ -285,7 +182,8 @@ impl LayoutPaintEngine {
     }
 
     #[inline(never)]
-    fn refresh_targeted_paint_inputs(&self, layout: &mut LayoutEngine) -> bool {
+    pub fn RefreshPending(self, retained: &dyn IRetainedPaintEngine) -> bool {
+        let layout = self.0;
         let mut trace = crate::layout_commit::fragment_trace::span(
             crate::layout_commit::fragment_trace::TracePhase::RefreshTargetedPaintInputs,
         );
@@ -298,7 +196,7 @@ impl LayoutPaintEngine {
         // Targeted updates mutate the canonical FragmentData sidecars in
         // place; publishing a copied snapshot would break retained identity.
         let _pass = LayoutPassScope::new(&layout.registry_.algorithms, &layout.registry_.objects);
-        if !self.retained.Refresh(RetainedPaintInputs {
+        if !retained.Refresh(RetainedPaintInputs {
             tree,
             fragments,
             changed: &layout.pending_paint_ids_,
@@ -317,12 +215,16 @@ impl LayoutPaintEngine {
         true
     }
 
-    fn update_scroll_paint(
-        &self,
-        layout: &mut LayoutEngine,
+    /// Resolve the document's geometry first. The producer receives the
+    /// surviving publication once, or a replacement is published here.
+    pub fn UpdateScroll(
+        self,
+        publication: &dyn ILayoutPublicationEngine,
         scroll_only: bool,
         refresh_cull_rect: bool,
+        refresh: impl FnOnce(ScrollPaintUpdate<'_>, ScrollPaintMode) -> bool,
     ) -> ScrollLayoutResult {
+        let layout = self.0;
         let mut trace = browser_tracing::span("layout", "LayoutEngine.UpdateScrollLayout");
         trace.set("offset_only", scroll_only as u8 as f64);
         trace.set("refresh_cull_rect", refresh_cull_rect as u8 as f64);
@@ -338,7 +240,9 @@ impl LayoutPaintEngine {
         let result = match layout.fragments.take() {
             None => ScrollLayoutResult::Refused(ScrollLayoutFallback::NoResidentResult),
             Some(mut fragments) => {
-                let result = self.UpdateScrollLayoutOn(
+                let result = Self::UpdateScrollLayoutOn(
+                    publication,
+                    refresh,
                     layout,
                     &mut fragments,
                     scroll_only,
@@ -357,7 +261,8 @@ impl LayoutPaintEngine {
     }
 
     fn UpdateScrollLayoutOn(
-        &self,
+        publication: &dyn ILayoutPublicationEngine,
+        refresh: impl FnOnce(ScrollPaintUpdate<'_>, ScrollPaintMode) -> bool,
         layout: &mut LayoutEngine,
         fragments: &mut LayoutResultHandle,
         scroll_only: bool,
@@ -384,21 +289,26 @@ impl LayoutPaintEngine {
             trace.set("text_overflow_snapshot_invalid", invalid as u8 as f64);
         }
         if scroll_only && !unsafe { &*root }.NeedsLayout() && !before.is_null() {
-            let result = if refresh_cull_rect {
-                if !self.RefreshScrollCullData(layout, unsafe { &mut *root }, fragments) {
+            let mode = if refresh_cull_rect {
+                if !layout.tree_.as_ref().is_some_and(LayoutObjectTree::HasRoot) {
                     return ScrollLayoutResult::Refused(
                         ScrollLayoutFallback::CullRectRefreshRejected,
                     );
                 }
+                ScrollPaintMode::Cull
+            } else {
+                ScrollPaintMode::Offset
+            };
+            let indexed = refresh(layout.ScrollInputs(unsafe { &mut *root }, fragments), mode);
+            let result = if refresh_cull_rect {
+                PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
                 trace.set("scroll_cull_data_refreshed", 1.0);
                 ScrollLayoutResult::Refreshed(ScrollLayoutFallback::CullRectRefresh)
             } else {
-                let indexed =
-                    self.RefreshProperties(layout, unsafe { &mut *root }, fragments, false);
                 trace.set("indexed_refresh", indexed as u8 as f64);
-                layout.pending_scroll_ids_.clear();
                 ScrollLayoutResult::Retained()
             };
+            layout.pending_scroll_ids_.clear();
             trace.set("retained_geometry", 1.0);
             return result;
         }
@@ -413,14 +323,12 @@ impl LayoutPaintEngine {
         let after = unsafe { &*box_ptr }.GetLayoutResult(0);
         trace.set("layout_result_changed", (before != after) as u8 as f64);
         if before != after {
-            *fragments = self.Publish(layout, unsafe { &mut *root });
+            *fragments = Self::Publish(publication, layout, unsafe { &mut *root });
         } else {
-            let mut heap = LayoutHeapScope::new();
-            let _pass =
-                LayoutPassScope::new(&layout.registry_.algorithms, &layout.registry_.objects);
-            self.scroll
-                .RefreshAll(layout.ScrollInputs(unsafe { &mut *root }, fragments), false);
-            heap.DeferCollection();
+            refresh(
+                layout.ScrollInputs(unsafe { &mut *root }, fragments),
+                ScrollPaintMode::AfterLayout,
+            );
         }
         ScrollLayoutResult::Refreshed(reason)
     }
@@ -428,7 +336,11 @@ impl LayoutPaintEngine {
     /// Full and replacement results go through the same commit and invalidate
     /// the old directory. Even a replacement during a mixed scroll can then
     /// use indexed refresh on the very next scroll.
-    fn Publish(&self, layout: &mut LayoutEngine, root: &mut LayoutObject) -> LayoutResultHandle {
+    fn Publish(
+        publication: &dyn ILayoutPublicationEngine,
+        layout: &mut LayoutEngine,
+        root: &mut LayoutObject,
+    ) -> LayoutResultHandle {
         let _heap = LayoutHeapScope::new();
         let _pass = LayoutPassScope::new(&layout.registry_.algorithms, &layout.registry_.objects);
         let root_box = DynamicTo::<LayoutBox>(root as *mut _);
@@ -439,7 +351,7 @@ impl LayoutPaintEngine {
             "layout must finish before publishing its source result"
         );
         let handle = crate::layout_commit::PublishLayoutResult(
-            self.publication.as_ref(),
+            publication,
             root,
             unsafe { &*result },
             &layout.frame_state_,
@@ -447,59 +359,6 @@ impl LayoutPaintEngine {
         );
         layout.scroll_paint_cache_.Published();
         handle
-    }
-
-    /// A coverage fallback can follow an ordinary indexed update in the same
-    /// frame. Without new IDs only the cull baseline needs a visit.
-    #[inline(never)]
-    fn RefreshProperties(
-        &self,
-        layout: &mut LayoutEngine,
-        root: &mut LayoutObject,
-        fragments: &LayoutResultHandle,
-        cull: bool,
-    ) -> bool {
-        if layout.pending_scroll_ids_.is_empty() {
-            return true;
-        }
-        let mut heap = LayoutHeapScope::new();
-        let _pass = LayoutPassScope::new(&layout.registry_.algorithms, &layout.registry_.objects);
-        let indexed = self
-            .scroll
-            .RefreshIndexed(layout.ScrollInputs(root, fragments));
-        if !cull {
-            PrepareLayoutHeapForPointerQueries();
-        }
-        if !indexed {
-            self.scroll
-                .RefreshAll(layout.ScrollInputs(root, fragments), true);
-        }
-        // Keep collection off the latency-sensitive scroll path.
-        heap.DeferCollection();
-        indexed
-    }
-
-    fn RefreshScrollCullData(
-        &self,
-        layout: &mut LayoutEngine,
-        root: &mut LayoutObject,
-        fragments: &LayoutResultHandle,
-    ) -> bool {
-        let mut trace = crate::layout_commit::fragment_trace::span(
-            crate::layout_commit::fragment_trace::TracePhase::RefreshScrollCullData,
-        );
-        if !layout.tree_.as_ref().is_some_and(LayoutObjectTree::HasRoot) {
-            return false;
-        }
-        let indexed = self.RefreshProperties(layout, root, fragments, true);
-        trace.set("indexed_refresh", indexed as u8 as f64);
-        let committed = self
-            .scroll
-            .CommitCullOrigins(fragments, &layout.pending_scroll_ids_);
-        trace.set("committed_origins", committed as f64);
-        PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
-        layout.pending_scroll_ids_.clear();
-        true
     }
 }
 
@@ -510,6 +369,7 @@ impl LayoutEngine {
         fragments: &'a LayoutResultHandle,
     ) -> ScrollPaintUpdate<'a> {
         ScrollPaintUpdate {
+            registry: &self.registry_,
             root,
             fragments,
             changed: &self.pending_scroll_ids_,

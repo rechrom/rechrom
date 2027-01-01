@@ -1,0 +1,9 @@
+[package]
+name = "scroll_properties"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../../base/foundation" }
+layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
+style_values = { path = "../../../base/style_values" }

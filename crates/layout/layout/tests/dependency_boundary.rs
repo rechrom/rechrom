@@ -32,6 +32,10 @@ const INTERNAL: &[&str] = &[
     "table_row",
     "table_section",
     "intersection_geometry",
+    "layout_paint",
+    "paint_publication",
+    "retained_paint",
+    "scroll_properties",
 ];
 
 /// Manifests outside `crates/layout` temporarily allowed to name a Layout

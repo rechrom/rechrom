@@ -3,7 +3,6 @@
 //! Valid for one completed layout. The directory owns neither source
 //! objects nor fragments and never survives a topology change as active.
 
-use super::{refresh_fragment_pre_paint_invalidation, refresh_fragment_scroll_paint_properties};
 use crate::fragment_tree::{FragmentPaintData, LayoutResultHandle};
 use crate::internal::boundary::layout_boundary::{InputId, UpdateStickyOffsets};
 use crate::internal::layout_input::Position;
@@ -106,7 +105,12 @@ impl ScrollPaintPropertyIndex {
     /// Its resident tree roots all borrowed source pointers for this layout.
     /// All admission checks precede updates; failure keeps the full refresh.
     #[inline(never)]
-    pub(super) fn refresh(&self, root: &mut LayoutObject, changed_ids: &HashSet<u64>) -> bool {
+    pub(super) fn refresh(
+        &self,
+        root: &mut LayoutObject,
+        changed_ids: &HashSet<u64>,
+        changed: impl Fn(&LayoutObject) -> bool,
+    ) -> bool {
         let mut trace = crate::layout_commit::fragment_trace::span(
             crate::layout_commit::fragment_trace::TracePhase::RefreshScrollPaintIndex,
         );
@@ -145,8 +149,9 @@ impl ScrollPaintPropertyIndex {
         for entry in entries {
             let entry = &self.fragments[entry];
             let path = &self.path_components[entry.path_start..entry.path_start + entry.path_len];
-            let own_changed =
-                refresh_fragment_scroll_paint_properties(unsafe { &mut *entry.fragment });
+            let own_changed = unsafe { &mut *entry.fragment }
+                .RefreshScrollInvalidation()
+                .is_some_and(&changed);
             // The refreshed object republished its own dirty-bit snapshot.
             // Its ancestors carry DescendantNeedsPaintPropertyUpdate from the
             // scroll/sticky SetNeedsPaintPropertyUpdate propagation; publish
@@ -154,7 +159,7 @@ impl ScrollPaintPropertyIndex {
             // paint_layer_scrollable_area.cc:2417-2440).
             for &ancestor in &path[..path.len().saturating_sub(1)] {
                 if republished_ancestors.insert(ancestor) {
-                    refresh_fragment_pre_paint_invalidation(unsafe { &mut *ancestor });
+                    unsafe { &mut *ancestor }.RefreshScrollInvalidation();
                 }
             }
             if own_changed {

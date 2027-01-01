@@ -203,6 +203,10 @@ const ENGINES: &[Engine] = &[
         internals: &[
             "layout_base",
             "intersection_geometry",
+            "layout_paint",
+            "paint_publication",
+            "retained_paint",
+            "scroll_properties",
             "block_layout",
             "block_flow",
             "inline_layout",
@@ -3438,6 +3442,14 @@ const LAYOUT_BASE: &str = "layout_base";
 /// Measure/Layout slot and cannot depend on concrete layout algorithms.
 const LAYOUT_QUERIES: &[&str] = &["intersection_geometry"];
 
+/// Layout publishes inputs to PrePaint after geometry has settled.
+const LAYOUT_PAINT_SERVICES: &[&str] = &[
+    "layout_paint",
+    "paint_publication",
+    "retained_paint",
+    "scroll_properties",
+];
+
 /// Object construction, editor updates and intrinsic sizing use object
 /// contracts. The parent formatting contexts own Measure and Layout.
 const LAYOUT_OBJECT_SERVICES: &[&str] = &["form_controls", "list_markers", "float_placement", "shape_outside", "out_of_flow", "fragment_repeater"];
@@ -3448,6 +3460,9 @@ const LAYOUT_SHARED_ROOTS: &[&str] = &["layout_geometry", "layout_style", "layou
 /// Each production edge names the owning package, the child it assembles
 /// and the Chromium call site. Extra edges and stale entries both fail.
 const LAYOUT_PACKAGE_EDGES: &[(&str, &str, &str)] = &[
+    ("layout_paint", "paint_publication", "core/frame/local_frame_view.cc:3034 and core/paint/paint_layer.cc:386-514"),
+    ("layout_paint", "retained_paint", "core/layout/layout_object.cc:2970-3120"),
+    ("layout_paint", "scroll_properties", "core/paint/paint_layer_scrollable_area.cc:2417-2440"),
     ("float_placement", "shape_outside", "core/layout/floats_utils.cc:118-166 and shapes/shape_outside_info.cc:194-236"),
     // Only the SVG branch assembles the algorithms used during inline
     // collection and conversion to physical fragment items.
@@ -3577,6 +3592,7 @@ fn layout_three_doors() {
         || matches!(name, "inline_layout" | "inline_formatting" | "line_layout" | "inline_runs" | "block_layout" | "block_flow" | "multicol_layout" | "column_content" | "paged_layout" | "page_area" | "fieldset_layout" | "flex_layout" | "grid_layout" | "replaced_layout" | "table_layout" | "table_row" | "table_section");
     let is_service = |name: &str| {
         LAYOUT_QUERIES.contains(&name) || LAYOUT_OBJECT_SERVICES.contains(&name)
+            || LAYOUT_PAINT_SERVICES.contains(&name)
     };
     let is_internal = |name: &str| name == LAYOUT_BASE || is_algo(name) || is_service(name);
 

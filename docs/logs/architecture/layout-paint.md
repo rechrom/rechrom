@@ -1,25 +1,43 @@
 # LayoutEngine PrePaint publication
 
+The browser supplies a producer in `LayoutOptions.paint`.
+`CreateLayoutRegistry` stores its shared instance. A successor document
+keeps the selected producer and starts with empty caches. Setting the slot
+to `None` leaves geometry available. Paint has a separate PrePaint tree
+walk that consumes the published result.
+
+## Packages and document lifetime
+
 The [public constructor](../../../crates/layout/README.md#prepaint-publication)
-takes three children. Previously the registry called concrete publication
-and scroll functions. The retained path repeated the scroll fallback for
-cull updates. The browser now gives `CreateLayoutRegistry` one assembled
-producer or omits publication. A successor document shares the chosen
-instances and starts with empty caches.
+accepts three boxed children. The [parent manifest](../../../crates/layout/paint/layout_paint/Cargo.toml)
+selects the default packages. The four packages only depend on the base,
+their listed children and shared value or platform libraries. The base
+depends on none of the four. External callers continue to import the
+contracts and implementations through `layout::registry`.
 
-| Module under `layout_base/src/layout_engine` | Owner | Inputs and lifetime |
+| Package under `crates/layout/paint/` | Calls on the selected instance | Result |
 |---|---|---|
-| `paint.rs` | `LayoutPaintEngine` | Checks the resident result, opens heap and pass scopes, selects and orders updates, clears pending IDs after success |
-| `paint/publication.rs` | `ILayoutPublicationEngine` | Projects document resources and updates layer flags within the live commit. Layout owns result identity, lease adoption and sidecar lifetime |
-| `paint/retained.rs` | `IRetainedPaintEngine` | Binds a restyle, validates all changed occurrences before mutating them, updates animation styles on the resident result |
-| `paint/scroll.rs` and `paint/scroll/index.rs` | `IScrollPaintPropertyEngine` | Refreshes properties and cull origins. A document holds the directory and can reuse its storage after invalidation |
+| [layout_paint](../../../crates/layout/paint/layout_paint/src/engine.rs) | `paint.Update`, `paint.UpdateScroll`, `paint.UpdateSelection`, `paint.UpdateResources` | Routes updates, deduplicates selection occurrences and [orders scroll retries](../../../crates/layout/paint/layout_paint/src/scroll.rs) |
+| [paint_publication](../../../crates/layout/paint/paint_publication/src/publication.rs) | `publication.BuildResources`, `publication.UpdateDescendantDependentFlags` | Chooses the document backdrop, including transparent isolated images, then updates layer flags before publication |
+| [retained_paint](../../../crates/layout/paint/retained_paint/src/style.rs) | `retained.UpdateStyle`, `retained.Refresh`, `retained.UpdateAnimatedStyle` | Checks support for each bound occurrence and rebinds animation styles on the resident result |
+| [scroll_properties](../../../crates/layout/paint/scroll_properties/src/properties.rs) | `scroll.RefreshIndexed`, `scroll.RefreshAll`, `scroll.CommitCullOrigins` | Confirms changed sources, refreshes a whole publication on a miss and commits requested cull offsets |
 
-These modules share the private `LayoutPaintState`, object storage and
-boundary cache. Exposing those through separate packages would also expose
-raw fragment pointers or the frame state. The public contracts borrow the
-current inputs instead. A deferred transform read remains a local operation
-on the cursor's bound object. Selection, image invalidation and resource
-changes still belong to the producer.
+[LayoutPaintPass](../../../crates/layout/layout_base/src/layout_engine/paint.rs)
+borrows one document exclusively. Its publication transaction retains
+`LayoutPaintState`, lease adoption and the boundary cache. The selected
+retained engine gives `inputs.RefreshIf` its admission predicate. The
+transaction validates all affected occurrences before invalidating ink
+or rebinding styles. Rejection leaves the IDs pending for publication.
+
+For a scroll, `pass.UpdateScroll` checks the resident result and handles
+relayout. A replacement takes the full publication path. A surviving result
+is lent to the producer with its geometry decision. `update.WithProperties`
+keeps the heap and factory scopes open across an indexed miss and its
+retry. A coverage-only call can still commit cull origins with no pending
+offsets. The [index](../../../crates/layout/layout_base/src/layout_engine/paint/scroll/index.rs)
+stores addresses tied to that publication. Layout invalidates it before a
+tree change, keeps spare allocation capacity, and releases it on teardown.
+No engine owns fragment pointers between calls.
 
 ## Execution
 
@@ -39,12 +57,36 @@ scroll reaches the index without an intervening full walk.
 
 Chromium revision `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` supplies
 the per-object dirty checks in `core/paint/pre_paint_tree_walk.cc:418-436`,
-the scroll update in `core/paint/paint_layer_scrollable_area.cc:427-453`
+the layer update in `core/frame/local_frame_view.cc:3034` and
+`core/paint/paint_layer.cc:386-514`, the retained style change in
+`core/layout/layout_object.cc:2970-3120`, the scroll update in
+`core/paint/paint_layer_scrollable_area.cc:427-453,2417-2440`
 and the cull origin in `core/paint/cull_rect_updater.cc:193-206`.
+
+### Native package split
+
+A standalone consumer implemented `ILayoutPaintEngine` through
+`layout::registry` and called `pass.PublishDocument` for the full update.
+After the host dropped its registry, the same producer published once on
+each of two Page navigations. Its weak reference expired on Page teardown.
+
+Compared with `003ae6800`, a 480 × 320 Linux dev run at device scale 1
+gave identical RGB output in all 12 states. The page changed text color,
+decoration, opacity, two scroll offsets, sticky position and container
+dimensions. The 108 element rectangles and offset pairs also matched
+Chromium 156. Both Rechrom builds differed from Chromium by the same nine
+pixels in total over six frames.
+
+The full unoptimized desktop executable grew from 312,779,040 to
+312,828,040 bytes with debug info and incremental compilation disabled.
+The ELF text, data and BSS sections grew by 29,044, 1,504 and 2,144
+bytes respectively. These numbers cover the complete dev binary. The
+isolated base, optimized link and timing were not measured for this split.
 
 ## Isolated Wasm link probes
 
-The baseline is `c072fb234`. The [same harness and flags](layout-svg.md#isolated-wasm-link-probes)
+These measurements cover the original injection change at `ccaa4d061`,
+before the four implementations moved to separate packages. The baseline is `c072fb234`. The [same harness and flags](layout-svg.md#isolated-wasm-link-probes)
 retain all 14 object-safe Layout methods and the same 56 Wasm exports in
 each configuration. Node WASI creates and destroys two owners for each
 self-contained configuration. Native tests exercise rendering. All sizes

@@ -59,11 +59,14 @@ pub mod registry {
         ILayoutIntersectionEngine,
     };
     pub use intersection_geometry::LayoutIntersectionEngine;
+    pub use layout_paint::{
+        LayoutPaintEngine, LayoutPublicationEngine, RetainedPaintEngine, ScrollPaintPropertyEngine,
+    };
     pub use layout_base::layout_engine::{
-        ILayoutPaintEngine, LayoutPaintEngine, LayoutPaintPass,
-        ILayoutPublicationEngine, LayoutPublicationEngine, LayoutPublication,
-        IRetainedPaintEngine, RetainedPaintEngine, RetainedPaintInputs,
-        IScrollPaintPropertyEngine, ScrollPaintPropertyEngine, ScrollPaintUpdate,
+        ILayoutPaintEngine, LayoutPaintPass,
+        ILayoutPublicationEngine, LayoutPublication,
+        IRetainedPaintEngine, RetainedPaintInputs,
+        IScrollPaintPropertyEngine, ScrollPaintMode, ScrollPaintUpdate,
     };
     pub use layout_base::internal::{
         layout_algorithm::LayoutAlgorithmParams,

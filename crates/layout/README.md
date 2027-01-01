@@ -328,6 +328,9 @@ old `layoutng_*` source-package names at the repository boundary.
   [scroll thresholds](intersection_geometry/src/scroll.rs).
   Its contract and call scopes live in `layout_base/src/layout_engine/queries.rs`.
   Query packages depend only on the base and shared roots.
+- [Layout paint](paint/layout_paint/src/lib.rs) assembles the three
+  [publication services](#prepaint-publication) that supply inputs to
+  PrePaint after geometry has settled.
 - [Grid](grid_layout/src/lib.rs) and [Flex](flex_layout/src/lib.rs) each
   supply a single engine for their native boxes, measurement and layout.
 - [Form controls](forms/form_controls/src/lib.rs) create and size controls.
@@ -1714,16 +1717,25 @@ let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
 let layout = layout::LayoutEngine::new(&registry);
 ```
 
-Use `LayoutPaintEngine::default()` for the same three built-ins.
-The owner and children are modules under
-[`layout_base/src/layout_engine/paint`](layout_base/src/layout_engine/paint.rs).
-They share private source objects and the document's fragment data.
+The [layout_paint package](paint/layout_paint/Cargo.toml) assembles these
+children. `LayoutPaintEngine::default()` calls the same constructor.
+The document calls `paint.Update(pass, update)` and
+`paint.UpdateScroll(pass, offset_only, refresh_cull_rect)` on its selected
+producer. Each call lends that document's live inputs. The registry can
+serve several documents without sharing their fragments or scroll indices.
 
-| Selected implementation | Work during an update | State retained by the document |
+| Package under `paint/` | Selected instance calls | State retained by the document |
 |---|---|---|
-| `ILayoutPublicationEngine` | Build resources and update descendant layer flags before commit | LayoutResult leases, pinned sidecars and the boundary cache |
-| `IRetainedPaintEngine` | Admit paint-only style changes, refresh bound occurrences and rebind animation styles | Pending source and ink changes, object styles and physical fragments |
-| `IScrollPaintPropertyEngine` | Refresh an indexed set or walk the tree, then commit cull origins when requested | Active and spare scroll directories and scroll offsets |
+| [layout_paint](paint/layout_paint/src/engine.rs) | `paint.UpdateSelection`, `paint.UpdateResources` and [scroll fallback](paint/layout_paint/src/scroll.rs) | Live object tree, current result and pending source IDs |
+| [paint_publication](paint/paint_publication/src/publication.rs) | `publication.BuildResources` then `publication.UpdateDescendantDependentFlags` before commit | LayoutResult leases, pinned sidecars and boundary cache |
+| [retained_paint](paint/retained_paint/src/style.rs) | `retained.UpdateStyle`, `retained.Refresh` and `retained.UpdateAnimatedStyle` | Pending ink changes, object styles and physical fragments |
+| [scroll_properties](paint/scroll_properties/src/properties.rs) | `scroll.RefreshIndexed`, `scroll.RefreshAll` and `scroll.CommitCullOrigins` | Active and spare scroll directories and scroll offsets |
+
+The [contracts and document transactions](layout_base/src/layout_engine/paint.rs)
+live in `layout_base`. A custom producer can use `pass.PublishDocument`,
+`pass.RefreshPending`, `pass.RefreshAnimated` and `pass.UpdateScroll` without
+linking a default provider into the base. None of these services occupies
+a formatting algorithm's Measure or Layout slot.
 
 A rejected retained update leaves its IDs pending for the caller's fallback.
 A scroll index miss runs the selected full walk with sticky constraints

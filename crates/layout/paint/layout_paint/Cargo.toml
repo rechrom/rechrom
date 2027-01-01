@@ -1,0 +1,12 @@
+[package]
+name = "layout_paint"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+foundation = { path = "../../../base/foundation" }
+layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
+layout_style = { path = "../../layout_style" }
+paint_publication = { path = "../paint_publication" }
+retained_paint = { path = "../retained_paint" }
+scroll_properties = { path = "../scroll_properties" }

@@ -1,0 +1,8 @@
+[package]
+name = "retained_paint"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+layout_base = { path = "../../layout_base", features = ["translation_in_progress"] }
+layout_style = { path = "../../layout_style" }

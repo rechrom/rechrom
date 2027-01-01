@@ -1677,7 +1677,7 @@ impl<'a> PaintFragmentCursor<'a> {
 
     /// Selection invalidation follows native same-object and parent indices,
     /// including inline box/line sidecars, without a fragment-tree census.
-    pub(crate) fn VisitSelectionInputsForObject(
+    pub fn VisitSelectionInputsForObject(
         self,
         object: &'a LayoutObject,
         visitor: &mut impl FnMut(Self),

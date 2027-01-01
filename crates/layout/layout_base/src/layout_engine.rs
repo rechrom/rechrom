@@ -93,10 +93,10 @@ pub use engine::selection::queries::{ILayoutSelectionEngine, LayoutSelectionEngi
 pub use engine::scroll::queries::{ILayoutScrollEngine, LayoutScrollEngine};
 mod paint;
 pub use paint::{
-    ILayoutPaintEngine, LayoutPaintEngine, LayoutPaintPass,
-    ILayoutPublicationEngine, LayoutPublicationEngine, LayoutPublication,
-    IRetainedPaintEngine, RetainedPaintEngine, RetainedPaintInputs,
-    IScrollPaintPropertyEngine, ScrollPaintPropertyEngine, ScrollPaintUpdate,
+    ILayoutPaintEngine, LayoutPaintPass,
+    ILayoutPublicationEngine, LayoutPublication,
+    IRetainedPaintEngine, RetainedPaintInputs,
+    IScrollPaintPropertyEngine, ScrollPaintUpdate, ScrollPaintMode,
     PublishLayoutResult,
 };
 mod layout_fragment_layout_paint_output;
