@@ -9,8 +9,8 @@ ended at unresolved symbols.
 ## Frame and root
 
 `Page::SetPrintPageArea` supplies a fully printable sheet in CSS pixels.
-`Page::SetPrintParams` also accepts a printable rectangle and the number
-of pages per sheet. Both use `LayoutMutation::SetPrintParams`. Direct
+`Page::SetPrintParams` also accepts a printable rectangle, a paper fitting
+mode and the number of pages per sheet. Both use `LayoutMutation::SetPrintParams`. Direct
 Layout callers migrate from `SetPrintPageArea(area)` to
 `SetPrintParams(area.map(PrintParams::new))`, using `layout::values::PrintParams`.
 
@@ -19,9 +19,10 @@ document both current inputs. Each frame receives the media change.
 Layout requires print media and print parameters before it selects the
 paged root. This keeps an iframe at its own viewport. Repeating the same
 parameters is a no-op. Changing the printable rectangle alone invalidates
-page geometry and the initial viewport. Layout rounds the default sheet
-dimensions up to whole CSS pixels and maps the physical size to the
-document axes. See [printer edges](layout-page-boxes.md#printer-edges).
+page geometry and the initial viewport. The viewport and fragmentation
+area use whole CSS pixels. The page container reads the original sheet
+dimensions to preserve fractional printer sizes when
+[fitting pages to paper](layout-page-boxes.md#fitting-pages-to-paper).
 
 The viewport's writing mode can change font orientation before Layout
 starts. The document's Style engine lends its active FontEngine as the
@@ -85,8 +86,9 @@ The default sheet has zero margins. [Named pages](layout-named-pages.md),
 can change the area on each page. [Generated margin boxes](layout-margin-boxes.md)
 follow the border box in the page container. Positioning can append
 pages to the builder. The [counter pass](layout-page-counters.md) uses
-that final sequence and retains the positioned page areas. Paper fitting,
-print dialog and PDF writer remain open. Both engines implement
+that final sequence and retains the positioned page areas.
+[Paper fitting](layout-page-boxes.md#fitting-pages-to-paper) belongs to
+the page container. The print dialog and PDF writer remain open. Both engines implement
 Measure and Layout. A fixed viewport enters Layout directly, so the tests
 do not claim a separate intrinsic width measurement of the printed root.
 

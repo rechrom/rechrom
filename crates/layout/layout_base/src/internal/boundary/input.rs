@@ -141,8 +141,8 @@ pub fn PrepareConstraints(
     };
     let dimension = |value, label| {
         let unit = LayoutUnit::from_f64(Number(value * layout_zoom, label, true));
-        // page_border_box_layout_algorithm.cc:68-80. Round the default sheet
-        // so the viewport and page fragments share the same integer edges.
+        // page_border_box_layout_algorithm.cc:68-80. Round the viewport
+        // like the default page area. The paper keeps its own precision.
         if page.is_some() { LayoutUnit::from_signed(unit.Ceil()) } else { unit }
     };
     let width = dimension(size.width, "available width");

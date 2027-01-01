@@ -396,14 +396,19 @@ fn a_blank_page_survives_rejected_sizes_and_screen_transitions() {
                 assert_eq!(root.Children().count(), 1);
                 let container = root.Children().next().unwrap();
                 assert!(container.PaintData().IsPageContainer());
-                assert_eq!(
-                    container.Cursor().Size().width.ToDouble(),
-                    size.width.ceil()
-                );
-                assert_eq!(
-                    container.Cursor().Size().height.ToDouble(),
-                    size.height.ceil()
-                );
+                // The physical sheet keeps its fractional dimensions. Only
+                // the page area rounds up to avoid clipping at a break.
+                let sheet = container.Cursor().Size();
+                assert_eq!(sheet.width.ToDouble(), size.width);
+                assert_eq!(sheet.height.ToDouble(), size.height);
+                let area = engine
+                    .Query()
+                    .Output()
+                    .unwrap()
+                    .StitchedPageContentRect(0)
+                    .unwrap();
+                assert_eq!(area.size.width.ToDouble(), size.width.ceil());
+                assert_eq!(area.size.height.ToDouble(), size.height.ceil());
             }
         }
     });
@@ -1568,15 +1573,13 @@ fn page_with_margins(context: &crate::BrowserContext, css: &str, flow: &str) -> 
 }
 
 fn printer_params() -> layout::values::PrintParams {
-    layout::values::PrintParams {
-        default_page_size: Size {
-            width: 160.,
-            height: 88.,
-        },
-        // Left 3, top 2, right 8, bottom 6. All edges use the largest inset.
-        printable_area: gfx::RectF::new(gfx::PointF::new(3., 2.), gfx::SizeF::new(149., 80.)),
-        pages_per_sheet: 1,
-    }
+    let mut params = layout::values::PrintParams::new(Size {
+        width: 160.,
+        height: 88.,
+    });
+    // Left 3, top 2, right 8, bottom 6. All edges use the largest inset.
+    params.printable_area = gfx::RectF::new(gfx::PointF::new(3., 2.), gfx::SizeF::new(149., 80.));
+    params
 }
 
 #[test]
@@ -1676,6 +1679,110 @@ fn print_descriptions(page: &Page) -> Vec<layout::result::PrintPageDescription> 
     (0..output.PageCount())
         .map(|i| output.GetPageDescription(i).unwrap())
         .collect()
+}
+
+#[test]
+fn fitting_paper_preserves_named_page_breaks_and_centers_smaller_continuations() {
+    use layout::values::{PrintParams, PrintScalingOption};
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = page_with_margins(
+            &context,
+            "@page Cover{size:320px 176px;margin:12px 20px 16px 24px}
+             @page Cover:left{size:88px 136px;margin:4px 6px}",
+            "page:Cover;height:240px",
+        );
+        let original = print_descriptions(&page);
+        let areas = [[0, 0, 276, 148], [0, 148, 76, 128]];
+        assert_eq!(stitched_pages(&page), areas);
+        let mut print = PrintParams::new(Size {
+            width: 160.,
+            height: 88.,
+        });
+        print.print_scaling_option = PrintScalingOption::kCenterShrinkToFitPaper;
+        page.SetPrintParams(Some(print)).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        foundation::CollectLayoutHeapForTesting();
+        assert_eq!(stitched_pages(&page), areas);
+        let fitted = print_descriptions(&page);
+        assert_eq!(fitted.len(), 2);
+        for (sheet, (width, height, scale, edges)) in fitted.iter().zip([
+            (160, 88, 0.5, [6, 10, 8, 12]),
+            (88, 160, 1., [16, 6, 16, 6]),
+        ]) {
+            assert_eq!(
+                (sheet.size.width.ToInt(), sheet.size.height.ToInt()),
+                (width, height)
+            );
+            assert_eq!(sheet.target_scale, scale);
+            let m = sheet.margins;
+            assert_eq!([m.top, m.right, m.bottom, m.left].map(|v| v.ToInt()), edges);
+        }
+        // The offsets are on paper, while fragment sizes remain in CSS layout coordinates.
+        assert_eq!(
+            printed_rects(&page, "flow"),
+            [vec![[12, 6, 276, 148]], vec![[6, 16, 76, 92]]]
+        );
+        page.SetPrintPageArea(Some(print.default_page_size))
+            .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(print_descriptions(&page), original);
+        assert_eq!(stitched_pages(&page), areas);
+    });
+}
+
+#[test]
+fn fitting_paper_uses_fractional_paper_width_before_rounding_the_area() {
+    use layout::values::{PrintParams, PrintScalingOption};
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page =
+            page_with_margins(&context, "@page{size:800px 640px;margin:0}", "height:500px");
+        // 298 PDF points at 96 DPI round to 397 + 21/64 CSS pixels.
+        let mut print = PrintParams::new(Size {
+            width: 298. * 96. / 72.,
+            height: 352.,
+        });
+        print.print_scaling_option = PrintScalingOption::kCenterShrinkToFitPaper;
+        page.SetPrintParams(Some(print)).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let sheet = print_descriptions(&page)[0];
+        assert_eq!(sheet.size.width.ToFloat(), 397.328125);
+        assert_eq!(sheet.target_scale, 397.328125 / 800.);
+        assert_eq!(stitched_pages(&page), [[0, 0, 800, 640]]);
+    });
+}
+
+#[test]
+fn fitting_paper_protects_printer_edges_and_keeps_margin_boxes_at_paper_scale() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = page_with_margins(
+            &context,
+            "@page{size:320px 176px;page-margin-safety:clamp;font:6px/8px sans-serif;
+                   @top-center{content:counter(pages);width:20px}}",
+            "height:150px",
+        );
+        let mut print = printer_params();
+        print.print_scaling_option = layout::values::PrintScalingOption::kCenterShrinkToFitPaper;
+        page.SetPrintParams(Some(print)).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        // Eight paper pixels require sixteen source pixels on each edge.
+        assert_eq!(
+            stitched_pages(&page),
+            [[0, 0, 288, 144], [0, 144, 288, 144]]
+        );
+        assert_eq!(margin_rects(&page), vec![vec![[70, 0, 20, 8]]; 2]);
+        assert_eq!(margin_texts(&page), ["2", "2"]);
+        for sheet in print_descriptions(&page) {
+            assert_eq!(sheet.target_scale, 0.5);
+            let m = sheet.margins;
+            assert_eq!(
+                [m.top, m.right, m.bottom, m.left].map(|v| v.ToInt()),
+                [0, 8, 8, 8]
+            );
+        }
+    });
 }
 
 #[test]

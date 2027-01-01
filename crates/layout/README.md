@@ -1639,8 +1639,9 @@ constructs the default pagination service before dropping it and can keep
 both pagination implementations in the binary.
 
 Call `Page::SetPrintPageArea(Some(size))` with the default sheet size in CSS pixels
-before the next layout. This makes the entire sheet printable. To supply
-the printer's printable rectangle and pages per sheet, call
+before the next layout. This makes the entire sheet printable and keeps
+each CSS page at its source size. To supply a printable rectangle,
+the number of pages per sheet or a paper fitting mode, call
 `Page::SetPrintParams(Some(params))` with a [PrintParams](../../docs/logs/architecture/layout-page-boxes.md#printer-edges)
 value. The root frame uses the sheet size and child frames keep
 their viewport sizes. Passing `None` restores the screen viewport.
@@ -1650,6 +1651,13 @@ break and name the following page. After layout, borrow `Query().Output()`
 to read `PageCount()`, `NamedPageAtIndex(index)`, `GetPageDescription(index)` or
 `StitchedPageContentRect(index)` from the current fragments. Indices start
 at zero. Screen layout has zero pages.
+
+To [fit CSS pages to paper](../../docs/logs/architecture/layout-page-boxes.md#fitting-pages-to-paper),
+set `PrintParams::print_scaling_option` to
+`layout::values::PrintScalingOption::kCenterShrinkToFitPaper`. The
+page container centers smaller pages and shrinks larger ones. The page
+description supplies `target_scale` for content inside the border box.
+Stitched content and continuation tokens stay in document coordinates.
 
 The [CSS page box](../../docs/logs/architecture/layout-page-boxes.md) can
 override the default size and orientation on each page. Margins, borders

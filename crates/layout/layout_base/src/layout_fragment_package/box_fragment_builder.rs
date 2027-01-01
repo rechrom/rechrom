@@ -99,6 +99,7 @@ pub struct BoxFragmentBuilder {
     pub(crate) initial_break_before_: Option<EBreakBetween>,
     pub(crate) previous_break_after_: EBreakBetween,
     pub(crate) page_name_: AtomicString,
+    pub(crate) page_target_scale_: f32,
     pub(crate) first_baseline_: Option<LayoutUnit>,
     pub(crate) last_baseline_: Option<LayoutUnit>,
     pub(super) algorithm_data_: LayoutAlgorithmData,
@@ -289,6 +290,7 @@ impl BoxFragmentBuilder {
             initial_break_before_: None,
             previous_break_after_: EBreakBetween::kAuto,
             page_name_: AtomicString::default(),
+            page_target_scale_: 1.,
             first_baseline_: None,
             last_baseline_: None,
             algorithm_data_: LayoutAlgorithmData::default(),
@@ -663,6 +665,13 @@ impl BoxFragmentBuilder {
         if self.page_name_.IsNull() {
             self.page_name_ = name;
         }
+    }
+
+    /// The page container owns the mapping from document to paper.
+    pub fn SetPageTargetScale(&mut self, scale: f32) {
+        debug_assert_eq!(self.GetBoxType(), BoxType::kPageContainer);
+        debug_assert!(scale > 0. && scale <= 1.);
+        self.page_target_scale_ = scale;
     }
 
     pub fn PageName(&self) -> &AtomicString {

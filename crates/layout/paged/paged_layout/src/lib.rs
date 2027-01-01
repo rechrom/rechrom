@@ -1,5 +1,5 @@
-//! Source-sized pages with a host-supplied default sheet. Each page has one
-//! border box and a block flow that resumes from the previous page.
+//! Paginate at the CSS page size and optionally fit each page to the
+//! host's paper. Block flow resumes at the previous page's break.
 //!
 //! ```
 //! use paged_layout::{PageAreaEngine, PagedLayoutEngine};

@@ -12,6 +12,9 @@ use layout_style::style::{page_orientation::PageOrientation, page_size_type::Pag
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PrintPageDescription {
     pub size: PhysicalSize,
+    /// Scale the page border box and its contents at their paper offset.
+    /// The sheet and generated margin boxes are already in paper coordinates.
+    pub target_scale: f32,
     /// Space for browser headers and footers. An author margin box can
     /// suppress an edge without changing the page's content area.
     pub margins: PhysicalBoxStrut,
@@ -20,15 +23,19 @@ pub struct PrintPageDescription {
 }
 
 // Blink core/layout/pagination_utils.cc:490-544 (6c1d401fcca5).
-// Source-size printing uses TargetScaleForPage == 1. Read the accepted
-// border box at its snapped offset, including its fractional dimensions.
+// Only the border box size needs scaling. Its offset is already snapped
+// in the target coordinate system.
 pub(crate) fn GetPageDescriptionFromLayout(
     page_container: &PhysicalBoxFragment,
 ) -> PrintPageDescription {
     let size = page_container.Size();
     let style = page_container.Style();
     let link = GetPageBorderBoxLink(page_container);
-    let border = PhysicalRect::new(link.offset, link.Size());
+    let target_scale = page_container.PageTargetScale();
+    let mut border = PhysicalRect::new(link.offset, link.Size());
+    if target_scale != 1. {
+        border.size.ScaleFloat(target_scale);
+    }
     let mut margins = PhysicalBoxStrut::from_size_and_inner(&size, &border);
 
     // A corner box may occupy two edges. Keep the four strips fixed as
@@ -58,6 +65,7 @@ pub(crate) fn GetPageDescriptionFromLayout(
     }
     PrintPageDescription {
         size,
+        target_scale,
         margins,
         orientation: style.GetPageOrientation(),
         page_size_type: style.GetPageSizeType(),

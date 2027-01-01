@@ -51,6 +51,7 @@ rare_fields! {
     InflowBounds(PhysicalRect),
     FrameSet(Box<FrameSetLayoutData>),
     PageName(AtomicString),
+    PageTargetScale(f32),
     Margins(PhysicalBoxStrut),
     OffsetFromRootFragmentationContext(PhysicalOffset),
     // A terminal column or page has no FragmentData or outgoing sequence.
@@ -107,6 +108,7 @@ impl PhysicalFragmentRareData {
             + builder.frame_set_layout_data_.is_some() as usize
             + builder.table_geometry_.is_some() as usize
             + (!builder.page_name_.IsNull()) as usize
+            + (builder.page_target_scale_ != 1.) as usize
             + (!builder.gap_geometry_.is_null()) as usize
             + (!builder.mathml_paint_info_.is_null()) as usize
             + (!builder.reading_flow_nodes_.is_empty()) as usize;
@@ -136,6 +138,9 @@ impl PhysicalFragmentRareData {
         }
         if !builder.page_name_.IsNull() {
             result.push(RareField::PageName(builder.page_name_.clone()));
+        }
+        if builder.page_target_scale_ != 1. {
+            result.push(RareField::PageTargetScale(builder.page_target_scale_));
         }
         if terminal {
             result.push(RareField::FragmentainerPaint(Default::default()));

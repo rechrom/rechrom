@@ -11,7 +11,7 @@ use layout_base::internal::{
     block_node::BlockNode,
     constraint_space::{AutoSizeBehavior, ConstraintSpace, DecorationPercentageResolutionType},
     constraint_space_builder::ConstraintSpaceBuilder,
-    layout_input::PrintParams,
+    layout_input::{PrintParams, PrintScalingOption},
     length_utils::{
         CalculateInitialFragmentGeometry, ComputeMarginsForSelf, ResolveAutoMarginsForStrut,
     },
@@ -22,7 +22,7 @@ use layout_geometry::geometry::{
     fragment_geometry::FragmentGeometry,
     logical_offset::LogicalOffset,
     logical_rect::LogicalRect,
-    logical_size::{LogicalSize, ToLogicalSize, ToPhysicalSize},
+    logical_size::{LogicalSize, ToLogicalSize},
     writing_mode_converter::WritingModeConverter,
 };
 use layout_style::style::{computed_style::ComputedStyle, page_size_type::PageSizeType};
@@ -46,10 +46,18 @@ pub(super) fn CalculateSafePrintableInset(params: &PrintParams) -> LayoutUnit {
     )
 }
 
-// pagination_utils.cc:83-123. The host supplies the default physical
-// sheet. Source-size printing honors the requested size without fitting.
-fn DesiredPageContainingBlockSize(parent: &ConstraintSpace, style: &ComputedStyle) -> LogicalSize {
-    let mut size = ToPhysicalSize(parent.AvailableSize(), parent.GetWritingMode());
+// pagination_utils.cc:39-43. The parent viewport has whole-pixel
+// dimensions. Paper fitting needs the printer's original precision.
+fn PageBoxDefaultSize(print: &PrintParams) -> PhysicalSize {
+    let size = print.default_page_size;
+    PhysicalSize::new(
+        LayoutUnit::FromFloatRound(size.width as f32),
+        LayoutUnit::FromFloatRound(size.height as f32),
+    )
+}
+
+// pagination_utils.cc:83-123. Resolve the CSS layout size before fitting.
+fn DesiredPageContainingBlockSize(mut size: PhysicalSize, style: &ComputedStyle) -> LogicalSize {
     match style.GetPageSizeType() {
         PageSizeType::kFixed => size = PhysicalSize::FromSizeFRound(style.PageSize()),
         PageSizeType::kPortrait if size.width > size.height => {
@@ -61,6 +69,75 @@ fn DesiredPageContainingBlockSize(parent: &ConstraintSpace, style: &ComputedStyl
         _ => (),
     }
     ToLogicalSize(size, style.GetWritingMode())
+}
+
+// pagination_utils.cc:44-68,284-335. Source and paper use the page's
+// writing direction. A square source preserves the device orientation.
+#[derive(Clone, Copy)]
+struct PageFit {
+    paper: LogicalSize,
+    scale: f32,
+}
+
+impl PageFit {
+    fn new(mode: PrintScalingOption, mut paper: LogicalSize, source: LogicalSize) -> Self {
+        if mode == PrintScalingOption::kSourceSize {
+            return Self {
+                paper: source,
+                scale: 1.,
+            };
+        }
+        if source.inline_size != source.block_size
+            && (paper.inline_size > paper.block_size) != (source.inline_size > source.block_size)
+        {
+            std::mem::swap(&mut paper.inline_size, &mut paper.block_size);
+        }
+        let scale = if source.inline_size <= LayoutUnit::default()
+            || source.block_size <= LayoutUnit::default()
+        {
+            1.
+        } else {
+            1_f32
+                .min(paper.inline_size.ToFloat() / source.inline_size.ToFloat())
+                .min(paper.block_size.ToFloat() / source.block_size.ToFloat())
+        };
+        Self { paper, scale }
+    }
+
+    // page_container_layout_algorithm.cc:25-43. Snap the final destination
+    // once, after shrinking and centering the whole source margin box.
+    fn SnappedBorderBox(self, size: LogicalSize, margins: BoxStrut) -> LogicalRect {
+        let source = size + margins;
+        let offset = |edge: LayoutUnit, paper: LayoutUnit, length: LayoutUnit| {
+            if self.scale == 1. && paper == length {
+                return LayoutUnit::from_signed(edge.Round());
+            }
+            let value = LayoutUnit::from_f32(
+                edge.ToFloat() * self.scale
+                    + (paper.ToFloat() - length.ToFloat() * self.scale) / 2.,
+            );
+            LayoutUnit::from_signed(value.Round())
+        };
+        LogicalRect::new(
+            LogicalOffset::new(
+                offset(
+                    margins.inline_start,
+                    self.paper.inline_size,
+                    source.inline_size,
+                ),
+                offset(
+                    margins.block_start,
+                    self.paper.block_size,
+                    source.block_size,
+                ),
+            ),
+            RoundUp(if self.scale == 1. {
+                size
+            } else {
+                size * self.scale
+            }),
+        )
+    }
 }
 
 pub(super) fn PageBoxSpace(style: &ComputedStyle, size: LogicalSize) -> ConstraintSpaceBuilder {
@@ -115,10 +192,12 @@ pub(super) struct PageGeometry {
     pub margins: PhysicalBoxStrut,
     pub offset: LogicalOffset,
     pub area: LogicalSize,
+    pub target_scale: f32,
 }
 
 impl PageGeometry {
-    pub fn DefaultSheet(size: LogicalSize) -> Self {
+    pub fn DefaultSheet(parent: &ConstraintSpace, print: &PrintParams) -> Self {
+        let size = ToLogicalSize(PageBoxDefaultSize(print), parent.GetWritingMode());
         let border = FragmentGeometry {
             border_box_size: size,
             ..Default::default()
@@ -128,7 +207,8 @@ impl PageGeometry {
             border,
             offset: LogicalOffset::default(),
             margins: PhysicalBoxStrut::default(),
-            area: size,
+            area: RoundUp(size),
+            target_scale: 1.,
         }
     }
 
@@ -139,17 +219,36 @@ impl PageGeometry {
         parent: &ConstraintSpace,
         node: &BlockNode,
         safe_inset: LayoutUnit,
+        print: &PrintParams,
     ) -> Option<Self> {
         let style = node.Style();
-        let available = DesiredPageContainingBlockSize(parent, style);
+        let mode = print.print_scaling_option;
+        let default_size = PageBoxDefaultSize(print);
+        let paper = ToLogicalSize(default_size, style.GetWritingMode());
+        let available = DesiredPageContainingBlockSize(default_size, style);
         let (mut border, mut margins) =
             ResolvePageBoxGeometry(node, available, LayoutUnit::default());
-        let mut sheet = border.border_box_size;
-        sheet.Expand(margins.InlineSum(), margins.BlockSum());
+        // pagination_utils.cc:256-296. The container's size and the scale
+        // used when printing its contents come from the outer page.
+        let container_fit = PageFit::new(mode, paper, border.border_box_size + margins);
+        let sheet = container_fit.paper;
+        let mut destination = container_fit;
         if safe_inset > LayoutUnit::default()
             && style.GetPageMarginSafety() != EPageMarginSafety::kNone
         {
-            (border, margins) = ResolvePageBoxGeometry(node, available, safe_inset);
+            // page_container_layout_algorithm.cc:175-203. Shrinking the
+            // source can make a safe margin too small on paper. Recompute
+            // once with the physical inset converted back to source units.
+            let resolve = |inset| {
+                let (border, margins) = ResolvePageBoxGeometry(node, available, inset);
+                let fit = PageFit::new(mode, paper, border.border_box_size + margins);
+                (border, margins, fit)
+            };
+            (border, margins, destination) = resolve(safe_inset);
+            if destination.scale < 1. {
+                let inset = LayoutUnit::FromFloatCeil(safe_inset.ToFloat() / destination.scale);
+                (border, margins, destination) = resolve(inset);
+            }
         }
         let size = border.border_box_size;
         let mut area = border.border_box_size;
@@ -162,13 +261,7 @@ impl PageGeometry {
         // page_container_layout_algorithm.cc:25-43,205-225. Snap the
         // destination, then recover the offset for the unrounded fragment.
         let converter = WritingModeConverter::from_logical_size(style.GetWritingDirection(), sheet);
-        let snapped = LogicalRect::new(
-            LogicalOffset::new(
-                LayoutUnit::from_signed(margins.inline_start.Round()),
-                LayoutUnit::from_signed(margins.block_start.Round()),
-            ),
-            RoundUp(size),
-        );
+        let snapped = destination.SnappedBorderBox(size, margins);
         let target = converter.ToPhysicalRect(snapped);
         let offset = converter.ToLogicalOffset(target.offset, converter.ToPhysicalSize(size));
         // page_container_layout_algorithm.cc:231-237. Account for the
@@ -179,6 +272,7 @@ impl PageGeometry {
                 border_box_size: sheet,
                 ..Default::default()
             },
+            target_scale: container_fit.scale,
             border,
             margins: margins.ConvertToPhysical(style.GetWritingDirection()),
             offset,

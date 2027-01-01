@@ -961,12 +961,20 @@ pub struct BaseBackgroundFacts {
     pub clear: bool,
 }
 
+/// HTML printing modes used by Blink core/layout/pagination_utils.cc:29-37.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrintScalingOption {
+    kSourceSize,
+    kCenterShrinkToFitPaper,
+}
+
 /// Printed frame inputs in physical CSS pixels. Blink public/web/web_print_params.h.
 /// With multiple pages on one sheet, the output backend protects the paper edges.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PrintParams {
     pub default_page_size: Size,
     pub printable_area: gfx::RectF,
+    pub print_scaling_option: PrintScalingOption,
     pub pages_per_sheet: u32,
 }
 
@@ -979,6 +987,7 @@ impl PrintParams {
                 gfx::PointF::default(),
                 gfx::SizeF::new(default_page_size.width as f32, default_page_size.height as f32),
             ),
+            print_scaling_option: PrintScalingOption::kSourceSize,
             pages_per_sheet: 1,
         }
     }

@@ -1694,6 +1694,15 @@ impl PhysicalBoxFragment {
         }
     }
 
+    // Blink core/layout/pagination_utils.cc:256-283. Retain the scale
+    // computed by the selected paged algorithm so readers need no relayout.
+    pub(crate) fn PageTargetScale(&self) -> f32 {
+        self.rare_data()
+            .and_then(PhysicalFragmentRareData::PageTargetScale)
+            .copied()
+            .unwrap_or(1.)
+    }
+
     pub fn PropagatedPageName(&self) -> AtomicString {
         self.rare_data().and_then(PhysicalFragmentRareData::PageName).cloned().unwrap_or_default()
     }

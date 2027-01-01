@@ -1,4 +1,4 @@
-# CSS page boxes and source-size printing
+# CSS page boxes and paper fitting
 
 `Page::SetPrintPageArea(Some(size))` supplies the default physical sheet in
 CSS pixels. A document can request a different size on any page. With
@@ -36,7 +36,7 @@ a page box. Reading a sheet uses the existing Layout query interface.
 2. Convert to page writing mode. Calculate the border box with the same
    constraints and sizing functions used by block layout. Percentage
    decorations use both sheet axes. Distribute remaining space to auto
-   margins. The final sheet encloses the border box and its margins. For
+   margins. The source page encloses the border box and its margins. For
    example, adding `width: 60px; height: 20px` to the rule above gives
    a sheet of 76 by 28.
 3. Subtract borders and padding. If either content dimension is below
@@ -48,9 +48,32 @@ a page box. Reading a sheet uses the existing Layout query interface.
    the initial containing block.
 5. Keep the page area link at physical (0, 0) inside its border box,
    including in right-to-left and vertical flow. The border box retains
-   its own borders and padding. To locate content on paper, combine the
-   snapped box position with its content inset. Stitched queries use the
+   its own borders and padding. To locate content on paper, add the
+   scaled content inset to the snapped box position. Stitched queries use the
    previous break token's consumed block size.
+
+## Fitting pages to paper
+
+`PrintParams::new(size)` selects `PrintScalingOption::kSourceSize`. The
+sheet then has the size of the source page. To fit to the default sheet,
+set `print_scaling_option` to `PrintScalingOption::kCenterShrinkToFitPaper`
+before calling `Page::SetPrintParams`. Both types are in `layout::values`.
+
+The page container reads the original paper dimensions to the nearest
+1/64 CSS pixel. For example, a width of 298 PDF points gives 397.328125
+CSS pixels. Using the rounded viewport width of 398 would widen the output.
+The container matches the paper orientation to each source page.
+A square source keeps the printer orientation. The smaller paper-to-source
+ratio across the two axes gives the scale, capped at one. Center the
+scaled source page on the sheet, add the scaled margins and round the
+border box origin once. The border box and area fragments keep their
+source dimensions for fragmentation. Margin boxes use paper coordinates.
+
+For example, a source page of 800 by 640 with 16 pixel margins has a
+768 by 608 content area. On 400 by 320 paper, the border box starts at
+(8, 8) and the scale is 0.5. A continuation still starts after 608
+document pixels. At that same paper size a 240 by 160 source page with
+16 pixel margins has its border box at (96, 96) and a scale of one.
 
 ## Printer edges
 
@@ -79,6 +102,11 @@ With four 2 pixel author margins and no decorations, the results are
 | `clamp` | 8 | 144 × 72 |
 | `add` | 10 | 140 × 68 |
 
+When the destination shrinks, the layout algorithm converts the safe
+inset back to source pixels, rounding up to a layout unit, and resolves
+the inner box again. For example, with a scale of 0.5 and `clamp`, an
+8 pixel safe inset on paper requires 16 source pixels on each edge.
+
 Only a generated margin box's outward sides touch paper edges. When
 both margins along such an axis are auto and the box fits, it can move
 inward by borrowing space from the opposite margin. A corner can move
@@ -96,6 +124,11 @@ page retry or total-page pass. It needs no new style resolution or layout.
 - `size` is the physical sheet in CSS pixels before output rotation.
   `page_size_type` records the CSS size choice. For example, `size: portrait`
   can swap the default sheet dimensions before fragmentation.
+- `target_scale` maps coordinates relative to the border box to paper.
+  Use `paper_origin + target_scale * local_point` where `paper_origin`
+  is the physical offset of the border box link. The container retains
+  a non-unit scale in fragment rare data. A client using struct literals
+  must supply the new fields on `PrintParams` and `PrintPageDescription`.
 - `orientation` records the separate `page-orientation` descriptor.
   With `size: 144px 80px` and `page-orientation: rotate-left`, layout
   still uses 144 by 80. A print backend would rotate the finished page
@@ -113,7 +146,8 @@ cover fixed and named paper, orientation, page selectors, auto margins,
 minimum and maximum sizes, unusable areas, fractional rounding, decoration
 metadata, positioned continuations, stylesheet edits, screen scale and
 screen restoration. The Chromium reference uses print backgrounds and
-`preferCSSPageSize`. Compare the red fill rectangles per page in CSS pixels.
+`preferCSSPageSize` enabled for source size or disabled for fitting.
+Compare each page's projected fill rectangles in CSS pixels.
 The enclosing PDF media box may be quantized. Rechrom checks the resident
 fragments and the sheet-local translation. This validates layout geometry.
 It does not validate a Rechrom PDF writer or printed border rasterization.
@@ -121,8 +155,8 @@ It does not validate a Rechrom PDF writer or printed border rasterization.
 The snapped border box defines the space for
 [generated margin text](layout-margin-boxes.md). The
 [total-page pass](layout-page-counters.md) keeps this border box and
-its page area. Fitting a source page to different physical paper,
-placing multiple pages together and rotating a print canvas remain open.
+its page area. Placing multiple pages together, rotating a print canvas
+and writing a PDF remain open. These checks use a layout zoom of one.
 
 ## Source correspondence
 
@@ -131,8 +165,11 @@ Chromium `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` under
 
 - `css/resolver/style_resolver.cc:2182-2270,2372-2377` and
   `frame/local_frame_view.cc:942-1009` for page styles and initial zoom.
-- `layout/pagination_utils.cc:83-124,150-206,284-313` for the desired size,
-  the two logical axes, auto margins and source-size output.
+- `layout/pagination_utils.cc:29-68,83-124,150-206,256-335` for the
+  desired size, logical axes, auto margins, scale and paper orientation.
+  `platform/geometry/physical_size.h:108-110` and
+  `platform/geometry/layout_unit.h:146-149` under the Blink renderer
+  define the precision of the input size.
 - `layout/pagination_utils.cc:127-148`, `layout/length_utils.cc:1406-1441`
   and `layout/page_container_layout_algorithm.cc:45-93,851-902` for
   printable insets and margin box placement.
@@ -142,7 +179,7 @@ Chromium `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` under
   `printing/metafile_skia.cc:136-164`.
 - `layout/paginated_root_layout_algorithm.cc:55-80,196-292` for retries,
   unusable page styles and over-constrained sheets.
-- `layout/page_container_layout_algorithm.cc:25-43,205-225,279-308` for
-  the snapped destination and retained border geometry.
+- `layout/page_container_layout_algorithm.cc:25-43,167-237,279-308` for
+  inset adjustment, the snapped destination and retained border geometry.
 - `layout/page_border_box_layout_algorithm.cc:44-103` for the area origin,
   content writing mode and upward rounding.

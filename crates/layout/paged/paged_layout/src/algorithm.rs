@@ -178,12 +178,11 @@ fn LayoutPage(
     let owner = root.Node();
     assert!(owner.IsView());
     let view = owner.GetLayoutBox().cast::<LayoutView>();
-    let safe_inset = unsafe { &*view }
+    let print = unsafe { &*view }
         .DocumentLayoutFacts()
         .print_params
-        .as_ref()
-        .map(crate::geometry::CalculateSafePrintableInset)
-        .unwrap_or_default();
+        .expect("paginated root requires print parameters");
+    let safe_inset = crate::geometry::CalculateSafePrintableInset(&print);
     let mut resolved = StyleForPage(index, assumed_name);
     let style = resolved
         .as_ref()
@@ -194,7 +193,7 @@ fn LayoutPage(
     for attempt in 0..=1 {
         let geometry = resolved
             .as_ref()
-            .and_then(|_| PageGeometry::Resolve(parent, &node, safe_inset));
+            .and_then(|_| PageGeometry::Resolve(parent, &node, safe_inset, &print));
         let page_style = geometry.as_ref().and(resolved.as_ref());
         let geometry = geometry.unwrap_or_else(|| {
             // paginated_root_layout_algorithm.cc:234-254. Ignore the
@@ -203,7 +202,7 @@ fn LayoutPage(
                 unsafe { &mut *container }
                     .SetStyleWithChanges(root.Style(), ApplyStyleChanges::kNo);
             }
-            PageGeometry::DefaultSheet(parent.AvailableSize())
+            PageGeometry::DefaultSheet(parent, &print)
         });
         let size = geometry.area;
         let (fragment, border) = match &mut content {
@@ -262,6 +261,7 @@ fn LayoutPage(
             &geometry.container,
             geometry.container.border_box_size,
             |builder| {
+                builder.SetPageTargetScale(geometry.target_scale);
                 builder.AddResultAtOffset(unsafe { &*border }, geometry.offset);
                 if let Some(styles) =
                     page_style.and_then(|style| StyleForPageMargins(index, &actual, style))
