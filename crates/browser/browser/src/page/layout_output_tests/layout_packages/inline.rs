@@ -740,6 +740,7 @@ fn page_headers_measure_and_lay_out_through_the_selected_inline_layers() {
 fn math_tokens_use_the_selected_inline_and_line_engines() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);
+        let mut operator_reference = None;
         let mut reference = None;
         for (level, extra) in [(Level::Inline, 0), (Level::Inline, 4), (Level::Line, 11)] {
             let calls = Arc::new(Calls::default());
@@ -776,6 +777,22 @@ fn math_tokens_use_the_selected_inline_and_line_engines() {
                 .into_iter()
                 .zip(initial)
                 .all(|(new, old)| new > old));
+
+            // Operator spacing belongs to the row. Altering the selected
+            // child's advance must change the token by exactly that amount.
+            let before = sample();
+            page.ParseDocumentSource(
+                r#"<!doctype html><math id="root" display="block" style="width:max-content;font-size:18px">
+                <mo id="op">+</mo></math>"#,
+            ).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let op = rect(&page, "op");
+            assert_eq!(
+                op.width,
+                *operator_reference.get_or_insert(op.width) + f64::from(extra)
+            );
+            assert_eq!(rect(&page, "root").width, op.width + 8.);
+            assert!(sample().into_iter().zip(before).all(|(new, old)| new > old));
             drop(page);
             assert_eq!(Arc::strong_count(&calls), 1);
         }

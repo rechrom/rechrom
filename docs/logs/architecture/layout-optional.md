@@ -79,15 +79,15 @@ normal block cache and fragment tree retain the result.
 | Text-only token | Use the selected Inline engine's intrinsic contributions, plus inline edges. | Place one line with its baseline at the ink ascent. Use ink ascent, descent and edges for the intrinsic height. |
 | Empty or mixed token | Use the selected Block engine and original float input. | Delegate the same node, geometry and constraints to Block. |
 | Space | Empty content and edges. The caller resolves CSS width. | Resolve the block size and baseline from the space style, including depth. |
-| Row | Sum the in-flow contributions including margins. Clamp negative widths to zero. | Align children on the highest baseline. Center the display math root if space permits. |
+| Row | Sum in-flow contributions, margins and operator spaces. Clamp negative widths to zero. | Apply operator spaces in logical order and align children on the highest baseline. Center the display math root if space permits. |
 | Fraction | Take the larger contribution from two in-flow children. | Center numerator and denominator independently. Use fraction shifts for a visible bar and stack shifts for a zero bar. Publish the fraction flag, baseline and child results. |
 
 The [selector and child constraints](../../../crates/layout/mathml_layout/src/algorithm.rs)
 follow Blink `core/layout/block_node.cc:110-152` and
 `core/layout/mathml/math_layout_utils.cc:20-94` at the revision above.
 A fraction with a different in-flow child count follows the row path.
-Positioned children go to the fragment builder. A supported row contains
-no stretchy operators, so there is no stretch target to compute.
+Positioned children go to the fragment builder. Operators requiring
+a stretch target still report `UnsupportedLayout`.
 The geometry follows `math_space_layout_algorithm.cc:18-40`,
 `math_row_layout_algorithm.cc:116-271` and
 `math_fraction_layout_algorithm.cc:120-298`.
@@ -102,7 +102,7 @@ The radical gap and thickness query supplies paint metrics only.
 
 ### Token ownership
 
-`mi`, `mn`, `ms` and `mtext` are math block flows. Like
+`mi`, `mn`, `mo`, `ms` and `mtext` are math block flows. Like
 `core/mathml/mathml_token_element.cc:59-94` and
 `core/layout/mathml/layout_mathml_block_flow.h:15-40`, they accept
 inline children, create a formatting context and stay monolithic.
@@ -129,6 +129,34 @@ the paragraph context, its selected line algorithm and the item
 builder. The token adds one line and finalizes its fragment before
 returning that context. This keeps the borrowed items alive through
 fragment construction.
+
+### Operator form, spacing and shaping
+
+The [dictionary](../../../crates/layout/mathml_layout/src/dictionary.rs)
+uses the MathML Core ranges and the two-character and special cases from
+`platform/text/mathml_operator_dictionary.cc:14-226`. The
+[operator resolver](../../../crates/layout/mathml_layout/src/operator.rs)
+borrows the current token text and DOM element siblings. It uses an
+explicit `form` if recognized. An inferred form can fall back to the
+other forms in Blink's order. An explicit dictionary default stops the
+search. See `core/mathml/mathml_operator_element.cc:23-52,136-224,291-309`.
+
+The row uses **in-flow layout children** to locate the core operator.
+An `mrow` can wrap the operator in space-like siblings. An `mfrac` can
+inherit its numerator's operator. The outermost embellished operator
+receives the space once. The math root always applies child spacing.
+Both entries use the core operator's font size in units of 1/18 em and
+resolve `lspace` and `rspace` against the dictionary values, clamping
+negative results to zero. The token's own width remains the selected
+Inline engine's result. See `core/layout/mathml/math_layout_utils.cc:301-425`
+and `math_row_layout_algorithm.cc:31-54,149-181,233-271`.
+
+The special shaping check follows `math_layout_utils.cc:245-266`. A
+single code point with a primary glyph requires dedicated shaping if
+stretchy or if it is a large operator in display style. The dictionary
+supplies both flags and explicit Boolean attributes can override them.
+Other text-only operators use the same token algorithm as identifiers.
+The engine retains no extra dictionary state between layout passes.
 
 ### Math depth and font binding
 
@@ -172,13 +200,44 @@ out of sync after a `displaystyle` change.
   checks compact and normal sizes with an explicit denominator font
   size, and confirms release after a clean update.
 
-Operators, radicals, padded elements and scripts still need
-specialized algorithms. Selecting one with this engine reports
+Stretchy and display-size operator glyphs, radicals, padded elements
+and scripts still need specialized algorithms. Selecting one with this engine reports
 `UnsupportedLayout`. Under/over invalidation, Grid Lanes placement,
 its invalidation, reversed overflow and recursive subgrid operations
 remain open.
 
-### Native checks for text tokens
+### Native checks for operators
+
+The [page tests](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/optional.rs)
+change the form of a plus sign, replace it with a comma, set percentage
+and negative spacing and edit a nested operator. At 18 px the leading
+and trailing spaces of + were each 4 px for infix, 0 for prefix and
+5 px for explicit postfix. The [Inline and Line probes](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/inline.rs)
+changed the token width by 4 px and 11 px respectively. The row kept
+its own 8 px of spacing in both cases.
+
+A Linux dev host compared Chromium 156.0.8078.79 at device scale 1
+against `Page::PaintInto` in a 320 × 200 viewport. All 275 rectangles
+and 55 frames for operators matched exactly. The 65 earlier frames and
+325 rectangles below also matched. A separate spacing comparison
+disabled stretching and large glyphs. It covered all 716 compact keys
+plus 114 explicit form cases, including ASCII pairs, combining overlays
+and unknown characters. All 830 leading and trailing space pairs
+matched. The data URL supplied an explicit UTF-8 charset.
+
+The same five Linux dev clients retained 13 Layout methods each.
+Adding operator support increased each of the two opted-in stripped
+shared libraries by 22,464 bytes relative to `3eb84ea4b`. The other
+three sizes were unchanged. Only the opt-in clients retained the MathML
+metric and algorithm implementations.
+
+| Configuration | Without MathML | With MathML | Difference |
+|---|---:|---:|---:|
+| External registry | 9,909,320 | — | — |
+| Block, Inline and Paint | 14,660,936 | 14,800,488 | +139,552 |
+| Default | 17,586,504 | 17,724,728 | +138,224 |
+
+### Earlier native checks for text tokens
 
 The [Inline and Line probes](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/inline.rs)
 added 4 px and 11 px respectively to max-content measurements. Each

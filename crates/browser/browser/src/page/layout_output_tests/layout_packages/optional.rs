@@ -291,6 +291,103 @@ fn fraction_rule(cursor: FragmentCursor<'_>) -> Option<LayoutUnit> {
     cursor.Children().find_map(fraction_rule)
 }
 
+fn set(page: &mut Page, target: &str, name: &str, value: &str) {
+    page.ApplyDOMMutation(DOMMutation {
+        mutation_type: DOMMutationType::kSetAttribute,
+        target_node_id: id(&page.state, target),
+        name: name.into(),
+        value: value.into(),
+        ..Default::default()
+    })
+    .unwrap();
+    page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+}
+
+#[test]
+fn math_operator_form_and_text_update_both_row_width_and_spacing() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let math = Arc::new(layout::registry::MathMLLayoutEngine);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                mathml: Some(math.clone()),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><math id="row" display="block" style="font-size:18px;width:max-content">
+            <mn id="x">3</mn><mo id="op">+</mo><mn id="y">4</mn></math>"#,
+        ).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let check = |page: &Page, leading: f64, trailing: f64| {
+            let rect = |name| geometry(&page.state, id(&page.state, name))[0].clone();
+            let (x, op, y) = (rect("x"), rect("op"), rect("y"));
+            assert_eq!(op.x - x.x - x.width, leading);
+            assert_eq!(y.x - op.x - op.width, trailing);
+            assert_eq!(
+                rect("row").width,
+                x.width + op.width + y.width + leading + trailing
+            );
+        };
+        check(&page, 4., 4.);
+        set(&mut page, "op", "form", "pReFiX");
+        check(&page, 0., 0.);
+        set(&mut page, "op", "form", "postfix");
+        check(&page, 5., 5.);
+        set(&mut page, "op", "form", "infix");
+        check(&page, 4., 4.);
+        let text = inline::text_id(&page, "+");
+        inline::edit(&mut page, text, 0, 1, ",");
+        check(&page, 0., 3.);
+        set(&mut page, "op", "lspace", "7px");
+        set(&mut page, "op", "rspace", "150%");
+        check(&page, 7., 4.5);
+        set(&mut page, "op", "lspace", "-2px");
+        check(&page, 0., 4.5);
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        check(&page, 0., 4.5);
+        drop(page);
+        assert_eq!(Arc::strong_count(&math), 1);
+    });
+}
+
+#[test]
+fn math_embellished_operator_spacing_belongs_to_the_outermost_group() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = host_page(
+            &context,
+            layout::LayoutOptions {
+                mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine)),
+                ..Default::default()
+            },
+        );
+        page.ParseDocumentSource(
+            r#"<!doctype html><math id="root" display="block" style="font-size:18px;width:max-content">
+            <mn id="x">1</mn><mrow id="group"><mrow><mspace width="3px"/>
+            <mo id="op">+</mo><mtext id="tail">z</mtext></mrow></mrow><mn id="y">2</mn></math>"#,
+        ).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        let check = |page: &Page, leading: f64, trailing: f64| {
+            let rect = |name| geometry(&page.state, id(&page.state, name))[0].clone();
+            let (x, group, y) = (rect("x"), rect("group"), rect("y"));
+            assert_eq!(group.x - x.x - x.width, leading);
+            assert_eq!(rect("op").x - group.x, 3.);
+            assert_eq!(group.width, 3. + rect("op").width + rect("tail").width);
+            assert_eq!(y.x - group.x - group.width, trailing);
+            assert_eq!(
+                rect("root").width,
+                x.width + group.width + y.width + leading + trailing
+            );
+        };
+        check(&page, 4., 4.);
+        set(&mut page, "op", "lspace", "6px");
+        set(&mut page, "op", "rspace", "1em");
+        check(&page, 6., 18.);
+    });
+}
+
 #[test]
 fn math_rows_and_fractions_remeasure_when_the_in_flow_pair_changes() {
     crate::test_thread::run(|| {
@@ -321,17 +418,6 @@ fn math_rows_and_fractions_remeasure_when_the_in_flow_pair_changes() {
         with_root(&page, |root| {
             assert_eq!(fraction_rule(root), Some(LayoutUnit::from_signed(3)))
         });
-        let set = |page: &mut Page, target, name: &str, value: &str| {
-            page.ApplyDOMMutation(DOMMutation {
-                mutation_type: DOMMutationType::kSetAttribute,
-                target_node_id: id(&page.state, target),
-                name: name.into(),
-                value: value.into(),
-                ..Default::default()
-            })
-            .unwrap();
-            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
-        };
         // math-depth: auto-add changes the numerator's font-size: math.
         // A fixed author size on the denominator must survive the same change.
         let font_size = |page: &Page, target| {

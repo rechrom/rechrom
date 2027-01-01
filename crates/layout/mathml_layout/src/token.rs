@@ -66,6 +66,29 @@ pub(super) fn Measure(base: &Base) -> MinMaxSizesResult {
     result
 }
 
+// MathMLTokenElement::ParseTokenContent. A mixed token has no operator
+// text. Borrow the common single text node without building a new string.
+pub(super) fn WithCharacters<T>(node: &BlockNode, query: impl FnOnce(&[u16]) -> T) -> T {
+    let element = node.GetDOMNode().expect("math token");
+    let document = element.GetDocument();
+    let characters;
+    let text = match element.Data().Children() {
+        &[only] if document.LiveNodeAt(only).IsTextNode() => document.CharacterDataUTF16Slice(only),
+        children
+            if children
+                .iter()
+                .any(|&i| document.LiveNodeAt(i).IsElementNode()) =>
+        {
+            &[]
+        }
+        _ => {
+            characters = document.TextContentUTF16(element.Index());
+            &characters[..]
+        }
+    };
+    query(text)
+}
+
 // math_token_layout_algorithm.cc:23-42. The token style retains the
 // selected font while the token borrows the original DOM text.
 fn InkMetrics(node: &BlockNode) -> (LayoutUnit, LayoutUnit) {
@@ -76,17 +99,9 @@ fn InkMetrics(node: &BlockNode) -> (LayoutUnit, LayoutUnit) {
     let Some(primary) = (unsafe { font.PrimaryFont().as_ref() }) else {
         return Default::default();
     };
-    let element = node.GetDOMNode().expect("math token");
-    let document = element.GetDocument();
-    let characters;
-    let text = match element.Data().Children() {
-        &[only] if document.LiveNodeAt(only).IsTextNode() => document.CharacterDataUTF16Slice(only),
-        _ => {
-            characters = document.TextContentUTF16(element.Index());
-            &characters[..]
-        }
-    };
-    let ink = font.PlainTextInkBounds(text, style.Direction());
+    let ink = WithCharacters(node, |text| {
+        font.PlainTextInkBounds(text, style.Direction())
+    });
     let baseline = primary.GetFontMetrics().AlphabeticBaseline().unwrap_or(0.);
     (
         LayoutUnit::from_f32(-ink.y() - baseline),

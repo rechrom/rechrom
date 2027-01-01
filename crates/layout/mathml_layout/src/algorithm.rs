@@ -1,7 +1,7 @@
 //! Blink core/layout/block_node.cc:110-152 and core/layout/mathml/.
 //! One selection for intrinsic widths and layout. The row and fraction
 //! algorithms share the child constraints and fragment finalization.
-use crate::metrics::MathMetrics;
+use crate::{metrics::MathMetrics, operator};
 use foundation::{kIndefiniteSize, LayoutUnit, To, UnsupportedLayout, ValueForLength};
 use layout_base::{
     block_break_token::BlockBreakToken,
@@ -41,7 +41,7 @@ enum Kind {
     Token,
 }
 
-fn Children(node: &BlockNode) -> impl Iterator<Item = BlockNode> {
+pub(super) fn Children(node: &BlockNode) -> impl Iterator<Item = BlockNode> {
     let mut child = node.FirstChild();
     std::iter::from_fn(move || {
         if child.IsNull() {
@@ -56,6 +56,11 @@ fn Children(node: &BlockNode) -> impl Iterator<Item = BlockNode> {
 // Unsupported specialized content must not silently lose its text or glyphs.
 fn Select(node: &BlockNode) -> Kind {
     if node.IsBlockFlow() {
+        if operator::NeedsSpecialShaping(node) {
+            std::panic::panic_any(UnsupportedLayout::new(
+                "mathml stretchy and display-size operators require special shaping",
+            ));
+        }
         return Kind::Token;
     }
     let Some(element) = node.GetDOMNode().filter(|e| e.IsMathMLElement()) else {
@@ -72,9 +77,9 @@ fn Select(node: &BlockNode) -> Kind {
         {
             Kind::Fraction
         }
-        "mo" | "msqrt" | "mroot" | "mpadded" | "msub" | "msup" | "msubsup" | "munder" | "mover"
+        "msqrt" | "mroot" | "mpadded" | "msub" | "msup" | "msubsup" | "munder" | "mover"
         | "munderover" | "mmultiscripts" => std::panic::panic_any(UnsupportedLayout::new(
-            "mathml operators, radicals, padded elements and scripts require specialized layout",
+            "mathml radicals, padded elements and scripts require specialized layout",
         )),
         _ => Kind::Row,
     }
@@ -112,6 +117,7 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
             return result;
         }
         let parent = base.GetConstraintSpace();
+        let add_space = self.kind == Kind::Row && operator::ShouldAddSpace(base.Node());
         let mut result = MinMaxSizesResult::default();
         for child in Children(base.Node()).filter(|c| !c.IsOutOfFlowPositioned()) {
             let mut builder = MinMaxConstraintSpaceBuilder::new(parent, base.Style(), &child, true);
@@ -130,6 +136,10 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
                 result.sizes.Encompass(&contribution.sizes);
             } else {
                 result.sizes += contribution.sizes;
+                if add_space {
+                    let (leading, trailing) = operator::Spacing(&child);
+                    result.sizes += leading + trailing;
+                }
             }
             result.depends_on_block_constraints |= contribution.depends_on_block_constraints;
         }
@@ -237,9 +247,9 @@ fn AddPositioned(base: &mut Base, node: &BlockNode) {
         .AddOutOfFlowChildCandidateDefault(node, &position);
 }
 
-// math_row_layout_algorithm.cc:20-29,116-230. This engine accepts only
-// non-stretching items. Operator layout is rejected by Select.
+// math_row_layout_algorithm.cc:20-54,116-230.
 fn LayoutRow(base: &mut Base) -> (LayoutUnit, LayoutUnit) {
+    let add_space = operator::ShouldAddSpace(base.Node());
     let mut items = Vec::new();
     let mut baseline = LayoutUnit::new();
     let mut ascent = LayoutUnit::new();
@@ -252,11 +262,18 @@ fn LayoutRow(base: &mut Base) -> (LayoutUnit, LayoutUnit) {
             continue;
         }
         let child = Child::Layout(base, &node);
+        let (leading, trailing) = if add_space {
+            operator::Spacing(&node)
+        } else {
+            Default::default()
+        };
         let margins = child.margins;
         advance += margins.inline_start;
+        advance += leading;
         baseline = baseline.max(child.ascent);
         let offset = LogicalOffset::new(advance, margins.block_start - child.ascent);
         advance += child.width + margins.inline_end;
+        advance += trailing;
         width = width.max(advance);
         ascent = ascent.max(child.ascent + margins.block_start);
         descent = descent.max(child.height + margins.block_end - child.ascent);

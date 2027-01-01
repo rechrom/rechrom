@@ -24,7 +24,12 @@ impl<'a> MathMetrics<'a> {
         OpenTypeMathSupport::MathConstant(self.font?.PlatformData().GetHarfBuzzFace(), key)
     }
 
-    fn DisplayStyle(&self) -> bool {
+    pub(super) fn HasGlyph(&self, character: char) -> bool {
+        self.font
+            .is_some_and(|font| font.GlyphForCharacter(character as u32) != 0)
+    }
+
+    pub(super) fn DisplayStyle(&self) -> bool {
         self.style.MathStyle() == EMathStyle::kNormal
     }
 

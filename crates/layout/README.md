@@ -1187,15 +1187,18 @@ leaves both absent. Layout reports `foundation::UnsupportedLayout` on a
 request for an uninstalled family. Style owns the experimental CSS gate
 for Grid Lanes.
 
-For math rows, spaces, fractions and ordinary text tokens, select
+For math rows, spaces, fractions, text and ordinary operators, select
 `mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine))`.
 The [MathML package](mathml_layout/src/lib.rs) uses the same registry
 entry as a host engine. Its [token algorithm](mathml_layout/src/token.rs)
 uses the installed Inline engine to measure and lay out one line for
-`mi`, `mn`, `ms` and `mtext`. The selected font supplies the ink bounds of
-the original characters. Empty and mixed tokens use the installed Block
-engine. Operators, scripts, radicals and padded elements report
-`UnsupportedLayout` on demand.
+`mi`, `mn`, `ms`, `mtext` and ordinary `mo` tokens. The selected font supplies
+the ink bounds of the original characters. Empty and mixed tokens use
+the installed Block engine. The [operator resolver](mathml_layout/src/operator.rs)
+uses the MathML Core dictionary and the core operator's computed style.
+The enclosing row adds the leading and trailing space during both intrinsic
+measurement and placement. Operators requiring special shaping, scripts,
+radicals and padded elements report `UnsupportedLayout` on demand.
 
 ```rust
 use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};

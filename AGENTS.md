@@ -940,8 +940,10 @@ internal.
   The opt-in `mathml_layout` engine uses `MathMLBlock` for rows, spaces,
   fractions and anonymous blocks. Its `MathMLBlockFlow` tokens use the
   document's Inline engine for text-only content and Block for empty
-  or mixed content. The selected font supplies token ink bounds and
-  shared math metrics for Layout, Paint and Table.
+  or mixed content. This includes ordinary operators. The enclosing
+  math row applies spacing around the outermost embellished operator
+  in both Measure and Layout. The selected font supplies token ink
+  bounds and shared math metrics for Layout, Paint and Table.
   Grid Lanes remains independent of Grid. Style owns its CSS exposure gate.
   The `replaced_layout` engine in
   `LayoutOptions.replaced` owns creation, image and video updates,

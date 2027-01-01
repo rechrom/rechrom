@@ -2,7 +2,9 @@
 #![allow(non_snake_case)]
 
 mod algorithm;
+mod dictionary;
 mod metrics;
+mod operator;
 mod token;
 
 use algorithm::MathLayoutAlgorithm;
@@ -42,7 +44,8 @@ impl ILayoutObjectFactory for MathMLLayoutEngine {
         // Blink core/mathml/mathml_token_element.cc:88-94 and
         // core/layout/mathml/layout_mathml_block_flow.h:15-40.
         if creation.LiveNode().is_some_and(|node| {
-            node.IsMathMLElement() && matches!(node.LocalName(), "mi" | "mn" | "ms" | "mtext")
+            node.IsMathMLElement()
+                && matches!(node.LocalName(), "mi" | "mn" | "mo" | "ms" | "mtext")
         }) {
             let flow = LayoutBlockFlow::new(creation.node);
             flow.SetRuntimeClass(LayoutObjectClass::MathMLBlockFlow);
