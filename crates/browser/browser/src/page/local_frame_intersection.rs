@@ -114,6 +114,7 @@ impl NativeIntersectionFrames for LocalFrame {
 
 struct FrameIntersectionTarget {
     document: Weak<dyn document::engine::IDocumentEngine>,
+    controller: Weak<IntersectionObserverController>,
     domain: Weak<FrameTree>,
     frame: u64,
     owner: dom::Node,
@@ -124,10 +125,10 @@ impl IntersectionObserverTarget for FrameIntersectionTarget {
         self.data.clone()
     }
     fn Controller(&self) -> Option<Rc<IntersectionObserverController>> {
-        let document = self.document.upgrade()?;
-        let dom = document.borrow();
-        let doc = dom.GetDocument();
-        doc.IntersectionController(doc.RootHandle())
+        // IntersectionObserver::observe (intersection_observer.cc:382-384)
+        // uses the target Document's controller. Frame owner navigation can
+        // register or disconnect an observer while mutating that same DOM.
+        self.controller.upgrade()
     }
     fn DocumentIdentity(&self) -> u128 {
         let document = self.document.upgrade().expect("live observer document");
@@ -373,12 +374,13 @@ impl FrameTree {
         if doc.NodeHandle(index) != owner {
             return Err(FrameOwnerLoadError::WrongOwnerDocument);
         }
-        self.EnsureIntersectionController(frame, document, doc)?;
+        let controller = self.EnsureIntersectionController(frame, document, doc)?;
         if let Some(target) = doc.IntersectionObserverTarget(index) {
             return Ok(target);
         }
         let target: Rc<dyn IntersectionObserverTarget> = Rc::new(FrameIntersectionTarget {
             document: Rc::downgrade(document),
+            controller: Rc::downgrade(&controller),
             domain: Rc::downgrade(self),
             frame,
             owner,
