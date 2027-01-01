@@ -19,6 +19,12 @@ body { margin:0 }
 #poster { position:absolute; left:500px; top:100px }
 #spectrum { position:absolute; left:500px; top:200px; width:120px; height:50px;
   background:-webkit-linear-gradient(0deg, red 30%, blue 70%) }
+#initial { font:16px/20px monospace }
+#initial::first-letter { font-size:32px; line-height:40px }
+#generated { --size:17px }
+#generated::before { content:""; display:block; height:9px }
+#generated::after { --size:var(--missing, inherit); content:""; display:block;
+  height:var(--size, 3px) }
 </style>
 <div id=tile></div>
 <div id=menu><img loading=lazy width=32 height=32 src="/badge.png"></div>
@@ -31,8 +37,10 @@ body { margin:0 }
   <track id=captions kind=captions label=English srclang=en>
 </video>
 <div id=spectrum></div>
+<div id=generated></div>
+<div id=initial><span id=word>A</span></div>
 <script>
-function report() {
+function report(event) {
   const byId = id => document.getElementById(id);
   const sample = byId('sample');
   const width = sample.getBoundingClientRect().width;
@@ -49,6 +57,79 @@ function report() {
   tracks.push(list.length, list[0] === undefined, list.getTrackById('captions') === null);
   video.appendChild(element);
   tracks.push(list[0] === track);
+  // A valid but unsupported language falls back during date formatting.
+  // An invalid identifier must still fail at canonicalization.
+  let invalidTag;
+  try { Intl.getCanonicalLocales('en_US'); } catch (e) { invalidTag = e.name; }
+  const descriptor = name => Object.getOwnPropertyDescriptor(Document.prototype, name);
+  const accessors = ['cookie', 'domain', 'URL', 'documentURI'].map(name => {
+    const d = descriptor(name);
+    return d && [typeof d.get, typeof d.set, d.configurable, d.enumerable];
+  });
+  const parsed = new DOMParser().parseFromString('<body></body>', 'text/html');
+  const created = document.implementation.createHTMLDocument('detached');
+  let domainError;
+  try { created.domain = location.hostname; } catch (e) { domainError = e.name; }
+  // A setlike uses the face itself as the key, including in forEach.
+  const face = new FontFace('IteratorTest', 'local(IteratorTest)');
+  const fonts = document.fonts;
+  fonts.add(face);
+  const keys = Array.from(fonts.keys());
+  const entries = Array.from(fonts.entries());
+  const fontIteration = [keys.includes(face), entries.some(([k, v]) => k === face && v === face)];
+  fonts.forEach((v, k, owner) => {
+    if (v === face) fontIteration.push(k === face, owner === fonts);
+  });
+  fonts.delete(face);
+  // The same Text node owns the remainder, including an empty remainder.
+  // A Range selecting the whole node also includes the first-letter fragment.
+  const word = byId('word');
+  const firstLetter = ['A', 'ABC'].map(value => {
+    word.firstChild.data = value;
+    const range = document.createRange();
+    range.selectNodeContents(word.firstChild);
+    return [word.offsetWidth, word.innerText,
+            Array.from(range.getClientRects(), r => Math.round(r.width))];
+  });
+  // A new leading sibling takes over ::first-letter. Blink restores the
+  // original node's full fragment, including its range geometry.
+  const leading = document.createElement('span');
+  leading.textContent = 'Z';
+  word.parentNode.insertBefore(leading, word);
+  function measureRestored() {
+    const restored = document.createRange();
+    restored.selectNodeContents(word.firstChild);
+    firstLetter.push([word.offsetWidth, word.innerText,
+                      Array.from(restored.getClientRects(), r => Math.round(r.width))]);
+  }
+  measureRestored();
+  word.firstChild.data = 'Changed';
+  measureRestored();
+  leading.remove();
+  // Pseudo-elements have a parent but are visited outside its child list.
+  const generated = byId('generated');
+  const heights = [generated.offsetHeight];
+  const child = document.createElement('div');
+  child.style.height = '13px';
+  generated.appendChild(child);
+  heights.push(generated.offsetHeight);
+  child.remove();
+  heights.push(generated.offsetHeight);
+  // Canvas bitmap dimensions supply the natural size without getContext().
+  // The integer attribute pair contributes aspect-ratio, not CSS width or height.
+  const canvas = document.createElement('canvas');
+  canvas.style.cssText = 'position:absolute;left:0;top:0;visibility:hidden';
+  document.body.appendChild(canvas);
+  const canvasSize = () => [canvas.offsetWidth, canvas.offsetHeight,
+                            getComputedStyle(canvas).aspectRatio];
+  canvas.width = 480;
+  const canvasSizes = [canvasSize()];
+  canvas.height = 320;
+  canvas.style.width = '240px';
+  canvasSizes.push(canvasSize());
+  canvas.height = 240;
+  canvasSizes.push(canvasSize());
+  canvas.remove();
   const result = [
     byId('large').parentElement.parentElement.tagName,
     getComputedStyle(byId('large')).fontSize,
@@ -57,12 +138,46 @@ function report() {
     byId('lines').getBoundingClientRect().height,
     byId('poster').offsetWidth, byId('poster').offsetHeight,
     getComputedStyle(byId('poster')).aspectRatio,
-    getComputedStyle(byId('spectrum')).backgroundImage, tracks
+    getComputedStyle(byId('spectrum')).backgroundImage, tracks,
+    heights,
+    new Date(2026, 2, 5).toLocaleString('default', {month: 'long'}),
+    Intl.getCanonicalLocales(['ABCDE-us', 'iw-IL']), invalidTag,
+    accessors, document.URL, parsed.documentURI, created.URL, domainError,
+    event.type, event.target.isConnected, event.target.naturalWidth, fontIteration, firstLetter, canvasSizes
   ];
   fetch('/result?' + encodeURIComponent(JSON.stringify(result)));
 }
 document.addEventListener('click', () => document.getElementById('menu').style.display = 'block');
-window.addEventListener('load', report);
+window.addEventListener('load', () => {
+  // The loader keeps a detached image with a pending event alive even
+  // after the last script reference disappears.
+  const image = document.createElement('img');
+  image.onload = image.onerror = report;
+  image.src = '/preload.png';
+});
+</script>"""
+# Border and mask images must use the current style even when the same
+# physical fragments survive every frame. Keep unrelated layout changes out.
+REPAINT = """<!doctype html>
+<style>
+body { margin:0 }
+div { position:absolute; top:24px; box-sizing:border-box; width:160px; height:100px }
+#box { left:24px; border:12px solid red }
+#mask { left:208px; background:blue }
+.a #box { border-image:linear-gradient(red, red) 8; background:red }
+.b #box { border-image:linear-gradient(lime, lime) 8; background:blue }
+.a #mask { -webkit-mask-box-image:linear-gradient(90deg, black 50%, transparent 50%) 0 fill }
+.b #mask { -webkit-mask-box-image:linear-gradient(90deg, transparent 50%, black 50%) 0 fill }
+</style>
+<body class=a><div id=box></div><div id=mask></div>
+<script>
+let frame = 0;
+function repaint() {
+  document.body.className = ++frame % 2 ? 'a' : 'b';
+  if (frame < 20) requestAnimationFrame(repaint);
+  else requestAnimationFrame(() => fetch('/repainted'));
+}
+requestAnimationFrame(repaint);
 </script>"""
 BLUE = "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPkijrBwMDAxMDAwMDAAAANfAEwmu8nswAAAABJRU5ErkJggg=="
 
@@ -76,6 +191,8 @@ def check(browser, host):
         requests.append(url)
         if url == ORIGIN + "/":
             route.fulfill(content_type="text/html", body=PAGE)
+        elif url == ORIGIN + "/repaint":
+            route.fulfill(content_type="text/html", body=REPAINT)
         elif url.endswith(".png"):
             route.fulfill(content_type="image/png", body=base64.b64decode(BLUE))
         else:
@@ -92,6 +209,8 @@ def check(browser, host):
                     requests.push(url);
                     if (url === 'https://render.test/')
                         return new Response(window.html, {headers:{'Content-Type':'text/html'}});
+                    if (url === 'https://render.test/repaint')
+                        return new Response(window.repaint, {headers:{'Content-Type':'text/html'}});
                     if (url.endsWith('/poster.png'))
                         await new Promise(resolve => window.deliverPoster = resolve);
                     if (url.endsWith('.png'))
@@ -106,6 +225,7 @@ def check(browser, host):
             """))
             page.add_init_script(f"""
                 window.html = {json.dumps(PAGE)};
+                window.repaint = {json.dumps(REPAINT)};
                 window.png = Uint8Array.from(atob({json.dumps(BLUE)}), c => c.charCodeAt(0));
             """)
             page.goto(host)
@@ -127,6 +247,7 @@ def check(browser, host):
         result = next(u for u in requests if "/result?" in u)
         metrics = json.loads(unquote(urlsplit(result).query))
         assert ORIGIN + "//icons/tile.png" in requests, requests
+        assert ORIGIN + "/preload.png" in requests, requests
         assert ORIGIN + "/badge.png" not in requests, requests
         if host:
             page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
@@ -143,7 +264,19 @@ def check(browser, host):
         else:
             with page.expect_request("**/badge.png"):
                 page.mouse.click(100, 30)
-        return metrics
+        if host:
+            page.evaluate("instance.navigate('https://render.test/repaint')")
+            page.wait_for_function("requests.includes('https://render.test/repainted')")
+            # The new fill confirms the guest has presented the final frame.
+            page.wait_for_function("""() => document.querySelector('canvas').getContext('2d')
+                .getImageData(50, 136, 1, 1).data.slice(0, 3).join() === '0,0,255'""")
+        else:
+            with page.expect_request("**/repainted"):
+                page.goto(ORIGIN + "/repaint")
+        # Chromium captures both surfaces at device scale 1. Skip the Web
+        # build's 86px toolbar to compare the complete painted boxes.
+        clip = dict(x=24, y=24 + (86 if host else 0), width=344, height=100)
+        return metrics, page.screenshot(clip=clip)
     finally:
         page.close()
 
@@ -151,8 +284,10 @@ def check(browser, host):
 if __name__ == "__main__":
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get("CHROMIUM"))
-        reference = check(browser, None)
-        actual = check(browser, sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080/")
+        reference, expected_boxes = check(browser, None)
+        host = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080/"
+        actual, boxes = check(browser, host)
         assert actual == reference, (actual, reference)
+        assert boxes == expected_boxes, "Retained border or mask image differs from Chromium"
         print("Image requests and presentation match Chromium", actual)
         browser.close()

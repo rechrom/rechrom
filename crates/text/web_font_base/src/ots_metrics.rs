@@ -274,3 +274,45 @@ pub(crate) fn Program(data: &[u8], control_values: bool) -> io::Result<Vec<u8>> 
     }
     Ok(data.to_vec())
 }
+
+// OpenTypeVORG::Parse and Serialize (third_party/ots/src/src/vorg.cc:14-74,
+// Chromium OTS 46bea9879127d0ff1c6601b078e2ce98e83fcd33).
+pub(crate) fn Vorg(data: &[u8]) -> io::Result<Option<Vec<u8>>> {
+    let major = u16_at(data, 0)?;
+    let minor = u16_at(data, 2)?;
+    let _default_origin_y = u16_at(data, 4)? as i16;
+    let count = usize::from(u16_at(data, 6)?);
+    if major != 1 || minor != 0 {
+        return Ok(None);
+    }
+    let mut previous = 0;
+    for i in 0..count {
+        let glyph = u16_at(data, 8 + i * 4)?;
+        let _origin_y = u16_at(data, 10 + i * 4)? as i16;
+        if i != 0 && glyph <= previous {
+            return Ok(None);
+        }
+        previous = glyph;
+    }
+    // OTS writes the unchanged header and declared records, without padding.
+    Ok(Some(data[..8 + 4 * count].to_vec()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vertical_origins_follow_ots_record_and_drop_rules() {
+        let mut data = [0, 1, 0, 0, 3, 112, 0, 2, 0, 0, 255, 254, 1, 218, 3, 89, 0];
+        assert_eq!(Vorg(&data).unwrap().unwrap(), data[..16]);
+        assert!(Vorg(&data[..15]).is_err());
+        data[12..14].copy_from_slice(&[0, 0]);
+        assert!(Vorg(&data).unwrap().is_none());
+        data[7] = 0;
+        assert_eq!(Vorg(&data).unwrap().unwrap(), data[..8]);
+        data[3] = 1;
+        assert!(Vorg(&data).unwrap().is_none());
+        assert!(Vorg(&data[..7]).is_err());
+    }
+}

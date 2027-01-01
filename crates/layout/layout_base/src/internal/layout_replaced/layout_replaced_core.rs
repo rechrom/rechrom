@@ -576,6 +576,19 @@ pub fn LayoutInputReplacedGetNaturalDimensions(
     this: &LayoutInputReplaced,
 ) -> PhysicalNaturalSizingInfo {
     this.CheckIsNotDestroyed();
+    // LayoutHTMLCanvas::CanvasSizeChanged / GetNaturalDimensions
+    // (core/layout/layout_html_canvas.cc:40-42,54-76). The leased element
+    // owns the bitmap dimensions independently of its CSS box or context.
+    if this.IsCanvas() {
+        let element = this.GetNode().expect("LayoutHTMLCanvas has its HTMLCanvasElement");
+        let (width, height) = element.GetDocument().CanvasDimensions(element.Index());
+        let mut size = PhysicalSize::new(
+            LayoutUnit::from_unsigned(width),
+            LayoutUnit::from_unsigned(height),
+        );
+        size.ScaleFloat(this.StyleRef().EffectiveZoom());
+        return PhysicalNaturalSizingInfo::MakeFixed(&size);
+    }
     if this.IsListMarkerImage() {
         return this.ListMarkerImageNaturalDimensions();
     }

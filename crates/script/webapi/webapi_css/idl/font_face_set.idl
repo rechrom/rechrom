@@ -43,8 +43,8 @@ enum FontFaceSetLoadStatus { "loading", "loaded" };
     // addForBinding / hasForBinding / deleteForBinding / clearForBinding,
     // font_face_set.cc:62-153) plus a value iterable for keys / values /
     // entries / forEach / @@iterator (FontFaceSet::CreateIterationSource,
-    // font_face_set.cc:335-354; a value iterable's entries and keys yield
-    // indices where a setlike's yield the faces). The original line:
+    // font_face_set.cc:335-354). ValueSyncIterationSource uses the same
+    // face as key and value (iterable.h:132-181). The original line:
     //   setlike<FontFace>;
     iterable<FontFace>;
     readonly attribute unsigned long size;

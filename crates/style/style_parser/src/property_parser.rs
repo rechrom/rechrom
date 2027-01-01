@@ -853,15 +853,11 @@ fn ParseVariableDataWithArgumentGrammar(
     if text.length() as usize > values::CSSVariableData::MAX_VARIABLE_BYTES {
         return Err(invalid(CSSPropertyID::kVariable));
     }
-    let mut tokenizer = CSSTokenizer::new(StringView::from(text), 0);
     let mut tokens = Vec::new_in(text.allocator());
     let mut depth = 0usize;
     let mut annotation = None;
-    loop {
-        let token = tokenizer.TokenizeSingleWithComments();
-        if token.GetType() == kEOFToken {
-            break;
-        }
+    for item in values::CSSVariableData::Tokenize(text) {
+        let token = &item.token;
         if depth == 0 && token.GetType() == kDelimiterToken && token.Delimiter() == b'!' as u16 {
             annotation = Some(tokens.len());
         }
@@ -870,14 +866,7 @@ fn ParseVariableDataWithArgumentGrammar(
             BlockType::kBlockEnd => depth = depth.saturating_sub(1),
             _ => {}
         }
-        let start = tokenizer.PreviousOffset();
-        let lexeme = StringView::from(text)
-            .Substring(start, tokenizer.Offset() - start)
-            .ToString();
-        tokens.push(values::VariableToken {
-            token,
-            text: lexeme,
-        });
+        tokens.push(item);
     }
     let mut important = false;
     if let Some(index) = annotation {
@@ -5153,30 +5142,110 @@ fn ConsumeBorderColorSide<T: TokenStreamTokenizer>(
         255,
     ), stream.ValueAllocator()))
 }
+// cpp: css_parsing_utils.cc:2246-2300. ConsumePercent(kAll) also
+// accepts math. Only literal weights are range-checked at parse time.
+fn ConsumeColorMixPercentage<T: TokenStreamTokenizer>(
+    id: CSSPropertyID,
+    stream: &mut Stream<T>,
+) -> Result<Option<ValueRef>, PropertyParseError> {
+    if IsMathFunction(stream) {
+        return ConsumeMath(
+            id,
+            stream,
+            &[crate::css_math_expression_node::CalculationResultCategory::Percent],
+            crate::css_math_function_value::ValueRange::All,
+        )
+        .map(Some);
+    }
+    if stream.Peek().GetType() != kPercentageToken {
+        return Ok(None);
+    }
+    let number = stream.Peek().NumericValue();
+    if !(0.0..=100.0).contains(&number) {
+        return Err(invalid(id));
+    }
+    stream.ConsumeIncludingWhitespace();
+    Ok(Some(values::numeric_in(
+        number,
+        UnitType::kPercentage,
+        stream.ValueAllocator(),
+    )))
+}
+
 fn ConsumeColorMixOperand<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
     mode: CSSParserMode,
 ) -> Result<(ValueRef, Option<ValueRef>), PropertyParseError> {
-    let mut percentage = None;
-    if stream.Peek().GetType() == kPercentageToken {
-        let number = stream.Peek().NumericValue();
-        if !(0.0..=100.0).contains(&number) {
-            return Err(invalid(id));
-        }
-        percentage = Some(values::numeric_in(number, UnitType::kPercentage, stream.ValueAllocator()));
-        stream.ConsumeIncludingWhitespace();
-    }
+    let mut percentage = ConsumeColorMixPercentage(id, stream)?;
     let color = ConsumeColor(id, stream, mode)?;
-    if percentage.is_none() && stream.Peek().GetType() == kPercentageToken {
-        let number = stream.Peek().NumericValue();
-        if !(0.0..=100.0).contains(&number) {
-            return Err(invalid(id));
-        }
-        percentage = Some(values::numeric_in(number, UnitType::kPercentage, stream.ValueAllocator()));
-        stream.ConsumeIncludingWhitespace();
+    if percentage.is_none() {
+        percentage = ConsumeColorMixPercentage(id, stream)?;
     }
     Ok((color, percentage))
+}
+
+// cpp: ColorFunctionParser::ConsumeChannel / ConsumeAlpha
+// (css_color_function_parser.cc:248-349). A math function's category,
+// not its opening token, determines the channel type. The absolute Color
+// path needs a context-independent value (cc:424-467). Relative channels
+// keep their expression until the origin color is available.
+fn ConsumeColorFunctionChannel<T: TokenStreamTokenizer>(
+    id: CSSPropertyID,
+    stream: &mut Stream<T>,
+    hue: bool,
+) -> Result<
+    Option<(
+        f64,
+        crate::css_math_expression_node::CalculationResultCategory,
+    )>,
+    PropertyParseError,
+> {
+    use crate::css_math_expression_node::CalculationResultCategory as Category;
+    let token = stream.Peek().clone();
+    if token.Id() == CSSValueID::kNone {
+        stream.ConsumeIncludingWhitespace();
+        return Ok(None);
+    }
+    if token.GetType() == kFunctionToken {
+        let categories = if hue {
+            [Category::Number, Category::Angle]
+        } else {
+            [Category::Number, Category::Percent]
+        };
+        let value = ConsumeMath(
+            id,
+            stream,
+            &categories,
+            crate::css_math_function_value::ValueRange::All,
+        )?;
+        let CSSValuePayload::kMathFunctionClass(math) = value.Payload() else {
+            unreachable!()
+        };
+        return Ok(Some((
+            math.GetValueIfKnown().ok_or_else(|| invalid(id))?,
+            math.Category(),
+        )));
+    }
+    let channel = match token.GetType() {
+        kNumberToken => (token.NumericValue(), Category::Number),
+        kPercentageToken if !hue => (token.NumericValue(), Category::Percent),
+        kDimensionToken if hue => {
+            let unit = token.GetUnitType();
+            if !matches!(
+                unit,
+                UnitType::kDegrees | UnitType::kRadians | UnitType::kGradians | UnitType::kTurns
+            ) {
+                return Err(invalid(id));
+            }
+            let degrees = token.NumericValue()
+                * crate::css_primitive_value::ConversionToCanonicalUnitsScaleFactor(unit);
+            (degrees, Category::Angle)
+        }
+        _ => return Err(invalid(id)),
+    };
+    stream.ConsumeIncludingWhitespace();
+    Ok(Some(channel))
 }
 
 fn ConsumeColorFunctionNumber<T: TokenStreamTokenizer>(
@@ -5185,60 +5254,55 @@ fn ConsumeColorFunctionNumber<T: TokenStreamTokenizer>(
     number_scale: f64,
     percentage_scale: f64,
 ) -> Result<Option<f32>, PropertyParseError> {
-    let token = stream.Peek().clone();
-    if token.Id() == CSSValueID::kNone {
-        stream.ConsumeIncludingWhitespace();
-        return Ok(None);
-    }
-    let scale = match token.GetType() {
-        kNumberToken => number_scale,
-        kPercentageToken => percentage_scale,
-        _ => return Err(invalid(id)),
-    };
-    let value = token.NumericValue() * scale;
-    if !value.is_finite() {
-        return Err(invalid(id));
-    }
-    stream.ConsumeIncludingWhitespace();
-    Ok(Some(value as f32))
+    use crate::css_math_expression_node::CalculationResultCategory::Percent;
+    Ok(
+        ConsumeColorFunctionChannel(id, stream, false)?.map(|(value, category)| {
+            let scale = if category == Percent {
+                percentage_scale
+            } else {
+                number_scale
+            };
+            (value * scale) as f32
+        }),
+    )
 }
 
 fn ConsumeColorFunctionHue<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
 ) -> Result<Option<f32>, PropertyParseError> {
-    let token = stream.Peek().clone();
-    if token.Id() == CSSValueID::kNone {
-        stream.ConsumeIncludingWhitespace();
-        return Ok(None);
-    }
-    let degrees = match token.GetType() {
-        kNumberToken => token.NumericValue(),
-        kDimensionToken => {
-            token.NumericValue()
-                * match token.GetUnitType() {
-                    UnitType::kDegrees => 1.0,
-                    UnitType::kRadians => 180.0 / std::f64::consts::PI,
-                    UnitType::kGradians => 0.9,
-                    UnitType::kTurns => 360.0,
-                    _ => return Err(invalid(id)),
-                }
-        }
-        _ => return Err(invalid(id)),
-    };
-    stream.ConsumeIncludingWhitespace();
-    Ok(Some(degrees.rem_euclid(360.0) as f32))
+    Ok(
+        ConsumeColorFunctionChannel(id, stream, true)?.map(|(degrees, _)| {
+            if degrees.is_finite() {
+                degrees.rem_euclid(360.0) as f32
+            } else {
+                0.0
+            }
+        }),
+    )
 }
 
+// cpp: css_color_function_parser.cc:571-603. A legacy function accepts
+// a comma before alpha and cannot use the missing component keyword.
 fn ConsumeColorFunctionAlpha<T: TokenStreamTokenizer>(
     id: CSSPropertyID,
     stream: &mut Stream<T>,
+    legacy: bool,
 ) -> Result<Option<f32>, PropertyParseError> {
-    if stream.Peek().GetType() != kDelimiterToken || stream.Peek().Delimiter() != b'/' as u16 {
+    let has_alpha = if legacy {
+        stream.Peek().GetType() == kCommaToken
+    } else {
+        stream.Peek().GetType() == kDelimiterToken && stream.Peek().Delimiter() == b'/' as u16
+    };
+    if !has_alpha {
         return Ok(Some(1.0));
     }
     stream.ConsumeIncludingWhitespace();
-    Ok(ConsumeColorFunctionNumber(id, stream, 1.0, 0.01)?.map(|value| value.clamp(0.0, 1.0)))
+    let alpha = ConsumeColorFunctionNumber(id, stream, 1.0, 0.01)?;
+    if legacy && alpha.is_none() {
+        return Err(invalid(id));
+    }
+    Ok(alpha.map(|value| value.clamp(0.0, 1.0)))
 }
 
 // core/css/properties/css_color_function_parser.cc:48-104,185-225.
@@ -5528,10 +5592,10 @@ pub fn ConsumeColor<T: TokenStreamTokenizer>(
                 let (param0, param1, param2) = match space {
                     ColorSpace::kHWB => (
                         ConsumeColorFunctionHue(id, &mut args)?,
-                        ConsumeColorFunctionNumber(id, &mut args, 1.0, 0.01)?
-                            .map(|value| value.clamp(0.0, 1.0)),
-                        ConsumeColorFunctionNumber(id, &mut args, 1.0, 0.01)?
-                            .map(|value| value.clamp(0.0, 1.0)),
+                        ConsumeColorFunctionNumber(id, &mut args, 0.01, 0.01)?
+                            .map(|value| value.max(0.0)),
+                        ConsumeColorFunctionNumber(id, &mut args, 0.01, 0.01)?
+                            .map(|value| value.max(0.0)),
                     ),
                     ColorSpace::kLab | ColorSpace::kLch => (
                         ConsumeColorFunctionNumber(id, &mut args, 1.0, 1.0)?
@@ -5573,103 +5637,68 @@ pub fn ConsumeColor<T: TokenStreamTokenizer>(
                         ConsumeColorFunctionNumber(id, &mut args, 1.0, 0.01)?,
                     ),
                 };
-                let alpha = ConsumeColorFunctionAlpha(id, &mut args)?;
+                let alpha = ConsumeColorFunctionAlpha(id, &mut args, false)?;
                 if !args.AtEnd() {
                     return Err(invalid(id));
                 }
                 Color::FromColorSpace(space, param0, param1, param2, alpha)
-            } else if space == ColorSpace::kHSL {
-                let hue = ConsumeColorFunctionHue(id, &mut args)?;
-                let legacy = args.Peek().GetType() == kCommaToken;
-                if legacy {
-                    if hue.is_none() {
-                        return Err(invalid(id));
-                    }
-                    args.ConsumeIncludingWhitespace();
-                }
-                let saturation = ConsumeColorFunctionNumber(id, &mut args, 1.0, 0.01)?
-                    .map(|value| value.clamp(0.0, 1.0));
-                if legacy {
-                    if saturation.is_none() || args.Peek().GetType() != kCommaToken {
-                        return Err(invalid(id));
-                    }
-                    args.ConsumeIncludingWhitespace();
-                }
-                let lightness = ConsumeColorFunctionNumber(id, &mut args, 1.0, 0.01)?
-                    .map(|value| value.clamp(0.0, 1.0));
-                let alpha = if legacy && args.Peek().GetType() == kCommaToken {
-                    args.ConsumeIncludingWhitespace();
-                    let alpha = ConsumeColorFunctionNumber(id, &mut args, 1.0, 0.01)?;
-                    if alpha.is_none() {
-                        return Err(invalid(id));
-                    }
-                    alpha.map(|value| value.clamp(0.0, 1.0))
-                } else {
-                    ConsumeColorFunctionAlpha(id, &mut args)?
-                };
-                if !args.AtEnd() {
-                    return Err(invalid(id));
-                }
-                Color::FromColorSpace(ColorSpace::kHSL, hue, saturation, lightness, alpha)
             } else {
-                // Modern syntax retains `none` through the typed Color.
+                // cpp: css_color_function_parser.cc:547-640,396-416. Legacy
+                // RGB needs consistent number/percent channels. Legacy HSL
+                // requires percentages for saturation and lightness.
+                use crate::css_math_expression_node::CalculationResultCategory::Percent;
+                let hsl = space == ColorSpace::kHSL;
                 let mut channels = [None; 3];
-                let mut types = [kNumberToken; 3];
-                types[0] = args.Peek().GetType();
-                channels[0] = ConsumeColorFunctionNumber(id, &mut args, 1.0 / 255.0, 0.01)?
-                    .map(|value| value.clamp(0.0, 1.0));
-                let legacy = args.Peek().GetType() == kCommaToken;
-                if legacy && channels[0].is_none() {
-                    return Err(invalid(id));
-                }
-                for index in 1..3 {
-                    if legacy {
-                        if args.Peek().GetType() != kCommaToken {
+                let mut legacy = false;
+                let mut first_type = None;
+                for (index, channel) in channels.iter_mut().enumerate() {
+                    if index != 0 {
+                        let comma = args.Peek().GetType() == kCommaToken;
+                        if index == 1 {
+                            legacy = comma;
+                        } else if legacy != comma {
                             return Err(invalid(id));
                         }
-                        args.ConsumeIncludingWhitespace();
-                    } else if args.Peek().GetType() == kCommaToken {
-                        return Err(invalid(id));
+                        if comma {
+                            args.ConsumeIncludingWhitespace();
+                        }
                     }
-                    types[index] = args.Peek().GetType();
-                    channels[index] = ConsumeColorFunctionNumber(id, &mut args, 1.0 / 255.0, 0.01)?
-                        .map(|value| value.clamp(0.0, 1.0));
-                    if legacy && channels[index].is_none() {
-                        return Err(invalid(id));
+                    if hsl && index == 0 {
+                        *channel = ConsumeColorFunctionHue(id, &mut args)?;
+                        continue;
                     }
+                    let Some((value, category)) = ConsumeColorFunctionChannel(id, &mut args, false)? else {
+                        continue;
+                    };
+                    if index == 0 {
+                        first_type = Some(category);
+                    } else if legacy {
+                        let required = if hsl { Some(Percent) } else { first_type };
+                        if Some(category) != required {
+                            return Err(invalid(id));
+                        }
+                    }
+                    *channel = Some(if hsl {
+                        let fraction = value / 100.0;
+                        if legacy {
+                            fraction.clamp(0.0, 1.0)
+                        } else {
+                            fraction.max(0.0)
+                        }
+                    } else {
+                        let component = if category == Percent { value / 100.0 * 255.0 } else { value };
+                        component.clamp(0.0, 255.0)
+                    } as f32);
                 }
-                if legacy && (types[0] != types[1] || types[0] != types[2]) {
+                let mut alpha = ConsumeColorFunctionAlpha(id, &mut args, legacy)?;
+                if !args.AtEnd() || (legacy && channels.iter().any(Option::is_none)) {
                     return Err(invalid(id));
                 }
-                let alpha = if legacy && args.Peek().GetType() == kCommaToken {
-                    args.ConsumeIncludingWhitespace();
-                    let alpha = ConsumeColorFunctionNumber(id, &mut args, 1.0, 0.01)?;
-                    if alpha.is_none() {
-                        return Err(invalid(id));
-                    }
-                    alpha.map(|value| value.clamp(0.0, 1.0))
-                } else {
-                    ConsumeColorFunctionAlpha(id, &mut args)?
-                };
-                if !args.AtEnd() {
-                    return Err(invalid(id));
+                // cpp: css_color_function_parser.cc:177-182,375-397.
+                if legacy && !hsl {
+                    alpha = alpha.map(|v| (v * 255.0).round() / 255.0);
                 }
-                if legacy {
-                    Color::FromRGBAFloat(
-                        channels[0].unwrap(),
-                        channels[1].unwrap(),
-                        channels[2].unwrap(),
-                        alpha.unwrap(),
-                    )
-                } else {
-                    Color::FromColorSpace(
-                        ColorSpace::kSRGB,
-                        channels[0],
-                        channels[1],
-                        channels[2],
-                        alpha,
-                    )
-                }
+                Color::FromColorSpace(space, channels[0], channels[1], channels[2], alpha)
             }
         };
         stream.ConsumeWhitespace();
@@ -6817,10 +6846,18 @@ mod tests {
             shadow.x.Payload(),
             CSSValuePayload::kMathFunctionClass(_)
         ));
-        assert_eq!(
-            rejected(CSSPropertyID::kTextShadow, "0 0 hsl(0 100% 50%)").kind,
-            PropertyParseErrorKind::Unsupported
-        );
+        // cpp: css_parsing_utils.cc:5987, ConsumeShadow accepts a color.
+        let shadows = parse(CSSPropertyID::kTextShadow, "0 0 hsl(0 100% 50%)");
+        let CSSValuePayload::kValueListClass(list) = shadows[0].Value().Payload() else {
+            panic!("shadow list")
+        };
+        let CSSValuePayload::kShadowClass(shadow) = list.values[0].Payload() else {
+            panic!("shadow")
+        };
+        let CSSValuePayload::kColorClass(color) = shadow.color.as_ref().unwrap().Payload() else {
+            panic!("shadow color")
+        };
+        assert_eq!(color.0.Rgb(), 0xffff0000);
     }
     #[test]
     fn production_container_names_flags_and_shorthand_are_typed() {
@@ -8461,9 +8498,13 @@ mod tests {
                 "{value}"
             );
         }
-        let error = rejected(CSSPropertyID::kGridColumnStart, "sidebar");
-        assert_eq!(error.kind, PropertyParseErrorKind::Unsupported);
-        assert!(error.operation.contains("CSSCustomIdentValue"));
+        // cpp: css_parsing_utils.cc:7291-7344, ConsumeGridLine.
+        let named = parse(CSSPropertyID::kGridColumnStart, "sidebar");
+        assert!(matches!(
+            named[0].Value().Payload(),
+            CSSValuePayload::kCustomIdentClass(_)
+        ));
+        assert_eq!(named[0].Value().CssText().Utf8(), "sidebar");
     }
     #[test]
     fn overflow_clip_margin_normalizes_box_and_zero_and_stretch_percent_ranges() {
@@ -8557,7 +8598,7 @@ mod tests {
             ),
             CSSParserMode::kHTMLStandardMode,
         );
-        assert_eq!(parsed.properties.len(), 3);
+        assert_eq!(parsed.properties.len(), 4);
         assert_eq!(parsed.properties[0].PropertyID(), CSSPropertyID::kWidth);
         assert!(matches!(
             parsed.properties[0].Value().Payload(),
@@ -8566,21 +8607,17 @@ mod tests {
         assert_eq!(parsed.properties[1].PropertyID(), CSSPropertyID::kColor);
         assert_eq!(parsed.properties[2].PropertyID(), CSSPropertyID::kVariable);
         assert_eq!(parsed.properties[2].CustomPropertyName().Utf8(), "--x");
-        assert_eq!(parsed.errors.len(), 3);
+        assert_eq!(parsed.properties[3].PropertyID(), CSSPropertyID::kGridTemplateColumns);
+        let CSSValuePayload::kValueListClass(tracks) = parsed.properties[3].Value().Payload() else {
+            panic!("grid track list")
+        };
+        assert!(matches!(
+            tracks.values[0].Payload(),
+            CSSValuePayload::kGridAutoRepeatClass(_)
+        ));
+        assert_eq!(parsed.errors.len(), 2);
         assert_eq!(parsed.errors[0].kind, PropertyParseErrorKind::Invalid);
-        assert_eq!(parsed.errors[1].kind, PropertyParseErrorKind::Unsupported);
-        assert_eq!(
-            parsed.errors[1].property,
-            CSSPropertyID::kGridTemplateColumns
-        );
-        assert_eq!(
-            parsed.errors[1].source_file,
-            super::super::property_parser_metadata::ParserSourceFor(
-                CSSPropertyID::kGridTemplateColumns
-            )
-            .0
-        );
-        assert_eq!(parsed.errors[2].kind, PropertyParseErrorKind::Invalid);
+        assert_eq!(parsed.errors[1].kind, PropertyParseErrorKind::Invalid);
     }
     #[test]
     fn tokenizer_blocks_strings_comments_and_escaped_property_names() {
@@ -8694,6 +8731,40 @@ mod tests {
         assert_eq!(color.0.Alpha(), 0.5);
     }
     #[test]
+    fn absolute_color_math_uses_the_resolved_channel_type() {
+        for (syntax, expected) in [
+            ("rgb(calc(25 + 230 * (1 - 0)), 25, 28)", 0xffff191c),
+            ("rgb(calc(25% * 4), 0%, 0%)", 0xffff0000),
+            ("hsl(calc(.5turn - 60deg), 100%, 50%)", 0xff00ff00),
+            ("rgb(min(255, 300) 0 0 / calc(100% / 2))", 0x80ff0000),
+        ] {
+            let parsed = parse(CSSPropertyID::kColor, syntax);
+            let CSSValuePayload::kColorClass(color) = parsed[0].Value().Payload() else {
+                panic!("expected an absolute color for {syntax}")
+            };
+            assert_eq!(color.0.Rgb(), expected, "{syntax}");
+        }
+        for syntax in [
+            "rgb(calc(25%), 0, 0)",
+            "hsl(20, calc(30), 60%)",
+            "rgb(1, 2, 3 / calc(50%))",
+            "rgb(calc(4deg) 0 0)",
+            "rgb(0, 0, none)",
+            "hsl(120, 50% 50%)",
+        ] {
+            assert!(
+                ParseProperty(
+                    CSSPropertyID::kColor,
+                    &String::from(syntax),
+                    false,
+                    CSSParserMode::kHTMLStandardMode,
+                ).is_err(),
+                "{syntax}"
+            );
+        }
+    }
+
+    #[test]
     fn relative_color_retains_channel_expressions_and_origin_in_gradients() {
         let parsed = parse(
             CSSPropertyID::kColor,
@@ -8713,6 +8784,39 @@ mod tests {
         );
         assert_eq!(gradient.len(), 1);
     }
+    #[test]
+    fn color_mix_math_keeps_the_expression_until_normalization() {
+        for (operands, normalized) in [
+            ("red calc(100% * .25), blue calc(100% * .75)", Some((0.75, 1.0))),
+            ("calc(25%) red, blue 25%", Some((0.5, 0.5))),
+            ("red calc(-1%), blue", Some((1.0, 1.0))),
+            ("red calc(120%), blue", Some((0.0, 1.0))),
+            ("red calc(0%), blue 0%", None),
+        ] {
+            let syntax = format!("color-mix(in srgb, {operands})");
+            let parsed = parse(CSSPropertyID::kColor, &syntax);
+            let CSSValuePayload::kColorMixClass(mix) = parsed[0].Value().Payload() else {
+                panic!("expected a color mix")
+            };
+            assert!(matches!(
+                mix.percentage1.as_ref().unwrap().Payload(),
+                CSSValuePayload::kMathFunctionClass(_)
+            ));
+            assert_eq!(mix.NormalizePercentages(), normalized, "{syntax}");
+            assert!(parsed[0].Value().CssText().Utf8().contains("calc("));
+        }
+        for operands in [
+            "red -1%, blue",
+            "red, blue 101%",
+            "red 0%, blue 0%",
+            "red calc(3px), blue",
+            "calc(0.5) red, blue",
+        ] {
+            let syntax = format!("color-mix(in srgb, {operands})");
+            assert_eq!(rejected(CSSPropertyID::kColor, &syntax).kind, PropertyParseErrorKind::Invalid);
+        }
+    }
+
     #[test]
     fn color_mix_retains_explicit_interpolation_space_and_hue_method() {
         let srgb = parse(
@@ -8764,13 +8868,13 @@ mod tests {
         assert_eq!(pair.second.CssText().Utf8(), "8px");
         let alias = parse(CSSPropertyID::kAliasWebkitBorderRadius, "2px 4px");
         assert_eq!(alias[0].Value().CssText().Utf8(), "2px 4px");
-        assert!(ParseProperty(
-            CSSPropertyID::kColor,
-            &String::from("rgb(1+2+3)"),
-            false,
-            CSSParserMode::kHTMLStandardMode
-        )
-        .is_err());
+        // cpp: css_color_function_parser.cc:547-567. Each signed number
+        // starts a new token, so no extra separator token is needed here.
+        let rgb = parse(CSSPropertyID::kColor, "rgb(1+2+3)");
+        let CSSValuePayload::kColorClass(color) = rgb[0].Value().Payload() else {
+            panic!("rgb color")
+        };
+        assert_eq!(color.0.Rgb(), 0xff010203);
         assert!(ParseProperty(
             CSSPropertyID::kColor,
             &String::from("rgb(1, 2%, 3)"),

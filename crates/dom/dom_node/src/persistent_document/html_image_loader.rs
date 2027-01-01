@@ -86,14 +86,42 @@ pub struct HTMLImageLoader {
     element: crate::Node,
     disposed: Cell<bool>,
     state: RefCell<LoaderState>,
+    reference_observers: crate::node_references::NodeReferenceObservers,
+    reported_pending: Cell<bool>,
+}
+// HTMLImageElement::HasPendingActivity delegates to this loader
+// (html_image_element.h:126-128, image_loader.h:135, image_loader.cc:957-970).
+// Publish transitions after the request update, including its early returns.
+// The document's reference stream also covers detached image elements.
+struct ImageActivityScope<'a>(&'a HTMLImageLoader);
+impl Drop for ImageActivityScope<'_> {
+    fn drop(&mut self) {
+        let loader = self.0;
+        let pending = loader.HasPendingActivity();
+        if loader.reported_pending.replace(pending) != pending {
+            crate::node_references::notify(
+                &loader.reference_observers,
+                crate::node_references::NodeReferenceChange::ImageActivity {
+                    id: loader.element.Id(),
+                    pending,
+                },
+            );
+        }
+    }
 }
 impl HTMLImageLoader {
-    fn new(element: crate::Node, counter: Rc<LoadEventDelayCounter>) -> Rc<Self> {
+    fn new(
+        element: crate::Node,
+        counter: Rc<LoadEventDelayCounter>,
+        reference_observers: crate::node_references::NodeReferenceObservers,
+    ) -> Rc<Self> {
         Rc::new_cyclic(|self_| Self {
             self_: self_.clone(),
             load_counter: RefCell::new(counter),
             element,
             disposed: Cell::new(false),
+            reference_observers,
+            reported_pending: Cell::new(false),
             state: RefCell::new(LoaderState {
                 image_content: None,
                 complete: true,
@@ -193,6 +221,7 @@ impl HTMLImageLoader {
         immediately: bool,
         force_blocking: bool,
     ) -> Option<HTMLImageLoaderTask> {
+        let _activity = ImageActivityScope(self);
         if !active || self.disposed.get() {
             return None;
         }
@@ -261,6 +290,7 @@ impl HTMLImageLoader {
         content: Option<Rc<DOMImageResourceContent>>,
         active: bool,
     ) -> bool {
+        let _activity = ImageActivityScope(self);
         if !self.TaskIsCurrent(task) {
             return false;
         }
@@ -311,6 +341,7 @@ impl HTMLImageLoader {
         }
     }
     pub fn SetLazyDeferred(&self) {
+        let _activity = ImageActivityScope(self);
         let mut s = self.state.borrow_mut();
         if !s.lazy_full_image {
             s.lazy_deferred = true;
@@ -324,6 +355,7 @@ impl HTMLImageLoader {
         force_blocking: bool,
         from_microtask: bool,
     ) -> Option<HTMLImageLoaderTask> {
+        let _activity = ImageActivityScope(self);
         if !self.IsLazyDeferred() {
             return None;
         }
@@ -347,6 +379,7 @@ impl HTMLImageLoader {
         self.state.borrow().lazy_deferred
     }
     pub fn LoadDeferredImage(self: &Rc<Self>) {
+        let _activity = ImageActivityScope(self);
         let content = {
             let mut s = self.state.borrow_mut();
             s.lazy_deferred = false;
@@ -358,6 +391,7 @@ impl HTMLImageLoader {
         }
     }
     pub fn ImageNotifyFinished(self: &Rc<Self>, content: &Rc<DOMImageResourceContent>) {
+        let _activity = ImageActivityScope(self);
         let mut s = self.state.borrow_mut();
         if self.disposed.get()
             || !s
@@ -396,6 +430,7 @@ impl HTMLImageLoader {
         Self::DispatchDecodesIfComplete(&mut s, true);
     }
     pub fn QueueError(&self) {
+        let _activity = ImageActivityScope(self);
         let mut s = self.state.borrow_mut();
         if !s.suppress_errors {
             s.pending_error = true;
@@ -441,6 +476,7 @@ impl HTMLImageLoader {
         }
     }
     pub fn ConsumeEvent(&self, ticket: &HTMLImageLoaderEventTicket) -> bool {
+        let _activity = ImageActivityScope(self);
         if self.disposed.get() {
             return false;
         }
@@ -482,6 +518,7 @@ impl HTMLImageLoader {
         *self.load_counter.borrow_mut() = counter;
     }
     pub fn ClearImage(self: &Rc<Self>) {
+        let _activity = ImageActivityScope(self);
         let old = {
             let mut s = self.state.borrow_mut();
             s.pending_load = false;
@@ -554,6 +591,7 @@ impl HTMLImageLoader {
         }
     }
     pub fn Decode(self: &Rc<Self>, request_id: u64) -> HTMLImageLoaderTask {
+        let _activity = ImageActivityScope(self);
         let mut s = self.state.borrow_mut();
         s.decodes.push(DecodeRequest {
             id: request_id,
@@ -569,6 +607,7 @@ impl HTMLImageLoader {
         }
     }
     pub fn ProcessDecodeTask(&self, request_id: u64, active: bool) {
+        let _activity = ImageActivityScope(self);
         let mut s = self.state.borrow_mut();
         if let Some(request) = s
             .decodes
@@ -589,6 +628,7 @@ impl HTMLImageLoader {
             .collect()
     }
     pub fn DecodeRequestFinished(&self, id: u64, success: bool) {
+        let _activity = ImageActivityScope(self);
         let mut s = self.state.borrow_mut();
         if let Some(index) = s.decodes.iter().position(|r| r.id == id) {
             s.decodes.remove(index);
@@ -625,6 +665,7 @@ impl PersistentDocument {
                         .OwnerDocumentNode()
                         .expect("image owner Document"),
                 ),
+                self.node_reference_observers.clone(),
             );
             let observer: Rc<
                 dyn crate::native_execution_context_lifetime::NativeExecutionContextObserver,

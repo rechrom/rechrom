@@ -37,10 +37,10 @@ extern "C" {
         sensitivity: u8,
         punctuation: bool,
     ) -> i32;
-    fn locale_transform(
+    fn locale_record(
         tag: *const u8,
         n: usize,
-        minimize: bool,
+        operation: u8,
         out: *mut u8,
         cap: usize,
     ) -> usize;
@@ -192,15 +192,29 @@ fn parts(result: String) -> Option<Parts> {
 }
 
 impl LocaleProvider for WebIntl {
-    fn transform(&self, base_name: &str, operation: LocaleOperation) -> Option<String> {
-        output(|out, cap| unsafe {
-            locale_transform(
-                base_name.as_ptr(),
-                base_name.len(),
-                matches!(operation, LocaleOperation::Minimize),
-                out,
-                cap,
-            )
+    fn resolve_locale(&self, tag: &str, operation: LocaleOperation) -> Option<LocaleRecord> {
+        let operation = match operation {
+            LocaleOperation::Canonicalize => 0,
+            LocaleOperation::Maximize => 1,
+            LocaleOperation::Minimize => 2,
+        };
+        let record = output(|out, cap| unsafe {
+            locale_record(tag.as_ptr(), tag.len(), operation, out, cap)
+        })?;
+        // A Unicode locale identifier cannot contain a NUL. Empty optional
+        // fields represent undefined script and region, not empty strings.
+        let mut fields = record.split('\0');
+        let tag = fields.next()?.to_owned();
+        let base_name = fields.next()?.to_owned();
+        let language = fields.next()?.to_owned();
+        let script = fields.next()?;
+        let region = fields.next()?;
+        Some(LocaleRecord {
+            tag,
+            base_name,
+            language,
+            script: (!script.is_empty()).then(|| script.to_owned()),
+            region: (!region.is_empty()).then(|| region.to_owned()),
         })
     }
 }

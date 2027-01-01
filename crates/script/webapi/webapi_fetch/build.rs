@@ -66,12 +66,11 @@ fn main() {
             ],
             host: &[],
         },
-        // Wave B3 (`body_bindings`, routed). Not bound: Blob.textStream / bytes, File.
-        // lastModifiedDate, Body.formData / bytes / textStream and the
-        // stream body attributes (commented out in the copied idl/ files).
+        // Wave B3 (`body_bindings`, routed). Not bound: Blob.textStream,
+        // File.lastModifiedDate, Body.formData and Body.textStream.
         Binding {
             interface: "Blob",
-            native: &["constructor", "size", "type", "slice", "text", "arrayBuffer"],
+            native: &["constructor", "size", "type", "slice", "text", "arrayBuffer", "bytes"],
             // Blob::stream: a ReadableStream over the Blob's bytes
             // (`window_fetch::BlobStream`).
             host: &["stream"],
@@ -109,7 +108,7 @@ fn main() {
                 "constructor", "method", "url", "headers", "destination", "referrer",
                 "referrerPolicy", "mode", "credentials", "cache", "redirect", "integrity",
                 "keepalive", "signal", "duplex", "isHistoryNavigation", "clone", "bodyUsed",
-                "arrayBuffer", "blob", "json", "text",
+                "arrayBuffer", "blob", "bytes", "json", "text",
             ],
             // Request::body (Body::body): the body's ReadableStream
             // (`window_fetch::BodyStream`).
@@ -119,7 +118,7 @@ fn main() {
             interface: "Response",
             native: &[
                 "constructor", "error", "redirect", "json", "type", "url", "redirected", "status",
-                "ok", "statusText", "headers", "clone", "bodyUsed", "arrayBuffer", "blob", "text",
+                "ok", "statusText", "headers", "clone", "bodyUsed", "arrayBuffer", "blob", "bytes", "text",
             ],
             // Body::body (body.cc:377-392): the body's ReadableStream, created
             // with the realm runtime by `window_fetch::ResponseBody`.

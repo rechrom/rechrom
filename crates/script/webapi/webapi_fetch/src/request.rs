@@ -478,6 +478,12 @@ impl RequestImpl for RequestBinding<'_> {
             Err(error) => RejectPromise(self.runtime, self.exception, error),
         }
     }
+    fn bytes(&mut self) -> IDLResult<HostValue> {
+        match self.Request() {
+            Ok(request) => self.Consumer().Bytes(&request.body),
+            Err(error) => RejectPromise(self.runtime, self.exception, error),
+        }
+    }
     fn blob(&mut self) -> IDLResult<HostValue> {
         match self.Request() {
             Ok(request) => {

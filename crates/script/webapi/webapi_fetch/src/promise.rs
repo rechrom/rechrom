@@ -49,6 +49,14 @@ pub fn Resolved(runtime: &mut dyn JavaScriptHostRuntime, value: HostValue) -> ID
     Completed(runtime.PromiseResolve(&value))
 }
 
+/// BodyUint8ArrayConsumer (core/fetch/body.cc:141-150) and
+/// BlobFileReaderClient (core/fileapi/blob.cc:119-125) resolve with a new
+/// Uint8Array spanning the complete buffer, including a zero-length one.
+pub fn ResolveBytes(runtime: &mut dyn JavaScriptHostRuntime, bytes: &[u8]) -> IDLResult<HostValue> {
+    let array = Completed(runtime.CreateTypedArray("Uint8Array", bytes))?;
+    Resolved(runtime, array)
+}
+
 /// ScriptPromiseResolver::Reject on a new resolver: a promise rejected
 /// with `reason`.
 pub fn RejectedWith(

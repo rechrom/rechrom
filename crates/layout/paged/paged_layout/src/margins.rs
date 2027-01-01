@@ -140,6 +140,7 @@ impl MarginBoxes<'_> {
                 kind: NodeKind::kText,
                 style_generated: true,
                 text,
+                first_letter: None,
                 parent: block.cast(),
             };
             let child = objects.Inline().Create(&creation, style);

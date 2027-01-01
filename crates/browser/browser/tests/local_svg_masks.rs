@@ -126,6 +126,37 @@ fn local_mask_pixels_and_hidden_definition() {
     });
 }
 #[test]
+fn mask_reference_filter_preserves_primitive_and_local_crop() {
+    test_thread::run(|| {
+        let _h = foundation::LayoutHeapScope::new();
+        // SVG filter region is in the filtered group's local coordinates.
+        // The first matrix preserves alpha, the second clears it. Ignoring
+        // the reference or applying only its crop fails these pixel checks.
+        for (alpha, expected) in [("1", [255, 0, 0, 255]), ("0", [255; 4])] {
+            let markup = format!(r##"<svg width="140" height="80">
+              <defs>
+                <filter id="f" filterUnits="userSpaceOnUse" x="10" y="10" width="20" height="30">
+                  <feColorMatrix type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 {alpha} 0"/>
+                </filter>
+                <mask id="m" maskUnits="userSpaceOnUse" x="0" y="0" width="140" height="80">
+                  <g transform="translate(15 0)" filter="url(#f)">
+                    <polygon fill="white" points="0,0 70,0 70,60 0,60"/>
+                  </g>
+                </mask>
+              </defs>
+              <rect width="140" height="80" fill="red" mask="url(#m)"/>
+            </svg>"##);
+            let (page, _) = fixture(&markup);
+            let p = pixels(&page);
+            assert_eq!(px(&p, 34, 20), expected, "matrix alpha {alpha}");
+            for (x, y) in [(20, 20), (50, 20), (34, 5), (34, 45)] {
+                assert_eq!(px(&p, x, y), [255; 4], "outside filter at {x},{y}");
+            }
+        }
+    });
+}
+
+#[test]
 fn mask_child_gradient_supplies_paint_without_drawing_its_definition() {
     test_thread::run(|| {
         let _h = foundation::LayoutHeapScope::new();

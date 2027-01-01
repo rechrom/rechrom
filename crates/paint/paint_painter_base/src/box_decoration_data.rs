@@ -47,12 +47,11 @@ impl BoxDecorationData {
                 AppearanceValue::kNone | AppearanceValue::kAuto
             )
         });
-        // ComputedStyle::HasBackground(): the visited-dependent
-        // background-color is not fully transparent, or a layer has an image.
-        let has_background = fragment.paint.HasBackground()
+        // BoxDecorationData uses the painted fragment's style throughout
+        // (box_decoration_data.h:44,128-133). ComputedStyle::HasBackground
+        // covers image layers and color alpha, which visited cannot change.
+        let has_background = style.HasBackground()
             || fragment.IsPageBorderBox()
-            || VisitedDependentColorFast(style, ColorLonghand::kBackgroundColor).Alpha() > 0.0
-            || style.HasBackgroundImage()
             || (paint_info.ShouldOmitCompositingInfo() && style.HasBackdropFilter());
         let should_paint_background = has_background
             && !fragment.paint.BackgroundTransfersToView()

@@ -301,20 +301,36 @@ impl PaintImageLease {
                 .cloned()
                 .ok_or_else(|| std::io::Error::other("software image requires a bitmap frame"))?,
         };
-        let converted = match input.alpha_type {
-            image_resource::PaintImageAlphaType::Unpremultiplied => {
-                skia::raster_target::premultiply_n32_rgba8888(width, height, &pixels)
-            }
-            image_resource::PaintImageAlphaType::Premultiplied => {
-                skia::raster_target::native_n32_from_premultiplied_rgba8888(
+        // PaintImage::Decode (cc/paint/paint_image.cc:279-302) passes the
+        // destination to the generator. DecodingImageGenerator::GetPixels
+        // (platform/graphics/decoding_image_generator.cc:153-206) targets N32
+        // directly. Our decoder publishes RGBA. Reuse its allocation only
+        // after detaching the generator's weak reference to the raw frame.
+        let premultiplied = input.alpha_type == image_resource::PaintImageAlphaType::Premultiplied;
+        let invalid = || std::io::Error::other("invalid software image bitmap allocation");
+        let converted = match Arc::try_unwrap(pixels) {
+            Ok(mut owned) => {
+                skia::raster_target::convert_rgba8888_to_n32_in_place(
                     width,
                     height,
-                    &pixels,
+                    &mut owned,
+                    premultiplied,
                 )
+                .ok_or_else(invalid)?;
+                Arc::new(owned)
             }
-        }
-        .ok_or_else(|| std::io::Error::other("invalid software image bitmap allocation"))?;
-        let converted = Arc::new(pixels.derived(converted));
+            Err(shared) => {
+                let converted = if premultiplied {
+                    skia::raster_target::native_n32_from_premultiplied_rgba8888(
+                        width, height, &shared,
+                    )
+                } else {
+                    skia::raster_target::premultiply_n32_rgba8888(width, height, &shared)
+                }
+                .ok_or_else(invalid)?;
+                Arc::new(shared.derived(converted))
+            }
+        };
         if matches!(input.content, image_resource::PaintImageContent::Generated(_)) {
             return Ok(converted);
         }

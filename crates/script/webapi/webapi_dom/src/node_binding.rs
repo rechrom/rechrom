@@ -12,7 +12,7 @@
 //! `dom::document_mutation`.
 
 use dom::dom_mutation::{DOMMutation, DOMMutationType, DOMNodeInsertion, DOMNodeOrString};
-use dom::persistent_document::{DOMNamespace, DOMNodeType};
+use dom::persistent_document::{DOMNamespace, DOMNodeType, DOMShadowRootMode};
 use dom::Document;
 use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue};
 use webapi_bindings::idl::{DOMString, FromHostResult, IDLException, IDLResult, IntoIDLValue};
@@ -363,6 +363,16 @@ impl<'a> NodeBinding<'a> {
 
     fn Reference(&self, node: Option<usize>) -> Option<HostObjectRef> {
         node.map(|node| Object(self.document, node))
+    }
+
+    // cpp: Node::assignedSlotForBinding (core/dom/node.cc:3581-3589).
+    // Both Element and Text expose the assignment only for an open root.
+    fn ExposedAssignedSlot(&self) -> Option<HostObjectRef> {
+        let root = self.document.ShadowRoot(self.Node().Parent()?)?;
+        if self.document.ShadowRootMode(root) != Some(DOMShadowRootMode::kOpen) {
+            return None;
+        }
+        self.Reference(self.document.AssignedSlot(self.index))
     }
 
     /// The node a host reference names (an argument already brand-checked
@@ -1470,6 +1480,20 @@ impl ElementImpl for NodeBinding<'_> {
         self.SetNodeAttribute("className", Self::StringValue(value))
     }
 
+    // cpp: core/dom/element.idl:57,108. The reflected slot name is a
+    // DOMString. Keep its exact code units for named slot assignment.
+    fn slot(&self) -> IDLResult<DOMString> {
+        Ok(DOMString::FromUnits(self.Node().AttributeValueUTF16Slice("slot").unwrap_or_default()))
+    }
+
+    fn setSlot(&mut self, value: DOMString) -> IDLResult<()> {
+        self.setAttribute(Text("slot"), value)
+    }
+
+    fn assignedSlotForBinding(&self) -> IDLResult<Option<HostObjectRef>> {
+        Ok(self.ExposedAssignedSlot())
+    }
+
     fn hasAttributes(&mut self) -> IDLResult<bool> {
         Ok(!self.Node().Attributes().is_empty())
     }
@@ -1879,6 +1903,11 @@ impl TextImpl for NodeBinding<'_> {
     // text.cc Text::Create with the window's document.
     fn Constructor(&mut self, data: DOMString) -> IDLResult<HostObjectRef> {
         Ok(self.Allocate(DOMMutationType::kCreateText, Some(&data)))
+    }
+
+    // cpp: core/dom/text.idl:31.
+    fn assignedSlotForBinding(&self) -> IDLResult<Option<HostObjectRef>> {
+        Ok(self.ExposedAssignedSlot())
     }
 
     // text.cc Text::wholeText: the contiguous Text siblings' data.

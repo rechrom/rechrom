@@ -62,27 +62,8 @@ impl CanvasColor {
     /// colour as `#rrggbb`, otherwise `rgba(r, g, b, a)` with the alpha as
     /// the shortest decimal of its 8-bit value.
     pub fn SerializeAsCanvasColor(&self) -> String {
-        let (r, g, b, a) = (self.RedByte(), self.GreenByte(), self.BlueByte(), self.AlphaByte());
-        if a == 255 {
-            return format!("#{r:02x}{g:02x}{b:02x}");
-        }
-        // Color::SerializeLegacyColorAsCSSColor, the CSSOM <alphavalue>
-        // rule: two decimals when they round-trip the alpha byte, else three.
-        let int_alpha = f32::from(a);
-        let mut rounded = (int_alpha * 100.0 / 255.0).round() / 100.0;
-        let mut digits = 2;
-        if (rounded * 255.0).round() != int_alpha {
-            rounded = (int_alpha * 1000.0 / 255.0).round() / 1000.0;
-            digits = 3;
-        }
-        let mut text = format!("{rounded:.digits$}");
-        while text.contains('.') && text.ends_with('0') {
-            text.pop();
-        }
-        if text.ends_with('.') {
-            text.pop();
-        }
-        format!("rgba({r}, {g}, {b}, {text})")
+        foundation::Color::FromRGBAFloat(self.red, self.green, self.blue, self.alpha)
+            .SerializeAsCanvasColor()
     }
 }
 

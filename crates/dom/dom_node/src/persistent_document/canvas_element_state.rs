@@ -207,7 +207,9 @@ impl PersistentDocument {
         self.ExistingCanvasElementState(node)
             .is_some_and(|owner| owner.borrow().NeedsUnbufferedInputEvents())
     }
-    fn CanvasDimensions(&self, node: usize) -> (u32, u32) {
+    /// HTMLCanvasElement::Size for LayoutHTMLCanvas and the canvas owner.
+    /// Layout can read the intrinsic size before a context has been created.
+    pub fn CanvasDimensions(&self, node: usize) -> (u32, u32) {
         let dimension = |name, fallback| {
             self.Node(node)
                 .FindAttribute(name)

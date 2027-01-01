@@ -3,8 +3,8 @@
 //! 13a): the realm global's host functions, the exotic receivers whose
 //! properties the host answers (live collections' indexed properties and
 //! `length`, result records, collection iterators: Blink's indexed and
-//! named property interceptors), bound Events, and the raw protocol of
-//! node receivers before the generated bootstrap installed their
+//! named property interceptors), and the raw protocol of Node and Event
+//! receivers before the generated bootstrap installed their
 //! prototypes (event handler attributes, the legacy node getters and
 //! setters, the Range / geometry / token list / DOM object fallbacks).
 //! The generated members never come here: their member functions' typed
@@ -437,9 +437,6 @@ impl DOMJavaScriptBindings {
     }
 
     pub(super) fn UsesOrdinaryHostProperties(&self, id: HostObjectId) -> bool {
-        if self.DocumentHostObjectId() == Some(id) {
-            return false;
-        }
         // Blink's ordinary IDL Node/Element wrappers use their installed
         // prototype descriptors. Collections and other exotic records still
         // require host property interception.
@@ -452,6 +449,13 @@ impl DOMJavaScriptBindings {
             || self.canvas_contexts.iter().any(|c| c.interface(id).is_some())
             || self.UsesOrdinaryNodeProperties(id)
             || self.css_wrappers.borrow().UsesOrdinaryProperties(id)
+            // Event.idl has no indexed or named property handlers. Once its
+            // interface is installed, use the instance and prototype chain
+            // (idl_member_installer.cc:245-252), including author overrides.
+            || (self.services.IsEvent(id)
+                && self.WrapperInterface(id).is_some_and(|name| {
+                    self.prototypes.contains_key::<str>(name.as_ref())
+                }))
     }
 }
 

@@ -478,20 +478,29 @@ impl ToSkia for paint_input_types::paint_input::SvgPatternCommand {
                 let [x, y, width, height] = filter
                     .reference
                     .expect("unresolved SVG pattern reference filter reached raster conversion");
-                let graph = crate::svg_filter_graph::TranslateSvgFilterGraph(
+                let bounds = paint_artifact::PaintRect { x, y, width, height };
+                let viewport = filter.viewport.map_or(bounds, |viewport| paint_artifact::PaintRect {
+                    x: 0.0,
+                    y: 0.0,
+                    width: viewport.width,
+                    height: viewport.height,
+                });
+                // svg_resources.cc:371-385. The viewport resolves percentage
+                // lengths. The layer CTM, applied during replay, maps the
+                // resulting filter from user space into the resource.
+                let graph = crate::svg_filter_graph::TranslateSvgFilterGraphWithTransform(
                     &filter.graph,
-                    paint_artifact::PaintRect {
-                        x,
-                        y,
-                        width,
-                        height,
-                    },
-                    1.0,
+                    bounds,
+                    Some(viewport),
+                    1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
                 )
                 .unwrap_or_else(|error| {
                     panic!("unsupported SVG pattern reference filter: {error}")
                 });
-                target::SvgPatternCommand::SaveLayerReferenceFilter(std::sync::Arc::new(graph))
+                target::SvgPatternCommand::SaveLayerReferenceFilter(
+                    std::sync::Arc::new(graph),
+                    filter.transform.to_skia(),
+                )
             }
             Self::SaveLayerBlend(mode) => target::SvgPatternCommand::SaveLayerBlend(mode.to_skia()),
             Self::SaveLayerMask(mask) => {

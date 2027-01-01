@@ -90,6 +90,7 @@ pub struct ScrollbarDisplayUpdate {
     pub track_and_buttons_need_repaint: bool,
 }
 use crate::internal::selection_state::SelectionState;
+use crate::internal::style_variant::StyleVariant;
 
 /// Opaque reference to a resident source LayoutObject that PrePaint retains
 /// only until the end of its current walk: PaintInvalidator's
@@ -205,13 +206,13 @@ pub struct PaintProperties {
     // Production getters below read object facts through this identity rather
     // than copying them into the fragment boundary.
     source_object_address: usize,
-    // Non-owning identity of the fragment's effective canonical
-    // ComputedStyle (PhysicalFragment::Style(): the object's StyleRef() or
-    // its ::first-line style; the parent's style for an anonymous
-    // LayoutTextCombine). Only a managed Layout-heap address is recorded; the
-    // same LayoutResult lease that keeps the source object alive keeps it
-    // alive. Nothing is projected from it: readers borrow it in place.
+    // Identity for RetainedProjectionIsCurrent only. The resident object
+    // can replace this style during a restyle without replacing its fragment.
+    // Never turn this old address back into a ComputedStyle reference.
     source_style_address: usize,
+    // PhysicalFragment/FragmentItem::GetStyleVariant(). An anonymous
+    // LayoutTextCombine paints decorations from its parent instead (None).
+    source_style_variant: Option<StyleVariant>,
     // Source: Chromium painters and PaintPropertyTreeBuilder read these
     // facts from LayoutObject::StyleRef() (e.g. paint_property_tree_builder.cc
     // OverflowClip/Scroll nodes, box_painter_base.cc backgrounds). True when
@@ -591,6 +592,7 @@ impl Default for PaintProperties {
             image_last_paint_rect: std::cell::Cell::new(None),
             effective_zoom: 1.0,
             source_style_address: 0,
+            source_style_variant: Some(StyleVariant::kStandard),
             replaced_selection_state: SelectionState::kNone,
             replaced_local_selection_visual_rect: None,
             background_transfers_to_view: false,
@@ -684,10 +686,14 @@ fn LiveNinePieceImage(
     image: impl FnOnce(&layout_style::style::computed_style::ComputedStyle)
         -> &layout_style::style::nine_piece_image::NinePieceImage,
 ) -> Option<crate::internal::paint_input::NinePieceImagePaint> {
-    let style = fragment.paint.SourceStyle()?;
     if fragment.ViewKind() != FragmentKind::kBox || !fragment.paint.HasSource() {
         return None;
     }
+    // PhysicalFragment::Style (physical_fragment.h:333-335) reads the
+    // current effective style. A retained box may have been restyled since
+    // export. NinePieceImagePainter takes both inputs from that same style
+    // (box_painter_base.cc:1787-1794), including the mask box image.
+    let style = fragment.Style()?;
     let source = image(style);
     let resource_id = unsafe { source.GetImage().as_ref() }.and_then(
         layout_style_paint::style_paint_values::FetchedNinePieceImageResourceId,
@@ -2830,34 +2836,36 @@ impl PaintProperties {
         };
     }
 
-    /// Whether the recorded effective style is exactly `style`. A slot whose
-    /// owner has since received a different ComputedStyle must be rebound;
-    /// its old style address may already be reused.
+    /// Two variants can currently share the same ComputedStyle, then
+    /// diverge on the next restyle. Only reuse a matching binding.
     pub(crate) fn IsSourceStyle(
         &self,
         style: *const layout_style::style::computed_style::ComputedStyle,
+        variant: StyleVariant,
     ) -> bool {
-        self.source_style_address == style as usize
+        self.source_style_variant == Some(variant) && self.source_style_address == style as usize
     }
 
-    /// The fragment's effective ComputedStyle, borrowed in place as
-    /// Chromium's painters read `PhysicalFragment::Style()`
-    /// (core/layout/physical_fragment.h). Inside a `ResidentPaintSourceScope`
-    /// the recorded address belongs to the leased resident result and is
-    /// read directly; outside it the heap membership query guards retained
-    /// payloads. None for a slot without a recorded style.
+    pub(crate) fn BindStyleVariant(&mut self, variant: Option<StyleVariant>) {
+        self.source_style_variant = variant;
+    }
+
+    /// PhysicalFragment::Style (physical_fragment.h:333-335) and
+    /// FragmentItem::Style (fragment_item.h:212-214) resolve the current
+    /// style through the layout object, including ::first-line and ellipses
+    /// (layout_object.h:2550-2555). A lease keeps the object resident, but
+    /// does not keep a superseded style alive.
+    #[inline]
     pub fn SourceStyle(&self) -> Option<&layout_style::style::computed_style::ComputedStyle> {
-        let style =
-            self.source_style_address as *const layout_style::style::computed_style::ComputedStyle;
-        if style.is_null() {
+        if self.source_style_address == 0 {
             return None;
         }
-        if ResidentPaintSourceScope::IsActive() {
-            debug_assert!(foundation::IsManagedLayoutAddress(style));
-            return unsafe { style.as_ref() };
+        let object = self.SourceObject()?;
+        match self.source_style_variant {
+            Some(variant) => Some(object.EffectiveStyle(variant)),
+            // TextCombinePainter (text_combine_painter.cc:35-48).
+            None => Some(unsafe { object.Parent().as_ref() }?.StyleRef()),
         }
-        foundation::IsManagedLayoutAddress(style)
-            .then(|| unsafe { &*style })
     }
 
     /// The bound source LayoutObject's current PrePaint dirty bits, read live

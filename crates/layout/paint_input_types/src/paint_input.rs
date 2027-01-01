@@ -1499,6 +1499,10 @@ pub struct SvgMaskGraph {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SvgPatternReferenceFilter {
     pub graph: Arc<SvgFilterGraph>,
+    /// FilterEffectBuilder uses the client's local reference box and
+    /// viewport. Its child record is played under this user-space transform.
+    pub viewport: Option<Size>,
+    pub transform: TransformMatrix,
     pub reference: Option<[f64; 4]>,
 }
 

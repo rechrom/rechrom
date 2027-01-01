@@ -86,74 +86,11 @@ impl CSSValueCustomHash for CSSIdentifierValue {
     }
 }
 // cpp: css_color.h:25-38; platform/graphics/color.cc:891-902,1022-1109.
-// Production color consumer currently constructs legacy sRGB only.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CSSColor(pub Color);
 impl CSSValueSubclass for CSSColor {
     fn CustomCSSText(&self) -> String {
-        let component = |value: f32, none: bool| {
-            if none {
-                "none".to_owned()
-            } else {
-                format!("{value}")
-            }
-        };
-        let p0 = component(self.0.Param0(), self.0.Param0IsNone());
-        let p1 = component(self.0.Param1(), self.0.Param1IsNone());
-        let p2 = component(self.0.Param2(), self.0.Param2IsNone());
-        let percent1 = if self.0.Param1IsNone() {
-            "none".to_owned()
-        } else {
-            format!("{}%", self.0.Param1() * 100.0)
-        };
-        let percent2 = if self.0.Param2IsNone() {
-            "none".to_owned()
-        } else {
-            format!("{}%", self.0.Param2() * 100.0)
-        };
-        let alpha = if self.0.AlphaIsNone() {
-            " / none".to_owned()
-        } else if self.0.IsOpaque() {
-            std::string::String::new()
-        } else {
-            format!(" / {}", self.0.Alpha())
-        };
-        let text = match self.0.GetColorSpace() {
-            ColorSpace::kSRGBLegacy => {
-                let r = self.0.Param0().round() as u8;
-                let g = self.0.Param1().round() as u8;
-                let b = self.0.Param2().round() as u8;
-                if self.0.IsOpaque() {
-                    format!("rgb({r}, {g}, {b})")
-                } else {
-                    format!("rgba({r}, {g}, {b}, {})", self.0.Alpha())
-                }
-            }
-            ColorSpace::kHSL => format!("hsl({p0} {percent1} {percent2}{alpha})"),
-            ColorSpace::kHWB => format!("hwb({p0} {percent1} {percent2}{alpha})"),
-            ColorSpace::kLab => format!("lab({p0} {p1} {p2}{alpha})"),
-            ColorSpace::kLch => format!("lch({p0} {p1} {p2}{alpha})"),
-            ColorSpace::kOklab => format!("oklab({p0} {p1} {p2}{alpha})"),
-            ColorSpace::kOklch => format!("oklch({p0} {p1} {p2}{alpha})"),
-            space => {
-                let name = match space {
-                    ColorSpace::kSRGB => "srgb",
-                    ColorSpace::kSRGBLinear => "srgb-linear",
-                    ColorSpace::kDisplayP3 => "display-p3",
-                    ColorSpace::kDisplayP3Linear => "display-p3-linear",
-                    ColorSpace::kA98RGB => "a98-rgb",
-                    ColorSpace::kProPhotoRGB => "prophoto-rgb",
-                    ColorSpace::kRec2020 => "rec2020",
-                    ColorSpace::kRec2100Linear => "rec2100-linear",
-                    ColorSpace::kXYZD50 => "xyz-d50",
-                    ColorSpace::kXYZD65 => "xyz-d65",
-                    ColorSpace::kNone => "srgb",
-                    _ => unreachable!(),
-                };
-                format!("color({name} {p0} {p1} {p2}{alpha})")
-            }
-        };
-        String::from(text.as_str())
+        String::from(self.0.SerializeAsCSSColor().as_str())
     }
     fn Equals(&self, other: &Self) -> bool {
         self.0 == other.0
@@ -286,18 +223,27 @@ pub struct CSSColorMixValue {
 }
 
 impl CSSColorMixValue {
-    fn Percentage(value: Option<&ValueRef>) -> Option<f64> {
-        let CSSValuePayload::kNumericLiteralClass(value) = value?.Payload() else {
-            return None;
-        };
-        (value.GetType() == UnitType::kPercentage).then(|| value.DoubleValue())
+    // cpp: css_color_mix_value.cc:13-58. Keep an absent percentage
+    // distinct from a provided expression that needs a length resolver.
+    fn ComputePercentage(value: &ValueRef) -> Option<f64> {
+        match value.Payload() {
+            CSSValuePayload::kNumericLiteralClass(n) if n.GetType() == UnitType::kPercentage => {
+                Some(n.DoubleValue())
+            }
+            CSSValuePayload::kMathFunctionClass(math) => math.GetValueIfKnown(),
+            _ => None,
+        }
     }
 
-    // cpp: CSSColorMixValue::NormalizePercentages. Parser-owned percentages in
-    // this family are literals, so the length resolver is not needed here.
     pub fn NormalizePercentages(&self) -> Option<(f64, f64)> {
-        let first = Self::Percentage(self.percentage1.as_ref());
-        let second = Self::Percentage(self.percentage2.as_ref());
+        let first = match &self.percentage1 {
+            Some(value) => Some(Self::ComputePercentage(value)?),
+            None => None,
+        };
+        let second = match &self.percentage2 {
+            Some(value) => Some(Self::ComputePercentage(value)?),
+            None => None,
+        };
         let mut p1 = first.unwrap_or(50.0).clamp(0.0, 100.0) / 100.0;
         let mut p2 = second.unwrap_or(50.0).clamp(0.0, 100.0) / 100.0;
         if first.is_some() && second.is_none() {
@@ -314,27 +260,36 @@ impl CSSColorMixValue {
         Some((if p1 == 0.0 { 1.0 } else { p2 }, scale.min(1.0)))
     }
 
-    // cpp: CSSColorMixValue::PercentageValuesForSerialization.
+    // cpp: css_color_mix_value.cc:69-95. Only literals participate
+    // in omission/complement rules for the specified value.
     fn PercentageValuesForSerialization(&self) -> (Option<ValueRef>, Option<ValueRef>) {
-        let first = Self::Percentage(self.percentage1.as_ref());
-        let second = Self::Percentage(self.percentage2.as_ref());
-        if first == Some(50.0) && (second.is_none() || second == Some(50.0)) {
-            return (None, None);
-        }
-        if let (Some(first), None) = (first, second) {
-            return (
-                self.percentage1.clone(),
-                Some(numeric(100.0 - first, UnitType::kPercentage)),
-            );
-        }
-        if let (None, Some(second)) = (first, second) {
-            if second == 50.0 {
-                return (None, None);
+        let literal = |value: &ValueRef| match value.Payload() {
+            CSSValuePayload::kNumericLiteralClass(n) => Some(n.DoubleValue()),
+            _ => None,
+        };
+        if let Some(first) = self.percentage1.as_ref().and_then(literal) {
+            if first == 50.0 {
+                if self.percentage2.is_none()
+                    || self.percentage2.as_ref().and_then(literal) == Some(50.0)
+                {
+                    return (None, None);
+                }
+            } else if self.percentage2.is_none() {
+                return (
+                    self.percentage1.clone(),
+                    Some(numeric(100.0 - first, UnitType::kPercentage)),
+                );
             }
-            return (
-                Some(numeric(100.0 - second, UnitType::kPercentage)),
-                self.percentage2.clone(),
-            );
+        } else if self.percentage1.is_none() {
+            if let Some(second) = self.percentage2.as_ref().and_then(literal) {
+                if second == 50.0 {
+                    return (None, None);
+                }
+                return (
+                    Some(numeric(100.0 - second, UnitType::kPercentage)),
+                    self.percentage2.clone(),
+                );
+            }
         }
         (self.percentage1.clone(), self.percentage2.clone())
     }
@@ -344,35 +299,40 @@ impl CSSValueSubclass for CSSColorMixValue {
     fn CustomCSSText(&self) -> String {
         let (percentage1, percentage2) = self.PercentageValuesForSerialization();
         let mut text = String::from("color-mix(");
-        text.push_str("in ");
-        text.push_str(match self.color_interpolation_space {
-            ColorSpace::kSRGB => "srgb",
-            ColorSpace::kSRGBLinear => "srgb-linear",
-            ColorSpace::kDisplayP3 => "display-p3",
-            ColorSpace::kHSL => "hsl",
-            ColorSpace::kHWB => "hwb",
-            ColorSpace::kA98RGB => "a98-rgb",
-            ColorSpace::kProPhotoRGB => "prophoto-rgb",
-            ColorSpace::kRec2020 => "rec2020",
-            ColorSpace::kLab => "lab",
-            ColorSpace::kLch => "lch",
-            ColorSpace::kOklab => "oklab",
-            ColorSpace::kOklch => "oklch",
-            ColorSpace::kXYZD50 => "xyz-d50",
-            ColorSpace::kXYZD65 => "xyz-d65",
-            _ => "oklab",
-        });
-        if Color::ColorSpaceHasHue(self.color_interpolation_space)
-            && self.hue_interpolation_method != HueInterpolationMethod::kShorter
+        // cpp: css_color_mix_value.cc:97-118. Omit the default space.
+        if self.color_interpolation_space != ColorSpace::kOklab
+            || self.hue_interpolation_method != HueInterpolationMethod::kShorter
         {
-            text.push_str(match self.hue_interpolation_method {
-                HueInterpolationMethod::kShorter => " shorter hue",
-                HueInterpolationMethod::kLonger => " longer hue",
-                HueInterpolationMethod::kIncreasing => " increasing hue",
-                HueInterpolationMethod::kDecreasing => " decreasing hue",
+            text.push_str("in ");
+            text.push_str(match self.color_interpolation_space {
+                ColorSpace::kSRGB => "srgb",
+                ColorSpace::kSRGBLinear => "srgb-linear",
+                ColorSpace::kDisplayP3 => "display-p3",
+                ColorSpace::kHSL => "hsl",
+                ColorSpace::kHWB => "hwb",
+                ColorSpace::kA98RGB => "a98-rgb",
+                ColorSpace::kProPhotoRGB => "prophoto-rgb",
+                ColorSpace::kRec2020 => "rec2020",
+                ColorSpace::kLab => "lab",
+                ColorSpace::kLch => "lch",
+                ColorSpace::kOklab => "oklab",
+                ColorSpace::kOklch => "oklch",
+                ColorSpace::kXYZD50 => "xyz-d50",
+                ColorSpace::kXYZD65 => "xyz-d65",
+                _ => "oklab",
             });
+            if Color::ColorSpaceHasHue(self.color_interpolation_space)
+                && self.hue_interpolation_method != HueInterpolationMethod::kShorter
+            {
+                text.push_str(match self.hue_interpolation_method {
+                    HueInterpolationMethod::kShorter => " shorter hue",
+                    HueInterpolationMethod::kLonger => " longer hue",
+                    HueInterpolationMethod::kIncreasing => " increasing hue",
+                    HueInterpolationMethod::kDecreasing => " decreasing hue",
+                });
+            }
+            text.push_str(", ");
         }
-        text.push_str(", ");
         text.push_str(&self.color1.CssText().Utf8());
         if let Some(value) = percentage1 {
             text.push_str(" ");
@@ -1699,6 +1659,46 @@ impl CSSVariableData {
     pub const HAS_DASHED_FUNCTIONS: u8 = 8;
     pub const HAS_REFERENCES: u8 = 16;
     pub const HAS_RANDOM_FUNCTIONS: u8 = 32;
+    // css_variable_data.h:51-70 and style_cascade.cc:1170-1175.
+    // The sequence already has its features and taint flags. It is not a
+    // declaration: a substituted CSS-wide keyword must reach the cascade.
+    pub fn Create(
+        original_text: String,
+        is_animation_tainted: bool,
+        is_attr_tainted: bool,
+        features: u8,
+    ) -> Self {
+        let mut tokens = Vec::new_in(original_text.allocator());
+        tokens.extend(Self::Tokenize(&original_text));
+        Self {
+            tokens,
+            original_text,
+            features,
+            is_animation_tainted,
+            is_attr_tainted,
+        }
+    }
+
+    // This port retains tokens for ParsePropertyTokens. Preserve comments
+    // and exact source spans for both declared and substituted sequences.
+    pub(crate) fn Tokenize(text: &String) -> impl Iterator<Item = VariableToken> + '_ {
+        use crate::css_parser_token::CSSParserTokenType::kEOFToken;
+        use crate::css_tokenizer::CSSTokenizer;
+        use foundation::StringView;
+        let mut tokenizer = CSSTokenizer::new(StringView::from(text), 0);
+        std::iter::from_fn(move || {
+            let token = tokenizer.TokenizeSingleWithComments();
+            if token.GetType() == kEOFToken {
+                return None;
+            }
+            let start = tokenizer.PreviousOffset();
+            let lexeme = StringView::from(text)
+                .Substring(start, tokenizer.Offset() - start)
+                .ToString();
+            Some(VariableToken { token, text: lexeme })
+        })
+    }
+
     pub fn NeedsVariableResolution(&self) -> bool {
         self.features & Self::HAS_REFERENCES != 0
     }

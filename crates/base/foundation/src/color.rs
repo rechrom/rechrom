@@ -1,7 +1,6 @@
 // C++: foundation/graphics_types/graphics/color.h and color_constants.cc.
-// The supplied C++ tree lacks definitions for conversion, parsing, mixing,
-// serialization, and the numeric Color hash; this module maps the inlines and
-// the value representation without inventing those implementations.
+// Serialization: third_party/blink/renderer/platform/graphics/color.cc:951-1111.
+mod serialization;
 
 pub type RGBA32 = u32;
 

@@ -30,10 +30,15 @@ export function intlImports(memory) {
   const encodeParts = parts => parts.flatMap(p => [p.type, p.value]).join('\0');
   const tag = (p, n) => read(p, n).replaceAll('_', '-') || 'und';
   return {
-    locale_transform(p, n, minimize, out, cap) {
+    locale_record(p, n, operation, out, cap) {
       return write(out, cap, () => {
-        const locale = new Intl.Locale(tag(p, n));
-        return (minimize ? locale.minimize() : locale.maximize()).baseName;
+        // V8 js-locale.cc:193-195,326-445. Parse the actual JS input, not
+        // the ICU service tag (which normalizes underscores and empty input).
+        let locale = new Intl.Locale(read(p, n));
+        if (operation === 1) locale = locale.maximize();
+        if (operation === 2) locale = locale.minimize();
+        return [locale.toString(), locale.baseName, locale.language,
+          locale.script, locale.region].join('\0');
       });
     },
     format_list(p, n, kind, k, style, s, ptr, count, out, cap) {

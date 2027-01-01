@@ -30,7 +30,7 @@
 //! CompressionStream / DecompressionStream (compression_streams) run, and
 //! ReadableStream.pipeTo / pipeThrough (pipe_to_engine.cc).
 //!
-//! Not translated: the async iterator, tee (TeeEngine), transfer,
+//! Not translated: the async iterator, public tee(), transfer,
 //! transformer.cancel (not in Blink at this revision), and the
 //! [ActiveScriptWrappable] root of a reader with pending read requests.
 
@@ -46,6 +46,10 @@ mod readable_stream_byob_reader;
 mod readable_stream_byob_request;
 mod readable_stream_default_controller;
 mod readable_stream_default_reader;
+mod tee_engine;
+pub(crate) use readable_stream::AcquireDefaultReader;
+pub(crate) use readable_stream_default_reader::{ReadRequest, ReadableStreamDefaultReader};
+pub(crate) use tee_engine::TeeForBody;
 #[cfg(rechrom_stream_pipes)]
 mod stream_promise;
 #[cfg(rechrom_stream_pipes)]

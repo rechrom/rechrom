@@ -34,7 +34,6 @@ use javascript::javascript_runtime::{
     HostCall, HostContinuation, HostObjectId, HostOperation, HostResult, HostSymbol, HostValue,
     JavaScriptFunction, JavaScriptHostRuntime, JavaScriptNull, WeakJavaScriptRealm,
 };
-use webapi_bindings::arguments::text_arg;
 use webapi_bindings::host_result::{method, object, string, type_error, unhandled, value};
 use webapi_bindings::idl::{IDLMemberKind, IDLOperation};
 
@@ -263,6 +262,56 @@ impl WindowGlobalScope {
     /// (`window_calls::DispatchWindowObject`).
     fn DispatchWindowObject(&self, call: &HostCall<'_>) -> Option<WindowOperation> {
         window_calls::DispatchWindowObject(&self.Objects(), call)
+    }
+
+    /// document.idl:37-38,94-97. Only the current Document can reach
+    /// this Window's Location and CookieJar through its IDL callbacks.
+    pub fn DocumentAttribute(&self, call: &HostCall<'_>) -> Option<HostResult> {
+        use webapi_bindings::wrapper_store::GeneratedCall;
+        let Some(HostValue::Object(receiver)) = call.arguments.first() else {
+            return None;
+        };
+        if receiver.id != self.document_id {
+            return None;
+        }
+        match GeneratedCall::Read(call)? {
+            GeneratedCall::Getter { interface: "Document", member, .. } => match member {
+                // Document::location (document.cc:1292-1297).
+                "location" => Some(object(LOCATION)),
+                // Document::urlForBinding (document.cc:5004-5009).
+                "URL" | "documentURI" => Some(string(self.location.Href().to_owned())),
+                // Document::cookie (document.cc:6846-6874).
+                "cookie" => Some(self.document.as_ref().map_or_else(|| string(""), |doc| doc.Cookie())),
+                // Document::domain (document.cc:6928-6932).
+                "domain" => Some(string(self.document.as_ref()?.Domain())),
+                _ => None,
+            },
+            // WebIDL conversion, including author-defined ToString, has
+            // already run in the generated setter outside the host borrow.
+            GeneratedCall::Setter { interface: "Document", member: "cookie", value, .. } => {
+                // Document::setCookie (document.cc:6876-6901).
+                let document = self.document.as_ref()?;
+                Some(match value {
+                    HostValue::String(text) => document.SetCookie(text),
+                    HostValue::String16(units) => document.SetCookie(&String::from_utf16_lossy(units)),
+                    _ => type_error("Invalid document.cookie value"),
+                })
+            }
+            GeneratedCall::Setter { interface: "Document", member: "domain", value, .. } => {
+                // Document::setDomain (document.cc:6934 ff).
+                let HostValue::String(domain) = value else {
+                    return Some(type_error("Invalid document.domain"));
+                };
+                if self.location.Hostname() != domain.as_str()
+                    && !self.location.Hostname().ends_with(&format!(".{domain}"))
+                {
+                    return Some(type_error("Invalid document.domain"));
+                }
+                self.document.as_ref()?.SetDomain(domain.to_owned());
+                Some(HostResult::default())
+            }
+            _ => None,
+        }
     }
 
     /// Run a generated Window member (`window_calls::WindowGlobalCall`) over
@@ -498,83 +547,9 @@ impl WindowGlobalScope {
                     _ => {}
                 }
             }
-            // DOMWindow::location (dom_window.cc:297-305) and
-            // Document::location (the Window's).
-            if (receiver == 0 || receiver == self.document_id) && name == "location" {
+            // DOMWindow::location (dom_window.cc:297-305).
+            if receiver == 0 && name == "location" {
                 return Some(object(LOCATION));
-            }
-            if receiver == self.document_id {
-                match name {
-                    // Document::urlForBinding (document.cc:5004): the
-                    // Window's Location href.
-                    "URL" | "documentURI" => {
-                        return Some(string(self.location.Href().to_owned()))
-                    }
-                    // Document::cookie (document.cc:6846-6874) through the
-                    // current Document's CookieJar.
-                    "cookie" => {
-                        return Some(
-                            self.document
-                                .as_ref()
-                                .map_or_else(|| string(""), |document| document.Cookie()),
-                        );
-                    }
-                    // Document::domain (document.cc:6928-6932) through the
-                    // current Document.
-                    "domain" => {
-                        return Some(
-                            self.document
-                                .as_ref()
-                                .map_or_else(unhandled, |document| string(document.Domain())),
-                        );
-                    }
-                    _ => {}
-                }
-            }
-        }
-        if call.operation == HostOperation::kSet && receiver == self.document_id {
-            // Document::setCookie (document.cc:6876-6901) through the current
-            // Document's CookieJar. The IDL attribute is a DOMString: a
-            // primitive value converts with ToString.
-            if name == "cookie" {
-                let Some(document) = self.document.as_ref() else {
-                    return Some(HostResult::default());
-                };
-                let value = match args.first() {
-                    Some(HostValue::String(text)) => text.clone(),
-                    Some(HostValue::String16(units)) => String::from_utf16_lossy(units),
-                    Some(HostValue::Number(number)) => {
-                        if number.is_infinite() {
-                            (if *number > 0.0 { "Infinity" } else { "-Infinity" }).to_owned()
-                        } else if number.fract() == 0.0 && number.abs() < 1e21 {
-                            format!("{}", *number as i64)
-                        } else {
-                            number.to_string()
-                        }
-                    }
-                    Some(HostValue::Boolean(flag)) => flag.to_string(),
-                    Some(HostValue::Null(_)) => "null".to_owned(),
-                    Some(HostValue::Undefined(_)) | None => "undefined".to_owned(),
-                    Some(_) => return Some(type_error("Invalid document.cookie value")),
-                };
-                return Some(document.SetCookie(&value));
-            }
-            // Document::setDomain (document.cc:6934-...): the new value must
-            // be the Location's host or one of its suffixes.
-            if name == "domain" {
-                let Some(domain) = text_arg(args, 0) else {
-                    return Some(type_error("Invalid document.domain"));
-                };
-                if self.location.Hostname() != domain
-                    && !self.location.Hostname().ends_with(&format!(".{domain}"))
-                {
-                    return Some(type_error("Invalid document.domain"));
-                }
-                let Some(document) = self.document.as_ref() else {
-                    return Some(unhandled());
-                };
-                document.SetDomain(domain.to_owned());
-                return Some(HostResult::default());
             }
         }
         // Another member of a Window-owned object is not bound.
@@ -667,13 +642,13 @@ impl WindowGlobalScope {
                 operation.result
             }));
         }
-        // window.location / document.location [PutForwards=href]: the
+        // window.location [PutForwards=href]: the
         // assignment is Location's href setter (Location::SetLocation in
         // webapi_window: coercion may execute user JS, so it runs outside
         // the Window's borrow).
         if call.symbol == HostSymbol::kNone
             && call.operation == HostOperation::kSet
-            && (call.receiver == 0 || call.receiver == self.document_id)
+            && call.receiver == 0
             && call.member == "location"
         {
             return WindowPreparation::Continuation(self.location.SetLocationContinuation(
@@ -988,8 +963,11 @@ pub fn IsGlobalOperation(name: &str) -> bool {
 /// `Screen screen`, GlobalCrypto `crypto` and window_performance.idl
 /// `Performance performance`: each getter returns the LocalDOMWindow's one
 /// member object (navigator_, screen_, DOMWindowPerformance::performance_).
+/// DOMWindow::location likewise reuses location_ (dom_window.cc:297-303).
+/// Only cache the Window's wrapper. Document::location still checks for
+/// an attached frame, and Location reads the current URL on each access.
 pub fn IsGlobalSameObjectAttribute(name: &str) -> bool {
-    matches!(name, "performance" | "navigator" | "screen" | "crypto")
+    matches!(name, "performance" | "navigator" | "screen" | "crypto" | "location")
 }
 
 /// Whether a realm-global call's result stays in the global namespace: the

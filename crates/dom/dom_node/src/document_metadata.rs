@@ -68,6 +68,9 @@ pub(crate) struct DocumentMetadata {
     /// response's MIME type), which Document::contentType reads through
     /// Loader().
     loader_mime_type: String,
+    /// DocumentInit::WithURL for Documents created in the same arena.
+    /// The frame Document keeps its navigable URL on PersistentDocument.
+    creation_url: Option<String>,
     /// Document::mime_type_ (Document::SetMimeType, document.cc:2044-2046):
     /// DOMParser's SupportedType for its Documents.
     mime_type: Option<String>,
@@ -200,6 +203,28 @@ impl PersistentDocument {
         metadata.loader_referrer = referrer;
         metadata.loader_mime_type = mime_type;
     }
+    /// DocumentInit::WithURL (dom_parser.cc:36-43). The created Document
+    /// retains the URL it was given even after a same-document navigation.
+    pub fn SetCreatedDocumentURL(&mut self, document: usize, url: String) {
+        assert_ne!(document, self.Root());
+        assert_eq!(self.Node(document).Type(), DOMNodeType::kDocument);
+        let id = self.Node(document).Id();
+        self.document_metadata.entry(id).or_default().creation_url = Some(url);
+    }
+
+    /// Document::urlForBinding (document.cc:5004-5009). DOMImplementation
+    /// leaves the URL null (dom_implementation.cc:103-111,129-135).
+    pub fn URLForBinding(&self, document: usize) -> &str {
+        let url = if document == self.Root() {
+            Some(self.DocumentURL())
+        } else {
+            self.document_metadata
+                .get(&self.Node(document).Id())
+                .and_then(|metadata| metadata.creation_url.as_deref())
+        };
+        url.filter(|value| !value.is_empty()).unwrap_or("about:blank")
+    }
+
     /// Document::SetMimeType (document.cc:2044-2046) of the Document node
     /// `document`.
     pub fn SetMimeType(&mut self, document: usize, mime_type: String) {

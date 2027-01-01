@@ -4,8 +4,9 @@
 //!
 //! Blink's body is a BodyStreamBuffer over a BytesConsumer (a Blob's, a
 //! FormData's EncodedFormData, a string's or an ArrayBuffer's bytes, or the
-//! network loader's). Every body here is complete when it is created (the
-//! request transport delivers a response body at once), so the buffer is
+//! network loader's). Response can also retain a script-provided stream
+//! until a reader consumes it. For complete bodies (including the request
+//! transport, which delivers the response at once), the buffer is
 //! its bytes or its EncodedFormData, read when consumed; reading a
 //! FormData's native File elements goes through their admitted readers.
 //! A consumed body is "disturbed" (IsStreamDisturbed), which bodyUsed
@@ -17,7 +18,7 @@
 
 use crate::blob::{self, Blob, RejectPromise};
 use crate::dom_url::URLSearchParams;
-use crate::promise::{Completed, Rejected, Resolved, ScriptJSON, UTF8Decode};
+use crate::promise::{Completed, Rejected, ResolveBytes, Resolved, ScriptJSON, UTF8Decode};
 use crate::streams::ReadableStream;
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
 use interaction::fileapi::{
@@ -155,7 +156,28 @@ impl Body {
             stream: RefCell::new(None),
         }
     }
-    /// The body's source, if not null (BodyBuffer()).
+    /// BodyStreamBuffer constructed from a ReadableStream
+    /// (core/fetch/response.cc:215-221). Do not acquire a reader here.
+    pub(crate) fn FromStream(stream: Rc<ReadableStream>) -> Self {
+        let body = Self::new(None);
+        body.SetStream(stream);
+        body
+    }
+
+    pub(crate) fn HasBody(&self) -> bool {
+        self.buffer.borrow().is_some() || self.stream.borrow().is_some()
+    }
+
+    /// A completed body can materialize a stream for the body getter, but
+    /// only a body created from a stream has no underlying byte buffer.
+    pub(crate) fn StreamSource(&self) -> Option<Rc<ReadableStream>> {
+        if self.buffer.borrow().is_some() {
+            return None;
+        }
+        self.Stream()
+    }
+
+    /// The body's completed source, if any.
     pub fn Buffer(&self) -> Option<BodyData> {
         self.buffer.borrow().clone()
     }
@@ -171,34 +193,38 @@ impl Body {
     /// Body::IsBodyUsed (body.cc:435-438): a non-null body whose stream is
     /// disturbed (BodyStreamBuffer::IsStreamDisturbed).
     pub fn IsBodyUsed(&self) -> bool {
-        self.buffer.borrow().is_some()
+        self.HasBody()
             && (self.disturbed.get() || self.Stream().is_some_and(|stream| stream.IsDisturbed()))
     }
     /// Body::IsBodyLocked (body.cc:440-443): a non-null body whose stream
     /// has a reader (BodyStreamBuffer::IsStreamLocked).
     pub fn IsBodyLocked(&self) -> bool {
-        self.buffer.borrow().is_some() && self.Stream().is_some_and(|stream| stream.IsLocked())
+        self.Stream().is_some_and(|stream| stream.IsLocked())
     }
     /// Disturb the body without reading it: the input Request's body once
     /// a new Request took it (request.cc "dummy stream", CloseAndLockAndDisturb).
     pub fn Disturb(&self) {
         self.disturbed.set(true);
     }
-    /// Body::RejectInvalidConsumption (body.cc:447-456), then the start of
-    /// LoadAndConvertBody: the body's bytes (`None` for a null body), after
-    /// which the body is disturbed. A body whose stream exists hands it to
-    /// `lock_and_disturb` (BodyStreamBuffer::CloseAndLockAndDisturb,
-    /// body_stream_buffer.cc:428-439, when the loader takes the bytes).
-    pub fn Consume(
-        &self,
-        lock_and_disturb: &mut dyn FnMut(&Rc<ReadableStream>),
-    ) -> IDLResult<Option<Arc<[u8]>>> {
+    /// Body::RejectInvalidConsumption (core/fetch/body.cc:447-456).
+    pub(crate) fn RejectInvalidConsumption(&self) -> IDLResult<()> {
         if self.IsBodyLocked() {
             return Err(IDLException::TypeError("body stream is locked".into()));
         }
         if self.IsBodyUsed() {
             return Err(IDLException::TypeError("body stream already read".into()));
         }
+        Ok(())
+    }
+    /// LoadAndConvertBody for completed bodies: the body's bytes (`None`
+    /// for a null body), after which the body is disturbed.
+    /// Lock the exposed stream when the loader takes the bytes, as in
+    /// BodyStreamBuffer::CloseAndLockAndDisturb (body_stream_buffer.cc:428-439).
+    pub fn Consume(
+        &self,
+        lock_and_disturb: &mut dyn FnMut(&Rc<ReadableStream>),
+    ) -> IDLResult<Option<Arc<[u8]>>> {
+        self.RejectInvalidConsumption()?;
         let Some(buffer) = self.Buffer() else {
             return Ok(None);
         };
@@ -241,6 +267,14 @@ impl BodyConsumer<'_> {
     pub fn ArrayBuffer(&mut self, body: &Body) -> IDLResult<HostValue> {
         match self.Consume(body) {
             Ok(bytes) => Resolved(self.runtime, HostValue::Bytes(bytes.unwrap_or_else(|| Arc::from([])))),
+            Err(error) => self.Reject(error),
+        }
+    }
+    /// Body::bytes (core/fetch/body.cc:294-305) uses the same loader and
+    /// consumption checks as arrayBuffer. A null body stays undisturbed.
+    pub fn Bytes(&mut self, body: &Body) -> IDLResult<HostValue> {
+        match self.Consume(body) {
+            Ok(bytes) => ResolveBytes(self.runtime, bytes.as_deref().unwrap_or_default()),
             Err(error) => self.Reject(error),
         }
     }

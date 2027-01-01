@@ -161,6 +161,20 @@ fn screen_inherits_event_target_in_the_window_namespace() {
         display.removeEventListener('change', changed);
         screen.dispatchEvent(new Event('change'));
         if (display !== screen || changes !== 1) throw Error('Screen EventTarget');
+        const target = new EventTarget();
+        const event = new Event('change', {bubbles:true});
+        const original = Object.getOwnPropertyDescriptor(Event.prototype, 'bubbles');
+        try {
+            Object.defineProperty(Event.prototype, 'bubbles', {get: () => 17});
+            if (event.bubbles !== 17) throw Error('Event prototype shadowed');
+        } finally {
+            Object.defineProperty(Event.prototype, 'bubbles', original);
+        }
+        if (!event.bubbles || event.target !== null) throw Error('initial event state');
+        target.dispatchEvent(event);
+        if (event.target !== target || event.currentTarget !== null) throw Error('final target');
+        display.dispatchEvent(event);
+        if (event.target !== display || event.currentTarget !== null) throw Error('redispatch');
         screen.width === 1024 && screen.height === 768
     "#);
 }
@@ -184,31 +198,37 @@ fn composed_window_bootstrap_url_globals_and_tasks() {
             false,
         );
 
-    let dom = Rc::new(RefCell::new(DOMJavaScriptBindings::new(owner, Box::new(|_| {}))));
+    use webapi::web_api_engine::{WebApiEffect, WebApiEngine, WebApiMutation};
     let ticks = Rc::new(RefCell::new(Vec::new()));
     let tick_values = ticks.clone();
-    let window = Rc::new(RefCell::new(WindowJavaScriptBindings::new(
-        dom,
+    let engine = WebApiEngine::new(
+        owner,
+        Default::default(),
         Box::new(MockTransport(Rc::new(RefCell::new(Vec::new())))),
         "Mozilla/5.0 TEST".into(),
-        Some(Box::new(move |time| tick_values.borrow_mut().push(time))),
-    )));
-    window
-        .borrow_mut()
-        .SetURL("https://www.example.test:443/a/b?old=1#fragment".into());
-    window.borrow_mut().SetViewport(1024.0, 768.0, 2.0);
-    window.borrow_mut().SetPrefersReducedMotion(true);
+        Rc::new(move |effect| {
+            if let WebApiEffect::AnimationTick { monotonic_time_ms } = effect {
+                tick_values.borrow_mut().push(monotonic_time_ms);
+            }
+        }),
+    );
+    engine.ApplyMutation(WebApiMutation::SetURL(
+        "https://www.example.test:443/a/b?old=1#fragment".into(),
+    ));
+    engine.ApplyMutation(WebApiMutation::SetUserAgentMetadata(
+        Rc::default(), Rc::from("Linux x86_64"),
+    ));
+    engine.ApplyMutation(WebApiMutation::SetViewport {
+        width: 1024.0,
+        height: 768.0,
+        scale: 2.0,
+    });
+    engine.ApplyMutation(WebApiMutation::SetPrefersReducedMotion(true));
+    let window = engine.WindowBindings().clone();
     let mut runtime = QuickJsJavaScriptRuntime::new();
     let realm = runtime.CreateRealm(window.clone());
-    window.borrow_mut().BindRuntime(&realm);
-    let result = runtime.Evaluate(&realm, webapi::DOMBootstrapSource(), "dom-webidl");
-    assert!(result.Succeeded(), "{:?}", result.exception);
-    let result = runtime.Evaluate(
-        &realm,
-        &WindowJavaScriptBindings::BootstrapSource(),
-        "window-webidl",
-    );
-    assert!(result.Succeeded(), "{:?}", result.exception);
+    let errors = engine.InstallWindowRealm(&mut runtime, &realm).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
     realm
         .WithImplementation::<javascript::quickjs_javascript_runtime::QuickJsRealm, _>(|realm| {
             let element = realm
@@ -226,8 +246,8 @@ fn composed_window_bootstrap_url_globals_and_tasks() {
             );
             let document = realm.context.eval("document").unwrap();
             assert!(
-                realm.context.is_proxy(&document),
-                "Window owns additional Document accessors"
+                !realm.context.is_proxy(&document),
+                "Document instance bindings do not require interception"
             );
         })
         .unwrap();
@@ -235,9 +255,25 @@ fn composed_window_bootstrap_url_globals_and_tasks() {
         &mut runtime,
         &realm,
         r#"
-        if (document.location !== location || location.href !== document.URL || document.documentURI !== location.href) throw Error('document location identity');
+        if (document.location !== location) throw Error('document location identity');
+        if (location.href !== document.URL || document.documentURI !== location.href)
+            throw Error('document URL mismatch ' + [location.href, document.URL, document.documentURI]);
+        const click = new MouseEvent('click');
+        for (const [object, prototype, name] of [
+            [document, Document.prototype, 'location'],
+            [location, Location.prototype, 'href'],
+            [location, Location.prototype, 'assign'],
+            [click, Event.prototype, 'isTrusted']
+        ]) {
+            const descriptor = Object.getOwnPropertyDescriptor(object, name);
+            if (!descriptor || descriptor.configurable || !descriptor.enumerable ||
+                descriptor.writable || Object.hasOwn(prototype, name) ||
+                Reflect.deleteProperty(object, name)) throw Error('unforgeable ' + name);
+        }
+        if (click.isTrusted || Reflect.defineProperty(click, 'isTrusted', {value: true}))
+            throw Error('inherited instance attribute');
         if (location.origin !== 'https://www.example.test' || location.host !== 'www.example.test' || location.port !== '') throw Error('default port');
-        if (navigator.userAgent !== 'Mozilla/5.0 TEST' || navigator.appVersion !== '5.0 TEST' || !['MacIntel', 'Win32'].includes(navigator.platform) && !navigator.platform.startsWith('Linux ') || navigator.language !== 'en-US' || navigator.vendor !== 'Google Inc.' || !navigator.onLine || navigator.maxTouchPoints !== 0) throw Error('navigator');
+        if (navigator.userAgent !== 'Mozilla/5.0 TEST' || navigator.appVersion !== '5.0 TEST' || navigator.platform !== 'Linux x86_64' || navigator.language !== 'en-US' || navigator.vendor !== 'Google Inc.' || !navigator.onLine || navigator.maxTouchPoints !== 0) throw Error('navigator');
         if (navigator.cookieEnabled || document.cookie !== '' || navigator.plugins.length !== 0 || navigator.mimeTypes.item(0) !== null) throw Error('cookie-disabled source');
         if (innerWidth !== 1024 || outerHeight !== 768 || devicePixelRatio !== 2 || screen.width !== 1024 || screen.colorDepth !== 24) throw Error('viewport');
         if (!matchMedia('(1000px < width <= 1024px) and (resolution: 192dpi)').matches) throw Error('typed media range/resolution');
@@ -264,6 +300,41 @@ fn composed_window_bootstrap_url_globals_and_tasks() {
         if(!objectURL.startsWith('blob:https://www.example.test/'))throw Error('blob origin');
         var otherObjectURL = URL.createObjectURL(new Blob(['other']));
         if(objectURL===otherObjectURL)throw Error('blob URL identity');
+        var bytesPassed = false;
+        (async () => {
+            const blob = new Blob([new Uint8Array([0, 255])]);
+            const data = await blob.bytes();
+            data[0] = 9;
+            const response = new Response(blob);
+            const request = new Request(location.href, {method: 'POST', body: blob});
+            const empty = new Response();
+            const a = await response.bytes(), b = await request.bytes();
+            const again = await response.bytes().catch(e => e.name);
+            bytesPassed = data instanceof Uint8Array && a instanceof Uint8Array && b instanceof Uint8Array &&
+                a.length === 2 && a[0] === 0 && b[1] === 255 && response.bodyUsed && request.bodyUsed &&
+                again === 'TypeError' && (await empty.bytes()).length === 0 && !empty.bodyUsed;
+        })();
+        var streamPassed = false;
+        (async () => {
+            const source = new ReadableStream({start(controller) {
+                controller.enqueue(new Uint8Array([0, 255]));
+                controller.enqueue(new Uint8Array([7]));
+                controller.close();
+            }});
+            const response = new Response(source);
+            if (response.body !== source || response.headers.get('content-type') !== null) return;
+            const copy = response.clone();
+            const a = await response.bytes();
+            a[0] = 9;
+            const b = await copy.bytes();
+            const invalid = new ReadableStream({start(controller) {
+                controller.enqueue('invalid');
+                controller.close();
+            }});
+            const error = await new Response(invalid).bytes().catch(e => e.name);
+            streamPassed = source.locked && response.bodyUsed && copy.bodyUsed &&
+                a.join() === '9,255,7' && b.join() === '0,255,7' && error === 'TypeError';
+        })();
         var blobPassed=false, revokePassed=false, blobMethodPassed=false;
         fetch(objectURL).then(response=>{if(response.status!==200||response.headers.get('content-length')!=='7'||response.headers.get('content-type')!=='application/octet-stream')throw Error('blob headers');return response.arrayBuffer()}).then(buffer=>{var bytes=new Uint8Array(buffer);blobPassed=bytes.length===7&&bytes[0]===104&&bytes[5]===0&&bytes[6]===255;});
         fetch(otherObjectURL,{method:'POST'}).catch(error=>{blobMethodPassed=error instanceof TypeError;});
@@ -304,7 +375,7 @@ fn composed_window_bootstrap_url_globals_and_tasks() {
     assert_script(
         &mut runtime,
         &realm,
-        "blobPassed && revokePassed && blobMethodPassed",
+        "blobPassed && revokePassed && blobMethodPassed && bytesPassed && streamPassed",
     );
     let mut errors = Vec::new();
     // Explicitly pump separate host turns to complete this finite fixture.

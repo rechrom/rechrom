@@ -34,7 +34,8 @@
 // not routed). stream() is a host member answered by webapi_fetch::
 // window_fetch (BlobStream: Blob::stream over the Blob's bytes,
 // streams::CreateBodyStream). Not bound (commented out): the
-// runtime-disabled textStream() and bytes().
+// runtime-disabled textStream(). BlobBytes is stable
+// (platform/runtime_enabled_features.json5:929-930).
 
 // https://w3c.github.io/FileAPI/#blob-section
 
@@ -60,5 +61,5 @@ typedef (ArrayBuffer or ArrayBufferView or Blob or USVString) BlobPart;
     // [RuntimeEnabled=TextStreamMethod, CallWith=ScriptState, NewObject, RaisesException] ReadableStream textStream();
     [CallWith=ScriptState, NewObject] Promise<USVString> text();
     [CallWith=ScriptState, NewObject] Promise<ArrayBuffer> arrayBuffer();
-    // [RuntimeEnabled=BlobBytes, CallWith=ScriptState, NewObject] Promise<Uint8Array> bytes();
+    [RuntimeEnabled=BlobBytes, CallWith=ScriptState, NewObject] Promise<Uint8Array> bytes();
 };

@@ -3400,18 +3400,6 @@ fn translated_reference_filter(
     source_linear_rgb: bool,
     source_origin_tainted: bool,
 ) -> io::Result<TranslatedFilterValue> {
-    use crate::filter_graph::{
-        RenderSvgBlend, RenderSvgComposite, RenderSvgEdgeMode, RenderSvgFilterKind, RenderSvgLight,
-        RenderSvgLightingType,
-    };
-    use skia::include::core::SkSize::SkISize;
-    use skia::src::core::{
-        SkColor::{SkColorChannel, SkColorSetRGB},
-        SkPoint::SkIPoint,
-        SkPoint3::SkPoint3,
-    };
-    use skia::src::effects::{colorfilters, imagefilters};
-
     if let Some(error) = &operation.reference_error {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -3438,6 +3426,30 @@ fn translated_reference_filter(
         reference_origin.y,
         reference_scale,
     )?;
+    translated_svg_filter_graph(&graph, reference_scale, source, source_linear_rgb, source_origin_tainted)
+}
+
+// Foreground effects and SVG resource records use the same Skia filter
+// builder after translating SVG units into local filter parameters.
+fn translated_svg_filter_graph(
+    graph: &crate::filter_graph::RenderSvgFilterGraph,
+    reference_scale: f64,
+    source: Option<Arc<dyn SkImageFilter>>,
+    source_linear_rgb: bool,
+    source_origin_tainted: bool,
+) -> io::Result<TranslatedFilterValue> {
+    use crate::filter_graph::{
+        RenderSvgBlend, RenderSvgComposite, RenderSvgEdgeMode, RenderSvgFilterKind, RenderSvgLight,
+        RenderSvgLightingType,
+    };
+    use skia::include::core::SkSize::SkISize;
+    use skia::src::core::{
+        SkColor::{SkColorChannel, SkColorSetRGB},
+        SkPoint::SkIPoint,
+        SkPoint3::SkPoint3,
+    };
+    use skia::src::effects::{colorfilters, imagefilters};
+
     let crop = |region: [f32; 4]| {
         SkRect::MakeXYWH(region[0], region[1], region[2].max(0.0), region[3].max(0.0))
     };
@@ -5308,9 +5320,12 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
         use command::SvgPatternCommand;
         // A nested mask record replays inside the open layers of its owner.
         let base_depth = self.depth;
-        // The open effect layers of this record; a mask layer keeps the mask
-        // it composites when its Restore closes the masked content.
-        let mut open_masks: Vec<Option<&command::SvgPatternMask>> = Vec::new();
+        enum OpenEffect<'a> {
+            Plain,
+            Mask(&'a command::SvgPatternMask),
+            ReferenceFilter,
+        }
+        let mut effects = Vec::new();
         for pattern_command in commands {
             match pattern_command {
                 SvgPatternCommand::SaveLayerOpacity(opacity) => {
@@ -5320,7 +5335,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                         .save_layer(None, Some(&paint))
                         .map_err(|error| raster_error("SVG pattern opacity layer failed", error))?;
                     self.depth += 1;
-                    open_masks.push(None);
+                    effects.push(OpenEffect::Plain);
                 }
                 SvgPatternCommand::SaveLayerBlend(mode) => {
                     let mut paint = SkPaint::default();
@@ -5329,7 +5344,7 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                         .save_layer(None, Some(&paint))
                         .map_err(|error| raster_error("SVG pattern blend layer failed", error))?;
                     self.depth += 1;
-                    open_masks.push(None);
+                    effects.push(OpenEffect::Plain);
                 }
                 // Source: core/paint/scoped_svg_paint_state.cc
                 // ApplyMaskIfNecessary and svg_mask_painter.cc
@@ -5343,13 +5358,14 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                         raster_error("SVG pattern mask content layer failed", error)
                     })?;
                     self.depth += 1;
-                    open_masks.push(Some(mask.as_ref()));
+                    effects.push(OpenEffect::Mask(mask.as_ref()));
                 }
                 SvgPatternCommand::Restore => {
                     if self.depth == base_depth {
                         return Err(io::Error::other("SVG pattern restore underflow"));
                     }
-                    if let Some(Some(mask)) = open_masks.pop() {
+                    let effect = effects.pop().ok_or_else(|| io::Error::other("SVG effect stack underflow"))?;
+                    if let OpenEffect::Mask(mask) = effect {
                         let mut dst_in = SkPaint::default();
                         dst_in.setBlendMode(SkBlendMode::kDstIn);
                         if mask.mode == PaintMaskMode::kLuminance {
@@ -5383,6 +5399,12 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                     self.target
                         .restore()
                         .map_err(|error| raster_error("SVG pattern restore failed", error))?;
+                    if matches!(effect, OpenEffect::ReferenceFilter) {
+                        self.depth -= 1;
+                        self.target.restore().map_err(|error| {
+                            raster_error("SVG reference filter transform restore failed", error)
+                        })?;
+                    }
                 }
                 SvgPatternCommand::DrawShape(primitive)
                 | SvgPatternCommand::DrawGlyph(primitive) => {
@@ -5493,8 +5515,27 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
                         return Err(self.error.take().unwrap());
                     }
                 }
-                SvgPatternCommand::SaveLayerFilter(_)
-                | SvgPatternCommand::SaveLayerReferenceFilter(_) => {
+                // cpp: paint_chunks_to_cc_layer.cc:780-790 and
+                // cc/paint/paint_op.cc:1250-1256,1806-1838. Save the
+                // object's local transform around the filtered layer so
+                // its filter region clips the result in SVG user space.
+                SvgPatternCommand::SaveLayerReferenceFilter(graph, transform) => {
+                    let (filter, linear) =
+                        translated_svg_filter_graph(graph, 1.0, None, false, false)?;
+                    let mut paint = SkPaint::default();
+                    paint.setImageFilter(translated_filter_space(filter, linear, false));
+                    self.target.save();
+                    self.depth += 1;
+                    self.target.concat44(&SkM44::ColMajor(
+                        &transform.values.map(|value| value as f32),
+                    ));
+                    self.target
+                        .save_layer(None, Some(&paint))
+                        .map_err(|error| raster_error("SVG reference filter layer failed", error))?;
+                    self.depth += 1;
+                    effects.push(OpenEffect::ReferenceFilter);
+                }
+                SvgPatternCommand::SaveLayerFilter(_) => {
                     return Err(io::Error::new(
                         io::ErrorKind::Unsupported,
                         "SVG pattern effect replay is not connected",

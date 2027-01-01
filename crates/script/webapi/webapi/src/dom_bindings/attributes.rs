@@ -149,6 +149,13 @@ impl DOMJavaScriptBindings {
         // DocumentOrShadowRoot.styleSheets / adoptedStyleSheets.
         match (interface.as_str(), member.as_str()) {
             ("Element", "attributes") => return self.ElementAttributes(receiver),
+            // Old and detached Documents remain in their own namespace.
+            // Read their own URL and origin, never a new Window's document
+            // with the same local id (document.cc:5004-5009,6846-6874).
+            ("Document", "URL" | "documentURI" | "domain") => return self.get(receiver, member),
+            // Document::location returns null without a frame (document.cc:1292-1297).
+            ("Document", "location") => return Self::value(HostValue::Null(JavaScriptNull)),
+            ("Document", "cookie") => return Self::value(HostValue::String(String::new())),
             ("Document", "fonts") if dom::font_loading::FONT_LOADING_API => {
                 return self.DocumentFonts(receiver);
             }
@@ -712,6 +719,22 @@ impl DOMJavaScriptBindings {
     ) -> HostResult {
         if !self.ImplementsDOMInterface(receiver, interface) {
             return Self::type_error("Illegal invocation");
+        }
+        // The current Window handled its own Document in PrepareInvocation.
+        // Without a browsing context, setCookie does nothing and setDomain
+        // throws (document.cc:6876-6878,6934-6942).
+        if interface == "Document" {
+            match member {
+                "cookie" => return HostResult::default(),
+                "domain" => return HostResult {
+                    thrown: Some(self.CreateNativeDOMExceptionValues(
+                        HostValue::String("SecurityError".into()),
+                        HostValue::String("A browsing context is required to set a domain.".into()),
+                    )),
+                    ..Default::default()
+                },
+                _ => {}
+            }
         }
         if crate::modules::HTMLMedia::AVAILABLE && interface == "TextTrack" && member == "mode" {
             return self.SetTrackMode(receiver, rest).unwrap_or_else(Self::unhandled);

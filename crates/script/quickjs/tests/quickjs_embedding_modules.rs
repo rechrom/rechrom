@@ -51,6 +51,8 @@ unsafe fn loader_cstring(
         "a" => "import 'leaf';order.push('a')",
         "b" => "order.push('b')",
         "leaf" => "order.push('leaf')",
+        "provider" => "export const x=1, y=2",
+        "broken" => "import * as ns from 'provider'; import {x,y,missing} from 'provider'; export {x,y,ns}",
         _ => {
             JS_ThrowReferenceError(ctx, c"missing".as_ptr());
             return ptr::null_mut();
@@ -282,6 +284,36 @@ fn typed_array_prototype_keys_and_descriptor_match_official_c() {
                 JS_EVAL_TYPE_GLOBAL);
             assert_eq!(text(ctx, value), expected);
             JS_FreeValue(ctx, value);
+        });
+    }
+}
+
+#[test]
+fn failed_module_link_retries_release_partial_imports() {
+    unsafe {
+        fixture(|ctx, _| {
+            JS_FreeValue(ctx, eval(ctx, "var result=[]", JS_EVAL_TYPE_GLOBAL));
+            for _ in 0..3 {
+                let job = eval(
+                    ctx,
+                    "import('broken').catch(error => result.push(error.name))",
+                    JS_EVAL_TYPE_GLOBAL,
+                );
+                JS_FreeValue(ctx, job);
+                drain(ctx);
+            }
+            let job = eval(
+                ctx,
+                "import('provider').then(ns => result.push(ns.x + ns.y))",
+                JS_EVAL_TYPE_GLOBAL,
+            );
+            JS_FreeValue(ctx, job);
+            drain(ctx);
+            let result = eval(ctx, "result.join(',')", JS_EVAL_TYPE_GLOBAL);
+            let actual = text(ctx, result);
+            JS_FreeValue(ctx, result);
+            assert_eq!(actual, "SyntaxError,SyntaxError,SyntaxError,3");
+            // fixture frees the runtime, which checks that no var refs remain.
         });
     }
 }

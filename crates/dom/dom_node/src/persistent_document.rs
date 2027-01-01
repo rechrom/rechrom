@@ -20,6 +20,13 @@ use std::sync::OnceLock;
 pub type SharedUTF16 = Rc<[u16], MemoryAllocator>;
 pub type CharacterData = SharedUTF16;
 
+// cpp: CharacterData::UpdateSource (core/dom/character_data.h:110-114).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CharacterDataUpdateSource {
+    kUpdateFromParser,
+    kUpdateFromNonParser,
+}
+
 pub(crate) fn ShareUTF16(units: &[u16], owner: &MemoryAllocator) -> SharedUTF16 {
     let mut owned = Rc::<[u16], _>::new_uninit_slice_in(units.len(), owner.clone());
     Rc::get_mut(&mut owned).unwrap().write_copy_of_slice(units);
@@ -2008,7 +2015,7 @@ impl PersistentDocument {
             named_item_counts: HashMap::new(),
             slots_by_name: Default::default(),
             image_map_state: RefCell::new(Default::default()),
-            node_reference_observers: Vec::new(),
+            node_reference_observers: Default::default(),
             node_removal_observer: None,
             attribute_lifecycle: Rc::new(
                 crate::attribute_lifecycle::AttributeLifecycleQueue::default(),
@@ -6293,14 +6300,15 @@ impl PersistentDocument {
         if !self.IsConnectedToDocument(node) {
             return;
         }
-        self.style_state
-            .layout_tree_roots
-            .insert(self.arena[node].id);
+        self.style_state.MarkLayoutTreeRoot(self.arena[node].id);
         self.style_state
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
     }
     fn RecordLayoutGeometryChange(&mut self, node: usize) -> bool {
+        self.RecordLayoutGeometryChangeFor(node, false)
+    }
+    fn RecordLayoutGeometryChangeFor(&mut self, node: usize, children_only: bool) -> bool {
         // SVG content inside a resource (its children, text, image loads)
         // invalidates the resource and through it only the resource's
         // clients (SVGElement::ChildrenChanged and the resource element
@@ -6311,9 +6319,11 @@ impl PersistentDocument {
         if !self.MayHaveRenderedSubtree(node) {
             return false;
         }
-        self.style_state
-            .layout_tree_roots
-            .insert(self.arena[node].id);
+        if children_only {
+            self.style_state.MarkChildLayoutTreeRoot(self.arena[node].id);
+        } else {
+            self.style_state.MarkLayoutTreeRoot(self.arena[node].id);
+        }
         self.style_state
             .impact
             .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
@@ -6325,13 +6335,19 @@ impl PersistentDocument {
     }
     fn RecordFlatTreeChange(&mut self, node: usize) {
         self.CanvasFlatTreeChanged(node);
+        self.RecordFlatTreeLayoutChange(node);
+    }
+
+    // Slot and name attribute writes invalidate layout here. The assignment
+    // owner updates canvas flags once the new attribute is installed.
+    fn RecordFlatTreeLayoutChange(&mut self, node: usize) {
         if self.IsConnectedToDocument(node) {
             // An inserted or removed subtree may carry ids
             // (TreeScope::AddElementById / RemoveElementById ->
             // IdTargetObserver -> LocalSVGResource::TargetChanged).
             self.SVGResourceTargetsMayHaveChanged();
         }
-        if self.RecordLayoutGeometryChange(node) {
+        if self.RecordLayoutGeometryChangeFor(node, true) {
             self.style_state
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::TREE);
@@ -6765,8 +6781,15 @@ impl PersistentDocument {
         flattened
     }
 
+    // cpp: html_slot_element.h:119; html_slot_element.cc:82-89,496-548.
+    // Removing a slot or its ancestor from the shadow tree clears its
+    // distributed nodes, even though the manual assignment is retained.
+    // Removing the host leaves the slot in the same shadow tree. Our
+    // retained TreeScope alone does not distinguish these two cases.
     pub fn IsSlotSupportingAssignment(&self, node: usize) -> bool {
-        self.arena[node].IsHTMLElement("slot") && self.IsInShadowTree(node)
+        self.arena[node].IsHTMLElement("slot")
+            && self.IsInShadowTree(node)
+            && self.TreeRoot(node) == self.TreeScopeRoot(node)
     }
 
     fn DirectionAttribute(&self, element: usize) -> Option<&str> {
@@ -7376,23 +7399,12 @@ impl PersistentDocument {
         self.parser_child_insertion = previous;
     }
 
-    // HTMLConstructionSite::InsertTextNode (html_construction_site.cc): the
-    // text is merged into a preceding Text node or inserted through
-    // ParserAppendChild.
     pub fn ParserAppendText(&mut self, parent: usize, data: &str) -> usize {
-        let previous = std::mem::replace(&mut self.parser_child_insertion, true);
-        let text = self.AppendText(parent, data);
-        self.parser_child_insertion = previous;
-        text
+        self.ParserInsertTextUTF16(parent, None, &data.encode_utf16().collect::<Vec<_>>())
     }
 
-    // HTMLConstructionSite::InsertTextNode with a foster-parenting insertion
-    // point, inserted through ParserInsertBefore.
     pub fn ParserInsertTextBefore(&mut self, parent: usize, next_child: usize, data: &str) -> usize {
-        let previous = std::mem::replace(&mut self.parser_child_insertion, true);
-        let text = self.InsertTextBefore(parent, next_child, data);
-        self.parser_child_insertion = previous;
-        text
+        self.ParserInsertTextUTF16(parent, Some(next_child), &data.encode_utf16().collect::<Vec<_>>())
     }
 
     // cpp: dom/document.cc:164-175
@@ -7406,26 +7418,22 @@ impl PersistentDocument {
             invalid_argument("DOM insertion would create a cycle");
         }
         self.Remove(child);
-        let previous_last = self.arena[parent]
-            .children
-            .iter()
-            .rev()
-            .copied()
-            .find(|&index| self.arena[index].node_type == DOMNodeType::kElement);
-        let previous_same_type = (self.arena[child].node_type == DOMNodeType::kElement)
-            .then(|| {
-                self.arena[parent]
-                    .children
-                    .iter()
-                    .rev()
-                    .copied()
-                    .find(|&index| {
-                        self.arena[index].node_type == DOMNodeType::kElement
-                            && self.arena[index].name == self.arena[child].name
-                            && self.arena[index].namespace == self.arena[child].namespace
-                    })
-            })
-            .flatten();
+        // cpp: Element::ChildrenChanged (element.cc:8054-8076). Only
+        // non-parser element changes need a sibling invalidation boundary.
+        // CheckForSiblingStyleChanges uses the previous element, not a
+        // separate reverse search for an element with the same tag.
+        let previous_last = if !self.parser_child_insertion
+            && self.arena[child].node_type == DOMNodeType::kElement
+        {
+            self.arena[parent]
+                .children
+                .iter()
+                .rev()
+                .copied()
+                .find(|&index| self.arena[index].node_type == DOMNodeType::kElement)
+        } else {
+            None
+        };
         self.CaptureChildListMutation(
             parent,
             &[child],
@@ -7453,7 +7461,7 @@ impl PersistentDocument {
         self.UpdateDirectionalitySubtree(child);
         self.HTMLElementSubtreeInserted(child);
         self.StyleSheetConnectivityChanged(child);
-        self.RecordAppendChildrenChange(parent, child, previous_last, previous_same_type);
+        self.RecordAppendChildrenChange(parent, child, previous_last);
         let owner = if self.arena[parent].node_type == DOMNodeType::kDocument {
             Some(crate::Node {
                 arena_id: self.arena_id,
@@ -8085,7 +8093,7 @@ impl PersistentDocument {
         let descendant_sensitive_before = self.NodeMayAffectDescendantSelectors(element);
         if self.AttributeMayChangeFlatTree(element, &attribute.local_name, &attribute.namespace_uri)
         {
-            self.RecordFlatTreeChange(element);
+            self.RecordFlatTreeLayoutChange(element);
         }
         self.BumpCollectionMembershipRevisionForAttribute(element, &attribute.local_name);
         self.InvalidateSelectorAttributes(element, &attribute.local_name, existing.is_none());
@@ -8126,9 +8134,7 @@ impl PersistentDocument {
                     .geometry_input_nodes
                     .insert(self.arena[element].id);
             }
-            self.style_state
-                .layout_tree_roots
-                .insert(self.arena[element].id);
+            self.style_state.MarkLayoutTreeRoot(self.arena[element].id);
             self.style_state
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
@@ -8545,7 +8551,7 @@ impl PersistentDocument {
         let sibling_sensitive_before = self.NodeMayAffectSiblingSelectors(element);
         let descendant_sensitive_before = self.NodeMayAffectDescendantSelectors(element);
         if self.AttributeMayChangeFlatTree(element, local_name, namespace_uri) {
-            self.RecordFlatTreeChange(element);
+            self.RecordFlatTreeLayoutChange(element);
         }
         let option_selectedness_before = (local_name == "selected"
             && namespace_uri.is_empty()
@@ -8598,9 +8604,7 @@ impl PersistentDocument {
                     .geometry_input_nodes
                     .insert(self.arena[element].id);
             }
-            self.style_state
-                .layout_tree_roots
-                .insert(self.arena[element].id);
+            self.style_state.MarkLayoutTreeRoot(self.arena[element].id);
             self.style_state
                 .impact
                 .Merge(crate::style_state::StyleUpdateImpact::LAYOUT);
@@ -8885,7 +8889,42 @@ impl PersistentDocument {
         count: usize,
         data: &[u16],
     ) -> Result<(), crate::range::DOMRangeError> {
+        self.SetDataAndUpdate(
+            node,
+            offset,
+            count,
+            data,
+            CharacterDataUpdateSource::kUpdateFromNonParser,
+        )
+    }
+
+    // cpp: CharacterData::ParserAppendData (core/dom/character_data.cc:77-83).
+    fn ParserAppendData(&mut self, node: usize, data: &[u16]) {
+        let offset = self.CharacterDataUTF16Slice(node).len();
+        self.SetDataAndUpdate(
+            node,
+            offset,
+            0,
+            data,
+            CharacterDataUpdateSource::kUpdateFromParser,
+        )
+        .expect("appending at the end of a parser text node");
+    }
+
+    // cpp: CharacterData::SetDataAndUpdate / DidModifyData
+    // (core/dom/character_data.cc:193-215,225-246). Parser appends update
+    // layout and enqueue mutation records, but skip the API's range fixup
+    // and Document::NotifyUpdateCharacterData (selection and markers).
+    fn SetDataAndUpdate(
+        &mut self,
+        node: usize,
+        offset: usize,
+        count: usize,
+        data: &[u16],
+        source: CharacterDataUpdateSource,
+    ) -> Result<(), crate::range::DOMRangeError> {
         use crate::range::DOMRangeError;
+        let by_parser = source == CharacterDataUpdateSource::kUpdateFromParser;
         if !matches!(
             self.arena[node].node_type,
             DOMNodeType::kText | DOMNodeType::kComment | DOMNodeType::kProcessingInstruction
@@ -8908,17 +8947,19 @@ impl PersistentDocument {
         self.RecordEditingNodeFactsChange(node);
         self.IncDOMTreeVersion();
         self.CaptureCharacterDataMutation(node);
-        self.RangeCharacterDataReplaced(node, offset, count, inserted.len());
+        if !by_parser {
+            self.RangeCharacterDataReplaced(node, offset, count, inserted.len());
+        }
         self.arena[node].data = AllocatedString::new_in(
             String::from_utf16_lossy(&replacement), &self.character_data_allocator,
         );
         self.character_data_utf16
             .insert(self.arena[node].id, self.ShareCharacterData(&replacement));
-        // CharacterData::DidModifyData -> Document::NotifyUpdateCharacterData
+        // CharacterData::SetDataAndUpdate -> Document::NotifyUpdateCharacterData
         // (SynchronousMutationObserver::DidUpdateCharacterData, which
         // SelectionEditor implements), after Range::DidReplaceText above and
         // the data change.
-        if self.IsConnectedToDocument(node) {
+        if !by_parser && self.IsConnectedToDocument(node) {
             let observer = self
                 .node_removal_observer
                 .as_ref()
@@ -8930,7 +8971,9 @@ impl PersistentDocument {
         if let Some(parent) = self.arena[node].parent {
             self.RecordCharacterDataChange(parent, was_empty, self.arena[node].data.is_empty());
         }
-        self.RecordEditingCharacterDataReplacement(node, offset, count, inserted.len());
+        if !by_parser {
+            self.RecordEditingCharacterDataReplacement(node, offset, count, inserted.len());
+        }
         Ok(())
     }
 
@@ -9047,13 +9090,15 @@ impl PersistentDocument {
     ) -> bool {
         // Other live tracing owners and native editing queues can still
         // retain this node independently of the reporting graph.
-        let mut observers = self.node_reference_observers.iter().filter(|q| q.strong_count() > 0);
+        let queues = self.node_reference_observers.borrow();
+        let mut observers = queues.iter().filter(|q| q.strong_count() > 0);
         if self.editing_mutations.is_some()
             || !observers.next().is_some_and(|q| std::ptr::eq(q.as_ptr(), stream))
             || observers.next().is_some()
         {
             return false;
         }
+        drop(queues);
         let Some(index) = self.FindNodeById(id) else {
             return false;
         };
@@ -12131,7 +12176,6 @@ impl PersistentDocument {
         self.style_state.child_change_boundaries.clear();
         self.style_state.has_changed_children.clear();
         self.style_state.inserted_style_subtrees.clear();
-        self.style_state.append_affected_subtrees.clear();
         self.RequireLayoutTree("InvalidateAllStyles");
         self.style_state
             .impact
@@ -12551,15 +12595,12 @@ impl PersistentDocument {
         parent: usize,
         child: usize,
         previous_last: Option<usize>,
-        previous_same_type: Option<usize>,
     ) {
         self.RecordChildrenChange(parent);
         self.RecordChildrenBoundary(
             parent,
             Some(crate::style_state::ChildrenChangeBoundary {
-                before: (self.arena[child].node_type == DOMNodeType::kElement)
-                    .then_some(previous_last)
-                    .flatten(),
+                before: previous_last,
                 after: None,
             }),
         );
@@ -12572,9 +12613,6 @@ impl PersistentDocument {
         }
         if self.arena[child].node_type == DOMNodeType::kElement {
             self.style_state.inserted_style_subtrees.insert(child);
-        }
-        for node in [previous_last, previous_same_type].into_iter().flatten() {
-            self.style_state.append_affected_subtrees.insert(node);
         }
     }
     // cpp: StyleEngine::ClassChangedForElement / IdChangedForElement.
@@ -12777,14 +12815,11 @@ impl PersistentDocument {
             // Generated/flattened children need attachment context once. A
             // newly styled element has no resident attachment yet, so start
             // at its parent rather than enqueueing every new child separately.
-            let root = if has_committed_style {
-                node
+            if let Some(parent) = self.FlatTreeParentElement(node).filter(|_| !has_committed_style) {
+                self.style_state.MarkChildLayoutTreeRoot(self.arena[parent].id);
             } else {
-                self.FlatTreeParentElement(node).unwrap_or(node)
-            };
-            self.style_state
-                .layout_tree_roots
-                .insert(self.arena[root].id);
+                self.style_state.MarkLayoutTreeRoot(self.arena[node].id);
+            }
         }
         self.style_state.paint_style_requires_export |= needs_visual_update && requires_export;
         if needs_visual_update {
@@ -13014,6 +13049,9 @@ impl PersistentDocument {
                 id: node.id,
                 document_root: index == self.root,
             });
+            if node.image_loader.borrow().as_ref().is_some_and(|loader| loader.HasPendingActivity()) {
+                queue.push(C::ImageActivity { id: node.id, pending: true });
+            }
             if let Some(owner) = node
                 .owner_document_handle
                 .filter(|owner| owner.arena_id == self.arena_id)
@@ -13043,17 +13081,13 @@ impl PersistentDocument {
                 content: self.arena[content].id,
             });
         }
-        self.node_reference_observers
-            .retain(|observer| observer.strong_count() != 0);
-        self.node_reference_observers.push(Rc::downgrade(&queue));
+        let mut observers = self.node_reference_observers.borrow_mut();
+        observers.retain(|observer| observer.strong_count() != 0);
+        observers.push(Rc::downgrade(&queue));
         queue
     }
     fn NotifyNodeReference(&self, change: crate::node_references::NodeReferenceChange) {
-        for observer in &self.node_reference_observers {
-            if let Some(queue) = observer.upgrade() {
-                queue.push(change);
-            }
-        }
+        crate::node_references::notify(&self.node_reference_observers, change);
     }
     /// Upper bound for arena indices. Vacant slots have no node id.
     pub fn NodeCount(&self) -> usize {

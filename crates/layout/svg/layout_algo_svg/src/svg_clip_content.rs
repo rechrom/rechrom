@@ -802,7 +802,11 @@ fn ValidateMaskContent(element: ContentElement<'_>) -> Result<(), String> {
     }
     let mut filters = values::Filters(style, style.Filter());
     values::AppendBoxReflection(style, &mut filters);
-    if !filters.is_empty()
+    // The single reference-filter path is recorded below. CSS filter
+    // lists and box reflections still require their own effect records.
+    let reference_filter = matches!(filters.as_slice(), [filter]
+        if filter.r#type == paint_input_types::paint_input::PaintFilterType::kReference);
+    if (!filters.is_empty() && !reference_filter)
         || !values::Masks(style).is_empty()
         || !values::Filters(style, style.BackdropFilter()).is_empty()
         || !style.MarkerStartResource().is_null()
@@ -838,6 +842,53 @@ fn ChildPaintServer(
     server
         .ShaderFor(object, reference_box, opacity)
         .map(|shader| (*shader).clone())
+}
+
+// cpp: svg_resources.cc:358-414, SVGElementResourceClient::UpdateFilterData.
+// Use the same scoped resource client and cached FilterData as SVG foreground
+// painting. The reference box and filter region are in this object's space.
+fn MaskReferenceFilter(
+    object: &LayoutObject,
+    transform: TransformMatrix,
+) -> Result<Option<SvgPatternCommand>, String> {
+    use layout_style::style::filter_operation::{OperationType, ReferenceFilterOperation};
+    use paint_input_types::paint_input::SvgPatternReferenceFilter;
+    let operations = object.StyleRef().Filter().Operations();
+    let Some(member) = operations.iter().next() else {
+        return Ok(None);
+    };
+    let Some(operation) = (unsafe { member.Get().as_ref() }) else {
+        return Ok(None);
+    };
+    if operation.GetType() != OperationType::kReference {
+        return Err("non-reference filter on mask content".into());
+    }
+    let reference = unsafe { &*(operation as *const _ as *const ReferenceFilterOperation) };
+    let bounds = crate::svg_resources::ObjectBoundingBox(object);
+    let Some(graph) = crate::svg_resources::GetFilter(object, reference)
+        .and_then(|filter| filter.FilterData(object, bounds))
+    else {
+        return Ok(None);
+    };
+    if let Some(error) = &graph.unsupported {
+        return Err(error.clone());
+    }
+    if graph.primitives.is_empty() {
+        return Ok(Some(SvgPatternCommand::SaveLayerOpacity(0.0)));
+    }
+    let viewport = crate::svg_viewport::ResolveViewport(object);
+    let rect = crate::svg_viewport::Rect(bounds);
+    Ok(Some(SvgPatternCommand::SaveLayerReferenceFilter(
+        std::sync::Arc::new(SvgPatternReferenceFilter {
+            graph,
+            reference: Some([rect.offset.x, rect.offset.y, rect.size.width, rect.size.height]),
+            viewport: Some(paint_input_types::layout_input::Size {
+                width: f64::from(viewport.width()),
+                height: f64::from(viewport.height()),
+            }),
+            transform,
+        }),
+    )))
 }
 
 /// SVGObjectPainter::PaintResourceSubtree for one mask content element
@@ -877,6 +928,17 @@ fn RecordMaskContent(
     }
     if style.Opacity() != 1.0 {
         output.push(SvgPatternCommand::SaveLayerOpacity(style.Opacity()));
+    }
+    // cpp: scoped_svg_paint_state.cc:141-169. The filter wraps the
+    // clipped foreground. Record the transform once at the effect, leaving
+    // all enclosed commands (including nested clips) in local coordinates.
+    if style.HasFilter() {
+        if let Some(command) = MaskReferenceFilter(object, crate::svg_viewport::Matrix(transform))? {
+            if matches!(command, SvgPatternCommand::SaveLayerReferenceFilter(_)) {
+                transform = Default::default();
+            }
+            output.push(command);
+        }
     }
     if style.ClipPath().is_some() {
         let reference = crate::svg_resources::ReferenceClipOf(style)

@@ -503,6 +503,14 @@ impl HostObjectTraceSource for DOMHostGraph {
                             });
                         }
                     }
+                    // HTMLImageElement is an ActiveScriptWrappable. Its
+                    // loader reports the activity of this node, independently
+                    // of whether it has been inserted in the document.
+                    N::ImageActivity { id, pending } => changes.push(C::Root {
+                        id,
+                        reason: ACTIVE_SCRIPT_WRAPPABLE_ROOT,
+                        rooted: pending,
+                    }),
                     N::OwnerDocument { node, document } => changes.push(C::Reference {
                         owner: node,
                         slot: OWNER_DOCUMENT,

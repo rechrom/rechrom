@@ -8,7 +8,7 @@ mod list;
 mod locale;
 mod number;
 pub use list::{IcuListProvider, ListProvider, ListRequest};
-pub use locale::{IcuLocaleProvider, LocaleOperation, LocaleProvider};
+pub use locale::{IcuLocaleProvider, LocaleOperation, LocaleProvider, LocaleRecord};
 pub use number::{
     DigitOptions, IcuNumberProvider, IcuPluralRulesProvider, NumberProvider, NumberRequest,
     PluralRequest, PluralRulesProvider,

@@ -2,6 +2,7 @@
 // LayoutEngine keeps stable public entry points while sampling resolves here.
 
 use super::*;
+use crate::internal::layout_object_builder::ChildLayoutTreeUpdate;
 
 fn retain_invalidated_layout_result(engine: &mut LayoutEngine) {
     engine.geometry_current_ = false;
@@ -865,6 +866,31 @@ impl LayoutTreeUpdate<'_> {
         parent_id: u64,
         attach: impl FnOnce(&mut LayoutTreeBuilder<'_>, &mut LayoutObject),
     ) -> bool {
+        self.UpdateLayoutSubtree(node_id, parent_id, None, attach)
+    }
+
+    /// Element::RebuildLayoutTree (core/dom/element.cc:6096-6116,6140-6186).
+    /// Borrow the element itself when only its child list needs rebuilding.
+    pub fn RebuildChildrenLayoutTrees(
+        &mut self,
+        node_id: u64,
+        parent_id: u64,
+        style: &StyleComputedStyle,
+        can_visit: &dyn Fn(u64, &StyleComputedStyle) -> bool,
+        attach: impl FnOnce(&mut LayoutTreeBuilder<'_>, &mut LayoutObject),
+    ) -> bool {
+        self.UpdateLayoutSubtree(
+            node_id, parent_id, Some(ChildLayoutTreeUpdate { style, can_visit }), attach,
+        )
+    }
+
+    fn UpdateLayoutSubtree(
+        &mut self,
+        node_id: u64,
+        parent_id: u64,
+        children: Option<ChildLayoutTreeUpdate<'_>>,
+        attach: impl FnOnce(&mut LayoutTreeBuilder<'_>, &mut LayoutObject),
+    ) -> bool {
         self.BeginOperation(true);
         let engine = &mut *self.engine;
         let mut trace =
@@ -873,12 +899,17 @@ impl LayoutTreeUpdate<'_> {
         trace.set("had_fragments", engine.fragments.is_some() as u8 as f64);
         let device_scale_factor = engine.frame_state_.device_pixel_ratio;
         let applied = engine.tree_.as_mut().is_some_and(|tree| {
-            tree.UpdateSubtree(node_id, parent_id, |tree, parent| {
+            let build = |tree: &mut LayoutObjectTree, parent: &mut LayoutObject| {
                 attach(
                     &mut LayoutTreeBuilder::new_with_device_scale(tree, device_scale_factor),
                     parent,
                 );
-            })
+            };
+            if let Some(children) = children {
+                tree.RebuildChildrenLayoutTrees(node_id, parent_id, children, build)
+            } else {
+                tree.UpdateSubtree(node_id, parent_id, build)
+            }
         });
         if applied {
             engine.geometry_current_ = false;

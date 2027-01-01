@@ -7,7 +7,7 @@ use crate::render_blocking_resource_manager::{FontFaceOwner, RenderBlockingResou
 use foundation::{AtomicString, String as BlinkString};
 use std::{
     cell::{Cell, RefCell},
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     rc::{Rc, Weak},
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -365,6 +365,34 @@ impl LoadFontCallback for ImperativeFontLoadFinishedCallback {
         self.Finish();
     }
 }
+
+/// The two HeapLinkedHashSet<Member<FontFace>> lists in font_face_set.h:83-86,
+/// 102. FontFaceOwner is the immutable identity assigned by FontFace::new.
+/// Keep the CSS FontFaceList order for iteration and overlapping ranges.
+#[derive(Default)]
+struct FontFaceList {
+    faces: Vec<Rc<FontFace>>,
+    members: HashSet<FontFaceOwner>,
+}
+
+impl FontFaceList {
+    fn Insert(&mut self, face: &Rc<FontFace>) -> bool {
+        if !self.members.insert(face.Owner()) {
+            return false;
+        }
+        self.faces.push(face.clone());
+        true
+    }
+
+    fn Remove(&mut self, face: &Rc<FontFace>) -> bool {
+        if !self.members.remove(&face.Owner()) {
+            return false;
+        }
+        self.faces.retain(|member| !Rc::ptr_eq(member, face));
+        true
+    }
+}
+
 pub struct FontFaceSet {
     context: Weak<FontLoadingDocument>,
     is_loading: Cell<bool>,
@@ -375,8 +403,8 @@ pub struct FontFaceSet {
     loading: RefCell<Vec<Rc<FontFace>>>,
     loaded: RefCell<Vec<Rc<FontFace>>>,
     failed: RefCell<Vec<Rc<FontFace>>>,
-    css_connected: RefCell<Vec<Rc<FontFace>>>,
-    non_css_connected: RefCell<Vec<Rc<FontFace>>>,
+    css_connected: RefCell<FontFaceList>,
+    non_css_connected: RefCell<FontFaceList>,
 }
 impl FontFaceSet {
     fn new(context: &Rc<FontLoadingDocument>) -> Rc<Self> {
@@ -390,8 +418,8 @@ impl FontFaceSet {
             loading: RefCell::new(Vec::new()),
             loaded: RefCell::new(Vec::new()),
             failed: RefCell::new(Vec::new()),
-            css_connected: RefCell::new(Vec::new()),
-            non_css_connected: RefCell::new(Vec::new()),
+            css_connected: RefCell::default(),
+            non_css_connected: RefCell::default(),
         })
     }
     pub fn IsLoading(&self) -> bool {
@@ -401,36 +429,32 @@ impl FontFaceSet {
         self.ready_pending.get()
     }
     pub fn NonCSSConnected(&self) -> Vec<Rc<FontFace>> {
-        self.non_css_connected.borrow().clone()
+        self.non_css_connected.borrow().faces.clone()
     }
     pub fn ReadyGeneration(&self) -> u64 {
         self.ready_generation.get()
     }
+    // FontFaceSet::hasForBinding (font_face_set.cc:126-135) and
+    // IsCSSConnectedFontFace (font_face_set.h:85-87).
     pub fn Has(&self, face: &Rc<FontFace>) -> bool {
-        self.css_connected
-            .borrow()
-            .iter()
-            .chain(self.non_css_connected.borrow().iter())
-            .any(|f| Rc::ptr_eq(f, face))
+        self.non_css_connected.borrow().members.contains(&face.Owner()) || self.IsCSSConnected(face)
     }
     pub fn IsCSSConnected(&self, face: &Rc<FontFace>) -> bool {
-        self.css_connected
-            .borrow()
-            .iter()
-            .any(|f| Rc::ptr_eq(f, face))
+        self.css_connected.borrow().members.contains(&face.Owner())
     }
     pub fn Snapshot(&self) -> Vec<Rc<FontFace>> {
         self.css_connected
             .borrow()
+            .faces
             .iter()
-            .chain(self.non_css_connected.borrow().iter())
+            .chain(self.non_css_connected.borrow().faces.iter())
             .cloned()
             .collect()
     }
     /// FontFaceSet::size (font_face_set.cc:148-153): the CSS-connected and
     /// the non-CSS-connected faces.
     pub fn Size(&self) -> usize {
-        self.css_connected.borrow().len() + self.non_css_connected.borrow().len()
+        self.css_connected.borrow().faces.len() + self.non_css_connected.borrow().faces.len()
     }
     /// FontFaceCache::Get (font_face_cache.cc:203-214) with
     /// FontSelectionQueryResult::GetOrCreate (226-254): of the faces of
@@ -488,40 +512,31 @@ impl FontFaceSet {
             .is_some_and(|context| context.HasExecutionContext())
     }
     pub fn AddCSSConnected(self: &Rc<Self>, face: Rc<FontFace>) {
-        if !self.IsCSSConnected(&face) {
-            self.css_connected.borrow_mut().push(face.clone());
-            if face.LoadStatus() == FontFaceLoadStatus::Loading {
-                self.BeginFontLoading(face);
-            }
+        let inserted = self.css_connected.borrow_mut().Insert(&face);
+        if inserted && face.LoadStatus() == FontFaceLoadStatus::Loading {
+            self.BeginFontLoading(face);
         }
     }
     pub fn Add(self: &Rc<Self>, face: Rc<FontFace>) -> bool {
-        if self.Has(&face) {
+        if self.IsCSSConnected(&face) || !self.non_css_connected.borrow_mut().Insert(&face) {
             return false;
         }
-        self.non_css_connected.borrow_mut().push(face.clone());
         if face.LoadStatus() == FontFaceLoadStatus::Loading {
             self.BeginFontLoading(face);
         }
         true
     }
     pub fn Delete(self: &Rc<Self>, face: &Rc<FontFace>) -> bool {
-        let index = self
-            .non_css_connected
-            .borrow()
-            .iter()
-            .position(|f| Rc::ptr_eq(f, face));
-        let Some(index) = index else {
+        if !self.non_css_connected.borrow_mut().Remove(face) {
             return false;
-        };
-        self.non_css_connected.borrow_mut().remove(index);
+        }
         if face.LoadStatus() == FontFaceLoadStatus::Loading {
             self.RemoveFromLoadingFonts(face);
         }
         true
     }
     pub fn Clear(self: &Rc<Self>) {
-        let faces = std::mem::take(&mut *self.non_css_connected.borrow_mut());
+        let faces = std::mem::take(&mut *self.non_css_connected.borrow_mut()).faces;
         for face in faces {
             if face.LoadStatus() == FontFaceLoadStatus::Loading {
                 self.RemoveFromLoadingFonts(&face);

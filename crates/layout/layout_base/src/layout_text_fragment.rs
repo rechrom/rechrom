@@ -186,12 +186,28 @@ impl LayoutTextFragment {
         self.CheckIsNotDestroyed();
         self.is_remaining_text_layout_object_
     }
-    // cpp: layoutng_inline/layout_text_fragment_layout.cc:111-114
-    // `DynamicTo<Text>(GetNode())` on the real node, under the Document lease.
+    // LayoutTextFragment::AssociatedTextNode (layout_text_fragment.cc:170-194).
+    // FirstLetterPseudoElement::FirstLetterTextLayoutObject skips the
+    // pseudo's box to reach its remaining sibling (first_letter_pseudo_element.cc:
+    // 249-256,477-501). The anonymous first part shares that Text node.
     pub fn AssociatedTextNode(&self) -> Option<dom_node::LiveNode<'_>> {
         self.CheckIsNotDestroyed();
+        if !self.is_remaining_text_layout_object_ {
+            if let Some(pseudo) = self.first_letter_pseudo_element_ {
+                let container = crate::internal::layout_object::LayoutObjectForNode(pseudo);
+                let next = unsafe { container.as_ref() }?.NextSibling();
+                let remaining = unsafe { DynamicTo::<LayoutTextFragment>(next).as_ref() }?;
+                if !remaining.IsRemainingTextLayoutObject()
+                    || remaining.GetFirstLetterPseudoElement() != Some(pseudo)
+                {
+                    return None;
+                }
+                return remaining.GetNode().filter(|node| node.IsTextNode());
+            }
+        }
         self.GetNode().filter(|node| node.IsTextNode())
     }
+
     // cpp: layoutng_inline/layout_text_fragment_layout.cc:116-127
     pub fn GetFirstLetterPart(&self) -> *mut LayoutText {
         self.CheckIsNotDestroyed();
@@ -211,10 +227,25 @@ impl LayoutTextFragment {
         }
         DynamicTo::<LayoutText>(child)
     }
-    // cpp: layoutng_inline/layout_text_fragment_layout.cc:129-132
+    // LayoutTextFragment::PlainText (core/layout/layout_text_fragment.cc:282-298).
     pub fn PlainText(&self) -> String {
+        use crate::internal::layout_text::layout_text_members::LayoutTextPlainTextBase;
         self.CheckIsNotDestroyed();
-        self.text_.PlainText()
+        if self.IsRemainingTextLayoutObject() && self.GetNode().is_some() {
+            if let Some(first) = unsafe { self.GetFirstLetterPart().as_ref() } {
+                let remaining_mapping = self.GetOffsetMapping();
+                let first_mapping = first.GetOffsetMapping();
+                // A floating first letter has its own formatting context.
+                if !remaining_mapping.is_null() && !first_mapping.is_null()
+                    && first_mapping != remaining_mapping
+                {
+                    let mut result = unsafe { &*first_mapping }.GetText().clone();
+                    result.push_string(&LayoutTextPlainTextBase(self));
+                    return result;
+                }
+            }
+        }
+        LayoutTextPlainTextBase(self)
     }
     // cpp: layoutng_inline/layout_text_fragment.h:113-117
     pub fn InsertedIntoTree(&mut self) {

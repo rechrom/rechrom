@@ -1001,6 +1001,7 @@ impl PropFlags {
         Self(self.0 | rhs.0)
     }
 }
+#[derive(Clone)]
 pub enum Property {
     Data(Value, PropFlags),
     Accessor(Option<Value>, Option<Value>, PropFlags),

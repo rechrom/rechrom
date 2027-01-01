@@ -2005,7 +2005,15 @@ pub extern "Rust" fn DispatchLayoutObjectWillBeDestroyed(object: *mut LayoutObje
 
         #[cfg(feature = "translation_in_progress")]
         LayoutObjectClass::Text | LayoutObjectClass::SvgInlineText => {
-            unsafe { &mut *object.cast::<LayoutText>() }.WillBeDestroyed()
+            // LayoutTextFragment::WillBeDestroyed (layout_text_fragment.cc:84-94)
+            // clears its link to the pseudo-element before base destruction.
+            let text = unsafe { &mut *object.cast::<LayoutText>() };
+            if text.IsTextFragment() {
+                unsafe { &mut *object.cast::<crate::layout_text_fragment::LayoutTextFragment>() }
+                    .WillBeDestroyed();
+            } else {
+                text.WillBeDestroyed();
+            }
         }
         #[cfg(feature = "translation_in_progress")]
         LayoutObjectClass::Inline

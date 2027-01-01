@@ -1746,6 +1746,19 @@ fn install_prototype(
         let value = to_js(ctx, state, &answer.value)?;
         if value.is_null() || value.is_object() {
             if ctx.set_prototype_of(&target, value.as_object().cloned())? {
+                // Blink IDLMemberInstaller::InstallAttribute/InstallOperation
+                // (idl_member_installer.cc:245-252,355-362): define the
+                // instance members on the actual target before publication.
+                let members = value.as_object().and_then(|prototype| {
+                    state.borrow().namespaces.InstanceMembers(prototype)
+                });
+                if let Some(members) = members {
+                    for (key, property) in members.iter() {
+                        if !ctx.define_own(&target, key.clone(), property.clone()) {
+                            return Err(ctx.type_error("cannot install instance member"));
+                        }
+                    }
+                }
                 if let Some(w) = state.borrow_mut().wrappers.get_mut(&id) {
                     w.prototype_installed = true;
                 }
@@ -2238,7 +2251,14 @@ fn create_realm(
                 continue;
             }
         }
-        if answer.exception.is_none() {
+        // LocalWindowProxy::UpdateDocumentProperty (local_window_proxy.cc:
+        // 450-464) wraps the current Document after setting up the context.
+        // Converting it here, before the Node bindings exist, would pin a
+        // pre-bootstrap proxy as the fallback even after document replacement.
+        // The host's document getter always supplies the current wrapper.
+        let document = matches!(&answer.value, HostValue::Object(object)
+            if state.borrow().document_object == Some(object.id));
+        if !document && answer.exception.is_none() {
             if let Ok(value) = to_js(&mut context, &state, &answer.value) {
                 state.borrow_mut().fallbacks.insert(name.clone(), value);
             }
@@ -2282,6 +2302,7 @@ fn create_realm(
     for (name, function) in [("__idlInstall", false), ("__idlRegister", true)] {
         let registration = context.new_host_function(
             BindingRegistration {
+                namespaces: Rc::downgrade(&state.borrow().namespaces),
                 host: Rc::downgrade(&host),
                 function,
             },
@@ -3492,8 +3513,9 @@ impl HostCallable for NativeNumberOperation {
         Ok(Value::number((self.callback)()))
     }
 }
-/// `__idlInstall(name, prototype)` / `__idlRegister(name, function)`: the
-/// generated bootstrap registers its interface prototypes and its
+/// `__idlInstall(name, prototype, parent, ...instanceMembers)` and
+/// `__idlRegister(name, function)` register the generated bootstrap's
+/// interface prototypes and its
 /// realm-original functions with the realm's global host
 /// (JavaScriptHostBindings::InstallInterfacePrototype /
 /// RegisterBindingFunction), as Blink's V8PerContextData keeps each
@@ -3501,6 +3523,7 @@ impl HostCallable for NativeNumberOperation {
 /// native call on the host: no host call dispatch, argument policy,
 /// namespace or host-graph synchronization; the host only stores the value.
 struct BindingRegistration {
+    namespaces: std::rc::Weak<host_namespaces::NamespaceRegistry>,
     host: std::rc::Weak<RefCell<dyn JavaScriptHostBindings>>,
     /// `__idlRegister` (a function) rather than `__idlInstall` (an object).
     function: bool,
@@ -3530,7 +3553,11 @@ impl HostCallable for BindingRegistration {
             (Value::Object(object), true) if callable => {
                 host.RegisterBindingFunction(&name, JavaScriptFunction::new(object.clone()));
             }
-            (Value::Object(_), false) => {
+            (Value::Object(prototype), false) => {
+                let Some(registry) = self.namespaces.upgrade() else {
+                    return Err(context.type_error("binding registration context was destroyed"));
+                };
+                registry.RegisterTemplate(context, prototype, &arguments[2..])?;
                 host.InstallInterfacePrototype(&name, JavaScriptValue::new_traced(value.clone()));
             }
             (_, true) => {

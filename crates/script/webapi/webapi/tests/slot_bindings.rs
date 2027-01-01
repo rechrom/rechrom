@@ -29,13 +29,19 @@ fn run(script: &str) {
         }),
     )));
     let window = Rc::new(RefCell::new(WindowJavaScriptBindings::new(
-        dom,
+        dom.clone(),
         Box::new(NoNetwork),
         "fixture".into(),
         None,
     )));
     let mut runtime = QuickJsJavaScriptRuntime::new();
-    let realm = runtime.CreateRealm(window);
+    let realm = runtime.CreateRealm(window.clone());
+    // Match WebApiEngine::InstallWindowRealm before invoking callbacks
+    // with wrappers from this Document.
+    let namespace = runtime.CreateHostObjectNamespace(&realm, dom.clone(), true).unwrap();
+    dom.borrow_mut().BindHostObjectNamespace(&namespace);
+    window.borrow_mut().BindInitialDocumentNamespace(&namespace);
+    window.borrow_mut().BindRuntime(&realm);
     for (source, name) in [
         (webapi::DOMBootstrapSource().to_owned(), "dom-webidl"),
         (webapi::WindowBootstrapSource(), "window-webidl"),
@@ -82,8 +88,15 @@ fn named_slot_snapshots_filter_comments_and_follow_first_slot() {
       const [def,a,duplicate]=root.children, text=document.createTextNode('text'),one=document.createElement('b'),two=document.createElement('i');
       one.setAttribute('slot','a');two.setAttribute('slot','missing');host.appendChild(text);host.appendChild(document.createComment('skip'));host.appendChild(one);host.appendChild(two);
       check(def.assignedNodes().length===1&&def.assignedNodes()[0]===text,'only slotables');
+      check(text.assignedSlot===def&&one.assignedSlot===a&&two.assignedSlot===null,'slotable getters');
+      check(one.slot==='a'&&two.slot==='missing','reflected slot name');
       const snapshot=a.assignedNodes();check(Array.isArray(snapshot)&&snapshot[0]===one&&a.assignedElements()[0]===one,'fresh sequence');check(snapshot!==a.assignedNodes(),'new array');
       check(duplicate.assignedNodes().length===0,'first named slot');one.setAttribute('slot','');check(a.assignedNodes().length===0&&snapshot[0]===one&&def.assignedElements()[0]===one,'live reassign static result');
+      check(one.slot===''&&one.assignedSlot===def,'attribute changes assignment');
+      one.slot='\ud800';
+      check(one.slot.charCodeAt(0)===0xd800&&one.getAttribute('slot')===one.slot,'slot code units');
+      one.slot='a';
+      check(one.getAttribute('slot')==='a'&&one.assignedSlot===a,'IDL changes assignment');
       a.name='missing';check(a.assignedNodes()[0]===two,'slot name mutation');root.removeChild(a);check(a.assignedNodes().length===0,'detached slot');
     "#);
 }
@@ -118,11 +131,34 @@ fn manual_assignment_is_retained_atomic_ordered_and_deduplicated() {
       const a=document.createElement('b'),b=document.createTextNode('b'),outside=document.createElement('i');
       s.assign(b,a,b,outside);check(s.assignedNodes().length===0,'retain while detached');root.appendChild(s);root.appendChild(other);host.appendChild(a);host.appendChild(b);
       check(s.assignedNodes().length===2&&s.assignedNodes()[0]===b&&s.assignedNodes()[1]===a,'order and duplicate');
+      check(a.assignedSlot===null&&b.assignedSlot===null,'closed root hides assigned slot');
       check(s.assignedElements().length===1&&s.assignedElements()[0]===a,'element filter');
       for(const invalid of [document,root,document.createComment('bad'),{},null]){let ok=false;try{s.assign(a,invalid)}catch(e){ok=e instanceof TypeError}check(ok,'union conversion');check(s.assignedNodes()[0]===b,'atomic failure');}
       other.assign(a);check(s.assignedNodes().length===1&&other.assignedNodes()[0]===a,'move previous owner');
       host.removeChild(b);check(s.assignedNodes().length===0,'removed child inactive');host.appendChild(b);check(s.assignedNodes()[0]===b,'retained relation');
       s.assign();check(s.assignedNodes().length===0,'clear');
+    "#);
+}
+
+#[test]
+fn removing_a_slot_clears_distribution_but_retains_manual_assignment() {
+    run(r#"
+      const host=document.getElementById('host'),root=host.attachShadow({mode:'open',slotAssignment:'manual'});
+      const group=document.createElement('div'),s=document.createElement('slot');
+      const el=document.createElement('strong'),text=document.createTextNode('text');
+      host.appendChild(el);host.appendChild(text);group.appendChild(s);root.appendChild(group);
+      s.assign(el,text);
+      check(s.assignedNodes().length===2,'initial distribution');
+      host.parentNode.removeChild(host);
+      check(s.assignedNodes().length===2,'removing host preserves its shadow tree');
+      root.removeChild(group);
+      check(s.assignedNodes().length===0&&s.assignedElements({flatten:true}).length===0,'detached subtree');
+      root.appendChild(group);
+      check(s.assignedNodes()[0]===el&&s.assignedNodes()[1]===text,'subtree restored');
+      group.removeChild(s);s.name='renamed';
+      check(s.assignedNodes().length===0,'slot itself detached');
+      group.appendChild(s);
+      check(s.assignedNodes().length===2,'manual assignment retained');
     "#);
 }
 
@@ -138,9 +174,18 @@ fn slot_methods_ignore_script_projections_and_reject_autonomous_slot_constructor
       slot.assign();check(slot.assignedNodes()[0]===a,'manual assignment does not override named mode');
       const get=HTMLSlotElement.prototype.assignedNodes;Object.setPrototypeOf(slot,null);check(get.call(slot)[0]===a,'native slot identity remains');
       let converted=false;try{get.call(slot,{get flatten(){throw Error('options getter')}})}catch(e){converted=e.message==='options getter'}check(converted,'getter exception propagated');
-      const nativeSlot=document.createElement('slot');
-      __domUpgradeCustomElement(nativeSlot,class extends HTMLSlotElement {constructor(){super();let threw=false;try{new HTMLSlotElement()}catch(e){threw=e instanceof TypeError}check(threw,'direct constructor during upgrade');}});
-      class Wrong extends HTMLSlotElement{};const element=document.createElement('x-wrong');let rejected=false;
-      try{__domUpgradeCustomElement(element,Wrong)}catch(e){rejected=e instanceof TypeError}check(rejected,'autonomous element cannot construct built-in slot');
+      const candidate=document.createElement('x-upgrade');
+      let threw=false;
+      class UpgradeCandidate extends HTMLElement {
+        constructor(){super();try{new HTMLSlotElement()}catch(e){threw=e instanceof TypeError}}
+      }
+      customElements.define('x-upgrade',UpgradeCandidate);
+      customElements.upgrade(candidate);
+      check(candidate instanceof UpgradeCandidate&&threw,'direct constructor during upgrade');
+      class Wrong extends HTMLSlotElement{}
+      customElements.define('x-wrong',Wrong);
+      let rejected=false;
+      try{new Wrong()}catch(e){rejected=e instanceof TypeError}
+      check(rejected,'autonomous element cannot construct built-in slot');
     "#);
 }

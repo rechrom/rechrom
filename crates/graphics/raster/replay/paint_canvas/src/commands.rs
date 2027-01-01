@@ -407,7 +407,7 @@ pub struct SvgPatternMask {
 pub enum SvgPatternCommand {
     SaveLayerOpacity(f32),
     SaveLayerFilter(Vec<PaintFilterOperation>),
-    SaveLayerReferenceFilter(Arc<crate::filter_graph::RenderSvgFilterGraph>),
+    SaveLayerReferenceFilter(Arc<crate::filter_graph::RenderSvgFilterGraph>, TransformMatrix),
     SaveLayerBlend(PaintBlendMode),
     SaveLayerMask(Arc<SvgPatternMask>),
     Restore,

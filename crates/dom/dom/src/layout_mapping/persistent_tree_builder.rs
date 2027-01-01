@@ -252,8 +252,8 @@ struct FirstLetterCandidate<'a> {
     text_node: Option<usize>,
     generated: Option<&'a PseudoElement>,
     source_style: &'a StyleComputedStyle,
-    prefix: String,
-    remainder: String,
+    text: String,
+    split: u32,
 }
 struct FirstLetterSearch<'a> {
     punctuation: FirstLetterPunctuationState,
@@ -288,9 +288,8 @@ fn ConsiderFirstLetterText<'a>(
         text_node: node,
         generated,
         source_style: style,
-        prefix: foundation::String::from_utf16(&source.Span16().unwrap()[..length as usize]).Utf8(),
-        remainder: foundation::String::from_utf16(&source.Span16().unwrap()[length as usize..])
-            .Utf8(),
+        text: text.to_owned(),
+        split: length,
     };
     if search.punctuation == FirstLetterPunctuationState::Seen {
         if search.leading.is_none() {
@@ -472,9 +471,17 @@ fn AppendInitialLetter(
         .expect("first-letter pseudo style must be owned");
     let replaced_image_shader = None;
     let resources = layout::values::StyleResourceBindings::FromParts(&replaced_image_shader);
+    // FirstLetterPseudoElement::AttachLayoutTree and
+    // AttachFirstLetterTextLayoutObjects (first_letter_pseudo_element.cc:
+    // 385-405,445-520). The real pseudo owns the first fragment's box.
+    let pseudo = document.GeneratedPseudoElement(
+        insertion.originating_index,
+        layout_style::style::computed_style_constants::PseudoId::kPseudoIdFirstLetter,
+    ).expect("first-letter style has a bound pseudo-element");
+    let pseudo = document.NodeHandle(pseudo);
     let letter = tree.AddBoxFromStyle(
         unsafe { &mut *parent },
-        insertion.originating_id | (1 << 46),
+        pseudo.Id(),
         letter_style,
         &resources,
         None,
@@ -482,18 +489,16 @@ fn AppendInitialLetter(
         NodeKind::kBox,
         true,
     ) as *mut LayoutObject;
-    tree.AddText(
-        unsafe { &mut *letter },
-        insertion.originating_id | (1 << 45),
-        insertion.candidate.prefix.clone(),
-        "::first-letter-text".into(),
-        true,
-    );
-    let remaining = tree.AddTextFromStyle(
+    LayoutTreeBuilder::SetNode(unsafe { &mut *letter }, pseudo);
+    let remaining = tree.AttachFirstLetterTextLayoutObjects(
         unsafe { &mut *parent },
+        unsafe { &mut *letter },
+        pseudo,
+        insertion.originating_id | (1 << 45),
         remaining_id,
-        insertion.candidate.remainder.clone(),
-        name.into(),
+        &insertion.candidate.text,
+        insertion.candidate.split,
+        name,
         insertion.candidate.source_style,
         &resources,
         generated,
@@ -2293,6 +2298,112 @@ fn IsWithinAttachmentRoots(document: &Document, roots: &HashSet<usize>, mut inde
     }
 }
 
+// Node::MarkAncestorsWithChildNeedsReattachLayoutTree (core/dom/node.cc:
+// 1634-1675). Keep the paths of the pending inputs before coalescing their
+// roots. Style recalc and synchronous layout consume different batches.
+fn LayoutTreeRebuildPaths(document: &Document) -> HashSet<usize> {
+    let state = document.StyleState();
+    let mut paths = HashSet::new();
+    for &id in state.layout_tree_roots.iter()
+        .chain(state.layout_style_nodes.iter())
+        .chain(&state.geometry_input_nodes)
+        .chain(&state.layout_reattach_nodes)
+    {
+        let mut node = document.FindNodeById(id);
+        while let Some(index) = node {
+            if !paths.insert(index) {
+                break;
+            }
+            node = document.FlatTreeParentElement(index);
+        }
+    }
+    paths
+}
+
+// Element::RebuildLayoutTree (element.cc:6096-6186) and
+// ContainerNode::RebuildChildrenLayoutTrees (container_node.cc:1622-1661).
+// The ordinary child walk may leave clean branches attached. Contexts with
+// their own attachment ordering still use their enclosing attachment root.
+fn RebuildChildrenLayoutTrees(
+    document: &Document,
+    interaction: &UserInteractionState,
+    root: usize,
+    parent: usize,
+    paths: &HashSet<usize>,
+    reattach: &[u64],
+    update: &mut LayoutTreeUpdate<'_>,
+) -> bool {
+    let node = document.Node(root);
+    let id = node.Id();
+    let state = document.StyleState();
+    if !state.child_needs_reattach_layout_tree.contains(&id)
+        || state.layout_reattach_nodes.contains(&id)
+        || state.layout_style_nodes.contains(&id)
+        || state.geometry_input_nodes.contains(&id)
+        || node.Namespace() != DOMNamespace::kHTML
+        || parent == document.Root()
+        || document.HasScrollMarkerGroups()
+        || document.ShadowRoot(root).is_some()
+        || document.IsSlotSupportingAssignment(root)
+        || document.OverscrollMembersDOMSorted(root).is_some()
+    {
+        return false;
+    }
+    let Some(resolved) = document.ResolvedStyleFor(root) else { return false };
+    let Some(style) = resolved.ComputedStyle() else { return false };
+    if resolved.first_letter.is_some() || resolved.marker.is_some()
+        || ElementKind(document, root, style) != NodeKind::kBox
+    {
+        return false;
+    }
+    let can_visit = |child_id, attached: &StyleComputedStyle| {
+        let Some(child) = document.FindNodeById(child_id) else { return false };
+        !paths.contains(&child)
+            && document.Node(child).Type() == DOMNodeType::kElement
+            // Element::RebuildLayoutTree visits pseudo-elements separately
+            // from ContainerNode's child list (element.cc:6148-6177). They
+            // have an originating parent but no ordinary child-list entry.
+            && document.PseudoElementFacts(child).is_none()
+            && document.Node(child).Parent() == Some(root)
+            && !document.IsRenderedInTopLayer(child)
+            && document.ResolvedStyleFor(child).is_some_and(|current| {
+                current.own_generates_box && !current.display_contents
+                    && current.ComputedStyle().is_some_and(|style| std::ptr::eq(style, attached))
+            })
+    };
+    update.RebuildChildrenLayoutTrees(
+        id,
+        document.Node(parent).Id(),
+        style,
+        &can_visit,
+        |tree, object| {
+            tree.Reattach(reattach);
+            LayoutTreeBuilder::BeginElementLayoutTreeAttachment(object);
+            AppendPseudoElement(
+                tree, document, root, id, object, resolved.before.as_ref(), true, None,
+            );
+            // Blink inserts before the following sibling in reverse order.
+            // Our builder keeps the preceding sibling in attachment order
+            // (NeedsCollapsibleWhitespace), including on a clean visit.
+            for &child in node.Children() {
+                let current = document.Node(child);
+                if current.Type() == DOMNodeType::kElement
+                    && tree.DidVisitElement(object, current.Id())
+                {
+                    continue;
+                }
+                AppendSelectedChildren(
+                    tree, document, interaction, root, object, None, None, &[child],
+                );
+            }
+            AppendPseudoElement(
+                tree, document, root, id, object, resolved.after.as_ref(), false, None,
+            );
+            LayoutTreeBuilder::FinishElementLayoutTreeAttachment(object);
+        },
+    )
+}
+
 /// Element::RebuildLayoutTree for each dirty attachment root
 /// (StyleEngine::RebuildLayoutTree walking the layout-tree-rebuild roots):
 /// each root reattaches in its own `LayoutMutation::TreeUpdate` transaction,
@@ -2396,6 +2507,8 @@ pub(super) fn RebuildLayoutTree(
         .iter()
         .copied()
         .collect::<Vec<_>>();
+    let rebuild_paths = (!state.child_needs_reattach_layout_tree.is_empty())
+        .then(|| LayoutTreeRebuildPaths(document));
     let mut completed = HashSet::new();
     for mut root in roots {
         if IsWithinAttachmentRoots(document, &completed, root) {
@@ -2424,6 +2537,14 @@ pub(super) fn RebuildLayoutTree(
             // LayoutObject through the lent LayoutTreeBuilder.
             let mut reattached = false;
             receive(document, LayoutMutation::TreeUpdate(&mut |update: &mut LayoutTreeUpdate<'_>| {
+                if let Some(paths) = &rebuild_paths {
+                    if RebuildChildrenLayoutTrees(
+                        document, interaction, root, parent_index, paths, &reattach, update,
+                    ) {
+                        reattached = true;
+                        return;
+                    }
+                }
                 reattached = update.ReattachLayoutTree(
                     document.Node(root).Id(),
                     document.Node(parent_index).Id(),

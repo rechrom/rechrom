@@ -1124,6 +1124,14 @@ pub trait WindowFetch: WindowFetchStore + Sized {
         let base_url = self.BaseURL();
         crate::body_bindings::DispatchBody(
             crate::body_bindings::BodyBindingContext {
+                stream_context: &|| crate::response::StreamContext {
+                    buffers: self.FetchState().streams_array_buffers.borrow().clone().map(|f| {
+                        crate::streams::array_buffer::ArrayBuffers::new(
+                            value(HostValue::JavaScriptFunction(f))
+                        )
+                    }),
+                    parse: json.parse.clone().map(|f| value(HostValue::JavaScriptFunction(f))),
+                },
                 store: self,
                 runtime,
                 json: &json,

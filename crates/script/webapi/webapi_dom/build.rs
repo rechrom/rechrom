@@ -34,6 +34,7 @@ fn main() {
             interface: "Element",
             native: &[
                 "namespaceURI", "prefix", "localName", "tagName", "id", "className",
+                "slot", "assignedSlot",
                 "hasAttributes", "getAttributeNames", "getAttribute", "getAttributeNS",
                 "setAttribute", "setAttributeNS", "removeAttribute", "removeAttributeNS",
                 "toggleAttribute", "hasAttribute", "hasAttributeNS", "innerHTML", "outerHTML",
@@ -151,7 +152,7 @@ fn main() {
         Binding {
             interface: "Text",
             // splitText: a `kSplitText` DOM mutation (text.cc:118-163).
-            native: &["constructor", "wholeText", "splitText"],
+            native: &["constructor", "wholeText", "splitText", "assignedSlot"],
             host: &[],
         },
         Binding {
@@ -230,6 +231,10 @@ fn main() {
                 "inputEncoding",
             ],
             host: &[
+                // document.idl:37-38,94-97. The current Window supplies
+                // their state. [LegacyUnforgeable] puts location on each
+                // Document instance, [PutForwards=href] uses Location.href.
+                "URL", "documentURI", "location", "domain", "cookie",
                 "queryCommandEnabled",
                 "queryCommandIndeterm", "queryCommandState", "queryCommandSupported",
                 "queryCommandValue",

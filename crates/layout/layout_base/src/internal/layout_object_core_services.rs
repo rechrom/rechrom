@@ -215,13 +215,21 @@ impl LayoutObject {
     }
 
     // cpp: layoutng/internal/layout_object_core_services.cc:501-505
-    // (core/layout/layout_object.cc:561-568). Blink answers `!node ||
-    // node->IsPseudoElement()`; the LayoutTreeBuilder decided that fact when
+    // LayoutObject::IsStyleGenerated (core/layout/layout_object.cc:561-568).
+    // Both first-letter fragments are associated with the original text,
+    // unless that text itself was generated. For other objects Blink answers
+    // `!node || node->IsPseudoElement()`; the LayoutTreeBuilder decided that fact when
     // it created this object (LayoutObjectCreation::style_generated:
     // ImageContentData / generated ::marker content), so it is read from
     // the creation record instead of the node.
     pub fn IsStyleGenerated(&self) -> bool {
         self.CheckIsNotDestroyed();
+        #[cfg(feature = "translation_in_progress")]
+        if let Some(fragment) = unsafe {
+            foundation::DynamicTo::<crate::layout_text_fragment::LayoutTextFragment>(self).as_ref()
+        } {
+            return fragment.AssociatedTextNode().is_none();
+        }
         self.IsStyleGeneratedAtCreation()
     }
 

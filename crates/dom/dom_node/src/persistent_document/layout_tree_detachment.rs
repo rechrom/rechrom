@@ -94,7 +94,7 @@ impl PersistentDocument {
         self.style_state.detach_parent_recalc_roots.insert(node);
         // This is the existing targeted layout-tree attachment input, not a
         // layout flush. Rebuild revisits native whitespace/list-item flags.
-        self.style_state.layout_tree_roots.insert(id);
+        self.style_state.MarkChildLayoutTreeRoot(id);
         self.lifecycle.ScheduleVisualUpdate();
     }
 }

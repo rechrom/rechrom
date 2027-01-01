@@ -13,7 +13,8 @@ impl LayoutObjectTree {
         let record = &storage.managed[key];
         if record.input.kind != NodeKind::kText
             || record.input.style_generated
-            || record.input.text == value
+            || record.input.text.first_letter.is_some()
+            || record.input.text.content == value
             || value.trim().is_empty()
         {
             return false;
@@ -29,13 +30,13 @@ impl LayoutObjectTree {
             return false;
         }
         let key = key.clone();
-        let old = BlinkString::FromUtf8(record.input.text.as_bytes());
+        let old = BlinkString::FromUtf8(record.input.text.content.as_bytes());
         let replacement = BlinkString::FromUtf8(value.as_bytes());
         let diff = crate::internal::text_diff_range::TextDiffRange::Between(&old, &replacement);
         text.SetTextWithOffset(replacement, &diff);
         // A following attachment must see this value as already applied.
         let input = &mut storage.managed.get_mut(&key).unwrap().input;
-        value.clone_into(&mut input.text);
+        value.clone_into(&mut input.text.content);
         true
     }
 }
@@ -90,7 +91,7 @@ impl LayoutObjectTreeStorage {
         style: *const StyleComputedStyle,
         resources: StyleResources<'_>,
         debug_name: String,
-        text: String,
+        text: TextInput,
         style_generated: bool,
         existing_key: Option<InputKey>,
     ) -> *mut LayoutObject {
@@ -121,7 +122,7 @@ impl LayoutObjectTreeStorage {
         kind: NodeKind,
         style: *const StyleComputedStyle,
         resources: Arc<StyleResourceData>,
-        text: String,
+        text: TextInput,
         existing_key: InputKey,
     ) -> *mut LayoutObject {
         create_managed_object(
@@ -139,6 +140,25 @@ impl LayoutObjectTreeStorage {
     }
 }
 
+fn update_managed_text(text: &mut LayoutText, input: &TextInput) {
+    let data = BlinkString::FromUtf8(input.content.as_bytes());
+    #[cfg(feature = "translation_in_progress")]
+    if let Some(fragment) = unsafe {
+        DynamicTo::<crate::layout_text_fragment::LayoutTextFragment>(text as *mut LayoutText).as_mut()
+    } {
+        // FirstLetterPseudoElement::DetachLayoutTree
+        // (first_letter_pseudo_element.cc:408-421). Restore the whole
+        // Text and remove both links. A subsequent data change reattaches.
+        debug_assert!(input.first_letter.is_none());
+        let length = data.length();
+        fragment.SetTextFragment(data, 0, length);
+        fragment.SetFirstLetterPseudoElement(None);
+        fragment.SetIsRemainingTextLayoutObject(false);
+        return;
+    }
+    text.ForceSetText(data);
+}
+
 // This is deliberately a free function: inherent method symbols omit the
 // source module, while this frame keeps per-node update cost package-qualified.
 #[inline(never)]
@@ -151,7 +171,7 @@ fn create_managed_object(
     style: *const StyleComputedStyle,
     resources: StyleResources<'_>,
     debug_name: String,
-    text: String,
+    text: TextInput,
     style_generated: bool,
     existing_key: Option<InputKey>,
 ) -> *mut LayoutObject {
@@ -383,8 +403,7 @@ fn create_managed_object(
     let object = if let Some(old) = &previous {
         storage.stats.updated += 1;
         if kind == NodeKind::kText && old.input.text != input.text {
-            unsafe { &mut *DynamicTo::<LayoutText>(old.object) }
-                .ForceSetText(BlinkString::FromUtf8(input.text.as_bytes()));
+            update_managed_text(unsafe { &mut *DynamicTo::<LayoutText>(old.object) }, &input.text);
         }
         // `paint_only` is exactly same_non_style_inputs && the
         // LayoutEquivalent result for this same `old`; reuse it rather than
@@ -397,7 +416,7 @@ fn create_managed_object(
         old.object
     } else {
         let layout_text = if kind == NodeKind::kText {
-            let text = BlinkString::FromUtf8(input.text.as_bytes());
+            let text = BlinkString::FromUtf8(input.text.content.as_bytes());
             if text.IsNull() {
                 panic!("LayoutText must contain valid UTF-8");
             }
@@ -421,6 +440,7 @@ fn create_managed_object(
                 kind,
                 style_generated,
                 text: &layout_text,
+                first_letter: input.text.first_letter,
                 parent,
             },
             unsafe { &*layout_style },

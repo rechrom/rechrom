@@ -19,7 +19,7 @@
 use crate::idl::{
     BlobImpl, BlobPropertyBag, EndingType, FileImpl, FilePropertyBag,
 };
-use crate::promise::{RejectedWith, Resolved, UTF8Decode};
+use crate::promise::{RejectedWith, ResolveBytes, Resolved, UTF8Decode};
 use crate::wrapper_store::{FetchBindingsHost, NativeFromValue};
 use interaction::script::ScriptNativeObject;
 use interaction::fileapi::File;
@@ -278,6 +278,13 @@ impl BlobImpl for BlobBinding<'_> {
     fn text(&mut self) -> IDLResult<HostValue> {
         match self.Blob().and_then(|blob| blob.Bytes()) {
             Ok(bytes) => Resolved(self.runtime, HostValue::String(UTF8Decode(&bytes))),
+            Err(error) => RejectPromise(self.runtime, self.exception, error),
+        }
+    }
+    /// Blob::bytes (core/fileapi/blob.cc:311-320), also inherited by File.
+    fn bytes(&mut self) -> IDLResult<HostValue> {
+        match self.Blob().and_then(|blob| blob.Bytes()) {
+            Ok(bytes) => ResolveBytes(self.runtime, &bytes),
             Err(error) => RejectPromise(self.runtime, self.exception, error),
         }
     }

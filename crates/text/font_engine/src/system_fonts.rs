@@ -123,8 +123,7 @@ struct FontQueryState {
 impl FontQueryCollector {
     pub fn RegisterWebFonts(&self, faces: Vec<crate::WebFontFace>) {
         let mut state = self.0.lock().expect("font query outbox poisoned");
-        if state.web_fonts.faces != faces {
-            state.web_fonts.faces = faces;
+        if state.web_fonts.SetFaces(faces) {
             state.revision = state.revision.wrapping_add(1);
             state.binding_revision = state.binding_revision.wrapping_add(1);
         }
@@ -142,7 +141,7 @@ impl FontQueryCollector {
             unavailable_faces,
             ..
         } = &mut *state;
-        if web_fonts.faces.is_empty() {
+        if web_fonts.IsEmpty() {
             return;
         }
         // FontFallbackList::GetFontData (platform/fonts/font_fallback_list.cc:
@@ -255,7 +254,7 @@ impl FontQueryCollector {
             ));
             // A named-family miss may expose a later @font-face to the
             // next binding pass even when no platform face was added.
-            if !faces.is_empty() || (changes_binding && !state.web_fonts.faces.is_empty()) {
+            if !faces.is_empty() || (changes_binding && !state.web_fonts.IsEmpty()) {
                 state.revision = state.revision.wrapping_add(1);
                 if changes_binding {
                     state.binding_revision = state.binding_revision.wrapping_add(1);

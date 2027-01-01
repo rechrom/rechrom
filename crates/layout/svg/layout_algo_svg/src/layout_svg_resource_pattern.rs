@@ -426,6 +426,8 @@ fn PushFilters(output: &mut Vec<SvgPatternCommand>, filters: &[PaintFilterOperat
                             .as_ref()
                             .expect("validated SVG reference filter graph"),
                     ),
+                    viewport: None,
+                    transform: TransformMatrix::default(),
                     reference: None,
                 },
             )));

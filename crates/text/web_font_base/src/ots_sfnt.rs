@@ -225,10 +225,18 @@ pub(crate) fn Sanitize(data: &[u8]) -> io::Result<Vec<u8>> {
         let result = ots_cff::Cff(get(&tables, "CFF ")?, glyphs)?;
         set(&mut tables, "CFF ", result);
     }
-    for name in ["VORG", "MATH"] {
-        if tables.contains_key(&tag(name)) {
-            return Err(capability(name.as_bytes()));
-        }
+    if let Some(data) = tables.get(b"VORG") {
+        let result = ots_metrics::Vorg(data)?;
+        // OpenTypeVORG::ShouldSerialize (vorg.cc:76-80). Only a surviving
+        // CFF table qualifies, after outline selection (ots.cc:738-755).
+        optional(
+            &mut tables,
+            "VORG",
+            if cff && !(glyf && loca) { result } else { None },
+        );
+    }
+    if tables.contains_key(b"MATH") {
+        return Err(capability(b"MATH"));
     }
     if glyf && loca {
         version = 0x10000;
