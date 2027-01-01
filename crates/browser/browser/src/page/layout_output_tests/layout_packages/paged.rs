@@ -393,3 +393,181 @@ fn subframes_use_print_media_without_a_page_sequence() {
         }
     });
 }
+
+fn page_names(page: &Page) -> Vec<String> {
+    let doc = page.MainDocument();
+    let layout = doc.Layout().borrow();
+    let output = layout.Query().Output().unwrap();
+    assert!(output.NamedPageAtIndex(output.PageCount()).IsNull());
+    assert!(output.NamedPageAtIndex(usize::MAX).IsNull());
+    (0..output.PageCount())
+        .map(|index| output.NamedPageAtIndex(index).Utf8())
+        .collect()
+}
+
+#[test]
+fn named_pages_follow_the_first_in_flow_fragment_and_relayout() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}div{height:12px}
+            #lead,#second{page:Cover}#third{page:chapter}</style>
+            <div id=lead></div><div id=second></div><div id=third></div><div id=last></div>"#,
+        )
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
+        assert!(page_names(&page).is_empty());
+        page.SetPrintPageArea(Some(Size {
+            width: 120.,
+            height: 60.,
+        }))
+        .unwrap();
+        for (name, names) in [
+            ("chapter", vec!["Cover", "chapter", ""]),
+            ("Cover", vec!["Cover", ""]),
+            ("auto", vec!["Cover", ""]),
+            ("cover", vec!["Cover", "cover", ""]),
+            ("chapter", vec!["Cover", "chapter", ""]),
+        ] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "third"),
+                name: "style".into(),
+                value: format!("page:{name}").into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
+            assert_eq!(page_names(&page), names);
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let third = printed_rects(&page, "third");
+            let (sheet, top) = if name == "Cover" { (0, 24) } else { (1, 0) };
+            assert_eq!(third[sheet], vec![[0, top, 120, 12]]);
+            let last = printed_rects(&page, "last");
+            assert_eq!(last.len(), names.len());
+            assert_eq!(
+                *last.last().unwrap(),
+                vec![[0, if name == "auto" { 12 } else { 0 }, 120, 12]]
+            );
+            foundation::CollectLayoutHeapForTesting();
+            assert_eq!(page_names(&page), names);
+        }
+        page.SetPrintPageArea(None).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert!(page_names(&page).is_empty());
+        let before = held(&page.state);
+        page.ApplyDOMMutation(DOMMutation {
+            mutation_type: DOMMutationType::kSetAttribute,
+            target_node_id: id(&page.state, "third"),
+            name: "style".into(),
+            value: "page:Cover".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(held(&page.state), before);
+        assert!(page_names(&page).is_empty());
+    });
+}
+
+#[test]
+fn a_named_ancestor_supplies_the_page_name_on_all_continuations() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}</style>
+            <section style="page:chapter"><div style="height:145px"></div></section>
+            <div style="page:appendix;height:10px"></div>"#,
+        )
+        .unwrap();
+        page.SetPrintPageArea(Some(Size {
+            width: 120.,
+            height: 60.,
+        }))
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(
+            page_names(&page),
+            ["chapter", "chapter", "chapter", "appendix"]
+        );
+        page.ParseDocumentSource("<!doctype html><body>").unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(page_names(&page), [""]);
+    });
+}
+
+fn stitched_pages(page: &Page) -> Vec<[i32; 4]> {
+    let doc = page.MainDocument();
+    let layout = doc.Layout().borrow();
+    let output = layout.Query().Output().unwrap();
+    assert!(output.StitchedPageContentRect(output.PageCount()).is_none());
+    assert!(output.StitchedPageContentRect(usize::MAX).is_none());
+    (0..output.PageCount())
+        .map(|index| {
+            let rect = output.StitchedPageContentRect(index).unwrap();
+            [
+                rect.offset.left.ToInt(),
+                rect.offset.top.ToInt(),
+                rect.size.width.ToInt(),
+                rect.size.height.ToInt(),
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn positioned_content_keeps_the_previous_page_name_across_empty_areas() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}</style>
+            <div style="page:report;height:20px"></div>
+            <div id=abs style="page:other;position:absolute;top:130px;width:8px;height:10px"></div>"#,
+        )
+        .unwrap();
+        page.SetPrintPageArea(Some(Size {
+            width: 120.,
+            height: 60.,
+        }))
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(page_names(&page), ["report", "report", "report"]);
+        assert_eq!(
+            printed_rects(&page, "abs"),
+            [vec![], vec![], vec![[0, 10, 8, 10]]]
+        );
+        assert_eq!(
+            stitched_pages(&page),
+            [[0, 0, 120, 60], [0, 60, 120, 60], [0, 120, 120, 60]]
+        );
+    });
+}
+
+#[test]
+fn vertical_pages_advance_in_the_block_direction_in_stitched_space() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        page.SetPrintPageArea(Some(Size {
+            width: 60.,
+            height: 120.,
+        }))
+        .unwrap();
+        for (mode, step) in [("vertical-rl", -60), ("vertical-lr", 60)] {
+            page.ParseDocumentSource(&format!(
+                "<!doctype html><style>html{{writing-mode:{mode}}}body{{margin:0}}</style><div style='page:chapter;width:145px'></div>"
+            )).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
+            assert_eq!(page_names(&page), ["chapter"; 3]);
+            assert_eq!(
+                stitched_pages(&page),
+                [[0, 0, 60, 120], [step, 0, 60, 120], [2 * step, 0, 60, 120]]
+            );
+        }
+        page.SetPrintPageArea(None).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
+        assert!(stitched_pages(&page).is_empty());
+    });
+}

@@ -130,7 +130,6 @@ untranslated!(
     LayoutViewInvalidateLayoutForCounterStyleChangesProvider,
     LayoutViewInvalidatePaintForViewAndDescendantsProvider,
     LayoutViewMapAncestorToLocalProvider,
-    LayoutViewNamedPageAtIndexProvider,
     LayoutViewUpdateHitTestResultProvider,
     ListStyleTypeDataCreateSymbolsFunction,
     MutableForPaintingSetShouldDoFullPaintInvalidationProvider,

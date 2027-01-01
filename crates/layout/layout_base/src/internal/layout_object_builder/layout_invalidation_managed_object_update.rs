@@ -330,7 +330,12 @@ fn create_managed_object(
     // computes VisualInvalidationDiff once per style replacement.
     let paint_only = previous.as_ref().is_some_and(|old| {
         same_non_style_inputs
-            && AttachedStyleLayoutEquivalent(old.input.computed_style, style, None)
+            && AttachedStyleLayoutEquivalent(
+                unsafe { &*old.object },
+                old.input.computed_style,
+                style,
+                None,
+            )
     });
     // A paint-only style change retains geometry, not the old style object.
     // Blink's LayoutObject::SetStyle installs the new ComputedStyle even

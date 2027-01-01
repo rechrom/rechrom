@@ -87,7 +87,6 @@ unsafe extern "Rust" {
         result: &mut HitTestResult,
         offset: &PhysicalOffset,
     );
-    fn LayoutViewNamedPageAtIndexProvider(view: &LayoutView, page_index: usize) -> AtomicString;
     fn LayoutViewInvalidateLayoutForCounterStyleChangesProvider(view: &mut LayoutView);
     fn LayoutViewInvalidatePaintForViewAndDescendantsProvider(view: &mut LayoutView);
     fn LayoutViewMapAncestorToLocalProvider(

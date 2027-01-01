@@ -287,6 +287,7 @@ fn restyle_in_place(
     // replacement: the layout comparison reuses the admission's
     // FieldInvalidationDiff of the same canonical pair.
     let layout_equivalent = AttachedStyleLayoutEquivalent(
+        unsafe { &*object },
         record.effective_computed_style,
         new_style,
         Some(field_diff),

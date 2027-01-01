@@ -1461,9 +1461,16 @@ Call `Page::SetPrintPageArea(Some(size))` with the content area in CSS pixels
 before the next layout. The root frame uses that area and child frames keep
 their viewport sizes. Passing `None` restores the screen viewport.
 Each page container has one border box and one page area. The content
-continues across page areas. This composition assumes equal pages with no
-margins. It does not implement author page styles, page counters, fitting
-to printer hardware or PDF output. See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs)
+continues across page areas. An element's CSS `page` value can force a
+break and name the following page. After layout, borrow `Query().Output()`
+to read `PageCount()`, `NamedPageAtIndex(index)` or
+`StitchedPageContentRect(index)` from the current fragments. Indices start
+at zero. Screen layout has zero pages.
+
+This composition uses equal page areas with no margins. Matching author
+`@page` rules, page counters, fitting to printer hardware and PDF output
+remain open. See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs),
+[named pages](../../docs/logs/architecture/layout-named-pages.md)
 and [fragment repetition](../../docs/logs/architecture/layout-fragment-repetition.md).
 
 ### Absolute and fixed positioning

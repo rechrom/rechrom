@@ -12,7 +12,9 @@ use layout_base::{
     box_fragment_builder::BoxFragmentBuilder,
     internal::{
         block_node::BlockNode,
-        constraint_space::{AutoSizeBehavior, FragmentationType},
+        constraint_space::{
+            AutoSizeBehavior, DecorationPercentageResolutionType, FragmentationType,
+        },
         constraint_space_builder::ConstraintSpaceBuilder,
         layout_algorithm::{LayoutAlgorithm, LayoutAlgorithmParams},
         layout_algorithm_set::{BlockAlgorithm, BlockLayoutParams},
@@ -123,12 +125,27 @@ fn WrapPageBox(
     let view = owner.GetLayoutBox().cast::<LayoutView>();
     let block = unsafe { &mut *view }.CreateAnonymousPageLayoutObject(root.Style());
     let node = BlockNode::new(block.cast());
-    let space = root.GetConstraintSpace();
+    // Blink pagination_utils.cc:83-92, paginated_root_layout_algorithm.cc:
+    // 270-275 and page_container_layout_algorithm.cc:290-295. Both wrappers
+    // must forward break values, including the page area's resolved name.
+    let parent = root.GetConstraintSpace();
+    let size = parent.AvailableSize();
+    let mut builder = ConstraintSpaceBuilder::new(parent, parent.GetWritingDirection(), true);
+    builder.SetAvailableSize(size);
+    builder.SetPercentageResolutionSize(size);
+    builder.SetInlineAutoBehavior(AutoSizeBehavior::kStretchImplicit);
+    builder.SetBlockAutoBehavior(AutoSizeBehavior::kStretchImplicit);
+    builder.SetDecorationPercentageResolutionType(
+        DecorationPercentageResolutionType::kContainingBlockSize,
+    );
+    builder.SetShouldPropagateChildBreakValues(true);
+    builder.SetIsPaintedAtomically(kind == BoxType::kPageBorderBox);
+    let space = builder.ToConstraintSpace();
     let geometry = FragmentGeometry {
-        border_box_size: space.AvailableSize(),
+        border_box_size: size,
         ..Default::default()
     };
-    let params = LayoutAlgorithmParams::new(node, &geometry, space);
+    let params = LayoutAlgorithmParams::new(node, &geometry, &space);
     let mut wrapper = PageAlgorithm::from_params(&params);
     wrapper.container_builder_.SetBoxType(kind);
     wrapper

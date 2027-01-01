@@ -2475,6 +2475,31 @@ impl<'a> LayoutOutput<'a> {
         self.engine.TextControlValueWithHardLineBreaks(inner_editor)
     }
 
+    fn PageView(self) -> Option<&'a crate::internal::layout_view::LayoutView> {
+        let root = self.engine.GetLayoutTree()?.Root();
+        unsafe { DynamicTo::<crate::internal::layout_view::LayoutView>(root as *const _).as_ref() }
+    }
+
+    /// Blink core/layout/pagination_utils.cc:338-342. Screen layout has
+    /// no pages. A blank printed document still has one page container.
+    pub fn PageCount(self) -> usize {
+        self.PageView().map_or(0, |view| view.PageCount())
+    }
+
+    /// Blink core/layout/layout_view.cc:784-801. Zero-based page number.
+    /// The null atom represents an unnamed or absent page.
+    pub fn NamedPageAtIndex(self, index: usize) -> foundation::AtomicString {
+        self.PageView()
+            .map(|view| view.NamedPageAtIndex(index))
+            .unwrap_or_default()
+    }
+
+    /// Content area in stitched document coordinates before viewport
+    /// scrolling. Page-local paint offsets start over on every sheet.
+    pub fn StitchedPageContentRect(self, index: usize) -> Option<PhysicalRect> {
+        self.PageView()?.StitchedPageContentRect(index)
+    }
+
     pub fn FragmentRoot(self) -> Option<FragmentCursor<'a>> {
         let root = DynamicTo::<LayoutBox>(self.engine.GetLayoutTree()?.Root() as *const _);
         let root = unsafe { root.as_ref() }?;

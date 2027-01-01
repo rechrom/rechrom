@@ -14,6 +14,7 @@ use layout_style::style::computed_style_base::ComputedStyleBase;
 // Keep the sampled symbol package-qualified.
 #[inline(never)]
 pub(crate) fn AttachedStyleLayoutEquivalent(
+    object: &crate::internal::layout_object::LayoutObject,
     old_style: *const StyleComputedStyle,
     new_style: *const StyleComputedStyle,
     field_diff: Option<u64>,
@@ -23,6 +24,13 @@ pub(crate) fn AttachedStyleLayoutEquivalent(
         return old_style == new_style;
     };
     if !std::ptr::eq(old, new) {
+        // Blink fragmentation_utils.cc:156-185 uses the page name to
+        // choose forced breaks. Our print mode can retain the fragment
+        // tree across style edits, even when the generated field diff
+        // is empty (css_properties.json5:5189-5201).
+        if old.Page() != new.Page() && object.DocumentLayoutFacts().paginated {
+            return false;
+        }
         // Chromium styles are immutable and retained by the input owner for
         // the layout tree update.
         let fields =
