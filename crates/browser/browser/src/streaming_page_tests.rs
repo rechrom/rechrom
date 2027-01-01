@@ -1134,6 +1134,80 @@ fn nonblocking_page_turn_returns_between_ready_scripts_and_timer() {
 }
 
 #[test]
+fn layout_starts_used_fonts_even_when_rendering_defers_completions() {
+    crate::test_thread::run(|| {
+        use foundation::begin_frame::{BeginFrameArgs, BeginFrameSource};
+        use std::time::{Duration, Instant};
+
+        struct Source;
+        impl BeginFrameSource for Source {
+            fn request_begin_frame(&self) {}
+        }
+
+        let (mut page, body, resources, _) = create(true);
+        body.borrow_mut().extend([
+            response(),
+            URLLoadEvent::Data(
+                br#"<!doctype html><style>
+                @font-face {font-family:Late;src:url(late.ttf);unicode-range:U+0057}
+                @font-face {font-family:Unused;src:url(unused.ttf)}
+                .use {font:16px Late,sans-serif}
+                </style><body><span id="item">WWiiiiMMMM123.45</span>"#
+                    .to_vec(),
+            ),
+            URLLoadEvent::Finished,
+        ]);
+        page.Open("https://stream.test/", 4096, 4096).unwrap();
+        finish(&mut page);
+        let url = "https://stream.test/late.ttf";
+        assert!(!resources.borrow().contains_key(url));
+
+        // Only W is covered. Resolving the primary font probes a space.
+        // The first demand comes from shaping the run during the frame.
+        page.SetBeginFrameSource(Some(std::sync::Arc::new(Source)));
+        assert_script(&mut page, "document.body.className='use'");
+        let now = Instant::now();
+        let interval = Duration::from_millis(16);
+        let args = BeginFrameArgs {
+            source_id: 42,
+            sequence_number: 1,
+            frame_time: now,
+            deadline: now + interval,
+            interval,
+        };
+        page.UpdateRendering(args).unwrap();
+        assert!(
+            page.MainDocument().Resources().unwrap().HasPendingFonts(),
+            "the selected face must start loading as soon as layout requests it"
+        );
+        assert!(!resources.borrow().contains_key("https://stream.test/unused.ttf"));
+
+        *resources.borrow()[url].borrow_mut() = Some(URLResponse {
+            final_url: url.into(),
+            status_code: 200,
+            mime_type: "font/ttf".into(),
+            body: include_bytes!("../../../../assets/fonts/Roboto-Regular.ttf").to_vec(),
+            ..Default::default()
+        });
+        // A ready response still belongs to the next ordinary loader turn.
+        page.UpdateRendering(BeginFrameArgs {
+            sequence_number: 2,
+            frame_time: now + interval,
+            deadline: now + interval * 2,
+            ..args
+        })
+        .unwrap();
+        assert!(resources.borrow()[url].borrow().is_some());
+        page.RunTask().unwrap();
+        assert_script(
+            &mut page,
+            r#"if (Array.from(document.fonts, f => f.status).join() !== 'loaded,unloaded')
+                 throw Error('only the requested font should have completed')"#,
+        );
+    });
+}
+
+#[test]
 fn resource_turn_budget_is_shared_by_loading_lifecycle_and_no_script_page() {
     crate::test_thread::run(|| {
         let (mut page, body, resources, finished) = create(false);

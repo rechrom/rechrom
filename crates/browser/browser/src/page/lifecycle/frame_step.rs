@@ -482,15 +482,21 @@ impl PageState {
                 lifecycle.AdvanceTo(LifecycleState::AfterPerformLayout);
                 lifecycle.AdvanceTo(LifecycleState::LayoutClean);
                 doc.view.DidLayout();
-                // FontFaceSetDocument's ready font responses; an outstanding
-                // load never waits here. A font completion is a network task
-                // (FontResource::NotifyFinished): it shares the host turn's
-                // one resource completion with the loader's pass, and a
-                // rendering opportunity admits none.
-                let admitted = frame.Loader().HasResourceCompletionAllowance();
+                // CSSSegmentedFontFace::WillUseFontData (css_segmented_font_face.cc:
+                // 146-157) can first select a face while shaping this line. Start
+                // that request now so an otherwise clean frame has pending work.
+                // Only FontResource::NotifyFinished needs a loader task turn.
                 let completed = match (doc.Resources(), frame.CurrentDocument()) {
-                    (Some(resources), Some(current)) if admitted => {
-                        resources.PollPendingFonts(&mut current.LayoutResourceClient())
+                    (Some(resources), Some(current)) => {
+                        let allowance = if frame.Loader().HasResourceCompletionAllowance() {
+                            usize::MAX
+                        } else {
+                            0
+                        };
+                        resources.PollPendingFontsWithBudget(
+                            &mut current.LayoutResourceClient(),
+                            allowance,
+                        )
                     }
                     _ => 0,
                 };
