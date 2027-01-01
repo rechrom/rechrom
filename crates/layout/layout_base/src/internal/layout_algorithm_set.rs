@@ -267,7 +267,8 @@ pub trait IReplacedLayoutEngine:
 }
 
 // Kept: math_layout_utils metrics shared by table layout and MathMLPainter.
-/// Both constructors return a LayoutBlock with the MathMLBlock runtime class.
+/// Named blocks may use MathMLBlockFlow for token content. Anonymous
+/// blocks always use the MathMLBlock class.
 pub trait IMathMLLayoutEngine:
     IAnonymousLayoutObjectFactory
     + for<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>

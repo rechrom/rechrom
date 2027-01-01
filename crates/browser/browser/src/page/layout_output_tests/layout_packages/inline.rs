@@ -272,13 +272,8 @@ enum Level {
     Line,
 }
 
-fn inline_page(
-    context: &crate::BrowserContext,
-    calls: &Arc<Calls>,
-    level: Level,
-    extra: i32,
-) -> Page {
-    let inline: Arc<dyn IInlineLayoutEngine> = match level {
+fn inline_probe(calls: &Arc<Calls>, level: Level, extra: i32) -> Arc<dyn IInlineLayoutEngine> {
+    match level {
         Level::Inline => Arc::new(InlineProbe {
             inner: InlineLayoutEngine::default(),
             calls: calls.clone(),
@@ -300,7 +295,16 @@ fn inline_page(
                 extra,
             }),
         )),
-    };
+    }
+}
+
+fn inline_page(
+    context: &crate::BrowserContext,
+    calls: &Arc<Calls>,
+    level: Level,
+    extra: i32,
+) -> Page {
+    let inline = inline_probe(calls, level, extra);
     let registry = layout::CreateLayoutRegistry(layout::LayoutOptions {
         inline: Some(inline.clone()),
         ..Default::default()
@@ -728,6 +732,52 @@ fn page_headers_measure_and_lay_out_through_the_selected_inline_layers() {
             page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
             assert_eq!(used(), initial);
             assert_eq!(calls.quote_creates.load(Relaxed), created);
+        }
+    });
+}
+
+#[test]
+fn math_tokens_use_the_selected_inline_and_line_engines() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut reference = None;
+        for (level, extra) in [(Level::Inline, 0), (Level::Inline, 4), (Level::Line, 11)] {
+            let calls = Arc::new(Calls::default());
+            let mut page = optional::host_page(
+                &context,
+                layout::LayoutOptions {
+                    inline: Some(inline_probe(&calls, level, extra)),
+                    mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine)),
+                    ..Default::default()
+                },
+            );
+            page.ParseDocumentSource(
+                r#"<!doctype html><math id="root" display="block" style="width:max-content;font-size:20px">
+                <mtext id="token">hello</mtext></math>"#,
+            ).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let rect = |page: &Page, name| geometry(&page.state, id(&page.state, name))[0].clone();
+            let token = rect(&page, "token");
+            assert!(token.width > 0. && token.height > 0.);
+            assert_eq!(
+                token.width,
+                *reference.get_or_insert(token.width) + f64::from(extra)
+            );
+            assert_eq!(rect(&page, "root").width, token.width);
+            let sample = || [&calls.measures, &calls.layouts].map(|n| n.load(Relaxed));
+            let initial = sample();
+            assert!(initial.into_iter().all(|count| count > 0));
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(sample(), initial);
+            let text = text_id(&page, "hello");
+            edit(&mut page, text, 5, 0, "gg");
+            assert!(rect(&page, "token").width > token.width);
+            assert!(sample()
+                .into_iter()
+                .zip(initial)
+                .all(|(new, old)| new > old));
+            drop(page);
+            assert_eq!(Arc::strong_count(&calls), 1);
         }
     });
 }

@@ -3,7 +3,7 @@
 A host can select either block family independently and have the same
 engine construct its objects, measure their intrinsic widths and lay
 them out. Both default to absent. The layout facade also offers an
-opt-in MathML implementation for rows, spaces and fractions. See the
+opt-in implementation for math rows, spaces, fractions and text tokens. See the
 [host example](../../../crates/layout/README.md#host-supplied-grid-lanes-and-mathml)
 and the [page test](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/optional.rs).
 
@@ -64,7 +64,7 @@ opaque subtree and item requests defined in `grid_layout/src/lanes.rs`.
 There is no process-wide callback or reverse dependency on a concrete
 host implementation.
 
-## MathML rows, spaces and fractions
+## MathML algorithms
 
 The host selects `LayoutOptions { mathml: Some(Arc::new(MathMLLayoutEngine)),
 ..Default::default() }` or passes the instance to `RegisterMathML`. The
@@ -76,6 +76,8 @@ normal block cache and fragment tree retain the result.
 
 | Selection | Measure | Layout |
 |---|---|---|
+| Text-only token | Use the selected Inline engine's intrinsic contributions, plus inline edges. | Place one line with its baseline at the ink ascent. Use ink ascent, descent and edges for the intrinsic height. |
+| Empty or mixed token | Use the selected Block engine and original float input. | Delegate the same node, geometry and constraints to Block. |
 | Space | Empty content and edges. The caller resolves CSS width. | Resolve the block size and baseline from the space style, including depth. |
 | Row | Sum the in-flow contributions including margins. Clamp negative widths to zero. | Align children on the highest baseline. Center the display math root if space permits. |
 | Fraction | Take the larger contribution from two in-flow children. | Center numerator and denominator independently. Use fraction shifts for a visible bar and stack shifts for a zero bar. Publish the fraction flag, baseline and child results. |
@@ -97,6 +99,36 @@ the fallback from `math_layout_utils.h:48-71`,
 `math_fraction_layout_algorithm.cc:16-116`. The layout pass and the
 fraction painter use the same rule thickness and axis height.
 The radical gap and thickness query supplies paint metrics only.
+
+### Token ownership
+
+`mi`, `mn`, `ms` and `mtext` are math block flows. Like
+`core/mathml/mathml_token_element.cc:59-94` and
+`core/layout/mathml/layout_mathml_block_flow.h:15-40`, they accept
+inline children, create a formatting context and stay monolithic.
+Anonymous math blocks keep their original class. The runtime tags
+preserve the correct base prefix for insertion, removal, style changes
+and destruction.
+
+The [token selection](../../../crates/layout/mathml_layout/src/token.rs)
+follows `core/layout/block_node.cc:133-142` and
+`math_layout_utils.cc:237-243`. A text-only token needs an inline
+child and character data only. Comments contribute no text. Both
+entries fall back to the document's Block engine for an empty token
+or an element child. The MathML package depends only on the algorithm
+interfaces for this choice.
+
+For a text-only token, `math_token_layout_algorithm.cc:23-109` measures
+the actual inline items and queries the ink of the original text.
+These can differ when `math-auto` transforms an identifier.
+[PlainTextPainter](../../../crates/text/font_engine/src/plain_text_painter.rs)
+accumulates the shaped runs' bounds with spacing and direction as in
+`platform/fonts/plain_text_node.cc:417-488`. The primary font's
+alphabetic baseline adjusts both ink extents. The Inline engine owns
+the paragraph context, its selected line algorithm and the item
+builder. The token adds one line and finalizes its fragment before
+returning that context. This keeps the borrowed items alive through
+fragment construction.
 
 ### Math depth and font binding
 
@@ -140,13 +172,55 @@ out of sync after a `displaystyle` change.
   checks compact and normal sizes with an explicit denominator font
   size, and confirms release after a clean update.
 
-Tokens and operators, radicals, padded elements and scripts still need
+Operators, radicals, padded elements and scripts still need
 specialized algorithms. Selecting one with this engine reports
 `UnsupportedLayout`. Under/over invalidation, Grid Lanes placement,
 its invalidation, reversed overflow and recursive subgrid operations
 remain open.
 
-## Native checks for the opt-in MathML package
+### Native checks for text tokens
+
+The [Inline and Line probes](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/inline.rs)
+added 4 px and 11 px respectively to max-content measurements. Each
+change reached the token and the enclosing math row. Editing the text
+reran both entries. A clean update reused them. The
+[shaper](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/shaping.rs)
+supplied 13 px and 19 px advances for Latin glyphs. The
+[Block probe](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/block.rs)
+observed empty tokens and tokens with an element child. A comment
+between two text nodes kept the token on the inline path.
+
+A Linux dev host installed the package and used the platform fonts at
+device scale 1. It compared the same edits against Chromium 156.0.8078.79
+in a 320 × 200 viewport. Each state checked five bounding rectangles
+and all pixels returned by `Page::PaintInto`.
+
+| Sample | Exact rectangles | Exact frames |
+|---|---:|---:|
+| Text fractions, font and rule changes | 95/95 | 19/19 |
+| Identifiers, mixed children, empty and bidirectional text | 60/60 | 12/12 |
+| Spacing and fraction regressions | 155/155 | 31/31 |
+| Ordinary HTML control | 15/15 | 3/3 |
+
+The standalone `RasterizePaintArtifact` inspection path uses default
+font settings. All 31 text samples differed on that path, including
+494 pixels in the first fraction. The HTML control also differed.
+The table uses the page's configured renderer for every frame. It
+does not cover native window capture, other platforms or release builds.
+
+Five clients linked one dev Layout library. Only the two clients
+selecting MathML retained its metric and algorithm implementations.
+Each client retained all 13 `ILayoutEngine` methods. The stripped
+Linux shared library sizes below include the text token implementation
+in the last two entries of the MathML column.
+
+| Configuration | Without MathML | With MathML | Difference |
+|---|---:|---:|---:|
+| External registry | 9,909,320 | — | — |
+| Block, Inline and Paint | 14,660,936 | 14,778,024 | +117,088 |
+| Default | 17,586,504 | 17,702,264 | +115,760 |
+
+## Earlier native checks for rows, spaces and fractions
 
 A Linux dev host installed the standard math engine and used DejaVu Sans
 and Liberation Sans. The reference was Chromium 156.0.8078.79 at 320 × 200
@@ -166,7 +240,7 @@ Chromium screenshots in all 31 geometry states, pixel for pixel. This
 comparison ends before Rechrom window compositing. In the style fixtures
 the number of matching samples rose from 44 to 84.
 
-The same host replaced the font metrics engine with one supplying scale
+At `02190568a` the same host replaced the font metrics engine with one supplying scale
 factors of 0.5 and 0.25. Starting at 20 px, the first two levels used
 10 px and 5 px. Omitting the service yielded 14.2 px and 10.082 px.
 The author size of 11 px survived in both configurations. The host also

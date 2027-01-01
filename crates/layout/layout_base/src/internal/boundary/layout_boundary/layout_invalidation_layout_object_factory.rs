@@ -181,7 +181,11 @@ pub(crate) fn CreateLayoutObject(
             create_block(factories.GridLanes(), "grid-lanes", LayoutObjectClass::GridLanes)
         }
         EDisplay::kMath | EDisplay::kBlockMath => {
-            create_block(factories.MathML(), "mathml", LayoutObjectClass::MathMLBlock)
+            // MathMLTokenElement::CreateLayoutObject uses a block flow.
+            // Both math classes dispatch to this same registered engine.
+            let object = create(factories.MathML(), "mathml");
+            assert!(unsafe { &*object }.IsMathML(), "expected a MathML block");
+            object
         }
         EDisplay::kBlockRuby => create(factories.Inline(), "inline"),
         EDisplay::kLayoutCustom | EDisplay::kInlineLayoutCustom => {

@@ -936,10 +936,12 @@ internal.
   sizing and subgrid sizing operate on private Grid state.
   `LayoutOptions.grid_lanes` and `LayoutOptions.mathml` each take one
   host engine for named and anonymous blocks, Measure and Layout.
-  Their factories must return the `GridLanes` or `MathMLBlock` class
-  respectively. Both options default to `None`. The facade exposes the
-  opt-in `mathml_layout` engine for rows, spaces and fractions. It reads
-  the selected font and supplies the same math metrics to Paint and Table.
+  Both options default to `None`. Grid Lanes uses the `GridLanes` class.
+  The opt-in `mathml_layout` engine uses `MathMLBlock` for rows, spaces,
+  fractions and anonymous blocks. Its `MathMLBlockFlow` tokens use the
+  document's Inline engine for text-only content and Block for empty
+  or mixed content. The selected font supplies token ink bounds and
+  shared math metrics for Layout, Paint and Table.
   Grid Lanes remains independent of Grid. Style owns its CSS exposure gate.
   The `replaced_layout` engine in
   `LayoutOptions.replaced` owns creation, image and video updates,

@@ -1187,12 +1187,15 @@ leaves both absent. Layout reports `foundation::UnsupportedLayout` on a
 request for an uninstalled family. Style owns the experimental CSS gate
 for Grid Lanes.
 
-For a document containing math rows, spaces and fractions, select
+For math rows, spaces, fractions and ordinary text tokens, select
 `mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine))`.
 The [MathML package](mathml_layout/src/lib.rs) uses the same registry
-entry as a host engine. It reports unsupported math tokens, scripts,
-radicals and padded elements on demand. The selected font supplies
-math constants for layout and fraction painting.
+entry as a host engine. Its [token algorithm](mathml_layout/src/token.rs)
+uses the installed Inline engine to measure and lay out one line for
+`mi`, `mn`, `ms` and `mtext`. The selected font supplies the ink bounds of
+the original characters. Empty and mixed tokens use the installed Block
+engine. Operators, scripts, radicals and padded elements report
+`UnsupportedLayout` on demand.
 
 ```rust
 use layout::{CreateLayoutRegistry, LayoutEngine, LayoutOptions};
@@ -1219,8 +1222,9 @@ For a manual registry, call `registry::RegisterGridLanes` or
 Construct a `LayoutBlock` over `creation.node` for elements and `None`
 for anonymous wrappers. Set its runtime class to `LayoutObjectClass::GridLanes`
 or `LayoutObjectClass::MathMLBlock` before returning the heap allocation.
-The factory must preserve the `LayoutBlock` prefix. Both algorithm calls
-then use that engine. The [page fixture](../browser/browser/src/page/layout_output_tests/layout_packages/optional.rs)
+Text tokens may instead use `LayoutBlockFlow` with runtime class
+`MathMLBlockFlow`. Preserve the corresponding base prefix in each
+allocation. Both algorithm calls use the selected engine. The [page fixture](../browser/browser/src/page/layout_output_tests/layout_packages/optional.rs)
 shows the two constructors and checks intrinsic widths through the public
 registry. See the [scope and measurements](../../docs/logs/architecture/layout-optional.md).
 

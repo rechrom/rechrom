@@ -893,6 +893,7 @@ impl FontEngine {
             text,
             direction,
             directional_override,
+            None,
         );
         Ok(StyleTextMeasurement {
             width: Some(width),

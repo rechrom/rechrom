@@ -3,6 +3,7 @@
 
 mod algorithm;
 mod metrics;
+mod token;
 
 use algorithm::MathLayoutAlgorithm;
 use foundation::{LayoutUnit, MakeGarbageCollected};
@@ -12,6 +13,7 @@ use layout_base::internal::{
         BlockLayoutParams, BlockMeasureParams, ILayoutAlgorithmEngine, IMathMLLayoutEngine,
     },
     layout_block::LayoutBlock,
+    layout_block_flow::LayoutBlockFlow,
     layout_object::{LayoutObject, LayoutObjectClass},
     layout_object_factory_set::{
         IAnonymousLayoutBlockFactory, ILayoutObjectFactory, LayoutObjectCreation,
@@ -22,7 +24,7 @@ use layout_base::layout_result::LayoutResult;
 use layout_style::style::computed_style::ComputedStyle;
 use metrics::MathMetrics;
 
-/// Supports MathML rows, spaces and fractions. Specialized content that
+/// Supports rows, spaces, fractions and ordinary tokens. Content that
 /// needs another algorithm reports UnsupportedLayout when selected.
 #[derive(Default)]
 pub struct MathMLLayoutEngine;
@@ -37,6 +39,15 @@ fn CreateBlock(block: LayoutBlock) -> *mut LayoutBlock {
 
 impl ILayoutObjectFactory for MathMLLayoutEngine {
     fn Create(&self, creation: &LayoutObjectCreation<'_>, _: &ComputedStyle) -> *mut LayoutObject {
+        // Blink core/mathml/mathml_token_element.cc:88-94 and
+        // core/layout/mathml/layout_mathml_block_flow.h:15-40.
+        if creation.LiveNode().is_some_and(|node| {
+            node.IsMathMLElement() && matches!(node.LocalName(), "mi" | "mn" | "ms" | "mtext")
+        }) {
+            let flow = LayoutBlockFlow::new(creation.node);
+            flow.SetRuntimeClass(LayoutObjectClass::MathMLBlockFlow);
+            return MakeGarbageCollected(flow).cast();
+        }
         CreateBlock(LayoutBlock::new(creation.node)).cast()
     }
 }
@@ -55,10 +66,16 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>>
     }
 
     fn Measure(&self, input: BlockMeasureParams<'a>) -> MinMaxSizesResult {
+        if token::UsesBlockLayout(&input.params.node) {
+            return token::WithBlock(|block| block.Measure(input));
+        }
         MeasureAlgorithm::<MathLayoutAlgorithm>(input.params, input.float_input)
     }
 
     fn Layout(&self, params: BlockLayoutParams<'a>) -> *const LayoutResult {
+        if token::UsesBlockLayout(&params.node) {
+            return token::WithBlock(|block| block.Layout(params));
+        }
         RunAlgorithm::<MathLayoutAlgorithm>(params)
     }
 }

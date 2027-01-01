@@ -87,6 +87,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsBox(object: *const LayoutObject) -> b
             | LayoutObjectClass::FlexibleBox
             | LayoutObjectClass::Grid
             | LayoutObjectClass::BlockFlow
+            | LayoutObjectClass::MathMLBlockFlow
             | LayoutObjectClass::ListItem
             | LayoutObjectClass::OutsideListMarker
             | LayoutObjectClass::TextCombine
@@ -140,6 +141,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsLayoutBlock(object: *const LayoutObje
             | LayoutObjectClass::FlexibleBox
             | LayoutObjectClass::Grid
             | LayoutObjectClass::BlockFlow
+            | LayoutObjectClass::MathMLBlockFlow
             | LayoutObjectClass::ListItem
             | LayoutObjectClass::OutsideListMarker
             | LayoutObjectClass::TextCombine
@@ -172,6 +174,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsLayoutBlockFlow(object: *const Layout
     matches!(
         class(object),
         LayoutObjectClass::BlockFlow
+            | LayoutObjectClass::MathMLBlockFlow
             | LayoutObjectClass::ListItem
             | LayoutObjectClass::OutsideListMarker
             | LayoutObjectClass::TextCombine
@@ -872,6 +875,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsEligibleForPaintOrLayoutContainment(
             | LayoutObjectClass::FlexibleBox
             | LayoutObjectClass::Grid
             | LayoutObjectClass::BlockFlow
+            | LayoutObjectClass::MathMLBlockFlow
             | LayoutObjectClass::ListItem
             | LayoutObjectClass::OutsideListMarker
             | LayoutObjectClass::TextCombine
@@ -905,6 +909,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsEligibleForPaintOrLayoutContainment(
 pub extern "Rust" fn DispatchLayoutObjectIsInitialLetterBox(object: *const LayoutObject) -> bool {
     match class(object) {
         LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
@@ -951,6 +956,7 @@ pub extern "Rust" fn DispatchLayoutObjectIsValidColumnSpannerInTree(
         | LayoutObjectClass::FlexibleBox
         | LayoutObjectClass::Grid
         | LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
@@ -1070,6 +1076,7 @@ pub extern "Rust" fn DispatchLayoutObjectAddChild(
             unsafe { &mut *object.cast::<LayoutView>() }.AddChild(child, before_child)
         }
         LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
@@ -1127,6 +1134,7 @@ pub extern "Rust" fn DispatchLayoutObjectVirtualChildren(
         | LayoutObjectClass::FlexibleBox
         | LayoutObjectClass::Grid
         | LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
@@ -1182,6 +1190,7 @@ pub extern "Rust" fn DispatchLayoutObjectGetName(object: *const LayoutObject) ->
     match class(object) {
         LayoutObjectClass::View => "LayoutView",
         LayoutObjectClass::BlockFlow => "LayoutBlockFlow",
+        LayoutObjectClass::MathMLBlockFlow => "LayoutMathMLBlockFlow",
         LayoutObjectClass::ListItem => "LayoutListItem",
         LayoutObjectClass::InlineListItem => "LayoutInlineListItem",
         LayoutObjectClass::SvgInline => "LayoutSVGInline",
@@ -1255,7 +1264,9 @@ pub extern "Rust" fn DispatchLayoutBlockFlowCreatesNewFormattingContext(
     assert!(!flow.is_null());
     if matches!(
         class(flow.cast::<LayoutObject>()),
-        LayoutObjectClass::TextControlSingleLine
+        // Blink core/layout/mathml/layout_mathml_block_flow.h:24-40.
+        LayoutObjectClass::MathMLBlockFlow
+            | LayoutObjectClass::TextControlSingleLine
             | LayoutObjectClass::TextControlMultiLine
             | LayoutObjectClass::Fieldset
             | LayoutObjectClass::TableCell
@@ -1296,7 +1307,8 @@ pub extern "Rust" fn DispatchLayoutBlockFlowIsFragmentationContextRoot(
 // cpp: layoutng/internal/layout_box.h:773-787
 pub extern "Rust" fn LayoutBoxCreatesNewFormattingContextProvider(box_: &LayoutBox) -> bool {
     match class(box_ as *const LayoutBox as *const LayoutObject) {
-        LayoutObjectClass::TextControlSingleLine
+        LayoutObjectClass::MathMLBlockFlow
+        | LayoutObjectClass::TextControlSingleLine
         | LayoutObjectClass::TextControlMultiLine
         | LayoutObjectClass::Fieldset
         | LayoutObjectClass::TableCell
@@ -1334,6 +1346,7 @@ pub extern "Rust" fn LayoutBoxIsFragmentationContextRootProvider(box_: &LayoutBo
             unsafe { &*object.cast::<LayoutView>() }.IsFragmentationContextRoot()
         }
         LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
@@ -1487,6 +1500,7 @@ fn IsLayoutBlockClass(runtime_class: LayoutObjectClass) -> bool {
             | LayoutObjectClass::FlexibleBox
             | LayoutObjectClass::Grid
             | LayoutObjectClass::BlockFlow
+            | LayoutObjectClass::MathMLBlockFlow
             | LayoutObjectClass::ListItem
             | LayoutObjectClass::OutsideListMarker
             | LayoutObjectClass::TextCombine
@@ -1576,6 +1590,7 @@ pub extern "Rust" fn DispatchLayoutBoxModelObjectVisualOverflowRect(
         | LayoutObjectClass::TableRow
         | LayoutObjectClass::TableSection
         | LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
@@ -1646,6 +1661,7 @@ pub extern "Rust" fn DispatchLayoutObjectAddOutlineRects(
             )
         }
         LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
@@ -1929,6 +1945,7 @@ pub extern "Rust" fn DispatchLayoutObjectStyleDidChange(
             context,
         ),
         LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
         | LayoutObjectClass::TextControlSingleLine
@@ -2070,6 +2087,7 @@ pub extern "Rust" fn DispatchLayoutObjectWillBeDestroyed(object: *mut LayoutObje
         }
         LayoutObjectClass::View => unsafe { &mut *object.cast::<LayoutView>() }.WillBeDestroyed(),
         LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
@@ -2154,6 +2172,7 @@ pub extern "Rust" fn DispatchLayoutObjectRemoveChild(
                 .SvgTextRemoveChild(unsafe { &mut *object.cast::<LayoutBlockFlow>() }, old_child);
         }
         LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
@@ -2199,6 +2218,7 @@ pub extern "Rust" fn DispatchLayoutBoxModelObjectCanMergeWith(
 
     match class(owner.cast::<LayoutObject>()) {
         LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
@@ -2245,6 +2265,7 @@ pub extern "Rust" fn LayoutBoxCreateAnonymousBoxWithSameTypeAsProvider(
         | LayoutObjectClass::FlexibleBox
         | LayoutObjectClass::Grid
         | LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
@@ -2361,6 +2382,7 @@ fn is_box_class(class: LayoutObjectClass) -> bool {
             | LayoutObjectClass::FlexibleBox
             | LayoutObjectClass::Grid
             | LayoutObjectClass::BlockFlow
+            | LayoutObjectClass::MathMLBlockFlow
             | LayoutObjectClass::ListItem
             | LayoutObjectClass::OutsideListMarker
             | LayoutObjectClass::TextCombine
@@ -2412,6 +2434,7 @@ pub extern "Rust" fn DispatchLayoutBoxModelUpdateFromStyle(object: *mut LayoutBo
         | LayoutObjectClass::MathMLBlock
         | LayoutObjectClass::FlexibleBox
         | LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
@@ -2604,6 +2627,7 @@ pub extern "Rust" fn DispatchLayoutObjectRespectsCSSOverflow(object: &LayoutObje
         | LayoutObjectClass::FlexibleBox
         | LayoutObjectClass::Grid
         | LayoutObjectClass::BlockFlow
+        | LayoutObjectClass::MathMLBlockFlow
         | LayoutObjectClass::ListItem
         | LayoutObjectClass::OutsideListMarker
         | LayoutObjectClass::TextCombine
@@ -2721,12 +2745,15 @@ pub extern "Rust" fn DispatchLayoutObjectIsLayoutGridLanes(object: *const Layout
 
 // cpp: layout/mathml/layout_mathml_block.h LayoutMathMLBlock::IsMathML
 pub extern "Rust" fn DispatchLayoutObjectIsMathML(object: *const LayoutObject) -> bool {
-    class(object) == LayoutObjectClass::MathMLBlock
+    matches!(
+        class(object),
+        LayoutObjectClass::MathMLBlock | LayoutObjectClass::MathMLBlockFlow
+    )
 }
 
 // cpp: layout/mathml/layout_mathml_block.cc LayoutMathMLBlock::IsMathMLRoot
 pub extern "Rust" fn DispatchLayoutObjectIsMathMLRoot(object: *const LayoutObject) -> bool {
-    DispatchLayoutObjectIsMathML(object)
+    class(object) == LayoutObjectClass::MathMLBlock
         && unsafe { &*object }
             .GetNode()
             .is_some_and(|node| node.IsMathMLElement() && node.LocalName() == "math")

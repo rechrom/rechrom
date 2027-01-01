@@ -33,24 +33,60 @@ impl IFontShapingEngine for AdvanceProbe {
     }
 }
 
+fn shaping_context(step: i32) -> (BrowserContext, Arc<AdvanceProbe>) {
+    let probe = Arc::new(AdvanceProbe {
+        step,
+        calls: AtomicUsize::new(0),
+        mixed: Mutex::default(),
+        latin: Mutex::default(),
+    });
+    let fonts = FontServices::new(
+        FontComponents {
+            shaping: Some(probe.clone()),
+            ..Default::default()
+        },
+        None,
+    );
+    let context = BrowserContext::new(None, ContextOptions::new(fonts.into()));
+    (context, probe)
+}
+
+#[test]
+fn math_token_ink_and_width_follow_the_document_shaper() {
+    crate::test_thread::run(|| {
+        for step in [13, 19] {
+            let (context, probe) = shaping_context(step);
+            let mut page = optional::host_page(
+                &context,
+                layout::LayoutOptions {
+                    mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine)),
+                    ..Default::default()
+                },
+            );
+            for text in ["abc", "abcd"] {
+                let before = probe.calls.load(Relaxed);
+                page.ParseDocumentSource(&format!(
+                    r#"<!doctype html><math display="block" style="font:20px sans-serif;width:max-content">
+                    <mtext id="box">{text}</mtext></math>"#
+                )).unwrap();
+                page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+                let rect = &geometry(&page.state, id(&page.state, "box"))[0];
+                assert_eq!(rect.width, f64::from(step) * text.len() as f64);
+                assert!(rect.height > 0.);
+                let after = probe.calls.load(Relaxed);
+                assert!(after > before);
+                page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+                assert_eq!(probe.calls.load(Relaxed), after);
+            }
+        }
+    });
+}
+
 #[test]
 fn font_shaping_drives_inline_measurement_and_line_breaks() {
     crate::test_thread::run(|| {
         for step in [13, 19] {
-            let probe = Arc::new(AdvanceProbe {
-                step,
-                calls: AtomicUsize::new(0),
-                mixed: Mutex::default(),
-                latin: Mutex::default(),
-            });
-            let fonts = FontServices::new(
-                FontComponents {
-                    shaping: Some(probe.clone()),
-                    ..Default::default()
-                },
-                None,
-            );
-            let context = BrowserContext::new(None, ContextOptions::new(fonts.into()));
+            let (context, probe) = shaping_context(step);
             let alloc = context.memory_allocator.child("Page");
             let rendering = PageRendering::default_in(&alloc, context.options.fonts.render, None);
             let mut config = PageConfig::new(&context, 320., 200., rendering);

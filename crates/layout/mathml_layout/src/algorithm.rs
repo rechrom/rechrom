@@ -31,13 +31,14 @@ use layout_geometry::geometry::{
 use std::ptr::null;
 use style_values::EDisplay;
 
-type Base = LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>;
+pub(super) type Base = LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>;
 
 #[derive(PartialEq, Eq)]
 enum Kind {
     Row,
     Space,
     Fraction,
+    Token,
 }
 
 fn Children(node: &BlockNode) -> impl Iterator<Item = BlockNode> {
@@ -54,6 +55,9 @@ fn Children(node: &BlockNode) -> impl Iterator<Item = BlockNode> {
 // math_layout_utils.cc:68-94. Invalid fractions use ordinary row layout.
 // Unsupported specialized content must not silently lose its text or glyphs.
 fn Select(node: &BlockNode) -> Kind {
+    if node.IsBlockFlow() {
+        return Kind::Token;
+    }
     let Some(element) = node.GetDOMNode().filter(|e| e.IsMathMLElement()) else {
         return Kind::Row;
     };
@@ -68,12 +72,10 @@ fn Select(node: &BlockNode) -> Kind {
         {
             Kind::Fraction
         }
-        "mi" | "mn" | "mo" | "ms" | "mtext" | "msqrt" | "mroot" | "mpadded" | "msub" | "msup"
-        | "msubsup" | "munder" | "mover" | "munderover" | "mmultiscripts" => {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "mathml tokens, radicals, padded elements and scripts require specialized layout",
-            ))
-        }
+        "mo" | "msqrt" | "mroot" | "mpadded" | "msub" | "msup" | "msubsup" | "munder" | "mover"
+        | "munderover" | "mmultiscripts" => std::panic::panic_any(UnsupportedLayout::new(
+            "mathml operators, radicals, padded elements and scripts require specialized layout",
+        )),
         _ => Kind::Row,
     }
 }
@@ -92,6 +94,8 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
         let mut base = Base::from_params(params);
         if kind == Kind::Fraction {
             base.container_builder_.SetIsMathMLFraction();
+        } else if kind == Kind::Token {
+            base.container_builder_.SetIsInlineFormattingContext(true);
         }
         Self { base, kind }
     }
@@ -100,6 +104,9 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
     // math_fraction_layout_algorithm.cc:274-298 and math_layout_utils.cc:47-66.
     fn compute_min_max_sizes(&mut self, _: &MinMaxSizesFloatInput) -> MinMaxSizesResult {
         let base = &self.base;
+        if self.kind == Kind::Token {
+            return crate::token::Measure(base);
+        }
         let edges = base.BorderScrollbarPadding();
         if let Some(result) = CalculateMinMaxSizesIgnoringChildren(base.Node(), edges) {
             return result;
@@ -144,26 +151,37 @@ impl LayoutAlgorithmImplementation for MathLayoutAlgorithm {
                     edges.BlockSum(),
                 )
             }
+            Kind::Token => return crate::token::Layout(base),
             Kind::Row => LayoutRow(base),
             Kind::Fraction => LayoutFraction(base),
         };
-        let block = ComputeBlockSizeForFragment(
-            base.GetConstraintSpace(),
-            base.Node(),
-            base.BorderPadding(),
-            intrinsic,
-            base.container_builder_.InitialBorderBoxSize().inline_size,
-            kIndefiniteSize,
-        );
-        let builder = &mut base.container_builder_;
-        builder.SetBaselines(baseline);
-        builder.SetIntrinsicBlockSize(intrinsic);
-        builder.SetFragmentsTotalBlockSize(block);
-        if self.kind != Kind::Space {
-            builder.HandleOofsAndSpecialDescendants();
-        }
-        builder.ToBoxFragment()
+        Finish(base, baseline, intrinsic, self.kind != Kind::Space)
     }
+}
+
+// Finish inside the inline context when the result contains line items.
+pub(super) fn Finish(
+    base: &mut Base,
+    baseline: LayoutUnit,
+    intrinsic: LayoutUnit,
+    handle_oofs: bool,
+) -> *const LayoutResult {
+    let block = ComputeBlockSizeForFragment(
+        base.GetConstraintSpace(),
+        base.Node(),
+        base.BorderPadding(),
+        intrinsic,
+        base.container_builder_.InitialBorderBoxSize().inline_size,
+        kIndefiniteSize,
+    );
+    let builder = &mut base.container_builder_;
+    builder.SetBaselines(baseline);
+    builder.SetIntrinsicBlockSize(intrinsic);
+    builder.SetFragmentsTotalBlockSize(block);
+    if handle_oofs {
+        builder.HandleOofsAndSpecialDescendants();
+    }
+    builder.ToBoxFragment()
 }
 
 // Keep the child result alive in the layout scope until the row baseline or

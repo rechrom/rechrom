@@ -9,6 +9,8 @@ use std::sync::atomic::Ordering::Relaxed;
 struct WiderFlow {
     measures: AtomicUsize,
     layouts: AtomicUsize,
+    math_measures: AtomicUsize,
+    math_layouts: AtomicUsize,
 }
 
 struct SuppliedFlow(Arc<WiderFlow>);
@@ -20,6 +22,9 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>> f
 
     fn Measure(&self, input: BlockMeasureParams<'a>) -> MinMaxSizesResult {
         self.0.measures.fetch_add(1, Relaxed);
+        if input.params.node.IsMathML() {
+            self.0.math_measures.fetch_add(1, Relaxed);
+        }
         let mut result = BlockFlowEngine.Measure(input);
         result.sizes.max_size += LayoutUnit::from_signed(7);
         result
@@ -27,6 +32,11 @@ impl<'a> ILayoutAlgorithmEngine<BlockLayoutParams<'a>, BlockMeasureParams<'a>> f
 
     fn Layout(&self, params: BlockLayoutParams<'a>) -> *const LayoutResult {
         self.0.layouts.fetch_add(1, Relaxed);
+        if params.node.IsMathML() {
+            assert!(params.node.IsBlockFlow());
+            assert!(params.node.CreatesNewFormattingContext());
+            self.0.math_layouts.fetch_add(1, Relaxed);
+        }
         BlockFlowEngine.Layout(params)
     }
 }
@@ -151,5 +161,49 @@ fn supplied_block_controls_simplified_layout_and_full_retry() {
         }
         drop(page);
         assert_eq!(Arc::strong_count(&block), 1);
+    });
+}
+
+#[test]
+fn math_tokens_delegate_empty_and_mixed_content_to_the_selected_block() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let flow = Arc::new(WiderFlow::default());
+        let mut page = optional::host_page(
+            &context,
+            layout::LayoutOptions {
+                block: Arc::new(BlockLayoutEngine::new(Box::new(SuppliedFlow(flow.clone())))),
+                mathml: Some(Arc::new(layout::registry::MathMLLayoutEngine)),
+                ..Default::default()
+            },
+        );
+        let sample = || {
+            [
+                flow.math_measures.load(Relaxed),
+                flow.math_layouts.load(Relaxed),
+            ]
+        };
+        for (content, block) in [
+            ("12", false),
+            ("", true),
+            ("x<!-- comment -->y", false),
+            ("<span>xy</span>z", true),
+            ("xy", false),
+        ] {
+            let before = sample();
+            page.ParseDocumentSource(&format!(
+                r#"<!doctype html><math display="block" style="width:max-content"><mtext>{content}</mtext></math>"#
+            )).unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let after = sample();
+            assert!(
+                after.into_iter().zip(before).all(|(a, b)| (a > b) == block),
+                "{content}: {before:?} -> {after:?}"
+            );
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(sample(), after);
+        }
+        drop(page);
+        assert_eq!(Arc::strong_count(&flow), 1);
     });
 }

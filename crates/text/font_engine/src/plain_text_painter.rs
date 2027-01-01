@@ -225,6 +225,7 @@ impl PlainTextPainter {
         text: &[u16],
         direction: TextDirection,
         directional_override: bool,
+        mut glyph_bounds: Option<&mut gfx::RectF>,
     ) -> f32 {
         if text.is_empty() {
             return 0.;
@@ -244,7 +245,33 @@ impl PlainTextPainter {
             if spacing.HasSpacing() {
                 result.ApplySpacing(&mut spacing, item.start as i32);
             }
+            // Blink platform/fonts/plain_text_node.cc:417-488. A width-only
+            // query has no need to compute or union glyph bounds.
+            if let Some(bounds) = glyph_bounds.as_deref_mut() {
+                let mut ink = result.ComputeInkBounds();
+                if spacing.HasSpacing() && result.Width() < 0. {
+                    let left = result.Width().min(ink.width());
+                    if left < ink.x() {
+                        ink = gfx::RectF::new(
+                            gfx::PointF::new(left, ink.y()),
+                            gfx::SizeF::new(ink.right() - left, ink.height()),
+                        );
+                    }
+                }
+                let x = if direction == TextDirection::kRtl {
+                    -width - result.Width()
+                } else {
+                    width
+                };
+                ink.Offset(x, 0.);
+                bounds.Union(ink);
+            }
             width += result.Width();
+        }
+        if direction == TextDirection::kRtl {
+            if let Some(bounds) = glyph_bounds {
+                bounds.Offset(width, 0.);
+            }
         }
         width
     }

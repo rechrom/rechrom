@@ -118,7 +118,7 @@ impl IMathMLLayoutEngine for HostBlock {
     }
 }
 
-fn host_page(context: &crate::BrowserContext, options: layout::LayoutOptions) -> Page {
+pub(super) fn host_page(context: &crate::BrowserContext, options: layout::LayoutOptions) -> Page {
     let registry = layout::CreateLayoutRegistry(options);
     let mut rendering = styled_engines();
     rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));

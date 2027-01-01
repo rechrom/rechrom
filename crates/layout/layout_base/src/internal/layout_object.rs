@@ -520,6 +520,7 @@ pub enum LayoutObjectClass {
     Text,
     GridLanes,
     MathMLBlock,
+    MathMLBlockFlow,
 }
 
 impl LayoutObjectClass {

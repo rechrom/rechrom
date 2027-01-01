@@ -57,6 +57,16 @@ impl Font {
         }
         unsafe { &*text_info.shape_result }.ComputeInkBounds()
     }
+    /// Ink of the original text run using this font's selected shaper.
+    /// Blink platform/fonts/plain_text_painter.cc:179-183.
+    pub fn PlainTextInkBounds(&self, text: &[u16], direction: foundation::TextDirection) -> gfx::RectF {
+        let mut bounds = gfx::RectF::default();
+        crate::plain_text_painter::PlainTextPainter::ComputeInlineSizeForFont(
+            self, text, direction, false, Some(&mut bounds),
+        );
+        bounds
+    }
+
     // cpp: font_engine/fonts/font_data.cc:33
     pub fn new(description: FontDescription) -> Self {
         Self {
