@@ -29,6 +29,7 @@ pub(super) struct ActiveStyleUpdate {
 pub(super) struct SheetDependencies {
     per_sheet: Vec<SelectorDependencies>,
     merged: SelectorDependencies,
+    pub(super) has_container_queries: bool,
 }
 
 impl DocumentStyleEngine {
@@ -509,7 +510,11 @@ impl DocumentStyleEngine {
             for sheet in &per_sheet {
                 merged.Merge(sheet);
             }
-            Rc::new(SheetDependencies { per_sheet, merged })
+            // LocalFrameView asks after every layout. Compute this feature
+            // once per active sheet collection, including adopted sheets.
+            let has_container_queries = CSS_REGISTRY.Contains(CSSModule::ContainerQueries)
+                && active_sheets.iter().any(|(sheet, _)| sheet.HasContainerQueries());
+            Rc::new(SheetDependencies { per_sheet, merged, has_container_queries })
         };
         dependency_trace.set("retained_hits", retained_hits as f64);
         dependency_trace.set("contents_hits", contents_hits as f64);

@@ -19,6 +19,12 @@ pub trait StyleQueries {
     /// A StyleEngine can only be attached to its original Document.
     fn BelongsTo(&self, document: &Document) -> bool;
 
+    /// Document::NeedsLayoutTreeUpdate (document.cc). A replacement engine
+    /// may additionally have work that is not represented on a DOM node.
+    fn NeedsStyleUpdate(&self, document: &Document) -> bool {
+        DocumentNeedsStyleUpdate(document)
+    }
+
     /// Compute Element::SetInlineStyleProperty's next declaration for a
     /// typed pixel length. The caller applies it after releasing the view.
     /// A detached document or a missing node has no declaration to edit.
@@ -95,7 +101,28 @@ pub trait StyleQueries {
     fn CustomPropertyMemoryDiagnostics(&self) -> CustomPropertyMemoryDiagnostics;
 }
 
+// The SVG use instance tree is prepared by the frame before matching.
+// A CSSOM edit can be pending before the sheet revision advances.
+#[inline]
+fn DocumentNeedsStyleUpdate(document: &Document) -> bool {
+    use dom::document_lifecycle::LifecycleState;
+    let state = document.StyleState();
+    document.Lifecycle().GetState() < LifecycleState::StyleClean
+        || state.all_dirty
+        || !state.changes.is_empty()
+        || state.fonts_need_update
+        || (CSS_REGISTRY.Contains(CSSModule::CSSOMEditing) && document.HasPendingCSSOMEdits())
+        || document.NeedsSVGUseInstanceUpdate()
+}
+
 impl StyleQueries for DocumentStyleEngine {
+    #[inline]
+    fn NeedsStyleUpdate(&self, document: &Document) -> bool {
+        self.pending_style_update
+            || DocumentNeedsStyleUpdate(document)
+            || self.sheet_revision != Some(document.StyleState().sheet_revision)
+    }
+
     #[inline]
     fn BelongsTo(&self, document: &Document) -> bool {
         self.document == document.RootHandle() && !self.detached
@@ -158,10 +185,7 @@ impl StyleQueries for DocumentStyleEngine {
     }
     #[inline]
     fn HasContainerQueries(&self) -> bool {
-        if !CSS_REGISTRY.Contains(CSSModule::ContainerQueries) {
-            return false;
-        }
-        self.active_sheets.iter().any(|(sheet, _)| sheet.HasContainerQueries())
+        self.sheet_dependencies.has_container_queries
     }
     #[inline]
     fn NeedsContainerSizes(&self) -> bool {

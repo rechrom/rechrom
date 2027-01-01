@@ -176,6 +176,9 @@ pub struct DocumentStyleEngine {
     pub(crate) cssom_document: Rc<crate::cssom_execution_context::DocumentCSSOMSource>,
     document: dom::Node,
     arena: std::rc::Weak<RefCell<DOM>>,
+    // Frame and selector inputs need not dirty a DOM node. Consume the
+    // outstanding work only when a complete document pass succeeds.
+    pending_style_update: bool,
     selectors: Rc<RefCell<SelectorDocumentState>>,
     style_sheets: Rc<dyn IStyleSheetEngine>,
     invalidation: Rc<dyn IStyleInvalidationEngine>,
@@ -398,6 +401,7 @@ impl DocumentStyleEngine {
         Self {
             document: owner.GetDocument().RootHandle(),
             arena: Default::default(),
+            pending_style_update: false,
             detached: false,
             resolver_state: ::resolver::style_resolver::DocumentResolverState::new(
                 cssom_document.clone(),

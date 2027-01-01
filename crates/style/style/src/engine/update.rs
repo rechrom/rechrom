@@ -98,31 +98,21 @@ impl DocumentStyleEngine {
                     .unwrap_or_else(|error| panic!("{error}")),
             ),
             StyleMutation::ContainerSizesChanged(sizes) => {
-                let sizes = sizes
-                    .iter()
-                    .filter_map(|&(element, width, height)| {
-                        element
-                            .Index(document.GetDocument())
-                            .map(|node| (node, width, height))
-                    })
-                    .collect::<Vec<_>>();
+                let sizes = sizes.iter().filter_map(|&(element, width, height)| {
+                    element.Index(document.GetDocument()).map(|node| (node, width, height))
+                });
                 style_if(
                     self.SetContainerSizes(document, sizes)
                         .unwrap_or_else(|error| panic!("container size publication failed: {error}")),
                 )
             }
             StyleMutation::ContainerSizesChangedForNodes(sizes) => {
-                let sizes = {
-                    let owner = document.GetDocument();
-                    sizes
-                        .filter_map(|(node_id, width, height)| {
-                            owner
-                                .FindNodeById(node_id)
-                                .filter(|&node| owner.ElementHandle(node).is_some())
-                                .map(|node| (node, width, height))
-                        })
-                        .collect::<Vec<_>>()
-                };
+                let owner = document.GetDocument();
+                let sizes = sizes.filter_map(|(node_id, width, height)| {
+                    owner.FindNodeById(node_id)
+                        .filter(|&node| owner.ElementHandle(node).is_some())
+                        .map(|node| (node, width, height))
+                });
                 style_if(
                     self.SetContainerSizes(document, sizes)
                         .unwrap_or_else(|error| panic!("container size publication failed: {error}")),
@@ -190,7 +180,9 @@ impl DocumentStyleEngine {
         let media = self.media_values.clone();
         let user_agent = self.UserAgentStyleSheets();
         let sheets = user_agent.ForDocument(document.GetDocument(), media.theme.mobile_media_controls);
-        self.UpdateForStyleRequest(document.GetDocumentMut(), &media, sheets.into(), None, None)
+        let impact = self.UpdateForStyleRequest(document.GetDocumentMut(), &media, sheets.into(), None, None)?;
+        self.pending_style_update = false;
+        Ok(impact)
     }
 
     /// cpp: style_engine.cc:1373-1386 StyleEngine::FontsNeedUpdate's
@@ -281,7 +273,7 @@ impl DocumentStyleEngine {
     /// Descendant query matches must be revisited even when CSS/DOM are unchanged.
     pub(crate) fn SetContainerState(
         &mut self,
-        owner: &mut DOM,
+        owner: &DOM,
         node: usize,
         state: Option<ContainerState>,
     ) -> Result<bool, DocumentStyleError> {
@@ -289,8 +281,12 @@ impl DocumentStyleEngine {
         if owner.GetDocument().RootHandle() != self.document {
             return Err(DocumentStyleError::WrongDocument);
         }
+        Ok(self.UpdateContainerState(node, state))
+    }
+
+    fn UpdateContainerState(&mut self, node: usize, state: Option<ContainerState>) -> bool {
         let Some(dependencies) = self.container_dependencies.first_mut() else {
-            return Ok(false);
+            return false;
         };
         let changed = self.container_states.get(&node) != state.as_ref();
         if changed {
@@ -301,7 +297,7 @@ impl DocumentStyleEngine {
             }
             dependencies.invalidated.insert(node);
         }
-        Ok(changed)
+        changed
     }
 
     /// Replace the completed layout's size observations. Scroll/anchor state
@@ -309,7 +305,7 @@ impl DocumentStyleEngine {
     /// unavailable rather than becoming a negative query result.
     pub(crate) fn SetContainerSizes(
         &mut self,
-        owner: &mut DOM,
+        owner: &DOM,
         sizes: impl IntoIterator<Item = (usize, f64, f64)>,
     ) -> Result<bool, DocumentStyleError> {
         self.EnsureAttached()?;
@@ -330,23 +326,22 @@ impl DocumentStyleEngine {
                 continue;
             };
             seen.insert(node);
-            let mut state = self
-                .container_states
-                .get(&node)
-                .cloned()
-                .unwrap_or_else(|| {
-                    ContainerState::SizeOnly(width, height, computed_style.GetWritingDirection())
-                });
+            let previous = self.container_states.get(&node);
+            if previous.is_some_and(|state| state.width == Some(width) && state.height == Some(height)) {
+                continue;
+            }
+            let mut state = previous.cloned().unwrap_or_else(|| {
+                ContainerState::SizeOnly(width, height, computed_style.GetWritingDirection())
+            });
             state.width = Some(width);
             state.height = Some(height);
-            changed |= self.SetContainerState(owner, node, Some(state))?;
+            changed |= self.UpdateContainerState(node, Some(state));
         }
         let Some(dependencies) = self.container_dependencies.first_mut() else {
             return Ok(false);
         };
-        let previous = std::mem::replace(&mut dependencies.layout_nodes, seen);
-        let removed = previous.difference(&dependencies.layout_nodes).copied().collect::<Vec<_>>();
-        for node in removed {
+        let previous = std::mem::take(&mut dependencies.layout_nodes);
+        for &node in previous.difference(&seen) {
             let state = self
                 .container_states
                 .get(&node)
@@ -359,7 +354,10 @@ impl DocumentStyleEngine {
                         || state.anchored_state_available)
                         .then_some(state)
                 });
-            changed |= self.SetContainerState(owner, node, state)?;
+            changed |= self.UpdateContainerState(node, state);
+        }
+        if let Some(dependencies) = self.container_dependencies.first_mut() {
+            dependencies.layout_nodes = seen;
         }
         Ok(changed)
     }

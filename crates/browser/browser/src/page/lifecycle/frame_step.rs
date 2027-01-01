@@ -8,16 +8,10 @@ use layout::lifecycle::{DocumentLease, ScrollLayoutUpdate, WithPageStyles};
 use layout::mutation::LayoutMutation;
 use style::mutation::{StyleChangeSet, StyleFrameUpdate, StyleTreeUpdate};
 
-/// Document::NeedsLayoutTreeUpdate's style half is clean. A pending use
-/// instance update is NeedsFullLayoutTreeUpdate's `use_elements_needing_
-/// update_` term (document.cc), so UpdateStyleAndLayoutTree runs
-/// UpdateUseShadowTreesIfNeeded even when no style is dirty.
-pub(super) fn StyleClean(document: &Document) -> bool {
-    let pending = document.StyleState();
-    document.Lifecycle().GetState() >= LifecycleState::StyleClean
-        && !pending.all_dirty
-        && pending.changes.is_empty()
-        && !document.NeedsSVGUseInstanceUpdate()
+/// Check before entering InStyleRecalc or reusing a clean frame. The
+/// installed engine knows both the document's and its own pending inputs.
+pub(super) fn StyleClean(doc: &DocumentEngines, document: &Document) -> bool {
+    doc.style.as_ref().is_some_and(|style| !style.borrow().Query().NeedsStyleUpdate(document))
 }
 
 /// PrePaint can walk `doc`'s resident LayoutView result.
@@ -313,7 +307,7 @@ impl LocalFrame {
         let _ = doc.Style().borrow_mut().UpdateTree(
             StyleTreeUpdate::InteractionStateChanged(interaction),
         );
-        if StyleClean(doc.document.borrow().GetDocument()) {
+        if StyleClean(doc, doc.document.borrow().GetDocument()) {
             return None;
         }
         // Document::UpdateStyleAndLayoutTree, after the clean early return.
@@ -531,7 +525,10 @@ impl LocalFrame {
         }
         // Only the local root's PaintArtifactCompositor updates scroll
         // translations directly; otherwise the update's PrePaint visits them.
-        if !self.IsLocalRoot() || !style_impact.IsEmpty() || !StyleClean(doc.document.borrow().GetDocument()) {
+        if !self.IsLocalRoot()
+            || !style_impact.IsEmpty()
+            || !StyleClean(&doc, doc.document.borrow().GetDocument())
+        {
             return;
         }
         // An offset cc already applied (`compositor_owned`) still updates the
