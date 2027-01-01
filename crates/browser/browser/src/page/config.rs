@@ -62,6 +62,9 @@ pub struct PagePreferences {
     pub viewport_meta_enabled: bool,
     /// Leave clipping to the embedding viewport for edge-to-edge content.
     pub main_frame_clips_content: bool,
+    /// WebPreferences::hide_scrollbars suppresses scrollbar creation.
+    /// The viewport and its contents remain scrollable.
+    pub hide_scrollbars: bool,
     /// None preserves the scrollbar theme supplied by the platform.
     pub overlay_scrollbars: Option<bool>,
 }
@@ -75,6 +78,7 @@ impl Default for PagePreferences {
             viewport_enabled: false,
             viewport_meta_enabled: false,
             main_frame_clips_content: true,
+            hide_scrollbars: false,
             overlay_scrollbars: None,
         }
     }
@@ -185,6 +189,10 @@ impl Page {
         host.environment.device_pixel_ratio = scale;
         host.environment.layout_zoom_factor = scale;
         host.environment.prefers_reduced_motion = preferences.prefers_reduced_motion;
+        // WebViewImpl::ApplyWebPreferences (web_view_impl.cc:1666).
+        if let Some(viewport) = host.viewport.as_mut() {
+            viewport.hide_scrollbars = preferences.hide_scrollbars;
+        }
         if let Some(metrics) = host.environment.scrollbar_theme.as_mut() {
             if let Some(services) = platform {
                 (services.scrollbar_theme)(metrics);

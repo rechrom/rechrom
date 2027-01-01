@@ -52,6 +52,7 @@ impl Options {
             // embedding viewport clips the page, outside the visual pan.
             main_frame_clips_content: !self.bottom_navigation(),
             overlay_scrollbars: overlay_scrollbars()?,
+            ..PagePreferences::default()
         })
     }
 }
