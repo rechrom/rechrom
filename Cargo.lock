@@ -1670,7 +1670,6 @@ dependencies = [
  "animation",
  "document",
  "dom",
- "foundation",
  "layout",
  "memory_allocator",
  "paint_skia",
@@ -4640,6 +4639,7 @@ dependencies = [
  "layout_style_paint",
  "memory_allocator",
  "paint_input_types",
+ "paint_skia",
  "resize_observer",
  "scroll_snap",
  "style_values",
@@ -4863,7 +4863,6 @@ dependencies = [
  "load_loop",
  "loader_contracts",
  "navigation_history",
- "page",
  "resources",
  "transport",
 ]
@@ -5672,38 +5671,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "page"
-version = "0.0.1"
-dependencies = [
- "decode_contracts",
- "decoder",
- "fetcher",
- "frame",
- "page_contracts",
- "resources",
- "url_loader",
- "xhr_contracts",
-]
-
-[[package]]
 name = "page_area"
 version = "0.0.1"
 dependencies = [
  "block_flow",
  "browser_tracing",
  "layout_base",
-]
-
-[[package]]
-name = "page_contracts"
-version = "0.0.1"
-dependencies = [
- "decode_contracts",
- "frame_contracts",
- "memory_allocator",
- "resources",
- "url_loader",
- "xhr_contracts",
 ]
 
 [[package]]
@@ -5851,6 +5824,7 @@ dependencies = [
  "paint_painter_svg",
  "paint_painter_table",
  "paint_painter_text",
+ "paint_skia",
  "prepaint",
  "style_values",
 ]

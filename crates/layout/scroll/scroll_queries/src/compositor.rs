@@ -1,7 +1,7 @@
 use crate::LayoutScrollEngine;
 use foundation::{CompositorElementId, DynamicTo, Persistent};
 use layout_base::{
-    engine::scroll::scroll_source::{NativeCompositorScrollArea, NativeCompositorScrollUpdate},
+    engine::scroll::scroll_source::{NativeCompositorScrollArea, ScrollOffsetUpdate},
     internal::{
         layout_input::Offset, layout_scrollable_area::PaintLayerScrollableArea,
         layout_view::LayoutView, scrollbar_orientation::ScrollbarOrientation,
@@ -90,7 +90,7 @@ impl LayoutScrollEngine {
         pass: LayoutWrite<'_>,
         expected: CompositorElementId,
         position: Offset,
-    ) -> Option<NativeCompositorScrollUpdate> {
+    ) -> Option<ScrollOffsetUpdate> {
         let read = pass.Read();
         let (target_node_id, before, offset) = read.WithLayoutTables(|| {
             self.WithCompositorArea(read, expected, |area, target_node_id| {
@@ -115,7 +115,7 @@ impl LayoutScrollEngine {
             offset,
             layout_style::style::scroll_enums::mojom::blink::ScrollType::kCompositor,
         )?;
-        Some(NativeCompositorScrollUpdate {
+        Some(ScrollOffsetUpdate {
             target_node_id,
             before,
             offset,

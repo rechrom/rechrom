@@ -4,10 +4,10 @@
 //! live in Interaction (its ScrollingUnit) and reach the frame only through
 //! its doors (`FrameMutation::ScrollOffset`, `LocalFrame::ApplyNativeScrollResult`, the
 //! FrameScheduler).
-use super::local_frame::FrameTree;
+use super::local_frame::LocalFrame;
 use super::*;
 
-impl FrameDocument {
+impl DocumentEngines {
     /// EventHandlerRegistry::NotifyHandlersChanged for targets of this
     /// Document (event_handler_registry.cc:223-310, GetLocalFrameForTarget:
     /// the target's own frame): a blocking wheel target set change marks
@@ -20,11 +20,11 @@ impl FrameDocument {
     /// Window's bindings update it directly (core/dom/events/
     /// event_target.cc), nothing mirrors it.
     pub(super) fn BindEventHandlerRegistry(
-        self: &Rc<Self>,
+        &self,
         registry: &interaction::events::EventHandlerRegistryTargets,
     ) {
-        let document = Rc::downgrade(self);
-        let document_handle = self.engines.document.borrow().GetDocument().RootHandle();
+        let document = self.downgrade();
+        let document_handle = self.document.borrow().GetDocument().RootHandle();
         let document_root = document_handle.Id();
         registry
             .SetBlockingWheelInvalidation(document_handle, Rc::new(move |node| {
@@ -33,11 +33,11 @@ impl FrameDocument {
                 };
                 let node = node.filter(|node| *node != document_root);
                 {
-                    let owner = doc.engines.document.borrow();
+                    let owner = doc.document.borrow();
                     let mut layout = doc.Layout().borrow_mut();
-                    let target = layout.EventRegistry().EventRegistryLayout(node);
+                    let target = layout.Query().events.EventRegistryLayout(node);
                     if let Some(target) = target {
-                        layout.Apply(
+                        layout.UpdateFrame(layout::mutation::FrameUpdate::Input(
                             owner.GetDocument(),
                             layout::mutation::LayoutMutation::EventRegistry(
                                 layout::queries::event_registry::EventRegistryMutation::Invalidate {
@@ -45,13 +45,13 @@ impl FrameDocument {
                                     blocking_wheel: true,
                                 },
                             ),
-                        );
+                        ));
                     }
                 }
                 // The frame's own Document repaints its registry and asks
                 // its frame for an update (PageAnimator::ScheduleVisualUpdate).
                 if let Some(frame) = doc.CurrentFrame() {
-                    doc.engines.document.borrow_mut().InvalidatePaint();
+                    doc.document.borrow_mut().InvalidatePaint();
                     frame.ScheduleVisualUpdate();
                 }
             }));
@@ -66,14 +66,14 @@ impl FrameDocument {
         let Some(registry) = self.Frame().and_then(|frame| frame.GetEventHandlerRegistry()) else {
             return Vec::new().into();
         };
-        let document = self.engines.document.borrow().GetDocument().RootHandle();
+        let document = self.document.borrow().GetDocument().RootHandle();
         registry.BlockingWheelEventHandlerTargets(document)
     }
     /// A programmatic scroll of `node` in this Document, routed to its frame
     /// while it is the frame's current Document (ScrollableArea::
     /// SetScrollOffset through the area's ProgrammaticScrollAnimator).
     pub(super) fn SetProgrammaticScrollOffset(
-        self: &Rc<Self>,
+        &self,
         node: u64,
         offset: Offset,
         behavior: ViewportScrollBehavior,
@@ -85,55 +85,91 @@ impl FrameDocument {
     }
 }
 
-impl FrameTree {
+impl LocalFrame {
+    /// ScrollableArea::SetScrollOffset (core/scroll/scrollable_area.cc) on
+    /// the frame's resident PaintLayerScrollableArea, the offset's only
+    /// owner, then PaintLayerScrollableArea::UpdateScrollOffset's Document
+    /// side (core/paint/paint_layer_scrollable_area.cc:427-509): the
+    /// frame's own Document enqueues the scroll event
+    /// (Document::EnqueueScrollEventForNode) and marks the scroller dirty.
+    /// The caller applies the returned invalidation to its frame.
+    pub(super) fn ApplyScrollOffset(&self, doc: &DocumentEngines, m: document::ScrollMutation) -> LifecycleInvalidation {
+        let kind = m.scroll_type;
+        let changes = doc.UpdateScroll(document::ScrollInput::Offset(m), self.IsLocalRoot());
+        // PaintLayerScrollableArea::UpdateScrollOffset's
+        // PaintTimingDetector::NotifyScroll (paint_layer_scrollable_area.cc):
+        // only an offset that actually changed reaches UpdateScrollOffset
+        // (ScrollableArea::SetScrollOffset returns early for an equal one).
+        if changes.scroll_changed {
+            doc.paint_timing.NotifyScroll(kind);
+        }
+        // paint_layer_scrollable_area.cc:478-482: the moved area's offset
+        // reaches the main cc ScrollTree within the same SetScrollOffset.
+        self.UpdateCompositorScrollOffsets(doc);
+        changes.invalidation
+    }
+    /// ScrollingCoordinator::UpdateCompositorScrollOffset
+    /// (scrolling_coordinator.cc:103-112) for each area of this Document
+    /// whose PaintLayerScrollableArea::UpdateScrollOffset ran since the last
+    /// call (paint_layer_scrollable_area.cc:478-482): the local root's
+    /// PaintArtifactCompositor sets the area's ScrollPosition on the main cc
+    /// ScrollTree (`frame.LocalFrameRoot().View()->GetPaintArtifactCompositor()`;
+    /// every frame of the Page shares the local root's cc tree). Called as
+    /// soon as the Layout call that moved an area returns: a programmatic or
+    /// user scroll, a compositor scroll reflection, and the clamping and
+    /// anchoring adjustments of a layout.
+    pub(super) fn UpdateCompositorScrollOffsets(&self, doc: &DocumentEngines) {
+        use layout::mutation::ScrollUpdate;
+        let mut updates = Vec::new();
+        doc.Layout().borrow_mut().UpdateScroll(ScrollUpdate::TakeCompositorOffsets(&mut updates));
+        if updates.is_empty() {
+            return;
+        }
+        let Some(page) = self.Page() else {
+            return;
+        };
+        for (element, position) in updates {
+            page.widget.SetScrollOffset(element, position);
+        }
+    }
+}
+
+impl LocalFrame {
     pub(super) fn ReflectCompositorScrollElement(
         &self,
         element: foundation::CompositorElementId,
         offset: Offset,
         source_type: interaction::embedder::scroll::ScrollSourceType,
     ) -> Option<u64> {
-        let frames = self.frames.borrow().values().cloned().collect::<Vec<_>>();
-        for frame in frames {
-            let Some(runtime) = frame.runtime.borrow().clone() else {
+        for frame in self.Descendants() {
+            let Some(runtime) = frame.CurrentDocument() else {
                 continue;
             };
             // Child-frame property nodes enter the same cc tree in their
             // Layout coordinate space, so the impl offset already matches the
             // resolved child Layout owner and must not be scaled a second time.
-            let update =
-                runtime
-                    .Layout()
-                    .borrow_mut()
-                    .ScrollMut()
-                    .DidCompositorScroll(element, offset, source_type);
+            let changes = runtime.UpdateScroll(
+                document::ScrollInput::Compositor(element, offset, source_type), false,
+            );
             // paint_layer_scrollable_area.cc:478-482 (see
-            // FrameDocument::UpdateCompositorScrollOffsets).
-            runtime.UpdateCompositorScrollOffsets();
-            if let Some(update) = update {
-                // The child's resident area, the offset's only owner, moved;
-                // ScrollableArea::DidCompositorScroll enqueues the scroll
-                // event on the child's own Document
-                // (core/scroll/scrollable_area.cc ->
-                // Document::EnqueueScrollEventForNode).
-                if update.before != update.offset {
-                    runtime.engines
-                        .document
-                        .EnqueueScrollEventForScroller(update.target_node_id);
+            // LocalFrame::UpdateCompositorScrollOffsets).
+            frame.UpdateCompositorScrollOffsets(&runtime);
+            if let Some(target) = changes.scroll_target {
+                if changes.scroll_changed {
                     runtime.compositor_scroll_pending.set(true);
                 }
-                return Some(update.target_node_id);
+                return Some(target);
             }
         }
         None
     }
     pub(super) fn CommitCompositorScrollOffsets(&self) {
-        let frames = self.frames.borrow().values().cloned().collect::<Vec<_>>();
-        for frame in frames {
-            let Some(runtime) = frame.runtime.borrow().clone() else {
+        for frame in self.Descendants() {
+            let Some(runtime) = frame.CurrentDocument() else {
                 continue;
             };
             if runtime.compositor_scroll_pending.replace(false) {
-                runtime.engines.document.borrow_mut().InvalidatePaint();
+                runtime.document.borrow_mut().InvalidatePaint();
                 frame.ScheduleVisualUpdate();
             }
         }
@@ -143,13 +179,12 @@ impl FrameTree {
         element: foundation::CompositorElementId,
         hidden: bool,
     ) -> bool {
-        let frames = self.frames.borrow().values().cloned().collect::<Vec<_>>();
-        for frame in frames {
-            let Some(runtime) = frame.runtime.borrow().clone() else {
+        for frame in self.Descendants() {
+            let Some(runtime) = frame.CurrentDocument() else {
                 continue;
             };
             let target = {
-                let _document_lease = super::LeaseLayoutDocument(&runtime.engines.document);
+                let _document_lease = super::LeaseLayoutDocument(&runtime.document);
                 let target = runtime
                     .Layout()
                     .borrow()
@@ -160,18 +195,12 @@ impl FrameTree {
             let Some(target) = target else {
                 continue;
             };
-            let changed = !runtime
-                .Layout()
-                .borrow_mut()
-                .Apply(runtime.engines.document.borrow().GetDocument(), layout::mutation::LayoutMutation::Scroll(
-                    layout::mutation::ScrollMutation::UpdateScrollbarsHiddenIfOverlay {
-                        node_id: target,
-                        hidden,
-                    },
-                ))
-                .is_empty();
+            let mut changed = false;
+            runtime.Layout().borrow_mut().UpdateScroll(layout::mutation::ScrollUpdate::OverlayVisibility(
+                target, hidden, &mut changed,
+            ));
             if changed {
-                runtime.engines.document.borrow_mut().InvalidatePaint();
+                runtime.document.borrow_mut().InvalidatePaint();
                 frame.ScheduleVisualUpdate();
             }
             return changed;
@@ -182,20 +211,19 @@ impl FrameTree {
         &self,
         element: foundation::CompositorElementId,
     ) -> bool {
-        let frames = self.frames.borrow().values().cloned().collect::<Vec<_>>();
-        for frame in frames {
-            let Some(runtime) = frame.runtime.borrow().clone() else {
+        for frame in self.Descendants() {
+            let Some(runtime) = frame.CurrentDocument() else {
                 continue;
             };
             let target = {
-                let _document_lease = super::LeaseLayoutDocument(&runtime.engines.document);
+                let _document_lease = super::LeaseLayoutDocument(&runtime.document);
                 let target = runtime.Layout().borrow().Query().CompositorScrollbarOwner(element);
                 target
             };
             let Some(target) = target else {
                 continue;
             };
-            if runtime.engines.document.borrow_mut().InvalidatePaintForNode(target) {
+            if runtime.document.borrow_mut().InvalidatePaintForNode(target) {
                 frame.ScheduleVisualUpdate();
             }
             return true;

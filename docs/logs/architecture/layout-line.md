@@ -215,7 +215,7 @@ face, which failed the name check. Like Chromium's
 filters with `FcFontList`, first by PostScript name and then by full name.
 The host keeps metadata for the matched face until the separate open.
 
-[FrameDocument::ConnectResources](../../../crates/browser/browser/src/page/frame_resources.rs)
+[DocumentEngines::ConnectResources](../../../crates/browser/browser/src/page/frame_resources.rs)
 binds the document fetcher's existing local resolver. Following
 `core/css/local_font_face_source.cc:43–109`, it looks up a name when the
 source is used. It checks that the document still belongs to the frame,

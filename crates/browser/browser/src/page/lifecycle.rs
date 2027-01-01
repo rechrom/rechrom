@@ -7,7 +7,7 @@
 
 use layout::lifecycle::PaintInputScope as _;
 use super::*;
-use super::local_frame::{FrameTree, LocalFrame, LocalFramePaint};
+use super::local_frame::{LocalFrame, LocalFramePaint};
 use dom::document_lifecycle::LifecycleState;
 use std::rc::Rc;
 
@@ -23,17 +23,17 @@ pub(crate) use frame_environment::FrameMediaFactsFor;
 use frame_step::{CommitRetainedPaintLifecycle, HasPaintReadyLayoutResult, StyleClean};
 
 /// The frame view (Blink LocalFrameView) of one frame's Document.
-pub(super) struct FrameLifecycleHost(Weak<FrameDocument>);
+pub(super) struct FrameLifecycleHost(WeakDocument);
 
 impl FrameLifecycleHost {
     /// The Document and its frame while it is current (Document::GetFrame).
-    fn CurrentOwners(&self) -> Option<(Rc<LocalFrame>, Rc<FrameDocument>)> {
+    fn CurrentOwners(&self) -> Option<(Rc<LocalFrame>, DocumentEngines)> {
         let document = self.0.upgrade()?;
         Some((document.CurrentFrame()?, document))
     }
     /// LocalFrame::SetView for the Document `lifecycle` belongs to.
     pub(super) fn Install(
-        frame: Weak<FrameDocument>,
+        frame: WeakDocument,
         lifecycle: &dom::document_lifecycle::DocumentLifecycle,
     ) {
         lifecycle.SetUpdateHost(Rc::new(Self(frame)));
@@ -50,12 +50,10 @@ impl FrameLifecycleHost {
 impl dom::document_lifecycle::DocumentUpdateHost for FrameLifecycleHost {
     fn UpdateStyleAndLayoutTree(&self) {
         // document.cc:2630-2670: style and layout tree only, no layout.
-        let Some((frame, doc)) = self.CurrentOwners() else {
+        let Some((frame, _)) = self.CurrentOwners() else {
             return;
         };
-        if let Some(page) = frame.Page() {
-            page.UpdateFrameStyle(&frame, &doc);
-        }
+        frame.UpdateStyle();
     }
     fn UpdateStyleAndLayout(&self) {
         if let Some((frame, _)) = self.CurrentOwners() {
@@ -87,7 +85,7 @@ use dom::persistent_document::{DisplayLockForcedEffect, DisplayLockForcedPhase, 
 /// node's own Document's and, for a node in a child frame, the
 /// `parent_frame_impl_` scope over the frame owner element in the parent's
 /// Document (display_lock_utilities.cc:394-444, 456-474).
-pub(super) struct ForcedUpdateScopes(Vec<(Rc<FrameDocument>, DisplayLockForcedScopeHandle)>);
+pub(super) struct ForcedUpdateScopes(Vec<(DocumentEngines, DisplayLockForcedScopeHandle)>);
 
 /// DisplayLockUtilities::ScopedForcedUpdate::Impl::Impl(node, phase,
 /// include_self = false, only_cv_auto = false, emit_warnings = true)
@@ -100,12 +98,12 @@ pub(super) struct ForcedUpdateScopes(Vec<(Rc<FrameDocument>, DisplayLockForcedSc
 #[allow(non_snake_case)]
 pub(super) fn BeginForcedUpdateForNode(
     frame: &LocalFrame,
-    doc: &Rc<FrameDocument>,
+    doc: &DocumentEngines,
     node_id: u64,
     phase: DisplayLockForcedPhase,
 ) -> Option<ForcedUpdateScopes> {
-    let scope = doc.engines.document.BeginForcedUpdate(node_id, phase, false)?;
-    let mut scopes = vec![(Rc::clone(doc), scope)];
+    let scope = doc.document.BeginForcedUpdate(node_id, phase, false)?;
+    let mut scopes = vec![(doc.clone(), scope)];
     // parent_frame_impl_ = Impl(owner_node, phase, /*include_self=*/true),
     // repeated up the frame chain by that Impl's own constructor.
     let mut child = frame.Parent().zip(frame.state.Owner());
@@ -113,11 +111,11 @@ pub(super) fn BeginForcedUpdateForNode(
         let Some(parent_doc) = parent.CurrentDocument() else {
             break;
         };
-        let Some(scope) = parent_doc.engines.document.BeginForcedUpdate(owner_element.Id(), phase, true)
+        let Some(scope) = parent_doc.document.BeginForcedUpdate(owner_element.Id(), phase, true)
         else {
             break;
         };
-        scopes.push((Rc::clone(&parent_doc), scope));
+        scopes.push((parent_doc, scope));
         child = parent.Parent().zip(parent.state.Owner());
     }
     Some(ForcedUpdateScopes(scopes))
@@ -132,9 +130,9 @@ pub(super) fn BeginForcedUpdateForNode(
 #[allow(non_snake_case)]
 pub(super) fn EndForcedUpdate(frame: &LocalFrame, scopes: ForcedUpdateScopes) {
     for (doc, scope) in scopes.0 {
-        doc.engines.document.Apply(document::DocumentInput::EndForcedUpdate(scope));
+        doc.document.Apply(document::DocumentInput::EndForcedUpdate(scope));
         let (effects, rules) = {
-            let owner = doc.engines.document.borrow();
+            let owner = doc.document.borrow();
             let document = owner.GetDocument();
             (
                 document.TakeDisplayLockForcedEffects(),
@@ -168,7 +166,7 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &PageState) -> Option<()> {
     state.paint.as_ref()?;
     // LayoutSelection::Commit before context-menu queries read the
     // per-LayoutText selection bits.
-    for frame in state.FrameTree().FramesInTreeOrder() {
+    for frame in state.MainFrame().FramesInTreeOrder() {
         if let Some(doc) = frame.CurrentDocument() {
             state.CommitFrameLayoutSelection(&doc);
         }
@@ -188,24 +186,24 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &PageState) -> Option<()> {
                     && state.PaintEngine().borrow().Query().ResidentHitTest(fragments).is_some()
         }).unwrap_or(false)
     };
-    let lifecycle = main.engines.document.borrow().GetDocument().Lifecycle().GetState();
+    let lifecycle = main.document.borrow().GetDocument().Lifecycle().GetState();
     // LocalFrameView::UpdateLifecyclePhases walks every non-throttled local
     // frame (ForAllNonThrottledLocalFrameViews, local_frame_view.cc), so a
     // child Document whose lifecycle a style or layout invalidation rewound
     // (Document::ScheduleLayoutTreeUpdate, e.g. a focus change inside the
     // child between two inputs of one task) is cleaned too, even when the
     // invalidation did not pass through the child frame's
-    // ScheduleAnimation (FrameTree::NeedsLifecycle). Otherwise
+    // ScheduleAnimation (LocalFrame::NeedsLifecycle). Otherwise
     // LayoutEmbeddedContent::NodeAtPoint (layout_embedded_content.cc:
     // 256-259) sees the child not PrePaintClean and stops at the <iframe>.
-    let child_needs_lifecycle = state.FrameTree().FramesInTreeOrder().iter().any(|frame| {
+    let child_needs_lifecycle = state.MainFrame().FramesInTreeOrder().iter().any(|frame| {
         frame.CurrentDocument().is_some_and(|doc| {
             // LocalFrameView::ShouldThrottleRendering: a throttled view is
             // neither laid out nor painted by the update.
-            if !doc.view.LifecycleUpdatesActive() || doc.view.should_throttle.get() {
+            if !frame.LifecycleUpdatesActive() {
                 return false;
             }
-            let owner = doc.engines.document.borrow();
+            let owner = doc.document.borrow();
             let document = owner.GetDocument();
             let child = document.Lifecycle().GetState();
             document.IsActive() && child < LifecycleState::PrePaintClean
@@ -213,10 +211,10 @@ pub(super) fn UpdateLifecycleToPrePaintClean(state: &PageState) -> Option<()> {
     });
     if lifecycle < LifecycleState::PrePaintClean
         || child_needs_lifecycle
-        || state.FrameTree().NeedsLifecycle()
+        || state.frames_dirty.get()
         || !resident_hit_test_ready
     {
-        state.UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint).ok()?;
+        state.MainFrame().UpdateStyleAndLayoutIfNeededRecursive(LayoutUpdateKind::Paint).ok()?;
         let children = state.PrepareFramesForPaint().ok()?;
         state.UpdatePaintWithChildFrames(&children, paint::Until::PrePaint);
     }
@@ -251,8 +249,8 @@ impl FramePresentation {
         self.rendering_has_begun
             || (state.MainFrameLoader().Query().HasCommittedDocument()
                 && state.MainFrame().CurrentDocument().is_some_and(|main| {
-                    main.engines.document.borrow().GetDocument().HaveRenderBlockingResourcesLoaded()
-                        && main.engines.document.HasRenderableRoot()
+                    main.document.borrow().GetDocument().HaveRenderBlockingResourcesLoaded()
+                        && main.document.HasRenderableRoot()
                 }))
     }
 
@@ -337,12 +335,12 @@ impl PageLifecycle<'_> {
         if let Some(paint) = &self.state.paint {
             return paint.UpdateFrame(self, discover_images);
         }
-        if !self.state.MainFrame().CurrentDocument().is_some_and(|doc| doc.engines.style.is_some()) {
+        if self.state.MainFrame().style.borrow().is_none() {
             return Ok(());
         }
         // The loader owns completion budgets. Discover stylesheets now and
         // consume completed sheets on loader turns, even without BeginFrames.
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
+        for frame in self.state.MainFrame().FramesInTreeOrder() {
             if let Some(doc) = frame.CurrentDocument() {
                 doc.LoadResources(0, true, false)?;
             }
@@ -371,7 +369,7 @@ impl PageLifecycle<'_> {
 impl PageLifecycle<'_> {
     // cpp: browser/browser.cc:1761-1771
     /// The local root's resource pass at a rendering opportunity
-    /// (FrameDocument::LoadResources with its style resolution).
+    /// (DocumentEngines::LoadResources with its style resolution).
     pub(super) fn ResolveStylesAndLoadResources(&mut self, completion_allowance: usize) -> io::Result<()> {
         let Some(local_root) = self.state.MainFrame().CurrentDocument() else {
             return Ok(());
@@ -396,14 +394,14 @@ impl PageLifecycle<'_> {
             return Ok(false);
         }
         let windows = windows.get_or_insert_with(|| {
-            self.state.FrameTree().FramesInTreeOrder().iter().filter_map(|frame| frame.DomWindow()).collect()
+            self.state.MainFrame().FramesInTreeOrder().iter().filter_map(|frame| frame.DomWindow()).collect()
         });
         if self.RunResizeObserverSteps(windows) {
             return Ok(true);
         }
         // FontFaceSetDocument::DidLayout (local_frame_view.cc:1894-1920).
         if dom::font_loading::FONT_LOADING_API {
-            for frame in self.state.FrameTree().FramesInTreeOrder() {
+            for frame in self.state.MainFrame().FramesInTreeOrder() {
                 if let Some(window) = frame.DomWindow() {
                     window.FontFaceSetDidLayout();
                 }
@@ -418,7 +416,7 @@ impl PageLifecycle<'_> {
             self.state.widget.PushPaintArtifactAfterLifecycle(&artifact)?;
         }
         let _trace = browser_tracing::span("lifecycle", "Page.UpdateIntersections");
-        self.state.FrameTree().UpdateIntersections()?;
+        self.state.MainFrame().UpdateIntersections()?;
         Ok(false)
     }
 
@@ -434,14 +432,14 @@ impl PageLifecycle<'_> {
             let needs_to_repeat_lifecycle = {
                 let _trace =
                     browser_tracing::span("lifecycle", "Page.RunPostLayoutIntersectionObserverSteps");
-                self.state.FrameTree().RunPostLayoutIntersectionObserverSteps()?
+                self.state.MainFrame().RunPostLayoutIntersectionObserverSteps()?
             };
             if !needs_to_repeat_lifecycle {
                 return Ok(relaid_out);
             }
             relaid_out = true;
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateStyleAndLayout");
-            self.state.UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint)?;
+            self.state.MainFrame().UpdateStyleAndLayoutIfNeededRecursive(LayoutUpdateKind::Paint)?;
         }
     }
 
@@ -481,14 +479,13 @@ impl PageLifecycle<'_> {
     /// -> LocalFrameView::ScheduleAnimation once the deadline is due and the
     /// posted observer tasks ran.
     fn ScheduleDueIntersectionObservation(&mut self) {
-        let domain = self.state.FrameTree();
-        let Some(deadline) = domain.intersection_deadline.get() else {
+        let Some(deadline) = self.state.intersection_deadline.get() else {
             return;
         };
-        if deadline > std::time::Instant::now() || !domain.intersection_tasks.borrow().is_empty() {
+        if deadline > std::time::Instant::now() || !self.state.intersection_tasks.borrow().is_empty() {
             return;
         }
-        domain.intersection_deadline.set(None);
+        self.state.intersection_deadline.set(None);
         self.state.animation_begin_frame_requested.set(true);
         self.RequestBeginFrameIfNeeded();
     }
@@ -503,9 +500,9 @@ impl PageLifecycle<'_> {
         }
         let now = std::time::Instant::now();
         let mut due = false;
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
+        for frame in self.state.MainFrame().FramesInTreeOrder() {
             if let Some(doc) = frame.CurrentDocument() {
-                due |= doc.engines.animation.borrow_mut().TakeDueService(now);
+                due |= doc.animation.borrow_mut().TakeDueService(now);
             }
         }
         if due {
@@ -526,7 +523,7 @@ impl PageLifecycle<'_> {
         };
         // ScrollableArea::DidCompositorScroll committed an offset: the caret
         // updates after the layout step, not before a property-only scroll.
-        let defer_caret_for_scroll = main.engines.document.HasPendingScrollUpdates();
+        let defer_caret_for_scroll = main.document.HasPendingScrollUpdates();
         // FrameSelection::DidLayout; a deferred task turn only services the
         // caret's blink timer and selection/focus scheduling.
         if !defer_caret_for_scroll
@@ -536,7 +533,7 @@ impl PageLifecycle<'_> {
             self.UpdateFramesAppearance(false);
             // ValidationMessageClientImpl::UpdatePrePaint.
             if let Some(engine) = self.state.InteractionEngine() {
-            engine.DidUpdateLifecycle(self.state.FrameTree().root);
+            engine.DidUpdateLifecycle(self.state.MainFrame().state.Identity());
         }
         }
         // WidgetBase's needs_begin_main_frame.
@@ -548,7 +545,7 @@ impl PageLifecycle<'_> {
         // the local root (LocalFrameView::lifecycle_updates_throttled_).
         if !self.presentation.rendering_has_begun {
             let blocked = !self.presentation.IsRenderingReady(self.state);
-            self.state.FrameTree().MainFrameView().lifecycle_updates_throttled.set(blocked);
+            self.state.MainFrame().lifecycle_updates_throttled.set(blocked);
             if blocked {
                 return Ok(());
             }
@@ -559,14 +556,14 @@ impl PageLifecycle<'_> {
             // start-of-lifecycle tasks (local_frame_view.cc:2374-2396), before
             // any phase runs.
             let _trace = browser_tracing::span("lifecycle", "Page.WillStartLifecycleUpdate");
-            self.state.FrameTree().WillStartLifecycleUpdate();
+            self.state.MainFrame().WillStartLifecycleUpdate();
         }
         self.state.SnapshotCanvasPaintResources();
         self.state.UpdateBaseBackgroundColors();
         // An update without pending style work (an offset or a paint
         // resource changed) discovers no resources; completions are tasks.
         if !self.presentation.rendering_has_begun
-            || self.state.FrameTree().NeedsLifecycle()
+            || self.state.frames_dirty.get()
             || !self.state.FrameStyleAndImpactClean(&main)
         {
             self.ResolveStylesAndLoadResources(0)?;
@@ -587,7 +584,7 @@ impl PageLifecycle<'_> {
     /// and animation updates), then one finish step.
     fn UpdateLifecyclePhases(
         &mut self,
-        main: &Rc<FrameDocument>,
+        main: &DocumentEngines,
         trace: &mut browser_tracing::Span,
         defer_caret_for_scroll: bool,
         scroll_clients: &mut Vec<Rc<LocalFrame>>,
@@ -595,7 +592,7 @@ impl PageLifecycle<'_> {
         let mut paint_clean = self.FramesPaintClean();
         if !paint_clean {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateStyleAndLayout");
-            self.state.UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint)?;
+            self.state.MainFrame().UpdateStyleAndLayoutIfNeededRecursive(LayoutUpdateKind::Paint)?;
             // StyleEngine::UpdateColorSchemeBackground runs with each frame's
             // style update (style_engine.cc:4236, 4586): the root element's
             // used color-scheme just resolved selects each LocalFrameView's
@@ -608,7 +605,7 @@ impl PageLifecycle<'_> {
         // scroll timelines and scroll-marker groups share this step.
         if self.state.RunPostLayoutSnapshotSteps(scroll_clients) {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateStyleAndLayout");
-            self.state.UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint)?;
+            self.state.MainFrame().UpdateStyleAndLayoutIfNeededRecursive(LayoutUpdateKind::Paint)?;
             paint_clean = self.FramesPaintClean();
         }
         // The post-layout steps' ExecutePendingScrollMarkerSelectionUpdates
@@ -626,8 +623,9 @@ impl PageLifecycle<'_> {
         }
         // Layout ran since the previous rendering update: in this one, or in
         // a Document::UpdateStyleAndLayout measurement in between.
-        let main_revision = main.view.revision.get();
-        let main_laid_out = main.view.painted_revision.replace(main_revision) != main_revision;
+        let root = self.state.MainFrame();
+        let main_revision = root.layout_revision.get();
+        let main_laid_out = root.painted_revision.replace(main_revision) != main_revision;
         if defer_caret_for_scroll {
             self.UpdateFramesAppearance(false);
         }
@@ -638,7 +636,7 @@ impl PageLifecycle<'_> {
         // Replaced-content sizes change only with layout or resources.
         if main_laid_out
             || self.state.paint_resources_dirty.get()
-            || !main.engines.document.borrow().GetStyleImpact().IsEmpty()
+            || !main.document.borrow().GetStyleImpact().IsEmpty()
             || !self.presentation.rendering_has_begun
         {
             self.ReconcileResponsiveAutoSizes()?;
@@ -672,9 +670,9 @@ impl PageLifecycle<'_> {
             // DirectlyUpdateScrollOffsetTransform recorded nothing; other
             // Paint work (a child frame, a resource, the caret) still records.
             let other_paint_work = self.state.paint_resources_dirty.get()
-                || !main.engines.document.borrow().GetStyleImpact().IsEmpty()
+                || !main.document.borrow().GetStyleImpact().IsEmpty()
                 || child_paint.iter().any(|child| {
-                    child.runtime.engines.document.borrow().GetDocument().Lifecycle().GetState()
+                    child.runtime.document.borrow().GetDocument().Lifecycle().GetState()
                         != LifecycleState::PaintClean
                 });
             trace.set("scroll_records_reused", (!other_paint_work) as u8 as f64);
@@ -698,9 +696,9 @@ impl PageLifecycle<'_> {
                 // presented before the update.
                 self.state.widget.InvalidatePreparedArtifact();
                 self.state.StartCompositorAnimations(main, &update.bindings)?;
-                let lifecycle = main.engines.document.borrow().GetDocument().Lifecycle().clone();
+                let lifecycle = main.document.borrow().GetDocument().Lifecycle().clone();
                 CommitRetainedPaintLifecycle(&lifecycle);
-                main.engines.document.borrow_mut().DidCommitPaint();
+                main.document.borrow_mut().DidCommitPaint();
                 self.state.ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
                 self.state.widget.ClearNeedsBeginMainFrame();
                 // A direct update never enters the paint lifecycle: no
@@ -733,14 +731,14 @@ impl PageLifecycle<'_> {
         let mut bindings = Vec::new();
         if animation::CSS_ANIMATIONS_ENABLED {
             for doc in std::iter::once(main).chain(child_paint.iter().map(|child| &child.runtime)) {
-                let targets = doc.engines.animation.borrow().CompositorCandidates()
+                let targets = doc.animation.borrow().CompositorCandidates()
                     .into_iter()
                     .map(|candidate| candidate.key.node_id)
                     .collect::<BTreeSet<_>>();
                 if targets.is_empty() {
                     continue;
                 }
-                let _document_lease = crate::page::LeaseLayoutDocument(&doc.engines.document);
+                let _document_lease = crate::page::LeaseLayoutDocument(&doc.document);
                 let layout = doc.Layout().borrow();
                 let nodes = targets.into_iter().collect::<Vec<_>>();
                 let properties = layout.WithPaintInput(|input| {
@@ -766,15 +764,15 @@ impl PageLifecycle<'_> {
     /// compositor animations bound to the committed property nodes.
     fn FinishRenderingUpdate(
         &mut self,
-        main: &FrameDocument,
+        main: &DocumentEngines,
         output: Option<paint::PaintOutput>,
         child_paint: Vec<LocalFramePaint>,
-        bindings: Vec<(Rc<FrameDocument>, Vec<paint::artifact::CompositedAnimationPropertyBinding>)>,
+        bindings: Vec<(DocumentEngines, Vec<paint::artifact::CompositedAnimationPropertyBinding>)>,
     ) -> io::Result<()> {
         let painted = output.is_some();
         if let Some(output) = output {
             let _trace = browser_tracing::span("lifecycle", "Page.CommitPaintToLayout");
-            self.state.FrameTree().CommitPaint(child_paint);
+            self.state.MainFrame().CommitPaint(child_paint);
             self.state.MainWindowPerformanceTiming().EventTimingSource().OnPaintFinished();
             // local_frame_view.cc:3185-3227.
             let artifact = output.IntoArtifact();
@@ -787,11 +785,11 @@ impl PageLifecycle<'_> {
             // (LocalFrameView::PerformPostLayoutTasks, PageState::
             // UpdateFrameLayout), not by the paint commit.
         }
-        let lifecycle = main.engines.document.borrow().GetDocument().Lifecycle().clone();
+        let lifecycle = main.document.borrow().GetDocument().Lifecycle().clone();
         CommitRetainedPaintLifecycle(&lifecycle);
         // LocalFrameView::paint_frame_count_ across the main Documents.
         self.presentation.DidPaint();
-        main.engines.document.borrow_mut().DidCommitPaint();
+        main.document.borrow_mut().DidCommitPaint();
         if painted {
             self.state.ApplyAnimationMutation(animation::AnimationMutation::CommitPaint);
         }
@@ -817,43 +815,19 @@ impl PageLifecycle<'_> {
 impl PageState {
     /// Document::UpdateStyleAndLayoutTree for frame `token`'s Document.
     pub(crate) fn UpdateStyleAndLayoutTree(&self, token: u64) {
-        let tree = self.FrameTree().clone();
-        let (Some(frame), Some(doc)) = (tree.FrameOrMain(token), tree.FrameDocument(token)) else {
-            return;
-        };
-        self.UpdateFrameStyle(&frame, &doc);
+        let Some(frame) = self.FindFrame(token) else { return };
+        frame.UpdateStyle();
     }
 
     /// Document::UpdateStyleAndLayout for frame `token`'s Document, its
     /// ancestors first (LocalOwner()->GetDocument().UpdateStyleAndLayout).
     pub(super) fn UpdateStyleAndLayoutForFrame(&self, token: u64) -> io::Result<()> {
-        if self.MainFrame().CurrentDocument().is_some_and(|doc| doc.engines.layout.is_some()) {
-            return self.RunLayoutForFrame(token);
-        }
-        self.UpdateStyleAndLayoutTree(token);
-        Ok(())
-    }
-
-    pub(super) fn RunLayoutForFrame(&self, token: u64) -> io::Result<()> {
-        let tree = self.FrameTree().clone();
-        let frame = tree.FrameOrMain(token).ok_or_else(|| io::Error::other("detached LocalFrame"))?;
-        if let Some(parent) = frame.Parent() {
-            self.UpdateStyleAndLayoutForFrame(parent.state.Identity())?;
-        }
-        let doc = tree.FrameDocument(token).ok_or_else(|| io::Error::other("detached frame Document"))?;
-        // A display:none owner has no embedded geometry (frame_view.cc:
-        // 282-305). A synchronous read still updates the active Document's
-        // style (document.cc:3143-3157), without failing the navigation.
-        let Some(laid_out) = self.UpdateFrameStyleAndLayout(&frame, &doc, LayoutUpdateKind::Layout)
-        else {
-            self.UpdateFrameStyle(&frame, &doc);
+        if self.MainFrame().layout.borrow().is_none() {
+            self.UpdateStyleAndLayoutTree(token);
             return Ok(());
-        };
-        if laid_out {
-            // Paint must commit the new resident geometry.
-            self.ScheduleFrame();
         }
-        Ok(())
+        let frame = self.FindFrame(token).ok_or_else(|| io::Error::other("detached LocalFrame"))?;
+        frame.UpdateStyleAndLayoutForRead()
     }
 
     /// `UpdateStyleAndLayoutForFrame`, reporting a failure to the client.
@@ -869,8 +843,8 @@ impl PageState {
 
     /// `doc` has no pending style recalc and no Paint-visible impact since
     /// its last committed Paint.
-    pub(super) fn FrameStyleAndImpactClean(&self, doc: &FrameDocument) -> bool {
-        let owner = doc.engines.document.borrow();
+    pub(super) fn FrameStyleAndImpactClean(&self, doc: &DocumentEngines) -> bool {
+        let owner = doc.document.borrow();
         StyleClean(owner.GetDocument())
             && owner.GetStyleImpact().IsEmpty()
             && !owner.GetDocument().HasPendingGeometryInputs()
@@ -881,10 +855,10 @@ impl PageState {
     /// covers the Page's resources. A child frame not laid out yet does not
     /// count.
     pub(super) fn AllFramesPaintClean(&self) -> bool {
-        if self.FrameTree().NeedsLifecycle() || self.paint_resources_dirty.get() {
+        if self.frames_dirty.get() || self.paint_resources_dirty.get() {
             return false;
         }
-        let frames_clean = self.FrameTree().FramesInTreeOrder().iter().all(|frame| {
+        let frames_clean = self.MainFrame().FramesInTreeOrder().iter().all(|frame| {
             let Some(doc) = frame.CurrentDocument() else {
                 return !frame.IsLocalRoot();
             };
@@ -892,11 +866,11 @@ impl PageState {
                 if !HasPaintReadyLayoutResult(&doc) {
                     return false;
                 }
-            } else if !doc.view.DidFirstLayout() || doc.view.ShouldSkipLifecycle(&doc) {
+            } else if !frame.DidFirstLayout() || frame.ShouldSkipLifecycle(&doc) {
                 return true;
             }
-            !doc.engines.document.HasPendingScrollUpdates()
-                && doc.engines.document.borrow().GetDocument().Lifecycle().GetState()
+            !doc.document.HasPendingScrollUpdates()
+                && doc.document.borrow().GetDocument().Lifecycle().GetState()
                     == LifecycleState::PaintClean
                 && self.FrameStyleAndImpactClean(&doc)
         });
@@ -924,30 +898,30 @@ impl PageState {
     /// Kept: their owners do not yet send these doors themselves (R11 gap).
     fn SnapshotCanvasPaintResources(&self) {
         let _trace = browser_tracing::span("lifecycle", "Page.SnapshotCanvasPaintResources");
-        for frame in self.FrameTree().FramesInTreeOrder() {
+        for frame in self.MainFrame().FramesInTreeOrder() {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
             let mut invalidation = foundation::LifecycleInvalidation::NONE;
             {
-                let owner = doc.engines.document.borrow();
+                let owner = doc.document.borrow();
                 let canvases = owner.GetDocument().SnapshotCanvasPaintResources();
                 let mut engine = doc.Layout().borrow_mut();
                 if engine.Query().Canvases()[..] != canvases[..] {
-                    invalidation |= engine.Apply(
+                    invalidation |= engine.UpdateFrame(layout::mutation::FrameUpdate::Input(
                         owner.GetDocument(),
                         layout::mutation::LayoutMutation::CanvasesChanged(canvases.into()),
-                    );
+                    ));
                 }
                 if let Some(resources) = doc.Resources() {
-                    invalidation |= engine.Apply(
+                    invalidation |= engine.UpdateFrame(layout::mutation::FrameUpdate::Input(
                         owner.GetDocument(),
                         layout::mutation::LayoutMutation::ImagesChanged(resources.Images()),
-                    );
+                    ));
                 }
             }
             if invalidation.layout {
-                doc.engines.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
+                doc.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
             }
             if invalidation.paint || invalidation.paint_resources {
                 self.paint_resources_dirty.set(true);
@@ -957,16 +931,16 @@ impl PageState {
 
     /// LayoutSelection::Commit of `doc`'s pending selection
     /// (LocalFrameView::RunPrePaintLifecyclePhase).
-    fn CommitFrameLayoutSelection(&self, doc: &FrameDocument) {
+    fn CommitFrameLayoutSelection(&self, doc: &DocumentEngines) {
         if !doc.editing.selections.LayoutSelection().HasPendingSelection() {
             return;
         }
-        let owner = doc.engines.document.borrow();
+        let owner = doc.document.borrow();
         let document = owner.GetDocument();
         // The selection engine lends the traversal for this commit. An empty
         // selection still clears any pending highlight in LayoutSelection.
         let commit: &mut crate::LayoutSelectionVisitor<'_> = &mut |range| {
-            doc.Layout().borrow_mut().Apply(
+            doc.Layout().borrow_mut().UpdateFrame(layout::mutation::FrameUpdate::Input(
                 document,
                 layout::mutation::LayoutMutation::Selection(
                     layout::queries::selection::SelectionMutation::CommitLayoutSelection {
@@ -974,7 +948,7 @@ impl PageState {
                         hidden: false,
                     },
                 ),
-            );
+            ));
         };
         if let Some(frame) = doc.Interaction() {
             frame.Query().WithLayoutSelection(document, commit);
@@ -989,11 +963,11 @@ impl PageState {
     /// (ForAllNonThrottledLocalFrameViews), collected once per update.
     fn PrepareFramesForPaint(&self) -> io::Result<Vec<LocalFramePaint>> {
         let _trace = browser_tracing::span("lifecycle", "Page.PreparePaintInputs");
-        for frame in self.FrameTree().FramesInTreeOrder() {
+        for frame in self.MainFrame().FramesInTreeOrder() {
             if let Some(doc) = frame.CurrentDocument() {
                 self.CommitFrameLayoutSelection(&doc);
-                doc.engines.document.borrow().EmitEditingState(doc.editing.clone(), |document, mutation| {
-                    doc.Layout().borrow_mut().Apply(document, mutation);
+                doc.document.borrow().EmitEditingState(doc.editing.clone(), |document, mutation| {
+                    doc.Layout().borrow_mut().UpdateFrame(layout::mutation::FrameUpdate::Input(document, mutation));
                 });
             }
         }
@@ -1005,14 +979,14 @@ impl PageState {
                     .BlockingWheelEventHandlerTargets(),
             ),
         );
-        self.FrameTree().CollectPaintFrames()
+        self.MainFrame().CollectPaintFrames()
     }
 
-    pub(super) fn UpdateAnimationTimingIfNeeded(&self, frame: &LocalFrame, doc: &FrameDocument) {
+    pub(super) fn UpdateAnimationTimingIfNeeded(&self, frame: &LocalFrame, doc: &DocumentEngines) {
         if !animation::DOCUMENT_ANIMATIONS_ENABLED {
             return;
         }
-        let output = doc.engines.animation.borrow_mut().UpdateAnimationTimingIfNeeded(
+        let output = doc.animation.borrow_mut().UpdateAnimationTimingIfNeeded(
             &|| frame.window_performance_timing.borrow().Now(),
         );
         self.ApplyFrameAnimationOutput(frame, doc, output);
@@ -1022,10 +996,10 @@ impl PageState {
     pub(super) fn ApplyFrameAnimationMutation(
         &self,
         frame: &LocalFrame,
-        doc: &FrameDocument,
+        doc: &DocumentEngines,
         mutation: animation::AnimationMutation,
     ) {
-        let output = doc.engines.animation.borrow_mut().ApplyMutation(mutation).unwrap_or_else(|_| {
+        let output = doc.animation.borrow_mut().ApplyMutation(mutation).unwrap_or_else(|_| {
             dom::error::invalid_argument("animation time must be finite and frame ordered")
         });
         self.ApplyFrameAnimationOutput(frame, doc, output);
@@ -1038,11 +1012,11 @@ impl PageState {
     pub(super) fn ApplyFrameAnimationOutput(
         &self,
         frame: &LocalFrame,
-        doc: &FrameDocument,
+        doc: &DocumentEngines,
         output: animation::AnimationOutput,
     ) {
         for mutation in output.document {
-            let effects = doc.engines.document.ApplyAnimationMutation(mutation);
+            let effects = doc.document.ApplyAnimationMutation(mutation);
             frame.ApplyInvalidation(effects.invalidation);
         }
         for mutation in output.paint {
@@ -1065,7 +1039,7 @@ impl PageState {
         // The CSS transition / animation events: Document::
         // EnqueueAnimationFrameEvent, for the next animation frame's step 11.
         if animation::CSS_ANIMATIONS_ENABLED && !output.events.is_empty() {
-            let invalidation = doc.engines.document.EnqueueCSSAnimationEvents(output.events);
+            let invalidation = doc.document.EnqueueCSSAnimationEvents(output.events);
             frame.ApplyInvalidation(invalidation);
         }
     }
@@ -1074,7 +1048,7 @@ impl PageState {
     /// lifecycle returns to kStyleClean.
     pub(super) fn InvalidateLayoutOutput(&self) {
         if let Some(main) = self.MainFrame().CurrentDocument() {
-            main.engines.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
+            main.document.borrow().GetDocument().Lifecycle().ScheduleLayout();
         }
     }
 
@@ -1100,7 +1074,7 @@ impl PageState {
             self.settings.forced_colors.get(),
             style::media_queries::forced_colors::ForcedColors::kNone
         );
-        for frame in self.FrameTree().FramesInTreeOrder() {
+        for frame in self.MainFrame().FramesInTreeOrder() {
             let Some(doc) = frame.CurrentDocument() else {
                 continue;
             };
@@ -1118,13 +1092,13 @@ impl PageState {
             {
                 // A Document whose arena is lent up the stack (its parser)
                 // takes the facts at the next update.
-                let Ok(owner) = doc.engines.document.Cell().try_borrow() else {
+                let Ok(owner) = doc.document.Cell().try_borrow() else {
                     continue;
                 };
-                invalidation |= doc.Layout().borrow_mut().Apply(
+                invalidation |= doc.Layout().borrow_mut().UpdateFrame(layout::mutation::FrameUpdate::Input(
                     owner.GetDocument(),
                     layout::mutation::LayoutMutation::SetBaseBackgroundColor(facts),
-                );
+                ));
             }
             if !invalidation.paint {
                 continue;
@@ -1190,12 +1164,12 @@ impl PageState {
         }
         let main = self.MainFrame().CurrentDocument().expect("the local root paints its Document");
         let layout = main.Layout().borrow();
-        let _svg_resources = layout.Pointer().SVGResourceQueryScope();
+        let _svg_resources = layout.Query().SVGResourceQueryScope();
         let child_layouts = child_paint.iter().map(|child| child.runtime.Layout().borrow()).collect::<Vec<_>>();
-        let child_documents = FrameTree::ChildDocuments(child_paint);
+        let child_documents = LocalFrame::ChildDocuments(child_paint);
         let (mut result, child_owner_clients) = layout.WithPaintInput(|layout_output| {
             layout::lifecycle::WithChildPaintInputs(child_layouts.iter().map(|child| &**child), |child_outputs| {
-                let views = FrameTree::PaintInputs(
+                let views = LocalFrame::PaintInputs(
                     layout_output,
                     &*layout,
                     child_paint,
@@ -1210,7 +1184,7 @@ impl PageState {
                     .map(|view| view.owner.paint.DisplayItemClientId())
                     .collect();
                 // Borrowed after the visual viewport, which may write the Document.
-                let dom = main.engines.document.borrow();
+                let dom = main.document.borrow();
                 let document = records.then(|| dom.GetDocument().CanvasDocumentIdentity());
                 let result = self.PaintEngine().borrow_mut().Update(
                     paint::PaintUpdateInput {
@@ -1285,7 +1259,7 @@ fn UsesDarkColorScheme(style: &layout_style::style::computed_style::ComputedStyl
 /// and StyleEngine::ColorAdjustBackgroundColor (style_engine.cc:4707-4712).
 fn UpdateColorSchemeBackground(
     frame: &LocalFrame,
-    doc: &FrameDocument,
+    doc: &DocumentEngines,
     in_main_frame: bool,
     forced_colors: bool,
 ) -> (UseColorAdjustBackground, Color) {
@@ -1308,7 +1282,7 @@ fn UpdateColorSchemeBackground(
     // Not translated: SupportsDarkColorScheme for a root without style and
     // the AboutBlankPageRespectsDarkModeOnUserAction adjustment.
     let (root_is_dark, on_initial_empty_document) = {
-        let Ok(owner) = doc.engines.document.Cell().try_borrow() else {
+        let Ok(owner) = doc.document.Cell().try_borrow() else {
             return (UseColorAdjustBackground::kNo, WHITE);
         };
         let document = owner.GetDocument();
@@ -1352,7 +1326,7 @@ fn UpdateColorSchemeBackground(
             .Owner()
             .zip(frame.Parent().and_then(|parent| parent.CurrentDocument()))
             .is_some_and(|(owner, parent)| {
-                let Ok(parent) = parent.engines.document.Cell().try_borrow() else {
+                let Ok(parent) = parent.document.Cell().try_borrow() else {
                     return false;
                 };
                 let document = parent.GetDocument();
@@ -1379,7 +1353,7 @@ fn UpdateColorSchemeBackground(
 /// (:1800-1803).
 fn FrameBaseBackgroundFacts(
     frame: &LocalFrame,
-    doc: &FrameDocument,
+    doc: &DocumentEngines,
     color: Color,
     paints: bool,
     clear: bool,
@@ -1431,14 +1405,14 @@ impl PageState {
     pub(super) fn UpdatePageDefinedViewportConstraints(
         &self,
         frame: &local_frame::LocalFrame,
-        doc: &FrameDocument,
+        doc: &DocumentEngines,
     ) -> bool {
         let size = self
             .visual_viewport
             .constraints
             .borrow_mut()
             .UpdatePageDefinedConstraints(frame.generation.get(), || {
-                doc.engines
+                doc
                     .document
                     .borrow()
                     .GetDocument()
@@ -1447,7 +1421,7 @@ impl PageState {
         let Some(size) = size else {
             return false;
         };
-        if doc.view.layout_size.get() != size {
+        if frame.View().LayoutSize() != size {
             if let Some(window) = doc.Window() {
                 window.ResizeViewport(
                     size.width,
@@ -1455,14 +1429,14 @@ impl PageState {
                     self.FrameEnvironment().device_pixel_ratio,
                 );
             }
-            self.ResizeLayoutViewport(document::ViewportMutation { size });
+            self.ResizeLayoutViewport(size);
         }
         true
     }
 
     /// WebViewImpl::ResizeAfterLayout. Only a change to the frame bounds
     /// requires another layout pass. Pinches never resize the CSS viewport.
-    pub(super) fn RefreshPageScaleFactor(&self, doc: &FrameDocument) -> bool {
+    pub(super) fn RefreshPageScaleFactor(&self) -> bool {
         let viewport = &self.visual_viewport;
         let Some(page) = viewport.constraints.borrow().resolved else {
             // A narrower desktop window can leave the old pan outside the
@@ -1472,7 +1446,7 @@ impl PageState {
             }
             return false;
         };
-        let Some(mut geometry) = doc.view.layout_viewport.get() else {
+        let Some(mut geometry) = self.MainFrame().View().LayoutViewport() else {
             return false;
         };
         let Some(facts) = viewport.ViewportFacts(self.MainFrame()) else {
@@ -1527,6 +1501,6 @@ impl PageState {
             return false;
         }
         geometry.root_scroller_visible_size = expanded;
-        doc.SetLayoutSize(doc.view.layout_size.get(), Some(geometry))
+        self.MainFrame().SetLayoutSize(self.MainFrame().View().LayoutSize(), Some(geometry))
     }
 }

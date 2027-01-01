@@ -253,8 +253,7 @@ pub(crate) fn BuildDOMProjection(
     engine: &mut layout_base::layout_engine::LayoutEngine,
 ) -> *mut layout_base::internal::layout_object::LayoutObject {
     owner.EmitLayoutMutations(interaction, |document, mutation| {
-        let _lease = layout_base::layout_engine::DocumentLease::new(document);
-        engine.ApplyMutation(mutation)
+        engine.UpdateTree(document, mutation)
     });
     engine.GetLayoutTree().expect("projected tree").Root() as *const _ as *mut _
 }

@@ -85,7 +85,7 @@ fn apply(page: &mut Page, edit: SelectionEdit) {
 }
 
 fn snapshot(page: &Page) -> Option<DOMSelectionSnapshot> {
-    let document = page.MainDocument().engines.document.Handle();
+    let document = page.MainDocument().document.Handle();
     page.state
         .RootInteraction()
         .unwrap()

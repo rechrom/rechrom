@@ -86,8 +86,7 @@ fn svg_children_share_live_inputs_across_updates_and_documents() {
             ..Default::default()
         });
         let mut rendering = styled_engines();
-        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-        drop(registry);
+        rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
         let mut host = constraints();
         host.fonts = vec![layout::values::FontFace {
             family: "SvgFixture".into(),
@@ -116,7 +115,7 @@ fn svg_children_share_live_inputs_across_updates_and_documents() {
             let check = |page: &Page, x: f32| {
                 let _lease = page.LeaseLayoutDocument().unwrap();
                 let engine = page.TryGetLayoutEngine().unwrap();
-                let tree = engine.Pointer().ResidentLayoutTree().unwrap();
+                let tree = super::ResidentLayoutTree(engine.Query()).unwrap();
                 let object = tree.GetLayoutObjectForNode(rect).unwrap();
                 let path = object.RequireSvgLayout().Shape(object).GetPath().unwrap();
                 assert_eq!(

@@ -11,7 +11,7 @@ impl local_frame::LocalFrame {
     /// the frame's current Document.
     pub(super) fn SetProgrammaticScrollOffset(
         &self,
-        runtime: &Rc<FrameDocument>,
+        runtime: &DocumentEngines,
         node: u64,
         offset: Offset,
         behavior: ViewportScrollBehavior,
@@ -28,7 +28,7 @@ impl local_frame::LocalFrame {
     /// the request.
     pub(super) fn SetProgrammaticScrollOffsetInDocument(
         &self,
-        _runtime: &FrameDocument,
+        _runtime: &DocumentEngines,
         node: u64,
         offset: Offset,
         behavior: ViewportScrollBehavior,

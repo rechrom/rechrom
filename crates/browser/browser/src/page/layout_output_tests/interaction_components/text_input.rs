@@ -122,7 +122,7 @@ fn text_default_respects_the_installed_editor_and_absent_owners() {
             }
             with_page(components, |page, field| {
                 let frame = page.state.RootInteraction().unwrap();
-                let document = page.MainDocument().engines.document.Handle();
+                let document = page.MainDocument().document.Handle();
                 if editor || selection {
                     // Neither an absent editor nor a replacement with no
                     // keyboard policy may fall through to the native query.
@@ -214,7 +214,7 @@ fn installed_text_defaults_receive_only_their_own_events() {
             }))
             .unwrap();
             let frame = page.state.RootInteraction().unwrap();
-            let document = page.MainDocument().engines.document.Handle();
+            let document = page.MainDocument().document.Handle();
             let clock = frame.Query().EventClock();
             let data: &[u16] = &[0xd83d, 0xde42, 0xd800];
             let send = |target, text: &[u16], kind| {
@@ -262,11 +262,11 @@ fn the_same_text_child_handles_paste_and_widget_commit_without_stealing_other_de
                 page.state
                     .InteractionEngine()
                     .unwrap()
-                    .UpdateAppearance(page.state.FrameTree().root, true);
+                    .UpdateAppearance(page.state.MainFrame().state.Identity(), true);
                 assert!(probe.probes.get() > probes);
                 assert_eq!(probe.snapshots.get(), before);
                 let frame = page.state.RootInteraction().unwrap();
-                let document = page.MainDocument().engines.document.Handle();
+                let document = page.MainDocument().document.Handle();
                 let clock = frame.Query().EventClock();
                 let make = |kind| EventRef::new(TextEvent::new(None, &[65], kind, clock.as_ref()));
                 for kind in [

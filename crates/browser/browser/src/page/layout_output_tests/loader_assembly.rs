@@ -74,64 +74,31 @@ impl ImageDecoder for ObservedBitmap {
 }
 
 impl ObservedLoader {
-    /// Exercise the real Page base with three independently selected children.
-    pub(super) fn install(self: &Rc<Self>) -> Box<dyn PageLoader> {
-        use crate::DecodeServices;
+    pub(super) fn install(self: &Rc<Self>, mut rendering: PageRendering) -> PageRendering {
         let bitmap = Rc::new(RefCell::new(ObservedBitmap(self.bitmap_queries.clone())));
         *self.bitmap.borrow_mut() = Rc::downgrade(&bitmap);
-        Box::new(BrowserLoader::new(
-            Box::new(ObservedFrames(self.clone())),
-            fetch::observe(self.fetches.clone()),
-            crate::page_decode_engine(DecodeServices {
-                bitmap_decoder: Some(bitmap),
-                ..Default::default()
-            }),
-            None,
-        ))
-    }
-}
-
-/// Observe the leaf underneath the production Page, frame and document engines.
-pub(super) fn with_parser(calls: Rc<Calls>) -> Box<dyn PageLoader> {
-    Box::new(BrowserLoader::new(
-        Box::new(loader::FrameAttachmentEngine::new(Rc::new(
-            document::ObservedSelection::new(calls),
-        ))),
-        crate::page_resource_fetch_engine(),
-        crate::page_decode_engine(Default::default()),
-        None,
-    ))
-}
-
-struct ObservedFrames(Rc<ObservedLoader>);
-
-impl loader::IFrameAttachmentEngine for ObservedFrames {
-    fn attach(
-        &self,
-        fetcher: Rc<dyn IResourceFetchEngine>,
-        owner: Rc<RefCell<DOM>>,
-        client: Rc<dyn loader::LocalFrameClient>,
-    ) -> Rc<dyn IFrameLoaderEngine> {
-        let calls = Rc::new(Calls::default());
-        let document = document::ObservedDocument {
-            inner: crate::document_loader_with_parser(
-                fetcher,
-                Rc::new(document::ObservedSelection::new(calls.clone())),
-            ),
-            calls: calls.clone(),
-        };
-        let engine = ObservedEngine {
-            inner: crate::loader_engine_with_document(Box::new(document)),
-            calls: calls.clone(),
-        };
-        let frame = Rc::new(frame::Frame {
-            inner: crate::FrameLoaderEngine::new(Box::new(engine), owner, client),
-            calls: calls.clone(),
+        rendering.fetcher = fetch::observe(self.fetches.clone());
+        rendering.decoder = crate::page_decode_engine(crate::DecodeServices {
+            bitmap_decoder: Some(bitmap),
+            ..Default::default()
         });
-        *calls.frame.borrow_mut() = Rc::downgrade(&frame);
-        self.0.frames.borrow_mut().push(calls);
-        frame
+        rendering
     }
+}
+
+pub(super) struct Client(pub Rc<ObservedLoader>);
+
+impl WebViewClient for Client {
+    fn DidEventHandlerChromeEffect(&mut self, _: EventHandlerChromeEffect) {}
+    fn TakeFrameLoader(&mut self, _: u64) -> Option<Rc<dyn IFrameLoaderEngine>> {
+        Some(frame::Frame::new(self.0.clone()))
+    }
+}
+
+impl WebLocalFrameClient for Client {}
+
+pub(super) fn with_parser(calls: Rc<Calls>) -> Rc<dyn loader::IDocumentParserEngine> {
+    Rc::new(document::ObservedSelection::new(calls))
 }
 
 struct ObservedEngine {

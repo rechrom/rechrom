@@ -4792,7 +4792,7 @@ fn production_pseudo_cache_retains_suppressed_attr_content_and_invalidates_it() 
 
 #[test]
 fn first_line_resolves_the_receiving_block_and_inline_rules_against_the_override() {
-    use crate::{engine::IStyleEngine, FirstLineStyleRequest};
+    use crate::FirstLineStyleRequest;
     use layout_style::style::computed_style_constants::PseudoId;
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML(
@@ -4809,7 +4809,7 @@ fn first_line_resolves_the_receiving_block_and_inline_rules_against_the_override
     let document = owner.GetDocument();
     let ancestor = node(&owner, "a");
     let block = node(&owner, "b");
-    let line = engine.StyleForFirstLine(document, FirstLineStyleRequest::Block { ancestor, block })
+    let line = engine.ResolveFirstLineStyle(document, FirstLineStyleRequest::Block { ancestor, block })
         .unwrap().unwrap();
     let line_style = unsafe { &*line.Get() };
     assert_eq!(line_style.StyleType(), PseudoId::kPseudoIdFirstLine);
@@ -4821,7 +4821,7 @@ fn first_line_resolves_the_receiving_block_and_inline_rules_against_the_override
     ] {
         let element = node(&owner, id);
         let ordinary = document.ResolvedStyleHandle(element).unwrap();
-        let result = engine.StyleForFirstLine(document, FirstLineStyleRequest::Inherited {
+        let result = engine.ResolveFirstLineStyle(document, FirstLineStyleRequest::Inherited {
             element, parent: block, parent_style: line_style,
         }).unwrap().unwrap();
         let style = unsafe { &*result.Get() };
@@ -4835,7 +4835,7 @@ fn first_line_resolves_the_receiving_block_and_inline_rules_against_the_override
 #[test]
 fn first_line_inline_override_invalidates_even_when_ordinary_color_is_equal() {
     // external/wpt/css/css-pseudo/first-line-change-inline-color.html
-    use crate::{engine::IStyleEngine, FirstLineStyleRequest};
+    use crate::FirstLineStyleRequest;
     let _heap = foundation::LayoutHeapScope::new();
     let mut owner = html_parser::html_parser::ParseHTML(
         "<style>p,.green{color:green}p::first-line{color:blue}</style>
@@ -4851,7 +4851,7 @@ fn first_line_inline_override_invalidates_even_when_ordinary_color_is_equal() {
     let line = unsafe { &*block.computed_style_owner.Get() }.CachedFirstLineStyleForLayout().unwrap();
     let ordinary = document.ResolvedStyleFor(element).unwrap();
     let ordinary = unsafe { &*ordinary.computed_style_owner.Get() };
-    let inherited = engine.StyleForFirstLine(document, FirstLineStyleRequest::Inherited {
+    let inherited = engine.ResolveFirstLineStyle(document, FirstLineStyleRequest::Inherited {
         element, parent, parent_style: line,
     }).unwrap().unwrap();
     let inherited = unsafe { &*inherited.Get() };

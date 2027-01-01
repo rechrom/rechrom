@@ -18,13 +18,6 @@ pub trait EventRegistryQueries {
     fn EventRegistryLayout(&self, node: Option<u64>) -> Option<NativeEventRegistryLayout>;
 }
 
-impl LayoutEngine {
-    #[inline]
-    pub fn EventRegistry(&self) -> &dyn EventRegistryQueries {
-        self
-    }
-}
-
 impl EventRegistryQueries for LayoutEngine {
     #[inline]
     fn EventRegistryLayout(&self, node: Option<u64>) -> Option<NativeEventRegistryLayout> {

@@ -31,7 +31,7 @@ impl AutoscrollBox {
     /// a resident LayoutObject.
     pub fn ForNode(binding: FrameHostBinding, node: u64) -> Option<Rc<dyn AutoscrollLayout>> {
         let native = binding
-            .ReadView(|view| view.layout.Scroll().AutoscrollLayoutFor(node))
+            .ReadView(|view| view.layout.Query().AutoscrollLayoutFor(node))
             .ok()
             .flatten()?;
         Some(Rc::new(Self { binding, native }))

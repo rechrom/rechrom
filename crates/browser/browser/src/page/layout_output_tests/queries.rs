@@ -10,7 +10,7 @@ use layout::mutation::{PointerMutation, ScrollMutation};
 use layout::object::Scrollbar;
 use layout::queries::{
     pointer::*,
-    scroll::{NativeCompositorScrollUpdate, NativeScrollFrameGeometry, NativeScrollSource},
+    scroll::{ScrollOffsetUpdate, NativeScrollFrameGeometry, NativeScrollSource},
     NativeAutoscrollLayout, NativeAutoscrollSource, NativeCompositorScrollArea,
     NativeLogicalScrollArea, NativePageScaleGeometry, NativeUserScrollSource,
     NativeWheelScrollableAreaTraversal,
@@ -95,8 +95,7 @@ fn selection_defers_text_overflow_layout_until_the_document_task() {
             context.options.fonts.render,
             Some(crate::InteractionComponents::default().into()),
         );
-        rendering.initial.layout =
-            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
         let config = PageConfig::new(&context, 320., 200., rendering);
         let mut page = Page::new(config).unwrap();
         crate::test_thread::InstallInteractionTextSettings(&mut page);
@@ -114,7 +113,7 @@ fn selection_defers_text_overflow_layout_until_the_document_task() {
         let block = id(&page.state, "edit");
         let node_id = {
             let doc = page.MainDocument();
-            let owner = doc.engines.document.borrow();
+            let owner = doc.document.borrow();
             let document = owner.GetDocument();
             let index = document.FindNodeById(block).unwrap();
             document.Node(document.Node(index).Children()[0]).Id()
@@ -147,8 +146,7 @@ fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
             ..Default::default()
         });
         let mut rendering = styled_engines();
-        rendering.initial.layout =
-            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         page.ParseDocumentSource(
             "<!doctype html><div id='box' style='height:500px;overflow:hidden'></div>",
@@ -158,10 +156,10 @@ fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
         let target = id(&page.state, "box");
         let _lease = page.LeaseLayoutDocument().unwrap();
         let layout = page.TryGetLayoutEngine().unwrap();
-        assert!(layout.Pointer().HasLayoutView());
-        assert!(layout.Pointer().MouseLayoutViewportScrollOffset().is_none());
-        assert!(layout.Scroll().LayoutViewportVisibleContentSize().is_some());
-        assert!(!layout.Scroll().IsScrollContainer(target));
+        assert!(layout.Query().HasLayoutView());
+        assert!(layout.Query().MouseLayoutViewportScrollOffset().is_none());
+        assert!(layout.Query().LayoutViewportVisibleContentSize().is_some());
+        assert!(!layout.Query().IsScrollContainer(target));
         let query = layout.Query();
         let output = query.Output().unwrap();
         assert!(output.Node(target).is_some());
@@ -223,7 +221,7 @@ fn resident_queries_and_published_geometry_use_the_same_optional_engines() {
         }
         assert!(siblings.next().is_none());
 
-        assert!(layout.Pointer().MouseCoordinateLayout(target).is_none());
+        assert!(layout.Query().MouseCoordinateLayout(target).is_none());
         assert!(output.MouseCoordinateLayout(target).is_none());
         assert_eq!(
             query
@@ -372,7 +370,7 @@ impl ILayoutScrollEngine for Probe {
         ScrollMarkerTargetOffset(pass: LayoutRead<'_>, scroller: u64, target: u64) -> Option<Offset>;
         NativeUserScrollSource<'b>(pass: LayoutWrite<'b>, area: &'b NativeLogicalScrollArea) -> Option<NativeUserScrollSource<'b>>;
         NativeAutoscrollSource<'b>(pass: LayoutWrite<'b>, object: &'b NativeAutoscrollLayout, frame: NativeScrollFrameGeometry) -> Option<NativeAutoscrollSource<'b>>;
-        DidCompositorScroll(pass: LayoutWrite<'_>, id: CompositorElementId, position: Offset, source: compositor_values::scroll_source_type::ScrollSourceType) -> Option<NativeCompositorScrollUpdate>;
+        DidCompositorScroll(pass: LayoutWrite<'_>, id: CompositorElementId, position: Offset, source: compositor_values::scroll_source_type::ScrollSourceType) -> Option<ScrollOffsetUpdate>;
         ScrollSelectedScrollMarkerIntoView(pass: LayoutWrite<'_>, group: u64, marker: u64, snap: bool) -> Option<NativeScrollResult>;
         TakeNativeScrollbarActivities(pass: LayoutWrite<'_>) -> Vec<NativeScrollbarActivity>;
         LayoutViewportLogicalScrollArea(pass: LayoutRead<'_>) -> Option<NativeLogicalScrollArea>;
@@ -429,9 +427,7 @@ fn page_and_output_share_selected_queries_across_documents() {
             ..Default::default()
         });
         let mut rendering = styled_engines();
-        rendering.initial.layout =
-            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-        drop(registry);
+        rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         for width in [37, 58] {
             page.ParseDocumentSource(&format!(
@@ -445,7 +441,7 @@ fn page_and_output_share_selected_queries_across_documents() {
             let list = id(&page.state, "list");
             let option = id(&page.state, "last");
             let container = {
-                let owner = frame.engines.document.borrow();
+                let owner = frame.document.borrow();
                 let doc = owner.GetDocument();
                 let index = doc.FindNodeById(list).unwrap();
                 doc.Node(doc.SelectListboxElement(index).unwrap_or(index))
@@ -457,7 +453,7 @@ fn page_and_output_share_selected_queries_across_documents() {
                 let before = probe.lookups.load(Relaxed);
                 let query = layout.Query();
                 let output = query.Output().unwrap();
-                let live = layout.Pointer().MouseCoordinateLayout(node).unwrap();
+                let live = layout.Query().MouseCoordinateLayout(node).unwrap();
                 let published = output.MouseCoordinateLayout(node).unwrap();
                 assert_eq!(probe.lookups.load(Relaxed), before + 2);
                 // MouseEvent computes both coordinates lazily through the
@@ -470,7 +466,7 @@ fn page_and_output_share_selected_queries_across_documents() {
                 assert_eq!(output.MouseLayerOrigin(&published), Some((17., 19.)));
                 assert_eq!(
                     layout
-                        .Pointer()
+                        .Query()
                         .AbsoluteBoundingBoxIncludingDescendants(&live)
                         .width(),
                     width + 7
@@ -489,44 +485,39 @@ fn page_and_output_share_selected_queries_across_documents() {
                     output.PageScaleGeometry().unwrap().document_size.width(),
                     731
                 );
-                assert!(!layout.Scroll().IsScrollContainer(node));
+                assert!(!layout.Query().IsScrollContainer(node));
                 let before = probe.sources.load(Relaxed);
-                assert!(layout
-                    .ScrollMut()
-                    .NativeScrollSource(node)
-                    .unwrap()
-                    .IsScrollContainerBox());
+                use layout::mutation::{ScrollUpdate, ScrollIntoView};
+                let mut container_box = None;
+                layout.UpdateScroll(ScrollUpdate::ReadContainer(node, &mut container_box));
+                assert_eq!(container_box, Some(true));
                 assert_eq!(probe.sources.load(Relaxed), before + 1);
-                layout
-                    .FormControl()
-                    .ScrollSelectOptionIntoView(container, option);
+                layout.UpdateScroll(ScrollUpdate::OptionIntoView(container, option, &mut None));
                 assert_eq!(probe.sources.load(Relaxed), before + 2);
 
                 // Choosing a marker and activating it must consult the same policy.
                 let alignments = marker_alignments.load(Relaxed);
                 assert_eq!(
                     layout
-                        .Scroll()
+                        .Query()
                         .ScrollMarkerTargetOffset(node, inner)
                         .unwrap()
                         .y,
                     0.
                 );
                 assert_eq!(marker_alignments.load(Relaxed), alignments + 1);
-                layout
-                    .ScrollMut()
-                    .NativeScrollSource(inner)
-                    .unwrap()
-                    .ScrollMarkerTargetIntoView(node, false);
+                layout.UpdateScroll(ScrollUpdate::IntoView(
+                    inner, ScrollIntoView::Marker { group: node, include_self: false }, &mut None,
+                ));
                 assert_eq!(marker_alignments.load(Relaxed), alignments + 2);
             }
 
-            let tree = page.state.FrameTree();
+            let tree = page.state.MainFrame();
             let observer_target = |node| {
-                let owner = frame.engines.document.borrow();
+                let owner = frame.document.borrow();
                 let doc = owner.GetDocument();
                 let handle = doc.NodeHandle(doc.FindNodeById(node).unwrap());
-                tree.EnsureIntersectionTarget(tree.root, &frame.engines.document, doc, handle)
+                tree.EnsureIntersectionTarget(tree.state.Identity(), &frame.document, doc, handle)
                     .unwrap()
             };
             let scroller = observer_target(node);
@@ -538,15 +529,10 @@ fn page_and_output_share_selected_queries_across_documents() {
                 if flags != 0 {
                     let mut heap = foundation::LayoutHeapScope::new();
                     heap.DeferCollection();
-                    let owner = frame.engines.document.borrow();
-                    frame.Layout().borrow_mut().Apply(
-                        owner.GetDocument(),
-                        layout::mutation::LayoutMutation::ScrollOffset {
-                            node_id: node,
-                            offset: Offset { x: 0., y: 10. },
-                            scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
-                        },
-                    );
+                    frame.Layout().borrow_mut().UpdateScroll(layout::mutation::ScrollUpdate::Offset(
+                        node, Offset { x: 0., y: 10. },
+                        layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+                    ));
                 }
                 let result = target
                     .ComputeGeometry(

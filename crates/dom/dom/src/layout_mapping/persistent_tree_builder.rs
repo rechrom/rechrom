@@ -6,7 +6,7 @@ use crate::persistent_document::{
 };
 use crate::{Document, UserInteractionState, DOM};
 use layout::values::NodeKind;
-use layout::mutation::{LayoutMutation, LayoutTreeBuilder, LayoutTreeUpdate};
+use layout::mutation::{LayoutTreeBuilder, LayoutTreeUpdate};
 use layout::object::LayoutObject;
 #[cfg(test)]
 use layout::LayoutEngine;
@@ -2139,107 +2139,47 @@ fn PopulateScrollMarkerGroup(
     document.RecordScrollMarkerGroupPopulation(group, markers);
 }
 
-/// The Document's LayoutView: Document::Initialize creates it over the
-/// Document with StyleResolver::StyleForViewport
-/// (third_party/blink/renderer/core/dom/document.cc:3298-3306,
-/// core/css/resolver/style_resolver.cc:1315-1332, Chromium
-/// 6c1d401fcca5e1b0030563a90c2f2bba168e0c15). StyleEngine keeps that
-/// viewport style on the Document (StyleEngine::UpdateViewportStyle); before
-/// the first style update the view takes the initial style
-/// (ComputedStyle::GetInitialStyleSingleton) it is derived from. The view
-/// binds no document resources.
-fn CreateLayoutView(
-    tree: &mut LayoutTreeBuilder<'_>,
-    document: &Document,
-) -> *mut LayoutObject {
-    let style = document.ViewportStyle().map_or_else(
-        StyleComputedStyle::GetInitialStyleSingleton,
-        |style| style.Get().cast_const(),
-    );
-    let replaced_image_shader = None;
-    let resources = layout::values::StyleResourceBindings::FromParts(&replaced_image_shader);
-    let view = tree.CreateRootFromStyle(
-        document.Node(document.Root()).Id(),
-        unsafe { &*style },
-        &resources,
-        None,
-        String::new(),
-    ) as *mut LayoutObject;
-    // LayoutView(ContainerNode* document): node_ is the Document
-    // (layout_view.cc LayoutView::LayoutView).
-    LayoutTreeBuilder::SetNode(unsafe { &mut *view }, document.RootHandle());
-    view
-}
-
-// cpp: dom_to_layout/layout_object_tree_builder.h:23-26
-// cpp: dom_to_layout/layout_object_tree_builder.cc:1487-1539
 /// Document::AttachLayoutTree (core/dom/document.cc:3306) /
 /// StyleEngine::RebuildLayoutTree from the document root, inside one
-/// `LayoutMutation::TreeUpdate` transaction: attach the whole document
+/// `LayoutTreeUpdate::Attach` transaction: attach the whole document
 /// through Layout's LayoutTreeBuilder. Layout reconciles against its resident
 /// tree, so compatible objects keep their identity.
 pub fn AttachLayoutTree(
     owner: &DOM,
     interaction: &UserInteractionState,
-    update: &mut LayoutTreeUpdate<'_>,
+    tree: &mut LayoutTreeBuilder<'_>,
+    view: &mut LayoutObject,
 ) {
-    let _heap_scope = foundation::LayoutHeapScope::new();
-    let projection = |mut tree: &mut LayoutTreeBuilder<'_>| {
-        let document = owner.GetDocument();
-        tree.Reattach(
-            &document
-                .StyleState()
-                .layout_reattach_nodes
-                .iter()
-                .copied()
-                .collect::<Vec<_>>(),
-        );
-        // Document::Initialize (document.cc:3298-3306) creates the LayoutView
-        // over the Document with StyleForViewport before, and independently
-        // of, any document element; Document::AttachLayoutTree then attaches
-        // the document element as the view's child through the ordinary
-        // LayoutTreeBuilderForElement path (ContainerNode::AttachLayoutTree
-        // over the Document's children), and the top layer after it.
-        // Synchronous geometry/scroll getters can enter this lifecycle while
-        // response bytes have not yet produced any HTML nodes: the view then
-        // has no child.
-        let view = CreateLayoutView(tree, document);
-        LayoutTreeBuilder::BeginElementLayoutTreeAttachment(unsafe { &mut *view });
-        let document_element = document
-            .Node(document.Root())
-            .Children()
+    let document = owner.GetDocument();
+    tree.Reattach(
+        &document
+            .StyleState()
+            .layout_reattach_nodes
             .iter()
             .copied()
-            .find(|&i| document.Node(i).Type() == DOMNodeType::kElement);
-        LayoutTreeBuilder::SetDocumentElement(
-            unsafe { &mut *view },
-            document_element.map(|index| document.NodeHandle(index)),
-        );
-        if let Some(index) = document_element {
-            // A document element rendered in the top layer (a fullscreen
-            // <html>) is a LayoutView child in top-layer order, after its
-            // ::backdrop (LayoutTreeBuilderForElement::ParentLayoutObject and
-            // NextLayoutObject, layout_tree_builder.cc:70-88); AppendTopLayer
-            // places it.
-            if !document.IsRenderedInTopLayer(index) {
-                AppendSelectedChildren(
-                    &mut tree,
-                    document,
-                    interaction,
-                    document.Root(),
-                    view,
-                    None,
-                    None,
-                    &[index],
-                );
-            }
+            .collect::<Vec<_>>(),
+    );
+    let document_element = document.DocumentElement();
+    if let Some(index) = document_element {
+        // A document element rendered in the top layer (a fullscreen
+        // <html>) is a LayoutView child in top-layer order, after its
+        // ::backdrop (LayoutTreeBuilderForElement::ParentLayoutObject and
+        // NextLayoutObject, layout_tree_builder.cc:70-88); AppendTopLayer
+        // places it.
+        if !document.IsRenderedInTopLayer(index) {
+            AppendSelectedChildren(
+                tree,
+                document,
+                interaction,
+                document.Root(),
+                view,
+                None,
+                None,
+                &[index],
+            );
         }
-        AppendTopLayer(&mut tree, document, interaction, view);
-        LayoutTreeBuilder::FinishElementLayoutTreeAttachment(unsafe { &mut *view });
-    };
-    // The projection borrows DOM style/metadata only during this callback.
-    // Layout applies it synchronously to its owned source tree.
-    update.AttachLayoutTree(projection);
+    }
+    AppendTopLayer(tree, document, interaction, view);
 }
 
 // RebuildLayoutTree/WhitespaceAttacher roots retain complete attachment context.
@@ -2336,7 +2276,7 @@ fn RebuildChildrenLayoutTrees(
     parent: usize,
     paths: &HashSet<usize>,
     reattach: &[u64],
-    update: &mut LayoutTreeUpdate<'_>,
+    receive: &mut impl FnMut(&Document, LayoutTreeUpdate<'_>) -> bool,
 ) -> bool {
     let node = document.Node(root);
     let id = node.Id();
@@ -2376,12 +2316,12 @@ fn RebuildChildrenLayoutTrees(
                     && current.ComputedStyle().is_some_and(|style| std::ptr::eq(style, attached))
             })
     };
-    update.RebuildChildrenLayoutTrees(
-        id,
-        document.Node(parent).Id(),
+    receive(document, LayoutTreeUpdate::RebuildChildren {
+        node_id: id,
+        parent_id: document.Node(parent).Id(),
         style,
-        &can_visit,
-        |tree, object| {
+        can_visit: &can_visit,
+        attach: &mut |tree, object| {
             tree.Reattach(reattach);
             LayoutTreeBuilder::BeginElementLayoutTreeAttachment(object);
             AppendPseudoElement(
@@ -2406,18 +2346,18 @@ fn RebuildChildrenLayoutTrees(
             );
             LayoutTreeBuilder::FinishElementLayoutTreeAttachment(object);
         },
-    )
+    })
 }
 
 /// Element::RebuildLayoutTree for each dirty attachment root
 /// (StyleEngine::RebuildLayoutTree walking the layout-tree-rebuild roots):
-/// each root reattaches in its own `LayoutMutation::TreeUpdate` transaction,
+/// each root reattaches in its own `LayoutTreeUpdate::Rebuild` transaction,
 /// widening to an ancestor when Layout has no attachment context for it.
 /// Returns false when the work needs the whole-document attach instead.
 pub(super) fn RebuildLayoutTree(
     owner: &DOM,
     interaction: &UserInteractionState,
-    receive: &mut impl FnMut(&Document, LayoutMutation<'_>) -> bool,
+    receive: &mut impl FnMut(&Document, LayoutTreeUpdate<'_>) -> bool,
 ) -> bool {
     let document = owner.GetDocument();
     let state = document.StyleState();
@@ -2540,51 +2480,44 @@ pub(super) fn RebuildLayoutTree(
             // Element::ReattachLayoutTree: Layout detaches the root's
             // resident subtree and attaches it again under the parent's
             // LayoutObject through the lent LayoutTreeBuilder.
-            let mut reattached = false;
-            receive(document, LayoutMutation::TreeUpdate(&mut |update: &mut LayoutTreeUpdate<'_>| {
-                if let Some(paths) = &rebuild_paths {
-                    if RebuildChildrenLayoutTrees(
-                        document, interaction, root, parent_index, paths, &reattach, update,
-                    ) {
-                        reattached = true;
-                        return;
-                    }
-                }
-                reattached = update.ReattachLayoutTree(
-                    document.Node(root).Id(),
-                    document.Node(parent_index).Id(),
-                    |tree: &mut LayoutTreeBuilder<'_>, parent: &mut LayoutObject| {
-                        tree.Reattach(&reattach);
-                        // The document element (re)attaching under the
-                        // Document's LayoutView: a <html> inserted after the
-                        // view was created (streamed markup, a replaced
-                        // documentElement) or restored from display:none.
-                        // Record it on the view as the whole-document attach
-                        // does, so the scrolling element's scroll APIs reach
-                        // the view's PaintLayerScrollableArea
-                        // (LocalFrameView::LayoutViewport) and the view's
-                        // scroller is named by it.
-                        if parent_index == document.Root() {
-                            LayoutTreeBuilder::SetDocumentElement(
-                                &mut *parent,
-                                document
-                                    .DocumentElement()
-                                    .map(|index| document.NodeHandle(index)),
-                            );
-                        }
-                        AppendSelectedChildren(
-                            tree,
-                            document,
-                            interaction,
-                            parent_index,
-                            parent,
-                            None,
-                            None,
-                            &[root],
+            let reattached = rebuild_paths.as_ref().is_some_and(|paths| {
+                RebuildChildrenLayoutTrees(
+                    document, interaction, root, parent_index, paths, &reattach, receive,
+                )
+            }) || receive(document, LayoutTreeUpdate::Rebuild {
+                node_id: document.Node(root).Id(),
+                parent_id: document.Node(parent_index).Id(),
+                attach: &mut |tree, parent| {
+                    tree.Reattach(&reattach);
+                    // The document element (re)attaching under the
+                    // Document's LayoutView: a <html> inserted after the
+                    // view was created (streamed markup, a replaced
+                    // documentElement) or restored from display:none.
+                    // Record it on the view as the whole-document attach
+                    // does, so the scrolling element's scroll APIs reach
+                    // the view's PaintLayerScrollableArea
+                    // (LocalFrameView::LayoutViewport) and the view's
+                    // scroller is named by it.
+                    if parent_index == document.Root() {
+                        LayoutTreeBuilder::SetDocumentElement(
+                            &mut *parent,
+                            document
+                                .DocumentElement()
+                                .map(|index| document.NodeHandle(index)),
                         );
-                    },
-                );
-            }));
+                    }
+                    AppendSelectedChildren(
+                        tree,
+                        document,
+                        interaction,
+                        parent_index,
+                        parent,
+                        None,
+                        None,
+                        &[root],
+                    );
+                },
+            });
             if reattached {
                 // A rejected narrow update can expand to a common ancestor.
                 // That completed rebuild covers later roots and consumes its
@@ -2617,11 +2550,10 @@ pub fn BuildLayoutObjectTree(
     engine: &mut LayoutEngine,
 ) -> *mut LayoutObject {
     let owner: &DOM = owner;
-    engine.Apply(owner.GetDocument(), LayoutMutation::TreeUpdate(&mut |update: &mut LayoutTreeUpdate<'_>| {
-        AttachLayoutTree(owner, interaction, update)
+    engine.UpdateTree(owner.GetDocument(), LayoutTreeUpdate::Attach(&mut |tree, view| {
+        AttachLayoutTree(owner, interaction, tree, view)
     }));
-    engine
-        .Pointer().ResidentLayoutTree()
+    layout::testing::ResidentLayoutTree(engine.Query())
         .expect("DOM projection installed a layout tree")
         .Root() as *const LayoutObject as *mut LayoutObject
 }

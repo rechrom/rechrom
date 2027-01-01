@@ -216,11 +216,9 @@ impl LayoutPaintPass<'_> {
         true
     }
 
-    /// Resolve the document's geometry first. The producer receives the
-    /// surviving publication once, or a replacement is published here.
+    /// Refresh only resident geometry. The frame schedules Layout on refusal.
     pub fn UpdateScroll(
         self,
-        publication: &dyn ILayoutPublicationEngine,
         scroll_only: bool,
         refresh_cull_rect: bool,
         refresh: impl FnOnce(ScrollPaintUpdate<'_>, ScrollPaintMode) -> bool,
@@ -230,113 +228,50 @@ impl LayoutPaintPass<'_> {
         trace.set("offset_only", scroll_only as u8 as f64);
         trace.set("refresh_cull_rect", refresh_cull_rect as u8 as f64);
         trace.set("scrolled_scrollers", layout.scrolled_ids_.len() as f64);
-        // The PaintLayerScrollableArea marks become this update's targeted
-        // scroll-property refresh set.
-        let scrolled = std::mem::take(&mut layout.scrolled_ids_);
-        layout.pending_scroll_ids_.extend(scrolled);
-        trace.set("pending_scrolls", layout.pending_scroll_ids_.len() as f64);
-        // The resident result is lent to the update for this call only (a
-        // relayout below replaces `layout.fragments` while it runs) and always
-        // returned; a scroll never discards it.
-        let result = match layout.fragments.take() {
-            None => ScrollLayoutResult::Refused(ScrollLayoutFallback::NoResidentResult),
-            Some(mut fragments) => {
-                let result = Self::UpdateScrollLayoutOn(
-                    publication,
-                    refresh,
-                    layout,
-                    &mut fragments,
-                    scroll_only,
-                    refresh_cull_rect,
-                    &mut trace,
-                );
-                // The scroll update keeps (or replaces) the resident Paint result.
-                layout.geometry_current_ = true;
-                layout.invalidated_fragments_ = None;
-                layout.fragments = Some(fragments);
-                result
-            }
-        };
-        trace.set("scroll_layout_fallback", result.FallbackTraceValue());
-        result
-    }
-
-    fn UpdateScrollLayoutOn(
-        publication: &dyn ILayoutPublicationEngine,
-        refresh: impl FnOnce(ScrollPaintUpdate<'_>, ScrollPaintMode) -> bool,
-        layout: &mut LayoutEngine,
-        fragments: &mut LayoutResultHandle,
-        scroll_only: bool,
-        refresh_cull_rect: bool,
-        trace: &mut browser_tracing::Span,
-    ) -> ScrollLayoutResult {
+        if layout.fragments.is_none() {
+            return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoResidentResult);
+        }
         if layout.tree_.is_none() {
             return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoLayoutTree);
         }
+        if !layout_reuse_engine_output_reuse::has_current_geometry(layout) {
+            return ScrollLayoutResult::Refused(ScrollLayoutFallback::NeedsLayout);
+        }
         let root = layout.RootPointer();
         let box_ptr = DynamicTo::<LayoutBox>(root);
-        if box_ptr.is_null() {
-            return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoLayoutTree);
+        if box_ptr.is_null() || unsafe { &*box_ptr }.GetLayoutResult(0).is_null() {
+            return ScrollLayoutResult::Refused(ScrollLayoutFallback::NoRootResult);
         }
-        let before = unsafe { &*box_ptr }.GetLayoutResult(0);
-        trace.set("needs_layout", unsafe { &*root }.FrameViewNeedsLayout() as u8 as f64);
-        // LocalFrame runs snapshot post-layout state steps after reaching a
-        // clean layout.  A retained scroll has no pending layout pass, so
-        // service its resident clean tree before admitting the geometry-only
-        // path.  A changed inline-axis state marks the box/ancestors dirty and
-        // naturally falls through to the repeat-layout path below.
-        if scroll_only && !unsafe { &*root }.FrameViewNeedsLayout() {
-            let invalid = UpdateTextOverflowPostLayoutSnapshots(unsafe { &mut *root });
-            trace.set("text_overflow_snapshot_invalid", invalid as u8 as f64);
+        // A changed inline-axis snapshot dirties the tree. Leave both the
+        // publication and the pending offsets intact for LocalFrameView.
+        if UpdateTextOverflowPostLayoutSnapshots(unsafe { &mut *root }) {
+            return ScrollLayoutResult::Refused(ScrollLayoutFallback::NeedsLayout);
         }
-        if scroll_only && !unsafe { &*root }.FrameViewNeedsLayout() && !before.is_null() {
-            let mode = if refresh_cull_rect {
-                if !layout.tree_.as_ref().is_some_and(LayoutObjectTree::HasRoot) {
-                    return ScrollLayoutResult::Refused(
-                        ScrollLayoutFallback::CullRectRefreshRejected,
-                    );
-                }
-                ScrollPaintMode::Cull
-            } else {
-                ScrollPaintMode::Offset
-            };
-            let indexed = refresh(layout.ScrollInputs(unsafe { &mut *root }, fragments), mode);
-            let result = if refresh_cull_rect {
-                PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
-                trace.set("scroll_cull_data_refreshed", 1.0);
-                ScrollLayoutResult::Refreshed(ScrollLayoutFallback::CullRectRefresh)
-            } else {
-                trace.set("indexed_refresh", indexed as u8 as f64);
-                ScrollLayoutResult::Retained()
-            };
-            layout.pending_scroll_ids_.clear();
-            trace.set("retained_geometry", 1.0);
-            return result;
-        }
-        let reason = if !scroll_only {
-            ScrollLayoutFallback::MixedInput
-        } else if unsafe { &*root }.FrameViewNeedsLayout() {
-            ScrollLayoutFallback::NeedsLayout
+        let mode = if !scroll_only {
+            ScrollPaintMode::AfterLayout
+        } else if refresh_cull_rect {
+            ScrollPaintMode::Cull
         } else {
-            ScrollLayoutFallback::NoRootResult
+            ScrollPaintMode::Offset
         };
-        layout.RunLayoutWithoutPublication();
-        let after = unsafe { &*box_ptr }.GetLayoutResult(0);
-        trace.set("layout_result_changed", (before != after) as u8 as f64);
-        if before != after {
-            *fragments = Self::Publish(publication, layout, unsafe { &mut *root });
+        layout.pending_scroll_ids_.extend(std::mem::take(&mut layout.scrolled_ids_));
+        let fragments = layout.fragments.take().expect("checked resident result");
+        let indexed = refresh(layout.ScrollInputs(unsafe { &mut *root }, &fragments), mode);
+        layout.fragments = Some(fragments);
+        layout.pending_scroll_ids_.clear();
+        trace.set("indexed_refresh", indexed as u8 as f64);
+        trace.set("retained_geometry", 1.0);
+        if !scroll_only {
+            ScrollLayoutResult::Refreshed(ScrollLayoutFallback::MixedInput)
+        } else if refresh_cull_rect {
+            PaintFragmentCursor::AdvancePrePaintInvalidationEpoch();
+            ScrollLayoutResult::Refreshed(ScrollLayoutFallback::CullRectRefresh)
         } else {
-            refresh(
-                layout.ScrollInputs(unsafe { &mut *root }, fragments),
-                ScrollPaintMode::AfterLayout,
-            );
+            ScrollLayoutResult::Retained()
         }
-        ScrollLayoutResult::Refreshed(reason)
     }
 
-    /// Full and replacement results go through the same commit and invalidate
-    /// the old directory. Even a replacement during a mixed scroll can then
-    /// use indexed refresh on the very next scroll.
+    /// Publish the settled result and invalidate the old directory.
     fn Publish(
         publication: &dyn ILayoutPublicationEngine,
         layout: &mut LayoutEngine,

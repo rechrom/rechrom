@@ -14,7 +14,7 @@ impl super::lifecycle::PageLifecycle<'_> {
         let Some(engine) = self.state.InteractionEngine() else { return };
         let frames: Vec<u64> = self
             .state
-            .FrameTree()
+            .MainFrame()
             .FramesInTreeOrder()
             .iter()
             .map(|frame| frame.state.Identity())
@@ -40,7 +40,7 @@ impl super::lifecycle::PageLifecycle<'_> {
     pub(super) fn FramesNeedAppearanceUpdate(&self) -> bool {
         let Some(engine) = self.state.InteractionEngine() else { return false };
         self.state
-            .FrameTree()
+            .MainFrame()
             .FramesInTreeOrder()
             .iter()
             .any(|frame| engine.NeedsAppearanceUpdate(frame.state.Identity()))

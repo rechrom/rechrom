@@ -20,7 +20,7 @@
 //! |---|---|
 //! | crate root | [`LayoutEngine`], [`LayoutRegistry`], [`CreateLayoutRegistry`], [`LayoutOptions`] |
 //! | [`registry`] | the [`LayoutRegistry`] that Layout packages register their algorithms and factories into |
-//! | [`mutation`] | the `Apply` inputs: `LayoutMutation`, the tree builder's `LayoutTreeUpdate`, family commands |
+//! | [`mutation`] | tree edits (`LayoutTreeUpdate`), frame inputs (`FrameUpdate`) and scroll commands (`ScrollUpdate`) |
 //! | [`lifecycle`] | lifecycle results and errors (`LayoutEngineError`, `ScrollLayoutUpdate`, `ScrollLayoutResult`, `ScrollLayoutFallback`, `LayoutUpdateKind`) |
 //! | [`result`] | what Layout produces for Paint and Interaction: the retained `LayoutResultHandle`, the resident fragment tree, its cursors and borrowed `LayoutOutput`, and the fragment-local Paint sidecars |
 //! | [`queries`] | the borrowed query views (`event_registry`, `form_control`, `hit_test`, `paint_layer`, `pointer`, `resource`, `scroll`, `selection`) and the handles and sources they lend |
@@ -29,6 +29,7 @@
 //! | `testing` | hidden: Layout internals for `#[cfg(test)]` code and integration tests only |
 
 mod engine_lifecycle;
+mod frame_update;
 mod fragment_tree;
 mod engine;
 // The `Query()` door's borrowed view, published as `queries::LayoutQuery`.
@@ -210,9 +211,10 @@ pub mod registry {
     }
 }
 
-/// The `Apply` inputs: boundary-3 mutations and the family commands they carry.
+/// Inputs to `UpdateTree`, `UpdateFrame` and `UpdateScroll`.
 pub mod mutation {
-    // Read by browser and browser tests (Apply), dom (the LayoutTreeBuilder
+    pub use crate::frame_update::{FrameUpdate, ScrollIntoView, ScrollResult, ScrollUpdate, ScrollbarUpdate};
+    // Read by browser and browser tests, dom (the LayoutTreeBuilder
     // transaction), interaction_editing and interaction_focus (scroll and
     // selection commands).
     pub use layout_base::layout_engine::{
@@ -232,9 +234,10 @@ pub mod mutation {
 pub mod lifecycle {
     pub use crate::engine_lifecycle::ILayoutEngine;
     pub use crate::fragment_tree::{PaintInputScope, WithChildPaintInputs, WithNativeFragments};
-    // The `Update` door: its target and result. Read by browser, dom,
+    // Layout results and paginated document scope. Read by browser, dom,
     // document_image and tests.
-    pub use crate::engine::{LayoutUpdateResult, Until};
+    pub use crate::engine::LayoutUpdateResult;
+    pub use layout_base::layout_engine::document_lease::WithPageStyles;
     // Read by browser.
     pub use layout_base::layout_boundary_support::LayoutUpdateKind;
     // Read by browser and document_image.
@@ -369,7 +372,6 @@ pub mod queries {
     pub use layout_base::engine::scroll::scroll_source::NativeCompositorScrollArea;
     pub use layout_base::engine::scroll::wheel_scrollable_traversal::NativeWheelScrollableAreaTraversal;
     pub use paint_input_types::paint_resources::CanvasPaintResource;
-    pub use crate::engine_lifecycle::{ScrollView, ScrollViewMut, SelectionView, SelectionViewMut};
     pub use crate::views::{
         event_registry, form_control, hit_test, paint_layer, pointer, resource, scroll, selection,
     };
@@ -393,6 +395,7 @@ pub mod queries {
 
 /// Plain values crossing the boundary in either direction.
 pub mod values {
+    pub use scroll_snap::scroll_source_type::ScrollSourceType;
     // DOM and Style projected inputs. Read by browser, document,
     // document_image, document_resources, dom, interaction, paint, prepaint,
     // the painter families, rechrom_app and tests.
@@ -553,6 +556,12 @@ pub mod object {
 /// [`LayoutEngine`], the topic modules and the [`queries`] views.
 #[doc(hidden)]
 pub mod testing {
+    pub fn ResidentLayoutTree(
+        query: crate::queries::LayoutQuery<'_>,
+    ) -> Option<&layout_base::internal::layout_object_builder::LayoutObjectTree> {
+        query.native?.engine.GetLayoutTree()
+    }
+
     pub use grid_layout::LayoutGrid;
     // The base boundary steps of one layout pass, for fixtures that lay out
     // a subtree by hand.

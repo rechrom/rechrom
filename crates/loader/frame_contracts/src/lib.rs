@@ -21,23 +21,18 @@ use std::{
     rc::Rc,
 };
 
-/// A Page can attach many frames. Every frame owns an exclusive loading
-/// loop and binds exactly the DOM and client supplied by its LocalFrame.
-// Kept: LocalFrame::Init attachment service, default impl in frame.
-pub trait IFrameAttachmentEngine {
-    fn attach(
-        &self,
-        fetcher: Rc<dyn IResourceFetchEngine>,
-        owner: Rc<RefCell<DOM>>,
-        client: Rc<dyn LocalFrameClient>,
-    ) -> Rc<dyn IFrameLoaderEngine>;
-}
-
 /// Query is available outside a loader turn. While a parser script
 /// executes the frame can still read the last published document owners.
 pub type FrameLoaderQuery<'a> = Ref<'a, dyn FrameLoaderQueries>;
 
 pub trait IFrameLoaderEngine: 'static {
+    /// Bind this instance once to the frame's initial document and client.
+    fn Init(
+        &self,
+        fetcher: Rc<dyn IResourceFetchEngine>,
+        owner: Rc<RefCell<DOM>>,
+        client: Rc<dyn LocalFrameClient>,
+    ) -> io::Result<()>;
     /// Check the owner's origin, CSP and sandbox before starting a child
     /// navigation. The parent frame supplies its own policy and URL store.
     fn AllowRequestForThisFrame(

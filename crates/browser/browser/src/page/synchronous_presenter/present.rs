@@ -1806,7 +1806,11 @@ mod injection_tests {
             let components = crate::StyleComponents::default();
             let rendering = crate::PageRendering::new(
                 crate::DocumentEngines::default_in(&context.memory_allocator, components.clone()),
-                Box::new(crate::BrowserLoader::default()),
+                std::rc::Rc::new(crate::DocumentParserEngine::default()),
+                crate::page_resource_fetch_engine(),
+                crate::page_decode_engine(Default::default()),
+                None,
+                None,
                 Some(crate::default_page_paint(&context.memory_allocator, components)),
                 Some(Box::new(crate::MainCompositor::new(
                     layerize.clone(), raster.clone(),

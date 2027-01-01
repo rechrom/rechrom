@@ -10,7 +10,7 @@
 //! Window (same document) or FrameLoader (scriptless same document, or a
 //! cross-document traversal). Only immutable history values leave a Page;
 //! live child Documents and their lazy FormController owners stay in frames.
-use super::local_frame::{FrameTree, LocalFrame};
+use super::local_frame::LocalFrame;
 use super::local_frame_client::LocalFrameClientImpl;
 use super::*;
 use loader::LocalFrameClient as _;
@@ -30,29 +30,29 @@ pub(super) struct FrameSessionHistory {
 
 /// RenderFrameImpl's UniqueNameFrameAdapter over the frame tree.
 struct FrameNameAdapter<'a> {
-    domain: &'a FrameTree,
+    domain: &'a LocalFrame,
     parent: u64,
     current: Option<u64>,
 }
 impl FrameAdapter for FrameNameAdapter<'_> {
     fn IsCandidateUnique(&self, name: &str) -> bool {
-        !self.domain.frames.borrow().values().any(|frame| {
+        !self.domain.Descendants().into_iter().any(|frame| {
             Some(frame.state.Identity()) != self.current
                 && frame.unique_name.borrow().Value() == name
         })
     }
     fn SiblingCount(&self) -> usize {
-        self.domain.Children(self.parent).len() - usize::from(self.current.is_some())
+        self.domain.ChildrenOf(self.parent).len() - usize::from(self.current.is_some())
     }
     fn AncestorNames(&self) -> Vec<String> {
         let mut names = Vec::new();
         let mut parent = self.parent;
         loop {
-            if parent == self.domain.root {
+            if parent == self.domain.state.Identity() {
                 names.push(String::new());
                 break;
             }
-            let frame = self.domain.Frame(parent).expect("live frame ancestor");
+            let frame = self.domain.FindSubframe(parent).expect("live frame ancestor");
             let name = frame.unique_name.borrow().Value().to_owned();
             let stop = IsFramePath(&name);
             names.push(name);
@@ -68,20 +68,20 @@ impl FrameAdapter for FrameNameAdapter<'_> {
         let mut parent = self.parent;
         let mut child = self.current;
         loop {
-            let children = self.domain.Children(parent);
+            let children = self.domain.ChildrenOf(parent);
             positions.push(child.map_or(children.len(), |child| {
                 children
                     .iter()
                     .position(|frame| frame.state.Identity() == child)
                     .expect("live frame sibling")
             }));
-            if parent == self.domain.root {
+            if parent == self.domain.state.Identity() {
                 break;
             }
             child = Some(parent);
             parent = self
                 .domain
-                .Frame(parent)
+                .FindSubframe(parent)
                 .expect("live frame ancestor")
                 .parent;
         }
@@ -89,13 +89,14 @@ impl FrameAdapter for FrameNameAdapter<'_> {
     }
 }
 
-impl FrameTree {
+impl LocalFrame {
     /// NavigationControllerImpl's session-history position, mirrored into
     /// every frame's Window (History.length and the Navigation API index),
     /// the main frame's included.
     pub(super) fn SetMirrorHistoryState(&self, state: navigation_history::SessionHistoryState) {
-        self.session_history_state.set(state);
-        for frame in self.FramesInTreeOrder() {
+        let Some(page) = self.Page() else { return };
+        page.session_history_state.set(state);
+        for frame in page.MainFrame().FramesInTreeOrder() {
             if let Some(window) = frame.DomWindow() {
                 window.navigation.SetSessionHistoryState(state);
             }
@@ -104,8 +105,8 @@ impl FrameTree {
     /// The current joint entry: the main frame's HistoryItem with every
     /// frame's item (NavigationEntryImpl's FrameNavigationEntry tree).
     pub(super) fn SnapshotJointHistoryItem(&self) -> Option<Arc<HistoryItemSnapshot>> {
-        let item = self.main_frame.Loader().GetDocumentLoader().CurrentHistoryItem()?;
-        Some(self.SnapshotHistoryItem(&item, self.root))
+        let item = self.Loader().GetDocumentLoader().CurrentHistoryItem()?;
+        Some(self.SnapshotHistoryItem(&item, self.state.Identity()))
     }
     /// NavigationControllerImpl::RendererDidNavigateNewSubframe /
     /// RendererDidNavigateAutoSubframe: a subframe commit changes one
@@ -115,13 +116,14 @@ impl FrameTree {
         let Some(snapshot) = self.SnapshotJointHistoryItem() else {
             return;
         };
-        self.main_frame
+        self
             .WebClient()
             .borrow_mut()
             .DidCommitChildHistory(snapshot, load);
         if load == FrameLoadType::Standard {
-            self.session_entry_id.set(None);
-            let mut state = self.session_history_state.get();
+            let Some(page) = self.Page() else { return };
+            page.session_entry_id.set(None);
+            let mut state = page.session_history_state.get();
             state.IncreaseHistoryListFromNavigation();
             self.SetMirrorHistoryState(state);
         }
@@ -133,7 +135,7 @@ impl FrameTree {
         if !current.is_some_and(|item| item.IsSameItem(expected)) {
             return false;
         }
-        self.Children(frame.state.Identity()).iter().all(|child| {
+        frame.Children().iter().all(|child| {
             let Some(saved) = expected
                 .children
                 .iter()
@@ -162,7 +164,7 @@ impl FrameTree {
         };
         let loader = frame.Loader().GetDocumentLoader();
         loader.CommitHistoryTraversalWithoutScript(
-            &mut document.engines.document.borrow_mut(),
+            &mut document.document.borrow_mut(),
             &destination,
         );
         frame.session_history.borrow_mut().pending_history_restore = None;
@@ -180,7 +182,7 @@ impl FrameTree {
     /// FrameLoader::StartNavigation.
     fn TraverseChildren(&self, parent: u64, destination: &HistoryItemSnapshot) -> bool {
         let mut changed = false;
-        for frame in self.Children(parent) {
+        for frame in self.ChildrenOf(parent) {
             let Some(saved) = destination
                 .children
                 .iter()
@@ -240,14 +242,14 @@ impl FrameTree {
     ) -> Arc<HistoryItemSnapshot> {
         let mut snapshot = item.Snapshot();
         let data = Arc::get_mut(&mut snapshot).expect("new history snapshot");
-        data.session_entry_id = self.session_entry_id.get();
+        data.session_entry_id = self.Page().and_then(|page| page.session_entry_id.get());
         if let Some(document) = self.Document(frame) {
             data.committed_origin = Some(script_runner::navigation_window::RequestorOriginFor(
                 document.borrow().GetDocument().SecurityContext().Origin(),
             ));
         }
         let mut children: Vec<_> = self
-            .Children(frame)
+            .ChildrenOf(frame)
             .iter()
             .filter_map(|child| {
                 if let Some(item) = child.session_history.borrow().pending_history_restore.clone() {
@@ -265,7 +267,7 @@ impl FrameTree {
             })
             .collect();
         let restore = self
-            .FrameOrMain(frame)
+            .FindFrame(frame)
             .and_then(|frame| frame.session_history.borrow().committed_history_restore.clone());
         if let Some(restore) = restore {
             for child in restore.children.iter() {
@@ -285,7 +287,7 @@ impl FrameTree {
     /// subframe).
     pub(super) fn MatchChildHistory(&self, frame: &LocalFrame) {
         let parent = self
-            .FrameOrMain(frame.parent)
+            .FindFrame(frame.parent)
             .and_then(|parent| parent.session_history.borrow().committed_history_restore.clone());
         let Some(parent) = parent else {
             return;
@@ -309,7 +311,7 @@ impl LocalFrameClientImpl {
         let Some(frame) = self.frame.upgrade() else {
             return;
         };
-        let Some(tree) = frame.Tree() else {
+        let Some(tree) = frame.LocalFrameRoot() else {
             return;
         };
         let snapshot = tree.SnapshotHistoryItem(item, frame.state.Identity());
@@ -329,18 +331,18 @@ impl LocalFrameClientImpl {
         if frame.Parent().is_some() {
             return;
         }
-        let (Some(tree), Some(window)) = (frame.Tree(), frame.DomWindow()) else {
+        let (Some(page), Some(window)) = (frame.Page(), frame.DomWindow()) else {
             return;
         };
         let position = window.navigation.HistoryPosition();
-        if tree.session_history_state.get() != position {
-            tree.SetMirrorHistoryState(position);
+        if page.session_history_state.get() != position {
+            page.MainFrame().SetMirrorHistoryState(position);
         }
     }
     /// LocalFrameClient::DidUpdateCurrentHistoryItem: the browser's current
     /// joint entry is refreshed from the main frame's item tree.
     pub(super) fn PublishCurrentJointEntry(&self) {
-        let Some(tree) = self.frame.upgrade().and_then(|frame| frame.Tree()) else {
+        let Some(tree) = self.frame.upgrade().and_then(|frame| frame.LocalFrameRoot()) else {
             return;
         };
         let Some(snapshot) = tree.SnapshotJointHistoryItem() else {
@@ -367,17 +369,17 @@ impl LocalFrameClientImpl {
         frame.unique_name.borrow_mut().Freeze();
         let metadata = loader.CrossDocumentNavigationMetadata();
         if frame.Parent().is_none() {
-            if let Some(tree) = frame.Tree() {
+            if let Some(page) = frame.Page() {
                 // The view's counters advance from their live value: a
                 // regular commit without browser metadata appends an entry
                 // (RenderFrameImpl::UpdateNavigationHistory). A load without
                 // a typed request is a standard navigation, as the Window's
                 // Navigation API initializes it.
-                tree.SetMirrorHistoryState(tree.session_history_state.get().ForCommittedNavigation(
+                page.MainFrame().SetMirrorHistoryState(page.session_history_state.get().ForCommittedNavigation(
                     metadata.as_ref(),
                     loader.LoadType().unwrap_or(FrameLoadType::Standard),
                 ));
-                tree.session_entry_id.set(
+                page.session_entry_id.set(
                     metadata
                         .as_ref()
                         .and_then(|metadata| metadata.history_item.clone())
@@ -395,7 +397,7 @@ impl LocalFrameClientImpl {
 #[allow(non_snake_case)]
 impl LocalFrame {
     pub(super) fn UpdateUniqueName(&self) {
-        let Some(domain) = self.domain.upgrade() else {
+        let Some(domain) = self.LocalFrameRoot() else {
             return;
         };
         if self.unique_name.borrow().IsFrozen() {
@@ -437,7 +439,7 @@ impl LocalFrame {
             navigation,
             item,
             parent_load_type,
-            document.engines.document.borrow().GetDocument(),
+            document.document.borrow().GetDocument(),
         );
     }
 }
@@ -452,8 +454,8 @@ impl Page {
         destination: Arc<HistoryItemSnapshot>,
         state: navigation_history::SessionHistoryState,
     ) -> bool {
-        let domain = self.state.FrameTree();
-        let main = domain.main_frame.clone();
+        let domain = self.state.MainFrame();
+        let main = domain.clone();
         let Some(current) = main.Loader().GetDocumentLoader().CurrentHistoryItem() else {
             return false;
         };
@@ -462,10 +464,10 @@ impl Page {
         }
         // FrameLoader::SaveScrollState of the entry being left.
         main.Client().DidUpdateCurrentHistoryItem();
-        domain.session_entry_id.set(destination.session_entry_id);
+        self.state.session_entry_id.set(destination.session_entry_id);
         domain.SetMirrorHistoryState(state);
         main.session_history.borrow_mut().committed_history_restore = Some(destination.clone());
-        let children_changed = domain.TraverseChildren(domain.root, &destination);
+        let children_changed = domain.TraverseChildren(domain.state.Identity(), &destination);
         if current.ItemSequenceNumber() != destination.item_sequence_number {
             return domain.TraverseSameDocument(&main, destination);
         }
@@ -482,11 +484,11 @@ impl Page {
         acknowledged: Arc<HistoryItemSnapshot>,
         state: navigation_history::SessionHistoryState,
     ) {
-        let domain = self.state.FrameTree();
-        if !domain.MatchesItemTree(&domain.main_frame, &acknowledged) {
+        let domain = self.state.MainFrame();
+        if !domain.MatchesItemTree(&domain, &acknowledged) {
             return;
         }
-        domain.session_entry_id.set(acknowledged.session_entry_id);
+        self.state.session_entry_id.set(acknowledged.session_entry_id);
         domain.SetMirrorHistoryState(state);
     }
 }

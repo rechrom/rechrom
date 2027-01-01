@@ -1,18 +1,14 @@
-//! The frame-facing API (Blink LocalFrame / FrameTree): what frame code asks
+//! The frame-facing API (Blink LocalFrame / Page): what frame code asks
 //! of its frame, its tree and its Page. Frame code reaches the Page through
 //! these methods, not through PageState fields.
-use super::local_frame::{FrameTree, LocalFrame};
+use super::local_frame::LocalFrame;
 use super::local_frame_client::LocalFrameClientImpl;
 use super::*;
 
 #[allow(non_snake_case)]
 impl LocalFrame {
-    /// The frame tree this frame belongs to.
-    pub(crate) fn Tree(&self) -> Option<Rc<FrameTree>> {
-        self.domain.upgrade()
-    }
     /// Frame::IsMainFrame (frame.h: `!Tree().Parent()`). Every child
-    /// LocalFrame is created for its owner element (FrameTree::Create); the
+    /// LocalFrame is created for its owner element (LocalFrame::CreateChild); the
     /// main frame alone has none.
     pub(crate) fn IsMainFrame(&self) -> bool {
         self.ParentId().is_none()
@@ -31,12 +27,16 @@ impl LocalFrame {
     }
     /// LocalFrame::LocalFrameRoot: the nearest ancestor-or-self local root
     /// (the main frame for every frame of Rechrom's Page).
-    pub(crate) fn LocalFrameRoot(self: &Rc<Self>) -> Option<Rc<LocalFrame>> {
-        let mut frame = self.clone();
-        while !frame.IsLocalRoot() {
-            frame = frame.Parent()?;
-        }
-        Some(frame)
+    pub(crate) fn LocalFrameRoot(&self) -> Option<Rc<LocalFrame>> {
+        Some(self.Page()?.MainFrame().clone())
+    }
+
+    pub(super) fn FindFrame(&self, token: u64) -> Option<Rc<LocalFrame>> {
+        self.Page()?.FindFrame(token)
+    }
+
+    pub(super) fn FindSubframe(&self, token: u64) -> Option<Rc<LocalFrame>> {
+        self.Page()?.FindSubframe(token)
     }
     /// LocalFrame::GetEventHandlerRegistry (core/frame/local_frame.cc):
     /// `LocalFrameRoot().event_handler_registry_`, the one registry every
@@ -48,31 +48,60 @@ impl LocalFrame {
     }
     /// Frame::GetPage.
     pub(crate) fn Page(&self) -> Option<Rc<PageState, crate::MemoryAllocator>> {
-        self.Tree()?.Page()
+        if self.state.Lifecycle().GetState() == dom::frame_lifecycle::FrameLifecycleState::Detached {
+            return None;
+        }
+        self.page.upgrade()
     }
     /// Frame::Parent (None for the main frame, which has no owner element).
     pub(crate) fn Parent(&self) -> Option<Rc<LocalFrame>> {
         let parent = self.ParentId()?;
-        self.Tree()?.FrameOrMain(parent)
+        self.FindFrame(parent)
     }
     /// LocalFrame::GetDocument: the frame's current Document.
-    pub(crate) fn CurrentDocument(&self) -> Option<Rc<FrameDocument>> {
-        self.runtime.borrow().clone()
+    /// Keep the exact implementations alive across script or navigation.
+    /// Hot paths needing a single engine can borrow its slot directly.
+    pub(crate) fn CurrentDocument(&self) -> Option<DocumentEngines> {
+        Some(DocumentEngines {
+            document: self.document.borrow().as_ref()?.clone(),
+            style: self.style.borrow().clone(),
+            layout: self.layout.borrow().clone(),
+            animation: self.animation.borrow().as_ref().unwrap().clone(),
+            clients: self.document_clients.borrow().as_ref().unwrap().clone(),
+        })
     }
-    /// LocalFrame::DomWindow(): the Window of the frame's current Document
-    /// (None on a scriptless Page, and for an initial empty Document, the
-    /// main frame's or a child frame's, until script first reaches its
-    /// Window: LocalFrame::EnsureDomWindow).
+
+    pub(super) fn TakeDocument(&self) -> Option<DocumentEngines> {
+        Some(DocumentEngines {
+            document: self.document.take()?,
+            style: self.style.take(),
+            layout: self.layout.take(),
+            animation: self.animation.take().unwrap(),
+            clients: self.document_clients.take().unwrap(),
+        })
+    }
+
+    pub(super) fn HasBindings(&self, clients: &Rc<document_engines::DocumentBindings>) -> bool {
+        self.state.Lifecycle().GetState() == dom::frame_lifecycle::FrameLifecycleState::Attached
+            && self.document_clients.borrow().as_ref().is_some_and(|c| Rc::ptr_eq(c, clients))
+    }
+
+    pub(super) fn LayoutEngine(
+        &self,
+    ) -> std::cell::Ref<'_, RefCell<dyn layout::lifecycle::ILayoutEngine>> {
+        std::cell::Ref::map(self.layout.borrow(), |layout| {
+            layout.as_ref().expect("layout requires an installed engine").as_ref()
+        })
+    }
+
     pub(crate) fn DomWindow(&self) -> Option<Rc<LocalDOMWindow>> {
-        self.runtime.borrow().as_ref().and_then(|runtime| runtime.Window())
+        self.document_clients.borrow().as_ref()?.window.borrow().clone()
     }
     /// LocalFrame::Loader (core/frame/local_frame.h): the frame's
-    /// FrameLoader, created with the frame (FrameTree::Create, FrameLoader::
+    /// FrameLoader, created with the frame (LocalFrame::CreateChild, FrameLoader::
     /// Init) and living as long as it.
     pub(crate) fn Loader(&self) -> &Rc<dyn loader::IFrameLoaderEngine> {
-        self.loader
-            .get()
-            .expect("FrameLoader::Init runs when the LocalFrame is created")
+        self.loader.get().expect("frame loader initialized")
     }
     /// LocalFrame::Client: the frame's LocalFrameClient, the one
     /// LocalFrameClientImpl of every frame (its embedder binding is the
@@ -109,13 +138,10 @@ impl LocalFrame {
     /// local root's Page schedules the animation frame. The Document's
     /// lifecycle state is left as it is.
     pub(crate) fn ScheduleAnimation(&self) -> bool {
-        let Some(tree) = self.Tree() else {
+        let Some(page) = self.Page() else {
             return false;
         };
-        tree.dirty.set(true);
-        let Some(page) = tree.Page() else {
-            return false;
-        };
+        page.frames_dirty.set(true);
         page.ScheduleVisualUpdate();
         true
     }
@@ -131,15 +157,14 @@ impl LocalFrame {
             // An owner that reports while it still holds its Document (a
             // focus-state or parser receiver) already scheduled that
             // Document's update; never re-borrow it here.
-            if let Ok(owner) = doc.engines.document.Handle().try_borrow() {
+            if let Ok(owner) = doc.document.Handle().try_borrow() {
                 owner.GetDocument().Lifecycle().ScheduleVisualUpdate();
             }
         }
     }
 }
 
-/// Frame::GetPage's owner as the frame tree holds it (Blink's FrameTree
-/// reaches its Page through its frames): weak, as the Page owns the tree.
+/// Each frame points weakly to the Page that owns its main frame.
 pub(super) type WeakPage = Weak<PageState, crate::MemoryAllocator>;
 
 /// The Page-wide facts a frame's Document StyleEngine binds: the Page's
@@ -153,7 +178,7 @@ pub(super) struct FrameStyleEnvironment {
     pub(super) pointer_device: style::media_queries::web_preferences::PointerDeviceSettings,
     /// The main frame's current Document, whose CSSFontSelector every
     /// child Document shares.
-    pub(super) main_document: Rc<FrameDocument>,
+    pub(super) main_document: DocumentEngines,
     /// The Page's FrameEnvironment (Page::GetSettings and the device facts
     /// every frame shares).
     pub(super) frame_environment: std::sync::Arc<layout::values::FrameEnvironment>,
@@ -187,14 +212,34 @@ impl PageState {
         }
     }
 
-    /// The Page's frame tree (Page::MainFrame and its descendants).
-    pub(super) fn FrameTree(&self) -> &Rc<FrameTree> {
-        &self.local_frames
-    }
-    /// Page::MainFrame.
+    /// Page::MainFrame is the root of the entire local frame hierarchy.
     pub(crate) fn MainFrame(&self) -> &Rc<LocalFrame> {
-        &self.local_frames.main_frame
+        &self.main_frame
     }
+
+    pub(super) fn FindFrame(&self, token: u64) -> Option<Rc<LocalFrame>> {
+        if token == self.MainFrame().state.Identity() {
+            return Some(self.MainFrame().clone());
+        }
+        self.FindSubframe(token)
+    }
+
+    fn FindSubframe(&self, token: u64) -> Option<Rc<LocalFrame>> {
+        self.subframes_by_id.borrow().get(&token)?.upgrade()
+    }
+
+    pub(super) fn IndexSubframe(&self, frame: &Rc<LocalFrame>) {
+        self.subframes_by_id.borrow_mut().insert(frame.state.Identity(), Rc::downgrade(frame));
+    }
+
+    pub(super) fn UnindexSubframe(&self, token: u64) {
+        self.subframes_by_id.borrow_mut().remove(&token);
+    }
+
+    pub(super) fn SubframeCount(&self) -> usize {
+        self.subframes_by_id.borrow().len()
+    }
+
     /// The main frame's FrameLoader (Page::MainFrame()->Loader()).
     pub(crate) fn MainFrameLoader(&self) -> &Rc<dyn loader::IFrameLoaderEngine> {
         self.MainFrame().Loader()
@@ -205,18 +250,13 @@ impl PageState {
         self.window_agent.as_ref().map(|(agent, _)| agent)
     }
     /// Whether `document` is the main frame's current Document.
-    pub(crate) fn IsMainDocument(&self, document: &FrameDocument) -> bool {
-        self.local_frames
-            .main_frame
-            .runtime
-            .borrow()
-            .as_ref()
-            .is_some_and(|current| std::ptr::eq(Rc::as_ptr(current), document))
+    pub(crate) fn IsMainDocument(&self, document: &DocumentEngines) -> bool {
+        self.MainFrame().HasBindings(&document.clients)
     }
     /// Any local frame's Document has a scroll event queued for the next
-    /// rendering opportunity's scroll steps (FrameTree::HasPendingScrollEvents).
+    /// rendering opportunity's scroll steps (LocalFrame::HasPendingScrollEvents).
     pub(super) fn HasPendingScrollEvents(&self) -> bool {
-        self.FrameTree().HasPendingScrollEvents()
+        self.MainFrame().HasPendingScrollEvents()
     }
     /// The Page facts a frame's Document StyleEngine binds.
     pub(super) fn FrameStyleEnvironment(&self) -> FrameStyleEnvironment {
@@ -242,21 +282,6 @@ impl super::widget::WebFrameWidget {
     }
 }
 
-#[allow(non_snake_case)]
-impl FrameTree {
-    /// Frame::GetPage for every frame of the tree.
-    pub(crate) fn Page(&self) -> Option<Rc<PageState, crate::MemoryAllocator>> {
-        self.page.upgrade()
-    }
-    /// The frame with identity `token`, the main frame included.
-    pub(crate) fn FrameOrMain(&self, token: u64) -> Option<Rc<LocalFrame>> {
-        if token == self.root {
-            return Some(self.main_frame.clone());
-        }
-        self.Frame(token)
-    }
-}
-
 // Moved from visual_viewport.rs: the Page core names PageState.
 impl PageState {
     /// WebFrameWidgetImpl::ApplyVisualPropertiesSizing (web_frame_widget_impl.cc:
@@ -271,14 +296,14 @@ impl PageState {
     pub(super) fn WidgetSize(&self) -> layout::values::Size {
         self.visual_viewport
             .WidgetSize()
-            .unwrap_or_else(|| self.MainFrame().View().layout_size.get())
+            .unwrap_or_else(|| self.MainFrame().View().LayoutSize())
     }
 
     pub(super) fn MainFrameSize(&self) -> gfx::Size {
         let view = self.MainFrame().View();
-        let size = match view.layout_viewport.get().and_then(|v| v.root_scroller_visible_size) {
+        let size = match view.LayoutViewport().and_then(|v| v.root_scroller_visible_size) {
             Some(frame) => layout::values::Size { width: frame.width.into(), height: frame.height.into() },
-            None => view.layout_size.get(),
+            None => view.LayoutSize(),
         };
         self.ZoomedSize(size)
     }

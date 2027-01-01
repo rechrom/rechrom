@@ -25,7 +25,7 @@ pub struct NativeCompositorScrollArea {
 }
 
 #[derive(Clone, Copy, Debug)]
-pub struct NativeCompositorScrollUpdate {
+pub struct ScrollOffsetUpdate {
     pub target_node_id: u64,
     /// The area's offset before this update.
     pub before: Offset,
@@ -206,22 +206,27 @@ impl LayoutEngine {
     /// (core/paint/paint_layer_scrollable_area.cc:427-453): the resident area
     /// of `node_id` takes the offset now, in place, so the caller's next
     /// read sees it; the paint-property update waits for the next lifecycle.
-    /// Returns the area's offset before the update, or None when the node
+    /// Returns the area's previous and committed offsets, or None if the node
     /// has no resident scrollable area (Chromium has nothing to scroll then).
     pub fn SetScrollOffset(
         &mut self,
         node_id: u64,
         offset: Offset,
         scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
-    ) -> Option<Offset> {
+    ) -> Option<ScrollOffsetUpdate> {
         // ScrollableArea::SetScrollOffset never takes a non-finite offset
         // (ScrollableArea::NormalizeNonFiniteScroll); the caller rejects it.
         if !offset.x.is_finite() || !offset.y.is_finite() {
             return None;
         }
         let before = self.ScrollOffsetForNode(node_id)?;
+        // Commit in the same float coordinates as PaintLayerScrollableArea.
+        let offset = Offset { x: f64::from(offset.x as f32), y: f64::from(offset.y as f32) };
+        if !offset.x.is_finite() || !offset.y.is_finite() {
+            return None;
+        }
         LayoutWrite(self).CommitScrollOffset(node_id, offset, scroll_type)?;
-        Some(before)
+        Some(ScrollOffsetUpdate { target_node_id: node_id, before, offset })
     }
 
     /// The EventHandler::ScheduleCursorUpdate requests this frame's

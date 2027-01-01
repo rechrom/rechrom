@@ -54,7 +54,7 @@ impl Page {
         &self,
         mutation: interaction::mutation::InteractionMutation<'_>,
     ) -> io::Result<interaction::output::InteractionResult> {
-        let root = self.state.FrameTree().root;
+        let root = self.state.MainFrame().state.Identity();
         self.state
             .WithFrameTurn(root, |engine, document, script| {
                 engine.Apply(
@@ -84,8 +84,7 @@ impl Page {
             .state
             .MainFrame()
             .CurrentDocument()
-            .ok_or_else(|| io::Error::other("the main frame has no Document"))?
-            .engines.document
+            .ok_or_else(|| io::Error::other("the main frame has no Document"))?.document
             .Handle();
         if !active {
             self.state.widget.CancelVirtualKeyboardRequest();
@@ -165,7 +164,7 @@ impl Page {
         point: interaction::input_events::Offset,
     ) -> Option<interaction::queries::TextInputTarget> {
         let hit = self.HitTestNode(point).ok()??;
-        let document = self.state.MainFrame().CurrentDocument()?.engines.document.Handle();
+        let document = self.state.MainFrame().document.borrow().as_ref()?.Handle();
         self.state.RootInteraction()?.Query().TextInputTarget(&document, hit)
     }
 
@@ -182,7 +181,7 @@ impl Page {
         &self,
         id: u64,
     ) -> Option<interaction::queries::TextControlSelectionSnapshot> {
-        let document = self.state.MainFrame().CurrentDocument()?.engines.document.Handle();
+        let document = self.state.MainFrame().document.borrow().as_ref()?.Handle();
         self.state.RootInteraction()?
             .Query()
             .TextControlSelectionSnapshot(&document, id)
@@ -197,7 +196,7 @@ impl Page {
         let Some(main) = self.state.MainFrame().CurrentDocument() else {
             return Ok(());
         };
-        let document = main.engines.document.Handle();
+        let document = main.document.Handle();
         let Some(interaction) = main.Interaction() else { return Ok(()) };
         if interaction.SetTextControlSelectionRange(
             &document,
@@ -223,12 +222,12 @@ impl Page {
         *self.state.chrome_client.native_file_reader.borrow_mut() = Some(reader.clone());
         // Every frame's FormController (Document::GetFormController), the
         // main frame's included.
-        for frame in self.state.FrameTree().FramesInTreeOrder() {
-            if let Some(runtime) = frame.runtime.borrow().as_ref() {
+        for frame in self.state.MainFrame().FramesInTreeOrder() {
+            if let Some(runtime) = frame.CurrentDocument().as_ref() {
                 if let Some(controller) = runtime.form_controller.get() {
                     controller.SetNativeFileReader(reader.clone());
                 }
-                if let Some(controller) = runtime.engines.document.borrow().GetDocument().FormController() {
+                if let Some(controller) = runtime.document.borrow().GetDocument().FormController() {
                     controller.SetNativeFileReader(reader.clone());
                 }
             }
@@ -351,7 +350,7 @@ impl super::lifecycle::PageLifecycle<'_> {
     pub(super) fn UpdateCursorFeedback(&mut self, force: bool) {
         let Some(engine) = self.state.InteractionEngine() else { return };
         let mut image_failures = Vec::new();
-        let update = engine.UpdateCursor(self.state.FrameTree().root, force, &mut image_failures);
+        let update = engine.UpdateCursor(self.state.MainFrame().state.Identity(), force, &mut image_failures);
         for failure in image_failures {
             eprintln!(
                 "rechrom-cursor-image-error\t{}",
@@ -403,12 +402,12 @@ impl WidgetInputHandler<'_, '_> {
     }
 
     fn CompleteInputEffects(&self) {
-        self.lifecycle.state.FrameTree().CompleteChildInputEffects();
+        self.lifecycle.state.MainFrame().CompleteChildInputEffects();
         if self.Interaction().TakeUnbufferedInputRequest()
             || self
                 .lifecycle
                 .state
-                .FrameTree()
+                .MainFrame()
                 .TakeChildUnbufferedInputRequest()
         {
             self.queue.RequestUnbufferedInputEvents();
@@ -456,7 +455,7 @@ impl WidgetInputHandler<'_, '_> {
         mutation: interaction::mutation::InteractionMutation<'_>,
         fragments: PaintFragmentCursor<'_>,
     ) -> Result<interaction::output::InteractionResult, interaction::output::InteractionError> {
-        let root = self.lifecycle.state.FrameTree().root;
+        let root = self.lifecycle.state.MainFrame().state.Identity();
         self.lifecycle
             .state
             .WithFrameTurn(root, |engine, document, script| {

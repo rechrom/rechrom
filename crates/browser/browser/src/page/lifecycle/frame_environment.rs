@@ -5,13 +5,13 @@
 //!   fanned out to every frame (Page::SetDeviceScaleFactor, Page::
 //!   SettingsChanged -> `LayoutMutation::SetFrameEnvironment`);
 //! - each LocalFrameView's layout size (LocalFrameView::
-//!   SetLayoutSizeInternal -> `LayoutMutation::SetLayoutSize`);
+//!   SetLayoutSizeInternal -> `FrameUpdate::SetLayoutSize`);
 //! - the MediaValues a frame's StyleEngine and resource selection evaluate
 //!   (MediaValues::Create over the frame's view and the Page's settings).
 //! Layout keeps its own constraint space from these doors; nothing here
 //! holds a copy of it.
 use super::*;
-use layout::mutation::LayoutMutation;
+use layout::mutation::{FrameUpdate, LayoutMutation};
 use layout::values::{FrameEnvironment, PrintParams, Size, ViewportGeometry};
 use super::super::local_frame::{LocalFrame, LocalFrameView};
 use style::media_queries::web_preferences::PointerDeviceSettings;
@@ -29,8 +29,8 @@ pub(crate) fn FrameMediaFactsFor(
     pointer_device: PointerDeviceSettings,
 ) -> style::media_queries::FrameMediaFacts {
     let mut facts = MediaFactsForLayoutSize(
-        view.print_params.get().map_or_else(|| view.layout_size.get(), |p| p.default_page_size),
-        view.layout_viewport.get(),
+        view.print_params.get().map_or_else(|| view.LayoutSize(), |p| p.default_page_size),
+        view.LayoutViewport(),
         environment,
         preferred_color_scheme,
         forced_colors,
@@ -105,9 +105,9 @@ impl PageState {
             return;
         }
         *self.frame_environment.borrow_mut() = environment.clone();
-        for frame in self.FrameTree().FramesInTreeOrder() {
+        for frame in self.MainFrame().FramesInTreeOrder() {
             if let Some(doc) = frame.CurrentDocument() {
-                let invalidation = doc.ApplyFrameEnvironment(&environment);
+                let invalidation = frame.ApplyFrameEnvironment(&doc, &environment);
                 frame.ApplyInvalidation(invalidation);
             }
         }
@@ -122,10 +122,10 @@ impl PageState {
     /// the Document's CSSFontSelector was created over (StyleEngine::
     /// StyleEngine; a new outermost Document creates its own before it
     /// commits, style_engine.cc:251-286).
-    pub(crate) fn EnvironmentForDocument(&self, doc: &FrameDocument) -> Arc<FrameEnvironment> {
+    pub(crate) fn EnvironmentForDocument(&self, doc: &DocumentEngines) -> Arc<FrameEnvironment> {
         let page = self.FrameEnvironment();
-        let Some(style) = &doc.engines.style else { return page };
-        let style = style.style().borrow();
+        let Some(style) = &doc.style else { return page };
+        let style = style.borrow();
         let Some(engine) = style.Query().FontEngine() else {
             return page;
         };
@@ -144,78 +144,61 @@ impl PageState {
     }
 }
 
-impl FrameDocument {
+impl LocalFrame {
     /// The Page's environment reaches this Document: its Layout (which
     /// rejects the same `Arc` and reads the FontCache's resolved faces,
     /// FontCache's catalog) and its resource catalog.
     pub(crate) fn ApplyFrameEnvironment(
         &self,
+        doc: &DocumentEngines,
         environment: &Arc<FrameEnvironment>,
     ) -> foundation::LifecycleInvalidation {
-        if let Some(resources) = self.Resources() {
+        if let Some(resources) = doc.Resources() {
             resources.SetFrameEnvironment(environment);
         }
         // A Document whose arena is lent up the stack (its parser) keeps the
         // environment it took when it was prepared (LocalFrame::
         // PrepareDocument); a commit's FontCache handoff is the only change
         // that can arrive then, and that Document already reads it.
-        let Ok(owner) = self.engines.document.Cell().try_borrow() else {
+        let Ok(owner) = doc.document.Cell().try_borrow() else {
             return foundation::LifecycleInvalidation::NONE;
         };
-        let Some(engine) = &self.engines.layout else { return foundation::LifecycleInvalidation::NONE };
-        let invalidation = engine.Apply(
-            &owner,
-            LayoutMutation::SetFrameEnvironment(environment.clone()),
-        );
-        invalidation | engine.Apply(&owner, LayoutMutation::FontCatalogChanged)
+        let Some(engine) = &doc.layout else { return foundation::LifecycleInvalidation::NONE };
+        let mut engine = engine.borrow_mut();
+        let document = owner.GetDocument();
+        let invalidation = engine.UpdateFrame(FrameUpdate::Input(
+            document, LayoutMutation::SetFrameEnvironment(environment.clone()),
+        ));
+        invalidation | engine.UpdateFrame(FrameUpdate::Input(document, LayoutMutation::FontCatalogChanged))
     }
-    /// LocalFrameView::SetLayoutSizeInternal (core/frame/local_frame_view.cc:
-    /// 4075-4085) for this Document's view: the layout size and viewport
-    /// geometry reach Layout (`LayoutMutation::SetLayoutSize`, rejected when
-    /// unchanged). Returns whether the size changed (Blink then marks the
-    /// LayoutView for layout).
+
+    /// Forward a change to the installed Layout. Only a change in CSS layout
+    /// size can enqueue a resize event, including when the viewport also changes.
     pub(crate) fn SetLayoutSize(&self, size: Size, viewport: Option<ViewportGeometry>) -> bool {
-        let size_changed = self.view.layout_size.replace(size) != size;
-        let viewport_changed = self.view.layout_viewport.replace(viewport) != viewport;
-        let Some(engine) = &self.engines.layout else { return size_changed || viewport_changed };
-        let owner = self.engines.document.borrow();
-        engine.Apply(
-            &owner,
-            LayoutMutation::SetLayoutSize {
-                available_size: size,
-                viewport,
-            },
-        );
+        let view = self.View();
+        let size_changed = view.LayoutSize() != size;
+        if !view.SetLayoutSizeInternal(size, viewport) {
+            return false;
+        }
+        // The widget sets the initial size before installing the first document.
+        let Some(doc) = self.CurrentDocument() else { return true };
+        let Some(engine) = &doc.layout else { return true };
+        engine.borrow_mut().UpdateFrame(view.LayoutSizeUpdate());
         // Document::LayoutViewportWasResized (core/dom/document.cc:5717-5745).
         // Establishing the initial layout size must not fire a resize.
         if size_changed {
+            let owner = doc.document.borrow();
             let document = owner.GetDocument();
-            if self.view.DidFirstLayout()
+            if self.DidFirstLayout()
                 || document.LoadEventProgress() == dom::document_parser_lifecycle::DocumentLoadEventProgress::InProgress
                 || document.IsLoadCompleted()
             {
-                if let Some(window) = self.Window() {
+                if let Some(window) = doc.Window() {
                     window.EnqueueResizeEvent();
                 }
             }
         }
-        size_changed || viewport_changed
-    }
-    /// The view's current layout size reaches a new Document's Layout
-    /// (the LocalFrameView survives its frame's Documents).
-    pub(crate) fn AdoptViewLayoutSize(&self) {
-        // A new document starts from the sheet, even when the previous
-        // document's first page had margins.
-        self.view.print_initial_containing_block.set(None);
-        let size = self.view.layout_size.get();
-        let viewport = self.view.layout_viewport.get();
-        self.SetLayoutSize(size, viewport);
-        if let (Some(params), Some(layout)) = (self.view.print_params.get(), &self.engines.layout) {
-            layout.Apply(
-                &self.engines.document.borrow(),
-                LayoutMutation::SetPrintParams(Some(params)),
-            );
-        }
+        true
     }
     /// LocalFrameView::Resize -> SetLayoutSizeInternal for the local root's
     /// widget-sized view (WebFrameWidgetImpl::Resize): the viewport geometry
@@ -232,14 +215,16 @@ impl FrameDocument {
         {
             dom::error::invalid_argument("viewport size must be positive");
         }
-        let viewport = self.view.layout_viewport.get().map(|mut viewport| {
+        let viewport = self.View().LayoutViewport().map(|mut viewport| {
             viewport.size.width = size.width.round() as i32;
             viewport.size.height = size.height.round() as i32;
             viewport
         });
         let changed = self.SetLayoutSize(size, viewport);
         if changed {
-            self.engines.document.borrow_mut().InvalidateLayoutGeometry();
+            if let Some(doc) = self.CurrentDocument() {
+                doc.document.borrow_mut().InvalidateLayoutGeometry();
+            }
         }
         foundation::LifecycleInvalidation {
             style: true,
@@ -248,21 +233,51 @@ impl FrameDocument {
             ..foundation::LifecycleInvalidation::NONE
         }
     }
+}
+
+impl LocalFrame {
+    /// StyleEngine::MediaQueryAffectingValueChanged with this frame's media
+    /// facts (Document::MediaQueryAffectingValueChanged, core/dom/
+    /// document.cc:1204-1211): the frame's LayoutTheme and MediaValues under
+    /// the Page's color-scheme and forced-colors preferences. The Document's
+    /// own CSSFontSelector is kept (its StyleEngine created it).
+    pub(crate) fn ApplyFrameMediaFacts(&self, environment: &crate::page::frame_api::FrameStyleEnvironment) {
+        let Some(doc) = self.CurrentDocument() else { return };
+        let Some(style) = &doc.style else { return };
+        let facts = FrameMediaFactsFor(
+            self.View(),
+            &environment.frame_environment,
+            environment.preferred_color_scheme,
+            environment.forced_colors,
+            environment.pointer_device,
+        );
+        let invalidation = style.borrow_mut().UpdateFrame(
+            style::mutation::StyleFrameUpdate::FrameMediaChanged(&facts),
+        );
+        // The frame's next style update recalcs.
+        if invalidation.style {
+            doc.document.borrow().GetDocument().Lifecycle().ScheduleVisualUpdate();
+        }
+    }
+
     /// MediaValues' facts for this Document's frame view under `page`'s
     /// environment and media settings.
     pub(crate) fn MediaFacts(&self, page: &PageState) -> style::media_queries::FrameMediaFacts {
         FrameMediaFactsFor(
-            &self.view,
+            self.View(),
             &page.FrameEnvironment(),
             page.settings.preferred_color_scheme.get(),
             page.settings.forced_colors.get(),
             page.settings.pointer_device.get(),
         )
     }
+}
+
+impl DocumentEngines {
     /// The FontCache this Document's CSSFontSelector asks (its own for the
     /// outermost Document, the outermost Document's for a child).
     pub(crate) fn FontEngine(&self) -> Option<font_engine::FontEngineHandle> {
-        self.engines.style.as_ref()?.style().borrow().Query().FontEngine().cloned()
+        self.style.as_ref()?.borrow().Query().FontEngine().cloned()
     }
 }
 
@@ -272,13 +287,7 @@ impl LocalFrame {
     /// settings. None for a detached frame.
     pub(crate) fn MediaValues(&self) -> Option<style::media_queries::MediaValuesCachedData> {
         let page = self.Page()?;
-        Some(style::media_queries::MediaValuesCachedData::FromFrame(&FrameMediaFactsFor(
-            &self.View(),
-            &page.FrameEnvironment(),
-            page.settings.preferred_color_scheme.get(),
-            page.settings.forced_colors.get(),
-            page.settings.pointer_device.get(),
-        )))
+        Some(style::media_queries::MediaValuesCachedData::FromFrame(&self.MediaFacts(&page)))
     }
 }
 
@@ -296,9 +305,9 @@ impl Page {
     /// All coordinates are relative to the default sheet in CSS pixels.
     pub fn SetPrintParams(&mut self, params: Option<PrintParams>) -> io::Result<()> {
         let doc = self.MainDocument();
-        let Some(layout) = &doc.engines.layout else {
+        if doc.layout.is_none() {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "Page has no layout engine"));
-        };
+        }
         if let Some(print) = params {
             let size = print.default_page_size;
             if [size.width, size.height].into_iter().any(|pixels| {
@@ -310,17 +319,14 @@ impl Page {
                 return Err(io::Error::new(io::ErrorKind::InvalidInput, "invalid print page area"));
             }
         }
-        if doc.view.print_params.replace(params) == params {
+        if self.state.MainFrame().View().print_params.replace(params) == params {
             return Ok(());
         }
-        doc.view.print_initial_containing_block.set(None);
+        self.state.MainFrame().View().print_initial_containing_block.set(None);
         if params.is_none() {
-            doc.engines.document.Apply(document::DocumentInput::PageImageSources(Vec::new()));
+            doc.document.Apply(document::DocumentInput::PageImageSources(Vec::new()));
         }
-        let invalidation = layout.Apply(
-            &doc.engines.document.borrow(),
-            LayoutMutation::SetPrintParams(params),
-        );
+        let invalidation = doc.UpdateFrame(LayoutMutation::SetPrintParams(params));
         self.state.MainFrame().ApplyInvalidation(invalidation);
         if self.state.FrameEnvironment().printing != params.is_some() {
             self.state.UpdateFrameEnvironment(|env| env.printing = params.is_some());

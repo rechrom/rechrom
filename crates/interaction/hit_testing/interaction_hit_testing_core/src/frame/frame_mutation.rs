@@ -8,16 +8,18 @@ use layout::queries::{NativeAutoscrollLayout, NativeLogicalScrollArea};
 use layout::values::{
     NativeLayoutSnapPlan, NativeScrollFinishedPlan, NativeScrollbarActivity,
     NativeSnapAnimationState, NativeUserScrollAnimationState, NativeUserScrollGranularity,
-    NativeUserScrollPlan, NativeUserSnapScrollKind, ScrollIntoViewOptions, ScrollIntoViewParams,
+    NativeUserScrollPlan, NativeUserSnapScrollKind,
 };
 
 use super::{ScrollOffsetMutation, ScrollbarPaintInvalidation};
 
 pub enum FrameMutation<'a> {
     Layout(layout::mutation::LayoutMutation<'a>),
-    Style(style::mutation::StyleMutation<'a>),
+    PageFocusChanged { focused_and_active: bool, page_active: bool },
+    SetAutoscrollController(std::rc::Rc<dyn layout::queries::LayoutAutoscrollController>),
     ScrollOffset(ScrollOffsetMutation),
     ScrollAnimation(scroll_animation::compositor_mutation::ScrollAnimationMutation),
+    Scrollbar(layout::mutation::ScrollbarUpdate<'a>),
     ScrollbarPaint(ScrollbarPaintInvalidation),
     PaintArtifactCompositorUpdate,
     CaretVisibility {
@@ -77,13 +79,7 @@ pub enum FrameMutation<'a> {
 
 /// ScrollRectToVisible and friends. The frame applies the native scroll
 /// result after releasing Layout, including scroll events and smooth scrolls.
-pub enum ScrollIntoView {
-    Focus,
-    IfNeeded,
-    Options(ScrollIntoViewOptions),
-    Marker { group: u64, include_self: bool },
-    Rect(layout::result::LayoutRect, ScrollIntoViewParams),
-}
+pub use layout::mutation::ScrollIntoView;
 
 /// Some resident scroll sources need exclusive access during construction.
 /// Only a shared source, never the writable LayoutEngine, crosses the boundary.

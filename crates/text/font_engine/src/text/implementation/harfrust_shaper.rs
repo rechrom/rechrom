@@ -77,12 +77,29 @@ fn to_feature(feature: &FontFeatureRange) -> Feature {
 /// code-unit indices into `units`, unpaired surrogates become U+FFFD, and the
 /// text outside the range is the pre/post context.
 fn add_utf16(buffer: &mut Buffer, units: &[u16], start: usize, end: usize) {
-    let decode = |range: &[u16]| -> Vec<u32> {
-        char::decode_utf16(range.iter().copied())
-            .map(|value| value.unwrap_or(char::REPLACEMENT_CHARACTER) as u32)
-            .collect()
-    };
-    buffer.set_pre_context_codepoints(&decode(&units[..start]));
+    // Chromium's HarfBuzz 886fc1e64538, hb-buffer.hh:109 and
+    // hb-buffer.cc:1824-1863. HarfRust takes pre-context nearest first.
+    // Walk backwards by scalar, including both halves of surrogate pairs.
+    const CONTEXT_LENGTH: usize = 5;
+    let mut context = [0; CONTEXT_LENGTH];
+    let mut prev = start;
+    let mut count = 0;
+    while prev > 0 && count < CONTEXT_LENGTH {
+        let limit = prev;
+        prev -= 1;
+        if (0xdc00..=0xdfff).contains(&units[prev])
+            && prev > 0
+            && (0xd800..=0xdbff).contains(&units[prev - 1])
+        {
+            prev -= 1;
+        }
+        context[count] = char::decode_utf16(units[prev..limit].iter().copied())
+            .next()
+            .unwrap()
+            .unwrap_or(char::REPLACEMENT_CHARACTER) as u32;
+        count += 1;
+    }
+    buffer.set_pre_context_codepoints(&context[..count]);
     let mut index = start;
     while index < end {
         let first = units[index];
@@ -102,7 +119,12 @@ fn add_utf16(buffer: &mut Buffer, units: &[u16], start: usize, end: usize) {
         buffer.push(codepoint, index as u32);
         index += length;
     }
-    buffer.set_post_context_codepoints(&decode(&units[end..]));
+    count = 0;
+    for ch in char::decode_utf16(units[end..].iter().copied()).take(CONTEXT_LENGTH) {
+        context[count] = ch.unwrap_or(char::REPLACEMENT_CHARACTER) as u32;
+        count += 1;
+    }
+    buffer.set_post_context_codepoints(&context[..count]);
 }
 
 /// `hb_shape_full` over a UTF-16 range, with HB_BUFFER_CLUSTER_LEVEL_MONOTONE_CHARACTERS
@@ -220,4 +242,24 @@ pub fn shape_run(
         result.glyphs.push(glyph);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // hb-buffer.cc:1824-1863. The adjacent text, including supplementary
+    // characters, drives joining when shaping a slice inside a paragraph.
+    #[test]
+    fn utf16_context_starts_with_the_nearest_scalars() {
+        let units: Vec<_> = "123ab🌍cdXef🌏gh456".encode_utf16().collect();
+        let mut buffer = Buffer::new();
+        add_utf16(&mut buffer, &units, 9, 10);
+        assert_eq!(buffer.pre_context_codepoints(), &[100, 99, 0x1f30d, 98, 97]);
+        assert_eq!(buffer.post_context_codepoints(), &[101, 102, 0x1f30f, 103, 104]);
+        let mut buffer = Buffer::new();
+        add_utf16(&mut buffer, &[0xd800, 65, 0xdc00], 1, 2);
+        assert_eq!(buffer.pre_context_codepoints(), &[0xfffd]);
+        assert_eq!(buffer.post_context_codepoints(), &[0xfffd]);
+    }
 }

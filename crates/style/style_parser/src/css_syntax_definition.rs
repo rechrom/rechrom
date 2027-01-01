@@ -448,6 +448,22 @@ mod tests {
     }
 
     #[test]
+    fn registered_percentage_rejects_disabled_math_functions() {
+        let percentage = syntax(CSSSyntaxType::kPercentage);
+        for value in [
+            "random(10%, 20%)",
+            "calc(5% + random(10%, 20%))",
+            "calc(100% * media-progress(width, 0px, 100px))",
+            "calc(100% * container-progress(width, 0px, 100px))",
+        ] {
+            assert!(matches!(
+                percentage.ParseTokens(&variable_data(value)),
+                Err(SyntaxValueError::Invalid)
+            ), "{value}");
+        }
+    }
+
+    #[test]
     fn registered_length_accepts_typed_calc_expression() {
         let parsed = syntax(CSSSyntaxType::kLength)
             .ParseTokens(&variable_data("calc(100vw - 12px)"))

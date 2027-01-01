@@ -1,6 +1,6 @@
 //! A fixture frame's Layout inputs without a Page: the host environment with
 //! a FontCache bound, sent through the doors the Page's frames use
-//! (`LayoutMutation::SetFrameEnvironment`, `LayoutMutation::SetLayoutSize`).
+//! (`LayoutMutation::SetFrameEnvironment`, `FrameUpdate::SetLayoutSize`).
 #![allow(dead_code, non_snake_case)]
 use browser::PageHostEnvironment;
 use layout::mutation::LayoutMutation;
@@ -55,15 +55,9 @@ pub fn ApplyFixtureEnvironment(
     document: &dom::Document,
     host: &PageHostEnvironment,
 ) {
-    engine.Apply(
+    engine.UpdateFrame(layout::mutation::FrameUpdate::Input(
         document,
         LayoutMutation::SetFrameEnvironment(FixtureFrameEnvironment(host)),
-    );
-    engine.Apply(
-        document,
-        LayoutMutation::SetLayoutSize {
-            available_size: host.layout_size,
-            viewport: host.viewport,
-        },
-    );
+    ));
+    engine.UpdateFrame(layout::mutation::FrameUpdate::SetLayoutSize { available_size: host.layout_size, viewport: host.viewport });
 }

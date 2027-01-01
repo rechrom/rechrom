@@ -754,7 +754,7 @@
       "path": "third_party/blink/renderer/core/paint/border_shape_painter.cc",
       "mappings": [
         {
-          "status": "unsupported",
+          "status": "translated",
           "lines": [
             [
               29,
@@ -765,7 +765,8 @@
               407
             ]
           ],
-          "note": "basic-shape path resolution, stroke/path unions and differences, border and border-area painting, shaped outlines, shadows and ink overflow are unsupported and are not approximated by ordinary rectangular border painting"
+          "rust": "crates/paint/paint_skia/src/border_shape.rs; crates/paint/paint_skia/src/basic_shape_path.rs; crates/paint/paint_shape/src/border_shape_path.rs; crates/paint/paint_painter_box/src/box_fragment_painter.rs",
+          "note": "Path geometry, border stroke and area mask, solid and double outline bands, and visual outsets including shadow spread and blur. Shadow drawing belongs to BoxPainterBase."
         },
         {
           "status": "not_applicable",
@@ -793,14 +794,15 @@
       "path": "third_party/blink/renderer/core/paint/border_shape_painter.h",
       "mappings": [
         {
-          "status": "unsupported",
+          "status": "translated",
           "lines": [
             [
               18,
               78
             ]
           ],
-          "note": "CSS border-shape path, border-area mask, outline and visual-outset APIs remain unsupported; the authored feature is rejected before ordinary box painting"
+          "rust": "crates/paint/paint_skia/src/border_shape.rs; crates/paint/paint_skia/src/basic_shape_path.rs; crates/paint/paint_shape/src/border_shape_path.rs; crates/paint/paint_painter_box/src/box_fragment_painter.rs",
+          "note": "Path geometry, border stroke and area mask, solid and double outline bands, and visual outsets including shadow spread and blur. Shadow drawing belongs to BoxPainterBase."
         },
         {
           "status": "not_applicable",
@@ -835,7 +837,7 @@
           "note": "ComputedStyle::HasBorderShape crosses the Layout boundary and prevents ordinary-border substitution"
         },
         {
-          "status": "unsupported",
+          "status": "translated",
           "lines": [
             [
               13,
@@ -846,7 +848,8 @@
               79
             ]
           ],
-          "note": "reference-box expansion, outer basic-shape path construction and logical relevant-side stroke selection remain explicit unsupported behavior"
+          "rust": "crates/layout/layout_base/src/layout_engine/layout_output.rs; crates/paint/paint_skia/src/border_shape.rs; crates/paint/paint_skia/src/basic_shape_path.rs; crates/paint/paint_shape/src/border_shape_path.rs",
+          "note": "Layout computes geometry-box reference rectangles on the resident box. Paint and hit testing share the path and logical-side stroke selection."
         },
         {
           "status": "not_applicable",
@@ -870,14 +873,15 @@
       "path": "third_party/blink/renderer/core/paint/border_shape_utils.h",
       "mappings": [
         {
-          "status": "unsupported",
+          "status": "translated",
           "lines": [
             [
               17,
               35
             ]
           ],
-          "note": "CSS border-shape reference rectangles, basic-shape outer paths and writing-mode relevant-side stroke derivation are not implemented; Layout preserves HasBorderShape so recording rejects it explicitly"
+          "rust": "crates/layout/layout_base/src/layout_engine/layout_output.rs; crates/paint/paint_skia/src/border_shape.rs; crates/paint/paint_skia/src/basic_shape_path.rs; crates/paint/paint_shape/src/border_shape_path.rs",
+          "note": "Layout computes geometry-box reference rectangles on the resident box. Paint and hit testing share the path and logical-side stroke selection."
         },
         {
           "status": "not_applicable",
@@ -18024,6 +18028,17 @@
           "note": "source-aligned fragment representation, construction, cloning, restricted mutable adapters, trailing FragmentItems lifetime, content/owner and multi-fragment offsets, post-layout fragment resolution, child invalidation, ink-overflow reads, overflow clipping, hit-test intersection, scroll geometry and inline outline-owner lookup; common fragment and child overflow, real per-children InlinePaintContext construction, text-combine, table-row row-span, box-decoration and gap-decoration overflow; fragment-owned outline collection follows ordinary, anonymous, SVG text ObjectBoundingBox, inline same-layout-object, LayoutTextCombine-adjusted cursor-item, normal-child, HTML anchor and transformed layered-descendant paths through native node identity and LocalToAncestorRect without a copied paint geometry tree; debug-only simplified-layout/integrity/tree assertions and GC tracing mirror the source"
         },
         {
+          "status": "translated",
+          "lines": [
+            [
+              1129,
+              1148
+            ]
+          ],
+          "rust": "crates/layout/layout_base/src/layout_fragment_package/physical_box_fragment.rs; crates/paint/paint_skia/src/border_shape.rs; crates/paint/paint_skia/src/basic_shape_path.rs; crates/paint/paint_shape/src/border_shape_path.rs",
+          "note": "Unite the shaped border visual outsets computed against the original border box."
+        },
+        {
           "status": "unsupported",
           "lines": [
             [
@@ -18043,15 +18058,11 @@
               910
             ],
             [
-              1129,
-              1148
-            ],
-            [
               1521,
               1749
             ]
           ],
-          "note": "explicit failures remain for overscroll-area pseudo traversal, border-shape painting, and PositionForPoint editing traversal; the latter still depends on the repository's uninhabited PositionWithAffinity/Position types plus missing editing-boundary and inline-cursor position implementations, so no fabricated geometry-only substitute is counted. DocumentLifecycle state is not exported to layout_fragment, so the three source lifecycle DCHECK groups are recorded as unsupported instead of being replaced by weaker assertions."
+          "note": "explicit failures remain for overscroll-area pseudo traversal and PositionForPoint editing traversal; the latter still depends on the repository's uninhabited PositionWithAffinity/Position types plus missing editing-boundary and inline-cursor position implementations, so no fabricated geometry-only substitute is counted. DocumentLifecycle state is not exported to layout_fragment, so the three source lifecycle DCHECK groups are recorded as unsupported instead of being replaced by weaker assertions."
         },
         {
           "status": "not_applicable",
@@ -18938,12 +18949,19 @@
       "note": "LayoutReplaced keeps its constructor/default-size identity, StyleDidChange base chaining, border-radius paint-property invalidation, effective-zoom natural-size invalidation, box-shadow/outline/subpixel visual-effect overflow, replaced-content overflow gated by the real CSS-overflow admission input, object-view-box inset bounds, object-fit fill/contain/cover/none/scale-down sizing, image candidate-density correction, object-position placement, replaced-content rectangle, persistent-size snapping, natural-sizing projection, pixel-snapped speculative decode size, block/inline local selection geometry, reverse-order non-self-painting child hit-test traversal and point-to-editing-position logic in the replaced-element package. PositionForPoint preserves the containing-line fallback, writing-mode conversion, resolved-direction midpoint choice and anonymous LayoutObject fallback. HitTestChildren skips self-painting child layers, accumulates LayoutBox physical locations and delegates each remaining child through its NodeAtPoint virtual. The assembly virtual call sites register the downstream replaced overrides without flattening the Cargo packages. Fragment export publishes geometry without recomputing it. ClipsToContentBox preserves the SVG and overflow-clip-margin gates. Browser integration checks lifecycle, selection geometry, visual overflow, decoded LayoutImage geometry and the visible/hidden clipping contract. Obsolete references to a nonexistent layoutng_replaced/layout_replaced.cc extraction were removed in favor of the current Chromium core/layout/layout_replaced.cc line ranges"
         },
         {
-          "status": "unsupported",
+          "status": "translated",
           "lines": [
             [
               250,
               265
-            ],
+            ]
+          ],
+          "rust": "crates/layout/layout_base/src/internal/layout_replaced/layout_replaced_core.rs; crates/paint/paint_skia/src/border_shape.rs; crates/paint/paint_skia/src/basic_shape_path.rs; crates/paint/paint_shape/src/border_shape_path.rs",
+          "note": "Unite the shaped border visual outsets computed against the original border box."
+        },
+        {
+          "status": "unsupported",
+          "lines": [
             [
               103,
               114
@@ -18965,7 +18983,7 @@
               143
             ]
           ],
-          "note": "CSS border-shape visual overflow and hit testing remain explicitly unsupported because the concrete BorderShapePainter/reference-rect geometry is not implemented; ordinary round border-radius uses the exact contoured-border path. Stop-node requests and list-based HitTestResult accumulation are outside the point-event interaction contract."
+          "note": "The remaining ranges concern LayoutReplaced hit-test traversal. Stop-node requests and list-based HitTestResult accumulation are outside the point-event interaction contract."
         },
         {
           "status": "translated",
@@ -28124,11 +28142,15 @@
           "note": "The ordinary rectangular outline entry contract, generic image-map focus-path subset and exact layout-owned outline-outset query have resident Rust entry points for the supported behavior described in the implementation audit."
         },
         {
-          "status": "unsupported",
+          "status": "translated",
           "lines": [
-            [37, 43]
+            [
+              37,
+              43
+            ]
           ],
-          "note": "The LayoutObject-aware overload exists to select and bound authored border-shape outline paths; Rechrom rejects border-shape before ordinary box painting and has no equivalent Paint entry point."
+          "rust": "crates/paint/paint_painter_box/src/box_fragment_painter.rs",
+          "note": "The shape outline uses the first outline rectangle and the live LayoutObject geometry. Other outline styles retain the standard outline painter."
         },
         {
           "status": "not_applicable",

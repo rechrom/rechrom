@@ -171,7 +171,7 @@ fn layout_object_count(page: &Page, id: u64) -> usize {
     let registry = browser::CreateLayoutRegistry();
     let _factories = LayoutObjectFactoryScope::new(&registry.objects);
     let engine = page.GetLayoutEngine();
-    let root = engine.Pointer().ResidentLayoutTree().unwrap().Root();
+    let root = layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root();
     let mut object = root as *const LayoutObject;
     let mut count = 0;
     while !object.is_null() {

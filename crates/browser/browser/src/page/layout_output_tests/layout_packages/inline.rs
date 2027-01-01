@@ -311,8 +311,7 @@ fn inline_page(
     });
     assert_eq!(Arc::strong_count(&inline), 3);
     let mut rendering = styled_engines();
-    rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-    drop(registry);
+    rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
     assert_eq!(Arc::strong_count(&inline), 3);
     Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()
 }
@@ -528,7 +527,7 @@ fn inline_receives_the_paragraph_scale_it_measured_for_mixed_text() {
 
 pub(super) fn text_id(page: &Page, value: &str) -> u64 {
     let main = main_document(&page.state);
-    let owner = main.engines.document.borrow();
+    let owner = main.document.borrow();
     let doc = owner.GetDocument();
     (0..doc.NodeCount())
         .map(|i| doc.Node(i))

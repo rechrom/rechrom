@@ -124,9 +124,7 @@ fn supplied_list_service_owns_marker_spacing_and_editing_ordinals() {
             ..Default::default()
         });
         let mut rendering = styled_engines();
-        rendering.initial.layout =
-            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-        drop(registry);
+        rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
         let mut host = constraints();
         host.fonts = vec![layout::values::FontFace {
             family: "ListFixture".into(),
@@ -212,8 +210,7 @@ fn list_markers_use_predefined_counter_representations_with_suffixes() {
             ..Default::default()
         });
         let mut rendering = styled_engines();
-        rendering.initial.layout =
-            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
         let mut page = context
             .assemble_page(constraints(), None, None, rendering)
             .unwrap();
@@ -296,8 +293,7 @@ fn generated_list_counters_use_the_selected_service_after_start_changes() {
             ..Default::default()
         });
         let mut rendering = styled_engines();
-        rendering.initial.layout =
-            Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
         let mut page = context
             .assemble_page(constraints(), None, None, rendering)
             .unwrap();
@@ -405,7 +401,7 @@ fn generated_counters_start_in_the_declaring_tree_after_collection() {
             let host = id(&page.state, "host");
             let label = id(&page.state, "label");
             let main = page.MainDocument();
-            let mut owner = main.engines.document.borrow_mut();
+            let mut owner = main.document.borrow_mut();
             let document = owner.GetDocumentMut();
             let shadow = document.AttachShadowRoot(
                 document.FindNodeById(host).unwrap(), DOMShadowRootMode::kOpen,

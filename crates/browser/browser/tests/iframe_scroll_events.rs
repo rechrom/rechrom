@@ -87,7 +87,7 @@ fn fixture(html: &str) -> (Page, Turns) {
 /// The app's page runtime interleaves task turns (`Page::RunTask`) with
 /// BeginMainFrames (`Page::RunExternalBeginMainFrame` -> `UpdateRendering`).
 /// A child frame's loader waits for its first rendering opportunity
-/// (`FrameTree::DidBeginRendering`, reached only from `UpdateRendering`)
+/// (`LocalFrame::DidBeginRenderingForUnpaintedFrames`, reached only from `UpdateRendering`)
 /// before it completes parsing and fires load, so task turns alone leave the
 /// srcdoc child loading. Drive both, as the host does.
 struct Turns(u64);

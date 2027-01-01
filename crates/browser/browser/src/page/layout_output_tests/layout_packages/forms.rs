@@ -134,9 +134,7 @@ fn controls_and_fieldsets_are_independent_across_document_replacement() {
                 ..Default::default()
             });
             let mut rendering = styled_engines();
-            rendering.initial.layout =
-                Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
-            drop(registry);
+            rendering.initial.SetTestLayout(crate::layout_instances(registry, Default::default()));
             let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
             for width in [32, 44] {
                 let before = fieldset.counts();

@@ -144,17 +144,11 @@ fn verify_scroll_retry(page: &mut Page, calls: &Calls) {
             // A compositor acknowledgement moves the area before Document
             // queues it. Paint should update the same nodes without a walk.
             let doc = page.MainDocument();
-            let before = doc
-                .Layout()
-                .borrow_mut()
-                .ScrollMut()
-                .SetScrollOffset(target_node_id, offset, ScrollType::kCompositor)
-                .unwrap();
-            let invalidation = doc
-                .engines
-                .document
-                .DidCompositorScroll(target_node_id, before, offset);
-            page.state.MainFrame().ApplyInvalidation(invalidation);
+            let changes = doc.UpdateScroll(document::ScrollInput::Offset(document::ScrollMutation {
+                target_node_id, offset, scroll_type: ScrollType::kCompositor,
+            }), true);
+            assert!(changes.scroll_changed);
+            page.state.MainFrame().ApplyInvalidation(changes.invalidation);
             let _ = page
                 .state
                 .PaintEngine()

@@ -183,8 +183,7 @@ fn edit_value(page: &Page, id: u64) -> String {
     doc.ControlValue(doc.FindNodeById(id).unwrap())
 }
 fn edit_selection(page: &Page, id: u64) -> layout::values::Selection {
-    page.GetLayoutEngine()
-        .Pointer().ResidentLayoutTree()
+    layout::testing::ResidentLayoutTree(page.GetLayoutEngine().Query())
         .unwrap()
         .EditingState()
         .selections

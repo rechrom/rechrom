@@ -44,11 +44,11 @@ impl Page {
         let frame = request.frame;
         let current = self
             .state
-            .FrameTree()
-            .FrameOrMain(frame)
+            .MainFrame()
+            .FindFrame(frame)
             .and_then(|local| local.CurrentDocument())
             .is_some_and(|doc| {
-                doc.engines.document.borrow().GetDocument().RootHandle().Identity()
+                doc.document.borrow().GetDocument().RootHandle().Identity()
                     == request.document_identity
             });
         if !current {

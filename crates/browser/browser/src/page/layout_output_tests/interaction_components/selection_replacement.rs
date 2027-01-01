@@ -217,7 +217,7 @@ fn plain_paste_normalizes_only_the_inserted_text() {
             eval(page, "getSelection().collapse(field.firstChild,1)");
             let node = super::id(&page.state, "edit");
             let frame = page.state.RootInteraction().unwrap();
-            let document = page.MainDocument().engines.document.Handle();
+            let document = page.MainDocument().document.Handle();
             let clock = frame.Query().EventClock();
             let data = [120, 160, 121];
             let event = TextEvent::CreateForPlainTextPaste(None, &data, false, clock.as_ref());

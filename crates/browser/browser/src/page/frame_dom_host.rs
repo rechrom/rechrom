@@ -1,19 +1,19 @@
 //! The WebAPI DOM host of one frame's Window (the doors Blink's Element,
 //! Document and Window bindings call on their core objects), built once for
-//! the main frame and every child frame over the frame's `FrameDocument`.
+//! the main frame and every child frame over the frame's `DocumentEngines`.
 //! What differs between frames is passed in: the frame's place in the frame
 //! tree, its layout size and environment, the Page's event clock and
 //! where the frame's lifecycle invalidations go.
-use super::local_frame::FrameTree;
+use super::local_frame::LocalFrame;
 use super::*;
 
 /// Document::UpdateStyleAndLayoutForNode (core/dom/document.cc) through the
 /// frame view the Page installed on the Document's lifecycle. Detached nodes
 /// have no layout object and must not flush the document's lifecycle; returns
 /// whether `id` is connected to the active Document.
-pub(super) fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool {
+pub(super) fn UpdateStyleAndLayoutForNode(doc: &DocumentEngines, id: u64) -> bool {
     let (connected, lifecycle) = {
-        let owner = doc.engines.document.borrow();
+        let owner = doc.document.borrow();
         let tree = owner.GetDocument();
         (
             tree.IsActive()
@@ -30,10 +30,10 @@ pub(super) fn UpdateStyleAndLayoutForNode(doc: &FrameDocument, id: u64) -> bool 
     connected
 }
 
-pub(super) fn HitTestPoint(doc:&Rc<FrameDocument>, x:f64, y:f64, list_based:bool)->Option<Vec<u64>> {
-    doc.engines.layout.as_ref()?;
+pub(super) fn HitTestPoint(doc:&DocumentEngines, x:f64, y:f64, list_based:bool)->Option<Vec<u64>> {
+    doc.layout.as_ref()?;
     let lifecycle = {
-        let owner = doc.engines.document.borrow();
+        let owner = doc.document.borrow();
         let tree = owner.GetDocument();
         if !tree.IsActive() {
             return None;
@@ -46,8 +46,8 @@ pub(super) fn HitTestPoint(doc:&Rc<FrameDocument>, x:f64, y:f64, list_based:bool
     lifecycle.UpdateStyleAndLayout();
     let zoom = FrameLayoutZoomFactor(doc).max(f64::MIN_POSITIVE);
     let (width, height) = {
-        let _document_lease = LeaseLayoutDocument(&doc.engines.document);
-        doc.Layout().borrow().Scroll().LayoutViewportVisibleContentSize()?
+        let _document_lease = LeaseLayoutDocument(&doc.document);
+        doc.Layout().borrow().Query().LayoutViewportVisibleContentSize()?
     };
     // gfx::ScaleToRoundedRect(visible, 1 / zoom).Contains(
     // gfx::ToRoundedPoint(point)).
@@ -66,14 +66,14 @@ pub(super) fn HitTestPoint(doc:&Rc<FrameDocument>, x:f64, y:f64, list_based:bool
 }
 
 /// Update once per requested grid axis, then return only owned CSSOM values.
-pub(super) fn ReadGridTracks(doc: Rc<FrameDocument>) -> webapi::dom_bindings::ReadGridTracks {
+pub(super) fn ReadGridTracks(doc: DocumentEngines) -> webapi::dom_bindings::ReadGridTracks {
     Box::new(move |element, direction| {
-        doc.engines.layout.as_ref()?;
+        doc.layout.as_ref()?;
         let id = element.Id();
         if !UpdateStyleAndLayoutForNode(&doc, id) {
             return None;
         }
-        let _lease = LeaseLayoutDocument(&doc.engines.document);
+        let _lease = LeaseLayoutDocument(&doc.document);
         let layout = doc.Layout().borrow();
         let output = layout.Query().Output()?;
         output.Node(id)?.GridTracksForComputedStyle(direction)
@@ -81,15 +81,15 @@ pub(super) fn ReadGridTracks(doc: Rc<FrameDocument>) -> webapi::dom_bindings::Re
 }
 
 /// Used-value reads shared by CSSOM and the inspector.
-pub(super) fn ReadMetric(doc: Rc<FrameDocument>) -> Box<dyn FnMut(dom::Element, &str) -> Option<f64>> {
+pub(super) fn ReadMetric(doc: DocumentEngines) -> Box<dyn FnMut(dom::Element, &str) -> Option<f64>> {
     Box::new(move |element: dom::Element, name: &str| {
-        doc.engines.layout.as_ref()?;
+        doc.layout.as_ref()?;
         let id = element.Id();
         if !UpdateStyleAndLayoutForNode(&doc, id) {
             return None;
         }
         let query = layout::result::LayoutMetric::try_from(name).ok()?;
-        let _document_lease = LeaseLayoutDocument(&doc.engines.document);
+        let _document_lease = LeaseLayoutDocument(&doc.document);
         let layout = doc.Layout().borrow();
         // Element::scrollLeft / scrollTop / setScrollLeft /
         // setScrollTop / ScrollLayoutBoxTo / ScrollLayoutBoxBy
@@ -105,7 +105,7 @@ pub(super) fn ReadMetric(doc: Rc<FrameDocument>) -> Box<dyn FnMut(dom::Element, 
             | layout::result::LayoutMetric::MaximumScrollLeft
             | layout::result::LayoutMetric::MinimumScrollTop
             | layout::result::LayoutMetric::MaximumScrollTop => {
-                match layout.Scroll().LayoutBoxForScrollingNode(id) {
+                match layout.Query().LayoutBoxForScrollingNode(id) {
                     Some(id) => id,
                     None => return Some(0.0),
                 }
@@ -122,8 +122,8 @@ pub(super) fn ReadMetric(doc: Rc<FrameDocument>) -> Box<dyn FnMut(dom::Element, 
 /// frame goes to the local root's VideoFrameSubmitter for the element (its
 /// child Surface and cc::SurfaceLayer), and a layout change the DOM
 /// recorded reaches the frame's lifecycle.
-fn FrameVideoPresentation(doc: &Rc<FrameDocument>) -> webapi::PresentVideoFrame {
-    let doc = Rc::downgrade(doc);
+fn FrameVideoPresentation(doc: &DocumentEngines) -> webapi::PresentVideoFrame {
+    let doc = doc.downgrade();
     Rc::new(move |presentation: webapi::VideoFramePresentation| {
         let Some(doc) = doc.upgrade() else {
             return;
@@ -160,9 +160,9 @@ fn FrameVideoPresentation(doc: &Rc<FrameDocument>) -> webapi::PresentVideoFrame 
 ///   (Document::ScheduleLayoutTreeUpdate / LocalFrameView::ScheduleAnimation
 ///   for phases the owner already marked).
 pub(super) fn FrameWindowDOMHost(
-    doc: Rc<FrameDocument>,
+    doc: DocumentEngines,
     agent: &Rc<script_runner::window_agent::WindowAgent>,
-    domain: Weak<FrameTree>,
+    domain: Weak<LocalFrame>,
     frame: u64,
     event_clock: Rc<dyn interaction::events::EventClock>,
     images: Option<Arc<dyn raster::IImageDragEngine>>,
@@ -183,7 +183,7 @@ pub(super) fn FrameWindowDOMHost(
     }
     // The frame's programmatic scrolls go to its ScrollableAreas while
     // this Document is the frame's current one.
-    let scroll = Rc::downgrade(&doc);
+    let scroll = doc.downgrade();
     DOMBindingsHost {
         event_handler_registry,
         convert_window_view: Some(agent.WindowViewConverter()),
@@ -197,13 +197,13 @@ pub(super) fn FrameWindowDOMHost(
         // Window.sessionStorage: the Page's namespace (StorageNamespace::
         // From(page), dom_window_storage.cc:134-136), shared by its frames
         // and kept across their navigations.
-        session_storage: domain.upgrade().map(|tree| tree.session_storage.borrow().clone()),
+        session_storage: domain.upgrade().and_then(|root| root.Page()).map(|page| page.session_storage.borrow().clone()),
         audio_output: media.audio.clone(),
         present_video_frame: webapi::modules::HTMLMedia::installed(agent.Factory().WebApiFeatures())
             .then(|| FrameVideoPresentation(&doc)),
         project_window_view: Some(agent.WindowViewProjector()),
         read_layout_zoom: Some({
-            let doc = Rc::downgrade(&doc);
+            let doc = doc.downgrade();
             Rc::new(move || doc.upgrade().map_or(1.0, |doc| FrameLayoutZoomFactor(&doc)) as f32)
         }),
         retain_drag_image: images.map(|images| {
@@ -215,7 +215,7 @@ pub(super) fn FrameWindowDOMHost(
         })),
         read_page_visibility: Some({
             let domain = domain.clone();
-            let document = Rc::downgrade(&doc.engines.document);
+            let document = Rc::downgrade(&doc.document);
             Rc::new(move || {
                 let (Some(tree), Some(doc)) = (domain.upgrade(), document.upgrade()) else {
                     return false;
@@ -226,36 +226,36 @@ pub(super) fn FrameWindowDOMHost(
         read_frame: Some(local_frame_window::FrameReader(
             domain.clone(),
             frame,
-            doc.engines.document.clone(),
+            doc.document.clone(),
         )),
         write_frame_name: Some({
-            let doc = Rc::downgrade(&doc);
+            let doc = doc.downgrade();
             Rc::new(move |name| {
                 let Some(doc) = doc.upgrade() else { return };
                 let Some(frame) = doc.Frame() else { return };
-                if frame.CurrentDocument().is_some_and(|current| Rc::ptr_eq(&current, &doc)) {
+                if frame.CurrentDocument().is_some_and(|current| Rc::ptr_eq(&current.clients, &doc.clients)) {
                     frame.SetName(name);
                 }
             })
         }),
-        // WindowProperties::AnonymousNamedGetter's FrameTree::ScopedChild:
+        // WindowProperties::AnonymousNamedGetter's LocalFrame::ScopedChild:
         // the frame's child browsing contexts by name.
         read_named_child_frame: Some(local_frame_window::NamedChildFrameReader(
             domain.clone(),
             frame,
-            doc.engines.document.clone(),
+            doc.document.clone(),
         )),
         // DOMWindow::postMessage's incumbent Window, resolved over the
         // frame tree, and its value as this Window sees it.
         read_post_message_source: Some(local_frame_window::PostMessageSourceReader(
             domain.clone(),
-            doc.engines.document.clone(),
+            doc.document.clone(),
         )),
         // navigator.clipboard: the frame's SystemClipboard and clipboard
         // permission (LocalFrame::GetSystemClipboard, its
         // ContentSettingsClient).
         system_clipboard: Some(Rc::new(FrameSystemClipboard {
-            document: Rc::downgrade(&doc),
+            document: doc.downgrade(),
         })),
         event_clock: Some(event_clock),
         cssom_document: doc.Resources().map(|resources| {
@@ -280,20 +280,20 @@ pub(super) fn FrameWindowDOMHost(
         // the font engine's FontFaceCache.
         font_faces: dom::font_loading::FONT_LOADING_API.then(|| {
             Rc::new(FrameFontFaceHost {
-                document: Rc::downgrade(&doc),
+                document: doc.downgrade(),
             }) as Rc<dyn webapi::dom_bindings::FontFaceHost>
         }),
         // HTMLCanvasElement::GetCanvasRenderingContext's "2d" factory over
         // this Document's canvas elements (CanvasRenderingContext2D::Factory).
         create_canvas_2d: canvas_2d.then(|| {
-            let doc = Rc::downgrade(&doc);
+            let doc = doc.downgrade();
             Rc::new(move |canvas_node: u64| doc.upgrade()?.CreateCanvas2DContextFactory(canvas_node)) as Rc<dyn Fn(_) -> _>
         }),
         // OffscreenCanvas::GetCanvasRenderingContext's "2d" factory for the
         // Window's OffscreenCanvases (OffscreenCanvasRenderingContext2D::
         // Factory), with the placeholder canvas's node id when it has one.
         create_offscreen_canvas_2d: (canvas_2d && offscreen).then(|| {
-            let doc = Rc::downgrade(&doc);
+            let doc = doc.downgrade();
             Rc::new(move |placeholder: Option<u64>| {
                 doc.upgrade()?.CreateOffscreenCanvas2DContextFactory(placeholder)
             }) as Rc<dyn Fn(_) -> _>
@@ -325,16 +325,16 @@ pub(super) fn FrameWindowDOMHost(
             // GetLayoutBoxForScrolling()'s area: a text field's inner
             // editor (html_input_element.cc:2613-2617); no box, no scroll.
             let target = {
-                let _document_lease = LeaseLayoutDocument(&doc.engines.document);
+                let _document_lease = LeaseLayoutDocument(&doc.document);
                 let layout = doc.Layout().borrow();
-                layout.Scroll().LayoutBoxForScrollingNode(element.Id())
+                layout.Query().LayoutBoxForScrollingNode(element.Id())
             };
             let Some(target) = target else {
                 return;
             };
             let mut behavior = ScrollBehaviorFor(request.behavior);
             if behavior == ScrollBehavior::kAuto {
-                let owner = doc.engines.document.borrow();
+                let owner = doc.document.borrow();
                 let tree = owner.GetDocument();
                 if let Some(style) = tree.FindNodeById(element.Id())
                     .and_then(|node| tree.ResolvedStyleFor(node))
@@ -364,14 +364,13 @@ pub(super) fn FrameWindowDOMHost(
         update_style: Some({
             let doc = doc.clone();
             Box::new(move |node: dom::Node| {
-                let lifecycle = doc.engines.document.borrow().GetDocument().Lifecycle().clone();
+                let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
                 lifecycle.UpdateStyleAndLayoutTree();
-                let mut document = doc.engines.document.borrow_mut();
-                let Some(element) = node.AsElement(document.GetDocument()) else {
+                let Some(element) = node.AsElement(doc.document.borrow().GetDocument()) else {
                     return;
                 };
                 let mut heap_scope = foundation::LayoutHeapScope::new();
-                match doc.Style().borrow_mut().UpdateForElement(&mut document, element) {
+                match doc.EnsureComputedStyle(element) {
                     Ok(_) => {}
                     // Element::EnsureComputedStyle returns no style outside an
                     // active document (element.cc: !InActiveDocument()), and
@@ -389,7 +388,7 @@ pub(super) fn FrameWindowDOMHost(
         read_custom_property: Some({
             let doc = doc.clone();
             Box::new(move |element: dom::Element, name: &str| {
-                let document = doc.engines.document.borrow();
+                let document = doc.document.borrow();
                 let style = doc.Style().borrow();
                 let value = style.Query().ComputedCustomPropertyValue(
                     document.GetDocument(),
@@ -418,7 +417,7 @@ pub(super) fn FrameWindowDOMHost(
         invalidate_style: Some({
             let doc = doc.clone();
             Box::new(move || {
-                let lifecycle = doc.engines.document.borrow().GetDocument().Lifecycle().clone();
+                let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
                 lifecycle.ScheduleVisualUpdate();
                 // A sheet change reaches no image element: CSS images are
                 // requested by each element's style resolution
@@ -436,12 +435,12 @@ pub(super) fn FrameWindowDOMHost(
                 // Assembly only: Layout supplies its viewport range and the
                 // LayoutView's PaintLayerScrollableArea its offset (the
                 // offset's only owner); canonical Style supplies scroll policy.
-                let lifecycle = doc.engines.document.borrow().GetDocument().Lifecycle().clone();
+                let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
                 lifecycle.UpdateStyleAndLayout();
-                let _document_lease = LeaseLayoutDocument(&doc.engines.document);
+                let _document_lease = LeaseLayoutDocument(&doc.document);
                 let layout = doc.Layout().borrow();
                 let range = layout.Query().Output()?.Root().ScrollRange();
-                let owner = doc.engines.document.borrow();
+                let owner = doc.document.borrow();
                 let tree = owner.GetDocument();
                 let root = tree.DocumentElement()?;
                 let native = tree
@@ -450,7 +449,7 @@ pub(super) fn FrameWindowDOMHost(
                 Some(ViewportScrollState {
                     target_node_id: tree.Node(root).Id(),
                     offset: layout
-                        .Scroll()
+                        .Query()
                         .ScrollOffset(tree.Node(root).Id())
                         .unwrap_or_default(),
                     minimum: range.minimum,
@@ -473,7 +472,7 @@ pub(super) fn FrameWindowDOMHost(
                 if !UpdateStyleAndLayoutForNode(&doc, id) {
                     return None;
                 }
-                let _document_lease = LeaseLayoutDocument(&doc.engines.document);
+                let _document_lease = LeaseLayoutDocument(&doc.document);
                 let layout = doc.Layout().borrow();
                 let output = layout.Query().Output()?;
                 let parent = output.Node(id).and_then(|node| node.OffsetParent());
@@ -488,7 +487,7 @@ pub(super) fn FrameWindowDOMHost(
                 UpdateStyleAndLayoutForNode(&doc, element.Id());
                 let _heap = super::frame_view_host::FrameViewHost::EnterLayoutHeap();
                 let layout = doc.Layout().borrow();
-                let owner = doc.engines.document.borrow();
+                let owner = doc.document.borrow();
                 let _document_lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
                 local_frame_window::ElementInnerTextFromLayout(
                     layout.Query().Output().as_ref(),
@@ -506,15 +505,15 @@ pub(super) fn FrameWindowDOMHost(
         read_range_geometry: Some({
             let doc = doc.clone();
             Box::new(move |sources: &[webapi::dom_bindings::RangeQuadSource]| {
-                let lifecycle = doc.engines.document.borrow().GetDocument().Lifecycle().clone();
+                let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
                 lifecycle.UpdateStyleAndLayout();
                 let _heap = super::frame_view_host::FrameViewHost::EnterLayoutHeap();
-                let standardized_browser_zoom = doc.engines
+                let standardized_browser_zoom = doc
                     .document
                     .borrow()
                     .GetDocument()
                     .StandardizedBrowserZoomEnabled();
-                let _document_lease = LeaseLayoutDocument(&doc.engines.document);
+                let _document_lease = LeaseLayoutDocument(&doc.document);
                 let layout = doc.Layout().borrow();
                 let Some(output) = layout.Query().Output() else {
                     return Vec::new();
@@ -563,25 +562,25 @@ pub(super) fn FrameWindowDOMHost(
                 if frame.Page().is_none() {
                     return;
                 }
-                let result = doc
-                    .Layout()
-                    .borrow_mut()
-                    .ScrollMut()
-                    .NativeScrollSource(id)
-                    .map(|mut source| match request {
+                use layout::mutation::{ScrollUpdate, ScrollIntoView};
+                let request = match request {
                         webapi::dom_bindings::ScrollIntoViewRequest::Options {
                             block,
                             inline,
                             behavior,
-                        } => source.ScrollIntoViewWithOptions(layout::values::ScrollIntoViewOptions {
+                        } => ScrollIntoView::Options(layout::values::ScrollIntoViewOptions {
                             block: ScrollLogicalPositionFor(block),
                             inline_position: ScrollLogicalPositionFor(inline),
                             behavior: ScrollBehaviorFor(behavior),
                         }),
                         webapi::dom_bindings::ScrollIntoViewRequest::IfNeeded {
                             center_if_needed,
-                        } => source.ScrollIntoViewIfNeeded(center_if_needed),
-                    });
+                        } => if center_if_needed { ScrollIntoView::CenterIfNeeded } else { ScrollIntoView::IfNeeded },
+                };
+                let mut result = None;
+                doc.Layout().borrow_mut().UpdateScroll(
+                    ScrollUpdate::IntoView(id, request, &mut result),
+                );
                 if let Some(result) = result {
                     frame.ApplyNativeScrollResult(&doc, result);
                 }
@@ -607,7 +606,7 @@ pub(super) fn FrameWindowDOMHost(
             let doc = doc.clone();
             Box::new(move |x: f64, y: f64| {
                 let lifecycle = {
-                    let owner = doc.engines.document.borrow();
+                    let owner = doc.document.borrow();
                     let tree = owner.GetDocument();
                     if !tree.IsActive() {
                         return None;
@@ -620,8 +619,8 @@ pub(super) fn FrameWindowDOMHost(
                 lifecycle.UpdateStyleAndLayout();
                 let zoom = FrameLayoutZoomFactor(&doc).max(f64::MIN_POSITIVE);
                 let (width, height) = {
-                    let _document_lease = LeaseLayoutDocument(&doc.engines.document);
-                    doc.Layout().borrow().Scroll().LayoutViewportVisibleContentSize()?
+                    let _document_lease = LeaseLayoutDocument(&doc.document);
+                    doc.Layout().borrow().Query().LayoutViewportVisibleContentSize()?
                 };
                 let (visible_width, visible_height) =
                     ((width as f64 / zoom).round(), (height as f64 / zoom).round());
@@ -651,7 +650,7 @@ pub(super) fn FrameWindowDOMHost(
                 if !frame.IsMainFrame() || page.visual_viewport.WidgetSize().is_none() {
                     return None;
                 }
-                let lifecycle = doc.engines.document.borrow().GetDocument().Lifecycle().clone();
+                let lifecycle = doc.document.borrow().GetDocument().Lifecycle().clone();
                 lifecycle.UpdateStyleAndLayout();
                 let size = page.MainFrameSize();
                 let zoom = FrameLayoutZoomFactor(&doc);
@@ -689,12 +688,12 @@ pub(super) fn FrameWindowDOMHost(
                 return Vec::new();
             }
             let frame_layout_zoom = FrameLayoutZoomFactor(&doc) as f32;
-            let standardized_browser_zoom = doc.engines
+            let standardized_browser_zoom = doc
                 .document
                 .borrow()
                 .GetDocument()
                 .StandardizedBrowserZoomEnabled();
-            let _document_lease = LeaseLayoutDocument(&doc.engines.document);
+            let _document_lease = LeaseLayoutDocument(&doc.document);
             let rects = doc
                 .Layout()
                 .borrow()
@@ -746,7 +745,7 @@ fn ScrollBehaviorFor(value: &str) -> layout_style::style::scroll_enums::mojom::b
 /// WebLocalFrameClient clipboard (the host's for the main frame), and the
 /// permission is the frame's ContentSettingsClient clipboard setting.
 struct FrameSystemClipboard {
-    document: Weak<FrameDocument>,
+    document: WeakDocument,
 }
 
 impl FrameSystemClipboard {
@@ -862,7 +861,7 @@ impl webapi::dom_bindings::SystemClipboardHost for FrameSystemClipboard {
     fn DocumentURL(&self) -> String {
         self.document
             .upgrade()
-            .map(|document| document.engines.document.borrow().GetDocument().DocumentURL().to_owned())
+            .map(|document| document.document.borrow().GetDocument().DocumentURL().to_owned())
             .unwrap_or_default()
     }
 }
@@ -874,11 +873,11 @@ impl webapi::dom_bindings::SystemClipboardHost for FrameSystemClipboard {
 /// resource host takes the lifecycle invalidation a FontFaceCache change
 /// reports (CSSFontSelector::FontFaceInvalidated).
 struct FrameFontFaceHost {
-    document: Weak<FrameDocument>,
+    document: WeakDocument,
 }
 
 impl FrameFontFaceHost {
-    fn Resources(&self) -> Option<(Rc<FrameDocument>, Rc<DocumentResourceFetcher>)> {
+    fn Resources(&self) -> Option<(DocumentEngines, Rc<DocumentResourceFetcher>)> {
         let document = self.document.upgrade()?;
         let resources = document.Resources()?;
         Some((document, resources))
@@ -942,7 +941,7 @@ impl webapi::dom_bindings::FontFaceHost for FrameFontFaceHost {
 
 /// LocalFrame::LayoutZoomFactor of `doc`'s frame: the Page's
 /// FrameEnvironment zoom (1 for a Document that left its Page).
-fn FrameLayoutZoomFactor(doc: &FrameDocument) -> f64 {
+fn FrameLayoutZoomFactor(doc: &DocumentEngines) -> f64 {
     doc.Frame()
         .and_then(|frame| frame.Page())
         .map_or(1.0, |page| page.FrameEnvironment().layout_zoom_factor)

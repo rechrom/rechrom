@@ -5,22 +5,15 @@ use super::*;
 use crate::{ILayoutEngine, IPaintEngine, IStyleEngine, IStyleInvalidationEngine};
 use foundation::{LifecycleInvalidation, Persistent};
 use layout::lifecycle::{LayoutDocument, LayoutUpdateResult};
-use layout::mutation::LayoutMutation;
-use layout::queries::{
-    event_registry::{EventRegistryQueries, NativeEventRegistryLayout},
-    form_control::FormControlQueries,
-    pointer::PointerQueries,
-    resource::ResourceQueries,
-    LayoutQuery, ScrollView, ScrollViewMut, SelectionView, SelectionViewMut,
-};
+use layout::mutation::{FrameUpdate, LayoutTreeUpdate};
+use layout::queries::{event_registry::{EventRegistryQueries, NativeEventRegistryLayout}, LayoutQuery};
 use layout::result::FragmentTree;
-use layout_style::style::computed_style::{ComputedStyle, FirstLineStyleRequest};
 use paint::artifact::{drag_image::DragImageRecording, PaintArtifact};
 use paint::{
     EditingPaintState, PaintLifecycleObserver, PaintUpdateInput, PaintUpdateResult,
     ScrollCullRectAdmission,
 };
-use style::{mutation::StyleMutation, DocumentStyleError};
+use style::{mutation::{StyleChangeSet, StyleFrameUpdate, StyleTreeUpdate}, DocumentStyleError};
 
 /// ImageTimeline starts at (0, 0), while PageAnimator uses the host's
 /// source and sequence. Observe both without sharing either clock.
@@ -70,8 +63,7 @@ fn exported_engine_pairs_satisfy_their_contracts() {
             accepts::<crate::$implementation>();
         }};
     }
-    check!(PageLoader, BrowserLoader);
-    check!(IFrameAttachmentEngine, FrameAttachmentEngine);
+    check!(IDocumentParserEngine, DocumentParserEngine);
     check!(IFrameLoaderEngine, FrameLoaderEngine);
     check!(IDocumentEngine, DocumentEngine);
     check!(IDocumentMutationEngine, DocumentMutationEngine);
@@ -132,6 +124,8 @@ fn exported_engine_pairs_satisfy_their_contracts() {
 #[derive(Default)]
 struct Calls {
     applied: Cell<u32>,
+    scrolled: Cell<u32>,
+    layout_size: Cell<Option<layout::values::Size>>,
     updated: Cell<u32>,
     queried: Cell<u32>,
     documents: Cell<u32>,
@@ -151,155 +145,64 @@ impl EventRegistryQueries for Calls {
 struct Traced<T>(T, Rc<Calls>);
 
 impl ILayoutEngine for Traced<layout::LayoutEngine> {
-    fn for_document(&self, allocator: crate::MemoryAllocator) -> Self {
-        self.1.documents.set(self.1.documents.get() + 1);
-        Self(self.0.for_document(allocator), self.1.clone())
+    fn UpdateScroll(&mut self, update: layout::mutation::ScrollUpdate<'_>) -> layout::mutation::ScrollResult {
+        self.1.scrolled.set(self.1.scrolled.get() + 1);
+        self.0.UpdateScroll(update)
     }
-    fn Apply(
-        &mut self,
-        document: &LayoutDocument,
-        mutation: LayoutMutation<'_>,
-    ) -> LifecycleInvalidation {
+    fn UpdateFrame(&mut self, update: FrameUpdate<'_, '_>) -> LifecycleInvalidation {
         self.1.applied.set(self.1.applied.get() + 1);
-        self.0.Apply(document, mutation)
+        if let FrameUpdate::SetLayoutSize { available_size, .. } = &update {
+            self.1.layout_size.set(Some(*available_size));
+        }
+        self.0.UpdateFrame(update)
     }
-    fn Update(
-        &mut self,
-        document: &LayoutDocument,
-        until: layout::lifecycle::Until,
-    ) -> LayoutUpdateResult {
+    fn UpdateTree(&mut self, document: &LayoutDocument, update: LayoutTreeUpdate<'_>) -> LifecycleInvalidation {
+        self.1.applied.set(self.1.applied.get() + 1);
+        self.0.UpdateTree(document, update)
+    }
+    fn Layout(&mut self) -> LayoutUpdateResult {
         self.1.updated.set(self.1.updated.get() + 1);
-        self.0.Update(document, until)
+        self.0.Layout()
     }
     fn Fragments(&self) -> Option<FragmentTree<'_>> {
         self.0.Fragments()
     }
-    fn TakeDetachedElements(&mut self) -> Vec<u64> {
-        self.0.TakeDetachedElements()
-    }
     fn Query(&self) -> LayoutQuery<'_> {
         self.1.queried.set(self.1.queried.get() + 1);
-        self.0.Query()
-    }
-    fn Scroll(&self) -> ScrollView<'_> {
-        self.0.Scroll()
-    }
-    fn ScrollMut(&mut self) -> ScrollViewMut<'_> {
-        self.0.ScrollMut()
-    }
-    fn Pointer(&self) -> &dyn PointerQueries {
-        self.0.Pointer()
-    }
-    fn FormControl(&mut self) -> &mut dyn FormControlQueries {
-        self.0.FormControl()
-    }
-    fn Resources(&mut self) -> &mut dyn ResourceQueries {
-        self.0.Resources()
-    }
-    fn Selection(&self) -> SelectionView<'_> {
-        self.0.Selection()
-    }
-    fn SelectionMut(&mut self) -> SelectionViewMut<'_> {
-        self.0.SelectionMut()
-    }
-    fn EventRegistry(&self) -> &dyn EventRegistryQueries {
-        self.1.as_ref()
+        let mut query = self.0.Query();
+        query.events = self.1.as_ref();
+        query
     }
 }
+
+fn traced_style(owner: &DOM, components: crate::StyleComponents, calls: Rc<Calls>) -> crate::StyleInstances {
+    let style = crate::StyleEngine::new(owner, components.clone());
+    (Rc::new(RefCell::new(Traced(style, calls.clone()))), Rc::new(move |owner| {
+        calls.documents.set(calls.documents.get() + 1);
+        let style = crate::StyleEngine::new(owner, components.clone());
+        Rc::new(RefCell::new(Traced(style, calls.clone())))
+    }))
+}
+
 impl IStyleEngine for Traced<style::StyleEngine> {
-    fn for_document(&self, owner: &DOM) -> Self {
-        self.1.documents.set(self.1.documents.get() + 1);
-        Self(self.0.for_document(owner), self.1.clone())
-    }
-    fn SerializationStyle(
-        &mut self,
-        document: &dom::Document,
-        operation: cssom::editing_style::SerializationStyleOperation,
-    ) -> Result<cssom::CSSInlineStyle, cssom::editing_style::EditingStyleError> {
-        self.0.SerializationStyle(document, operation)
-    }
-    fn ReplacementStyle(
-        &mut self,
-        document: &dom::Document,
-        operation: cssom::editing_style::ReplacementStyleOperation,
-    ) -> Result<cssom::editing_style::ReplacementStyleResult, cssom::editing_style::EditingStyleError>
-    {
-        self.0.ReplacementStyle(document, operation)
-    }
-    fn Apply(&mut self, document: &mut DOM, mutation: StyleMutation<'_>) -> LifecycleInvalidation {
+    fn UpdateTree(&mut self, update: StyleTreeUpdate<'_>) -> LifecycleInvalidation {
         self.1.applied.set(self.1.applied.get() + 1);
-        self.0.Apply(document, mutation)
+        self.0.UpdateTree(update)
     }
-    fn Update(
-        &mut self,
-        document: &mut DOM,
-    ) -> Result<style::StyleUpdateResult, DocumentStyleError> {
+    fn UpdateFrame<'a>(&'a mut self, update: StyleFrameUpdate<'a, '_>) -> LifecycleInvalidation {
+        self.1.applied.set(self.1.applied.get() + 1);
+        self.0.UpdateFrame(update)
+    }
+    fn RecalcStyle(&mut self) -> Result<StyleChangeSet, DocumentStyleError> {
         self.1.updated.set(self.1.updated.get() + 1);
-        self.0.Update(document)
-    }
-    fn UpdateForElement(
-        &mut self,
-        document: &mut DOM,
-        element: dom::Element,
-    ) -> Result<(), DocumentStyleError> {
-        self.0.UpdateForElement(document, element)
+        self.0.RecalcStyle()
     }
     fn Query(&self) -> style::queries::StyleQuery<'_> {
         self.1.queried.set(self.1.queried.get() + 1);
         self.0.Query()
     }
-    fn PrintPageStyles<'a>(
-        &'a mut self,
-        document: &'a dom::Document,
-    ) -> Option<Box<dyn crate::IPageStyleResolver + 'a>> {
-        self.0.PrintPageStyles(document)
-    }
-    fn StyleForFirstLine(
-        &mut self,
-        document: &dom::Document,
-        request: FirstLineStyleRequest<'_>,
-    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
-        self.0.StyleForFirstLine(document, request)
-    }
-    fn StyleForScrollbarPart(
-        &mut self,
-        document: &mut DOM,
-        source_node_id: u64,
-        part: foundation::scrollbar_part::ScrollbarPart,
-        scrollbar: foundation::scrollbar_part::ScrollbarPartStyleState,
-    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
-        self.0
-            .StyleForScrollbarPart(document, source_node_id, part, scrollbar)
-    }
-    fn StyleForScrollCorner(
-        &mut self,
-        document: &mut DOM,
-        source_node_id: u64,
-    ) -> Result<Option<Persistent<ComputedStyle>>, DocumentStyleError> {
-        self.0.StyleForScrollCorner(document, source_node_id)
-    }
-    fn TakeFontMetricsPending(&mut self) -> bool {
-        self.0.TakeFontMetricsPending()
-    }
-    fn TakePendingAnimationUpdate(&mut self) -> animation::CSSAnimationUpdate {
-        self.0.TakePendingAnimationUpdate()
-    }
-    #[cfg(feature = "inspector")]
-    fn InspectorRulesForElement(
-        &mut self,
-        document: &dom::Document,
-        index: usize,
-    ) -> Result<
-        Vec<(
-            String,
-            Vec<cssom::CSSDeclaration>,
-            Option<(u64, [u32; 4], String)>,
-        )>,
-        DocumentStyleError,
-    > {
-        self.0.InspectorRulesForElement(document, index)
-    }
 }
+
 impl IPaintEngine for Traced<paint::PaintEngine> {
     fn Apply(
         &mut self,
@@ -1036,7 +939,8 @@ fn injected_engines_drive_updates_after_navigation() {
             ),
             ..Default::default()
         });
-        let style = crate::StyleEngine::new(
+        let css = Rc::new(Calls::default());
+        let style = traced_style(
             &document.borrow(),
             crate::StyleComponents {
                 fonts: Default::default(),
@@ -1047,10 +951,11 @@ fn injected_engines_drive_updates_after_navigation() {
                 container_query: Rc::new(crate::ContainerQueryEngine::default()),
                 matching: matching.clone(),
             },
+            css.clone(),
         );
-        let layout = layout::LayoutEngine::new(&crate::CreateLayoutRegistry());
+        let registry = std::sync::Arc::new(crate::CreateLayoutRegistry());
+        let layout = layout::LayoutEngine::new_in(registry.clone(), Default::default());
         let paint = paint::PaintEngine::default();
-        let css = Rc::new(Calls::default());
         let geometry = Rc::new(Calls::default());
         let recording = Rc::new(Calls::default());
         let paint = Rc::new(RefCell::new(Traced(paint, recording.clone())));
@@ -1059,17 +964,30 @@ fn injected_engines_drive_updates_after_navigation() {
         let rendering = PageRendering::new(
             DocumentEngines::new(
                 document,
-                Some(Rc::new(RefCell::new(Traced(style, css.clone())))),
-                Some(Rc::new(RefCell::new(Traced(layout, geometry.clone())))),
+                Some(style),
+                Some((Rc::new(RefCell::new(Traced(layout, geometry.clone()))), {
+                    let calls = geometry.clone();
+                    Rc::new(move |allocator| {
+                        calls.documents.set(calls.documents.get() + 1);
+                        let layout = layout::LayoutEngine::new_in(registry.clone(), allocator);
+                        Rc::new(RefCell::new(Traced(layout, calls.clone())))
+                    })
+                })),
                 Box::new(crate::AnimationEngine::WithoutScript()),
             ),
             loader_assembly::with_parser(parser.clone()),
+            crate::page_resource_fetch_engine(),
+            crate::page_decode_engine(Default::default()),
+            None,
+            None,
             Some(paint.clone()),
             Some(Box::new(TestOutput(draws.clone()))),
             None,
             None,
         );
         let mut page = Page::new(PageConfig::new(&context, 96., 64., rendering)).unwrap();
+        // Document::Initialize creates the view before the first frame.
+        assert!(page.TryGetLayoutEngine().unwrap().Query().HasLayoutView());
         for (color, expected) in [("red", 0xff0000ff), ("blue", 0xffff0000)] {
             let selections = parser.selections.borrow().len();
             let frames_before = draws.get();
@@ -1081,6 +999,7 @@ fn injected_engines_drive_updates_after_navigation() {
             ];
             let documents = css.documents.get();
             let previous = page.Document().GetDocument().RootHandle();
+            geometry.layout_size.set(None);
             page.ParseDocumentSource(&format!(
                 "<!doctype html><style id=sheet>section{{opacity:.875}}#host{{opacity:.5}}\
                  .active > .item {{ width:31px }}</style>\
@@ -1090,11 +1009,21 @@ fn injected_engines_drive_updates_after_navigation() {
                  <input id=control type=checkbox style='position:absolute;left:32px;top:24px;appearance:auto'>"
             ))
             .unwrap();
+            {
+                let _lease = page.LeaseLayoutDocument().unwrap();
+                let engine = page.TryGetLayoutEngine().unwrap();
+                let view = super::ResidentLayoutTree(engine.Query()).unwrap().Root();
+                assert!(view.IsLayoutView());
+                assert_eq!(view.DOMNodeHandle(), Some(page.Document().GetDocument().RootHandle()));
+            }
             assert_eq!(parser.selections.borrow().len(), selections + 1);
             assert_eq!(
                 parser.parsers.borrow().last(),
                 Some(&page.Document().GetDocument().RootHandle())
             );
+            assert_eq!(geometry.layout_size.get(), Some(layout::values::Size {
+                width: 96., height: 64.,
+            }));
             assert!(invalidation.detached.borrow().contains(&previous));
             assert_eq!(*invalidation.detached.borrow(), *traversal.detached.borrow());
             assert_eq!(*invalidation.detached.borrow(), *rules.detached.borrow());
@@ -1111,11 +1040,36 @@ fn injected_engines_drive_updates_after_navigation() {
                 .unwrap();
             assert_eq!(pixels[0], expected);
             assert!(draws.get() > frames_before);
+            // Every synchronous geometry read enters the injected Layout.
+            // A clean read neither resends tree inputs nor performs layout.
+            let target = id(&page.state, "target");
+            // One scroll input goes to the injected scroll method synchronously,
+            // even for a missing area. It cannot force a geometry pass.
+            let before_scroll = geometry.scrolled.get();
+            let before_layout = geometry.updated.get();
+            let changes = page.MainDocument().UpdateScroll(
+                document::ScrollInput::Offset(document::ScrollMutation {
+                    target_node_id: u64::MAX, offset: Offset { x: 0., y: 10. },
+                    ..Default::default()
+                }), true,
+            );
+            assert_eq!(changes, document::LayoutChanges::default());
+            assert_eq!(geometry.scrolled.get(), before_scroll + 1);
+            assert_eq!(geometry.updated.get(), before_layout);
+            let reads = geometry.updated.get();
+            let inputs = geometry.applied.get();
+            let passes = super::main_document(&page.state).full_layout_lifecycles.get();
+            for n in 1..=3 {
+                super::geometry(&page.state, target);
+                assert_eq!(geometry.updated.get(), reads + n);
+                assert_eq!(geometry.applied.get(), inputs);
+                assert_eq!(super::main_document(&page.state).full_layout_lifecycles.get(), passes);
+            }
             {
                 let _lease = page.LeaseLayoutDocument().unwrap();
                 let engine = page.TryGetLayoutEngine().unwrap();
                 let before = geometry.event_reads.get();
-                assert!(engine.EventRegistry().EventRegistryLayout(None).is_none());
+                assert!(engine.Query().events.EventRegistryLayout(None).is_none());
                 assert_eq!(geometry.event_reads.get(), before + 1);
                 // Paint saw the very handle Layout lends to other readers.
                 engine.WithPaintInput(|result| {
@@ -1188,6 +1142,20 @@ fn injected_engines_drive_updates_after_navigation() {
             assert_eq!(builds[0].1, builds[1].1 + 1, "expected one author sheet");
             assert_eq!(&sheets.filtered.borrow()[collections..], &[root, root]);
         }
+        // The view supplies new constraints without a document mutation.
+        geometry.layout_size.set(None);
+        let size = layout::values::Size { width: 128., height: 80. };
+        let frame = page.state.MainFrame();
+        let invalidation = frame.ResizeLayoutViewport(size);
+        assert!(invalidation.style && invalidation.layout && invalidation.image_sources);
+        assert_eq!(frame.View().LayoutSize(), size);
+        assert_eq!(geometry.layout_size.take(), Some(size));
+        assert!(page.MainDocument().document.borrow().GetStyleImpact().layout);
+        assert_eq!(
+            frame.ResizeLayoutViewport(size),
+            LifecycleInvalidation::STYLE | LifecycleInvalidation::LAYOUT,
+        );
+        assert_eq!(geometry.layout_size.get(), None);
     });
 }
 
@@ -1273,8 +1241,8 @@ fn style_font_components_survive_document_replacement() {
             if enabled {
                 components.invalidation = invalidation.clone();
             }
-            let style = crate::StyleEngine::new(&rendering.initial.document.borrow(), components);
-            rendering.initial.style = Some(Rc::new(RefCell::new(Traced(style, calls.clone()))));
+            let style = traced_style(&rendering.initial.document.borrow(), components, calls.clone());
+            rendering.initial.SetTestStyle(style);
             let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
             for kind in ["date", "time"] {
                 widths.0.set(0);
@@ -1317,5 +1285,42 @@ fn style_font_components_survive_document_replacement() {
                 }
             }
         }
+    });
+}
+
+#[test]
+fn style_change_set_keeps_disjoint_animation_changes_on_font_retry() {
+    fn changes(ids: &[u64]) -> StyleChangeSet {
+        let mut result = StyleChangeSet::default();
+        for &node_id in ids {
+            result.animation.elements.push(animation::ElementCSSAnimationUpdate {
+                node_id, animations: Vec::new(),
+            });
+        }
+        result
+    }
+
+    let mut first = changes(&[1, 2]);
+    first.impact.paint = true;
+    first.font_metrics_pending = true;
+    let mut retry = changes(&[2, 3]);
+    retry.impact.layout = true;
+    first.Merge(retry);
+    assert!(first.impact.layout && first.impact.paint);
+    assert!(!first.font_pending && !first.font_metrics_pending);
+    assert_eq!(first.animation.elements.iter().map(|item| item.node_id).collect::<Vec<_>>(), [1, 2, 3]);
+}
+
+#[test]
+fn style_tree_attachment_does_not_keep_the_arena_alive() {
+    crate::test_thread::run(|| {
+        let owner = Rc::new(RefCell::new(DOM::new_in(Default::default())));
+        let (engine, _) = crate::style_instances(&owner.borrow(), Default::default());
+        let weak = Rc::downgrade(&owner);
+        let mut engine = engine.borrow_mut();
+        engine.UpdateTree(StyleTreeUpdate::Attach(&owner));
+        drop(owner);
+        assert!(weak.upgrade().is_none());
+        assert!(matches!(engine.RecalcStyle(), Err(DocumentStyleError::DetachedDocument)));
     });
 }

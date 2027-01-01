@@ -159,7 +159,7 @@ fn declining_fragment_output_allocates_no_detached_nodes() {
 
     crate::test_thread::run(|| {
         with_rich_commands(EditorCommandEngine::default(), |page| {
-            let document = page.MainDocument().engines.document.Handle();
+            let document = page.MainDocument().document.Handle();
             let nodes = || document.borrow().GetDocument().NodeCount();
             let before = nodes();
             let engine = page.state.InteractionEngine().unwrap();
@@ -201,7 +201,7 @@ fn fragment_output_for_another_document_cannot_allocate_in_the_current_frame() {
 
     crate::test_thread::run(|| {
         with_rich_commands(EditorCommandEngine::default(), |page| {
-            let document = page.MainDocument().engines.document.Handle();
+            let document = page.MainDocument().document.Handle();
             let nodes = || document.borrow().GetDocument().NodeCount();
             let before = nodes();
             let identity = document.borrow().GetDocument().RootHandle().Identity();

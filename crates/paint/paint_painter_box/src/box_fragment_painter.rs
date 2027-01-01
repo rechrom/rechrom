@@ -813,11 +813,6 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             .node
             .Fragment()
             .expect("paint tree node has a fragment");
-        // Rechrom has no BorderShape painter yet; a sourceless synthetic
-        // fragment has no style to carry one.
-        if fragment.Style().is_some_and(|style| style.HasBorderShape()) {
-            panic!("unsupported CSS border-shape paint path");
-        }
         let text_combine = fragment.paint.IsTextCombine();
         if fragment.paint.IsSVGHiddenContainer()
             || (!fragment.paint.HasSource() && !text_combine)
@@ -2226,6 +2221,80 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         }
     }
 
+    fn BorderShapeReferenceRects(
+        &self,
+        style: &ComputedStyle,
+        rect: PaintRect,
+    ) -> (foundation::PhysicalRect, foundation::PhysicalRect) {
+        use foundation::{LayoutUnit, PhysicalRect};
+        let rect = PhysicalRect::from_units(
+            LayoutUnit::FromDoubleRound(rect.x),
+            LayoutUnit::FromDoubleRound(rect.y),
+            LayoutUnit::FromDoubleRound(rect.width),
+            LayoutUnit::FromDoubleRound(rect.height),
+        );
+        self.node
+            .Fragment()
+            .and_then(|fragment| fragment.paint.LayoutObjectIdentity())
+            .map(|object| object.BorderShapeReferenceRects(rect, style))
+            .unwrap_or((rect, rect))
+    }
+
+    // BoxPainterBase::PaintFillLayer, box_painter_base.cc:1467-1494.
+    // Border-area fills have a separate mask over the actual painted band.
+    fn BeginShapeClip(
+        &self,
+        phase: PaintPhase,
+        style: &ComputedStyle,
+        rect: PaintRect,
+        clip: BackgroundBox,
+    ) -> bool {
+        if matches!(
+            clip,
+            BackgroundBox::kBorderArea | BackgroundBox::kBorderAreaText
+        ) {
+            return false;
+        }
+        let (outer, inner) = self.BorderShapeReferenceRects(style, rect);
+        let (path, even_odd) = paint_skia::border_shape::BackgroundClip(style, outer, inner);
+        let node_id = self.node.Fragment().unwrap().ViewNodeId();
+        let mut context = self.context.borrow_mut();
+        context.Append(
+            DisplayItem {
+                r#type: DisplayItemType::kSave,
+                phase,
+                node_id,
+                ..Default::default()
+            },
+            self.node,
+        );
+        context.Append(
+            DisplayItem {
+                r#type: DisplayItemType::kClipPath,
+                phase,
+                node_id,
+                path,
+                even_odd,
+                antialias: true,
+                ..Default::default()
+            },
+            self.node,
+        );
+        true
+    }
+
+    fn EndShapeClip(&self, phase: PaintPhase) {
+        self.context.borrow_mut().Append(
+            DisplayItem {
+                r#type: DisplayItemType::kRestore,
+                phase,
+                node_id: self.node.Fragment().unwrap().ViewNodeId(),
+                ..Default::default()
+            },
+            self.node,
+        );
+    }
+
     // cpp: paint/box_painter_base.cc:58-84,579-692,1152-1561
     // Chromium: box_fragment_painter.cc:1771-1803.
     pub fn PaintBackground(
@@ -2310,6 +2379,8 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 self.node,
             );
         }
+        let color_clip = background_color.alpha > 0.0 && style.HasBorderShape()
+            && self.BeginShapeClip(phase, style, border_box, style_values::BottomBackgroundClip(style));
         if background_color.alpha > 0.0
             && IsSpecialBackgroundClip(style_values::BottomBackgroundClip(style))
             && !special_color_image_layer
@@ -2437,8 +2508,14 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                 );
             }
         }
+        if color_clip && !shares_bottom_layer_clip {
+            self.EndShapeClip(phase);
+        }
         let mut bottom_layer = true;
         for layer in background_images.iter().rev() {
+            let layer_clip = style.HasBorderShape()
+                && !(color_clip && shares_bottom_layer_clip && bottom_layer)
+                && self.BeginShapeClip(phase, style, border_box, layer.clip);
             let outer_group_clips_layer =
                 has_outer_background_group && layer.clip == BackgroundBox::kBorderBox;
             self.PaintBackgroundImage(
@@ -2469,6 +2546,9 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
                     },
                     self.node,
                 );
+            }
+            if layer_clip || (color_clip && shares_bottom_layer_clip && bottom_layer) {
+                self.EndShapeClip(phase);
             }
             bottom_layer = false;
         }
@@ -3606,8 +3686,10 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
             // BoxBorderPainter::PaintBorderArea ignores border color and
             // transparency while preserving the used
             // dotted/dashed/double/rounded border geometry.
-            BoxBorderPainter::new(self.node, self.context, DecorationRect(self.node, self.fragment_data, self.painters))
-                .PaintBorderArea(PaintPhase::kTextClip);
+            if !self.PaintBorderShape(PaintPhase::kTextClip, true) {
+                BoxBorderPainter::new(self.node, self.context, DecorationRect(self.node, self.fragment_data, self.painters))
+                    .PaintBorderArea(PaintPhase::kTextClip);
+            }
         }
         if matches!(clip, BackgroundBox::kText | BackgroundBox::kBorderAreaText) {
             self.PaintTextClipMask();
@@ -4271,6 +4353,48 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         }
     }
 
+    // BorderShapePainter::Paint and PaintBorderArea, border_shape_painter.cc:197-273.
+    fn PaintBorderShape(&self, phase: PaintPhase, mask: bool) -> bool {
+        let fragment = self
+            .node
+            .Fragment()
+            .expect("paint tree node has a fragment");
+        let Some(style) = fragment.Style().filter(|style| style.HasBorderShape()) else {
+            return false;
+        };
+        let rect = DecorationRect(self.node, self.fragment_data, self.painters);
+        let (outer, inner) = self.BorderShapeReferenceRects(style, rect);
+        let (edge, path, even_odd) = paint_skia::border_shape::BorderArea(style, outer, inner);
+        let color = if mask {
+            Color {
+                red: 0.,
+                green: 0.,
+                blue: 0.,
+                alpha: 1.,
+            }
+        } else {
+            let color = crate::fragment_style::StyleBorderColor(style, edge);
+            InvertColorIfNeededForFragment(fragment, color, ElementRole::kBorder)
+        };
+        if color.alpha > 0. && !path.is_empty() {
+            self.context.borrow_mut().Append(
+                DisplayItem {
+                    r#type: DisplayItemType::kDrawPath,
+                    phase,
+                    node_id: fragment.ViewNodeId(),
+                    rect,
+                    color,
+                    path,
+                    even_odd,
+                    antialias: true,
+                    ..Default::default()
+                },
+                self.node,
+            );
+        }
+        true
+    }
+
     // cpp: paint/box_painter_base.cc:1745-1775
     // Chromium coordination: box_fragment_painter.cc:1721-1737.
     pub fn PaintBorder(&self, phase: PaintPhase, bleed_avoidance: BackgroundBleedAvoidance) {
@@ -4282,7 +4406,9 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         if fragment.ViewHasCollapsedBorders() {
             return;
         }
-        if NinePieceImagePainter::Paint(self.node, self.context, phase) {
+        if self.PaintBorderShape(phase, false)
+            || NinePieceImagePainter::Paint(self.node, self.context, phase)
+        {
             return;
         }
         let sides = &fragment.BorderSides();
@@ -5245,6 +5371,41 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         }
         if !outline_width.is_finite() || !outline_offset.is_finite() {
             panic!("outline geometry is invalid");
+        }
+        // outline_painter.cc:1001-1018 and border_shape_painter.cc:306-334.
+        // Chromium uses the first fragment for non-auto shape outlines.
+        if style.HasBorderShape() && !outline_rects.is_empty()
+            && matches!(outline_style, BorderLineStyle::kSolid | BorderLineStyle::kDouble)
+        {
+            let rect = outline_rects[0];
+            let (reference, _) = self.BorderShapeReferenceRects(style, rect);
+            let fill = |outer, inner| {
+                let path = paint_skia::border_shape::OutlineBand(style, reference, outer, inner);
+                self.context.borrow_mut().Append(
+                    DisplayItem {
+                        r#type: DisplayItemType::kDrawPath,
+                        phase,
+                        node_id: fragment.ViewNodeId(),
+                        rect,
+                        color: outline_color,
+                        path,
+                        antialias: true,
+                        even_odd: true,
+                        ..Default::default()
+                    },
+                    self.node,
+                );
+            };
+            let start = outline_offset as f32;
+            let end = start + outline_width as f32;
+            let stroke = (outline_width as f32 / 3.).round();
+            if outline_style == BorderLineStyle::kDouble && stroke >= 1. {
+                fill(end, end - stroke);
+                fill(start + stroke, start);
+            } else {
+                fill(end, start);
+            }
+            return;
         }
         if outline_rects.len() > 1 {
             let expanded_rects = |additional_outset: f64| {

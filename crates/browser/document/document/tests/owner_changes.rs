@@ -8,8 +8,11 @@
 use document::{DocumentEngine, IDocumentEngine};
 use dom::persistent_document::DOMNamespace;
 use foundation::LifecycleInvalidation;
-use layout::values::{Offset, Size};
+use layout::values::Offset;
 use layout_style::style::scroll_enums::mojom::blink::ScrollType;
+
+use document::{ScrollInput, ScrollMutation};
+use layout::queries::scroll::ScrollOffsetUpdate;
 
 fn connected_div(engine: &DocumentEngine) -> u64 {
     let mut owner = engine.borrow_mut();
@@ -27,20 +30,13 @@ fn set_scroll_offset_applies_in_place_and_invalidates_scroll_offset_only() {
     let node_id = connected_div(&engine);
     let offset = Offset { x: 0.0, y: 40.0 };
 
-    let invalidation = engine.SetScrollOffset(
-        node_id,
-        Offset::default(),
-        offset,
-        ScrollType::kProgrammatic,
-    );
-    assert_eq!(invalidation, LifecycleInvalidation::SCROLL_OFFSET);
+    let change = ScrollOffsetUpdate { target_node_id: node_id, before: Offset::default(), offset };
+    let first = engine.DidScrollOffset(change, false, true);
+    assert_eq!(first, LifecycleInvalidation::SCROLL_OFFSET);
     assert_eq!(engine.PendingScrollUpdateCount(), 1);
     assert!(engine.HasPendingScrollEvents());
-
-    assert_eq!(
-        engine.SetScrollOffset(node_id, offset, offset, ScrollType::kProgrammatic),
-        LifecycleInvalidation::NONE
-    );
+    let unchanged = ScrollOffsetUpdate { before: offset, ..change };
+    assert_eq!(engine.DidScrollOffset(unchanged, false, true), LifecycleInvalidation::NONE);
     let pending = engine.TakePendingScrollUpdates();
     assert_eq!(pending.updates.len(), 1);
     assert!(!pending.compositor_owned);
@@ -52,15 +48,12 @@ fn compositor_scroll_is_always_queued_as_compositor_owned() {
     let node_id = connected_div(&engine);
     let offset = Offset { x: 5.0, y: 0.0 };
 
-    assert_eq!(
-        engine.DidCompositorScroll(node_id, Offset::default(), offset),
-        LifecycleInvalidation::SCROLL_OFFSET
-    );
-    // The area already shows the offset; the acknowledgement is still queued.
-    assert_eq!(
-        engine.DidCompositorScroll(node_id, offset, offset),
-        LifecycleInvalidation::SCROLL_OFFSET
-    );
+    let change = ScrollOffsetUpdate { target_node_id: node_id, before: Offset::default(), offset };
+    assert_eq!(engine.DidScrollOffset(change, true, true), LifecycleInvalidation::SCROLL_OFFSET);
+    assert_eq!(engine.TakePendingScrollEvents(), [node_id]);
+    let same = ScrollOffsetUpdate { before: offset, ..change };
+    assert_eq!(engine.DidScrollOffset(same, true, true), LifecycleInvalidation::SCROLL_OFFSET);
+    assert!(!engine.HasPendingScrollEvents());
     let pending = engine.TakePendingScrollUpdates();
     assert_eq!(
         pending.updates,
@@ -72,36 +65,28 @@ fn compositor_scroll_is_always_queued_as_compositor_owned() {
     assert!(pending.compositor_owned);
 }
 
-// Source: LocalFrameView::SetLayoutSizeInternal
-// (core/frame/local_frame_view.cc:4075-4085).
 #[test]
-fn resize_viewport_sets_layout_size_and_invalidates_style_and_layout() {
+fn scroll_output_is_passive_ordered_and_does_not_consume_tree_work() {
     let engine = DocumentEngine::default();
-    let mut layout_size = Size::default();
-    let size = Size {
-        width: 800.0,
-        height: 600.0,
-    };
-
-    let changed = engine.ResizeViewport(&mut layout_size, size);
-    assert_eq!(layout_size, size);
-    assert!(engine.borrow().GetStyleImpact().layout);
-    assert_eq!(
-        changed,
-        LifecycleInvalidation {
-            style: true,
-            layout: true,
-            image_sources: true,
-            ..LifecycleInvalidation::NONE
-        }
-    );
-
-    // An unchanged size keeps the style and layout pass but discovers no
-    // new image sources.
-    assert_eq!(
-        engine.ResizeViewport(&mut layout_size, size),
-        LifecycleInvalidation::STYLE | LifecycleInvalidation::LAYOUT
-    );
+    let id = connected_div(&engine);
+    engine.Apply(document::DocumentInput::AttachView);
+    for y in [2., 7.] {
+        engine.UpdateScroll(ScrollInput::Offset(ScrollMutation {
+            target_node_id: id, offset: Offset { x: 0., y }, scroll_type: ScrollType::kProgrammatic,
+        }));
+    }
+    for expected in [2., 7.] {
+        let update = engine.GetUpdate();
+        assert!(!update.tree_changed && update.fullscreen_scroll_block_changed.is_none());
+        let Some(ScrollInput::Offset(m)) = update.scroll_changed else { panic!("expected offset") };
+        assert_eq!((m.target_node_id, m.offset.y), (id, expected));
+    }
+    let update = engine.GetUpdate();
+    assert!(update.scroll_changed.is_none());
+    assert!(update.tree_changed);
+    assert_eq!(update.fullscreen_scroll_block_changed, Some(false));
+    assert!(engine.GetUpdate().fullscreen_scroll_block_changed.is_none());
+    assert!(!engine.HasPendingScrollEvents() && !engine.HasPendingScrollUpdates());
 }
 
 #[test]

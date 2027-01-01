@@ -357,7 +357,7 @@ const ENGINES: &[Engine] = &[
             "parser_contracts", "document_parser", "dom_parser", "html",
             "tokenizer", "html_tokens", "html_input", "html_scanner", "xml_parser",
             "cookies", "filename",
-            "page_contracts", "page", "frame_contracts", "frame", "loader_contracts", "load_loop",
+            "frame_contracts", "frame", "loader_contracts", "load_loop",
             "document_loader", "document_state",
             "resources", "resource_load", "document_fetch", "fetcher", "url_loader",
             "data_url", "file_url", "cors", "http_client", "http_exchange",
@@ -984,7 +984,7 @@ fn window_page_paths_do_not_reselect_engines() {
             "Page::Create(", "Page::CreateWithThreads(", "PageRendering::",
             "PageFactories::default(", "PageAssembly::new(",
             "default_page_compositor(", "default_page_paint(",
-            "DocumentEngines::default_in(", "BrowserLoader::default(",
+            "DocumentEngines::default_in(", "DocumentParserEngine::default(",
             "InteractionModule::default(", "LayerizeEngine::default(",
             "ImplCompositorEngine::default(", "MainCompositor::new(",
             "EventLoopEngine::new_in(", "PageCompositor::new(", ".gestures.",
@@ -1154,8 +1154,6 @@ fn network_providers_depend_on_kernel_contracts() {
     }
     assert!(graph["platform_system"].contains("platform_http"));
     for (parent, children) in [
-        ("page", &["xhr_contracts"][..]),
-        ("page_contracts", &["xhr_contracts"][..]),
         ("transport", &["http_client", "xhr", "data_url", "file_url"][..]),
         ("xhr", &["xhr_contracts", "http_client", "cors", "data_url"][..]),
         ("http_client", &["http_exchange", "cors", "websocket", "native_websocket"][..]),
@@ -4096,7 +4094,7 @@ fn loader_three_doors() {
             let allowed = if inside {
                 match from.as_str() {
                     "loader" => matches!(to.as_str(),
-                        "page" | "frame" | "load_loop" | "loader_contracts" |
+                        "frame" | "load_loop" | "loader_contracts" |
                         "document_loader" | "document_state" | "decoder" | "decode_contracts" |
                         "fetcher" | "resources" | "document_fetch" | "transport" | "html_parser" | "image_codec"),
                     "html_parser" => matches!(to.as_str(),
@@ -4108,14 +4106,9 @@ fn loader_three_doors() {
                     "html_scanner" => matches!(to.as_str(), "tokenizer" | "parser_contracts"),
                     "tokenizer" => matches!(to.as_str(), "html_input" | "html_tokens"),
                     "xml_parser" => to == "parser_contracts",
-                    "page" => matches!(to.as_str(),
-                        "page_contracts" | "frame" | "fetcher" | "resources" |
-                        "decoder" | "decode_contracts" | "url_loader" | "xhr_contracts"),
                     "frame" => matches!(to.as_str(),
                         "frame_contracts" | "load_loop" | "loader_contracts" | "document_loader" |
                         "document_state" | "document_parser" | "resources" | "url_loader"),
-                    "page_contracts" => matches!(to.as_str(),
-                        "frame_contracts" | "resources" | "decode_contracts" | "url_loader" | "xhr_contracts"),
                     "frame_contracts" => matches!(to.as_str(),
                         "loader_contracts" | "document_state" | "resources" | "url_loader"),
                     "load_loop" => matches!(to.as_str(),
@@ -4217,9 +4210,8 @@ fn foundation_holds_only_base_values() {
 
 /// The Page's rendering lifecycle has one home: page/lifecycle.rs and its
 /// step modules (page/lifecycle/). Only they run Paint's or Layout's
-/// lifecycle update (a Paint `Update` takes a `PaintUpdateInput`; a Layout
-/// `Update` names a `layout::lifecycle::Until` target). Other Page files
-/// route values and ask the lifecycle; they never drive an engine's update.
+/// lifecycle updates. DocumentEngines::Layout() borrows an engine. Calls
+/// on that engine advance the lifecycle. Other Page code may send inputs.
 #[test]
 fn browser_runs_rendering_updates_only_from_page_lifecycle() {
     fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -4242,7 +4234,11 @@ fn browser_runs_rendering_updates_only_from_page_lifecycle() {
             continue;
         }
         let text = std::fs::read_to_string(&path).expect("read source");
-        for marker in ["PaintUpdateInput", "lifecycle::Until", "LayoutDocumentWithEngine"] {
+        for marker in [
+            "PaintUpdateInput", "LayoutDocumentWithEngine", "FrameUpdate::PreparePaint",
+            "FrameUpdate::ScrollPaint", "FrameUpdate::PaintInputs", "layout.Layout()", ".Layout();",
+            ".Layout().updated", ".Layout().laid_out", ".Layout().font_pending",
+        ] {
             // Cited exception: clipboard markup sanitization lays out its own
             // inert Document (Blink CreateSanitizedFragmentFromMarkupWithContext
             // runs UpdateStyleAndLayout on a staging Document, not a frame).
@@ -4344,16 +4340,22 @@ fn brace_block<'a>(lines: &[&'a str], start: usize) -> Vec<&'a str> {
 
 /// The retired frame-model names stay gone. The Page has three state
 /// concepts, as Blink's Page / LocalFrame / Document: `PageState`, each
-/// `LocalFrame` in the `FrameTree`, and each frame's current `FrameDocument`,
+/// `LocalFrame` under the Page (including its root), and each frame's document and engines,
 /// which a navigation replaces. No runtime/domain wrapper, page-service bag,
 /// "for new document" rebuild path or page-owner rebinding may come back.
 #[test]
 fn browser_frame_model_names_no_retired_concepts() {
     const RETIRED: &[(&str, &str)] = &[
-        ("LocalFrameRuntime", "a frame's Document state is FrameDocument"),
-        ("LocalFrameDomain", "the frame tree is FrameTree, reached through PageState::FrameTree()"),
+        ("LocalFrameRuntime", "LocalFrame owns its engine slots"),
+        ("FrameLoaderFactory", "each LocalFrame initializes its own loader"),
+        ("IFrameAttachmentEngine", "a child initializes its loader independently of the parent"),
+        ("PageLoader", "Page binds the selected fetcher and decoder directly"),
+        ("LocalFrameDomain", "the Page owns the main frame and each frame owns its children"),
+        ("FrameDocument", "LocalFrame holds document, style, layout and animation directly"),
+        ("FrameTree", "reach the frame hierarchy through PageState::MainFrame()"),
+        ("local_frames", "the Page owns only the root and a weak lookup index"),
         ("PageDomainServices", "page-level services are PageState fields"),
-        ("ForNewDocument", "a navigation replaces the frame's FrameDocument; the Page state is not rebuilt"),
+        ("ForNewDocument", "a navigation replaces the frame's DocumentEngines; the Page state is not rebuilt"),
         ("LocalFramePageOwner::Rebind", "a LocalFrame's PageState owner is fixed for the Page's life"),
         ("PageInteraction", "each frame's Interaction is attached through InteractionEngine::Attach; its Window lends script per turn (WithFrameTurn)"),
         ("PageScripts", "the main frame's Window is LocalFrame::DomWindow, like every frame's"),
@@ -4361,10 +4363,10 @@ fn browser_frame_model_names_no_retired_concepts() {
         ("DispatchHost", "a frame turn lends its Window's ScriptState as TurnScope::script"),
         ("NativeEventHandlerHostState", "EventHandler timers post on the frame's FrameScheduler"),
         ("NativeFocusFrame", "focus frames are Interaction's FocusPage"),
-        ("FrameDocumentRef", "an owner bound to one Document holds Weak<FrameDocument> and reaches its frame through Document::GetFrame"),
+        ("FrameDocumentRef", "an owner bound to one Document uses WeakDocument to resolve its current frame"),
         ("PrepareMainDocument", "the main frame prepares its Documents through LocalFrame::PrepareDocument, as every frame does"),
         ("CreateMainFrameDocument", "the main frame prepares its Documents through LocalFrame::PrepareDocument, as every frame does"),
-        ("PublishChildHistory", "a subframe commit is FrameTree::DidCommitSubframeHistory through its SubframeWebClient"),
+        ("PublishChildHistory", "a subframe commit is LocalFrame::DidCommitSubframeHistory through its SubframeWebClient"),
     ];
     let mut offenders = Vec::new();
     for (relative, code) in browser_page_sources() {
@@ -4434,7 +4436,7 @@ fn browser_adds_no_root_child_owner_split() {
     assert!(
         new.is_empty(),
         "new Root/Child owner enums in crates/browser/browser/src {new:?}: give the main frame and an iframe one owner over \
-         LocalFrame / FrameDocument instead of a Root/Child split"
+         LocalFrame / DocumentEngines instead of a Root/Child split"
     );
     let stale: Vec<_> = ALLOWED
         .iter()
@@ -4444,30 +4446,22 @@ fn browser_adds_no_root_child_owner_split() {
     assert!(stale.is_empty(), "Root/Child split folded, remove its allowance from ALLOWED: {stale:?}");
 }
 
-/// The frame tree is reached through `PageState::FrameTree()`; the
-/// `local_frames` field is read only where it is built and lent.
+/// The Page lends the root through MainFrame(). Its weak lookup index is
+/// private to the same API. Parent-child links define the traversal order.
 #[test]
-fn browser_reaches_frame_tree_through_accessor() {
-    const ALLOWED: &[&str] = &[
-        // PageState::FrameTree() / FrameTreeOpt() lend the field.
-        "page/frame_api.rs",
-        // Page construction builds the FrameTree and hands it to the
-        // frame-owner loading client while PageState is being assembled.
-        "page/construction.rs",
-    ];
+fn browser_reaches_main_frame_through_accessor() {
     let mut offenders = Vec::new();
     for (relative, code) in browser_page_sources() {
-        if ALLOWED.contains(&relative.as_str()) {
+        if matches!(relative.as_str(), "page/frame_api.rs" | "page/construction.rs") {
             continue;
         }
-        if reads_field(&code, "local_frames") {
+        if reads_field(&code, "main_frame") || reads_field(&code, "subframes_by_id") {
             offenders.push(relative);
         }
     }
     assert!(
         offenders.is_empty(),
-        "PageState::local_frames read outside its accessor and construction in {offenders:?}: reach the frame tree \
-         through PageState::FrameTree()"
+        "Frame ownership accessed directly in {offenders:?}. Use MainFrame() or FindFrame()."
     );
 }
 
@@ -4667,7 +4661,7 @@ fn blank_rust_strings(code: &str) -> String {
 
 /// R10: the Page holds no loader, script or frame client. Every frame's
 /// FrameLoader is its LocalFrame's, every Document's Window its
-/// FrameDocument's, and every frame's WebLocalFrameClient binding its
+/// the current DocumentEngines, and every frame's WebLocalFrameClient binding its
 /// LocalFrameClientImpl's; `struct Page` and `struct PageState` name none of
 /// them. The concrete LoaderEngine, ResourceFetcher, DecodeEngine and construction
 /// of DocumentLoader stay inside `crates/loader`, even in standalone parsing.

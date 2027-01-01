@@ -357,7 +357,7 @@ fn pointer_capture_follows_the_active_manager_and_removed_target() {
                 captureNode.id = 'capture';
                 document.body.appendChild(captureNode);");
             let frame = page.state.RootInteraction().unwrap();
-            let document = page.MainDocument().engines.document.Handle();
+            let document = page.MainDocument().document.Handle();
             let target = id(&page.state, "capture");
             let owner = id(&page.state, "owner");
             const MOUSE: i32 = 1;
@@ -385,7 +385,7 @@ fn pointer_capture_follows_the_active_manager_and_removed_target() {
             eval(page, "document.body.id = 'owner'");
             let next_owner = id(&page.state, "owner");
             let next = page.state.RootInteraction().unwrap();
-            let next_document = page.MainDocument().engines.document.Handle();
+            let next_document = page.MainDocument().document.Handle();
             assert!(!next.Query().HasPointerCapture(&next_document, MOUSE, next_owner));
             mouse(page, MouseEventType::kUp, 25.);
         });
@@ -430,7 +430,7 @@ fn consumed_press_skips_native_caret_and_gestures_reuse_the_pointer_child() {
         with_pointer(|page, trace| {
             trace.consume.set(true);
             mouse(page, MouseEventType::kDown, 14.);
-            let document = page.MainDocument().engines.document.Handle();
+            let document = page.MainDocument().document.Handle();
             assert!(page
                 .state
                 .RootInteraction()
@@ -541,11 +541,11 @@ fn pressing_an_iframe_notifies_the_parent_before_the_child_handles_the_press() {
             page.Navigate("data:text/html,%3Cbody%20style=%22margin:0%22%3E%3Ciframe%20srcdoc=%22child%22%3E%3C/iframe%3E").unwrap();
             for _ in 0..100 {
                 page.RunTask().unwrap();
-                if !page.IsLoading() && page.state.FrameTree().FramesInTreeOrder().len() == 2 {
+                if !page.IsLoading() && page.state.MainFrame().FramesInTreeOrder().len() == 2 {
                     break;
                 }
             }
-            assert_eq!(page.state.FrameTree().FramesInTreeOrder().len(), 2);
+            assert_eq!(page.state.MainFrame().FramesInTreeOrder().len(), 2);
             paint(page);
             trace.calls.borrow_mut().clear();
             mouse(page, MouseEventType::kDown, 14.);

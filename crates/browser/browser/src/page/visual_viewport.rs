@@ -215,13 +215,13 @@ impl VisualViewport {
     pub(super) fn ViewportFacts(&self, main_frame: &local_frame::LocalFrame) -> Option<ViewportFacts> {
         let page = main_frame.Page()?;
         let main = main_frame.CurrentDocument()?;
-        let layout = main.engines.layout.as_ref()?.layout().borrow();
+        let layout = main.layout.as_ref()?.borrow();
         let native = {
-            let _document_lease = super::LeaseLayoutDocument(&main.engines.document);
+            let _document_lease = super::LeaseLayoutDocument(&main.document);
             layout.Query().PageScaleGeometry()?
         };
         // LocalFrameView::Size of the main frame.
-        main_frame.View().layout_viewport.get()?;
+        main_frame.View().LayoutViewport()?;
         let frame_view_size = page.MainFrameSize();
         Some(ViewportFacts {
             size: page.VisibleViewportSize(),
@@ -244,7 +244,7 @@ impl VisualViewport {
         let Some(page) = main_frame.Page() else {
             return;
         };
-        if main_frame.View().layout_viewport.get().is_none() {
+        if main_frame.View().LayoutViewport().is_none() {
             return;
         }
         // The scroll node's container is the visible size and its contents

@@ -52,7 +52,7 @@ still bound which services can be installed.
 
 ## One document per clock
 
-* The first frame moves the exact engine into its `FrameDocument`.
+* The first frame moves the exact engine into its `DocumentEngines`.
   Navigation and child frames call `for_document` recursively on the
   selected instances. Each new document starts with a fresh sequence,
   time origin, paint batch, installation map and script queue.

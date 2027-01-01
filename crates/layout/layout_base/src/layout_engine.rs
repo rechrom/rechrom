@@ -26,7 +26,6 @@ use crate::internal::layout_text::LayoutText;
 use crate::internal::scroll_anchor::ScrollAnchoringAdjustmentScope;
 use crate::internal::text_overflow_post_layout_snapshot::UpdateTextOverflowPostLayoutSnapshots;
 use crate::layout_registry::LayoutRegistry;
-use crate::layout_boundary_support::LayoutUpdateKind;
 
 
 mod layout_invalidation_tree_facts;
@@ -125,15 +124,8 @@ pub struct HTMLImageResourceUpdate {
 }
 
 // cpp: layoutng/layout_engine.h:19-31
-/// Mutations of the engine-owned input tree.
+/// Frame state, resource updates and side-engine commands, independent of attachment.
 pub enum LayoutMutation<'a> {
-    /// LayoutObject::FirstLineStyleWithoutFallback (layout_object.cc:4497-4548)
-    /// after the attachment transaction has established block and inline parents.
-    ResolveFirstLineStyles(
-        &'a mut dyn FnMut(
-            layout_style::style::computed_style::FirstLineStyleRequest<'_>,
-        ) -> Option<foundation::Persistent<StyleComputedStyle>>,
-    ),
     /// LocalFrameView::SetLayoutSizeInternal (core/frame/local_frame_view.cc:
     /// 4075-4085), reached from LocalFrameView::Resize for the local root
     /// and LayoutEmbeddedContent::UpdateGeometry -> FrameView::SetFrameRect
@@ -214,51 +206,10 @@ pub enum LayoutMutation<'a> {
     /// core/layout/layout_view.cc). The current result stops being current;
     /// the next layout rebinds the resident fonts and reuses what it can.
     InvalidateLayoutForFontUpdates,
-    /// The DOM's synchronous layout-tree work. Blink's DOM calls Layout
-    /// directly inside Document::UpdateStyleAndLayoutTree
-    /// (core/dom/document.cc:2625-2672; StyleEngine::RebuildLayoutTree ->
-    /// Element::RebuildLayoutTree -> Element::ReattachLayoutTree, which runs
-    /// Node::DetachLayoutTree then Element::AttachLayoutTree through
-    /// LayoutTreeBuilderForElement / LayoutTreeBuilderForText,
-    /// core/dom/layout_tree_builder.cc) and Document::Shutdown
-    /// (core/dom/document.cc:3315-3428, DetachLayoutTree at 3428). This lends
-    /// the engine's resident tree to the callback for one synchronous
-    /// transaction; [`LayoutTreeUpdate`] carries those operations under their
-    /// Blink names.
-    TreeUpdate(&'a mut dyn FnMut(&mut LayoutTreeUpdate<'_>)),
-    /// Element::RecalcOwnStyle / Text::RecalcTextStyle -> LayoutObject::SetStyle
-    /// (core/dom/element.cc, core/dom/text.cc, core/layout/layout_object.cc:
-    /// 2991-3030): the element's new ComputedStyle, borrowed from its DOM
-    /// owner, installed on its resident LayoutObjects and the LayoutTexts that
-    /// take it, with the document resource bindings Blink keeps beside the
-    /// style. `retain_layout_result` names the paint-only lifecycle
-    /// (LocalFrameView::UpdateLifecyclePhases without layout): only a
-    /// StyleDifference that keeps geometry is admitted, on the resident
-    /// result.
-    SetStyle {
-        node_id: u64,
-        style: &'a StyleComputedStyle,
-        resources: &'a crate::style_projection::StyleResourceBindings<'a>,
-        retain_layout_result: bool,
-    },
-    /// LayoutObject::UpdateFromElement (core/layout/layout_object.h, the
-    /// LayoutImage / LayoutVideo / form-control overrides) with the
-    /// Element::AttributeChanged / resource-observer layout invalidation
-    /// (SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
-    /// kAttributeChanged)): element state the LayoutObject reads from its
-    /// node changed without a ComputedStyle change.
-    UpdateFromElement {
-        node_id: u64,
-    },
     PaintStyle {
         node_id: u64,
         style: &'a StyleComputedStyle,
         resources: &'a crate::style_projection::StyleResourceBindings<'a>,
-    },
-    ScrollOffset {
-        node_id: u64,
-        offset: crate::internal::layout_input::Offset,
-        scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType,
     },
     Editing {
         node_id: u64,
@@ -275,28 +226,12 @@ pub enum LayoutMutation<'a> {
     // Wave E: event_registry
     /// EventHandlerRegistry invalidation of one resident LayoutObject.
     EventRegistry(crate::engine::event_registry::event_registry_source::EventRegistryMutation<'a>),
-    // Wave E: scroll
-    /// Scroll-family commands. `apply_mutation` runs them before any generic
-    /// mutation bookkeeping, exactly as their former direct entry points did.
-    Scroll(ScrollMutation),
     // Wave E: selection
     Selection(crate::layout_selection::SelectionMutation<'a>),
     // Wave E: pointer
     /// Pointer scrollbar/resizer commands on a resident
     /// PaintLayerScrollableArea (scrollbar.cc, pointer_event_manager.cc).
     Pointer(crate::engine::pointer::pointer_scroll_controls::PointerMutation<'a>),
-    /// Document::InvalidatePendingSVGResources (core/dom/document.cc:
-    /// 3279-3285) for one entry the DOM scheduled, with the SVGElement
-    /// notifications Blink's DOM sends straight to a resource LayoutObject
-    /// (SVG{ClipPath,Mask,Gradient,Pattern}Element::SvgAttributeChanged /
-    /// ChildrenChanged -> LayoutSVGResourceContainer::InvalidateCache,
-    /// SVGStopElement::DidRecalcStyle, SVGFilterElement::
-    /// InvalidateFilterChain / PrimitiveAttributeChanged,
-    /// InvalidateAncestorChainResources) and LocalSVGResource::TargetChanged
-    /// (svg_resource.cc:217-228). Unlike `UpdateFromElement` it never marks
-    /// the resource for layout: InvalidateCache only drops the resource's
-    /// caches and invalidates its clients.
-    SVGResourceInvalidation(&'a crate::internal::svg_resource_hooks::SVGResourceInvalidation),
     /// CustomScrollbar::UpdateScrollbarParts (core/layout/custom_scrollbar.cc:
     /// 173-215) and PaintLayerScrollableArea::UpdateScrollCornerStyle: the
     /// uncached part styles Style resolved (StyleEngine::StyleForScrollbarPart /
@@ -313,10 +248,10 @@ pub enum LayoutMutation<'a> {
     },
 }
 
-/// Scroll-family commands carried by [`LayoutMutation::Scroll`].
+/// Internal scroll engine commands dispatched by the facade’s `UpdateScroll`.
 pub enum ScrollMutation {
     /// ScrollableArea::SetScrollbarsHiddenIfOverlay on the resident scrollable
-    /// area of `node_id`; `ApplyMutation` returns whether the state changed.
+    /// area of `node_id`. The scroll engine reports whether the state changed.
     UpdateScrollbarsHiddenIfOverlay { node_id: u64, hidden: bool },
     /// Page::GetAutoscrollController() for LayoutObject::WillBeDestroyed
     /// (layout_object.cc:4086-4091): each LayoutObject this engine destroys
@@ -570,7 +505,7 @@ pub enum PrePaintInputUpdate {
     /// without running layout: a paint-only style change at LayoutClean, or
     /// the last provisional pass once the font fallback queue is empty.
     Document,
-    /// The pending paint-only SetStyle inputs (`LayoutMutation::SetStyle` with
+    /// The pending paint-only SetStyle inputs (`LayoutTreeUpdate::SetStyle` with
     /// `retain_layout_result`), on the
     /// resident FragmentData sidecars.
     PendingNodes,
@@ -660,19 +595,19 @@ pub struct LayoutEngine {
     pub(crate) last_custom_scrollbar_style_needs_layout_: bool,
     // LayoutMutation::PaintStyle wrote animated paint-only styles into the
     // resident FragmentData since the last PrePaint input step; the next
-    // `UpdateSettled(Paint)` certifies them (PrePaintInputUpdate::
+    // `PreparePaint()` certifies them (PrePaintInputUpdate::
     // AnimatedNodes) without layout.
     animated_paint_inputs_pending_: bool,
-    // `UpdateSettled` ran a provisional pass that found host font queries
+    // `Layout` ran a provisional pass that found host font queries
     // and no input reached the engine since (every `ApplyMutation` clears
-    // it): the next `UpdateSettled` finishes on that resident result.
+    // it): the next `Layout` finishes on that resident result.
     provisional_result_settled_: bool,
 }
 
-/// What [`LayoutEngine::UpdateSettled`] did.
+/// What [`LayoutEngine::Layout`] did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SettledLayoutUpdate {
-    /// Layout or its published output advanced (false: the resident result
+    /// Geometry advanced (false: the resident result
     /// still describes the current inputs).
     pub updated: bool,
     /// The provisional pass collected system-font queries the embedding
@@ -680,7 +615,7 @@ pub struct SettledLayoutUpdate {
     /// lookups, which Blink makes synchronously inside layout). Nothing was
     /// published; the caller completes the queries, applies the resulting
     /// font invalidation (`FontFallbackChanged`, `FontCatalogChanged`) or
-    /// none, and calls `UpdateSettled` again.
+    /// none, and calls `Layout` again.
     pub font_pending: bool,
     /// LocalFrameView::UpdateLayout ran: the LayoutView (or a pending
     /// subtree layout root) needed layout when the call began
@@ -692,25 +627,14 @@ pub struct SettledLayoutUpdate {
 
 impl LayoutEngine {
 
-    // cpp: layoutng/layout_engine.h:21-23
-    /// Successor documents share the immutable package instances, never
-    /// the resident tree, layout caches or published results.
-    pub fn ForDocument(&self, allocator: memory_allocator::MemoryAllocator) -> Self {
-        Self::from_registry(Arc::clone(&self.registry_), allocator)
-    }
-
     pub fn new(registry: &LayoutRegistry) -> Self {
-        Self::new_in(registry, Default::default())
+        Self::new_in(Arc::new(registry.clone()), Default::default())
     }
 
-    pub fn new_in(registry: &LayoutRegistry, allocator: memory_allocator::MemoryAllocator) -> Self {
+    pub fn new_in(registry: Arc<LayoutRegistry>, allocator: memory_allocator::MemoryAllocator) -> Self {
         registry.validate_object_engines();
         registry.algorithms.validate_performance_ownership();
         registry.objects.validate_performance_owners();
-        Self::from_registry(Arc::new(registry.clone()), allocator)
-    }
-
-    fn from_registry(registry: Arc<LayoutRegistry>, allocator: memory_allocator::MemoryAllocator) -> Self {
         Self {
             fragments: None,
             invalidated_fragments_: None,
@@ -760,6 +684,10 @@ impl LayoutEngine {
         // Any accepted input after a provisional pass (a font invalidation,
         // a tree update) means the next settled update lays out again.
         let applied = self.apply_mutation(mutation);
+        self.FinishInput(applied)
+    }
+
+    fn FinishInput(&mut self, applied: bool) -> bool {
         if applied {
             self.provisional_result_settled_ = false;
             // Source: core/paint/pre_paint_tree_walk.cc:418-436. PrePaint
@@ -777,7 +705,7 @@ impl LayoutEngine {
 
     /// Test fixtures only (`layout::testing::ReplaceLayoutTree`): install a
     /// LayoutObjectTree the fixture built directly, without a DOM. Production
-    /// trees are attached through `LayoutMutation::TreeUpdate`.
+    /// trees are attached through `LayoutTreeUpdate::Attach`.
     #[doc(hidden)]
     pub fn ReplaceLayoutTreeForTesting(&mut self, mut tree: LayoutObjectTree) {
         tree.BindLayoutEngines(&self.registry_);
@@ -863,7 +791,7 @@ impl LayoutEngine {
                 .as_ref()
                 .expect("video native tree")
                 .Root()
-                .NeedsLayout(),
+                .FrameViewNeedsLayout(),
         })
     }
 
@@ -1033,26 +961,6 @@ impl LayoutEngine {
         &self.frame_state_
     }
 
-    /// The frame's initial state, installed before any tree exists
-    /// (LocalFrameView construction: the Page's settings and the frame's
-    /// first layout size). No client is notified: nothing is resident yet.
-    pub fn InitializeFrameState(
-        &mut self,
-        environment: Arc<crate::internal::layout_input::FrameEnvironment>,
-        available_size: crate::internal::layout_input::Size,
-        viewport: Option<crate::internal::layout_input::ViewportGeometry>,
-    ) {
-        debug_assert!(self.tree_.is_none(), "initial frame state precedes the tree");
-        let state = Rc::make_mut(&mut self.frame_state_);
-        state.ApplyFrameEnvironment(&environment);
-        state.available_size = available_size;
-        state.viewport = viewport;
-        if let Some(handle) = &state.font_engine {
-            state.fonts = handle.with_mut(|engine| engine.ResolvedFaces());
-        }
-        self.frame_environment_ = Some(environment);
-    }
-
     fn RootPointer(&mut self) -> *mut LayoutObject {
         self.tree_
             .as_mut()
@@ -1060,100 +968,49 @@ impl LayoutEngine {
             .RootMut() as *mut LayoutObject
     }
 
-    /// Publish the source result only after layout and Paint-data population
-    /// succeed. A rejected pass cannot leave the previous result visible.
-    pub fn Layout(&mut self) {
-        self.UpdateLayoutOutput(LayoutUpdateKind::Paint);
-    }
-
-    /// Advance Paint layout when source inputs are dirty. The boolean mirrors
-    /// LayoutView::UpdateLayout's lifecycle result for the host: `false` means
-    /// the resident source result and its committed Paint artifact still
-    /// describe the current inputs.
-    pub fn LayoutIfNeeded(&mut self) -> bool {
-        self.UpdateLayoutOutput(LayoutUpdateKind::Paint)
-    }
-
-    /// Flush source layout and publish only CSSOM geometry. This output has
-    /// no paint population and cannot enter retained paint update paths.
-    pub fn UpdateLayout(&mut self) {
-        self.UpdateLayoutOutput(LayoutUpdateKind::Layout);
-    }
-
-    /// Flush CSSOM geometry and report whether source layout/output advanced.
-    pub fn UpdateLayoutIfNeeded(&mut self) -> bool {
-        self.UpdateLayoutOutput(LayoutUpdateKind::Layout)
-    }
     /// A borrow of resident output. Consumers receive values and scoped
     /// fragment access, never the engine's source object ownership.
     pub fn Output(&self) -> Option<LayoutOutput<'_>> {
         LayoutOutput::from_resident(self)
     }
 
-    fn UpdateLayoutOutput(&mut self, purpose: LayoutUpdateKind) -> bool {
-        self.UpdateCounters();
-        let mut trace = browser_tracing::span("layout", "LayoutEngine.Layout");
-        // LayoutView::UpdateLayout returns immediately once Blink's lifecycle
-        // is layout-clean. Keep the same boundary here: a coalesced resize can
-        // deliver the already-active constraints again, and a TreeUpdate that
-        // finds its LayoutView resident (HasLayoutView, no attach) leaves
-        // both the source result and its fragment-local Paint data current.
-        // Paint output is a strict superset of layout-only output, while the
-        // reverse still requires Paint-data population.
-        let has_current_output =
-            layout_reuse_engine_output_reuse::has_current_output(self, purpose);
-        if has_current_output && purpose == LayoutUpdateKind::Paint && !self.scrolled_ids_.is_empty()
+    /// RunPrePaintLifecyclePhase consumes the settled result. This step
+    /// never runs layout, even when a retained update is rejected.
+    pub fn PreparePaint(&mut self) -> bool {
+        if self.registry_.paint.is_none()
+            || self.provisional_result_settled_
+            || !layout_reuse_engine_output_reuse::has_current_geometry(self)
         {
-            // A layout-clean tree whose scrollers carry only
-            // SetNeedsPaintPropertyUpdate (PaintLayerScrollableArea::
-            // UpdateScrollOffset, paint_layer_scrollable_area.cc:427-453):
-            // LocalFrameView::UpdateLayout has nothing to do, and the paint
-            // property update runs on the resident result in place.
-            let scroll = self.UpdateScrollLayout(true, false);
-            trace.set("scroll_properties_refreshed", 1.0);
-            trace.set("scroll_layout_fallback", scroll.FallbackTraceValue());
-            if scroll.update.is_some() {
-                return true;
-            }
-        } else if has_current_output {
-            layout_fragment_sticky_layout_commit::execute_pending_sticky_updates_for_clean_layout(
-                self,
-            );
-            trace.set("clean_output_reused", 1.0);
             return false;
         }
-        // LayoutClean has no dependency on a PrePaint lease. A later upgrade
-        // uses the already settled result, including its native fragments.
-        let needs_layout = !layout_reuse_engine_output_reuse::has_current_geometry(self);
-        trace.set("targeted_layout", self.pending_subtree_layout_id_.is_some() as u8 as f64);
-        trace.set("measurement", (purpose == LayoutUpdateKind::Layout) as u8 as f64);
-        if needs_layout {
-            self.RunProvisionalLayoutWithoutPublication();
-        }
-        match purpose {
-            LayoutUpdateKind::Layout => self.FinishLayoutWithoutPaintPublication(),
-            LayoutUpdateKind::Paint => {
-                if self.registry_.paint.is_none() {
-                    return self.FinishLayoutWithoutPaintPublication();
+        let animated = std::mem::take(&mut self.animated_paint_inputs_pending_);
+        if self.fragments.is_some() && self.invalidated_fragments_.is_none() {
+            if !self.pending_paint_ids_.is_empty() || !self.pending_inline_ink_ids_.is_empty() {
+                if self.UpdatePrePaintInputs(PrePaintInputUpdate::PendingNodes) {
+                    return true;
                 }
-                // A text-overflow snapshot can request one repeat pass.
-                let root = self.RootPointer();
-                if UpdateTextOverflowPostLayoutSnapshots(unsafe { &mut *root }) {
-                    self.RunProvisionalLayoutWithoutPublication();
+            } else if animated {
+                if self.UpdatePrePaintInputs(PrePaintInputUpdate::AnimatedNodes) {
+                    return true;
                 }
-                self.UpdatePrePaintInputs(PrePaintInputUpdate::Document)
+            } else if self.pending_scroll_ids_.is_empty() {
+                if self.scrolled_ids_.is_empty() {
+                    return false;
+                }
+                return self.UpdateScrollLayout(true, false).update.is_some();
             }
         }
+        self.UpdatePrePaintInputs(PrePaintInputUpdate::Document)
     }
 
-    /// Finish a measurement-only update on a settled LayoutResult without
+    /// Finish layout on a settled LayoutResult without
     /// exporting fragment-local Paint data. Document::UpdateStyleAndLayoutFor
     /// Node stops at LayoutClean: geometry queries read the resident
     /// LayoutObjects, and FragmentData is only brought up to date by the next
     /// PrePaint. If layout replaced the published result, retire that
     /// publication so the paint lifecycle republishes from the current one.
     /// Returns false when the root has no settled result.
-    pub fn FinishLayoutWithoutPaintPublication(&mut self) -> bool {
+    fn FinishLayoutWithoutPaintPublication(&mut self) -> bool {
         let Some(tree) = self.tree_.as_ref() else {
             return false;
         };
@@ -1244,43 +1101,16 @@ impl LayoutEngine {
             .sum()
     }
 
-    /// Internal retained-scroll path. The caller must already own fragments and
-    /// prove that styles are unchanged. It compares the stored source result
-    /// before/after layout, then publishes a changed result or refreshes the
-    /// retained result's scroll paint properties. This method publishes no
-    /// result and is not the ordinary Page layout entry point.
-    #[doc(hidden)]
-    pub fn RunLayoutWithoutPublication(&mut self) {
-        self.UpdateCounters();
-        layout_commit_engine_layout_publish::run_layout_without_publication(self)
-    }
-
-    /// Run the host-effect/font discovery pass without publishing a result.
-    /// The final pass publishes into the preceding committed FragmentData,
-    /// matching Chromium's retained PrePaint lifecycle.
-    pub fn RunProvisionalLayoutWithoutPublication(&mut self) {
-        self.UpdateCounters();
-        layout_commit_engine_layout_publish::run_provisional_layout_without_publication(self)
-    }
-
-    /// LocalFrameView::UpdateLayout for `purpose` with Layout choosing its
-    /// own scope (local_frame_view.cc:854; the lifecycle target is
-    /// kLayoutClean for `LayoutUpdateKind::Layout`, Document::
-    /// UpdateStyleAndLayout, and the PrePaint input step for
-    /// `LayoutUpdateKind::Paint`, RunStyleAndLayoutLifecyclePhases):
-    /// - a layout-clean result with paint-only inputs updates the resident
-    ///   FragmentData in place: the pending paint-only SetStyle inputs
-    ///   (LayoutObject::SetStyle with diff.NeedsPaintInvalidationOnly ->
-    ///   SetNeedsPaintPropertyUpdate) or the animated paint styles
-    ///   (`PaintStyle`), with no layout;
-    /// - a current result returns at once (LayoutView::UpdateLayout's clean
-    ///   early return), refreshing only scrolled areas' paint properties;
-    /// - otherwise a provisional pass runs first. When it collected
-    ///   system-font queries the result reports `font_pending` and publishes
-    ///   nothing (Rechrom gap: Blink's FontCache answers synchronously
-    ///   inside layout); the next call, with no input in between, finishes
-    ///   on that same resident result without laying out again.
-    pub fn UpdateSettled(&mut self, purpose: LayoutUpdateKind) -> SettledLayoutUpdate {
+    /// LocalFrameView::UpdateLayout (local_frame_view.cc:854,2786).
+    /// Both script reads and the rendering lifecycle reach kLayoutClean
+    /// through this call. A pending font lookup suspends publication.
+    pub fn Layout(&mut self) -> SettledLayoutUpdate {
+        if !self.scrolled_ids_.is_empty()
+            && layout_reuse_engine_output_reuse::has_current_geometry(self)
+        {
+            let root = self.RootPointer();
+            UpdateTextOverflowPostLayoutSnapshots(unsafe { &mut *root });
+        }
         self.UpdateCounters();
         let laid_out = self.pending_subtree_layout_id_.is_some()
             || self.tree_.as_ref().is_some_and(|tree| tree.Root().FrameViewNeedsLayout());
@@ -1291,14 +1121,14 @@ impl LayoutEngine {
             .filter(|trace| trace.is_recording());
         let subtree = self.pending_subtree_layout_id_;
         let begin = trace.as_ref().map(|_| self.TraceLayoutBegin(subtree));
-        let result = self.UpdateSettledResult(purpose);
+        let result = self.SettleGeometry();
         if let (Some(trace), Some(begin)) = (trace.as_mut(), begin) {
             trace.set_args(&|| self.TraceLayoutEnd(subtree, &begin));
         }
         SettledLayoutUpdate { laid_out, ..result }
     }
 
-    // inspector_trace_events.cc:631-724. The tree is leased by Update.
+    // inspector_trace_events.cc:631-724. The tree is leased by Layout.
     fn TraceLayoutBegin(&self, subtree: Option<u64>) -> browser_tracing::timeline::Value {
         use browser_tracing::timeline as tl;
         let mut total = 0;
@@ -1342,102 +1172,33 @@ impl LayoutEngine {
         tl::json!({"beginData":begin,"endData":{"layoutRoots":roots}})
     }
 
-    fn UpdateSettledResult(&mut self, purpose: LayoutUpdateKind) -> SettledLayoutUpdate {
-        let mut trace = browser_tracing::span("layout", "LayoutEngine.UpdateSettled");
+    fn SettleGeometry(&mut self) -> SettledLayoutUpdate {
+        let mut trace = browser_tracing::span("layout", "LayoutEngine.Layout");
         if self.tree_.is_none() {
             return SettledLayoutUpdate::default();
         }
-        if std::mem::take(&mut self.provisional_result_settled_) {
-            trace.set("finish_provisional", 1.0);
-            return SettledLayoutUpdate {
-                updated: self.FinishSettledLayout(purpose),
-                font_pending: false,
-                laid_out: false,
-            };
-        }
-        if purpose == LayoutUpdateKind::Paint
-            && self.fragments.is_some()
-            && self.invalidated_fragments_.is_none()
-            && self.geometry_current_
-            && self.tree_.as_ref().is_some_and(|tree| !tree.Root().FrameViewNeedsLayout())
-        {
-            if !self.pending_paint_ids_.is_empty() || !self.pending_inline_ink_ids_.is_empty() {
-                trace.set("pending_nodes", 1.0);
-                if self.UpdatePrePaintInputs(PrePaintInputUpdate::PendingNodes) {
-                    self.animated_paint_inputs_pending_ = false;
-                    return SettledLayoutUpdate {
-                        updated: true,
-                        font_pending: false,
-                        laid_out: false,
-                    };
-                }
-            } else if std::mem::take(&mut self.animated_paint_inputs_pending_) {
-                trace.set("animated_nodes", 1.0);
-                if self.UpdatePrePaintInputs(PrePaintInputUpdate::AnimatedNodes) {
-                    return SettledLayoutUpdate {
-                        updated: true,
-                        font_pending: false,
-                        laid_out: false,
-                    };
-                }
+        if !std::mem::take(&mut self.provisional_result_settled_) {
+            if layout_reuse_engine_output_reuse::has_current_geometry(self) {
+                layout_fragment_sticky_layout_commit::execute_pending_sticky_updates_for_clean_layout(self);
+                trace.set("clean_output_reused", 1.0);
+                return SettledLayoutUpdate::default();
             }
-        }
-        if layout_reuse_engine_output_reuse::has_current_output(self, purpose) {
-            if purpose == LayoutUpdateKind::Paint {
-                self.animated_paint_inputs_pending_ = false;
+            trace.set("targeted_layout", self.pending_subtree_layout_id_.is_some() as u8 as f64);
+            layout_commit_engine_layout_publish::run_layout_without_publication(self);
+            if self.FontQueriesPending() {
+                trace.set("font_pending", 1.0);
+                self.provisional_result_settled_ = true;
+                return SettledLayoutUpdate {
+                    updated: true,
+                    font_pending: true,
+                    laid_out: false,
+                };
             }
-            return SettledLayoutUpdate {
-                updated: self.UpdateLayoutOutput(purpose),
-                font_pending: false,
-                laid_out: false,
-            };
-        }
-        if purpose == LayoutUpdateKind::Paint
-            && self.fragments.is_none()
-            && layout_reuse_engine_output_reuse::has_current_geometry(self)
-        {
-            return SettledLayoutUpdate {
-                updated: self.FinishSettledLayout(purpose),
-                font_pending: false,
-                laid_out: false,
-            };
-        }
-        self.RunProvisionalLayoutWithoutPublication();
-        if self.FontQueriesPending() {
-            trace.set("font_pending", 1.0);
-            self.provisional_result_settled_ = true;
-            return SettledLayoutUpdate {
-                updated: true,
-                font_pending: true,
-                laid_out: false,
-            };
         }
         SettledLayoutUpdate {
-            updated: self.FinishSettledLayout(purpose),
-            font_pending: false,
-            laid_out: false,
+            updated: self.FinishLayoutWithoutPaintPublication(),
+            ..Default::default()
         }
-    }
-
-    /// The settled provisional result becomes current for `purpose`: at
-    /// kLayoutClean without exporting FragmentData, or with the PrePaint
-    /// inputs exported. A root that needs layout again (an input arrived)
-    /// runs the ordinary layout and publication.
-    fn FinishSettledLayout(&mut self, purpose: LayoutUpdateKind) -> bool {
-        let finished = match purpose {
-            LayoutUpdateKind::Layout => self.FinishLayoutWithoutPaintPublication(),
-            LayoutUpdateKind::Paint if self.registry_.paint.is_some() => {
-                self.UpdatePrePaintInputs(PrePaintInputUpdate::Document)
-            }
-            LayoutUpdateKind::Paint => self.FinishLayoutWithoutPaintPublication(),
-        };
-        if purpose == LayoutUpdateKind::Paint {
-            self.animated_paint_inputs_pending_ = false;
-        }
-        if !finished {
-            self.UpdateLayoutOutput(purpose);
-        }
-        true
     }
 
     /// Whether the last pass left system-font queries in the FontCache
@@ -1495,8 +1256,8 @@ impl LayoutEngine {
     ///
     /// A scroll offset is not a layout input: the scrollers' areas already
     /// hold their offsets and carry SetNeedsPaintPropertyUpdate
-    /// (`scrolled_ids_`); this refreshes only their paint properties unless
-    /// another input forced layout. The result names the reason whenever
+    /// (`scrolled_ids_`); this refreshes only their paint properties. A dirty tree returns
+    /// to the caller for the ordinary Layout pass. The result names the reason whenever
     /// the retained-geometry path was not taken.
     #[doc(hidden)]
     pub fn UpdateScrollLayout(

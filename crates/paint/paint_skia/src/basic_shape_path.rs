@@ -106,29 +106,35 @@ impl paint_shape::border_shape_path::BorderShapePathSink for BorderBuilder {
         path.getSegmentMasks()
     }
     fn StrokeUnion(&self, path: SkPath, thickness: f32, miter: f32, round: bool) -> SkPath {
-        use skia::{
-            include::pathops::SkPathOps::{kUnion_SkPathOp, Op},
-            src::core::{
-                SkPaint::{Cap, Join},
-                SkStrokeRec::{InitStyle, SkStrokeRec},
-            },
-        };
-        let mut stroke = SkStrokeRec::new(InitStyle::kFill_InitStyle);
-        stroke.setStrokeStyle(thickness, false);
-        stroke.setStrokeParams(
-            Cap::kButt_Cap,
-            if round {
-                Join::kRound_Join
-            } else {
-                Join::kMiter_Join
-            },
-            miter,
-        );
-        let mut builder = SkPathBuilder::new();
-        stroke.applyToPath(&mut builder, &path);
-        Op(&path, &builder.detach(None), kUnion_SkPathOp).unwrap_or(path)
+        use skia::include::pathops::SkPathOps::{kUnion_SkPathOp, Op};
+        let stroke = StrokePath(&path, thickness, miter, round);
+        Op(&path, &stroke, kUnion_SkPathOp).unwrap_or(path)
     }
 }
+
+pub(super) fn StrokePath(path: &SkPath, thickness: f32, miter: f32, round: bool) -> SkPath {
+    use skia::{
+        src::core::{
+            SkPaint::{Cap, Join},
+            SkStrokeRec::{InitStyle, SkStrokeRec},
+        },
+    };
+    let mut stroke = SkStrokeRec::new(InitStyle::kFill_InitStyle);
+    stroke.setStrokeStyle(thickness, false);
+    stroke.setStrokeParams(
+        Cap::kButt_Cap,
+        if round {
+            Join::kRound_Join
+        } else {
+            Join::kMiter_Join
+        },
+        miter,
+    );
+    let mut builder = SkPathBuilder::new();
+    stroke.applyToPath(&mut builder, path);
+    builder.detach(None)
+}
+
 pub(super) fn BorderShapeOuterPath(
     style: &layout_style::style::computed_style::ComputedStyle,
     reference: RectF,

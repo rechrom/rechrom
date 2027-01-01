@@ -378,6 +378,9 @@ impl HTMLImageLoader {
     pub fn IsLazyDeferred(&self) -> bool {
         self.state.borrow().lazy_deferred
     }
+    pub fn IsLazyFullImage(&self) -> bool {
+        self.state.borrow().lazy_full_image
+    }
     pub fn LoadDeferredImage(self: &Rc<Self>) {
         let _activity = ImageActivityScope(self);
         let content = {

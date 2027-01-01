@@ -2,7 +2,8 @@
 //! engines to the main frame. LocalFrame installs later documents.
 use super::*;
 
-pub use loader::{BrowserLoader, IPageLoaderEngine as PageLoader};
+use loader::IDocumentParserEngine;
+use loader::fetch::{decode::IDecodeEngine, xhr_transport::XMLHttpRequestTransport};
 
 /// The application selects factories once. A live Document cannot cross
 /// threads or be shared between a toolbar, tab, popup or replacement Page.
@@ -10,7 +11,11 @@ pub use loader::{BrowserLoader, IPageLoaderEngine as PageLoader};
 pub struct PageFactories {
     pub style: fn() -> crate::StyleComponents,
     pub document: fn(&crate::MemoryAllocator, crate::StyleComponents) -> DocumentEngines,
-    pub loader: fn() -> Box<dyn PageLoader>,
+    pub parser: fn() -> Rc<dyn loader::IDocumentParserEngine>,
+    pub fetcher: fn() -> Box<dyn IResourceFetchEngine>,
+    pub decoder: fn() -> Box<dyn IDecodeEngine>,
+    pub transport: fn() -> Option<Rc<RefCell<dyn URLLoader>>>,
+    pub xhr: fn() -> Option<Box<dyn XMLHttpRequestTransport>>,
     pub paint: fn(&crate::MemoryAllocator, crate::StyleComponents) -> Rc<dyn PagePaint>,
     pub interaction: fn() -> InteractionModule,
 }
@@ -20,7 +25,11 @@ impl Default for PageFactories {
         Self {
             style: crate::StyleComponents::default,
             document: DocumentEngines::default_in,
-            loader: || Box::new(BrowserLoader::default()),
+            parser: || Rc::new(loader::DocumentParserEngine::default()),
+            fetcher: loader::page_resource_fetch_engine,
+            decoder: || loader::page_decode_engine(Default::default()),
+            transport: || None,
+            xhr: || None,
             paint: default_page_paint,
             interaction: InteractionModule::default,
         }
@@ -50,7 +59,11 @@ impl PageAssembly {
         let style = (self.page.style)();
         PageRendering::new(
             (self.page.document)(allocator, style.clone()),
-            (self.page.loader)(),
+            (self.page.parser)(),
+            (self.page.fetcher)(),
+            (self.page.decoder)(),
+            (self.page.transport)(),
+            (self.page.xhr)(),
             Some((self.page.paint)(allocator, style)),
             Some(main),
             Some((self.page.interaction)()),
@@ -99,7 +112,11 @@ impl Default for CompositorFactories {
 #[must_use]
 pub struct PageRendering {
     pub initial: DocumentEngines,
-    pub loader: Box<dyn PageLoader>,
+    pub parser: Rc<dyn IDocumentParserEngine>,
+    pub fetcher: Box<dyn IResourceFetchEngine>,
+    pub decoder: Box<dyn IDecodeEngine>,
+    pub transport: Option<Rc<RefCell<dyn URLLoader>>>,
+    pub xhr: Option<Box<dyn XMLHttpRequestTransport>>,
     pub paint: Option<Rc<dyn PagePaint>>,
     pub compositor: Option<Box<dyn ICompositorEngine>>,
     pub interaction: Option<InteractionModule>,
@@ -131,7 +148,11 @@ pub fn default_page_compositor(
 impl PageRendering {
     pub fn new(
         initial: DocumentEngines,
-        loader: Box<dyn PageLoader>,
+        parser: Rc<dyn IDocumentParserEngine>,
+        fetcher: Box<dyn IResourceFetchEngine>,
+        decoder: Box<dyn IDecodeEngine>,
+        transport: Option<Rc<RefCell<dyn URLLoader>>>,
+        xhr: Option<Box<dyn XMLHttpRequestTransport>>,
         paint: Option<Rc<dyn PagePaint>>,
         compositor: Option<Box<dyn ICompositorEngine>>,
         interaction: Option<InteractionModule>,
@@ -139,7 +160,11 @@ impl PageRendering {
     ) -> Self {
         Self {
             initial,
-            loader,
+            parser,
+            fetcher,
+            decoder,
+            transport,
+            xhr,
             paint,
             compositor,
             interaction,
@@ -174,7 +199,11 @@ impl PageRendering {
         let components = crate::StyleComponents::default();
         Self::new(
             DocumentEngines::default_in(allocator, components.clone()),
-            Box::new(BrowserLoader::default()),
+            std::rc::Rc::new(crate::DocumentParserEngine::default()),
+            crate::page_resource_fetch_engine(),
+            crate::page_decode_engine(Default::default()),
+            None,
+            None,
             Some(default_page_paint(allocator, components)),
             Some(compositor),
             interaction,

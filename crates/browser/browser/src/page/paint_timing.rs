@@ -111,7 +111,7 @@ impl super::lifecycle::PageLifecycle<'_> {
     /// PaintTiming::NotifyPaint, the paint timing detectors and their
     /// presentation-time registration for the main frame's committed
     /// `artifact`, at the end of its rendering update.
-    pub(super) fn NotifyPaintTiming(&self, main: &FrameDocument, artifact: &PaintArtifact) {
+    pub(super) fn NotifyPaintTiming(&self, main: &DocumentEngines, artifact: &PaintArtifact) {
         let Some(window) = main.Window() else {
             return;
         };
@@ -150,9 +150,9 @@ impl super::lifecycle::PageLifecycle<'_> {
         let window = Rc::downgrade(&window);
         let largest_reported_size = timing.largest_reported_size.clone();
         // Keep the navigation's original clock and identity through presentation.
-        let navigation = main.engines.document.borrow().GetDocument().DocumentLoaderLoadTiming()
+        let navigation = main.document.borrow().GetDocument().DocumentLoaderLoadTiming()
             .and_then(|timing| timing.navigation_start.get());
-        let frame = self.state.FrameTree().root;
+        let frame = self.state.MainFrame().state.Identity();
         self.state.event_timing_widget.RegisterPresentationCallback(Box::new(
             move |details: interaction::embedder::timing::PresentationTimingDetails| {
                 let Some(window) = window.upgrade() else {
@@ -256,7 +256,7 @@ impl super::lifecycle::PageLifecycle<'_> {
     /// element timing of elements with an `elementtiming` attribute.
     fn CollectContentPaintTiming(
         &self,
-        main: &FrameDocument,
+        main: &DocumentEngines,
         artifact: &PaintArtifact,
         pending: &mut Vec<PendingPaintTimingReport>,
     ) {
@@ -278,7 +278,7 @@ impl super::lifecycle::PageLifecycle<'_> {
         // LocalFrameView::Size of the local root: the widget-sized layout
         // size (`view.size` carries only a child frame's own size; it is
         // empty for the local root, which clipped every candidate away).
-        let viewport = main.view.layout_size.get();
+        let viewport = self.state.MainFrame().View().LayoutSize();
         let (viewport_width, viewport_height) = (viewport.width, viewport.height);
         // PaintTimingDetector::CalculateVisualRect's viewport clip.
         let clip = |rect: &paint::artifact::PaintRect| -> Option<ReportedRect> {
@@ -293,7 +293,7 @@ impl super::lifecycle::PageLifecycle<'_> {
                 height: bottom - top,
             })
         };
-        let owner = main.engines.document.borrow();
+        let owner = main.document.borrow();
         let document = owner.GetDocument();
         let attribute = |index: usize, name: &str| {
             document
@@ -436,7 +436,7 @@ impl super::lifecycle::PageLifecycle<'_> {
     }
 }
 
-impl FrameDocument {
+impl DocumentEngines {
     /// The end of LayoutShiftTracker::NotifyPrePaintFinishedInternal
     /// (layout_shift_tracker.cc:572-578) for one walk's shift of this
     /// frame: while a pointer or a mouse button is down the score deltas
@@ -527,7 +527,7 @@ impl FrameDocument {
             return;
         }
         let sources = {
-            let owner = main.engines.document.borrow();
+            let owner = main.document.borrow();
             let document = owner.GetDocument();
             sources
                 .into_iter()

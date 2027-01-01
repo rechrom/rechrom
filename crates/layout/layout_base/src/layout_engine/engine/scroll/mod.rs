@@ -1,7 +1,7 @@
 //! Scroll family: native ScrollableArea sources, user and programmatic
 //! scrolling, overscroll, autoscroll, wheel scrollable-area traversal, scroll
 //! anchoring suppression and page-scale geometry. Exposed by
-//! `layout::views::scroll`; commands arrive as `LayoutMutation::Scroll`.
+//! `layout::queries::scroll`. Commands arrive through `UpdateScroll`.
 
 pub(crate) mod queries;
 pub mod autoscroll_source;

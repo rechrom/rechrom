@@ -1,6 +1,6 @@
 use super::*;
 
-impl LocalFrameClient for RoutedClients {
+impl crate::embedder::frame::doors::LocalFrameClient for RoutedClients {
     fn Navigate(&self, request: Rc<FrameLoadRequest>, policy: NavigationPolicy) {
         self.Emit(HostMutation::Navigate(request, policy));
     }

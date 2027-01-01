@@ -6,7 +6,7 @@ use layout_base::{
         },
         page_scale_geometry::NativePageScaleGeometry,
         scroll_source::{
-            NativeCompositorScrollArea, NativeCompositorScrollUpdate, NativeScrollFrameGeometry,
+            NativeCompositorScrollArea, ScrollOffsetUpdate, NativeScrollFrameGeometry,
             NativeScrollMarkerScroller, NativeScrollResult, NativeScrollSource,
             NativeScrollTimelineOffsets, ScrollAlignment,
         },
@@ -161,7 +161,7 @@ impl ILayoutScrollEngine for LayoutScrollEngine {
         expected: CompositorElementId,
         position: Offset,
         _source_type: scroll_snap::scroll_source_type::ScrollSourceType,
-    ) -> Option<NativeCompositorScrollUpdate> {
+    ) -> Option<ScrollOffsetUpdate> {
         self.UpdateCompositorPosition(pass, expected, position)
     }
     /// ScrollMarkerPseudoElement::ScrollIntoView (scroll_marker_pseudo_element.cc:166-217).

@@ -7,32 +7,82 @@ use crate::internal::{
 };
 use layout_style::style::computed_style::ComputedStyle as StyleComputedStyle;
 
-/// One `LayoutMutation::TreeUpdate` transaction: the layout-tree operations
-/// Blink's DOM calls directly during Document::UpdateStyleAndLayoutTree and
-/// Document::Shutdown, under their Blink names (`HasLayoutView`,
-/// `AttachLayoutTree`, `ReattachLayoutTree`, `DetachLayoutTree`,
-/// `DetachDocumentLayoutTree`; implemented beside the engine's mutation
-/// policy). It borrows the engine only for the synchronous callback; the
-/// attach operations lend a [`LayoutTreeBuilder`] for their walk.
-pub struct LayoutTreeUpdate<'a> {
-    pub(super) engine: &'a mut super::LayoutEngine,
-    pub(super) operations: usize,
-    pub(super) changed: bool,
-}
+/// A synchronous projection into Layout's resident tree. The parent and
+/// builder are borrowed only for this call. No command buffer or snapshot.
+pub type AttachChildren<'a> = &'a mut dyn FnMut(&mut LayoutTreeBuilder<'_>, &mut LayoutObject);
 
-impl<'a> LayoutTreeUpdate<'a> {
-    pub(super) fn new(engine: &'a mut super::LayoutEngine) -> Self {
-        Self {
-            engine,
-            operations: 0,
-            changed: false,
-        }
-    }
-
-    /// The number of operations run and whether any changed the tree.
-    pub(super) fn Finish(self) -> (usize, bool) {
-        (self.operations, self.changed)
-    }
+/// Document::Initialize / UpdateStyleAndLayoutTree / Shutdown
+/// (core/dom/document.cc:3292-3306,2625-2672,3315-3428).
+/// The document selects dirty roots. Layout owns the view and decides
+/// whether the requested attachment context can be reused.
+pub enum LayoutTreeUpdate<'a> {
+    /// Create only the document's root when a frame installs a new view.
+    Initialize,
+    /// Attach the document's children below its new or retained LayoutView.
+    Attach(AttachChildren<'a>),
+    /// No dirty roots. Run the projection only if this engine has no view.
+    EnsureAttached(AttachChildren<'a>),
+    /// Element::RebuildLayoutTree (element.cc:6096-6186). A missing parent
+    /// declines the request so DOM can retry at a wider attachment root.
+    Rebuild {
+        node_id: u64,
+        parent_id: u64,
+        attach: AttachChildren<'a>,
+    },
+    /// Keep the element itself and visit its clean children in place.
+    RebuildChildren {
+        node_id: u64,
+        parent_id: u64,
+        style: &'a StyleComputedStyle,
+        can_visit: &'a dyn Fn(u64, &StyleComputedStyle) -> bool,
+        attach: AttachChildren<'a>,
+    },
+    Detach(u64),
+    DetachDocument,
+    SetText { node_id: u64, value: &'a str },
+    /// Element::RecalcOwnStyle / Text::RecalcTextStyle -> LayoutObject::SetStyle
+    /// (core/dom/element.cc, core/dom/text.cc, core/layout/layout_object.cc:
+    /// 2991-3030): the element's new ComputedStyle, borrowed from its DOM
+    /// owner, installed on its resident LayoutObjects and the LayoutTexts that
+    /// take it, with the document resource bindings Blink keeps beside the
+    /// style. `retain_layout_result` names the paint-only lifecycle
+    /// (LocalFrameView::UpdateLifecyclePhases without layout): only a
+    /// StyleDifference that keeps geometry is admitted, on the resident
+    /// result.
+    SetStyle {
+        node_id: u64,
+        style: &'a StyleComputedStyle,
+        resources: &'a crate::style_projection::StyleResourceBindings<'a>,
+        retain_layout_result: bool,
+    },
+    /// LayoutObject::UpdateFromElement (core/layout/layout_object.h, the
+    /// LayoutImage / LayoutVideo / form-control overrides) with the
+    /// Element::AttributeChanged / resource-observer layout invalidation
+    /// (SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
+    /// kAttributeChanged)): element state the LayoutObject reads from its
+    /// node changed without a ComputedStyle change.
+    UpdateFromElement {
+        node_id: u64,
+    },
+    /// LayoutObject::FirstLineStyleWithoutFallback (layout_object.cc:4497-4548)
+    /// after the attachment transaction has established block and inline parents.
+    ResolveFirstLineStyles(
+        &'a mut dyn FnMut(
+            layout_style::style::computed_style::FirstLineStyleRequest<'_>,
+        ) -> Option<foundation::Persistent<StyleComputedStyle>>,
+    ),
+    /// Document::InvalidatePendingSVGResources (core/dom/document.cc:
+    /// 3279-3285) for one entry the DOM scheduled, with the SVGElement
+    /// notifications Blink's DOM sends straight to a resource LayoutObject
+    /// (SVG{ClipPath,Mask,Gradient,Pattern}Element::SvgAttributeChanged /
+    /// ChildrenChanged -> LayoutSVGResourceContainer::InvalidateCache,
+    /// SVGStopElement::DidRecalcStyle, SVGFilterElement::
+    /// InvalidateFilterChain / PrimitiveAttributeChanged,
+    /// InvalidateAncestorChainResources) and LocalSVGResource::TargetChanged
+    /// (svg_resource.cc:217-228). Unlike `UpdateFromElement` it never marks
+    /// the resource for layout: InvalidateCache only drops the resource's
+    /// caches and invalidates its clients.
+    SVGResourceInvalidation(&'a crate::internal::svg_resource_hooks::SVGResourceInvalidation),
 }
 
 /// Synchronous DOM attachment capability for an engine-owned source tree:
@@ -196,19 +246,46 @@ impl<'a> LayoutTreeBuilder<'a> {
         self.tree.Reattach(node_ids);
     }
 
-    /// LayoutTreeBuilderForElement::CreateLayoutObject for the root: the
-    /// object takes `style` itself (LayoutObject::SetStyle,
-    /// core/layout/layout_object.cc:2991-2995).
-    pub fn CreateRootFromStyle(
+    // Document::Initialize (document.cc:3298-3306). There can be no
+    // document element yet. The view belongs to the Document, never <html>.
+    pub(super) fn AttachDocument(
         &mut self,
-        id: u64,
-        style: &StyleComputedStyle,
-        resources: &crate::style_projection::StyleResourceBindings<'_>,
-        image_resource_id: Option<u64>,
-        debug_name: String,
-    ) -> &mut LayoutObject {
-        self.tree
-            .CreateRoot(id, style, resources, image_resource_id, debug_name)
+        document: &super::LayoutDocument,
+        children: Option<AttachChildren<'_>>,
+    ) {
+        let style = document.ViewportStyle().map_or_else(
+            || {
+                // Before the first style update only the initial values are
+                // available. A LayoutView still requires StyleForViewport's
+                // block display, stacking context and viewport overflow.
+                let initial = unsafe { &*StyleComputedStyle::GetInitialStyleSingleton() };
+                let mut builder = layout_style::style::computed_style::ComputedStyleBuilder::from_style(initial);
+                builder.SetViewportDefaults();
+                builder.TakeStyle()
+            },
+            |style| style.Get().cast_const(),
+        );
+        let resources = crate::style_projection::StyleResourceBindings::FromParts(&None);
+        let view = self.tree.CreateRoot(
+            document.Node(document.Root()).Id(),
+            unsafe { &*style },
+            &resources,
+            None,
+            String::new(),
+        ) as *mut LayoutObject;
+        // The tree owns the stable heap allocation. As in UpdateSubtree,
+        // the builder only appends under this parent during the callback.
+        let view = unsafe { &mut *view };
+        Self::SetNode(view, document.RootHandle());
+        if let Some(children) = children {
+            Self::BeginElementLayoutTreeAttachment(view);
+            Self::SetDocumentElement(
+                view,
+                document.DocumentElement().map(|index| document.NodeHandle(index)),
+            );
+            children(self, view);
+            Self::FinishElementLayoutTreeAttachment(view);
+        }
     }
 
     pub fn AddBoxFromStyle(

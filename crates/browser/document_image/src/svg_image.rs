@@ -755,52 +755,49 @@ impl SVGDocumentAnimation {
         // LayoutImageResource observers (ImageResourceContent::
         // NotifyObservers -> LayoutSVGImage::ImageChanged); Layout rejects
         // the unchanged catalog itself.
-        self.engine.Apply(
+        self.engine.UpdateFrame(layout::mutation::FrameUpdate::Input(
             self.isolated.document.GetDocument(),
             LayoutMutation::ImagesChanged(Arc::clone(&self.images)),
-        );
+        ));
         if !self.layout_environment_dirty {
             return;
         }
         self.layout_environment_dirty = false;
         let document = self.isolated.document.GetDocument();
-        self.engine.Apply(
+        self.engine.UpdateFrame(layout::mutation::FrameUpdate::Input(
             document,
             LayoutMutation::SetFrameEnvironment(Arc::clone(&self.environment)),
-        );
+        ));
         // The shared FontCache's resolved faces (FontCache::Get), which the
         // isolated Page reads as its host does.
-        self.engine.Apply(document, LayoutMutation::FontCatalogChanged);
-        self.engine.Apply(
-            document,
-            LayoutMutation::SetLayoutSize {
-                available_size: Size {
-                    width: f64::from(self.container.width),
-                    height: f64::from(self.container.height),
-                },
-                viewport: Some(ViewportGeometry {
-                    size: IntSize {
-                        width: self.container.width as i32,
-                        height: self.container.height as i32,
-                    },
-                    ..Default::default()
-                }),
+        self.engine.UpdateFrame(layout::mutation::FrameUpdate::Input(document, LayoutMutation::FontCatalogChanged));
+        self.engine.UpdateFrame(layout::mutation::FrameUpdate::SetLayoutSize {
+            available_size: Size {
+                width: f64::from(self.container.width),
+                height: f64::from(self.container.height),
             },
-        );
+            viewport: Some(ViewportGeometry {
+                size: IntSize {
+                    width: self.container.width as i32,
+                    height: self.container.height as i32,
+                },
+                ..Default::default()
+            }),
+        });
         // The container also makes the document an isolated SVG image, for
         // which ViewPainter::ShouldApplyRootBackgroundBehavior is false: its
         // root background stays an element decoration instead of being
         // transferred to the document canvas.
-        self.engine.Apply(
+        self.engine.UpdateFrame(layout::mutation::FrameUpdate::Input(
             document,
             LayoutMutation::SetDocumentImageContainer(Some(layout::values::DocumentImageContainer {
                 root_node_id: self.root_node_id,
                 size: crate::svg_image_for_container::RootContainerSize(&self.container),
                 scale: crate::svg_image_for_container::ContainerScale(&self.container),
             })),
-        );
+        ));
         self.engine
-            .Apply(document, LayoutMutation::SetRootBackgroundBehavior(false));
+            .UpdateFrame(layout::mutation::FrameUpdate::Input(document, LayoutMutation::SetRootBackgroundBehavior(false)));
     }
 
     fn UpdateContainerStyle(&mut self) -> io::Result<()> {
@@ -848,12 +845,21 @@ impl SVGDocumentAnimation {
         // document mode (Document::SetCompatibilityMode), then attachment.
         self.isolated.document
             .UpdateLayoutTree(&mut self.engine, &dom::UserInteractionState::default());
-        self.engine.Update(self.isolated.document.GetDocument(), layout::lifecycle::Until::PrePaint);
+        {
+            let _lease = layout::lifecycle::DocumentLease::new(self.isolated.document.GetDocument());
+            // This isolated image shares the host FontCache. Leave any
+            // misses for the host to resolve and finish this synchronous
+            // sample with the fallback metrics already used by Layout.
+            if self.engine.Layout().font_pending {
+                self.engine.Layout();
+            }
+            self.engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+        }
         let artifact = {
             self.engine.WithPaintInput(|layout_output| {
                 let _svg_resources =
                     self.engine
-                        .Pointer()
+                        .Query()
                         .SVGResourceQueryScope()
                         .expect("SVG image Paint retains native resources");
                 let artifact = self

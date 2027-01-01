@@ -17,7 +17,7 @@
 //!   InvalidatePendingSVGResources: the DOM records the resources whose
 //!   LayoutObjects must invalidate; Layout runs them when the layout tree
 //!   is updated (`DOMLayoutMutations::EmitLayoutMutations` emits one
-//!   `LayoutMutation::SVGResourceInvalidation` per entry).
+//!   `LayoutTreeUpdate::SVGResourceInvalidation` per entry).
 //!
 //! The SVGElement attribute, child and style notifications Chromium sends
 //! straight to the resource LayoutObject (SVGClipPathElement /

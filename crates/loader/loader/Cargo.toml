@@ -9,7 +9,6 @@ edition = "2021"
 # Script execution and the parser's script/style host are injected through
 # `ScriptHost`; the assembly-side implementation is `script_runner`.
 [dependencies]
-page = { path = "../page" }
 frame = { path = "../frame" }
 loader_contracts = { path = "../loading/loader_contracts" }
 document_state = { path = "../loading/document/document_state" }

@@ -51,7 +51,7 @@ impl PersistentDocument {
         // is unchanged (a SetStyle with the same style invalidates nothing,
         // and SVG paint-only fast paths reject generic SVG objects), so the
         // element is delivered as element state its LayoutObject reads
-        // (LayoutMutation::UpdateFromElement).
+        // (LayoutTreeUpdate::UpdateFromElement).
         self.ScheduleElementTrackingUpdate(node_id);
         true
     }
@@ -111,7 +111,7 @@ impl PersistentDocument {
     /// SetShouldDoFullPaintInvalidation and a LayoutInline re-evaluates
     /// UpdateShouldCreateBoxFragment. The ComputedStyle is unchanged, so the
     /// element is delivered as element state its LayoutObject reads
-    /// (LayoutMutation::UpdateFromElement), not as a SetStyle.
+    /// (LayoutTreeUpdate::UpdateFromElement), not as a SetStyle.
     fn ScheduleElementTrackingUpdate(&mut self, node_id: u64) {
         self.style_state.paint_style_nodes.insert(node_id);
         self.style_state.geometry_input_nodes.insert(node_id);

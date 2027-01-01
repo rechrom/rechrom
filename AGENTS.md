@@ -67,7 +67,7 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | Folder | Packages |
 |---|---|
 | `base/` | `foundation` (wtf, heap and platform geometry and graphics values), `gfx`, the value roots `weborigin`, `style_values`, `display_values` and `dom_values`, `browser_tracing`, `memory_allocator`, `discardable_memory`, `executor`, `skia`, `icu`, `image_resource`, `navigation_history`, `record_log` (the checksummed append log under the profile's IndexedDB and cookie files), `liburlpattern` (third_party/liburlpattern, under URLPattern) |
-| `loader/` | `loader`, `page_contracts`, `page`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_contracts`, `decoder`, `bitmap`, `document_images`, `image_codec`, `avif_decoder`, `image_decoders` |
+| `loader/` | `loader`, `frame_contracts`, `frame`, `loader_contracts`, `load_loop`, `document_state`, `document_loader`, `parser_contracts`, `document_parser`, `html_parser`, `dom_parser`, `html`, `html_scanner`, `tokenizer`, `html_input`, `html_tokens`, `xml_parser`, `resources`, `resource_load`, `document_fetch`, `fetcher`, `url_loader`, `data_url`, `file_url`, `cors`, `http_client`, `http_exchange`, `xhr_contracts`, `xhr`, `transport`, `websocket`, `native_websocket`, `cookies`, `filename`, `decode_contracts`, `decoder`, `bitmap`, `document_images`, `image_codec`, `avif_decoder`, `image_decoders` |
 | `dom/` | `dom`, `dom_node`, `cssom`, `css_parser` |
 | `style/`, `layout/`, `paint/`, `layerize/`, `compositor/` | that stage's packages and shared roots |
 | `viz/` | `viz`, `surface_store`, `display_damage`, `aggregator`, `frame_resolution`, `display_scheduler`, `surface_data`, `viz_common` |
@@ -137,7 +137,9 @@ DocumentEngine, StyleEngine, LayoutEngine, PaintEngine and CompositorEngine
 instances. The browser crate exports each engine interface as `I…Engine`
 and its built-in implementation as `…Engine` (for example, `ILayoutEngine`
 and `LayoutEngine`). Each LocalFrame owns its `IFrameLoaderEngine`.
-Style and layout create independent instances for each new Document through `for_document`.
+Each LocalFrame holds its document, style, layout and animation interfaces directly.
+Style binds fresh state to the new DOM. Layout assembly shares the selected
+algorithms and creates an independent tree for each new Document.
 Paint resets on the retained local root. Standalone HTML parsing needs no live Page. Loader turns
 advance registered style resources even without a frame clock. The layout
 target selects geometry or published fragments. The root PaintEngine owns
@@ -162,17 +164,22 @@ the `ChromeClientImpl`, the local root's `WebFrameWidget` with its
 `LayerTreeHostClient` and the compositor task runners), the
 `VisualViewport` (`page/visual_viewport.rs`), the `PageSettings`
 (preferred color scheme, forced colors, editing text settings), the
-`FrameTree`; it holds no loader, Window, script engine or frame client;
+main `LocalFrame` and a weak subframe index; it holds no loader, Window, script engine or frame client;
 the Page's activation and focus are the Interaction FocusController's),
 each frame (`LocalFrame`:
-the main frame `FrameTree::main_frame` or an iframe; identity, tree links,
-owner element, its `FrameLoader`, its one `LocalFrameClientImpl` and its
-session-history match state) and each frame's current Document state
-(`FrameDocument`: DOM, optional style and layout, resources, Window, view). The main
-frame and an iframe install every Document through the same
+the main frame `PageState::MainFrame()` or an iframe; identity, tree links,
+owner element, ordered child frames, its `LocalFrameView`, lifecycle scheduling,
+`FrameLoader`, `LocalFrameClientImpl` and session-history match state)
+and each frame's document, style, layout and animation slots. The frame
+also owns the current Window and resource bindings. The main frame is the
+tree root. `PageState::FindFrame` resolves IDs without owning descendants
+or determining their order. Each `LocalFrame` updates its own document
+before recursing into its children. The view retains viewport geometry
+across commits. Each new Layout receives its initial constraints, even when
+unchanged. The main frame and an iframe install every Document through the same
 `LocalFrame::PrepareDocument` / `InstallPreparedDocument` path; a
-navigation, in the main frame as in an iframe, replaces only that frame's
-`FrameDocument`. Their `LocalFrameClientImpl` differs only by its
+navigation, in the main frame as in an iframe, replaces that frame's
+document, style, layout and animation, and removes its old children. Their `LocalFrameClientImpl` differs only by its
 `WebLocalFrameClient` binding (the host's for the main frame,
 `SubframeWebClient` for a child). `page/session_history.rs` matches and
 restores frame entries and publishes immutable snapshots. The browsing
@@ -198,19 +205,20 @@ to that adapter. Do not expose a later frame binding that swaps them in.
 A consumed output ends there, including when its synchronous reply remains
 at the declined value. Frame queries, clocks, scheduled tasks and input
 acknowledgements retain their own interfaces.
-Per-document owners are one type for the main frame and an iframe and hold
-the `FrameDocument` they serve (`Weak<FrameDocument>`, reaching the frame
-through Document::GetFrame); an `IsMainFrame()` branch exists only where
+Use `WeakDocument` for delayed document callbacks. Its upgrade must check
+the exact binding on the still-attached frame. A reader holding a previous
+engine must never redirect work into a later document.
+An `IsMainFrame()` branch exists only where
 Blink branches, each cited with a `// Blink:` comment (Rechrom's Page is
 the local root; local-root state branches on `IsLocalRoot()`).
 `tools/crate_ladder` (`browser_frame_model_names_no_retired_concepts`,
 `browser_adds_no_root_child_owner_split`,
-`browser_reaches_frame_tree_through_accessor`,
+`browser_reaches_main_frame_through_accessor`,
 `browser_frame_code_names_no_page_state`,
 `browser_main_frame_branches_are_cited`,
 `browser_page_owns_no_loader_or_script`, `one_local_frame_client_impl`)
 keeps retired frame names and Root/Child owner splits out, keeps the frame
-tree behind `PageState::FrameTree()`, bans `PageState` from frame code
+tree behind `PageState::MainFrame()`, bans `PageState` from frame code
 outside the Page core files (lifecycle, construction, frame API,
 ChromeClientImpl), requires a Blink citation for each main-frame
 branch, keeps loader, script and frame-client owners off the Page and
@@ -296,8 +304,8 @@ document thread and pushes its artifact inside `ProxyMain::BeginMainFrame`; no
 | # | Boundary | Interface | How data crosses |
 |---|---|---|---|
 | 1 | Loader → DOM | `transport` request/response bytes feed `loader`'s `HTMLDocumentParser` (`html_parser`); edits are `dom::DOMMutation`; navigation lifecycle is `loader::LoaderMutation` → `LoaderEffect`, with the installed pipeline implementing `loader::ScriptHost` for parser-blocking script. | The parser builds into the Page's shared `Rc<RefCell<DOM>>` owner. |
-| 2 | DOM → Style | Doors on `style::StyleEngine`: `Apply(&mut DOM, StyleMutation) -> LifecycleInvalidation` for every outside input (media values, font metrics, theme, interaction and page-focus state, ...; Blink `StyleEngine::MediaQueryAffectingValueChanged` and friends), each sent once by the writer of its fact (the frame's media facts as a typed value, never a copied constraint snapshot), and `Update(&mut DOM) -> Result<StyleUpdateResult, DocumentStyleError>` for the lifecycle (Blink `Document::UpdateStyleAndLayoutTree`); `UpdateForElement` resolves one script-queried element (`Element::EnsureComputedStyle`); `StyleForScrollbarPart` / `StyleForScrollCorner` resolve one uncached custom scrollbar part for the requests Layout lists (`LayoutQuery::PendingCustomScrollbarStyleRequests`, answered with `LayoutMutation::CustomScrollbarStyles`; Blink CustomScrollbar::GetScrollbarPseudoElementStyle); `Query()` is the borrowed read view. | Style reads the live DOM, its sheets and the media values `Apply` stored, and stores each `ComputedStyle` owner on its element. |
-| 3 | Style → Layout | Doors on `layout::LayoutEngine`: `Apply(LayoutMutation<'_>) -> LifecycleInvalidation` for every outside input (each variant cites its Blink call; the frame environment arrives as typed mutations from each fact's writer, `SetLayoutSize` from LocalFrameView::SetLayoutSizeInternal and `SetFrameEnvironment` for device scale, zoom, theme and settings; Layout keeps them in its own `FrameLayoutState`, which no other engine names, never as a whole-space snapshot diffed on each layout; `ConstraintSpace` is the LayoutNG algorithm input only, named nowhere outside `crates/layout`, which `tools/crate_ladder` (`constraint_space_is_layout_internal`) enforces), `Update(Until) -> LayoutUpdateResult` for the layout lifecycle (Blink `LocalFrameView::UpdateLayout`; `Until` names the provisional, layout-clean, pre-paint, paint-input and retained-scroll targets), `Fragments()`, which lends a read-only `FragmentTree<'_>` (boundary 4), and `Query()`, the borrowed `layout::queries::LayoutQuery` read view; `LayoutEngine::new` takes the registry `CreateLayoutRegistry` builds; the `LayoutMutation::TreeUpdate(&mut dyn FnMut(&mut LayoutTreeUpdate))` variant lends Layout's tree builder for one synchronous attach transaction. Side commands (form controls, selection, scroll, pointer, event registry) are `LayoutMutation` family variants; engine queries are borrowed `layout::queries` views; the facade topics are `layout::{registry, mutation, lifecycle, result, queries, values, object}`. | DOM's `LayoutTreeBuilder` attaches layout objects in place, sharing the same `ComputedStyle` owner. |
+| 2 | DOM → Style | `IStyleEngine::UpdateTree` handles document attachment, tree inputs and synchronous style requests. `UpdateFrame` receives fonts, media, focus and print state. `RecalcStyle()` returns a `StyleChangeSet`. `Query()` lends the read view. | Style publishes computed styles on elements during recalc. Document retains the layout change sets. The frame consumes font and animation work. |
+| 3 | Style → Layout | `LayoutEngine::UpdateTree(document, LayoutTreeUpdate)` synchronizes the resident object tree. `UpdateFrame(FrameUpdate)` receives root constraints, environment, resource, selection and paint inputs. Both return `LifecycleInvalidation`. `UpdateScroll(ScrollUpdate)` returns `ScrollResult`. The frame consumes `IDocumentEngine::GetUpdate()` and routes changed inputs. Keep viewport and resource updates independent of document dirtiness. Cite the corresponding Blink call for each request. Keep frame facts in Layout's `FrameLayoutState`, updated individually by their writers (`SetLayoutSize`, `SetFrameEnvironment`). Do not diff a copy of the entire frame state each pass. Keep `ConstraintSpace` internal to LayoutNG (`constraint_space_is_layout_internal`). Under the document lease, always call `Layout()` to reach kLayoutClean. Only the engine decides whether geometry needs work. Read dimensions via `Query()`. `FrameUpdate::PreparePaint` publishes settled geometry. Retained paint and scroll updates may decline but never run layout. `Fragments()` lends the read-only fragment tree (boundary 4) and `Query()` lends a `LayoutQuery`. | Layout creates the document's LayoutView. DOM supplies child attachment order through the borrowed builder and shares ComputedStyle with Layout. |
 | 4 | Layout → Paint | Two doors on `PaintEngine`: `Apply(PaintMutation) -> LifecycleInvalidation` for every outside input (resources, viewport, cc layers, deferred property updates, scroll offsets) and `Update(PaintUpdateInput { layout, dom, frames, editing, lifecycle, document }, Until) -> PaintUpdateResult` for the lifecycle (Blink `LocalFrameView::UpdateLifecyclePhases(target)`); Paint chooses how PrePaint starts from its own state. `Update` leases `dom` (and each child frame's `dom`) as Layout's `DocumentLease` for the call, so LayoutObjects read their nodes (Blink `LayoutObject::GetNode`); synchronous readers over `Query()` / `Fragments()` hold a `layout::lifecycle::DocumentLease` / `HeldDocumentLease` over the Document they borrow. `layout` is the borrowed root fragment `PaintInputScope::WithPaintInput` lends (`LayoutPaintOutput<'_>`, Blink `LayoutView::GetPhysicalFragment(0)`), walked with `PaintFragmentCursor`; nothing is taken out of Layout and returned. Paint writes FragmentData through that shared borrow (sequence-confined sidecar cells) and validates the painted clients in its own commit. | Paint walks the resident fragments and their attached Paint sidecars in place. |
 | 5 | Paint → Layerize | Doors on `layerize::LayerizeEngine`: `Apply(LayerizeMutation) -> LifecycleInvalidation` for every outside input and `Update(LayerizeUpdateInput { artifact }) -> Result<LayerizeUpdateResult, LayerizeError>`, which runs Blink's `PaintArtifactCompositor::Update` over the `PaintArtifact`, viewport and scroll translations (Blink `LocalFrameView::PushPaintArtifactToCompositor`); cc's `UpdateLayers` / `WillCommit` run inside `ProxyMain::BeginMainFrame`; `Query()` is the borrowed read view. The Page names only `layerize::{LayerizeEngine, mutation, queries, host, commit}`. | Borrowed artifact on the document sequence. |
 | 6 | Layerize → Compositor | `layerize::commit` (the ProxyMain side is `layerize::host`; commit deferral is `ProxyMain::Start/StopDeferringCommits`): impl → main `BeginMainFrame` with impl deltas as values; main → impl `ReadyToCommit(CommitState)` or `BeginMainFrameAborted`; impl `FinishCommit` pushes dirty main-layer and animation properties through the push-target traits. The impl side takes the ProxyMain → ProxyImpl tasks through one door, `compositor::CompositorEngine::RunMainThreadTask(MainToImplTask)` (`NotifyReadyToCommit`, `BeginMainFrameAborted`, ...), and posts `ImplToMainTask`s on the `to_main` queue it was built with. | `CommitState` moved (cc property trees as a value inside it); main layers stay on main and are borrowed through `ThreadUnsafeCommitState` while main is parked (`ProtectedCommitLease`, `CompletionEvent`); display lists and paint records share their existing `Arc`. `compositor` may use only `layerize_commit` (re-exported to the Page as `layerize::commit`); no Layerize package depends on `compositor`. |
@@ -343,17 +351,15 @@ a trace category named after it, so profiles identify the stage before
 lower-level investigation. A facade may aggregate those values but must not
 collapse them into one opaque timer.
 
-**Loader** (`crates/loader/`, forty-three packages). A page load follows
+**Loader** (`crates/loader/`, forty-one packages). A page load follows
 network → fetch → DocumentLoader → parser → DOM, with
 `<script>` going to `script_runner` and `<link>`/`<img>` to the resource
 clients.
 
 ```text
 loader            public exports and standalone assembly
-page              BrowserLoader and initial fetch and decode selection
-page_contracts    IPageLoaderEngine, PageLoadServices and PageLoading
-frame             FrameAttachmentEngine, FrameLoader and navigation
-frame_contracts   IFrameAttachmentEngine, IFrameLoaderEngine and LocalFrameClient
+frame             FrameLoader and navigation
+frame_contracts   IFrameLoaderEngine and LocalFrameClient
 loading/
   loader_contracts    ILoaderEngine, FrameLoaderQueries and host commands
   load_loop           LoaderEngine, commit, script turns and completion
@@ -401,11 +407,16 @@ network/
 image_decoders    platform/image-decoders: codecs only
 ```
 
-`PageRendering::new` accepts the initial `DocumentEngines`, a boxed
-`PageLoader`, optional paint, compositor and `InteractionModule` instances.
+`PageRendering::new` accepts the initial `DocumentEngines`, parser,
+fetcher, decoder, optional URL and XHR transports, paint, compositor and
+`InteractionModule` instances.
 Keep Page assembly in `browser/src/page/page_rendering.rs`. The application
 and `PageRendering::default_in` use the same constructor. Each
-`FrameDocument` stores one [DocumentEngines](crates/browser/document_engines/src/lib.rs).
+`LocalFrame` directly owns the selected engine instances.
+[DocumentEngines](crates/browser/browser/src/page/document_engines.rs) carries
+constructor inputs or a temporary snapshot of handles during reentrant work.
+Do not keep an `Rc<DocumentEngines>` on a frame. Borrow the single slot
+for a hot query that needs only one engine.
 The `document_engines` package assembles `document`, `style`, `layout` and
 `animation`. Each replacement uses the selected animation implementation
 with fresh per-document timelines.
@@ -460,20 +471,15 @@ borrowing the event queue. Only the scroll engine deduplicates and appends
 targets in arrival order. Keep both queues
 in `DocumentScrollEngine` and preserve the original scroller for paint
 even when the event targets the Document. Layout reports clamping and
-anchoring through `Scroll().TakeScrollEventTargets()`. Release the Layout
+anchoring through `UpdateScroll(ScrollUpdate::TakeEvents(...))`. Release the Layout
 borrow before calling `IDocumentEngine::DidLayoutScroll`. The document
 retires published paint work and uses its selected event policy. Only the
 document scroll service queues targets for dispatch by the Window.
 
-`browser::PageLoader` exposes `loader::IPageLoaderEngine`. Its contract
-lives in `page_contracts`. `BrowserLoader::new` accepts the frame
-attachment engine, initial fetcher, decoder and optional URL transport.
-`with_xhr` supplies the Window service through `xhr_contracts`.
-`BrowserContext` takes it once for a scripted Page, or binds its observed
-HTTP adapter if the slot is empty. Workers select a thread-local service.
-Keep Page defaults in `page`. The context resolves a missing
-transport with the selected bitmap formats. `PageLoader::start` consumes
-the selection and binds services before publishing the first fetcher.
+`PageRendering` receives the parser selection and live fetch and decode
+engines directly. `BrowserContext` resolves the URL transport with the
+selected bitmap formats and moves the XHR transport into a scripted Page.
+Page construction binds the decoder and initial fetch context once.
 Reject reuse of a fetcher that already has a document. Each later
 Document obtains a fresh instance from the selected engine's `ForDocument`.
 Keep the stream, commit, parser, script and resource clients on that same
@@ -481,7 +487,7 @@ instance. The context owns URL and policy, memory accounts and the decode
 wake slot. Page-wide services and image IDs survive document replacement.
 Only the loader family names the default ResourceFetcher and DecodeEngine.
 The loading loop and both document packages depend on `resources`.
-The facade and `page` select `fetcher`. Only the facade selects
+The facade selects `fetcher`. Only the facade selects
 `transport`. The dispatcher routes both buffered and streaming file requests
 through the same selected `URLLoader`. The host and pool use `http_exchange`
 with the network context's cookie store and preflight cache.
@@ -499,7 +505,7 @@ while existing transfers keep their clients. `ForDocument` leaves the
 new frame's factory slot empty until commit.
 The standalone transport constructor lives in `loader::fetch`, where both
 defaults are available.
-`BrowserLoader` shares its selected decoder with each fetch context.
+The Page shares its selected decoder with each fetch context.
 `IDecodeEngine::BindServices` fills open slots. Supply
 codec instances, raster service and the optional executor in
 `DecodeServices`. Use the context's typed operations. It guards ownership
@@ -530,13 +536,14 @@ The Fetch and decode contracts may depend on `image_codec` and
 dependency trees. `image_decoders` and `web_font` expose the existing public
 names to embedders.
 
-`IFrameAttachmentEngine::attach` supplies one `IFrameLoaderEngine` per LocalFrame.
-Keep frame contracts in `frame_contracts`, loading contracts in
-`loader_contracts` and both free of concrete loading engines.
-`FrameLoader::new` accepts a `Box<dyn ILoaderEngine>` for the life of that
-frame. `FrameLoader::Init` selects `default_loader_engine(fetcher)` through
-the same constructor. The frame owns provisional navigation, client effect
-routing, parent load delay and deferred stops. The selected engine handles
+Each LocalFrame initializes its own `IFrameLoaderEngine`. The default
+`FrameLoader::new` shares the selected parser implementation. Every frame
+binds a fresh load loop to its own DOM, client and resource fetcher. The
+parent loader is never invoked to construct a child. Keep frame contracts
+in `frame_contracts` and loading contracts in `loader_contracts`. A custom
+loader can bind its own `ILoaderEngine` with `InitWithEngine`.
+The frame owns provisional navigation, client effect routing, parent load
+delay and deferred stops. The selected engine handles
 the child's initial empty document before publication, then replaces its
 document-specific state on navigation. `loader_engine_with_document`
 accepts the selected `Box<dyn IDocumentLoaderEngine>` with its initial
@@ -613,7 +620,7 @@ node facts a LayoutObject reads), so Style and `LayoutObject::GetNode` name
 the real node; it names no Layout package. `dom` sits above Layout,
 re-exports `dom_node` unchanged (every `dom::...` path still resolves) and
 hosts `LayoutTreeBuilder` (`dom::layout_mapping`, with the
-`DOMLayoutMutations` methods that hand `LayoutMutation`s to the
+`DOMLayoutMutations` methods that hand tree and frame updates to the
 `LayoutEngine`) and the image completions that send Layout its image
 catalog (`LayoutMutation::ImagesChanged`). Each text control's cached
 selection is DOM state on its element (TextControlElement); Layout and
@@ -720,16 +727,18 @@ Ordinary variable substitution must work when both are absent.
 pending changes and WebIDL writers. Keep rule reads, inline declarations,
 computed style and whole constructed sheet replacement in the base. Use
 the parser's import policy for constructed sheets, even without editing.
-`StyleEngine` has two doors: `Apply(&mut DOM, StyleMutation) ->
-LifecycleInvalidation` (every outside input; the Page sends media values,
-font metrics, theme and interaction or page-focus changes through it, and
-Style keeps them for the next Update) and `Update(&mut DOM) ->
-Result<StyleUpdateResult, DocumentStyleError>` (the style lifecycle; Style
-selects its own UA sheets; `FontPending` asks the Page to complete
-announced font loads and run Update again), plus `UpdateForElement` for a
-script-queried element (Element::EnsureComputedStyle). The output is read
-through `Query()` (a `style::queries::StyleQuery` view over the live
-engine). Outside `crates/style` code names only these doors, their values
+The injected [IStyleEngine](crates/style/style/src/engine/lifecycle.rs)
+has four methods. `UpdateTree(Attach)` binds a weak reference to the
+validated DOM. `UpdateTree` also handles element requests, pseudo styles,
+editing and detachment. `UpdateFrame` takes frame facts and lends page rules
+for one print pass. `RecalcStyle()` borrows the arena for the duration of
+the call and returns `StyleChangeSet`. Publish each computed style on its
+element during recalc so descendants can inherit it. Keep dirty node sets
+in Document until layout consumes them. Merge animation changes across
+font retries before dispatch. `Query()` returns a read-only style view.
+Standalone SVG and editing documents can lend the concrete engine a
+stack-owned DOM directly via `Apply` and `Update`.
+Outside `crates/style` code names only these doors, their values
 and the `style::{embedder, mutation, queries}` and value topics (`style::testing` in
 tests), and depends on no internal Style package; `tools/crate_ladder`
 (`style_three_doors`) enforces it and lists the remaining allowances.
@@ -744,7 +753,7 @@ Use one `StyleEngine::new(owner, components)` for defaults, selected
 services and successor documents. Only `StyleComponents::default()`
 chooses the normal algorithms. Set the named `fonts` field to replace
 font computations. Attach each document's own FontCache using
-`StyleMutation::AttachFontEngine` before its first update. The `sheet_update` package assembles
+`StyleFrameUpdate::AttachFontEngine` before its first update. The `sheet_update` package assembles
 `IActiveStyleSheetsEngine` and `IRuleSetSynchronizationEngine`. The document
 synchronizes CSSOM owners first. The sheet engine reuses both committed
 lists when the document revision and UA sheets match. On a miss the
@@ -891,12 +900,15 @@ comparable.
 
 **Layout**: `layout` is the facade and the only Layout package other engines
 may depend on (besides the shared roots below). `LayoutEngine` wraps the core
-engine and has these doors: `new(&LayoutRegistry)` (the registry
-`CreateLayoutRegistry(LayoutOptions)` builds), `Apply(LayoutMutation)
--> LifecycleInvalidation` for every outside input, `Update(Until) ->
-LayoutUpdateResult` for the lifecycle, `Fragments()` for a borrowed read-only
-`FragmentTree`, and `Query()` for a
-`layout::queries::LayoutQuery` view. Boundary types are re-exported
+engine. Construct it with `new(&LayoutRegistry)`. Browser assembly supplies
+the live instance and code to build independent replacements. Neither the
+frame nor the layout interface needs an adapter to create a child engine.
+`ILayoutEngine` exposes six methods. `UpdateTree` synchronizes document edits,
+`UpdateFrame` accepts frame inputs and commands, `UpdateScroll` applies
+scroll commands, `Layout()` settles geometry,
+`Query()` borrows the read views, and `Fragments()` lends a read-only
+`FragmentTree`. Keep writable sources inside Layout. Send commands with
+borrowed reply slots when a caller needs their synchronous result. Boundary types are re-exported
 explicitly by topic, never as whole packages or `internal` modules. Outside
 `crates/layout` code names only those root items and the
 `layout::{registry, mutation, lifecycle, result, queries, values, object}`
@@ -919,8 +931,9 @@ There is no adapter layer (`*Backend`, `*Adapter`, `*Collaborators`,
 `Production*`, `adapter` modules). A trait stays only for a Blink virtual
 class or template parameter with several implementations, an embedder
 service or a documented upward facet, marked `// Kept:`. `tools/crate_ladder`
-(`layout_three_doors`) enforces it and lists the allowances. Internally: `LayoutMutation`
-applied by the base crate `layout_base` (attach, style binding) → invalidation
+(`layout_three_doors`) enforces it and lists the allowances.
+Layout applies `LayoutTreeUpdate` and `LayoutMutation` in `layout_base`.
+Attachment and style binding → invalidation
 (LayoutObject dirty bits and their container-chain walks) → cache reuse
 (LayoutBox::CachedLayoutResult) → algorithms
 (`block_layout`, `block_flow`, `inline_layout`, `inline_formatting`, `line_layout`,

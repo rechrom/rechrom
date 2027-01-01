@@ -1015,7 +1015,7 @@ impl PersistentDocument {
     /// 666-717): only an element dirty for layout is marked. Chromium sets
     /// child-needs-layout or marks the container chain on the LayoutObject;
     /// here the Element's layout input reaches it through the next layout
-    /// tree update (LayoutMutation::UpdateFromElement), which marks the
+    /// tree update (LayoutTreeUpdate::UpdateFromElement), which marks the
     /// object and its container chain. `child_layout_was_blocked_` is
     /// consumed as Chromium consumes it; the NeedsLayout term clears when the
     /// children are laid out (DidLayoutChildren).

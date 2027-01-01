@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use foundation::graphics_types;
 
-use foundation::{AtomicString, DynamicTo, GCedHeapVector, HeapVector, LayoutUnit, MakeGarbageCollected, MakeGarbageCollectedWithAdditionalBytes, Member, PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, To, UnsupportedLayout, Visitor, WritingMode};
+use foundation::{AtomicString, DynamicTo, GCedHeapVector, HeapVector, LayoutUnit, MakeGarbageCollected, MakeGarbageCollectedWithAdditionalBytes, Member, PhysicalOffset, PhysicalRect, RuntimeEnabledFeatures, To, Visitor, WritingMode};
 use style_values::{EVisibility};
 use foundation::{Length, ValueForLength};
 use graphics_types::graphics::overlay_scrollbar_clip_behavior::OverlayScrollbarClipBehavior;
@@ -429,9 +429,8 @@ fn ApplyOverflowClip(
 
 #[allow(non_snake_case)]
 impl PhysicalBoxFragment {
-    // Source: core/layout/physical_box_fragment.cc:1097-1199. Border-shape
-    // still requires its concrete painter; outline geometry is collected
-    // through the source LayoutObject owner rather than estimated from style.
+    // Source: core/layout/physical_box_fragment.cc:1097-1199. Border shape and
+    // outline geometry use the source LayoutObject reference boxes.
     fn ComputeSelfInkOverflow(&self) -> PhysicalRect {
         debug_assert_eq!(self.PostLayout(), self as *const Self);
         let style = self.Style();
@@ -466,9 +465,15 @@ impl PhysicalBoxFragment {
 
         ink_overflow.Expand(&style.BoxDecorationOutsets());
         if style.HasBorderShape() {
-            std::panic::panic_any(UnsupportedLayout::new(
-                "border-shape self ink overflow requires BorderShapePainter",
-            ));
+            // physical_box_fragment.cc:1129-1148. Unite from LocalRect, not
+            // from the already expanded decoration ink bounds.
+            let mut border = self.LocalRect();
+            let (outer, inner) = unsafe { self.GetLayoutObject().as_ref() }
+                .map(|object| crate::layout_engine::PaintLayoutObjectIdentity::ForClipPathGeometry(object)
+                    .BorderShapeReferenceRects(border, style))
+                .unwrap_or((border, border));
+            border.Expand(&paint_skia::border_shape::VisualOutsets(style, border, outer, inner));
+            ink_overflow.Unite(&border);
         }
         if style.HasOutline() && self.IsOutlineOwner() {
             let mut collector = UnionOutlineRectCollector::default();

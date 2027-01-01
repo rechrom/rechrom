@@ -3,8 +3,7 @@
 use layout::lifecycle::PaintInputScope as _;
 use super::*;
 use dom::DOMLayoutMutations;
-use layout::lifecycle::{ScrollLayoutFallback, ScrollLayoutResult, Until};
-use layout::mutation::LayoutMutation;
+use layout::lifecycle::{ScrollLayoutFallback, ScrollLayoutResult};
 use layout::registry::{
     AnimatedPaintInputs, ComputedStyle, ILayoutPublicationEngine, IRetainedPaintEngine, IScrollPaintPropertyEngine,
     LayoutObject, LayoutObjectTree, LayoutPaintEngine, LayoutPublication, LayoutPublicationEngine,
@@ -42,7 +41,7 @@ impl Probe {
             ..Default::default()
         });
         let mut rendering = styled_engines();
-        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
         Page::new(PageConfig::new(context, 320., 200., rendering)).unwrap()
     }
 }
@@ -188,7 +187,7 @@ fn publication_and_restyle_follow_the_document_engine() {
                 {
                     let mut heap = foundation::LayoutHeapScope::new();
                     heap.DeferCollection();
-                    let owner = frame.engines.document.borrow();
+                    let owner = frame.document.borrow();
                     let mut layout = frame.Layout().borrow_mut();
                     {
                         let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
@@ -198,13 +197,11 @@ fn publication_and_restyle_follow_the_document_engine() {
                     assert!(owner.EmitPaintInputs(
                         node,
                         &frame.interaction_state.borrow(),
-                        |doc, mutation| { !layout.Apply(doc, mutation).is_empty() }
+                        |doc, mutation| { !layout.UpdateTree(doc, mutation).is_empty() }
                     ));
-                    assert!(
-                        layout
-                            .Update(owner.GetDocument(), Until::Settled(LayoutUpdateKind::Paint))
-                            .updated
-                    );
+                    let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+                    assert!(!layout.Layout().laid_out);
+                    assert!(layout.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint).paint);
                 }
                 if reject {
                     assert_eq!(probe.events(), ["bind", "style", "resources", "layers"]);
@@ -215,7 +212,7 @@ fn publication_and_restyle_follow_the_document_engine() {
                 }
             }
             let frame = main_document(&page.state);
-            let owner = frame.engines.document.borrow();
+            let owner = frame.document.borrow();
             let mut layout = frame.Layout().borrow_mut();
             let retained = layout.WithPaintInput(|input| input.Handle().clone()).unwrap();
             let _heap = foundation::LayoutHeapScope::new();
@@ -248,7 +245,7 @@ fn animated_style_only_rebinds_published_occurrences_of_the_source() {
         let sibling = id(&page.state, "b");
         let columns = id(&page.state, "c");
         let frame = main_document(&page.state);
-        let owner = frame.engines.document.borrow();
+        let owner = frame.document.borrow();
         let mut layout = frame.Layout().borrow_mut();
         let _heap = foundation::LayoutHeapScope::new();
         let retained = layout.WithPaintInput(|input| input.Handle().clone()).unwrap();
@@ -286,7 +283,7 @@ fn viewport_scroll_preserves_unvisited_fragment_bindings() {
         let viewport = id(&page.state, "viewport");
         let unrelated = id(&page.state, "unrelated");
         let frame = main_document(&page.state);
-        let owner = frame.engines.document.borrow();
+        let owner = frame.document.borrow();
         let mut layout = frame.Layout().borrow_mut();
         let mut heap = foundation::LayoutHeapScope::new();
         heap.DeferCollection();
@@ -294,16 +291,15 @@ fn viewport_scroll_preserves_unvisited_fragment_bindings() {
         assert_eq!(probe.0.lock().unwrap().animation_bindings, [0]);
         probe.events();
         let doc = owner.GetDocument();
-        layout.Apply(doc, LayoutMutation::ScrollOffset {
-            node_id: viewport,
-            offset: Offset { x: 0., y: 40. },
-            scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+        layout.UpdateScroll(layout::mutation::ScrollUpdate::Offset(
+            viewport, Offset { x: 0., y: 40. },
+            layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+        ));
+        let mut result = ScrollLayoutResult::Refused(ScrollLayoutFallback::NoResidentResult);
+        layout.UpdateFrame(layout::mutation::FrameUpdate::ScrollPaint {
+            document: doc, offset_only: true, refresh_cull_rect: false, result: &mut result,
         });
-        let result = layout.Update(
-            doc,
-            Until::Scroll { offset_only: true, refresh_cull_rect: false },
-        );
-        assert_eq!(result.scroll, Some(ScrollLayoutResult::Retained()));
+        assert_eq!(result, ScrollLayoutResult::Retained());
         assert_eq!(probe.events(), ["index"]);
         // A viewport offset change updates the LayoutView. It must not
         // materialize an occurrence of an unrelated, unpainted object.
@@ -330,7 +326,7 @@ fn scroll_dispatches_miss_rebuild_coverage_and_mixed_input_in_order() {
         let scroller = id(&page.state, "s");
         let sticky = id(&page.state, "sticky");
         let frame = main_document(&page.state);
-        let owner = frame.engines.document.borrow();
+        let owner = frame.document.borrow();
         let doc = owner.GetDocument();
         let old_id = {
             let _lease = layout::lifecycle::DocumentLease::new(doc);
@@ -341,11 +337,10 @@ fn scroll_dispatches_miss_rebuild_coverage_and_mixed_input_in_order() {
             heap.DeferCollection();
             let mut layout = frame.Layout().borrow_mut();
             if let Some(y) = offset {
-                layout.Apply(doc, LayoutMutation::ScrollOffset {
-                    node_id: scroller,
-                    offset: Offset { x: 0., y },
-                    scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
-                });
+                layout.UpdateScroll(layout::mutation::ScrollUpdate::Offset(
+                    scroller, Offset { x: 0., y },
+                    layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
+                ));
                 if offset_only {
                     // Geometry queries can run before the next PrePaint pass.
                     let _lease = layout::lifecycle::DocumentLease::new(doc);
@@ -355,16 +350,11 @@ fn scroll_dispatches_miss_rebuild_coverage_and_mixed_input_in_order() {
                     }).unwrap();
                 }
             }
-            layout
-                .Update(
-                    doc,
-                    Until::Scroll {
-                        offset_only,
-                        refresh_cull_rect,
-                    },
-                )
-                .scroll
-                .unwrap()
+            let mut result = ScrollLayoutResult::Refused(ScrollLayoutFallback::NoResidentResult);
+            layout.UpdateFrame(layout::mutation::FrameUpdate::ScrollPaint {
+                document: doc, offset_only, refresh_cull_rect, result: &mut result,
+            });
+            result
         };
         probe.0.lock().unwrap().miss_index = true;
         assert_eq!(
@@ -391,8 +381,17 @@ fn scroll_dispatches_miss_rebuild_coverage_and_mixed_input_in_order() {
         assert_eq!(probe.events(), ["mixed"]);
         assert_eq!(
             scroll(Some(50.), false, false),
-            ScrollLayoutResult::Refreshed(ScrollLayoutFallback::MixedInput)
+            ScrollLayoutResult::Refused(ScrollLayoutFallback::NeedsLayout)
         );
+        assert!(probe.events().is_empty());
+        {
+            let _heap = foundation::LayoutHeapScope::new();
+            let _lease = layout::lifecycle::DocumentLease::new(doc);
+            let mut layout = frame.Layout().borrow_mut();
+            assert!(!layout.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint).paint);
+            assert!(layout.Layout().laid_out);
+            assert!(layout.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint).paint);
+        }
         assert_eq!(probe.events(), ["resources", "layers"]);
         assert!(!frame.Layout().borrow().WithPaintInput(|input| first.PtrEq(input.Handle())).unwrap());
         // The old lease still pins its slot. Its publication may no longer write.
@@ -421,7 +420,7 @@ fn omitting_publication_keeps_layout_clean_geometry_across_documents() {
         });
         assert!(registry.paint.is_none());
         let mut rendering = styled_engines();
-        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(&registry))));
+        rendering.initial.SetTestLayout(crate::layout_instances(registry.clone(), Default::default()));
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         for width in [37, 58] {
             page.ParseDocumentSource(&format!(
@@ -432,10 +431,10 @@ fn omitting_publication_keeps_layout_clean_geometry_across_documents() {
             page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
             assert_eq!(geometry(&page.state, target)[0].width, width as f64);
             let frame = main_document(&page.state);
-            let owner = frame.engines.document.borrow();
+            let owner = frame.document.borrow();
             let mut layout = frame.Layout().borrow_mut();
-            let publish = Until::PaintInputs(layout::lifecycle::PrePaintInputUpdate::Document);
-            assert!(!layout.Update(owner.GetDocument(), publish).updated);
+            let publish = layout::lifecycle::PrePaintInputUpdate::Document;
+            assert!(!layout.UpdateFrame(layout::mutation::FrameUpdate::PaintInputs(owner.GetDocument(), publish)).paint);
             assert!(layout.Fragments().is_none());
             assert!(layout.Query().Output().is_some());
         }

@@ -72,7 +72,7 @@ impl MouseFrame {
     pub fn HasContentLayout(&self) -> bool {
         self.Read(|view| {
             if view.IsMainFrame() {
-                view.layout.Scroll().LogicalScrollLayoutView().is_some()
+                view.layout.Query().LogicalScrollLayoutView().is_some()
             } else {
                 HasFrameView(view)
             }
@@ -95,7 +95,7 @@ impl MouseFrame {
     /// The LayoutView's layout-viewport scroll offset, as MouseEvent's
     /// pageX/pageY read it.
     pub fn LayoutViewportScrollOffset(&self) -> Option<(i32, i32)> {
-        self.Read(|view| view.layout.Pointer().MouseLayoutViewportScrollOffsetInt())
+        self.Read(|view| view.layout.Query().MouseLayoutViewportScrollOffsetInt())
             .flatten()
     }
     /// MouseEvent::ComputeRelativePosition (mouse_event.cc:457-526).
@@ -135,7 +135,7 @@ impl MouseFrame {
                 }
             }
             let (x, y) = layout.MouseLayerOrigin(object.as_ref()?)?;
-            let (sx, sy) = view.layout.Pointer().MouseLayoutViewportScrollOffset().unwrap_or_default();
+            let (sx, sy) = view.layout.Query().MouseLayoutViewportScrollOffset().unwrap_or_default();
             let layer = PointF::new(
                 (page.x() * zoom - sx - x) / zoom,
                 (page.y() * zoom - sy - y) / zoom,
@@ -148,7 +148,7 @@ impl MouseFrame {
     pub fn HasLayoutObject(&self, node_id: u64) -> bool {
         self.Read(|view| {
             view.layout
-                .EventRegistry()
+                .Query().events
                 .EventRegistryLayout(Some(node_id))
                 .is_some()
         })
@@ -162,7 +162,7 @@ impl MouseFrame {
     ) -> Option<(foundation::PhysicalOffset, f32)> {
         self.Read(|view| {
             let (point, zoom) = {
-                let pointer = view.layout.Pointer();
+                let pointer = view.layout.Query();
                 let object = pointer.MouseCoordinateLayout(node)?;
                 pointer.SimulatedClickRootFrameCenter(&object)?
             };

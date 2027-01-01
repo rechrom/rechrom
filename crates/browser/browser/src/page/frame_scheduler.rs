@@ -24,7 +24,7 @@ use interaction::embedder::frame::InteractionFrameId;
 /// nothing.
 pub(crate) struct LocalFrameScheduler {
     frame: Weak<LocalFrame>,
-    document: Weak<FrameDocument>,
+    document: WeakDocument,
     root: dom::Node,
     lifecycle: Weak<dom::document_lifecycle::DocumentLifecycle>,
 }
@@ -33,19 +33,19 @@ pub(crate) struct LocalFrameScheduler {
 impl LocalFrameScheduler {
     /// Bind the document identity once. Document::HoveredElementDetached
     /// posts while mutating the DOM, so posting must not borrow it again.
-    pub(crate) fn For(frame: &Rc<LocalFrame>, document: &Rc<FrameDocument>) -> Rc<Self> {
-        let owner = document.engines.document.borrow();
+    pub(crate) fn For(frame: &Rc<LocalFrame>, document: &DocumentEngines) -> Rc<Self> {
+        let owner = document.document.borrow();
         let dom = owner.GetDocument();
         Rc::new(Self {
             frame: Rc::downgrade(frame),
-            document: Rc::downgrade(document),
+            document: document.downgrade(),
             root: dom.RootHandle(),
             lifecycle: Rc::downgrade(dom.Lifecycle()),
         })
     }
     fn IsCurrent(&self, frame: &LocalFrame) -> bool {
         frame.CurrentDocument().is_some_and(|current| {
-            self.document.ptr_eq(&Rc::downgrade(&current))
+            self.document.Matches(&current)
                 && self.lifecycle.upgrade().is_some_and(|lifecycle| lifecycle.IsActive())
         })
     }

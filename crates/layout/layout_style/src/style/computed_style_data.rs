@@ -104,6 +104,19 @@ pub(crate) struct ComputedStyleBuilderPassKey;
 
 #[allow(non_snake_case)]
 impl ComputedStyleBuilder {
+    /// StyleResolver::StyleForViewport (core/css/resolver/style_resolver.cc:1315-1332).
+    /// The initial empty document and the resolved viewport share these
+    /// box defaults. The resolver also supplies media, fonts and color scheme.
+    pub fn SetViewportDefaults(&mut self) {
+        use style_values::{EDisplay, EOverflow, EPosition};
+        self.SetZIndex(0);
+        self.SetForcesStackingContext(true);
+        self.SetDisplay(EDisplay::kBlock);
+        self.SetPosition(EPosition::kAbsolute);
+        self.SetOverflowX(EOverflow::kAuto);
+        self.SetOverflowY(EOverflow::kAuto);
+    }
+
     // cpp: layoutng_style/style/computed_style.h:2928
     // cpp: layoutng_style/style/computed_style_data.cc:53-54
     pub fn from_style(style: &ComputedStyle) -> Self {

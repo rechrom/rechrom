@@ -42,7 +42,7 @@ impl super::input::WidgetInputHandler<'_, '_> {
     /// before the hit test borrows fragments.
     fn LocalRootHitTestBinding(&mut self) -> io::Result<interaction::mutation::FrameHostBinding> {
         self.lifecycle.CompleteLifecycleForImmediateInput()?;
-        super::frame_view_host::FrameViewHost::Binding(&self.lifecycle.state.FrameTree().main_frame)
+        super::frame_view_host::FrameViewHost::Binding(self.lifecycle.state.MainFrame())
             .ok_or_else(|| io::Error::other("widget hit test requires the local root"))
     }
 

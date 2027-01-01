@@ -246,8 +246,7 @@ fn script_and_parser_borrows_follow_the_selected_document_across_commits() {
             assert_eq!(calls.turns.borrow().last(), Some(&true));
             let selected = id(&page.state, "selected");
             let target = id(&page.state, "target");
-            let error = owner
-                .engines.document
+            let error = owner.document
                 .ApplyDOMMutation(&DOMMutation {
                     mutation_type: DOMMutationType::kSetInnerHTML,
                     target_node_id: target,
@@ -369,12 +368,7 @@ fn external_use_parses_the_resource_with_the_committed_document() {
         let context = crate::BrowserContext::with_script_provider(None);
         let calls = Rc::new(Calls::default());
         let mut rendering = layout_engines();
-        rendering.loader = Box::new(BrowserLoader::new(
-            Box::new(loader::FrameAttachmentEngine::default()),
-            crate::page_resource_fetch_engine(),
-            crate::page_decode_engine(Default::default()),
-            Some(Rc::new(RefCell::new(Transport))),
-        ));
+        rendering.transport = Some(Rc::new(RefCell::new(Transport)));
         install(&mut rendering, &calls);
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         for _ in 0..2 {
@@ -425,14 +419,14 @@ fn child_frame_inherits_the_parser_and_owns_its_scroll_queue() {
         .unwrap();
         for _ in 0..100 {
             page.RunTask().unwrap();
-            if !page.IsLoading() && page.state.FrameTree().FramesInTreeOrder().len() == 2 {
+            if !page.IsLoading() && page.state.MainFrame().FramesInTreeOrder().len() == 2 {
                 break;
             }
         }
-        let frames = page.state.FrameTree().FramesInTreeOrder();
+        let frames = page.state.MainFrame().FramesInTreeOrder();
         let child = frames[1].CurrentDocument().unwrap();
         let (root, target) = {
-            let owner = child.engines.document.borrow();
+            let owner = child.document.borrow();
             let tree = owner.GetDocument();
             (
                 tree.RootHandle(),
@@ -450,13 +444,13 @@ fn child_frame_inherits_the_parser_and_owns_its_scroll_queue() {
         assert_eq!(calls.contexts.borrow().last().unwrap().Id(), target);
         assert!(calls.detached.borrow().is_empty());
         let before = calls.candidates.borrow().len();
-        child.engines.document.EnqueueScrollEventForScroller(target);
+        child.document.EnqueueScrollEventForScroller(target);
         assert_eq!(calls.candidates.borrow().len(), before + 1);
-        assert!(!page.MainDocument().engines.document.HasPendingScrollEvents());
-        let owner = child.engines.document.borrow();
+        assert!(!page.MainDocument().document.HasPendingScrollEvents());
+        let owner = child.document.borrow();
         let tree = owner.GetDocument();
         assert_eq!(
-            child.engines.document.TakePendingScrollEvents(),
+            child.document.TakePendingScrollEvents(),
             [tree.Node(tree.Root()).Id()]
         );
     });
@@ -472,13 +466,13 @@ fn frame_scroll_and_animation_use_separate_document_state() {
         let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
         for _ in 0..2 {
             let previous = page.MainDocument();
-            previous.engines.document.EnqueueScrollEventForNode(42);
+            previous.document.EnqueueScrollEventForNode(42);
             page.ParseDocumentSource("<div id=s style='height:20px;overflow:hidden'><div style='height:100px'></div></div>").unwrap();
             page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
             let frame = page.state.MainFrame();
             let owner = page.MainDocument();
-            assert!(!owner.engines.document.HasPendingScrollEvents());
-            assert_eq!(previous.engines.document.TakePendingScrollEvents(), [42]);
+            assert!(!owner.document.HasPendingScrollEvents());
+            assert_eq!(previous.document.TakePendingScrollEvents(), [42]);
             let node_id = id(&page.state, "s");
             let offset = Offset { x: 0., y: 10. };
             let root = {
@@ -499,25 +493,28 @@ fn frame_scroll_and_animation_use_separate_document_state() {
             }
             assert_eq!(&*calls.resolved.borrow(), &[node_id]);
             assert_eq!(&*calls.candidates.borrow(), &[root]);
-            owner.engines.document.EnqueueScrollEventForScroller(node_id);
-            assert_eq!(owner.engines.document.TakePendingScrollEvents(), [root]);
+            owner.document.EnqueueScrollEventForScroller(node_id);
+            assert_eq!(owner.document.TakePendingScrollEvents(), [root]);
             calls.redirect.set(None);
-            owner.engines.document.DidCompositorScroll(node_id, offset, offset);
-            assert!(!owner.engines.document.HasPendingScrollEvents());
+            owner.UpdateScroll(document::ScrollInput::Offset(ScrollMutation {
+                target_node_id: node_id, offset,
+                scroll_type: layout_style::style::scroll_enums::mojom::blink::ScrollType::kCompositor,
+            }), true);
+            assert!(!owner.document.HasPendingScrollEvents());
             assert_eq!(&*calls.candidates.borrow(), &[root, root]);
             assert_eq!(&*calls.resolved.borrow(), &[node_id, node_id]);
             // Declining one direct notification must preserve earlier events.
             // A later duplicate cannot move the first target to the end.
-            owner.engines.document.EnqueueScrollEventForNode(root);
+            owner.document.EnqueueScrollEventForNode(root);
             calls.decline.set(Some(node_id));
-            owner.engines.document.EnqueueScrollEventForNode(node_id);
-            assert_eq!(owner.engines.document.TakePendingScrollEvents(), [root]);
+            owner.document.EnqueueScrollEventForNode(node_id);
+            assert_eq!(owner.document.TakePendingScrollEvents(), [root]);
             calls.decline.set(None);
             for id in [node_id, root, node_id] {
-                owner.engines.document.EnqueueScrollEventForNode(id);
+                owner.document.EnqueueScrollEventForNode(id);
             }
-            assert_eq!(owner.engines.document.TakePendingScrollEvents(), [node_id, root]);
-            let batch = owner.engines.document.TakePendingScrollUpdates();
+            assert_eq!(owner.document.TakePendingScrollEvents(), [node_id, root]);
+            let batch = owner.document.TakePendingScrollUpdates();
             assert!(batch.compositor_owned);
             assert_eq!(batch.updates.len(), 1);
             assert_eq!(batch.updates[0].node_id, node_id);
@@ -555,7 +552,7 @@ fn frame_scroll_and_animation_use_separate_document_state() {
                     events + 1,
                     "only live targets reach the delegate"
                 );
-                assert!(owner.engines.document.HasPendingScrollEvents());
+                assert!(owner.document.HasPendingScrollEvents());
                 let pending = dom.GetDocument().TakePendingAnimationFrameEvents();
                 assert_eq!(pending.len(), 1);
                 assert_eq!(pending[0].node_id, node_id);
@@ -581,7 +578,7 @@ fn layout_clamps_use_the_selected_scroll_policy_and_dispatch_in_the_window() {
             page.UpdateLayout(LayoutUpdateKind::Layout).unwrap();
             let doc = page.MainDocument();
             let node_id = id(&page.state, "s");
-            let root = doc.engines.document.borrow().GetDocument().RootHandle().Id();
+            let root = doc.document.borrow().GetDocument().RootHandle().Id();
             let eval = |page: &mut Page, script| {
                 let result = page.Evaluate(script, "layout-scroll").unwrap();
                 assert!(result.Succeeded(), "{:?}", result.exception);
@@ -606,12 +603,12 @@ fn layout_clamps_use_the_selected_scroll_policy_and_dispatch_in_the_window() {
                     layout_style::style::scroll_enums::mojom::blink::ScrollType::kProgrammatic,
             });
             assert_eq!(&*calls.resolved.borrow(), &[node_id]);
-            assert!(!doc.engines.document.HasPendingScrollEvents());
-            assert_eq!(doc.engines.document.PendingScrollUpdateCount(), 1);
+            assert!(!doc.document.HasPendingScrollEvents());
+            assert_eq!(doc.document.PendingScrollUpdateCount(), 1);
             // A missing node and a non-element must not reach the delegate.
-            doc.engines.document.DidLayoutScroll(&[u64::MAX, root]);
+            doc.document.DidLayoutScroll(&[u64::MAX, root]);
             assert_eq!(&*calls.resolved.borrow(), &[node_id]);
-            assert_eq!(doc.engines.document.PendingScrollUpdateCount(), 1);
+            assert_eq!(doc.document.PendingScrollUpdateCount(), 1);
 
             calls.suppress.set(false);
             calls.redirect.set(Some(root));
@@ -625,7 +622,7 @@ fn layout_clamps_use_the_selected_scroll_policy_and_dispatch_in_the_window() {
             );
             assert_eq!(&*calls.resolved.borrow(), &[node_id, node_id]);
             assert_eq!(&*calls.candidates.borrow(), &[root]);
-            assert!(!doc.engines.document.HasPendingScrollUpdates());
+            assert!(!doc.document.HasPendingScrollUpdates());
             let window = page.state.MainFrame().DomWindow().unwrap();
             assert!(window.DispatchScrollEvents());
             assert!(!window.DispatchScrollEvents());

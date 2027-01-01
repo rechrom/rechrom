@@ -29,7 +29,7 @@ impl LocalFrame {
             return;
         };
         {
-            let owner = doc.engines.document.borrow();
+            let owner = doc.document.borrow();
             let document = owner.GetDocument();
             document.QueueJavaScriptUrl(
                 dom::document_parser_lifecycle::PendingJavaScriptURL {
@@ -46,7 +46,7 @@ impl LocalFrame {
     /// The frame's Document has javascript: URLs waiting for their task.
     pub(super) fn HasPendingJavaScriptUrls(&self) -> bool {
         self.CurrentDocument().is_some_and(|doc| {
-            doc.engines.document
+            doc.document
                 .borrow()
                 .GetDocument()
                 .HasPendingJavaScriptUrls()
@@ -66,7 +66,7 @@ impl LocalFrame {
         let Some(doc) = self.CurrentDocument() else {
             return Ok(());
         };
-        let urls = doc.engines
+        let urls = doc
             .document
             .borrow()
             .GetDocument()
@@ -82,13 +82,13 @@ impl LocalFrame {
         // CheckCompleted applies to the source Document only. The loader
         // query must be released before entering script or the parent Window.
         if self.state.Lifecycle().GetState() == dom::frame_lifecycle::FrameLifecycleState::Attached
-            && self.CurrentDocument().is_some_and(|current| Rc::ptr_eq(&current, &doc))
+            && self.CurrentDocument().is_some_and(|current| Rc::ptr_eq(&current.clients, &doc.clients))
             && self.Loader().Query().InitialDocumentNeedsLoadEvent()
         {
             let dispatched = if let Some(window) = doc.Window() {
                 window.DispatchInitialDocumentLoadEvent() && window.IsCurrent()
             } else {
-                doc.engines.document.borrow().GetDocument().SetLoadEventProgress(
+                doc.document.borrow().GetDocument().SetLoadEventProgress(
                     dom::document_parser_lifecycle::DocumentLoadEventProgress::Completed,
                 );
                 true
@@ -102,12 +102,12 @@ impl LocalFrame {
 
     /// ScriptController::ExecuteJavaScriptURL (script_controller.cc) in the
     /// Window of `doc`, the frame's Document when the URL was queued.
-    fn ExecuteJavaScriptURL(self: &Rc<Self>, doc: &Rc<FrameDocument>, url: &str) -> io::Result<()> {
+    fn ExecuteJavaScriptURL(self: &Rc<Self>, doc: &DocumentEngines, url: &str) -> io::Result<()> {
         // A navigation that replaced the Document drops the URL with it
         // (DocumentLoader commit cancels the old Document's task).
         if !self
             .CurrentDocument()
-            .is_some_and(|current| Rc::ptr_eq(&current, doc))
+            .is_some_and(|current| Rc::ptr_eq(&current.clients, &doc.clients))
         {
             return Ok(());
         }
@@ -125,7 +125,7 @@ impl LocalFrame {
         // "javascript:" scheme.
         let decoded = loader::DecodeJavaScriptURL(url);
         let (csp, base_url) = {
-            let owner = doc.engines.document.borrow();
+            let owner = doc.document.borrow();
             let document = owner.GetDocument();
             (
                 document.ContentSecurityPolicy(),
@@ -192,7 +192,7 @@ impl LocalFrame {
                 != dom::frame_lifecycle::FrameLifecycleState::Attached
             || !self
                 .CurrentDocument()
-                .is_some_and(|current| Rc::ptr_eq(&current, doc))
+                .is_some_and(|current| Rc::ptr_eq(&current.clients, &doc.clients))
         {
             return Ok(());
         }
@@ -207,7 +207,7 @@ impl LocalFrame {
         {
             return Ok(());
         }
-        let source = doc.engines.document.borrow().GetDocument().RootHandle();
+        let source = doc.document.borrow().GetDocument().RootHandle();
         self.Loader()
             .CommitJavaScriptURL(source, result, window.credentialless)
     }

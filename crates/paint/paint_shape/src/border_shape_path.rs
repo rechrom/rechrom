@@ -2,12 +2,12 @@
 //! Source: core/paint/border_shape_painter.cc:42-102;
 //! core/paint/border_shape_utils.cc:54-80.
 use crate::basic_shape_path::InvalidBasicShape;
-use style_values::{EBorderStyle};
 use gfx::RectF;
 use layout_style::style::{
     basic_shapes::{BasicShape, BasicShapePolygon, ShapeType},
     computed_style::ComputedStyle,
 };
+use style_values::EBorderStyle;
 pub trait BorderShapePathSink {
     type Path;
     fn BasicShape(
@@ -36,30 +36,42 @@ pub fn OuterPath<S: BorderShapePathSink>(
     if shape.HasSeparateInnerShape() {
         return Ok(path);
     }
-    let widths = style.PhysicalBorderWidthToLogical();
-    let styles = style.PhysicalBorderStyleToLogical();
-    let sides = [
-        (styles.BlockStart(), widths.BlockStart()),
-        (styles.InlineStart(), widths.InlineStart()),
-        (styles.BlockEnd(), widths.BlockEnd()),
-        (styles.InlineEnd(), widths.InlineEnd()),
-    ];
-    let thickness = sides
-        .iter()
-        .find(|side| side.0 != EBorderStyle::kNone)
-        .unwrap_or(&sides[0])
-        .1 as f32;
+    let (_, thickness) = RelevantSideForBorderShape(style);
     if thickness == 0. {
         return Ok(path);
     }
-    // Source SkPath::kLine_SegmentMask == 1. Curves retain default miter=4.
-    let miter = if sink.SegmentMasks(&path) & !1 == 0 {
-        1e10
-    } else {
-        4.
-    };
-    let round = shape.OuterShape().GetType() == ShapeType::kBasicShapePolygonType
-        && unsafe { &*(shape.OuterShape() as *const dyn BasicShape as *const BasicShapePolygon) }
-            .HasRoundingRadius();
+    let (miter, round) = StrokeParameters(shape.OuterShape(), sink.SegmentMasks(&path));
     Ok(sink.StrokeUnion(path, thickness, miter, round))
+}
+
+/// border_shape_utils.cc:54-80. Keep paint color and stroke geometry on
+/// the same physical edge, including vertical and right-to-left writing.
+pub fn RelevantSideForBorderShape(style: &ComputedStyle) -> (usize, f32) {
+    let edges = foundation::PhysicalToLogical::new(style.GetWritingDirection(), 0, 1, 2, 3);
+    let widths = style.PhysicalBorderWidthToLogical();
+    let styles = style.PhysicalBorderStyleToLogical();
+    let sides = [
+        (styles.BlockStart(), edges.BlockStart(), widths.BlockStart()),
+        (
+            styles.InlineStart(),
+            edges.InlineStart(),
+            widths.InlineStart(),
+        ),
+        (styles.BlockEnd(), edges.BlockEnd(), widths.BlockEnd()),
+        (styles.InlineEnd(), edges.InlineEnd(), widths.InlineEnd()),
+    ];
+    let &(_, edge, width) = sides
+        .iter()
+        .find(|side| side.0 != EBorderStyle::kNone)
+        .unwrap_or(&sides[0]);
+    (edge, width as f32)
+}
+
+/// border_shape_painter.cc:48-75, GetStrokeData.
+pub fn StrokeParameters(outer: &dyn BasicShape, masks: u32) -> (f32, bool) {
+    let miter = if masks & !1 == 0 { 1e10 } else { 4. };
+    let round = outer.GetType() == ShapeType::kBasicShapePolygonType
+        && unsafe { &*(outer as *const dyn BasicShape as *const BasicShapePolygon) }
+            .HasRoundingRadius();
+    (miter, round)
 }

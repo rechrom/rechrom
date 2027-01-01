@@ -124,7 +124,11 @@ fn body() {
             &dom::UserInteractionState::default(),
             &mut engine,
         );
-        engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+        {
+            let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+            engine.Layout();
+            engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+        }
         let _scope = layout::testing::LayoutObjectFactoryScope::new(
             &registry.objects,
         );

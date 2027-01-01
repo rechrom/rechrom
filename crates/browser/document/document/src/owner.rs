@@ -10,8 +10,6 @@ use dom::{
     Document, DOM,
 };
 use foundation::LifecycleInvalidation;
-use layout::values::{Offset, Size};
-use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 use std::{
     cell::{Ref, RefCell, RefMut},
     rc::Rc,
@@ -37,7 +35,10 @@ impl Default for DocumentComponents {
 
 pub struct DocumentEngine {
     pub(crate) dom: Rc<RefCell<DOM>>,
-    components: DocumentComponents,
+    pub(crate) components: DocumentComponents,
+    pending_layout: std::cell::Cell<bool>,
+    last_fullscreen_block: std::cell::Cell<Option<bool>>,
+    scroll_inputs: RefCell<std::collections::VecDeque<crate::ScrollInput>>,
 }
 
 impl Default for DocumentEngine {
@@ -52,7 +53,12 @@ impl Default for DocumentEngine {
 impl DocumentEngine {
     /// Adopt the loader's exact arena (document_loader.cc:3177-3189).
     pub fn new(dom: Rc<RefCell<DOM>>, components: DocumentComponents) -> Self {
-        Self { dom, components }
+        Self {
+            dom, components,
+            pending_layout: Default::default(),
+            last_fullscreen_block: Default::default(),
+            scroll_inputs: Default::default(),
+        }
     }
 
     pub(crate) fn SelectScrollTarget(&self, tree: &Document, index: usize) -> Option<u64> {
@@ -92,6 +98,55 @@ impl IDocumentEngine for DocumentEngine {
         ))
     }
 
+    fn UpdateScroll(&self, input: crate::ScrollInput) {
+        self.scroll_inputs.borrow_mut().push_back(input);
+    }
+
+    fn GetUpdate(&self) -> crate::DocumentLayoutUpdate {
+        if let Some(scroll) = self.scroll_inputs.borrow_mut().pop_front() {
+            return crate::DocumentLayoutUpdate {
+                scroll_changed: Some(scroll),
+                ..Default::default()
+            };
+        }
+        let owner = self.borrow();
+        let tree = owner.GetDocument();
+        // Document::UpdateStyleAndLayoutTree (document.cc:2625-2672).
+        // Element and resource inputs can arrive without a style recalc.
+        let style = tree.StyleState();
+        let tree_changed = self.pending_layout.take()
+            || style.layout_inputs_require_tree
+            || !style.layout_tree_roots.is_empty()
+            || !style.layout_reattach_nodes.is_empty()
+            || !style.layout_style_nodes.is_empty()
+            || !style.geometry_input_nodes.is_empty()
+            || !style.editing_input_nodes.is_empty()
+            || tree.HasLayoutTreeDetachments()
+            || tree.HasPendingSVGResourceInvalidations();
+        let blocks = tree.FullscreenElement()
+            .is_some_and(|element| Some(element) != tree.DocumentElement());
+        let fullscreen_scroll_block_changed =
+            (self.last_fullscreen_block.replace(Some(blocks)) != Some(blocks)).then_some(blocks);
+        crate::DocumentLayoutUpdate {
+            tree_changed,
+            fullscreen_scroll_block_changed,
+            scroll_changed: None,
+        }
+    }
+
+    fn DidScrollOffset(
+        &self,
+        change: layout::queries::scroll::ScrollOffsetUpdate,
+        compositor: bool,
+        is_local_root: bool,
+    ) -> LifecycleInvalidation {
+        if compositor {
+            self.DidCompositorScroll(change.target_node_id, change.before, change.offset, is_local_root)
+        } else {
+            self.DidSetScrollOffset(change.target_node_id, change.before, change.offset)
+        }
+    }
+
     fn arena(&self) -> &Rc<RefCell<DOM>> {
         &self.dom
     }
@@ -114,8 +169,13 @@ impl IDocumentEngine for DocumentEngine {
                 tree.BindDOMWindow();
                 tree.SetLifecycleActive(true);
             }
-            AttachView => tree.SetDisplayLockDocumentHasView(true),
+            AttachView => {
+                self.pending_layout.set(true);
+                self.last_fullscreen_block.set(None);
+                tree.SetDisplayLockDocumentHasView(true);
+            }
             RetireView { reuse_window } => {
+                self.scroll_inputs.borrow_mut().clear();
                 tree.SetDisplayLockDocumentHasView(false);
                 // A reused Window outlives its former Document. Do not hold
                 // the exclusive borrow while shutting it down.
@@ -148,6 +208,7 @@ impl IDocumentEngine for DocumentEngine {
             }
             EndForcedUpdate(scope) => tree.EndDisplayLockForcedUpdate(scope),
             PrepareStyle => {
+                self.pending_layout.set(true);
                 tree.UpdateSVGUseInstances();
             }
             FocusedArea(id) => {
@@ -347,38 +408,6 @@ impl IDocumentEngine for DocumentEngine {
         }
     }
 
-    /// LocalFrameView::Resize reaches LocalFrameView::SetLayoutSizeInternal
-    /// (core/frame/local_frame_view.cc:4075-4085): the frame's layout size
-    /// takes the new value (`layout_size`, the LocalFrameView's `layout_size_`,
-    /// which the caller then sends to Layout as `LayoutMutation::SetLayoutSize`)
-    /// and, when it changed, Document::LayoutViewportWasResized (core/dom/document.cc)
-    /// marks the LayoutView for layout and re-evaluates size media queries.
-    /// Rechrom keeps its former unconditional style and layout pass for an
-    /// unchanged size; only the image-source discovery depends on the change.
-    fn ResizeViewport(&self, layout_size: &mut Size, size: Size) -> LifecycleInvalidation {
-        if !size.width.is_finite()
-            || !size.height.is_finite()
-            || size.width <= 0.0
-            || size.height <= 0.0
-        {
-            dom::error::invalid_argument("viewport size must be positive");
-        }
-        // local_frame_view.cc:4078: `if (layout_size_ == size) return;`
-        let viewport_changed = *layout_size != size;
-        *layout_size = size;
-        // A changed initial containing block requires layout even when no
-        // viewport-dependent computed style changes.
-        if viewport_changed {
-            self.dom.borrow_mut().InvalidateLayoutGeometry();
-        }
-        LifecycleInvalidation {
-            style: true,
-            layout: true,
-            image_sources: viewport_changed,
-            ..LifecycleInvalidation::NONE
-        }
-    }
-
     fn ScrollEventTarget(&self, target_node_id: u64) -> Option<u64> {
         let owner = self.dom.borrow();
         let tree = owner.GetDocument();
@@ -417,61 +446,6 @@ impl IDocumentEngine for DocumentEngine {
                 self.EnqueueScrollEventForNode(target);
             }
         }
-    }
-
-    /// ScrollableArea::SetScrollOffset (core/scroll/scrollable_area.cc) ->
-    /// PaintLayerScrollableArea::UpdateScrollOffset
-    /// (core/paint/paint_layer_scrollable_area.cc:427-509), after the Page
-    /// moved the resident area from `before` to `offset`: the scroll event
-    /// is enqueued (EnqueueScrollEventIfNeeded ->
-    /// Document::EnqueueScrollEventForNode) and the paint-property update
-    /// waits for the next lifecycle. An unchanged offset changes nothing.
-    /// The area already took the offset and its scroll type; the queue keeps
-    /// only that the scroller is dirty.
-    fn SetScrollOffset(
-        &self,
-        target_node_id: u64,
-        before: Offset,
-        offset: Offset,
-        _scroll_type: ScrollType,
-    ) -> LifecycleInvalidation {
-        // ScrollableArea::SetScrollOffsetInternal (scrollable_area.cc:
-        // 318-326): a scroll that is not a scroll marker's targeted scroll
-        // stops the group pinning its activated marker.
-        self.UnPinScrollMarkerGroup(target_node_id);
-        if !self.DidScroll(target_node_id, before, offset) {
-            return LifecycleInvalidation::NONE;
-        }
-        self.components
-            .scroll
-            .QueueUpdate(target_node_id, before, false);
-        // scrollable_area.cc:406: UpdateScrollMarkers after the offset moved.
-        self.UpdateScrollMarkers(target_node_id);
-        LifecycleInvalidation::SCROLL_OFFSET
-    }
-
-    /// ScrollableArea::DidCompositorScroll (core/scroll/scrollable_area.cc)
-    /// for an area Layout already moved from `before` to `offset`: the impl
-    /// thread applied `offset`. An unchanged offset fires no scroll event,
-    /// but the compositor acknowledgement must still reach the retained
-    /// fragment/property state, so the update is queued either way.
-    fn DidCompositorScroll(
-        &self,
-        target_node_id: u64,
-        before: Offset,
-        offset: Offset,
-    ) -> LifecycleInvalidation {
-        // ScrollableArea::DidCompositorScroll (scrollable_area.cc:1100-1116)
-        // sets the offset as a targeted scroll while the group's marker is
-        // pinned, so it never unpins; a moved offset updates the markers
-        // (SetScrollOffsetInternal, scrollable_area.cc:406).
-        if self.DidScroll(target_node_id, before, offset) {
-            self.UpdateScrollMarkers(target_node_id);
-        }
-        self.components
-            .scroll
-            .QueueUpdate(target_node_id, before, true);
-        LifecycleInvalidation::SCROLL_OFFSET
     }
 
     fn HasPendingScrollUpdates(&self) -> bool {

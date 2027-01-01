@@ -111,7 +111,7 @@ impl ChromeClientImpl {
         let Some(page) = self.Page() else {
             return false;
         };
-        if page.FrameTree().FrameOrMain(request.frame).is_none() {
+        if page.FindFrame(request.frame).is_none() {
             return false;
         }
         let Ok(client) = page.view_client.try_borrow() else {
@@ -165,7 +165,7 @@ impl ChromeClientImpl {
         let Some(page) = self.Page() else {
             return Vec::new();
         };
-        let is_main_frame = page.FrameTree().root == frame;
+        let is_main_frame = page.MainFrame().state.Identity() == frame;
         let Ok(client) = page.view_client.try_borrow() else {
             return Vec::new();
         };
@@ -174,7 +174,7 @@ impl ChromeClientImpl {
     /// The outermost frame's WebLocalFrameClient (the host's client), which
     /// carries the platform clipboard and keyboard state.
     fn MainWebClient(&self) -> Option<Rc<RefCell<dyn WebLocalFrameClient>>> {
-        Some(self.Page()?.FrameTree().main_frame.WebClient())
+        Some(self.Page()?.MainFrame().WebClient())
     }
 }
 
@@ -232,7 +232,7 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
     fn ClipboardAccessPolicy(&self, frame: InteractionFrameId) -> ClipboardAccessPolicy {
         let Some(client) = self
             .Page()
-            .and_then(|page| page.FrameTree().FrameOrMain(frame))
+            .and_then(|page| page.FindFrame(frame))
             .map(|frame| frame.WebClient())
         else {
             return Default::default();
@@ -288,15 +288,15 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
             return false;
         };
         let Some(doc) = page
-            .FrameTree()
-            .FrameOrMain(frame)
+            .MainFrame()
+            .FindFrame(frame)
             .and_then(|frame| frame.CurrentDocument())
         else {
             return false;
         };
         static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let request_id = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let document_identity = doc.engines
+        let document_identity = doc
             .document
             .borrow()
             .GetDocument()
@@ -379,7 +379,7 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
         let Some(page) = self.Page() else {
             return Default::default();
         };
-        let is_main_frame = page.FrameTree().root == frame;
+        let is_main_frame = page.MainFrame().state.Identity() == frame;
         let Ok(client) = page.view_client.try_borrow() else {
             return Default::default();
         };
@@ -415,7 +415,7 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
             return false;
         };
         if self.color_chooser.borrow().is_some()
-            || page.FrameTree().FrameOrMain(frame).is_none()
+            || page.FindFrame(frame).is_none()
         {
             return false;
         }
@@ -423,7 +423,7 @@ impl interaction::embedder::frame::doors::ChromeClient for ChromeClientImpl {
         let chooser = RunColorChooserRequest {
             chooser_id: NEXT_CHOOSER.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             frame,
-            is_main_frame: page.FrameTree().root == frame,
+            is_main_frame: page.MainFrame().state.Identity() == frame,
             document_identity: request.document,
             input: request.input,
             color: request.color,
@@ -534,9 +534,9 @@ impl super::lifecycle::PageLifecycle<'_> {
             return Ok(());
         };
         let owner = shown.owner;
-        let document = self.state.FrameTree().FrameOrMain(owner.frame)
+        let document = self.state.FindFrame(owner.frame)
             .and_then(|local| local.CurrentDocument())
-            .map(|doc| doc.engines.document.Handle());
+            .map(|doc| doc.document.Handle());
         let version = document.as_ref().and_then(|handle| {
             let dom = handle.borrow();
             let doc = dom.GetDocument();
@@ -611,11 +611,11 @@ impl super::input::WidgetInputHandler<'_, '_> {
         close: interaction::embedder::popup::PopupMenuClose,
     ) -> io::Result<()> {
         let current = self.lifecycle.state
-            .FrameTree()
-            .FrameOrMain(popup.frame)
+            .MainFrame()
+            .FindFrame(popup.frame)
             .and_then(|local| local.CurrentDocument())
             .is_some_and(|doc| {
-                doc.engines.document.borrow().GetDocument().RootHandle().Identity() == popup.document
+                doc.document.borrow().GetDocument().RootHandle().Identity() == popup.document
             });
         if !current {
             return Ok(());

@@ -23,7 +23,7 @@ impl Page {
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
         self.Lifecycle().Input()?.FlushFrameInputs()?;
-        self.state.UpdateStyleAndLayoutForFrame(self.state.FrameTree().root)?;
+        self.state.UpdateStyleAndLayoutForFrame(self.state.MainFrame().state.Identity())?;
         // wl_data_source does not disclose final local/global drop coordinates.
         // Preserve the live MouseEventManager's last observed positions when
         // the native host explicitly reports those values as unavailable.
@@ -83,7 +83,7 @@ impl Page {
         let mut heap_scope = foundation::LayoutHeapScope::new();
         heap_scope.DeferCollection();
         self.Lifecycle().Input()?.FlushFrameInputs()?;
-        self.state.UpdateStyleAndLayoutForFrame(self.state.FrameTree().root)?;
+        self.state.UpdateStyleAndLayoutForFrame(self.state.MainFrame().state.Identity())?;
         self.EnsureInteractionScrollOwners();
         let result = {
             let result = Cell::new(None);
@@ -240,15 +240,15 @@ impl Page {
     /// input.
     pub(super) fn DirectoryFilesChosen(&mut self, result: DirectoryEnumerationResult) -> io::Result<()> {
         let request = result.request;
-        let domain = self.state.FrameTree().clone();
+        let domain = self.state.MainFrame().clone();
         // The frame whose current Document started the enumeration.
-        let target = std::iter::once((domain.root, domain.FrameDocument(domain.root)))
-            .chain(domain.frames.borrow().values().map(|frame| {
-                (frame.state.Identity(), frame.runtime.borrow().clone())
+        let target = std::iter::once((domain.state.Identity(), domain.EnginesForFrame(domain.state.Identity())))
+            .chain(domain.Descendants().into_iter().map(|frame| {
+                (frame.state.Identity(), frame.CurrentDocument())
             }))
             .find_map(|(token, doc)| {
                 let doc = doc?;
-                let identity = doc.engines.document.borrow().GetDocument().RootHandle().Identity();
+                let identity = doc.document.borrow().GetDocument().RootHandle().Identity();
                 (identity == request.document_identity).then_some((token, doc))
             });
         let Some((token, doc)) = target else {
@@ -265,7 +265,7 @@ impl Page {
         doc.directory_drop_requests
             .borrow_mut()
             .remove(&request.target);
-        if token != domain.root {
+        if token != domain.state.Identity() {
             // The child frame's turn, with its Window's listeners in scope.
             self.state
                 .WithFrameTurn(token, |engine, document, script| {

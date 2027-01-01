@@ -17,25 +17,23 @@ of the default, and injection means a selected instance reaches execution.
 
 | Selected instance | Module | Package | Injection |
 |---|:---:|:---:|:---:|
-| `IPageLoaderEngine` | ✅ | ✅ | ✅ |
-| `├─ IFrameAttachmentEngine` | ✅ | ✅ | ✅ |
-| `│  └─ IFrameLoaderEngine` | ✅ | ✅ | ✅ |
-| `│     └─ ILoaderEngine` | ✅ | ✅ | ✅ |
-| `│        ├─ IDocumentLoaderEngine` | ✅ | ✅ | ✅ |
-| `│        │  └─ IDocumentParserEngine` | ✅ | ✅ | ✅ |
-| `│        │     ├─ IHTMLParserEngine` | ✅ | ✅ | ✅ |
-| `│        │     └─ IXMLParserEngine` | ✅ | ✅ | ✅ |
-| `│        └─ LoaderDocumentPipeline` | ✅ | ✅ | ✅ |
-| `├─ IResourceFetchEngine` | ✅ | ✅ | ✅ |
-| `├─ IDecodeEngine` | ✅ | ✅ | ✅ |
-| `│  ├─ IBitmapDecodeEngine` | ✅ | ✅ | ✅ |
-| `│  │  └─ ImageDecoder` | ✅ | ✅ | ✅ |
-| `│  ├─ IDocumentImageEngine` | ✅ | ✅ | ✅ |
-| `│  │  └─ DocumentImageDecoder` | ✅ | ✅ | ✅ |
-| `│  └─ IWebFontEngine` | ✅ | ✅ | ✅ |
-| `├─ URLLoader` | ✅ | ✅ | ✅ |
-| `│  └─ file: URLLoader` | ✅ | ✅ | ✅ |
-| `└─ XMLHttpRequestTransport` | ✅ | ✅ | ✅ |
+| `IFrameLoaderEngine` | ✅ | ✅ | ✅ |
+| `└─ ILoaderEngine` | ✅ | ✅ | ✅ |
+| `   ├─ IDocumentLoaderEngine` | ✅ | ✅ | ✅ |
+| `   │  └─ IDocumentParserEngine` | ✅ | ✅ | ✅ |
+| `   │     ├─ IHTMLParserEngine` | ✅ | ✅ | ✅ |
+| `   │     └─ IXMLParserEngine` | ✅ | ✅ | ✅ |
+| `   └─ LoaderDocumentPipeline` | ✅ | ✅ | ✅ |
+| `IResourceFetchEngine` | ✅ | ✅ | ✅ |
+| `IDecodeEngine` | ✅ | ✅ | ✅ |
+| `├─ IBitmapDecodeEngine` | ✅ | ✅ | ✅ |
+| `│  └─ ImageDecoder` | ✅ | ✅ | ✅ |
+| `├─ IDocumentImageEngine` | ✅ | ✅ | ✅ |
+| `│  └─ DocumentImageDecoder` | ✅ | ✅ | ✅ |
+| `└─ IWebFontEngine` | ✅ | ✅ | ✅ |
+| `URLLoader` | ✅ | ✅ | ✅ |
+| `└─ file: URLLoader` | ✅ | ✅ | ✅ |
+| `XMLHttpRequestTransport` | ✅ | ✅ | ✅ |
 | `WebSocketTransport` | ✅ | ✅ | ✅ |
 | `IMarkupParserEngine` | ✅ | ✅ | ✅ |
 | `├─ IHTMLFragmentParserEngine` | ✅ | ✅ | ✅ |
@@ -60,41 +58,23 @@ The Page selects its URL loader. Script clients share a separate
 [message service](#selecting-the-websocket-service) alongside HTTP.
 A WebSocket does not go through the Page’s URL loader.
 
-The [Page](../browser/browser/src/page/page_rendering.rs) accepts one boxed
-`IPageLoaderEngine`, exported by the browser as `PageLoader`.
-[BrowserLoader](page/src/browser.rs) retains the four constructor arguments.
-Use `with_xhr` to supply the Window transport independently of the URL loader.
-`Default` passes the ordinary engines to the same constructor and leaves
-transport selection to the browser context. Pass `Some(transport)` to
-replace the transport. The frame branch materializes when a LocalFrame has
-its DOM and client. Its parser selection survives across frames. Each
-commit creates its own parser state.
+[PageRendering](../browser/browser/src/page/page_rendering.rs) accepts a parser
+selection, initial fetcher, decoder and optional URL and Window transports.
+Each LocalFrame creates its own loader. The parent can be running a script
+while a child initializes. Only the parser selection is shared.
 
 ```rust
-use html_parser::document_parser::{DocumentParserEngine, HTMLParserEngine, XMLParserEngine};
-use loader::{BrowserLoader, FrameAttachmentEngine};
-use loader::fetch::{ResourceFetcher, decode::{DecodeEngine, DecodeServices}};
+use loader::IFrameLoaderEngine;
 use std::rc::Rc;
 
-let loading = BrowserLoader::new(
-    Box::new(FrameAttachmentEngine::new(Rc::new(DocumentParserEngine::new(
-        Box::new(HTMLParserEngine),
-        Box::new(XMLParserEngine),
-    )))),
-    Box::new(ResourceFetcher::default()),
-    Box::new(DecodeEngine::new(DecodeServices::default())),
-    None,
-);
+let parser = Rc::new(loader::DocumentParserEngine::default());
+let frame = loader::FrameLoader::new(parser);
+frame.Init(fetcher, initial_dom, client)?;
 ```
 
-To supply a different loading loop, implement `IFrameAttachmentEngine`
-and return a new frame from each attachment.
-
-```rust
-let document = loader::document_loader_with_parser(fetcher, parser.clone());
-let loading = Box::new(loader::LoaderEngine::new(document, None));
-let frame = loader::FrameLoader::new(loading, initial_dom, client);
-```
+A host may hand off an unbound `IFrameLoaderEngine` via
+`WebViewClient::TakeFrameLoader`. A decorator can use
+`FrameLoader::InitWithEngine(engine, initial_dom, client)`.
 
 ## Package composition
 
@@ -105,8 +85,7 @@ lead to the manifest and the code that uses the selected dependency.
 
 | Package | What its caller gets | Selected direct dependencies | Where they are used |
 |---|---|---|---|
-| [`page`](page/Cargo.toml) | A page ready to attach frames and fetch resources | `frame`, `fetcher`, `decoder`, `xhr_contracts` | [BrowserLoader](page/src/browser.rs) and [page defaults](page/src/lib.rs) |
-| [`frame`](frame/Cargo.toml) | One loader per attached frame | `load_loop`, `document_loader`, `document_parser` | [FrameAttachmentEngine::attach](frame/src/attachment.rs) |
+| [`frame`](frame/Cargo.toml) | One loader per attached frame | `load_loop`, `document_loader`, `document_parser` | [FrameLoader::Init](frame/src/loader.rs) |
 | [`load_loop`](loading/load_loop/Cargo.toml) | Ordered document commits, script turns and resource updates | `document_state` provides `IDocumentLoaderEngine` | [LoaderEngine::new](loading/load_loop/src/engine.rs) |
 | [`document_loader`](loading/document/document_loader/Cargo.toml) | A document built from a response stream | `parser_contracts` provides `IDocumentParserEngine` | [document_loader_with_parser](loading/document/document_loader/src/assembly.rs) |
 | [`document_parser`](loading/document/parser/document_parser/Cargo.toml) | A parser selected by MIME type | `html`, `xml_parser` | [DocumentParserEngine::new](loading/document/parser/document_parser/src/lib.rs) |
@@ -148,8 +127,6 @@ checks](#assembly-checks) cover which installed instances receive calls.
 
 | Interface | Trait module | Implementation module | Constructor or unit struct |
 |---|---|---|---|
-| `IPageLoaderEngine` | `page_contracts` | `page::browser` | `page::browser::BrowserLoader::new` |
-| `IFrameAttachmentEngine` | `frame_contracts` | `frame::attachment` | `frame::attachment::FrameAttachmentEngine::new` |
 | `IFrameLoaderEngine` | `frame_contracts` | `frame::loader` | `frame::loader::FrameLoader::new` |
 | `ILoaderEngine` | `loader_contracts::assembly` | `load_loop::engine` | `load_loop::engine::LoaderEngine::new` |
 | `IDocumentLoaderEngine` | `document_state::assembly` | `document_loader::assembly` | `document_loader::loader::DocumentLoader::WithParserEngine` |
@@ -178,19 +155,16 @@ A page load follows network → fetch → DocumentLoader → parser → DOM.
 
 The package directory matches the Cargo name. Start with `src/lib.rs` for
 the public API, then follow the operation into a sibling file. For example,
-[`frame`](frame/src/lib.rs) exports [FrameAttachmentEngine](frame/src/attachment.rs),
+[`frame`](frame/src/lib.rs) exports
 [FrameLoader](frame/src/loader.rs) and [navigation helpers](frame/src/navigation.rs).
 [`frame_contracts`](frame_contracts/src/lib.rs) lets a caller supply a different
-implementation without linking those defaults. The same separation applies
-to [`page`](page/src/lib.rs) and [`page_contracts`](page_contracts/src/lib.rs).
+implementation without linking those defaults.
 
 | Package | Chromium | Holds |
 |---|---|---|
 | `loader` (facade) | core/loader | Page and frame exports, standalone defaults, client calls, topics `loader::fetch`, `loader::network` and `loader::document_loader` |
-| [`page_contracts`](page_contracts/src/lib.rs) | Page and LocalFrame | IPageLoaderEngine, PageLoadServices and PageLoading |
-| [`page`](page/src/browser.rs) | Page | BrowserLoader binds the initial fetcher, decoder and frame assembly |
-| [`frame_contracts`](frame_contracts/src/lib.rs) | FrameLoader and LocalFrameClient | IFrameAttachmentEngine, IFrameLoaderEngine, frame queries, client callbacks and provisional owners |
-| [`frame`](frame/src/loader.rs) | FrameLoader | FrameAttachmentEngine, FrameLoader and navigation requests |
+| [`frame_contracts`](frame_contracts/src/lib.rs) | FrameLoader and LocalFrameClient | IFrameLoaderEngine, frame queries, client callbacks and provisional owners |
+| [`frame`](frame/src/loader.rs) | FrameLoader | FrameLoader and navigation requests |
 | [`loading/loader_contracts`](loading/loader_contracts/src/assembly.rs) | core/loader | ILoaderEngine, FrameLoaderQueries, host commands and navigation inputs |
 | [`loading/load_loop`](loading/load_loop/src/lib.rs) | core/loader | LoaderEngine orders navigation, commit, script turns, resource updates and completion |
 | [`loading/document/document_state`](loading/document/document_state/src/lib.rs) | DocumentLoader and HistoryItem | IDocumentLoaderEngine, DocumentParserDriver, retained navigation, history, load timing, initial scroll and static commit policy |
@@ -244,16 +218,11 @@ The value roots `image_resource` and
 ## Ownership
 
 ```text
-PageRendering.loader: Box<dyn IPageLoaderEngine> = BrowserLoader
-  transport() and bitmap_types() → choices for the browser network context
-  take_xhr() → optional service moved into the scripted Page before start
-  start(PageLoadServices) consumes the loader before the first frame
-  ├─ BindServices → Rc<dyn IDecodeEngine> shared by the Page
-  │  ├─ Box<dyn IBitmapDecodeEngine> → Page codec and raster factory
-  │  └─ Box<dyn IDocumentImageEngine> → owner-thread images and timelines
-  ├─ BindContext → Rc<dyn IResourceFetchEngine> for the initial document
-  └─ Box<dyn IFrameAttachmentEngine> retained by PageState
-     attach() per LocalFrame → Rc<dyn IFrameLoaderEngine> = FrameLoader
+PageRendering
+  ├─ decoder → BindServices → Rc<dyn IDecodeEngine>
+  ├─ fetcher → BindContext → Rc<dyn IResourceFetchEngine>
+  ├─ transport and xhr → optional host selections
+  └─ parser → LocalFrame.loader: Rc<dyn IFrameLoaderEngine>
         ├── LocalFrameClient → supplies parser services at commit
         ├── provisional navigation, parent load delay, published owner handles
         └── Box<dyn ILoaderEngine> = LoaderEngine
@@ -270,10 +239,8 @@ PageRendering.loader: Box<dyn IPageLoaderEngine> = BrowserLoader
               └── Rc<RefCell<DOM>> shared with the installed DocumentEngine
 ```
 
-[FrameLoader::new](frame/src/loader.rs) takes a fresh
-[loading engine](loading/loader_contracts/src/assembly.rs), the initial DOM and
-the frame client. `FrameLoader::Init` uses this constructor with
-`default_loader_engine(fetcher)`. The frame binds the initial DOM once.
+[FrameLoader::new](frame/src/loader.rs) takes a parser selection.
+`Init` binds a fresh loading loop, DOM and client.
 Before publishing a child frame's loader, the browser sends its required
 document policy through `InitializeLocalFrameDocument`. The selected
 instance parses the initial empty document synchronously with no network
@@ -287,8 +254,8 @@ pass the instance to `loader_engine_with_document`. The default uses
 from the selected document engine, so the parent and the stream see the
 same requests. Both engines survive navigation.
 
-[Frame assembly](frame/src/attachment.rs) pairs the workflow
-with the [default document loader](frame/src/attachment.rs).
+[Frame assembly](frame/src/loader.rs) pairs the workflow
+with the [default document loader](frame/src/loader.rs).
 An embedder can supply a document engine through the same
 `loader_engine_with_document` constructor. The [navigation owner](loading/document/document_state/src/navigation.rs)
 runs history transitions and supplies the live timing and scroll records
@@ -456,7 +423,6 @@ An embedder can install an already constructed script service. For example,
 the following uses a supplied HTTP wire and the default URL dispatcher.
 
 ```rust
-use loader::BrowserLoader;
 use loader::fetch::xhr_transport::HTTPXMLHttpRequestTransport;
 use loader::network::{DefaultURLLoaderOptions, NetworkTransport};
 
@@ -464,7 +430,7 @@ let options = DefaultURLLoaderOptions {
     backend: NetworkTransport::http(wire),
     ..Default::default()
 };
-let loading = BrowserLoader::default().with_xhr(Box::new(
+rendering.xhr = Some(Box::new(
     HTTPXMLHttpRequestTransport::new(&options, None)?,
 ));
 ```
@@ -514,7 +480,7 @@ state, so they stay private to the same package.
 The [fetch contract](fetch/resources/src/assembly.rs) follows Blink
 `resource_fetcher.cc:806–879,1354–1450,2343–2390,3172–3201`.
 Use `page_resource_fetch_engine()` and `page_decode_engine(services)` to
-obtain the default boxed instances independently. `BrowserLoader::start`
+obtain the default boxed instances independently. `PageState::WithEngines`
 binds the initial fetcher to the transport, decoder and allocators in a
 [ResourceFetchContext](fetch/resources/src/context.rs). A fetcher
 that already owns a document returns `InvalidInput` before frame attachment.
@@ -526,7 +492,7 @@ serves stylesheets, scripts, fonts, images, media and raw requests.
 Standalone clients can use `resource_fetch_engine_with_transport`.
 
 The loading loop and both document packages use only `resources`.
-The facade and `page` select `fetcher` for default assembly. Both packages
+The facade selects `fetcher` for default assembly. The resource clients
 share the original transfer through a [ResourceLoadHandle](fetch/resource_load/src/loader.rs).
 A cache entry or a cancellation snapshot holds a transfer without adding a
 client. Reuse creates a fresh client and can promote a link preload to a
@@ -558,7 +524,7 @@ terminal. The track client binds before it finishes a blocked request
 
 ### Selecting the Page decoder
 
-`BrowserLoader::start` binds [DecodeServices](decode/decode_contracts/src/assembly.rs)
+`PageState::WithEngines` binds [DecodeServices](decode/decode_contracts/src/assembly.rs)
 once. Codecs passed to `DecodeEngine::new` have priority. The default network
 transport uses the selected bitmap formats. The embedding supplies
 a bitmap decoder, document image decoder,
@@ -883,12 +849,12 @@ The size probes below supply each replacement as an opaque input instead.
 
 | Owner and responsibility | State | Evidence or next check |
 |---|---|---|
-| BrowserLoader → frame attachment | 🟢 | `injected_engines_drive_updates_after_navigation` follows a supplied HTML parser through the ordinary attachment engine to each replacement DOM, followed by style, layout, paint and compositing. |
-| BrowserLoader → fetch and decode | 🟢 | `page_rejects_an_already_bound_fetcher_before_any_request` checks failure and release. `navigation_reaches_child_frames` observes the selected bitmap codec before binding and on successor documents. |
-| PageLoader → per-frame instance | 🟢 | `navigation_reaches_child_frames` compares each returned frame with the installed `Rc`, retries on the original main frame and observes both drops. |
+| LocalFrame → parser | 🟢 | `injected_engines_drive_updates_after_navigation` follows a supplied HTML parser through the frame loader to each replacement DOM, followed by style, layout, paint and compositing. |
+| Page → fetch and decode | 🟢 | `page_rejects_an_already_bound_fetcher_before_any_request` checks failure and release. `navigation_reaches_child_frames` observes the selected bitmap codec before binding and on successor documents. |
+| LocalFrame → per-frame instance | 🟢 | `navigation_reaches_child_frames` compares each returned frame with the installed `Rc`, retries on the original main frame and observes both drops. |
 | Commit → document pipeline | 🟢 | The [host wrapper](../browser/browser/src/page/layout_output_tests/loader_assembly/pipeline.rs) checks fetcher identity at commit. `navigation_reaches_child_frames` rejects one start before selection. `committed_pipeline_drives_scripts_after_navigation` checks script turns, the title set by each script and release on replacement and teardown. |
 | Document loader → parser selection | 🟢 | The [selector](../browser/browser/src/page/layout_output_tests/loader_assembly/document.rs) rejects one MIME choice before the HTML leaf runs. The next navigation fails at the leaf, then a retry parses the new DOM. |
-| BrowserLoader → Window transport | 🟢 | [Page test](../browser/browser/src/page/layout_output_tests.rs) `page_keeps_the_selected_xhr_across_windows` drives real XMLHttpRequest calls from two documents. The same service returns distinct responses and is released with the Page. |
+| Page → Window transport | 🟢 | [Page test](../browser/browser/src/page/layout_output_tests.rs) `page_keeps_the_selected_xhr_across_windows` drives real XMLHttpRequest calls from two documents. The same service returns distinct responses and is released with the Page. |
 | Script responses → HTTP and data URL clients | 🟢 | [Host tests](network/transport/tests/host.rs) cover cancellation, failed starts, stream delivery, redirect history, malformed escapes and bodyless HEAD responses. |
 | Network context → WebSocket service | 🟢 | [Host override](network/transport/tests/host.rs) checks refusal, independent channels and HTTP redirect delivery. [Native loopback](network/transport/tests/url_loader.rs) checks a later cookie write, handshake headers, wake and failure delivery. |
 | FrameLoader → loading engine | 🟢 | The [outer observer](../browser/browser/src/page/layout_output_tests/loader_assembly.rs) stops a borrowed engine and sees the next navigation. |
@@ -1045,7 +1011,10 @@ generic functions from the loading library can still occur in that map.
 
 Splitting the contracts adds 146 compressed bytes to the default probe.
 
-### Page loader links with instance injection
+### Historical Page loader links with instance injection
+
+The following Page loader measurements predate removal of BrowserLoader
+and the frame attachment factory. They do not measure the current build.
 
 The same isolated link settings apply. These probes query bitmap types and
 the transport, call `start`, handle errors, and attach, advance, stop and

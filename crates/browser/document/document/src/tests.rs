@@ -6,7 +6,6 @@ use dom::{
 };
 use foundation::LifecycleInvalidation;
 use layout::values::Offset;
-use layout_style::style::scroll_enums::mojom::blink::ScrollType;
 
 fn connected_image(engine: &DocumentEngine) -> u64 {
     let mut owner = engine.borrow_mut();
@@ -213,17 +212,16 @@ fn scroll_mutation_enqueues_event_and_suppresses_noop() {
     let offset = Offset { x: 3.0, y: 14.0 };
     assert_eq!(engine.ScrollEventTarget(node_id), Some(node_id));
     assert_eq!(
-        engine.SetScrollOffset(
+        engine.DidSetScrollOffset(
             node_id,
             Offset::default(),
             offset,
-            ScrollType::kProgrammatic
         ),
         LifecycleInvalidation::SCROLL_OFFSET
     );
     assert_eq!(engine.TakePendingScrollEvents(), vec![node_id]);
     assert_eq!(
-        engine.SetScrollOffset(node_id, offset, offset, ScrollType::kProgrammatic),
+        engine.DidSetScrollOffset(node_id, offset, offset),
         LifecycleInvalidation::NONE
     );
     assert!(!engine.HasPendingScrollEvents());

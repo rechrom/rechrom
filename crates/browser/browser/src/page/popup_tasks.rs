@@ -215,7 +215,7 @@ impl super::local_frame::LocalFrame {
         }
         match doc.Interaction() {
             Some(engine) => engine
-                .ApplyPopupMutation(&doc.engines.document.Handle(), mutation)
+                .ApplyPopupMutation(&doc.document.Handle(), mutation)
                 .map_err(PopupMutationError),
             None => Ok(false),
         }
@@ -231,7 +231,7 @@ impl super::local_frame::LocalFrame {
         }
         if let Some(engine) = doc.Interaction() {
             engine
-                .DrainPopupLifecycle(&doc.engines.document.Handle())
+                .DrainPopupLifecycle(&doc.document.Handle())
                 .unwrap_or_else(|error| std::panic::panic_any(error));
         }
     }
@@ -243,8 +243,8 @@ impl Page {
     pub fn SignalCloseWatchers(&self) -> bool {
         let domain = self
             .state
-            .FrameTree();
-        domain.SignalCloseWatchers(domain.root)
+            .MainFrame();
+        domain.SignalCloseWatchers(domain.state.Identity())
     }
 }
 
@@ -258,13 +258,13 @@ impl super::tasks::PageScheduler<'_> {
             // Document that posted it is the frame's active one.
             let is_owner = |local: &super::local_frame::LocalFrame| {
                 local.CurrentDocument().is_some_and(|doc| {
-                    let owner = doc.engines.document.borrow();
+                    let owner = doc.document.borrow();
                     owner.GetDocument().RootHandle() == task.document
                         && owner.GetDocument().IsActive()
                 })
             };
             if let PageInteractionTask::Interaction { frame, handle } = task.task {
-                if let Some(local) = self.frames.FrameOrMain(frame).filter(|local| is_owner(local)) {
+                if let Some(local) = self.root_frame.FindFrame(frame).filter(|local| is_owner(local)) {
                     let result = local.WithFrameTurn(|engine, document, script| {
                         engine.Apply(
                             frame,
@@ -283,7 +283,7 @@ impl super::tasks::PageScheduler<'_> {
             }
             // The task runs in the frame whose active Document posted it, in
             // that frame's Window's realm.
-            let posted_by = self.frames.FramesInTreeOrder().into_iter().find(|local| is_owner(local));
+            let posted_by = self.root_frame.FramesInTreeOrder().into_iter().find(|local| is_owner(local));
             let Some(local) = posted_by else {
                 continue;
             };

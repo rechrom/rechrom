@@ -122,7 +122,7 @@ fn native<'a>(page: &'a Page, name: &str) -> &'a LayoutObject {
     let registry = browser::CreateLayoutRegistry();
     let _factories = LayoutObjectFactoryScope::new(&registry.objects);
     let engine = page.GetLayoutEngine();
-    let root = engine.Pointer().ResidentLayoutTree().unwrap().Root();
+    let root = layout::testing::ResidentLayoutTree(engine.Query()).unwrap().Root();
     let mut object = root as *const LayoutObject;
     while !object.is_null() {
         let current = unsafe { &*object };

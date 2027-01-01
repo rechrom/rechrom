@@ -533,9 +533,13 @@ fn inherited_mask_reference_keeps_originating_scope_across_shadow_root() {
             &browser::CreatePageHostEnvironment(320, 240),
         );
         owner.EmitLayoutMutations(&Default::default(), |document, mutation| {
-            !engine.Apply(document, mutation).is_empty()
+            !engine.UpdateTree(document, mutation).is_empty()
         });
-        engine.Update(owner.GetDocument(), layout::lifecycle::Until::PrePaint);
+        {
+            let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());
+            engine.Layout();
+            engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
+        }
         // The live LayoutSVGResourceMaskers resolve each reference against
         // the client's TreeScope through the leased Document.
         let _lease = layout::lifecycle::DocumentLease::new(owner.GetDocument());

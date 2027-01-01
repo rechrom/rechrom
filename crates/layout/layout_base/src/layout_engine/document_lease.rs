@@ -13,9 +13,9 @@
 //! sequence-confined scope, as `ResidentPaintSourceScope` lends the resident
 //! fragments to Paint:
 //!
-//! - Layout's doors (`LayoutEngine::Apply`, including the `TreeUpdate`
-//!   transaction, and `LayoutEngine::Update`) take the Document and lease it
-//!   for the call.
+//! - UpdateTree, UpdateFrame, UpdateScroll and UpdatePaintInputs borrow
+//!   the document for one call. The lifecycle owns the lease across
+//!   Layout() and any subsequent PreparePaint(), using WithPageStyles for printing.
 //! - `PaintEngine::Update` leases the Documents its input names (the root
 //!   LayoutView's and every painted child LocalFrameView's) for the call.
 //! - Synchronous readers outside a door (the Page's reads over
