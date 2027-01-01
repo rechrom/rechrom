@@ -3,6 +3,7 @@
 //! of keyframes, transitions and their common script notifications.
 use crate::{image::ImageAnimationSample, objects::CSSAnimationObjects, sampling::*};
 use animation_data::{interpolation::Phase, *};
+use crate::scroll_timeline::ScrollTiming;
 use compositor_planning::*;
 use cssom::CSSDeclaration;
 use playback::CSSAnimationObjectState;
@@ -24,6 +25,12 @@ pub struct CSSAnimationContext<'a> {
 // Kept: CSSAnimations embedder service, impl in css_animations.
 pub trait ICSSAnimationEngine {
     fn for_document(&self) -> Box<dyn ICSSAnimationEngine>;
+    fn ScrollTimelineSources(&self) -> &[ScrollTimelineSource];
+    fn UpdateScrollTimelines(
+        &mut self,
+        context: &mut CSSAnimationContext<'_>,
+        snapshots: Vec<Option<ScrollTimelineSnapshot>>,
+    ) -> AnimationOutput;
     fn BeginFrame(&mut self, context: &mut CSSAnimationContext<'_>) -> AnimationOutput;
     fn ApplyUpdate(
         &mut self,
@@ -61,8 +68,17 @@ pub trait ICSSAnimationEngine {
     fn ImageSample(&self) -> ImageAnimationSample;
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SampleTimelines {
+    All,
+    Document,
+    Scroll,
+}
+
 pub struct CSSAnimationEngine {
     pub(crate) css_animations: BTreeMap<CSSAnimationKey, RetainedCSSAnimation>,
+    scroll_sources: Vec<ScrollTimelineSource>,
+    scroll_snapshots: Vec<Option<ScrollTimelineSnapshot>>,
     pub(crate) published_property_flags: Vec<AnimationPropertyFlags>,
     pub(crate) transitions: Box<dyn ICSSTransitionEngine>,
     planner: Box<dyn ICompositorAnimationPlanningEngine>,
@@ -80,6 +96,7 @@ pub(crate) struct RetainedCSSAnimation {
     pub(crate) effect_id: u64,
     pub(crate) compositor_generation: u64,
     pub(crate) definition: CSSAnimationDefinition,
+    pub(crate) scroll: Option<ScrollTiming>,
     /// Animation::start_time_ on the CSS timeline (seconds); `None` while
     /// the play is pending (Animation::PlayInternal leaves the start time
     /// unresolved and the hold time set until PendingAnimations::Update
@@ -105,7 +122,8 @@ impl RetainedCSSAnimation {
     /// hold time while paused or while the play is pending, else the
     /// timeline time since the start time.
     pub(crate) fn LocalTime(&self, now: f64) -> f64 {
-        self.Playback().LocalTime(now)
+        let local = self.Playback().LocalTime(self.TimelineTime(now));
+        self.scroll.as_ref().map_or(local, |s| s.AtBoundary(local))
     }
 }
 
@@ -117,9 +135,28 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
         ))
     }
 
+    fn ScrollTimelineSources(&self) -> &[ScrollTimelineSource] {
+        &self.scroll_sources
+    }
+
+    // cpp: scroll_snapshot_timeline.cc:194-258. An unchanged snapshot does
+    // not invalidate style or request document timeline service.
+    fn UpdateScrollTimelines(
+        &mut self,
+        context: &mut CSSAnimationContext<'_>,
+        snapshots: Vec<Option<ScrollTimelineSnapshot>>,
+    ) -> AnimationOutput {
+        assert_eq!(snapshots.len(), self.scroll_sources.len());
+        if self.scroll_snapshots == snapshots {
+            return AnimationOutput::default();
+        }
+        self.scroll_snapshots = snapshots;
+        self.SampleTimelines(context, SampleTimelines::Scroll)
+    }
+
     fn BeginFrame(&mut self, context: &mut CSSAnimationContext<'_>) -> AnimationOutput {
         self.ResolvePendingCSSAnimationStartTimes(context);
-        let mut output = self.SampleCSSAnimations(context);
+        let mut output = self.SampleTimelines(context, SampleTimelines::Document);
         self.transitions
             .ResolvePendingStartTimes(context.timeline.Time().css_time, context.script);
         output.Merge(self.SampleTransitions(context, AnimationOutput::default()));
@@ -208,7 +245,8 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
             .values()
             .filter_map(|effect| {
                 // An idle (script-cancelled) CSSAnimation has no effect.
-                if effect.object.cancelled {
+                // The cc planner currently installs only monotonic models.
+                if effect.object.cancelled || !effect.HasDocumentTimeline() {
                     return None;
                 }
                 let curves = effect.compositor_curves.clone()?;
@@ -295,6 +333,8 @@ impl CSSAnimationEngine {
     ) -> Self {
         Self {
             css_animations: BTreeMap::new(),
+            scroll_sources: Vec::new(),
+            scroll_snapshots: Vec::new(),
             published_property_flags: Vec::new(),
             transitions,
             planner,
@@ -382,10 +422,22 @@ impl CSSAnimationEngine {
         for (key, definition) in incoming.iter_mut() {
             let replacing = self.css_animations.contains_key(key);
             if let Some(current) = self.css_animations.get_mut(key) {
-                if current.definition.name == definition.name
-                    && current.definition.keyframes == definition.keyframes
-                {
+                // css_animations.cc:1929-2014. Updating a keyframe model
+                // keeps its animation, including start time and event phase.
+                if current.definition.name == definition.name {
                     retained += 1;
+                    if current.definition.keyframes != definition.keyframes {
+                        let curves = self.planner.Curves(definition);
+                        current.compositor_driven.retain(|property| {
+                            curves.iter().flatten().any(|curve| {
+                                CompositorTargetProperty::FromCurve(curve).CSSPropertyName()
+                                    == property
+                            })
+                        });
+                        current.compositor_curves = curves;
+                        current.compositor_generation =
+                            current.compositor_generation.wrapping_add(1).max(1);
+                    }
                     let was_paused = current.definition.timing.play_state == CSSPlayState::Paused;
                     let is_paused = definition.timing.play_state == CSSPlayState::Paused;
                     // CSSAnimation::ignore_css_play_state_ (css_animation.h):
@@ -460,6 +512,12 @@ impl CSSAnimationEngine {
                         current.compositor_generation =
                             current.compositor_generation.wrapping_add(1).max(1);
                     }
+                    if current.definition.timeline != definition.timeline {
+                        current.scroll = None;
+                        current.hold_time = 0.0;
+                        current.start_time = start_time;
+                        current.compositor_driven.clear();
+                    }
                     current.definition = definition.clone();
                     continue;
                 }
@@ -515,6 +573,7 @@ impl CSSAnimationEngine {
                     effect_id,
                     compositor_generation: 1,
                     definition: definition.clone(),
+                    scroll: None,
                     start_time,
                     hold_time: 0.0,
                     last_sample: Vec::new(),
@@ -538,7 +597,11 @@ impl CSSAnimationEngine {
                 .sum::<usize>() as f64,
         );
         let mut flags = BTreeMap::<u64, (bool, bool)>::new();
+        let mut sources = BTreeSet::new();
         for effect in self.css_animations.values() {
+            if let CSSAnimationTimeline::Scroll { source, .. } = effect.definition.timeline {
+                sources.insert(source);
+            }
             for declaration in effect
                 .definition
                 .keyframes
@@ -552,6 +615,18 @@ impl CSSAnimationEngine {
                     _ => {}
                 }
             }
+        }
+        // Source registration follows attachment, not the frame clock.
+        // Retain the existing snapshot when the style update keeps a source.
+        if !sources.iter().eq(self.scroll_sources.iter()) {
+            self.scroll_snapshots = sources
+                .iter()
+                .map(|source| {
+                    let index = self.scroll_sources.binary_search(source).ok()?;
+                    self.scroll_snapshots[index]
+                })
+                .collect();
+            self.scroll_sources = sources.into_iter().collect();
         }
         let flags = flags
             .into_iter()
@@ -581,7 +656,7 @@ impl CSSAnimationEngine {
     fn ResolvePendingCSSAnimationStartTimes(&mut self, context: &mut CSSAnimationContext<'_>) {
         let now = context.timeline.Time().css_time;
         for effect in self.css_animations.values_mut() {
-            if !effect.Playback().Pending() {
+            if !effect.HasDocumentTimeline() || !effect.Playback().Pending() {
                 continue;
             }
             let start_time = now - effect.hold_time;
@@ -603,6 +678,14 @@ impl CSSAnimationEngine {
     }
 
     fn SampleCSSAnimations(&mut self, context: &mut CSSAnimationContext<'_>) -> AnimationOutput {
+        self.SampleTimelines(context, SampleTimelines::All)
+    }
+
+    fn SampleTimelines(
+        &mut self,
+        context: &mut CSSAnimationContext<'_>,
+        timelines: SampleTimelines,
+    ) -> AnimationOutput {
         let time = context.timeline.Time();
         let mut output = AnimationOutput::default();
         let mut active = false;
@@ -610,9 +693,36 @@ impl CSSAnimationEngine {
 
         let timeline_time = time.CSSTimelineTime();
         for effect in self.css_animations.values_mut() {
-            if effect.object.cancelled {
-                // An idle (script-cancelled) CSSAnimation: no effect, no
-                // events (its cancel already reached the event delegate).
+            let document = effect.HasDocumentTimeline();
+            if (document && timelines == SampleTimelines::Scroll)
+                || (!document && timelines == SampleTimelines::Document)
+            {
+                continue;
+            }
+            if !document && !effect.object.cancelled {
+                // Animation::OnValidateSnapshot (animation.cc:2938-3050).
+                let old = effect.scroll.take();
+                if let CSSAnimationTimeline::Scroll { source, .. } = &effect.definition.timeline {
+                    let index = self.scroll_sources.binary_search(source).unwrap();
+                    effect.scroll = self.scroll_snapshots[index]
+                        .and_then(|snapshot| ScrollTiming::Resolve(&effect.definition, snapshot));
+                }
+                if let Some(scroll) = &effect.scroll {
+                    if !effect.IsPaused() {
+                        effect.start_time = Some(scroll.start_time);
+                    }
+                    if old.is_none() {
+                        effect.object.ResolveReady(context.script, effect.effect_id);
+                    }
+                } else {
+                    effect.start_time = None;
+                }
+                if timelines == SampleTimelines::Scroll && old == effect.scroll {
+                    continue;
+                }
+            }
+            if effect.object.cancelled || !effect.HasActiveTimeline() {
+                // Idle animations and inactive timelines contribute no style.
                 if !effect.last_sample.is_empty() {
                     effect.last_sample.clear();
                     let sample = AnimationStyleSample {
@@ -633,12 +743,14 @@ impl CSSAnimationEngine {
             // (AnimationEffect::UpdateInheritedTime -> EventDelegate::
             // OnEventCondition).
             let (phase, iteration) =
-                AnimationPhaseAndIteration(&effect.definition.timing, local_time);
+                AnimationPhaseAndIteration(effect.Timing(), local_time, effect.EndAligned());
             OnAnimationEventCondition(effect, phase, iteration, local_time, &mut output.events);
             // Animation::Update -> UpdateFinishedState for the
             // CSSAnimation (animation.cc:2029-2133): its finished promise
             // and finish event.
-            let finished = effect.Playback().Finished(time.css_time);
+            let finished = effect
+                .Playback()
+                .Finished(effect.TimelineTime(time.css_time));
             effect.object.UpdateFinishedState(
                 context.script,
                 effect.effect_id,
@@ -668,7 +780,7 @@ impl CSSAnimationEngine {
                 .declarations
                 .iter()
                 .any(|declaration| !effect.compositor_driven.contains(&declaration.property));
-            active |= sample.active && !effect.IsPaused() && has_main_thread_property;
+            active |= document && sample.active && !effect.IsPaused() && has_main_thread_property;
             // DocumentTimeline::ScheduleNextService's per-animation
             // Animation::TimeToEffectChange: an animation whose properties
             // all run on the compositor still needs the main thread at its
@@ -695,7 +807,9 @@ impl CSSAnimationEngine {
             }
         }
 
-        active |= context.timeline.ScheduleNextService(time_to_next_effect);
+        if timelines != SampleTimelines::Scroll {
+            active |= context.timeline.ScheduleNextService(time_to_next_effect);
+        }
         context.paint.RecordDocumentSamples(&mut output);
         if active {
             output.effects.push(AnimationEffect::RequestBeginFrame);

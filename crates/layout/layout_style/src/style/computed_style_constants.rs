@@ -757,24 +757,7 @@ pub enum ViewportUnitFlag {
     kDynamic = 0x2,
 }
 
-// cpp: layoutng_style/style/computed_style_constants.h:557-558
-#[repr(i32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[allow(non_camel_case_types)]
-pub enum TimelineAxis {
-    kBlock,
-    kInline,
-    kX,
-    kY,
-}
-#[repr(i32)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[allow(non_camel_case_types)]
-pub enum TimelineScroller {
-    kNearest,
-    kRoot,
-    kSelf,
-}
+pub use style_values::{TimelineAxis, TimelineScroller};
 
 // cpp: layoutng_style/style/computed_style_constants.h:560-568
 #[repr(u32)]

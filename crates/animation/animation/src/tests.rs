@@ -107,6 +107,7 @@ fn compositor_resolves_percentage_pivot_and_rebinds_on_resize() {
             list_index: 0,
         },
         name: "spin".into(),
+        timeline: CSSAnimationTimeline::Document,
         timing: CSSAnimationTiming {
             delay: 0.0,
             duration: 1.0,
@@ -250,4 +251,180 @@ fn transition_playback_and_window_observe_the_same_document() {
     if WEB_ANIMATIONS_ENABLED {
         assert!(!next.ScriptAnimations().HasNotifications());
     }
+}
+
+fn scroll_definition(node_id: u64) -> CSSAnimationDefinition {
+    let frame = |offset: f64| CSSKeyframe {
+        offset,
+        declarations: vec![CSSDeclaration {
+            property: "margin-left".into(),
+            value: format!("{}px", offset * 100.0),
+            important: false,
+        }],
+    };
+    CSSAnimationDefinition {
+        key: CSSAnimationKey {
+            node_id,
+            list_index: 0,
+        },
+        name: "move".into(),
+        timeline: CSSAnimationTimeline::Scroll {
+            source: ScrollTimelineSource {
+                node_id: 1,
+                axis: style_values::TimelineAxis::kBlock,
+                scroller: style_values::TimelineScroller::kRoot,
+            },
+            range_start: Some(foundation::Length::Fixed(25.0)),
+            range_end: Some(foundation::Length::Percent(75.0)),
+            auto_duration: true,
+        },
+        timing: CSSAnimationTiming {
+            delay: 0.0,
+            duration: 0.0,
+            iterations: 1.0,
+            direction: CSSPlaybackDirection::Normal,
+            fill: CSSFillMode::Both,
+            play_state: CSSPlayState::Running,
+            easing: CSSTimingFunction::Linear,
+        },
+        keyframes: vec![frame(0.0), frame(1.0)],
+    }
+}
+
+fn install_effects(
+    engine: &mut AnimationEngine,
+    definitions: Vec<CSSAnimationDefinition>,
+) -> AnimationOutput {
+    let elements = definitions
+        .into_iter()
+        .map(|definition| ElementCSSAnimationUpdate {
+            node_id: definition.key.node_id,
+            animations: vec![definition],
+        })
+        .collect();
+    engine
+        .ApplyMutation(AnimationMutation::ApplyCSSAnimationUpdate(
+            CSSAnimationUpdate {
+                elements,
+                ..Default::default()
+            },
+        ))
+        .unwrap()
+}
+
+fn snapshot(engine: &mut AnimationEngine, current: f64, extent: f64) -> AnimationOutput {
+    let output = engine
+        .ApplyMutation(AnimationMutation::UpdateScrollTimelines(vec![Some(
+            ScrollTimelineSnapshot { current, extent },
+        )]))
+        .unwrap();
+    assert!(
+        output.effects.is_empty(),
+        "scroll progress must not schedule a document tick"
+    );
+    output
+}
+
+fn margin(output: &AnimationOutput, target: u64) -> Option<f64> {
+    output.document.iter().find_map(|mutation| {
+        let DocumentMutation::ApplyStyleBatch(batch) = mutation else {
+            return None;
+        };
+        let sample = batch.iter().find(|v| v.node_id == target)?;
+        let value = &sample.declarations.first()?.value;
+        value.strip_suffix("px")?.parse::<f64>().ok()
+    })
+}
+
+#[test]
+fn shared_scroll_snapshot_reverses_resizes_and_clears_inactive_effects() {
+    let mut engine = AnimationEngine::default();
+    let mut reverse = scroll_definition(8);
+    reverse.timing.direction = CSSPlaybackDirection::Reverse;
+    let initial = install_effects(&mut engine, vec![scroll_definition(7), reverse]);
+    assert!(initial.document.is_empty());
+    assert_eq!(engine.ScrollTimelineSources().len(), 1);
+    assert!(engine.CompositorCandidates().is_empty());
+    let first = snapshot(&mut engine, 25.0, 100.0);
+    assert_eq!(margin(&first, 7), Some(0.0));
+    assert_eq!(margin(&first, 8), Some(100.0));
+    assert_eq!(margin(&snapshot(&mut engine, 50.0, 100.0), 7), Some(50.0));
+    assert!(snapshot(&mut engine, 50.0, 100.0).document.is_empty());
+    assert_eq!(margin(&snapshot(&mut engine, 75.0, 100.0), 7), Some(100.0));
+    assert_eq!(margin(&snapshot(&mut engine, 75.0, 200.0), 7), Some(40.0));
+    assert_eq!(margin(&snapshot(&mut engine, 0.0, 100.0), 7), Some(0.0));
+    let cleared = snapshot(&mut engine, 0.0, 0.0);
+    assert_eq!(cleared.document.len(), 2);
+    assert!(cleared.document.iter().all(|m| matches!(
+        m, DocumentMutation::ApplyStyleBatch(samples) if samples[0].declarations.is_empty()
+    )));
+    assert!(engine.NextServiceDeadline().is_none());
+}
+
+#[test]
+fn scroll_uses_normalized_delay_and_only_includes_aligned_endpoints() {
+    let mut engine = AnimationEngine::default();
+    let mut explicit = scroll_definition(7);
+    let CSSAnimationTimeline::Scroll {
+        range_start,
+        range_end,
+        auto_duration,
+        ..
+    } = &mut explicit.timeline
+    else {
+        unreachable!()
+    };
+    *range_start = None;
+    *range_end = None;
+    *auto_duration = false;
+    explicit.timing.duration = 2.0;
+    explicit.timing.delay = 2.0;
+    explicit.timing.fill = CSSFillMode::None;
+    let mut inside = scroll_definition(8);
+    inside.timing.fill = CSSFillMode::None;
+    install_effects(&mut engine, vec![explicit, inside]);
+    let mid = snapshot(&mut engine, 50.0, 100.0);
+    assert_eq!(margin(&mid, 7), Some(0.0));
+    assert_eq!(margin(&mid, 8), Some(50.0));
+    let last = snapshot(&mut engine, 75.0, 100.0);
+    assert!((margin(&last, 7).unwrap() - 50.0).abs() < 1e-10);
+    assert_eq!(margin(&last, 8), None);
+    assert_eq!(margin(&snapshot(&mut engine, 100.0, 100.0), 7), Some(100.0));
+}
+
+#[test]
+fn scroll_samples_do_not_advance_the_document_or_replace_a_recomputed_effect() {
+    use std::time::Duration;
+    let mut engine = AnimationEngine::default();
+    let start = Instant::now();
+    let frame = |ms: u64| AnimationMutation::BeginFrame {
+        source_id: 1,
+        begin_frame_sequence: ms,
+        frame_time: start + Duration::from_millis(ms),
+    };
+    engine.ApplyMutation(frame(0)).unwrap();
+    let mut running = scroll_definition(7);
+    running.timeline = CSSAnimationTimeline::Document;
+    running.timing.duration = 1.0;
+    let mut scroll = scroll_definition(8);
+    scroll.timing.easing = CSSTimingFunction::CubicBezier([0.25, 0.1, 0.25, 1.0]);
+    let mut middle = scroll.keyframes[1].clone();
+    middle.offset = 0.5;
+    middle.declarations[0].value = "80px".into();
+    scroll.keyframes.insert(1, middle);
+    install_effects(&mut engine, vec![running, scroll.clone()]);
+    let quarter = snapshot(&mut engine, 37.5, 100.0);
+    // Each keyframe interval uses its own timing function.
+    assert!((margin(&quarter, 8).unwrap() - 64.1923).abs() < 0.0001);
+    assert!(margin(&quarter, 7).is_none());
+    let elapsed = engine.ApplyMutation(frame(500)).unwrap();
+    assert_eq!(margin(&elapsed, 7), Some(50.0));
+    assert!(margin(&elapsed, 8).is_none());
+    let middle = snapshot(&mut engine, 50.0, 100.0);
+    assert_eq!(margin(&middle, 8), Some(80.0));
+    scroll.keyframes[1].declarations[0].value = "60px".into();
+    let updated = install_effects(&mut engine, vec![scroll]);
+    assert_eq!(margin(&updated, 8), Some(60.0));
+    assert!(updated.events.is_empty());
+    assert!(engine.for_document().ScrollTimelineSources().is_empty());
 }

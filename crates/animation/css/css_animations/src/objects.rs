@@ -28,8 +28,8 @@
 //! resolves its start time at the next frame as a style-started animation
 //! does; finish() on an animation paused by animation-play-state keeps it
 //! paused at its end; the CSS timeline time is the last frame's (no
-//! AnimationClock dynamic update between frames); CSS keyframe changes and
-//! a moved animation-name replace the object (Blink keeps the CSSAnimation
+//! AnimationClock dynamic update between frames); moving animation-name
+//! to a different list index replaces the object (Blink keeps the CSSAnimation
 //! and matches names across positions); setters (startTime, currentTime,
 //! playbackRate, effect, timeline), reverse() and updatePlaybackRate() are
 //! not supported for these objects.
@@ -74,7 +74,7 @@ impl RetainedCSSAnimation {
 
     /// AnimationEffect's end time (no end delay for CSS animations).
     pub(crate) fn EffectEnd(&self) -> f64 {
-        let timing = &self.definition.timing;
+        let timing = self.Timing();
         (timing.delay + ActiveDuration(timing)).max(0.0)
     }
 
@@ -246,6 +246,13 @@ impl RetainedObjects<'_> {
         self.time.css_time
     }
 
+    fn ObjectTime(&self, id: u64) -> f64 {
+        match self.Find(id) {
+            Some(Found::Animation(effect)) => effect.TimelineTime(self.Now()),
+            _ => self.Now(),
+        }
+    }
+
     fn Find(&self, id: u64) -> Option<Found<'_>> {
         if let Some(effect) = self
             .engine
@@ -273,7 +280,10 @@ impl RetainedObjects<'_> {
     }
 
     fn InfoOf(&self, found: &Found<'_>) -> CSSAnimationObjectInfo {
-        let now = self.Now();
+        let now = match found {
+            Found::Animation(effect) => effect.TimelineTime(self.Now()),
+            _ => self.Now(),
+        };
         let (id, owning_element, kind, playback) = match found {
             Found::Animation(effect) => (
                 effect.effect_id,
@@ -295,6 +305,7 @@ impl RetainedObjects<'_> {
             ),
         };
         let (_, relevant) = ComputedTimingAt(&Self::TimingOf(found), playback.CurrentTimeMs(now));
+        let relevant = relevant && !matches!(found, Found::Animation(e) if !e.HasActiveTimeline());
         CSSAnimationObjectInfo {
             id,
             owning_element,
@@ -369,7 +380,7 @@ impl CSSAnimationObjectAccess for RetainedObjects<'_> {
     /// Animation::playState (idle once the CSS engine dropped the object).
     fn PlayState(&self, id: u64) -> ScriptPlayState {
         self.Playback(id).map_or(ScriptPlayState::Idle, |playback| {
-            playback.PlayState(self.Now())
+            playback.PlayState(self.ObjectTime(id))
         })
     }
 
@@ -380,7 +391,7 @@ impl CSSAnimationObjectAccess for RetainedObjects<'_> {
 
     /// Animation::currentTime (milliseconds).
     fn CurrentTime(&self, id: u64) -> Option<f64> {
-        self.Playback(id)?.CurrentTimeMs(self.Now())
+        self.Playback(id)?.CurrentTimeMs(self.ObjectTime(id))
     }
 
     /// Animation::startTime (milliseconds on the document timeline): null
@@ -407,7 +418,13 @@ impl CSSAnimationObjectAccess for RetainedObjects<'_> {
             Found::Transition(transition) => transition.playback,
         };
         let (computed, _) =
-            ComputedTimingAt(&Self::TimingOf(&found), playback.CurrentTimeMs(self.Now()));
+            match &found {
+                Found::Animation(effect) if !effect.HasDocumentTimeline() => ComputedTimingAt(
+                    &AnimationTiming(effect.Timing()),
+                    effect.scroll.as_ref().and_then(|s| playback.CurrentTimeMs(s.current_time)),
+                ),
+                _ => ComputedTimingAt(&Self::TimingOf(&found), playback.CurrentTimeMs(self.Now())),
+            };
         Some(computed)
     }
 
@@ -461,13 +478,13 @@ impl CSSAnimationObjectAccess for RetainedObjects<'_> {
         id: u64,
         kind: AnimationPromiseKind,
     ) -> Option<(u64, AnimationPromiseState)> {
-        let now = self.Now();
+        let now = self.ObjectTime(id);
         self.WithPlayback(id, |mut playback, _| playback.ReadPromise(kind, now))
     }
 
     /// Animation::pause on the object.
     fn Pause(&mut self, id: u64) -> Result<(), ScriptAnimationError> {
-        let now = self.Now();
+        let now = self.ObjectTime(id);
         self.WithPlayback(id, |mut playback, script| playback.Pause(script, id, now))
             .ok_or(ScriptAnimationError::UnknownObject)?;
         self.Changed(id);
@@ -476,7 +493,7 @@ impl CSSAnimationObjectAccess for RetainedObjects<'_> {
 
     /// Animation::play on the object.
     fn Play(&mut self, id: u64) -> Result<(), ScriptAnimationError> {
-        let now = self.Now();
+        let now = self.ObjectTime(id);
         self.WithPlayback(id, |mut playback, _| playback.Play(now))
             .ok_or(ScriptAnimationError::UnknownObject)?;
         self.Changed(id);
@@ -485,7 +502,7 @@ impl CSSAnimationObjectAccess for RetainedObjects<'_> {
 
     /// Animation::finish on the object.
     fn Finish(&mut self, id: u64) -> Result<(), ScriptAnimationError> {
-        let now = self.Now();
+        let now = self.ObjectTime(id);
         self.WithPlayback(id, |mut playback, script| playback.Finish(script, id, now))
             .ok_or(ScriptAnimationError::UnknownObject)??;
         self.Changed(id);

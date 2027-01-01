@@ -16,7 +16,7 @@ and a flat `src/` with a `lib.rs` entry point.
 | `animation` | `DocumentEngines` | Order mutations and Window work, collect paint changes | `engine.rs`, `tests.rs` |
 | `document_timeline` | `AnimationEngine` | Validate source sequence and time, map timelines, schedule service | `engine.rs` |
 | `web_animations` | `AnimationEngine` | Window objects, timing, pending tasks, samples and notifications | `engine.rs`, `objects.rs`, `timing.rs`, `keyframes.rs` |
-| `css/css_animations` | `AnimationEngine` | Retain CSS effects, order updates and expose script and image views | `engine.rs`, `sampling.rs`, `objects.rs`, `image.rs` |
+| `css/css_animations` | `AnimationEngine` | Retain CSS effects, sample document and scroll timelines, expose script and image views | `engine.rs`, `sampling.rs`, `scroll_timeline.rs`, `objects.rs`, `image.rs` |
 | `css/transitions` | `CSSAnimationEngine` | Retain transitions, resolve starts, reverse, sample and cancel | `engine.rs` |
 | `css/compositor_planning` | `CSSAnimationEngine` | Resolve curves and plan cc model installation, replacement and removal | `engine.rs`, `curves.rs` |
 | `animation_data` | Shared | Update and result values, timeline contract, interpolation, paint batch | `effects.rs`, `timeline.rs`, `interpolation.rs`, `batch.rs` |
@@ -62,6 +62,16 @@ still bound which services can be installed.
   place. CSS playback sends notifications through the document's selected
   Web Animations service. The Web API borrows the live objects for one
   operation through `RunScriptAnimations` or `RunCSSAnimationObjects`.
+* Anonymous CSS `scroll()` attachments register their sources with the
+  CSS animation engine. During the post-layout snapshot step the Page
+  reads those sources from `ScrollTimelineSources`, queries each through
+  Layout's scroll view and sends `AnimationMutation::UpdateScrollTimelines`.
+  Layout resolves the scroller and physical axis. CSS normalizes the
+  timing against the extent and samples only changed scroll snapshots.
+  This step shares the lifecycle retry with scroll markers and leaves the
+  document timeline's service deadline untouched. These effects run on
+  the main thread. Named timeline lookup, view geometry and percentage
+  times in the script object API remain open.
 * The Page supplies a separate selection to the SVG decoder. Each isolated
   document requests a fresh instance on its first animated style update.
   Static images allocate no per-image timeline. The resource's elapsed

@@ -81,10 +81,50 @@ pub struct CSSKeyframe {
     pub declarations: Vec<CSSDeclaration>,
 }
 
+/// CSSAnimations::ComputeTimeline (css_animations.cc:1516-1538).
+/// Only non-view scroll timelines share the full scroll range for all names
+/// (timeline_range.cc:20-44). Keep Length until the scroll extent is known.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CSSAnimationTimeline {
+    Document,
+    Null,
+    Inactive,
+    Scroll {
+        source: ScrollTimelineSource,
+        range_start: Option<foundation::Length>,
+        range_end: Option<foundation::Length>,
+        auto_duration: bool,
+    },
+}
+
+/// CSSScrollTimelineOptions (css_animations.cc:933-978). The root source
+/// uses the same document reference across all of its effects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ScrollTimelineSource {
+    pub node_id: u64,
+    pub scroller: style_values::TimelineScroller,
+    pub axis: style_values::TimelineAxis,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollTimelineSnapshot {
+    pub current: f64,
+    pub extent: f64,
+}
+
+impl ScrollTimelineSnapshot {
+    /// TimelineRange::ToFractionalOffset, timeline_range.cc:20-44.
+    pub fn FractionalOffset(&self, offset: &foundation::Length) -> f64 {
+        let extent = foundation::LayoutUnit::from_f64(self.extent);
+        foundation::MinimumValueForLength(offset, extent).ToDouble() / self.extent
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CSSAnimationDefinition {
     pub key: CSSAnimationKey,
     pub name: String,
+    pub timeline: CSSAnimationTimeline,
     pub timing: CSSAnimationTiming,
     pub keyframes: Vec<CSSKeyframe>,
 }
@@ -218,6 +258,9 @@ pub enum AnimationMutation {
     /// recalc gave a pending update (PostStyleUpdateScope::ApplyAnimations):
     /// starts, updates and cancels only those elements' CSS animations.
     ApplyCSSAnimationUpdate(CSSAnimationUpdate),
+    /// LocalFrame::UpdatePostLayoutSnapshotClients. One result per retained
+    /// source, in ScrollTimelineSources order, including inactive sources.
+    UpdateScrollTimelines(Vec<Option<ScrollTimelineSnapshot>>),
     InvalidatePaintBatch,
     CommitPaint,
     /// DocumentAnimations::UpdateAnimationTimingForAnimationFrame at a

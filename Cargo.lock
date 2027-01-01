@@ -185,6 +185,9 @@ name = "animation_data"
 version = "0.0.1"
 dependencies = [
  "cssom",
+ "foundation",
+ "scroll_animation",
+ "style_values",
 ]
 
 [[package]]

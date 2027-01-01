@@ -1452,6 +1452,15 @@ impl DocumentStyleEngine {
                                 ));
                             }
                             computed_style.insert(index, resolved.computed_style_owner.clone());
+                            // css_interpolation_type.cc:74-104. Variable data
+                            // lives beside ComputedStyle. A new custom value
+                            // can invalidate keyframe endpoints even when all
+                            // of the currently sampled properties are equal.
+                            if element && ensure_target.is_none() && (custom_changed || !equal) {
+                                if let Some(animations) = self.css_animations.first_mut() {
+                                    animations.StyleChanged(index, old, &resolved, custom_changed);
+                                }
+                            }
                             // `equal` already proved full projection equality. Avoid
                             // traversing the same large boundary payload a second time.
                             if !equal && old != Some(&resolved) {
@@ -1528,14 +1537,6 @@ impl DocumentStyleEngine {
                     .first_mut()
                     .filter(|_| element && ensure_target.is_none())
                 {
-                    // StyleResolver::ApplyAnimatedStyle ->
-                    // CSSAnimations::CalculateAnimationUpdate: an element
-                    // whose animation list changed gets a pending update.
-                    animations.StyleChanged(
-                        index,
-                        document_owner.ResolvedStyleFor(index),
-                        &resolved,
-                    );
                     // CSSAnimations::CalculateTransitionUpdate: the old
                     // style is the before-change style. An element restyled
                     // only for its own animation sample is an animation style

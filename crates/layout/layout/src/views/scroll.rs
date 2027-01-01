@@ -76,6 +76,14 @@ pub trait ScrollQueries {
     /// NearestScrollContainer reads it.
     fn IsScrollContainer(&self, node_id: u64) -> bool;
 
+    /// Current ScrollTimeline geometry from the resident layout.
+    fn ScrollTimelineOffsets(
+        &self,
+        node_id: u64,
+        scroller: layout_style::style::computed_style_constants::TimelineScroller,
+        axis: layout_style::style::computed_style_constants::TimelineAxis,
+    ) -> Option<layout_base::engine::scroll::scroll_source::NativeScrollTimelineOffsets>;
+
     /// The ScrollableArea inputs of ScrollMarkerChooser for `node_id`'s area.
     fn ScrollMarkerScroller(
         &self,
@@ -185,6 +193,16 @@ impl ScrollQueries for LayoutEngine {
     #[inline]
     fn IsScrollContainer(&self, node_id: u64) -> bool {
         self.engine.IsScrollContainerForNode(node_id)
+    }
+    #[inline]
+    fn ScrollTimelineOffsets(
+        &self,
+        node_id: u64,
+        scroller: layout_style::style::computed_style_constants::TimelineScroller,
+        axis: layout_style::style::computed_style_constants::TimelineAxis,
+    ) -> Option<layout_base::engine::scroll::scroll_source::NativeScrollTimelineOffsets> {
+        let (engine, pass) = self.engine.ScrollEngine()?;
+        engine.ScrollTimelineOffsets(pass, node_id, scroller, axis)
     }
     #[inline]
     fn ScrollMarkerScroller(

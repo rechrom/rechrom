@@ -680,7 +680,7 @@ impl DocumentStyleEngine {
             if ensure_target.is_none() {
                 // No element recalc, but the active @keyframes rules or the
                 // animated elements' connection may have changed.
-                self.UpdatePendingCSSAnimations(document_owner, media);
+                self.UpdatePendingCSSAnimations(document_owner, media, environment_variables);
             }
             return Ok(StyleUpdateImpact::default());
         }
@@ -707,7 +707,7 @@ impl DocumentStyleEngine {
         if ensure_target.is_none() {
             // PostStyleUpdateScope: the marked elements' CSSAnimationUpdates
             // against the committed styles and active @keyframes rules.
-            self.UpdatePendingCSSAnimations(document_owner, media);
+            self.UpdatePendingCSSAnimations(document_owner, media, environment_variables);
         }
         Ok(impact)
     }

@@ -456,3 +456,67 @@ fn smooth_scroll_to_the_current_offset_does_not_undo_a_wheel_delta() {
         check(&mut page, "if (scrollY !== 90) throw Error('reverted to ' + scrollY)");
     });
 }
+
+#[test]
+fn scroll_timelines_follow_root_and_nearest_scrollers_through_layout() {
+    test_thread::run(|| {
+        let mut page = fixture(
+            r#"
+            /* Keep the sampled offset fixed as the sticky bar grows. */
+            html { overflow-anchor: none }
+            body { height: 1500px }
+            @keyframes grow {
+                from { padding: var(--small) 6px }
+                to { padding: var(--large) 6px }
+            }
+            @keyframes shift {
+                from { margin-left: 0px }
+                to { margin-left: 100px }
+            }
+            #bar { --small: 4px; --large: 12px; position: sticky; top: 0;
+                animation: grow linear forwards;
+                animation-timeline: scroll(block root); animation-range: 0px 100px }
+            #box { height: 100px; overflow: auto }
+            #inner { height: 500px; animation: shift linear;
+                animation-timeline: scroll(nearest y) }
+            "#,
+            "<div id=bar></div><div id=box><div id=inner></div></div>",
+            true,
+        );
+        check(
+            &mut page,
+            r#"
+            var bar = document.getElementById('bar');
+            var box = document.getElementById('box');
+            var inner = document.getElementById('inner');
+            function sample(padding, margin) {
+                var style = getComputedStyle(bar);
+                if (style.getPropertyValue('animation-timeline') !== 'scroll(root)' ||
+                    style.getPropertyValue('animation-range-end') !== '100px')
+                    throw Error('computed timeline or range');
+                if (style.paddingTop !== padding || bar.offsetHeight !== 2 * parseFloat(padding))
+                    throw Error('root ' + style.paddingTop + ' at ' + scrollY);
+                if (getComputedStyle(inner).marginLeft !== margin)
+                    throw Error('nearest ' + getComputedStyle(inner).marginLeft);
+            }
+            "#,
+        );
+        for (change, expected) in [
+            ("", "sample('4px','0px')"),
+            ("scrollTo(0,50); box.scrollTop=100", "sample('8px','25px')"),
+            (
+                "bar.style.setProperty('--large','20px')",
+                "sample('12px','25px')",
+            ),
+            (
+                "scrollTo(0,150); box.scrollTop=400",
+                "sample('20px','100px')",
+            ),
+            ("scrollTo(0,0); box.scrollTop=0", "sample('4px','0px')"),
+        ] {
+            check(&mut page, change);
+            pixels(&mut page);
+            check(&mut page, expected);
+        }
+    });
+}

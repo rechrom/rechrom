@@ -13,6 +13,7 @@ pub trait IAnimationEngine {
         &mut self,
         mutation: AnimationMutation,
     ) -> Result<AnimationOutput, AnimationError>;
+    fn ScrollTimelineSources(&self) -> &[ScrollTimelineSource];
     fn LastTime(&self) -> f64;
     fn NextServiceDeadline(&self) -> Option<Instant>;
     fn TakeDueService(&mut self, now: Instant) -> bool;
@@ -165,6 +166,9 @@ impl IAnimationEngine for AnimationEngine {
     fn ScriptAnimations(&self) -> &ScriptAnimations {
         self.script.Get().expect("script animations enabled")
     }
+    fn ScrollTimelineSources(&self) -> &[ScrollTimelineSource] {
+        self.css().map_or(&[], |css| css.ScrollTimelineSources())
+    }
     fn LastTime(&self) -> f64 {
         self.timeline.LastTime()
     }
@@ -204,6 +208,12 @@ impl IAnimationEngine for AnimationEngine {
                 let time = self.timeline.Time();
                 let start = time.in_rendering_update.then_some(time.css_time);
                 Ok(self.ApplyCSSAnimationUpdate(update, start))
+            }
+            AnimationMutation::UpdateScrollTimelines(snapshots) => {
+                let Some((css, mut context)) = self.css_update() else {
+                    return Ok(AnimationOutput::default());
+                };
+                Ok(css.UpdateScrollTimelines(&mut context, snapshots))
             }
             AnimationMutation::InvalidatePaintBatch => {
                 self.paint.Invalidate();

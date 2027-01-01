@@ -4,4 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+scroll_animation = { path = "../../compositor/scroll_animation" }
+foundation = { path = "../../base/foundation" }
+style_values = { path = "../../base/style_values" }
 cssom = { path = "../../dom/cssom" }

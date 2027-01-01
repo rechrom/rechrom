@@ -611,8 +611,8 @@ impl PageLifecycle<'_> {
         // LocalFrameView::UpdateLifecyclePhasesInternal runs the post-layout
         // snapshot clients once per update, then style and layout again if
         // one invalidated them (local_frame_view.cc:2461-2513): the
-        // scroll-marker groups apply their selected markers here.
-        if self.state.RunScrollMarkerSnapshotSteps() {
+        // scroll timelines and scroll-marker groups share this step.
+        if self.state.RunPostLayoutSnapshotSteps() {
             let _trace = browser_tracing::span("lifecycle", "Page.UpdateStyleAndLayout");
             self.state.UpdateStyleAndLayoutRecursive(LayoutUpdateKind::Paint)?;
             paint_clean = self.FramesPaintClean();
