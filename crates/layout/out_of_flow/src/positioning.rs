@@ -3153,7 +3153,7 @@ impl OutOfFlowLayoutPart {
     }
 
     // cpp: layoutng_out_of_flow/out_of_flow_layout_part.h:48-48
-    // cpp: layoutng_out_of_flow/out_of_flow_layout_part.cc:491-563
+    // core/layout/out_of_flow_layout_part.cc:615-687
     pub fn Run(&mut self) {
         let builder_ptr = self.container_builder_;
         if !RuntimeEnabledFeatures::FragmentedOofInCbEnabled() {
@@ -3177,30 +3177,22 @@ impl OutOfFlowLayoutPart {
             unsafe { &mut *builder_ptr }.AdjustFixedposContainingBlockForInnerMulticols();
         }
 
-        if unsafe { &*builder_ptr }.IsRoot() {
-            let mut child = node.FirstChild();
-            while !child.IsNull() {
-                if child.IsBlock() {
-                    let block_child = BlockNode::from(child.clone());
-                    if block_child.IsInTopOrViewTransitionLayer()
-                        && block_child.IsOutOfFlowPositioned()
-                    {
-                        unsafe { &mut *builder_ptr }.AddOutOfFlowChildCandidate(
-                            &block_child,
-                            &LogicalStaticPosition::default(),
-                            true,
-                        );
-                        if !RuntimeEnabledFeatures::FragmentedOofInCbEnabled() {
-                            self.HandleFragmentation();
-                        }
-                        candidates.Shrink(0);
-                        unsafe { &mut *builder_ptr }
-                            .SwapOutOfFlowPositionedCandidates(&mut candidates);
-                        self.LayoutCandidates(&candidates);
-                    }
-                }
-                child = child.NextSibling();
+        // Ordinary candidates have laid out their anchors. Process each
+        // top-layer candidate separately, starting at the root origin.
+        let mut next = unsafe { &*builder_ptr }.NextTopLayerCandidate(None);
+        while let Some(child) = next {
+            unsafe { &mut *builder_ptr }.AddOutOfFlowChildCandidate(
+                &child,
+                &LogicalStaticPosition::default(),
+                true,
+            );
+            if !RuntimeEnabledFeatures::FragmentedOofInCbEnabled() {
+                self.HandleFragmentation();
             }
+            candidates.Shrink(0);
+            unsafe { &mut *builder_ptr }.SwapOutOfFlowPositionedCandidates(&mut candidates);
+            self.LayoutCandidates(&candidates);
+            next = unsafe { &*builder_ptr }.NextTopLayerCandidate(Some(&child));
         }
 
         if !self.repeated_fixed_pos_boxes_.is_empty()

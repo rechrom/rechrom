@@ -1515,20 +1515,28 @@ impl BoxFragmentBuilder {
         {
             return true;
         }
-        if !self.IsRoot() || self.Node().ChildLayoutBlockedByDisplayLock() {
-            return false;
-        }
-        let mut child = self.Node().FirstChild();
+        self.NextTopLayerCandidate(None).is_some()
+    }
+
+    /// Blink core/layout/out_of_flow_layout_part.cc:643-675. Read the next
+    /// sibling only after the preceding node has been positioned. Its layout
+    /// can change the set of top-layer boxes, including their backdrops.
+    pub fn NextTopLayerCandidate(&self, previous: Option<&BlockNode>) -> Option<BlockNode> {
+        let mut child = match previous {
+            None if !self.IsRoot() || self.Node().ChildLayoutBlockedByDisplayLock() => return None,
+            None => self.Node().FirstChild(),
+            Some(block) => block.NextSibling(),
+        };
         while !child.IsNull() {
             if child.IsBlock() {
                 let block = BlockNode::from(child.clone());
                 if block.IsInTopOrViewTransitionLayer() && block.IsOutOfFlowPositioned() {
-                    return true;
+                    return Some(block);
                 }
             }
             child = child.NextSibling();
         }
-        false
+        None
     }
 
     // cpp: layoutng_fragment_tree/box_fragment_builder.h:813-816
