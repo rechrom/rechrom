@@ -4,36 +4,9 @@ use crate::runtime::{self, Command, Objects, RemoteValue as Remote};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 
-pub enum Promise<V> {
-    Other,
-    Pending,
-    Settled { value: V, rejected: bool },
-}
+pub use browser_inspection::runtime::{Evaluation, Promise, Properties, Property};
 
-pub enum Evaluation<V> {
-    Value(V),
-    Exception {
-        message: String,
-        line: usize,
-        column: usize,
-        url: String,
-        stack: String,
-    },
-}
-
-pub struct Property<V> {
-    pub name: String,
-    pub value: Option<V>,
-    pub writable: bool,
-    pub configurable: bool,
-}
-
-pub struct Properties<I> {
-    pub array_length: Option<u32>,
-    pub entries: I,
-}
-
-// Kept: runtime embedder access, impl in browser_app. Return own properties
+// Kept: runtime embedder access, impl in browser_devtools and WASI. Return own properties
 // without invoking accessors. Exception locations are one-based.
 pub trait Access<V> {
     fn evaluate(

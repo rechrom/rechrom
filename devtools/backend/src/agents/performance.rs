@@ -1,6 +1,7 @@
 //! Performance and PerformanceTimeline on the document sequence. The provider
 //! lends native entry fields in milliseconds. Only the agent uses CDP time.
-use crate::{Domain, Inspector};
+use crate::{Domain, Inspector, Metric};
+pub use browser_inspection::page::ShiftSource;
 use serde_json::{json, Value};
 use std::{
     cell::Cell,
@@ -73,6 +74,20 @@ pub struct Entry<'a> {
 }
 
 impl Timeline {
+    /// Native producers lend the strings and shift sources for this call.
+    /// Web sessions replay owned observations through the same entry.
+    pub fn record<S: AsRef<str>, I: IntoIterator<Item = ShiftSource>>(
+        &self, kind: &str, name: &str, start: f64, metric: Metric<S, I>,
+    ) {
+        let Some(entry) = self.entry(kind, name, start) else { return };
+        match metric {
+            Metric::Paint(r, l, z, url, id, n) => entry.largest_paint(r, l, z, url.as_ref(), id.as_ref(), n),
+            Metric::Shift(v, r, t, sources) => entry.layout_shift(v, r, t, sources.into_iter()),
+            Metric::Event(id, d, p, e) => entry.event_timing(id, d, p, e),
+        }
+    }
+
+
     pub fn entry<'a>(&self, kind: &'a str, name: &'a str, start: f64) -> Option<Entry<'a>> {
         Some(Entry {
             target: self.target.upgrade()?,
@@ -82,12 +97,6 @@ impl Timeline {
             start,
         })
     }
-}
-
-pub struct ShiftSource {
-    pub node: Option<u64>,
-    pub previous: [f64; 4],
-    pub current: [f64; 4],
 }
 
 impl Entry<'_> {

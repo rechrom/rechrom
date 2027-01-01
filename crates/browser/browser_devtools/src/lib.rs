@@ -12,12 +12,10 @@ mod web;
 #[cfg(not(target_arch = "wasm32"))]
 use devtools_backend as inspection;
 #[cfg(target_arch = "wasm32")]
-use web::{self as inspection, document, network, runtime};
+use web::{self as inspection, document};
 #[cfg(not(target_arch = "wasm32"))]
 mod document;
-#[cfg(not(target_arch = "wasm32"))]
 mod network;
-#[cfg(not(target_arch = "wasm32"))]
 mod runtime;
 
 #[cfg(target_arch = "wasm32")]
@@ -33,7 +31,9 @@ pub use inspection::{
 };
 #[cfg(not(target_arch = "wasm32"))]
 use inspection::{Frame, Target};
-pub use page::{console, resource_observer, DocumentTools, Inspection};
+pub use network::resource_observer;
+pub use page::{DocumentTools, Inspection};
+pub use runtime::console;
 #[cfg(target_arch = "wasm32")]
 pub use web::InspectionHost;
 

@@ -50,17 +50,7 @@ pub struct Node<'a> {
 
 /// Encode the alternating qualified name and value list used by DOM.Node.
 pub fn attributes<'a>(attributes: impl Iterator<Item = (&'a str, &'a str, &'a str)>) -> Vec<Value> {
-    let mut values = Vec::with_capacity(attributes.size_hint().0 * 2);
-    for (prefix, name, value) in attributes {
-        let name = if prefix.is_empty() {
-            name.to_owned()
-        } else {
-            format!("{prefix}:{name}")
-        };
-        values.push(Value::String(name));
-        values.push(value.into());
-    }
-    values
+    browser_inspection::dom::attributes(attributes)
 }
 
 pub enum Mutation<'a> {

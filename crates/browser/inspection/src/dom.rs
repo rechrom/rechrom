@@ -50,3 +50,18 @@ pub enum Kind {
     Fragment,
     ProcessingInstruction,
 }
+
+/// Encode the alternating qualified name and value list used by DOM.Node.
+pub fn attributes<'a, T: From<String>>(attributes: impl Iterator<Item = (&'a str, &'a str, &'a str)>) -> Vec<T> {
+    let mut values = Vec::with_capacity(attributes.size_hint().0 * 2);
+    for (prefix, name, value) in attributes {
+        let name = if prefix.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{prefix}:{name}")
+        };
+        values.push(name.into());
+        values.push(value.to_owned().into());
+    }
+    values
+}
