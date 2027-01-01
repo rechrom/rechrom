@@ -8,8 +8,8 @@
 // MatchRequest (RuleSetGroup, scope, ScopedStyleResolver).
 #![allow(non_snake_case)]
 
-use style_parser::css_property_value_set::RulePropertySetRef;
 use super::*;
+use style_parser::css_property_value_set::RulePropertySetRef;
 
 use crate::element_rule_collector::{
     ElementRuleCollector, ImplicitScopeRoots, MatchRequest, ScopedStyleResolver,
@@ -17,6 +17,9 @@ use crate::element_rule_collector::{
 use matching::part_names::PartNames;
 use style_sheets::active_style_sheets::ActiveStyleSheet;
 use style_sheets::cascade_layer_map::CascadeLayerMap;
+
+mod page;
+pub use page::PageStyleRequest;
 
 /// One active stylesheet's RuleSet plus the exact element that owns an
 /// implicit @scope for that CSSStyleSheet client. Keeping the trigger beside
@@ -575,43 +578,12 @@ impl<'d> StyleResolver<'d, '_> {
     // RuleSetGroups, cascade layer map and implicit @scope triggers. None when
     // the scope owns no active sheet (nothing to collect).
     fn ScopedRuleCollectionFor(&self, resolver: usize) -> Option<Rc<ScopedRuleCollection>> {
-        let cache = self.collaborators.rule_collections.as_ref();
-        if let Some(remembered) =
-            cache.and_then(|cache| cache.ForScope(&self.author_rule_sets, resolver))
-        {
-            return remembered;
-        }
-        let collection = self.PrepareScopedRuleCollection(resolver);
-        if let Some(cache) = cache {
-            cache.RememberScope(&self.author_rule_sets, resolver, collection.clone());
-        }
-        collection
-    }
-
-    fn PrepareScopedRuleCollection(&self, resolver: usize) -> Option<Rc<ScopedRuleCollection>> {
-        let inputs = self
-            .author_rule_sets
-            .iter()
-            .filter(|input| input.tree_scope_root.unwrap_or(self.document.Root()) == resolver)
-            .cloned()
-            .collect::<Vec<_>>();
-        if inputs.is_empty() {
-            return None;
-        }
-        let mut preparation_trace =
-            browser_tracing::span("style_match", "StyleResolver.PrepareRuleCollection");
-        let (prepared, cache_hit) =
-            if let Some(cache) = self.collaborators.rule_collections.as_ref() {
-                cache.Prepare(&inputs, CascadeOrigin::kAuthor)
-            } else {
-                (
-                    Rc::new(ScopedRuleCollection::new(&inputs, CascadeOrigin::kAuthor)),
-                    false,
-                )
-            };
-        preparation_trace.set("cache_hit", cache_hit as u8 as f64);
-        preparation_trace.set("rule_sets", inputs.len() as f64);
-        Some(prepared)
+        ScopedRules(
+            self.collaborators.rule_collections.as_ref(),
+            &self.author_rule_sets,
+            self.document.Root(),
+            resolver,
+        )
     }
 
     // cpp: CSSDefaultStyleSheets: the active UA sheet that owns `rules`.
@@ -1379,4 +1351,39 @@ fn ProfileStyleRules() -> bool {
     *PROFILE_RULES.get_or_init(|| {
         std::env::var_os("BROWSER_PROFILE_STYLE_RULES").is_some_and(|value| value == "1")
     })
+}
+
+// Page and element matching share the same document layer map and scope cache.
+fn ScopedRules(
+    cache: Option<&Rc<ScopedRuleCollectionCache>>,
+    author: &Rc<Vec<ActiveStyleSheetRuleSet>>,
+    root: usize,
+    scope: usize,
+) -> Option<Rc<ScopedRuleCollection>> {
+    if let Some(remembered) = cache.and_then(|cache| cache.ForScope(author, scope)) {
+        return remembered;
+    }
+    let inputs = author
+        .iter()
+        .filter(|input| input.tree_scope_root.unwrap_or(root) == scope)
+        .cloned()
+        .collect::<Vec<_>>();
+    let collection = (!inputs.is_empty()).then(|| {
+        let mut trace = browser_tracing::span("style_match", "StyleResolver.PrepareRuleCollection");
+        let (prepared, cache_hit) = if let Some(cache) = cache {
+            cache.Prepare(&inputs, CascadeOrigin::kAuthor)
+        } else {
+            (
+                Rc::new(ScopedRuleCollection::new(&inputs, CascadeOrigin::kAuthor)),
+                false,
+            )
+        };
+        trace.set("cache_hit", cache_hit as u8 as f64);
+        trace.set("rule_sets", inputs.len() as f64);
+        prepared
+    });
+    if let Some(cache) = cache {
+        cache.RememberScope(author, scope, collection.clone());
+    }
+    collection
 }

@@ -67,7 +67,7 @@ impl LayoutEngine {
 /// retained scroll update, where a scroll offset change on a clean tree only
 /// needs PrePaint's property update (PaintLayerScrollableArea::
 /// UpdateScrollOffset -> SetNeedsPaintPropertyUpdate).
-pub enum Until {
+pub enum Until<'a> {
     /// DocumentLifecycle::kLayoutClean: Document::UpdateStyleAndLayout /
     /// UpdateStyleAndLayoutForNode (document.cc) for script and CSSOM
     /// geometry reads. Lays out when dirty and publishes geometry only;
@@ -136,6 +136,12 @@ pub enum Until {
     /// `dom::DOMLayoutMutations::{UpdatePaintInputs,
     /// UpdateAnimatedPaintInputs}` until their callers rely on `Settled`.
     Settled(layout_base::layout_boundary_support::LayoutUpdateKind),
+    /// The same settled lifecycle, with the selected page cascade lent for
+    /// all pages, including positioning continuations and named retries.
+    Paginated(
+        layout_base::layout_boundary_support::LayoutUpdateKind,
+        &'a dyn layout_style::style::page_style::IPageStyleResolver,
+    ),
 }
 
 /// What [`LayoutEngine::Update`] did.
@@ -232,7 +238,7 @@ fn MutationInvalidation(mutation: &LayoutMutation<'_>) -> LifecycleInvalidation 
         // (local_frame_view.cc:4075-4085).
         LayoutMutation::SetLayoutSize { .. } => LifecycleInvalidation::LAYOUT,
         // LocalFrameView::ForceLayoutForPagination changes the printed ICB.
-        LayoutMutation::SetPrintPageArea(_) => LifecycleInvalidation::LAYOUT,
+        LayoutMutation::PageStyleChanged | LayoutMutation::SetPrintPageArea(_) => LifecycleInvalidation::LAYOUT,
         // Page::SetDeviceScaleFactor / Settings change ->
         // Page::SettingsChanged -> LayoutView::SetNeedsLayout for every frame
         // (page.cc).
@@ -370,7 +376,19 @@ impl LayoutEngine {
     /// `document` is leased for this call only, as for [`Self::Apply`].
     #[inline]
     pub fn Update(&mut self, document: &LayoutDocument, until: Until) -> LayoutUpdateResult {
+        if let Until::Paginated(_, styles) = until {
+            return layout_base::layout_engine::document_lease::WithPageStyles(
+                document,
+                styles,
+                || self.UpdateLeased(until),
+            );
+        }
         let _lease = DocumentLease::new(document);
+        self.UpdateLeased(until)
+    }
+
+    #[inline]
+    fn UpdateLeased(&mut self, until: Until) -> LayoutUpdateResult {
         match until {
             Until::LayoutClean => LayoutUpdateResult::Updated(self.engine.UpdateLayoutIfNeeded()),
             Until::PrePaint => LayoutUpdateResult::Updated(self.engine.LayoutIfNeeded()),
@@ -397,7 +415,7 @@ impl LayoutEngine {
                     laid_out: updated,
                 }
             }
-            Until::Settled(kind) => {
+            Until::Settled(kind) | Until::Paginated(kind, _) => {
                 let settled = self.engine.UpdateSettled(kind);
                 LayoutUpdateResult {
                     updated: settled.updated,

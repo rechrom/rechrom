@@ -34,32 +34,45 @@
 //! stored. Outside a lease `GetNode` answers None.
 
 use dom_node::{LiveNode, Node, PersistentDocument};
+use foundation::{AtomicString, Persistent};
+use layout_style::style::{computed_style::ComputedStyle, page_style::IPageStyleResolver};
 use std::cell::{Ref, RefCell};
 use std::marker::PhantomData;
 
-/// The Document type the lifecycle doors lease (`dom_node::Document`).
-pub use dom_node::PersistentDocument as LayoutDocument;
 /// The leased Document's lifecycle (Document::Lifecycle()), which the
 /// lifecycle owners past Layout advance themselves: PrePaint and Paint move
 /// it through kInPrePaint .. kPaintClean (LocalFrameView::
 /// RunPrePaintLifecyclePhase / RunPaintLifecyclePhase).
 pub use dom_node::document_lifecycle::{DocumentLifecycle, LifecycleState};
+/// The Document type the lifecycle doors lease (`dom_node::Document`).
+pub use dom_node::PersistentDocument as LayoutDocument;
+
+#[derive(Clone, Copy)]
+struct Lease {
+    document: *const PersistentDocument,
+    // Only WithPageStyles can install a non-null pointer. It borrows a
+    // local trait reference for the duration of that synchronous call.
+    pages: *const (),
+}
 
 thread_local! {
     // The open leases on this sequence, innermost last. Usually one entry;
     // a Paint over child frames or a nested document image adds a few.
-    static LEASED_DOCUMENTS: RefCell<Vec<*const PersistentDocument>> =
+    static LEASED_DOCUMENTS: RefCell<Vec<Lease>> =
         const { RefCell::new(Vec::new()) };
 }
 
-fn OpenLease(document: *const PersistentDocument) {
-    LEASED_DOCUMENTS.with(|leased| leased.borrow_mut().push(document));
+fn OpenLease(document: *const PersistentDocument, pages: *const ()) {
+    LEASED_DOCUMENTS.with(|leased| leased.borrow_mut().push(Lease { document, pages }));
 }
 
-fn CloseLease(document: *const PersistentDocument) {
+fn CloseLease(document: *const PersistentDocument, pages: *const ()) {
     LEASED_DOCUMENTS.with(|leased| {
         let mut leased = leased.borrow_mut();
-        if let Some(position) = leased.iter().rposition(|open| *open == document) {
+        if let Some(position) = leased
+            .iter()
+            .rposition(|open| open.document == document && open.pages == pages)
+        {
             leased.remove(position);
         }
     });
@@ -75,7 +88,7 @@ pub struct DocumentLease<'a> {
 impl<'a> DocumentLease<'a> {
     pub fn new(document: &'a PersistentDocument) -> Self {
         let document = document as *const PersistentDocument;
-        OpenLease(document);
+        OpenLease(document, std::ptr::null());
         Self {
             document,
             _document: PhantomData,
@@ -85,7 +98,7 @@ impl<'a> DocumentLease<'a> {
 
 impl Drop for DocumentLease<'_> {
     fn drop(&mut self) {
-        CloseLease(self.document);
+        CloseLease(self.document, std::ptr::null());
     }
 }
 
@@ -103,7 +116,7 @@ impl<'a> HeldDocumentLease<'a> {
         // The guard points into the RefCell, so the address stays fixed
         // while the guard (moved into the lease) lives.
         let document = &*guard as *const PersistentDocument;
-        OpenLease(document);
+        OpenLease(document, std::ptr::null());
         Self {
             document,
             _guard: guard,
@@ -121,7 +134,7 @@ impl<'a> HeldDocumentLease<'a> {
 
 impl Drop for HeldDocumentLease<'_> {
     fn drop(&mut self) {
-        CloseLease(self.document);
+        CloseLease(self.document, std::ptr::null());
     }
 }
 
@@ -132,7 +145,9 @@ impl Drop for HeldDocumentLease<'_> {
 /// as `&self` of the LayoutObject reading its node.
 #[inline]
 pub(crate) fn LeasedDocument<'a>() -> Option<&'a PersistentDocument> {
-    let document = LEASED_DOCUMENTS.with(|leased| leased.borrow().last().copied())?;
+    let document = LEASED_DOCUMENTS
+        .with(|leased| leased.borrow().last().copied())?
+        .document;
     // SAFETY: the pointer was stored by a live lease whose borrow outlives
     // every lease-scoped use (module contract).
     unsafe { document.as_ref() }
@@ -149,7 +164,7 @@ pub(crate) fn LeasedNode<'a>(node: Node) -> Option<LiveNode<'a>> {
             .borrow()
             .iter()
             .rev()
-            .copied()
+            .map(|entry| entry.document)
             // SAFETY: as in `LeasedDocument`.
             .find(|document| unsafe { &**document }.ArenaId() == arena)
     })?;
@@ -161,4 +176,33 @@ pub(crate) fn LeasedNode<'a>(node: Node) -> Option<LiveNode<'a>> {
 #[inline]
 pub fn HasDocumentLease() -> bool {
     LEASED_DOCUMENTS.with(|leased| !leased.borrow().is_empty())
+}
+
+/// The page cascade is lent only to a paginated update. The guard cannot
+/// leave the call or be forgotten by its caller, including during unwind.
+pub fn WithPageStyles<R>(
+    document: &PersistentDocument,
+    styles: &dyn IPageStyleResolver,
+    update: impl FnOnce() -> R,
+) -> R {
+    struct Guard(Lease);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            CloseLease(self.0.document, self.0.pages);
+        }
+    }
+    let pages = std::ptr::from_ref(&styles).cast::<()>();
+    OpenLease(document, pages);
+    let _guard = Guard(Lease { document, pages });
+    update()
+}
+
+/// Return only a rooted result. Neither the borrowed print inputs nor
+/// the selector and cascade services can escape this document lease.
+pub fn StyleForPage(index: usize, name: &AtomicString) -> Option<Persistent<ComputedStyle>> {
+    let lease = LEASED_DOCUMENTS.with(|stack| stack.borrow().last().copied())?;
+    // SAFETY: WithPageStyles keeps the trait reference on the stack
+    // through this call. Nested leases shadow it and restore it on drop.
+    let styles = unsafe { lease.pages.cast::<&dyn IPageStyleResolver>().as_ref() }?;
+    Some(styles.StyleForPage(index, name))
 }

@@ -114,6 +114,11 @@ pub trait IStyleEngine: 'static {
         element: dom::Element,
     ) -> Result<(), DocumentStyleError>;
     fn Query(&self) -> crate::queries::StyleQuery<'_>;
+    /// Lend the document's active page rules for one paginated update.
+    fn PrintPageStyles<'a>(
+        &'a mut self,
+        document: &'a dom::Document,
+    ) -> Option<Box<dyn layout_style::style::page_style::IPageStyleResolver + 'a>>;
     fn StyleForScrollbarPart(
         &mut self,
         document: &mut DOM,
@@ -398,6 +403,7 @@ mod recalc;
 mod resolve;
 mod rules;
 mod scrollbar;
+mod page;
 mod serialization;
 mod sheets;
 mod stats;
@@ -624,6 +630,12 @@ impl IStyleEngine for DocumentStyleEngine {
     #[inline]
     fn Query(&self) -> crate::queries::StyleQuery<'_> {
         DocumentStyleEngine::Query(self)
+    }
+    fn PrintPageStyles<'a>(
+        &'a mut self,
+        document: &'a dom::Document,
+    ) -> Option<Box<dyn layout_style::style::page_style::IPageStyleResolver + 'a>> {
+        self.BindPrintPageStyles(document)
     }
     #[inline]
     fn StyleForScrollbarPart(

@@ -278,7 +278,8 @@ impl LocalFrame {
 }
 
 impl Page {
-    /// Select a fixed content area in CSS pixels for the next layout.
+    /// Select a fixed sheet size in CSS pixels for the next layout.
+    /// Without author page margins the content fills the sheet.
     /// None ends pagination and restores the current screen viewport.
     /// Blink core/frame/local_frame.cc:1570-1668. All local frames use
     /// print media, but only the printed root is fitted to pages.

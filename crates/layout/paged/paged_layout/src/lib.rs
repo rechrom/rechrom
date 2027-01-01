@@ -72,6 +72,8 @@ impl IPagedLayoutEngine for PagedLayoutEngine {
         // counters in this fixed-size composition, so no total count pass.
         algorithm::LayoutPage(
             params.container,
+            params.index as usize,
+            &params.previous.PropagatedPageName(),
             params.previous.GetBreakToken(),
             params.layout_area,
         )

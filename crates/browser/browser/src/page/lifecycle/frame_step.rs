@@ -153,6 +153,14 @@ impl PageState {
                 style::mutation::StyleMutation::FontsNeedUpdate,
             );
         }
+        if doc.view.print_page_area.get().is_some() {
+            // @page rules can be inserted or removed without invalidating
+            // a single element. A clean lifecycle skips this notification.
+            doc.Layout().borrow_mut().Apply(
+                doc.engines.document.borrow().GetDocument(),
+                LayoutMutation::PageStyleChanged,
+            );
+        }
         lifecycle.AdvanceTo(LifecycleState::StyleClean);
         update.set_args(&|| tl::json!({
             "beginData":{"frame":frame.state.Identity().to_string()},
@@ -420,9 +428,16 @@ impl PageState {
                         let mut heap_scope = foundation::LayoutHeapScope::new();
                         heap_scope.DeferCollection();
                         let owner = doc.engines.document.borrow();
-                        doc.Layout()
-                            .borrow_mut()
-                            .Update(owner.GetDocument(), Until::Settled(purpose))
+                        let document = owner.GetDocument();
+                        let mut print_style = doc.view.print_page_area.get()
+                            .map(|_| doc.Style().borrow_mut());
+                        let pages = print_style.as_mut()
+                            .and_then(|style| style.PrintPageStyles(document));
+                        let until = match pages.as_deref() {
+                            Some(styles) => Until::Paginated(purpose, styles),
+                            None => Until::Settled(purpose),
+                        };
+                        doc.Layout().borrow_mut().Update(document, until)
                     };
                     updated |= result.updated;
                     laid_out |= result.laid_out;

@@ -112,6 +112,17 @@ impl LayoutEngine {
                 available_size,
                 viewport,
             } => return self.apply_layout_size(available_size, viewport),
+            LayoutMutation::PageStyleChanged => {
+                if self.frame_state_.print_page_area.is_none() {
+                    return false;
+                }
+                if let Some(tree) = self.tree_.as_mut().filter(|tree| tree.HasRoot()) {
+                    tree.RootMut().SetNeedsLayoutAndIntrinsicWidthsRecalcAndFullPaintInvalidation(
+                        &raw const crate::internal::layout_invalidation_reason::kStyleChange,
+                    );
+                }
+                return self.frame_input_needs_layout();
+            }
             LayoutMutation::SetPrintPageArea(area) => {
                 if self.frame_state_.print_page_area == area {
                     return false;
@@ -449,6 +460,7 @@ impl LayoutEngine {
             // above).
             LayoutMutation::SetLayoutSize { .. }
             | LayoutMutation::SetPrintPageArea(_)
+            | LayoutMutation::PageStyleChanged
             | LayoutMutation::SetFrameEnvironment(_)
             | LayoutMutation::CompatibilityModeChanged(_)
             | LayoutMutation::FullscreenElementChanged { .. }

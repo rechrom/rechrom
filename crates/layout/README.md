@@ -1457,8 +1457,8 @@ Existing hosts that construct these parameters must supply this callback.
 A bare registry or an explicit `paged: None` leaves screen layout and
 non-paginated print media available.
 
-Call `Page::SetPrintPageArea(Some(size))` with the content area in CSS pixels
-before the next layout. The root frame uses that area and child frames keep
+Call `Page::SetPrintPageArea(Some(size))` with the sheet size in CSS pixels
+before the next layout. The root frame uses that size and child frames keep
 their viewport sizes. Passing `None` restores the screen viewport.
 Each page container has one border box and one page area. The content
 continues across page areas. An element's CSS `page` value can force a
@@ -1467,9 +1467,12 @@ to read `PageCount()`, `NamedPageAtIndex(index)` or
 `StitchedPageContentRect(index)` from the current fragments. Indices start
 at zero. Screen layout has zero pages.
 
-This composition uses equal page areas with no margins. Matching author
-`@page` rules, page counters, fitting to printer hardware and PDF output
-remain open. See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs),
+Author `@page` margins reduce the content area on each sheet. The
+[page style resolver](../../docs/logs/architecture/layout-page-margins.md)
+uses the page name, index and root direction. When the content selects a
+different name, the root can repeat the page from its incoming break token.
+The sheet determines the viewport size. Page counters, fitting to printer
+hardware and PDF output remain open. See the [page tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs),
 [named pages](../../docs/logs/architecture/layout-named-pages.md)
 and [fragment repetition](../../docs/logs/architecture/layout-fragment-repetition.md).
 

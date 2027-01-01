@@ -70,6 +70,7 @@ pub mod engine;
 pub use engine as document_style_engine;
 /// Instances and scoped inputs for assembling the built-in StyleEngine.
 pub mod embedder {
+    pub use layout_style::style::page_style::IPageStyleResolver;
     pub use style_model::kleene_value::KleeneValue as ContainerConditionValue;
     pub use ::resolver::style_cascade::engine::{
         IInterpolationApplicationEngine, InterpolationApplicationEngine, InterpolationContext, InterpolationKind,
@@ -105,7 +106,7 @@ pub mod embedder {
         CascadeFallback,
     };
     pub use ::resolver::{
-        style_resolver::{ComputedStyleHandle, StyleResolutionFailure, ViewportStyleRequest},
+        style_resolver::{ComputedStyleHandle, PageStyleRequest, StyleResolutionFailure, ViewportStyleRequest},
         IStyleResolverEngine, StyleResolution, StyleResolutionResult, StyleResolveRequest,
         StyleResolverEngine, StyleValueRequest,
     };

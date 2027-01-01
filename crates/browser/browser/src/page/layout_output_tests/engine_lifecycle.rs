@@ -245,6 +245,12 @@ impl IStyleEngine for Traced<style::StyleEngine> {
         self.1.queried.set(self.1.queried.get() + 1);
         self.0.Query()
     }
+    fn PrintPageStyles<'a>(
+        &'a mut self,
+        document: &'a dom::Document,
+    ) -> Option<Box<dyn crate::IPageStyleResolver + 'a>> {
+        self.0.PrintPageStyles(document)
+    }
     fn StyleForScrollbarPart(
         &mut self,
         document: &mut DOM,
@@ -706,7 +712,8 @@ impl crate::IStyleAdjusterEngine for FixtureAdjuster {
 /// Resolve the unrelated leaf without invoking the CSS resolver. Delegate
 /// the target, then adjust the returned builder before the document takes it.
 #[derive(Default)]
-struct FixtureResolver {
+pub(super) struct FixtureResolver {
+    pub(super) pages: RefCell<Vec<(usize, std::string::String)>>,
     inner: crate::StyleResolverEngine,
     viewports: RefCell<Vec<dom::Node>>,
     independent: RefCell<Vec<dom::Node>>,
@@ -715,6 +722,24 @@ struct FixtureResolver {
 }
 
 impl crate::IStyleResolverEngine for FixtureResolver {
+    fn ResolvePageStyle(
+        &self,
+        request: crate::PageStyleRequest<'_>,
+    ) -> Result<crate::ComputedStyleHandle, Vec<crate::CascadeFallback>> {
+        let name = request.name.Utf8();
+        let override_margin = name == "Inset";
+        self.pages.borrow_mut().push((request.index, name));
+        let resolved = self.inner.ResolvePageStyle(request)?;
+        if !override_margin {
+            return Ok(resolved);
+        }
+        let mut builder = layout_style::style::computed_style::ComputedStyleBuilder::from_style(
+            unsafe { &*resolved.Get() },
+        );
+        builder.SetMarginLeft(&foundation::Length::Fixed(13));
+        Ok(Persistent::from_ptr(builder.TakeStyle().cast_mut()))
+    }
+
     fn ResolveViewportStyle(
         &self,
         request: crate::ViewportStyleRequest<'_>,

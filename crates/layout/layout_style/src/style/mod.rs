@@ -60,6 +60,7 @@ pub mod offset_path_operation;
 pub mod ordered_named_grid_lines;
 pub mod outline_type;
 pub mod page_orientation;
+pub mod page_style;
 pub mod page_size_type;
 pub mod paint_images;
 pub mod position_area;

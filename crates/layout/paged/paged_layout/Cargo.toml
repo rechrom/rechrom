@@ -9,3 +9,4 @@ layout_base = { path = "../../layout_base", features = ["translation_in_progress
 page_area = { path = "../page_area" }
 browser_tracing = { path = "../../../base/tracing" }
 layout_geometry = { path = "../../layout_geometry" }
+layout_style = { path = "../../layout_style" }

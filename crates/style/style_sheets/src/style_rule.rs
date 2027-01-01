@@ -903,6 +903,10 @@ impl StyleRulePage {
     pub fn SelectorList(&self) -> &CSSSelectorList {
         &self.selector_list_
     }
+    /// The page cascade retains the original declaration handle.
+    pub fn SharedProperties(&self) -> RulePropertySetRef {
+        self.properties_.clone()
+    }
     pub fn Properties(&self) -> &CSSPropertyValueSet {
         &self.properties_
     }

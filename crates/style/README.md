@@ -119,6 +119,14 @@ reads computed properties for CSSOM.
    [Detach](style/src/engine.rs) releases document state
    and notifies the same instances.
 
+For paginated updates the document lends its
+[page styles](style/src/engine/page.rs) to Layout. The selected resolver
+handles `ResolvePageStyle(PageStyleRequest)`. Its
+[page rule collector](resolve/resolver/src/style_resolver/match_rules/page.rs)
+uses the same scoped rule collections and cascade as element matching.
+The [page margin tests](../browser/browser/src/page/layout_output_tests/layout_packages/paged.rs)
+exercise an injected resolver across document replacement.
+
 ## Shared matching
 
 [ElementRuleCollector](matching/matching/src/element_rule_collector.rs) borrows the

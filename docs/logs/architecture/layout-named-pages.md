@@ -49,17 +49,12 @@ Chromium `6c1d401fcca5e1b0030563a90c2f2bba168e0c15`, under
 - `layout/layout_view.cc:784-801` and `layout/pagination_utils.cc:338-368,397-454`
   read the container, name and stitched area from the current fragment tree.
 
-## Remaining style boundary
+## Page styles
 
-The page area still has the dimensions supplied by the host. The CSS
-`page` property selects breaks and names. Author `@page` rules do not yet
-resize those areas. In Chromium, `css/page_rule_collector.cc:63-124,137-182`
-matches the selector against the page name, index and document direction.
-`css/resolver/style_resolver.cc:2182-2270` resolves the style.
-`layout/paginated_root_layout_algorithm.cc:59-80` retries the same incoming
-break token when the first layout discovers another name. That retry will
-matter once page geometry can vary. Page margins and margin-box counters
-also remain open.
+The [page margin change](layout-page-margins.md) extends this sequence
+with page style matching. A named page can have a different content area
+on the same fixed sheet size. The layout root retries the incoming break
+token when the content selects another name.
 
 ## Verification
 

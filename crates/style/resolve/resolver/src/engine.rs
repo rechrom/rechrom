@@ -8,8 +8,8 @@ use crate::style_cascade::engine::{IStyleCascadeEngine, StyleCascadeEngine};
 use crate::style_cascade::CascadeFallback;
 pub use crate::style_resolver::StyleResolveRequest;
 use crate::style_resolver::{
-    BaseStyleOutput, ComputedStyleHandle, RuleMatchingInputs, StyleResolutionFailure,
-    StyleResolver, StyleResolverInputs, ViewportStyleRequest,
+    BaseStyleOutput, ComputedStyleHandle, PageStyleRequest, RuleMatchingInputs,
+    StyleResolutionFailure, StyleResolver, StyleResolverInputs, ViewportStyleRequest,
 };
 use layout_style::style::computed_style::ComputedStyleBuilder;
 use matching::selector_checker::IStyleRuleMatchingEngine;
@@ -28,6 +28,12 @@ pub trait IStyleResolverEngine {
     /// Resolve the LayoutView style after element updates and on clean
     /// passes. The document owns the commit and Layout notification.
     fn ResolveViewportStyle(&self, request: ViewportStyleRequest<'_>) -> ComputedStyleHandle;
+
+    /// Match page selectors and cascade into an anonymous block.
+    fn ResolvePageStyle(
+        &self,
+        request: PageStyleRequest<'_>,
+    ) -> Result<ComputedStyleHandle, Vec<CascadeFallback>>;
 
     /// StyleResolver::ComputeValue on a clone, without matching or publication.
     fn ComputeValue(&self, request: StyleValueRequest<'_, '_>) -> Result<(), CascadeFallback>;
@@ -75,6 +81,13 @@ impl Default for StyleResolverEngine {
 }
 
 impl IStyleResolverEngine for StyleResolverEngine {
+    fn ResolvePageStyle(
+        &self,
+        request: PageStyleRequest<'_>,
+    ) -> Result<ComputedStyleHandle, Vec<CascadeFallback>> {
+        request.Resolve(self.cascade.as_ref())
+    }
+
     fn ResolveViewportStyle(&self, request: ViewportStyleRequest<'_>) -> ComputedStyleHandle {
         request.Propagate()
     }

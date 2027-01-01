@@ -414,6 +414,13 @@ impl crate::embedder::IStyleRuleMatchingEngine for ResolverCalls {
 }
 
 impl crate::embedder::IStyleResolverEngine for ResolverCalls {
+    fn ResolvePageStyle(
+        &self,
+        request: crate::embedder::PageStyleRequest<'_>,
+    ) -> Result<crate::embedder::ComputedStyleHandle, Vec<crate::embedder::CascadeFallback>> {
+        self.inner.ResolvePageStyle(request)
+    }
+
     fn ResolveViewportStyle(
         &self,
         request: crate::embedder::ViewportStyleRequest<'_>,

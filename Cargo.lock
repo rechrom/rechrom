@@ -5259,6 +5259,7 @@ dependencies = [
  "foundation",
  "layout_base",
  "layout_geometry",
+ "layout_style",
  "page_area",
 ]
 

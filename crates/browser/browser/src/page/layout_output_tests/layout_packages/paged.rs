@@ -571,3 +571,229 @@ fn vertical_pages_advance_in_the_block_direction_in_stitched_space() {
         assert!(stitched_pages(&page).is_empty());
     });
 }
+
+// Chromium 156, 120 by 60 CSS px, zero printer margins. Each rectangle
+// is local to the sheet. The content length stays constant across breaks.
+#[test]
+fn page_margins_use_the_sheet_axes_and_the_current_page_selector() {
+    crate::test_thread::run(|| {
+        for (css, size, expected) in [
+            (
+                "@page{size:120px 60px;--inset:5px;margin:var(--inset) 10px}",
+                "height:56px",
+                vec![[0, 0, 120, 56]],
+            ),
+            (
+                "@media print{@page{margin:4px!important}}@page :first{margin:9px}",
+                "height:54px",
+                vec![[4, 4, 112, 52], [4, 4, 112, 2]],
+            ),
+            (
+                "@page Other{margin:10px}",
+                "page:report;height:61px",
+                vec![[0, 0, 120, 60], [0, 0, 120, 1]],
+            ),
+            (
+                "@page{margin:5px 10px}",
+                "height:130px",
+                vec![[10, 5, 100, 50], [10, 5, 100, 50], [10, 5, 100, 30]],
+            ),
+            (
+                "@page :first{margin:10px 15px}@page :left{margin:0 20px}@page :right{margin:5px 3px}",
+                "height:125px",
+                vec![[15, 10, 90, 40], [20, 0, 80, 60], [3, 5, 114, 25]],
+            ),
+            (
+                "html{direction:rtl}@page :left{margin:10px 20px}@page :right{margin:5px 3px}",
+                "height:80px",
+                vec![[20, 10, 80, 40], [3, 5, 114, 40]],
+            ),
+            (
+                "@page{margin:10%}",
+                "height:51px",
+                vec![[12, 6, 96, 48], [12, 6, 96, 3]],
+            ),
+            (
+                "@page{margin:60px}",
+                "height:61px",
+                vec![[0, 0, 120, 60], [0, 0, 120, 1]],
+            ),
+            (
+                "html{writing-mode:vertical-rl}@page{margin:5px 10px}",
+                "width:130px",
+                vec![[10, 5, 100, 50], [80, 5, 30, 50]],
+            ),
+        ] {
+            let body = format!("<style>{css}</style><div id=flow style='{size}'></div>");
+            assert_eq!(
+                print_flow(&body, 120., 60.),
+                expected.into_iter().map(|r| vec![r]).collect::<Vec<_>>(),
+                "{css}"
+            );
+        }
+    });
+}
+
+#[test]
+fn named_page_style_restarts_the_current_area_from_the_incoming_token() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>body{margin:0}
+          @page Cover{margin:10px 20px}
+          @page chapter:left{margin:0 9px}
+          @page chapter{margin:5px 3px}
+          @page cover{margin:18px}
+          </style><div id=title style="page:Cover;height:55px"></div>
+          <div id=text style="page:chapter;height:55px"></div>"#,
+        )
+        .unwrap();
+        page.SetPrintPageArea(Some(Size {
+            width: 120.,
+            height: 60.,
+        }))
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        foundation::CollectLayoutHeapForTesting();
+        assert_eq!(page_names(&page), ["Cover", "Cover", "chapter", "chapter"]);
+        assert_eq!(
+            printed_rects(&page, "title"),
+            [
+                vec![[20, 10, 80, 40]],
+                vec![[20, 10, 80, 15]],
+                vec![],
+                vec![]
+            ]
+        );
+        assert_eq!(
+            printed_rects(&page, "text"),
+            [vec![], vec![], vec![[3, 5, 114, 50]], vec![[9, 0, 102, 5]]]
+        );
+        assert_eq!(
+            stitched_pages(&page),
+            [
+                [0, 0, 80, 40],
+                [0, 40, 80, 40],
+                [0, 80, 114, 50],
+                [0, 130, 102, 60]
+            ]
+        );
+    });
+}
+
+#[test]
+fn page_cascade_uses_the_document_layers_media_and_inherited_variables() {
+    crate::test_thread::run(|| {
+        let body = r#"<style>html{--pad:8px}@layer low,high;
+            @layer high{@page{margin-left:var(--pad)}}
+            @layer low{@page{margin:4px}}
+            @media screen{@page{margin:30px}}</style>
+            <div id=flow style="height:58px"></div>"#;
+        assert_eq!(
+            print_flow(body, 120., 60.),
+            [vec![[8, 4, 108, 52]], vec![[8, 4, 108, 6]]]
+        );
+    });
+}
+
+#[test]
+fn positioned_continuations_use_the_printable_area() {
+    crate::test_thread::run(|| {
+        let body = r#"<style>@page{margin:5px 10px}</style>
+            <div id=flow style="position:absolute;top:110px;left:0;width:8px;height:10px"></div>"#;
+        assert_eq!(
+            print_flow(body, 120., 60.),
+            [vec![], vec![], vec![[10, 15, 8, 10]]]
+        );
+    });
+}
+
+#[test]
+fn page_only_sheet_edits_rebuild_existing_pages_and_remove_margins() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        page.ParseDocumentSource("<!doctype html><style>body{margin:0}</style><style id=sheet>@page{margin:10px}</style><div id=flow style='height:55px'></div>").unwrap();
+        page.SetPrintPageArea(Some(Size {
+            width: 120.,
+            height: 60.,
+        }))
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(
+            printed_rects(&page, "flow"),
+            [vec![[10, 10, 100, 40]], vec![[10, 10, 100, 15]]]
+        );
+        for (css, expected) in [
+            ("@page{margin:2px 5px}", vec![vec![[5, 2, 110, 55]]]),
+            ("", vec![vec![[0, 0, 120, 55]]]),
+            (
+                "@page{margin:4px}",
+                vec![vec![[4, 4, 112, 52]], vec![[4, 4, 112, 3]]],
+            ),
+        ] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetTextContent,
+                target_node_id: id(&page.state, "sheet"),
+                value: css.into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(printed_rects(&page, "flow"), expected, "{css}");
+        }
+        page.ParseDocumentSource(FLOW).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(stitched_pages(&page)[0], [0, 0, 120, 60]);
+    });
+}
+
+#[test]
+fn the_selected_page_resolver_handles_named_retries_and_releases_its_inputs() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let resolver = Rc::new(super::super::engine_lifecycle::FixtureResolver::default());
+        let mut rendering = navigation_engines();
+        let style = style::StyleEngine::new(
+            &rendering.initial.document.borrow(),
+            crate::StyleComponents {
+                resolver: resolver.clone(),
+                ..Default::default()
+            },
+        );
+        rendering.initial.style = Some(Rc::new(RefCell::new(style)));
+        rendering.initial.layout = Some(Rc::new(RefCell::new(layout::LayoutEngine::new(
+            &crate::CreateLayoutRegistry(),
+        ))));
+        let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+        let html = "<!doctype html><style>body{margin:0}@page Inset{margin:4px}</style><div id=flow style='page:Inset;height:18px'></div>";
+        page.ParseDocumentSource(html).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert!(resolver.pages.borrow().is_empty());
+        page.SetPrintPageArea(Some(Size {
+            width: 120.,
+            height: 60.,
+        }))
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(printed_rects(&page, "flow"), [vec![[13, 4, 103, 18]]]);
+        let calls = resolver.pages.borrow().clone();
+        assert!(
+            calls.ends_with(&[(0, "".into()), (0, "Inset".into())]),
+            "{calls:?}"
+        );
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(*resolver.pages.borrow(), calls);
+        page.ParseDocumentSource(FLOW).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(stitched_pages(&page)[0], [0, 0, 120, 60]);
+        assert_eq!(*resolver.pages.borrow(), calls);
+        page.ParseDocumentSource(html).unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(printed_rects(&page, "flow"), [vec![[13, 4, 103, 18]]]);
+        assert!(resolver.pages.borrow().len() > calls.len());
+        drop(page);
+        assert_eq!(Rc::strong_count(&resolver), 1);
+    });
+}

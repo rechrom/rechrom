@@ -1653,6 +1653,7 @@ impl CSSParserImpl<'_> {
             }
             CSSAtRuleID::kCSSAtRuleNamespace => parser.ConsumeNamespaceRule(stream),
             CSSAtRuleID::kCSSAtRuleFontFace => parser.ConsumeFontFaceRule(stream),
+            CSSAtRuleID::kCSSAtRulePage => parser.ConsumePageRule(stream),
             CSSAtRuleID::kCSSAtRuleFontFeatureValues => parser.ConsumeFontFeatureValuesRule(stream),
             CSSAtRuleID::kCSSAtRuleStylistic
             | CSSAtRuleID::kCSSAtRuleStyleset
