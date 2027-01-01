@@ -61,7 +61,6 @@ pub type Handle = (u64, u64);
 pub type Declaration = (String, String, bool);
 pub type Source = Option<(u64, [u32; 4], String)>;
 pub type Rules = (Vec<Declaration>, Vec<(String, Vec<Declaration>, Source)>);
-pub type Properties = (Option<u32>, Vec<(String, Option<u64>, bool, bool)>);
 pub type Headers = Vec<(String, String)>;
 #[derive(Serialize, Deserialize)]
 pub enum Action {
@@ -86,17 +85,6 @@ pub enum Action {
     Release(Vec<u64>),
 }
 
-#[derive(Serialize, Deserialize)]
-pub enum Evaluation {
-    Value(u64),
-    Exception(String, usize, usize, String, String),
-}
-#[derive(Serialize, Deserialize)]
-pub enum Promise {
-    Other,
-    Pending,
-    Settled(u64, bool),
-}
 #[derive(Serialize, Deserialize, Clone)]
 pub enum Primitive {
     Undefined,
@@ -146,12 +134,6 @@ pub enum Resource {
     Received(Vec<u8>, usize, Option<Duration>),
     Finished(Option<u64>, Option<Duration>),
     Failed(String, bool),
-}
-#[derive(Serialize, Deserialize, Clone)]
-pub enum Metric {
-    Paint(f64, f64, u64, String, String, Option<u64>),
-    Shift(f64, bool, f64, Vec<(Option<u64>, [f64; 4], [f64; 4])>),
-    Event(u64, f64, f64, f64),
 }
 #[derive(Serialize, Deserialize, Clone)]
 pub enum Probe {

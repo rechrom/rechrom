@@ -1,7 +1,7 @@
 //! Replay the engine's observations through the same agents as native CDP.
 use super::{call, document};
-use crate::{performance::ShiftSource, runtime::ConsoleArgument, Inspector, NetworkAgent};
-use browser_inspection::wire::{Metric, Primitive, Probe, Request, Resource};
+use crate::{runtime::ConsoleArgument, Inspector, NetworkAgent};
+use browser_inspection::wire::{Primitive, Probe, Request, Resource};
 use std::{sync::Arc, time::Instant};
 
 fn argument(p: Primitive) -> ConsoleArgument<Primitive> {
@@ -43,23 +43,7 @@ pub(super) fn apply(i: &Arc<Inspector>, probe: Probe, at: Instant) {
         }
         Probe::Mutation(h, change) => document::mutation(i, h, change),
         Probe::Metric(kind, name, start, metric) => document::metric(|observer| {
-            let Some(entry) = observer.entry(&kind, &name, start) else {
-                return;
-            };
-            match metric {
-                Metric::Paint(r, l, z, url, id, n) => entry.largest_paint(r, l, z, &url, &id, n),
-                Metric::Shift(v, r, t, s) => entry.layout_shift(
-                    v,
-                    r,
-                    t,
-                    s.into_iter().map(|(node, previous, current)| ShiftSource {
-                        node,
-                        previous,
-                        current,
-                    }),
-                ),
-                Metric::Event(id, d, p, e) => entry.event_timing(id, d, p, e),
-            }
+            observer.record(&kind, &name, start, metric);
         }),
         Probe::Resource(id, kind, event) => {
             let a = NetworkAgent {

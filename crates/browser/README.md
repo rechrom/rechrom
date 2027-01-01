@@ -385,6 +385,14 @@ and window check the tab ID. The [document owner](browser_devtools/src/page.rs)
 serves inspection requests on the existing Page queue. Web builds use the
 [injected provider](browser_devtools/src/web.rs) with the inspection contract.
 
+Both paths use the same [resource observer](browser_devtools/src/network.rs),
+[script result conversion](browser_devtools/src/runtime.rs) and
+[performance entry extraction](browser_devtools/src/page.rs). Native agents
+borrow headers, body chunks and layout-shift sources during each call.
+The Web feed takes bounded snapshots for the provider's next poll. Live
+VM values stay on the document sequence and the Web provider receives
+opaque IDs scoped to its connection.
+
 With `cdp-diagnostics` the [DevTools tracing adapter](browser_devtools/src/tracing.rs)
 connects DevTools to the optional [performance](../base/tracing/src/performance.rs)
 and [smoothness](../base/tracing/src/smoothness.rs) reports in `browser_tracing`.

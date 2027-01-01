@@ -1,9 +1,7 @@
 //! Engine services for an injected provider. The window and its document
 //! sequence do not parse protocol requests or own protocol sessions.
 pub(crate) mod document;
-pub(crate) mod network;
 mod observations;
-pub(crate) mod runtime;
 pub use browser_inspection::*;
 pub(crate) use observations::Domain;
 pub use observations::Inspector;
