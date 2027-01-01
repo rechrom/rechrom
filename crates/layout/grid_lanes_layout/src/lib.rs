@@ -3,8 +3,10 @@
 #![allow(non_snake_case)]
 
 mod algorithm;
+mod alignment;
 mod baselines;
 mod contributions;
+mod openings;
 mod placement;
 mod sizing;
 

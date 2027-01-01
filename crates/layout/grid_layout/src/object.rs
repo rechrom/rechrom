@@ -4,7 +4,6 @@ use crate::{
     cache::SubgridMinMaxSizesCache,
 };
 use foundation::{LayoutUnit, MakeGarbageCollected, Member, Traceable, Visitor};
-use crate::tracks::GridLayoutTrackCollection;
 use layout_base::{
     internal::{
         block_node::BlockNode,
@@ -311,7 +310,7 @@ impl LayoutGrid {
         };
         let mut sizes = Vec::with_capacity(tracks.EndLineOfImplicitGrid().min(10_000_000) as usize);
         for i in 0..tracks.RangeCount() {
-            let repeater = Self::ComputeTrackSizeRepeaterForRange(tracks, i);
+            let repeater = tracks.ComputeTrackSizeRepeaterForRange(i);
             for j in 0..tracks.RangeTrackCount(i) {
                 sizes.push(repeater[j as usize % repeater.len()]);
                 debug_assert!(sizes.len() <= 10_000_000);
@@ -326,64 +325,14 @@ impl LayoutGrid {
     pub fn GridTrackPositions(&self, direction: GridTrackSizingDirection) -> Vec<LayoutUnit> {
         self.CheckIsNotDestroyed();
         let layout = unsafe { &*self.LayoutData() };
-        Self::ComputeExpandedPositions(unsafe {
+        unsafe {
             &*if direction == kForColumns {
                 layout.Columns()
             } else {
                 layout.Rows()
             }
-        })
-    }
-    // cpp: layoutng_grid/layout_grid.cc:331-365
-    pub fn ComputeTrackSizeRepeaterForRange(
-        tracks: &GridLayoutTrackCollection,
-        index: u32,
-    ) -> Vec<LayoutUnit> {
-        let count = tracks.RangeSetCount(index);
-        if count == 0 {
-            return vec![LayoutUnit::default()];
         }
-        let mut sizes = Vec::with_capacity(count as usize);
-        let begin = tracks.RangeBeginSetIndex(index);
-        for i in begin..begin + count {
-            let size = tracks.GetSetOffset(i + 1) - tracks.GetSetOffset(i);
-            let track_count = tracks.GetSetTrackCount(i);
-            debug_assert!(size >= LayoutUnit::default());
-            let size = (size - tracks.GutterSize() * track_count).ClampNegativeToZero();
-            debug_assert!(track_count > 0);
-            sizes.push(size / track_count);
-        }
-        sizes
-    }
-    // cpp: layoutng_grid/layout_grid.cc:368-409
-    pub fn ComputeExpandedPositions(tracks: &GridLayoutTrackCollection) -> Vec<LayoutUnit> {
-        let mut positions = Vec::with_capacity(
-            tracks
-                .EndLineOfImplicitGrid()
-                .wrapping_add(1)
-                .min(10_000_001) as usize,
-        );
-        let mut offset = tracks.GetSetOffset(0);
-        positions.push(offset);
-        let mut last_gutter = LayoutUnit::default();
-        'build: for i in 0..tracks.RangeCount() {
-            let sizes = Self::ComputeTrackSizeRepeaterForRange(tracks, i);
-            last_gutter = if tracks.RangeSetCount(i) != 0 {
-                tracks.GutterSize()
-            } else {
-                LayoutUnit::default()
-            };
-            for j in 0..tracks.RangeTrackCount(i) {
-                offset += sizes[j as usize % sizes.len()] + last_gutter;
-                positions.push(offset);
-                debug_assert!(positions.len() <= 10_000_001);
-                if positions.len() == 10_000_001 {
-                    break 'build;
-                }
-            }
-        }
-        *positions.last_mut().unwrap() -= last_gutter;
-        positions
+        .ComputeExpandedPositions()
     }
 }
 

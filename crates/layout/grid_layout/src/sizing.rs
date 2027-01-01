@@ -4,7 +4,6 @@ use crate::{
     node::GridNode,
     tree::{GridSizingSubtree, SubgriddedItemData},
     track_sizing::GridTrackSizingAlgorithm,
-    object::LayoutGrid,
 };
 use font_engine::description::FontBaseline;
 use foundation::LayoutUnit;
@@ -63,7 +62,7 @@ pub fn BuildGridTrackGapData(
     kind: GridTrackGapType,
     geometry: &mut GapGeometry,
 ) -> GridTrackGapData {
-    let positions = LayoutGrid::ComputeExpandedPositions(tracks);
+    let positions = tracks.ComputeExpandedPositions();
     let mut data = GridTrackGapData {
         track_count: positions.len() as u32 - 1,
         ..Default::default()

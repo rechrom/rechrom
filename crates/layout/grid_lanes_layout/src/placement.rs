@@ -1,6 +1,11 @@
 //! Blink core/layout/grid_lanes/grid_lanes_running_positions.cc:19-236,738-772.
 //! Non-dense placement only needs the open end of each track.
+use crate::openings::{Openings, Placement};
 use foundation::LayoutUnit;
+use grid_tracks::{
+    items::{GridItemData, GridItemDataUpdateSpanProvider, GridItems},
+    tracks::GridLayoutTrackCollection,
+};
 use layout_style::style::grid_area::GridSpan;
 use std::collections::VecDeque;
 
@@ -10,6 +15,7 @@ pub(super) struct RunningPositions {
     reverse: bool,
     tolerance: LayoutUnit,
     gap: LayoutUnit,
+    openings: Option<Openings>,
 }
 
 impl RunningPositions {
@@ -21,7 +27,24 @@ impl RunningPositions {
             reverse,
             tolerance,
             gap,
+            openings: None,
         }
+    }
+
+    pub fn TrackOpenings(&mut self, tracks: &GridLayoutTrackCollection, dense: bool) {
+        self.openings = Some(Openings::new(tracks, dense));
+    }
+
+    pub fn AlignmentCandidates(
+        &self,
+        items: &GridItems,
+        tracks: &GridLayoutTrackCollection,
+        extent: LayoutUnit,
+    ) -> Vec<(u32, LayoutUnit)> {
+        self.openings
+            .as_ref()
+            .expect("stacking alignment tracks openings")
+            .AlignmentCandidates(&self.ends, items, tracks, extent, self.gap)
     }
 
     // grid_lanes_running_positions.h:108-112, .cc:324-359.
@@ -83,6 +106,40 @@ impl RunningPositions {
             GridSpan::TranslatedDefiniteGridSpan(line as u32, (line + width) as u32),
             start,
         )
+    }
+
+    // grid_lanes_layout_algorithm.cc:1393-1435,1530-1566. Place only
+    // after measuring the outer size. Filling a skipped space preserves
+    // the ordinary cursor, even when the item switches to another span.
+    pub fn Place(
+        &mut self,
+        index: u32,
+        item: &mut GridItemData,
+        tracks: &GridLayoutTrackCollection,
+        start: LayoutUnit,
+        size: LayoutUnit,
+    ) -> LayoutUnit {
+        let axis = tracks.Direction();
+        let span = *item.Span(axis);
+        if let Some(openings) = &mut self.openings {
+            let placement = Placement {
+                span,
+                auto: item.is_auto_placed,
+                start,
+                size: (size + self.gap).ClampNegativeToZero(),
+                index,
+            };
+            if let Some((packed, offset)) =
+                openings.Pack(&mut self.ends, &placement, self.reverse, self.tolerance)
+            {
+                // The chosen span already uses translated track indices.
+                GridItemDataUpdateSpanProvider(item, &packed, axis, 0, tracks);
+                return offset;
+            }
+            openings.Record(&self.ends, &placement);
+        }
+        self.Advance(span, item.is_auto_placed, start, size);
+        start
     }
 
     // grid_lanes_layout_algorithm.cc:1379-1393,1533-1567. Negative

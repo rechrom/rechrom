@@ -43,7 +43,11 @@ impl Measurement<'_> {
             item,
             self.containing,
             LayoutResultCacheSlot::kMeasure,
-            fixed_inline,
+            if item.is_parallel_with_root_grid {
+                LogicalSize::new(fixed_inline.unwrap_or(kIndefiniteSize), kIndefiniteSize)
+            } else {
+                LogicalSize::new(kIndefiniteSize, fixed_inline.unwrap_or(kIndefiniteSize))
+            },
         )
     }
 

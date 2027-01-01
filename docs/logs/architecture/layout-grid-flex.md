@@ -29,7 +29,10 @@ Grid Lanes stays independently optional. Both `grid_layout` and
 The [single-axis algorithm](layout-optional.md#grid-lanes-track-sizing-and-placement)
 shares the line resolver, item and group data, intrinsic minimum rules
 and track machinery with Grid. Each sizing callback borrows the current
-track geometry to apply the limits of the candidate span.
+track geometry to apply the limits of the candidate span. Both engines
+expand repeated sets through `GridLayoutTrackCollection`. Grid uses
+these positions for its gap geometry. Grid Lanes uses them to check
+the size of a candidate span during dense packing.
 
 Both contracts require `ILayoutAlgorithmEngine<BlockLayoutParams<'a>,
 BlockMeasureParams<'a>>`, named and anonymous creation, and the family

@@ -2,6 +2,7 @@
 //! The grid axis uses shared tracks. The other axis stacks items at the
 //! current open end of each span.
 use crate::{
+    alignment,
     baselines::Baselines,
     placement::RunningPositions,
     sizing::{SizeTracks, Tolerance},
@@ -57,9 +58,6 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
 
     fn new(params: &LayoutAlgorithmParams) -> Self {
         let base = Base::from_params(params);
-        if base.Style().IsGridLanesPackDense() {
-            Unsupported("Grid Lanes dense placement");
-        }
         Self { base }
     }
 
@@ -80,12 +78,12 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
                 let min = SizeTracks(base, &mut items, SizingConstraint::kMinContent);
                 sizes.min_size = min.tracks.CalculateSetSpanSize();
             } else {
-                let mut positions = Positions(base, &max.tracks);
+                let mut positions = Positions(base, &max.tracks, false);
                 for index in 0..items.Size() {
                     let item = items.At(index);
                     let (span, start) = positions.Resolve(*item.Span(kForRows));
                     item.resolved_position.SetSpan(&span, kForRows);
-                    let (space, _, _) =
+                    let (space, _) =
                         ChildSpace(base, item, &max.tracks, LayoutResultCacheSlot::kMeasure);
                     let contribution = ComputeMinAndMaxContentContribution(
                         base.Style(),
@@ -96,9 +94,10 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
                     let margins =
                         ComputeMarginsFor(&space, item.node.Style(), base.GetConstraintSpace());
                     depends |= contribution.depends_on_block_constraints;
-                    positions.Advance(
-                        span,
-                        item.is_auto_placed,
+                    positions.Place(
+                        index,
+                        item,
+                        &max.tracks,
                         start,
                         contribution.sizes.max_size + margins.InlineSum(),
                     );
@@ -123,15 +122,20 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         let sized = SizeTracks(base, &mut items, SizingConstraint::kLayout);
         let tracks = &sized.tracks;
         let columns = tracks.Direction() == kForColumns;
-        let mut positions = Positions(base, tracks);
+        let mut positions = Positions(base, tracks, items.HasStackingAxisAlignment());
         let mut children = Vec::with_capacity(items.Size() as usize);
         for index in 0..items.Size() {
             let item = items.At(index);
             let (span, start) = positions.Resolve(*item.Span(tracks.Direction()));
             item.resolved_position.SetSpan(&span, tracks.Direction());
-            let child = Child::Layout(base, item, tracks, start);
-            positions.Advance(span, item.is_auto_placed, start, child.outer_size);
-            children.push(child);
+            children.push(Child::Layout(
+                base,
+                item,
+                tracks,
+                &mut positions,
+                index,
+                start,
+            ));
         }
         let edges = *base.BorderScrollbarPadding();
         let content = if columns {
@@ -157,10 +161,12 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
         );
         let block_content = (block - edges.BlockSum()).ClampNegativeToZero();
         let inline_content = base.ChildAvailableSize().inline_size;
-        let stack_size = if columns {
-            block_content
-        } else {
+        let stack_size = if !columns {
             inline_content
+        } else if base.ChildAvailableSize().block_size == kIndefiniteSize {
+            content
+        } else {
+            base.ChildAvailableSize().block_size
         };
         // Lines 181-218. Reversed scroll containers anchor overflowing
         // tracks to the opposite edge without changing their sizes.
@@ -203,10 +209,13 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
                 item,
                 &LogicalBoxFragment::new(direction, physical),
                 offset.block_offset,
+                child.start,
             );
             builder.AddResult(result, offset, Some(child.margins), None, null());
         }
         baselines.Publish(builder);
+        alignment::Apply(base, &positions, &items, tracks, stack_size);
+        let builder = &mut base.container_builder_;
         for node in positioned {
             let position = LogicalStaticPosition::from_offset(edges.StartOffset());
             builder.AddOutOfFlowChildCandidateDefault(&node, &position);
@@ -226,6 +235,9 @@ fn Collect(base: &Base, mut positioned: Option<&mut Vec<BlockNode>>) -> GridItem
     }
     let style = base.Style();
     let columns = style.GridLanesTrackSizingDirection() == kForColumns;
+    if positioned.is_some() && alignment::ContainerHasAlignment(style, columns) {
+        items.SetHasStackingAxisAlignment();
+    }
     let mut child = base.Node().FirstChild();
     while !child.IsNull() {
         let next = child.NextSibling();
@@ -239,6 +251,12 @@ fn Collect(base: &Base, mut positioned: Option<&mut Vec<BlockNode>>) -> GridItem
             if item.IsSubgrid() {
                 Unsupported("Grid Lanes nested subgrid");
             }
+            if positioned.is_some()
+                && !items.HasStackingAxisAlignment()
+                && alignment::ItemHasAlignment(item.node.Style(), columns)
+            {
+                items.SetHasStackingAxisAlignment();
+            }
             needs_sort |= item.node.Style().Order() != 0;
             items.AppendItem(MakeGarbageCollected(item));
         }
@@ -250,7 +268,7 @@ fn Collect(base: &Base, mut positioned: Option<&mut Vec<BlockNode>>) -> GridItem
     items
 }
 
-fn Positions(base: &Base, tracks: &GridLayoutTrackCollection) -> RunningPositions {
+fn Positions(base: &Base, tracks: &GridLayoutTrackCollection, alignment: bool) -> RunningPositions {
     let style = base.Style();
     let available = base.ChildAvailableSize();
     let stack_axis = if tracks.Direction() == kForColumns {
@@ -265,6 +283,9 @@ fn Positions(base: &Base, tracks: &GridLayoutTrackCollection) -> RunningPosition
         GridTrackSizingAlgorithm::CalculateGutterSize(style, available, stack_axis),
     );
     positions.Collapse(tracks.CollapsedTrackIndexes());
+    if style.IsGridLanesPackDense() || alignment {
+        positions.TrackOpenings(tracks, style.IsGridLanesPackDense());
+    }
     positions
 }
 
@@ -275,17 +296,25 @@ fn ChildSpace(
     item: &mut GridItemData,
     tracks: &GridLayoutTrackCollection,
     slot: LayoutResultCacheSlot,
-) -> (ConstraintSpace, LayoutUnit, LayoutUnit) {
+) -> (ConstraintSpace, LayoutUnit) {
     GridItemDataComputeSetIndicesProvider(item, tracks);
-    let mut start = LayoutUnit::new();
-    let size = GridItemDataCalculateAvailableSizeProvider(item, tracks, &mut start);
+    let size = GridItemDataCalculateAvailableSizeProvider(item, tracks, std::ptr::null_mut());
     let mut available = *base.ChildAvailableSize();
     if tracks.Direction() == kForColumns {
         available.inline_size = size;
     } else {
         available.block_size = size;
     }
-    (Space(base, item, available, slot, None), start, size)
+    (
+        Space(
+            base,
+            item,
+            available,
+            slot,
+            LogicalSize::new(kIndefiniteSize, kIndefiniteSize),
+        ),
+        size,
+    )
 }
 
 // Lines 3136-3174, 3357-3377. A fallback fixes the child's inline
@@ -295,7 +324,7 @@ pub(super) fn Space(
     item: &GridItemData,
     containing: LogicalSize,
     slot: LayoutResultCacheSlot,
-    fixed_inline: Option<LayoutUnit>,
+    fixed: LogicalSize,
 ) -> ConstraintSpace {
     let mut builder = ConstraintSpaceBuilder::new_with_inline_size_adjustment(
         base.GetConstraintSpace(),
@@ -306,14 +335,13 @@ pub(super) fn Space(
     builder.SetCacheSlot(slot);
     builder.SetIsPaintedAtomically(true);
     let mut available = containing;
-    if let Some(size) = fixed_inline {
-        if item.is_parallel_with_root_grid {
-            available.inline_size = size;
-            builder.SetIsFixedInlineSize(true);
-        } else {
-            available.block_size = size;
-            builder.SetIsFixedBlockSize(true);
-        }
+    if fixed.inline_size != kIndefiniteSize {
+        available.inline_size = fixed.inline_size;
+        builder.SetIsFixedInlineSize(true);
+    }
+    if fixed.block_size != kIndefiniteSize {
+        available.block_size = fixed.block_size;
+        builder.SetIsFixedBlockSize(true);
     }
     builder.SetAvailableSize(available);
     builder.SetPercentageResolutionSize(containing);
@@ -336,9 +364,11 @@ impl Child {
         base: &Base,
         item: &mut GridItemData,
         tracks: &GridLayoutTrackCollection,
+        positions: &mut RunningPositions,
+        index: u32,
         start: LayoutUnit,
     ) -> Self {
-        let (space, offset, size) = ChildSpace(base, item, tracks, LayoutResultCacheSlot::kLayout);
+        let (space, size) = ChildSpace(base, item, tracks, LayoutResultCacheSlot::kLayout);
         let result = item.node.Layout(&space, null(), null(), null());
         let parent = base.GetConstraintSpace();
         let margins = ComputeMarginsFor(&space, item.node.Style(), parent);
@@ -360,7 +390,8 @@ impl Child {
                 fragment.InlineSize() + margins.InlineSum(),
             )
         };
-        let grid = offset
+        let start = positions.Place(index, item, tracks, start, outer_size);
+        let grid = tracks.GetSetOffset(item.SetIndices(axis).begin)
             + AlignmentOffset(
                 size,
                 grid_size,

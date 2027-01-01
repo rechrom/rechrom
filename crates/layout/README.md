@@ -501,7 +501,7 @@ old `layoutng_*` source-package names at the repository boundary.
   `grid_layout` owns the grid tree, subtree cursors, two-dimensional
   placement and gap aggregation. The [grid_tracks](grid_tracks/src/lib.rs)
   package owns line resolution, item and group data, contribution rules,
-  track sizes and baseline storage.
+  track sizes, expanded line positions and baseline storage.
   Both Grid and Grid Lanes use it. The Grid Lanes
   registry forwards opaque request and item pointers. Only the algorithms
   interpret them. Constraint-space reuse checks pointer identity first and
@@ -1207,7 +1207,13 @@ limits before the algorithm computes the repeat count. Collapsed
 `auto-fit` tracks stay out of the stacking extent.
 Column layouts measure the combined track extent. Row layouts measure
 the inline stack by placing the children's max-content contributions.
-Both passes exclude the trailing stacking gap. The experimental display
+Both passes exclude the trailing stacking gap. Dense packing checks
+[earlier openings](grid_lanes_layout/src/openings.rs) after resolving the
+child's outer size. It can move the item only to a span of the same size.
+[Stacking-axis alignment](grid_lanes_layout/src/alignment.rs) uses the
+remaining space directly after the item in every track it spans. Only
+stretch on an automatically sized item requires another child layout.
+The experimental display
 value still requires a computed style supplied by the host. The
 [browser tests](../browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
 exercise the selection and the default exposure guard. See the

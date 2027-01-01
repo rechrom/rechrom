@@ -13,8 +13,8 @@ use layout_style::style::{
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Lane {
-    first: Option<LayoutUnit>,
-    last: Option<LayoutUnit>,
+    first: Option<(LayoutUnit, LayoutUnit)>,
+    last: Option<(LayoutUnit, LayoutUnit)>,
 }
 
 pub(super) enum Baselines {
@@ -39,12 +39,13 @@ impl Baselines {
         item: &GridItemData,
         fragment: &LogicalBoxFragment,
         offset: LayoutUnit,
+        position: LayoutUnit,
     ) {
         match self {
             Self::Rows(rows) => rows.AccumulateItem(item, fragment, offset),
             Self::Columns(columns) => {
-                // Non-dense placement visits the items in each lane in
-                // stacking order, even when the fill direction is reversed.
+                // Dense items can precede an item already visited. Compare
+                // stacking positions before the fill-reverse reflection.
                 let Some(first) = fragment.FirstBaseline() else {
                     return;
                 };
@@ -54,8 +55,12 @@ impl Baselines {
                 let range =
                     item.StartLine(kForColumns) as usize..item.EndLine(kForColumns) as usize;
                 for lane in &mut columns[range] {
-                    lane.first.get_or_insert(offset + first);
-                    lane.last = Some(offset + last);
+                    if lane.first.is_none_or(|(start, _)| position < start) {
+                        lane.first = Some((position, offset + first));
+                    }
+                    if lane.last.is_none_or(|(start, _)| position >= start) {
+                        lane.last = Some((position, offset + last));
+                    }
                 }
             }
         }
@@ -65,8 +70,14 @@ impl Baselines {
         let (first, last) = match self {
             Self::Rows(rows) => (rows.FirstBaseline(), rows.LastBaseline()),
             Self::Columns(columns) => (
-                columns.iter().filter_map(|lane| lane.first).min(),
-                columns.iter().filter_map(|lane| lane.last).max(),
+                columns
+                    .iter()
+                    .filter_map(|lane| lane.first.map(|(_, value)| value))
+                    .min(),
+                columns
+                    .iter()
+                    .filter_map(|lane| lane.last.map(|(_, value)| value))
+                    .max(),
             ),
         };
         if let Some(value) = first {

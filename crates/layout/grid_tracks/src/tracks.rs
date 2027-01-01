@@ -13,6 +13,56 @@ use layout_style::style::{
     grid_track_size::GridTrackSize,
 };
 
+impl GridLayoutTrackCollection {
+    // cpp: layoutng_grid/layout_grid.cc:331-365
+    pub fn ComputeTrackSizeRepeaterForRange(&self, index: u32) -> Vec<LayoutUnit> {
+        let count = self.RangeSetCount(index);
+        if count == 0 {
+            return vec![LayoutUnit::default()];
+        }
+        let mut sizes = Vec::with_capacity(count as usize);
+        let begin = self.RangeBeginSetIndex(index);
+        for i in begin..begin + count {
+            let size = self.GetSetOffset(i + 1) - self.GetSetOffset(i);
+            let track_count = self.GetSetTrackCount(i);
+            debug_assert!(size >= LayoutUnit::default());
+            let size = (size - self.GutterSize() * track_count).ClampNegativeToZero();
+            debug_assert!(track_count > 0);
+            sizes.push(size / track_count);
+        }
+        sizes
+    }
+    // cpp: layoutng_grid/layout_grid.cc:368-409
+    pub fn ComputeExpandedPositions(&self) -> Vec<LayoutUnit> {
+        let mut positions = Vec::with_capacity(
+            self.EndLineOfImplicitGrid()
+                .wrapping_add(1)
+                .min(10_000_001) as usize,
+        );
+        let mut offset = self.GetSetOffset(0);
+        positions.push(offset);
+        let mut last_gutter = LayoutUnit::default();
+        'build: for i in 0..self.RangeCount() {
+            let sizes = self.ComputeTrackSizeRepeaterForRange(i);
+            last_gutter = if self.RangeSetCount(i) != 0 {
+                self.GutterSize()
+            } else {
+                LayoutUnit::default()
+            };
+            for j in 0..self.RangeTrackCount(i) {
+                offset += sizes[j as usize % sizes.len()] + last_gutter;
+                positions.push(offset);
+                debug_assert!(positions.len() <= 10_000_001);
+                if positions.len() == 10_000_001 {
+                    break 'build;
+                }
+            }
+        }
+        *positions.last_mut().unwrap() -= last_gutter;
+        positions
+    }
+}
+
 // cpp: layoutng_grid/grid_track_collection.cc:21-23
 pub fn RangeEndLine(collection: &GridLayoutTrackCollection, index: u32) -> u32 {
     collection

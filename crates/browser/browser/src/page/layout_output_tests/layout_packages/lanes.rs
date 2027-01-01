@@ -277,3 +277,96 @@ fn grid_lanes_auto_fit_recomputes_flexible_tracks_when_spans_change() {
         assert_eq!(rect(&page, "b"), [108., 0., 50., 15.]);
     });
 }
+
+fn dense_page(context: &crate::BrowserContext, source: &str) -> Page {
+    let mut page = host_page(
+        context,
+        layout::LayoutOptions {
+            grid: None,
+            grid_lanes: Some(Arc::new(GridLanesLayoutEngine)),
+            ..Default::default()
+        },
+    );
+    page.ParseDocumentSource(source).unwrap();
+    enable_grid_lanes(&mut page, |builder| {
+        builder.SetGridLanesPack(style_values::EGridLanesPack::kDense);
+        builder.SetFlowToleranceOwned(FlowTolerance::from_length(&foundation::Length::Fixed(0)));
+    });
+    page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+    page
+}
+
+#[test]
+fn grid_lanes_dense_intersects_openings_and_keeps_the_upper_remainder() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = dense_page(
+            &context,
+            r#"<!doctype html><style>body{margin:0}#lanes{width:max-content;gap:4px;
+            grid-template-columns:repeat(3,32px)}</style><div id="lanes">
+            <div style="height:50px"></div><div style="height:28px"></div>
+            <div style="height:9px"></div><div style="height:9px;grid-column:span 3"></div>
+            <div id="span" style="height:9px;grid-column:span 2"></div>
+            <div id="small" style="height:5px"></div>
+            <div style="height:7px"></div><div style="height:11px"></div></div>"#,
+        );
+        assert_eq!(rect(&page, "span"), [36., 32., 68., 9.]);
+        assert_eq!(rect(&page, "small"), [72., 13., 32., 5.]);
+        page.ApplyDOMMutation(DOMMutation {
+            mutation_type: DOMMutationType::kSetAttribute,
+            target_node_id: id(&page.state, "span"),
+            name: "style".into(),
+            value: "height:24px;grid-column:span 2".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+        assert_eq!(rect(&page, "span"), [0., 67., 68., 24.]);
+        assert_eq!(rect(&page, "lanes"), [0., 0., 104., 91.]);
+    });
+}
+
+#[test]
+fn grid_lanes_dense_rows_measure_the_packed_inline_extent_after_resize() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = dense_page(
+            &context,
+            r#"<!doctype html><style>body{margin:0}#lanes{width:max-content;gap:4px;
+            grid-template-rows:30px 30px}</style><div id="lanes">
+            <div style="width:42px"></div><div style="width:9px;grid-row:span 2"></div>
+            <div id="c" style="width:22px"></div><div style="width:11px"></div>
+            <div style="width:15px"></div></div>"#,
+        );
+        assert_eq!(rect(&page, "lanes"), [0., 0., 74., 64.]);
+        for (width, x, y, expected) in [(47, 59., 0., 106.), (8, 0., 34., 55.)] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "c"),
+                name: "style".into(),
+                value: format!("width:{width}px").into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            assert_eq!(rect(&page, "lanes")[2], expected);
+            assert_eq!(rect(&page, "c")[..2], [x, y]);
+        }
+    });
+}
+
+#[test]
+fn grid_lanes_dense_stretch_uses_only_the_space_above_the_next_item() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let page = dense_page(
+            &context,
+            r#"<!doctype html><style>body{margin:0}#lanes{width:max-content;height:113px;
+            gap:4px;grid-template-columns:repeat(2,36px)}</style><div id="lanes">
+            <div style="height:48px"></div><div id="below" style="grid-column:span 2;height:13px"></div>
+            <div id="fill" style="min-height:11px;align-self:stretch"></div></div>"#,
+        );
+        assert_eq!(rect(&page, "fill"), [40., 0., 36., 48.]);
+        assert_eq!(rect(&page, "below"), [0., 52., 76., 13.]);
+    });
+}

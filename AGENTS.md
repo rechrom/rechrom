@@ -966,8 +966,10 @@ internal.
   stacks children on the other. Group items by span and baseline group
   for sizing. Share measured contributions across candidate positions.
   Resolve intrinsic repeat sizes before computing the final repeat count.
-  Keep running positions local to each pass and move the cursor only
-  for auto-placed items.
+  Keep running positions local to each pass. Only ordinary automatic
+  placement advances the cursor. Dense packing reuses the measured
+  child on an equal-sized span and leaves the cursor in place.
+  Track skipped space only for dense packing or stacking-axis alignment.
   The `replaced_layout` engine in
   `LayoutOptions.replaced` owns creation, image and video updates,
   natural sizing, Measure and Layout. BlockNode passes the intrinsic
