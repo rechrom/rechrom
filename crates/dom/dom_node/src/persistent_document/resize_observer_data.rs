@@ -1,6 +1,8 @@
 //! Element::EnsureResizeObserverData: the canonical Element strongly retains
 //! observations. Observer/Controller target links in the shared owner are weak.
 use super::*;
+impl crate::supplementable::Supplement<DOMNode> for ElementResizeObserverState {}
+
 #[derive(Default)]
 pub(super) struct ElementResizeObserverState {
     data: Rc<resize_observer::ResizeObserverData>,
@@ -9,11 +11,7 @@ pub(super) struct ElementResizeObserverState {
 impl PersistentDocument {
     fn EnsureResizeObserverState(&self, node: usize) -> Rc<ElementResizeObserverState> {
         assert_eq!(self.arena[node].node_type, DOMNodeType::kElement);
-        self.arena[node]
-            .resize_observer
-            .borrow_mut()
-            .get_or_insert_with(|| Rc::new(ElementResizeObserverState::default()))
-            .clone()
+        self.arena[node].supplements.Ensure()
     }
     pub fn EnsureResizeObserverData(&self, node: usize) -> Rc<resize_observer::ResizeObserverData> {
         self.EnsureResizeObserverState(node).data.clone()
@@ -22,7 +20,7 @@ impl PersistentDocument {
         &self,
         node: usize,
     ) -> Option<Rc<dyn resize_observer::ResizeObserverTarget>> {
-        let state = self.arena[node].resize_observer.borrow().clone()?;
+        let state = self.arena[node].supplements.Get::<ElementResizeObserverState>()?;
         let target = state.target.borrow().clone();
         target
     }

@@ -1,10 +1,15 @@
 //! ElementIntersectionObserverData and Document's canonical controller slot.
 use super::*;
+impl crate::supplementable::Supplement<DOMNode> for ElementIntersectionObserverState {}
+
 #[derive(Default)]
 pub(super) struct ElementIntersectionObserverState {
     data: Rc<intersection_observer::ElementIntersectionObserverData>,
     target: RefCell<Option<Rc<dyn intersection_observer::IntersectionObserverTarget>>>,
 }
+impl crate::supplementable::Supplement<crate::document_metadata::DocumentMetadata>
+    for intersection_observer::IntersectionObserverController {}
+
 impl PersistentDocument {
     /// Factory-retained HTMLImageElement class, shared by LazyMediaHelper.
     pub fn IsHTMLImageElement(&self, node: usize) -> bool {
@@ -16,11 +21,7 @@ impl PersistentDocument {
             self.Node(node).Type(),
             DOMNodeType::kElement | DOMNodeType::kDocument
         ));
-        self.arena[node]
-            .intersection_observer
-            .borrow_mut()
-            .get_or_insert_with(|| Rc::new(ElementIntersectionObserverState::default()))
-            .clone()
+        self.arena[node].supplements.Ensure()
     }
     pub fn EnsureIntersectionObserverData(
         &self,
@@ -32,7 +33,7 @@ impl PersistentDocument {
         &self,
         node: usize,
     ) -> Option<Rc<dyn intersection_observer::IntersectionObserverTarget>> {
-        let state = self.arena[node].intersection_observer.borrow().clone()?;
+        let state = self.arena[node].supplements.Get::<ElementIntersectionObserverState>()?;
         let target = state.target.borrow().clone();
         target
     }
@@ -59,9 +60,8 @@ impl PersistentDocument {
         }
         self.document_metadata
             .get(&document.Id())?
-            .intersection_observer_controller
-            .get()
-            .cloned()
+            .supplements
+            .Get()
     }
     pub fn SetIntersectionController(
         &self,
@@ -75,9 +75,8 @@ impl PersistentDocument {
         self.document_metadata
             .get(&document.Id())
             .expect("Document metadata allocated with owner")
-            .intersection_observer_controller
-            .set(controller)
-            .unwrap_or_else(|_| panic!("one Document intersection controller"));
+            .supplements
+            .Provide(controller);
     }
     pub fn IntersectionObserverOwnerDocument(&self, node: usize) -> crate::Node {
         if self.Node(node).Type() == DOMNodeType::kDocument {
@@ -90,9 +89,8 @@ impl PersistentDocument {
     }
     pub(super) fn RecordIntersectionObserverConnected(&self, node: usize) {
         if self.arena[node]
-            .intersection_observer
-            .borrow()
-            .as_ref()
+            .supplements
+            .Get::<ElementIntersectionObserverState>()
             .is_some_and(|state| !state.data.IsEmpty())
         {
             self.AttributeLifecycle()

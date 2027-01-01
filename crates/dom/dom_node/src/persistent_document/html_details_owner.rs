@@ -409,9 +409,7 @@ impl PersistentDocument {
     }
     pub fn IsDetailsSlotElement(&self, slot: usize) -> bool {
         self.arena[slot]
-            .display_lock_context
-            .borrow()
-            .as_ref()
+            .GetDisplayLockContext()
             .is_some_and(|context| context.is_details_slot_element)
     }
     /// Source virtual HTML interactive-content facts for classes whose default

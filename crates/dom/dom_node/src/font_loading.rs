@@ -264,6 +264,8 @@ impl FontFace {
         }
     }
 }
+impl crate::supplementable::Supplement<crate::document_metadata::DocumentMetadata> for FontLoadingDocument {}
+
 pub struct FontLoadingDocument {
     faces: RefCell<HashMap<FontFaceOwner, Weak<FontFace>>>,
     manager: RefCell<Option<Rc<RefCell<RenderBlockingResourceManager>>>>,
@@ -653,9 +655,8 @@ impl crate::persistent_document::PersistentDocument {
             .document_metadata
             .get(&self.Node(self.Root()).Id())
             .expect("Document font loading supplement")
-            .font_loading
-            .get_or_init(Default::default)
-            .clone();
+            .supplements
+            .Ensure::<FontLoadingDocument>();
         owner.BindDocument(
             self.NativeExecutionContextLifetime(),
             self.GetRenderBlockingResourceManager(),

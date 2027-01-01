@@ -204,7 +204,7 @@ impl PersistentDocument {
         // Range's initial loop notifies for each source vector entry; later
         // AddForcedUpdateScopeForContext guards membership exactly as source.
         for element in self.InclusiveAncestorsOfRange(&range) {
-            if self.arena[element].display_lock_context.borrow().is_some() {
+            if self.arena[element].HasDisplayLockContext() {
                 scope.AddContext(self, element, true);
             }
         }
@@ -250,7 +250,7 @@ impl PersistentDocument {
         }
         let inclusive = self.Node(node).Type() == DOMNodeType::kElement
             && include_self
-            && self.arena[node].display_lock_context.borrow().is_some();
+            && self.arena[node].HasDisplayLockContext();
         let mut ancestor = if inclusive {
             Some(node)
         } else {
@@ -259,7 +259,7 @@ impl PersistentDocument {
         while let Some(element) = ancestor {
             ancestor = self.FlatTreeParent(element);
             if self.Node(element).Type() == DOMNodeType::kElement
-                && self.arena[element].display_lock_context.borrow().is_some()
+                && self.arena[element].HasDisplayLockContext()
             {
                 scope.AddContext(self, element, false);
             }
@@ -365,7 +365,13 @@ impl PersistentDocument {
         emit_warnings: bool,
         in_script_context: bool,
     ) {
-        let should_warn = emit_warnings && in_script_context && self.arena[element].display_lock_context.borrow().as_ref().is_some_and(|context| context.is_locked && (!context.IsActivatable(DisplayLockActivationReason::Any) || foundation::RuntimeEnabledFeatures::WarnOnContentVisibilityRenderAccessEnabled()));
+        let should_warn = emit_warnings
+            && in_script_context
+            && self.arena[element].GetDisplayLockContext().is_some_and(|context| {
+                context.is_locked
+                    && (!context.IsActivatable(DisplayLockActivationReason::Any)
+                        || foundation::RuntimeEnabledFeatures::WarnOnContentVisibilityRenderAccessEnabled())
+            });
         if !should_warn {
             return;
         }

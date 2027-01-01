@@ -561,12 +561,7 @@ impl PersistentDocument {
         }
         let mut ancestor = self.FlatTreeParent(node);
         while let Some(index) = ancestor {
-            if self.arena[index]
-                .display_lock_context
-                .borrow()
-                .as_ref()
-                .is_some_and(|context| !context.ShouldPaintChildren())
-            {
+            if !self.DisplayLockShouldPaintChildren(index) {
                 return true;
             }
             ancestor = self.FlatTreeParent(index);

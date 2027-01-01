@@ -46,9 +46,7 @@ impl DocumentTextEncoding {
 pub(crate) struct DocumentMetadata {
     pub(crate) frame_owner_loading: crate::frame_owner_loading::FrameOwnerLoadingDocument,
     pub(crate) runtime_features: crate::document_policy::DocumentRuntimeFeatureFacts,
-    pub(crate) intersection_observer_controller:
-        std::cell::OnceCell<std::rc::Rc<intersection_observer::IntersectionObserverController>>,
-    pub(crate) font_loading: std::cell::OnceCell<std::rc::Rc<crate::font_loading::FontLoadingDocument>>,
+    pub(crate) supplements: crate::supplementable::Supplementable<Self>,
     pub(crate) link_preloads: std::cell::RefCell<std::collections::VecDeque<crate::font_preload::FontPreloadMutation>>,
     pub(crate) required_document_policy:
         std::rc::Rc<crate::document_policy::DocumentPolicyFeatureState>,
