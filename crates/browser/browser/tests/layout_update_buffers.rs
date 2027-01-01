@@ -230,6 +230,82 @@ fn complete_tree_updates_survive_reorder_removal_and_failed_build() {
     });
 }
 
+fn inline_text(engine: &LayoutEngine) -> String {
+    use layout::result::FragmentCursor;
+    let result = engine.GetLayoutResult().unwrap();
+    let mut walk = vec![result.FragmentCursor()];
+    let mut text = String::new();
+    while let Some(cursor) = walk.pop() {
+        if let FragmentCursor::Inline { item, items, .. } = cursor {
+            if item.IsText() {
+                text.push_str(&item.Text(items).ToString().Utf8());
+            }
+        }
+        let next = walk.len();
+        walk.extend(cursor.Children());
+        walk[next..].reverse();
+    }
+    text
+}
+
+#[test]
+fn generated_text_keeps_its_original_across_style_and_content_changes() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let mut owner = html_parser::html_parser::ParseHTML(
+            r#"<!doctype html><style>p::before{content:var(--label)}
+                p::after{content:"aB"}</style><p>MiX</p>"#,
+        );
+        let p = (0..owner.GetDocument().NodeCount())
+            .find(|&i| owner.GetDocument().Node(i).IsHTMLElement("p"))
+            .unwrap();
+        let space = browser::CreatePageHostEnvironment(320, 240);
+        let mut engine = new_engine(&space);
+        let mut styles = style::StyleEngine::new(&owner, Default::default());
+        for (label, transform, expected) in [
+            ("Straße", "uppercase", "STRASSEMIXAB"),
+            ("Straße", "none", "StraßeMiXaB"),
+            ("RePlace", "lowercase", "replacemixab"),
+            ("RePlace", "none", "RePlaceMiXaB"),
+        ] {
+            owner.GetDocumentMut().SetAttribute(
+                p,
+                dom::persistent_document::DOMAttribute {
+                    local_name: "style".into(),
+                    value: format!("--label:'{label}';text-transform:{transform}"),
+                    ..Default::default()
+                },
+            );
+            styles.Update(&mut owner).unwrap();
+            layout_persistent_document(&mut engine, &mut owner, &Default::default(), &space, None);
+            assert_eq!(inline_text(&engine), expected);
+        }
+    });
+}
+
+#[test]
+fn capitalize_skips_out_of_flow_ancestors_for_the_previous_character() {
+    test_thread::run(|| {
+        let _heap = foundation::LayoutHeapScope::new();
+        let space = browser::CreatePageHostEnvironment(320, 240);
+        for (position, expected) in [
+            ("relative", "xLittle Green"),
+            ("absolute", "xlittle Green"),
+            ("fixed", "xlittle Green"),
+        ] {
+            let mut owner = html_parser::html_parser::ParseHTML(&format!(
+                "<!doctype html><style>div{{position:{position};text-transform:capitalize}}</style>\
+                 <span>x</span><div>little green</div>"
+            ));
+            let mut engine = new_engine(&space);
+            let mut styles = style::StyleEngine::new(&owner, Default::default());
+            styles.Update(&mut owner).unwrap();
+            layout_persistent_document(&mut engine, &mut owner, &Default::default(), &space, None);
+            assert_eq!(inline_text(&engine), expected, "{position}");
+        }
+    });
+}
+
 #[test]
 fn retained_style_inputs_survive_dom_replacement_and_collection() {
     test_thread::run(|| {

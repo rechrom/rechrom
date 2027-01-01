@@ -307,12 +307,14 @@ pub fn LayoutTextLastCharacterAfterWhitespaceCollapsing(this: &LayoutText) -> i3
     }
 }
 
-// cpp: layoutng_inline/layout_text.cc:185-198
+// cpp: core/layout/layout_text.cc:849-877. Out-of-flow objects do not
+// establish a word boundary for text-transform: capitalize.
 pub fn LayoutTextPreviousCharacter(this: &LayoutText) -> u16 {
     this.CheckIsNotDestroyed();
     let mut previous = this.PreviousInPreOrderDefault();
     while !previous.is_null()
-        && (unsafe { &*previous }.IsLayoutInline()
+        && (unsafe { &*previous }.IsOutOfFlowPositioned()
+            || unsafe { &*previous }.IsLayoutInline()
             || (unsafe { &*previous }.IsText()
                 && unsafe { &*To::<LayoutText>(previous) }.HasEmptyText()))
     {
@@ -434,8 +436,16 @@ fn transform_view(text: &LayoutText) -> *mut LayoutView {
     if !view.is_null() {
         return view;
     }
-    let node = text.GetNode().expect("text transform requires a document");
-    let document = node.GetDocument();
+    // LayoutTextFragment::CreateAnonymous sets the document before style
+    // attachment (core/layout/layout_text_fragment.cc:63-78). For a generated
+    // fragment with no node or parent yet, use the attaching Layout door's
+    // document lease. A node-backed object must resolve its own document.
+    let document = if text.DOMNodeHandle().is_none() {
+        crate::layout_engine::document_lease::LeasedDocument()
+    } else {
+        text.GetNode().map(|node| node.GetDocument())
+    }
+    .expect("text transform requires a document");
     let root = crate::internal::layout_object::LayoutObjectFromNode(
         document.LiveNodeAt(document.Root()),
     );
