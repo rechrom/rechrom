@@ -47,15 +47,7 @@ impl Page {
             .MainFrameLoader()
             .Query()
             .ImageDownloadResult(&download.id);
-        result.map(|bitmap| {
-            bitmap.and_then(|bitmap| {
-                crate::image_bitmap_service::RasterImageBitmapService::FitToSize(
-                    bitmap,
-                    download.size,
-                )
-                .ok()
-            })
-        })
+        result.map(|bitmap| self.image_bitmaps.FitToSize(bitmap?, download.size).ok())
     }
 
     /// The embedding document gets its own resource identity. It never

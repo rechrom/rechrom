@@ -1,9 +1,34 @@
 # Raster
 
-A Page uses one `IRasterEngine` for tile work, UI resources, source drag
-replay and immutable video export. The compositor selects the work. Raster
-owns the allocation, admits one writer, and publishes the result for Viz
-and Renderer. The window producer has a separate engine and resource IDs.
+A Page uses one [IRasterEngine](raster_contracts/src/engine.rs) for offscreen
+images, tile work, UI resources and immutable video export. The compositor
+selects tile work. Raster owns the allocation, admits one writer and publishes
+the result for Viz and Renderer. The window producer has a separate engine
+and resource IDs.
+
+## Calls
+
+| Caller | Entry | Result and lifetime |
+| --- | --- | --- |
+| Page bitmap service and drag images | `engine.Raster(request)?.IntoBitmap()?` | An immutable bitmap. Only a drag can succeed with no pixels. |
+| ResourcePool and tile workers | `engine.Raster(request)` | `AllocateTile` returns a shared image, `AcquireTile` returns its exclusive writer and `Tile` publishes the result. |
+| cc UI resources and the slim window sink | `engine.Raster(request)` | `UiInfo` and `UiBitmap` supply the descriptor and bitmap. `UiSurface` wraps a borrowed slice or owns storage. `UiSharedImage` allocates a backing with optional initial pixels. |
+| Resource clients, decode cache and DataTransfer | `engine.Query()` | A borrowed view checks readiness and partial raster support or supplies the selected scaler and image drag receivers. |
+| VideoFrameSubmitter | `engine.CreateImmutableVideoTransferableResource(frame)` | An immutable multiplanar resource with a sync token. No draw or RGBA copy is needed. |
+
+`RasterRequest::Bitmap` respects the source orientation. `Document` borrows
+the resolved SVG record. `Resize` takes the bitmap by value so an unchanged
+size can return the same pixels. `ImageDrag`, `LinkDrag` and `RecordDrag`
+use the selected drag service. The [Page adapter](../../browser/browser/src/image_bitmap_service.rs)
+passes the same raster to Decode's bitmap requests and the downloader's
+resize step. Loading headers alone requests no pixels.
+
+The Page passes its engine directly to cc. The window has its own engine.
+Each request returns `io::Result<RasterOutput<'_>>`. A tile writer can cross
+the task queue. Playback borrows it and the cc image provider for one call.
+Dropping an unused writer restores the previous publication. `Tile`,
+`WorkSubmitted` and `Shutdown` return `Complete` on success. A UI surface
+wrapping caller storage cannot outlive its mutable pixel borrow.
 
 ## Assembly
 
@@ -14,6 +39,7 @@ raster/                                package group
 │   ├── src/engine.rs                  write sessions, publication and mapping
 │   └── src/png.rs                     screenshot encoding
 ├── raster_contracts/                  interfaces and borrowed targets
+│   ├── src/engine.rs                  requests, results, queries and tile writer
 │   ├── src/drag.rs                    drag targets, image sources and receivers
 │   └── src/playback.rs                tile source and display list contracts
 ├── drag/                              package group
@@ -37,10 +63,10 @@ raster/                                package group
 ```
 
 Each package has a `src/lib.rs` entry point. Use the [raster exports](raster/src/lib.rs)
-from other families. A replacement can implement the interfaces in
-[raster_contracts](raster_contracts/src/lib.rs) without depending on a
-concrete provider. Every implementation depends on that shared package.
-The remaining direct dependencies within Raster match the default assembly.
+for Page and window assembly. The cc impl and tree packages depend directly
+on [raster_contracts](raster_contracts/src/lib.rs), a shared root with no
+concrete raster backend. Every implementation uses this shared package. The
+remaining direct dependencies within Raster match the default assembly.
 
 | Package | Direct implementation dependencies | Caller receives |
 | --- | --- | --- |
@@ -65,7 +91,7 @@ example supplies its own replay cache budget and command-buffer ID.
 ```rust
 use raster::{DisplayListEngine, DragReplayEngine, ImageDragEngine, ImageScalerEngine, IRasterEngine,
              LinkDragEngine, OpaqueRasterEngine, PaintReplayEngine, RasterComponents,
-             RasterEngine, RasterSourceEngine, RecordDragEngine, ReplayFonts,
+             RasterEngine, RasterRequest, RasterSourceEngine, RecordDragEngine, ReplayFonts,
              UiSurfaceEngine};
 use std::sync::Arc;
 
@@ -89,7 +115,13 @@ let components = RasterComponents {
 };
 let engine: Arc<dyn IRasterEngine> =
     Arc::new(RasterEngine::new(7, Default::default(), components));
-assert!(engine.Shutdown().is_ok());
+let image = engine.Raster(RasterRequest::LinkDrag {
+    size: (12, 8),
+    scale: 1.,
+    text: &[],
+}).unwrap().IntoBitmap().unwrap().unwrap();
+assert_eq!((image.width, image.height), (12, 8));
+engine.Raster(RasterRequest::Shutdown).unwrap().Finish().unwrap();
 ```
 
 For a [Page](../../browser/README.md), start with

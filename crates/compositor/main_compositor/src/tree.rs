@@ -139,11 +139,7 @@ pub trait ILayerTreeView {
     fn RestoreEvictedSurface(&self) -> io::Result<()>;
     fn CreateEmbeddedSurfaceLayer(&self, range: SurfaceRange) -> ForeignLayer;
     fn CreateVideoSurfaceForeignLayer(&self, range: SurfaceRange) -> ForeignLayer;
-    fn DragReplay(&self) -> Arc<dyn raster::IDragReplayEngine>;
-    fn CreateVideoTransferableResource(
-        &self,
-        frame: &image_resource::VideoFrameResource,
-    ) -> io::Result<viz_common::TransferableResource>;
+    fn RasterEngine(&self) -> Arc<dyn IRasterEngine>;
     fn PushPaintArtifactToCompositor(
         &self,
         client: &dyn LayerTreeViewDelegate,
@@ -748,15 +744,8 @@ impl ILayerTreeView for LayerTreeView {
             .CreateVideoSurfaceForeignLayer(range)
     }
 
-    fn DragReplay(&self) -> Arc<dyn raster::IDragReplayEngine> {
+    fn RasterEngine(&self) -> Arc<dyn IRasterEngine> {
         self.raster.clone()
-    }
-
-    fn CreateVideoTransferableResource(
-        &self,
-        frame: &image_resource::VideoFrameResource,
-    ) -> io::Result<viz_common::TransferableResource> {
-        self.raster.CreateImmutableVideoTransferableResource(frame)
     }
 
     /// LocalFrameView::PushPaintArtifactToCompositor of `artifact` at the

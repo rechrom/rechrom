@@ -66,7 +66,7 @@ struct State {
 }
 
 #[derive(Default)]
-pub(crate) struct Inspector(Mutex<State>);
+pub struct Inspector(Mutex<State>);
 impl Inspector {
     pub fn clear_history(&self, log: bool) {
         self.0
@@ -75,7 +75,7 @@ impl Inspector {
             .replay
             .retain(|(_, p)| matches!(p, Probe::Log(..)) != log);
     }
-    pub fn subscribe(&self) -> Arc<Feed> {
+    pub(super) fn subscribe(&self) -> Arc<Feed> {
         let mut s = self.0.lock().unwrap();
         s.sessions.retain(|w| w.strong_count() != 0);
         let feed = Arc::new(Feed::default());
@@ -96,7 +96,7 @@ impl Inspector {
             .filter_map(Weak::upgrade)
             .find_map(|f| read(&mut f.0.lock().unwrap()))
     }
-    pub fn enabled(&self, d: Domain) -> bool {
+    pub(crate) fn enabled(&self, d: Domain) -> bool {
         self.first(|b| {
             match d {
                 Domain::Dom => b.watch.dom,

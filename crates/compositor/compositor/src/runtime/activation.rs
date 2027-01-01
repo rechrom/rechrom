@@ -8,7 +8,7 @@ use super::paint::{CpuPaintValueServices, EngineRasterFailure};
 use crate::frame::{IImageDecodeCacheEngine, ImageDecodeCacheInit};
 use super::raster_resources::{
     IRasterBufferProviderEngine, ISharedImageEngine, RasterBufferMode, RasterBufferProviderInit,
-    SharedImageInit,
+    SharedImageInit, TileRasterContext,
 };
 use compositor_resource::resource_pool_boundary::PoolSharedImageInterface;
 use std::{cell::OnceCell, rc::Rc, sync::Arc};
@@ -18,10 +18,9 @@ pub(crate) struct ActivationServices {
     image_decode: Rc<dyn IImageDecodeCacheEngine>,
     shared_images: Rc<dyn ISharedImageEngine>,
     buffers: Rc<dyn IRasterBufferProviderEngine>,
-    raster: Arc<dyn crate::CompositorRasterProvider>,
     discardable_memory: Option<discardable_memory::DiscardableMemoryAllocator>,
     images: OnceCell<Arc<dyn PoolSharedImageInterface>>,
-    failure: Arc<EngineRasterFailure>,
+    raster: Arc<TileRasterContext>,
     values: Arc<dyn CpuPaintValueServices>,
 }
 impl ActivationServices {
@@ -30,20 +29,22 @@ impl ActivationServices {
         image_decode: Rc<dyn IImageDecodeCacheEngine>,
         shared_images: Rc<dyn ISharedImageEngine>,
         buffers: Rc<dyn IRasterBufferProviderEngine>,
-        raster: Arc<dyn crate::CompositorRasterProvider>,
         discardable_memory: Option<discardable_memory::DiscardableMemoryAllocator>,
-        failure: Arc<EngineRasterFailure>,
+        failure: EngineRasterFailure,
         values: Arc<dyn CpuPaintValueServices>,
     ) -> Self {
+        let raster = Arc::new(TileRasterContext {
+            engine: capabilities.raster_engine.clone(),
+            failure,
+        });
         Self {
             capabilities,
             image_decode,
             shared_images,
             buffers,
-            raster,
             discardable_memory,
             images: OnceCell::new(),
-            failure,
+            raster,
             values,
         }
     }
@@ -53,7 +54,6 @@ impl ActivationServices {
         self.images.get_or_init(|| {
             self.shared_images.CreateSharedImages(SharedImageInit {
                 raster: &self.raster,
-                failure: &self.failure,
             })
         })
     }
@@ -168,10 +168,10 @@ impl HostImplFServices for ActivationServices {
         assert!(filter.is_none(), "no dark-mode filter injected into this native assembly");
         self.image_decode.CreateCache(ImageDecodeCacheInit {
             caps,
-            scaler: self.raster.ImageScaler(),
+            scaler: self.raster.engine.Query().ImageScaler(),
             discardable_memory: self.discardable_memory.clone(),
             budget_bytes,
-            failure: Arc::clone(&self.failure),
+            failure: self.raster.failure.clone(),
             values: Arc::clone(&self.values),
         })
     }
@@ -225,7 +225,6 @@ impl HostImplFServices for ActivationServices {
             interface,
             images: self.SharedImages(),
             raster: &self.raster,
-            failure: &self.failure,
         })
     }
     fn MissingWorkerContextForcingZeroCopy(&self) {

@@ -123,9 +123,9 @@ const ROOTS: &[(&str, Root)] = &[
     ("compositor_values", Root::Value),
     ("compositor_animation", Root::Value),
     ("cc_paint", Root::Value),
-    // cc/raster service interfaces (RasterSource, RasterBufferProvider, the
-    // UI-resource raster capability) the raster service implements.
+    // cc playback values and the shared, implementation-free raster API.
     ("cc_raster", Root::Value),
+    ("raster_contracts", Root::Value),
     // cc/base (MathUtil, Region): the one cc package Viz and the renderer
     // name, as components/viz/service/BUILD.gn depends on //cc/base.
     ("cc_base", Root::Value),
@@ -641,7 +641,7 @@ const ENGINES: &[Engine] = &[
         pipeline: false,
         facades: &["raster"],
         internals: &[
-            "raster_contracts", "image_scaler", "paint_replay", "ui_surface",
+            "image_scaler", "paint_replay", "ui_surface",
             "raster_source", "opaque_raster", "display_list", "paint_canvas",
             "drag_replay", "link_drag", "record_drag", "image_drag",
         ],
@@ -680,6 +680,7 @@ const ASSEMBLY: &[&str] = &[
     "browser_profile",
     "browser_window",
     "browser_ui",
+    "browser_devtools",
     "window_compositor",
     "browser_renderer",
     "web_contents",
@@ -957,8 +958,11 @@ fn window_page_paths_do_not_reselect_engines() {
     assert!(window.contains("window_compositor"));
     assert!(!window.contains("viz") && !window.contains("renderer"),
         "the window submits through WindowCompositor");
+    assert!(window.contains("browser_devtools")
+        && !window.contains("devtools_backend") && !window.contains("browser_inspection"),
+        "the window connects to both inspection providers through InspectedWindow");
     let mut paths = Vec::new();
-    for package in ["browser_window", "browser_ui", "window_compositor"] {
+    for package in ["browser_window", "browser_ui", "browser_devtools", "window_compositor"] {
         let dir = root().join("crates/browser").join(package);
         assert!(!parse_manifest(&dir).deps.iter().any(|dep| {
             dep.ends_with("software_renderer")
@@ -1000,9 +1004,10 @@ fn window_controls_use_page_input_and_queries() {
     for name in [
         "browser_ui/src/patch.rs", "browser_ui/src/controls.rs", "browser_ui/src/omnibox.rs",
         "browser_ui/src/script.rs", "browser_ui/src/contents.rs", "browser_ui/src/host.rs",
-        "browser_window/src/controller/document.rs", "browser_window/src/controller/devtools_host.rs",
-        "browser_window/src/controller/devtools_host/document.rs",
-        "browser_window/src/controller/devtools_host/web/document.rs",
+        "browser_window/src/controller/document.rs", "browser_window/src/controller/cdp.rs",
+        "browser_devtools/src/lib.rs", "browser_devtools/src/input.rs",
+        "browser_devtools/src/page.rs", "browser_devtools/src/document.rs",
+        "browser_devtools/src/web/document.rs",
     ] {
         let source = std::fs::read_to_string(dir.join(name)).unwrap();
         let code: String = source.lines()
@@ -1063,7 +1068,7 @@ fn runtime_consumers_use_injected_platform_services() {
     let mut consumers = Vec::new();
     for dir in [
         "crates/interaction", "crates/browser/browser/src", "crates/browser/browser_app/src",
-        "crates/browser/browser_window/src", "crates/browser/browser_ui/src", "crates/browser/browser_renderer/src",
+        "crates/browser/browser_window/src", "crates/browser/browser_ui/src", "crates/browser/browser_devtools/src", "crates/browser/browser_renderer/src",
         "crates/browser/window_compositor/src",
         "crates/browser/web_contents/src", "crates/browser/browser_profile/src",
         "crates/browser/document_engines/src",
@@ -1180,6 +1185,7 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
         "crates/browser/browser_profile".to_owned(),
         "crates/browser/browser_window".to_owned(),
         "crates/browser/browser_ui".to_owned(),
+        "crates/browser/browser_devtools".to_owned(),
         "crates/browser/window_compositor".to_owned(),
         "crates/browser/browser_renderer".to_owned(),
         "crates/browser/web_contents".to_owned(),
@@ -1191,7 +1197,7 @@ fn desktop_window_dependencies_stay_at_the_platform_boundary() {
     ];
     for library in ["platform", "platform_system", "platform_desktop"].into_iter().chain(providers) {
         let deps = &graph[library];
-        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_app") && !deps.contains("browser_profile") && !deps.contains("browser_renderer") && !deps.contains("browser_window") && !deps.contains("browser_ui") && !deps.contains("window_compositor") && !deps.contains("web_contents") && !deps.contains("rechrom_ios") && !deps.contains("rechrom_android") && !deps.contains("rechrom_web"),
+        assert!(!deps.contains("browser") && !deps.contains("rechrom_app") && !deps.contains("browser_app") && !deps.contains("browser_profile") && !deps.contains("browser_renderer") && !deps.contains("browser_window") && !deps.contains("browser_ui") && !deps.contains("browser_devtools") && !deps.contains("window_compositor") && !deps.contains("web_contents") && !deps.contains("rechrom_ios") && !deps.contains("rechrom_android") && !deps.contains("rechrom_web"),
             "{library} calls back into the browser or application");
         if library != "platform_desktop" {
             assert!(!deps.contains("platform_desktop"), "{library} owns a desktop backend");
@@ -1550,8 +1556,16 @@ fn raster_components_are_independent() {
     let family = root().join("crates/graphics/raster");
     let mut manifests = Vec::new();
     manifests_under(&family, &mut manifests);
-    let packages: BTreeSet<_> = engine_packages("raster").into_iter().collect();
+    let mut packages: BTreeSet<_> = engine_packages("raster").into_iter().collect();
+    packages.insert("raster_contracts");
     let graph = graph();
+    // cc consumes the same object-safe contract as the Page. Only the two
+    // impl-side callers may import it directly outside the raster family.
+    for (name, deps) in &graph {
+        if !packages.contains(name.as_str()) && deps.contains("raster_contracts") {
+            assert!(matches!(name.as_str(), "compositor" | "compositor_trees"), "{name} should use its raster facade");
+        }
+    }
     let mut found = BTreeSet::new();
     for manifest in manifests {
         let dir = manifest.parent().unwrap();
@@ -2779,7 +2793,6 @@ const COMPOSITOR_DOORS: &[&str] = &[
     "CompositorConfig",
     "CompositorServices",
     "CompositorExecutor",
-    "CompositorRasterProvider",
     "CompositorViewportState",
     "ProxyImplInit",
     "MainToImplTask",

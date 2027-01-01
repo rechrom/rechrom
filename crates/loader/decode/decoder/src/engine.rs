@@ -62,32 +62,29 @@ impl IDecodeEngine for DecodeEngine {
         self
     }
 
-    fn Apply(&self, mutation: DecodeMutation) -> io::Result<DecodeEffects> {
+    fn Update(&self, update: DecodeUpdate<'_>) -> io::Result<DecodeEffects> {
         let documents = &self.parts.documents;
-        match mutation {
-            DecodeMutation::SetContainer {
+        match update {
+            DecodeUpdate::Image(DecodeMutation::SetContainer {
                 resource_id,
                 container,
-            } => documents.Mutate(
+            }) => documents.Mutate(
                 resource_id,
                 DocumentImageMutation::SetContainer { container },
             ),
-            DecodeMutation::SetPreferredColorScheme {
+            DecodeUpdate::Image(DecodeMutation::SetPreferredColorScheme {
                 resource_id,
                 scheme,
-            } => documents.Mutate(
+            }) => documents.Mutate(
                 resource_id,
                 DocumentImageMutation::SetPreferredColorScheme { scheme },
             ),
+            DecodeUpdate::AdvanceTimelines {
+                frame_time,
+                begin_frame_sequence,
+                owned,
+            } => documents.AdvanceTimelinesFor(frame_time, begin_frame_sequence, owned),
         }
-    }
-
-    fn Update(&self, update: DecodeUpdate<'_>) -> io::Result<DecodeEffects> {
-        self.parts.documents.AdvanceTimelinesFor(
-            update.frame_time,
-            update.begin_frame_sequence,
-            update.owned,
-        )
     }
 
     fn ReleaseDocumentImage(&self, resource_id: ImageId) {

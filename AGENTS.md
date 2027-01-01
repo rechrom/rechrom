@@ -79,18 +79,28 @@ its internal packages (`crates/paint/paint`, `crates/layout/layout`,
 | `graphics/` | `raster/*` (`raster`, `raster_contracts`, `replay/*`, `drag/*`, `image_scaler`, `ui_surface`), `canvas/*`, `gpu/*` |
 | `media/` | `webaudio` (Blink modules/webaudio + platform/audio), `media` (Chromium media/ playback + Blink platform/media WebMediaPlayerImpl) |
 | `platform/` | `platform` (host contracts), `platform_system` (system defaults), `platform_desktop` (shared window backend), `platform_linux`, `platform_macos`, `platform_windows`, `platform_ios`, `platform_android` (native providers), `platform_web` (web canvas host) |
-| `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_ui`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop`, `task_queue` |
+| `browser/` | the assembly: `browser`, `browser_app`, `browser_profile`, `browser_window`, `browser_ui`, `browser_devtools`, `browser_renderer`, `web_contents`, `browser_inspection`, `url_formatter`, `document`, `document_engines`, `document_contracts`, `document_mutations`, `document_animation`, `animation_events`, `document_scroll`, `scroll_events`, `document_resources`, `document_image`, `event_loop`, `task_queue` |
 
 Engine owners write probes at the source through `browser_tracing`. The
 browser URLLoader shares a request ID with its optional resource observer.
 At the workspace root, `devtools/` holds two independent crates. `devtools_backend`
 owns CDP sessions and protocol agents. `devtools_client` bundles the HTML,
 CSS and JS frontend. Neither crate depends on engines or transports.
-With native `browser_app/cdp`, the window supplies per-attachment operations to
-`devtools_backend::CDPBackend` and adapts native tracing to `TraceBackend`.
-The existing page queue carries typed commands. Engine handles stay on
-their owner thread. The optional `devtools-panel` page is
-rendered by Rechrom outside the tab strip. Desktop `devtools-ui` embeds
+With `browser_app/cdp`, `browser_window` supplies the active tab and one
+command queue to `browser_devtools::InspectedWindow`. Bind one tab per
+connection through `CDPBackend::with_target`. Keep CDP capability selection,
+input parsing, screenshot replies and native screencasts in
+`devtools_backend`. Send the same typed `TargetAction` to the local target
+and across the Web provider boundary. Picker handles stay local. The target
+translates actions to platform input and window commands and borrows services
+on the existing Page queue. Where OS drag support is absent, the document
+owner connects `LocalDrag` to the Page's drag source and target. Keep surface
+assembly inside `window_compositor`. Check the tab before posting and
+again at dequeue. Keep engine handles on the owner thread. Native and
+standalone WASI backends implement the same `Target` contract through
+local calls and the Web provider respectively.
+Rechrom renders the optional `devtools-panel` page outside the tab strip.
+Desktop `devtools-ui` embeds
 the client. Web `--devtools-ui` uses the `browser_inspection` contract.
 The browser links neither DevTools crate. On first request the SDK loads
 the client and an independently built WASI backend with private memory.
@@ -487,10 +497,11 @@ codec instances, raster service and the optional executor in
 `DecodeServices`. Use the context's typed operations. It guards ownership
 of live document images, lends the per-document wake slot and validates
 both binary and downloaded fonts through the same `web_font_base` checks.
-Use `IDecodeEngine::Query` for capabilities and live state, `Apply` for
-one owned image's container or color scheme and `Update` for a rendering
-opportunity scoped to the calling Document. Only those last two produce
-`DecodeEffects`. Keep release infallible during teardown. Image and video
+Use `IDecodeEngine::Query` for capabilities and live state. Both changes
+to a single image (`DecodeUpdate::Image`) and rendering opportunities
+(`DecodeUpdate::AdvanceTimelines`) enter through `Update` and return
+ordered `DecodeEffects`. Only the latter can advance time, scoped to the
+calling Document. Keep release infallible during teardown. Image and video
 requests return typed results or jobs. Synchronous and queued image paths
 share `ImageDecodeRequest`.
 `DecodeEngine::new` accepts `DecodeParts` with live `IBitmapDecodeEngine` and
@@ -1516,7 +1527,7 @@ for every other outside input (`Input`, `DidReceiveCompositorFrameAck`,
 to embed existing Surfaces in the display tree. The two engine owners
 name only the engine and its construction values
 (`CompositorEngine`, `CompositorConfig`, `CompositorServices`,
-`CompositorExecutor`, `CompositorRasterProvider`,
+`CompositorExecutor`,
 `CompositorViewportState`, `ProxyImplInit`, `MainToImplTask`,
 `ImplToMainTask`, `BeginMainFrameState`, the `CompositorFrame*` /
 resource aliases) and the
@@ -1578,9 +1589,8 @@ new adapter name or module fails it.
   sides, including `gfx::Transform`, `gfx::ColorSpace` and the
   `InputToImpl` input-queue messages) and `cc_paint` (cc/paint: PaintRecord,
   DisplayItemList, image values, the SkRegion/SkPath value backend;
-  re-exported as `layerize::commit::paint`) and `cc_raster` (cc/raster
-  interfaces the raster service implements: RasterSource, RasterBuffer /
-  RasterBufferProvider, the UI-resource raster capability) and `cc_base`
+  re-exported as `layerize::commit::paint`) and `cc_raster` (RasterSource,
+  playback parameters, image scaler and UI resource values) and `cc_base`
   (cc/base: MathUtil, Region; `compositor_tree` re-exports it) live under
   `crates/compositor/`. They
   carry only source-aligned values and algorithms used by both sides, depend
@@ -2480,6 +2490,16 @@ host. No GPU playback backend exists yet.
   [RasterEngine](crates/graphics/raster/README.md) accepts tile playback,
   drag replay, decode scaling and UI surface instances in `RasterComponents`.
   The Page supplies its live Raster instance before widget attachment.
+  Use `engine.Raster(request)` for tile allocation, writer acquisition,
+  worker playback, UI resources, offscreen bitmaps, document records,
+  resizing and drag images. Keep cc scheduling and completion in cc.
+  `engine.Query()` checks readiness and partial playback support or supplies
+  the independent scaler and image drag receivers. Immutable video export
+  returns a transferable resource directly. The shared `raster_contracts`
+  root contains the requests, results and interfaces. Only `compositor`
+  and `compositor_trees` import it directly outside the raster family.
+  The Page binds the selected instance to its image bitmap service. Pages
+  without layers create a standalone raster only on the first draw.
   Tile and drag receivers share a Page's `ReplayFonts` through `paint_canvas`.
   `DragReplayEngine` selects `ILinkDragEngine` for shaped labels and
   `IRecordDragEngine` for frame records, then applies opacity and exports
@@ -2500,8 +2520,8 @@ host. No GPU playback backend exists yet.
   (skia::LegacyDisplayGlobals). Never
   owns layerization, layers, tilings, tile priority, activation, DOM, Style,
   Layout, Paint, Page, Viz or the native window. Among cc packages it names
-  only `cc_raster` (the interfaces it implements) and `cc_paint` (the records
-  it replays); gfx values come from `gfx`, viz values from `viz_common`.
+  only `cc_raster` (playback and UI values) and `cc_paint` (records). Gfx
+  values come from `gfx` and Viz values from `viz_common`.
 
 ### 1.5 Page domains and the embedding
 

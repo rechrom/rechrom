@@ -5,8 +5,8 @@ use gfx::geometry::Size;
 use raster_contracts::IUiSurfaceEngine;
 
 use cc_raster::ui_resource::{
-    HostUICanvas, HostUIPixmap, HostUISourceBitmap, HostUISurface, SourceBitmap, UICanvas, UIImage,
-    UIImageInfo, UISurface, UiImage,
+    HostUICanvas, HostUIPixmap, HostUISourceBitmap, SourceBitmap, UICanvas, UIImage, UIImageInfo,
+    UISurface, UiImage,
 };
 use skia::{
     include::core::SkSamplingOptions::SkSamplingOptions,
@@ -154,28 +154,14 @@ impl HostUICanvas for Canvas<'_> {
     }
 }
 
-struct Surface<'a> {
-    canvas: UICanvas<'a>,
-}
-impl<'a> HostUISurface for Surface<'a> {
-    type Canvas = UICanvas<'a>;
-    fn getCanvas(&mut self) -> &mut Self::Canvas {
-        &mut self.canvas
-    }
-    fn peekPixels(&self) -> HostUIPixmap<'_> {
-        self.canvas.peekPixels()
-    }
-}
 fn surface<'a>(storage: Storage<'a>, size: Size, row_bytes: usize) -> UISurface<'a> {
-    UISurface(Box::new(Surface {
-        canvas: UICanvas(Box::new(Canvas {
-            storage,
-            size,
-            row_bytes,
-            scale_x: 1.0,
-            scale_y: 1.0,
-        })),
-    }))
+    UISurface(UICanvas(Box::new(Canvas {
+        storage,
+        size,
+        row_bytes,
+        scale_x: 1.0,
+        scale_y: 1.0,
+    })))
 }
 
 impl IUiSurfaceEngine for UiSurfaceEngine {

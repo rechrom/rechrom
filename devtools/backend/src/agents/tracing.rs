@@ -11,7 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-// Kept: embedder tracing service, impl in browser_app.
+// Kept: embedder tracing service, impl in browser_devtools and the WASI reactor.
 pub trait TraceBackend: Send + Sync {
     fn start(&self, options: TraceOptions) -> Result<u64, String>;
     fn stop(&self, id: u64) -> Result<(), String>;

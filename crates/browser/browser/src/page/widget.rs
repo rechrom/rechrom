@@ -272,8 +272,8 @@ impl WebFrameWidget {
         self.LayerTree().ok_or_else(NoLayers)
     }
 
-    pub(super) fn DragReplay(&self) -> io::Result<Arc<dyn raster::IDragReplayEngine>> {
-        Ok(self.Layers()?.DragReplay())
+    pub(super) fn RasterEngine(&self) -> io::Result<Arc<dyn raster::IRasterEngine>> {
+        Ok(self.Layers()?.RasterEngine())
     }
 
     pub(super) fn LayerTree(&self) -> Option<&dyn ILayerTreeView> {

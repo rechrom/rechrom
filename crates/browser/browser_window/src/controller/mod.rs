@@ -3,9 +3,7 @@
 mod assembly;
 mod color_chooser;
 #[cfg(feature = "cdp")]
-mod devtools_drag;
-#[cfg(feature = "cdp")]
-pub(super) mod devtools_host;
+pub(super) mod cdp;
 mod document;
 mod file_chooser;
 mod mounts;
@@ -15,8 +13,6 @@ mod page_error;
 mod protocol;
 mod root;
 mod routing;
-#[cfg(all(feature = "cdp", not(target_arch = "wasm32")))]
-mod screencast;
 mod sidebar;
 mod tab;
 mod tabs;
@@ -71,7 +67,7 @@ pub(crate) struct Controller {
     #[cfg(feature = "cdp")]
     cdp: crate::CdpEndpoint,
     #[cfg(feature = "cdp")]
-    picker: std::sync::Weak<crate::inspection::dom::Picker>,
+    picker: std::sync::Weak<crate::inspection::Picker>,
     target_drag: Option<NativeDropRoute>,
     display: DisplayProperties,
     viewport: Viewport,
@@ -991,7 +987,7 @@ impl Controller {
             #[cfg(feature = "cdp")]
             Command::Pick(picker) => {
                 if let Some(old) = self.picker.upgrade() {
-                    old.input(crate::inspection::dom::Pick::Cancel);
+                    old.input(crate::inspection::Pick::Cancel);
                 }
                 self.picker = picker;
             }
@@ -1270,7 +1266,7 @@ impl Controller {
                 #[cfg(feature = "cdp")]
                 if key.key == "Escape" {
                     if let Some(picker) = self.picker.upgrade() {
-                        picker.input(crate::inspection::dom::Pick::Cancel);
+                        picker.input(crate::inspection::Pick::Cancel);
                         return Ok(());
                     }
                 }
@@ -1323,7 +1319,7 @@ impl Controller {
     ) {
         #[cfg(feature = "cdp")]
         if let Some(picker) = self.picker.upgrade() {
-            use crate::inspection::dom::Pick;
+            use crate::inspection::Pick;
             if let Some(route) = hit.filter(|route| route.document.0 == self.tabs.active.id) {
                 let point = route.local(event.position);
                 // Consume the release too, so no part of the click reaches the page.

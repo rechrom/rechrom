@@ -1,9 +1,16 @@
 //! Transport-independent Chrome DevTools Protocol sessions and agents.
-//! An embedder supplies the operations it supports for each attachment.
+//! Each attachment binds a target once. The backend owns protocol capabilities.
 //! Engine handles stay on their owner thread.
 mod agents;
 mod channel;
 mod probes;
+mod target;
+#[cfg(not(target_arch = "wasm32"))]
+mod screencast;
+pub use target::{Target, TargetAction, Screenshot};
+pub use browser_inspection::capture::Frame;
+#[cfg(not(target_arch = "wasm32"))]
+pub use screencast::capture as capture_frame;
 #[cfg(all(target_arch = "wasm32", target_os = "wasi"))]
 mod wasm;
 pub use agents::*;
@@ -21,24 +28,10 @@ const MAX_BODY: usize = 64 * 1024;
 pub struct CDPBackend {
     pub tracing: Option<Arc<dyn TraceBackend>>,
     pub report: Option<ReportHandler>,
-    pub parse_origin: Option<fn(&str) -> Option<String>>,
-    pub reload_handler: Option<ReloadHandler>,
+    pub target: Option<Arc<dyn Target>>,
+    pub inspect: Option<InspectHandler>,
     pub screencast_handler: Option<ScreencastHandler>,
     pub sampling_profiler_handler: Option<SamplingProfilerHandler>,
-    pub navigate_handler: Option<NavigateHandler>,
-    pub inspect: Option<InspectHandler>,
-    pub highlight: Option<dom::HighlightHandler>,
-    pub pick: Option<dom::PickerHandler>,
-    pub screenshot_handler: Option<ScreenshotHandler>,
-    pub device_metrics_handler: Option<DeviceMetricsHandler>,
-    pub wheel_handler: Option<WheelHandler>,
-    pub mouse_handler: Option<MouseHandler>,
-    pub insert_text_handler: Option<InsertTextHandler>,
-    pub ime_composition_handler: Option<ImeCompositionHandler>,
-    pub key_handler: Option<KeyHandler>,
-    pub evaluate_in_all_frames_handler: Option<EvaluateInAllFramesHandler>,
-    pub file_input_files_handler: Option<FileInputFilesHandler>,
-    pub touch_handler: Option<TouchHandler>,
 }
 
 /// State shared by an inspected tab and its document sequence.

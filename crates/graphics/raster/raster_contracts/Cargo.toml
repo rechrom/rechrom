@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 paint_artifact = { path = "../../../paint/paint_artifact" }
 paint_input_types = { path = "../../../layout/paint_input_types" }
-canvas = { path = "../../canvas/canvas" }
+canvas_record = { path = "../../canvas/canvas_record" }
 cc_paint = { path = "../../../compositor/cc_paint" }
 cc_raster = { path = "../../../compositor/cc_raster" }
 font_engine = { path = "../../../text/font_engine" }

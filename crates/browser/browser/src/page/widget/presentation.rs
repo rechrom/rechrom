@@ -264,7 +264,7 @@ impl VideoFrameSubmitterClient for WidgetVideoClient<'_> {
         &self,
         frame: &image_resource::VideoFrameResource,
     ) -> io::Result<viz_common::TransferableResource> {
-        self.layers.CreateVideoTransferableResource(frame)
+        self.layers.RasterEngine().CreateImmutableVideoTransferableResource(frame)
     }
 
     fn CreateSurfaceLayer(&self, surface_id: u64) -> Self::Layer {

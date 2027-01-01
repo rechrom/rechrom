@@ -5,6 +5,7 @@ use crate::inspection::{
     performance, Inspector,
 };
 use browser::Page;
+use crate::DocumentTools;
 use browser::page::inspector::{InspectorChange, InspectorTree};
 use dom::dom_mutation::DOMMutation;
 use std::rc::Rc;
@@ -15,25 +16,24 @@ pub(super) struct Engines<'a>(pub(super) &'a mut Page);
 
 /// The frame and console probes can precede attachment. Allocate the live
 /// document bindings only once a connection needs them.
-#[derive(Default)]
-pub(crate) struct DocumentTools(std::cell::OnceCell<DocumentAgent>);
+pub(crate) type Agents = std::cell::OnceCell<DocumentAgent>;
 
 impl DocumentTools {
     #[cfg_attr(target_arch = "wasm32", inline(never))]
-    pub fn dispatch_cdp_document(
+    pub(crate) fn dispatch_cdp_document(
         &self,
         page: &mut Page,
         inspector: &std::sync::Arc<Inspector>,
         command: crate::inspection::DocumentCommand,
     ) -> Result<serde_json::Value, String> {
-        self.0
+        self.agents
             .get_or_init(Default::default)
             .dispatch(&mut Engines(page), inspector, command)
     }
 
     pub fn document_updated(&self, inspector: &Inspector) {
-        if self.0.get().is_some() || inspector.enabled(crate::inspection::Domain::Dom) {
-            self.0
+        if self.agents.get().is_some() || inspector.enabled(crate::inspection::Domain::Dom) {
+            self.agents
                 .get_or_init(Default::default)
                 .document_updated(inspector);
         } else {
@@ -46,10 +46,10 @@ impl DocumentTools {
         page: &mut Page,
         inspector: &std::sync::Arc<Inspector>,
     ) {
-        if self.0.get().is_none() && !inspector.observing_metrics() {
+        if self.agents.get().is_none() && !inspector.observing_metrics() {
             return;
         }
-        let agents = self.0.get_or_init(Default::default);
+        let agents = self.agents.get_or_init(Default::default);
         let engines = Engines(page);
         agents.complete_promises(&engines);
         agents.update_metrics(&engines, inspector);
@@ -102,7 +102,7 @@ impl access::Access<dom::Node> for Engines<'_> {
         self.0.InspectorOuterHTML(node)
     }
     fn edit(&mut self, node: dom::Node, edit: access::Edit) -> Result<(), String> {
-        super::edit(self.0, node, edit)
+        crate::page::edit(self.0, node, edit)
     }
 }
 
@@ -198,7 +198,7 @@ pub(crate) fn mutation(
     doc: InspectorTree<'_>,
     change: &DOMMutation,
 ) {
-    let Some(agent) = tools.0.get() else { return };
+    let Some(agent) = tools.agents.get() else { return };
     let Some((index, event)) = doc.change(change) else { return };
     let event = match event {
         InspectorChange::Attribute(name, value) => Mutation::Attribute(name, value),

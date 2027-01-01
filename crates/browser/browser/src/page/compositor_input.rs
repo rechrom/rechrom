@@ -268,14 +268,11 @@ pub(super) fn CompositorServicesFor(
     raster_engine: &Arc<dyn IRasterEngine>,
     discardable_memory: Option<crate::DiscardableMemoryAllocator>,
 ) -> compositor::CompositorServices {
-    let raster_provider = raster_engine.clone();
-    let ui_raster = raster_provider.clone();
     compositor::CompositorServices {
         compositor: executor,
         raster: raster_executor,
         discardable_memory,
-        raster_provider,
-        ui_raster,
+        raster_engine: raster_engine.clone(),
     }
 }
 

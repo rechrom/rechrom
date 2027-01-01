@@ -21,8 +21,6 @@ impl Picker {
         self.0.lock().unwrap().take()
     }
 }
-pub type PickerHandler =
-    std::sync::Arc<dyn Fn(std::sync::Weak<Picker>) -> Result<(), String> + Send + Sync>;
 
 /// The embedder paints this non-interactive quad in browser chrome.
 #[derive(Clone, Copy)]
@@ -31,8 +29,6 @@ pub struct Highlight {
     pub quad: [f32; 8],
     pub rgba: [u8; 4],
 }
-pub type HighlightHandler =
-    std::sync::Arc<dyn Fn(Option<Highlight>) -> Result<(), String> + Send + Sync>;
 #[derive(Clone)]
 #[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
 pub enum Edit {

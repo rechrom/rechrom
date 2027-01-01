@@ -41,11 +41,11 @@ fn session() -> &'static Mutex<Option<Session>> {
     SESSION.get_or_init(|| Mutex::new(None))
 }
 
-pub(crate) fn attach(backend: &mut crate::inspection::CDPBackend) {
-    backend.screencast_handler = Some(crate::inspection::screencast_handler(start, stop));
+pub(super) fn handler() -> crate::ScreencastHandler {
+    crate::screencast_handler(start, stop)
 }
 
-fn start(options: crate::inspection::ScreencastOptions) -> Result<(), String> {
+fn start(options: crate::ScreencastOptions) -> Result<(), String> {
     let mut active = session().lock().unwrap();
     if active.is_some() {
         return Err("screencast already started".into());
@@ -113,7 +113,7 @@ fn stop() -> Result<(String, u64, std::time::Duration), String> {
 /// Called by Display after a frame becomes the completed output. Sample the
 /// page region of a BGRA target into packed BGR24 within the session's
 /// maximum size and queue it for the writer.
-pub(crate) fn capture(
+pub fn capture(
     sequence: u64,
     pixels: &[u32],
     row_stride: usize,

@@ -5,7 +5,7 @@ use super::{
     widget::ImplCommand,
 };
 #[cfg(feature = "cdp")]
-use super::devtools_host::{document::DocumentTools, Inspection};
+use browser_devtools::{DocumentTools, Inspection};
 use crate::controller::viewport::{PageInsets, ResizeRequest, Viewport};
 use browser_ui::{control_id, find_id, MountedHost, Patches};
 use window_compositor::{BeginFrame, ContentFrameProvenance, ResizeProvenance};
@@ -177,12 +177,11 @@ impl DocumentCommand for Command {
 struct Client {
     #[cfg(feature = "cdp")]
     agents: Rc<DocumentTools>,
+    #[cfg(feature = "cdp")]
+    drag: Option<Rc<browser::page::LocalDrag>>,
     endpoint: Arc<Endpoint>,
     tab: Option<TabServices>,
     services: Arc<platform::host::WindowServices>,
-    /// DevTools' drag interception state shared with the document loop.
-    #[cfg(feature = "cdp")]
-    devtools_drag: Rc<RefCell<crate::controller::devtools_drag::DevToolsDragShared>>,
 }
 
 fn loading_wake_callback(wake: TaskRunner<Command>) -> loader::network::URLWakeCallback {
@@ -338,12 +337,8 @@ impl WebViewClient for Client {
             );
             return support;
         }
-        // Without a native drag window every mouse press reaches this Page
-        // through the DevTools protocol: InputHandler::StartDragging
-        // intercepts a drag its mouse press started (input_handler.cc:
-        // 1583-1590) and emulates it (crate::controller::devtools_drag).
         #[cfg(feature = "cdp")]
-        if self.services.drag_support.is_none() && self.devtools_drag.borrow_mut().Intercept(request) {
+        if self.drag.as_ref().is_some_and(|drag| drag.intercept(request)) {
             return SystemDragSupport::Supported;
         }
         SystemDragSupport::Unsupported
@@ -539,22 +534,15 @@ impl WebLocalFrameClient for Client {
     #[cfg(feature = "cdp")]
     fn DidChangeDOM(&self, document: browser::page::inspector::InspectorTree<'_>, mutation: &dom::dom_mutation::DOMMutation) {
         let Some(tab) = &self.tab else { return };
-        if tab.inspector.enabled(crate::inspection::Domain::Dom) {
-            crate::controller::devtools_host::document::mutation(
-                &self.agents,
-                &tab.inspector,
-                document,
-                mutation,
-            );
-        }
+        self.agents.mutation(&tab.inspector, document, mutation);
     }
     #[cfg(feature = "cdp")]
     fn ResourceObserver(&self) -> Option<Rc<dyn browser::browser_context::ResourceObserver>> {
-        Some(Rc::new(crate::controller::devtools_host::network::Observer(self.tab.as_ref()?.inspector.clone())))
+        Some(browser_devtools::resource_observer(&self.tab.as_ref()?.inspector))
     }
     #[cfg(feature = "cdp")]
     fn ConsoleSink(&self) -> Option<javascript::javascript_runtime::ConsoleSink> {
-        Some(crate::controller::devtools_host::runtime::console(&self.tab.as_ref()?.inspector))
+        Some(browser_devtools::console(&self.tab.as_ref()?.inspector))
     }
     fn DidReportScriptError(&mut self, error: &javascript::javascript_runtime::JavaScriptException) {
         // An interrupt while unwinding a closed Page is not a script error
@@ -606,13 +594,9 @@ pub(super) fn run(
         page_services.cursor_size,
     );
     #[cfg(feature = "cdp")]
-    let devtools_drag_shared =
-        Rc::new(RefCell::new(crate::controller::devtools_drag::DevToolsDragShared::default()));
-    #[cfg(feature = "cdp")]
-    let mut devtools_drag =
-        crate::controller::devtools_drag::DevToolsDragController::new(devtools_drag_shared.clone());
-    #[cfg(feature = "cdp")]
     let agents = Rc::new(DocumentTools::default());
+    #[cfg(feature = "cdp")]
+    let local_drag = window.services.drag_support.is_none().then(Rc::default);
     let client = Rc::new(RefCell::new(Client {
         endpoint: endpoint.clone(),
         tab: params.tab.clone(),
@@ -620,7 +604,7 @@ pub(super) fn run(
         #[cfg(feature = "cdp")]
         agents: agents.clone(),
         #[cfg(feature = "cdp")]
-        devtools_drag: devtools_drag_shared,
+        drag: local_drag.clone(),
     }));
     // Workers and loading completions post to the same document sequence.
     let document_wake = loading_wake_callback(endpoint.main.clone());
@@ -764,7 +748,9 @@ pub(super) fn run(
         // that turn has returned (the StartDragging message arrives after the
         // renderer's input turn), before any later protocol input.
         #[cfg(feature = "cdp")]
-        devtools_drag.StartInterceptedDrag(page)?;
+        if let Some(drag) = &local_drag {
+            drag.begin(page)?;
+        }
         let processing_main_frame = matches!(&command, Command::BeginMainFrame { .. });
         let frame_context = match &command {
             Command::BeginMainFrame { frame, .. } => browser_tracing::Context {
@@ -936,16 +922,10 @@ pub(super) fn run(
                 }
             }
             Command::Input { input, queued_at } => {
-                // InputHandler::DispatchMouseEvent hands a protocol mouse event
-                // to its DragController first: during an intercepted drag the
-                // moves and the release drive the drag instead of the page
-                // (input_handler.cc:912-981).
                 #[cfg(feature = "cdp")]
-                if window.services.drag_support.is_none() {
-                    if let InputEvent::Mouse(event) = &input {
-                        if devtools_drag.HandleMouseEvent(page, event, queued_at)? {
-                            return Ok(());
-                        }
+                if let Some(drag) = &local_drag {
+                    if drag.handle(page, &input, queued_at)? {
+                        return Ok(());
                     }
                 }
                 // WidgetInputHandlerManager::HandleInputEvent
@@ -1078,30 +1058,12 @@ pub(super) fn run(
             }
             Command::StopLoading => page.StopLoading(),
             #[cfg(feature = "cdp")]
-            Command::Inspect(request) => match request {
-                Inspection::Document(command, reply) => {
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if let Some(tab) = &params.tab {
-                        let _ = reply.send(agents.dispatch_cdp_document(page, &tab.inspector, command));
-                    } else {
-                        let _ = reply.send(Err("Page has no inspector".into()));
-                    }
-                    #[cfg(target_arch = "wasm32")]
-                    if reply.send(Ok(())).is_ok() {
-                        agents.serve(page, command);
-                    }
-                }
-                Inspection::EvaluateInAllFrames(source, reply) => {
-                    let _task = browser_tracing::span("owner_task", "Page.EvaluateInAllFrames");
-                    let result = page.EvaluateInAllFramesForInspector(&source).map_err(|e| e.to_string());
-                    let _ = reply.send(result);
-                }
-                Inspection::SetFileInputFiles(request, reply) => {
-                    let _task = browser_tracing::span("owner_task", "Page.SetFileInputFiles");
-                    let result = super::file_chooser::set_file_input_files(&window.services, page, request, &endpoint.main);
-                    let _ = reply.send(result);
-                }
-            },
+            Command::Inspect(request) => request.run(
+                page,
+                &agents,
+                params.tab.as_ref().map(|tab| &tab.inspector),
+                |page, files| super::file_chooser::set_file_input_files(&window.services, page, files, &endpoint.main),
+            ),
         }
         #[cfg(feature = "cdp")]
         if let Some(tab) = &params.tab {
@@ -1287,7 +1249,7 @@ mod queue_tests {
     #[test]
     fn rejected_file_input_reports_the_page_error() {
         let (reply, result) = mpsc::channel();
-        let command = Command::Inspect(Inspection::SetFileInputFiles(
+        let command = Command::Inspect(Inspection::files(
             crate::inspection::FileInputFiles {
                 files: Vec::new(),
                 backend_node_id: Some(1),

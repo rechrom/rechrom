@@ -594,8 +594,8 @@ borrow MIME and container data for dispatch. The caller keeps the typed
 |---|---|---|
 | `BindServices(services)` | `DecodeServices` before the first Document | Open service slots filled once |
 | `Query()` | Shared borrow | [DecodeQueries](decode/decode_contracts/src/queries.rs) for capabilities, providers and live image state |
-| `Apply(mutation)` | `DecodeMutation` for one owned image's container or color scheme | Ordered `DecodeEffects` |
-| `Update(update)` | `DecodeUpdate` with frame time, sequence and the calling Document's membership check | Ordered `DecodeEffects` |
+| `Update(DecodeUpdate::Image(mutation))` | `DecodeMutation` for one owned image's container or color scheme | Ordered `DecodeEffects` |
+| `Update(DecodeUpdate::AdvanceTimelines { … })` | Frame time, sequence and the calling Document's membership check | Ordered `DecodeEffects` |
 | `ReleaseDocumentImage(id)` | One owned image id | Infallible release, including on context drop |
 | `BeginImageDecode(wake, request)` | `ImageDecodeRequest` | `ImageDecodeJob` |
 | `DecodeImage(request)` | Same request for synchronous platform use | `DecodedImageResource` |

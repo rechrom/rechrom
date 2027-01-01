@@ -1,11 +1,13 @@
 use std::sync::Arc;
-pub type ReloadHandler = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
-pub type NavigateHandler = Arc<dyn Fn(String) -> Result<(), String> + Send + Sync>;
-
-/// Encoded PNG capture of an immutable target frame. Target 1 is the page and
-/// target 2 is browser chrome, matching the tracing target registry.
-pub type ScreenshotHandler = Arc<dyn Fn(u64) -> Result<Vec<u8>, String> + Send + Sync>;
+/// A completed display surface. The numeric IDs are also used by capture diagnostics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
+pub enum ScreenshotTarget {
+    Page = 1,
+    Toolbar = 2,
+    Root = 3,
+}
 
 /// CDP device metrics in CSS pixels. The browser embedding remains responsible
 /// for converting them into its device-pixel viewport and chrome placement.
@@ -16,7 +18,6 @@ pub struct DeviceMetrics {
     pub height: u32,
     pub device_scale_factor: f64,
 }
-pub type DeviceMetricsHandler = Arc<dyn Fn(DeviceMetrics) -> Result<(), String> + Send + Sync>;
 
 /// Page.setInterceptFileChooserDialog's state (InspectorPageAgent::
 /// setInterceptFileChooserDialog, inspector_page_agent.cc:1952-1959):
@@ -44,7 +45,6 @@ pub struct ScriptToEvaluateOnNewDocument {
     /// Accepted and stored; Rechrom has no Command Line API to expose.
     pub include_command_line_api: bool,
 }
-pub type EvaluateInAllFramesHandler = Arc<dyn Fn(String) -> Result<(), String> + Send + Sync>;
 /// Rechrom extension (Chromium DevTools has no color chooser domain): how a
 /// held color chooser answers its Page. `Some(color)` is ColorChooserClient::
 /// DidChooseColor with an opaque SkColor (0xAARRGGBB); `end` closes the
@@ -67,7 +67,6 @@ pub struct FileInputFiles {
     /// Rechrom extension: an element id attribute in the main frame.
     pub element_id: Option<String>,
 }
-pub type FileInputFilesHandler = Arc<dyn Fn(FileInputFiles) -> Result<(), String> + Send + Sync>;
 #[derive(Clone)]
 #[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
 pub struct FrameInfo {

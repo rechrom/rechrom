@@ -76,27 +76,30 @@ impl TraceBackend for Tracing {
     }
 }
 
-fn services(inspector: &Arc<Inspector>) -> CDPBackend {
-    let target = inspector.clone();
-    CDPBackend {
-        tracing: Some(Arc::new(Tracing)),
-        parse_origin: Some(|s| call(Request::Origin(s.into())).ok().flatten()),
-        reload_handler: Some(Arc::new(|| call(Request::Reload))),
-        navigate_handler: Some(Arc::new(|v| call(Request::Navigate(v)))),
-        inspect: Some(Arc::new(move |cmd| document::dispatch(&target, cmd))),
-        highlight: Some(Arc::new(|v| call(Request::Highlight(v)))),
-        pick: Some(Arc::new(|_| call(Request::Pick(true)))),
-        screenshot_handler: Some(Arc::new(|v| call(Request::Screenshot(v)))),
-        device_metrics_handler: Some(Arc::new(|v| call(Request::Device(v)))),
-        wheel_handler: Some(Arc::new(|v| call(Request::Wheel(v)))),
-        mouse_handler: Some(Arc::new(|v| call(Request::Mouse(v)))),
-        insert_text_handler: Some(Arc::new(|v| call(Request::Text(v)))),
-        ime_composition_handler: Some(Arc::new(|v| call(Request::Composition(v)))),
-        key_handler: Some(Arc::new(|v| call(Request::Key(v)))),
-        evaluate_in_all_frames_handler: Some(Arc::new(|v| call(Request::AllFrames(v)))),
-        file_input_files_handler: Some(Arc::new(|v| call(Request::Files(v)))),
-        touch_handler: Some(Arc::new(|v| call(Request::Touch(v)))),
-        ..Default::default()
+struct Engine(Arc<Inspector>);
+
+impl crate::Target for Engine {
+    fn apply(&self, action: crate::TargetAction) -> Result<(), String> {
+        call(match action {
+            crate::TargetAction::Pick(_) => Request::Pick(true),
+            action => Request::Apply(action),
+        })
+    }
+
+    fn origin(&self, url: &str) -> Option<String> {
+        call(Request::Origin(url.into())).ok().flatten()
+    }
+
+    fn inspect(&self, command: crate::DocumentCommand) -> Result<Value, String> {
+        document::dispatch(&self.0, command)
+    }
+
+    fn tracing(&self) -> Option<Arc<dyn TraceBackend>> {
+        Some(Arc::new(Tracing))
+    }
+
+    fn readback(&self, surface: crate::ScreenshotTarget) -> Result<crate::Screenshot, String> {
+        call(Request::Screenshot(surface)).map(crate::Screenshot::Png)
     }
 }
 
@@ -120,7 +123,7 @@ fn settings(i: &Inspector) -> Watch {
 #[no_mangle]
 pub extern "C" fn run_session() {
     let inspector = Arc::new(Inspector::default());
-    let backend = services(&inspector);
+    let backend = CDPBackend::new(Engine(inspector.clone()));
     let mut session = Session::default();
     let canceled = AtomicBool::new(false);
     let mut emit = |event| {

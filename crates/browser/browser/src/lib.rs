@@ -287,7 +287,10 @@ pub mod compositing {
         TileTaskEngine, TileTaskMembership, TreePriority,
     };
 }
-pub use raster::{default_raster_components, IRasterEngine, RasterComponents, RasterEngine};
+pub use raster::{
+    default_raster_components, IRasterEngine, RasterComponents, RasterEngine, RasterBuffer, RasterOutput,
+    RasterQueries, RasterRequest,
+};
 pub mod raster_engines {
     pub use raster::{
         default_drag_replay, ContentDisplayItemList, CpuPaintCanvas, DisplayListEngine,

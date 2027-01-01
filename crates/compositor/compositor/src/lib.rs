@@ -60,6 +60,6 @@ pub(crate) mod engine;
 /// boundary 6 (`layerize::commit::proxy`) under the impl side's names.
 pub use engine::{
     BeginMainFrameState, CompositorConfig, CompositorEngine, CompositorExecutor,
-    CompositorRasterProvider, CompositorServices, CompositorViewportState, ImplToMainTask,
+    CompositorServices, CompositorViewportState, ImplToMainTask,
     MainToImplTask, ProxyImplInit,
 };

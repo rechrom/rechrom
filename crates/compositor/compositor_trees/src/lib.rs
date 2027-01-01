@@ -49,7 +49,3 @@ pub trait CompositorExecutor: Send + Sync {
     fn ExecuteAfter(&self, delay: compositor_scheduler::TimeDelta, task: Box<dyn FnOnce() + Send>);
     fn RunsTasksInCurrentSequence(&self) -> bool;
 }
-
-/// Resource allocation and replay primitives, implemented by the raster
-/// package (an embedder service).
-pub use cc_raster::raster_buffer_provider::CompositorRasterProvider;

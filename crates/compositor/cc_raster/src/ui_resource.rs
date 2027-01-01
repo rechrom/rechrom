@@ -5,10 +5,7 @@
 //! performs. No UI resource selection, sizing, lifetime or host policy is
 //! implemented here; those remain in LayerTreeHostImpl.
 use compositor_tree::geometry::Size;
-use compositor_values::color_space::RasterColorSpace;
-use compositor_values::shared_image_format::SharedImageFormat;
 use std::{any::Any, sync::Arc};
-use viz_common::shared_image::RasterSharedImage;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostUISharedImageUsage(u32);
@@ -98,48 +95,15 @@ impl HostUICanvas for UICanvas<'_> {
         self.0.drawImage(image, x, y)
     }
 }
-pub struct UISurface<'a>(
-    pub Box<dyn HostUISurface<Canvas = UICanvas<'a>> + 'a>,
-);
+/// The canvas already owns the backing or its borrow. Keep that single
+/// owner for both canvas drawing and surface readback.
+pub struct UISurface<'a>(pub UICanvas<'a>);
 impl<'a> HostUISurface for UISurface<'a> {
     type Canvas = UICanvas<'a>;
     fn getCanvas(&mut self) -> &mut Self::Canvas {
-        self.0.getCanvas()
+        &mut self.0
     }
     fn peekPixels(&self) -> HostUIPixmap<'_> {
         self.0.peekPixels()
     }
-}
-
-/// The raster allocation owner implements this capability. Borrowed
-/// surfaces must retain the exact caller pixel slice and its stride; the trait
-/// does not permit a compositor-side pixel copy or fabricated image/surface.
-// Kept: the UI-resource raster service LayerTreeHostImpl::CreateUIResource drives, impl in raster
-pub trait UiRasterServices: Send + Sync {
-    fn MakeN32Premul(&self, size: Size) -> UIImageInfo;
-    fn NewSourceBitmap<'a>(&self) -> SourceBitmap<'a>;
-    fn WrapPixels<'a>(
-        &self,
-        info: UIImageInfo,
-        pixels: &'a mut [u8],
-        row_bytes: usize,
-    ) -> Option<UISurface<'a>>;
-    fn RasterSurface<'a>(&self, info: UIImageInfo) -> Option<UISurface<'a>>;
-    fn CreateSoftwareSharedImage(
-        &self,
-        format: SharedImageFormat,
-        size: Size,
-        color: &RasterColorSpace,
-        usage: HostUISharedImageUsage,
-        label: &'static str,
-    ) -> Option<RasterSharedImage>;
-    fn CreateSharedImageWithPixels(
-        &self,
-        format: SharedImageFormat,
-        size: Size,
-        color: &RasterColorSpace,
-        usage: HostUISharedImageUsage,
-        label: &'static str,
-        pixels: &[u8],
-    ) -> Option<RasterSharedImage>;
 }

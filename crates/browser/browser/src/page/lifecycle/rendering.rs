@@ -55,9 +55,6 @@ impl<T: paint::queries::IPaintEngine> PagePaint for PaintWithDocumentImages<T> {
 
 pub(in crate::page) trait FramePaint {
     fn paint(&self) -> &RefCell<dyn paint::queries::IPaintEngine>;
-    fn image_bitmap_rasterizer(&self) -> Rc<dyn image_resource::ImageBitmapRasterizer> {
-        Rc::new(crate::image_bitmap_service::RasterImageBitmapService)
-    }
     fn ApplyPaint(&self, mutation: paint::PaintMutation) -> foundation::LifecycleInvalidation {
         self.paint().borrow_mut().Apply(mutation)
     }

@@ -4,7 +4,7 @@
 use crate::{
     agents::{dispatch, tracing::TracingAgent},
     probes::Subscription,
-    CDPBackend, Domain, Inspector, Report,
+    CDPBackend, Domain, Inspector, Report, TargetAction,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -170,20 +170,17 @@ impl Session {
         params: &Value,
         session: Option<String>,
     ) -> Result<(), String> {
-        let show = backend
-            .highlight
-            .as_ref()
-            .ok_or("Highlighting unavailable")?;
+        let target = backend.target()?;
         let h = crate::dom::highlight(backend, params)?;
-        show(Some(h))?;
+        target.apply(TargetAction::Highlight(Some(h)))?;
         if let Some(mut previous) = self.overlay.take() {
             previous.stop = None;
         }
-        let stop = show.clone();
+        let stop = target.clone();
         self.overlay = Some(Capture {
             session,
             stop: Some(Box::new(move || {
-                let _ = stop(None);
+                let _ = stop.apply(TargetAction::Highlight(None));
             })),
         });
         Ok(())
@@ -363,9 +360,8 @@ impl Session {
                 "Overlay.setInspectMode" => {
                     match params["mode"].as_str() {
                         Some("searchForNode") => {
-                            let arm = backend.pick.as_ref().ok_or("Inspect mode unavailable")?;
                             let input = Arc::new(crate::dom::Picker::default());
-                            arm(Arc::downgrade(&input))?;
+                            backend.apply(TargetAction::Pick(Arc::downgrade(&input)))?;
                             self.picker = Some(InspectMode {
                                 owner: session.clone(),
                                 input,

@@ -2,7 +2,8 @@
 //! here. Children are in paint order, quads are emitted front to back.
 //! Source: cc/slim/layer_tree.h:40-87, layer_tree_impl.cc:469-479,525-622.
 use crate::{CompositorFrame, CompositorRenderPass, TransferableResource};
-use cc_raster::ui_resource::{HostUISharedImageUsage, UiRasterServices};
+use cc_raster::ui_resource::HostUISharedImageUsage;
+use raster_contracts::{IRasterEngine, RasterRequest};
 use gfx::{
     color4f::Color4f,
     color_space::RasterColorSpace,
@@ -150,12 +151,12 @@ impl Layer {
 /// up in a Page's resource provider. Source: cc/slim/frame_sink_impl.cc:
 /// 263-282,335-374 (resource returns and PrepareSendToParent).
 pub struct FrameSink {
-    raster: Arc<dyn UiRasterServices>,
+    raster: Arc<dyn IRasterEngine>,
     exports: BTreeMap<u32, (TransferableResource, i32)>,
     token: u32,
 }
 impl FrameSink {
-    pub fn new(raster: Arc<dyn UiRasterServices>) -> Self {
+    pub fn new(raster: Arc<dyn IRasterEngine>) -> Self {
         Self {
             raster,
             exports: BTreeMap::new(),
@@ -166,17 +167,14 @@ impl FrameSink {
     pub fn create_ui_resource(&self, size: Size, pixels: &[u8]) -> io::Result<UIResource> {
         let mut usage = HostUISharedImageUsage::DISPLAY_READ;
         usage |= HostUISharedImageUsage::CPU_WRITE_ONLY;
-        let shared_image = self
-            .raster
-            .CreateSharedImageWithPixels(
-                SinglePlaneFormat::BGRA_8888,
-                size,
-                &RasterColorSpace::CreateSRGB(),
-                usage,
-                "slim::UIResource",
-                pixels,
-            )
-            .ok_or_else(|| io::Error::other("slim UI resource allocation failed"))?;
+        let shared_image = self.raster.Raster(RasterRequest::UiSharedImage {
+            format: SinglePlaneFormat::BGRA_8888,
+            size,
+            color: &RasterColorSpace::CreateSRGB(),
+            usage,
+            label: "slim::UIResource",
+            pixels: Some(pixels),
+        })?.IntoSharedImage()?;
         Ok(UIResource(TransferableResource {
             id: shared_image.RasterAllocationId(),
             source: RasterResourceSource::Ui,

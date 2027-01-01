@@ -1565,6 +1565,12 @@ resets at the new row. The private [column geometry](multicol/multicol_layout/sr
 uses the container's available block size for percentage gaps and keeps
 the final row's reserved height. See [wrapped columns](../../docs/logs/architecture/layout-column-rows.md).
 
+With gap decorations, the [column gap accumulator](multicol/multicol_layout/src/gaps.rs)
+records only accepted rows. It shares cross gaps between rows, marks
+empty segments in shorter rows and blocks rules across spanners. The
+container hands the completed `GapGeometry` to the fragment builder after
+positioning. Paint uses the same gap-rule path as Grid and Flex.
+
 An inner multicol uses the same registered engine. During outer balancing
 it reports its tallest unbreakable content, then the space shortage on
 constrained retries. When the line reaches the outer boundary, the

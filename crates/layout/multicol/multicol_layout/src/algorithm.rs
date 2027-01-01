@@ -4,6 +4,7 @@
 //
 // Source: Chromium 6c1d401fcca5e1b0030563a90c2f2bba168e0c15,
 // third_party/blink/renderer/core/layout/column_layout_algorithm.{cc,h}.
+use crate::gaps::ColumnGapAccumulator;
 use crate::geometry::ColumnGeometry;
 use crate::parts::{MulticolPart, MulticolPartWalker};
 use crate::token::MulticolBreakTokenData;
@@ -127,6 +128,7 @@ struct LineConstraints<'a> {
 
 pub(super) struct ColumnLayoutAlgorithm<'a> {
     content: &'a BlockAlgorithm,
+    gaps: Option<ColumnGapAccumulator>,
     base: LayoutAlgorithm<BlockNode, BoxFragmentBuilder, BlockBreakToken>,
 }
 impl Deref for ColumnLayoutAlgorithm<'_> {
@@ -144,7 +146,11 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
     pub fn new(params: &LayoutAlgorithmParams, content: &'a BlockAlgorithm) -> Self {
         let mut base = LayoutAlgorithm::from_params(params);
         base.container_builder_.SetInitialTextBoxTrim();
-        Self { content, base }
+        Self {
+            content,
+            gaps: None,
+            base,
+        }
     }
 
     fn CheckSupported(&self) {
@@ -154,9 +160,6 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             || self.Style().HasScrollMarkerGroupAfter()
         {
             unsupported("multicol: column pseudo-elements and scroll markers are not translated");
-        }
-        if self.Style().HasGapRule() {
-            unsupported("multicol: gap decorations are not translated");
         }
         if self.GetConstraintSpace().IsTableCell() {
             unsupported("multicol: table-cell finalization is not translated");
@@ -185,6 +188,11 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 .then(|| self.FragmentainerSpaceLeftForChildren()),
             unsafe { self.GetBreakToken().as_ref() },
         );
+        // column_layout_algorithm.cc:275-293. Only decorated containers
+        // need the accumulator, and every relayout gets a fresh one.
+        if self.Style().HasGapRule() {
+            self.gaps = Some(ColumnGapAccumulator::new(&geometry, self.Style()));
+        }
         self.container_builder_.SetIsBlockFragmentationContextRoot();
         let mut flow = ColumnFlow {
             offset: self.BorderScrollbarPadding().block_start,
@@ -239,6 +247,17 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             &mut self.container_builder_,
         );
         self.container_builder_.HandleOofsAndSpecialDescendants();
+        // column_layout_algorithm.cc:420-427. Publish the logical gaps
+        // with the finished fragment. Paint resolves rules from live style.
+        if let Some(gaps) = self.gaps.take() {
+            if let Some(data) = gaps.BuildGapGeometry(
+                &self.container_builder_,
+                geometry.percentage_size.inline_size,
+            ) {
+                self.container_builder_
+                    .SetGapGeometry(MakeGarbageCollected(data));
+            }
+        }
         self.container_builder_.ToBoxFragment()
     }
 
@@ -341,13 +360,25 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         let mut previous = None;
         loop {
             let wrapped = previous.is_some();
-            let line_offset = geometry.LineOffset(flow.offset + flow.margins.Sum(), wrapped);
+            // column_layout_algorithm.cc:723-733. The next column run
+            // closes any preceding group of spanners before row wrapping.
+            let offset = flow.offset + flow.margins.Sum();
+            if !wrapped {
+                if let Some(gaps) = &mut self.gaps {
+                    gaps.AddEndSpannerMainGapIfNeeded(offset);
+                }
+            }
+            let line_offset = geometry.LineOffset(offset, wrapped);
             if wrapped && !geometry.FitsNextRow(line_offset) {
                 return previous;
             }
-            let Some(line) =
-                self.LayoutLine(geometry, next_column, line_offset, LayoutUnit::default())
-            else {
+            let Some(line) = self.LayoutLine(
+                geometry,
+                next_column,
+                line_offset,
+                LayoutUnit::default(),
+                wrapped,
+            ) else {
                 return previous;
             };
             if geometry.wrap && !wrapped {
@@ -389,13 +420,13 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         let early = unsafe { self.early_break_.as_ref() }.map_or(std::ptr::null(), |early| {
             EnterEarlyBreakInChild(spanner, early)
         });
-        let layout = |offset| {
-            let space = self.CreateConstraintSpaceForSpanner(spanner, offset);
+        let layout = |this: &Self, offset| {
+            let space = this.CreateConstraintSpaceForSpanner(spanner, offset);
             let result = spanner.Layout(&space, token, early, std::ptr::null());
             unsafe { result.as_ref() }.expect("spanner must return a layout result")
         };
         let mut block_offset = flow.offset + flow.margins.Sum();
-        let mut result = layout(block_offset);
+        let mut result = layout(self, block_offset);
         if geometry.wrap && result.Status() == EStatus::kSuccess {
             let logical = LogicalFragment::new(direction, result.GetPhysicalFragment());
             let start =
@@ -403,6 +434,10 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             if start != block_offset {
                 block_offset = start;
                 flow.offset = start - flow.margins.Sum();
+                // column_layout_algorithm.cc:1372-1380.
+                if let Some(gaps) = &mut self.gaps {
+                    gaps.AddMainGap(flow.offset - geometry.row_gap);
+                }
                 if !geometry.FitsNextRow(flow.offset) {
                     self.container_builder_.AddBreakBeforeChild(
                         spanner.base.clone(),
@@ -414,7 +449,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 }
                 // The offset changes the outer space available to the child.
                 if self.GetConstraintSpace().HasBlockFragmentation() {
-                    result = layout(block_offset);
+                    result = layout(self, block_offset);
                 }
             }
         }
@@ -450,6 +485,10 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         self.PropagateBaselineFromChild(fragment, block_offset);
         flow.margins = MarginStrut::default();
         flow.margins.Append(&margins.block_end, false);
+        // column_layout_algorithm.cc:1435-1443.
+        if let Some(gaps) = &mut self.gaps {
+            gaps.AddStartSpannerMainGapIfNeeded(flow.offset);
+        }
         flow.offset = block_offset + logical.BlockSize();
         flow.processed_child = true;
         BreakStatus::kContinue
@@ -535,6 +574,7 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
         start: *const BlockBreakToken,
         line_offset: LayoutUnit,
         minimum: LayoutUnit,
+        wrapped: bool,
     ) -> Option<ColumnLine> {
         // column_layout_algorithm.cc:820-903. An unconstrained outer
         // balancing pass needs the balanced size of auto-filled columns.
@@ -656,7 +696,13 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                     if line_offset + overflow > self.FragmentainerSpaceLeftForChildren() {
                         self.PropagateShortage(shortage);
                         if minimum == LayoutUnit::default() && overflow > size.block_size {
-                            return self.LayoutLine(geometry, start, line_offset, overflow);
+                            return self.LayoutLine(
+                                geometry,
+                                start,
+                                line_offset,
+                                overflow,
+                                wrapped,
+                            );
                         }
                     }
                 }
@@ -721,7 +767,14 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
                 return None;
             }
         }
-        for entry in columns.iter() {
+        // column_layout_algorithm.cc:1261-1318. Trials rejected during
+        // balancing cannot add rules or alter segment visibility.
+        if wrapped && geometry.row_gap > LayoutUnit::default() {
+            if let Some(gaps) = &mut self.gaps {
+                gaps.AddMainGap(line_offset - geometry.row_gap);
+            }
+        }
+        for (index, entry) in columns.iter().enumerate() {
             let result = entry.result.Get();
             let offset = entry.offset;
             let column = unsafe {
@@ -730,6 +783,12 @@ impl<'a> ColumnLayoutAlgorithm<'a> {
             self.container_builder_
                 .AddChild(column, offset, None, false, None, std::ptr::null());
             self.PropagateBaselineFromChild(column, offset.block_offset);
+            if let Some(gaps) = &mut self.gaps {
+                gaps.AddColumn(index as u32, offset);
+            }
+        }
+        if let Some(gaps) = &mut self.gaps {
+            gaps.FinishRow(columns.len() as u32);
         }
         let fragment =
             unsafe { &*To::<PhysicalBoxFragment>(last.GetPhysicalFragment() as *const _) };

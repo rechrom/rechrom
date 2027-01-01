@@ -1,14 +1,5 @@
 //! UI-resource external raster primitives. No UI resource selection, sizing,
 //! lifetime or source host policy is implemented here; those remain in HostImpl.
-//! The capability is a cc/raster interface the raster service implements
-//! (cc_raster::ui_resource).
-pub use cc_raster::ui_resource::UiRasterServices;
-use super::{
-    host_resources::{SourceBitmap, UIImageInfo, UISurface},
-    resources::{RasterColorSpace, RasterSharedImage},
-};
-use layerize_commit::geometry::Size;
-use compositor_resource::resource_types::SharedImageFormat;
 use super::{
     engine_factory::FactoryCapabilities,
     host_resources::SharedMapping,
@@ -17,8 +8,15 @@ use super::{
         RasterTransferableResource,
     },
 };
+use super::{
+    host_resources::{SourceBitmap, UIImageInfo, UISurface},
+    resources::{RasterColorSpace, RasterSharedImage},
+};
+use compositor_resource::resource_types::SharedImageFormat;
 use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
 use compositor_trees::cc::trees::layer_tree_impl::services::ResourceId;
+use layerize_commit::geometry::Size;
+use raster_contracts::{RasterOutput, RasterRequest};
 use std::sync::Arc;
 pub(crate) struct UiResourceServices {
     capabilities: Arc<FactoryCapabilities>,
@@ -87,8 +85,17 @@ impl HostUIResourceServices for UiResourceServices {
     ) -> Option<RasterSharedImage> {
         self.CheckSink(sink);
         self.capabilities
-            .ui_raster
-            .CreateSoftwareSharedImage(format, size, color, usage, label)
+            .raster_engine
+            .Raster(RasterRequest::UiSharedImage {
+                format,
+                size,
+                color,
+                usage,
+                label,
+                pixels: None,
+            })
+            .and_then(RasterOutput::IntoSharedImage)
+            .ok()
     }
     fn MapUIResourceSharedImage(&mut self, image: &RasterSharedImage) -> SharedMapping {
         SharedMapping::FromRasterWriteMapping(
@@ -109,14 +116,37 @@ impl HostUIResourceServices for UiResourceServices {
     ) -> Option<RasterSharedImage> {
         self.CheckSink(sink);
         self.capabilities
-            .ui_raster
-            .CreateSharedImageWithPixels(format, size, color, usage, label, pixels)
+            .raster_engine
+            .Raster(RasterRequest::UiSharedImage {
+                format,
+                size,
+                color,
+                usage,
+                label,
+                pixels: Some(pixels),
+            })
+            .and_then(RasterOutput::IntoSharedImage)
+            .ok()
     }
     fn MakeN32Premul(&self, size: Size) -> UIImageInfo {
-        self.capabilities.ui_raster.MakeN32Premul(size)
+        match self
+            .capabilities
+            .raster_engine
+            .Raster(RasterRequest::UiInfo(size))
+        {
+            Ok(RasterOutput::UiInfo(info)) => info,
+            _ => panic!("cc requires a valid UI image descriptor"),
+        }
     }
     fn NewUIResourceSourceBitmap<'a>(&mut self) -> SourceBitmap<'a> {
-        self.capabilities.ui_raster.NewSourceBitmap()
+        match self
+            .capabilities
+            .raster_engine
+            .Raster(RasterRequest::UiBitmap)
+        {
+            Ok(RasterOutput::UiBitmap(bitmap)) => bitmap,
+            _ => panic!("cc requires a UI source bitmap"),
+        }
     }
     fn WrapUIResourcePixels<'a>(
         &mut self,
@@ -125,11 +155,22 @@ impl HostUIResourceServices for UiResourceServices {
         row_bytes: usize,
     ) -> Option<UISurface<'a>> {
         self.capabilities
-            .ui_raster
-            .WrapPixels(info, pixels, row_bytes)
+            .raster_engine
+            .Raster(RasterRequest::UiSurface {
+                info,
+                pixels: Some((pixels, row_bytes)),
+            })
+            .ok()?
+            .IntoSurface()
+            .ok()?
     }
     fn RasterUIResourceSurface<'a>(&mut self, info: UIImageInfo) -> Option<UISurface<'a>> {
-        self.capabilities.ui_raster.RasterSurface(info)
+        self.capabilities
+            .raster_engine
+            .Raster(RasterRequest::UiSurface { info, pixels: None })
+            .ok()?
+            .IntoSurface()
+            .ok()?
     }
     // Source: components/viz/common/resources/transferable_resource.cc:28-41.
     fn MakeUITransferableResource(
@@ -149,9 +190,9 @@ impl HostUIResourceServices for UiResourceServices {
     // Scheduler::SetCanDraw. The mailbox delivers later, so the consumer
     // re-reads CanDraw from the resident Host instead of carrying this value.
     fn OnCanDrawStateChanged(&mut self, delegate: HostImplDelegateId, _can_draw: bool) {
-        self.capabilities.resource_effects.Push(
-            super::resource_events::ResourceEffect::CanDrawStateChanged { delegate },
-        )
+        self.capabilities
+            .resource_effects
+            .Push(super::resource_events::ResourceEffect::CanDrawStateChanged { delegate })
     }
     fn NotifyLatencyInfoSwapPromiseMonitor(
         &mut self,

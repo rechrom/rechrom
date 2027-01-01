@@ -40,7 +40,7 @@ impl IImageDragEngine for ImageDragEngine {
 /// scalable record directly at its clamped output size; never allocate an
 /// intrinsic/container-sized intermediate bitmap. The final image paint's
 /// opacity applies once to the completed record, not once per display item.
-pub fn RasterizeDocumentDragImage(
+fn RasterizeDocumentDragImage(
     record: DocumentPaintRecord<'_>,
     source_size: (u32, u32),
     scale: (f32, f32),

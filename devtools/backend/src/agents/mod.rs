@@ -251,16 +251,12 @@ pub(crate) fn dispatch(
             if backend_node_id.is_none() && element_id.is_none() {
                 return Err("Either backendNodeId, nodeId or elementId must be specified".into());
             }
-            let set_files = backend
-                .file_input_files_handler
-                .as_ref()
-                .ok_or("No browser target")?;
-            set_files(FileInputFiles {
+            backend.apply(crate::TargetAction::Files(FileInputFiles {
                 files,
                 backend_node_id,
                 frame_id,
                 element_id,
-            })?;
+            }))?;
             Ok(json!({}))
         }
         m if m.starts_with("Input.") => input::dispatch(backend, inspector, m, params),

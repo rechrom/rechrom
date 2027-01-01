@@ -2,9 +2,13 @@
 //! dragend, touch cleanup and DataTransfer policy; Page lends its live runtime.
 use super::*;
 use interaction::{
-    mutation::DragOperation,
+    embedder::drag::SystemDragRequest,
+    input_events::{InputEvent, MouseEventType},
+    mutation::{DragOperation, DragTargetAction},
     input_events::web::{Type, WebMouseEvent, Button, PointF},
 };
+use std::time::Instant;
+
 impl Page {
     /// WebFrameWidgetImpl::DragSourceEndedAt (cc:752-780): completion belongs to
     /// this Page and pointer, even if another tab becomes active meanwhile.
@@ -126,6 +130,105 @@ impl Page {
         );
         event.SetFrameScale(1.);
         self.HandleTargetDrag(event, action)
+    }
+}
+
+/// Same-page fallback for a host without an OS drag session. The Page keeps
+/// dispatching drag source and target events through its normal interaction path.
+/// Chromium: content/browser/devtools/protocol/input_handler.cc:892-1135.
+#[derive(Default)]
+pub struct LocalDrag {
+    pressed: Cell<bool>,
+    movement: Cell<Option<DragMove>>,
+    pending: Cell<Option<SystemDragRequest>>,
+    active: Cell<Option<ActiveDrag>>,
+}
+
+struct DragMove {
+    position: (f32, f32),
+    modifiers: i32,
+    at: Instant,
+}
+
+struct ActiveDrag {
+    pointer: i32,
+    allowed: u32,
+    position: (f32, f32),
+    operation: DragOperation,
+}
+
+impl LocalDrag {
+    /// Called synchronously from StartSystemDrag during the Page input turn.
+    pub fn intercept(&self, request: SystemDragRequest) -> bool {
+        if !self.pressed.get() {
+            return false;
+        }
+        self.pending.set(Some(request));
+        true
+    }
+
+    /// Enter after the initiating turn returns, before any later input.
+    pub fn begin(&self, page: &mut Page) -> io::Result<()> {
+        let Some(request) = self.pending.take() else { return Ok(()) };
+        let Some(first) = self.movement.take() else {
+            self.pressed.set(false);
+            return page.EndSystemDrag(request.pointer_id, None, None, Instant::now(), DragOperation::None);
+        };
+        let allowed = request.source_operations;
+        page.TargetSystemDrag(
+            DragTargetAction::Enter { data: Arc::new(request.data), source_operations: allowed },
+            first.position, None, first.modifiers, first.at,
+        )?;
+        self.update(page, request.pointer_id, allowed, first)
+    }
+
+    fn update(&self, page: &mut Page, pointer: i32, allowed: u32, event: DragMove) -> io::Result<()> {
+        let result = page.TargetSystemDrag(
+            DragTargetAction::Update { source_operations: allowed },
+            event.position, None, event.modifiers, event.at,
+        )?;
+        self.active.set(Some(ActiveDrag {
+            pointer, allowed, position: event.position, operation: result.operation,
+        }));
+        Ok(())
+    }
+
+    /// Consume only moves and releases belonging to an active drag. No state
+    /// borrow can survive a Page callback, including a synchronous drag start.
+    pub fn handle(&self, page: &mut Page, input: &InputEvent, at: Instant) -> io::Result<bool> {
+        let InputEvent::Mouse(mouse) = input else { return Ok(false) };
+        match mouse.r#type {
+            MouseEventType::kDown => {
+                self.pressed.set(true);
+                self.movement.set(None);
+            }
+            MouseEventType::kMove if self.pressed.get() => {
+                let event = DragMove {
+                    position: (mouse.position.x as f32, mouse.position.y as f32),
+                    modifiers: mouse.ToWebModifiers(),
+                    at,
+                };
+                if let Some(drag) = self.active.take() {
+                    self.update(page, drag.pointer, drag.allowed, event)?;
+                    return Ok(true);
+                }
+                self.movement.set(Some(event));
+            }
+            MouseEventType::kUp => {
+                self.pressed.set(false);
+                self.movement.set(None);
+                let Some(drag) = self.active.take() else { return Ok(false) };
+                // Drop at the last dragover location, with its negotiated operation.
+                page.TargetSystemDrag(
+                    DragTargetAction::Drop { operation: drag.operation },
+                    drag.position, None, mouse.ToWebModifiers(), at,
+                )?;
+                page.EndSystemDrag(drag.pointer, Some(drag.position), None, at, drag.operation)?;
+                return Ok(true);
+            }
+            _ => {}
+        }
+        Ok(false)
     }
 }
 

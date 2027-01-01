@@ -6,8 +6,8 @@ publish = false
 
 [features]
 default = []
-cdp = ["browser_ui/cdp", "dep:devtools_backend", "dep:browser_inspection", "browser/inspector"]
-cdp-diagnostics = ["cdp", "browser_tracing/reports"]
+cdp = ["browser_ui/cdp", "dep:browser_devtools"]
+cdp-diagnostics = ["cdp", "browser_devtools/cdp-diagnostics", "browser_tracing/reports"]
 devtools-panel = ["cdp", "browser_ui/devtools-panel"]
 memory-panel = []
 devtools-ui = ["devtools-panel", "dep:devtools_client"]
@@ -19,6 +19,7 @@ browser_renderer = { path = "../browser_renderer", features = ["testing"] }
 browser = { path = "../../browser/browser", features = ["synchronous_presenter"] }
 
 [dependencies]
+browser_devtools = { path = "../browser_devtools", optional = true }
 browser_ui = { path = "../browser_ui" }
 window_compositor = { path = "../window_compositor" }
 browser_renderer = { path = "../browser_renderer" }
@@ -40,10 +41,3 @@ javascript = { path = "../../script/javascript" }
 layout = { path = "../../layout/layout" }
 url = "2.5"
 serde_json = "1"
-png = "0.18"
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-devtools_backend = { path = "../../../devtools/backend", optional = true }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-browser_inspection = { path = "../inspection", optional = true }

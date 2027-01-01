@@ -40,7 +40,7 @@ use super::{
     tile_execution::TileExecution,
     tree_environment::{TreeEnvironmentConfig, TreeEnvironmentServices},
     types::LocalSurfaceId,
-    ui::{UiRasterServices, UiResourceServices},
+    ui::UiResourceServices,
     worklet::WorkletServices,
 };
 use compositor_trees::cc::trees::layer_tree_host_impl::services::*;
@@ -81,7 +81,7 @@ pub(crate) struct FactoryOptions {
 pub(crate) struct FactoryCapabilities {
     pub tree_environment: TreeEnvironmentConfig,
     pub rendering_stats: Arc<RenderingStats>,
-    pub ui_raster: Arc<dyn UiRasterServices>,
+    pub raster_engine: Arc<dyn raster_contracts::IRasterEngine>,
     pub diagnostics: DiagnosticConfig,
     pub frame_trace_categories: std::collections::BTreeSet<String>,
     pub events: Arc<EventSink>,
@@ -240,7 +240,7 @@ fn CreateLayerTreeHostImpl(init: LayerTreeHostInit) -> PendingScheduler {
     let capabilities = Arc::new(FactoryCapabilities {
         tree_environment: options.tree_environment,
         rendering_stats: stats.clone(),
-        ui_raster: injected.ui_raster,
+        raster_engine: injected.raster_engine,
         diagnostics: options.diagnostics.clone(),
         frame_trace_categories: options.frame_trace_categories.clone(),
         events: options.events.clone(),
@@ -326,9 +326,8 @@ fn CreateLayerTreeHostImpl(init: LayerTreeHostInit) -> PendingScheduler {
             image_decode,
             shared_images,
             buffers,
-            injected.raster_provider,
             injected.discardable_memory,
-            Arc::new(super::raster_resources::EngineRasterFailure::new(commands.clone())),
+            super::raster_resources::EngineRasterFailure::new(commands.clone()),
             impl_paint.PaintValues(),
         )),
         lifecycle: Box::new(HostActionServices::new(capabilities.clone())),

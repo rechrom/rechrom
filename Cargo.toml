@@ -430,6 +430,7 @@ members = [
     "crates/browser/browser_profile",
     "crates/browser/browser_window",
     "crates/browser/browser_ui",
+    "crates/browser/browser_devtools",
     "crates/browser/window_compositor",
     "crates/browser/browser_renderer",
     "crates/browser/web_contents",

@@ -48,7 +48,7 @@ impl IImageDecodeCacheEngine for ImageDecodeCacheEngine {
 struct SoftwareImages {
     scaler: Arc<dyn IImageScaler>,
     budget: usize,
-    failure: Arc<EngineRasterFailure>,
+    failure: EngineRasterFailure,
     values: Arc<dyn CpuPaintValueServices>,
     next_request: AtomicU64,
     decodes: Arc<Mutex<DecodedImages>>,

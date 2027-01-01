@@ -1,4 +1,20 @@
-use std::sync::Arc;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
+pub enum ScrollPhase {
+    Began,
+    Changed,
+    Ended,
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
+pub struct WheelTiming {
+    pub timestamp_seconds: f64,
+    pub phase: u64,
+    pub momentum_phase: u64,
+}
+
 /// Synthetic wheel input in window CSS coordinates, including the toolbar.
 /// Deltas are CSS pixels with the same sign as the dispatched DOM wheel event.
 #[derive(Clone, Debug, PartialEq)]
@@ -8,30 +24,41 @@ pub struct WheelInjection {
     pub y: f64,
     pub delta_x: f64,
     pub delta_y: f64,
-    pub phase: String,
+    pub phase: ScrollPhase,
     pub precise: bool,
-    pub timestamp_seconds: Option<f64>,
-    pub platform_phase: Option<u64>,
-    pub momentum_phase: Option<u64>,
+    pub native: Option<WheelTiming>,
     pub scale_factor: Option<f64>,
 }
-pub type WheelHandler = Arc<dyn Fn(WheelInjection) -> Result<(), String> + Send + Sync>;
 
-/// CDP-shaped page-coordinate mouse input. The embedding maps it onto the
-/// same typed input queue used by the native window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
+pub enum MouseAction {
+    Move,
+    Down,
+    Up,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
+pub enum PointerButton {
+    None,
+    Left,
+    Right,
+    Middle,
+}
+
+/// Page-local coordinates. Moves carry the pressed button independently
+/// of the button that changed.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
 pub struct MouseInjection {
     pub target_id: u64,
-    pub event_type: String,
+    pub event_type: MouseAction,
     pub x: f64,
     pub y: f64,
-    pub button: String,
-    pub click_count: u32,
+    pub button: PointerButton,
+    pub click_count: i32,
 }
-pub type MouseHandler = Arc<dyn Fn(MouseInjection) -> Result<(), String> + Send + Sync>;
-
-pub type InsertTextHandler = Arc<dyn Fn(String) -> Result<(), String> + Send + Sync>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
@@ -41,17 +68,23 @@ pub struct ImeCompositionInjection {
     pub selection_start: usize,
     pub selection_end: usize,
 }
-pub type ImeCompositionHandler =
-    Arc<dyn Fn(ImeCompositionInjection) -> Result<(), String> + Send + Sync>;
 
-/// CDP-shaped key input, dispatched to the currently focused host Page.
-/// The local transport preserves separate rawKeyDown/char/keyUp delivery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
+pub enum KeyAction {
+    Down,
+    DownWithChar,
+    Char,
+    Up,
+}
+
+/// DownWithChar queues both events at the same input timestamp.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
 pub struct KeyInjection {
     /// Input.pdl:139, platform editing commands associated with this key.
     pub commands: Vec<String>,
-    pub event_type: String,
+    pub event_type: KeyAction,
     pub key: String,
     pub code: String,
     pub text: String,
@@ -63,7 +96,6 @@ pub struct KeyInjection {
     pub modifiers: u8,
     pub repeat: bool,
 }
-pub type KeyHandler = Arc<dyn Fn(KeyInjection) -> Result<(), String> + Send + Sync>;
 
 /// One touch point of a CDP `Input.dispatchTouchEvent` packet, in page CSS
 /// coordinates. `id` is the protocol's TouchPoint.id.
@@ -108,5 +140,3 @@ pub struct TouchInjection {
     pub event_type: TouchInjectionType,
     pub points: Vec<(TouchInjectionPointState, TouchPointInjection)>,
 }
-
-pub type TouchHandler = Arc<dyn Fn(TouchInjection) -> Result<(), String> + Send + Sync>;
