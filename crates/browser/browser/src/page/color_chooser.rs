@@ -21,7 +21,7 @@ impl Page {
     /// DidEndChooser), after which WebContentsImpl::DidEndColorChooser
     /// releases the open chooser. A reply for a chooser that is not the open
     /// one is ignored (its holder is gone, so mojo drops the message).
-    pub fn ColorChooserReplied(&mut self, completion: ColorChooserCompletion) -> io::Result<()> {
+    pub(super) fn ColorChooserReplied(&mut self, completion: ColorChooserCompletion) -> io::Result<()> {
         let chrome = self.state.ChromeClient();
         let Some(request) = chrome.ShownColorChooser(completion.chooser_id) else {
             return Ok(());

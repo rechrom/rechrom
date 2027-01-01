@@ -5,10 +5,7 @@ use crate::{
     embedder::*,
 };
 use base_containers::{FlatMap, FlatSet};
-use surface_data::{CoreId, RuntimeIdFromCore};
-use viz_common::surfaces::{
-    SurfaceId as RuntimeSurfaceIdValue, SurfaceRange as RuntimeSurfaceRangeValue,
-};
+use surface_data::CoreId;
 
 // Kept: display embedder service, impl in viz.
 pub trait IVizEngine: 'static {
@@ -71,20 +68,6 @@ impl VizEngine {
             ids: FlatMap::new(),
             pending_swaps: FlatSet::new(),
             max_pending_swaps: 1,
-        }
-    }
-
-    /// Returns the compositor identity a parent SurfaceDrawQuad must carry for
-    /// a child submitted under `id`; embedders must not duplicate Viz's private
-    /// CoreSurfaceId construction.
-    pub fn RuntimeSurfaceId(id: SurfaceId) -> RuntimeSurfaceIdValue {
-        RuntimeIdFromCore(CoreId(id))
-    }
-
-    pub fn RuntimeSurfaceRange(id: SurfaceId) -> RuntimeSurfaceRangeValue {
-        RuntimeSurfaceRangeValue {
-            start: None,
-            end: Self::RuntimeSurfaceId(id),
         }
     }
 }

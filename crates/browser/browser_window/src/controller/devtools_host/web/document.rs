@@ -3,12 +3,10 @@
 use super::{observations::Feed, DocumentCommand, Domain, Inspector};
 use browser::Page;
 use browser_inspection::wire::{
-    self, encode, Action, Handle, Kind, Metric, Node, Primitive, Probe,
+    self, encode, Action, Handle, Metric, Node, Primitive, Probe,
 };
-use dom::{
-    dom_mutation::{DOMMutation, DOMMutationType as Mutation},
-    DOMNodeType as Type, Document,
-};
+use browser::page::inspector::{InspectorChange, InspectorTree};
+use dom::dom_mutation::DOMMutation;
 use javascript::javascript_runtime::{HostValue, InspectorPromise, JavaScriptValue};
 use std::{
     cell::{Cell, RefCell},
@@ -131,23 +129,13 @@ impl DocumentTools {
                 .map(|(_, v)| v.clone())
                 .ok_or("Execution context was destroyed")
         };
-        let resolve = |h: Handle| {
-            let document = page.Document();
-            let doc = document.GetDocument();
-            index(doc, h).map(|i| doc.NodeHandle(i))
-        };
+        let resolve = |h: Handle| page.InspectTree(|tree| tree.resolve(h).map(|i| tree.handle(i)));
         let decl = |d: browser::page::inspector::CSSDeclaration| (d.property, d.value, d.important);
         Ok(match op {
-            Action::Root => {
-                let doc = page.Document();
-                let d = doc.GetDocument();
-                encode(&handle(d.NodeHandle(d.Root())))
-            }
-            Action::Node(h) => {
-                let doc = page.Document();
-                let d = doc.GetDocument();
-                encode(&node(d, index(d, h)?))
-            }
+            Action::Root => page.InspectTree(|tree| encode(&handle(tree.handle(tree.root())))),
+            Action::Node(h) => page.InspectTree(|tree| {
+                tree.resolve(h).map(|i| encode(&node(tree, i)))
+            })?,
             Action::Hit(x, y) => encode(&page.InspectorHitTest(x, y)),
             Action::Quads(h) => encode(&page.InspectorQuads(resolve(h)?)?),
             Action::Query(h, s) => encode(
@@ -250,78 +238,36 @@ impl DocumentTools {
 fn handle(n: dom::Node) -> Handle {
     (n.ArenaId(), n.Id())
 }
-fn index(doc: &Document, (arena, id): Handle) -> Result<usize, String> {
-    doc.FindNodeById(id)
-        .filter(|_| doc.ArenaId() == arena)
-        .ok_or_else(|| "Stale node".into())
-}
-fn node(doc: &Document, index: usize) -> Node {
-    let n = doc.Node(index);
-    let kind = match n.Type() {
-        Type::kElement => Kind::Element,
-        Type::kText => Kind::Text,
-        Type::kDocument => Kind::Document,
-        Type::kComment => Kind::Comment,
-        Type::kDocumentType => Kind::DocumentType,
-        Type::kDocumentFragment => Kind::Fragment,
-        Type::kProcessingInstruction => Kind::ProcessingInstruction,
-    };
+fn node(tree: InspectorTree<'_>, index: usize) -> Node {
+    let n = tree.node(index);
     let mut attributes = Vec::new();
-    if matches!(kind, Kind::Element) {
-        for a in n.Attributes() {
-            attributes.push(if a.prefix.is_empty() {
-                a.local_name.to_string()
-            } else {
-                format!("{}:{}", a.prefix, a.local_name)
-            });
-            attributes.push(a.value.to_string());
-        }
+    for (prefix, name, value) in n.attributes() {
+        attributes.push(if prefix.is_empty() { name.into() } else { format!("{prefix}:{name}") });
+        attributes.push(value.into());
     }
     Node {
-        id: n.Id(),
-        parent: n.Parent().map(|i| doc.Node(i).Id()),
-        kind,
-        name: n.Name().into(),
-        value: n.Data().into(),
+        id: n.id,
+        parent: tree.parent(index).map(|i| tree.handle(i).Id()),
+        kind: n.kind,
+        name: n.name.into(),
+        value: n.value.into(),
         attributes,
-        html: n.Type() == Type::kElement
-            && n.Namespace() == dom::DOMNamespace::kHTML
-            && doc.IsInHTMLDocument(index),
-        children: n.Children().iter().map(|&i| doc.Node(i).Id()).collect(),
+        html: n.html,
+        children: n.children.iter().map(|&i| tree.handle(i).Id()).collect(),
     }
 }
 
-pub(crate) fn mutation(_tools: &DocumentTools, i: &Inspector, doc: &Document, m: &DOMMutation) {
+pub(crate) fn mutation(_tools: &DocumentTools, i: &Inspector, tree: InspectorTree<'_>, m: &DOMMutation) {
     use wire::Change;
-    let Some(idx) = doc.FindNodeById(m.target_node_id) else {
-        return;
-    };
-    let n = doc.Node(idx);
-    let change = match m.mutation_type {
-        Mutation::kSetAttribute | Mutation::kRemoveAttribute => Change::Attribute(
-            m.name.clone(),
-            n.FindAttribute(&m.name).map(|a| a.value.to_string()),
+    let Some((idx, event)) = tree.change(m) else { return };
+    let change = match event {
+        InspectorChange::Attribute(name, value) => Change::Attribute(name.into(), value.map(str::to_owned)),
+        InspectorChange::Inserted { child, previous } => Change::Inserted(
+            Box::new(node(tree, child)), previous.map(|j| tree.handle(j).Id()),
         ),
-        Mutation::kAppendChild | Mutation::kInsertBefore => {
-            let Some(child) = doc.FindNodeById(m.child_node_id) else {
-                return;
-            };
-            let Some(pos) = n.Children().iter().position(|&j| j == child) else {
-                return;
-            };
-            Change::Inserted(
-                Box::new(node(doc, child)),
-                pos.checked_sub(1).map(|j| doc.Node(n.Children()[j]).Id()),
-            )
-        }
-        Mutation::kRemoveChild => Change::Removed(m.child_node_id),
-        Mutation::kReplaceCharacterData | Mutation::kSetTextContent if n.Type() == Type::kText => {
-            Change::Text(n.Data().into())
-        }
-        Mutation::kSetTextContent | Mutation::kSetInnerHTML | Mutation::kReplaceChild => {
-            Change::Count(n.Children().len())
-        }
-        _ => return,
+        InspectorChange::Removed(id) => Change::Removed(id),
+        InspectorChange::Text(text) => Change::Text(text.into()),
+        InspectorChange::Count(count) => Change::Count(count),
     };
-    i.push(Probe::Mutation(handle(doc.NodeHandle(idx)), change))
+    i.push(Probe::Mutation(handle(tree.handle(idx)), change))
 }

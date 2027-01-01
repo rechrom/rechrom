@@ -377,6 +377,9 @@ impl layerize::commit::main_callbacks::ResultTaskRunner for PageMainTaskRunner {
 // cpp: browser/browser.h:47-51
 pub struct PageFrame {
     pub sequence: u64,
+    /// Revision of the recording used for this frame. Retained updates can
+    /// advance the frame sequence without recording new display items.
+    pub recording_revision: u64,
     /// Last compositor scroll delta reflected by this committed snapshot.
     pub compositor_scroll_sequence: u64,
     pub fragments: LayoutResultHandle,
@@ -841,7 +844,7 @@ pub trait WebLocalFrameClient {
     fn DidFailResource(&mut self, _url: &str, _message: &str) {}
     /// Optional document probes. The default host has no inspection state.
     #[cfg(feature = "inspector")]
-    fn DidChangeDOM(&self, _document: &dom::Document, _mutation: &dom::dom_mutation::DOMMutation) {}
+    fn DidChangeDOM(&self, _document: inspector::InspectorTree<'_>, _mutation: &dom::dom_mutation::DOMMutation) {}
     fn ResourceObserver(&self) -> Option<Rc<dyn crate::browser_context::ResourceObserver>> { None }
     /// Optional console delegate installed when the document agent is created.
     fn ConsoleSink(&self) -> Option<javascript::javascript_runtime::ConsoleSink> { None }
@@ -1042,195 +1045,6 @@ pub(super) struct PageSettings {
     pub(super) pointer_device: Cell<style::media_queries::web_preferences::PointerDeviceSettings>,
 }
 
-#[derive(Clone, Copy)]
-struct CompositorAnimationInstallation {
-    identity: u64,
-    generation: u64,
-    element_id: u64,
-}
-
-const COMPOSITOR_TRANSFORM_ANIMATION_SALT: u64 = 0x5452_414e_5346_4f52;
-const COMPOSITOR_OPACITY_ANIMATION_SALT: u64 = 0x4f50_4143_4954_5900;
-
-/// The typed compositor target property of a Page-installed KeyframeModel,
-/// ordered like cc's TargetProperty::Type (cc/trees/target_property.h) so it
-/// can key Page's installation map. Blink keys these by the typed
-/// CompositorTargetProperty / CSSPropertyID, never by a property string
-/// (compositor_animations.cc). `paint::artifact::CompositedAnimationProperty` derives
-/// no ordering, so this wrapper supplies cc's.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct CompositedPropertyKey(paint::artifact::CompositedAnimationProperty);
-
-impl CompositedPropertyKey {
-    fn TargetProperty(self) -> i32 {
-        match self.0 {
-            paint::artifact::CompositedAnimationProperty::Transform => {
-                layerize::commit::animation::AnimationTargetProperty::TRANSFORM as i32
-            }
-            paint::artifact::CompositedAnimationProperty::Opacity => {
-                layerize::commit::animation::AnimationTargetProperty::OPACITY as i32
-            }
-        }
-    }
-    /// The animation engine's compositor-driven property list is keyed by
-    /// CSS property name; convert once at that crate boundary.
-    fn CSSPropertyName(self) -> &'static str {
-        match self.0 {
-            paint::artifact::CompositedAnimationProperty::Transform => "transform",
-            paint::artifact::CompositedAnimationProperty::Opacity => "opacity",
-        }
-    }
-    fn FromCurve(curve: &animation::CompositorPropertyCurve) -> Self {
-        Self(match curve {
-            animation::CompositorPropertyCurve::Transform(_) => {
-                paint::artifact::CompositedAnimationProperty::Transform
-            }
-            animation::CompositorPropertyCurve::Opacity(_) => {
-                paint::artifact::CompositedAnimationProperty::Opacity
-            }
-        })
-    }
-}
-
-impl PartialOrd for CompositedPropertyKey {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for CompositedPropertyKey {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.TargetProperty().cmp(&other.TargetProperty())
-    }
-}
-
-fn CompositorAnimationIdentity(effect_id: u64, property: CompositedPropertyKey) -> u64 {
-    effect_id
-        ^ match property.0 {
-            paint::artifact::CompositedAnimationProperty::Transform => COMPOSITOR_TRANSFORM_ANIMATION_SALT,
-            paint::artifact::CompositedAnimationProperty::Opacity => COMPOSITOR_OPACITY_ANIMATION_SALT,
-        }
-}
-
-fn CompositorAnimationTimingFunction(
-    easing: &animation::CSSTimingFunction,
-) -> layerize::commit::animation::AnimationTimingFunction {
-    match easing {
-        animation::CSSTimingFunction::Linear => layerize::commit::animation::AnimationTimingFunction::Linear,
-        animation::CSSTimingFunction::CubicBezier([x1, y1, x2, y2]) => {
-            layerize::commit::animation::AnimationTimingFunction::CubicBezier(
-                scroll_animation::cubic_bezier::CubicBezier::new(*x1, *y1, *x2, *y2),
-            )
-        }
-        animation::CSSTimingFunction::Steps {
-            count,
-            jump_at_start,
-        } => layerize::commit::animation::AnimationTimingFunction::Steps {
-            count: *count,
-            jump_at_start: *jump_at_start,
-        },
-    }
-}
-
-fn CompositorPropertyAnimationMutation(
-    candidate: &animation::CompositorAnimationCandidate,
-    binding: &paint::artifact::CompositedAnimationPropertyBinding,
-    start_time: Option<scroll_animation::TimeTicks>,
-) -> Option<(CompositedPropertyKey, layerize::commit::animation::PropertyAnimationMutation)> {
-    let property = CompositedPropertyKey(binding.property);
-    let target_property = property.TargetProperty();
-    let curve = match binding.property {
-        paint::artifact::CompositedAnimationProperty::Transform => {
-            let animation::CompositorPropertyCurve::Transform(keyframes) = candidate
-                .curves
-                .iter()
-                .find(|curve| matches!(curve, animation::CompositorPropertyCurve::Transform(_)))?
-            else {
-                unreachable!()
-            };
-            let mut curve = layerize::commit::animation::KeyframedTransformAnimationCurve::default();
-            let size = candidate.DependentBoxSize(
-                animation::compositor_animations::CompositorTargetProperty::Transform,
-                binding.reference_box,
-            )?;
-            for (offset, value) in keyframes.Resolve(size) {
-                curve.AddKeyframe(
-                    scroll_animation::TimeDelta::Microseconds(
-                        (candidate.timing.duration.max(0.0) * offset * 1_000_000.0) as i64,
-                    ),
-                    value,
-                    CompositorAnimationTimingFunction(&candidate.timing.easing),
-                );
-            }
-            layerize::commit::animation::CompositorAnimationCurve::Transform(curve)
-        }
-        paint::artifact::CompositedAnimationProperty::Opacity => {
-            let animation::CompositorPropertyCurve::Opacity(keyframes) = candidate
-                .curves
-                .iter()
-                .find(|curve| matches!(curve, animation::CompositorPropertyCurve::Opacity(_)))?
-            else {
-                unreachable!()
-            };
-            let mut curve = layerize::commit::animation::KeyframedFloatAnimationCurve::default();
-            for (offset, value) in keyframes {
-                curve.AddKeyframe(
-                    scroll_animation::TimeDelta::Microseconds(
-                        (candidate.timing.duration.max(0.0) * offset * 1_000_000.0) as i64,
-                    ),
-                    *value,
-                    CompositorAnimationTimingFunction(&candidate.timing.easing),
-                );
-            }
-            layerize::commit::animation::CompositorAnimationCurve::Float(curve)
-        }
-    };
-    let identity = CompositorAnimationIdentity(candidate.effect_id, property);
-    let direction = match candidate.timing.direction {
-        animation::CSSPlaybackDirection::Normal => layerize::commit::animation::AnimationDirection::NORMAL,
-        animation::CSSPlaybackDirection::Reverse => layerize::commit::animation::AnimationDirection::REVERSE,
-        animation::CSSPlaybackDirection::Alternate => {
-            layerize::commit::animation::AnimationDirection::ALTERNATE_NORMAL
-        }
-        animation::CSSPlaybackDirection::AlternateReverse => {
-            layerize::commit::animation::AnimationDirection::ALTERNATE_REVERSE
-        }
-    };
-    let fill_mode = match candidate.timing.fill {
-        animation::CSSFillMode::None => layerize::commit::animation::AnimationFillMode::NONE,
-        animation::CSSFillMode::Forwards => layerize::commit::animation::AnimationFillMode::FORWARDS,
-        animation::CSSFillMode::Backwards => layerize::commit::animation::AnimationFillMode::BACKWARDS,
-        animation::CSSFillMode::Both => layerize::commit::animation::AnimationFillMode::BOTH,
-    };
-    Some((
-        property,
-        layerize::commit::animation::PropertyAnimationMutation::Install {
-            identity,
-            element: compositor_values::input_types::ElementId::new(
-                binding.element_id.GetInternalValue(),
-            ),
-            curve,
-            target_property,
-            iterations: candidate.timing.iterations,
-            iteration_start: 0.0,
-            start_delay: scroll_animation::TimeDelta::Microseconds(
-                (candidate.timing.delay * 1_000_000.0) as i64,
-            ),
-            direction,
-            playback_rate: 1.0,
-            fill_mode,
-            start_time,
-            hold_time: (candidate.timing.play_state == animation::CSSPlayState::Paused).then(
-                || {
-                    scroll_animation::TimeDelta::Microseconds(
-                        (candidate.local_time * 1_000_000.0) as i64,
-                    )
-                },
-            ),
-        },
-    ))
-}
-
 impl PageState {
     /// ChromeClient::GetScreenInfo and the preferred color scheme, as cursor
     /// selection reads them. None until the native widget installs its
@@ -1298,8 +1112,8 @@ impl PageState {
     }
     /// LayoutImage::Paint owns the observation point while UseCounter remains
     /// document state. Paint publishes the exact LayoutImage resource ids it
-    /// visited; Page joins that immutable fact with the live resource-client
-    /// relation after a successful paint commit.
+    /// visited. The document joins those ids with its live resource clients
+    /// after a successful paint commit.
     ///
     /// cpp: core/layout/layout_image.cc:302-314
     fn CountPaintUseCounters(&self, artifact: &paint::artifact::PaintArtifact) {
@@ -1307,15 +1121,9 @@ impl PageState {
         let Some(current_main) = self.MainFrame().CurrentDocument() else {
             return;
         };
-        let mut owner = current_main.engines.document.borrow_mut();
-        let document = owner.GetDocumentMut();
-        for image_id in artifact.PaintedLayoutImageResourceIds() {
-            if document.ImageResourceMaybeAnimated(image_id)
-                && document.ImageResourceUsedByMultipleReplacedImages(image_id)
-            {
-                document.CountUse(dom::WebFeature::kAnimatedImageUsedMoreThanOnce);
-            }
-        }
+        current_main.engines.document.Apply(document::DocumentInput::PaintedImages(
+            &mut artifact.PaintedLayoutImageResourceIds(),
+        ));
     }
 
     fn ResizeLayoutViewport(&self, m: document::ViewportMutation) {

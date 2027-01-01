@@ -10,6 +10,18 @@ pub struct SharedFontBytes(Arc<Backing>);
 pub trait PlatformFont: Send + Sync {
     fn family(&self) -> &str;
     fn glyph(&self, scalar: u32) -> u16;
+
+    /// Some opaque typefaces do their own fallback. In that case a single
+    /// run can use additional faces not exposed as individual SimpleFontData.
+    /// Return their alphabetic line metrics (including leading) at strike size.
+    fn used_font_height(
+        &self,
+        _size: f32,
+        _synthetic_bold: bool,
+        _glyphs: &mut dyn Iterator<Item = u16>,
+    ) -> Option<crate::description::FontHeight> {
+        None
+    }
 }
 
 enum Backing {

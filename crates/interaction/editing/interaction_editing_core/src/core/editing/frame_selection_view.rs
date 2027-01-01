@@ -297,7 +297,7 @@ impl FrameSelectionView {
         &self,
         selection: Option<DOMSelection>,
         extent: RevealExtentOption,
-    ) -> gfx::Rect {
+    ) -> Option<gfx::Rect> {
         self.ReadAfterLayout(|view| {
             let output = view.LayoutOutput()?;
             let device_pixel_ratio = view.layout.Query().DevicePixelRatio();
@@ -309,7 +309,6 @@ impl FrameSelectionView {
                 foundation::LayoutUnit::from_f64(device_pixel_ratio.max(1.0)).ToDouble(),
             ))
         })
-        .unwrap_or_default()
     }
 
     /// HTMLElementEquivalent / IsStyledSpan over the frame's computed style

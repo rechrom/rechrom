@@ -82,31 +82,6 @@ fn ReadElement<R>(
     Some(read(document, index))
 }
 
-/// The Document's focus owner lent to one turn together with that turn's
-/// focus event dispatcher, for owners that are themselves still rebuilt per
-/// dispatch (`InputTypeContext`, C6b). Clones share both; never kept past
-/// the turn.
-#[derive(Clone)]
-pub struct DocumentFocusTurn<'a> {
-    pub owner: Rc<DocumentFocus>,
-    pub events: Rc<dyn FocusEventDispatch + 'a>,
-}
-
-impl DocumentFocusTurn<'_> {
-    pub fn ElementIsFocusable(&self, id: u64) -> bool {
-        self.owner.ElementIsFocusable(id)
-    }
-    pub fn Focus(&self, id: u64, focus_visible: bool) {
-        self.owner.Focus(id, focus_visible, self.events.as_ref())
-    }
-    pub fn FocusWithScriptTrigger(&self, id: u64) {
-        self.owner.FocusWithScriptTrigger(id, self.events.as_ref())
-    }
-    pub fn FocusWithParams(&self, id: u64, params: &FocusParams) -> bool {
-        self.owner.FocusWithParams(id, params, self.events.as_ref())
-    }
-}
-
 /// ◆ FocusUnit: the Document's one focus transaction owner, constructed once
 /// per Document by `Interaction::BindFocusNavigation` and kept by the frame's
 /// `FrameFocus`; the frame's `FrameEventDispatcher`, focus navigation and
@@ -148,13 +123,6 @@ impl DocumentFocus {
     /// The Editor / FrameSelection / control-state leaves of this Document.
     pub fn Client(&self) -> &Rc<dyn DocumentFocusClient> {
         &self.client
-    }
-    /// This owner lent to one turn with that turn's focus event dispatcher.
-    pub fn ForTurn<'a>(self: &Rc<Self>, events: Rc<dyn FocusEventDispatch + 'a>) -> DocumentFocusTurn<'a> {
-        DocumentFocusTurn {
-            owner: self.clone(),
-            events,
-        }
     }
     /// The live Element `id` names in this Document, if any (Blink callers
     /// hold an `Element*`, never a dangling or non-element node).

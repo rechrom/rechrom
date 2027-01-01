@@ -49,6 +49,16 @@ pub trait IImageDragEngine: Send + Sync {
 /// Source: data_transfer.cc:455-491 and drag_image.cc:202-270.
 // Kept: embedder drag image replay, impl in drag_replay
 pub trait IDragReplayEngine: Send + Sync {
+    /// Immediate source drag. The replay service owns selection of the
+    /// image backend, just as it does for text and recorded drag images.
+    fn RasterizeImageDrag(
+        &self,
+        source: DragImageSource<'_>,
+        scale: (f32, f32),
+        opacity: f32,
+    ) -> io::Result<Option<image_resource::ImmutableImageBitmap>> {
+        self.ImageDrag().Draw(source, scale, opacity)
+    }
     /// DataTransfer can retain this child without retaining the Page.
     fn ImageDrag(&self) -> std::sync::Arc<dyn IImageDragEngine>;
     fn RasterizeLinkDragImage(

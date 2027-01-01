@@ -34,7 +34,6 @@ use crate::core::editing::{
     ime::active_edit_context::ActiveEditContext,
     kill_ring::RequiredKillRingPlatform,
     local_frame_selection::PageFrameSelection,
-    serializers::selection_markup::RetainedFragment,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -195,36 +194,6 @@ pub trait EditingEventDispatch {
     fn CompositionEventsAreScoped(&self) -> bool;
 
     // --- Frame services the editing classes call -------------------------
-
-    /// CreateFragmentFromText(frame.GetEditor().SelectedRange(), text)
-    /// (clipboard_commands.cc:547-553; also transpose and TypingCommand
-    /// fragment insertion) over the frame's FrameSelection, Editor and
-    /// Document.
-    fn CreatePasteTextFragment(&self, text: &[u16]) -> Result<RetainedFragment, &'static str> {
-        let frame = self.FrameSelection();
-        frame.PrepareEditing();
-        let selection = frame.Current().ok_or("ClipboardCommands selected range")?;
-        let context = self.TextFragmentContext(selection).ok_or("CreateFragmentFromText context")?;
-        crate::core::editing::serializers::selection_markup::CreateFragmentFromText(
-            self.Document(),
-            &self.EditorCommandMutationEmitter(),
-            &context,
-            text,
-        )
-        .map_err(|_| "CreateFragmentFromText")
-    }
-    /// ClipboardCommands supplies the editor selection. DragController
-    /// supplies the drop caret instead (drag_controller.cc:175-218).
-    fn TextFragmentContext(
-        &self,
-        selection: layout::values::DOMSelection,
-    ) -> Option<crate::core::editing::serializers::serialization::TextFragmentContext<u64>> {
-        let frame = self.FrameSelection();
-        frame.SelectionView().WithEditingPositions(frame.DocumentOwner(), |positions| {
-            let separator = self.EditingOwners().ime_typing.editor.DefaultParagraphSeparator();
-            positions.FragmentFromTextContext(selection, separator)
-        })?
-    }
 
     /// HTMLSelectElement::SelectAll for the focused <select>
     /// (FrameSelection::SelectAll, frame_selection.cc).

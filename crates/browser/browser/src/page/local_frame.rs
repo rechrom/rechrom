@@ -673,11 +673,7 @@ impl FrameTree {
             self.GenerateUniqueName(parent, name, is_created_by_script),
             Some(policy.clone()),
         );
-        parent_document.engines
-            .document
-            .borrow_mut()
-            .GetDocumentMut()
-            .InitializeFrame(frame.clone())
+        parent_document.engines.document.AttachFrame(frame.clone())
             .map_err(|_| FrameOwnerLoadError::UnexpectedCreatedFrame)?;
         self.frames
             .borrow_mut()
@@ -890,10 +886,10 @@ impl LocalFrame {
         let engines = parent.engines.for_document(arena, page.layout_allocator.clone())
             .map_err(|_| FrameOwnerLoadError::CreateLocalFrame)?;
         let document = &engines.document;
-        document
-            .borrow_mut()
-            .GetDocumentMut()
-            .InitializeInitialLocalFrameDocument(parent.engines.document.borrow().GetDocument(), policy);
+        document.Apply(document::DocumentInput::InitialChild {
+            parent: parent.engines.document.borrow().GetDocument(),
+            policy,
+        });
         // LocalFrameView's child constructor is unsized until its owning
         // LayoutEmbeddedContent supplies the physical content-box dimensions
         // (the new view's layout size is empty).
@@ -920,14 +916,7 @@ impl LocalFrame {
         web_client: Rc<RefCell<dyn WebLocalFrameClient>>,
     ) -> Result<Rc<FrameDocument>, FrameOwnerLoadError> {
         let document = &engines.document;
-        {
-            let mut owner = document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            document.SetIsInitialEmptyDocument(true);
-            document.SetDocumentURL("about:blank".into());
-            let origin = document.SecurityContext().Origin().clone();
-            document.InitializeSecurityContextForNavigation(origin, false);
-        }
+        document.Apply(document::DocumentInput::InitialMain);
         let resources = FrameDocument::CreateFetcher(self, &engines, fetcher.clone());
         self.InstallInitialDocument(engines, fetcher, resources, web_client, None)
     }
@@ -982,12 +971,7 @@ impl LocalFrame {
         // A static child inherits policy from the replaced Document and
         // never passes through the parent-driven navigation constructor.
         // All Documents must be active before the StyleEngine attaches.
-        {
-            let mut owner = document.borrow_mut();
-            let doc = owner.GetDocumentMut();
-            doc.BindDOMWindow();
-            doc.SetLifecycleActive(true);
-        }
+        document.Apply(document::DocumentInput::ActivateWindow);
         page.AttachStyle(&engines, &view, main);
         let runtime = Rc::new(FrameDocument {
             window_credentialless: !main && credentialless,
@@ -1076,17 +1060,7 @@ impl LocalFrame {
             // Document::View() is null once the Document leaves its frame
             // (DisplayLockContext::ConnectedToView, display_lock_context.cc:
             // 1098-1100).
-            old.engines.document.borrow_mut().GetDocumentMut().SetDisplayLockDocumentHasView(false);
-            if reuse_window {
-                // The reused Window outlives the Document it served
-                // (document_loader.cc:2836-2848).
-                old.engines.document.borrow().GetDocument().ShutdownForWindowReuse();
-            } else {
-                old.engines.document
-                    .borrow()
-                    .GetDocument()
-                    .SetLifecycleActive(false);
-            }
+            old.engines.document.Apply(document::DocumentInput::RetireView { reuse_window });
             self.generation.set(self.generation.get().wrapping_add(1));
         }
         runtime
@@ -1105,7 +1079,7 @@ impl LocalFrame {
         // LocalFrameView: its DisplayLockContexts are ConnectedToView
         // (display_lock_context.cc:1098-1100), so a forced update scope
         // (getBoundingClientRect inside a closed <details>) dirties layout.
-        runtime.engines.document.borrow_mut().GetDocumentMut().SetDisplayLockDocumentHasView(true);
+        runtime.engines.document.Apply(document::DocumentInput::AttachView);
         if let Some(page) = self.Page() {
             if self.IsLocalRoot() {
                 // The local root's widget, PaintController and Page-level
@@ -1355,10 +1329,7 @@ impl ContentFrameSource for LocalFrame {
             .AdvanceTo(FrameLifecycleState::Detached);
         if let Some(document) = self.owner_document.upgrade() {
             let source: Rc<dyn ContentFrameSource> = owner;
-            let _ = document
-                .borrow_mut()
-                .GetDocumentMut()
-                .DisconnectFrameOwner(&source);
+            document.Apply(document::DocumentInput::DisconnectFrame(&source));
         }
         domain.Remove(self);
         domain.dirty.set(true);

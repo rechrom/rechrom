@@ -134,10 +134,11 @@ impl FrameNonLocatedContextMenuSource<'_> {
         if let Some(value) = self.selection.get() {
             return value;
         }
-        let current = self.dispatcher.Selection().Current();
-        let value = self
-            .Geometry(|ctx| ctx.NonLocatedSelection(current))
-            .unwrap_or_default();
+        let value = self.dispatcher.ContextMenuSelection().unwrap_or_else(|| {
+            self.dispatcher
+                .MissingSourceLeaf("EventHandler native context-menu geometry");
+            NonLocatedSelection::default()
+        });
         self.selection.set(Some(value));
         value
     }

@@ -94,46 +94,16 @@ struct DraggedNode {
 }
 impl DraggedNode {
     fn Set(&self, dragged: bool) {
-        {
-            let mut owner = self.doc.engines.document.borrow_mut();
-            let tree = owner.GetDocumentMut();
-            let Some(root) = tree.FindNodeById(self.node) else {
-                return;
-            };
-            // NodeTraversal::InclusiveDescendantsOf, data_transfer.cc:94-104.
-            // This is a live DOM traversal and stores no duplicate document
-            // tree.
-            let mut current = Some(root);
+        let changed = {
             let layout = self.doc.Layout().borrow();
-            while let Some(node) = current {
-                tree.SetNodeDragged(
-                    node,
-                    dragged,
-                    layout.Pointer().MouseCoordinateLayout(tree.Node(node).Id()).is_some(),
-                );
-                current = if let Some(child) = tree.Node(node).Children().first() {
-                    Some(*child)
-                } else {
-                    let mut next = node;
-                    loop {
-                        if next == root {
-                            break None;
-                        }
-                        let Some(parent) = tree.Node(next).Parent() else {
-                            break None;
-                        };
-                        let siblings = tree.Node(parent).Children();
-                        let offset = siblings
-                            .iter()
-                            .position(|n| *n == next)
-                            .expect("live child identity");
-                        if let Some(sibling) = siblings.get(offset + 1) {
-                            break Some(*sibling);
-                        }
-                        next = parent;
-                    }
-                };
-            }
+            self.doc.engines.document.Update(document::DocumentUpdate::DraggedSubtree {
+                node: self.node,
+                dragged,
+                has_layout: &|id| layout.Pointer().MouseCoordinateLayout(id).is_some(),
+            })
+        };
+        if !changed {
+            return;
         }
         // The dragged style change recalculates the frame's style in its
         // next lifecycle.
@@ -414,7 +384,7 @@ impl local_frame::LocalFrame {
                 nearest,
             }
         };
-        let bitmap = page.widget.DragReplay()?.ImageDrag().Draw(source, scale, 0.75)?;
+        let bitmap = page.widget.DragReplay()?.RasterizeImageDrag(source, scale, 0.75)?;
         Ok(bitmap.map(Packet))
     }
 

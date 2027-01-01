@@ -65,6 +65,7 @@ pub trait ICSSAnimationEngine {
         time: &DocumentTime,
         time_ticks: &dyn Fn(Instant) -> TimeTicks,
     );
+    fn HasCompositorAnimation(&self, node: u64, property: CompositorTargetProperty) -> bool;
     fn CancelAllCompositorAnimations(&mut self) -> Vec<u64>;
     fn TakeCompositorAnimationRemovals(&mut self) -> Vec<PropertyAnimationMutation>;
     fn TakeCompositorAnimationReplacements(&mut self) -> Vec<PropertyAnimationMutation>;
@@ -338,6 +339,9 @@ impl ICSSAnimationEngine for CSSAnimationEngine {
             self.planner
                 .UpdateCompositorAnimations(&candidates, time_ticks);
         }
+    }
+    fn HasCompositorAnimation(&self, node: u64, property: CompositorTargetProperty) -> bool {
+        self.planner.HasCompositorAnimation(node, property)
     }
     fn CancelAllCompositorAnimations(&mut self) -> Vec<u64> {
         self.planner.CancelAllCompositorAnimations()

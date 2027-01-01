@@ -35,16 +35,7 @@ pub trait Access<N> {
     fn edit(&mut self, node: N, edit: Edit) -> Result<(), String>;
 }
 
-pub use browser_inspection::dom::Edit;
-pub enum Kind {
-    Element,
-    Text,
-    Comment,
-    Document,
-    DocumentType,
-    Fragment,
-    ProcessingInstruction,
-}
+pub use browser_inspection::dom::{Edit, Kind};
 
 pub struct Node<'a> {
     pub backend_id: u64,

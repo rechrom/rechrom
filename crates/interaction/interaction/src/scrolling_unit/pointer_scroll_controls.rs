@@ -377,27 +377,19 @@ impl FrameScrollbarServices {
             // mutation; Layout supplies only typed pixel values.
             let result = host
                 .ReadView(|view| {
-                    let document = view.dom.GetDocument();
-                    let index = document.FindNodeById(plan.node_id).ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::NotFound, "resize element detached")
-                    })?;
-                    let value = style::css_values::numeric(
-                        value as f64,
-                        style::css_primitive_value::UnitType::kPixels,
-                    );
-                    Ok::<_, io::Error>(style::SetInlineCSSPropertyValue(
-                        &document.Node(index).InlineStyle(),
+                    view.style.InlineStyleWithPixelValue(
+                        view.dom.GetDocument(),
+                        plan.node_id,
                         property,
-                        value,
-                        document.GetCompatibilityMode()
-                            == dom::persistent_document::CompatibilityMode::kNoQuirks,
-                    ))
+                        value as f64,
+                    )
                 })
-                .map_err(|_| detached())??;
+                .map_err(|_| detached())?
+                .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "resize element detached"))?;
             let (inline_style, independent) = match result {
-                style::CSSInlineDeclarationMutation::Changed(value) => (value, false),
-                style::CSSInlineDeclarationMutation::ChangedIndependent(value) => (value, true),
-                style::CSSInlineDeclarationMutation::Unchanged => continue,
+                style::queries::CSSInlineDeclarationMutation::Changed(value) => (value, false),
+                style::queries::CSSInlineDeclarationMutation::ChangedIndependent(value) => (value, true),
+                style::queries::CSSInlineDeclarationMutation::Unchanged => continue,
             };
             // The frame's DOM mutation leaves synchronously through its
             // emitter (the Page's mutation path for the frame's Document).

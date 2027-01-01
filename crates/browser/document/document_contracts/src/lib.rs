@@ -55,11 +55,61 @@ pub struct PendingScrollUpdates {
     pub compositor_owned: bool,
 }
 
+/// State transitions for the document currently owned by a frame. The caller
+/// decides when to switch frames. The owner controls writes to its own arena.
+pub enum DocumentInput<'a> {
+    InitialMain,
+    InitialChild {
+        parent: &'a Document,
+        policy: &'a dom::frame_owner_loading::FrameOwnerPolicy,
+    },
+    ActivateWindow,
+    AttachView,
+    RetireView { reuse_window: bool },
+    DisconnectFrame(&'a Rc<dyn dom::content_frames::ContentFrameSource>),
+    CommitUrl(&'a str),
+    EnsureNavigationOrigin(&'a str),
+    WillStartLifecycle,
+    EndForcedUpdate(dom::persistent_document::DisplayLockForcedScopeHandle),
+    PrepareStyle,
+    FocusedArea(u64),
+    AfterLayout,
+    PaintedImages(&'a mut dyn Iterator<Item = u64>),
+}
+
+/// Document work whose result decides whether the caller has more work
+/// to schedule. Layout and resource callbacks never own the mutable tree.
+pub enum DocumentUpdate<'a> {
+    FinishTopLayer,
+    ScrollMarkers(Vec<(usize, Option<usize>)>),
+    ResponsiveImages(&'a [(usize, f64)]),
+    DisplayLockIntersection { node: u64, intersecting: bool },
+    DraggedSubtree {
+        node: u64,
+        dragged: bool,
+        has_layout: &'a dyn Fn(u64) -> bool,
+    },
+}
+
 /// A new frame or commit adopts the exact arena created for that document.
 // Kept: embedders supply their document owner through DocumentEngines.
 pub trait IDocumentEngine: 'static {
     fn for_document(&self, dom: Rc<RefCell<DOM>>) -> Rc<dyn IDocumentEngine>;
     fn arena(&self) -> &Rc<RefCell<DOM>>;
+    fn Apply(&self, input: DocumentInput<'_>);
+    fn Update(&self, update: DocumentUpdate<'_>) -> bool;
+    fn AttachFrame(
+        &self,
+        frame: Rc<dyn dom::content_frames::ContentFrameSource>,
+    ) -> Result<(), dom::content_frames::FrameOwnerError>;
+    fn BeginForcedUpdate(
+        &self,
+        node: u64,
+        phase: dom::persistent_document::DisplayLockForcedPhase,
+        include_self: bool,
+    ) -> Option<dom::persistent_document::DisplayLockForcedScopeHandle>;
+    fn TakeDisplayLockObservations(&self) -> Vec<(u64, bool)>;
+    fn TakeScrollMarkerUpdates(&self) -> Vec<(u64, u64, bool)>;
     fn HasRenderableRoot(&self) -> bool;
     fn AppendStyleSheet(&self, sheet: CSSStyleSheet) -> DocumentEffects {
         self.AppendStyleSheetTo(self.arena().borrow_mut().GetDocumentMut(), sheet)

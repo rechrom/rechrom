@@ -323,7 +323,7 @@ fn merged_and_bypassed_video_share_one_sampler_and_lease() {
             bounds,
             bounds,
             false,
-            viz::adapter::VizEngine::RuntimeSurfaceRange(child),
+            child.RuntimeRange(),
             Color4f::default(),
             true,
             false,

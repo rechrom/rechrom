@@ -52,14 +52,7 @@ impl PageState {
             // Document::RemoveFinishedTopLayerElements drops the closed
             // dialogs and popovers whose `overlay` computed to none; a
             // removal updates style again before the layout tree.
-            if doc.engines
-                .document
-                .borrow_mut()
-                .GetDocumentMut()
-                .RemoveFinishedTopLayerElements(
-                    foundation::RuntimeEnabledFeatures::OverlayPropertyEnabled(),
-                )
-            {
+            if doc.engines.document.Update(document::DocumentUpdate::FinishTopLayer) {
                 continue;
             }
             return;
@@ -101,8 +94,8 @@ impl PageState {
         loop {
             let style_complete = {
                 let mut style_engine = doc.Style().borrow_mut();
+                doc.engines.document.Apply(document::DocumentInput::PrepareStyle);
                 let mut document = doc.engines.document.borrow_mut();
-                document.GetDocumentMut().UpdateSVGUseInstances();
                 let mut heap_scope = foundation::LayoutHeapScope::new();
                 let complete = match style_engine.Update(&mut document) {
                     Ok(_) => true,
@@ -125,11 +118,8 @@ impl PageState {
                         .UpdateForElement(&mut document, area)
                         .unwrap_or_else(|error| panic!("computed style ensure failed: {error}"));
                     heap_scope.DeferCollection();
-                    if document.GetDocument().ImageMapAreaHasPotentialPath(area_id) {
-                        document
-                            .GetDocumentMut()
-                            .InvalidateImageMapPaintOwnerForAreaId(area_id);
-                    }
+                    drop(document);
+                    doc.engines.document.Apply(document::DocumentInput::FocusedArea(area_id));
                 }
                 complete
             };
@@ -535,11 +525,7 @@ impl PageState {
                 // UpdateScrollMarkers (paint_layer_scrollable_area.cc:1146):
                 // a laid-out scroller's group chooses again at the next
                 // post-layout snapshot.
-                let mut owner = doc.engines.document.borrow_mut();
-                let document = owner.GetDocumentMut();
-                if document.HasScrollMarkerGroupData() {
-                    document.UpdateScrollMarkersAfterLayout();
-                }
+                doc.engines.document.Apply(document::DocumentInput::AfterLayout);
             }
             self.EnqueueFrameLayoutScrollEvents(doc);
             if !doc.Style().borrow().Query().NeedsContainerSizes() {
@@ -877,10 +863,7 @@ impl PageState {
                 .GetDocument()
                 .ChooseScrollMarkerSnapshots(&FrameScrollMarkerLayout(&*layout))
         };
-        doc.engines.document
-            .borrow_mut()
-            .GetDocumentMut()
-            .ApplyScrollMarkerSnapshots(choices)
+        doc.engines.document.Update(document::DocumentUpdate::ScrollMarkers(choices))
     }
 
     fn ScrollTimelineSnapshots(doc: &FrameDocument) -> Vec<Option<animation::ScrollTimelineSnapshot>> {
@@ -996,14 +979,7 @@ impl PageState {
             if !frame.IsLocalRoot() && doc.view.ShouldSkipLifecycle(&doc) {
                 continue;
             }
-            let updates = {
-                let mut owner = doc.engines.document.borrow_mut();
-                let document = owner.GetDocumentMut();
-                if !document.HasPendingScrollMarkerSelectionUpdates() {
-                    continue;
-                }
-                document.TakePendingScrollMarkerSelectionUpdates()
-            };
+            let updates = doc.engines.document.TakeScrollMarkerUpdates();
             for (group, marker, apply_snap_alignment) in updates {
                 let result = {
                     let _document_lease = LeaseLayoutDocument(&doc.engines.document);

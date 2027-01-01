@@ -32,6 +32,7 @@ pub use text_control_selection::{
 pub use geometry::ISelectionGeometry;
 pub use selection_geometry::{
     ContainsPoint, ISelectionGeometryEngine, PageFrameSelection, SelectionContainment, SelectionContainmentResult,
+    CaretBoundsQuery, NonLocatedCaret, NonLocatedSelection, NonLocatedSelectionFlags,
     SelectionGeometryEngine, SelectionHit, SelectionPositionContext,
 };
 pub use selection_handles::{

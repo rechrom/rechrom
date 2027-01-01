@@ -86,11 +86,7 @@ impl super::local_frame::LocalFrame {
             }
             let width_changed = {
                 let _trace = browser_tracing::span("lifecycle", "Page.PublishResponsiveAutoSizes");
-                let mut owner = doc.engines.document.borrow_mut();
-                let document = owner.GetDocumentMut();
-                widths.into_iter().fold(false, |changed, (node, width)| {
-                    document.SetResponsiveImageAutoSize(node, width) || changed
-                })
+                doc.engines.document.Update(document::DocumentUpdate::ResponsiveImages(&widths))
             };
             if !width_changed {
                 break;

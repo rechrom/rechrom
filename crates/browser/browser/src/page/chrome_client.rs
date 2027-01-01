@@ -503,7 +503,7 @@ impl Page {
     /// setValueAndClosePopup → InternalPopupMenu::SetValueAndClosePopup, or
     /// closePopup → CancelPopup; then DidClosePopup). A popup this Page no
     /// longer holds (already cancelled by the Page) is ignored.
-    pub fn PopupMenuDidClose(
+    pub(super) fn PopupMenuDidClose(
         &mut self,
         document: u128,
         select: u64,

@@ -46,6 +46,7 @@ pub trait IAnimationEngine {
         installation: CompositorAnimationInstallation,
     );
     fn UpdateCompositorAnimations(&mut self, time_ticks: &dyn Fn(Instant) -> TimeTicks);
+    fn HasCompositorAnimation(&self, node: u64, property: CompositorTargetProperty) -> bool;
     fn CancelAllCompositorAnimations(&mut self) -> Vec<u64>;
     fn TakeCompositorAnimationRemovals(&mut self) -> Vec<PropertyAnimationMutation>;
     fn TakeCompositorAnimationReplacements(&mut self) -> Vec<PropertyAnimationMutation>;
@@ -335,6 +336,9 @@ impl IAnimationEngine for AnimationEngine {
         if let Some(Some(css)) = self.css.first_mut() {
             css.UpdateCompositorAnimations(self.timeline.Time(), time_ticks);
         }
+    }
+    fn HasCompositorAnimation(&self, node: u64, property: CompositorTargetProperty) -> bool {
+        self.css().is_some_and(|css| css.HasCompositorAnimation(node, property))
     }
     fn CancelAllCompositorAnimations(&mut self) -> Vec<u64> {
         self.css

@@ -4,6 +4,7 @@
 
 use crate::{
     engine::components::{DispatchContext, FocusParams, FocusType, IInputFocus},
+    event_dispatch_unit::dom_event::HostTargetId,
     event_dispatcher::EventDispatcher,
     events::{EventTargetRef, InputDeviceCapabilitiesRef, KeyboardEventRef},
 };
@@ -66,8 +67,9 @@ impl IInputFocus for EventDispatcher<'_, '_> {
 
     // KeyboardEventManager::HandleAccessKey focuses before simulated click.
     fn FocusAccessKey(&self, element: &EventTargetRef) {
-        self.FocusKeyboardTarget(
-            element,
+        let Some(id) = HostTargetId(element) else { return };
+        self.FocusWithParams(
+            id,
             &FocusParams::new(
                 SelectionBehaviorOnFocus::kReset,
                 FocusType::kAccessKey,
@@ -76,6 +78,22 @@ impl IInputFocus for EventDispatcher<'_, '_> {
                 FocusTrigger::kUserGesture,
             ),
         );
+    }
+
+    fn Focus(&self, node: u64, focus_visible: bool) {
+        self.InputDocumentFocus().Focus(node, focus_visible, self)
+    }
+
+    fn FocusWithParams(&self, node: u64, params: &FocusParams) -> bool {
+        self.InputDocumentFocus().FocusWithParams(node, params, self)
+    }
+
+    fn ClearFocusedElement(&self) {
+        self.InputDocumentFocus().ClearFocusedElementWithScope(&self.InputFocusScope())
+    }
+
+    fn ElementIsFocusable(&self, node: u64) -> bool {
+        self.InputDocumentFocus().ElementIsFocusable(node)
     }
 
     fn FocusDocumentView(&self) {

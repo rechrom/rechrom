@@ -369,7 +369,7 @@ impl Display {
         frame: &compositor::frame::CompositorFrame,
         child: viz::adapter::SurfaceId,
     ) -> bool {
-        let runtime_id = viz::adapter::VizEngine::RuntimeSurfaceId(child);
+        let runtime_id = child.RuntimeId();
         frame
             .metadata
             .referenced_surfaces

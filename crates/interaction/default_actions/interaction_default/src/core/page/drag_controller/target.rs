@@ -26,7 +26,7 @@ pub struct DragTargetOperation {
 pub use interaction_editing::core::editing::drag_caret::DragCaret;
 /// The fragment a drop inserts: the retained DocumentFragment the drag data
 /// produced (DragController::DocumentFragmentFromDragData).
-pub type DragFragment = interaction_editing::core::editing::serializers::selection_markup::RetainedFragment;
+pub use interaction_editing::DragFragment;
 pub enum DragEditTarget {
     FileInput {
         element: EventTargetRef,
@@ -87,7 +87,7 @@ pub trait DragTargetContext {
     fn DocumentTargets(&self) -> Rc<DomEventTargets>;
 }
 use interaction_editing::core::editing::editing_event_dispatch::EditingEventDispatch;
-use interaction_editing::{DragEditor, DropInsertion};
+use interaction_editing::{DragEditor, DropContent, DropInsertion};
 use interaction_event_dispatch::core::dom::events::event::{EventInterface, EventRef};
 use interaction_event_dispatch::core::dom::events::event_dispatch_result::DispatchEventResult;
 
@@ -117,13 +117,13 @@ fn DispatchTextInputEventFor(
         return DispatchEventResult::kNotCanceled;
     };
     let text = if caret.IsRichlyEditable() {
-        Vec::new()
+        foundation::String::default()
     } else {
         data.PlainText()
     };
     let mut event = TextEvent::new(
         Some(targets.WindowView()),
-        &text,
+        text.Span16().unwrap_or_default(),
         TextEventInputType::Drop,
         editing.EventClock(),
     );
@@ -136,91 +136,43 @@ fn DispatchTextInputEventFor(
 // its plain text at the drag caret; the bool is whether the fragment came
 // from plain text (DragSourceType::kPlainTextSource).
 fn DocumentFragmentFromDragData(
-    editing: &dyn EditingEventDispatch,
+    editor: &DragEditor<'_>,
     data: &DragData,
     caret: &DragCaret,
     move_selection: bool,
 ) -> Result<Option<(DragFragment, bool)>, &'static str> {
-    use interaction_editing::core::editing::serializers::{
-        markup_import::MarkupSource,
-        selection_markup::{CreateFragmentFromText, RetainedFragment},
-    };
-    let frame = editing.FrameSelection();
     let rich = caret.IsRichlyEditable();
     if rich || move_selection {
-        if let Some((html, base)) = data.HTML() {
-            let target = editing.KeyboardTargets().DocumentOwner();
-            if let Some(fragment) = editing.ImportMarkup(
-                &target,
-                &html,
-                MarkupSource::Sanitized {
-                    host: frame.MarkupSanitizationHost().as_ref(),
-                    offsets: 0..html.len(),
-                    base_url: &base,
-                },
-            )
-            .map_err(|_| "DragData HTML sanitization")?
-            {
+        if let Some(item) = data.HTMLItem() {
+            let html = item.GetAsString();
+            if let Some(fragment) = editor.CreateFragment(DropContent::Html {
+                markup: html.Span16().unwrap_or_default(),
+                base_url: item.BaseURL().unwrap_or_default(),
+            })? {
                 return Ok(Some((fragment, false)));
             }
         }
         if rich && data.Contains("text/uri-list") {
-            if let Some(url) = data.URLs().first() {
-                let title = data.URLTitle();
-                let label = if title.is_empty() {
-                    let plain = data.PlainText();
-                    if plain.is_empty() {
-                        url.encode_utf16().collect()
-                    } else {
-                        plain
-                    }
-                } else {
-                    title.encode_utf16().collect()
-                };
-                let document = editing.Document();
-                let mut owner = document.borrow_mut();
-                let d = owner.GetDocumentMut();
-                let identity = d.RootHandle().Identity();
-                let root = d.CreateDocumentFragment();
-                let anchor = d.CreateElement(
-                    dom::DOMNamespace::kHTML,
-                    "a".into(),
-                    vec![dom::persistent_document::DOMAttribute {
-                        local_name: "href".into(),
-                        value: url.clone(),
-                        ..Default::default()
-                    }],
-                );
-                let text = d.CreateTextUTF16(&label);
-                d.AppendChild(anchor, text);
-                d.AppendChild(root, anchor);
-                let fragment = RetainedFragment {
-                    root: d.Node(root).Id(),
-                    document: document.clone(),
-                    identity,
-                };
-                return Ok(Some((fragment, false)));
+            if let Some(url) = data.URLs().into_iter().next() {
+                let label = data.LinkLabel(&url);
+                if let Some(fragment) = editor.CreateFragment(DropContent::Link {
+                    url,
+                    label: label.Span16().unwrap_or_default(),
+                })? {
+                    return Ok(Some((fragment, false)));
+                }
             }
         }
     }
     let text = data.PlainText();
-    if text.is_empty() {
+    if text.empty() {
         return Ok(None);
     }
-    let selection = caret
-        .Selection()
-        .ok_or("DragCaret disconnected selection")?;
-    let context = editing
-        .TextFragmentContext(selection)
-        .ok_or("DragData text fragment context")?;
-    let fragment = CreateFragmentFromText(
-        editing.Document(),
-        &editing.EditorCommandMutationEmitter(),
-        &context,
-        &text,
-    )
-    .map_err(|_| "DragData text fragment")?;
-    Ok(Some((fragment, true)))
+    let fragment = editor.CreateFragment(DropContent::Text {
+        text: text.Span16().unwrap_or_default(),
+        caret,
+    })?;
+    Ok(fragment.map(|fragment| (fragment, true)))
 }
 
 struct TargetTransfer(Rc<DataTransfer>);
@@ -332,7 +284,7 @@ impl DragController {
         let editing = editor.Frame();
         let move_selection = self.DragIsMove(context, event);
         let Some((fragment, plain)) =
-            DocumentFragmentFromDragData(editing, data, caret.as_ref(), move_selection)?
+            DocumentFragmentFromDragData(&editor, data, caret.as_ref(), move_selection)?
         else {
             return Ok(false);
         };

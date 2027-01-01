@@ -207,31 +207,17 @@ pub(super) fn UpdateStyleAndLayoutTreeForNode(frame: &LocalFrame, doc: &FrameDoc
         return;
     }
     let state = frame.Page().expect("live selection document");
-    let scope = {
-        let mut owner = doc.engines.document.borrow_mut();
-        let document = owner.GetDocumentMut();
-        let Some(index) = document
-            .FindNodeById(node)
-            .filter(|&index| document.IsActive() && document.IsConnectedToDocument(index))
-        else {
-            return;
-        };
-        document.BeginNodeDisplayLockForcedScope(
-            Some(index),
-            dom::persistent_document::DisplayLockForcedPhase::StyleAndLayoutTree,
-            false,
-            false,
-            true,
-            false,
-        )
+    let Some(scope) = doc.engines.document.BeginForcedUpdate(
+        node,
+        dom::persistent_document::DisplayLockForcedPhase::StyleAndLayoutTree,
+        false,
+    ) else {
+        return;
     };
     // Document::UpdateStyleAndLayoutTree for the selection's frame.
     state.UpdateStyleAndLayoutTree(frame.state.Identity());
     dom::attribute_lifecycle::DrainAttributeLifecycle(&doc.engines.document.Handle());
-    doc.engines.document
-        .borrow_mut()
-        .GetDocumentMut()
-        .EndDisplayLockForcedUpdate(scope);
+    doc.engines.document.Apply(document::DocumentInput::EndForcedUpdate(scope));
 }
 
 #[allow(non_snake_case)]

@@ -1,14 +1,12 @@
 //! Short-lived loans of the active Page. No command parsing or CDP state here.
 use crate::inspection::{
     css,
-    dom::{self as access, DomTree, Kind, Mutation, Node},
+    dom::{self as access, DomTree, Mutation, Node},
     performance, Inspector,
 };
 use browser::Page;
-use dom::{
-    dom_mutation::{DOMMutation, DOMMutationType as Change},
-    DOMNodeType as Type, Document,
-};
+use browser::page::inspector::{InspectorChange, InspectorTree};
+use dom::dom_mutation::DOMMutation;
 use std::rc::Rc;
 
 type DocumentAgent =
@@ -61,63 +59,30 @@ impl DocumentTools {
     }
 }
 
-struct Tree<'a>(&'a Document);
+struct Tree<'a>(InspectorTree<'a>);
 impl DomTree for Tree<'_> {
     type Handle = dom::Node;
-    fn root(&self) -> usize {
-        self.0.Root()
-    }
-    fn index(&self, handle: dom::Node) -> Option<usize> {
-        handle.Index(self.0)
-    }
-    fn handle(&self, index: usize) -> dom::Node {
-        self.0.NodeHandle(index)
-    }
+    fn root(&self) -> usize { self.0.root() }
+    fn index(&self, handle: dom::Node) -> Option<usize> { self.0.index(handle) }
+    fn handle(&self, index: usize) -> dom::Node { self.0.handle(index) }
     fn node(&self, index: usize) -> Result<Node<'_>, String> {
-        let n = self.0.Node(index);
-        let kind = match n.Type() {
-            Type::kElement => Kind::Element,
-            Type::kText => Kind::Text,
-            Type::kComment => Kind::Comment,
-            Type::kDocument => Kind::Document,
-            Type::kDocumentType => Kind::DocumentType,
-            Type::kDocumentFragment => Kind::Fragment,
-            Type::kProcessingInstruction => Kind::ProcessingInstruction,
-        };
-        let attributes = if matches!(kind, Kind::Element) {
-            access::attributes(
-                n.Attributes()
-                    .iter()
-                    .map(|a| (a.prefix.as_str(), a.local_name.as_str(), a.value.as_str())),
-            )
-        } else {
-            Vec::new()
-        };
+        let n = self.0.node(index);
         Ok(Node {
-            backend_id: n.Id(),
-            kind,
-            name: n.Name().into(),
-            value: n.Data().into(),
-            children: n.Children().into(),
-            attributes,
-            html: n.Type() == Type::kElement
-                && n.Namespace() == dom::DOMNamespace::kHTML
-                && self.0.IsInHTMLDocument(index),
+            backend_id: n.id,
+            kind: n.kind,
+            name: n.name.into(),
+            value: n.value.into(),
+            children: n.children.into(),
+            attributes: access::attributes(n.attributes()),
+            html: n.html,
         })
     }
 }
 
 impl access::DocumentTree for Tree<'_> {
-    fn parent(&self, index: usize) -> Option<usize> {
-        self.0.Node(index).Parent()
-    }
-    fn find(&self, id: u64) -> Option<usize> {
-        self.0.FindNodeById(id)
-    }
-    fn element_id(&self, index: usize) -> Option<u64> {
-        let n = self.0.Node(index);
-        (n.Type() == Type::kElement).then(|| n.Id())
-    }
+    fn parent(&self, index: usize) -> Option<usize> { self.0.parent(index) }
+    fn find(&self, id: u64) -> Option<usize> { self.0.find(id) }
+    fn element_id(&self, index: usize) -> Option<u64> { self.0.element_id(index) }
 }
 
 impl access::Access<dom::Node> for Engines<'_> {
@@ -125,7 +90,7 @@ impl access::Access<dom::Node> for Engines<'_> {
         &self,
         read: impl FnOnce(&dyn access::DocumentTree<Handle = dom::Node>) -> R,
     ) -> R {
-        read(&Tree(self.0.Document().GetDocument()))
+        self.0.InspectTree(|tree| read(&Tree(tree)))
     }
     fn hit_test(&self, x: f64, y: f64) -> Option<u64> {
         self.0.InspectorHitTest(x, y)
@@ -233,42 +198,20 @@ impl performance::Access for Engines<'_> {
 pub(crate) fn mutation(
     tools: &DocumentTools,
     inspector: &Inspector,
-    doc: &Document,
+    doc: InspectorTree<'_>,
     change: &DOMMutation,
 ) {
     let Some(agent) = tools.0.get() else { return };
-    let Some(index) = doc.FindNodeById(change.target_node_id) else {
-        return;
-    };
-    let target = doc.Node(index);
-    let child = || doc.FindNodeById(change.child_node_id);
-    let event = match change.mutation_type {
-        Change::kSetAttribute | Change::kRemoveAttribute => Mutation::Attribute(
-            &change.name,
-            target.FindAttribute(&change.name).map(|a| a.value.as_str()),
-        ),
-        Change::kAppendChild | Change::kInsertBefore => {
-            let Some(child) = child() else { return };
-            let siblings = target.Children();
-            let Some(at) = siblings.iter().position(|&s| s == child) else {
-                return;
-            };
-            Mutation::Inserted {
-                child,
-                previous: at.checked_sub(1).map(|i| siblings[i]),
-            }
-        }
-        Change::kRemoveChild => {
-            let Some(child) = child() else { return };
+    let Some((index, event)) = doc.change(change) else { return };
+    let event = match event {
+        InspectorChange::Attribute(name, value) => Mutation::Attribute(name, value),
+        InspectorChange::Inserted { child, previous } => Mutation::Inserted { child, previous },
+        InspectorChange::Removed(id) => {
+            let Some(child) = doc.find(id) else { return };
             Mutation::Removed(child)
         }
-        Change::kReplaceCharacterData | Change::kSetTextContent if target.Type() == Type::kText => {
-            Mutation::CharacterData(target.Data())
-        }
-        Change::kSetTextContent | Change::kSetInnerHTML | Change::kReplaceChild => {
-            Mutation::ChildCount(target.Children().len())
-        }
-        _ => return,
+        InspectorChange::Text(text) => Mutation::CharacterData(text),
+        InspectorChange::Count(count) => Mutation::ChildCount(count),
     };
     agent.mutation(inspector, &Tree(doc), index, event);
 }

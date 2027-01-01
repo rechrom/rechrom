@@ -534,12 +534,9 @@ impl IPopupFrame for PageEventDispatcher<'_, '_> {
         DispatchCloseWatcher(self, event, watcher)
     }
     fn ClearFocusedElement(&self) {
-        use interaction_focus::core::page::focus_controller::FocusDispatchScope;
-        let Some(focus) = &self.focus_services else { return };
-        focus.ClearFocusedElementWithScope(&FocusDispatchScope {
-                focus_events: Some(self),
-                ..Default::default()
-            });
+        if let Some(focus) = self.InputFocus() {
+            focus.ClearFocusedElement();
+        }
     }
     fn LastKnownMousePositionInViewport(&self) -> Option<gfx::PointF> {
         let mouse = &self.units.event_handling.source_input.mouse;
@@ -721,7 +718,7 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         frame.is_some_and(|frame| frame.OpenColorChooser(request))
     }
     fn Focus(&self, node: u64, focus_visible: bool) {
-        if let Some(focus) = self.DefaultActionsFocus() {
+        if let Some(focus) = self.InputFocus() {
             focus.Focus(node, focus_visible);
         }
     }
@@ -730,15 +727,15 @@ impl<'listener, 'frame> DefaultActionsHost for PageEventDispatcher<'listener, 'f
         node: u64,
         params: &interaction_focus::core::dom::focus_params::FocusParams,
     ) -> bool {
-        self.DefaultActionsFocus().is_some_and(|focus| focus.FocusWithParams(node, params))
+        self.InputFocus().is_some_and(|focus| focus.FocusWithParams(node, params))
     }
     fn IsMouseFocusableOrDelegatesFocus(&self, node: u64) -> bool {
-        self.focus_services.as_ref().is_some_and(|focus| {
+        self.InputFocus().is_some_and(|focus| {
             focus.IsMouseFocusable(node) || focus.IsShadowHostWithDelegatesFocus(node)
         })
     }
     fn ElementIsFocusable(&self, node: u64) -> bool {
-        self.DefaultActionsFocus().is_some_and(|focus| focus.ElementIsFocusable(node))
+        self.InputFocus().is_some_and(|focus| focus.ElementIsFocusable(node))
     }
     fn AdvanceFocus(
         &self,

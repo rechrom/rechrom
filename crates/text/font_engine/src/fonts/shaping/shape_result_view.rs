@@ -672,11 +672,29 @@ impl ShapeResultView {
     }
 
     pub fn UsedFonts(&self) -> HeapHashSet<Member<SimpleFontData>> {
+        self.UsedFontsWithFallback(None)
+    }
+
+    // cpp: platform/fonts/shaping/shape_result_view.cc:381-390. A platform
+    // strike can cover multiple faces internally. Collect their contribution
+    // only for the glyphs in this slice, not the run on an adjacent line.
+    pub fn UsedFontsWithFallback(
+        &self,
+        mut fallback: Option<&mut crate::description::FontHeight>,
+    ) -> HeapHashSet<Member<SimpleFontData>> {
         let mut fonts = HeapHashSet::new();
         for part in &self.parts_ {
-            let font = unsafe { &*part.GetRunInfo() }.font_data_.Get();
+            let run = unsafe { &*part.GetRunInfo() };
+            let font = run.font_data_.Get();
             if !font.is_null() {
                 fonts.insert(Member::from_ptr(font));
+                if let Some(height) = fallback.as_deref_mut().filter(|_| run.IsHorizontal()) {
+                    let platform = unsafe { &*font }.PlatformData();
+                    let mut glyphs = part.Glyphs().iter().map(|item| item.glyph() as Glyph);
+                    if let Some(used) = platform.UsedFontHeight(&mut glyphs) {
+                        height.Unite(&used);
+                    }
+                }
             }
         }
         fonts

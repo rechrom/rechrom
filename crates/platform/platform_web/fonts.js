@@ -215,8 +215,8 @@ export function fontImports(memory, enabled, send) {
     return true;
   }
 
-  // Only a system strike's font metrics need the host's normal line height.
-  // Never wait on individual glyphs or expose a view into Wasm memory.
+  // Only a system strike needs the host's normal line height. Metric
+  // queries use independent buffers and never expose Wasm memory.
   const heights = new Map();
   function leading(c, ascent, descent) {
     if (!send) return 0;
@@ -252,11 +252,75 @@ export function fontImports(memory, enabled, send) {
         c.measureText('0').width]);
       return leading(c, data[0], data[1]);
     } else {
+      // If line layout needs this strike, shape measurements between
+      // queries can share the next batch without widening the current line.
+      const used = selected?.used;
+      if (used && used.pending.size < 2048 && !used.cache.has(scalar)) used.pending.add(scalar);
       const m = c.measureText(String.fromCodePoint(scalar));
       data.set([m.width, -m.actualBoundingBoxLeft, -m.actualBoundingBoxAscent,
         m.actualBoundingBoxRight, m.actualBoundingBoxDescent]);
     }
     return 0;
+  }
+
+  // One request for the unseen glyphs in a shape slice. The cache is local
+  // to this worker and keyed by the same resolved strike as the glyph masks.
+  // Do not retain text or send the host the order of the glyphs.
+  const usedHeights = new Map();
+  function usedStrike(c) {
+    if (selected?.used) return selected.used;
+    const font = c.font, lang = c.lang || 'und';
+    const key = lang + '\0' + font;
+    let strike = usedHeights.get(key);
+    if (!strike) {
+      strike = { font, lang, cache: new Map(), pending: new Set() };
+      if (key.length <= 512) {
+        if (usedHeights.size >= 256) usedHeights.delete(usedHeights.keys().next().value);
+        usedHeights.set(key, strike);
+      }
+    }
+    if (selected) selected.used = strike;
+    return strike;
+  }
+
+  function used_font_height(p, n, locale, len, size, weight, italic, ptr, count, out) {
+    if (!send || !count) return false;
+    const c = select(p, n, locale, len, size, weight, italic);
+    if (!c) return false;
+    const { font, lang, cache, pending } = usedStrike(c);
+    let ascent = 0, descent = 0, missing;
+    for (const code of new Uint32Array(memory.buffer, ptr, count)) {
+      const entry = cache.get(code);
+      if (entry) {
+        ascent = Math.max(ascent, entry[0]);
+        descent = Math.max(descent, entry[1]);
+      } else {
+        (missing ??= new Set()).add(code);
+      }
+    }
+    if (missing) {
+      for (const code of missing) pending.add(code);
+      const scalars = Uint32Array.from(pending).sort();
+      pending.clear();
+      const result = new Int32Array(new SharedArrayBuffer(4 + 8 * scalars.length));
+      const values = new Float32Array(result.buffer, 4);
+      send({ type: 'usedFontHeights', font, lang, scalars, result });
+      Atomics.wait(result, 0, 0);
+      for (let i = 0; i < scalars.length; ++i) {
+        const a = values[2 * i], d = values[2 * i + 1];
+        if (!(a + d > 0)) continue;
+        if (missing.has(scalars[i])) {
+          ascent = Math.max(ascent, a);
+          descent = Math.max(descent, d);
+        }
+        if (cache.size >= 2048) cache.delete(cache.keys().next().value);
+        cache.set(scalars[i], [a, d]);
+      }
+    }
+    const metrics = new Float32Array(memory.buffer, out, 2);
+    metrics[0] = ascent;
+    metrics[1] = descent;
+    return ascent + descent > 0;
   }
 
   function mask(p, n, locale, len, size, weight, italic, scalar,
@@ -292,5 +356,5 @@ export function fontImports(memory, enabled, send) {
       for (let col = 0; col < width; col++, src += 4) dst[row * stride + col] = pixels[src];
     }
   }
-  return { available: () => !!context(), register, matches, measure, mask };
+  return { available: () => !!context(), register, matches, measure, used_font_height, mask };
 }

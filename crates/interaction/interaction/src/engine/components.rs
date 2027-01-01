@@ -59,6 +59,7 @@ pub use interaction_editing::{
     EventTargetRef, FrameSelectionPosition, IPointerSelectionRangeEngine,
     PointerSelectionExpansion, PointerSelectionExtension, PointerSelectionRangeEngine,
     ISelectionGeometryEngine, PageFrameSelection, SelectionContainment, SelectionContainmentResult,
+    CaretBoundsQuery, NonLocatedCaret, NonLocatedSelection, NonLocatedSelectionFlags,
     SelectionGeometryEngine, SelectionPositionContext,
     SelectionHit,
 };
@@ -151,7 +152,7 @@ pub use editing::{
     ISelectionReplacementEngine, ReplacementFragment, ReplacementText, SelectionReplacementEngine,
     ReplacementResult, ReplacementAborted,
     ControlInsertionContext, ControlInsertionEngine, ControlKind, IControlInsertionEngine,
-    IDragEditEngine, DragEditContext, DragEditEngine, DropInsertion,
+    IDragEditEngine, DragEditContext, DragEditEngine, DragFragment, DropContent, DropInsertion,
     ITextInputEngine, TextInputContext, TextInputEngine, TextInputError,
     IFormatCommandEngine, FormatCommandContext, FormatCommandEngine,
     IMoveCommandEngine, MoveCommandContext, MoveCommandEngine,

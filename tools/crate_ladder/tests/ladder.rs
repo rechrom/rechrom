@@ -960,12 +960,12 @@ fn window_page_paths_do_not_reselect_engines() {
     }
 }
 
-/// Normal controls operate on Page values. The inspector has a distinct
-/// document inspection protocol and does not participate in this path.
+/// Controls and the inspector work through Page inputs and scoped views.
 #[test]
 fn window_controls_use_page_input_and_queries() {
     let dir = root().join("crates/browser/browser_window/src/controller");
-    for name in ["document.rs", "page_dom.rs", "chrome/controls.rs", "chrome/omnibox.rs", "chrome/web_contents.rs"] {
+    for name in ["document.rs", "page_dom.rs", "chrome/controls.rs", "chrome/omnibox.rs", "chrome/web_contents.rs",
+        "devtools_host.rs", "devtools_host/document.rs", "devtools_host/web/document.rs"] {
         let source = std::fs::read_to_string(dir.join(name)).unwrap();
         let code: String = source.lines()
             .map(strip_rust_line_comment)
@@ -973,11 +973,45 @@ fn window_controls_use_page_input_and_queries() {
             .collect();
         for bypass in [
             ".Document(", ".GetDocument(", ".GetLayoutEngine(", ".LeaseLayoutDocument(",
+            ".GetDocumentMut(", "&dom::Document", ".StyleSheetsForNodeMut(", ".CurrentPaintArtifact(",
+            ".DirectoryFilesChosen(", ".FileChooserCompleted(", ".ColorChooserReplied(",
+            ".SetFileInputDirectoryFiles(", ".PopupMenuDidClose(",
             ".RunNativeScript(", ".ApplyDOMMutation(", ".SetEmbeddedSurface(", ".SetEmbeddedImage(",
             ".SetTextControlSelection(", ".QueueFrameInput(", ".QueueCanonicalFrameInput(",
             ".QueueBrowserGesture(", ".BindExternalCompositorPresentationClock(",
         ] {
             assert!(!code.contains(bypass), "{name} bypasses Page via {bypass}");
+        }
+    }
+}
+
+/// Page orders the phases. Writes, admission checks and compositor
+/// messages must go through the selected products on that frame.
+#[test]
+fn page_routes_work_to_the_selected_engines() {
+    let source = root().join("crates/browser/browser/src");
+    let mut paths = vec![source.join("page.rs")];
+    rust_files(&source.join("page"), &mut paths);
+    for path in paths {
+        let relative = path.strip_prefix(&source).unwrap();
+        if relative.iter().any(|part| {
+            let part = part.to_string_lossy();
+            part == "test_support.rs" || part.ends_with("_tests.rs") || part.ends_with("_tests")
+        }) {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let code: String = text.lines()
+            .map(strip_rust_line_comment)
+            .flat_map(str::split_whitespace)
+            .collect();
+        for bypass in [
+            ".GetDocumentMut(", ".StyleSheetsForNodeMut(", "FrameLoader::AllowRequestForThisFrame(",
+            "layerize::commit::animation::PropertyAnimationMutation", ".ImageDrag().Draw(",
+            "VizEngine::RuntimeSurface",
+            "LayerizeMutation::StartPageScaleAnimation", "LayerizeMutation::SetTopOverscrollColor",
+        ] {
+            assert!(!code.contains(bypass), "{} bypasses an engine via {bypass}", relative.display());
         }
     }
 }
@@ -2082,15 +2116,12 @@ const STYLE_OUTSIDE_ALLOWANCES: &[&str] = &[
     "SetInlineCSSDeclaration",                // TODO(style-three-doors): remove
     "SetInlineCSSDeclarationWithContext",      // TODO(style-three-doors): remove
     "SetInlineCSSProperty",                    // TODO(style-three-doors): remove
-    "SetInlineCSSPropertyValue",               // TODO(style-three-doors): remove
     "SetInlineCSSPropertyWithContext",         // TODO(style-three-doors): remove
     "SetInlineCSSText",                        // TODO(style-three-doors): remove
     // Value and parser modules re-exported from internal crates.
     "css_markup",                              // TODO(style-three-doors): remove
     "css_numeric_literal_value",               // TODO(style-three-doors): remove
-    "css_primitive_value",                     // TODO(style-three-doors): remove
     "css_property_names",                      // TODO(style-three-doors): remove
-    "css_values",                              // TODO(style-three-doors): remove
     "parsed_style_sheet",                      // TODO(style-three-doors): remove
     "parser",                                  // TODO(style-three-doors): remove
     "selector_document",                       // TODO(style-three-doors): remove

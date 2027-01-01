@@ -6,7 +6,7 @@ use crate::{
 };
 use interaction::{
     embedder::hit_test::{HitTestPositionAnchor, HitTestTextAffinity},
-    input_events::{InputEvent, MouseButton, MouseEvent, MouseEventType, Offset},
+    input_events::{InputEvent, KeyEvent, MouseButton, MouseEvent, MouseEventType, Offset},
 };
 
 #[derive(Default)]
@@ -18,6 +18,9 @@ struct Trace {
     inside: Cell<bool>,
     bounds: Cell<Option<gfx::Rect>>,
     bounds_calls: Cell<usize>,
+    caret_calls: Cell<usize>,
+    extent_calls: Cell<usize>,
+    menu_calls: Cell<usize>,
     selection: std::cell::RefCell<std::rc::Weak<PageFrameSelection>>,
     native: Cell<bool>,
 }
@@ -60,6 +63,27 @@ impl ISelectionGeometryEngine for Geometry {
         self.0.selection.replace(Rc::downgrade(ctx.frame));
         self.0.contains.set(self.0.contains.get() + 1);
         Ok(self.0.inside.get())
+    }
+
+    fn CaretBounds(
+        &self,
+        frame: &PageFrameSelection,
+        query: crate::CaretBoundsQuery<'_>,
+    ) -> Option<gfx::Rect> {
+        let calls = match &query {
+            crate::CaretBoundsQuery::Current => &self.0.caret_calls,
+            crate::CaretBoundsQuery::VisibleFocus(_) => &self.0.extent_calls,
+        };
+        calls.set(calls.get() + 1);
+        if self.0.native.get() {
+            return SelectionGeometryEngine.CaretBounds(frame, query);
+        }
+        self.0.bounds.get()
+    }
+
+    fn ContextMenuSelection(&self, frame: &PageFrameSelection) -> Option<crate::NonLocatedSelection> {
+        self.0.menu_calls.set(self.0.menu_calls.get() + 1);
+        SelectionGeometryEngine.ContextMenuSelection(frame)
     }
 
     fn AbsoluteSelectionBounds(&self, frame: &PageFrameSelection) -> Option<gfx::Rect> {
@@ -133,6 +157,32 @@ fn at_point(page: &Page) -> Option<(u64, usize)> {
         .Query()
         .CaretPositionAtPoint(&binding, layout::values::Offset { x: 14., y: 14. })
         .unwrap()
+}
+
+#[test]
+fn keyboard_menu_reads_the_installed_geometry_once_per_event() {
+    crate::test_thread::run(|| {
+        with_geometry(|page, trace| {
+            load(page);
+            page.Apply(crate::page::PageHostInput::ContextMenuWidgetGeometry(
+                interaction::embedder::event_handler::NativeContextMenuWidgetGeometry {
+                    screen_origin_dip: gfx::Point::new(24, 36),
+                    blink_to_dip_scale: 1.,
+                },
+            ))
+            .unwrap();
+            for expected in 1..=2 {
+                page.Dispatch(&InputEvent::Key(KeyEvent {
+                    key: "ContextMenu".into(),
+                    code: "ContextMenu".into(),
+                    key_code: 0x5d,
+                    ..Default::default()
+                }))
+                .unwrap();
+                assert_eq!(trace.menu_calls.get(), expected);
+            }
+        });
+    });
 }
 
 #[test]
@@ -254,6 +304,13 @@ fn revealing_a_range_and_reading_bounds_share_the_installed_geometry() {
                 RevealExtentOption::kDoNotRevealExtent,
             );
             assert_eq!(trace.bounds_calls.get(), 1);
+            trace.extent_calls.set(0);
+            selection.RevealSelection(
+                SelectionAlignment::CenterIfNeeded,
+                RevealExtentOption::kRevealExtent,
+            );
+            assert_eq!(trace.extent_calls.get(), 1);
+            assert_eq!(trace.bounds_calls.get(), 1);
             assert_eq!(selection.AbsoluteSelectionBounds(), gfx::Rect::default());
             assert_eq!(frame.Query().AbsoluteSelectionBounds(), None);
             let bounds = gfx::Rect::new(gfx::Point::new(83, 12), gfx::Size::new(32, 19));
@@ -262,6 +319,17 @@ fn revealing_a_range_and_reading_bounds_share_the_installed_geometry() {
             assert_eq!(frame.Query().AbsoluteSelectionBounds(), Some(bounds));
             trace.native.set(true);
             assert_eq!(selection.AbsoluteSelectionBounds(), native);
+            let point = dom::DOMBoundaryPoint { node_id, offset: 3 };
+            assert!(frame.SetDOMSelectionFromRange(Some(dom::DOMStaticRange {
+                start: point,
+                end: point,
+            })));
+            trace.caret_calls.set(0);
+            selection.RevealSelection(
+                SelectionAlignment::CenterIfNeeded,
+                RevealExtentOption::kRevealExtent,
+            );
+            assert_eq!(trace.caret_calls.get(), 1);
         });
     });
 }

@@ -41,3 +41,16 @@ pub enum Edit {
     OuterHtml(String),
     Remove,
 }
+
+/// Node kinds shared by live inspection and serialized document snapshots.
+#[derive(Clone, Copy)]
+#[cfg_attr(target_arch = "wasm32", derive(serde::Serialize, serde::Deserialize))]
+pub enum Kind {
+    Element,
+    Text,
+    Comment,
+    Document,
+    DocumentType,
+    Fragment,
+    ProcessingInstruction,
+}

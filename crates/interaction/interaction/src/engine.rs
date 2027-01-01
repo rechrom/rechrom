@@ -417,24 +417,27 @@ impl InteractionEngine {
         }
         // Both clients may detach the Document synchronously. Publish each
         // registration before its callback and keep frame views out of it.
-        let validation = self.components.Validation();
+        let validation = self.components.default_actions.as_ref().and_then(|actions| {
+            Some((actions.Validation()?, actions.ValidationSource(&interaction)))
+        });
+        let validation_attached = validation.is_some();
         let attached = AttachedDocument {
             host: attachment.host.clone(),
             _source: source,
             focus_attached: false,
-            validation_attached: validation.is_some(),
+            validation_attached,
         };
         {
             let mut attachments = self.attachments.borrow_mut();
             attachments.retain(|(id, _)| *id != frame);
             attachments.push((frame, attached));
         }
-        if let Some(validation) = validation {
+        if let Some((validation, controls)) = validation {
             let root = document.borrow().GetDocument().RootHandle();
             validation.AttachFrame(crate::embedder::validation::ValidationMessageFrame {
                 binding: attachment.Binding(frame),
                 document: root,
-                controls: interaction.FormControlState(),
+                controls,
             });
         }
         if let Some(focus) = &self.components.focus {
@@ -443,7 +446,7 @@ impl InteractionEngine {
             let attach = current && self.attachments.borrow_mut().iter_mut()
                 .find(|(id, _)| *id == frame)
                 .is_some_and(|(_, doc)| {
-                    if validation.is_some() && !doc.validation_attached {
+                    if validation_attached && !doc.validation_attached {
                         return false;
                     }
                     doc.focus_attached = true;

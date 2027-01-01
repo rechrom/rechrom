@@ -74,6 +74,18 @@ pub trait LayerTreeViewDelegate {
     ) -> io::Result<ForeignLayer>;
 }
 
+/// Commands a local root can send to its selected compositor. Only the
+/// layered implementation translates these to layer tree mutations.
+pub enum ViewportMutation {
+    TopOverscrollColor(Option<compositor_values::color4f::Color4f>),
+    StartPageScaleAnimation {
+        target_offset: compositor_tree::input_geometry::Point,
+        use_anchor: bool,
+        scale: f32,
+        duration_milliseconds: i64,
+    },
+}
+
 /// Owns the output lifecycle for one local root. Implement Composite for a
 /// standalone sink, or implement the layered widget protocol for interactive output.
 pub trait ICompositorEngine {
@@ -126,7 +138,7 @@ pub trait ICompositorEngine {
     fn Mutate(
         &self,
         _client: &dyn LayerTreeViewDelegate,
-        _mutation: LayerizeMutation<'_>,
+        _mutation: ViewportMutation,
     ) -> io::Result<()> {
         Err(NoLayers())
     }
@@ -218,10 +230,22 @@ impl ICompositorEngine for MainCompositor {
     fn Mutate(
         &self,
         client: &dyn LayerTreeViewDelegate,
-        mutation: LayerizeMutation<'_>,
+        mutation: ViewportMutation,
     ) -> io::Result<()> {
         client.EnsureCompositor()?;
-        self.tree.Mutate(mutation)
+        self.tree.Mutate(match mutation {
+            ViewportMutation::TopOverscrollColor(color) => {
+                LayerizeMutation::SetTopOverscrollColor(color)
+            }
+            ViewportMutation::StartPageScaleAnimation {
+                target_offset, use_anchor, scale, duration_milliseconds,
+            } => LayerizeMutation::StartPageScaleAnimation {
+                target_offset,
+                use_anchor,
+                scale,
+                duration: scroll_animation::TimeDelta::Milliseconds(duration_milliseconds),
+            },
+        })
     }
 
     fn Drain(&self, client: &dyn LayerTreeViewDelegate) -> io::Result<()> {

@@ -1,5 +1,6 @@
 //! DragData's format policy, drag_data.cc:49-179, with the original DataObject
 //! and retained File owners. URL/path conversion is a boundary operation.
+use interaction_event_dispatch::core::clipboard::data_object_item::DataObjectItem;
 use interaction_event_dispatch::core::clipboard::data_transfer::{DragDataObject, DragOperation};
 use interaction_event_dispatch::core::fileapi::file::File;
 use std::{rc::Rc, sync::Arc};
@@ -34,23 +35,11 @@ impl DragData {
     pub fn CanSmartReplace(&self) -> bool {
         self.Contains("text/plain") && !self.Contains("text/uri-list")
     }
-    pub fn PlainText(&self) -> Vec<u16> {
-        self.data
-            .GetData("text/plain")
-            .Span16()
-            .unwrap_or_default()
-            .to_vec()
+    pub fn PlainText(&self) -> foundation::String {
+        self.data.GetData("text/plain")
     }
-    pub fn HTML(&self) -> Option<(Vec<u16>, String)> {
-        (0..self.data.length())
-            .filter_map(|i| self.data.Item(i))
-            .find(|item| item.GetType() == "text/html")
-            .map(|item| {
-                (
-                    item.GetAsString().Span16().unwrap_or_default().to_vec(),
-                    item.BaseURL().unwrap_or("").into(),
-                )
-            })
+    pub fn HTMLItem(&self) -> Option<Rc<DataObjectItem>> {
+        self.data.FindStringItem("text/html")
     }
     pub fn URLs(&self) -> Vec<String> {
         if self.Contains("text/uri-list") {
@@ -90,12 +79,18 @@ impl DragData {
                 .collect()
         }
     }
-    pub fn URLTitle(&self) -> String {
-        (0..self.data.length())
-            .filter_map(|i| self.data.Item(i))
-            .find(|item| item.GetType() == "text/uri-list")
-            .and_then(|item| item.Title().map(str::to_owned))
-            .unwrap_or_default()
+    pub fn LinkLabel(&self, url: &str) -> foundation::String {
+        if let Some(item) = self.data.FindStringItem("text/uri-list") {
+            if let Some(title) = item.Title().filter(|title| !title.is_empty()) {
+                return foundation::String::FromUtf8(title.as_bytes());
+            }
+        }
+        let text = self.PlainText();
+        if text.empty() {
+            foundation::String::FromUtf8(url.as_bytes())
+        } else {
+            text
+        }
     }
     pub fn OperationForLoad(&self, did_initiate: bool) -> DragOperation {
         if self.ContainsURL() && !did_initiate {

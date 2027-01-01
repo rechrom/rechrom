@@ -209,6 +209,10 @@ impl<'scope> LocalFrameEventDispatch<'scope> for BoundFrameDispatch<'scope> {
             None,
         ))
     }
+    fn ContextMenuSelection(&self) -> Option<interaction_editing::NonLocatedSelection> {
+        self.dispatcher.units.components.selection.as_ref()?
+            .ContextMenuSelection(&self.Selection())
+    }
     fn BindPointerSelection(&self) -> Option<PointerSelectionBinding<'_, 'scope>> {
         self.dispatcher.units.components.selection.as_ref()?
             .BindPointerSelection(crate::engine::components::PointerSelectionContext(self))

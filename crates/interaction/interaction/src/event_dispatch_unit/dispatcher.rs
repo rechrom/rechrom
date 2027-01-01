@@ -151,7 +151,10 @@ impl interaction_focus::core::page::focus_controller::FocusEventDispatch
         target: &interaction_event_dispatch::core::dom::events::event::EventTargetRef,
         params: &interaction_focus::core::dom::focus_params::FocusParams,
     ) {
-        EventDispatcher::FocusKeyboardTarget(self, target, params)
+        let Some(id) = HostTargetId(target) else { return };
+        if let Some(focus) = self.InputFocus() {
+            focus.FocusWithParams(id, params);
+        }
     }
 }
 pub(crate) use dom::UserInteractionState;
@@ -1199,19 +1202,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
         ports::DispatchCanonicalWithResult(self, event, target)
     }
 
-    pub(crate) fn FocusKeyboardTarget(
-        &self,
-        target: &EventTargetRef,
-        params: &interaction_focus::core::dom::focus_params::FocusParams,
-    ) {
-        let Some(id) = HostTargetId(target) else {
-            return;
-        };
-        if let Some(focus) = &self.focus_services {
-            focus.FocusWithParams(id, params, self);
-        }
-    }
-
     /// Accessibility and other source callers enter the same native simulated
     /// click sequence. Missing native coordinate capabilities are reported to
     /// the caller; an element without a LayoutBox still dispatches normally.
@@ -1438,12 +1428,6 @@ impl<'listener, 'frame> EventDispatcher<'listener, 'frame> {
             interaction_state: self.units.state.clone(),
             host: Rc::new(self.clone()),
         }
-    }
-
-    /// The frame's Document focus owner (FocusUnit) lent to this turn's
-    /// focus event dispatcher, for the default actions' focus edges.
-    pub(crate) fn DefaultActionsFocus(&self) -> Option<interaction_focus::core::dom::document_focus::DocumentFocusTurn<'frame>> {
-        Some(self.focus_services.as_ref()?.ForTurn(Rc::new(self.clone())))
     }
 
     pub(crate) fn HasEventListeners(&self, target: &EventTargetRef, event_type: &str) -> bool {

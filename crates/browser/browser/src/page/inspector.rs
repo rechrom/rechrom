@@ -1,10 +1,168 @@
-//! Native CSS queries on the owning document sequence. Share the selector
+//! Native document and CSS queries on the owning document sequence. Share the selector
 //! collector, inline backing and used-value reads with CSSOM and editing.
 use super::{frame_dom_host, Page};
 pub use cssom::CSSDeclaration;
 use javascript::javascript_runtime::HostValue;
 pub use webapi::realm_global::PerformanceEntry;
 use webapi_css::computed_style::{ComputedStylePseudo, GetPropertyValue};
+
+use browser_inspection::dom::{Edit as Action, Kind};
+use dom::{dom_mutation::{DOMMutation, DOMMutationType as Change}, DOMNodeType as Type};
+
+/// The inspector only borrows a document for the duration of a query or
+/// notification. Only opaque node handles survive the borrow.
+#[derive(Clone, Copy)]
+pub struct InspectorTree<'a>(pub(super) &'a dom::Document);
+
+pub struct InspectorNode<'a> {
+    pub id: u64,
+    pub kind: Kind,
+    pub name: &'a str,
+    pub value: &'a str,
+    pub html: bool,
+    pub children: &'a [usize],
+    attributes: &'a [dom::persistent_document::DOMAttribute],
+}
+impl<'a> InspectorNode<'a> {
+    pub fn attributes(&self) -> impl Iterator<Item = (&'a str, &'a str, &'a str)> + 'a {
+        self.attributes.iter().map(|a| (a.prefix.as_str(), a.local_name.as_str(), a.value.as_str()))
+    }
+}
+
+pub enum InspectorChange<'a> {
+    Attribute(&'a str, Option<&'a str>),
+    Inserted { child: usize, previous: Option<usize> },
+    Removed(u64),
+    Text(&'a str),
+    Count(usize),
+}
+
+impl<'a> InspectorTree<'a> {
+    pub fn root(self) -> usize { self.0.Root() }
+    pub fn handle(self, index: usize) -> dom::Node { self.0.NodeHandle(index) }
+    pub fn index(self, node: dom::Node) -> Option<usize> { node.Index(self.0) }
+    pub fn parent(self, index: usize) -> Option<usize> { self.0.Node(index).Parent() }
+    pub fn find(self, id: u64) -> Option<usize> { self.0.FindNodeById(id) }
+    pub fn element_id(self, index: usize) -> Option<u64> {
+        let n = self.0.Node(index);
+        (n.Type() == Type::kElement).then(|| n.Id())
+    }
+    pub fn resolve(self, (arena, id): (u64, u64)) -> Result<usize, String> {
+        self.find(id).filter(|_| self.0.ArenaId() == arena)
+            .ok_or_else(|| "Stale node".into())
+    }
+    pub fn node(self, index: usize) -> InspectorNode<'a> {
+        let n = self.0.Node(index);
+        let kind = match n.Type() {
+            Type::kElement => Kind::Element,
+            Type::kText => Kind::Text,
+            Type::kComment => Kind::Comment,
+            Type::kDocument => Kind::Document,
+            Type::kDocumentType => Kind::DocumentType,
+            Type::kDocumentFragment => Kind::Fragment,
+            Type::kProcessingInstruction => Kind::ProcessingInstruction,
+        };
+        InspectorNode {
+            id: n.Id(),
+            kind,
+            name: n.Name(),
+            value: n.Data(),
+            children: n.Children(),
+            attributes: if matches!(kind, Kind::Element) { n.Attributes() } else { &[] },
+            html: matches!(kind, Kind::Element)
+                && n.Namespace() == dom::DOMNamespace::kHTML
+                && self.0.IsInHTMLDocument(index),
+        }
+    }
+
+    pub fn change(self, m: &'a DOMMutation) -> Option<(usize, InspectorChange<'a>)> {
+        use InspectorChange as Event;
+        let index = self.find(m.target_node_id)?;
+        let n = self.0.Node(index);
+        let change = match m.mutation_type {
+            Change::kSetAttribute | Change::kRemoveAttribute => Event::Attribute(
+                &m.name, n.FindAttribute(&m.name).map(|a| a.value.as_str()),
+            ),
+            Change::kAppendChild | Change::kInsertBefore => {
+                let child = self.find(m.child_node_id)?;
+                let siblings = n.Children();
+                let at = siblings.iter().position(|&s| s == child)?;
+                Event::Inserted { child, previous: at.checked_sub(1).map(|i| siblings[i]) }
+            }
+            Change::kRemoveChild => Event::Removed(m.child_node_id),
+            Change::kReplaceCharacterData | Change::kSetTextContent if n.Type() == Type::kText => {
+                Event::Text(n.Data())
+            }
+            Change::kSetTextContent | Change::kSetInnerHTML | Change::kReplaceChild => {
+                Event::Count(n.Children().len())
+            }
+            _ => return None,
+        };
+        Some((index, change))
+    }
+
+    pub(super) fn edit(self, node: dom::Node, edit: Action) -> Result<DOMMutation, String> {
+        let mut m = DOMMutation {
+            target_node_id: node.Id(),
+            ..Default::default()
+        };
+        {
+            let tree = self.0;
+            let i = node.Index(tree).ok_or("Stale node")?;
+            let element = || {
+                node.IsElementNode(tree)
+                    .then_some(())
+                    .ok_or("Expected an element")
+            };
+            match edit {
+                Action::Attribute(mut name, value) => {
+                    element()?;
+                    if tree.Node(i).Namespace() == dom::DOMNamespace::kHTML && tree.IsInHTMLDocument(i)
+                    {
+                        name.make_ascii_lowercase();
+                    }
+                    m.mutation_type = if value.is_some() {
+                        Change::kSetAttribute
+                    } else {
+                        Change::kRemoveAttribute
+                    };
+                    m.name = name;
+                    m.value = value.unwrap_or_default();
+                }
+                Action::Text(text) => {
+                    if !matches!(tree.Node(i).Type(), Type::kText | Type::kComment) {
+                        return Err("Expected character data".into());
+                    }
+                    m.mutation_type = Change::kSetTextContent;
+                    m.value = text;
+                }
+                Action::OuterHtml(html) => {
+                    element()?;
+                    let parent = tree.Node(i).Parent().ok_or("Detached node")?;
+                    if tree.Node(parent).Type() == Type::kDocument {
+                        return Err("Cannot replace document element".into());
+                    }
+                    m.mutation_type = Change::kSetOuterHTML;
+                    m.value = html;
+                }
+                Action::Remove => {
+                    let parent = tree.Node(i).Parent().ok_or("Detached node")?;
+                    m.mutation_type = Change::kRemoveChild;
+                    m.target_node_id = tree.Node(parent).Id();
+                    m.child_node_id = node.Id();
+                }
+            }
+        }
+        Ok(m)
+    }
+}
+
+impl Page {
+    pub fn InspectTree<R>(&self, read: impl FnOnce(InspectorTree<'_>) -> R) -> R {
+        let owner = self.Document();
+        read(InspectorTree(owner.GetDocument()))
+    }
+}
 
 pub struct MatchedStyles {
     pub inline: Vec<CSSDeclaration>,
@@ -210,31 +368,20 @@ impl Page {
         self.RequireStyle().map_err(|e| e.to_string())?;
         let doc = self.MainDocument();
         let frame = doc.Frame().ok_or("Detached frame")?;
-        let (position, index) = {
-            let mut owner = doc.engines.document.borrow_mut();
-            let tree = owner.GetDocumentMut();
-            let root = tree.Root();
-            let (pos, sheet) = tree
-                .StyleSheetsForNodeMut(root)
-                .iter_mut()
-                .enumerate()
-                .find(|(_, s)| s.Identity() == id)
-                .ok_or("Unknown style sheet")?;
-            let i = style::queries::InspectorDeclarationIndex(sheet, range)?;
-            let edit = style::cssom_rules::SetDeclarations(sheet, &[i as u32], text)
-                .map_err(|_| "Could not edit declarations")?;
-            if edit.changed {
-                tree.MarkCSSOMEditsPending();
-            }
-            (pos, i)
-        };
+        let mut result = Err("Style engine does not support declaration edits");
+        let invalidation = doc.Style().borrow_mut().Apply(
+            &mut doc.engines.document.borrow_mut(),
+            style::mutation::StyleMutation::InspectorDeclarations {
+                sheet_id: id,
+                range,
+                text,
+                result: &mut result,
+            },
+        );
+        let (position, index) = result?;
         let lifecycle = doc.engines.document.borrow().GetDocument().Lifecycle().clone();
         lifecycle.ScheduleVisualUpdate();
-        frame.ApplyInvalidation(foundation::LifecycleInvalidation {
-            style: true,
-            active_style_sheets: true,
-            ..foundation::LifecycleInvalidation::NONE
-        });
+        frame.ApplyInvalidation(invalidation);
         lifecycle.UpdateStyleAndLayout();
         self.Lifecycle()
             .UpdateFrameAndStartVisibleDeferredImages()

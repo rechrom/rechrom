@@ -17,7 +17,7 @@ pub use animation::embedder::{
 };
 pub use document::{
     CSSAnimationEventEngine, DOMParserEngine, DocumentAnimationEngine, DocumentComponents,
-    DocumentEngine, DocumentMutationEngine, DocumentScrollEngine, HTMLDocumentParserEngine,
+    DocumentEngine, DocumentInput, DocumentUpdate, DocumentMutationEngine, DocumentScrollEngine, HTMLDocumentParserEngine,
     HTMLFragmentParserEngine, ICSSAnimationEventEngine, IDOMParserEngine, IDocumentAnimationEngine,
     IDocumentEngine, IDocumentMutationEngine, IDocumentScrollEngine, IHTMLDocumentParserEngine,
     IHTMLFragmentParserEngine, IMarkupParserEngine, IScrollEventEngine, IXMLParserEngine,
@@ -74,6 +74,7 @@ pub use interaction::embedder::components::{
     EventTargetRef, FrameSelectionPosition, IPointerSelectionRangeEngine,
     PointerSelectionExpansion, PointerSelectionExtension, PointerSelectionRangeEngine,
     ISelectionGeometryEngine, PageFrameSelection, SelectionContainment, SelectionContainmentResult,
+    CaretBoundsQuery, NonLocatedCaret, NonLocatedSelection, NonLocatedSelectionFlags,
     SelectionGeometryEngine, SelectionPositionContext,
     ISelectionEngine, SelectionEngine, SelectionGeometry, SelectionHit, LayoutSelectionVisitor,
     IEditingEngine, EditingEngine, KeyboardEditContext, SelectionChange, SelectionChangeContext,
@@ -114,7 +115,7 @@ pub use interaction::embedder::components::{
     ISelectionReplacementEngine, ReplacementFragment, ReplacementText, SelectionReplacementEngine,
     ReplacementResult, ReplacementAborted,
     ControlInsertionContext, ControlInsertionEngine, ControlKind, IControlInsertionEngine,
-    IDragEditEngine, DragEditContext, DragEditEngine, DropInsertion,
+    IDragEditEngine, DragEditContext, DragEditEngine, DragFragment, DropContent, DropInsertion,
     ITextInputEngine, TextInputContext, TextInputEngine, TextInputError,
     IFormatCommandEngine, FormatCommandContext, FormatCommandEngine,
     IMoveCommandEngine, MoveCommandContext, MoveCommandEngine,

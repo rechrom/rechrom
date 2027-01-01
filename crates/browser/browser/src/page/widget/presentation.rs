@@ -251,7 +251,7 @@ impl VideoFrameSubmitterClient for WidgetVideoClient<'_> {
 
     fn CreateSurfaceLayer(&self, surface_id: u64) -> Self::Layer {
         let range =
-            viz::adapter::VizEngine::RuntimeSurfaceRange(viz::adapter::SurfaceId(surface_id));
+            viz::adapter::SurfaceId(surface_id).RuntimeRange();
         self.layers.CreateVideoSurfaceForeignLayer(range)
     }
 

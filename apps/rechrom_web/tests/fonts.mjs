@@ -28,3 +28,38 @@ test('normal line height is measured even when the font key is too long to cache
     assert.equal(leading, 1);
   }
 });
+
+test('only glyphs in this shape slice contribute to the used font height', t => {
+  const context = {
+    getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    measureText: () => ({ actualBoundingBoxAscent: 9, width: 8 }),
+  };
+  const saved = globalThis.OffscreenCanvas;
+  globalThis.OffscreenCanvas = class { getContext() { return context; } };
+  t.after(() => {
+    if (saved === undefined) delete globalThis.OffscreenCanvas;
+    else globalThis.OffscreenCanvas = saved;
+  });
+  const memory = new WebAssembly.Memory({ initial: 1, maximum: 1, shared: true });
+  const batches = [];
+  const api = fontImports(memory, true, ({ type, scalars, result }) => {
+    assert.equal(type, 'usedFontHeights');
+    batches.push([...scalars]);
+    const heights = new Float32Array(result.buffer, 4);
+    scalars.forEach((code, i) => heights.set(code === 67 ? [16, 4] : [13, 3], 2 * i));
+    Atomics.store(result, 0, 1);
+  });
+  new Uint8Array(memory.buffer).set(new TextEncoder().encode('Arial'));
+  const font = [0, 5, 0, 0, 14, 400, 0];
+  function height(...codes) {
+    new Uint32Array(memory.buffer, 256, codes.length).set(codes);
+    assert.ok(api.used_font_height(...font, 256, codes.length, 512));
+    return [...new Float32Array(memory.buffer, 512, 2)];
+  }
+  assert.deepEqual(height(65), [13, 3]);
+  api.measure(...font, 67, 1024);
+  assert.deepEqual(height(66, 65, 66), [13, 3]);
+  assert.deepEqual(height(67), [16, 4]);
+  assert.deepEqual(height(65), [13, 3]);
+  assert.deepEqual(batches, [[65], [66, 67]]);
+});

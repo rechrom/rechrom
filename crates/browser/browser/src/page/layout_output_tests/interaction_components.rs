@@ -4186,6 +4186,51 @@ fn key_scroll_command_keeps_the_viewport_bound_before_dom_dispatch() {
 }
 
 #[test]
+fn pointer_resize_applies_both_dimensions_to_the_current_inline_style() {
+    use interaction::input_events::{InputEvent, MouseButton, MouseEvent, MouseEventType, Offset};
+
+    crate::test_thread::run(|| {
+        editor_commands::with_command_page(
+            crate::EditingEngine::default(),
+            None,
+            "<!doctype html><body style='margin:0'><div id='box' style='width:100px;height:60px;overflow:scroll;resize:both;opacity:0.5'></div>",
+            |page| {
+                page.SetSystemCursorSize(0., 0.).unwrap();
+                for (kind, x, y) in [
+                    (MouseEventType::kDown, 95., 55.),
+                    (MouseEventType::kMove, 125., 75.),
+                    (MouseEventType::kUp, 125., 75.),
+                ] {
+                    page.Dispatch(&InputEvent::Mouse(MouseEvent {
+                        r#type: kind,
+                        position: Offset { x, y },
+                        button: if kind == MouseEventType::kMove {
+                            MouseButton::kNone
+                        } else {
+                            MouseButton::kPrimary
+                        },
+                        buttons: if kind == MouseEventType::kUp {
+                            0
+                        } else {
+                            MouseButton::kPrimary.ButtonsMask()
+                        },
+                        click_count: i32::from(kind != MouseEventType::kMove),
+                        ..Default::default()
+                    }))
+                    .unwrap();
+                }
+                editor_commands::eval(
+                    page,
+                    "const style = document.getElementById('box').style;
+                    if (style.width !== '130px' || style.height !== '80px' || style.opacity !== '0.5')
+                        throw Error('resize lost a declaration: ' + style.cssText);",
+                );
+            },
+        );
+    });
+}
+
+#[test]
 fn native_scroll_owners_work_without_focus_selection_or_editor() {
     struct WheelOnly;
     impl crate::IWheelInputEngine for WheelOnly {

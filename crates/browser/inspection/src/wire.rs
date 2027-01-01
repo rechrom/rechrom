@@ -120,16 +120,7 @@ pub enum Primitive {
     Preview(Option<u32>, Vec<(String, Option<Primitive>)>),
 }
 
-#[derive(Serialize, Deserialize, Clone)]
-pub enum Kind {
-    Element,
-    Text,
-    Comment,
-    Document,
-    DocumentType,
-    Fragment,
-    ProcessingInstruction,
-}
+pub use super::dom::Kind;
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Node {
     pub id: u64,

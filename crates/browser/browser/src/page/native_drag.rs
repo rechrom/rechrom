@@ -135,7 +135,7 @@ impl Page {
     /// input of any frame of this Page returns to that frame's Document,
     /// while it is still the Document and the request the latest for its
     /// input.
-    pub fn DirectoryFilesChosen(&mut self, result: DirectoryEnumerationResult) -> io::Result<()> {
+    pub(super) fn DirectoryFilesChosen(&mut self, result: DirectoryEnumerationResult) -> io::Result<()> {
         let request = result.request;
         let domain = self.state.FrameTree().clone();
         // The frame whose current Document started the enumeration.

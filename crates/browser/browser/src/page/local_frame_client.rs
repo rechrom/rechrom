@@ -101,11 +101,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         // DocumentToken and URL. Its policy snapshot already installed both.
         if !commit.reason.IsReplacement() {
             runtime.CommitNavigationDocumentURL(url);
-            runtime.engines
-                .document
-                .borrow_mut()
-                .GetDocumentMut()
-                .SetDocumentURL(url.to_owned());
+            runtime.engines.document.Apply(document::DocumentInput::CommitUrl(url));
         }
         let window = runtime.Window();
         if let Some(window) = &window {
@@ -1000,23 +996,7 @@ impl LocalFrame {
         let runtime = self
             .CurrentDocument()
             .expect("the committed Document is the frame's current Document");
-        if !runtime.engines
-            .document
-            .borrow()
-            .GetDocument()
-            .HasNavigationSecurityContext()
-        {
-            let origin = dom::persistent_document::SecurityOrigin::CreateForNavigation(
-                url,
-                None,
-                Rc::new(dom::persistent_document::SecurityOriginSchemeRegistry::default()),
-            );
-            runtime.engines
-                .document
-                .borrow_mut()
-                .GetDocumentMut()
-                .InitializeSecurityContextForNavigation(origin, false);
-        }
+        runtime.engines.document.Apply(document::DocumentInput::EnsureNavigationOrigin(url));
         runtime.CancelImageEvents();
         // The new Document's layout is not current.
         self.ApplyInvalidation(foundation::LifecycleInvalidation {

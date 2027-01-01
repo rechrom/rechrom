@@ -18,6 +18,17 @@ pub(super) struct Frame {
 }
 
 impl IFrameLoaderEngine for Frame {
+    fn AllowRequestForThisFrame(
+        &self,
+        origin: &dom::persistent_document::SecurityOrigin,
+        url: &dom::document_base_url::DocumentURLValue,
+        public_urls: &dom::public_url_manager::PublicURLManager,
+        origin_csp: &dyn weborigin::content_security_policy::CSPRequestPolicy,
+        owner_sandbox: weborigin::security::SandboxFlags,
+    ) -> bool {
+        self.calls.admissions.set(self.calls.admissions.get() + 1);
+        self.inner.AllowRequestForThisFrame(origin, url, public_urls, origin_csp, owner_sandbox)
+    }
     fn InitializeLocalFrameDocument(
         &self,
         policy: Rc<dom::document_policy::DocumentPolicyFeatureState>,

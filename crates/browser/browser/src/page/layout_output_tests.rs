@@ -656,6 +656,8 @@ fn navigation_reaches_child_frames() {
         let child_log = loader.frames.borrow()[1].clone();
         assert!(main.owns_frame(frames[0].Loader()));
         assert!(child_log.owns_frame(frames[1].Loader()));
+        assert_eq!(main.admissions.get(), 0);
+        assert!(child_log.admissions.get() > 0, "child admission must use its installed loader");
         assert!(!main.owns_frame(frames[1].Loader()));
         assert_eq!(&*main.pumped.borrow(), &[1]);
         assert_eq!(child_log.pumped.borrow().len(), 1);

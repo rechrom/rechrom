@@ -241,10 +241,18 @@ impl InlineBoxState {
         self.AccumulateUsedFontsAtScale(shape, 1.0)
     }
     pub fn AccumulateUsedFontsAtScale(&mut self, shape: *const ShapeResultView, scale: f32) {
-        // cpp: layoutng_inline/inline_box_state.cc:254-270
+        // cpp: core/layout/inline/inline_box_state.cc:248-264. Include the
+        // line metrics of any faces hidden inside an opaque platform strike.
         let baseline_type = unsafe { &*self.style.Get() }.GetFontBaseline();
-        // Rust's owned set drops at scope exit, matching ClearCollectionScope.
-        let used_fonts = unsafe { &*shape }.UsedFonts();
+        let mut fallback = FontHeight::Empty();
+        let used_fonts = unsafe { &*shape }.UsedFontsWithFallback(
+            (baseline_type == FontBaseline::kAlphabeticBaseline).then_some(&mut fallback),
+        );
+        if !fallback.IsEmpty() {
+            fallback.ascent *= scale;
+            fallback.descent *= scale;
+            self.metrics.Unite(&fallback);
+        }
         for used_font in used_fonts.iter() {
             let font_metrics = unsafe { &*used_font.Get() }.GetFontMetrics();
             let mut used_metrics = font_metrics.GetFontHeight(baseline_type);

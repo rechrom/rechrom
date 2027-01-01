@@ -139,14 +139,13 @@ impl DragDataObject {
         self.NotifyItemListChanged();
     }
     pub fn Add(&self, data: &str, content_type: &str) -> Option<Rc<DataObjectItem>> {
-        self.AddUTF16(&data.encode_utf16().collect::<Vec<_>>(), content_type)
+        self.AddStringItem(DataObjectItem::CreateFromString(content_type, data))
     }
     pub fn AddUTF16(&self, data: &[u16], content_type: &str) -> Option<Rc<DataObjectItem>> {
-        let item = DataObjectItem::CreateFromStringUTF16(content_type, data);
-        if !self.InternalAddStringItem(item.clone()) {
-            return None;
-        }
-        Some(item)
+        self.AddStringItem(DataObjectItem::CreateFromStringUTF16(content_type, data))
+    }
+    fn AddStringItem(&self, item: Rc<DataObjectItem>) -> Option<Rc<DataObjectItem>> {
+        self.InternalAddStringItem(item.clone()).then_some(item)
     }
     pub fn SetDataUTF16(&self, content_type: &str, data: &[u16]) {
         self.ClearData(content_type);
@@ -212,7 +211,7 @@ impl DragDataObject {
     pub fn AddFileSharedBuffer(&self, file: Arc<DragDataFile>) {
         self.InternalAddFileItem(DataObjectItem::CreateFromFileSharedBuffer(file));
     }
-    fn FindStringItem(&self, content_type: &str) -> Option<Rc<DataObjectItem>> {
+    pub fn FindStringItem(&self, content_type: &str) -> Option<Rc<DataObjectItem>> {
         self.item_list_
             .borrow()
             .iter()

@@ -1,7 +1,7 @@
 //! Editor::DeleteSelectionAfterDraggingWithEvents and
 //! Editor::ReplaceSelectionAfterDraggingWithEvents (editor.cc:340-412).
 use crate::core::editing::editing_event_dispatch::EditingEventDispatch;
-use drag_editing::{DragEditContext, DropInsertion, IDragEditEngine};
+use drag_editing::{DragEditContext, DragFragment, DropContent, DropInsertion, IDragEditEngine};
 use interaction_event_dispatch::core::{
     clipboard::data_transfer::DataTransfer,
     dom::events::{
@@ -26,6 +26,13 @@ impl<'a> DragEditor<'a> {
 
     pub fn Frame(&self) -> &'a dyn EditingEventDispatch {
         self.frame
+    }
+
+    pub fn CreateFragment(
+        &self,
+        content: DropContent<'_>,
+    ) -> Result<Option<DragFragment>, &'static str> {
+        self.engine.CreateFragment(&DragEditContext::new(self.frame), content)
     }
 
     pub fn Begin(&self) {

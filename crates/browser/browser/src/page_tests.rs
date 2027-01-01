@@ -124,6 +124,7 @@ impl WebViewClient for Client {
         self.chrome.Apply(effect);
     }
     fn DidPresentFrame(&mut self, frame: &PageFrame, artifact: &paint::artifact::PaintArtifact) {
+        assert_eq!(frame.recording_revision, artifact.recording_revision);
         self.trace
             .borrow_mut()
             .push(format!("frame\t{}", frame.sequence));

@@ -28,7 +28,6 @@ use compositor_values::compositor_config::{CompositorConfig, CompositorViewportS
 use document_resources::video_frame_submitter::{VideoFrameSubmitterClient, VideoFrameSubmitters};
 use foundation::begin_frame::BeginFrameSource;
 use layerize::host::LayerTreeHostClient;
-use layerize::mutation::LayerizeMutation;
 use super::synchronous_presenter::SynchronousPresenter;
 
 mod presentation;
@@ -301,7 +300,7 @@ impl WebFrameWidget {
         if let Some(c) = &self.compositor { c.SetScrollOffset(element, position); }
     }
 
-    pub(super) fn Mutate(&self, mutation: LayerizeMutation<'_>) -> io::Result<()> {
+    pub(super) fn Mutate(&self, mutation: main_compositor::ViewportMutation) -> io::Result<()> {
         self.Compositor()?.Mutate(self, mutation)
     }
 
@@ -879,7 +878,7 @@ impl WebFrameWidget {
 
     pub(super) fn ApplySourcePropertyAnimation(
         &self,
-        mutation: layerize::commit::animation::PropertyAnimationMutation,
+        mutation: animation::compositor_animations::PropertyAnimationMutation,
     ) -> io::Result<bool> {
         self.Compositor()?.ApplyAnimation(self, mutation)
     }
@@ -1022,7 +1021,7 @@ impl Page {
         let node_id = element.Id();
         let layers = self.state.widget.Layers()?;
         let layer = surface.map(|id| {
-            let range = viz::adapter::VizEngine::RuntimeSurfaceRange(id);
+            let range = id.RuntimeRange();
             layers.CreateEmbeddedSurfaceLayer(range)
         });
         self.state.ApplyPaintMutation(paint::PaintMutation::SetCcLayer { node_id, layer });

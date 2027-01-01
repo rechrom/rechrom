@@ -10,13 +10,17 @@ mod containment;
 pub use containment::ContainsPoint;
 
 use foundation::{Persistent, PhysicalOffset};
-pub use interaction_editing_core::core::editing::local_frame_selection::PageFrameSelection;
+pub use interaction_editing_core::core::editing::{
+    editing_position_context::{NonLocatedCaret, NonLocatedSelection, NonLocatedSelectionFlags},
+    local_frame_selection::{CaretBoundsQuery, PageFrameSelection},
+};
 use interaction_editing_core::core::editing::{
     editing_behavior::InteractionTextSettings,
     editing_position_context::resident_editing_positions::{
         QueryCaretPosition, QueryPositionForPoint,
     },
     editing_position_context::CommitLayoutSelectionForFocus,
+    frame_selection::RevealExtentOption,
     frame_selection_positions::SelectionPositionsError,
 };
 use interaction_hit_testing::core::layout::hit_test_result::{
@@ -79,6 +83,15 @@ pub trait ISelectionGeometryEngine {
         ctx: SelectionContainment<'_>,
         point: &PhysicalOffset,
     ) -> SelectionContainmentResult;
+    /// Returning None skips the reveal without falling back to native shaping.
+    fn CaretBounds(
+        &self,
+        frame: &PageFrameSelection,
+        query: CaretBoundsQuery<'_>,
+    ) -> Option<gfx::Rect>;
+    /// Read both endpoints from the layout prepared by EventHandler.
+    /// An empty selection is a valid result. None signals unavailable geometry.
+    fn ContextMenuSelection(&self, frame: &PageFrameSelection) -> Option<NonLocatedSelection>;
     /// Returning None skips whole-range scrolling. Delegate to
     /// SelectionGeometryEngine for native bounds. Calling the frame's
     /// public query here would enter this same method again.
@@ -129,6 +142,24 @@ impl ISelectionGeometryEngine for SelectionGeometryEngine {
         point: &PhysicalOffset,
     ) -> SelectionContainmentResult {
         ContainsPoint(ctx.frame, ctx.settings, *point)
+    }
+    fn CaretBounds(
+        &self,
+        frame: &PageFrameSelection,
+        query: CaretBoundsQuery<'_>,
+    ) -> Option<gfx::Rect> {
+        let (selection, extent) = match query {
+            CaretBoundsQuery::Current => (frame.Current(), RevealExtentOption::kDoNotRevealExtent),
+            CaretBoundsQuery::VisibleFocus(visible) => (visible.0, RevealExtentOption::kRevealExtent),
+        };
+        frame.SelectionView().CaretBounds(selection, extent)
+    }
+    fn ContextMenuSelection(&self, frame: &PageFrameSelection) -> Option<NonLocatedSelection> {
+        let current = frame.Current();
+        frame
+            .SelectionView()
+            .WithEditingPositions(frame.DocumentOwner(), |ctx| ctx.NonLocatedSelection(current))
+            .flatten()
     }
     fn AbsoluteSelectionBounds(&self, frame: &PageFrameSelection) -> Option<gfx::Rect> {
         // Prepare Layout before borrowing either the Document or the

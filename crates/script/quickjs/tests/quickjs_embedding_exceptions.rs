@@ -29,6 +29,35 @@ unsafe fn text(ctx: *mut JSContext, v: JSValue) -> String {
     text
 }
 #[test]
+fn browser_sort_observes_equal_values_and_writes_back_unchanged_positions() {
+    unsafe {
+        fixture(|ctx| {
+            let source = r#"(() => {
+                const value = {};
+                let seen = false, threw = false;
+                const a = [value, value];
+                a.sort((x, y) => { seen = x === y; a.length = 0; return 0; });
+                try { a.toSorted(() => { throw value; }); }
+                catch (error) { threw = error === value; }
+                let stored = 0;
+                const receiver = { get 0() { return 1; }, set 0(v) { stored = v; },
+                                   1: 2, length: 2 };
+                Array.prototype.sort.call(receiver);
+                return [seen, a.length, a[0] === value, threw, stored].join(',');
+            })()"#;
+            let original = eval(ctx, source);
+            assert_eq!(text(ctx, original), "false,2,true,false,0");
+            JS_FreeValue(ctx, original);
+
+            JS_EnableBrowserArraySort(ctx);
+            let browser = eval(ctx, source);
+            assert_eq!(text(ctx, browser), "true,2,true,true,1");
+            JS_FreeValue(ctx, browser);
+        });
+    }
+}
+
+#[test]
 fn browser_native_source_format_is_opt_in() {
     unsafe {
         fixture(|ctx| {

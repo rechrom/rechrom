@@ -4,6 +4,7 @@ version = "0.0.1"
 edition = "2021"
 
 [dependencies]
+browser_inspection = { path = "../inspection", optional = true }
 platform = { path = "../../platform/platform" }
 dom_values = { path = "../../base/dom_values" }
 style_values = { path = "../../base/style_values" }
@@ -73,7 +74,7 @@ loader = { path = "../../loader/loader", features = ["test_support"] }
 browser = { path = ".", features = ["synchronous_presenter"] }
 
 [features]
-inspector = ["script_runner/inspector", "javascript/inspector", "style/inspector", "dep:webapi_css"]
+inspector = ["dep:browser_inspection", "script_runner/inspector", "javascript/inspector", "style/inspector", "dep:webapi_css"]
 default = ["inline_layout"]
 inline_layout = ["layout/inline_layout"]
 webgl_vertical_slice = ["webapi/webgl_vertical_slice"]

@@ -211,6 +211,7 @@ pub struct LocalFrameScrollOwners {
 
 /// One attachment to a LocalFrame document, independent of its reusable
 /// frame id. A frame without a LayoutView has no native input yet.
+// Kept: embedder service returned by IScrollingEngine::Attach, native impl in interaction (FrameScrollState).
 pub trait IFrameScrollInput: 'static {
     fn Bind(&self) -> Option<Rc<FrameScrollInput>>;
 }

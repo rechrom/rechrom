@@ -299,18 +299,10 @@ impl IntersectionObserverDelegate for DisplayLockActivationDelegate {
 /// (WrapWeakPersistent(context)). Returns whether it dirtied the lifecycle.
 #[allow(non_snake_case)]
 fn NotifyDisplayLockViewportIntersection(doc: &FrameDocument, node_id: u64, intersecting: bool) -> bool {
-    let mut owner = doc.engines.document.borrow_mut();
-    let document = owner.GetDocumentMut();
-    if !document.IsActive() {
-        return false;
-    }
-    let Some(index) = document.FindNodeById(node_id) else {
-        return false;
-    };
-    if document.DisplayLockRequestedState(index).is_none() {
-        return false;
-    }
-    document.NotifyDisplayLockViewportIntersection(index, intersecting)
+    doc.engines.document.Update(document::DocumentUpdate::DisplayLockIntersection {
+        node: node_id,
+        intersecting,
+    })
 }
 struct LazyFrameSubscription(Rc<IntersectionObserver>);
 impl dom::lazy_load_frame_observer::LazyFrameIntersectionSubscription for LazyFrameSubscription {
@@ -521,11 +513,7 @@ impl FrameTree {
     pub(super) fn WillStartLifecycleUpdate(&self) {
         let frames = self.NonThrottledFrameDocuments();
         for (_, doc) in &frames {
-            let mut owner = doc.engines.document.borrow_mut();
-            let document = owner.GetDocumentMut();
-            if document.IsActive() {
-                document.WillStartDisplayLockLifecycleUpdate();
-            }
+            doc.engines.document.Apply(document::DocumentInput::WillStartLifecycle);
         }
         for (_, doc) in &frames {
             for task in doc.view.TakeStartOfLifecycleTasks() {
@@ -599,11 +587,7 @@ impl FrameTree {
         frame: u64,
         doc: &Rc<FrameDocument>,
     ) -> io::Result<()> {
-        let changes = doc.engines
-            .document
-            .borrow_mut()
-            .GetDocumentMut()
-            .TakeDisplayLockActivationObservationChanges();
+        let changes = doc.engines.document.TakeDisplayLockObservations();
         if changes.is_empty() {
             return Ok(());
         }

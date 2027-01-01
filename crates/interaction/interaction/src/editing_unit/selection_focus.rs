@@ -2,7 +2,7 @@
 //! Ownership of the Document transaction stays in the editing branch.
 
 use crate::engine::components::{
-    ISelectionFocus, SelectionChange, SelectionChangeContext, SelectionFocusContext,
+    CaretBoundsQuery, ISelectionFocus, SelectionChange, SelectionChangeContext, SelectionFocusContext,
 };
 use crate::frame::{FrameUnits, Interaction};
 use crate::interaction_contract::{InteractionEffect, InteractionOutput};
@@ -52,6 +52,17 @@ impl FrameUnits {
 }
 
 impl ISelectionFrameClient for FrameUnits {
+    fn CaretBounds(
+        &self,
+        source: &PageFrameSelection,
+        query: CaretBoundsQuery<'_>,
+    ) -> Option<gfx::Rect> {
+        if !self.editing.IsCurrentSelection(source) {
+            return None;
+        }
+        self.components.selection.as_ref()?.CaretBounds(source, query)
+    }
+
     fn AbsoluteSelectionBounds(&self, source: &PageFrameSelection) -> Option<gfx::Rect> {
         // The lifecycle update before ComputeRectToScroll can replace the
         // Document. Never ask the replacement for the previous range.

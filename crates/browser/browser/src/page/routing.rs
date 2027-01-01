@@ -166,8 +166,8 @@ impl LocalFrame {
             trace.set("paint_mutations", output.paint.len() as f64);
             trace.set("requested_begin_frame", output.effects.len() as f64);
             if browser_tracing::enabled() {
-                let current_main = doc.clone();
-                let compositor_driven = current_main.compositor_driven_animations.borrow();
+                use animation::compositor_animations::CompositorTargetProperty;
+                let animations = doc.engines.animation.borrow();
                 for mutation in &output.document {
                     if let animation::DocumentMutation::ApplyStyleBatch(samples) = mutation {
                         for sample in samples {
@@ -176,19 +176,15 @@ impl LocalFrame {
                             trace.set("sample_declarations", sample.declarations.len() as f64);
                             trace.set(
                                 "sample_compositor_transform",
-                                compositor_driven.keys().any(|(key, property)| {
-                                    key.node_id == sample.node_id
-                                        && property.0
-                                            == paint::artifact::CompositedAnimationProperty::Transform
-                                }) as u8 as f64,
+                                animations.HasCompositorAnimation(
+                                    sample.node_id, CompositorTargetProperty::Transform,
+                                ) as u8 as f64,
                             );
                             trace.set(
                                 "sample_compositor_opacity",
-                                compositor_driven.keys().any(|(key, property)| {
-                                    key.node_id == sample.node_id
-                                        && property.0
-                                            == paint::artifact::CompositedAnimationProperty::Opacity
-                                }) as u8 as f64,
+                                animations.HasCompositorAnimation(
+                                    sample.node_id, CompositorTargetProperty::Opacity,
+                                ) as u8 as f64,
                             );
                             for declaration in &sample.declarations {
                                 if declaration.property == "opacity" {

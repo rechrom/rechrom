@@ -530,6 +530,10 @@ fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
     static PAINTS: AtomicUsize = AtomicUsize::new(0);
     static STYLES: AtomicUsize = AtomicUsize::new(0);
     static MAINS: AtomicUsize = AtomicUsize::new(0);
+    static LAYERIZERS: AtomicUsize = AtomicUsize::new(0);
+    static RASTERS: AtomicUsize = AtomicUsize::new(0);
+    static PRESENTERS: AtomicUsize = AtomicUsize::new(0);
+    static DISPLAYS: AtomicUsize = AtomicUsize::new(0);
     static WIDGETS: AtomicUsize = AtomicUsize::new(0);
     struct SelectedLoader;
     impl browser::PageLoader for SelectedLoader {
@@ -568,7 +572,22 @@ fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
                 MAINS.fetch_add(1, Ordering::Relaxed);
                 (browser_app::CompositorFactories::default().main)(layerize, raster)
             },
-            ..Default::default()
+            layerize: || {
+                LAYERIZERS.fetch_add(1, Ordering::Relaxed);
+                (browser_app::CompositorFactories::default().layerize)()
+            },
+            raster: |fonts, allocator| {
+                RASTERS.fetch_add(1, Ordering::Relaxed);
+                (browser_app::CompositorFactories::default().raster)(fonts, allocator)
+            },
+            compositor: || {
+                PRESENTERS.fetch_add(1, Ordering::Relaxed);
+                (browser_app::CompositorFactories::default().compositor)()
+            },
+        },
+        display: |fonts| {
+            DISPLAYS.fetch_add(1, Ordering::Relaxed);
+            browser::DisplayEngines::new(fonts)
         },
         layout: Some(layout),
         viewport_enabled: true,
@@ -580,6 +599,12 @@ fn top_toolbar_touches_navigate_scroll_restore_tabs_and_pinch() {
     assert!(pages >= 4, "expected toolbar, initial page, navigation and new tab, got {pages}");
     assert_eq!(STYLES.load(Ordering::Relaxed), pages);
     assert_eq!(MAINS.load(Ordering::Relaxed), pages);
+    assert_eq!(LAYERIZERS.load(Ordering::Relaxed), pages);
+    assert_eq!(PRESENTERS.load(Ordering::Relaxed), pages);
+    // Each page has a main and an impl raster consumer. Window surfaces
+    // can also request raster work independently of the page count.
+    assert!(RASTERS.load(Ordering::Relaxed) >= 2 * pages);
+    assert_eq!(DISPLAYS.load(Ordering::Relaxed), 1);
     assert_eq!(LOADS.load(Ordering::Relaxed), pages);
     assert_eq!(PAINTS.load(Ordering::Relaxed), pages);
     assert_eq!(WIDGETS.load(Ordering::Relaxed), pages);

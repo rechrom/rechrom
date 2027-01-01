@@ -776,6 +776,21 @@ fn ButtonFromButtons(buttons: u16) -> Button {
 }
 
 impl MouseEvent {
+    pub(crate) fn WebType(&self) -> Result<WebEventType, WebInputConversionError> {
+        let event_type = match self.r#type {
+            MouseEventType::kMove => WebEventType::kMouseMove,
+            MouseEventType::kDown => WebEventType::kMouseDown,
+            MouseEventType::kUp => WebEventType::kMouseUp,
+            MouseEventType::kContextMenu => WebEventType::kContextMenu,
+            MouseEventType::kEnter => WebEventType::kMouseEnter,
+            MouseEventType::kLeave => WebEventType::kMouseLeave,
+            MouseEventType::kClick | MouseEventType::kDoubleClick => {
+                return Err(WebInputConversionError::SyntheticMouseEvent(self.r#type));
+            }
+        };
+        Ok(event_type)
+    }
+
     // Source: third_party/blink/public/common/input/web_mouse_event.h:30-51.
     // Adapter: click/dblclick are DOM synthesis requests, not raw Web event
     // types. MouseEventManager and PointerEventFactory compute movement from
@@ -796,17 +811,7 @@ impl MouseEvent {
         time_stamp: TimeTicks,
         widget_scale: f32,
     ) -> Result<WebMouseEvent, WebInputConversionError> {
-        let event_type = match self.r#type {
-            MouseEventType::kMove => WebEventType::kMouseMove,
-            MouseEventType::kDown => WebEventType::kMouseDown,
-            MouseEventType::kUp => WebEventType::kMouseUp,
-            MouseEventType::kContextMenu => WebEventType::kContextMenu,
-            MouseEventType::kEnter => WebEventType::kMouseEnter,
-            MouseEventType::kLeave => WebEventType::kMouseLeave,
-            MouseEventType::kClick | MouseEventType::kDoubleClick => {
-                return Err(WebInputConversionError::SyntheticMouseEvent(self.r#type));
-            }
-        };
+        let event_type = self.WebType()?;
         let mut modifiers = self.modifiers.ToWebModifiers() | ButtonsModifiers(self.buttons);
         if self.r#type == MouseEventType::kDown {
             modifiers |= self.button.DownModifier();
@@ -850,6 +855,22 @@ impl PointerType {
 }
 
 impl PointerEvent {
+    pub(crate) fn WebTypeAndId(&self) -> Result<(WebEventType, i32), WebInputConversionError> {
+        let event_type = match self.r#type {
+            PointerEventType::kMove => WebEventType::kPointerMove,
+            PointerEventType::kRawUpdate => WebEventType::kPointerRawUpdate,
+            PointerEventType::kDown => WebEventType::kPointerDown,
+            PointerEventType::kUp => WebEventType::kPointerUp,
+            PointerEventType::kCancel => WebEventType::kPointerCancel,
+            PointerEventType::kEnter | PointerEventType::kLeave => {
+                return Err(WebInputConversionError::PointerBoundaryEvent(self.r#type));
+            }
+        };
+        let id = i32::try_from(self.pointer_id)
+            .map_err(|_| WebInputConversionError::PointerIdOutOfRange(self.pointer_id))?;
+        Ok((event_type, id))
+    }
+
     /// Adapter projection after source queue coalescing. Host-only routing and
     /// primary-pointer hints remain on this value; source owns pointer identity.
     pub(crate) fn ProjectWebEvent(&mut self, event: &WebPointerEvent) {
@@ -919,18 +940,7 @@ impl PointerEvent {
         time_stamp: TimeTicks,
         widget_scale: f32,
     ) -> Result<WebPointerEvent, WebInputConversionError> {
-        let event_type = match self.r#type {
-            PointerEventType::kMove => WebEventType::kPointerMove,
-            PointerEventType::kRawUpdate => WebEventType::kPointerRawUpdate,
-            PointerEventType::kDown => WebEventType::kPointerDown,
-            PointerEventType::kUp => WebEventType::kPointerUp,
-            PointerEventType::kCancel => WebEventType::kPointerCancel,
-            PointerEventType::kEnter | PointerEventType::kLeave => {
-                return Err(WebInputConversionError::PointerBoundaryEvent(self.r#type));
-            }
-        };
-        let id = i32::try_from(self.pointer_id)
-            .map_err(|_| WebInputConversionError::PointerIdOutOfRange(self.pointer_id))?;
+        let (event_type, id) = self.WebTypeAndId()?;
         let mut event = WebPointerEvent::default();
         event.SetType(event_type);
         event.SetTimeStamp(time_stamp);
@@ -1008,6 +1018,22 @@ impl TouchPointState {
 }
 
 impl TouchEvent {
+    pub(crate) fn WebType(&self) -> Result<WebEventType, WebInputConversionError> {
+        if self.points.len() > WebTouchEvent::kTouchesLengthCap {
+            return Err(WebInputConversionError::TouchPointLimitExceeded(
+                self.points.len(),
+            ));
+        }
+        let event_type = match self.r#type {
+            TouchEventType::kMove => WebEventType::kTouchMove,
+            TouchEventType::kStart => WebEventType::kTouchStart,
+            TouchEventType::kEnd => WebEventType::kTouchEnd,
+            TouchEventType::kCancel => WebEventType::kTouchCancel,
+            TouchEventType::kScrollStarted => WebEventType::kTouchScrollStarted,
+        };
+        Ok(event_type)
+    }
+
     pub(crate) fn ProjectWebEvent(&mut self, event: &WebTouchEvent) {
         self.dispatch_type = InputDispatchType::FromWebDispatchType(event.dispatch_type);
         self.moved_beyond_slop_region = event.moved_beyond_slop_region;
@@ -1051,18 +1077,7 @@ impl TouchEvent {
         time_stamp: TimeTicks,
         widget_scale: f32,
     ) -> Result<WebTouchEvent, WebInputConversionError> {
-        if self.points.len() > WebTouchEvent::kTouchesLengthCap {
-            return Err(WebInputConversionError::TouchPointLimitExceeded(
-                self.points.len(),
-            ));
-        }
-        let event_type = match self.r#type {
-            TouchEventType::kMove => WebEventType::kTouchMove,
-            TouchEventType::kStart => WebEventType::kTouchStart,
-            TouchEventType::kEnd => WebEventType::kTouchEnd,
-            TouchEventType::kCancel => WebEventType::kTouchCancel,
-            TouchEventType::kScrollStarted => WebEventType::kTouchScrollStarted,
-        };
+        let event_type = self.WebType()?;
         let mut event = WebTouchEvent::new(event_type, self.modifiers.ToWebModifiers(), time_stamp);
         event.touches_length = self.points.len();
         for (index, point) in self.points.iter().enumerate() {
@@ -1137,6 +1152,18 @@ impl WheelRailsMode {
 }
 
 impl WheelEvent {
+    pub(crate) fn WebPhases(&self) -> Result<(Phase, Phase), WebInputConversionError> {
+        let Some(native) = self.native else {
+            return Ok((self.phase.ToWebPhase(), Phase::kPhaseNone));
+        };
+        let phase = u32::try_from(native.phase)
+            .map_err(|_| WebInputConversionError::NativeWheelPhaseOutOfRange)?;
+        let momentum = u32::try_from(native.momentum_phase)
+            .map_err(|_| WebInputConversionError::NativeWheelPhaseOutOfRange)?;
+        let phase = if self.has_synthetic_phase { self.phase.ToWebPhase() } else { Phase(phase) };
+        Ok((phase, Phase(momentum)))
+    }
+
     // Source: third_party/blink/public/common/input/web_mouse_wheel_event.h:17-85.
     // Adapter: Rechrom host deltas use scroll-offset/DOM sign; raw Web wheel
     // deltas use the opposite sign. Preserve both native NSEvent phase masks,
@@ -1175,21 +1202,7 @@ impl WheelEvent {
         event.delta_units = self.delta_units.ToWebGranularity();
         event.rails_mode = self.rails_mode.ToWebRailsMode();
         event.has_synthetic_phase = self.has_synthetic_phase;
-        if let Some(native) = self.native {
-            event.phase = Phase(
-                u32::try_from(native.phase)
-                    .map_err(|_| WebInputConversionError::NativeWheelPhaseOutOfRange)?,
-            );
-            event.momentum_phase = Phase(
-                u32::try_from(native.momentum_phase)
-                    .map_err(|_| WebInputConversionError::NativeWheelPhaseOutOfRange)?,
-            );
-            if self.has_synthetic_phase {
-                event.phase = self.phase.ToWebPhase();
-            }
-        } else {
-            event.phase = self.phase.ToWebPhase();
-        }
+        (event.phase, event.momentum_phase) = self.WebPhases()?;
         // Adapter: compositor_owned is a routing/acknowledgement fact, not
         // WebMouseWheelEvent::DispatchType (which expresses cancelability).
         // Wheel ticks, unaccelerated deltas, and screen position are absent.
