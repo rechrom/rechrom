@@ -143,6 +143,37 @@ fn ScalarConverter(ty: &IdlType, ext: &[ExtAttr]) -> Option<&'static str> {
 }
 
 impl Emitter<'_> {
+    // cpp: bind_gen/interface.py:5206-5241. Only an interface declaring
+    // an unscopable member gets an own table. Include inherited members
+    // in that case so it does not hide the parent's entries.
+    fn InstallUnscopablePropertyNames(&self, interface: &Interface, out: &mut String) {
+        let mut names = std::collections::BTreeSet::new();
+        let mut current = Some(interface);
+        while let Some(owner) = current {
+            for member in &owner.members {
+                match member {
+                    Member::Attribute(a) if Has(&a.ext, "Unscopable") => names.insert(&a.name),
+                    Member::Operation(o) if Has(&o.ext, "Unscopable") => names.insert(&o.name),
+                    _ => continue,
+                };
+            }
+            if names.is_empty() {
+                return;
+            }
+            current = owner.inherits.as_ref().and_then(|parent| {
+                self.model.interfaces.iter().find(|i| &i.name == parent)
+            });
+        }
+
+        // cpp: bindings/core/v8/generated_code_helper.cc:351-380. Each
+        // entry is an ordinary data property on a null-prototype object.
+        let _ = writeln!(out, "const unscopables = Object.create(null);");
+        for name in names {
+            let _ = writeln!(out, "unscopables[{}] = true;", Quote(name));
+        }
+        let _ = writeln!(out, "Object.defineProperty(P, Symbol.unscopables, {{value: unscopables, configurable: true}});");
+    }
+
     fn InterfaceJS(&self, interface: &Interface, partials: &[(&str, &[crate::Binding])], out: &mut String) {
         let name = &interface.name;
         let q = Quote(name);
@@ -302,6 +333,7 @@ impl Emitter<'_> {
             let _ = writeln!(out, "idlConstants({name}, [{}]);", constants.join(", "));
         }
         self.MembersJS(interface, &operations, false, partials, out);
+        self.InstallUnscopablePropertyNames(interface, out);
         let has_stringifier = interface.members.iter().any(|m| match m {
             Member::Stringifier { .. } => true,
             Member::Attribute(a) => a.stringifier,

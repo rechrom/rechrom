@@ -219,6 +219,20 @@ fn resolves_same_count_overloads_by_type_in_javascript() {
 }
 
 #[test]
+fn unscopables_include_inherited_names_only_with_an_own_member() {
+    let js = crate::GenerateJS(&[Source {
+        file: "sample.idl",
+        text: "interface A { [Unscopable] undefined remove(); };
+               interface B : A { attribute DOMString ordinary; };
+               interface C : B { [Unscopable] attribute DOMString slot; };",
+    }], &Options::default());
+    assert_eq!(js.matches("Object.defineProperty(P, Symbol.unscopables").count(), 2);
+    assert_eq!(js.matches("unscopables['remove'] = true").count(), 2);
+    assert_eq!(js.matches("unscopables['slot'] = true").count(), 1);
+    assert!(!js.contains("unscopables['ordinary']"));
+}
+
+#[test]
 fn emits_bootstrap_for_dom_idl() {
     // The DOM area's copied Chromium files, every member bound: exercises
     // the parser, the attribute table and both emitters on real IDL.
