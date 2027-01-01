@@ -330,6 +330,38 @@ hierarchy visible in the package directories. If a package grows, look
 for independently owned children to extract. Keep tightly coupled code
 together and use judgment about the file count.
 
+**Prefer one main type and a few supporting types per implementation file.**
+Think of a well-designed JavaScript module with one central class. In Rust,
+keep the main `struct` and its `impl` blocks together with the supporting
+structs, enums and helper functions that explain how it works. Supporting
+types can have their own methods and trait implementations.
+
+When reviewing a file, name the main type and explain what each supporting
+type does for it. Give that relationship more weight than the filename or
+the number of declarations.
+
+For example, [`fetcher/src/engine.rs`](../../../crates/loader/fetch/fetcher/src/engine.rs)
+centers on `ResourceFetcher`. Its private `ResourceRequestKey` implements
+`From<&URLRequest>` to build keys for the fetcher's load map. Keeping
+them together lets a reader see how the fetcher identifies a request.
+
+[`attachment.rs`](../../../crates/loader/frame/src/attachment.rs)
+keeps `FrameAttachmentEngine`, its constructor, its trait implementations
+and two loader factories together. [`navigation.rs`](../../../crates/loader/frame/src/navigation.rs)
+groups four related functions without introducing a wrapper type.
+[`lib.rs`](../../../crates/loader/frame/src/lib.rs) shows what the package
+exports, much like `index.js`.
+
+In [`direct_renderer/src/engine.rs`](../../../crates/renderer/direct/direct_renderer/src/engine.rs),
+`DirectRendererEngine`, its private `PassTarget` enum and the `round_up`
+helper all serve the same rendering operation. A reader can see how root
+and child passes differ without opening a separate file for the enum.
+
+Use this as a preference. A small leaf can fit in `lib.rs`, and a contract
+can keep related traits and enums together. Split a file when its parts
+have independent responsibilities. A second type or another helper alone
+is no reason to create another file or crate.
+
 ### Follow one constructor at a time
 
 For a parent with two children, draw two sibling branches. If a child
