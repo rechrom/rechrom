@@ -1,4 +1,7 @@
 //! Compute candidate curves, retaining relative lengths until Paint binds the element.
+use animation_data::individual_transforms::{
+    ParseAngleDegrees, ParseLengthPx, ParseNumber, ParseTranslationLength,
+};
 use animation_data::{CSSAnimationDefinition, CSSAnimationKey, CSSAnimationTiming};
 use compositor_animation::keyframed_animation_curve::{
     CanInterpolateTransformOperations, TransformOperation, TransformOperations,
@@ -83,42 +86,6 @@ pub struct CompositorAnimationCandidate {
     pub sample_time: Option<Instant>,
     pub curves: Vec<CompositorPropertyCurve>,
 }
-fn ParseNumber(value: &str) -> Option<f64> {
-    value
-        .trim()
-        .parse()
-        .ok()
-        .filter(|value: &f64| value.is_finite())
-}
-
-fn ParseLengthPx(value: &str) -> Option<f64> {
-    let value = value.trim();
-    if value == "0" {
-        return Some(0.0);
-    }
-    ParseNumber(value.strip_suffix("px")?)
-}
-
-fn ParseAngleDegrees(value: &str) -> Option<f64> {
-    let value = value.trim();
-    if let Some(value) = value.strip_suffix("deg") {
-        ParseNumber(value)
-    } else if let Some(value) = value.strip_suffix("turn") {
-        Some(ParseNumber(value)? * 360.0)
-    } else if value == "0" {
-        Some(0.0)
-    } else {
-        None
-    }
-}
-
-fn ParseTranslationLength(value: &str) -> Option<Length> {
-    if let Some(percent) = value.strip_suffix('%') {
-        return ParseNumber(percent).map(Length::Percent);
-    }
-    ParseLengthPx(value).map(Length::Fixed)
-}
-
 fn ParseTransformOperations(value: &str) -> Option<Vec<KeyframeTransformOperation>> {
     use KeyframeTransformOperation::{Fixed, Translate};
     let value = value.trim();

@@ -285,6 +285,46 @@ run();
 </script>"""
 
 
+INDIVIDUAL_TRANSFORMS_PAGE = """<!doctype html>
+<style>
+body { margin: 0; height: 2000px }
+@keyframes up { to { scale: 150% 3 2; translate: 30px 80% 5px; rotate: x 30deg } }
+@keyframes down { from { scale: 2; translate: -60%; rotate: 0.25turn } to { scale: none; translate: none; rotate: none } }
+@keyframes mixed { from { scale: .5; translate: 40px; rotate: 0deg } to { scale: 200% 3; translate: 5px 100px; rotate: 0.5turn } }
+#port { height: 200px; width: 200px; overflow: auto; position: relative }
+#space { height: 600px }
+.item { width: 100px; height: 100px; position: absolute; top: 50px;
+        animation: up linear both; animation-timeline: scroll(nearest) }
+#down { animation-name: down }
+#mixed { animation-name: mixed }
+</style>
+<div id=port><div id=space></div>
+  <div class=item id=up></div><div class=item id=down></div><div class=item id=mixed></div>
+</div>
+<script>
+async function run() {
+  const result = [];
+  const frame = () => new Promise(r => requestAnimationFrame(r));
+  const port = document.getElementById('port');
+  await frame();
+  await frame();
+  for (const y of [0, 100, 200, 300, 400, 0]) {
+    port.scrollTop = y;
+    await frame();
+    await frame();
+    for (const el of document.querySelectorAll('.item')) {
+      const style = getComputedStyle(el);
+      for (const property of ['translate', 'scale', 'rotate']) {
+        result.push([el.id, property, y, style.getPropertyValue(property)]);
+      }
+    }
+  }
+  fetch('/samples?' + encodeURIComponent(JSON.stringify(result)));
+}
+run();
+</script>"""
+
+
 def samples(browser, fixture, host=None):
     page = browser.new_page(viewport={"width": 800, "height": 600})
     try:
@@ -333,7 +373,12 @@ if __name__ == "__main__":
         actual = samples(browser, WRITING_MODES_PAGE, host)
         assert actual == positions, [(x, y) for x, y in zip(actual, positions) if x != y]
         count = len(expected) + len(anchored) + len(positions)
-        for fixture, size in [(VIEW_PAGE, 130), (SCOPE_PAGE, 48), (STICKY_VIEW_PAGE, 84)]:
+        for fixture, size in [
+            (VIEW_PAGE, 130),
+            (SCOPE_PAGE, 48),
+            (STICKY_VIEW_PAGE, 84),
+            (INDIVIDUAL_TRANSFORMS_PAGE, 54),
+        ]:
             expected = samples(browser, fixture)
             assert len(expected) == size and len({x[-1] for x in expected}) > 3, expected
             actual = samples(browser, fixture, host)

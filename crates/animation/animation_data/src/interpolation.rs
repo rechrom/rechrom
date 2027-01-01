@@ -57,6 +57,15 @@ pub fn InterpolateValue(property: &str, start: &str, end: &str, progress: f64) -
     if start == end {
         return Some(start.to_owned());
     }
+    let individual = match property {
+        "scale" => crate::individual_transforms::InterpolateScale(start, end, progress),
+        "rotate" => crate::individual_transforms::InterpolateRotation(start, end, progress),
+        "translate" => crate::individual_transforms::InterpolateTranslation(start, end, progress),
+        _ => None,
+    };
+    if individual.is_some() {
+        return individual;
+    }
     match property {
         "visibility" => return InterpolateVisibility(start, end, progress),
         "transform" if start == "none" || end == "none" => {
