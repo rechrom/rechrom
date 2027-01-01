@@ -48,17 +48,13 @@ pub fn instant_at(
     args: &dyn Fn() -> Value,
 ) {
     if super::enabled() {
-        super::emit(category, name, at, None, &[], Some(args));
+        super::emit(category, name, at, None, &[], Some(super::EventArgs::Json(args)));
     }
 }
 /// Convert a producer timestamp inside an event payload callback. Use the
 /// attached trace clock, not the process or a CDP session's time origin.
 pub fn timestamp_seconds(at: Instant) -> Option<f64> {
-    super::LOCAL.with(|local| {
-        let local = local.borrow();
-        let recording = local.session.as_ref()?;
-        Some(super::timestamp(recording, at) as f64 / 1e9)
-    })
+    super::recording::timestamp_seconds(at)
 }
 
 #[inline]
@@ -161,6 +157,6 @@ pub fn navigation_start() -> Option<Instant> {
 /// Retrospective async endpoints must share an id even across CDP batches.
 pub fn async_interval(name: &'static str, start: Instant, end: Instant, args: &dyn Fn() -> Value) {
     if start <= end {
-        super::emit(TIMELINE, name, Some(start), Some(end), &[], Some(args));
+        super::emit(TIMELINE, name, Some(start), Some(end), &[], Some(super::EventArgs::Json(args)));
     }
 }

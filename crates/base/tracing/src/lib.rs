@@ -13,9 +13,11 @@ pub use performance::analyze_snapshot;
 pub use smoothness::analyze as analyze_smoothness;
 pub mod timeline;
 pub mod js_profile;
+mod recording;
 use serde::{Deserialize, Serialize};
 use std::{
-    cell::RefCell,
+    cell::Cell,
+    rc::Rc,
     collections::{BTreeMap, HashMap, VecDeque},
     sync::{
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -85,33 +87,18 @@ pub struct Context {
     pub input_id: u64,
     pub task_id: u64,
 }
-struct Local {
-    context: Context,
-    parent: u64,
-    thread_id: u64,
-    session: Option<Arc<Recording>>,
-    buffer: Option<Arc<ThreadBuffer>>,
+// Context propagation and durable diagnostics also work in a program
+// that never starts a recording. Only a recorder needs the thread buffer.
+thread_local! {
+    static CONTEXT: Cell<Context> = Cell::new(Context::default());
 }
-impl Default for Local {
-    fn default() -> Self {
-        Self {
-            context: Context::default(),
-            parent: 0,
-            thread_id: THREADS.fetch_add(1, Ordering::Relaxed),
-            session: None,
-            buffer: None,
-        }
-    }
-}
-thread_local! { static LOCAL: RefCell<Local> = RefCell::new(Local::default()); }
 pub fn context() -> Context {
-    LOCAL.with(|l| l.borrow().context)
+    CONTEXT.get()
 }
 pub struct ScopeGuard(Context, std::marker::PhantomData<std::rc::Rc<()>>);
 pub fn scope(mut c: Context) -> ScopeGuard {
-    LOCAL.with(|l| {
-        let mut l = l.borrow_mut();
-        let old = l.context;
+    CONTEXT.with(|slot| {
+        let old = slot.get();
         if c.target_id == 0 {
             c.target_id = old.target_id;
         }
@@ -127,13 +114,13 @@ pub fn scope(mut c: Context) -> ScopeGuard {
         if c.task_id == 0 {
             c.task_id = old.task_id;
         }
-        l.context = c;
+        slot.set(c);
         ScopeGuard(old, std::marker::PhantomData)
     })
 }
 impl Drop for ScopeGuard {
     fn drop(&mut self) {
-        LOCAL.with(|l| l.borrow_mut().context = self.0);
+        CONTEXT.set(self.0);
     }
 }
 
@@ -219,6 +206,9 @@ pub fn start(mut options: StartOptions) -> Result<u64, String> {
     }
     js_profile::configure(&r.options.included_categories);
     s.recordings.push_back(r);
+    // Publish the process-wide producer interface before enabling probes.
+    // Open spans keep their original thread writer across stop and restart.
+    RECORDER.get_or_init(|| &recording::RecordingEngine);
     ACTIVE.store(id, Ordering::Release);
     Ok(id)
 }
@@ -266,12 +256,12 @@ struct Field {
 #[derive(Clone, Copy)]
 enum Kind {
     Begin,
-    End,
+    // Only a completed span carries a CPU duration, outside the eight fields.
+    End { thread_cpu_ns: Option<u64> },
     Instant,
     Interval(u64),
     AsyncInterval(u64),
 }
-#[derive(Clone)]
 struct Event {
     id: u64,
     parent: u64,
@@ -282,90 +272,15 @@ struct Event {
     context: Context,
     fields: [Field; 8],
     len: usize,
-    // Clock metadata cannot compete with the bounded caller field slots.
-    thread_cpu_ns: Option<u64>,
-    // Share structured arguments between producers and the archive. Legacy
-    // single-text probes use the same slot. No extra space per event.
-    payload: Option<Arc<serde_json::Value>>,
+    // The channel takes ownership. Only the recording backend knows the
+    // concrete argument types and how to materialize them for a snapshot.
+    payload: Option<Box<dyn recording::IEventPayload>>,
     kind: Kind,
 }
 fn timestamp(r: &Recording, t: Instant) -> u64 {
     t.checked_duration_since(r.start)
         .map(|d| d.as_nanos().min(u64::MAX as u128) as u64)
         .unwrap_or(0)
-}
-fn attach(category: &str) -> Option<(Arc<Recording>, Arc<ThreadBuffer>, Context, u64, u64)> {
-    let id = ACTIVE.load(Ordering::Acquire);
-    if id == 0 {
-        return None;
-    }
-    LOCAL.with(|l| {
-        let mut l = l.borrow_mut();
-        if l.context.target_id == UNTRACED_TARGET { return None; }
-        if l.session.as_ref().map(|r| r.id) != Some(id) {
-            let r = service()
-                .lock()
-                .unwrap()
-                .recordings
-                .iter()
-                .find(|r| r.id == id)
-                .cloned()?;
-            let mut buffers = r.buffers.lock().unwrap();
-            if buffers.len() >= 64 {
-                r.dropped.fetch_add(1, Ordering::Relaxed);
-                return None;
-            }
-            let (sender, receiver) = mpsc::channel();
-            let b = Arc::new(ThreadBuffer {
-                sender,
-                receiver: Mutex::new(receiver),
-                profile: Mutex::new(None),
-            });
-            buffers.push(b.clone());
-            drop(buffers);
-            l.parent = 0;
-            l.session = Some(r);
-            l.buffer = Some(b);
-        }
-        let r = l.session.as_ref()?;
-        let include = &r.options.included_categories;
-        let exclude = &r.options.excluded_categories;
-        if category != "__metadata" && !(include.is_empty() && exclude.is_empty())
-            && !category.split(',').any(|name| {
-                let matches = |pattern: &String| pattern.strip_suffix('*')
-                    .map_or(name == pattern, |prefix| name.starts_with(prefix));
-                let explicit = include.iter().any(|p| p != "*" && matches(p));
-                explicit || (!name.starts_with("disabled-by-default-")
-                    && (include.is_empty() || include.iter().any(|p| p == "*"))
-                    && !exclude.iter().any(matches))
-            })
-        {
-            return None;
-        }
-        if r.options.target_id != 0 && r.options.target_id != l.context.target_id {
-            return None;
-        }
-        // cpp: base/trace_event/trace_config.h:32-34
-        // cpp: base/trace_event/trace_log.cc:241-257
-        // Chromium's bounded mode records until full, and a disabled producer
-        // returns before materializing TraceEvent. `push` remains the atomic authority
-        // for races between producers, but this advisory check is the hot-path
-        // backpressure: a page with deeply nested layout (for example a large
-        // grid's intrinsic contribution walks) must not keep cloning Events,
-        // reading clocks and mutating the parent stack for every event that is
-        // already known to be unrecordable.
-        if r.count.load(Ordering::Relaxed) >= r.options.max_events {
-            r.dropped.fetch_add(1, Ordering::Relaxed);
-            return None;
-        }
-        Some((
-            r.clone(),
-            l.buffer.as_ref()?.clone(),
-            l.context,
-            l.parent,
-            l.thread_id,
-        ))
-    })
 }
 // The channel is bounded by Recording.count's lifetime event allowance. A
 // collector can drain/clone its archive without taking the producer's lock.
@@ -395,51 +310,62 @@ fn write(r: &Recording, send: impl FnOnce() -> bool) {
     }
     r.writers.fetch_sub(1, Ordering::SeqCst);
 }
+// Kept: trace_event.h producers can exist without a TraceLog collector.
+// The first start installs the backend for all threads and later sessions.
+trait IRecordingEngine: Sync {
+    fn begin(&self, span: &mut Span, category: &'static str, name: &'static str);
+    fn emit(
+        &self,
+        category: &'static str,
+        name: &'static str,
+        at: Option<Instant>,
+        end: Option<Instant>,
+        fields: &[(&'static str, f64)],
+        args: Option<EventArgs<'_>>,
+    );
+}
+
+// The writer consumes these arguments synchronously. Only its owned
+// payload crosses the recording channel.
+enum EventArgs<'a> {
+    Json(&'a dyn Fn() -> serde_json::Value),
+    DataString(&'static str, &'a str),
+    Text(&'a str),
+}
+
+// Kept: a scoped trace event ends on the writer that admitted the begin
+// event, even when the process has already switched to another recording.
+trait ISpanWriter {
+    fn set_args(&self, event: &mut Event, args: EventArgs<'_>);
+    fn finish(&self, event: Event, cpu_start: Option<u64>);
+}
+
+static RECORDER: OnceLock<&'static dyn IRecordingEngine> = OnceLock::new();
+
+#[inline]
+fn recorder() -> Option<&'static dyn IRecordingEngine> {
+    if ACTIVE.load(Ordering::Acquire) == 0 {
+        return None;
+    }
+    RECORDER.get().copied()
+}
+
 pub struct Span {
     diagnostic: Option<diagnostics::PhaseGuard>,
-    record: Option<(Arc<Recording>, Arc<ThreadBuffer>, Event)>,
-    previous: u64,
+    record: Option<(Rc<dyn ISpanWriter>, Event)>,
     thread_cpu_start: Option<u64>,
     _same_thread: std::marker::PhantomData<std::rc::Rc<()>>,
 }
 #[inline]
 pub fn span(category: &'static str, name: &'static str) -> Span {
-    let span = Span {
+    let mut span = Span {
         diagnostic: diagnostics::PhaseGuard::enter(category, name),
         record: None,
-        previous: 0,
         thread_cpu_start: None,
         _same_thread: std::marker::PhantomData,
     };
-    if !enabled() {
-        return span;
-    }
-    begin_span(span, category, name)
-}
-#[inline(never)]
-fn begin_span(mut span: Span, category: &'static str, name: &'static str) -> Span {
-    let _allocation = diagnostics::AllocationScope::trace();
-    if let Some((r, b, c, parent, thread)) = attach(category) {
-        let id = IDS.fetch_add(1, Ordering::Relaxed);
-        let e = Event {
-            id,
-            parent,
-            thread,
-            at: timestamp(&r, Instant::now()),
-            category,
-            name,
-            context: c,
-            fields: [Field::default(); 8],
-            len: 0,
-            thread_cpu_ns: None,
-            payload: None,
-            kind: Kind::Begin,
-        };
-        push(&r, &b, e.clone());
-        span.previous = parent;
-        LOCAL.with(|l| l.borrow_mut().parent = id);
-        span.record = Some((r, b, e));
-        span.thread_cpu_start = thread_cpu_time();
+    if let Some(recorder) = recorder() {
+        recorder.begin(&mut span, category, name);
     }
     span
 }
@@ -452,13 +378,21 @@ impl Span {
     }
     #[inline]
     pub fn set_args(&mut self, write: &dyn Fn() -> serde_json::Value) {
-        if let Some((_, _, event)) = &mut self.record {
-            event.payload = Some(Arc::new(write()));
+        if let Some((writer, event)) = &mut self.record {
+            writer.set_args(event, EventArgs::Json(write));
+        }
+    }
+    /// Replace the span's arguments with one string under Chrome's
+    /// `args.data` object. The recording writer copies the value on this call.
+    #[inline]
+    pub fn set_data_string(&mut self, key: &'static str, value: &str) {
+        if let Some((writer, event)) = &mut self.record {
+            writer.set_args(event, EventArgs::DataString(key, value));
         }
     }
     #[inline]
     pub fn set(&mut self, key: &'static str, value: f64) {
-        if let Some((_, _, e)) = &mut self.record {
+        if let Some((_, e)) = &mut self.record {
             if !value.is_finite() {
                 return;
             }
@@ -474,37 +408,9 @@ impl Span {
 impl Drop for Span {
     #[inline]
     fn drop(&mut self) {
-        if self.record.is_none() {
-            // Not recorded: no clock read; only the diagnostic guard unwinds.
-            drop(self.diagnostic.take());
-            return;
+        if let Some((writer, event)) = self.record.take() {
+            writer.finish(event, self.thread_cpu_start);
         }
-        self.end_recorded();
-    }
-}
-impl Span {
-    #[inline(never)]
-    fn end_recorded(&mut self) {
-        if let Some(start) = self.thread_cpu_start {
-            if let Some(end) = thread_cpu_time() {
-                if let Some((_, _, event)) = &mut self.record {
-                    event.thread_cpu_ns = Some(end.saturating_sub(start));
-                }
-            }
-        }
-        let _allocation = diagnostics::AllocationScope::trace();
-        if let Some((r, b, mut e)) = self.record.take() {
-            LOCAL.with(|l| {
-                let mut local = l.borrow_mut();
-                if local.session.as_ref().is_some_and(|session| session.id == r.id) {
-                    local.parent = self.previous;
-                }
-            });
-            e.at = timestamp(&r, Instant::now());
-            e.kind = Kind::End;
-            push(&r, &b, e);
-        }
-        drop(_allocation);
         drop(self.diagnostic.take());
     }
 }
@@ -560,9 +466,6 @@ fn thread_cpu_time() -> Option<u64> {
 }
 #[inline]
 pub fn instant(category: &'static str, name: &'static str, fields: &[(&'static str, f64)]) {
-    if !enabled() {
-        return;
-    }
     emit(category, name, None, None, fields, None);
 }
 #[inline]
@@ -572,9 +475,6 @@ pub fn instant_at(
     at: Instant,
     fields: &[(&'static str, f64)],
 ) {
-    if !enabled() {
-        return;
-    }
     emit(category, name, Some(at), None, fields, None);
 }
 #[inline]
@@ -585,9 +485,6 @@ pub fn interval(
     end: Instant,
     fields: &[(&'static str, f64)],
 ) {
-    if !enabled() {
-        return;
-    }
     emit(category, name, Some(start), Some(end), fields, None);
 }
 /// Opt-in textual event metadata, such as a request URL. Text is copied only
@@ -598,54 +495,21 @@ pub fn instant_with_text(
     text: &str,
     fields: &[(&'static str, f64)],
 ) {
-    if !enabled() {
-        return;
-    }
-    emit(category, name, None, None, fields, Some(&|| text.into()));
+    emit(category, name, None, None, fields, Some(EventArgs::Text(text)));
 }
 // `at: None` reads the clock only after the recording admitted the category
 // and target, so a filtered producer never touches the clock either.
-#[inline(never)]
+#[inline]
 fn emit(
     category: &'static str,
     name: &'static str,
     at: Option<Instant>,
     end: Option<Instant>,
     fields: &[(&'static str, f64)],
-    args: Option<&dyn Fn() -> serde_json::Value>,
+    args: Option<EventArgs<'_>>,
 ) {
-    if !enabled() {
-        return;
-    }
-    let _allocation = diagnostics::AllocationScope::trace();
-    if let Some((r, b, c, parent, thread)) = attach(category) {
-        let mut e = Event {
-            id: IDS.fetch_add(1, Ordering::Relaxed),
-            parent,
-            thread,
-            at: timestamp(&r, at.unwrap_or_else(Instant::now)),
-            category,
-            name,
-            context: c,
-            fields: [Field::default(); 8],
-            len: 0,
-            thread_cpu_ns: None,
-            payload: args.map(|write| Arc::new(write())),
-            kind: end
-                .map(|t| if args.is_some() {
-                    Kind::AsyncInterval(timestamp(&r, t))
-                } else {
-                    Kind::Interval(timestamp(&r, t))
-                })
-                .unwrap_or(Kind::Instant),
-        };
-        for &(key, value) in fields.iter().take(8) {
-            if value.is_finite() {
-                e.fields[e.len] = Field { key, value };
-                e.len += 1;
-            }
-        }
-        push(&r, &b, e);
+    if let Some(recorder) = recorder() {
+        recorder.emit(category, name, at, end, fields, args);
     }
 }
 
@@ -679,7 +543,7 @@ pub struct Snapshot {
     pub instants: Vec<RecordedSpan>,
 }
 fn recorded(e: &Event, start: u64, end: u64, incomplete: bool) -> RecordedSpan {
-    RecordedSpan {
+    let mut span = RecordedSpan {
         id: e.id,
         parent_id: e.parent,
         thread_id: e.thread,
@@ -689,18 +553,21 @@ fn recorded(e: &Event, start: u64, end: u64, incomplete: bool) -> RecordedSpan {
         duration_ns: end.saturating_sub(start),
         incomplete,
         context: e.context,
-        text: e.payload.as_deref().and_then(|v| v.as_str()).map(str::to_owned),
+        text: None,
         async_phase: None,
-        args: e.payload.as_deref().filter(|v| v.is_object()).cloned(),
+        args: None,
         fields: e.fields[..e.len]
             .iter()
             .map(|f| (f.key.into(), f.value))
-            .chain(
-                e.thread_cpu_ns
-                    .map(|cpu| ("thread_cpu_ns".into(), cpu as f64)),
-            )
             .collect(),
+    };
+    if let Kind::End { thread_cpu_ns: Some(cpu) } = e.kind {
+        span.fields.insert("thread_cpu_ns".into(), cpu as f64);
     }
+    if let Some(payload) = &e.payload {
+        payload.write_to(&mut span);
+    }
+    span
 }
 pub fn snapshot(id: Option<u64>) -> Result<Snapshot, String> {
     let _allocation = diagnostics::AllocationScope::trace();
@@ -734,7 +601,7 @@ pub fn snapshot(id: Option<u64>) -> Result<Snapshot, String> {
                 Kind::Begin => {
                     starts.insert(e.id, e);
                 }
-                Kind::End => {
+                Kind::End { .. } => {
                     ends.insert(e.id, e);
                 }
                 Kind::Instant => instants.push(recorded(e, e.at, e.at, false)),
@@ -855,9 +722,12 @@ mod tests {
             outer.set(key, 1.);
         }
         // A full payload must preserve the independently recorded CPU clock.
-        let mut full = outer.record.as_ref().unwrap().2.clone();
+        let full = Event {
+            kind: Kind::End { thread_cpu_ns: Some(1234) },
+            payload: None,
+            ..outer.record.as_ref().unwrap().1
+        };
         assert_eq!(full.len, 8);
-        full.thread_cpu_ns = Some(1234);
         let full = recorded(&full, full.at, full.at, false);
         assert_eq!(full.fields.len(), 9);
         assert_eq!(full.fields["tiles"], 10.);
@@ -1017,5 +887,86 @@ mod tests {
             .iter()
             .chain(&selected.instants)
             .all(|s| s.category == "input"));
+
+        // All cases share the process-wide recorder, including late drops.
+        recording_restart_keeps_the_new_parent_and_timeline_payload();
+        typed_data_survives_the_borrow_and_round_trips_through_chrome_export();
+    }
+
+    fn recording_restart_keeps_the_new_parent_and_timeline_payload() {
+        let disabled = timeline::span(timeline::TIMELINE, "EventDispatch", &|| {
+            panic!("inactive probes must not materialize arguments")
+        });
+        assert!(!disabled.is_recording());
+        let previous = start(StartOptions::default()).unwrap();
+        let pending = span("test", "pending");
+        stop_recording(previous).unwrap();
+
+        let current = start(StartOptions {
+            included_categories: vec![timeline::TIMELINE.into()],
+            ..Default::default()
+        }).unwrap();
+        let outer = timeline::span(timeline::TIMELINE, "EventDispatch", &|| {
+            serde_json::json!({"data": {"type": "pointerdown"}})
+        });
+        drop(pending);
+        let filtered = timeline::span("excluded", "ignored", &|| panic!("filtered arguments"));
+        assert!(!filtered.is_recording());
+        timeline::instant(timeline::TIMELINE, "listener", &|| {
+            assert!(timeline::timestamp_seconds(Instant::now()).is_some());
+            serde_json::json!({"order": 1})
+        });
+        drop(outer);
+        stop_recording(current).unwrap();
+
+        let done = snapshot(Some(current)).unwrap();
+        assert_eq!(done.spans.len(), 1);
+        assert_eq!(done.instants.len(), 1);
+        let dispatch = &done.spans[0];
+        assert_eq!(dispatch.parent_id, 0);
+        assert_eq!(dispatch.name, "EventDispatch");
+        assert_eq!(dispatch.args.as_ref().unwrap()["data"]["type"], "pointerdown");
+        assert_eq!(done.instants[0].parent_id, dispatch.id);
+        assert!(snapshot(Some(previous)).unwrap().spans[0].incomplete);
+    }
+
+    fn typed_data_survives_the_borrow_and_round_trips_through_chrome_export() {
+        let session = start(StartOptions {
+            included_categories: vec![timeline::TIMELINE.into()],
+            ..Default::default()
+        }).unwrap();
+        let mut event = span(timeline::TIMELINE, "EventDispatch");
+        let mut name = String::from("按键\n\"x\"");
+        event.set_data_string("type", &name);
+        name.clear();
+        let open = snapshot(Some(session)).unwrap();
+        assert!(open.spans[0].incomplete);
+        assert!(open.spans[0].args.is_none());
+        let calls = Cell::new(0);
+        {
+            let mut child = span(timeline::TIMELINE, "child");
+            child.set_data_string("url", "old");
+            child.set_args(&|| {
+                calls.set(calls.get() + 1);
+                serde_json::json!({"count": 3})
+            });
+        }
+        drop(event);
+        assert_eq!(calls.get(), 1);
+        let mut live = snapshot(Some(session)).unwrap();
+        assert!(!live.spans[0].incomplete);
+        assert_eq!(live.spans[0].args.as_ref().unwrap()["data"]["type"], "按键\n\"x\"");
+        live.spans[0].args = None;
+        live.spans[1].args = None;
+        stop_recording(session).unwrap();
+
+        let result = snapshot(Some(session)).unwrap();
+        let exported: Vec<_> = chrome_events(&result).collect();
+        assert_eq!(exported.len(), 2);
+        assert_eq!(exported[0]["name"], "EventDispatch");
+        assert_eq!(exported[0]["args"], serde_json::json!({"data": {"type": "按键\n\"x\""}}));
+        assert_eq!(exported[1]["args"], serde_json::json!({"count": 3}));
+        assert_eq!(result.spans[1].parent_id, result.spans[0].id);
+        assert_eq!(calls.get(), 1);
     }
 }

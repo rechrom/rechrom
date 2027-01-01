@@ -1,6 +1,6 @@
 //! Cooperative stack samples. The VM supplies owned, leaf-first frames only
 //! at a real checkpoint. No sampler thread or VM handles in the trace.
-use super::{attach, next_id, timestamp, write, Context, RecordedSpan};
+use super::{recording::attach, next_id, timestamp, write, Context, RecordedSpan};
 use serde_json::json;
 use std::{
     collections::HashMap,
@@ -70,11 +70,11 @@ pub fn sample(capture: &dyn Fn(&mut Vec<CallFrame>) -> (i32, i32)) {
 }
 
 fn record(category: &str, capture: &dyn Fn(&mut Vec<CallFrame>) -> (i32, i32)) {
-    let Some((r, buffer, context, _, thread)) = attach(category) else {
+    let Some((writer, context, _, thread)) = attach(category) else {
         return;
     };
-    let ns = timestamp(&r, Instant::now());
-    let mut slot = buffer.profile.lock().unwrap();
+    let ns = timestamp(&writer.recording, Instant::now());
+    let mut slot = writer.buffer.profile.lock().unwrap();
     let p = slot.get_or_insert_with(|| {
         Box::new(Profile {
             id: next_id(),
@@ -92,7 +92,7 @@ fn record(category: &str, capture: &dyn Fn(&mut Vec<CallFrame>) -> (i32, i32)) {
     }
     // One sample occupies one bounded trace slot. Intern only observed paths,
     // including the parent so that recursive calls remain distinct.
-    write(&r, || {
+    write(&writer.recording, || {
         let mut leaf = 1;
         for frame in p.stack.drain(..).rev() {
             let next = p.nodes.len() as u32 + 2;
