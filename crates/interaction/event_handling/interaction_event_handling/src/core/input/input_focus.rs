@@ -2,7 +2,9 @@
 //! IDs name nodes in this Document. The binding owns neither a snapshot
 //! nor an independent selection and cannot outlive the listener turn.
 
-use interaction_default::public::mojom::input::focus_type::FocusType;
+use interaction_default::{
+    core::dom::focus_params::FocusParams, public::mojom::input::focus_type::FocusType,
+};
 use interaction_event_dispatch::core::{
     dom::events::event::EventTargetRef,
     events::{keyboard_event::KeyboardEventRef, ui_event::InputDeviceCapabilitiesRef},
@@ -16,6 +18,11 @@ pub trait IInputFocus {
     fn HandleFocusgroupKeyboardEvent(&self, event: &KeyboardEventRef) -> bool;
     fn FocusAccessKey(&self, element: &EventTargetRef);
 
+    // Default actions and popup callbacks share the current listener scope.
+    fn Focus(&self, node: u64, focus_visible: bool);
+    fn FocusWithParams(&self, node: u64, params: &FocusParams) -> bool;
+    fn ClearFocusedElement(&self);
+    fn ElementIsFocusable(&self, node: u64) -> bool;
     fn FocusDocumentView(&self);
     fn SetSequentialFocusNavigationStartingPoint(&self, node: Option<u64>);
     fn IsInsideFocusableElementOrARIAWidget(&self, node: u64) -> bool;

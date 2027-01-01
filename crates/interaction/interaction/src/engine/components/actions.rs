@@ -1,7 +1,8 @@
 use super::*;
 use crate::default_actions_unit::file_selection::FileSelection;
 use interaction_default::core::html::forms::html_input_element::HTMLInputElement;
-use crate::embedder::popup::PointerDomError;
+use crate::embedder::popup::{PointerDomError, PopupMenuRequest};
+use crate::embedder::validation::ValidationMessageSource;
 pub use crate::input_type::PendingFormEntryList;
 use crate::mutation::ScriptInvocation;
 use crate::mutation::{FrameHostBinding, PopupMenuClose, PopupTask};
@@ -92,6 +93,11 @@ pub trait IDefaultActionEngine: 'static {
     }
     fn Validation(&self) -> Option<&dyn IValidationMessageEngine> {
         None
+    }
+    /// Called only for an installed validation client. The client retains
+    /// the live control source for the lifetime of this document binding.
+    fn ValidationSource(&self, frame: &Interaction<'_>) -> Rc<dyn ValidationMessageSource> {
+        frame.FormControlState()
     }
     fn ResetSelectTypeAheadForBlur(&self, _ctx: &FocusContext<'_>, _element: u64) {}
     fn StopSelectAutoscroll(&self, _turn: &DispatchContext<'_, '_, '_>, _node: u64) {}
@@ -223,6 +229,17 @@ pub trait IDefaultActionEngine: 'static {
         _document: &InteractionDocument,
         _select: u64,
     ) {
+    }
+    fn UpdateSelectPopup(
+        &self,
+        frame: &Interaction<'_>,
+        document: &InteractionDocument,
+        previous: &PopupMenuRequest,
+    ) -> Option<PopupMenuRequest> {
+        let select = self.SelectControl()?;
+        let dispatcher = frame.Dispatcher(document, None);
+        let context = dispatcher.Context();
+        select.UpdatePopup(&context.SelectInput(previous.select), previous)
     }
     fn CloseMenu(
         &self,

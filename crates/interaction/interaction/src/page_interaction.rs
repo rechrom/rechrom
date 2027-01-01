@@ -345,10 +345,8 @@ impl<'listener> Interaction<'listener> {
                 Ok(InteractionResult::default())
             }
             InteractionMutation::UpdateSelectPopup { previous, result } => {
-                if let Some(select) = engines.default_actions.as_ref().and_then(|a| a.SelectControl()) {
-                    let dispatcher = self.Dispatcher(document, None);
-                    let context = dispatcher.Context();
-                    result.set(select.UpdatePopup(&context.SelectInput(previous.select), previous));
+                if let Some(engine) = &engines.default_actions {
+                    result.set(engine.UpdateSelectPopup(self, document, previous));
                 }
                 Ok(InteractionResult::default())
             }

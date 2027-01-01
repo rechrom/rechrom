@@ -244,9 +244,10 @@ The widget asks `IFocusEngine::FocusedFrame` for the destination before
 binding a key. With no focus engine, the main frame receives the key.
 `IFocusEngine::BindInput` lends an `IInputFocus` during each input call.
 Tab navigation, focus groups, access keys, mouse focus and gesture queries
-share that binding. The focus engine supplies the listener scope and
-resolves navigation again after script callbacks. The input managers own
-neither the focus controller nor the document's focus state.
+share that binding. Default actions and popups also use it to request,
+query or clear focus. The native implementation borrows the dispatcher
+for the current listener scope and resolves navigation again after script
+callbacks. No focus request needs a second dispatcher or a retained turn.
 
 When a Document acquires focus navigation, `ISelectionEngine::BindFocus`
 can return its `ISelectionFocus` client. The frame owns the client until
@@ -692,7 +693,10 @@ whether a single-select picker is a document popover. The frame lends
 `IPopupEngine` to the installed `IPopoverEngine`. The document picker
 uses the select's existing UA shadow element and the document's top
 layer, focus and CloseWatcher state. The native menu stays with the
-Page host. Neither the select nor popup package imports the other.
+Page host. For a refresh, the frame passes the previous menu request to
+`IDefaultActionEngine::UpdateSelectPopup`. The action engine binds the
+current select input and calls the installed select control, which delegates
+to its popup child. Neither the select nor popup package imports the other.
 The stylesheet indexes `::picker(select)` by the UA shadow name
 `picker(select)` so the collector can match the author's rule before
 applying its tree-scope filter.
@@ -741,9 +745,10 @@ read the retained type. Both implicit submission and CSS `:default` use
 A preview can therefore match the default button without installing actions.
 
 The message child receives a `browser::validation::ValidationMessageFrame` for
-each attached Document. The frame supplies its root identity, host binding
-and a `ValidationMessageSource` over the control owner. ListedElement keeps
-the validity calculation. The child uses the current message and the
+each attached Document. The frame supplies its root identity and host binding.
+Only an installed validation client needs `IDefaultActionEngine::ValidationSource`,
+which supplies a live `ValidationMessageSource` over the control owner.
+ListedElement keeps the validity calculation. The child uses the current message and the
 anchor's visible bounds to update one Page overlay and its accessibility
 alert. The frame view ends before either notification. Focus changes and
 early Document detach dismiss the alert. Detach also runs when the Page
