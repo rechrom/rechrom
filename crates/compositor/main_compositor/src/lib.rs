@@ -22,7 +22,8 @@ pub use snapshot::{
     SharedRootPaintRecord, SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,
 };
 use std::{cell::RefCell, io, rc::Rc, sync::Arc};
-pub use tree::LayerTreeView;
+pub use tree::{ILayerTreeView, LayerTreeInput};
+use tree::LayerTreeView;
 
 pub use layerize::host::MainFrameResult;
 
@@ -74,7 +75,7 @@ pub trait LayerTreeViewDelegate {
 }
 
 /// Owns the output lifecycle for one local root. Implement Composite for a
-/// standalone sink, or expose a shared cc host for layered input and updates.
+/// standalone sink, or implement the layered widget protocol for interactive output.
 pub trait ICompositorEngine {
     fn supports_interaction(&self) -> bool {
         self.Layers().is_some()
@@ -87,9 +88,9 @@ pub trait ICompositorEngine {
         target: FrameTarget<'_>,
     ) -> io::Result<RenderUpdate>;
 
-    // The external runtime, input bridge and resident layer queries need the
-    // concrete cc protocol. Lifecycle updates dispatch through this trait.
-    fn Layers(&self) -> Option<&CompositorHost> {
+    /// Only layered outputs offer the widget protocol. The implementation
+    /// owns the tree and its resources for the lifetime of this local root.
+    fn Layers(&self) -> Option<&dyn ILayerTreeView> {
         None
     }
 
@@ -140,17 +141,16 @@ pub trait ICompositorEngine {
 }
 
 pub struct MainCompositor {
-    host: CompositorHost,
+    tree: LayerTreeView,
     // Separate from the layer tree's last push. A frame can be pushed
     // before the in-process display has successfully committed it.
     presented: RefCell<Option<frame::ArtifactKey>>,
 }
 
-/// Shared cc state used by input, the presenter and external frame sinks.
-/// A standalone compositor never needs to allocate a host.
-pub struct CompositorHost {
-    raster: Arc<dyn IRasterEngine>,
-    pub layer_tree: LayerTreeView,
+pub type RasterFactory = fn(raster::FontRenderSettings, MemoryAllocator) -> Arc<dyn IRasterEngine>;
+
+pub fn default_raster(fonts: raster::FontRenderSettings, allocator: MemoryAllocator) -> Arc<dyn IRasterEngine> {
+    NewPageRasterEngine(raster::default_raster_components(fonts), allocator)
 }
 
 /// A Page's RasterEngine (one command-buffer identity per engine).
@@ -163,52 +163,35 @@ pub fn NewPageRasterEngine(
     Arc::new(raster::RasterEngine::new(command_buffer, allocator, components))
 }
 
-impl CompositorHost {
-    pub fn Attach(&mut self, lcd: bool) {
-        self.layer_tree.lcd_enabled = lcd;
-    }
-
-    pub fn Shutdown(&self) {
-        // ProxyMain::Stop follows impl shutdown (proxy_main.cc:916-946).
-        self.layer_tree.Shutdown();
-    }
-
-    pub fn Raster(&self) -> &Arc<dyn IRasterEngine> {
-        &self.raster
-    }
-
-    pub fn new(
-        layerize: Rc<RefCell<dyn ILayerizeEngine>>,
-        raster: Arc<dyn IRasterEngine>,
-    ) -> Self {
-        Self {
-            raster,
-            layer_tree: LayerTreeView::new(layerize, false),
-        }
-    }
-}
-
 impl MainCompositor {
+    pub fn default_layerizer() -> Rc<RefCell<dyn ILayerizeEngine>> {
+        Rc::new(RefCell::new(layerize::host::LayerizeEngine::default()))
+    }
+
+    pub fn default_in(fonts: raster::FontRenderSettings, allocator: MemoryAllocator) -> Self {
+        Self::new(Self::default_layerizer(), default_raster(fonts, allocator))
+    }
+
     /// Select the two resident engines for this local root.
     pub fn new(layerize: Rc<RefCell<dyn ILayerizeEngine>>, raster: Arc<dyn IRasterEngine>) -> Self {
         Self {
             presented: RefCell::new(None),
-            host: CompositorHost::new(layerize, raster),
+            tree: LayerTreeView::new(layerize, raster),
         }
     }
 }
 
 impl ICompositorEngine for MainCompositor {
     fn Attach(&mut self, lcd: bool) {
-        self.host.Attach(lcd);
+        self.tree.lcd_enabled = lcd;
     }
 
-    fn Layers(&self) -> Option<&CompositorHost> {
-        Some(&self.host)
+    fn Layers(&self) -> Option<&dyn ILayerTreeView> {
+        Some(&self.tree)
     }
 
     fn Shutdown(&self) {
-        self.host.Shutdown();
+        self.tree.Shutdown();
     }
 
     fn InvalidatePreparedArtifact(&self) {
@@ -216,21 +199,19 @@ impl ICompositorEngine for MainCompositor {
     }
 
     fn SetVisible(&self, visible: bool) {
-        self.host.layer_tree.SetVisible(visible);
+        self.tree.SetVisible(visible);
     }
 
     fn UpdateProperties(
         &self,
         update: &paint::artifact::CompositedAnimationPropertyUpdate,
     ) -> bool {
-        self.host
-            .layer_tree
+        self.tree
             .DirectlyUpdateCompositedAnimationProperties(update)
     }
 
     fn SetScrollOffset(&self, element: foundation::CompositorElementId, position: Offset) {
-        self.host
-            .layer_tree
+        self.tree
             .DirectlySetScrollOffset(element, position);
     }
 
@@ -240,7 +221,7 @@ impl ICompositorEngine for MainCompositor {
         mutation: LayerizeMutation<'_>,
     ) -> io::Result<()> {
         client.EnsureCompositor()?;
-        self.host.layer_tree.Mutate(mutation)
+        self.tree.Mutate(mutation)
     }
 
     fn Drain(&self, client: &dyn LayerTreeViewDelegate) -> io::Result<()> {
@@ -255,14 +236,14 @@ impl ICompositorEngine for MainCompositor {
         client: &dyn LayerTreeViewDelegate,
         artifact: &Artifact,
     ) -> io::Result<()> {
-        let layer_tree = &self.host.layer_tree;
+        let layer_tree = &self.tree;
         if layer_tree.in_main_frame.get() || !layer_tree.HasHost() {
             return Ok(());
         }
         let Some((width, height, scale)) = layer_tree.PushedViewport() else {
             return Ok(());
         };
-        self.host
+        self.tree
             .PushPaintArtifactToCompositor(client, artifact, width, height, scale)
     }
 
@@ -276,13 +257,13 @@ impl ICompositorEngine for MainCompositor {
         mutation: layerize::commit::animation::PropertyAnimationMutation,
     ) -> io::Result<bool> {
         if client.IsExternal() {
-            if !self.host.layer_tree.HasHost() {
+            if !self.tree.HasHost() {
                 return Ok(false);
             }
         } else {
             client.EnsureCompositor()?;
         }
-        self.host.layer_tree.ApplyPropertyAnimation(mutation);
+        self.tree.ApplyPropertyAnimation(mutation);
         Ok(true)
     }
 
@@ -322,7 +303,7 @@ impl ICompositorEngine for MainCompositor {
             .is_some_and(|frame| frame.matches(artifact, width, height, scale));
         if !reusable {
             client.EnsureCompositor()?;
-            let tree = &self.host.layer_tree;
+            let tree = &self.tree;
             let (viewport, _) = tree.ViewportFor(artifact, width, height, scale)?;
             tree.SetViewport(viewport)?;
             client.CommitArtifact(artifact, width, height, scale)?;
@@ -331,25 +312,5 @@ impl ICompositorEngine for MainCompositor {
         }
         let profile = started.map(|start| (start, std::time::Instant::now()));
         client.RenderToTarget(target, profile)
-    }
-}
-
-impl CompositorHost {
-    /// LocalFrameView::PushPaintArtifactToCompositor of `artifact` at the
-    /// viewport; the canvas child records PAC published reach the local
-    /// root's Document (HTMLCanvasElement's child paint records).
-    pub fn PushPaintArtifactToCompositor(
-        &self,
-        client: &dyn LayerTreeViewDelegate,
-        artifact: &Arc<paint::artifact::PaintArtifact>,
-        width: u32,
-        height: u32,
-        scale: f64,
-    ) -> io::Result<()> {
-        let records = self
-            .layer_tree
-            .UpdatePaintArtifact(artifact, width, height, scale)?;
-        client.DidUpdatePaintArtifact(records);
-        Ok(())
     }
 }

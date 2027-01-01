@@ -4,6 +4,95 @@ use super::*;
 
 pub use loader::{BrowserLoader, IPageLoaderEngine as PageLoader};
 
+/// The application selects factories once. A live Document cannot cross
+/// threads or be shared between a toolbar, tab, popup or replacement Page.
+#[derive(Clone, Copy, Debug)]
+pub struct PageFactories {
+    pub style: fn() -> crate::StyleComponents,
+    pub document: fn(&crate::MemoryAllocator, crate::StyleComponents) -> DocumentEngines,
+    pub loader: fn() -> Box<dyn PageLoader>,
+    pub paint: fn(&crate::MemoryAllocator, crate::StyleComponents) -> Rc<dyn PagePaint>,
+    pub interaction: fn() -> InteractionModule,
+}
+
+impl Default for PageFactories {
+    fn default() -> Self {
+        Self {
+            style: crate::StyleComponents::default,
+            document: DocumentEngines::default_in,
+            loader: || Box::new(BrowserLoader::default()),
+            paint: default_page_paint,
+            interaction: InteractionModule::default,
+        }
+    }
+}
+
+/// The document and impl sequences share the same compositor selection.
+#[derive(Clone, Copy)]
+pub struct PageAssembly {
+    page: PageFactories,
+    pub(crate) compositor: CompositorFactories,
+}
+
+impl PageAssembly {
+    pub fn new(page: PageFactories, compositor: CompositorFactories) -> Self {
+        Self { page, compositor }
+    }
+
+    pub fn rendering(
+        &self,
+        fonts: platform::font::FontRenderSettings,
+        allocator: &crate::MemoryAllocator,
+    ) -> PageRendering {
+        let main = self
+            .compositor
+            .create_main(fonts, allocator.child("PageRaster"));
+        let style = (self.page.style)();
+        PageRendering::new(
+            (self.page.document)(allocator, style.clone()),
+            (self.page.loader)(),
+            Some((self.page.paint)(allocator, style)),
+            Some(main),
+            Some((self.page.interaction)()),
+        )
+    }
+}
+
+/// Factories cross threads. Each engine is created on its owning sequence,
+/// then passed to the page, impl runner or display as a live instance.
+#[derive(Clone, Copy, Debug)]
+pub struct CompositorFactories {
+    /// External windows require a layered main compositor.
+    pub main: fn(
+        Rc<RefCell<dyn crate::ILayerizeEngine>>,
+        Arc<dyn crate::IRasterEngine>,
+    ) -> Box<dyn crate::ICompositorEngine>,
+    pub layerize: fn() -> Rc<RefCell<dyn crate::ILayerizeEngine>>,
+    pub compositor: fn() -> Box<dyn crate::IImplCompositorEngine>,
+    pub raster: main_compositor::RasterFactory,
+}
+
+impl CompositorFactories {
+    pub(crate) fn create_main(
+        &self,
+        fonts: platform::font::FontRenderSettings,
+        allocator: crate::MemoryAllocator,
+    ) -> Box<dyn crate::ICompositorEngine> {
+        (self.main)((self.layerize)(), (self.raster)(fonts, allocator))
+    }
+}
+
+impl Default for CompositorFactories {
+    fn default() -> Self {
+        Self {
+            main: |layerize, raster| Box::new(crate::MainCompositor::new(layerize, raster)),
+            layerize: MainCompositor::default_layerizer,
+            compositor: || Box::new(crate::ImplCompositorEngine::default()),
+            raster: main_compositor::default_raster,
+        }
+    }
+}
+
 /// The Page owns the shared services. Move the initial document engines
 /// together into the main frame. Later documents inherit their choices.
 #[must_use]
@@ -22,14 +111,7 @@ pub fn default_page_paint(
     allocator: &crate::MemoryAllocator,
     components: crate::StyleComponents,
 ) -> Rc<dyn PagePaint> {
-    let paint_allocator = allocator.child("Paint");
-    let pre_paint = paint::registry::PrePaintEngine::default_in(paint_allocator.child("PrePaint"));
-    let paint = paint::PaintEngine::new(
-        paint_allocator,
-        Box::new(pre_paint),
-        Box::new(paint::registry::PaintLayerPainter),
-        paint::registry::Full(),
-    );
+    let paint = paint::PaintEngine::default_in(allocator.child("Paint"));
     <dyn PagePaint>::with_document_image_style(paint, components)
 }
 
@@ -39,11 +121,7 @@ pub fn default_page_compositor(
     allocator: &crate::MemoryAllocator,
     fonts: raster::FontRenderSettings,
 ) -> MainCompositor {
-    let raster = NewPageRasterEngine(raster::default_raster_components(fonts), allocator.child("Raster"));
-    MainCompositor::new(
-        Rc::new(RefCell::new(crate::LayerizeEngine::default())),
-        raster,
-    )
+    MainCompositor::default_in(fonts, allocator.child("Raster"))
 }
 
 impl PageRendering {
@@ -113,7 +191,11 @@ impl PageRendering {
             ));
         }
         if self.synchronous.is_some()
-            && self.compositor.as_ref().and_then(|output| output.Layers()).is_none()
+            && self
+                .compositor
+                .as_ref()
+                .and_then(|output| output.Layers())
+                .is_none()
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,

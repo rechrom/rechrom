@@ -101,6 +101,26 @@ pub struct PageScripting {
 }
 
 impl BrowserContext {
+    /// Each document sequence owns the layout heap, user agent style sheets
+    /// and any thread-local state requested by its selected script provider.
+    pub fn document_thread_initializer(&self) -> platform::ThreadInitializer {
+        let platform_init = self.options.presentation_thread.clone();
+        let layout_heap = self.memory_allocator.child("LayoutHeap");
+        let user_agent = self.memory_allocator.child("UserAgentStyleSheets");
+        let owner = self.memory_allocator.clone();
+        let script = self.script.clone();
+        Arc::new(move || {
+            if layout_heap.is_enabled() {
+                foundation::InitializeLayoutHeap(layout_heap.clone());
+                crate::InitializeUserAgentStyleSheets(user_agent.clone());
+            }
+            if let Some(provider) = &script {
+                provider.initialize_thread(&owner);
+            }
+            platform_init();
+        })
+    }
+
     pub fn memory_report(&self) -> MemoryReport {
         MemoryReport::sample(&self.memory_allocator, &self.options.memory)
     }

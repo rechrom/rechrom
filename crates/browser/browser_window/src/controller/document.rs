@@ -1,5 +1,6 @@
 //! The window's document client. Commands and callbacks are executed
 //! on the owning Page's document sequence.
+use browser::page::PageHostInput;
 use super::{
     page::{ErrorReporter, Event, FrameDemand, Params, Patch},
     widget::{CompositorThreadCommand, CompositorThreadTaskOf, ImplCommand},
@@ -30,7 +31,7 @@ use std::time::{Duration, Instant};
 /// frame routes stay with the window.
 #[derive(Clone)]
 pub(super) struct Window {
-    pub assembly: crate::PageAssembly,
+    pub assembly: browser::PageAssembly,
     pub preferences: browser::PagePreferences,
     pub context: Arc<browser::BrowserContext>,
     pub services: Arc<platform::host::WindowServices>,
@@ -220,7 +221,7 @@ impl DocumentQueue {
 
     fn new_in(owner: crate::MemoryAllocator) -> Self {
         Self {
-            scheduler: DocumentScheduler::new(event_loop::EventLoopEngine::new_in(owner)),
+            scheduler: DocumentScheduler::new_in(owner),
             pending_resize: None,
             pending_patches: None,
         }
@@ -809,7 +810,7 @@ fn apply_patch(
             if params.document == crate::controller::TOOLBAR && params.controls {
                 if let Some(node) = crate::controller::page_dom::find_web_contents(page, element) {
                     if web_contents::WebContentsElement::page_id(page, node) == Some(*page_id) {
-                        page.SetEmbeddedSurface(node, *surface)?;
+                        page.Apply(PageHostInput::EmbeddedSurface(node, *surface))?;
                     }
                 }
             }
@@ -819,7 +820,7 @@ fn apply_patch(
             let Some(element) = crate::controller::page_dom::find_web_contents(page, id) else {
                 return Ok(false);
             };
-            page.SetEmbeddedSurface(element, *surface)?;
+            page.Apply(PageHostInput::EmbeddedSurface(element, *surface))?;
             return Ok(true);
         }
         Patch::Image { id, .. }
@@ -842,11 +843,7 @@ fn apply_patch(
         return Ok(false);
     }
     if let Patch::Attribute { name, value, .. } = patch {
-        let owner = page.Document();
-        let doc = owner.GetDocument();
-        let current =
-            doc.FindNodeById(target).and_then(|i| doc.Node(i).FindAttribute(name)).map(|a| a.value.as_str());
-        if current == value.as_deref() {
+        if page.Query().Node(target, |node| node.Attribute(name) == value.as_deref()) == Some(true) {
             return Ok(true);
         }
     }
@@ -863,29 +860,29 @@ fn apply_patch(
         | Patch::Embed { .. }
         | Patch::MountedSurface { .. } => unreachable!(),
         Patch::Image { source, bitmap, .. } => {
-            page.SetEmbeddedImage(source, bitmap)?;
+            page.Apply(PageHostInput::EmbeddedImage(source, bitmap))?;
             return Ok(true);
         }
         Patch::AppendHtml { value, .. } => {
-            page.ApplyDOMMutation(DOMMutation {
+            page.Apply(PageHostInput::DocumentMutation(DOMMutation {
                 mutation_type: DOMMutationType::kInsertAdjacentHTML,
                 target_node_id: target,
                 source_node_id: target,
                 value: value.clone(),
                 ..Default::default()
-            })?;
+            }))?;
             return Ok(true);
         }
         Patch::AppendChild { child, .. } => {
             let Some(child_node_id) = find_id(page, child) else {
                 return Ok(false);
             };
-            page.ApplyDOMMutation(DOMMutation {
+            page.Apply(PageHostInput::DocumentMutation(DOMMutation {
                 mutation_type: DOMMutationType::kAppendChild,
                 target_node_id: target,
                 child_node_id,
                 ..Default::default()
-            })?;
+            }))?;
             return Ok(true);
         }
         Patch::Html { value, .. } => (DOMMutationType::kSetInnerHTML, String::new(), value.clone()),
@@ -913,24 +910,17 @@ fn apply_patch(
     // A plain label can update its Text node directly. Setting textContent
     // on the parent would detach and allocate a new child on each change.
     let target = if matches!(patch, Patch::Text { .. }) {
-        let owner = page.Document();
-        let doc = owner.GetDocument();
-        doc.FindNodeById(target)
-            .and_then(|index| match doc.Node(index).Children() {
-                [only] if doc.Node(*only).Type() == dom::DOMNodeType::kText => Some(doc.Node(*only).Id()),
-                _ => None,
-            })
-            .unwrap_or(target)
+        page.Query().TextMutationTarget(target)
     } else {
         target
     };
-    page.ApplyDOMMutation(DOMMutation {
+    page.Apply(PageHostInput::DocumentMutation(DOMMutation {
         mutation_type,
         target_node_id: target,
         name,
         value,
         ..Default::default()
-    })?;
+    }))?;
     Ok(true)
 }
 
@@ -1024,7 +1014,7 @@ pub(super) fn run(
         "thread_name",
         &|| browser_tracing::timeline::json!({"name":"CrRendererMain"}),
     );
-    page.Apply(browser::page::PageHostInput::ViewportInsets(insets.viewport))?;
+    page.Apply(PageHostInput::ViewportInsets(insets.viewport))?;
     if scripting && std::env::var("RECHROM_DIAGNOSTIC_READ_AHEAD").as_deref() == Ok("1") {
         page.EnableDiagnosticReadAhead(true);
     }
@@ -1038,9 +1028,9 @@ pub(super) fn run(
     // LocalFrameView::BaseBackgroundColor is an embedding choice independent
     // of CSS. BrowserView paints the toolbar backdrop in its root Viz frame;
     // ordinary WebContents keep Page's default opaque white base.
-    page.Apply(browser::page::PageHostInput::ShouldPaintBaseBackgroundColor(!params.transparent))
+    page.Apply(PageHostInput::ShouldPaintBaseBackgroundColor(!params.transparent))
         .expect("page host input");
-    page.Apply(browser::page::PageHostInput::ExternalCompositor(true)).expect("page host input");
+    page.Apply(PageHostInput::ExternalCompositor(true)).expect("page host input");
     if let Some((router, filter)) = page.TouchInput() {
         impl_sender
             .send(ImplCommand::BindTouchInput(router, filter))
@@ -1102,10 +1092,10 @@ pub(super) fn run(
         compositor_input_blocking_task_runner,
     )?;
     *source.animate.lock().unwrap() = page.CompositorAnimateRequests();
-    page.Apply(browser::page::PageHostInput::BeginFrameSource(Some(source.clone())))
+    page.Apply(PageHostInput::BeginFrameSource(Some(source.clone())))
         .expect("page host input");
     // LayerTreeHost's first commit request.
-    page.SetNeedsCompositorAnimate();
+    page.Apply(PageHostInput::NeedsCompositorAnimate)?;
     let mut patches = VecDeque::new();
     let mut completed_patch_revisions = std::collections::BTreeSet::new();
     let mut ready_embedder_revision = 0u64;
@@ -1175,7 +1165,7 @@ pub(super) fn run(
                 page.TraverseSessionHistory(entry.item, entry.state);
             }
             Command::SessionHistoryState(entry) => {
-                page.Apply(browser::page::PageHostInput::SessionHistoryState {
+                page.Apply(PageHostInput::SessionHistoryState {
                     acknowledged: entry.item,
                     state: entry.state,
                 })?;
@@ -1375,7 +1365,7 @@ pub(super) fn run(
                 }
             }
             Command::BindCompositorPresentationClock(clock) => {
-                page.BindExternalCompositorPresentationClock(clock)
+                page.Apply(PageHostInput::PresentationClock(clock))?
             }
             Command::EventTimingDidSwap { requests, frame_token, swap_time } => {
                 page.EventTimingDidSwap(requests, frame_token, swap_time)
@@ -1386,10 +1376,10 @@ pub(super) fn run(
             Command::EventTimingDidPresent(feedback) => page.EventTimingDidPresent(feedback),
             Command::RestoreEvictedSurface => page.RestoreEvictedSurface()?,
             Command::Visibility { visible, changed_at } => {
-                page.NotifyPageVisibilityChanged(visible, changed_at);
+                page.Apply(PageHostInput::Visibility(visible, changed_at))?;
             }
             Command::ClickActivated { source_document, target_node_id } => {
-                if params.controls && page.Document().GetDocument().RootHandle().Identity() == source_document
+                if params.controls && page.Query().DocumentVersion().0 == source_document
                 {
                     (window.events)(
                         params.document,
@@ -1447,7 +1437,7 @@ pub(super) fn run(
                     // frame-aligned mouse-move that precedes it before the up
                     // is dispatched. Calling Dispatch here bypasses that
                     // barrier and collapses fast native drags to their press.
-                    page.QueueFrameInput(input, queued_at, samples)?;
+                    page.Apply(PageHostInput::FrameInput(input, queued_at, samples))?;
                 } else {
                     let started = Instant::now();
                     if let Some(action) = controls.dispatch(&mut page, &input)? {
@@ -1484,7 +1474,7 @@ pub(super) fn run(
                     page.DiscardWheelForDetachedDocument(&wheel)?;
                 } else {
                     page.FindScrollTargetsOnMainThread(effects)?;
-                    page.QueueFrameInput(InputEvent::Wheel(wheel), queued_at, samples)?;
+                    page.Apply(PageHostInput::FrameInput(InputEvent::Wheel(wheel), queued_at, samples))?;
                 }
             }
             Command::ExternalCanonicalWheel { document_generation, event, wheel, queued_at, effects } => {
@@ -1495,7 +1485,7 @@ pub(super) fn run(
                     let packet = interaction::input_events::OwnedInputPacket::FromCanonical(
                         ConvertedWebInputEvent::Wheel(event),
                     );
-                    page.QueueCanonicalFrameInput(InputEvent::Wheel(wheel), packet, queued_at, 1)?;
+                    page.Apply(PageHostInput::CanonicalFrameInput(InputEvent::Wheel(wheel), packet, queued_at, 1))?;
                 }
             }
             Command::ExternalTouch { touch, packet, mut ack, queued_at, samples } => {
@@ -1513,7 +1503,7 @@ pub(super) fn run(
                                 (window.events)(params.document, Event::TouchTextInput { request, target });
                             }
                         }
-                        page.QueueCanonicalFrameInput(InputEvent::Touch(touch), packet, queued_at, samples)?;
+                        page.Apply(PageHostInput::CanonicalFrameInput(InputEvent::Touch(touch), packet, queued_at, samples))?;
                     } else if !touch.compositor_nonblocking {
                         // Suppressed input must still retire its gesture packet.
                         ack.consumed = true;
@@ -1523,7 +1513,7 @@ pub(super) fn run(
             }
             Command::ExternalGesture { document_generation, dispatch_id, gesture } => {
                 if document_generation == page.InputDocumentGeneration() {
-                    page.QueueBrowserGesture(gesture, dispatch_id, Instant::now())?;
+                    page.Apply(PageHostInput::BrowserGesture(gesture, dispatch_id, Instant::now()))?;
                 } else {
                     let _ = impl_sender.send(ImplCommand::GestureAck {
                         dispatch_id,
@@ -1546,12 +1536,12 @@ pub(super) fn run(
                     || resize.insets.viewport.layout_height(next.height)
                         != insets.viewport.layout_height(viewport.height);
                 if insets.safe_area != resize.insets.safe_area {
-                    page.Apply(browser::page::PageHostInput::SafeAreaInsets(
+                    page.Apply(PageHostInput::SafeAreaInsets(
                         resize.insets.safe_area.unwrap_or_default(),
                     ))?;
                 }
                 if insets.viewport != resize.insets.viewport {
-                    page.Apply(browser::page::PageHostInput::ViewportInsets(resize.insets.viewport))?;
+                    page.Apply(PageHostInput::ViewportInsets(resize.insets.viewport))?;
                 }
                 insets = resize.insets;
                 if resized {
@@ -1570,7 +1560,7 @@ pub(super) fn run(
                     trace.set("device_scale", next.scale);
                     viewport = next;
                     let size = layout_size(viewport, insets);
-                    page.ResizeViewport(size.width, size.height, viewport.scale)?;
+                    page.Apply(PageHostInput::ResizeViewport(size.width, size.height, viewport.scale))?;
                     let provenance = ResizeProvenance {
                         id: resize.trace_id(),
                         queued_at: resize.queued_at,
@@ -1586,22 +1576,22 @@ pub(super) fn run(
             Command::InteractionTextSettings(settings) => {
                 if settings != text_settings {
                     text_settings = settings.clone();
-                    page.Apply(browser::page::PageHostInput::TextPreferences(settings))?;
+                    page.Apply(PageHostInput::TextPreferences(settings))?;
                 }
             }
             Command::ContextMenuWidgetGeometry(geometry) => {
-                page.Apply(browser::page::PageHostInput::ContextMenuWidgetGeometry(geometry))?;
+                page.Apply(PageHostInput::ContextMenuWidgetGeometry(geometry))?;
             }
             Command::ScreenInfo(screen) => {
-                page.Apply(browser::page::PageHostInput::ScreenInfo(screen))?;
+                page.Apply(PageHostInput::ScreenInfo(screen))?;
             }
             Command::SystemCursorSize(size) => page.Apply(size.into())?,
             Command::ResizeTask => unreachable!("DocumentQueue resolves resize tasks"),
             Command::SelectionHandle(edit) => {
-                page.Apply(browser::page::PageHostInput::SelectionHandle(edit))?;
+                page.Apply(PageHostInput::SelectionHandle(edit))?;
             }
             Command::Active(active) => {
-                page.Apply(browser::page::PageHostInput::Active(active))?;
+                page.Apply(PageHostInput::Active(active))?;
                 // TextInputManager switches its active widget even if the new
                 // widget's cached state (including None) has not changed.
                 if active {
@@ -1729,14 +1719,7 @@ pub(super) fn run(
             // embedding routes this small immutable size back to the overlay
             // owner; neither document reaches into the other's engine.
             if let Some(control) = find_id(&page, "container") {
-                let _document_lease = page.LeaseLayoutDocument();
-                let layout = page.GetLayoutEngine();
-                let size = layout
-                    .Query()
-                    .Output()
-                    .and_then(|output| output.Node(control))
-                    .and_then(|node| node.ClientRects().into_iter().next())
-                    .map(|rect| (rect.width, rect.height));
+                let size = page.Query().FirstClientSize(control);
                 if let Some((width, height)) =
                     size.filter(|size| Some(*size) != validation_bubble_size && size.0 > 0.0 && size.1 > 0.0)
                 {
@@ -1751,7 +1734,7 @@ pub(super) fn run(
         // domains never borrow another Page's mutable timing state.
         // A request from an ordinary task asks for its own main frame
         // (ProxyMain::SetNeedsAnimate); a rendering turn already answered one.
-        send_event_timing_requests(&page, &impl_sender, !processing_main_frame)?;
+        send_event_timing_requests(&mut page, &impl_sender, !processing_main_frame)?;
         // ProgressTracker::ProgressCompleted (progress_tracker.cc:100-108)
         // reports the stop on the loading turn, even if the widget has never
         // committed a frame. Include the current title and URL on that edge.
@@ -1766,11 +1749,7 @@ pub(super) fn run(
         let loading_changed = loading != status.loading;
         if committed || loading_changed {
             let url = page.URL();
-            let title_key = {
-                let owner = page.Document();
-                let document = owner.GetDocument();
-                (document.RootHandle().Identity(), document.DomTreeVersion())
-            };
+            let title_key = page.Query().DocumentVersion();
             // Document::UpdateTitle (document.cc:2140-2200). Avoid a title
             // walk on unchanged frames and only publish changed metadata.
             let mut changed = loading_changed || url != status.location;
@@ -1851,7 +1830,7 @@ pub(super) fn run(
     })
 }
 fn send_event_timing_requests(
-    page: &Page,
+    page: &mut Page,
     sender: &TaskRunner<ImplCommand>,
     request_main_frame: bool,
 ) -> io::Result<()> {
@@ -1861,7 +1840,7 @@ fn send_event_timing_requests(
             .send(ImplCommand::EventTimingRequests { requests })
             .map_err(|_| io::Error::other("Page compositor executor stopped"))?;
         if request_main_frame {
-            page.SetNeedsCompositorAnimate();
+            page.Apply(PageHostInput::NeedsCompositorAnimate)?;
         }
     }
     Ok(())

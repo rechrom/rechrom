@@ -16,7 +16,7 @@ mod tools;
 
 pub use app::{run, Application};
 pub use browser::{
-    image_decoder, image_encoder, intl, media, wasm_engine, webcrypto, CapturedHeap,
+    CompositorFactories, PageFactories, image_decoder, image_encoder, intl, media, wasm_engine, webcrypto, CapturedHeap,
     CryptoCompletion, CryptoError, CryptoOperation, CryptoProvider, DefaultCryptoProvider,
     DefaultImageProvider, DefaultMediaProvider, HeapUsage, HostTimeZone, ImageEncoder,
     ImageProvider, IntlProvider, JavaScriptRuntime, MediaProvider, MemoryAllocator, MemoryReport,
@@ -27,7 +27,7 @@ pub use browser_renderer::{
     BrowserRenderer, CompositorScheduler, Executor, ExecutorTask, MainScheduler, MainThreadPolicy,
 };
 pub use browser_window::{
-    layout, normalize_address, BeginFrame, BeginFrameId, BrowserMessage, CompositorFactories, PageFactories,
+    layout, normalize_address, BeginFrame, BeginFrameId, BrowserMessage,
     DisplaySchedulerEngine, FrameTiming, IDisplaySchedulerEngine, MountedPage, PageId, PageOptions,
     PendingSwapParams, UserEvent, WindowScheduler,
 };

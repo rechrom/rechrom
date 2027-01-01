@@ -14,6 +14,7 @@ pub(crate) mod network;
 pub(crate) mod runtime;
 pub(crate) mod tracing;
 
+use browser::page::PageHostInput;
 use crate::controller::engine::{Command, CopyOutputTarget, FrameMailbox, ResizeRequest, Viewport};
 use std::{
     sync::{mpsc, Arc, Mutex},
@@ -791,6 +792,6 @@ fn edit(
             }
         }
     }
-    page.ApplyDOMMutation(m).map_err(|e| e.to_string())?;
+    page.Apply(PageHostInput::DocumentMutation(m)).map_err(|e| e.to_string())?;
     Ok(())
 }

@@ -23,7 +23,7 @@ use interaction::input_events::*;
 use std::collections::VecDeque;
 use std::io;
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub(crate) enum ImplCommand {
     BindTouchInput(TouchInputRouter, GestureTouchActionFilterHandle),
@@ -178,7 +178,7 @@ pub(super) struct Client {
 struct Widget {
     client: Client,
     selection_changed: Arc<dyn Fn(crate::controller::touch_selection::Handles) + Send + Sync>,
-    input: WidgetInputRouter,
+    router: WidgetInputRouter,
     compositor: PageCompositor,
     /// The injected impl task runner's TimeTicks domain.
     clock: browser::page::PageCompositorClockMapping,
@@ -211,7 +211,7 @@ impl Widget {
         let document = client.document;
         let reclaim = sender.clone();
         Self {
-            input: WidgetInputRouter::new(1),
+            router: WidgetInputRouter::new(1),
             compositor,
             clock,
             input_scale: 1.0,
@@ -287,7 +287,7 @@ impl Widget {
             let id = output.sequence.unique_touch_event_id as f64;
             if let Some(event) = &output.acknowledged {
                 if event.GetType() == Type::kGestureFlingStart {
-                    let velocity = self.input.gestures.CurrentFlingVelocity();
+                    let velocity = self.router.fling_velocity();
                     browser_tracing::instant(
                         "input",
                         "FlingStart",
@@ -316,12 +316,10 @@ impl Widget {
         }
         for generated in output.generated {
             match generated {
-                GeneratedFlingEvent::Gesture(mut gesture) => {
-                    if self.input.filter_generated(&mut gesture) {
-                        continue;
-                    }
-                    let now = self.input_time(Instant::now());
-                    if let Some(dispatch) = self.input.gestures.DebounceOrForwardEvent(gesture, (), now) {
+                GeneratedFlingEvent::Gesture(gesture) => {
+                    if let Some(dispatch) = self.router.input(QueueGesture::Generated(
+                        gesture, self.clock.InputTime(Instant::now()),
+                    )) {
                         self.forward_gesture(dispatch)?;
                     }
                 }
@@ -336,7 +334,7 @@ impl Widget {
                     }
                     self.gesture_acks(&result.gesture_acks);
                     let _ = self.client.main.send(Command::ExternalCanonicalWheel {
-                        document_generation: self.input.generation(),
+                        document_generation: self.router.generation(),
                         event,
                         wheel,
                         queued_at: Instant::now(),
@@ -374,7 +372,7 @@ impl Widget {
         source: InputEventResultSource,
         result: InputEventResultState,
     ) {
-        for ack in self.input.ack_gesture(dispatch_id, source, result) {
+        for ack in self.router.input(GestureDisposition::Ack(dispatch_id, source, result)) {
             self.dispatch_gesture_ack(ack);
         }
     }
@@ -387,12 +385,12 @@ impl Widget {
     }
     fn ack_touch(&mut self, ack: TouchDisposition) -> Result<(), RuntimeFailure> {
         let scale = browser::page::InputWidgetScale(self.input_scale);
-        let gestures = self.input.ack_touch(ack, scale, |unique_touch_event_id, consumed| {
+        let gestures = self.router.input(AckTouch(ack, scale, |unique_touch_event_id, consumed| {
             (self.client.events)(
                 self.client.document,
                 Event::TouchDisposition { unique_touch_event_id, consumed },
             );
-        });
+        }));
         for gesture in gestures {
             #[cfg(feature = "detailed_input_tracing")]
             if gesture.GetType() == interaction::input_events::web::Type::kGestureScrollUpdate {
@@ -410,19 +408,12 @@ impl Widget {
         Ok(())
     }
     fn handle_gesture(&mut self, gesture: WebGestureEvent) -> Result<(), RuntimeFailure> {
-        // The release step belongs to touch delivery, even if the page
-        // acknowledged the gesture later. Keep its timestamp for edge impact.
-        let instant = if gesture.GetType() == interaction::input_events::web::Type::kGestureFlingStart {
-            gesture.data.fling_start.lift_time.unwrap_or_else(Instant::now)
-        } else {
-            Instant::now()
-        };
-        let now = self.input_time(instant);
-        let output = self.input.gestures.PassToFlingController(&gesture, now, !self.client.viewport.valid());
-        let consumed = output.consumed;
+        let (output, pending) = self.router.input(BeginGesture(
+            gesture, self.client.viewport.valid(), |instant| self.clock.InputTime(instant),
+        ));
         self.deliver_fling_output(output)?;
-        if !consumed {
-            if let Some(dispatch) = self.input.gestures.DebounceOrForwardEvent(gesture, (), now) {
+        if let Some((event, now)) = pending {
+            if let Some(dispatch) = self.router.input(QueueGesture::Pending(event, now)) {
                 self.forward_gesture(dispatch)?;
             }
         }
@@ -430,10 +421,10 @@ impl Widget {
     }
     fn forward_gesture(&mut self, mut dispatch: ForwardedGesture<()>) -> Result<(), RuntimeFailure> {
         browser::page::ScaleGestureForRenderer(&mut dispatch.event);
-        match self.input.route(&dispatch.event) {
+        match self.router.input(RouteGesture(&dispatch.event)) {
             GestureRoute::MainThread => {
                 let _ = self.client.main.send(Command::ExternalGesture {
-                    document_generation: self.input.generation(),
+                    document_generation: self.router.generation(),
                     dispatch_id: dispatch.dispatch_id,
                     gesture: dispatch.event,
                 });
@@ -449,7 +440,7 @@ impl Widget {
                     dispatch.dispatch_id,
                 )?;
                 let result = self.compositor.input(input)?;
-                self.input.observe_pan(&dispatch, &result.gesture_acks);
+                self.router.input(WidgetUpdate::PanAck(&dispatch, &result.gesture_acks));
                 self.finish_gesture_input(result)?;
             }
         }
@@ -458,23 +449,19 @@ impl Widget {
     fn finish_gesture_input(&mut self, result: CompositorWheelResult) -> Result<(), RuntimeFailure> {
         self.gesture_acks(&result.gesture_acks);
         self.deliver_input_effects(result.effects);
-        if let Some(sample) = result.touch_return_interrupted {
-            self.input.gestures.TouchReturnInterrupted(sample);
-        }
-        if result.touch_target_changed {
-            self.input.gestures.ResetTouchFlingGain();
-        }
-        if let Some(dispatch_id) = result.touch_fling_transfer {
-            let now = self.input_time(Instant::now());
-            if let Some(output) = self.input.gestures.OnTouchFlingTransferred(dispatch_id, now) {
-                self.deliver_fling_output(output)?;
-            }
+        if let Some(output) = self.router.input(GestureFeedback {
+            interrupted: result.touch_return_interrupted,
+            target_changed: result.touch_target_changed,
+            transfer: result.touch_fling_transfer,
+            now: || self.clock.InputTime(Instant::now()),
+        }) {
+            self.deliver_fling_output(output)?;
         }
         Ok(())
     }
 
     fn expire_gesture_debounce(&mut self, now: interaction::events::TimeTicks) -> Result<(), RuntimeFailure> {
-        let effects = self.input.gestures.ExpireDebounce(now, !self.client.viewport.valid());
+        let effects = self.router.input(ExpireDebounce(now, self.client.viewport.valid()));
         for effect in effects {
             match effect {
                 DebounceEffect::Fling(output) => self.deliver_fling_output(output)?,
@@ -643,7 +630,7 @@ impl Drop for Widget {
 // window-owned Viz sequence.
 pub(super) fn run(
     client: Client,
-    engines: crate::CompositorFactories,
+    engines: browser::PageAssembly,
     raster_allocator: browser::MemoryAllocator,
     font_render: platform::font::FontRenderSettings,
     raster_executor: Arc<dyn Executor>,
@@ -658,15 +645,6 @@ pub(super) fn run(
     let mut queue = CompositorQueue::new(receiver, self_sender.clone());
     let compositor_executor = queue.executor();
     let raster_executor = queue.raster_executor(raster_executor);
-    // The services passed to IImplCompositorEngine::Initialize when
-    // ProxyMain's Initialize arrives; external Pages stop at
-    // CompositorFrame and submit into the window-owned shared Viz service.
-    let (services, clock) = browser::page::CompositorServices(
-        compositor_executor,
-        raster_executor,
-        (engines.raster)(font_render, raster_allocator),
-    );
-    let _ = client.main.send(Command::BindCompositorPresentationClock(clock));
     // ProxyImpl -> ProxyMain: the posted tasks reach the document queue; a
     // BeginMainFrame becomes its rendering opportunity with the physical
     // frame that produced it.
@@ -694,7 +672,7 @@ pub(super) fn run(
     };
     let document = client.document;
     let sink = client.frames.clone();
-    let compositor = PageCompositor::new((engines.compositor)(), services, clock, move |signal| {
+    let signal = move |signal| {
         let message = match signal {
             FrameSignal::DidNotProduce(frame_id) => {
                 window_runtime::Command::DidNotProduceFrame { document, frame_id }
@@ -704,7 +682,11 @@ pub(super) fn run(
             }
         };
         let _ = sink.send(message);
-    });
+    };
+    let (compositor, clock) = engines.presenter(
+        compositor_executor, raster_executor, font_render, raster_allocator, signal,
+    );
+    let _ = client.main.send(Command::BindCompositorPresentationClock(clock));
     let mut presentation = Widget::new(client, compositor, clock, self_sender);
     let mut host_pan = HostPanFrame::default();
     let mut sampled_input = false;
@@ -717,11 +699,7 @@ pub(super) fn run(
         };
         let ready_at = queue.receive(resumed);
         if queue.is_idle() {
-            let debounce = presentation.input.gestures.NextDebounceDeadline().map(|deadline| {
-                let time = presentation.input_time(ready_at);
-                let micros = deadline.ToInternalValue().saturating_sub(time.ToInternalValue());
-                ready_at + Duration::from_micros(micros.max(0) as u64)
-            });
+            let debounce = presentation.router.deadline(ready_at, presentation.input_time(ready_at));
             if !debounce.is_some_and(|at| at <= ready_at) {
                 let deadline = [pan_deadline, queue.deadline(), debounce].into_iter().flatten().min();
                 return Ok(Next::Wait(deadline));
@@ -749,15 +727,13 @@ pub(super) fn run(
         let _pending_input;
         match command {
             ImplCommand::BindTouchInput(router, filter) => {
-                presentation.input.bind(router, filter);
+                presentation.router.input(WidgetUpdate::Bind(router, filter));
             }
             ImplCommand::InputBlocking(_) => {
                 unreachable!("input-blocking tasks run from their own queue")
             }
             ImplCommand::WheelAck { document_generation, result } => {
-                if document_generation == presentation.input.generation() {
-                    presentation.input.gestures.OnWheelEventAck(result);
-                }
+                presentation.router.input(WidgetUpdate::WheelAck(document_generation, result));
             }
             ImplCommand::GestureAck { dispatch_id, result } => {
                 // CallCallback on the compositor thread
@@ -765,14 +741,19 @@ pub(super) fn run(
                 presentation.ack_gesture(dispatch_id, InputEventResultSource::kMainThread, result);
             }
             ImplCommand::TouchArbitrationChanged(change) => {
-                presentation.input.arbitration_changed(change);
+                presentation.router.input(WidgetUpdate::Arbitration(change));
             }
             ImplCommand::Touch { mut touch, queued_at, samples, pending } => {
                 let scale = browser::page::InputWidgetScale(presentation.input_scale);
                 let Some(TouchAdmission { packet, ack, contact, cancel_fling }) =
-                    presentation.input.admit_touch(&mut touch, queued_at, scale, |x, y| {
-                        presentation.client.viewport.valid()
-                            && presentation.compositor.no_touch_handler_at(x, y)
+                    presentation.router.input(AdmitTouch {
+                        touch: &mut touch,
+                        queued_at,
+                        scale,
+                        no_handler_at: |x, y| {
+                            presentation.client.viewport.valid()
+                                && presentation.compositor.no_touch_handler_at(x, y)
+                        },
                     })
                 else {
                     return Ok(Next::Again);
@@ -789,14 +770,8 @@ pub(super) fn run(
                             time,
                             widget_scale,
                         })?;
-                    // Use only a synchronous lift result. A delayed hit test
-                    // must never attach old travel to another touch.
                     if let Some(end) = result.touch_pan_end {
-                        presentation.input.gestures.TouchPanEnded(
-                            ack.unique_touch_event_id,
-                            end.travel,
-                            end.stretched,
-                        );
+                        presentation.router.input(WidgetUpdate::PanEnd(&ack, end.travel, end.stretched));
                     }
                     presentation.finish_gesture_input(result)?;
                 }
@@ -854,13 +829,13 @@ pub(super) fn run(
                     presentation.did_not_produce_frame(stale.source_id, stale.sequence_number);
                 }
                 sampled_input = false;
-                for ack in presentation.input.detach(generation) {
+                for ack in presentation.router.input(GestureDisposition::Detach(generation)) {
                     presentation.dispatch_gesture_ack(ack);
                 }
             }
             ImplCommand::StopFling => {
                 let now = presentation.input_time(Instant::now());
-                let output = presentation.input.gestures.StopFling(now);
+                let output = presentation.router.input(FlingInput::Stop(now));
                 presentation.deliver_fling_output(output)?;
                 let _ = presentation.flush_frames()?;
             }
@@ -957,7 +932,7 @@ pub(super) fn run(
                 *last_tick.lock().unwrap() = Some(frame);
                 let now = presentation.input_time(frame.frame_time);
                 let output =
-                    presentation.input.gestures.ProgressFlingOnFrame(now, &frame.args, frame.animation_tick);
+                    presentation.router.input(FlingInput::Frame(now, &frame.args, frame.animation_tick));
                 presentation.deliver_fling_output(output)?;
                 if presentation.compositor.needs_begin_frames() {
                     let result = presentation.compositor.begin_frame(frame.args, has_input)?;
@@ -1049,7 +1024,7 @@ pub(super) fn run(
                 // same impl InputHandler; no main-thread offset fallback runs.
                 presentation.gesture_acks(&result.gesture_acks);
                 let _ = presentation.client.main.send(Command::ExternalWheel {
-                    document_generation: presentation.input.generation(),
+                    document_generation: presentation.router.generation(),
                     wheel,
                     queued_at,
                     samples,
@@ -1079,7 +1054,7 @@ pub(super) fn run(
             queue.request_poll();
         }
         let wants_begin_frame =
-            presentation.compositor.needs_begin_frames() || presentation.input.gestures.fling_in_progress();
+            presentation.compositor.needs_begin_frames() || presentation.router.needs_begin_frames();
         // LayerTreeFrameSink::SetNeedsBeginFrame reaching
         // CompositorFrameSinkSupport (client_needs_begin_frame_), which
         // decides whether Viz expects this surface to answer a BeginFrame.

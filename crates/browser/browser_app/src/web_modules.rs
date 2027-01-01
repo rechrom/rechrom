@@ -38,15 +38,16 @@ pub fn minimal(_: Option<&std::path::Path>) -> WebFeatures {
 // worker a WorkerFetchContext over a clone of the renderer's
 // URLLoaderFactory (dedicated_worker.cc:597-617). Here each worker gets a
 // named OS thread, a fresh script runtime created on that thread and an
-// HTTP transport over the same network options (and cookie store) as the
+// selected transport over the same network options (and cookie store) as the
 // Page's.
 
-use javascript::{RuntimeOptions, ScriptRuntimeProvider};
+use browser::{JavaScriptRuntime, RuntimeOptions, ScriptRuntimeProvider, WorkerTransportFactory};
 use std::io;
 use std::sync::Arc;
 
 struct WorkerThreads {
     options: loader::network::DefaultURLLoaderOptions,
+    transport: WorkerTransportFactory,
     provider: Arc<dyn ScriptRuntimeProvider>,
     runtime_options: RuntimeOptions,
     fonts: platform::font::FontServices,
@@ -65,6 +66,7 @@ fn create_worker_threads(
 ) -> Arc<dyn browser::page::WorkerThreadHost> {
     Arc::new(WorkerThreads {
         options: context.network.clone(),
+        transport: context.features.worker_transport,
         provider,
         runtime_options,
         fonts: context.options.fonts.resolve().clone(),
@@ -82,13 +84,9 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
             .spawn(body)
             .map(|_| ())
     }
-    fn CreateWorkerRuntime(&self) -> Box<dyn javascript::javascript_runtime::JavaScriptRuntime> {
+    fn CreateWorkerRuntime(&self) -> Box<dyn JavaScriptRuntime> {
         let memory_allocator = self.runtime_options.memory_allocator.child("Worker");
-        // This backing thread owns its own call frames, just as the
-        // renderer's document sequence owns its shared arena.
-        if memory_allocator.is_enabled() {
-            javascript::InitializeQuickJsCallFrames(memory_allocator.child("QuickJSCallFrames"));
-        }
+        self.provider.initialize_thread(&memory_allocator);
         self.provider.create_runtime(RuntimeOptions {
             memory_allocator,
             max_stack_size: Some(browser_renderer::stack::VM),
@@ -98,7 +96,7 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
     fn CreateWorkerTransport(
         &self,
     ) -> Option<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>> {
-        loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(&self.options).ok()
+        (self.transport)(&self.options)
     }
     /// A worker's post to its parent wakes the Page's document loop the
     /// way a network completion does (Chromium's PostCrossThreadTask onto
@@ -117,4 +115,38 @@ impl browser::page::WorkerThreadHost for WorkerThreads {
         (browser::web_modules::Canvas2D::AVAILABLE && browser::web_modules::OffscreenCanvas::AVAILABLE)
             .then(|| browser::page::CreateWorkerCanvasServicesWithFonts(&self.fonts))
     }
+}
+
+#[test]
+fn selected_provider_owns_both_threads_and_worker_transport_can_be_disabled() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Provider(AtomicUsize);
+    impl ScriptRuntimeProvider for Provider {
+        fn initialize_thread(&self, _: &browser::MemoryAllocator) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fn create_runtime(&self, options: RuntimeOptions) -> Box<dyn JavaScriptRuntime> {
+            assert_eq!(self.0.load(Ordering::SeqCst), 2);
+            browser::QuickJsProvider.create_runtime(options)
+        }
+    }
+
+    let provider = Arc::new(Provider(AtomicUsize::new(0)));
+    let mut context = browser::BrowserContext::with_script_provider(Some(provider.clone()));
+    context.features.worker_transport = |_| None;
+    let initialize = context.document_thread_initializer();
+    std::thread::spawn(move || initialize()).join().unwrap();
+    assert_eq!(provider.0.load(Ordering::SeqCst), 1);
+    let worker = create_worker_threads(&context, provider.clone(), Default::default(), Arc::new(|| {}));
+    std::thread::Builder::new()
+        .stack_size(browser_renderer::stack::SCRIPT)
+        .spawn(move || {
+            assert!(worker.CreateWorkerTransport().is_none());
+            drop(worker.CreateWorkerRuntime());
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    assert_eq!(provider.0.load(Ordering::SeqCst), 2);
 }

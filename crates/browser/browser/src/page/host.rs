@@ -12,7 +12,33 @@ pub use main_compositor::ViewportInsets;
 
 /// One host input to the Page. Each variant names the Blink or Chromium
 /// call the embedding makes.
-pub enum PageHostInput {
+pub enum PageHostInput<'a> {
+    /// A patch to the embedded document. Borrow image storage across this
+    /// synchronous call and keep the current document's element identity.
+    DocumentMutation(dom::dom_mutation::DOMMutation),
+    EmbeddedImage(&'a str, &'a image_resource::ImmutableImageBitmap),
+    EmbeddedSurface(dom::Element, Option<viz::adapter::SurfaceId>),
+    TextControlSelection(u64, interaction::queries::TextControlSelectionSnapshot),
+    FrameInput(
+        interaction::input_events::InputEvent,
+        std::time::Instant,
+        usize,
+    ),
+    CanonicalFrameInput(
+        interaction::input_events::InputEvent,
+        interaction::input_events::OwnedInputPacket,
+        std::time::Instant,
+        usize,
+    ),
+    BrowserGesture(
+        interaction::input_events::WebGestureEvent,
+        u64,
+        std::time::Instant,
+    ),
+    PresentationClock(PageCompositorClockMapping),
+    NeedsCompositorAnimate,
+    Visibility(bool, std::time::Instant),
+    ResizeViewport(f64, f64, f64),
     /// LocalFrameView::SetBaseBackgroundColor's paint switch
     /// (WebViewImpl::SetBaseBackgroundColorOverrideTransparent).
     ShouldPaintBaseBackgroundColor(bool),
@@ -56,7 +82,9 @@ pub enum PageHostInput {
     /// The platform's date/time input locale data.
     TemporalInputLocale(interaction::embedder::forms::TemporalInputLocaleData),
     /// The native context-menu widget geometry (WebFrameWidgetImpl).
-    ContextMenuWidgetGeometry(interaction::embedder::event_handler::NativeContextMenuWidgetGeometry),
+    ContextMenuWidgetGeometry(
+        interaction::embedder::event_handler::NativeContextMenuWidgetGeometry,
+    ),
     /// VisualProperties::screen_infos for this widget and all its local frames.
     ScreenInfo(platform::display::ScreenInfo),
     /// Widget placement and temporary occlusion inside the output surface.
@@ -64,7 +92,10 @@ pub enum PageHostInput {
     /// The content view's insets in CSS pixels, independent of display work area.
     SafeAreaInsets(platform::display::SafeAreaInsets),
     /// ScreenInfo's system cursor size in DIPs.
-    SystemCursorSize { width_dip: f32, height_dip: f32 },
+    SystemCursorSize {
+        width_dip: f32,
+        height_dip: f32,
+    },
     /// The BeginFrame source the embedding delivers frames from.
     BeginFrameSource(Option<Arc<dyn BeginFrameSource>>),
     /// The tab's session storage namespace: content's NavigationController
@@ -80,7 +111,7 @@ pub enum PageHostInput {
     },
 }
 
-impl From<platform::host::SystemCursorSize> for PageHostInput {
+impl From<platform::host::SystemCursorSize> for PageHostInput<'_> {
     fn from(size: platform::host::SystemCursorSize) -> Self {
         Self::SystemCursorSize {
             width_dip: size.width_dip as f32,
@@ -91,8 +122,37 @@ impl From<platform::host::SystemCursorSize> for PageHostInput {
 
 impl Page {
     /// The Page's one host-input door.
-    pub fn Apply(&mut self, mutation: PageHostInput) -> io::Result<()> {
+    pub fn Apply(&mut self, mutation: PageHostInput<'_>) -> io::Result<()> {
         match mutation {
+            PageHostInput::DocumentMutation(change) => return self.ApplyDOMMutation(change),
+            PageHostInput::EmbeddedImage(source, bitmap) => {
+                return self.SetEmbeddedImage(source, bitmap)
+            }
+            PageHostInput::EmbeddedSurface(element, surface) => {
+                return self.SetEmbeddedSurface(element, surface)
+            }
+            PageHostInput::TextControlSelection(id, range) => {
+                return self.SetTextControlSelection(id, range)
+            }
+            PageHostInput::FrameInput(event, queued_at, samples) => {
+                return self.QueueFrameInput(event, queued_at, samples);
+            }
+            PageHostInput::CanonicalFrameInput(event, packet, queued_at, samples) => {
+                return self.QueueCanonicalFrameInput(event, packet, queued_at, samples);
+            }
+            PageHostInput::BrowserGesture(event, dispatch_id, queued_at) => {
+                return self.QueueBrowserGesture(event, dispatch_id, queued_at);
+            }
+            PageHostInput::PresentationClock(clock) => {
+                self.BindExternalCompositorPresentationClock(clock)
+            }
+            PageHostInput::NeedsCompositorAnimate => self.SetNeedsCompositorAnimate(),
+            PageHostInput::Visibility(visible, changed_at) => {
+                self.NotifyPageVisibilityChanged(visible, changed_at)
+            }
+            PageHostInput::ResizeViewport(width, height, scale) => {
+                return self.ResizeViewport(width, height, scale)
+            }
             PageHostInput::ShouldPaintBaseBackgroundColor(value) => {
                 self.SetShouldPaintBaseBackgroundColor(value)
             }
@@ -111,14 +171,18 @@ impl Page {
             PageHostInput::Active(active) => return self.SetActive(active),
             PageHostInput::SelectionHandle(edit) => {
                 if self.state.IsPageActive() {
-                    self.RootFrameTurn(interaction::mutation::InteractionMutation::SelectionHandle(edit))?;
+                    self.RootFrameTurn(
+                        interaction::mutation::InteractionMutation::SelectionHandle(edit),
+                    )?;
                 }
             }
             PageHostInput::NativeFileReader(reader) => self.SetNativeFileReader(reader),
             PageHostInput::KillRing(ring) => self.SetKillRing(ring),
             PageHostInput::TextPreferences(text) => {
                 self.SetInteractionTextSettings(
-                    text.editing_behavior, &text.ui_locale, text.smart_insert_delete_enabled,
+                    text.editing_behavior,
+                    &text.ui_locale,
+                    text.smart_insert_delete_enabled,
                 );
                 if let Some(locale) = text.temporal_locale {
                     self.SetTemporalInputLocale(locale);

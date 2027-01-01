@@ -510,7 +510,7 @@ fn hidden_page_finishes_deferred_scripts_and_load_without_a_first_frame() {
         assert!(page.IsLoading());
         assert_eq!(finished.get(), 0);
 
-        page.NotifyPageVisibilityChanged(false, std::time::Instant::now());
+        page.Apply(crate::page::PageHostInput::Visibility(false, std::time::Instant::now())).unwrap();
         script_response(&resources, "https://stream.test/slow.js", "order.push('defer')");
         finish(&mut page);
         assert_eq!(finished.get(), 1);

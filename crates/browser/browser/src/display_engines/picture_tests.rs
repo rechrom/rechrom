@@ -3,7 +3,7 @@ use super::*;
 use cc_paint::CpuPaintOp;
 use compositor_values::input_types::ElementId;
 use raster::{ContentDisplayItemList, CpuPaintCanvas, IDisplayListEngine, RasterPlaybackParams};
-use software_renderer::{PixelFormat, PixelStorage, RenderTarget};
+use software_renderer::{PicturePlaybackEngine, PixelFormat, PixelStorage, RenderPassFilterEngine, RenderTarget, VideoSamplingEngine};
 use std::{
     io,
     sync::{

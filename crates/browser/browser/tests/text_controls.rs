@@ -1067,7 +1067,7 @@ fn text_control_selection_paints_blue_and_tracks_drag_shift_and_collapse() {
             interval: std::time::Duration::from_millis(16),
         })
         .unwrap();
-        page.QueueFrameInput(
+        page.Apply(browser::page::PageHostInput::FrameInput(
             interaction::input_events::InputEvent::Mouse(interaction::input_events::MouseEvent {
                 r#type: M::kMove,
                 position: interaction::input_events::Offset { x: b.x, y: b.y },
@@ -1077,7 +1077,7 @@ fn text_control_selection_paints_blue_and_tracks_drag_shift_and_collapse() {
             }),
             std::time::Instant::now(),
             1,
-        )
+        ))
         .unwrap();
         edit_mouse(&mut page, M::kUp, b, false);
         assert_eq!(edit_selection(&page, id).Start(), 0);

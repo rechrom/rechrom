@@ -2,8 +2,10 @@
 //! A touch ACK can release a pending pulse but never a swap slot.
 use super::input_event::{TouchArbitrationChange, TouchEvent, TouchEventType, WebGestureEvent};
 use crate::{
+    base::time::time::TimeTicks,
+    components::input::fling_controller::FlingControllerOutput,
     components::input::gesture_event_queue::{
-        ForwardedGesture, GestureEventAck, GestureEventQueue,
+        DebounceEffect, ForwardedGesture, GestureEventAck, GestureEventQueue,
     },
     platform::widget::input::{
         cursor_control_handler::{CursorControlDisposition, CursorControlHandler},
@@ -183,10 +185,16 @@ pub enum FrameWait<F> {
 /// Per-widget input on the compositor sequence. The embedding supplies
 /// hit testing, compositor mutations and transport to the document.
 pub struct WidgetInputRouter {
+    state: WidgetState,
+}
+
+/// Only the router owns this value. Message implementations cannot be
+/// invoked with a widget handle in place of its private state.
+pub struct WidgetState {
     generation: u64,
     touch: Option<(TouchInputRouter, GestureTouchActionFilterHandle)>,
     cursor: CursorControlHandler,
-    pub gestures: GestureEventQueue,
+    gestures: GestureEventQueue,
 }
 
 pub struct TouchAdmission {
@@ -205,108 +213,43 @@ pub enum GestureRoute {
 impl WidgetInputRouter {
     pub fn new(generation: u64) -> Self {
         Self {
-            generation,
-            touch: None,
-            cursor: Default::default(),
-            gestures: GestureEventQueue::ForWidget(),
+            state: WidgetState {
+                generation,
+                touch: None,
+                cursor: Default::default(),
+                gestures: GestureEventQueue::ForWidget(),
+            },
         }
     }
 
     pub fn generation(&self) -> u64 {
-        self.generation
+        self.state.generation
     }
 
-    pub fn bind(&mut self, router: TouchInputRouter, filter: GestureTouchActionFilterHandle) {
-        self.touch = Some((router, filter));
+    /// The only mutable entry. Each message determines its own reply so a
+    /// caller cannot mistake a deferred gesture for an acknowledgement.
+    pub fn input<I: RouterInput>(&mut self, message: I) -> I::Output {
+        message.apply(&mut self.state)
     }
 
-    pub fn arbitration_changed(&self, change: TouchArbitrationChange) {
-        if let Some((router, _)) = &self.touch {
-            router.TouchArbitrationChanged(change, self.generation);
-        }
+    pub fn deadline(&self, ready: Instant, now: TimeTicks) -> Option<Instant> {
+        let deadline = self.state.gestures.NextDebounceDeadline()?;
+        let micros = deadline
+            .ToInternalValue()
+            .saturating_sub(now.ToInternalValue());
+        Some(ready + std::time::Duration::from_micros(micros.max(0) as u64))
     }
 
-    pub fn admit_touch(
-        &mut self,
-        touch: &mut TouchEvent,
-        queued_at: Instant,
-        scale: f32,
-        no_handler_at: impl FnOnce(f64, f64) -> bool,
-    ) -> Option<TouchAdmission> {
-        let (router, _) = self.touch.as_mut()?;
-        router.HitTestTouchEvent(touch, no_handler_at);
-        let (packet, ack) = router.Admit(touch, queued_at, scale, self.generation)?;
-        let contact = contact(touch, queued_at);
-        // A new primary contact can stop the old curve before the DOM ACK.
-        let cancel_fling =
-            if matches!(contact, Some((true, _))) && self.gestures.fling_in_progress() {
-                router.TakePendingFlingCancel(ack.document_generation, scale)
-            } else {
-                None
-            };
-        Some(TouchAdmission {
-            packet,
-            ack,
-            contact,
-            cancel_fling,
-        })
+    pub fn needs_begin_frames(&self) -> bool {
+        self.state.gestures.fling_in_progress()
     }
 
-    pub fn ack_touch(
-        &self,
-        ack: TouchDisposition,
-        scale: f32,
-        notify_start: impl FnOnce(u32, bool),
-    ) -> Vec<WebGestureEvent> {
-        if ack.document_generation != self.generation {
-            return Vec::new();
-        }
-        if ack.notify_start {
-            notify_start(ack.unique_touch_event_id, ack.consumed);
-        }
-        self.touch
-            .as_ref()
-            .map_or_else(Vec::new, |(router, _)| router.Ack(ack, scale))
+    pub fn fling_velocity(&self) -> gfx::Vector2dF {
+        self.state.gestures.CurrentFlingVelocity()
     }
+}
 
-    pub fn filter_generated(&self, gesture: &mut WebGestureEvent) -> bool {
-        self.touch
-            .as_ref()
-            .is_some_and(|(_, filter)| filter.FilterGeneratedGesture(gesture))
-    }
-
-    pub fn route(&mut self, event: &WebGestureEvent) -> GestureRoute {
-        match self.cursor.ObserveInputEvent(event) {
-            Some(CursorControlDisposition::Drop) => GestureRoute::Drop,
-            Some(CursorControlDisposition::MainThread) => GestureRoute::MainThread,
-            None if event.IsScrollEvent() => GestureRoute::Compositor,
-            None => GestureRoute::MainThread,
-        }
-    }
-
-    /// A direct pan can stop blocking immediately even when an earlier
-    /// DOM callback still holds up the ordered gesture acknowledgements.
-    pub fn observe_pan(&mut self, dispatch: &ForwardedGesture<()>, acks: &[(u64, bool)]) {
-        if dispatch.event.data.scroll_update.host_pan
-            && acks.contains(&(dispatch.dispatch_id, true))
-        {
-            if let Some((router, _)) = &mut self.touch {
-                router.OnGestureAck(&dispatch.event, true);
-            }
-        }
-    }
-
-    pub fn ack_gesture(
-        &mut self,
-        id: u64,
-        source: InputEventResultSource,
-        result: InputEventResultState,
-    ) -> Vec<GestureEventAck> {
-        let acks = self.gestures.ProcessGestureAck(id, source, result);
-        self.observe_acks(&acks);
-        acks
-    }
-
+impl WidgetState {
     fn observe_acks(&mut self, acks: &[GestureEventAck]) {
         if let Some((router, _)) = &mut self.touch {
             for ack in acks {
@@ -319,7 +262,7 @@ impl WidgetInputRouter {
         }
     }
 
-    pub fn detach(&mut self, generation: u64) -> Vec<GestureEventAck> {
+    fn detach(&mut self, generation: u64) -> Vec<GestureEventAck> {
         self.generation = generation;
         if let Some((router, _)) = &mut self.touch {
             router.Reset();
@@ -329,6 +272,258 @@ impl WidgetInputRouter {
         let acks = self.gestures.DocumentDetached();
         self.observe_acks(&acks);
         acks
+    }
+}
+
+/// Borrowed messages complete synchronously. The router never retains a
+/// hit-test callback, a document notification or a borrowed compositor result.
+pub trait RouterInput {
+    type Output;
+    fn apply(self, router: &mut WidgetState) -> Self::Output;
+}
+
+pub enum WidgetUpdate<'a> {
+    Bind(TouchInputRouter, GestureTouchActionFilterHandle),
+    Arbitration(TouchArbitrationChange),
+    WheelAck(u64, InputEventResultState),
+    PanAck(&'a ForwardedGesture<()>, &'a [(u64, bool)]),
+    PanEnd(&'a TouchDisposition, [Option<f64>; 2], bool),
+}
+
+impl RouterInput for WidgetUpdate<'_> {
+    type Output = ();
+
+    fn apply(self, input: &mut WidgetState) {
+        match self {
+            Self::Bind(router, filter) => input.touch = Some((router, filter)),
+            Self::Arbitration(change) => {
+                if let Some((router, _)) = &input.touch {
+                    router.TouchArbitrationChanged(change, input.generation);
+                }
+            }
+            Self::WheelAck(generation, result) => {
+                if generation == input.generation {
+                    input.gestures.OnWheelEventAck(result);
+                }
+            }
+            Self::PanAck(dispatch, acks) => {
+                // A direct pan can stop blocking before an earlier DOM callback.
+                if dispatch.event.data.scroll_update.host_pan
+                    && acks.contains(&(dispatch.dispatch_id, true))
+                {
+                    if let Some((router, _)) = &mut input.touch {
+                        router.OnGestureAck(&dispatch.event, true);
+                    }
+                }
+            }
+            Self::PanEnd(ack, travel, stretched) => {
+                if ack.document_generation == input.generation {
+                    input
+                        .gestures
+                        .TouchPanEnded(ack.unique_touch_event_id, travel, stretched);
+                }
+            }
+        }
+    }
+}
+
+pub struct AdmitTouch<'a, F> {
+    pub touch: &'a mut TouchEvent,
+    pub queued_at: Instant,
+    pub scale: f32,
+    pub no_handler_at: F,
+}
+
+impl<F: FnOnce(f64, f64) -> bool> RouterInput for AdmitTouch<'_, F> {
+    type Output = Option<TouchAdmission>;
+
+    fn apply(self, input: &mut WidgetState) -> Self::Output {
+        let Self {
+            touch,
+            queued_at,
+            scale,
+            no_handler_at,
+        } = self;
+        let (router, _) = input.touch.as_mut()?;
+        router.HitTestTouchEvent(touch, no_handler_at);
+        let (packet, ack) = router.Admit(touch, queued_at, scale, input.generation)?;
+        let contact = contact(touch, queued_at);
+        // A new primary contact can stop the old curve before the DOM ACK.
+        let cancel_fling =
+            if matches!(contact, Some((true, _))) && input.gestures.fling_in_progress() {
+                router.TakePendingFlingCancel(ack.document_generation, scale)
+            } else {
+                None
+            };
+        Some(TouchAdmission {
+            packet,
+            ack,
+            contact,
+            cancel_fling,
+        })
+    }
+}
+
+pub struct AckTouch<F>(pub TouchDisposition, pub f32, pub F);
+
+impl<F: FnOnce(u32, bool)> RouterInput for AckTouch<F> {
+    type Output = Vec<WebGestureEvent>;
+
+    fn apply(self, input: &mut WidgetState) -> Self::Output {
+        let Self(ack, scale, notify_start) = self;
+        if ack.document_generation != input.generation {
+            return Vec::new();
+        }
+        if ack.notify_start {
+            notify_start(ack.unique_touch_event_id, ack.consumed);
+        }
+        input
+            .touch
+            .as_ref()
+            .map_or_else(Vec::new, |(router, _)| router.Ack(ack, scale))
+    }
+}
+
+pub enum GestureDisposition {
+    Ack(u64, InputEventResultSource, InputEventResultState),
+    Detach(u64),
+}
+
+impl RouterInput for GestureDisposition {
+    type Output = Vec<GestureEventAck>;
+
+    fn apply(self, input: &mut WidgetState) -> Self::Output {
+        match self {
+            Self::Ack(id, source, result) => {
+                let acks = input.gestures.ProcessGestureAck(id, source, result);
+                input.observe_acks(&acks);
+                acks
+            }
+            Self::Detach(generation) => input.detach(generation),
+        }
+    }
+}
+
+pub struct BeginGesture<F>(pub WebGestureEvent, pub bool, pub F);
+
+impl<F: FnOnce(Instant) -> TimeTicks> RouterInput for BeginGesture<F> {
+    // Fling output can generate gestures synchronously. Queue the original
+    // event only after delivering that output, preserving its lift time.
+    type Output = (FlingControllerOutput, Option<(WebGestureEvent, TimeTicks)>);
+
+    fn apply(self, input: &mut WidgetState) -> Self::Output {
+        let Self(gesture, viewport_valid, clock) = self;
+        use crate::public::common::input::web_input_event::Type;
+        let instant = if gesture.GetType() == Type::kGestureFlingStart {
+            gesture
+                .data
+                .fling_start
+                .lift_time
+                .unwrap_or_else(Instant::now)
+        } else {
+            Instant::now()
+        };
+        let now = clock(instant);
+        let output = input
+            .gestures
+            .PassToFlingController(&gesture, now, !viewport_valid);
+        let pending = (!output.consumed).then_some((gesture, now));
+        (output, pending)
+    }
+}
+
+pub enum QueueGesture {
+    Generated(WebGestureEvent, TimeTicks),
+    Pending(WebGestureEvent, TimeTicks),
+}
+
+impl RouterInput for QueueGesture {
+    type Output = Option<ForwardedGesture<()>>;
+
+    fn apply(self, input: &mut WidgetState) -> Self::Output {
+        let (event, now) = match self {
+            Self::Generated(mut gesture, now) => {
+                if input
+                    .touch
+                    .as_ref()
+                    .is_some_and(|(_, filter)| filter.FilterGeneratedGesture(&mut gesture))
+                {
+                    return None;
+                }
+                (gesture, now)
+            }
+            Self::Pending(event, now) => (event, now),
+        };
+        input.gestures.DebounceOrForwardEvent(event, (), now)
+    }
+}
+
+pub struct RouteGesture<'a>(pub &'a WebGestureEvent);
+
+impl RouterInput for RouteGesture<'_> {
+    type Output = GestureRoute;
+
+    fn apply(self, input: &mut WidgetState) -> Self::Output {
+        let event = self.0;
+        match input.cursor.ObserveInputEvent(event) {
+            Some(CursorControlDisposition::Drop) => GestureRoute::Drop,
+            Some(CursorControlDisposition::MainThread) => GestureRoute::MainThread,
+            None if event.IsScrollEvent() => GestureRoute::Compositor,
+            None => GestureRoute::MainThread,
+        }
+    }
+}
+
+pub struct ExpireDebounce(pub TimeTicks, pub bool);
+
+impl RouterInput for ExpireDebounce {
+    type Output = Vec<DebounceEffect<()>>;
+
+    fn apply(self, input: &mut WidgetState) -> Self::Output {
+        input.gestures.ExpireDebounce(self.0, !self.1)
+    }
+}
+
+pub enum FlingInput<'a> {
+    Frame(TimeTicks, &'a BeginFrameArgs, bool),
+    Stop(TimeTicks),
+}
+
+impl RouterInput for FlingInput<'_> {
+    type Output = FlingControllerOutput;
+
+    fn apply(self, input: &mut WidgetState) -> Self::Output {
+        match self {
+            Self::Frame(now, frame, tick) => input.gestures.ProgressFlingOnFrame(now, frame, tick),
+            Self::Stop(now) => input.gestures.StopFling(now),
+        }
+    }
+}
+
+pub struct GestureFeedback<F> {
+    pub interrupted: Option<TimeTicks>,
+    pub target_changed: bool,
+    pub transfer: Option<u64>,
+    pub now: F,
+}
+
+impl<F: FnOnce() -> TimeTicks> RouterInput for GestureFeedback<F> {
+    type Output = Option<FlingControllerOutput>;
+
+    fn apply(self, input: &mut WidgetState) -> Self::Output {
+        let Self {
+            interrupted,
+            target_changed,
+            transfer,
+            now,
+        } = self;
+        if let Some(sample) = interrupted {
+            input.gestures.TouchReturnInterrupted(sample);
+        }
+        if target_changed {
+            input.gestures.ResetTouchFlingGain();
+        }
+        input.gestures.OnTouchFlingTransferred(transfer?, now())
     }
 }
 

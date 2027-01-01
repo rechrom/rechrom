@@ -10,6 +10,15 @@ pub struct RendererEngine<T> {
 }
 
 impl<T> RendererEngine<T> {
+    pub fn with_backend(
+        settings: crate::RendererSettings,
+        backend: impl crate::RendererBackend<Target = T> + 'static,
+    ) -> Self {
+        let occlusion = crate::OcclusionEngine::new(settings.occlusion_culler_settings.clone());
+        let direct = crate::DirectRendererEngine::with_backend(settings, backend);
+        Self::new(Box::new(occlusion), Box::new(direct))
+    }
+
     pub fn new(
         occlusion: Box<dyn IOcclusionEngine>,
         direct: Box<dyn IDirectRendererEngine<T>>,

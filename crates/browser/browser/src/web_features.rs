@@ -25,10 +25,29 @@ pub type WorkerThreadFactory = fn(
     URLWakeCallback,
 ) -> Arc<dyn WorkerThreadHost>;
 
-#[derive(Clone, Default)]
+/// The factory runs on the worker thread. Returning None deliberately
+/// disables transport for that worker, without an HTTP fallback.
+pub type WorkerTransportFactory = fn(
+    &loader::network::DefaultURLLoaderOptions,
+) -> Option<Box<dyn loader::fetch::xhr_transport::XMLHttpRequestTransport>>;
+
+#[derive(Clone)]
 pub struct WebFeatures {
     pub web_api: WebApiFeatures,
     pub worker_threads: Option<WorkerThreadFactory>,
+    pub worker_transport: WorkerTransportFactory,
+}
+
+impl Default for WebFeatures {
+    fn default() -> Self {
+        Self {
+            web_api: Default::default(),
+            worker_threads: None,
+            worker_transport: |options| {
+                loader::fetch::xhr_transport::CreateHTTPXMLHttpRequestTransport(options).ok()
+            },
+        }
+    }
 }
 
 impl WebFeatures {

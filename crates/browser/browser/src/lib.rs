@@ -240,7 +240,7 @@ pub use icu::intl::{self, IntlProvider};
 pub use javascript::{HostTimeZone, JavaScriptRuntime, QuickJsProvider, RuntimeOptions, ScriptRuntimeProvider, Wasm};
 pub use javascript::wasm_engine::{self, WasmEngine, WasmProvider, WasmiProvider};
 pub mod web_features;
-pub use web_features::{WebFeature, WebFeatures, WorkerThreadFactory};
+pub use web_features::{WebFeature, WebFeatures, WorkerThreadFactory, WorkerTransportFactory};
 pub use webapi::{media, native, webcrypto, WebApiFeatures, WebApiFeature, WebApiRegistry};
 pub use media::{DefaultMediaProvider, MediaProvider};
 pub use image_decoders::{DefaultImageProvider, ImageProvider, ImageEncoder, image_decoder, image_encoder};
@@ -259,14 +259,14 @@ pub mod mouse_wheel_phase_handler;
 mod display_engines;
 mod presenter;
 pub use presenter::{FrameSignal, PageCompositor};
-pub use main_compositor::LayerTreeViewDelegate;
+pub use main_compositor::{default_raster, LayerTreeViewDelegate, RasterFactory};
 pub use display_engines::{DisplayEngines, DisplayRenderer, SynchronousEngines};
 pub mod page;
 pub use page::{
-    default_page_compositor, default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, CompositorHost,
+    default_page_compositor, default_page_paint, parse_html, BrowserLoader, DocumentEngines, MainCompositor, ILayerTreeView,
     FrameTarget, WebFrameWidget,
     InteractionModule, Page, PageConfig, PageLayout, PageLoader, ICompositorEngine,
-    PagePaint, PagePreferences, PageRendering, PageStyle, ScriptConfig,
+    CompositorFactories, PageAssembly, PageFactories, PagePaint, PagePreferences, PageRendering, PageStyle, ScriptConfig,
     SnapshotCompositor, SnapshotFrame, SnapshotFrameBuilder,
 };
 #[cfg(test)]

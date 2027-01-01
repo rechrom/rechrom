@@ -8,7 +8,8 @@
 
 pub use interaction_input::host::frame::{
     FrameSubscription, FrameWait, GestureRoute, HostPanFrame, PendingInput, TouchAdmission,
-    WidgetInputRouter,
+    AckTouch, AdmitTouch, BeginGesture, ExpireDebounce, FlingInput, GestureDisposition,
+    GestureFeedback, QueueGesture, RouteGesture, WidgetInputRouter, WidgetUpdate,
 };
 pub use interaction_input::host::generated_fling_input::WheelHostSidecar;
 pub use interaction_input::host::host_event_clock::{HostEventClock, HostInputClock};

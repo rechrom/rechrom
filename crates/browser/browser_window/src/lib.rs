@@ -20,7 +20,6 @@ use std::{io, sync::Arc};
 
 use browser::MemoryAllocator;
 pub use controller::chrome::browser_host::BrowserMessage;
-pub use controller::assembly::{CompositorFactories, PageFactories, PageAssembly};
 pub use headless::{Headless, Offscreen};
 pub use mount::{MountedPage, PageId, PageOptions};
 pub use native::{Native, UserEvent, WindowAction};
@@ -50,7 +49,8 @@ pub use CDPBackend as InspectionHost;
 pub struct WindowOptions {
     pub address: String,
     pub preferences: browser::PagePreferences,
-    pub pages: PageAssembly,
+    pub pages: browser::PageAssembly,
+    pub raster: browser::RasterFactory,
     pub display: fn(platform::font::FontRenderSettings) -> browser::DisplayEngines,
     pub max_saved_frames: usize,
     pub scheduler: WindowScheduler,

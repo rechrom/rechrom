@@ -2,10 +2,13 @@
 use super::*;
 use gfx::geometry::Size;
 use renderer::{
+    DirectRendererEngine, OcclusionEngine, RenderPassPlanningEngine, QuadOrderEngine,
     IDirectRendererEngine, IOcclusionEngine, IQuadOrderEngine, OcclusionCullStats, QuadSink,
     RenderUpdate,
 };
-use software_renderer::{PixelFormat, PixelStorage, RenderTarget};
+use software_renderer::{
+    PicturePlaybackEngine, PixelFormat, PixelStorage, RenderPassFilterEngine, RenderTarget, VideoSamplingEngine,
+};
 use std::{cell::Cell, io, rc::Rc};
 use viz::adapter::{
     AggregatedFrame, AggregatedRenderPass, Color4f, DeviceRect as Rect, SurfaceId,

@@ -304,7 +304,7 @@ fn page_visibility_is_live_and_bubbles_once_per_transition() {
             "#,
         );
         for visible in [false, false, true] {
-            page.NotifyPageVisibilityChanged(visible, std::time::Instant::now());
+            page.Apply(browser::page::PageHostInput::Visibility(visible, std::time::Instant::now())).unwrap();
         }
         evaluate(
             &mut page,

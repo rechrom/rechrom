@@ -381,13 +381,16 @@ limit through `ContextOptions::desktop_maximum_page_scale` in the host.
 `ICompositorEngine`, main proxy startup, the layer tree, synchronous commit
 reuse and snapshot submission. The application selects `CompositorFactories.main`
 on the document sequence. It receives the live layerizer and raster engine
-and defaults to `MainCompositor::new`. The window's `PageAssembly` passes it
+and defaults to `MainCompositor::new`. The browser package's `PageAssembly` passes it
 and the children selected by `Options::page` through `PageRendering::new`.
 Standalone Pages can use `PageRendering::with_compositor_in` for standard
 document, loader and paint engines. Use `PageRendering::with_synchronous_engines`
 for an injected in-process impl and display. External windows supply these
-on their own threads. Keep the widget, presenter and child surfaces in
-`browser`. Output borrows `LayerTreeViewDelegate` for the duration of the
+on their own threads. Window code calls `PageAssembly::rendering` and
+`PageAssembly::presenter` on the respective sequences. Layered outputs
+supply `ILayerTreeView` through `ICompositorEngine::Layers`. Keep the
+concrete tree private to `main_compositor`. Keep the widget, presenter
+and child surfaces in `browser`. Output borrows `LayerTreeViewDelegate` for the duration of the
 operation. Stop the synchronous presenter before shutting down the main tree.
 
 The packages under `browser/document/` assemble the resident document.

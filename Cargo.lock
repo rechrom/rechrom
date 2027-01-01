@@ -474,7 +474,6 @@ dependencies = [
  "executor",
  "foundation",
  "gfx",
- "javascript",
  "loader",
  "platform",
  "serde_json",
@@ -493,7 +492,7 @@ dependencies = [
 name = "browser_profile"
 version = "0.0.1"
 dependencies = [
- "browser",
+ "dom_storage",
  "loader",
  "platform",
  "weborigin",
@@ -506,6 +505,7 @@ dependencies = [
  "browser_tracing",
  "event_loop",
  "executor",
+ "memory_allocator",
  "platform",
 ]
 

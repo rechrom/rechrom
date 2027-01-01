@@ -882,7 +882,7 @@ fn window_page_paths_do_not_reselect_engines() {
     let mut paths = Vec::new();
     rust_files(&dir, &mut paths);
     for path in paths {
-        if path == dir.join("controller/assembly.rs") || declared_under_cfg_test(&path) {
+        if declared_under_cfg_test(&path) {
             continue;
         }
         let source = std::fs::read_to_string(&path).unwrap();
@@ -896,13 +896,36 @@ fn window_page_paths_do_not_reselect_engines() {
             "default_page_compositor(", "default_page_paint(",
             "DocumentEngines::default_in(", "BrowserLoader::default(",
             "InteractionModule::default(", "LayerizeEngine::default(",
-            "ImplCompositorEngine::default(",
+            "ImplCompositorEngine::default(", "MainCompositor::new(",
+            "EventLoopEngine::new_in(", "PageCompositor::new(", ".gestures.",
         ] {
             assert!(
                 !code.contains(choice),
                 "{} bypasses the application selection via {choice}",
                 path.display()
             );
+        }
+    }
+}
+
+/// Normal controls operate on Page values. The inspector has a distinct
+/// document inspection protocol and does not participate in this path.
+#[test]
+fn window_controls_use_page_input_and_queries() {
+    let dir = root().join("crates/browser/browser_window/src/controller");
+    for name in ["document.rs", "page_dom.rs", "chrome/controls.rs", "chrome/omnibox.rs", "chrome/web_contents.rs"] {
+        let source = std::fs::read_to_string(dir.join(name)).unwrap();
+        let code: String = source.lines()
+            .map(strip_rust_line_comment)
+            .flat_map(str::split_whitespace)
+            .collect();
+        for bypass in [
+            ".Document(", ".GetDocument(", ".GetLayoutEngine(", ".LeaseLayoutDocument(",
+            ".ApplyDOMMutation(", ".SetEmbeddedSurface(", ".SetEmbeddedImage(",
+            ".SetTextControlSelection(", ".QueueFrameInput(", ".QueueCanonicalFrameInput(",
+            ".QueueBrowserGesture(", ".BindExternalCompositorPresentationClock(",
+        ] {
+            assert!(!code.contains(bypass), "{name} bypasses Page via {bypass}");
         }
     }
 }

@@ -318,14 +318,29 @@ exercise frame attachment, input, reentrant dispatch and detach.
 assembles `document`, `style`, `layout` and `animation`. For output, `browser`
 depends on [main_compositor](../compositor/main_compositor/Cargo.toml).
 The [application options](browser_app/src/options.rs) bind `PageFactories`
-and `CompositorFactories` in [`PageAssembly::new`](browser_window/src/controller/assembly.rs).
+and `CompositorFactories` in [`PageAssembly::new`](browser/src/page/page_rendering.rs).
 On the document sequence, `PageAssembly::rendering` supplies the selected
 style components to both the document and paint factories. It passes the
 live layerizer and raster engine to `CompositorFactories.main`. All five
 Page children enter `PageRendering::new` together. Standalone callers can
 still use `PageRendering::with_compositor_in` for the standard Page children.
-The impl runner calls `CompositorFactories.compositor` on its own sequence.
-The display and both compositor sequences use the same raster factory.
+On the impl sequence the window calls [`PageAssembly::presenter`](browser/src/presenter.rs)
+and binds the returned clock to the document. The application supplies the
+same raster factory independently to the display and the Page assembly.
+Each invocation creates a separate command buffer.
+
+Window controls submit patches, embedded surfaces, text selection and queued
+events through [`Page::Apply(PageHostInput)`](browser/src/page/host.rs).
+[`Page::Query()`](browser/src/page/elements.rs) reads connected elements,
+ancestor attributes and resident geometry on the document sequence. Window
+controls own the button, tab and omnibox rules. The inspector keeps its
+separate document inspection protocol.
+
+The compositor-side widget sends touch, gesture, acknowledgement and frame
+messages through [`WidgetInputRouter::input`](../interaction/interaction_input/src/host/frame.rs).
+The message type selects the reply. For a fling, deliver generated events
+before resuming the pending gesture. The router owns debounce and rejects
+wheel acknowledgements from an older document.
 The widget implements the short-lived `LayerTreeViewDelegate` callbacks in
 [presentation.rs](browser/src/page/widget/presentation.rs).
 The assembly test checks the Cargo edges and flat layout of both packages.
@@ -1029,9 +1044,12 @@ detach the shared matcher is released after its consumers.
 
 Implement `ICompositorEngine::Composite` to consume the current artifact and the
 borrowed `FrameTarget`. A picture compositor can call `target.submit(frame)`
-or implement `SnapshotFrameBuilder` directly. Layered outputs expose their
-`CompositorHost` through `Layers` for the widget's cc input and external frame
-protocol. Attach and shut down this host with its owning output.
+or implement `SnapshotFrameBuilder` directly. Layered outputs implement the
+[`ILayerTreeView`](../compositor/main_compositor/src/tree.rs) protocol returned by
+`Layers`. The output retains its tree and controls startup and shutdown.
+Send scale, insets, animation and commit requests through `Apply(LayerTreeInput)`.
+The widget receives a drag replay capability and requests video resources
+from the view. Only in-process startup supplies raster to the presenter.
 
 `MainCompositor::new(layerize, raster)` takes the main-thread engines.
 `PageRendering::with_synchronous_engines` supplies the in-process impl and
@@ -1042,7 +1060,7 @@ document and shuts down the presenter before stopping the main proxy.
 
 For standard rendering, `PageRendering::default_in(allocator, fonts, interaction)`
 uses `default_page_compositor` to create the raster service in the Page's
-allocation domain. Both paths give `CompositorHost::new` a live Raster
+allocation domain. Both paths give `MainCompositor::new` a live Raster
 instance. Widget attachment sets the LCD flag and preserves this instance.
 An external impl runner supplies its own instance to `page::CompositorServices`.
 The window supplies a separate one to `compositor::slim::FrameSink::new`.

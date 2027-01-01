@@ -44,7 +44,8 @@ struct LayerTreeHost {
 
 /// Blink's LayerTreeView: the widget's main LayerTreeHost and the
 /// VisualProperties it last applied.
-pub struct LayerTreeView {
+pub(super) struct LayerTreeView {
+    raster: Arc<dyn IRasterEngine>,
     layerize: Rc<RefCell<dyn layerize::host::ILayerizeEngine>>,
     pub(super) lcd_enabled: bool,
     host: std::cell::OnceCell<LayerTreeHost>,
@@ -72,14 +73,95 @@ pub struct LayerTreeView {
     viewport_insets: Cell<ViewportInsets>,
 }
 
+/// Outside state changes on the main sequence. Presentation and ordered
+/// proxy tasks have a separate lifecycle and can re-enter the document.
+pub enum LayerTreeInput {
+    PageScale(f32, f32, f32),
+    ViewportInsets(ViewportInsets),
+    NeedsAnimate,
+    NeedsCommit,
+    ScrollAnimation(scroll_animation::compositor_mutation::ScrollAnimationMutation),
+}
+
+/// Main-sequence capabilities used by a layered widget. Startup hands
+/// the synchronous presenter its shared raster service exactly once.
+/// A snapshot output has no such protocol.
+// Kept: layered compositor service, impl in main_compositor or the embedder
+pub trait ILayerTreeView {
+    fn Apply(&self, input: LayerTreeInput);
+    fn ViewportInsets(&self) -> ViewportInsets;
+    fn TraceLayerTree(&self);
+    fn HasHost(&self) -> bool;
+    fn StartExternal(
+        &self,
+        config: &CompositorConfig,
+        viewport: CompositorViewportState,
+        to_impl: MainToImplQueue,
+        main_task_runner: layerize::commit::main_callbacks::TaskRunner,
+        allocator: &MemoryAllocator,
+    ) -> io::Result<()>;
+    fn StartInProcess(
+        &self,
+        config: &CompositorConfig,
+        visible: bool,
+        main_task_runner: layerize::commit::main_callbacks::TaskRunner,
+        allocator: &MemoryAllocator,
+    ) -> io::Result<(
+        Box<layerize::commit::proxy::ProxyImplInit>,
+        MainToImplQueue,
+        Arc<dyn IRasterEngine>,
+    )>;
+    fn AnimateRequests(&self) -> Option<Arc<dyn Fn() + Send + Sync>>;
+    fn IsVisible(&self) -> bool;
+    fn InputScale(&self) -> f64;
+    fn HasResidentPaintArtifact(&self) -> bool;
+    fn SetViewport(&self, viewport: CompositorViewportState) -> io::Result<()>;
+    fn ApplyScrollbarPaint(
+        &self,
+        element: compositor_values::input_types::ElementId,
+        opacity: f32,
+        thumb_width: i32,
+        needs_repaint: bool,
+    ) -> bool;
+    fn ConvertPaintArtifactSubsetToRecord(
+        &self,
+        artifact: Arc<paint::artifact::PaintArtifact>,
+        state: &paint::artifact::paint_property_tree::PropertyTreeState,
+    ) -> Option<cc_paint::CpuPaintRecord>;
+    fn BeginMainFrame(
+        &self,
+        state: Box<BeginMainFrameState>,
+        client: &mut dyn LayerTreeHostClient,
+    ) -> MainFrameResult;
+    fn RunImplTask(&self, task: ImplToMainTask, client: &mut dyn LayerTreeHostClient);
+    fn ScrollAnimationTimeline(&self, element: foundation::CompositorElementId) -> Option<i32>;
+    fn RestoreEvictedSurface(&self) -> io::Result<()>;
+    fn CreateEmbeddedSurfaceLayer(&self, range: SurfaceRange) -> ForeignLayer;
+    fn CreateVideoSurfaceForeignLayer(&self, range: SurfaceRange) -> ForeignLayer;
+    fn DragReplay(&self) -> Arc<dyn raster::IDragReplayEngine>;
+    fn CreateVideoTransferableResource(
+        &self,
+        frame: &image_resource::VideoFrameResource,
+    ) -> io::Result<viz_common::TransferableResource>;
+    fn PushPaintArtifactToCompositor(
+        &self,
+        client: &dyn LayerTreeViewDelegate,
+        artifact: &Arc<paint::artifact::PaintArtifact>,
+        width: u32,
+        height: u32,
+        scale: f64,
+    ) -> io::Result<()>;
+}
+
 impl LayerTreeView {
     pub(super) fn new(
         layerize: Rc<RefCell<dyn layerize::host::ILayerizeEngine>>,
-        lcd_enabled: bool,
+        raster: Arc<dyn IRasterEngine>,
     ) -> Self {
         Self {
             layerize,
-            lcd_enabled,
+            lcd_enabled: false,
+            raster,
             host: Default::default(),
             shut_down: Cell::new(false),
             in_main_frame: Cell::new(false),
@@ -95,31 +177,6 @@ impl LayerTreeView {
 
     fn Host(&self) -> &LayerTreeHost {
         self.host.get().expect("created main compositor half")
-    }
-
-    // WebViewImpl updates the main frame widget with the same limits and
-    // scale as the VisualViewport, including after an impl-side pinch.
-    pub fn UpdatePageScale(&self, scale: f32, minimum: f32, maximum: f32) {
-        self.page_scale.set((scale, minimum, maximum));
-    }
-
-    pub fn ViewportInsets(&self) -> &Cell<ViewportInsets> {
-        &self.viewport_insets
-    }
-
-    pub fn TraceLayerTree(&self) {
-        if let Some(host) = self.host.get() {
-            use browser_tracing::timeline as tl;
-            tl::instant(
-                tl::DETAIL,
-                "SetLayerTreeId",
-                &|| tl::json!({"data":{"frame":tl::frame().id.to_string(), "layerTreeId":host.layerize.borrow().LayerTreeId()}}),
-            );
-        }
-    }
-
-    pub fn HasHost(&self) -> bool {
-        self.host.get().is_some()
     }
 
     /// LayerTreeView::Initialize -> LayerTreeHost::CreateThreaded
@@ -151,47 +208,8 @@ impl LayerTreeView {
         Ok(threaded.init)
     }
 
-    /// ProxyMain::Start (proxy_main.cc:898-914) sends construction values
-    /// to the impl thread and waits before publishing visual properties.
-    pub fn StartExternal(
-        &self,
-        config: &CompositorConfig,
-        viewport: CompositorViewportState,
-        to_impl: MainToImplQueue,
-        main_task_runner: layerize::commit::main_callbacks::TaskRunner,
-        allocator: &MemoryAllocator,
-    ) -> io::Result<()> {
-        if to_impl.IsInProcess() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "external compositor requires a posting queue",
-            ));
-        }
-        let init = self.Initialize(config, to_impl, main_task_runner, allocator)?;
-        self.Host().proxy.borrow_mut().Start(Some(init));
-        self.SetViewport(viewport)?;
-        self.SetVisible(viewport.visible);
-        Ok(())
-    }
-
-    /// In-process presentation constructs ProxyImpl on the same sequence.
-    /// Its first real viewport comes from the first artifact.
-    pub fn StartInProcess(
-        &self,
-        config: &CompositorConfig,
-        visible: bool,
-        main_task_runner: layerize::commit::main_callbacks::TaskRunner,
-        allocator: &MemoryAllocator,
-    ) -> io::Result<(Box<layerize::commit::proxy::ProxyImplInit>, MainToImplQueue)> {
-        let to_impl = MainToImplQueue::default();
-        let init = self.Initialize(config, to_impl.clone(), main_task_runner, allocator)?;
-        self.Host().proxy.borrow_mut().Start(None);
-        self.SetVisible(visible);
-        Ok((init, to_impl))
-    }
-
     /// ProxyMain::Stop, then PAC destruction and root detach.
-    pub fn Shutdown(&self) {
+    pub(super) fn Shutdown(&self) {
         let Some(host) = self.host.get() else {
             return;
         };
@@ -202,41 +220,10 @@ impl LayerTreeView {
         host.layerize.borrow_mut().Shutdown();
     }
 
-    /// The Send + Sync request side of ProxyMain, for frame sources.
-    pub fn Requests(&self) -> Option<Arc<ProxyMainState>> {
-        Some(self.host.get()?.endpoint.clone())
-    }
-
-    /// ProxyMain::SetNeedsAnimate (Blink ScheduleAnimation).
-    pub fn SetNeedsAnimate(&self) {
-        if let Some(host) = self.host.get() {
-            host.endpoint.SetNeedsAnimate(false);
-        }
-    }
-
-    /// ProxyMain::SetNeedsCommit.
-    pub fn SetNeedsCommit(&self) {
-        self.Host().endpoint.SetNeedsCommit(false);
-    }
-
-    /// The layout zoom of the artifact last pushed to the main half (the
-    /// impl side's InputRouter widget scale).
-    pub fn InputScale(&self) -> f64 {
-        self.input_scale.get()
-    }
-
-    /// A direct PaintArtifactCompositor property update is admissible only
-    /// after the main half has installed at least one PaintArtifact.
-    pub fn HasResidentPaintArtifact(&self) -> bool {
-        self.host
-            .get()
-            .is_some_and(|host| host.layerize.borrow().Query().HasResidentPaintArtifact())
-    }
-
     /// WidgetBase::SetHidden -> SetCompositorVisible (widget_base.cc:1557-1567,
     /// 1129-1134) -> LayerTreeView::SetVisible (layer_tree_view.cc:185-187).
     /// Hiding a widget need not produce another paint or viewport update.
-    pub fn SetVisible(&self, visible: bool) {
+    pub(super) fn SetVisible(&self, visible: bool) {
         if let Some(host) = self.host.get() {
             host.endpoint.SetVisible(visible);
         }
@@ -268,42 +255,6 @@ impl LayerTreeView {
                 device_scale_factor: scale,
                 local_surface_id_from_parent: id,
             });
-        Ok(())
-    }
-
-    /// LayerTreeHost::SetViewportRectAndScale with the parent LocalSurfaceId
-    /// and page scale limits (Blink applies VisualProperties on
-    /// the main thread; layer_tree_host.cc:1477-1530).
-    pub fn SetViewport(&self, viewport: CompositorViewportState) -> io::Result<()> {
-        let parameters = (viewport.size, viewport.device_scale_factor.to_bits());
-        let changed = self
-            .surface_parameters
-            .get()
-            .is_some_and(|old| old != parameters);
-        self.SetSurfaceParameters(viewport.size, viewport.device_scale_factor, changed)?;
-        let host = self.Host();
-        {
-            let mut layerize = host.layerize.borrow_mut();
-            // WidgetBase::UpdateVisualProperties (widget_base.cc:564-566):
-            // LayerTreeHost::SetVisualDeviceViewportSize(ScaleToCeiledSize(
-            // visible_viewport_size_device_px, device_scale_factor)). The
-            // output surface stays full size even when an input view occludes it.
-            let insets = self.viewport_insets.get();
-            let layout_height = insets.layout_height(viewport.size.height() as u32);
-            let visible_height = insets.visible_height(layout_height as i32);
-            let dsf = viewport.device_scale_factor;
-            layerize.Apply(LayerizeMutation::SetVisualDeviceViewportSize(
-                CompositorSize::new(
-                    (viewport.size.width() as f32 * dsf).ceil() as i32,
-                    (visible_height as f32 * dsf).ceil() as i32,
-                ),
-            ));
-            layerize.Apply(LayerizeMutation::SetPageScaleFactorAndLimits {
-                page_scale_factor: viewport.page_scale_factor,
-                min_page_scale_factor: viewport.min_page_scale_factor,
-                max_page_scale_factor: viewport.max_page_scale_factor,
-            });
-        }
         Ok(())
     }
 
@@ -418,7 +369,7 @@ impl LayerTreeView {
     /// listener properties), through the engine's Apply door. The widget
     /// only rejects invalid host values and keeps the page-scale state its
     /// viewport carries.
-    pub fn Mutate(&self, mutation: LayerizeMutation<'_>) -> io::Result<()> {
+    pub(super) fn Mutate(&self, mutation: LayerizeMutation<'_>) -> io::Result<()> {
         match &mutation {
             LayerizeMutation::SetPageScaleFactorAndLimits {
                 page_scale_factor: scale,
@@ -467,7 +418,7 @@ impl LayerTreeView {
     /// the final pipeline stage to COMMIT (proxy_main.cc:741-756), so this
     /// main frame's own commit carries the values. `false` when a node was
     /// rejected: the caller runs the full Paint, as Blink does.
-    pub fn DirectlyUpdateCompositedAnimationProperties(
+    pub(super) fn DirectlyUpdateCompositedAnimationProperties(
         &self,
         update: &paint::artifact::CompositedAnimationPropertyUpdate,
     ) -> bool {
@@ -491,7 +442,7 @@ impl LayerTreeView {
     /// the one before the main-thread scroll. Skipped when the main half is
     /// not built yet or is itself the caller (its PAC update pushes the
     /// offset from the scroll translation instead).
-    pub fn DirectlySetScrollOffset(
+    pub(super) fn DirectlySetScrollOffset(
         &self,
         element: foundation::CompositorElementId,
         position: Offset,
@@ -526,6 +477,155 @@ impl LayerTreeView {
             .borrow_mut()
             .Apply(LayerizeMutation::PropertyAnimation(mutation));
     }
+}
+
+impl ILayerTreeView for LayerTreeView {
+    fn Apply(&self, input: LayerTreeInput) {
+        match input {
+            LayerTreeInput::PageScale(scale, minimum, maximum) => {
+                self.page_scale.set((scale, minimum, maximum));
+            }
+            LayerTreeInput::ViewportInsets(insets) => self.viewport_insets.set(insets),
+            LayerTreeInput::NeedsAnimate => {
+                if let Some(host) = self.host.get() {
+                    host.endpoint.SetNeedsAnimate(false);
+                }
+            }
+            LayerTreeInput::NeedsCommit => self.Host().endpoint.SetNeedsCommit(false),
+            LayerTreeInput::ScrollAnimation(mutation) => {
+                if self.HasHost() && !self.shut_down.get() {
+                    self.Host()
+                        .layerize
+                        .borrow_mut()
+                        .Apply(LayerizeMutation::ScrollAnimation(mutation));
+                }
+            }
+        }
+    }
+
+    fn ViewportInsets(&self) -> ViewportInsets {
+        self.viewport_insets.get()
+    }
+
+    fn TraceLayerTree(&self) {
+        if let Some(host) = self.host.get() {
+            use browser_tracing::timeline as tl;
+            tl::instant(
+                tl::DETAIL,
+                "SetLayerTreeId",
+                &|| tl::json!({"data":{"frame":tl::frame().id.to_string(), "layerTreeId":host.layerize.borrow().LayerTreeId()}}),
+            );
+        }
+    }
+
+    fn HasHost(&self) -> bool {
+        self.host.get().is_some()
+    }
+
+    /// ProxyMain::Start (proxy_main.cc:898-914) sends construction values
+    /// to the impl thread and waits before publishing visual properties.
+    fn StartExternal(
+        &self,
+        config: &CompositorConfig,
+        viewport: CompositorViewportState,
+        to_impl: MainToImplQueue,
+        main_task_runner: layerize::commit::main_callbacks::TaskRunner,
+        allocator: &MemoryAllocator,
+    ) -> io::Result<()> {
+        if to_impl.IsInProcess() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "external compositor requires a posting queue",
+            ));
+        }
+        let init = self.Initialize(config, to_impl, main_task_runner, allocator)?;
+        self.Host().proxy.borrow_mut().Start(Some(init));
+        self.SetViewport(viewport)?;
+        self.SetVisible(viewport.visible);
+        Ok(())
+    }
+
+    /// In-process presentation constructs ProxyImpl on the same sequence.
+    /// Its first real viewport comes from the first artifact.
+    fn StartInProcess(
+        &self,
+        config: &CompositorConfig,
+        visible: bool,
+        main_task_runner: layerize::commit::main_callbacks::TaskRunner,
+        allocator: &MemoryAllocator,
+    ) -> io::Result<(
+        Box<layerize::commit::proxy::ProxyImplInit>,
+        MainToImplQueue,
+        Arc<dyn IRasterEngine>,
+    )> {
+        let to_impl = MainToImplQueue::default();
+        let init = self.Initialize(config, to_impl.clone(), main_task_runner, allocator)?;
+        self.Host().proxy.borrow_mut().Start(None);
+        self.SetVisible(visible);
+        Ok((init, to_impl, self.raster.clone()))
+    }
+
+    /// The Send + Sync request side of ProxyMain, for frame sources.
+    fn AnimateRequests(&self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        let endpoint = self.host.get()?.endpoint.clone();
+        Some(Arc::new(move || endpoint.SetNeedsAnimate(false)))
+    }
+
+    fn IsVisible(&self) -> bool {
+        self.host
+            .get()
+            .is_some_and(|host| host.endpoint.IsVisible())
+    }
+
+    /// The layout zoom of the artifact last pushed to the main half (the
+    /// impl side's InputRouter widget scale).
+    fn InputScale(&self) -> f64 {
+        self.input_scale.get()
+    }
+
+    /// A direct PaintArtifactCompositor property update is admissible only
+    /// after the main half has installed at least one PaintArtifact.
+    fn HasResidentPaintArtifact(&self) -> bool {
+        self.host
+            .get()
+            .is_some_and(|host| host.layerize.borrow().Query().HasResidentPaintArtifact())
+    }
+
+    /// LayerTreeHost::SetViewportRectAndScale with the parent LocalSurfaceId
+    /// and page scale limits (Blink applies VisualProperties on
+    /// the main thread; layer_tree_host.cc:1477-1530).
+    fn SetViewport(&self, viewport: CompositorViewportState) -> io::Result<()> {
+        let parameters = (viewport.size, viewport.device_scale_factor.to_bits());
+        let changed = self
+            .surface_parameters
+            .get()
+            .is_some_and(|old| old != parameters);
+        self.SetSurfaceParameters(viewport.size, viewport.device_scale_factor, changed)?;
+        let host = self.Host();
+        {
+            let mut layerize = host.layerize.borrow_mut();
+            // WidgetBase::UpdateVisualProperties (widget_base.cc:564-566):
+            // LayerTreeHost::SetVisualDeviceViewportSize(ScaleToCeiledSize(
+            // visible_viewport_size_device_px, device_scale_factor)). The
+            // output surface stays full size even when an input view occludes it.
+            let insets = self.viewport_insets.get();
+            let layout_height = insets.layout_height(viewport.size.height() as u32);
+            let visible_height = insets.visible_height(layout_height as i32);
+            let dsf = viewport.device_scale_factor;
+            layerize.Apply(LayerizeMutation::SetVisualDeviceViewportSize(
+                CompositorSize::new(
+                    (viewport.size.width() as f32 * dsf).ceil() as i32,
+                    (visible_height as f32 * dsf).ceil() as i32,
+                ),
+            ));
+            layerize.Apply(LayerizeMutation::SetPageScaleFactorAndLimits {
+                page_scale_factor: viewport.page_scale_factor,
+                min_page_scale_factor: viewport.min_page_scale_factor,
+                max_page_scale_factor: viewport.max_page_scale_factor,
+            });
+        }
+        Ok(())
+    }
 
     /// Blink's live WebScrollbar values on the resident composited
     /// PaintedScrollbarLayer (PaintArtifactCompositor's scrollbar layer for
@@ -534,7 +634,7 @@ impl LayerTreeView {
     /// the layer asks LayerTreeHost for a commit. `false` when the scrollbar
     /// has no resident composited layer: the caller falls back to Blink's
     /// ordinary targeted scrollbar paint invalidation.
-    pub fn ApplyScrollbarPaint(
+    fn ApplyScrollbarPaint(
         &self,
         element: compositor_values::input_types::ElementId,
         opacity: f32,
@@ -555,7 +655,7 @@ impl LayerTreeView {
         })
     }
 
-    pub fn ConvertPaintArtifactSubsetToRecord(
+    fn ConvertPaintArtifactSubsetToRecord(
         &self,
         artifact: Arc<paint::artifact::PaintArtifact>,
         state: &paint::artifact::paint_property_tree::PropertyTreeState,
@@ -572,7 +672,7 @@ impl LayerTreeView {
 
     /// ProxyMain::BeginMainFrame (proxy_main.cc:174-580) with the widget as
     /// its LayerTreeHostClient.
-    pub fn BeginMainFrame(
+    fn BeginMainFrame(
         &self,
         state: Box<BeginMainFrameState>,
         client: &mut dyn LayerTreeHostClient,
@@ -590,13 +690,14 @@ impl LayerTreeView {
     /// A ProxyImpl -> ProxyMain task other than BeginMainFrame
     /// (proxy_main.cc:98-146,582-643), with the widget as its
     /// LayerTreeHostClient.
-    pub fn RunImplTask(&self, task: ImplToMainTask, client: &mut dyn LayerTreeHostClient) {
+    fn RunImplTask(&self, task: ImplToMainTask, client: &mut dyn LayerTreeHostClient) {
         let host = self.Host();
         host.proxy
             .borrow_mut()
             .RunImplTask(task, &host.layerize, client);
     }
-    pub fn ScrollAnimationTimeline(&self, element: foundation::CompositorElementId) -> Option<i32> {
+
+    fn ScrollAnimationTimeline(&self, element: foundation::CompositorElementId) -> Option<i32> {
         if self.shut_down.get()
             || !foundation::CompositorElementId::IsValidInternalValue(element.GetInternalValue())
         {
@@ -618,38 +719,53 @@ impl LayerTreeView {
         ))
     }
 
-    pub fn ApplyScrollAnimation(
-        &self,
-        mutation: scroll_animation::compositor_mutation::ScrollAnimationMutation,
-    ) {
-        if self.HasHost() && !self.shut_down.get() {
-            self.Host()
-                .layerize
-                .borrow_mut()
-                .Apply(LayerizeMutation::ScrollAnimation(mutation));
-        }
-    }
-
     /// RenderWidgetHostViewAura::ShowWithVisibility (render_widget_host_view_aura.cc:
     /// 1064-1077,3726-3728). An evicted surface needs a fresh parent sequence.
-    pub fn RestoreEvictedSurface(&self) -> io::Result<()> {
+    fn RestoreEvictedSurface(&self) -> io::Result<()> {
         if let Some((size, scale)) = self.surface_parameters.get() {
             self.SetSurfaceParameters(size, f32::from_bits(scale), true)?;
         }
         Ok(())
     }
 
-    pub fn CreateEmbeddedSurfaceLayer(&self, range: SurfaceRange) -> ForeignLayer {
+    fn CreateEmbeddedSurfaceLayer(&self, range: SurfaceRange) -> ForeignLayer {
         self.Host()
             .layerize
             .borrow_mut()
             .CreateEmbeddedSurfaceLayer(range)
     }
 
-    pub fn CreateVideoSurfaceForeignLayer(&self, range: SurfaceRange) -> ForeignLayer {
+    fn CreateVideoSurfaceForeignLayer(&self, range: SurfaceRange) -> ForeignLayer {
         self.Host()
             .layerize
             .borrow_mut()
             .CreateVideoSurfaceForeignLayer(range)
+    }
+
+    fn DragReplay(&self) -> Arc<dyn raster::IDragReplayEngine> {
+        self.raster.clone()
+    }
+
+    fn CreateVideoTransferableResource(
+        &self,
+        frame: &image_resource::VideoFrameResource,
+    ) -> io::Result<viz_common::TransferableResource> {
+        self.raster.CreateImmutableVideoTransferableResource(frame)
+    }
+
+    /// LocalFrameView::PushPaintArtifactToCompositor of `artifact` at the
+    /// viewport; the canvas child records PAC published reach the local
+    /// root's Document (HTMLCanvasElement's child paint records).
+    fn PushPaintArtifactToCompositor(
+        &self,
+        client: &dyn LayerTreeViewDelegate,
+        artifact: &Arc<paint::artifact::PaintArtifact>,
+        width: u32,
+        height: u32,
+        scale: f64,
+    ) -> io::Result<()> {
+        let records = self.UpdatePaintArtifact(artifact, width, height, scale)?;
+        client.DidUpdatePaintArtifact(records);
+        Ok(())
     }
 }

@@ -12,6 +12,8 @@ pub(crate) mod lifecycle;
 mod frame_document;
 pub use document_engines::{DocumentEngines, PageLayout, PageStyle};
 mod frame_api;
+mod elements;
+pub use elements::{PageNode, PageQuery};
 mod chrome_client;
 mod image_downloader;
 pub use image_downloader::{IconURL, ImageDownload};
@@ -22,7 +24,7 @@ mod anchor_navigation;
 mod frame_dom_host;
 #[cfg(feature = "inspector")]
 pub mod inspector;
-pub use frame_dom_host::InitializeLocalStorage;
+pub use webapi::dom_storage::InitializeLocalStorage;
 /// The tab's session storage namespace (SessionStorageNamespaceImpl).
 pub use webapi::dom_storage::SessionStorageNamespace;
 mod code_cache_host;
@@ -38,13 +40,16 @@ mod config;
 mod interaction_module;
 pub use interaction_module::InteractionModule;
 pub use widget::{
-    CompositorHost, FrameTarget, MainCompositor, ICompositorEngine, SnapshotCompositor, SnapshotFrame,
+    ILayerTreeView, FrameTarget, MainCompositor, ICompositorEngine, SnapshotCompositor, SnapshotFrame,
     SnapshotFrameBuilder, WebFrameWidget,
 };
 use lifecycle::rendering;
 pub use rendering::PagePaint;
 mod page_rendering;
-pub use page_rendering::{default_page_compositor, default_page_paint, BrowserLoader, PageLoader, PageRendering};
+pub use page_rendering::{
+    default_page_compositor, default_page_paint, BrowserLoader, CompositorFactories, PageAssembly,
+    PageFactories, PageLoader, PageRendering,
+};
 pub use lifecycle::assembly::parse_html;
 pub(crate) use local_frame_window::WindowBindings;
 /// A script runtime or agent travels with the Window operations selected by

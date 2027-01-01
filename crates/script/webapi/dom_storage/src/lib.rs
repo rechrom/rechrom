@@ -516,6 +516,46 @@ pub struct LocalStorageImpl {
     log: Mutex<Option<AppendLog>>,
 }
 
+/// The profile's local storage for the process (LocalStorageImpl,
+/// components/services/storage/dom_storage/local_storage_impl.cc, which the
+/// StoragePartition's DOMStorageContextWrapper owns; Blink's
+/// StorageController::GetInstance, storage_controller.cc:44-51, is the
+/// renderer's one handle to it). Every Page's Windows share its one area
+/// per storage key.
+static LOCAL_STORAGE: std::sync::OnceLock<std::sync::Arc<LocalStorageImpl>> =
+    std::sync::OnceLock::new();
+
+/// The embedding selects the profile's local storage before its first Page
+/// (StoragePartitionImpl::Initialize creating the DOMStorageContextWrapper
+/// over the partition path): `Some(directory)` keeps the areas in that
+/// directory (`<profile>/Local Storage`), None keeps them in memory (an
+/// off-the-record or ephemeral profile). A directory that cannot be opened
+/// falls back to memory. Returns false if local storage was already in use.
+pub fn InitializeLocalStorage(directory: Option<std::path::PathBuf>) -> bool {
+    let local_storage = match directory {
+        Some(directory) => match LocalStorageImpl::OnDisk(&directory) {
+            Ok(local_storage) => local_storage,
+            Err(error) => {
+                eprintln!(
+                    "rechrom-local-storage-error\topen\t{}\t{error}",
+                    directory.display()
+                );
+                LocalStorageImpl::new()
+            }
+        },
+        None => LocalStorageImpl::new(),
+    };
+    LOCAL_STORAGE.set(local_storage).is_ok()
+}
+
+/// The process's local storage; in memory unless the embedding chose a
+/// directory (tests and `RenderHtml` never write to disk).
+pub fn ProcessLocalStorage() -> std::sync::Arc<LocalStorageImpl> {
+    LOCAL_STORAGE
+        .get_or_init(LocalStorageImpl::new)
+        .clone()
+}
+
 impl LocalStorageImpl {
     /// Local storage kept in memory (an off-the-record or ephemeral
     /// profile, tests).

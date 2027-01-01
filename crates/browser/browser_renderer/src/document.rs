@@ -38,6 +38,10 @@ pub struct DocumentScheduler<C> {
 }
 
 impl<C: DocumentCommand> DocumentScheduler<C> {
+    pub fn new_in(owner: memory_allocator::MemoryAllocator) -> Self {
+        Self::new(EventLoopEngine::new_in(owner))
+    }
+
     pub fn new(engine: EventLoopEngine<C, C>) -> Self {
         let mut scheduler = Self {
             engine,

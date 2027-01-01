@@ -30,6 +30,25 @@ pub struct PageCompositor {
     awaiting_metadata: bool,
 }
 
+impl crate::PageAssembly {
+    /// Build the impl half on its own sequence, using the same selection as
+    /// the main half. The document must bind this exact presentation clock.
+    pub fn presenter(
+        &self,
+        compositor: std::sync::Arc<dyn executor::Executor>,
+        raster: std::sync::Arc<dyn executor::Executor>,
+        fonts: raster::FontRenderSettings,
+        allocator: crate::MemoryAllocator,
+        signal: impl Fn(FrameSignal) + 'static,
+    ) -> (PageCompositor, PageCompositorClockMapping) {
+        let (services, clock) = crate::page::CompositorServices(
+            compositor, raster, (self.compositor.raster)(fonts, allocator),
+        );
+        let engine = (self.compositor.compositor)();
+        (PageCompositor::new(engine, services, clock, signal), clock)
+    }
+}
+
 impl PageCompositor {
     pub fn new(
         engine: Box<dyn crate::IImplCompositorEngine>,

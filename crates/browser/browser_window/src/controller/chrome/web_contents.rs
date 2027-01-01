@@ -1,5 +1,6 @@
 //! Private WebIDL surface of the browser Page. Only the active content
 //! element has a command target. The host supplies this capability to the controls script.
+use browser::page::PageHostInput;
 use crate::controller::{
     engine::Viewport,
     page_presentation::Document,
@@ -80,10 +81,7 @@ impl WebContentsElement {
     }
 
     pub fn page_id(page: &Page, element: dom::Element) -> Option<crate::PageId> {
-        let owner = page.Document();
-        let document = owner.GetDocument();
-        let node = document.Node(element.Index(document)?);
-        crate::PageId::parse(&node.FindAttribute("page")?.value)
+        page.Query().Element(element, |node| crate::PageId::parse(node.Attribute("page")?))?
     }
 
     pub fn mounts(page: &Page, scale: f64) -> Vec<MountLayout> {
@@ -96,11 +94,7 @@ impl WebContentsElement {
     }
 
     fn box_geometry(page: &Page, scale: f64, element: dom::Element) -> Option<(Geometry, bool)> {
-        let _lease = page.LeaseLayoutDocument();
-        let layout = page.GetLayoutEngine();
-        let node = layout.Query().Output()?.Node(element.Id())?;
-        let size = node.PixelSnappedBorderBoxSize()?;
-        let bounds = node.HTMLBoundingClientRectNoLifecycleUpdate(scale as f32);
+        let (size, bounds, visible) = page.Query().ElementBox(element, scale)?;
         let origin = Offset {
             x: bounds.x().into(),
             y: bounds.y().into(),
@@ -112,7 +106,7 @@ impl WebContentsElement {
             toolbar_height: 0,
             toolbar_at_bottom: false,
         };
-        viewport.valid().then_some((Geometry { viewport, origin }, node.VisibleToHitTesting()))
+        viewport.valid().then_some((Geometry { viewport, origin }, visible))
     }
 
     pub fn input_binding(&self) -> Option<(u64, Document)> {
@@ -147,7 +141,7 @@ impl WebContentsElement {
         binding: Option<(Document, viz::adapter::SurfaceId)>,
     ) -> io::Result<()> {
         if self.binding.get() != binding {
-            page.SetEmbeddedSurface(self.element, binding.map(|(_, surface)| surface))?;
+            page.Apply(PageHostInput::EmbeddedSurface(self.element, binding.map(|(_, surface)| surface)))?;
             self.binding.set(binding);
         }
         self.target.set(target);

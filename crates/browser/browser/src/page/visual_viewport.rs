@@ -102,7 +102,7 @@ impl Page {
         if !page.widget.LayerTree().is_some_and(|tree| tree.HasHost()) {
             return Ok(());
         }
-        let next = if page.widget.ViewportInsets().get().top == 0 {
+        let next = if page.widget.ViewportInsets().top == 0 {
             None
         } else {
             let _trace = browser_tracing::span("lifecycle", "Page.TopFixedColor");
@@ -168,9 +168,10 @@ impl Page {
     /// viewport without resizing the layout viewport or output surface.
     pub(super) fn SetViewportInsets(&self, insets: ViewportInsets) {
         let page = &self.state;
-        if page.widget.ViewportInsets().replace(insets) == insets {
+        if page.widget.ViewportInsets() == insets {
             return;
         }
+        page.widget.SetViewportInsets(insets);
         let frame = page.MainFrameSize();
         let visible = page.VisibleViewportSize();
         let editor = if insets.occluded > 0 { self.FocusedEditableBounds() } else { None };
@@ -253,8 +254,8 @@ impl VisualViewport {
             paint::mutation::PaintVisualViewportState {
                 unique_id: self.identity,
                 main_frame_clips_content: page.settings.main_frame_clips_content.get(),
-                origin_y: page.widget.ViewportInsets().get().top as i32,
-                bottom_inset: page.widget.ViewportInsets().get().bottom as i32,
+                origin_y: page.widget.ViewportInsets().top as i32,
+                bottom_inset: page.widget.ViewportInsets().bottom as i32,
                 scale: zoom.Scale(),
                 offset: zoom.VisualOffset(),
                 size: visible,
@@ -275,7 +276,7 @@ impl super::input::WidgetInputHandler<'_, '_> {
             return Ok(());
         }
         let position = event.PositionInRootFrame();
-        let top = self.lifecycle.state.widget.ViewportInsets().get().top;
+        let top = self.lifecycle.state.widget.ViewportInsets().top;
         let point = self.lifecycle.state
             .visual_viewport
             .zoom

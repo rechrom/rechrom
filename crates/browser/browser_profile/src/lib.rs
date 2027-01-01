@@ -46,7 +46,7 @@ impl BrowserProfile {
         if let Some(directory) = &local_storage {
             eprintln!("rechrom-profile\tlocal_storage={}", directory.display());
         }
-        browser::page::InitializeLocalStorage(local_storage);
+        dom_storage::InitializeLocalStorage(local_storage);
         // The script code cache: `<profile>/Code Cache` (content::
         // kCodeCacheDirectory under the partition path; its `js` directory
         // holds the GeneratedCodeCache for JavaScript). In memory only for an

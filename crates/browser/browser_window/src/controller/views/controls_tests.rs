@@ -212,7 +212,7 @@ fn site_favicon_paints_the_entire_slot_after_downsampling() {
             assert_eq!((bitmap.width, bitmap.height), (16, 16));
             let mut page = toolbar(1.);
             let source = TabIcon::source(0);
-            page.SetEmbeddedImage(&source, &bitmap).unwrap();
+            page.Apply(browser::page::PageHostInput::EmbeddedImage(&source, &bitmap)).unwrap();
             let target = find_id(&page, "favicon-1").unwrap();
             let icon = TabIcon::Site(bitmap);
             for (name, value) in [("style", icon.style(0).unwrap()), ("class", icon.class().into())] {

@@ -1241,6 +1241,16 @@ impl Default for PaintEngine {
 }
 
 impl PaintEngine {
+    pub fn default_in(allocator: memory_allocator::MemoryAllocator) -> Self {
+        let pre_paint = crate::registry::PrePaintEngine::default_in(allocator.child("PrePaint"));
+        Self::new(
+            allocator,
+            Box::new(pre_paint),
+            Box::new(crate::registry::PaintLayerPainter),
+            crate::registry::Full(),
+        )
+    }
+
     /// The selected engines live for the Page. No default painter is
     /// referenced from this path, so a restricted host can omit a family.
     pub fn new(
