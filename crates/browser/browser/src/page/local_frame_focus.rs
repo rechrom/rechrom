@@ -34,6 +34,9 @@ impl LocalFrame {
         if !self.IsCurrentRuntime(runtime) {
             return;
         }
+        if result.did_scroll {
+            self.DidScrollFragmentAnchor();
+        }
         self.UpdateCompositorScrollOffsets(runtime);
         // `result.offsets` already moved the child's resident
         // PaintLayerScrollableAreas, the offsets' only owners; each moved

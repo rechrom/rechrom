@@ -42,6 +42,7 @@ impl LocalFrame {
             self.DidPerformLayout();
         }
         self.ClearFocusedElementIfNeeded();
+        self.InvokeFragmentAnchor();
         Some(updated)
     }
 

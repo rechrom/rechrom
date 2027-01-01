@@ -346,15 +346,29 @@ impl DocumentEngines {
         is_local_root: bool,
     ) -> document::LayoutChanges {
         use ::layout::mutation::ScrollUpdate;
-        use document::{LayoutChanges, ScrollInput};
+        use document::{engine::ScrollType, LayoutChanges, ScrollInput};
         let Some(layout) = &self.layout else { return LayoutChanges::default() };
-        let scroll = match input {
-            ScrollInput::Offset(m) => ScrollUpdate::Offset(m.target_node_id, m.offset, m.scroll_type),
-            ScrollInput::Compositor(element, position, source) => ScrollUpdate::Compositor(element, position, source),
+        let (scroll, kind) = match input {
+            ScrollInput::Offset(m) => (
+                ScrollUpdate::Offset(m.target_node_id, m.offset, m.scroll_type),
+                m.scroll_type,
+            ),
+            ScrollInput::Compositor(element, position, source) => (
+                ScrollUpdate::Compositor(element, position, source),
+                ScrollType::kCompositor,
+            ),
         };
-        let compositor = matches!(&scroll, ScrollUpdate::Compositor(..)
-            | ScrollUpdate::Offset(_, _, document::engine::ScrollType::kCompositor));
+        let compositor = kind == ScrollType::kCompositor;
         let result = layout.borrow_mut().UpdateScroll(scroll);
+        // IsExplicitScrollType (scroll_types.h:51-57). Both the widget root
+        // and child views reflect compositor deltas through this step.
+        if result.scroll_changed
+            && matches!(kind, ScrollType::kUser | ScrollType::kProgrammatic | ScrollType::kCompositor)
+        {
+            if let Some(frame) = self.CurrentFrame() {
+                frame.DidScrollFragmentAnchor();
+            }
+        }
         let mut changes = LayoutChanges { scroll_changed: result.scroll_changed, ..Default::default() };
         if let Some(change) = result.offset {
             changes.scroll_target = Some(change.target_node_id);

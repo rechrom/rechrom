@@ -226,6 +226,11 @@ impl PageAnimator<'_> {
                 }
             }
         }
+        // ElementFragmentAnchor::Installed enqueues deferred focus as an
+        // animation frame task. Focus listeners may run script before rAF.
+        for frame in frames {
+            frame.ApplyPendingFragmentFocus();
+        }
         // Step 14 (page_animator.cc:332-348): every frame's
         // requestAnimationFrame callbacks, after step 11 ran for all of
         // them.

@@ -486,7 +486,23 @@ impl LoaderEngine {
         }
         let parser_finished = if self.loader.Status() == DocumentLoaderStatus::kFinished {
             let pipeline = self.pipeline.as_mut().expect("document pipeline installed");
-            pipeline.PollDocumentCompletion()?
+            // ScriptScheduler dispatches DOMContentLoaded before it finishes
+            // waiting for async scripts. Observe the Document transition, not
+            // the later load-completion result (document.cc:2997-3036).
+            let document = self.document.as_ref().expect("committed document");
+            let was_finished = document.borrow().GetDocument().HasFinishedParsing();
+            let ready = pipeline.PollDocumentCompletion()?;
+            if !was_finished {
+                let owner = document.borrow();
+                let doc = owner.GetDocument();
+                if !pipeline.RunsScripts() && ready {
+                    doc.SetParsingState(dom::document_parser_lifecycle::DocumentParsingState::Finished);
+                }
+                if doc.HasFinishedParsing() {
+                    effects.push(LoaderEffect::FinishedParsing);
+                }
+            }
+            ready
         } else {
             false
         };

@@ -227,8 +227,9 @@ impl FrameLoader {
             source,
             chunk_size,
             token_budget,
-        })
-        .map(|_| ())
+        })?;
+        self.FinishedParsing();
+        Ok(())
     }
 
     /// A Document the embedding built without the network loader starts
@@ -500,6 +501,7 @@ impl FrameLoader {
                         self.Apply(LoaderMutation::DocumentResourcesUpdated(report))?;
                         resume = true;
                     }
+                    LoaderEffect::FinishedParsing => self.FinishedParsing(),
                     LoaderEffect::LoadFinished => self.DidFinishLoad(),
                     _ => {}
                 }
@@ -626,6 +628,21 @@ impl FrameLoader {
         self.Apply(LoaderMutation::PrepareForDocumentNavigation)?;
         self.Apply(LoaderMutation::Open { request, budget })
             .map(|_| ())
+    }
+
+    /// FrameLoader::FinishedParsing and ProcessFragment for a different
+    /// Document (frame_loader.cc:469-511,1656-1701). History restoration
+    /// and Document Policy suppress scrolling, but :target still changes.
+    fn FinishedParsing(&self) {
+        let loader = self.GetDocumentLoader();
+        let manual = self.LoadType().IsTraversal()
+            && loader.CurrentHistoryItem().is_some_and(|item| {
+                item.ScrollRestorationType() == navigation_history::ScrollRestorationType::Manual
+            });
+        let should_scroll = loader.NavigationScrollAllowed() != Some(false)
+            && !self.InitialScrollState().did_restore_from_history.get()
+            && !manual;
+        self.FrameClient().ProcessUrlFragment(should_scroll);
     }
 
     /// LocalFrameClient::DispatchDidFinishLoad after the engine completed the

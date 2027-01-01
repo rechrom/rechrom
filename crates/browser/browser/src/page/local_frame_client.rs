@@ -221,6 +221,12 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         })
     }
 
+    fn ProcessUrlFragment(&self, should_scroll: bool) {
+        if let Some(frame) = self.Frame() {
+            frame.InstallFragmentAnchor(None, should_scroll, None);
+        }
+    }
+
     fn DispatchDidFinishLoad(&self) {
         let Some(frame) = self.Frame() else {
             return;
