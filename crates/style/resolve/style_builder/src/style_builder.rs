@@ -877,13 +877,18 @@ fn ApplyLayerImages(
     media: &MediaValuesCachedData,
     images: Option<&ElementStyleResources<'_>>,
 ) -> Result {
-    use layout_style::style::fill_layer::FillLayer;
+    use layout_style::style::{computed_style_constants::EFillLayerType, fill_layer::FillLayer};
     let mask = id == CSSPropertyID::kMaskImage;
+    let initial_image = FillLayer::InitialFillImage(if mask {
+        EFillLayerType::kMask
+    } else {
+        EFillLayerType::kBackground
+    });
     let inherit = v.IsInheritedValue();
     let initial = v.IsInitialValue() || v.IsUnsetValue() || inherit && parent.is_none();
     let mut values = Vec::new();
     if initial {
-        values.push(std::ptr::null_mut());
+        values.push(initial_image);
     } else if inherit {
         let mut layer = if mask {
             parent.unwrap().MaskLayers()
@@ -905,7 +910,15 @@ fn ApplyLayerImages(
                 return Err(LonghandApplicationError::InvalidValue(id));
             }
             for value in &list.values {
-                values.push(ResolveStyleImage(id, b, value, root, media, images)?);
+                // css_parsing_utils.cc:5515-5539 ParseBackgroundOrMask inserts
+                // CSSInitialValue for each omitted image. CSSToStyleMap::
+                // MapFillImage (css_to_style_map.cc:119-130) keeps its layer,
+                // including a final color-only layer after one or more images.
+                values.push(if value.IsInitialValue() {
+                    initial_image
+                } else {
+                    ResolveStyleImage(id, b, value, root, media, images)?
+                });
             }
         } else {
             values.push(ResolveStyleImage(id, b, v, root, media, images)?);

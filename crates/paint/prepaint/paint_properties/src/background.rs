@@ -17,6 +17,76 @@ pub struct ResolvedBackgroundTile {
     pub tile_spacing: Size,
 }
 
+impl ResolvedBackgroundTile {
+    // Source: box_painter_base.cc:849-850 (DrawTiledBackground):
+    // `tiling_info.phase = snapped_dest.offset + geometry.ComputePhase()`, and
+    // box_painter_base.cc:799 "The phase is never snapped." BackgroundImageGeometry
+    // keeps the tile's offset within the unsnapped dest rect unsnapped
+    // (background_image_geometry.cc:179-193 SetRepeatX/Y, and :125-134 for a
+    // non-positive no-repeat offset); only a positive no-repeat offset moves the
+    // dest rect and rounds its origin (background_image_geometry.cc:111-124), with
+    // a zero phase. So a centred 1600px image in a 1265px box keeps its -167.5px
+    // offset and is sampled between texels, as Chromium draws it.
+    pub fn PhaseTile(
+        &self,
+        snapped_tile: PaintRect,
+        unsnapped_destination: PaintRect,
+        snapped_destination: PaintRect,
+    ) -> PaintRect {
+        let axis = |repeat: bool, tile_origin: f64, unsnapped: f64, snapped: f64, rounded: f64| {
+            let offset = tile_origin - unsnapped;
+            if !repeat && offset > 0.0 {
+                rounded
+            } else {
+                snapped + offset
+            }
+        };
+        PaintRect {
+            x: axis(
+                self.repeat_x,
+                self.tile_rect.x,
+                unsnapped_destination.x,
+                snapped_destination.x,
+                snapped_tile.x,
+            ),
+            y: axis(
+                self.repeat_y,
+                self.tile_rect.y,
+                unsnapped_destination.y,
+                snapped_destination.y,
+                snapped_tile.y,
+            ),
+            ..snapped_tile
+        }
+    }
+
+    // Source: core/paint/box_painter_base.cc:834-869. A generated image
+    // takes its dimensions from TileSize, including fractional round tiles.
+    // Apply the near-destination scale when resolving the gradient bounds.
+    pub fn GeneratedImageTile(
+        &self,
+        snapped_tile: PaintRect,
+        unsnapped_destination: PaintRect,
+        snapped_destination: PaintRect,
+    ) -> PaintRect {
+        let mut tile = self.PhaseTile(snapped_tile, unsnapped_destination, snapped_destination);
+        let extent = |size: f64, dest: f64| {
+            if (size - dest).abs() <= 0.5 {
+                dest
+            } else {
+                size
+            }
+        };
+        if self.repeat_x {
+            tile.width = extent(self.tile_rect.width, snapped_destination.width);
+        }
+        if self.repeat_y {
+            tile.height = extent(self.tile_rect.height, snapped_destination.height);
+        }
+        tile
+    }
+}
+
 fn LegacyRule(repeat: BackgroundRepeat, horizontal: bool) -> BackgroundRepeatRule {
     match repeat {
         BackgroundRepeat::kRepeat => BackgroundRepeatRule::kRepeat,

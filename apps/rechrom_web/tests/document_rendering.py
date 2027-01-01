@@ -191,13 +191,22 @@ window.addEventListener('load', () => {
 });
 </script>"""
 # Border and mask images must use the current style even when the same
-# physical fragments survive every frame. Keep unrelated layout changes out.
+# physical fragments survive every frame. A color-only final background
+# layer keeps the preceding tiles. Exercise both sides of the sweep seam
+# while shifting the mask independently of its clip.
 REPAINT = """<!doctype html>
 <style>
 body { margin:0 }
 div { position:absolute; top:24px; box-sizing:border-box; width:160px; height:100px }
 #box { left:24px; border:12px solid red }
 #mask { left:208px; background:blue }
+#stripes { left:24px; top:136px;
+  background:linear-gradient(red 50%, transparent 50%) 0 -4px / 100% 24px repeat-y, blue }
+#cutouts { left:208px; top:136px; background:blue;
+  mask:conic-gradient(black 25%, transparent 0 50%, black 0 75%, transparent 0)
+       0 0 / 32px 100% repeat-x }
+.b #stripes { background-position:0 4px }
+.b #cutouts { mask-position:8px 0 }
 #scroll { left:400px; overflow-y:scroll }
 #scroll::-webkit-scrollbar { width:20px }
 #scroll::-webkit-scrollbar-thumb { background:blue }
@@ -209,6 +218,7 @@ div { position:absolute; top:24px; box-sizing:border-box; width:160px; height:10
 .b #mask { -webkit-mask-box-image:linear-gradient(90deg, transparent 50%, black 50%) 0 fill }
 </style>
 <body class=a><div id=box></div><div id=mask></div>
+<div id=stripes></div><div id=cutouts></div>
 <div id=scroll><section style="height:300px"></section></div>
 <script>
 let frame = 0;
@@ -330,7 +340,7 @@ def check(browser, host):
                 page.goto(ORIGIN + "/repaint")
         # Chromium captures both surfaces at device scale 1. Skip the Web
         # build's 86px toolbar to compare the complete painted boxes.
-        clip = dict(x=24, y=24 + (86 if host else 0), width=344, height=100)
+        clip = dict(x=24, y=24 + (86 if host else 0), width=344, height=212)
         return metrics, page.screenshot(clip=clip)
     finally:
         page.close()
@@ -343,6 +353,6 @@ if __name__ == "__main__":
         host = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080/"
         actual, boxes = check(browser, host)
         assert actual == reference, (actual, reference)
-        assert boxes == expected_boxes, "Retained border or mask image differs from Chromium"
+        assert boxes == expected_boxes, "Retained border, gradient or mask differs from Chromium"
         print("Image requests and presentation match Chromium", actual)
         browser.close()

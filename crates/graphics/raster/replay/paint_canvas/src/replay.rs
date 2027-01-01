@@ -1720,10 +1720,18 @@ fn gradient_shader(
             )
         }
         command::PaintShaderKind::kConicGradient => {
+            // Blink platform/graphics/gradient.cc:500-526, ConicGradient::
+            // CreateShader. Rotate the coordinate system around the center.
+            // Offsetting the sweep interval would clamp across Skia's seam.
+            let center = point(shader.center);
+            let rotation = shader.rotation_angle as f32 - 90.;
+            if rotation != 0. {
+                matrix.preRotatePivot(rotation, center.fX, center.fY);
+            }
             skia::include::effects::SkGradient::SweepGradient(
-                point(shader.center),
-                (shader.start_angle + shader.rotation_angle - 90.) as f32,
-                (shader.end_angle + shader.rotation_angle - 90.) as f32,
+                center,
+                shader.start_angle as f32,
+                shader.end_angle as f32,
                 &gradient,
                 Some(&matrix),
             )
@@ -1731,6 +1739,29 @@ fn gradient_shader(
         command::PaintShaderKind::kPattern => None,
     };
     result.ok_or_else(|| io::Error::other("translated Skia rejected gradient shader"))
+}
+
+// Blink platform/graphics/gradient_generated_image.cc:33-61. CSS gradient
+// points are local to the generated image. Undo the paint-space offset before
+// converting them to SkScalar, so the same tile has the same hard color stops
+// at every document position. The draw matrix carries the placement.
+fn position_gradient_tile(
+    shader: &mut command::PaintShader,
+    tile_rect: command::PaintRect,
+    destination: command::PaintRect,
+) {
+    let offset = |point: &mut command::Offset| {
+        point.x -= tile_rect.x;
+        point.y -= tile_rect.y;
+    };
+    offset(&mut shader.start);
+    offset(&mut shader.end);
+    offset(&mut shader.center);
+    offset(&mut shader.center_offset);
+    offset(&mut shader.focal);
+    offset(&mut shader.tile_offset);
+    shader.transform.values[12] += destination.x;
+    shader.transform.values[13] += destination.y;
 }
 
 fn generated_shader_paint(flags: &CpuPaintFlags, alpha: f32) -> io::Result<SkPaint> {
@@ -1755,7 +1786,19 @@ fn generated_shader_paint(flags: &CpuPaintFlags, alpha: f32) -> io::Result<SkPai
         .or(source.op().paint_shader.as_ref())
         .ok_or_else(|| io::Error::other("translated generated shader has no authored value"))?;
     let mut paint = converted_paint_core(flags, alpha);
-    let authored = authored.to_skia();
+    let mut authored = authored.to_skia();
+    let op = source.op();
+    if let Some(index) = *mask_layer {
+        let tile = op.mask_layers[index].tile_rect.to_skia();
+        position_gradient_tile(&mut authored, tile, tile);
+    } else if matches!(
+        op.r#type,
+        paint_artifact::paint_op::PaintOpType::kDrawTiledGradient
+            | paint_artifact::paint_op::PaintOpType::kDrawGradientRect
+    ) {
+        let tile = op.tile_rect.to_skia();
+        position_gradient_tile(&mut authored, tile, tile);
+    }
     let shader = gradient_shader(&authored)?;
     paint.setShader(Some(shader));
     // Source: third_party/blink/renderer/platform/graphics/gradient.cc
@@ -5753,24 +5796,8 @@ impl<'target, 'pixels> TranslatedCanvas<'target, 'pixels> {
             ));
         }
 
-        // Source: skia/compat/canvas.rs paint_for_shader and
-        // Canvas::draw_gradient_tile_impl. Gradient geometry is authored in
-        // the original tile's coordinate space. Rebase it to one local tile,
-        // then place that tile at its resolved destination through the shader
-        // matrix. This preserves repeating-gradient phase and tile spacing.
         let mut shader = shader.clone();
-        let offset = |point: &mut command::Offset| {
-            point.x -= tile_rect.x;
-            point.y -= tile_rect.y;
-        };
-        offset(&mut shader.start);
-        offset(&mut shader.end);
-        offset(&mut shader.center);
-        offset(&mut shader.center_offset);
-        offset(&mut shader.focal);
-        offset(&mut shader.tile_offset);
-        shader.transform.values[12] += destination.x;
-        shader.transform.values[13] += destination.y;
+        position_gradient_tile(&mut shader, tile_rect, destination);
 
         let mut paint = command_paint(item, false);
         paint.setShader(Some(gradient_shader(&shader)?));

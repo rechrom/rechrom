@@ -411,6 +411,7 @@ pub fn ResolveMaskLayers(
         // SnappedDestRect. Keep the clip in the same property-space pixel
         // phase as the already-snapped tile; an unsnapped clip would apply
         // fractional coverage a second time at the mask's top/left edges.
+        let unsnapped_clip = clip;
         let clip = if !svg_effect_child && has_clip {
             PixelSnappedRect(&clip, pixel_snap_scale)
         } else {
@@ -437,9 +438,13 @@ pub fn ResolveMaskLayers(
             f64::from(fragment.GetLayoutObject().map_or(1.0, |object| object.StyleRef().EffectiveZoom())),
         );
         let tile_geometry = ResolveBackgroundTile(&layer.image, &positioning, tile_size);
-        let tile = if layer.image.shader.is_some()
-            || (image.is_some() && !tile_geometry.repeat_x && !tile_geometry.repeat_y)
-        {
+        let tile = if layer.image.shader.is_some() {
+            tile_geometry.GeneratedImageTile(
+                PixelSnappedRect(&tile_geometry.tile_rect, pixel_snap_scale),
+                unsnapped_clip,
+                clip,
+            )
+        } else if image.is_some() && !tile_geometry.repeat_x && !tile_geometry.repeat_y {
             // Source: background_image_geometry.cc SetNoRepeatX/Y and
             // box_painter_base.cc DrawTiledBackground. A single bitmap tile
             // paints into SnappedDestRect; keeping the unsnapped mask origin
