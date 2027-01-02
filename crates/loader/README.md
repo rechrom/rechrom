@@ -319,7 +319,17 @@ loader admits the original navigation request and installs an empty or
 UTF-8 HTML response (`document_loader.cc:2080–2102`,
 `render_frame_impl.cc:3004–3008`). Its static data stream shares the
 ordinary parser budget, stylesheet polling, image delivery and completion
-path. The initial empty document still has its own synchronous setup.
+path.
+
+An owner-created frame starts with its own initial empty document. Its
+first empty GET from the parent commits and parses synchronously before
+the inserting script can write into the child. This follows
+`RenderFrameImpl::BeginNavigation` and
+`SynchronouslyCommitAboutBlankForBug778318`
+(`render_frame_impl.cc:5873–5925,5948–5999`). The child can leave its
+WindowProxy uninitialized until first access (`local_window_proxy.cc:537–541`).
+Installing bindings then preserves the parser's ready state. History
+restores, srcdoc and subsequent navigations use the ordinary task turn.
 
 `LoaderEngine::ShouldComplete` combines the host's resource report with
 the live parser, task budget, dynamic scripts, load delays and pending

@@ -14,9 +14,9 @@ pub struct ProvisionalFrameOwner {
 }
 
 /// FrameLoader's provisional request (frame_loader.cc StartNavigation's
-/// `client_navigation_`): recorded by `StartNavigation` and started at the
-/// frame's next task turn, as the browser's commit enters the renderer as a
-/// new task.
+/// `client_navigation_`). Ordinary navigations start on the next frame task.
+/// The first parent-initiated empty child navigation can commit during
+/// insertion (render_frame_impl.cc:5873-5925).
 pub struct ProvisionalNavigation {
     pub request: URLRequest,
     pub load_type: FrameLoadType,

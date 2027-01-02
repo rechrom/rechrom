@@ -20,9 +20,12 @@ pub trait LocalFrameClient {
     /// Window. When unload ran, record its interval on
     /// `commit.owners.navigation` with `ApplyPreviousDocumentUnloadTiming`
     /// before publishing the new Window. Return that Window's executor.
+    /// An initial synchronous empty navigation can keep an uninitialized
+    /// WindowProxy lazy (local_window_proxy.cc:537-541).
     fn InstallNewDocument(
         &self,
         commit: &LoaderCommitRequest,
+        synchronous_empty: bool,
     ) -> io::Result<Option<LoaderDocumentWindowInstallation>>;
     /// DocumentLoader::CommitNavigation's URL step
     /// (LocalFrameClient::DispatchDidCommitLoad) and InitializeWindow's

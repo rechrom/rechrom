@@ -116,16 +116,9 @@ impl DOMJavaScriptBindings {
             });
             emit_mutation(mutation);
         });
-        // A lazy Window can bind after FrameLoader::Init has already
-        // finished its initial empty Document (document.cc:4028–4053).
-        // Binding is not a new navigation or Document::open.
-        {
-            let owner = document.borrow();
-            let document = owner.GetDocument();
-            if !document.IsInitialEmptyDocument() {
-                document.SetReadyState(dom::document_parser_lifecycle::DocumentReadyState::Loading);
-            }
-        }
+        // Document::ImplicitOpen (document.cc:4028-4053) sets loading
+        // when InstallDocumentParser runs. A lazy WindowProxy may be
+        // initialized after the empty response has already completed.
         let frame_validation = host.form_validation.take();
         let svg_dom = crate::modules::SVGDOM::installed(&host.web_api);
         let html_media = crate::modules::HTMLMedia::installed(&host.web_api);

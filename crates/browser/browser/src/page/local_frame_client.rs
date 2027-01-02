@@ -71,6 +71,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
     fn InstallNewDocument(
         &self,
         commit: &LoaderCommitRequest,
+        synchronous_empty: bool,
     ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
         if !commit.initialize_document {
             return Ok(None);
@@ -78,7 +79,7 @@ impl loader::LocalFrameClient for LocalFrameClientImpl {
         let frame = self
             .Frame()
             .ok_or_else(|| io::Error::other("detached LocalFrame commit"))?;
-        let installation = frame.CommitNewDocument(commit)?;
+        let installation = frame.CommitNewDocument(commit, synchronous_empty)?;
         *self.pending_did_clear_window.borrow_mut() =
             frame.DomWindow().map(|window| Rc::downgrade(&window));
         Ok(installation)
@@ -885,7 +886,7 @@ impl LocalFrame {
     /// the parent Document's load event waits for the child
     /// (IncrementLoadEventDelayCount), a pending history restore replaces
     /// the owner's request, and the frame's FrameLoader records the
-    /// provisional navigation for its next task turn.
+    /// navigation, committing an initial empty response synchronously.
     pub(super) fn StartOwnerNavigation(&self, mut navigation: FrameOwnerNavigation) {
         let _frame = browser_tracing::timeline::enter(self.state.Identity(), browser_tracing::timeline::frame().root);
         // FrameLoader::StartNavigation's javascript: branch
@@ -948,6 +949,7 @@ impl LocalFrame {
     pub(super) fn CommitNewDocument(
         self: &Rc<Self>,
         commit: &LoaderCommitRequest,
+        synchronous_empty: bool,
     ) -> io::Result<Option<loader::LoaderDocumentWindowInstallation>> {
         let created = commit
             .document
@@ -996,7 +998,15 @@ impl LocalFrame {
         let reuse_window = created.ReusesInitialWindow();
         self.InstallPreparedDocument(runtime.clone(), reuse_window);
         self.DidAttachDocument(&runtime);
-        let window = self.InitializeWindow(&runtime, previous_window, disposition)?;
+        // LocalWindowProxy::UpdateDocument (local_window_proxy.cc:537-541).
+        // An uninitialized child proxy needs no script context to parse an
+        // empty response. The first contentDocument / contentWindow access
+        // creates it via EnsureWindowInHost in the caller's running runtime.
+        let window = if synchronous_empty && previous_window.is_none() {
+            None
+        } else {
+            self.InitializeWindow(&runtime, previous_window, disposition)?
+        };
         if let Some(window) = &window {
             runtime.SetWindow(window.clone());
         }
