@@ -2,6 +2,7 @@
 //! serialization.cc:783–949. A private inert Document owns the staging tree;
 //! the embedding lends only its Style/Layout lifecycle, never another Page.
 use super::{FragmentError, InteractionDocument};
+use std::{cell::RefCell, rc::Rc};
 use dom::{persistent_document::DOMNamespace, Document, DOM};
 use html_parser::{markup_fragment, parser::parser_content_policy::ParserContentPolicy};
 use interaction::embedder::{
@@ -32,14 +33,15 @@ fn CreateStagingDocumentForMarkupSanitization() -> DOM {
 /// of serialization.cc's stabilization loop.
 struct StagingDocument<'a> {
     exporter: &'a dyn IMarkupExportEngine,
-    document: DOM,
+    document: Rc<RefCell<DOM>>,
     lifecycle: Box<dyn MarkupSanitizationLifecycle>,
 }
 impl Drop for StagingDocument<'_> {
     fn drop(&mut self) {
-        self.lifecycle.Shutdown(&mut self.document);
-        self.document.GetDocumentMut().UnbindDOMWindow();
-        self.document.GetDocument().SetLifecycleActive(false);
+        self.lifecycle.Shutdown();
+        let mut document = self.document.borrow_mut();
+        document.GetDocumentMut().UnbindDOMWindow();
+        document.GetDocument().SetLifecycleActive(false);
     }
 }
 fn ContainsStyleElements(document: &Document, node: usize) -> bool {
@@ -102,7 +104,7 @@ impl StagingDocument<'_> {
         end: usize,
     ) -> Result<usize, FragmentError> {
         markup_fragment::CreateFragmentFromMarkupWithContext(
-            self.document.GetDocumentMut(),
+            self.document.borrow_mut().GetDocumentMut(),
             markup,
             start,
             end,
@@ -114,10 +116,10 @@ impl StagingDocument<'_> {
         .ok_or(FragmentError::ParseFailed)
     }
     fn ContainsStyleElements(&self, fragment: &usize) -> bool {
-        ContainsStyleElements(self.document.GetDocument(), *fragment)
+        ContainsStyleElements(self.document.borrow().GetDocument(), *fragment)
     }
     fn StripSvgUseNonLocalHrefs(&mut self, fragment: &usize) -> bool {
-        StripSvgUseNonLocalHrefs(self.document.GetDocumentMut(), *fragment)
+        StripSvgUseNonLocalHrefs(self.document.borrow_mut().GetDocumentMut(), *fragment)
     }
     fn Serialize(
         &mut self,
@@ -126,50 +128,47 @@ impl StagingDocument<'_> {
     ) -> Result<Vec<u16>, FragmentError> {
         if !inline_styles {
             return Ok(self.exporter.SerializeNode(&MarkupNodeContext {
-                document: self.document.GetDocument(),
+                document: self.document.borrow().GetDocument(),
                 node: *fragment,
                 resolve_urls: ResolveUrls::None,
             }));
         }
-        let body = self
-            .document
+        let body = self.document.borrow()
             .GetDocument()
             .BodyElement()
             .ok_or(FragmentError::ParseFailed)?;
-        self.document.GetDocumentMut().AppendChild(body, *fragment);
-        let result =
-            self.lifecycle
-                .WithMarkupView(&mut self.document, &|document, layout, styles| {
-                    self.exporter
-                        .SerializeRange(&MarkupRangeContext {
-                            document,
-                            layout,
-                            styles,
-                            source: MarkupRangeSource::StagingBody { body },
-                            options: CreateMarkupOptions {
-                                annotate_for_interchange: true,
-                                for_markup_sanitization: true,
-                                ..Default::default()
-                            },
-                        })
-                        .map_err(|error| match error {
-                            SerializationError::UnsupportedResource => {
-                                FragmentError::UnsupportedResource
-                            }
-                            _ => FragmentError::RequiresStyleSanitization,
-                        })
-                });
+        self.document.borrow_mut().GetDocumentMut().AppendChild(body, *fragment);
+        let result = self.lifecycle.WithMarkupView(&|document, layout, styles| {
+            self.exporter
+                .SerializeRange(&MarkupRangeContext {
+                    document,
+                    layout,
+                    styles,
+                    source: MarkupRangeSource::StagingBody { body },
+                    options: CreateMarkupOptions {
+                        annotate_for_interchange: true,
+                        for_markup_sanitization: true,
+                        ..Default::default()
+                    },
+                })
+                .map_err(|error| match error {
+                    SerializationError::UnsupportedResource => {
+                        FragmentError::UnsupportedResource
+                    }
+                    _ => FragmentError::RequiresStyleSanitization,
+                })
+        });
         // Source removes body children after each styled serialization, even
         // when this embedding cannot represent a required CSS resource value.
-        while let Some(child) = self
-            .document
-            .GetDocument()
+        let mut owner = self.document.borrow_mut();
+        let document = owner.GetDocumentMut();
+        while let Some(child) = document
             .Node(body)
             .Children()
             .first()
             .copied()
         {
-            self.document.GetDocumentMut().Remove(child);
+            document.Remove(child);
         }
         result
     }
@@ -180,14 +179,14 @@ impl StagingDocument<'_> {
         resolve: ResolveUrls,
     ) -> Result<Vec<u16>, FragmentError> {
         let fragment = markup_fragment::CreateFragmentFromMarkup(
-            self.document.GetDocumentMut(),
+            self.document.borrow_mut().GetDocumentMut(),
             markup,
             base_url,
             ParserContentPolicy::DisallowScriptingAndPluginContent,
             true,
         );
         Ok(self.exporter.SerializeNode(&MarkupNodeContext {
-            document: self.document.GetDocument(),
+            document: self.document.borrow().GetDocument(),
             node: fragment,
             resolve_urls: resolve,
         }))
@@ -209,8 +208,8 @@ pub fn CreateStrictlyProcessedMarkupWithContext(
     if markup.is_empty() {
         return Ok(None);
     }
-    let document = CreateStagingDocumentForMarkupSanitization();
-    let lifecycle = host.CreateLifecycle(&document);
+    let document = Rc::new(RefCell::new(CreateStagingDocumentForMarkupSanitization()));
+    let lifecycle = host.CreateLifecycle(Rc::downgrade(&document));
     let mut staging = StagingDocument {
         exporter,
         document,

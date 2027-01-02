@@ -28,6 +28,8 @@ pub struct StyleDocumentContext {
     base: Rc<DocumentURLValue>,
     security: SecurityContext,
     pub settings: StyleSettings,
+    pub has_media_elements: bool,
+    pub has_fullscreen_elements: bool,
     lifetime: Arc<AtomicBool>,
     counter: Rc<style_values::css_use_counter::CSSUseCounter>,
     resources: BTreeMap<usize, ResolvedStyleResources>,
@@ -50,6 +52,8 @@ impl StyleDocumentContext {
             },
             node_count,
             mode: CompatibilityMode::kNoQuirks,
+            has_media_elements: self.has_media_elements,
+            has_fullscreen_elements: self.has_fullscreen_elements,
             settings: &self.settings,
             versions: &self.versions,
             caches: &self.caches,
@@ -166,6 +170,8 @@ impl Default for StyleDocumentContext {
             pending: false,
             base: DocumentURLValue::Absolute("about:blank"),
             security: SecurityContext::NewInitial(Rc::new(SecurityOriginSchemeRegistry::default())),
+            has_media_elements: false,
+            has_fullscreen_elements: false,
             settings: {
                 let mut settings = StyleSettings::default();
                 settings.text_areas_are_resizable = false;

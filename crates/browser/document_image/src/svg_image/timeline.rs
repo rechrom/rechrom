@@ -24,10 +24,12 @@ impl IsolatedSVGDocument {
     /// image need not allocate a timeline or consult the clock.
     pub(super) fn UpdateStyle(&mut self) -> io::Result<()> {
         loop {
-            self.style_engine
-                .RecalcStyleForDocument(&mut self.document)
+            let changes = self.style_engine.RecalcStyle()
                 .map_err(|error| io::Error::other(error.to_string()))?;
-            let update = self.style_engine.TakePendingAnimationUpdate();
+            if changes.font_pending {
+                return Err(io::Error::other(style::DocumentStyleError::FontPending.to_string()));
+            }
+            let update = changes.animation;
             if update.IsEmpty() {
                 return Ok(());
             }
@@ -39,12 +41,12 @@ impl IsolatedSVGDocument {
                         origin: Instant::now(),
                         needs_frame: false,
                     });
-                    timeline.Advance(&mut self.document, Duration::ZERO, 0)?;
+                    timeline.Advance(&mut self.document.borrow_mut(), Duration::ZERO, 0)?;
                     self.timeline.insert(timeline)
                 }
             };
             let output = timeline.engine.ApplyImageAnimationUpdate(update);
-            if !timeline.ApplyToDocument(&mut self.document, output) {
+            if !timeline.ApplyToDocument(&mut self.document.borrow_mut(), output) {
                 return Ok(());
             }
         }
@@ -171,7 +173,7 @@ impl super::SVGDocumentAnimation {
         let was_animated = self.ContainerIsAnimated(&self.container);
         if let Some(timeline) = &mut self.isolated.timeline {
             self.pending_repaint |= timeline.Advance(
-                &mut self.isolated.document,
+                &mut self.isolated.document.borrow_mut(),
                 frame_time,
                 begin_frame_sequence,
             )? || (was_animated && !timeline.needs_frame);

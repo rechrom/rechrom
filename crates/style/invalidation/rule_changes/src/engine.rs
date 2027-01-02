@@ -527,7 +527,7 @@ fn InvalidateChangedTreeScopes(
     // element under the tree scope of each slot it is (transitively)
     // assigned to.
     let mut slotted_by_scope: Option<HashMap<usize, Vec<usize>>> = None;
-    for scope in document.StyleSheets().Scopes() {
+    for &scope in document.Traverse(document.Root(), StyleRelation::ActiveTreeScopes).AsSlice() {
         if scope == document.Root() {
             continue;
         }

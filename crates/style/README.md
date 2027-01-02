@@ -27,17 +27,25 @@ A program with an existing DOM can use the default engine directly.
 Keep the same engine for subsequent edits to reuse its rule and selector caches.
 
 ```rust
-use style::embedder::{IStyleDocument, StyleRelation};
-use style::StyleEngine;
+use std::{cell::RefCell, rc::Rc};
+use style::{
+    embedder::{IStyleDocument, StyleEnvironment, StyleRelation},
+    queries::IStyleEngine,
+    StyleEngine,
+};
 
 let _heap = foundation::LayoutHeapScope::new();
-let mut owner = html_parser::html_parser::ParseHTML(
+let owner = Rc::new(RefCell::new(html_parser::html_parser::ParseHTML(
     "<!doctype html><style>body { width: 42px }</style><body>text</body>",
-);
-let mut engine = StyleEngine::for_document(&owner, Default::default(), Default::default());
-engine.RecalcStyleForDocument(&mut owner).unwrap();
+)));
+let source = Rc::downgrade(&owner);
+let inputs = Rc::new(StyleEnvironment::default());
+let mut engine = StyleEngine::new(source, inputs, Default::default());
+let changes = engine.RecalcStyle().unwrap();
+assert!(!changes.font_pending);
 
-let document: &dyn IStyleDocument = &owner;
+let tree = owner.borrow();
+let document: &dyn IStyleDocument = &*tree;
 let root = document.Root();
 let html = document.Traverse(root, StyleRelation::Children)
     .AsSlice().iter().copied()
@@ -83,14 +91,22 @@ before publishing styles. The host remains borrowed for the pass.
 ### Data and publication
 
 `document.Query(document.Root()).DocumentInfo()` supplies the root handle,
-compatibility mode, node count, settings, cache allocators and version keys.
+compatibility mode, node count, settings, media and fullscreen presence,
+cache allocators and version keys. Traverse `ActiveTreeScopes` from the
+document root for the document and each connected shadow root in arena
+order. A single-scope host returns `StyleNodes::Single(Some(root))` here.
 `StyleIndex` checks the arena before following the `NodeId` edge.
 Use `FirstWithId` or `AllWithId` for HTML ID attributes within a scope.
 The browser uses its existing tree-scope index.
 
-`StyleSheets().ParserEnvironment()` borrows the policy, URL data, use counter
-and execution lifetime. `Query(index).Image(url)` borrows the image request
-and metadata in one lookup. `Resources()` reads the node’s SVG lengths.
+`StyleSheets().ParserEnvironment()` lends policy, URL data and the use
+counter. Its `CreateExecutionContext` binds a parser to the document lifetime.
+Only the document can end that lifetime.
+
+`Query(index).Image(url)` borrows request identity and metadata in one lookup.
+A fetched image calls `IStyleImageContent::Retain()` once to keep the same
+request through the read-only `ImageResourceContentLease` interface.
+`Resources()` reads the node’s SVG lengths.
 Scrollbar matching records font dependencies through the document after
 releasing the node borrow. Style computes image fallback adjustments and
 date field widths using borrowed facts and the injected text metrics.
@@ -193,8 +209,10 @@ A clean check shares the live document cell with other readers. A dirty pass
 takes one exclusive document borrow. Each borrow must identify the original
 root. Document shutdown calls `IStyleDocumentObserver::DidDetach` after layout
 detach to release cached resources even when a client retains the old engine.
-Stack-owned hosts use `for_document` and lend the tree for each
-`RecalcStyleForDocument` call.
+Isolated SVG images and markup sanitization use the same weak binding.
+Release the document borrow before calling `RecalcStyle()`. SVG consumes
+`changes.animation` before the next layout and retries style after applying
+animation mutations. Stack-owned fixtures use `style::testing` in tests only.
 
 ### Dirty inputs
 

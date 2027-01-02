@@ -657,6 +657,14 @@ fn style_document_distinguishes_dom_children_and_slot_assignment() {
     let root = document.Root();
     // Stable IDs are document-wide. HTML IDs follow the supplied tree scope
     // even when distribution gives the two nodes the same flat parent.
+    assert_eq!(document.Traverse(root, ActiveTreeScopes).AsSlice(), &[root, shadow]);
+    assert!(document.Traverse(host, ActiveTreeScopes).First().is_none());
+    let scope = document.Query(shadow).StyleTreeScope().unwrap();
+    let identity = unsafe { &*scope.Get() };
+    assert_eq!(document.StyleTreeScopeRoot(Some(identity)), Some(shadow));
+    let other = dom::DOM::new();
+    let foreign: &dyn IStyleDocument = &other;
+    assert_eq!(foreign.StyleTreeScopeRoot(Some(identity)), None);
     let fallback_id = document.Query(fallback).node.Id();
     assert_eq!(document.Traverse(root, NodeId(fallback_id)).First(), Some(fallback));
     assert_eq!(document.Traverse(root, FirstWithId("child")).First(), Some(child));
@@ -797,6 +805,7 @@ fn standalone_host_recalculates_without_a_browser_document() {
         }
         fn Traverse(&self, i: usize, edge: StyleRelation) -> StyleNodes<'_> {
             StyleNodes::Single(match edge {
+                StyleRelation::ActiveTreeScopes if i == self.Root() => Some(i),
                 StyleRelation::NodeId(id) => id
                     .checked_sub(10)
                     .and_then(|n| usize::try_from(n).ok())
@@ -926,10 +935,11 @@ fn standalone_host_recalculates_without_a_browser_document() {
     let read = source.borrow();
     let sheets = read.StyleSheets();
     assert!(std::ptr::eq(sheets.Active().next().unwrap().1, &read.context.sheets[0]));
-    assert_eq!(sheets.Scopes(), [read.Root()]);
+    assert_eq!(read.Traverse(read.Root(), StyleRelation::ActiveTreeScopes).AsSlice(), &[read.Root()]);
     assert!(!sheets.HasPendingEdits());
-    assert!(!sheets.HasMediaElements());
-    assert!(!sheets.HasFullscreenElements());
+    let info = read.Query(read.Root()).DocumentInfo();
+    assert!(!info.has_media_elements);
+    assert!(!info.has_fullscreen_elements);
     assert!(engine.RecalcStyle().unwrap().impact.IsEmpty());
     drop(read);
     source.borrow_mut().subject.Set(StyleNodeState::Hover, true);

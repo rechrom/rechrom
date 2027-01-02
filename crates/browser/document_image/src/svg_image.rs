@@ -1,6 +1,8 @@
 #![allow(non_snake_case)]
 
-use style::embedder::{IStyleDocumentObserver as _, StyleEnvironment};
+use std::cell::RefCell;
+use style::embedder::StyleEnvironment;
+use style::queries::IStyleEngine;
 use layout::lifecycle::PaintInputScope as _;
 mod timeline;
 
@@ -72,8 +74,8 @@ static NEXT_NESTED_IMAGE_ID: std::sync::atomic::AtomicU64 =
 /// An isolated document owns its style engine from the first update, even
 /// if preparing the image fails before it has a layout tree.
 struct IsolatedSVGDocument {
-    document: DOM,
-    style_engine: style::StyleEngine,
+    document: Rc<RefCell<DOM>>,
+    style_engine: Box<dyn IStyleEngine>,
     style_inputs: Rc<StyleEnvironment>,
     animation: Rc<dyn animation::IAnimationEngine>,
     timeline: Option<Box<timeline::ImageTimeline>>,
@@ -519,8 +521,12 @@ impl SVGImageDecoder {
         let media = ImageMediaData(&container, self.host_environment_.prefers_reduced_motion);
         document.GetDocumentMut().UpdateSVGUseInstances();
         let style_inputs = Rc::new(StyleEnvironment::default());
+        let document = Rc::new(RefCell::new(document));
+        let source = Rc::downgrade(&document);
         let mut isolated = IsolatedSVGDocument {
-            style_engine: style::StyleEngine::for_document(&document, style_inputs.clone(), self.style_components.clone()),
+            style_engine: Box::new(style::StyleEngine::new(
+                source, style_inputs.clone(), self.style_components.clone(),
+            )),
             style_inputs,
             document,
             animation: self.animation.clone(),
@@ -538,7 +544,7 @@ impl SVGImageDecoder {
         );
         isolated.style_inputs.SetMedia(media);
         isolated.UpdateStyle()?;
-        let document = &mut isolated.document;
+        let mut document = isolated.document.borrow_mut();
         // ForceSynchronousDocumentInstall has parsed the document and run
         // its load steps. An SVGImageElement's SVGImageLoader queued its
         // ImageLoader update (ImageLoader::UpdateFromElement ->
@@ -573,7 +579,7 @@ impl SVGImageDecoder {
             match LoadStaticDataImage(self.static_data_fetcher_, self.images.as_deref(), &source) {
                 Ok(image) => {
                     let _ = dom::image_resource::ImageNotifyFinished(
-                        document,
+                        &mut document,
                         &mut images,
                         source,
                         image,
@@ -581,7 +587,7 @@ impl SVGImageDecoder {
                     );
                 }
                 Err(_) => {
-                    let _ = dom::image_resource::ImageNotifyFailed(document, source);
+                    let _ = dom::image_resource::ImageNotifyFailed(&mut document, source);
                 }
             }
         }
@@ -598,6 +604,7 @@ impl SVGImageDecoder {
         let root = FindSVG(document.GetDocument(), document.GetDocument().Root())
             .expect("prepared SVG document has its root");
         let root_node_id = document.GetDocument().Node(root).Id();
+        drop(document);
         let isolated_environment = IsolatedEnvironment(&self.host_environment_, &container);
         Ok(SVGDocumentAnimation {
             resource_id,
@@ -749,15 +756,16 @@ impl SVGDocumentAnimation {
         // LayoutImageResource observers (ImageResourceContent::
         // NotifyObservers -> LayoutSVGImage::ImageChanged); Layout rejects
         // the unchanged catalog itself.
+        let owner = self.isolated.document.borrow();
+        let document = owner.GetDocument();
         self.engine.UpdateFrame(layout::mutation::FrameUpdate::Input(
-            self.isolated.document.GetDocument(),
+            document,
             LayoutMutation::ImagesChanged(Arc::clone(&self.images)),
         ));
         if !self.layout_environment_dirty {
             return;
         }
         self.layout_environment_dirty = false;
-        let document = self.isolated.document.GetDocument();
         self.engine.UpdateFrame(layout::mutation::FrameUpdate::Input(
             document,
             LayoutMutation::SetFrameEnvironment(Arc::clone(&self.environment)),
@@ -798,8 +806,11 @@ impl SVGDocumentAnimation {
         // SVGImage::Draw always applies (or clears) view info before lifecycle
         // update. This is required when consecutive container variants select
         // different fragments on the same retained nested document.
-        ApplySVGImageViewInfo(&mut self.isolated.document, &self.container.view_specification)?;
-        self.isolated.document.GetDocumentMut().UpdateSVGUseInstances();
+        {
+            let mut document = self.isolated.document.borrow_mut();
+            ApplySVGImageViewInfo(&mut document, &self.container.view_specification)?;
+            document.GetDocumentMut().UpdateSVGUseInstances();
+        }
         self.isolated.style_inputs.SetMedia(ImageMediaData(
             &self.container,
             self.environment.prefers_reduced_motion,
@@ -834,10 +845,11 @@ impl SVGDocumentAnimation {
         self.SendLayoutEnvironment();
         // Document::UpdateStyleAndLayoutTree's layout-tree stage: the
         // document mode (Document::SetCompatibilityMode), then attachment.
-        self.isolated.document
+        self.isolated.document.borrow_mut()
             .UpdateLayoutTree(&mut self.engine, &dom::UserInteractionState::default());
         {
-            let _lease = layout::lifecycle::DocumentLease::new(self.isolated.document.GetDocument());
+            let document = self.isolated.document.borrow();
+            let _lease = layout::lifecycle::DocumentLease::new(document.GetDocument());
             // This isolated image shares the host FontCache. Leave any
             // misses for the host to resolve and finish this synchronous
             // sample with the fallback metrics already used by Layout.
@@ -847,6 +859,7 @@ impl SVGDocumentAnimation {
             self.engine.UpdateFrame(layout::mutation::FrameUpdate::PreparePaint);
         }
         let artifact = {
+            let document = self.isolated.document.borrow();
             self.engine.WithPaintInput(|layout_output| {
                 let _svg_resources =
                     self.engine
@@ -858,7 +871,7 @@ impl SVGDocumentAnimation {
                     .Update(
                         paint::PaintUpdateInput {
                             layout: layout_output,
-                            dom: self.isolated.document.GetDocument(),
+                            dom: document.GetDocument(),
                             frames: None,
                             editing: Default::default(),
                             lifecycle: None,
@@ -986,7 +999,7 @@ impl DocumentImage for SVGDocumentAnimation {
             ));
         }
         let sizing = EffectiveIntrinsicSizing(
-            self.isolated.document.GetDocument(),
+            self.isolated.document.borrow().GetDocument(),
             &self.resource_view_specification,
             self.intrinsic_sizing,
         )?;
@@ -1059,7 +1072,7 @@ impl DocumentImage for SVGDocumentAnimation {
                 self.container = container;
                 if self.container.width == 0 && self.container.unrounded_size_bits.is_none() {
                     self.container.width = EffectiveIntrinsicSize(
-                        self.isolated.document.GetDocument(),
+                        self.isolated.document.borrow().GetDocument(),
                         &self.container.view_specification,
                         self.intrinsic_sizing,
                     )?
@@ -1067,7 +1080,7 @@ impl DocumentImage for SVGDocumentAnimation {
                 }
                 if self.container.height == 0 && self.container.unrounded_size_bits.is_none() {
                     self.container.height = EffectiveIntrinsicSize(
-                        self.isolated.document.GetDocument(),
+                        self.isolated.document.borrow().GetDocument(),
                         &self.container.view_specification,
                         self.intrinsic_sizing,
                     )?

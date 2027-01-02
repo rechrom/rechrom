@@ -333,6 +333,8 @@ impl<'a> StyleNodeView<'a> {
                     handle: doc.RootHandle(),
                     node_count: doc.NodeCount(),
                     mode: doc.GetCompatibilityMode(),
+                    has_media_elements: doc.HasMediaElementsForStyle(),
+                    has_fullscreen_elements: doc.HasFullscreenElements(),
                     settings: doc.StyleSettings(),
                     versions: &doc.tree_versions,
                     caches: &doc.style_caches,

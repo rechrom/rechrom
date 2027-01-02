@@ -1129,7 +1129,7 @@ impl<'d> StyleResolver<'d, '_> {
                 UASheetCacheKeyIndex::kMathMLUASheet,
             );
         }
-        if self.document.StyleSheets().HasFullscreenElements() {
+        if self.document.Query(self.document.Root()).DocumentInfo().has_fullscreen_elements {
             func(
                 self.DefaultStyleOrEmpty(self.collaborators.fullscreen_user_agent_rules.as_ref()),
                 UASheetCacheKeyIndex::kFullscreenUASheet,

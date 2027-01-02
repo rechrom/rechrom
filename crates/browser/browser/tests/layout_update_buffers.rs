@@ -1,5 +1,6 @@
 /// These fixtures attach synthetic node ids with no DOM; each Layout door
 // call borrows an empty Document for its call-scoped lease.
+use style::testing::StyleEngineTesting as _;
 use layout::lifecycle::PaintInputScope as _;
 mod support;
 use browser::PageHostEnvironment;

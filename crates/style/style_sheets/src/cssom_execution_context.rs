@@ -222,12 +222,7 @@ impl DocumentCSSOMSource {
             .is_none_or(|owner| owner.identity != identity)
         {
             let active_execution = has_execution.then(|| {
-                ExecutionContext::new(
-                    identity.Identity(),
-                    parser.lifetime.clone(),
-                    secure,
-                    parser.counter.clone(),
-                )
+                parser.CreateExecutionContext(identity.Identity(), secure)
             });
             let execution = Rc::new(std::cell::RefCell::new(
                 active_execution
@@ -252,12 +247,7 @@ impl DocumentCSSOMSource {
         }
         let owner = retained.as_mut().unwrap();
         if has_execution && owner.active_execution.is_none() {
-            let execution = ExecutionContext::new(
-                identity.Identity(),
-                parser.lifetime.clone(),
-                secure,
-                parser.counter.clone(),
-            );
+            let execution = parser.CreateExecutionContext(identity.Identity(), secure);
             *owner.execution.borrow_mut() = Rc::downgrade(&execution);
             owner.execution_attached.set(true);
             owner.active_execution = Some(execution);

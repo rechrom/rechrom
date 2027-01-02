@@ -1,4 +1,5 @@
 //! Document-owned SVG clip resources survive canonical style and frame updates.
+use style::testing::StyleEngineTesting as _;
 use layout::lifecycle::PaintInputScope as _;
 mod support;
 use support::test_thread;

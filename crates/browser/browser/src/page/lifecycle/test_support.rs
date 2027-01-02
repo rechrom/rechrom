@@ -4,6 +4,7 @@
 //! resident result. They drive the same doors the Page's lifecycle
 //! (`frame_step`) drives.
 #![allow(non_snake_case)]
+use style::testing::StyleEngineTesting as _;
 use layout::lifecycle::PaintInputScope as _;
 use dom::{DOMLayoutMutations, UserInteractionState, DOM};
 use layout::lifecycle::{ScrollLayoutFallback, ScrollLayoutResult};

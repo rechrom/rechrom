@@ -105,31 +105,7 @@ impl<'a> StyleSheetCollection<'a> {
         }
     }
 
-    pub fn Scopes(self) -> Vec<usize> {
-        match self.0 {
-            Source::Native(document) => document.ActiveTreeScopes(),
-            Source::Single { root, .. } => vec![root],
-        }
-    }
-
     pub fn IsAdopted(self, identity: u64, scope: usize) -> bool {
         matches!(self.0, Source::Native(document) if document.IsStyleSheetAdoptedByTreeScope(identity, scope))
-    }
-
-    /// Media controls and fullscreen UA rules are conditional on live content.
-    pub fn HasMediaElements(self) -> bool {
-        matches!(self.0, Source::Native(document) if document.HasMediaElementsForStyle())
-    }
-
-    pub fn HasFullscreenElements(self) -> bool {
-        matches!(self.0, Source::Native(document) if document.HasFullscreenElements())
-    }
-
-    /// Resolve against the owning document. A single tree always uses its root.
-    pub fn ScopeRoot(self, scope: Option<&style_values::TreeScope>) -> Option<usize> {
-        match self.0 {
-            Source::Native(document) => document.StyleTreeScopeRoot(scope),
-            Source::Single { root, .. } => Some(root),
-        }
     }
 }

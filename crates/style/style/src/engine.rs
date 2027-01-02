@@ -402,8 +402,8 @@ impl DocumentStyleEngine {
         engine
     }
 
-    /// Stack-owned SVG and editing documents lend the tree on each pass.
-    pub fn for_document(owner: &StyleDocument, inputs: Rc<StyleEnvironment>, components: StyleComponents) -> Self {
+    /// Fixtures with stack-owned documents use the testing extension.
+    pub(crate) fn for_document(owner: &StyleDocument, inputs: Rc<StyleEnvironment>, components: StyleComponents) -> Self {
         Self::build(owner, inputs, components)
     }
 

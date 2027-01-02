@@ -198,7 +198,7 @@ impl UserAgentStyleSheets {
         let Some(media) = self.0.media.first() else {
             return defaults;
         };
-        if !document.StyleSheets().HasMediaElements() {
+        if !document.Query(document.Root()).DocumentInfo().has_media_elements {
             return defaults;
         }
         let mobile =
