@@ -673,7 +673,7 @@ fn CreateInitialFont(media: &MediaValuesCachedData, font_zoom: f32, builder: &mu
     let size = media.em_size * font_zoom;
     description.SetComputedSize(size);
     description.SetAdjustedSize(size);
-    builder.StageFontDescription(&description);
+    builder.StageFontDescription(description);
 }
 
 // cpp: style_resolver.cc:2386-2423; h:103. Rechrom documents are never
@@ -707,7 +707,7 @@ fn InitialStyleBuilderFor(
     );
     let mut document_font_description = builder.GetFontDescription().clone();
     document_font_description.SetLocale(locale.clone());
-    builder.StageFontDescription(&document_font_description);
+    builder.StageFontDescription(document_font_description);
     builder.SetUserModify(EUserModify::kReadOnly);
     CreateInitialFont(media, font_zoom, &mut builder);
     builder

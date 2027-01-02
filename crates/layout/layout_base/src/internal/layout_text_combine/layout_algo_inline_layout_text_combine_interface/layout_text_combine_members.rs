@@ -58,9 +58,8 @@ pub fn LayoutTextCombineAssertStyleIsValid(style: &ComputedStyle) {
         debug_assert_eq!(style.LetterSpacing(), 0.0);
         debug_assert!(!style.HasAppliedTextDecorations());
         debug_assert_eq!(style.TextIndent(), &foundation::Length::Fixed(0.0));
-        let font = unsafe { &*style.GetFont() };
         debug_assert_eq!(
-            font.GetFontDescription().Orientation(),
+            style.GetFontDescription().Orientation(),
             FontOrientation::kHorizontal
         );
     }
@@ -81,8 +80,7 @@ pub fn LayoutTextCombineDesiredWidth(this: &LayoutTextCombine) -> f32 {
     this.CheckIsNotDestroyed();
     let style = this.StyleRef();
     debug_assert_eq!(
-        unsafe { &*style.GetFont() }
-            .GetFontDescription()
+        style.GetFontDescription()
             .Orientation(),
         FontOrientation::kHorizontal
     );
@@ -100,8 +98,7 @@ pub fn LayoutTextCombineDesiredWidth(this: &LayoutTextCombine) -> f32 {
 pub fn LayoutTextCombineComputeInlineSpacing(this: &LayoutTextCombine) -> f32 {
     this.CheckIsNotDestroyed();
     debug_assert_eq!(
-        unsafe { &*this.StyleRef().GetFont() }
-            .GetFontDescription()
+        this.StyleRef().GetFontDescription()
             .Orientation(),
         FontOrientation::kHorizontal
     );
@@ -313,7 +310,7 @@ pub fn LayoutTextCombineSetCompressedFont(
 // cpp: layoutng_inline/layout_text_combine.cc:216-223
 pub fn LayoutTextCombineUsingSyntheticOblique(this: &LayoutTextCombine) -> bool {
     this.CheckIsNotDestroyed();
-    unsafe { &*unsafe { &*this.Parent() }.StyleRef().GetFont() }
+    unsafe { &*this.Parent() }.StyleRef()
         .GetFontDescription()
         .IsSyntheticOblique()
 }

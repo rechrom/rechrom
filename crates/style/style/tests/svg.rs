@@ -299,7 +299,7 @@ fn svg_geometry_uses_zoomed_lengths_and_stroke_width_uses_unzoomed_lengths() {
     let mut font = builder.GetFontDescription().clone();
     font.SetSpecifiedSize(20.);
     font.SetComputedSize(40.);
-    builder.StageFontDescription(&font);
+    builder.StageFontDescription(font);
     for (id, text) in [
         (P::kCx, "1em"),
         (P::kCy, "1rem"),

@@ -387,7 +387,7 @@ fn create_managed_object(
         && kind != NodeKind::kText
         && previous.as_ref().is_some_and(|old| {
             let old_style = unsafe { &*old.object }.StyleRef();
-            !old_style.GetFont().is_null()
+            !old_style.BoundFont().is_null()
                 && unsafe { old.input.computed_style.as_ref() }.is_some_and(|old_canonical| {
                     FontRequestInputsEqual(old_canonical, unsafe { &*style })
                 })

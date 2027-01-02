@@ -73,6 +73,6 @@ pub(super) fn Apply(
     };
     let mut font = b.GetFontDescription().clone();
     font.SetOrientation(orientation);
-    b.StageFontDescription(&font);
+    b.StageFontDescription(font);
     Ok(())
 }

@@ -8,7 +8,7 @@ pub(super) fn LayoutBoxLocalCaretRectProvider(
     _shape: CaretShape,
 ) -> PhysicalRect {
     owner.CheckIsNotDestroyed();
-    let font = unsafe { owner.StyleRef().GetFont().as_ref() };
+    let font = unsafe { owner.StyleRef().BoundFont().as_ref() };
     let primary = font.and_then(|font| unsafe { font.PrimaryFont().as_ref() });
     let height = primary.map_or(LayoutUnit::default(), |primary| {
         LayoutUnit::from_f64(f64::from(primary.GetFontMetrics().Height()))

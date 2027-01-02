@@ -1415,12 +1415,12 @@ impl ComputedStyle {
 
     // cpp: layoutng_style/style/computed_style.h:796-798
     pub fn GetFontSizeStyle(&self) -> FontSizeStyle<'_> {
-        FontSizeStyle::new(unsafe { self.GetFont().as_ref() }, self.LineHeight(), self.EffectiveZoom())
+        FontSizeStyle::new(self.FontValue(), self.LineHeight(), self.EffectiveZoom())
     }
 
     // cpp: layoutng_style/style/computed_style.h:801-803
     pub fn GetFontDescription(&self) -> &FontDescription {
-        unsafe { &*self.GetFont() }.GetFontDescription()
+        self.FontValue().DescriptionRef()
     }
 
     // cpp: layoutng_style/style/computed_style.h:804-806
@@ -1468,7 +1468,7 @@ impl ComputedStyle {
 
     // cpp: layoutng_style/style/computed_style.h:836-838
     pub fn ComputedFontSizeAsFixedValue(&self) -> LayoutUnit {
-        Self::ComputedFontSizeAsFixed(unsafe { &*self.GetFont() })
+        LayoutUnit::FromFloatRound(self.ComputedFontSize())
     }
 
     // cpp: layoutng_style/style/computed_style.h:844-846
@@ -4504,7 +4504,7 @@ impl ComputedStyleBuilder {
     pub fn SetFontVariantEmoji(&mut self, emoji_variant: FontVariantEmoji) {
         let mut description = self.GetFontDescription().clone();
         description.SetVariantEmoji(emoji_variant);
-        self.SetFontDescription(&description);
+        self.SetFontDescription(description);
     }
 
     // cpp: layoutng_style/style/computed_style.h:3145-3154
@@ -4657,30 +4657,34 @@ impl ComputedStyleBuilder {
     /// Before Layout binds faces, stage only the CSS description. FontBuilder
     /// compares language override and palette identity separately from value
     /// equality (font_builder.cc:577-582, font_description.cc:154).
-    pub fn StageFontDescription(&mut self, description: &FontDescription) {
+    pub fn StageFontDescription(&mut self, description: FontDescription) {
         let current = self.GetFontDescription();
-        if current != description
+        if current != &description
             || current.FontLanguageOverride() != description.FontLanguageOverride()
             || current.GetFontPalette() != description.GetFontPalette()
         {
-            self.SetFont(Member::from_ptr(MakeGarbageCollected(Font::new(description.clone()))));
+            self.SetFontValue(super::style_font::StyleFont::new(description));
         }
     }
 
     // cpp: layoutng_style/style/computed_style.h:3241-3246
-    pub fn SetFontDescription(&mut self, description: &FontDescription) {
-        let font = unsafe { &*self.GetFont() };
-        if font.GetFontDescription() != description {
-            let selector = font.GetFontSelector();
+    pub fn SetFontDescription(&mut self, description: FontDescription) {
+        // Layout may adjust an already bound font for text-combine. Keep
+        // pre-layout adjustments independent of a live font selector.
+        let Some(font) = (unsafe { self.BoundFont().as_ref() }) else {
+            self.StageFontDescription(description);
+            return;
+        };
+        if font.GetFontDescription() != &description {
             self.SetFont(Member::from_ptr(MakeGarbageCollected(
-                Font::new_with_selector(description.clone(), selector),
+                Font::new_with_selector(description, font.GetFontSelector()),
             )));
         }
     }
 
     // cpp: layoutng_style/style/computed_style.h:3247-3249
     pub fn GetFontDescription(&self) -> &FontDescription {
-        unsafe { &*self.GetFont() }.GetFontDescription()
+        self.FontValue().DescriptionRef()
     }
 
     // cpp: layoutng_style/style/computed_style.h:3250
@@ -4690,7 +4694,7 @@ impl ComputedStyleBuilder {
 
     // cpp: layoutng_style/style/computed_style.h:3254-3256
     pub fn GetFontSizeStyle(&self) -> FontSizeStyle<'_> {
-        FontSizeStyle::new(unsafe { self.GetFont().as_ref() }, self.LineHeight(), self.EffectiveZoom())
+        FontSizeStyle::new(self.FontValue(), self.LineHeight(), self.EffectiveZoom())
     }
 
     // cpp: layoutng_style/style/computed_style.h:3259-3261
@@ -4707,7 +4711,7 @@ impl ComputedStyleBuilder {
     pub fn SetLetterSpacing(&mut self, letter_spacing: &Length) {
         let mut description = self.GetFontDescription().clone();
         description.SetLetterSpacing(letter_spacing);
-        self.SetFontDescription(&description);
+        self.SetFontDescription(description);
     }
 
     // cpp: layoutng_style/style/computed_style.h:3275-3277
@@ -4976,7 +4980,7 @@ impl ComputedStyleBuilder {
     pub fn SetWordSpacing(&mut self, word_spacing: &Length) {
         let mut description = self.GetFontDescription().clone();
         description.SetWordSpacing(word_spacing);
-        self.SetFontDescription(&description);
+        self.SetFontDescription(description);
     }
 
     // cpp: layoutng_style/style/computed_style.h:3496-3499

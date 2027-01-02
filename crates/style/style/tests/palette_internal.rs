@@ -87,7 +87,7 @@ fn palettes_retain_computed_style_owner_name_and_css_wide_inheritance() {
     let replacement = FontPalette::CreateKeyword(K::kLightPalette);
     equivalent.SetFontPalette(Some(replacement.clone()));
     assert!(b.GetFontDescription() == &equivalent);
-    b.StageFontDescription(&equivalent);
+    b.StageFontDescription(equivalent);
     let after = b.GetFontDescription().FontPaletteValue().unwrap();
     assert!(!std::sync::Arc::ptr_eq(&previous, &after));
     assert!(std::sync::Arc::ptr_eq(&replacement, &after));

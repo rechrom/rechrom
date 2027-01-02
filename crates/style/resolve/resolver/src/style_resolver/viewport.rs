@@ -272,7 +272,7 @@ pub fn PropagateStyleToViewport(
     if builder.GetFontDescription().Orientation() != orientation {
         let mut description = builder.GetFontDescription().clone();
         description.SetOrientation(orientation);
-        builder.StageFontDescription(&description);
+        builder.StageFontDescription(description);
     }
     TakeBuilderStyle(builder)
 }

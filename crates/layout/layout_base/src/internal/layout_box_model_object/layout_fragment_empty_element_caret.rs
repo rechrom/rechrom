@@ -13,7 +13,7 @@ pub(super) fn LayoutBoxModelObjectLocalCaretRectForEmptyElement(
     mut shape: CaretShape,
 ) -> LogicalRect {
     owner.CheckIsNotDestroyed();
-    let font = unsafe { owner.StyleRef().GetFont().as_ref() };
+    let font = unsafe { owner.StyleRef().BoundFont().as_ref() };
     let font_data = font.and_then(|font| unsafe { font.PrimaryFont().as_ref() });
     // `!IsEditable(*node)` on the real node under the Document lease.
     let node = owner.GetNode();

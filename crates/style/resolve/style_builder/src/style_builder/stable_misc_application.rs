@@ -179,7 +179,7 @@ pub(super) fn Apply(
                 ),
                 _ => unreachable!(),
             }
-            b.StageFontDescription(&d);
+            b.StageFontDescription(d);
         }
         _ => return Err(LonghandApplicationError::Unsupported(id)),
     }

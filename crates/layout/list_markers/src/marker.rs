@@ -307,7 +307,7 @@ impl ListMarker {
     // cpp: layoutng_list/list_marker.h:67-68
     // cpp: layoutng_list/list_marker_core.cc:65-76
     pub fn WidthOfSymbol(style: &ComputedStyle, list_style: &AtomicString) -> LayoutUnit {
-        let font = style.GetFont();
+        let font = style.BoundFont();
         let font_data = if font.is_null() {
             std::ptr::null()
         } else {
@@ -332,7 +332,7 @@ impl ListMarker {
         list_style: &AtomicString,
         width: LayoutUnit,
     ) -> PhysicalRect {
-        let Some(font) = (unsafe { style.GetFont().as_ref() }) else {
+        let Some(font) = (unsafe { style.BoundFont().as_ref() }) else {
             return PhysicalRect::default();
         };
         let Some(data) = (unsafe { font.PrimaryFont().as_ref() }) else {

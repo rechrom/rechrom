@@ -2,6 +2,7 @@ use std::cell::Cell;
 
 use super::scroll_snap_data::cc;
 use font_engine::description::Font;
+use super::style_font::StyleFont;
 use foundation::{AtomicString, BlendMode, Color, DynamicRangeLimit, DynamicRangeLimitKind, GCedHeapHashSet, HangingPunctuation, HashSet, ImageAnimationEnum, LineCap, LineJoin, MakeGarbageCollected, Member, PhysicalOffset, RespectImageOrientationEnum, ScopedRefPtr, String, TabSize, TextDirection, TextJustify, TouchAction, TraceIfNeeded, UnicodeBidi, Vector, Visitor, WeakMember, WindRule, WritingMode};
 use style_values::{ETextTransform, TextDecorationLine, TextDecorationSkipSpaces};
 use style_values::{EAlignmentBaseline, EAspectRatioType, EBackfaceVisibility, EBaselineSource, EBlockEllipsis, EBorderCollapse, EBorderStyle, EBoxAlignment, EBoxDecorationBreak, EBoxDirection, EBoxOrient, EBoxPack, EBoxSizing, EBreakBetween, EBreakInside, EBufferedRendering, ECaptionSide, ECaretAnimation, ECaretShape, EClear, EColorInterpolation, EColorRendering, EColumnFill, EColumnSpan, EColumnWrap, EContentVisibility, EContinue, ECursor, EDisplay, EDominantBaseline, EDraggableRegionMode, EEmptyCells, EFieldSizing, EFlexDirection, EFloat, EForcedColorAdjust, EFrameSizing, EGridLanesPack, EImageRendering, EInlineBlockBaselineEdge, EInsideLink, EInteractivity, EInternalOverscrollContainer, EInternalOverscrollPosition, EInternalUnbounded, EInterpolateSize, EIsolation, EListStylePosition, EMaskType, EMathShift, EMathStyle, EMaxContentSizing, EObjectFit, EOrder, EOriginTrialTestProperty, EOverflow, EOverflowAnchor, EOverflowWrap, EOverlay, EOverscrollBehavior, EOverscrollContainerType, EPageMarginSafety, EPointerEvents, EPosition, EPositionTryOrder, EPrintColorAdjust, EReadingFlow, EResize, ERubyAlign, ERubyOverhang, ERuleOverlap, EScrollAxisLock, EScrollInitialTarget, EScrollSnapStop, EScrollTargetGroup, EScrollbarWidth, EShapeRendering, ESpeak, ETableLayout, ETextAlign, ETextAlignLast, ETextAnchor, ETextAutospace, ETextBoxTrim, ETextCombine, ETextDecorationSkipInk, ETextDecorationStyle, ETextOrientation, ETextSecurity, ETransformBox, ETransformStyle3D, EUserDrag, EUserModify, EUserSelect, EVectorEffect, EViewTransitionScope, EVisibility, EWordBreak, Hyphens, LineBreak, QuotesData, RubyPosition, RuleBreak, RuleVisibilityItems, ScopedCSSNameList, StyleAspectRatio, StyleInitialLetter, TextDecorationThickness, TextEmphasisFill, TextEmphasisMark, TextWrapMode, TextWrapStyle};
@@ -259,10 +260,7 @@ impl ComputedStyleBase {
                 ) && foundation::ValuesEquivalent(
                     &unsafe { &*self.inherited_data_.Get() }.highlight_data_data_,
                     &unsafe { &*other.inherited_data_.Get() }.highlight_data_data_,
-                ) && foundation::ValuesEquivalent(
-                    &unsafe { &*self.inherited_data_.Get() }.font_,
-                    &unsafe { &*other.inherited_data_.Get() }.font_,
-                ) && foundation::ValuesEquivalent(
+                ) && self.FontValue().Equivalent(other.FontValue()) && foundation::ValuesEquivalent(
                     &unsafe { &*self.inherited_data_.Get() }.container_font_,
                     &unsafe { &*other.inherited_data_.Get() }.container_font_,
                 ) && unsafe { &*self.inherited_data_.Get() }.letter_spacing_
@@ -1865,7 +1863,7 @@ pub(crate) struct StyleInheritedData {
     pub(crate) inherited_forced_colors_data_: Member<StyleInheritedForcedColorsData>,
     pub(crate) inherited_visited_data_: Member<StyleInheritedVisitedData>,
     pub(crate) highlight_data_data_: Member<StyleHighlightDataData>,
-    pub(crate) font_: Member<Font>,
+    pub(super) font_: StyleFont,
     pub(crate) container_font_: Member<Font>,
     pub(crate) inherited_variables_: StyleInheritedVariables,
     pub(crate) letter_spacing_: Length,
@@ -9104,8 +9102,23 @@ impl ComputedStyleBase {
         unsafe { &(*(*self.misc_data_.Get()).misc_2_data_.Get()).flow_tolerance_ }
     }
     // cpp: layoutng_style/style/computed_style_base.h:1748-1750
+    pub(super) fn FontValue(&self) -> &StyleFont {
+        &unsafe { &*self.inherited_data_.Get() }.font_
+    }
+
+    /// Null on the canonical style, before layout has selected a font.
+    #[inline]
+    pub fn BoundFont(&self) -> *mut Font {
+        self.FontValue().BoundFont()
+    }
+
+    /// Shaping and paint require a layout-bound style. Optional consumers
+    /// use BoundFont, and description-only callers use GetFontDescription.
+    #[inline]
     pub fn GetFont(&self) -> *mut Font {
-        unsafe { &*self.inherited_data_.Get() }.font_.Get()
+        let font = self.BoundFont();
+        assert!(!font.is_null(), "layout font requested before binding");
+        font
     }
     // cpp: layoutng_style/style/computed_style_base.h:1755-1757
     pub fn ForcedColorAdjust(&self) -> EForcedColorAdjust {
@@ -9188,11 +9201,22 @@ impl ComputedStyleBuilderBase {
             FlowTolerance::from_keyword(style_values::CSSValueID::kNormal);
     }
     // cpp: layoutng_style/style/computed_style_base.h:12995-12997
-    pub fn GetFont(&self) -> *mut Font {
-        unsafe { &*self.inherited_data_ }.font_.Get()
+    pub(super) fn FontValue(&self) -> &StyleFont {
+        &unsafe { &*self.inherited_data_ }.font_
+    }
+
+    /// Null on the canonical style, before layout has selected a font.
+    #[inline]
+    pub fn BoundFont(&self) -> *mut Font {
+        self.FontValue().BoundFont()
     }
     // cpp: layoutng_style/style/computed_style_base.h:12999-13002
     pub fn SetFont(&mut self, value: Member<Font>) {
+        assert!(!value.Get().is_null(), "layout font binding must be live");
+        self.SetFontValue(StyleFont::Bound(value));
+    }
+
+    pub(super) fn SetFontValue(&mut self, value: StyleFont) {
         if unsafe { &*self.inherited_data_ }.font_ != value {
             let data = Self::AccessPtr(&mut self.inherited_data_, &self.access_.inherited_data_);
             unsafe { &mut *data }.font_ = value;
@@ -20367,7 +20391,7 @@ impl ComputedStyleBuilderBase {
         self.SetNonInheritedVariablesInternal(
             originating_element_style.NonInheritedVariablesInternal(),
         );
-        self.SetFont(Member::from_ptr(originating_element_style.GetFont()));
+        self.SetFontValue(*originating_element_style.FontValue());
         self.SetInheritedVariablesInternal(originating_element_style.InheritedVariablesInternal());
         self.SetLineHeight(originating_element_style.LineHeight());
         self.SetInForcedColorsMode(originating_element_style.InForcedColorsMode());
@@ -27349,10 +27373,7 @@ impl ComputedStyleBase {
                     diff |= FieldDifference::kColor.bits();
                 }
             }
-            if !foundation::ValuesEquivalent(
-                &unsafe { &*a.inherited_data_.Get() }.font_,
-                &unsafe { &*b.inherited_data_.Get() }.font_,
-            ) {
+            if !a.FontValue().Equivalent(b.FontValue()) {
                 diff |= FieldDifference::kAXStyle.bits();
                 diff |= FieldDifference::kReshape.bits();
             }
@@ -28942,7 +28963,7 @@ impl PartialEq for StyleInheritedData {
             &self.inherited_visited_data_,
             &other.inherited_visited_data_,
         ) && foundation::ValuesEquivalent(&self.highlight_data_data_, &other.highlight_data_data_)
-            && foundation::ValuesEquivalent(&self.font_, &other.font_)
+            && self.font_.Equivalent(&other.font_)
             && foundation::ValuesEquivalent(&self.container_font_, &other.container_font_)
             && self.inherited_variables_ == other.inherited_variables_
             && self.letter_spacing_ == other.letter_spacing_

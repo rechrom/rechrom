@@ -97,7 +97,7 @@ pub(super) fn WithCharacters<T>(node: &BlockNode, query: impl FnOnce(&[u16]) -> 
 // selected font while the token borrows the original DOM text.
 fn InkMetrics(node: &BlockNode) -> (LayoutUnit, LayoutUnit) {
     let style = node.Style();
-    let Some(font) = (unsafe { style.GetFont().as_ref() }) else {
+    let Some(font) = (unsafe { style.BoundFont().as_ref() }) else {
         return Default::default();
     };
     let Some(primary) = (unsafe { font.PrimaryFont().as_ref() }) else {

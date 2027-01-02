@@ -157,8 +157,8 @@ impl ComputedStyle {
         static HYPHEN: OnceLock<AtomicString> = OnceLock::new();
         let hyphen_minus = HYPHEN_MINUS.get_or_init(|| AtomicString::from_utf16(&[0x002D]));
         let hyphen = HYPHEN.get_or_init(|| AtomicString::from_utf16(&[0x2010]));
-        let primary_font = unsafe { (&*self.GetFont()).PrimaryFont() };
-        debug_assert!(!primary_font.is_null());
+        let Some(font) = (unsafe { self.BoundFont().as_ref() }) else { return hyphen_minus };
+        let primary_font = font.PrimaryFont();
         if !primary_font.is_null() && unsafe { (&*primary_font).GlyphForCharacter(0x2010) != 0 } {
             hyphen
         } else {

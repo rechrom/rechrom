@@ -39,7 +39,7 @@ pub(super) fn Apply(
             };
             let mut d = b.GetFontDescription().clone();
             d.SetFontPalette(palette);
-            b.StageFontDescription(&d);
+            b.StageFontDescription(d);
         }
         kInternalAlignContentBlock => {
             let value = if initial {

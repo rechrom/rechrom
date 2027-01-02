@@ -54,7 +54,7 @@ fn bound_font(object: &LayoutObject) -> (*mut font_engine::description::Font, bo
 }
 
 fn record_bound_font(object: &mut LayoutObject) -> *mut font_engine::description::Font {
-    let resolved_font = object.StyleRef().GetFont() as *mut font_engine::description::Font;
+    let resolved_font = object.StyleRef().BoundFont() as *mut font_engine::description::Font;
     let attachment = object.AttachmentMut();
     attachment.bound_font = Member::from_ptr(resolved_font);
     attachment.font_binding_clean = true;
@@ -96,7 +96,7 @@ fn mark_targeted_font_dirty(object: *mut LayoutObject) -> bool {
         && binding_clean
         && current.AttachedFirstLineStyle().is_null()
         && !previous_font.is_null()
-        && current.StyleRef().GetFont() as *mut font_engine::description::Font == previous_font
+        && current.StyleRef().BoundFont() as *mut font_engine::description::Font == previous_font
     {
         return false;
     }
@@ -159,8 +159,8 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
                     let builder = current.AnonymousStyleBuilder(unsafe { &*parent }.StyleRef(), display);
                     rebind_font_builder(builder)
                 } else {
-                    let font = unsafe { &*parent }.StyleRef().GetFont();
-                    if font.is_null() || (only_dirty && current.StyleRef().GetFont() == font) {
+                    let font = unsafe { &*parent }.StyleRef().BoundFont();
+                    if font.is_null() || (only_dirty && current.StyleRef().BoundFont() == font) {
                         std::ptr::null()
                     } else {
                         let mut builder = ComputedStyleBuilder::from_style(current.StyleRef());
@@ -232,8 +232,8 @@ fn rebind_fonts_from_constraint_space(root: &mut LayoutObject, only_dirty: bool)
                 owner_object = owner.Parent();
             }
             if !owner_object.is_null() {
-                let font = unsafe { &*owner_object }.StyleRef().GetFont();
-                if !font.is_null() && (!only_dirty || current.StyleRef().GetFont() != font) {
+                let font = unsafe { &*owner_object }.StyleRef().BoundFont();
+                if !font.is_null() && (!only_dirty || current.StyleRef().BoundFont() != font) {
                     let mut builder = ComputedStyleBuilder::from_style(current.StyleRef());
                     builder.SetFont(Member::from_ptr(font));
                     current.SetStyleWithChanges(builder.TakeStyle(), ApplyStyleChanges::kNo);

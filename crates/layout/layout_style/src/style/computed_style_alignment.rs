@@ -229,6 +229,6 @@ impl ComputedStyleBuilder {
         }
         let mut description = self.GetFontDescription().clone();
         description.SetOrientation(orientation);
-        self.SetFontDescription(&description);
+        self.SetFontDescription(description);
     }
 }

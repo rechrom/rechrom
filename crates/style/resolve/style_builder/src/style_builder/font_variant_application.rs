@@ -311,7 +311,7 @@ pub(super) fn Apply(
         }
         _ => return Err(LonghandApplicationError::Unsupported(id)),
     }
-    b.StageFontDescription(&d);
+    b.StageFontDescription(d);
     Ok(())
 }
 

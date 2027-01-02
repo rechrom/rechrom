@@ -422,7 +422,7 @@ pub(super) fn Apply(
         }
         _ => return Err(LonghandApplicationError::Unsupported(id)),
     }
-    b.StageFontDescription(&d);
+    b.StageFontDescription(d);
     Ok(())
 }
 // cpp: font_builder.cc:328-376; font_size_functions.cc:49-94,232-253.

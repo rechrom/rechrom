@@ -12,7 +12,7 @@ impl LayoutObject {
     #[inline(never)]
     pub fn IsFontFallbackValid(&self) -> bool {
         self.CheckIsNotDestroyed();
-        unsafe { &*self.StyleRef().GetFont() }.IsFallbackValid()
-            && unsafe { &*self.FirstLineStyleRef().GetFont() }.IsFallbackValid()
+        unsafe { self.StyleRef().BoundFont().as_ref() }.is_some_and(|font| font.IsFallbackValid())
+            && unsafe { self.FirstLineStyleRef().BoundFont().as_ref() }.is_some_and(|font| font.IsFallbackValid())
     }
 }

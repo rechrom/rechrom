@@ -15,7 +15,7 @@ pub(super) struct MathMetrics<'a> {
 impl<'a> MathMetrics<'a> {
     pub(super) fn new(style: &'a ComputedStyle) -> Self {
         // The computed style retains its selected font for this operation.
-        let font = unsafe { style.GetFont().as_ref() }
+        let font = unsafe { style.BoundFont().as_ref() }
             .and_then(|font| unsafe { font.PrimaryFont().as_ref() });
         Self { style, font }
     }
