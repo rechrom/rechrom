@@ -80,6 +80,7 @@ const ROOTS: &[(&str, Root)] = &[
     ("image_codec", Root::Platform),
     ("image_decoders", Root::Platform),
     ("avif_decoder", Root::Platform),
+    ("image_values", Root::Base),
     ("image_resource", Root::Platform),
     ("web_font_base", Root::Platform),
     ("web_font", Root::Platform),
@@ -2377,6 +2378,7 @@ fn style_three_doors() {
                 child.as_str(),
                 "skia" | "font_engine" | "canvas_2d" | "compositor_tree"
                     | "layout_style_paint" | "paint_input_types" | "canvas_resource"
+                    | "image_resource" | "weborigin" | "icu_text"
                     | "dom_node" | "navigation_history" | "icu" | "icu_bidi" | "icu_break" | "text_codec" | "text_break" | "animation" | "animation_data" | "compositor_animation" | "browser_tracing"
             ) {
                 violations.push(format!("style reaches {child} through {owner}"));

@@ -35,6 +35,7 @@ pub struct ImageEncodedResource {
     pub content_disposition: String,
 }
 pub struct DOMImageResourceContent {
+    request_id: image_resource::ImageRequestId,
     resource_buffer: RefCell<Option<std::sync::Arc<ImageEncodedResource>>>,
     resource_info: RefCell<Option<Rc<dyn image_resource::media_timing::ImageResourceInfo>>>,
     decoded_media: Cell<DecodedMediaFacts>,
@@ -52,8 +53,22 @@ pub struct DOMImageResourceContent {
     observers: RefCell<Vec<Weak<HTMLImageLoader>>>,
 }
 impl DOMImageResourceContent {
+    pub fn RequestId(&self) -> image_resource::ImageRequestId {
+        self.request_id
+    }
+
+    pub(super) fn StyleFrame(&self) -> Option<crate::style_document::StyleImageFrame> {
+        self.snapshot.borrow().as_ref().map(|image| crate::style_document::StyleImageFrame {
+            revision: image.revision,
+            natural_sizing: image.DocumentNaturalSizing(),
+        })
+    }
+
     pub fn Pending() -> Rc<Self> {
         Rc::new(Self {
+            request_id: image_resource::ImageRequestId(
+                std::num::NonZeroU64::new(foundation::NewUniqueObjectId()).expect("image request ID"),
+            ),
             resource_buffer: RefCell::new(None),
             resource_info: RefCell::new(None),
             decoded_media: Cell::new(DecodedMediaFacts::default()),

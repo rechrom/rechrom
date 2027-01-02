@@ -100,15 +100,16 @@ impl ElementStyleResources<'_> {
         value: &crate::css_values::CSSImageValue,
         override_resolution: f32,
     ) -> Result<FetchedImageBinding, LonghandApplicationError> {
-        let source = value.url_data.resolved_url.Utf8();
         use style_contracts::style_document::StyleImageResource;
-        let (resource, content, failed, is_document_image) = match self.document.Query(self.originating_index).Image(&source) {
-            StyleImageResource::Loaded { metadata, content, is_document } =>
-                (Some(metadata), Some(content), false, is_document),
-            StyleImageResource::Pending(content) => (None, Some(content), false, false),
-            StyleImageResource::Failed(content) => (None, Some(content), true, false),
-            StyleImageResource::Missing => (None, None, false, false),
-        };
+        let source = value.url_data.resolved_url.as_str();
+        let (resource, request, frame, failed, is_document_image) =
+            match self.document.Query(self.originating_index).Image(source) {
+                StyleImageResource::Loaded { metadata, request, frame, is_document } =>
+                    (Some(metadata), Some(request), frame, false, is_document),
+                StyleImageResource::Pending(request) => (None, Some(request), None, false, false),
+                StyleImageResource::Failed(request) => (None, Some(request), None, true, false),
+                StyleImageResource::Missing => (None, None, None, false, false),
+            };
         let id = resource.map_or(0, |resource| resource.id);
         let natural_size = resource.map(|resource| {
             gfx::SizeF::new(
@@ -117,7 +118,7 @@ impl ElementStyleResources<'_> {
             )
         });
         let resource_resolution = resource.map_or(1.0, |resource| resource.resolution_scale as f32);
-        let fetched = foundation::MakeGarbageCollected(StyleFetchedImage::new(
+        let mut fetched = StyleFetchedImage::new(
             value.url_data.clone(),
             id,
             natural_size,
@@ -128,10 +129,11 @@ impl ElementStyleResources<'_> {
             resource.is_some_and(|resource| resource.is_cors_same_origin),
             failed,
             resource.is_some_and(|resource| resource.known_to_be_opaque),
-        ));
-        if let Some(content) = content {
-            unsafe { &mut *fetched }.SetResourceContent(content.Retain());
+        );
+        if let Some(request) = request {
+            fetched.SetResourceFacts(request, frame);
         }
+        let fetched = foundation::MakeGarbageCollected(fetched);
         let image = std::ptr::NonNull::new(fetched.cast::<StyleImage>()).unwrap();
         if let Some(id) = std::num::NonZeroU64::new(id) {
             unsafe { FetchedImageBinding::FromResource(id, image) }

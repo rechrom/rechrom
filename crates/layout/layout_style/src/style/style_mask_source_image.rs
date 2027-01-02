@@ -163,11 +163,6 @@ static MASK_VTABLE: StyleImageVTable = StyleImageVTable {
             .FetchedImage()
             .is_some_and(|image| image.KnownToBeOpaque(style))
     },
-    CachedImage: |b| {
-        mask(b)
-            .FetchedImage()
-            .map_or(std::ptr::null_mut(), StyleImage::CachedImage)
-    },
     DependsOnCurrentColor: StyleImageDefaultDependsOnCurrentColor,
     IsLoadedAfterMouseover: StyleImageDefaultIsLoadedAfterMouseover,
     Trace: |b, v| mask(b).Trace(v),

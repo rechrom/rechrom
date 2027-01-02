@@ -67,7 +67,7 @@ pub fn AddImageResourceWithContent(
         .GetDocumentMut()
         .SetImageResourceContentDPR(image.id, image.content_dpr);
     // Populate the same canonical content before synchronous completion
-    // notification; Style and input retain this immutable decoder value.
+    // notification. Style reads sizing, input acquires the frame on demand.
     let content = content
         .or_else(|| owner.GetDocument().ImageResourceContentFor(&source))
         .unwrap_or_else(crate::persistent_document::DOMImageResourceContent::Pending);

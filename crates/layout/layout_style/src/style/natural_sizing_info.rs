@@ -13,7 +13,7 @@ pub struct NaturalSizingInfo {
 impl NaturalSizingInfo {
     /// SVGImageForContainer::GetNaturalDimensions. Keep missing axes
     /// distinct from zero until the caller supplies a default object size.
-    pub fn FromImageNaturalSizing(svg: image_resource::ImageNaturalSizing) -> Self {
+    pub fn FromImageNaturalSizing(svg: image_values::ImageNaturalSizing) -> Self {
         Self {
             size: gfx::SizeF::new(
                 svg.width.unwrap_or(0.0) as f32,

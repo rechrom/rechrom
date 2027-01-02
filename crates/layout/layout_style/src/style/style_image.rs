@@ -5,7 +5,7 @@ use foundation::{RespectImageOrientationEnum, ScopedRefPtr, Visitor};
 
 use super::computed_style::ComputedStyle;
 use super::forward::{
-    CSSValue, CSSValuePhase, Image, ImageResourceContent, ImageResourceObserver, Node,
+    CSSValue, CSSValuePhase, Image, ImageResourceObserver, Node,
 };
 use super::natural_sizing_info::NaturalSizingInfo;
 
@@ -41,7 +41,6 @@ pub struct StyleImageVTable {
     pub Data: fn(&StyleImage) -> WrappedImagePtr,
     pub ImageScaleFactor: fn(&StyleImage) -> f32,
     pub KnownToBeOpaque: fn(&StyleImage, &ComputedStyle) -> bool,
-    pub CachedImage: fn(&StyleImage) -> *mut ImageResourceContent,
     pub DependsOnCurrentColor: fn(&StyleImage) -> bool,
     pub IsLoadedAfterMouseover: fn(&StyleImage) -> bool,
     pub Trace: fn(&StyleImage, &mut Visitor),
@@ -175,11 +174,6 @@ impl StyleImage {
     // images still resolve their colors against this ComputedStyle.
     pub fn KnownToBeOpaque(&self, style: &ComputedStyle) -> bool {
         (self.vtable_.KnownToBeOpaque)(self, style)
-    }
-
-    // cpp: core/style/style_image.h:158-160
-    pub fn CachedImage(&self) -> *mut ImageResourceContent {
-        (self.vtable_.CachedImage)(self)
     }
 
     // cpp: core/style/style_image.cc:11-19
@@ -356,12 +350,6 @@ pub fn StyleImageDefaultErrorOccurred(_: &StyleImage) -> bool {
 #[allow(non_snake_case)]
 pub fn StyleImageDefaultImageScaleFactor(_: &StyleImage) -> f32 {
     1.0
-}
-
-// cpp: core/style/style_image.h:160
-#[allow(non_snake_case)]
-pub fn StyleImageDefaultCachedImage(_: &StyleImage) -> *mut ImageResourceContent {
-    std::ptr::null_mut()
 }
 
 // cpp: core/style/style_image.h:168

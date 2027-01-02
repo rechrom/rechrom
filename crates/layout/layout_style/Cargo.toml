@@ -9,7 +9,7 @@ gfx = { path = "../../base/gfx" }
 foundation = { path = "../../base/foundation" }
 font_contracts = { path = "../../text/font_contracts" }
 text_properties = { path = "../../text/text_properties" }
-image_resource = { path = "../../base/image_resource" }
+image_values = { path = "../../base/image_resource/image_values" }
 layout_geometry = { path = "../layout_geometry" }
 
 [lib]

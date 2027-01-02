@@ -7106,14 +7106,11 @@ fn style_resource_queries_keep_request_identity_and_read_live_settings() {
     let StyleImageResource::Pending(pending) = owner.Query(owner.Root()).Image(url) else {
         panic!("expected a pending request");
     };
-    fn same_request<T>(content: &dyn crate::embedder::IStyleImageContent, request: &Rc<T>) -> bool {
-        std::ptr::addr_eq(Rc::as_ptr(&content.Retain()), Rc::as_ptr(request))
-    }
-    assert!(same_request(pending, &request));
+    assert_eq!(pending, request.RequestId());
     assert_eq!(Rc::strong_count(&request), before);
     assert!(owner.GetDocumentMut().SetImageResourceFailed(url.into()));
     assert!(matches!(owner.Query(owner.Root()).Image(url),
-        StyleImageResource::Failed(failed) if same_request(failed, &request)));
+        StyleImageResource::Failed(failed) if failed == request.RequestId()));
 
     let doc = owner.GetDocumentMut();
     doc.ResetFailedImageResource(url);
@@ -7129,10 +7126,12 @@ fn style_resource_queries_keep_request_identity_and_read_live_settings() {
         known_to_be_opaque: false,
         is_cors_same_origin: false,
     });
-    let StyleImageResource::Loaded { metadata, content, is_document } = owner.Query(owner.Root()).Image(url) else {
+    let StyleImageResource::Loaded { metadata, request: loaded, is_document, frame } = owner.Query(owner.Root()).Image(url) else {
         panic!("expected the successful retry");
     };
-    assert!(is_document && same_request(content, &retry));
+    assert!(is_document && loaded == retry.RequestId());
+    assert_ne!(loaded, pending);
+    assert!(frame.is_none(), "metadata alone cannot produce a drawable frame");
     assert!(std::ptr::eq(metadata, owner.GetDocument().ImageResourceFor(url).unwrap()));
     let doc = owner.GetDocumentMut();
     doc.SetDefaultFontSize(18.);
