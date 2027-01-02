@@ -1,8 +1,8 @@
 // The private SFNT copy retains ordinary Unicode mappings for host hinting.
 // A format 12 group also maps U+F0000..U+FFFFD directly to glyphs 1..65534.
-// HarfRust reads the unmodified face. Omit layout tables here so the host
-// cannot substitute or reposition a glyph that has already been shaped.
-function canvasFont(bytes, groups) {
+// HarfRust reads the unmodified face. Canvas consumes final glyph IDs.
+// Retain GSUB for auto-hinting only when the face disables its lookups.
+function canvasFont(bytes, groups, keepGSUB) {
   const src = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
   if (![0x00010000, 0x4f54544f].includes(src.getUint32(0))) return null;
   const tables = new Map();
@@ -12,7 +12,8 @@ function canvasFont(bytes, groups) {
     // A worker without FontFace axis selection must keep using the
     // provider's outline at the requested coordinates.
     if (tag === 'fvar' && !('variationSettings' in FontFace.prototype)) return null;
-    if (['GSUB', 'GPOS', 'GDEF', 'kern', 'morx', 'mort', 'kerx', 'trak', 'DSIG'].includes(tag)) continue;
+    if (tag === 'GSUB' && !keepGSUB) continue;
+    if (['GPOS', 'GDEF', 'kern', 'morx', 'mort', 'kerx', 'trak', 'DSIG'].includes(tag)) continue;
     const offset = src.getUint32(entry + 8), length = src.getUint32(entry + 12);
     if (offset + length > bytes.length) return null;
     tables.set(tag, { entry, offset, length });
@@ -97,7 +98,7 @@ export function fontImports(memory, enabled, send) {
   // identity, never by a CSS name or a reusable linear-memory address.
   const faces = new Map();
   let retained = 0;
-  function register(id, p, n, axes, count, groups, groupCount) {
+  function register(id, p, n, axes, count, groups, groupCount, features, featureCount) {
     const cached = faces.get(id);
     if (cached) {
       faces.delete(id);
@@ -106,15 +107,13 @@ export function fontImports(memory, enabled, send) {
     }
     if (!context() || typeof FontFace !== 'function' || !self.fonts) return false;
     try {
-      const data = canvasFont(new Uint8Array(memory.buffer, p, n),
-        new Uint8Array(memory.buffer, groups, groupCount * 12));
-      if (!data) return false;
+      const bytes = new Uint8Array(memory.buffer, p, n);
+      const cmap = new Uint8Array(memory.buffer, groups, groupCount * 12);
       // SkFontArguments::VariationPosition::Coordinate is a big-endian
       // OpenType tag and an f32 value, stored as two little-endian words
       // in WASM. Bind the selection on the face, not the shared context.
-      let descriptors;
+      const descriptors = {};
       if (count) {
-        if (!(data.kind & 4)) return false;
         const view = new DataView(memory.buffer, axes, count * 8);
         const settings = [];
         for (let i = 0; i < count; i++) {
@@ -124,15 +123,40 @@ export function fontImports(memory, enabled, send) {
           if (!/^[ -~]{4}$/.test(name) || !Number.isFinite(value)) return false;
           settings.push(JSON.stringify(name) + ' ' + value);
         }
-        descriptors = { variationSettings: settings.join(', ') };
+        descriptors.variationSettings = settings.join(', ');
       }
-      const face = new FontFace('RechromData' + (id >>> 0), data.bytes, descriptors);
-      if (descriptors && (!face.variationSettings || face.variationSettings === 'normal')) return false;
-      // The WASM thread cannot pump promises during a synchronous strike.
-      if (face.status !== 'loaded') {
-        face.loaded.catch(() => {});
-        return false;
+      const family = 'RechromData' + (id >>> 0);
+      const create = options => {
+        const data = canvasFont(bytes, cmap, !!options.featureSettings);
+        if (!data || (count && !(data.kind & 4))) return;
+        const face = new FontFace(family, data.bytes, options);
+        // The WASM thread cannot pump promises during a synchronous strike.
+        if (face.status !== 'loaded') {
+          face.loaded.catch(() => {});
+          return;
+        }
+        if (count && (!face.variationSettings || face.variationSettings === 'normal')) return;
+        if (options.featureSettings && (!face.featureSettings || face.featureSettings === 'normal')) return;
+        return { face, kind: data.kind };
+      };
+      let registered;
+      if (featureCount && 'featureSettings' in FontFace.prototype) {
+        // Blink supplies the face's resolved features to hb_shape_full
+        // (harfbuzz_shaper.cc:325-353). Disable substitution on this face
+        // without changing the page's font or the shared Canvas context.
+        const tags = new Uint8Array(memory.buffer, features, featureCount * 4);
+        const settings = [];
+        for (let i = 0; i < tags.length; i += 4) {
+          const name = String.fromCharCode(...tags.subarray(i, i + 4));
+          settings.push(JSON.stringify(name) + ' 0');
+        }
+        registered = create({ ...descriptors, featureSettings: settings.join(', ') });
       }
+      // Without descriptor support or with a required LangSys feature,
+      // keep the private copy free of all substitution lookups.
+      registered ??= create(descriptors);
+      if (!registered) return false;
+      const { face, kind } = registered;
       self.fonts.add(face);
       while (faces.size && (faces.size >= 32 || retained + n > 16 * 1024 * 1024)) {
         const [key, entry] = faces.entries().next().value;
@@ -140,9 +164,9 @@ export function fontImports(memory, enabled, send) {
         retained -= entry.size;
         faces.delete(key);
       }
-      faces.set(id, { face, size: n, kind: data.kind });
+      faces.set(id, { face, size: n, kind });
       retained += n;
-      return data.kind;
+      return kind;
     } catch { return false; }
   }
 

@@ -184,6 +184,52 @@ test('downloaded strikes require a fractional control to infer pixel snapping', 
   assert.equal(api.snaps_advances(1, 3, 0.25), false);
 });
 
+test('a Canvas strike retains GSUB only with substitutions disabled', async t => {
+  const { readFile } = await import('node:fs/promises');
+  const font = await readFile(new URL('../../../assets/fonts/Roboto-Regular.ttf', import.meta.url));
+  const memory = new WebAssembly.Memory({ initial: Math.ceil((font.length + 20) / 65536) });
+  const bytes = new Uint8Array(memory.buffer);
+  bytes.set(font);
+  const groups = cmapGroups(memory, font.length, 0xf0000, 0xf0002, 1);
+  const features = font.length + 12;
+  bytes.set(new TextEncoder().encode('ccmpliga'), features);
+  class Face {
+    constructor(name, data, descriptors) {
+      this.status = 'loaded';
+      this.features = descriptors.featureSettings;
+      const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+      this.gsub = Array.from({ length: view.getUint16(4) },
+        (_, i) => view.getUint32(12 + 16 * i)).includes(0x47535542);
+    }
+    get featureSettings() { return this.features ?? 'normal'; }
+  }
+  const context = {
+    getImageData: () => ({ data: new Uint8ClampedArray(4) }),
+    measureText: () => ({ actualBoundingBoxAscent: 12 }),
+  };
+  const fonts = new Set();
+  for (const [name, value] of Object.entries({
+    self: { fonts }, FontFace: Face,
+    OffscreenCanvas: class { getContext() { return context; } },
+  })) {
+    const saved = globalThis[name];
+    globalThis[name] = value;
+    t.after(() => {
+      if (saved === undefined) delete globalThis[name];
+      else globalThis[name] = saved;
+    });
+  }
+  const api = fontImports(memory, true);
+  const args = [0, font.length, 0, 0, ...groups, features];
+  assert.equal(api.register(1, ...args, 2), 1);
+  assert.equal(api.register(2, ...args, 0), 1); // A required LangSys feature.
+  delete Face.prototype.featureSettings;
+  assert.equal(api.register(3, ...args, 2), 1);
+  assert.deepEqual(Array.from(fonts, face => [face.gsub, face.features]), [
+    [true, '"ccmp" 0, "liga" 0'], [false, undefined], [false, undefined],
+  ]);
+});
+
 test('variable typefaces register the selected axes in each worker', t => {
   // Exercise the SFNT directory and the SkFontArguments ABI. The mock
   // FontFace records the descriptors instead of parsing glyph outlines.

@@ -121,7 +121,7 @@ impl SkTypefaceVirtuals for Typeface {
         let selected = DataFace::new(
             data.font.WithSizeAndVariations(1., &variations),
             axes,
-            data.cmap.clone(),
+            data.tables.clone(),
         );
         let mut selection = self.0.selection.clone();
         selection.family = selected.family();
