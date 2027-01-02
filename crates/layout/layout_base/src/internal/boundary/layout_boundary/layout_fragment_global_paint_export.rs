@@ -1,10 +1,8 @@
 //! Document-global paint facts read live from the resident source tree.
 //!
-//! Canvas background selection (ViewPainter / BackgroundTransfersToView),
-//! the document background painted on paginated pages and their
-//! LayoutView-global positioning facts are read at paint time through a
-//! fragment's LayoutObject View(), as Chromium's painters read the LayoutView
-//! and document element. Nothing here is published into per-fragment slots.
+//! Canvas background selection (ViewPainter / BackgroundTransfersToView)
+//! reads the LayoutView and document element at paint time. Page backgrounds
+//! use the resident page fragments directly in fragment_tree.rs.
 
 #![allow(non_snake_case)]
 
@@ -234,72 +232,4 @@ pub(crate) fn CanvasBackgroundForRoot<'a>(
     // The selected fragment's Style() is that same StyleRef(), so the
     // admission above is the view's.
     ViewBackgroundForRoot(root_object, output)
-}
-
-/// The document element's own background facts for an arbitrary fragment of
-/// the result, reached through its LayoutObject's View(): LayoutView::StyleRef()
-/// as a kPageBorderBox paints it (BoxFragmentPainter, document canvas on each
-/// page). `output` is any cursor of the same result.
-pub(crate) fn DocumentElementBackgroundForObject<'a>(
-    object: &'a LayoutObject,
-    output: crate::layout_engine::PaintFragmentCursor<'a>,
-) -> Option<CanvasBackgroundPaintView<'a>> {
-    let view = unsafe { (object.View() as *const LayoutObject).as_ref() }?;
-    RootFragmentBackground(view, output)
-}
-
-/// LayoutView-global BoxBackgroundPaintContext facts of a paginated document
-/// background (view_painter.cc:397-402): the document element's positioning
-/// size and borders/padding, its first fragment's paint offset, and whether
-/// it has a background fixed to the viewport. Read live from the LayoutView
-/// of `object` and its resident root fragment; the page-local link and page
-/// area offsets are read by ResidentBoxGeometry from the page fragment.
-pub(crate) fn PageBackgroundViewFacts(
-    object: &LayoutObject,
-) -> Option<(crate::fragment_tree::PageBackgroundPaintData, Offset)> {
-    let view = unsafe { (object.View() as *const LayoutObject).as_ref() }?;
-    // The document element's own box (view_painter.cc:397-402 reads the
-    // root element's box geometry), a child of the LayoutView.
-    let root_object = DocumentElementObject(view)?;
-    let root_box = unsafe { DynamicTo::<LayoutBox>(root_object as *const LayoutObject).as_ref() }?;
-    if root_box.PhysicalFragmentCount() == 0 {
-        return None;
-    }
-    let fragment = unsafe { &*root_box.GetPhysicalFragment(0) };
-    // The root slot's stitched decoration size, else its border-box size.
-    let positioning_size = ExportStitchedDecorationData(fragment).map_or_else(
-        || {
-            let size = fragment.Size();
-            Size {
-                width: size.width.ToDouble(),
-                height: size.height.ToDouble(),
-            }
-        },
-        |decoration| decoration.size,
-    );
-    let border = fragment.Borders();
-    let padding = fragment.Padding();
-    Some((
-        crate::fragment_tree::PageBackgroundPaintData {
-            positioning_size,
-            positioning_area_offset: Offset::default(),
-            border: Edges {
-                top: border.top.ToDouble(),
-                right: border.right.ToDouble(),
-                bottom: border.bottom.ToDouble(),
-                left: border.left.ToDouble(),
-            },
-            padding: Edges {
-                top: padding.top.ToDouble(),
-                right: padding.right.ToDouble(),
-                bottom: padding.bottom.ToDouble(),
-                left: padding.left.ToDouble(),
-            },
-            // The LayoutView carries the propagated root background
-            // (StyleResolver::PropagateStyleToViewport), so its fixed
-            // attachment flag is the canvas background's.
-            has_background_fixed_to_viewport: view.IsBackgroundAttachmentFixedObject(),
-        },
-        RootElementPaintOffset(root_object),
-    ))
 }

@@ -265,20 +265,11 @@ fn CanvasBackgroundMarksFirstPaint(
     CompositeColor(painted_base, root_color) != document.base_background_color
 }
 
-/// document.GetLayoutView()->StyleRef() for a kPageBorderBox (the document
-/// background painted on each page), else the fragment's own style. The
-/// document element's style is read live through the fragment's View()
-/// (box_fragment_painter.cc PaintBoxDecorationBackgroundWithRectImpl reads
-/// the LayoutView's StyleRef() for a page border box). A hand-built fixture
-/// without a source cursor has no document element to read.
-fn BackgroundStyleForPainting<'n>(
-    node: PaintObject<'n, '_>,
-    fragment: &'n FragmentPaintData,
-) -> Option<&'n ComputedStyle> {
+/// Blink core/paint/box_fragment_painter.cc:1782-1797. A page border
+/// box paints the document canvas with LayoutView::StyleRef().
+fn BackgroundStyleForPainting(fragment: &FragmentPaintData) -> Option<&ComputedStyle> {
     if fragment.IsPageBorderBox() {
-        node.SourceCursor()
-            .and_then(|cursor| cursor.DocumentElementBackground())
-            .map(|root| root.style)
+        fragment.PageCanvasStyle()
     } else {
         fragment.Style()
     }
@@ -2312,7 +2303,7 @@ impl<'n, 'f, 'c, 'o> BoxFragmentPainter<'n, 'f, 'c, 'o> {
         {
             return;
         }
-        let Some(style) = BackgroundStyleForPainting(self.node, fragment) else {
+        let Some(style) = BackgroundStyleForPainting(fragment) else {
             return;
         };
         let background_images = style_values::Backgrounds(style);

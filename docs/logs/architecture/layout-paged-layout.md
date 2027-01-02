@@ -141,6 +141,48 @@ The positioning service drains ordinary candidates first. The builder
 finds each top-layer child after its predecessor has completed layout.
 When positioning is omitted the same traversal detects pending work.
 
+## Page backgrounds
+
+The sheet and border objects are detached from the document tree. Their
+parent chains cannot identify the document that owns the printed canvas.
+Within the current paint lease, follow the border box to its page area.
+The area fragments the document's `LayoutView`. This also works for pages
+added by positioning and wrappers rebuilt for the total page count.
+
+| Paint query | Source |
+|---|---|
+| `PageCanvasStyle` on the page border | The live `LayoutView` style after checking that the document element has a box. This includes a background propagated from `body`. |
+| `DocumentElementStyle` on either wrapper | The document element's own style, including when its background is transparent. |
+| Background positioning size | `LayoutView::RootBox().StitchedSize()` across all fragments, including repeated decorations when the root uses `box-decoration-break: clone`. |
+| Border and padding | The current page border fragment. |
+| Sheet image origin | The link to that border fragment and the root's first paint offset. |
+| Document image origin | The area's offset in the continuous fragmentation context. Vertical writing modes advance on the physical x axis. |
+
+The box painter now borrows `FragmentPaintData::PageCanvasStyle()` in place of
+`PaintFragmentCursor::DocumentElementBackground()`. Only the style crosses
+this boundary. The screen canvas keeps its existing root and body selection.
+
+The border fragment's style still supplies the print policy. With background
+printing disabled, `print-color-adjust: exact` inherited from the document
+element retains the canvas color. The color can come from a different element.
+PrePaint omits the frame overflow clip and the embedding viewport clip for a
+paginated root. The initial containing block sizes content, while the sheet
+also includes the margins. Descendants still install their own clips.
+
+The [page regressions](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/paged.rs)
+change page height, collect the layout heap and compare both page wrappers'
+geometry. With a 320 px sheet height, 20 px vertical margins, 4 px borders
+and 8 px vertical padding, consecutive areas start at 0, 256 and 512 px.
+The 614 px root stays continuous. A separate 743 px flow with cloned root
+decorations contributes 12 px per fragment, giving 779, 791 and 767 px over
+three, four and two pages respectively.
+
+A paint regression replays a 320 × 200 single sheet with 24 px horizontal
+and 20 px vertical margins. It checks the first and last painted regions
+and the white margins just beyond the bottom right corner. This catches a
+clip ending at (272, 160) even when the background query correctly describes
+a rectangle extending to (296, 180).
+
 ## Scope
 
 The default sheet has zero margins. [Named pages](layout-named-pages.md),
@@ -160,6 +202,9 @@ measurement but skip intrinsic measurement of the printed root.
 Revision `6c1d401fcca5e1b0030563a90c2f2bba168e0c15` under
 `third_party/blink/renderer/core`.
 
+- `frame/local_frame.cc:2645-2660` and `paint/paint_property_tree_builder.cc:2946-2952` omit the frame clip for paginated layout.
+- `paint/box_fragment_painter.cc:1782-1797,2205-2217` and `paint/box_painter_base.cc:620-650` select the canvas style and the page border's print policy.
+- `paint/box_background_paint_context.cc:92-114,134-154,176-200` and `paint/view_painter.cc:345-354` select the positioning box, stitched size, edges and image origins.
 - `frame/local_frame.cc:1570-1668` and `frame/local_frame_view.cc:3586-3667` describe frame selection, the initial containing block and teardown.
 - `css/resolver/style_resolver.cc:3698-3701` and `style/computed_style.cc:3128-3136` update viewport font orientation.
 - `layout/block_node.cc:1241-1250` and `layout/pagination_state.cc:22-40` store and own detached page boxes.

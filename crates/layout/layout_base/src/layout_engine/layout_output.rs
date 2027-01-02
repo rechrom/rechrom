@@ -1496,21 +1496,15 @@ impl<'a> PaintFragmentCursor<'a> {
     pub fn DocumentElementStyle(
         self,
     ) -> Option<&'a layout_style::style::computed_style::ComputedStyle> {
-        let object = unsafe { self.source.GetLayoutObject().as_ref() }?;
-        let view = unsafe { object.View().as_ref() }?;
+        let view = match self.PaintDataOption().and_then(FragmentPaintData::PageView) {
+            Some(view) => view,
+            None => {
+                let object = unsafe { self.source.GetLayoutObject().as_ref() }?;
+                unsafe { object.View().as_ref() }?
+            }
+        };
         let element = unsafe { view.DocumentElementBox().as_ref() }?;
         Some(element.StyleRef())
-    }
-
-    /// The document element's own background facts, reached from any fragment
-    /// through its LayoutObject's View(): the document element's box, the
-    /// view's child, as BoxFragmentPainter paints it for a kPageBorderBox.
-    /// The style is the document element's live ComputedStyle, borrowed.
-    pub fn DocumentElementBackground(
-        self,
-    ) -> Option<crate::fragment_tree::CanvasBackgroundPaintView<'a>> {
-        let object = unsafe { self.source.GetLayoutObject().as_ref() }?;
-        crate::internal::boundary::layout_boundary::DocumentElementBackgroundForObject(object, self)
     }
 
     /// Enter the source fragment graph through the opaque owner supplied by

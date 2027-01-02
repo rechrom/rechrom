@@ -25,6 +25,182 @@ const FLOW: &str = r#"<!doctype html><style>
 </style><div id=flow></div>"#;
 
 #[test]
+fn page_backgrounds_follow_the_document_canvas_and_current_border_box() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>
+            html { border:2px solid; padding:6px 10px }
+            body { margin:0; background:#357a49 }
+            @page { margin:20px 24px; border:4px solid; padding:8px 12px;
+                    @top-left { content:counter(pages) } }
+            div { height:598px }
+        </style><div></div>"#,
+        )
+        .unwrap();
+        for height in [320., 480., 320.] {
+            page.SetPrintPageArea(Some(Size {
+                width: 400.,
+                height,
+            }))
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            foundation::CollectLayoutHeapForTesting();
+            let doc = page.MainDocument();
+            let layout = doc.Layout().borrow();
+            layout
+                .WithPaintInput(|result| {
+                    let root = result.PaintCursor();
+                    let view = root.GetLayoutObject().unwrap();
+                    let element = root.DocumentElementStyle().unwrap();
+                    let area_height = height - 64.;
+                    assert_eq!(
+                        root.Children().count(),
+                        (614. / area_height).ceil() as usize
+                    );
+                    for (i, container) in root.Children().enumerate() {
+                        let border = container
+                            .Children()
+                            .find(|child| child.PaintData().IsPageBorderBox())
+                            .unwrap();
+                        let canvas = border.PaintData().PageCanvasStyle().unwrap();
+                        assert!(std::ptr::eq(canvas, view.StyleRef()));
+                        assert_eq!(canvas.BackgroundColor().GetColor().Rgb(), 0xff357a49);
+                        assert!(std::ptr::eq(
+                            container.DocumentElementStyle().unwrap(),
+                            element
+                        ));
+                        assert!(std::ptr::eq(
+                            border.DocumentElementStyle().unwrap(),
+                            element
+                        ));
+                        let sheet = container
+                            .PaintData()
+                            .PageContainerBackgroundGeometry()
+                            .unwrap();
+                        let paper = border.PaintData().PageDocumentBackgroundGeometry().unwrap();
+                        assert_eq!(sheet.positioning_size, paper.positioning_size);
+                        assert_eq!(
+                            (paper.positioning_size.width, paper.positioning_size.height),
+                            (320., 614.)
+                        );
+                        assert_eq!(
+                            (
+                                sheet.positioning_box_offset.x,
+                                sheet.positioning_box_offset.y
+                            ),
+                            (24., 20.)
+                        );
+                        assert_eq!(
+                            (
+                                paper.positioning_area_offset.x,
+                                paper.positioning_area_offset.y
+                            ),
+                            (0., i as f64 * area_height)
+                        );
+                        assert_eq!(sheet.border, paper.border);
+                        assert_eq!(sheet.padding, paper.padding);
+                        assert_eq!((paper.border.left, paper.border.top), (4., 4.));
+                        assert_eq!((paper.padding.left, paper.padding.top), (12., 8.));
+                    }
+                })
+                .unwrap();
+        }
+    });
+}
+
+#[test]
+fn cloned_root_decorations_contribute_to_the_continuous_page_background() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = printed_page(&context, layout::LayoutOptions::default().paged);
+        page.ParseDocumentSource(
+            r#"<!doctype html><style>
+            @page { margin:20px 24px }
+            html { background:#235faa; box-decoration-break:clone; border:2px solid; padding:4px }
+            body { margin:0; background:#357a49; height:743px }
+        </style><body></body>"#,
+        )
+        .unwrap();
+        for (height, count) in [(320., 3), (240., 4), (480., 2)] {
+            page.SetPrintPageArea(Some(Size {
+                width: 400.,
+                height,
+            }))
+            .unwrap();
+            page.UpdateLayout(LayoutUpdateKind::Paint).unwrap();
+            let doc = page.MainDocument();
+            let layout = doc.Layout().borrow();
+            layout
+                .WithPaintInput(|result| {
+                    let root = result.PaintCursor();
+                    assert!(root.PaintData().PageCanvasStyle().is_none());
+                    assert_eq!(root.Children().count(), count);
+                    for sheet in root.Children() {
+                        let border = sheet.Children().next().unwrap();
+                        let style = border.PaintData().PageCanvasStyle().unwrap();
+                        assert_eq!(style.BackgroundColor().GetColor().Rgb(), 0xff235faa);
+                        let paper = border.PaintData().PageDocumentBackgroundGeometry().unwrap();
+                        // Each fragment contributes both 2px borders and both 4px paddings.
+                        assert_eq!(paper.positioning_size.height, 743. + 12. * count as f64);
+                    }
+                })
+                .unwrap();
+        }
+    });
+}
+
+#[test]
+fn the_page_print_policy_controls_the_propagated_canvas_color() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        for (policy, expected) in [
+            ("economy", [255, 255, 255, 255]),
+            ("exact", [53, 122, 73, 255]),
+        ] {
+            let mut rendering = layout_engines();
+            rendering.paint = Some(std::rc::Rc::new(std::cell::RefCell::new(
+                paint::PaintEngine::default(),
+            )));
+            let mut page = Page::new(PageConfig::new(&context, 320., 200., rendering)).unwrap();
+            page.ParseDocumentSource(&format!(
+                r#"<!doctype html><style>
+                @page {{ margin:20px 24px }}
+                html {{ print-color-adjust:{policy} }}
+                body {{ margin:0; background:#357a49 }}
+                div {{ width:20px; height:20px; background:red; print-color-adjust:exact }}
+            </style><div></div>"#
+            ))
+            .unwrap();
+            page.SetPrintPageArea(Some(Size {
+                width: 320.,
+                height: 200.,
+            }))
+            .unwrap();
+            page.Lifecycle().UpdateFrameIfNeeded().unwrap();
+            let pixels = crate::paint_artifact_raster::RasterizePaintArtifact(
+                &page.CurrentPaintArtifact().unwrap(),
+                320,
+                200,
+            );
+            let pixel = |x: usize, y: usize| {
+                let offset = 4 * (y * 320 + x);
+                &pixels[offset..offset + 4]
+            };
+            assert_eq!(pixel(10, 10), [255, 255, 255, 255], "sheet margin");
+            assert_eq!(pixel(32, 28), [255, 0, 0, 255], "print content");
+            assert_eq!(pixel(150, 80), expected, "page background for {policy}");
+            // The page content viewport is 272 x 160, but its origin on
+            // the sheet is (24, 20). Check both sides of the far edges.
+            assert_eq!(pixel(295, 179), expected, "bottom right of the canvas");
+            assert_eq!(pixel(296, 179), [255, 255, 255, 255]);
+            assert_eq!(pixel(295, 180), [255, 255, 255, 255]);
+        }
+    });
+}
+
+#[test]
 fn page_area_size_changes_resume_the_document_flow() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

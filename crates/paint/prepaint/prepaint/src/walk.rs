@@ -3847,8 +3847,12 @@ impl PrePaintDocument {
     // LocalFrame::ClipsContent and CullRectUpdater::ShouldUseInfiniteCullRect
     // (cull_rect_updater.cc:108-112,261-275). Without a frame overflow clip
     // there is no scroll cull expansion. Leave both root rects infinite,
-    // but let descendants apply their own clips. Printing uses a page cull.
+    // but let descendants apply their own clips. Paginated roots paint
+    // beyond the initial content area (Blink local_frame.cc:2645-2660).
     pub(crate) fn IsUnclippedLayoutView(&self, fragment: &FragmentPaintData) -> bool {
+        if fragment.IsPaginatedRoot() {
+            return true;
+        }
         self.local_frame_depth == 0
             && self.visual_viewport_state.is_some_and(|s| !s.main_frame_clips_content)
             && fragment.GetLayoutObject().is_some_and(|object| {
@@ -3951,7 +3955,15 @@ impl PrePaintTreeWalk {
         self.document.logical_effects_changed.clear();
         self.document.visited_inline_outline = false;
         self.document.property_node_store.BeginUpdate();
-        let mut viewport = ArtifactViewport(root.Cursor().DocumentResources().map(|resources| &**resources));
+        // LocalFrame::ClipsContent (local_frame.cc:2645-2660) is false
+        // for paginated layout. The initial containing block describes
+        // the first page area. Applying it as a surface clip would cut
+        // off the sheet margins and the far edges of the page border.
+        let mut viewport = if root.IsPaginatedRoot() {
+            None
+        } else {
+            ArtifactViewport(root.Cursor().DocumentResources().map(|resources| &**resources))
+        };
         // The embedding surface clips the underlay. Extending the clip must
         // not extend the scrollport used by fixed and sticky descendants.
         if let (Some(clip), Some(state)) = (&mut viewport, self.document.visual_viewport_state) {

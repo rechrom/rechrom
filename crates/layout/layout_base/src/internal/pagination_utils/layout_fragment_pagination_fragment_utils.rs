@@ -85,10 +85,32 @@ pub fn GetPageBorderBoxLink(page_container: &PhysicalBoxFragment) -> &PhysicalFr
 
 #[inline(never)]
 pub fn GetPageBorderBox(page_container: &PhysicalBoxFragment) -> &PhysicalBoxFragment {
-    let fragment = GetPageBorderBoxLink(page_container).get();
+    GetPageBorderBoxWithOffset(page_container).0
+}
+
+pub(crate) fn GetPageBorderBoxWithOffset(
+    page_container: &PhysicalBoxFragment,
+) -> (&PhysicalBoxFragment, foundation::PhysicalOffset) {
+    let link = GetPageBorderBoxLink(page_container);
+    let fragment = link.get();
     assert!(!fragment.is_null());
     debug_assert!(unsafe { &*fragment }.IsBox());
-    unsafe { &*fragment.cast::<PhysicalBoxFragment>() }
+    let border = unsafe { &*fragment.cast::<PhysicalBoxFragment>() };
+    (border, link.offset)
+}
+
+/// The anonymous sheet and border objects are outside the document tree.
+/// The page area is a fragmentainer for the LayoutView itself (Blink
+/// core/layout/page_border_box_layout_algorithm.cc:26-63). Follow that
+/// fragment link within the current result, including on continuation pages.
+pub(crate) fn GetPageAreaWithView(
+    page_border_box: &PhysicalBoxFragment,
+) -> Option<(&PhysicalBoxFragment, &crate::internal::layout_view::LayoutView)> {
+    use crate::internal::layout_view::LayoutView;
+    let area = GetPageArea(page_border_box);
+    let object = area.GetSelfOrContainerLayoutObject();
+    let view = unsafe { foundation::DynamicTo::<LayoutView>(object).as_ref() }?;
+    Some((area, view))
 }
 
 #[inline(never)]

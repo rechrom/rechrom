@@ -95,8 +95,17 @@ pub fn BackgroundForPaintingForStyle(
     auto_dark_mode_paused: bool,
 ) -> (Color, bool) {
     let color = layout_style_paint::style_paint_values::StyleColor(style, style.BackgroundColor());
+    // Blink box_fragment_painter.cc:1782-1797,2205-2217 and
+    // box_painter_base.cc:620-650. The page border paints the canvas
+    // layers and color, but FillLayerInfo takes print-color-adjust from
+    // the page fragment's own style.
+    let fill_style = if fragment.paint.IsPrinting() && fragment.IsPageBorderBox() {
+        fragment.Style().unwrap_or(style)
+    } else {
+        style
+    };
     let (color, paints_background_images) =
-        if ShouldForceWhiteBackgroundForPrintEconomyForStyle(fragment, style) {
+        if ShouldForceWhiteBackgroundForPrintEconomyForStyle(fragment, fill_style) {
             // BoxBackgroundPaintContext::ShouldSkipBackgroundIfWhite: page
             // border boxes stay transparent.
             if fragment.IsPageBorderBox() {

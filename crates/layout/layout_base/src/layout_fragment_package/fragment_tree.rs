@@ -647,17 +647,6 @@ impl Default for PaintProperties {
     }
 }
 
-/// The LayoutView-global facts of a paginated page background (positioning
-/// size, borders/padding, root paint offset, fixed attachment;
-/// view_painter.cc:397-402), read live through the page fragment's
-/// LayoutObject View() rather than published into each page slot.
-fn PageViewBackgroundFacts(
-    fragment: &crate::physical_box_fragment::PhysicalBoxFragment,
-) -> Option<(PageBackgroundPaintData, Offset)> {
-    let object = unsafe { fragment.GetLayoutObject().as_ref() }?;
-    crate::internal::boundary::layout_boundary::PageBackgroundViewFacts(object)
-}
-
 // Chromium: core/paint/box_fragment_painter.cc:102-127 and
 // core/layout/inline/fragment_item.h IsHiddenForPaint. A self-painting atomic
 // inline is entered through its own physical fragment, but its hidden-for-paint
@@ -2174,32 +2163,25 @@ impl FragmentPaintData {
         }
     }
 
+    fn PhysicalEdges(strut: layout_geometry::geometry::box_strut::PhysicalBoxStrut) -> Edges {
+        Edges {
+            top: strut.top.ToDouble(),
+            right: strut.right.ToDouble(),
+            bottom: strut.bottom.ToDouble(),
+            left: strut.left.ToDouble(),
+        }
+    }
+
     pub fn Borders(&self) -> Edges {
         match self.ResidentBoxFragment() {
-            Some(fragment) => {
-                let borders = fragment.Borders();
-                Edges {
-                    top: borders.top.ToDouble(),
-                    right: borders.right.ToDouble(),
-                    bottom: borders.bottom.ToDouble(),
-                    left: borders.left.ToDouble(),
-                }
-            }
+            Some(fragment) => Self::PhysicalEdges(fragment.Borders()),
             None => self.paint.border,
         }
     }
 
     pub fn Padding(&self) -> Edges {
         match self.ResidentBoxFragment() {
-            Some(fragment) => {
-                let padding = fragment.Padding();
-                Edges {
-                    top: padding.top.ToDouble(),
-                    right: padding.right.ToDouble(),
-                    bottom: padding.bottom.ToDouble(),
-                    left: padding.left.ToDouble(),
-                }
-            }
+            Some(fragment) => Self::PhysicalEdges(fragment.Padding()),
             None => self.paint.padding,
         }
     }
@@ -2268,95 +2250,90 @@ impl FragmentPaintData {
         }
     }
 
-    /// BoxBackgroundPaintContext geometry of a page container: the page
-    /// border-box link offset and its borders/padding are read from the
-    /// resident fragment (view_painter.cc:397-402, GetPageBorderBoxLink);
-    /// the LayoutView-global positioning size, root paint offset and fixed
-    /// attachment fact are read live through the fragment's View().
+    pub(crate) fn PageView(&self) -> Option<&crate::internal::layout_view::LayoutView> {
+        use crate::internal::pagination_utils::{GetPageAreaWithView, GetPageBorderBox};
+        use crate::physical_fragment::BoxType;
+        let fragment = self.ResidentBoxFragment()?;
+        let border = match fragment.GetBoxType() {
+            BoxType::kPageContainer => GetPageBorderBox(fragment),
+            BoxType::kPageBorderBox => fragment,
+            _ => return None,
+        };
+        Some(GetPageAreaWithView(border)?.1)
+    }
+
+    /// Blink core/paint/box_fragment_painter.cc:1782-1797. A page border
+    /// box needs a document element box, but paints the propagated canvas
+    /// style, which may have inherited the background from body.
+    pub fn PageCanvasStyle(&self) -> Option<&layout_style::style::computed_style::ComputedStyle> {
+        let view = self.PageView()?;
+        (!view.DocumentElementBox().is_null()).then(|| view.StyleRef())
+    }
+
+    fn PagePositioningSize(view: &crate::internal::layout_view::LayoutView) -> Size {
+        let size = view.RootBox().StitchedSize();
+        Size {
+            width: size.width.ToDouble(),
+            height: size.height.ToDouble(),
+        }
+    }
+
+    /// Blink core/paint/box_background_paint_context.cc:92-114 and
+    /// view_painter.cc:345-354. The sheet uses the root's continuous size
+    /// and paint offset, with outsets from the page border child.
     pub fn PageContainerBackgroundGeometry(&self) -> Option<PageContainerBackgroundPaintData> {
-        use crate::physical_box_fragment::PhysicalBoxFragment;
+        use crate::internal::pagination_utils::{GetPageAreaWithView, GetPageBorderBoxWithOffset};
         let Some(fragment) = self.ResidentBoxFragment() else {
             return self.paint.page_container_background_geometry;
         };
         if fragment.GetBoxType() != crate::physical_fragment::BoxType::kPageContainer {
             return None;
         }
-        // Source: pagination_utils.cc GetPageBorderBoxLink; view_painter.cc
-        // subtracts this link offset from the background image origin.
-        let page_border_link = fragment
-            .Children()
-            .iter()
-            .find(|child| child.GetBoxType() == crate::physical_fragment::BoxType::kPageBorderBox)
-            .expect("page container must contain its page border box");
-        let page_border = page_border_link.get();
-        assert!(!page_border.is_null());
-        let page_border = unsafe { &*page_border.cast::<PhysicalBoxFragment>() };
-        let border = page_border.Borders();
-        let padding = page_border.Padding();
+        let (border, offset) = GetPageBorderBoxWithOffset(fragment);
+        let (_, view) = GetPageAreaWithView(border)?;
+        let root_offset = view.RootBox().FirstFragment().PaintOffset();
         Some(PageContainerBackgroundPaintData {
             positioning_box_offset: Offset {
-                x: page_border_link.offset.left.ToDouble(),
-                y: page_border_link.offset.top.ToDouble(),
+                x: offset.left.ToDouble(),
+                y: offset.top.ToDouble(),
             },
-            border: Edges {
-                top: border.top.ToDouble(),
-                right: border.right.ToDouble(),
-                bottom: border.bottom.ToDouble(),
-                left: border.left.ToDouble(),
+            positioning_size: Self::PagePositioningSize(view),
+            root_element_paint_offset: Offset {
+                x: root_offset.left.ToDouble(),
+                y: root_offset.top.ToDouble(),
             },
-            padding: Edges {
-                top: padding.top.ToDouble(),
-                right: padding.right.ToDouble(),
-                bottom: padding.bottom.ToDouble(),
-                left: padding.left.ToDouble(),
-            },
-            ..PageViewBackgroundFacts(fragment)
-                .map(|(document, root_element_paint_offset)| PageContainerBackgroundPaintData {
-                    positioning_size: document.positioning_size,
-                    root_element_paint_offset,
-                    has_background_fixed_to_viewport: document
-                        .has_background_fixed_to_viewport,
-                    ..Default::default()
-                })
-                .unwrap_or_default()
+            border: Self::PhysicalEdges(border.Borders()),
+            padding: Self::PhysicalEdges(border.Padding()),
+            has_background_fixed_to_viewport: view.IsBackgroundAttachmentFixedObject(),
         })
     }
 
-    /// BoxBackgroundPaintContext geometry of a page border box. The page
-    /// area's OffsetFromRootFragmentationContext() is read from the resident
-    /// fragment; the LayoutView-global facts are read live (see above).
+    /// Blink core/paint/box_background_paint_context.cc:134-154, 176-200.
+    /// The page area selects the slice of the continuous canvas. The
+    /// positioning box remains the page border box.
     pub fn PageDocumentBackgroundGeometry(&self) -> Option<PageBackgroundPaintData> {
-        use crate::physical_box_fragment::PhysicalBoxFragment;
+        use crate::internal::pagination_utils::GetPageAreaWithView;
         let Some(fragment) = self.ResidentBoxFragment() else {
             return self.paint.page_document_background_geometry;
         };
         if fragment.GetBoxType() != crate::physical_fragment::BoxType::kPageBorderBox {
             return None;
         }
-        // Source: pagination_utils.cc GetPageArea and
-        // PhysicalBoxFragment::OffsetFromRootFragmentationContext().
-        let page_area = fragment
-            .Children()
-            .first()
-            .expect("page border box must contain its page area")
-            .get();
-        assert!(!page_area.is_null());
-        let page_area = unsafe { &*page_area.cast::<PhysicalBoxFragment>() };
-        debug_assert_eq!(
-            page_area.GetBoxType(),
-            crate::physical_fragment::BoxType::kPageArea
-        );
-        let offset = page_area.OffsetFromRootFragmentationContext();
+        let (area, view) = GetPageAreaWithView(fragment)?;
+        let offset = area.OffsetFromRootFragmentationContext();
+        let object = unsafe { fragment.GetLayoutObject().as_ref() }?;
         Some(PageBackgroundPaintData {
+            positioning_size: Self::PagePositioningSize(view),
             positioning_area_offset: Offset {
                 x: offset.left.ToDouble(),
                 y: offset.top.ToDouble(),
             },
-            ..PageViewBackgroundFacts(fragment)
-                .map(|(document, _)| document)
-                .unwrap_or_default()
+            border: Self::PhysicalEdges(fragment.Borders()),
+            padding: Self::PhysicalEdges(fragment.Padding()),
+            has_background_fixed_to_viewport: object.IsBackgroundAttachmentFixedObject(),
         })
     }
+
     pub fn ViewTextLineTopOffset(&self) -> Option<f64> {
         self.ViewTextLineGeometry().map(|(top, _)| top)
     }
