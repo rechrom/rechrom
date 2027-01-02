@@ -21,6 +21,7 @@
 #![allow(non_snake_case, non_upper_case_globals)]
 use super::cascade_filter::CascadeFilter;
 use super::cascade_priority::CascadePriority;
+use super::style_resolver_state::WithUtf8Name;
 use super::match_result::MatchedProperties;
 use style_parser::css_property_value::IsAffectedByAll;
 use style_parser::css_property_value_set::CSSPropertyValueSetRuleHandle;
@@ -42,7 +43,8 @@ pub fn CustomPropertyMetadata(
     // nothing can match, so skip the UTF-8 key conversion per declaration.
     let inherited = registry
         .filter(|registry| !registry.IsEmpty())
-        .and_then(|registry| registry.Registration(&name.Utf8()))
+        // custom_property.cc:39-42. The key is borrowed for Registration.
+        .and_then(|registry| WithUtf8Name(name, |key| registry.Registration(key)))
         .map_or(true, |registration| registration.Inherits());
     CSSProperty::new(
         CSSPropertyID::kVariable,

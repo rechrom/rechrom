@@ -33,6 +33,7 @@
 #![allow(non_snake_case, non_camel_case_types)]
 
 mod cascade_operations;
+pub(super) use cascade_operations::WithUtf8Name;
 
 use style_parser::css_value::ValueRef;
 pub use style_computed::element::SupportsBaseAppearance;

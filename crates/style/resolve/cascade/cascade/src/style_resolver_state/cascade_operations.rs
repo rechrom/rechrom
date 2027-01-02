@@ -2425,6 +2425,17 @@ impl<'a> StyleResolverState<'a> {
 // keyed by UTF-8 text, so the per-lookup `AtomicString::Utf8` copy is avoided
 // by encoding into a stack buffer (same lossy conversion as `Utf8`).
 pub(crate) fn WithUtf8Name<R>(name: &AtomicString, f: impl FnOnce(&str) -> R) -> R {
+    // StringUtf8Adaptor (platform/wtf/text/string_utf8_adaptor.cc:9-22).
+    // Span8 is Latin-1. Only ASCII code units have identical UTF-8 bytes.
+    if name.length() == 0 {
+        return f("");
+    }
+    if name.Is8Bit() {
+        let bytes = name.Span8();
+        if bytes.is_ascii() {
+            return f(std::str::from_utf8(bytes).expect("ASCII is valid UTF-8"));
+        }
+    }
     let mut buffer = [0u8; 256];
     let owned;
     let text = match EncodeName(name, &mut buffer) {
