@@ -31,7 +31,6 @@ use crate::idl::{
     HTMLParamElementImpl, HTMLPictureElementImpl, HTMLProgressElementImpl,
     HTMLQuoteElementImpl, HTMLSourceElementImpl, HTMLSpanElementImpl,
     HTMLTableCaptionElementImpl, HTMLTableCellElementImpl, HTMLTableColElementImpl,
-    HTMLTableElementImpl, HTMLTableRowElementImpl, HTMLTableSectionElementImpl,
     HTMLTimeElementImpl, HTMLTitleElementImpl, HTMLTrackElementImpl, HTMLUListElementImpl,
     HTMLDirectoryElementImpl, HTMLFrameElementImpl, HTMLFrameSetElementImpl,
     HTMLMarqueeElementImpl, HTMLSelectedContentElementImpl, HTMLUnknownElementImpl,
@@ -63,10 +62,7 @@ impl HTMLParamElementImpl for HTMLElementBinding<'_> {}
 impl HTMLPictureElementImpl for HTMLElementBinding<'_> {}
 impl HTMLQuoteElementImpl for HTMLElementBinding<'_> {}
 impl HTMLSpanElementImpl for HTMLElementBinding<'_> {}
-impl HTMLTableElementImpl for HTMLElementBinding<'_> {}
 impl HTMLTableCaptionElementImpl for HTMLElementBinding<'_> {}
-impl HTMLTableSectionElementImpl for HTMLElementBinding<'_> {}
-impl HTMLTableRowElementImpl for HTMLElementBinding<'_> {}
 impl HTMLTimeElementImpl for HTMLElementBinding<'_> {}
 impl HTMLUListElementImpl for HTMLElementBinding<'_> {}
 impl HTMLUnknownElementImpl for HTMLElementBinding<'_> {}
@@ -393,6 +389,14 @@ impl HTMLTableColElementImpl for HTMLElementBinding<'_> {
 }
 
 impl HTMLTableCellElementImpl for HTMLElementBinding<'_> {
+    // html_table_cell_element.cc:65-77. Only td/th siblings of a tr count.
+    fn cellIndex(&self) -> IDLResult<i32> {
+        let Some(row) = self.Node().Parent().filter(|&i| self.document.Node(i).IsHTMLElement("tr")) else {
+            return Ok(-1);
+        };
+        Ok(self.document.TableRowCells(row).iter().position(|&cell| cell == self.index)
+            .map_or(-1, |i| i as i32))
+    }
     // cpp: html_table_cell_element.cc:45-63 colSpan / rowSpan and 151-162
     // setColSpan / setRowSpan.
     fn colSpan(&self) -> IDLResult<u32> {

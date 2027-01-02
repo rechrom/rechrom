@@ -39,6 +39,7 @@ use dom::Document;
 use javascript::javascript_runtime::{HostObjectRef, HostResult, HostValue};
 use webapi_bindings::idl::{DOMString, IDLOperation, IDLResult, Reflection};
 
+use crate::table_element::TableInsertion;
 use crate::text_control_selection::SelectionRequest;
 
 pub use crate::idl::{BOOTSTRAP_SOURCE, INTERFACES};
@@ -78,6 +79,9 @@ pub enum HTMLOperation {
     /// A TextControlElement selection member:
     /// `text_control_selection::Run(request, receiver, door)`.
     TextSelection(SelectionRequest),
+    /// Allocate table elements in their owner document after releasing
+    /// the binding borrow. Inserting the first row can also create a body.
+    InsertTableElement(TableInsertion),
     /// The receiver's cached live collection of `kind` in the facade's
     /// live collection table (HTMLSelectElement::options: the
     /// [SameObject] HTMLOptionsCollection, NodeListsNodeData's).
@@ -99,6 +103,7 @@ pub(crate) enum Pending {
         report: bool,
     },
     TextSelection(SelectionRequest),
+    InsertTableElement(TableInsertion),
     LiveCollection(&'static str),
 }
 
@@ -340,6 +345,7 @@ impl<'a> HTMLElementBinding<'a> {
             }
             Some(Pending::CheckValidity { report }) => HTMLOperation::CheckValidity { report },
             Some(Pending::TextSelection(request)) => HTMLOperation::TextSelection(request),
+            Some(Pending::InsertTableElement(request)) => HTMLOperation::InsertTableElement(request),
             Some(Pending::LiveCollection(kind)) => HTMLOperation::LiveCollection { kind },
             // IDLException::NotImplemented: the hand-written path keeps the
             // member.

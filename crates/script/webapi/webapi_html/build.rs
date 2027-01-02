@@ -481,6 +481,7 @@ fn main() {
         Binding {
             interface: "HTMLTableElement",
             native: &[
+                "tBodies", "createTBody", "rows", "insertRow", "deleteRow",
                 "align", "border", "frame", "rules", "summary", "width", "bgColor",
                 "cellPadding", "cellSpacing",
             ],
@@ -498,18 +499,21 @@ fn main() {
         },
         Binding {
             interface: "HTMLTableSectionElement",
-            native: &["align", "ch", "chOff", "vAlign"],
+            native: &["rows", "insertRow", "deleteRow", "align", "ch", "chOff", "vAlign"],
             host: &[],
         },
         Binding {
             interface: "HTMLTableRowElement",
-            native: &["align", "ch", "chOff", "vAlign", "bgColor"],
+            native: &[
+                "rowIndex", "sectionRowIndex", "cells", "insertCell", "deleteCell",
+                "align", "ch", "chOff", "vAlign", "bgColor",
+            ],
             host: &[],
         },
         Binding {
             interface: "HTMLTableCellElement",
             native: &[
-                "colSpan", "rowSpan", "headers", "align", "axis", "height", "width", "ch",
+                "colSpan", "rowSpan", "headers", "cellIndex", "align", "axis", "height", "width", "ch",
                 "chOff", "noWrap", "vAlign", "bgColor", "abbr", "scope",
             ],
             host: &[],

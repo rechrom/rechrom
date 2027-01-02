@@ -118,6 +118,10 @@ pub fn CollectionMembers<'a>(
             | "getElementsByTagNameNS"
             | "getElementsByClassName"
             | "options"
+            | "tableBodies"
+            | "tableRows"
+            | "sectionRows"
+            | "rowCells"
             | "radioNodeList"
             | "radioImgNodeList"
             | "labels"
@@ -222,6 +226,14 @@ pub fn CollectionMembers<'a>(
     let mut result = Vec::new();
     if matches!(collection.kind.as_str(), "radioNodeList" | "radioImgNodeList") {
         result = document.RadioNodeListMembers(root, &collection.query, collection.kind == "radioImgNodeList");
+    } else if collection.kind == "tableBodies" {
+        result.extend(document.TableBodies(root).map(|i| document.Node(i).Id()));
+    } else if collection.kind == "tableRows" {
+        result.extend(document.TableRows(root).map(|i| document.Node(i).Id()));
+    } else if collection.kind == "sectionRows" {
+        result.extend(document.TableSectionRows(root).map(|i| document.Node(i).Id()));
+    } else if collection.kind == "rowCells" {
+        result.extend(document.TableRowCells(root).iter().map(|&i| document.Node(i).Id()));
     } else if collection.kind == "options" {
         result = document.SelectOptionNodeIds(root);
     } else if collection.kind == "labels" {

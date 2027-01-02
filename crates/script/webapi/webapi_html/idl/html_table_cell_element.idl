@@ -35,6 +35,8 @@
     [CEReactions] attribute unsigned long rowSpan;
     [CEReactions, Reflect] attribute DOMString headers;
 
+    readonly attribute long cellIndex;
+
     // obsolete members
     // https://html.spec.whatwg.org/C/#HTMLTableCellElement-partial
     [CEReactions, Reflect] attribute DOMString align;

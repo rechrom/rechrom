@@ -33,6 +33,35 @@ function test() {
       all[0] === document.documentElement, all(0) === all.item('0'),
       single, count, both.length, all.length - before, all instanceof HTMLAllCollection];
   });
+  // Build a table off-document, as a dialog template does. Keep the live
+  // collections across insertions, reparenting and removal.
+  observe('table', () => {
+    const container = document.createElement('span');
+    container.innerHTML = '<table><tfoot><tr></tr></tfoot><tbody></tbody><thead><tr></tr></thead></table>';
+    const table = container.firstChild, bodies = table.tBodies, rows = table.rows;
+    const body = bodies[0], section = body.rows, row = body.insertRow(-1);
+    const cells = row.cells, last = row.insertCell();
+    last.innerHTML = '<table><tr><td></td></tr></table>';
+    const first = row.insertCell(0);
+    first.id = 'first';
+    const values = [bodies === table.tBodies, rows === table.rows, rows.length, rows[1] === row,
+      row.rowIndex, row.sectionRowIndex, cells.namedItem('first') === first, last.cellIndex];
+    const next = table.createTBody();
+    next.appendChild(row);
+    const inserted = table.insertRow(1);
+    values.push(bodies.length, section.length, inserted.parentNode === next, row.sectionRowIndex);
+    row.deleteCell(-1);
+    table.deleteRow(1);
+    next.deleteRow(-1);
+    values.push(last.cellIndex, cells.length, row.rowIndex, rows.length);
+    return values;
+  });
+  observe('emptyTable', () => {
+    const table = document.createElement('table'), bodies = table.tBodies;
+    const row = table.insertRow();
+    return [bodies.length, bodies[0] === row.parentNode, table.rows[0] === row];
+  });
+  observe('cellRange', () => document.createElement('tr').insertCell(1));
   // A framework may walk attributes during insertBefore's element reactions.
   // The first indexed read leaves no local retaining its Attr wrapper.
   observe('attributes', () => {
@@ -190,6 +219,8 @@ def check(browser, url):
         assert result == {
             "all": ["undefined", False, True, False, True, True, False,
                     True, True, True, 2, 1, 1, True],
+            "table": [True, True, 3, True, 1, 0, True, 1, 2, 0, True, 1, -1, 1, -1, 2],
+            "emptyTable": [1, True, True], "cellRange": "IndexSizeError",
             "attributes": ["data-a", "data-a", "first", 7, True, "second", True, "third", True, True],
             "sheets": [True, 1, "flex", True, True, 0, "block", "0,1", False, False, "flex", 1, True, "block"],
             "sheetAssignment": ["TypeError", 1, True, "NotAllowedError", 1, True, "NotAllowedError", True],

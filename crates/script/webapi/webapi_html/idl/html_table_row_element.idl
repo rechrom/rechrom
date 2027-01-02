@@ -28,6 +28,12 @@
     Exposed=Window
 ] interface HTMLTableRowElement : HTMLElement {
     [HTMLConstructor] constructor();
+    readonly attribute long rowIndex;
+    readonly attribute long sectionRowIndex;
+    readonly attribute HTMLCollection cells;
+    [CEReactions, RaisesException] HTMLElement insertCell(optional long index = -1);
+    [CEReactions, RaisesException] void deleteCell(long index);
+
     // obsolete members
     // https://html.spec.whatwg.org/C/#HTMLTableRowElement-partial
     [CEReactions, Reflect] attribute DOMString align;

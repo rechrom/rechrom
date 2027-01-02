@@ -62,5 +62,6 @@ pub mod text_and_options_members;
 pub mod text_track;
 pub mod select_element;
 pub mod simple_elements;
+pub mod table_element;
 pub mod text_control_selection;
 pub mod validity_state;

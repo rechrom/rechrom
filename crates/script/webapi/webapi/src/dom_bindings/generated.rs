@@ -486,7 +486,13 @@ impl DOMJavaScriptBindings {
                 self.RunNodeRequest(receiver, request)
             }
             GeneratedOperation::Html(HTMLOperation::Done(result)) => result,
-            // HTMLSelectElement::options: the receiver's cached live
+            GeneratedOperation::Html(HTMLOperation::InsertTableElement(request)) => {
+                let node = request.Run(&self.document, &mut |mutation| {
+                    (self.emit_mutation.borrow_mut())(mutation);
+                });
+                Self::value(HostValue::Object(node))
+            }
+            // The receiver's cached live
             // collection (NodeListsNodeData).
             GeneratedOperation::Html(HTMLOperation::LiveCollection { kind }) => {
                 Self::value(HostValue::Object(self.collection(receiver, kind, "")))
