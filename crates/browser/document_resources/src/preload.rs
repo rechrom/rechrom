@@ -1,12 +1,21 @@
 //! ResourcePreloader admission projected across HTML's package boundary.
 //! Speculative requests borrow the document fetch context but have no element,
-//! decoder or events.
+//! execution task or events.
 #![allow(non_snake_case)]
 use loader::document_loader::{ResolveUrl, ResourceLoader};
 use crate::{DocumentResourceFetcher, ResponsiveImageInput, ResponsiveImageSourceInput};
 use html_parser::preload_scanner::{PreloadCandidate, PreloadKind};
 use loader::fetch::IResourceFetchEngine;
 use loader::network::{ReferrerPolicy, RequestDestination, URLRequest};
+
+/// PreloadHelper::StartPreload (preload_helper.cc:1101-1124) fetches a
+/// streaming-capable ScriptResource for both scanner and link requests.
+/// The script runner owns source decoding and compilation, never the scanner.
+pub struct ClassicScriptPreload {
+    pub resource: ResourceLoader,
+    pub url: String,
+    pub encoding: &'static str,
+}
 
 #[derive(Default)]
 pub struct Preloads {
@@ -24,7 +33,6 @@ fn Trim(value: &str) -> &str {
 }
 
 /// HTMLBaseElement::Process: use the first valid non-data/non-javascript base.
-/// CSP documents are gated before speculative input reaches this owner.
 pub fn AcceptedBase(document_url: &str, spelling: &str) -> Option<String> {
     let resolved = ResolveUrl(document_url, Trim(spelling)).ok()?;
     let parsed = url::Url::parse(&resolved).ok()?;
@@ -40,7 +48,7 @@ pub fn StartParserScriptPreload(
     node: usize,
     engine: &dyn IResourceFetchEngine,
     media_matches: &dyn Fn(&str) -> bool,
-) -> Option<(ResourceLoader, String)> {
+) -> Option<ClassicScriptPreload> {
     let link = document.Node(node);
     let attr = |name| link.FindAttribute(name).map_or("", |a| a.value.as_str());
     if !attr("as").eq_ignore_ascii_case("script")
@@ -80,13 +88,14 @@ pub fn StartParserScriptPreload(
         referrer_policy: ReferrerPolicy::FromString(attr("referrerpolicy")),
         ..Default::default()
     }, loader::fetch::ResourceLoadEventPolicy::LinkPreload);
-    Some((resource, url))
+    Some(ClassicScriptPreload { resource, url, encoding: document.EncodingName() })
 }
 
 impl Preloads {
     pub fn Poll(&mut self) {
         self.pending.retain_mut(|load| !load.Poll());
     }
+    /// Return a script client to its scheduler. Keep other resource clients here.
     pub fn Start(
         &mut self,
         document: &dom::Document,
@@ -98,12 +107,21 @@ impl Preloads {
         base_seen: bool,
         scripting: bool,
         supports_modules: bool,
-    ) {
+    ) -> Option<ClassicScriptPreload> {
+        let csp = document.ContentSecurityPolicy();
+        let has_policy = csp.IsActive();
+        // Uncommitted bases need base-uri admission. Other destinations
+        // still need their own speculative, non-reporting policy clients.
+        if has_policy && (candidate.kind != PreloadKind::Script
+            || (!base_seen && !candidate.base_hrefs.is_empty()))
+        {
+            return None;
+        }
         let attributes = &candidate.attributes;
         // Let the authoritative consumer discover them; never reuse bytes from
         // an incompatible speculative credentials/CORS or integrity request.
         if Attr(attributes, "crossorigin").is_some() || Attr(attributes, "integrity").is_some() {
-            return;
+            return None;
         }
         let predicted_base = if base_seen {
             None
@@ -117,11 +135,9 @@ impl Preloads {
         let source = match candidate.kind {
             PreloadKind::Image => {
                 if Attr(attributes, "loading").is_some_and(|s| s.eq_ignore_ascii_case("lazy")) {
-                    return;
+                    return None;
                 }
-                let Some(page) = page else {
-                    return;
-                };
+                let page = page?;
                 let input = ResponsiveImageInput {
                     src: Attr(attributes, "src").map(str::to_owned),
                     srcset: Attr(attributes, "srcset").map(str::to_owned),
@@ -138,10 +154,7 @@ impl Preloads {
                         .collect(),
                     ..Default::default()
                 };
-                let Some(selection) = page.SelectPreloadImage(&input, base) else {
-                    return;
-                };
-                selection.source
+                page.SelectPreloadImage(&input, base)?.source
             }
             PreloadKind::StyleSheet => {
                 let disposition = html_parser::link_style::ClassifyStyleSheetLink(
@@ -150,19 +163,19 @@ impl Preloads {
                     Attr(attributes, "disabled").is_some(),
                 );
                 if !disposition.is_style_sheet || disposition.disabled || disposition.alternate {
-                    return;
+                    return None;
                 }
                 let media = Attr(attributes, "media").unwrap_or("");
                 if !Trim(media).is_empty()
                     && !page.is_some_and(|page| page.PreloadMediaMatches(media))
                 {
-                    return;
+                    return None;
                 }
                 Attr(attributes, "href").unwrap_or("").to_owned()
             }
             PreloadKind::Script => {
                 if !scripting {
-                    return;
+                    return None;
                 }
                 let kind = Trim(Attr(attributes, "type").unwrap_or("")).to_ascii_lowercase();
                 let module = kind == "module";
@@ -177,28 +190,32 @@ impl Preloads {
                                 | "application/ecmascript"
                         ))
                 {
-                    return;
+                    return None;
                 }
                 // Module fetch identity also includes its credentials mode;
                 // leave it with ModuleResources until that typed contract exists.
                 if module {
-                    return;
+                    return None;
                 }
                 Attr(attributes, "src").unwrap_or("").to_owned()
             }
         };
         let source = Trim(&source);
         if source.is_empty() || source.starts_with('#') {
-            return;
+            return None;
         }
-        let Ok(url) = ResolveUrl(base, source) else {
-            return;
-        };
-        let Ok(parsed) = url::Url::parse(&url) else {
-            return;
-        };
+        let url = ResolveUrl(base, source).ok()?;
+        let parsed = url::Url::parse(&url).ok()?;
         if !matches!(parsed.scheme(), "http" | "https") {
-            return;
+            return None;
+        }
+        // PreloadRequest::Start (preload_request.cc:139-159). As for link
+        // preloads, admit only a compatible default-mode script under CSP.
+        // The actual parser element must independently authorize any reuse.
+        if has_policy && (!document.SecurityContext().CanRequest(&url)
+            || !csp.AllowsScriptPreload(&parsed, Attr(attributes, "nonce").unwrap_or_default()))
+        {
+            return None;
         }
         let policy = Attr(attributes, "referrerpolicy")
             .and_then(ReferrerPolicy::FromString)
@@ -252,8 +269,20 @@ impl Preloads {
                 Attr(attributes, "nonce").unwrap_or_default(),
                 loader::fetch::ResourceLoadEventPolicy::Regular,
             ),
+            (PreloadKind::Script, _) => {
+                let encoding = crate::ScriptFetchOptions::ClassicEncoding(
+                    document,
+                    Attr(attributes, "charset"),
+                );
+                return Some(ClassicScriptPreload {
+                    url: request.url.clone(),
+                    resource: engine.Start(request),
+                    encoding,
+                });
+            }
             _ => engine.Start(request),
         };
         self.pending.push(load);
+        None
     }
 }

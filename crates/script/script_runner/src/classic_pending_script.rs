@@ -19,15 +19,12 @@ impl ClassicPendingScript {
     // core/script/script_loader.cc:841-865, classic_pending_script.cc:98-105.
     pub fn EncodingFor(tree: &Document, node: usize) -> &'static str {
         let element = tree.Node(node);
-        if element.IsHTMLElement("script") {
-            if let Some(encoding) = element
-                .FindAttribute("charset")
-                .and_then(|a| TextEncoding::for_label(a.value.as_bytes()))
-            {
-                return encoding.name();
-            }
-        }
-        tree.EncodingName()
+        let charset = if element.IsHTMLElement("script") {
+            element.FindAttribute("charset").map(|a| a.value.as_str())
+        } else {
+            None
+        };
+        document_resources::ScriptFetchOptions::ClassicEncoding(tree, charset)
     }
 
     pub fn ConsumeSource(

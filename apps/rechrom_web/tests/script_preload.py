@@ -1,4 +1,4 @@
-"""A parser pause must not delay link preloads or let them execute early."""
+"""A parser pause must not delay admitted script preloads or let them execute early."""
 
 import argparse
 import os
@@ -23,7 +23,17 @@ HTML = """<!doctype html><title>Before</title><base href="/assets/">
 </script>"""
 
 
-def check(browser, url):
+# No link hints here. Only the scanner can start later scripts while
+# gate.js is pending. A denied element cannot consume an admitted preload.
+SCANNED = """<!doctype html><title>Before</title>
+<script nonce="YWJj" src="/assets/gate.js"></script>
+<script nonce="wrong" src="/assets/denied.js"></script>
+<script nonce="wrong" src="/assets/first.js"></script>
+<script nonce="YWJj" src="/assets/first.js"></script>
+<script nonce="YWJj" src="/assets/dynamic.js"></script>"""
+
+
+def check(browser, url, html, names):
     page = browser.new_page()
     page.route(url, lambda route: route.fulfill(
         headers={"Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp"},
@@ -59,10 +69,10 @@ def check(browser, url):
                 return new Response(source, {headers: {'Content-Type': 'text/javascript'}});
             }}
         });
-    }""", HTML)
+    }""", html)
     try:
-        expected = sorted(f"/assets/{name}.js" for name in ["gate", "first", "dynamic", "unused"])
-        page.wait_for_function("window.release && requests.length >= 4", timeout=15000)
+        expected = sorted(f"/assets/{name}.js" for name in names)
+        page.wait_for_function("n => window.release && requests.length >= n", arg=len(names), timeout=15000)
         assert sorted(page.evaluate("requests")) == expected
         page.evaluate("window.release()")
         page.wait_for_function("window.result || errors.length", timeout=15000)
@@ -81,5 +91,6 @@ if __name__ == "__main__":
     args = parser.parse_args()
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=args.chromium)
-        check(browser, args.url)
+        check(browser, args.url, HTML, ["gate", "first", "dynamic", "unused"])
+        check(browser, args.url, SCANNED, ["gate", "first", "dynamic"])
         browser.close()

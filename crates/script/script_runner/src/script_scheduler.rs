@@ -178,7 +178,7 @@ impl ParserResources {
         if !self.scripting || self.preload_csp_seen {
             return;
         }
-        let Some((resource, url)) = document_resources::preload::StartParserScriptPreload(
+        let Some(preload) = document_resources::preload::StartParserScriptPreload(
             document,
             element,
             self.resources.as_ref(),
@@ -186,14 +186,18 @@ impl ParserResources {
         ) else {
             return;
         };
+        self.TrackScriptPreload(preload);
+    }
+
+    fn TrackScriptPreload(&mut self, preload: document_resources::preload::ClassicScriptPreload) {
+        let document_resources::preload::ClassicScriptPreload { resource, url, encoding } = preload;
         if resource.Status() != loader::document_loader::ResourceLoadStatus::kLoading
             || self.script_preloads.iter().any(|(pending, _)| {
-                pending.resource.Identity() == resource.Identity()
+                pending.resource.Identity() == resource.Identity() && pending.encoding == encoding
             })
         {
             return;
         }
-        let encoding = document.EncodingName();
         self.script_preloads.push((ClassicPendingScript { resource, encoding }, url));
     }
 
@@ -367,7 +371,7 @@ impl HTMLParserHost for ParserHost {
         let base_seen = resources.base_seen;
         let scripting = resources.scripting;
         let modules = resources.supports_modules;
-        resources.preloads.Start(
+        if let Some(preload) = resources.preloads.Start(
             document,
             candidate,
             engine.as_ref(),
@@ -377,7 +381,9 @@ impl HTMLParserHost for ParserHost {
             base_seen,
             scripting,
             modules,
-        );
+        ) {
+            resources.TrackScriptPreload(preload);
+        }
     }
 
     fn HandleParserElementInDocument(
