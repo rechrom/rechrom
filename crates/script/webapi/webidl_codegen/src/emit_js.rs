@@ -468,6 +468,24 @@ impl Emitter<'_> {
             // The attribute's index in the registration entry: its member
             // functions' (`idlMember`).
             let index = Self::MemberIndex(interface, MemberTarget::Attribute(&attribute.name));
+            // Blink bind_gen/observable_array.py. The owner gets one
+            // observable array per attribute. Its entries may belong to a
+            // different bindings area, so use the runtime interface brand.
+            if Has(&attribute.ty.ext, "RechromObservableArray") {
+                let IdlType::Sequence(item) = &attribute.ty.ty else { unreachable!() };
+                let IdlType::Named(element) = self.Unalias(item) else {
+                    panic!("webidl_codegen: expected an observable array of interfaces");
+                };
+                assert!(!attribute.is_static && !attribute.readonly && !is_global);
+                flush(out, &mut attributes);
+                let _ = writeln!(
+                    out,
+                    "idlObservableArrayAttribute({member_target}, {q}, {}, {index}, {});",
+                    Quote(&attribute.name),
+                    Quote(element),
+                );
+                continue;
+            }
             // A static attribute (Web IDL 3.7.6) is an accessor of the
             // interface object; its getter is a static member function, like
             // a static operation's. A FrozenArray value is frozen, and a
@@ -547,8 +565,7 @@ impl Emitter<'_> {
                 } else {
                     format!("requireInterface(this, {q});")
                 };
-                // A sequence-typed attribute (FrozenArray<T>, the Rechrom
-                // spelling of an ObservableArray<T>) crosses as its length,
+                // A sequence-typed attribute crosses as its length,
                 // then the [CEReactions] flag, then the converted elements,
                 // as an operation's last sequence argument does.
                 let sequence_item = match self.Unalias(&attribute.ty.ty) {

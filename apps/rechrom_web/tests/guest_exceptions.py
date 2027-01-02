@@ -57,6 +57,49 @@ function test() {
     el.remove();
     return reads;
   });
+  // Component libraries keep the list and use Array methods instead of
+  // assigning a new list. Read actual style after each adoption change.
+  observe('sheets', () => {
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = host.attachShadow({mode:'open'});
+    const item = root.appendChild(document.createElement('div'));
+    const display = () => getComputedStyle(item).display;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(':host{display:block} div{display:flex}');
+    const list = root.adoptedStyleSheets;
+    const before = [Array.isArray(list), list.push(sheet), display(), list[0] === sheet];
+    root.adoptedStyleSheets = [];
+    before.push(list === root.adoptedStyleSheets, list.length, display());
+    list.unshift(sheet);
+    list[1] = sheet;
+    before.push(Object.keys(list).join(), Reflect.deleteProperty(list,'0'),
+                Reflect.set(list, 'length', 3), display());
+    list.splice(0, 1);
+    before.push(list.length, list.pop() === sheet, display());
+    host.remove();
+    return before;
+  });
+  // Sequence conversion happens before replacing the list. A failure
+  // inside the adoption callback leaves the successfully adopted prefix.
+  observe('sheetAssignment', () => {
+    const list = document.adoptedStyleSheets;
+    const first = new CSSStyleSheet(), second = new CSSStyleSheet();
+    const style = document.head.appendChild(document.createElement('style'));
+    const result = [];
+    try {
+      list.push(first);
+      try { document.adoptedStyleSheets = [second, {}]; }
+      catch (e) { result.push(e.name, list.length, list[0] === first); }
+      try { document.adoptedStyleSheets = [second, style.sheet]; }
+      catch (e) { result.push(e.name, list.length, list[0] === second); }
+      try { list[0] = style.sheet; }
+      catch (e) { result.push(e.name, list[0] === second); }
+      return result;
+    } finally {
+      document.adoptedStyleSheets = [];
+      style.remove();
+    }
+  });
   // Video caption controls read the selected option through the collection.
   observe('selection', () => {
     const select = document.createElement('select');
@@ -148,6 +191,8 @@ def check(browser, url):
             "all": ["undefined", False, True, False, True, True, False,
                     True, True, True, 2, 1, 1, True],
             "attributes": ["data-a", "data-a", "first", 7, True, "second", True, "third", True, True],
+            "sheets": [True, 1, "flex", True, True, 0, "block", "0,1", False, False, "flex", 1, True, "block"],
+            "sheetAssignment": ["TypeError", 1, True, "NotAllowedError", 1, True, "NotAllowedError", True],
             "selection": ["B", "A", 0, -1, False],
             "replace": ["/one", 1], "push": ["/two", 2, None],
             "invalid": "TypeError", "crossOrigin": "SecurityError",

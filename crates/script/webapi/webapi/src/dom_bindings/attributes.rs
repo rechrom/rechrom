@@ -758,12 +758,11 @@ impl DOMJavaScriptBindings {
                 return result;
             }
         }
-        // DocumentOrShadowRoot.adoptedStyleSheets' setter: the converted
-        // sequence crosses as its length, the [CEReactions] flag, then the
-        // sheets (`emit_js`'s sequence-typed attribute wire).
         if member == "adoptedStyleSheets" && matches!(interface, "Document" | "ShadowRoot") {
-            let sheets = rest.get(2..).unwrap_or(&[]).to_vec();
-            return self.SetAdoptedStyleSheets(receiver, &sheets);
+            let Some(change) = webapi_bindings::arguments::ObservableArrayMutation::FromArguments(rest) else {
+                return Self::type_error("Invalid observable array mutation");
+            };
+            return self.SetAdoptedStyleSheets(receiver, change);
         }
         // Setters of the generated events-area interfaces
         // (Event.returnValue / cancelBubble).

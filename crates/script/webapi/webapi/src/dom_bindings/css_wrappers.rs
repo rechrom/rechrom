@@ -93,8 +93,12 @@ impl DOMJavaScriptBindings {
         css_area!(self).AdoptedStyleSheetsOf(scope)
     }
 
-    pub(super) fn SetAdoptedStyleSheets(&mut self, scope: HostObjectId, sheets: &[HostValue]) -> HostResult {
-        css_area!(self).SetAdoptedStyleSheets(Doors(&mut self.services.host).1, scope, sheets)
+    pub(super) fn SetAdoptedStyleSheets(
+        &mut self,
+        scope: HostObjectId,
+        change: webapi_bindings::arguments::ObservableArrayMutation<'_>,
+    ) -> HostResult {
+        css_area!(self).SetAdoptedStyleSheets(Doors(&mut self.services.host).1, scope, change)
     }
 
     /// Whether `id` is a CSSStyleDeclaration wrapper of this realm: an

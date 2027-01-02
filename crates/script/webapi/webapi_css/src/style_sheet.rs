@@ -174,9 +174,6 @@ pub fn IsStyleSheetMember(member: &str) -> bool {
         member,
         "stylesheetConstruct"
             | "stylesheetReplaceSync"
-            | "adoptedStyleSheetCount"
-            | "adoptedStyleSheetIdentity"
-            | "setAdoptedStyleSheets"
             | "stylesheetCount"
             | "stylesheetOwner"
             | "stylesheetRuleCount"
@@ -243,58 +240,6 @@ pub fn Call(
             {
                 Ok(changed) => changed,
                 Err(_) => return type_error("Unknown constructed stylesheet"),
-            };
-            drop(owner);
-            if changed {
-                if let Some(invalidate) = invalidate_style {
-                    invalidate();
-                }
-            }
-            HostResult::default()
-        }
-        "adoptedStyleSheetCount" | "adoptedStyleSheetIdentity" | "setAdoptedStyleSheets" => {
-            if node.Type() != DOMNodeType::kDocument
-                && (node.Type() != DOMNodeType::kDocumentFragment
-                    || document.ShadowHost(index).is_none())
-            {
-                return type_error("adoptedStyleSheets requires a Document or ShadowRoot");
-            }
-            if member == "adoptedStyleSheetCount" {
-                return host_value(HostValue::Number(
-                    document.AdoptedStyleSheetsForTreeScope(index).len() as f64,
-                ));
-            }
-            if member == "adoptedStyleSheetIdentity" {
-                let Some(HostValue::Number(position)) = arguments.first() else {
-                    return type_error("adopted stylesheet index is required");
-                };
-                let sheets = document.AdoptedStyleSheetsForTreeScope(index);
-                let position = *position as usize;
-                return host_value(HostValue::Number(
-                    sheets.get(position).map_or(0, |sheet| sheet.Identity()) as f64,
-                ));
-            }
-            let mut identities = Vec::with_capacity(arguments.len());
-            for value in arguments {
-                let HostValue::Number(identity) = value else {
-                    return type_error("adoptedStyleSheets requires CSSStyleSheet objects");
-                };
-                let converted = *identity as u64;
-                if converted == 0 || converted as f64 != *identity {
-                    return type_error("Invalid constructed stylesheet identity");
-                }
-                identities.push(converted);
-            }
-            drop(owner);
-            let mut owner = document_owner.borrow_mut();
-            let changed = match owner
-                .GetDocumentMut()
-                .SetAdoptedStyleSheets(index, identities)
-            {
-                Ok(changed) => changed,
-                Err(_) => {
-                    return type_error("Cannot adopt stylesheet in this tree scope");
-                }
             };
             drop(owner);
             if changed {
