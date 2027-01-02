@@ -45,7 +45,7 @@ use dom::{
         CompatibilityMode, DOMNamespace, DOMNodeType, PseudoContent, PseudoElement,
         ResolvedNodeStyle, ResolvedStyleResources,
     },
-    style_state::{StyleChange, StyleUpdateImpact, StyleUpdateStats},
+    style_state::{StyleChange, StyleUpdateImpact},
     style_document::StyleDocument, UserInteractionState,
 };
 use foundation::{AtomicString, DisplayAdjustmentContext, Persistent, TrustedIdentityHashMap};
@@ -88,8 +88,9 @@ mod custom_properties_test;
 pub use crate::document_style_error::DocumentStyleError;
 
 mod lifecycle;
+use crate::mutation::StyleUpdateStats;
 use dom::style_document::{
-    ComputedStyleChange, StyleInvalidationScope, StyleRelation, StyleSheetUpdate,
+    ComputedStyleChange, DirtyType, StyleInvalidationScope, StyleRelation, StyleSheetUpdate,
 };
 #[cfg(test)]
 use dom::style_document::IStyleDocument;
@@ -191,6 +192,7 @@ pub struct DocumentStyleEngine {
     resolver: Rc<dyn IStyleResolverEngine>,
     container_query: Rc<dyn IContainerQueryEngine>,
     matching: Rc<dyn IStyleRuleMatchingEngine>,
+    last_stats: StyleUpdateStats,
     interaction_invalidation: InteractionInvalidation,
     diagnostics: Vec<DocumentStyleError>,
     active_sheets: Arc<Vec<(Rc<CSSStyleSheet>, CascadeOrigin)>>,
@@ -435,6 +437,7 @@ impl DocumentStyleEngine {
             resolver,
             container_query,
             matching,
+            last_stats: Default::default(),
             interaction_invalidation: Default::default(),
             diagnostics: vec![],
             active_sheets: Default::default(),

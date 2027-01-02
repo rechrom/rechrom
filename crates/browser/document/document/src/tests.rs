@@ -1,5 +1,6 @@
 use super::*;
 use dom::dom_mutation::DOMMutation;
+use dom::style_document::IStyleDocument as _;
 use dom::{
     dom_mutation::DOMMutationType,
     persistent_document::{DOMAttribute, DOMNamespace},
@@ -136,7 +137,8 @@ fn tree_mutation_invalidates_geometry_and_routes_subtree_discovery() {
             select,
             dom::persistent_document::ResolvedNodeStyle::default(),
         );
-        dom::style_document::IStyleDocument::ClearDirty(tree, Default::default(), Default::default(), None);
+        let pending = tree.GetDirtyTraverser().Revision();
+        tree.ClearDirty(tree.Root(), dom::style_document::DirtyType::StyleChanges(pending));
         (tree.Node(sheet).Id(), tree.Node(option).Id())
     };
     let geometry = engine.borrow().GetDocument().Query().GeometryRevision();

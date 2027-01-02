@@ -2,6 +2,13 @@
 //! Output of a completed style pass.
 #![allow(non_snake_case)]
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StyleUpdateStats {
+    pub resolved_nodes: usize,
+    pub changed_nodes: usize,
+    pub rule_sets_built: usize,
+}
+
 /// The process-wide default sheets and newly parsed document sheets enter
 /// through the same style inputs as sheets supplied by an embedder.
 pub use crate::{InitializeUserAgentStyleSheets, ParseCSSIn, ParseCSSWithBaseIn};

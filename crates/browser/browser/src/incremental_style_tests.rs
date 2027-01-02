@@ -2,7 +2,7 @@ use dom::style_document::IStyleDocument as _;
 use dom::dom_mutation::{ApplyDOMMutations, DOMMutation, DOMMutationType};
 use style::testing::StyleEngineTesting as _;
 use dom::{Document, DOM};
-use crate::page::lifecycle::test_support::{ClientRects, RasterizeCurrentLayout};
+use crate::page::lifecycle::test_support::{ClientRects, FixtureStyleStats, RasterizeCurrentLayout};
 use std::sync::Arc;
 use style::*;
 
@@ -189,8 +189,8 @@ fn inline_style_without_selector_dependency_stays_local_and_matches_old_fallback
             baseline.GetDocumentMut().InvalidateNodeStyle(a);
             update(&mut optimized);
             update(&mut baseline);
-            assert!(optimized.GetDocument().Query().StyleStats().resolved_nodes <= 2);
-            assert!(baseline.GetDocument().Query().StyleStats().resolved_nodes > 2);
+            assert!(FixtureStyleStats(&optimized).resolved_nodes <= 2);
+            assert!(FixtureStyleStats(&baseline).resolved_nodes > 2);
             for i in 0..optimized.GetDocument().NodeCount() {
                 assert!(
                     styles_equivalent(
@@ -208,7 +208,7 @@ fn inline_style_without_selector_dependency_stays_local_and_matches_old_fallback
         attribute(&mut optimized, "a", "style", "");
         update(&mut optimized);
         assert_eq!(
-            optimized.GetDocument().Query().StyleStats().resolved_nodes,
+            FixtureStyleStats(&optimized).resolved_nodes,
             0,
             "ineffective style write retains exact state"
         );
@@ -231,7 +231,7 @@ fn inline_style_selector_dependency_and_unknown_syntax_keep_full_fallback() {
             height(owner.GetDocument(), b),
             Some(44.)
         );
-        assert!(owner.GetDocument().Query().StyleStats().resolved_nodes > 2);
+        assert!(FixtureStyleStats(&owner).resolved_nodes > 2);
         assert_full_recalc_equal(&mut owner);
         let a = element(owner.GetDocument(), "a");
         owner.GetDocumentMut().RemoveAttributeDefault(a, "style");
@@ -240,7 +240,7 @@ fn inline_style_selector_dependency_and_unknown_syntax_keep_full_fallback() {
             width(owner.GetDocument(), b),
             Some(10.)
         );
-        assert!(owner.GetDocument().Query().StyleStats().resolved_nodes > 2);
+        assert!(FixtureStyleStats(&owner).resolved_nodes > 2);
         assert_full_recalc_equal(&mut owner);
         // `[st\79le]` is the escaped `[style]` and keeps the dependency.
         // `[ns|style]` (undeclared namespace prefix) and `:future(.x)` (no
@@ -258,7 +258,7 @@ fn inline_style_selector_dependency_and_unknown_syntax_keep_full_fallback() {
             ));
             attribute(&mut owner, "a", "style", "width:45px");
             update(&mut owner);
-            let resolved = owner.GetDocument().Query().StyleStats().resolved_nodes;
+            let resolved = FixtureStyleStats(&owner).resolved_nodes;
             let b = element(owner.GetDocument(), "b");
             if dependent {
                 // StyleEngine::AttributeChangedForElement schedules the
@@ -326,11 +326,7 @@ fn inline_style_control_source_geometry_computed_style_and_pixels_match_old_fall
                 &mut document.borrow_mut(),
                 &constraints.borrow(),
             );
-            let resolved = document
-                .borrow()
-                .GetDocument()
-                .Query().StyleStats()
-                .resolved_nodes;
+            let resolved = FixtureStyleStats(&document.borrow()).resolved_nodes;
             let host = crate::page::lifecycle::test_support::CreateLayoutBindingsHost(
                 document.clone(),
                 constraints.clone(),
@@ -384,8 +380,8 @@ fn no_op_and_local_mutation_preserve_rule_and_style_handles() {
         let old_c = owner.GetDocument().ResolvedStyleHandle(c).unwrap();
         let old_a = owner.GetDocument().ResolvedStyleHandle(a).unwrap();
         update(&mut owner);
-        assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 0);
-        assert_eq!(owner.GetDocument().Query().StyleStats().rule_sets_built, 0);
+        assert_eq!(FixtureStyleStats(&owner).resolved_nodes, 0);
+        assert_eq!(FixtureStyleStats(&owner).rule_sets_built, 0);
         attribute(&mut owner, "left", "class", "active");
         update(&mut owner);
         assert!(Arc::ptr_eq(
@@ -396,7 +392,7 @@ fn no_op_and_local_mutation_preserve_rule_and_style_handles() {
             &old_a,
             &owner.GetDocument().ResolvedStyleHandle(a).unwrap()
         ));
-        assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 4);
+        assert_eq!(FixtureStyleStats(&owner).resolved_nodes, 4);
         assert_full_recalc_equal(&mut owner);
     });
 }
@@ -467,7 +463,7 @@ fn stylesheet_media_and_hidden_subtree_updates_match_full_recalc() {
             width(owner.GetDocument(), a),
             Some(80.0)
         );
-        assert_eq!(owner.GetDocument().Query().StyleStats().rule_sets_built, 0);
+        assert_eq!(FixtureStyleStats(&owner).rule_sets_built, 0);
         attribute(&mut owner, "left", "style", "display:none");
         update(&mut owner);
         assert_full_recalc_equal(&mut owner);
@@ -493,7 +489,7 @@ fn stylesheet_media_and_hidden_subtree_updates_match_full_recalc() {
             .GetDocumentMut()
             .AppendStyleSheet(style::ParseCSS(".box{width:99px}"));
         update(&mut owner);
-        assert_eq!(owner.GetDocument().Query().StyleStats().rule_sets_built, 1);
+        assert_eq!(FixtureStyleStats(&owner).rule_sets_built, 1);
         assert_eq!(
             width(owner.GetDocument(), a),
             Some(99.0)
@@ -672,7 +668,7 @@ fn image_completion_updates_consumers_without_recalculating_unrelated_styles() {
             );
             assert!(!owner.GetDocument().GetDirtyTraverser().GlobalInputsChanged());
             update(&mut owner);
-            let stats = owner.GetDocument().Query().StyleStats();
+            let stats = FixtureStyleStats(&owner);
             assert_eq!(
                 stats.resolved_nodes,
                 usize::from(!consumer.is_empty()),
@@ -748,7 +744,7 @@ fn profile_loading_resource_and_shared_heap() {
         eprintln!(
             "loading-resource-bench ms={:.3} resolved={}",
             started.elapsed().as_secs_f64() * 1000.0,
-            owner.GetDocument().Query().StyleStats().resolved_nodes
+            FixtureStyleStats(&owner).resolved_nodes
         );
         let cs = crate::CreatePageHostEnvironment(1024, 768);
         let interaction = dom::UserInteractionState::default();
@@ -882,7 +878,7 @@ fn image_completion_updates_intrinsic_size_and_keeps_unrelated_styles() {
             .GetUpdate().HasGeometry(id));
         update(&mut owner);
         assert!(owner.GetDocument().Query().StyleImpact().layout);
-        assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 0);
+        assert_eq!(FixtureStyleStats(&owner).resolved_nodes, 0);
         assert!(Arc::ptr_eq(
             &handle,
             &owner.GetDocument().ResolvedStyleHandle(other).unwrap()
@@ -911,7 +907,7 @@ fn coalesced_nonempty_text_keeps_selector_styles_and_updates_content() {
         assert_eq!(text, returned);
         update(&mut owner);
         assert_eq!(owner.GetDocument().Node(text).Data(), "text appended");
-        assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 0);
+        assert_eq!(FixtureStyleStats(&owner).resolved_nodes, 0);
         assert!(owner.GetDocument().Query().StyleImpact().layout);
         assert!(Arc::ptr_eq(
             &old,
@@ -925,7 +921,7 @@ fn coalesced_nonempty_text_keeps_selector_styles_and_updates_content() {
         // CheckForEmptyStyleChange returns unless StyleAffectedByEmpty, and
         // Text::UpdateTextLayoutObject only reattaches the text's layout
         // object. No element style is recalculated.
-        assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 0);
+        assert_eq!(FixtureStyleStats(&owner).resolved_nodes, 0);
         assert_full_recalc_equal(&mut owner);
     });
 }
@@ -979,7 +975,7 @@ fn character_data_keeps_textarea_default_and_style_sheet_invalidation() {
         owner.GetDocumentMut().AppendText(control, " suffix");
         update(&mut owner);
         assert_eq!(owner.GetDocument().ControlValue(control), "old suffix");
-        assert!(owner.GetDocument().Query().StyleStats().resolved_nodes > 0);
+        assert!(FixtureStyleStats(&owner).resolved_nodes > 0);
         assert_full_recalc_equal(&mut owner);
         owner.GetDocumentMut().SetTextContent(text, String::new());
         update(&mut owner);
@@ -1118,8 +1114,8 @@ fn bounded_has_class_membership_structure_moves_cascade_and_pseudo_match_full_re
                 );
             }
             assert!(
-                optimized.GetDocument().Query().StyleStats().resolved_nodes
-                    < baseline.GetDocument().Query().StyleStats().resolved_nodes
+                FixtureStyleStats(&optimized).resolved_nodes
+                    < FixtureStyleStats(&baseline).resolved_nodes
             );
             assert!(Arc::ptr_eq(
                 &handle,
@@ -1197,7 +1193,7 @@ fn bounded_has_nonlocal_and_unknown_grammar_still_recalculates_the_root() {
             let mut owner = fixture("body .box:has(.active){width:88px}.box{width:10px}");
             attribute(&mut owner, "leaf", "class", "active");
             update(&mut owner);
-            assert!(owner.GetDocument().Query().StyleStats().resolved_nodes <= 2);
+            assert!(FixtureStyleStats(&owner).resolved_nodes <= 2);
             let a = element(owner.GetDocument(), "a");
             assert_eq!(width(owner.GetDocument(), a), Some(88.));
             assert_full_recalc_equal(&mut owner);
@@ -1213,7 +1209,7 @@ fn bounded_has_nonlocal_and_unknown_grammar_still_recalculates_the_root() {
             attribute(&mut owner, "leaf", "class", "active");
             update(&mut owner);
             assert!(
-                owner.GetDocument().Query().StyleStats().resolved_nodes <= 2,
+                FixtureStyleStats(&owner).resolved_nodes <= 2,
                 "{selector}"
             );
             let b = element(owner.GetDocument(), "b");
@@ -1243,7 +1239,7 @@ fn bounded_has_nonlocal_and_unknown_grammar_still_recalculates_the_root() {
             attribute(&mut owner, "leaf", "class", "active");
             update(&mut owner);
             assert!(
-                owner.GetDocument().Query().StyleStats().resolved_nodes <= 2,
+                FixtureStyleStats(&owner).resolved_nodes <= 2,
                 "{selector}"
             );
             let a = element(owner.GetDocument(), "a");
@@ -1295,11 +1291,7 @@ fn bounded_has_source_control_cssom_geometry_pixels_match_full_recalc() {
                 &mut document.borrow_mut(),
                 &constraints.borrow(),
             );
-            let resolved = document
-                .borrow()
-                .GetDocument()
-                .Query().StyleStats()
-                .resolved_nodes;
+            let resolved = FixtureStyleStats(&document.borrow()).resolved_nodes;
             let host = crate::page::lifecycle::test_support::CreateLayoutBindingsHost(
                 document.clone(),
                 constraints.clone(),
@@ -1383,7 +1375,7 @@ fn parent_changed_stops_at_unchanged_children_and_matches_source_fresh_pixels() 
             baseline.GetDocumentMut().InvalidateAllStyles();
             crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut optimized, &constraints);
             crate::page::lifecycle::test_support::ResolveLayoutStyles(&mut baseline, &constraints);
-            let resolved = optimized.GetDocument().Query().StyleStats().resolved_nodes;
+            let resolved = FixtureStyleStats(&optimized).resolved_nodes;
             for node in 0..optimized.GetDocument().NodeCount() {
                 // Generated PseudoElements are arena nodes created and disposed
                 // by style recalc (Element::UpdatePseudoElement); the arena
@@ -1586,7 +1578,7 @@ fn appending_and_removing_a_body_child_recalculates_only_what_blink_invalidates(
             .CreateElementDefault(DOMNamespace::kHTML, "textarea".into());
         owner.GetDocumentMut().AppendChild(body, hidden);
         update(&mut owner);
-        let resolved = owner.GetDocument().Query().StyleStats().resolved_nodes;
+        let resolved = FixtureStyleStats(&owner).resolved_nodes;
         // The textarea and its UA inner editor, the old last child #right and
         // the span `section:last-child span` names. The 20 rows under #right
         // and the :has() anchors <html> / <body> keep their styles.
@@ -1596,7 +1588,7 @@ fn appending_and_removing_a_body_child_recalculates_only_what_blink_invalidates(
         assert_full_recalc_equal(&mut owner);
         owner.GetDocumentMut().Remove(hidden);
         update(&mut owner);
-        let resolved = owner.GetDocument().Query().StyleStats().resolved_nodes;
+        let resolved = FixtureStyleStats(&owner).resolved_nodes;
         assert!(resolved <= 4, "removal recalculated {resolved} elements");
         assert_eq!(width(owner.GetDocument(), right), Some(50.));
         assert_eq!(height(owner.GetDocument(), other), Some(7.));

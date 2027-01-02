@@ -480,7 +480,7 @@ impl DocumentStyleEngine {
         } else {
             resolve()
         };
-        document_owner.SetComputedStyle(document_owner.Root(), ComputedStyleChange::Viewport(propagated), false);
+        document_owner.SetComputedStyle(document_owner.Root(), ComputedStyleChange::Viewport(propagated));
     }
 
     /// cpp: style_engine.cc:4195-4238 StyleEngine::UpdateStyleAndLayoutTree (from
@@ -500,6 +500,9 @@ impl DocumentStyleEngine {
         let (active, invalidation_trace, global_invalidation) =
             self.UpdateActiveStyle(document_owner, media, ua, environment_variables)?;
         let document = &*document_owner;
+        // An ensured script read only visits the missing chain. It cannot
+        // consume a pending document-wide invalidation.
+        let revision = ensure_target.is_none().then(|| document.GetDirtyTraverser().Revision());
         let active_sheets = &active.active_sheets;
         let active_sheet_scopes = &active.active_sheet_scopes;
         drop(global_invalidation);
@@ -534,15 +537,10 @@ impl DocumentStyleEngine {
             let rule_sets_built = active.rule_sets_built;
             self.CommitActiveStyle(active, media);
             self.UpdateViewportStyle(document_owner, media);
-            FinishUpdate(
-                document_owner,
-                StyleUpdateStats {
-                    rule_sets_built,
-                    ..Default::default()
-                },
-                StyleUpdateImpact::default(),
-                None,
-            );
+            self.last_stats = StyleUpdateStats { rule_sets_built, ..Default::default() };
+            if let Some(revision) = revision {
+                document_owner.ClearDirty(document_owner.Root(), DirtyType::StyleChanges(revision));
+            }
             if ensure_target.is_none() {
                 // No element recalc, but the active @keyframes rules or the
                 // animated elements' connection may have changed.
@@ -561,6 +559,9 @@ impl DocumentStyleEngine {
             &mut update_trace,
         ).inspect_err(|_| invalidation.root.Abort(document_owner))?;
         self.CommitActiveStyle(active, media);
+        if let Some(revision) = revision {
+            document_owner.ClearDirty(document_owner.Root(), DirtyType::StyleChanges(revision));
+        }
         if ensure_target.is_none() {
             // PostStyleUpdateScope: the marked elements' CSSAnimationUpdates
             // against the committed styles and active @keyframes rules.

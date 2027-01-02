@@ -18,6 +18,7 @@
 // dom::style_document::StyleDocument (node = arena index). Box retains NodeInvalidationSets
 // allocation identity across HashMap growth.
 
+use dom::style_document::DirtyType;
 use dom::style_document::StyleRelation;
 use super::element::{HasComputedStyle, IsDocumentNode, IsElementNode};
 use super::invalidation_set::InvalidationLists;
@@ -190,7 +191,7 @@ impl PendingInvalidations {
     pub fn ClearInvalidation(&mut self, node: usize, document: &StyleDocument) {
         debug_assert!(document.DirtyFlags(node).NeedsStyleInvalidation());
         self.pending_invalidation_map_.remove(&node);
-        document.DirtyFlags(node).ClearNeedsStyleInvalidation();
+        document.DirtyFlags(node).Clear(DirtyType::StyleInvalidation);
     }
     fn EnsurePendingInvalidations(&mut self, node: usize) -> &mut NodeInvalidationSets {
         self.pending_invalidation_map_.entry(node).or_default()

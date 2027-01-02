@@ -50,6 +50,19 @@ pub struct StyleDirtyFlags(std::cell::Cell<u8>);
 
 impl StyleDirtyFlags {
     #[inline]
+    pub fn Clear(&self, kind: crate::style_state::DirtyType) {
+        use crate::style_state::DirtyType::*;
+        let mask = match kind {
+            StyleRecalc => RECALC_SELF,
+            ChildStyleRecalc => RECALC_CHILD,
+            StyleInvalidation => NEEDS_STYLE_INVALIDATION,
+            ChildStyleInvalidation => CHILD_NEEDS_STYLE_INVALIDATION,
+            StyleChanges(_) => unreachable!("document notifications belong to the root"),
+        };
+        self.0.set(self.0.get() & !mask);
+    }
+
+    #[inline]
     pub fn MarkStyleRecalc(&self) {
         self.0.set(self.0.get() | RECALC_SELF);
     }
@@ -72,11 +85,6 @@ impl StyleDirtyFlags {
     #[inline]
     pub fn IsDirtyForStyleRecalc(&self) -> bool {
         self.0.get() & RECALC_MASK != 0
-    }
-
-    #[inline]
-    pub fn ClearStyleRecalcFlags(&self) {
-        self.0.set(self.0.get() & !RECALC_MASK);
     }
 }
 
@@ -105,16 +113,6 @@ impl StyleDirtyFlags {
     #[inline]
     pub fn ChildNeedsStyleInvalidation(&self) -> bool {
         self.0.get() & CHILD_NEEDS_STYLE_INVALIDATION != 0
-    }
-
-    #[inline]
-    pub fn ClearNeedsStyleInvalidation(&self) {
-        self.0.set(self.0.get() & !NEEDS_STYLE_INVALIDATION);
-    }
-
-    #[inline]
-    pub fn ClearChildNeedsStyleInvalidation(&self) {
-        self.0.set(self.0.get() & !CHILD_NEEDS_STYLE_INVALIDATION);
     }
 
     #[inline]

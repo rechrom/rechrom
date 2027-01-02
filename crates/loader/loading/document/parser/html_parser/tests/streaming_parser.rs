@@ -501,7 +501,8 @@ fn parser_text_preserves_mutations_without_api_edit_notifications() {
             HTMLParserStatus::kNeedMoreInput
         );
         let parent = find(doc, "host").unwrap();
-        dom::style_document::IStyleDocument::ClearDirty(doc, Default::default(), Default::default(), None);
+        let pending = doc.GetDirtyTraverser().Revision();
+        doc.ClearDirty(doc.Root(), dom::style_document::DirtyType::StyleChanges(pending));
         let observer = doc.AllocateMutationObserverId();
         assert!(doc.RegisterMutationObserver(
             observer,

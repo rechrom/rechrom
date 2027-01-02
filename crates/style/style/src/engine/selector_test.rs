@@ -390,7 +390,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     attribute(&mut owner, root, "class", "unrelated");
     update(&mut engine, &mut owner);
     assert_eq!(style(&owner, target).Width().Pixels(), 20.);
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 1);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 1);
 
     // Global-to-ordinary transitions must not upgrade an unresolved empty
     // signature. This also covers inactive/global rules outside AllRuleData.
@@ -542,7 +542,7 @@ fn canonical_candidate_signatures_preserve_cascade_and_diagnostic_fallbacks() {
     engine.UpdateWith(&mut owner, &media(), &ua).unwrap();
     assert_eq!(style(&owner, target).Width().Pixels(), 20.);
     assert_eq!(style(&owner, target).Height().Pixels(), 5.);
-    assert!(owner.GetDocument().Query().StyleStats().resolved_nodes >= 2);
+    assert!(engine.Query().StyleStats().resolved_nodes >= 2);
     // Conditional probes retain the old diagnostic path and multiplicity.
     owner.GetDocumentMut().AppendStyleSheet(crate::ParseCSS("@scope (.scope::before){.hit{width:21px}} @container style(--x: var(--y)){.hit{height:1px}}"));
     engine.UpdateWith(&mut owner, &media(), &ua).unwrap();
@@ -629,7 +629,7 @@ fn style_document_standalone_traversal_tracks_siblings_and_publication() {
     assert_eq!(style(&owner, after).Width().Pixels(), 17.0);
 
     let document: &mut dyn IStyleDocument = owner.GetDocumentMut();
-    document.SetComputedStyle(after, ComputedStyleChange::Clear, false);
+    document.SetComputedStyle(after, ComputedStyleChange::Clear);
     assert!(document.Query(after).style.is_none());
 }
 
@@ -723,7 +723,7 @@ fn check_invalidation_batch(tree: &dyn IStyleDocument, parent: usize, child: usi
     expected.sort_unstable();
     assert_eq!(pending, expected);
     assert!(child_flags.NeedsStyleRecalc());
-    child_flags.ClearStyleRecalcFlags();
+    child_flags.Clear(DirtyType::StyleRecalc);
 }
 
 #[test]
@@ -785,8 +785,17 @@ fn standalone_host_recalculates_without_a_browser_document() {
         fn GetDirtyTraverser(&self) -> dom::style_document::StyleDirtyTraverser<'_> {
             self.context.GetDirtyTraverser(self)
         }
-        fn ClearDirty(&mut self, stats: StyleUpdateStats, impact: StyleUpdateImpact, dependencies: Option<dom::style_state::StyleDependencies>) {
-            self.context.ClearDirty(stats, impact, dependencies);
+        fn ClearDirty(&mut self, index: usize, kind: DirtyType) {
+            if let DirtyType::StyleChanges(consumed) = kind {
+                assert_eq!(index, self.Root());
+                let current = self.GetDirtyTraverser().Revision();
+                self.context.ClearStyleChanges(current, consumed);
+            } else {
+                self.DirtyFlags(index).Clear(kind);
+            }
+        }
+        fn SetCounterStyles(&mut self, counters: dom::style_document::CounterStyles) {
+            self.context.SetCounterStyles(counters);
         }
         fn InvalidateStyle(&mut self, _: StyleInvalidationScope) {
             self.context.InvalidateAllStyles();
@@ -833,7 +842,6 @@ fn standalone_host_recalculates_without_a_browser_document() {
             &mut self,
             i: usize,
             change: ComputedStyleChange,
-            _: bool,
         ) -> Option<(usize, foundation::Persistent<ComputedStyle>)> {
             self.context.StoreStyle(i, &mut self.styles[i], change);
             None
@@ -1037,8 +1045,13 @@ fn full_dirty_traversal_is_lazy_and_style_ack_preserves_downstream_work() {
     assert!(elements.contains(&index));
     assert!(!elements.contains(&orphan));
     assert!(elements.iter().all(|&i| tree.ElementHandle(i).is_some()));
-    tree.SetResolvedStyleWithImpact(index, Default::default(), dom::style_state::StyleUpdateImpact::TREE);
-    tree.ClearDirty(Default::default(), Default::default(), None);
+    tree.SetComputedStyle(index, ComputedStyleChange::Resolved {
+        style: Default::default(),
+        impact: StyleUpdateImpact::TREE,
+        reattach: true,
+    });
+    let revision = tree.GetDirtyTraverser().Revision();
+    tree.ClearDirty(tree.Root(), DirtyType::StyleChanges(revision));
     assert_eq!(tree.GetDirtyTraverser().into_iter().count(), 0);
     assert!(tree.GetUpdate().HasLayoutStyle(id));
     assert!(tree.GetUpdate().NeedsPaint(id));
@@ -1056,11 +1069,11 @@ fn recalc_flags_skip_clean_siblings_and_survive_an_interrupted_pass() {
         "<!doctype html><main>{}<section id=parent><b id=target></b></section><i id=other></i></main>",
         "<span></span>".repeat(256)
     );
-    let owner = html_parser::html_parser::ParseHTML(&html);
+    let mut owner = html_parser::html_parser::ParseHTML(&html);
     let target = node(&owner, "target");
     let parent = node(&owner, "parent");
     let other = node(&owner, "other");
-    let document: &dyn IStyleDocument = owner.GetDocument();
+    let document: &mut dyn IStyleDocument = owner.GetDocumentMut();
     let count = document.Query(document.Root()).DocumentInfo().node_count;
     let root = StyleRecalcRoot::new(document, [target].into_iter().collect());
     assert!(document.DirtyFlags(target).NeedsStyleRecalc());
@@ -1071,12 +1084,36 @@ fn recalc_flags_skip_clean_siblings_and_survive_an_interrupted_pass() {
         &StyleRecalcEngine, document, entry, document.FlatTreeParentElement(entry), false,
     );
     let mut visited = Vec::new();
-    while let Some((index, _)) = walk.Pop() {
+    while let Some((index, _)) = walk.Pop(document) {
         visited.push(index);
+        assert!(document.DirtyFlags(parent).ChildNeedsStyleRecalc());
+        document.ClearDirty(index, DirtyType::StyleRecalc);
+        assert!(!document.DirtyFlags(index).NeedsStyleRecalc());
+        assert!(document.DirtyFlags(parent).ChildNeedsStyleRecalc());
         walk.RecalcDescendantStyles(document, index, RecalcParent::default());
     }
     assert_eq!(visited, [target]);
     assert_eq!(walk.children_probed, 0);
+    assert!((0..count).all(|i| !document.DirtyFlags(i).IsDirtyForStyleRecalc()));
+
+    // A parent with work of its own keeps the child bit until the walk
+    // exits the branch. Its next sibling must see the branch as clean.
+    let root = StyleRecalcRoot::new(document, [parent, target, other].into_iter().collect());
+    let entry = root.Root().unwrap();
+    let mut walk = RecalcWalk::new(
+        &StyleRecalcEngine, document, entry, document.FlatTreeParentElement(entry), false,
+    );
+    let mut branch = Vec::new();
+    while let Some((index, _)) = walk.Pop(document) {
+        walk.RecalcDescendantStyles(document, index, RecalcParent::default());
+        document.ClearDirty(index, DirtyType::StyleRecalc);
+        if index == parent || index == target || index == other {
+            branch.push(index);
+            assert!(!document.DirtyFlags(parent).NeedsStyleRecalc());
+            assert_eq!(document.DirtyFlags(parent).ChildNeedsStyleRecalc(), index != other);
+        }
+    }
+    assert_eq!(branch, [parent, target, other]);
     assert!((0..count).all(|i| !document.DirtyFlags(i).IsDirtyForStyleRecalc()));
 
     let root = StyleRecalcRoot::new(document, [target, other].into_iter().collect());
@@ -1084,8 +1121,12 @@ fn recalc_flags_skip_clean_siblings_and_survive_an_interrupted_pass() {
     let mut walk = RecalcWalk::new(
         &StyleRecalcEngine, document, entry, document.FlatTreeParentElement(entry), false,
     );
-    while let Some((index, _)) = walk.Pop() {
-        if index == target { break; }
+    while let Some((index, _)) = walk.Pop(document) {
+        document.ClearDirty(index, DirtyType::StyleRecalc);
+        if index == target {
+            assert!(document.DirtyFlags(parent).ChildNeedsStyleRecalc());
+            break;
+        }
         walk.RecalcDescendantStyles(document, index, RecalcParent::default());
     }
     root.Abort(document);

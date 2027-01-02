@@ -2,6 +2,7 @@
 use super::*;
 
 pub(crate) struct StyleInputs {
+    pub(super) revision: u64,
     // Touched indices only. The actual bits belong to each DOMNode, including
     // detached nodes supplied by standalone style documents.
     pub(crate) style_flag_nodes: std::cell::RefCell<Vec<usize>>,
@@ -64,6 +65,7 @@ impl Default for StyleInputs {
 impl StyleInputs {
     pub(crate) fn new_in(owner: MemoryAllocator) -> Self {
         Self {
+            revision: 0,
             style_flag_nodes: Default::default(),
             sheet_revision: 0,
             parsed_style_elements: HashSet::new_in(owner.clone()),
@@ -86,12 +88,6 @@ impl StyleInputs {
             fonts_need_update: Default::default(),
         }
     }
-}
-
-#[derive(Default)]
-pub(crate) struct StyleResults {
-    pub(crate) counter_styles: Option<std::rc::Rc<dyn ICounterStyleResolver>>,
-    pub(crate) stats: StyleUpdateStats,
 }
 
 pub(crate) struct LayoutUpdates {
@@ -178,31 +174,6 @@ impl PaintUpdates {
             paint_style_nodes: HashSet::new_in(owner.clone()),
             paint_style_requires_export: true,
         }
-    }
-}
-
-impl StyleResults {
-    /// Publish the completed pass and acknowledge its style dirtiness together.
-    pub(crate) fn FinishStyleUpdate(
-        &mut self,
-        inputs: &mut StyleInputs,
-        layout: &mut LayoutUpdates,
-        paint: &mut PaintUpdates,
-        stats: StyleUpdateStats,
-        impact: StyleUpdateImpact,
-        dependencies: Option<StyleDependencies>,
-    ) {
-        if let Some(dependencies) = dependencies {
-            self.counter_styles = dependencies.counters;
-            layout.layout_reattach_nodes.extend(dependencies.reattach);
-        }
-        self.stats = stats;
-        if impact.layout {
-            layout.measurement_geometry_revision =
-                layout.measurement_geometry_revision.wrapping_add(1);
-        }
-        paint.impact.Merge(impact);
-        inputs.ClearStyleDirty();
     }
 }
 

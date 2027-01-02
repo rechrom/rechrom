@@ -103,7 +103,7 @@ fn viewport_resize_retains_unaffected_styles_until_media_result_changes() {
         &retained_style,
         &owner.GetDocument().ResolvedStyleHandle(retained).unwrap()
     ));
-    assert!(owner.GetDocument().Query().StyleStats().resolved_nodes < 3);
+    assert!(engine.Query().StyleStats().resolved_nodes < 3);
 
     engine.UpdateWith(&mut owner, &media(400.0), &[]).unwrap();
     assert_eq!(engine.TranslatedRuleShadowStats().rule_sets_built, 1);
@@ -122,7 +122,7 @@ fn viewport_resize_retains_unaffected_styles_until_media_result_changes() {
         &retained_style,
         &owner.GetDocument().ResolvedStyleHandle(retained).unwrap()
     ));
-    let resolved = owner.GetDocument().Query().StyleStats().resolved_nodes;
+    let resolved = engine.Query().StyleStats().resolved_nodes;
     assert!(
         resolved <= 3,
         "resolved {resolved} nodes across one media-query change"
@@ -193,7 +193,7 @@ fn shadow_media_breakpoint_does_not_recalc_unrelated_document_scope() {
         &unrelated_style,
         &owner.GetDocument().ResolvedStyleHandle(unrelated).unwrap()
     ));
-    let resolved = owner.GetDocument().Query().StyleStats().resolved_nodes;
+    let resolved = engine.Query().StyleStats().resolved_nodes;
     assert!(
         resolved <= 3,
         "resolved {resolved} nodes for one shadow-scope media change"
@@ -230,7 +230,7 @@ fn media_breakpoint_does_not_recalc_unrelated_matches_from_the_same_sheet() {
     }
     .Width()
     .IsAuto());
-    let resolved = owner.GetDocument().Query().StyleStats().resolved_nodes;
+    let resolved = engine.Query().StyleStats().resolved_nodes;
     assert!(
         resolved <= 2,
         "resolved {resolved} nodes for one breakpoint selector"
@@ -1876,7 +1876,7 @@ fn detached_preparation_does_not_queue_document_invalidation_and_attaches_curren
         (root, shadow_child)
     };
     engine.UpdateWith(&mut owner, &media(800.0), &[]).unwrap();
-    assert_eq!(owner.GetDocument().Query().StyleStats().resolved_nodes, 0);
+    assert_eq!(engine.Query().StyleStats().resolved_nodes, 0);
     let first = owner.GetDocument().Node(prepared.0).Children()[0];
     owner.GetDocumentMut().AppendChild(host, prepared.0);
     engine.UpdateWith(&mut owner, &media(800.0), &[]).unwrap();

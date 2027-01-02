@@ -1,7 +1,7 @@
 // Copyright The Chromium Authors. BSD-style license; see Chromium LICENSE.
 //! Blink 6c1d401fcca5e1b0030563a90c2f2bba168e0c15, node.cc:1568-1616,
 //! style_traversal_root.cc:12-57, style_recalc_root.cc:15-35.
-use dom::style_document::{IStyleDocument, StyleRelation};
+use dom::style_document::{DirtyType, IStyleDocument, StyleRelation};
 use std::collections::HashSet;
 
 /// One root per pass. Keep the existing invalidation targets only for
@@ -85,25 +85,28 @@ impl StyleRecalcRoot {
 
     /// The skipped ancestors still carry ChildNeedsStyleRecalc. Follow the
     /// marking edges even when an inactive slot breaks style inheritance.
-    pub fn ClearAncestors(document: &dyn IStyleDocument, entry: usize) {
+    pub fn ClearAncestors(document: &mut dyn IStyleDocument, entry: usize) {
         let mut next = parent(document, entry);
         while let Some(i) = next {
-            document.DirtyFlags(i).ClearStyleRecalcFlags();
+            document.ClearDirty(i, DirtyType::ChildStyleRecalc);
             next = parent(document, i);
         }
     }
 
     /// An early resolver error can leave unvisited descendants. Clear the
     /// remaining marks, preserving Document's inputs for the retry.
-    pub fn Abort(&self, document: &dyn IStyleDocument) {
+    pub fn Abort(&self, document: &mut dyn IStyleDocument) {
         for &target in &self.targets {
             let mut next = Some(target);
             while let Some(i) = next {
                 let node = document.DirtyFlags(i);
-                if !node.IsDirtyForStyleRecalc() {
+                // A target may already have completed its own style while
+                // its ancestors still await a subtree exit.
+                if i != target && !node.IsDirtyForStyleRecalc() {
                     break;
                 }
-                node.ClearStyleRecalcFlags();
+                document.ClearDirty(i, DirtyType::StyleRecalc);
+                document.ClearDirty(i, DirtyType::ChildStyleRecalc);
                 next = parent(document, i);
             }
         }

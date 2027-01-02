@@ -5,7 +5,9 @@
 use crate::persistent_document::ResolvedNodeStyle;
 use crate::persistent_document::ResolvedStyleResources;
 pub use crate::persistent_document::StyleDirtyFlags;
-use crate::style_state::{StyleDependencies, StyleUpdateImpact, StyleUpdateStats};
+use crate::style_state::StyleUpdateImpact;
+pub use crate::style_state::{DirtyType, ICounterStyleResolver, StyleChanges};
+pub type CounterStyles = Option<std::rc::Rc<dyn ICounterStyleResolver>>;
 pub use crate::style_state::{StyleDirtyNode, StyleDirtyTraverser};
 use crate::Document;
 use foundation::Persistent;
@@ -36,8 +38,13 @@ pub enum StyleSheetUpdate<'a> {
 /// A computed style or a change to one of its retained parts. Retaining the
 /// old style still completes element recalc (display lock and overscroll).
 pub enum ComputedStyleChange {
-    Resolved(ResolvedNodeStyle, Option<StyleUpdateImpact>),
-    Retain,
+    Resolved {
+        style: ResolvedNodeStyle,
+        impact: StyleUpdateImpact,
+        reattach: bool,
+    },
+    Ensured(ResolvedNodeStyle),
+    Retain { ensure: bool },
     Clear,
     Viewport(Persistent<ComputedStyle>),
     OverscrollParent(Persistent<ComputedStyle>),
@@ -119,13 +126,9 @@ pub trait IStyleDocument {
         hover: Option<crate::Element>,
         active: Option<crate::Element>,
     );
-    /// Acknowledge a completed style pass. Layout and paint have separate dirty sets.
-    fn ClearDirty(
-        &mut self,
-        stats: StyleUpdateStats,
-        impact: StyleUpdateImpact,
-        dependencies: Option<StyleDependencies>,
-    );
+    /// Node marks and document notifications have independent lifetimes.
+    fn ClearDirty(&mut self, index: usize, kind: DirtyType);
+    fn SetCounterStyles(&mut self, counters: CounterStyles);
     fn StyleSheets(&self) -> StyleSheetCollection<'_>;
     fn SetStyleSheet(&mut self, update: StyleSheetUpdate<'_>);
     fn Root(&self) -> usize;
@@ -135,7 +138,6 @@ pub trait IStyleDocument {
         &mut self,
         index: usize,
         change: ComputedStyleChange,
-        ensure: bool,
     ) -> Option<(usize, Persistent<ComputedStyle>)>;
 }
 
@@ -317,13 +319,18 @@ impl IStyleDocument for Document {
         Document::SetUserActionTargets(self, hover, active);
     }
 
-    fn ClearDirty(
-        &mut self,
-        stats: StyleUpdateStats,
-        impact: StyleUpdateImpact,
-        dependencies: Option<StyleDependencies>,
-    ) {
-        self.FinishStyleUpdate(stats, impact, dependencies);
+    fn ClearDirty(&mut self, index: usize, kind: DirtyType) {
+        match kind {
+            DirtyType::StyleChanges(revision) => {
+                assert_eq!(index, self.Root());
+                self.AcknowledgeStyleChanges(revision);
+            }
+            _ => self.DirtyFlags(index).Clear(kind),
+        }
+    }
+
+    fn SetCounterStyles(&mut self, counters: CounterStyles) {
+        self.PublishCounterStyles(counters);
     }
 
     fn SetStyleSheet(&mut self, update: StyleSheetUpdate<'_>) {
@@ -441,14 +448,20 @@ impl IStyleDocument for Document {
         &mut self,
         index: usize,
         change: ComputedStyleChange,
-        ensure: bool,
     ) -> Option<(usize, Persistent<ComputedStyle>)> {
         use ComputedStyleChange::*;
         let cleared = matches!(change, Clear);
+        let ensure = matches!(change, Ensured(_) | Retain { ensure: true });
         match change {
-            Resolved(style, Some(impact)) => self.SetResolvedStyleWithImpact(index, style, impact),
-            Resolved(style, None) => self.SetResolvedStyle(index, style),
-            Retain => {}
+            Resolved { style, impact, reattach } => {
+                self.SetResolvedStyleWithImpact(index, style, impact);
+                self.RecordStyleImpact(impact);
+                if reattach {
+                    self.RequireStyleReattachment(index);
+                }
+            }
+            Ensured(style) => self.SetResolvedStyle(index, style),
+            Retain { .. } => {}
             Clear => self.ClearResolvedStyle(index),
             Viewport(style) => {
                 debug_assert_eq!(index, self.Root());
@@ -461,6 +474,7 @@ impl IStyleDocument for Document {
             }
             Resources(resources) => {
                 self.SetResolvedStyleResources(index, resources);
+                self.RecordStyleImpact(StyleUpdateImpact::LAYOUT);
                 return None;
             }
         }
@@ -535,18 +549,18 @@ impl IStyleDocument for crate::DOM {
     ) {
         self.GetDocumentMut().SetUserActionTargets(hover, active);
     }
-    fn ClearDirty(
-        &mut self,
-        stats: StyleUpdateStats,
-        impact: StyleUpdateImpact,
-        dependencies: Option<StyleDependencies>,
-    ) {
-        self.GetDocumentMut()
-            .ClearDirty(stats, impact, dependencies);
+    fn ClearDirty(&mut self, index: usize, kind: DirtyType) {
+        self.GetDocumentMut().ClearDirty(index, kind);
     }
+
+    fn SetCounterStyles(&mut self, counters: CounterStyles) {
+        self.GetDocumentMut().SetCounterStyles(counters);
+    }
+
     fn SetStyleSheet(&mut self, update: StyleSheetUpdate<'_>) {
         self.GetDocumentMut().SetStyleSheet(update)
     }
+
     fn StyleSheets(&self) -> StyleSheetCollection<'_> {
         IStyleDocument::StyleSheets(self.GetDocument())
     }
@@ -563,10 +577,9 @@ impl IStyleDocument for crate::DOM {
         &mut self,
         index: usize,
         change: ComputedStyleChange,
-        ensure: bool,
     ) -> Option<(usize, Persistent<ComputedStyle>)> {
         self.GetDocumentMut()
-            .SetComputedStyle(index, change, ensure)
+            .SetComputedStyle(index, change)
     }
 }
 
