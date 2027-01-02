@@ -79,9 +79,8 @@ impl<
 }
 pub type StyleDocument = dyn IStyleDocumentHost;
 
-use super::{StyleRelation, StyleState, StyleUpdateImpact};
-use crate::style_state::{ICounterStyleResolver, StyleUpdateStats};
-use std::cell::RefCell;
+use super::{StyleState, StyleUpdateImpact};
+use crate::style_state::{StyleDependencies, StyleUpdateStats};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -125,9 +124,6 @@ pub struct StyleDocumentContext {
     counter: Rc<style_values::css_use_counter::CSSUseCounter>,
     resources: BTreeMap<usize, ResolvedStyleResources>,
     no_resources: ResolvedStyleResources,
-    flags: RefCell<BTreeMap<usize, StyleChangeType>>,
-    invalid: RefCell<std::collections::BTreeSet<usize>>,
-    descendants: RefCell<std::collections::BTreeSet<usize>>,
     viewport: Option<Persistent<ComputedStyle>>,
     hover: Option<crate::Element>,
     active: Option<crate::Element>,
@@ -183,9 +179,6 @@ impl Default for StyleDocumentContext {
             counter: Default::default(),
             resources: Default::default(),
             no_resources: Default::default(),
-            flags: Default::default(),
-            invalid: Default::default(),
-            descendants: Default::default(),
             viewport: None,
             hover: None,
             active: None,
@@ -198,39 +191,25 @@ impl Drop for StyleDocumentContext {
     }
 }
 
+/// Keys identify the live tree, selector filter owner and membership epoch.
+/// A missing key disables cross-pass reuse for that cache.
+#[derive(Clone, Copy, Default)]
+pub struct StyleCacheKeys {
+    pub tree_version: u64,
+    pub membership: Option<(crate::Node, u64)>,
+    pub selector_filter: Option<(crate::Node, u64)>,
+}
+
 service! { IStyleInvalidation {
-    fn SelectorFilterRevisions(self: &Self, index: usize) -> (u64, u64) {
-        (self.DomTreeVersion(), self.DomTreeVersion())
-    }
-
-    fn ChildNeedsStyleInvalidation(self: &Self, node: usize) -> bool {
-        self.Context().descendants.borrow().contains(&node)
-    }
-
-    fn ClearChildNeedsStyleInvalidation(self: &Self, node: usize) {
-        self.Context().descendants.borrow_mut().remove(&node);
-    }
-
-    fn ClearNeedsStyleInvalidation(self: &Self, node: usize) {
-        self.Context().invalid.borrow_mut().remove(&node);
-    }
-
-    fn CollectionMembershipKey(self: &Self) -> Option<(crate::Node, u64)> {
-        None
-    }
-
-    fn DomTreeVersion(self: &Self) -> u64 {
-        self.Context().revision
-    }
-
-    fn GetStyleChangeType(self: &Self, node: usize) -> StyleChangeType {
-        self.Context()
-            .flags
-            .borrow()
-            .get(&node)
-            .copied()
-            .unwrap_or_default()
-    }
+    fn StyleCacheKeys(self: &Self) -> StyleCacheKeys
+        => {
+            StyleCacheKeys {
+                tree_version: self.DomTreeVersion(),
+                membership: self.CollectionMembershipKey(),
+                selector_filter: self.SelectorFilterKey(),
+            }
+        }
+        { StyleCacheKeys { tree_version: self.Context().revision, ..Default::default() } }
 
     fn InvalidateAllStyles(self: &mut Self) {
         let c = self.ContextMut();
@@ -241,32 +220,6 @@ service! { IStyleInvalidation {
     fn InvalidateStylesForFontMetrics(self: &mut Self) -> usize {
         self.InvalidateAllStyles();
         self.Len()
-    }
-
-    fn NeedsStyleInvalidation(self: &Self, node: usize) -> bool {
-        self.Context().invalid.borrow().contains(&node)
-    }
-
-    fn ResourceInvalidatedStyleFor(self: &Self, node: usize) -> Option<&ResolvedNodeStyle> {
-        None
-    }
-
-    fn SelectorFilterKey(self: &Self) -> Option<(crate::Node, u64)> {
-        None
-    }
-
-    fn SetNeedsStyleInvalidation(self: &Self, node: usize) {
-        self.Context().invalid.borrow_mut().insert(node);
-        let mut p = self.Traverse(node, StyleRelation::FlatParent).First();
-        while let Some(i) = p {
-            self.Context().descendants.borrow_mut().insert(i);
-            p = self.Traverse(i, StyleRelation::FlatParent).First();
-        }
-    }
-
-    fn SetNeedsStyleRecalc(self: &Self, node: usize, change: StyleChangeType) {
-        let change = change.max(self.GetStyleChangeType(node));
-        self.Context().flags.borrow_mut().insert(node, change);
     }
 
     fn SetScrollbarPseudoElementStylesDependOnFontMetrics(
@@ -283,29 +236,14 @@ service! { IStyleInvalidation {
         self.ContextMut().viewport = Some(style);
     }
 
-    fn FinishStyleUpdate(self: &mut Self, stats: StyleUpdateStats, impact: StyleUpdateImpact)
-        => { self.StyleStateMut().FinishStyleUpdate(stats,impact) }
-        { self.ContextMut().changes.FinishStyleUpdate(stats,impact) }
-    fn ConsumeFontUpdate(self: &mut Self)
-        => { self.StyleStateMut().fonts_need_update = false; }
-        { self.ContextMut().changes.fonts_need_update = false; }
-    fn PublishStyleDependencies(self: &mut Self, counters: Option<Rc<dyn ICounterStyleResolver>>, reattach: std::collections::HashSet<u64>)
-        => {
-            let state = self.StyleStateMut();
-            state.counter_styles = counters;
-            state.layout_reattach_nodes.extend(reattach);
-        }
-        {
-            let state = &mut self.ContextMut().changes;
-            state.counter_styles = counters;
-            state.layout_reattach_nodes.extend(reattach);
-        }
-    fn TakeStyleChanges(self: &Self, visit: &mut dyn FnMut(usize, StyleChangeType)) {
-        let flags = std::mem::take(&mut *self.Context().flags.borrow_mut());
-        for (i, c) in flags {
-            visit(i, c)
-        }
-    }
+    fn FinishStyleUpdate(
+        self: &mut Self,
+        stats: StyleUpdateStats,
+        impact: StyleUpdateImpact,
+        dependencies: Option<StyleDependencies>
+    )
+        => { self.StyleStateMut().FinishStyleUpdate(stats, impact, dependencies) }
+        { self.ContextMut().changes.FinishStyleUpdate(stats, impact, dependencies) }
 }}
 
 // Mutating a sheet and materializing pending edits require an exclusive

@@ -31,8 +31,7 @@ impl DocumentStyleEngine {
     /// marked the font-metric styles): cached entries hold font-relative
     /// lengths resolved against the old fonts.
     fn ConsumeFontsNeedUpdate(&mut self, document: &mut StyleDocument) {
-        if document.GetDirtyTraverser().FontsNeedUpdate() {
-            document.ConsumeFontUpdate();
+        if document.GetDirtyTraverser().TakeFontUpdate() {
             self.resolver_state.InvalidateMatchedPropertiesCache();
         }
     }
@@ -542,6 +541,7 @@ impl DocumentStyleEngine {
                     ..Default::default()
                 },
                 StyleUpdateImpact::default(),
+                None,
             );
             if ensure_target.is_none() {
                 // No element recalc, but the active @keyframes rules or the

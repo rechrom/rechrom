@@ -386,7 +386,7 @@ impl<'d> SelectorDocument<'d> {
     }
     // cpp: Element::AttributeOrClassBloomFilter (element.h:916-930).
     pub fn ElementSubjectFilter(&self, index: usize) -> u32 {
-        let revision = self.document.SelectorFilterRevisions(index).0;
+        let revision = self.document.Query(index).node.SelectorFilterRevisions().0;
         if let Some((_, bits)) = NodeCacheGet(&self.element_data.borrow().subjects, index)
             .filter(|(key, _)| *key == revision)
         {
@@ -428,7 +428,7 @@ impl<'d> SelectorDocument<'d> {
         // Blink retains these subtree facts and propagates attribute/child
         // changes through parents. The DOM supplies that affected path through
         // revisions, so clean branches keep their existing style-owned bloom.
-        let revision = self.document.SelectorFilterRevisions(index).1;
+        let revision = self.document.Query(index).node.SelectorFilterRevisions().1;
         if let Some((_, bits)) = NodeCacheGet(&self.element_data.borrow().subtrees, index)
             .filter(|(key, _)| *key == revision)
         {
@@ -488,7 +488,7 @@ impl<'d> SelectorDocument<'d> {
     // RuleSetGroups. Typed attribute revisions revoke only that element's
     // retained facts.
     pub fn ClassNamesForElement(&self, index: usize) -> Rc<[AtomicString]> {
-        let revision = self.document.SelectorFilterRevisions(index).0;
+        let revision = self.document.Query(index).node.SelectorFilterRevisions().0;
         if let Some((_, classes)) = NodeCacheGet(&self.element_data.borrow().classes, index)
             .filter(|(key, _)| *key == revision)
         {
@@ -516,7 +516,7 @@ impl<'d> SelectorDocument<'d> {
 
     // cpp: selector_filter.cc:48-73 CollectElementIdentifierHashes.
     fn ElementIdentifierHashes(&self, index: usize) -> Rc<Vec<u32>> {
-        let revision = self.document.SelectorFilterRevisions(index).0;
+        let revision = self.document.Query(index).node.SelectorFilterRevisions().0;
         if let Some((_, hashes)) = NodeCacheGet(&self.element_data.borrow().identifiers, index)
             .filter(|(key, _)| *key == revision)
         {
@@ -868,7 +868,7 @@ impl<'d> SelectorDocument<'d> {
     }
     /// cpp: Element::IdForStyleResolution.
     pub fn IdForStyleResolution(&self, e: &usize) -> AtomicString {
-        let revision = self.document.SelectorFilterRevisions(*e).0;
+        let revision = self.document.Query(*e).node.SelectorFilterRevisions().0;
         if let Some((_, value)) = NodeCacheGet(&self.element_data.borrow().id_atoms, *e)
             .filter(|(key, _)| *key == revision)
         {
@@ -1735,8 +1735,8 @@ impl SelectorDocumentState {
         // Local attributes and affected ancestor paths carry their own
         // revisions. Replace the complete owner only for document/mode changes,
         // unknown NodeMut edits or exhausted revisions, never ordinary input.
-        let filter_owner = document
-            .SelectorFilterKey()
+        let keys = document.StyleCacheKeys();
+        let filter_owner = keys.selector_filter
             .map(|(owner, generation)| (owner, generation, document.GetCompatibilityMode()));
         if filter_owner.is_none() || self.filter_owner != filter_owner {
             self.element_data = Rc::new(RefCell::new(ElementDataCache::new_in(
@@ -1747,7 +1747,7 @@ impl SelectorDocumentState {
         // Parent-stack membership is distinct from local element facts.
         // Reset its aggregate on mutations while retaining unaffected cached
         // attributes and subtree blooms. Passes borrow immutable DOM state.
-        let membership = document.CollectionMembershipKey();
+        let membership = keys.membership;
         {
             let mut data = self.element_data.borrow_mut();
             if membership.is_none() || data.ancestor_revision != membership {

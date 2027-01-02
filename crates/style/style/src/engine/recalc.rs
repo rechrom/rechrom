@@ -1091,7 +1091,7 @@ impl DocumentStyleEngine {
                             // image load does not force the descendants
                             // (element.cc:5562-5583 ComputeStyleDifference).
                             let difference_old = old.or_else(|| {
-                                document.ResourceInvalidatedStyleFor(index)
+                                view.node.ResourceInvalidatedStyle()
                             });
                             let difference_old_computed_style = difference_old
                                 .and_then(|s| unsafe { s.computed_style_owner.Get().as_ref() });
@@ -1503,11 +1503,8 @@ impl DocumentStyleEngine {
                                     // element still holds that ComputedStyle, so
                                     // the difference is taken against it and the
                                     // LayoutObject is not reattached.
-                                    let old_for_impact = old.or_else(|| {
-                                        document.ResourceInvalidatedStyleFor(index)
-                                    });
                                     let (change, reattach) =
-                                        StyleImpact(document, index, old_for_impact, &resolved);
+                                        StyleImpact(document, index, difference_old, &resolved);
                                     impact.Merge(change);
                                     if reattach {
                                         pending_reattach.insert(node.Id());
@@ -1686,12 +1683,15 @@ impl DocumentStyleEngine {
                 document_owner, &production_resolver_rule_sets.author,
             )
         });
-        document_owner.PublishStyleDependencies(counter_styles.clone(), pending_reattach);
+        let dependencies = dom::style_state::StyleDependencies {
+            counters: counter_styles.clone(),
+            reattach: pending_reattach,
+        };
         // style_engine.cc:4205 UpdateViewportStyle and 4237
         // PropagateStyleToViewport, after the recalc committed the document
         // element's and body's styles.
         self.UpdateViewportStyle(document_owner, media);
-        FinishUpdate(document_owner, stats, impact);
+        FinishUpdate(document_owner, stats, impact, Some(dependencies));
         update_trace.set(
             "translated_resolver_attempts",
             self.translated_rule_shadow_stats

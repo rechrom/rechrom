@@ -247,7 +247,8 @@ pub(super) fn FinishUpdate(
     document: &mut StyleDocument,
     stats: StyleUpdateStats,
     impact: StyleUpdateImpact,
+    dependencies: Option<dom::style_state::StyleDependencies>,
 ) {
-    document.FinishStyleUpdate(stats, impact);
+    document.FinishStyleUpdate(stats, impact, dependencies);
     document.ClearDirty();
 }

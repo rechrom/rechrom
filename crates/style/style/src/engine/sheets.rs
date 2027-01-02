@@ -402,7 +402,7 @@ impl DocumentStyleEngine {
         active_sheets: &SheetList,
         active_sheet_scopes: &ScopeList,
     ) -> Option<Rc<ResolverRuleSets>> {
-        let structure = document.CollectionMembershipKey();
+        let structure = document.StyleCacheKeys().membership;
         if let Some(retained) = self.retained_resolver_rule_sets.as_mut() {
             if Arc::ptr_eq(&retained.sheets, active_sheets)
                 && Arc::ptr_eq(&retained.scopes, active_sheet_scopes)

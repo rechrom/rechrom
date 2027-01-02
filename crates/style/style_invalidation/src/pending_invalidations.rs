@@ -52,7 +52,7 @@ impl PendingInvalidations {
         document: &StyleDocument,
     ) {
         let mut requires_descendant_invalidation = false;
-        if document.GetStyleChangeType(node) < StyleChangeType::SubtreeStyleChange {
+        if document.Query(node).node.GetStyleChangeType() < StyleChangeType::SubtreeStyleChange {
             for set in &invalidation_lists.descendants {
                 let invalidation_set = set.borrow();
                 if invalidation_set.InvalidatesNth() {
@@ -60,12 +60,12 @@ impl PendingInvalidations {
                 }
                 if invalidation_set.WholeSubtreeInvalid() {
                     let subtree_root = document.Traverse(node, StyleRelation::ShadowHost).First().unwrap_or(node);
-                    document.SetNeedsStyleRecalc(subtree_root, StyleChangeType::SubtreeStyleChange);
+                    document.GetDirtyTraverser().SetNeedsStyleRecalc(subtree_root, StyleChangeType::SubtreeStyleChange);
                     requires_descendant_invalidation = false;
                     break;
                 }
                 if invalidation_set.InvalidatesSelf() && IsElementNode(document, node) {
-                    document.SetNeedsStyleRecalc(node, StyleChangeType::LocalStyleChange);
+                    document.GetDirtyTraverser().SetNeedsStyleRecalc(node, StyleChangeType::LocalStyleChange);
                 }
                 if !invalidation_set.IsEmpty() {
                     requires_descendant_invalidation = true;
@@ -102,7 +102,7 @@ impl PendingInvalidations {
             requires_sibling_invalidation = true;
         }
         if requires_sibling_invalidation || requires_descendant_invalidation {
-            document.SetNeedsStyleInvalidation(node);
+            document.GetDirtyTraverser().SetNeedsStyleInvalidation(node);
         }
         if !requires_descendant_invalidation {
             return;
@@ -130,7 +130,7 @@ impl PendingInvalidations {
             return;
         }
         let pending = self.EnsurePendingInvalidations(scheduling_parent);
-        document.SetNeedsStyleInvalidation(scheduling_parent);
+        document.GetDirtyTraverser().SetNeedsStyleInvalidation(scheduling_parent);
         let subtree_root = if IsElementNode(document, scheduling_parent) {
             scheduling_parent
         } else {
@@ -144,7 +144,7 @@ impl PendingInvalidations {
             if invalidation_set.WholeSubtreeInvalid()
                 || descendants.is_some_and(|d| d.borrow().WholeSubtreeInvalid())
             {
-                document.SetNeedsStyleRecalc(subtree_root, StyleChangeType::SubtreeStyleChange);
+                document.GetDirtyTraverser().SetNeedsStyleRecalc(subtree_root, StyleChangeType::SubtreeStyleChange);
                 return;
             }
             if invalidation_set.InvalidatesSelf() && !Contains(pending.Descendants(), set) {
@@ -188,9 +188,9 @@ impl PendingInvalidations {
 
     // cpp: pending_invalidations.cc:216-232
     pub fn ClearInvalidation(&mut self, node: usize, document: &StyleDocument) {
-        debug_assert!(document.NeedsStyleInvalidation(node));
+        debug_assert!(document.Query(node).node.NeedsStyleInvalidation());
         self.pending_invalidation_map_.remove(&node);
-        document.ClearNeedsStyleInvalidation(node);
+        document.Query(node).node.ClearNeedsStyleInvalidation();
     }
     fn EnsurePendingInvalidations(&mut self, node: usize) -> &mut NodeInvalidationSets {
         self.pending_invalidation_map_.entry(node).or_default()

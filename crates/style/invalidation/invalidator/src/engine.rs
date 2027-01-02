@@ -61,13 +61,13 @@ impl StyleInvalidationEngine {
                 document,
                 &mut pending,
             ));
-        document.TakeStyleChanges(&mut |index, change| {
+        for (index, change) in document.GetDirtyTraverser().DrainStyleChanges() {
             if change == StyleChangeType::SubtreeStyleChange {
                 AddSubtree(document, index, candidates);
             } else {
                 candidates.insert(index);
             }
-        });
+        }
     }
 
     // cpp: style_engine.cc:2823-2865. Preserve DOM marks even when a sheet
