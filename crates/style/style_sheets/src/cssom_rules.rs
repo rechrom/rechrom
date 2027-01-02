@@ -1807,6 +1807,29 @@ impl CSSOMRuleEdit {
     }
 }
 
+/// Chromium mutates a sheet containing imports in place (css_style_sheet.cc:
+/// 234-249, style_sheet_contents.cc:136-170). Here the live edit owner and
+/// its committed projection are separate snapshots. Both are parsed from
+/// the exact current rule sequence, so carry the loaded children by rule
+/// position, including after a deletion. Never match a new import by URL.
+fn RetainLoadedImports(source: &ParsedStyleSheet, snapshot: &ParsedStyleSheet) {
+    let from = source.contents.ImportRules();
+    if from.is_empty() {
+        return;
+    }
+    let to = snapshot.contents.ImportRules();
+    if from.len() != to.len() {
+        return;
+    }
+    for (old, new) in from.iter().zip(to.iter()) {
+        if let (StyleRuleBase::Import(old), StyleRuleBase::Import(new)) =
+            (old.as_ref(), new.as_ref())
+        {
+            new.RetainLoadedSheet(old);
+        }
+    }
+}
+
 /// CSSStyleSheet::WillMutateRules: the sheet's private contents, created on
 /// the first edit after a commit (StyleSheetContents::CopyOnWrite: the
 /// committed contents may be shared by other sheets and StyleEngine's
@@ -1824,6 +1847,7 @@ fn Live(sheet: &mut CSSStyleSheet) -> Result<Rc<LiveStyleSheet>, CSSOMRuleMutati
         .ParsedBacking::<ParsedStyleSheet>()
         .ok_or(CSSOMRuleMutationError::NotSupported)?;
     drop(copy);
+    RetainLoadedImports(&owner, &parsed);
     if parsed.RuleExtents().len() != parsed.contents.RuleCount() {
         return Err(CSSOMRuleMutationError::NotSupported);
     }
@@ -2125,6 +2149,9 @@ pub fn MaterializeLiveEdits(sheet: &CSSStyleSheet) -> Option<CSSStyleSheet> {
     }
     let mut committed =
         crate::style_sheet_projection::ReparseMutatedStyleSheet(sheet, &live.parsed, units);
+    if let Some(snapshot) = Owner(&committed) {
+        RetainLoadedImports(&live.parsed, &snapshot);
+    }
     committed.loading = sheet.loading;
     Some(committed)
 }
