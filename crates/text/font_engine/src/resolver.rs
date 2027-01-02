@@ -170,6 +170,7 @@ struct PreparedFontFace {
     font: Arc<dyn crate::embedder::ITypeface>,
     backend: Option<Arc<dyn FontBackend>>,
     supports_optical_size: bool,
+    optical_size_default: Option<f32>,
     supports_weight: bool,
     weight_axis: Option<FontSelectionRange>,
     width_axis: Option<FontSelectionRange>,
@@ -330,15 +331,15 @@ fn PrepareFontFace(face: &FontFace, components: &FontComponents) -> PreparedFont
         .Open(face);
     let factory = components.raster.as_deref();
     let weight_axis = font.VariationAxisRange(WEIGHT_TAG);
+    let optical_size_default = font.VariationAxisDefault(OPTICAL_SIZE_TAG);
     PreparedFontFace {
         // FontPlatformDataFromNSFont applies registered CSS axes to
         // system-ui too. In particular, font-optical-sizing:auto uses
         // the specified CSS size before explicit variation settings.
-        supports_optical_size: face
-            .variations
-            .iter()
-            .any(|axis| axis.tag == OPTICAL_SIZE_TAG)
+        supports_optical_size: optical_size_default.is_some()
+            || face.variations.iter().any(|axis| axis.tag == OPTICAL_SIZE_TAG)
             || font.HasVariationAxis(OPTICAL_SIZE_TAG),
+        optical_size_default,
         width_axis: font.VariationAxisRange(WIDTH_TAG),
         weight_axis,
         supports_weight: weight_axis.is_some()
@@ -496,16 +497,12 @@ impl ResolvedFontSource {
                     };
                 let variations = ResolveFontVariations(
                     &face.variations,
-                    prepared.supports_optical_size
-                        && description.FontOpticalSizing()
-                            == crate::fonts::font_optical_sizing::OpticalSizing::kAutoOpticalSizing,
+                    prepared.supports_optical_size.then_some(self.specified_size),
+                    prepared.optical_size_default,
                     prepared.supports_weight,
                     prepared
                         .width_axis
                         .map(|axis| face.source.width_range.unwrap_or(axis)),
-                    // Optical sizing uses the specified CSS size, not the zoomed
-                    // or font-size-adjusted effective size.
-                    self.specified_size,
                     weight,
                     description,
                 );
@@ -1279,10 +1276,10 @@ const WEIGHT_TAG: u32 = u32::from_be_bytes(*b"wght");
 
 fn ResolveFontVariations(
     face_variations: &[FontVariation],
-    apply_optical_size: bool,
+    specified_optical_size: Option<f64>,
+    optical_size_default: Option<f32>,
     supports_weight: bool,
     width: Option<FontSelectionRange>,
-    specified_size: f64,
     request_weight: f64,
     description: &FontDescription,
 ) -> Vec<FontVariation> {
@@ -1297,8 +1294,17 @@ fn ResolveFontVariations(
             });
         }
     };
-    if apply_optical_size {
-        set_variation(OPTICAL_SIZE_TAG, specified_size);
+    // FontCustomPlatformData::GetFontPlatformData (font_custom_platform_data.cc:
+    // 199-228). Auto uses the specified CSS size. For none the host can still
+    // auto-size a variable strike unless we pass its design default explicitly.
+    // Explicit font-variation-settings below take precedence over both.
+    use crate::fonts::font_optical_sizing::OpticalSizing;
+    let optical_size = match description.FontOpticalSizing() {
+        OpticalSizing::kAutoOpticalSizing => specified_optical_size,
+        OpticalSizing::kNoneOpticalSizing => optical_size_default.map(f64::from),
+    };
+    if let Some(size) = optical_size {
+        set_variation(OPTICAL_SIZE_TAG, size);
     }
     if supports_weight {
         set_variation(WEIGHT_TAG, request_weight);
@@ -2023,6 +2029,25 @@ mod tests {
     }
 
     #[test]
+    fn optical_sizing_none_pins_the_design_default_unless_explicitly_overridden() {
+        use crate::fonts::font_optical_sizing::OpticalSizing;
+        let resolve = |d: &FontDescription| {
+            let axes = ResolveFontVariations(&[], Some(56.), Some(96.), false, None, 400., d);
+            assert_eq!(axes.len(), 1);
+            assert_eq!(axes[0].tag, OPTICAL_SIZE_TAG);
+            axes[0].value
+        };
+        let mut d = FontDescription::default();
+        assert_eq!(resolve(&d), 56.);
+        d.SetFontOpticalSizing(OpticalSizing::kNoneOpticalSizing);
+        assert_eq!(resolve(&d), 96.);
+        let mut settings = crate::description::FontSettings::default();
+        settings.Append(crate::description::FontVariationAxis::new(OPTICAL_SIZE_TAG, 31.));
+        d.SetVariationSettings(Some(Arc::new(settings)));
+        assert_eq!(resolve(&d), 31.);
+    }
+
+    #[test]
     fn css_width_is_clamped_before_the_explicit_axis_override() {
         let bounds = FontSelectionRange::new(
             FontSelectionValue::from_int(85),
@@ -2030,7 +2055,7 @@ mod tests {
         );
         let width = |description: &FontDescription| {
             let axes =
-                ResolveFontVariations(&[], false, false, Some(bounds), 48., 600., description);
+                ResolveFontVariations(&[], None, None, false, Some(bounds), 600., description);
             assert_eq!(axes.len(), 1);
             assert_eq!(axes[0].tag, WIDTH_TAG);
             axes[0].value
@@ -2058,10 +2083,10 @@ mod tests {
                 tag: OPTICAL_SIZE_TAG,
                 value: 12.0,
             }],
-            true,
+            Some(18.0),
+            Some(12.0),
             true,
             None,
-            18.0,
             500.0,
             &description,
         );

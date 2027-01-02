@@ -51,6 +51,10 @@ pub trait ITypeface: Any + Send + Sync {
     fn VariationAxisRange(&self, _tag: u32) -> Option<crate::description::FontSelectionRange> {
         None
     }
+    /// Default design coordinate, independent of the selected instance.
+    fn VariationAxisDefault(&self, _tag: u32) -> Option<f32> {
+        None
+    }
     fn HasVariationAxis(&self, _tag: u32) -> bool {
         false
     }
