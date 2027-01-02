@@ -5,6 +5,40 @@
 use foundation::LayoutUnit;
 use std::ops::Range;
 
+// Each lane either owns a direct entry or stores the item above a
+// direct entry. Only the starting lane determines how the item is visited.
+pub(super) enum LaneEntry {
+    Direct,
+    Nested,
+}
+
+// A spanner can start directly in one lane but fill a bounded opening
+// in another. Keep only those missing wrappers, in item and lane order.
+#[derive(Default)]
+pub(super) struct NestedLanes(Vec<(u32, Range<u32>)>);
+
+impl NestedLanes {
+    pub fn Record(&mut self, item: u32, lane: u32) {
+        if let Some((last, span)) = self.0.last_mut() {
+            if *last == item && span.end == lane {
+                span.end += 1;
+                return;
+            }
+        }
+        self.0.push((item, lane..lane + 1));
+    }
+
+    pub fn Contains(&self, item: u32, group: usize) -> bool {
+        let group = group as u32;
+        let i = self
+            .0
+            .partition_point(|(id, span)| *id < item || (*id == item && span.end <= group));
+        self.0
+            .get(i)
+            .is_some_and(|(id, span)| *id == item && span.contains(&group))
+    }
+}
+
 pub(super) struct LaneItems {
     ends: Vec<usize>,
     items: Vec<u32>,
@@ -17,12 +51,20 @@ impl LaneItems {
         spans: &mut [Range<u32>],
         reverse: bool,
         mut ranges: Option<&mut Vec<Range<u32>>>,
+        nested: &mut NestedLanes,
     ) -> Self {
         enum Edge {
             Start(u32),
             End(u32),
+            NestedStart(u32),
+            NestedEnd(u32),
         }
-        let mut edges = Vec::with_capacity(2 * spans.len());
+        let mut edges = Vec::with_capacity(2 * (spans.len() + nested.0.len()));
+        // These boundaries split groups without changing physical coverage.
+        for (i, (_, span)) in nested.0.iter().enumerate() {
+            edges.push((span.start, Edge::NestedStart(i as u32)));
+            edges.push((span.end, Edge::NestedEnd(i as u32)));
+        }
         for (index, span) in spans.iter().enumerate() {
             if !span.is_empty() {
                 let index = index as u32;
@@ -49,6 +91,8 @@ impl LaneItems {
             previous = line;
             let group = ends.len() as u32;
             match edge {
+                Edge::NestedStart(i) => nested.0[i as usize].1.start = group,
+                Edge::NestedEnd(i) => nested.0[i as usize].1.end = group,
                 Edge::Start(index) => {
                     spans[index as usize].start = group;
                     active += 1;
@@ -110,7 +154,12 @@ mod tests {
         let mut spans = vec![4..4100; 128];
         spans.extend([0..0, 1..3, 4100..4101]);
         let mut ranges = Vec::new();
-        let lanes = LaneItems::new(&mut spans, true, Some(&mut ranges));
+        let lanes = LaneItems::new(
+            &mut spans,
+            true,
+            Some(&mut ranges),
+            &mut NestedLanes::default(),
+        );
         assert_eq!(ranges, [1..3, 4..4100, 4100..4101]);
         assert_eq!(lanes.items.len(), 130);
         assert_eq!(lanes.Items(0), [129]);
@@ -125,7 +174,7 @@ mod tests {
         let starts = [12, 4, 4, 0].map(LayoutUnit::from_signed);
         for reverse in [false, true] {
             let mut spans = [0..5, 0..3, 0..5, 3..5];
-            let mut lanes = LaneItems::new(&mut spans, false, None);
+            let mut lanes = LaneItems::new(&mut spans, false, None, &mut NestedLanes::default());
             lanes.SortByStart(&starts, reverse);
             assert_eq!(lanes.Items(0), if reverse { [0, 2, 1] } else { [1, 2, 0] });
             assert_eq!(lanes.Items(1), if reverse { [0, 2, 3] } else { [3, 2, 0] });

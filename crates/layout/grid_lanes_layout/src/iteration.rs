@@ -1,21 +1,28 @@
 //! Item order within a fragmented Grid Lanes container. See Chromium
 //! 156.0.8078.79, core/layout/grid_lanes/grid_lanes_item_iterator.cc:13-290.
-use crate::lane_data::LaneItems;
+use crate::lane_data::{LaneItems, NestedLanes};
 use foundation::{kIndefiniteSize, LayoutUnit};
 use grid_tracks::{items::GridItems, lanes::LaneTracks};
-use layout_style::style::grid_enums::GridTrackSizingDirection::kForColumns;
+use std::cmp::Ordering;
 use std::ops::Range;
 
 // Spans index groups of tracks. The items retain their physical spans.
 pub(super) struct LaneOrder {
     spans: Vec<Range<u32>>,
     lanes: LaneItems,
+    reverse: bool,
+    nested: NestedLanes,
 }
 
 impl LaneOrder {
-    pub fn new(mut spans: Vec<Range<u32>>, reverse: bool) -> Self {
-        let lanes = LaneItems::new(&mut spans, reverse, None);
-        Self { spans, lanes }
+    pub fn new(mut spans: Vec<Range<u32>>, reverse: bool, mut nested: NestedLanes) -> Self {
+        let lanes = LaneItems::new(&mut spans, reverse, None, &mut nested);
+        Self {
+            spans,
+            lanes,
+            reverse,
+            nested,
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -72,26 +79,68 @@ impl ColumnCursor<'_> {
         &self.order.lanes.Items(lane)[self.next[lane] as usize..]
     }
 
+    // Group slices follow the same fill order. A completed group's
+    // cursor can already be past a spanner revisited by another group.
+    fn CompareHead(&self, lane: usize, index: u32) -> Ordering {
+        let Some(&head) = self.Remaining(lane).first() else {
+            return Ordering::Greater;
+        };
+        if self.order.reverse {
+            index.cmp(&head)
+        } else {
+            head.cmp(&index)
+        }
+    }
+
     // Lines 136-174,200-283. A spanner waits for earlier items on every
-    // occupied track. Advance the entire span together before placing it.
+    // occupied track. Only the starting lane can cause it to be laid out.
     pub fn PlaceColumns(&mut self, mut place: impl FnMut(u32) -> bool) {
         for start in 0..self.order.len() {
             let mut lane = start;
-            while !self.blocked[lane] {
+            'visit: while !self.blocked[lane] {
                 let Some(&index) = self.Remaining(lane).first() else {
                     break;
                 };
                 let span = self.order.Span(index);
+                if span.start != lane && self.CompareHead(span.start, index) == Ordering::Greater {
+                    // A wrapper left in an unfinished column has no start
+                    // of its own. Its owner already completed this item.
+                    self.next[lane] += 1;
+                    lane = start;
+                    continue;
+                }
                 if self.blocked[span.clone()].contains(&true) {
                     self.blocked[lane] = true;
                     break;
                 }
-                if let Some(earlier) = span.clone().find(|&i| self.Remaining(i)[0] != index) {
-                    lane = earlier;
-                    continue;
+                // grid_lane_data.cc:58-75, grid_lanes_item_iterator.cc:136-181.
+                // Only a direct wrapper stops the walk at a pending spanner.
+                // A nested wrapper leaves the rest of this lane to visit.
+                for i in span.clone() {
+                    let nested = self.order.nested.Contains(index, i);
+                    while nested || self.CompareHead(i, index) == Ordering::Less {
+                        let Some(&other) = self.Remaining(i).first() else {
+                            break;
+                        };
+                        let owner = self.order.Span(other).start;
+                        if owner == i {
+                            lane = i;
+                            continue 'visit;
+                        }
+                        if self.blocked[owner]
+                            && self.CompareHead(owner, other) != Ordering::Greater
+                        {
+                            self.blocked[i] = true;
+                            lane = start;
+                            continue 'visit;
+                        }
+                        self.next[i] += 1;
+                    }
                 }
-                for next in &mut self.next[span] {
-                    *next += 1;
+                for i in span {
+                    if self.Remaining(i).first() == Some(&index) {
+                        self.next[i] += 1;
+                    }
                 }
                 if place(index) {
                     self.Block(index);
@@ -101,38 +150,26 @@ impl ColumnCursor<'_> {
         }
     }
 
-    // Lines 61-116,136-176,261-289. An unfinished column without its own
-    // continuation is revisited after the last shared item. A spanner
-    // covering just one group can still cover several physical tracks.
-    pub fn Finish(mut self, items: &GridItems, pending: &[u32]) -> Vec<u32> {
+    // grid_lanes_layout_algorithm.cc:914-926,1076-1090 and
+    // grid_lanes_item_iterator.cc:61-116. Child tokens advance the
+    // occupied lanes, including wrappers. A lane with unstarted children
+    // and no token of its own restarts at its incoming cursor.
+    pub fn Finish(mut self, pending: &[u32]) -> Vec<u32> {
         if !pending.is_empty() {
             self.blocked.fill(false);
             for &index in pending {
                 self.Block(index);
             }
             for i in 0..self.order.len() {
-                // grid_lanes_item_iterator.cc:55-94. A resumed child's
-                // token advances the lane past that child. Reconsider only
-                // starts from this attempt. Restarting a finished continuation
-                // without its token would replace its earlier fragments.
                 let start = self.resumed.get(i).copied().unwrap_or(0);
-                if self.blocked[i] || self.next[i] == start {
-                    continue;
-                }
-                if self
-                    .Remaining(i)
-                    .iter()
-                    .any(|&index| self.order.Span(index).start == i)
+                if !self.blocked[i]
+                    && self.next[i] > start
+                    && self
+                        .Remaining(i)
+                        .iter()
+                        .any(|&index| self.order.Span(index).start == i)
                 {
-                    let lane = self.order.lanes.Items(i);
-                    let next = &mut self.next[i];
-                    while *next > start {
-                        let index = lane[*next as usize - 1];
-                        if items.AtConst(index).SpanSize(kForColumns) != 1 {
-                            break;
-                        }
-                        *next -= 1;
-                    }
+                    self.next[i] = start;
                 }
             }
         }

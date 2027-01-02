@@ -947,9 +947,10 @@ alignment and do not add starts to this walk.
 `LaneOrder` belongs to the immutable placement. Each column attempt
 gets a `ColumnCursor` with its own blocked flags and a copy of the
 incoming positions. Only the positions survive in the next token. An interrupted
-spanner blocks every interval it occupies. Rewinding an unfinished
-column still stops at a physical spanner even when it occupies a single
-interval. This preserves the ordering in Chromium 156
+spanner blocks every interval it occupies. Each unfinished group uses
+its incoming cursor as the earliest position to reconsider. Only the
+group containing the start of a shared item can revisit that item.
+This follows the start and wrapper distinction in Chromium 156
 `grid_lanes_item_iterator.cc:61-116,136-176,200-289`.
 
 At the earlier column and row grouping milestone on Linux x86-64,
@@ -1246,6 +1247,92 @@ The extended 216-frame comparison matched 212 images on this run.
 The initial frame with a 135 px item matched again. The earlier
 intermittent difference remains unclassified. Three clipped frames
 and one frame with two fragmented children still differ.
+
+##### Bounded openings and unfinished columns
+
+Two different pieces of information determine whether a child starts
+in a column. The opening selected by dense packing determines whether
+the entry is direct. Among the direct entries for a shared item, only
+its starting column owns the start.
+
+In the pinned `grid_lanes_running_positions.cc` lines 374–435 and
+572–617, Blink chooses the first usable opening and reads the index of
+the item below it. `grid_lane_data.cc` lines 34–77 use this index to
+distinguish direct and nested entries. For instance, adjacent tracks
+can have openings [0, 20] and [20, 40]. A child with 7 px height and
+a −7 px bottom margin fits in both at 20 px. The first track's open
+end is also at 20 px. Comparing the offset with that end used to
+classify this child as direct.
+
+[`Track::Fill`](../../../crates/layout/grid_lanes_layout/src/openings.rs)
+now reports `LaneEntry::Nested` when it consumes a bounded opening,
+including exact fits. Extending the open end returns `Direct`. The
+starting track's result follows the item to `FragmentPlacement::Record`.
+Both paths keep the placement index for alignment. Only the direct
+path adds a start to the fragment walk. This matches the limitation
+in Chromium 156 `grid_lanes_item_iterator.cc` lines 136–146. A child
+skipped here can still have CSSOM geometry.
+
+A direct start may also have a nested entry on another track. Only
+a direct wrapper can stop the iterator at that item. In a column
+with a nested entry, later starts can be visited before the spanner.
+This matters when items overlap in reverse fill order. The column
+plan stores these exceptions as contiguous ranges in
+[`NestedLanes`](../../../crates/layout/grid_lanes_layout/src/lane_data.rs).
+A range boundary separates groups without changing track coverage.
+Measuring a grid and laying it out outside fragmentation need no such
+record. The row walk still needs just the starting track.
+
+A different problem arises when the start of a spanner has completed
+but a neighboring column still has a later start. Chromium 156
+`grid_lanes_layout_algorithm.cc` lines 914–926 and 1076–1090 check
+for a later **start** in the column. The wrapper in another column
+cannot finish it. The iterator at lines 61–116 and 136–176 advances
+past child tokens, then traverses the remaining unfinished columns.
+
+[`ColumnCursor::Finish`](../../../crates/layout/grid_lanes_layout/src/iteration.rs)
+uses the saved position of each unfinished group with no pending
+token. It no longer needs a physical span width from `GridItems`.
+`LaneOrder` retains the fill direction so the cursor can compare two
+heads in placement order. Earlier items go first. Each group at the
+shared item advances once. A wrapper whose owner has advanced can be
+skipped locally. No group goes back past its incoming position or
+restarts a completed continuation.
+
+The [Page regressions](../../../crates/browser/browser/src/page/layout_output_tests/layout_packages/lanes.rs)
+exercise the touching openings above and two overlapping spanners.
+The first spans columns 1 and 2, and the other spans columns 2 and 3.
+At a fragmentainer height of 35 px a 44 px child in column 3 breaks.
+Column 1 has finished its spanner. Column 2 still has a start for
+the second spanner. Its earlier child is visited again and the final
+CSSOM rectangle starts at (131, −35), while the first spanner stays
+at (0, 18). Raising the height to 72 px restores a single fragment.
+
+A standalone Rust host exercised 336,840 combinations of one to four
+items, all nonempty spans of four tracks, both fill orders and every
+interruption mask. First-attempt item order agreed with `3ce4f24fe`.
+The first outgoing cursors changed in 19,240 combinations. Replaying
+each of 1,086,012 attempts from the same input reproduced its order
+and cursors. No item started twice in one attempt. No interrupted item
+restarted without its token. Cursor construction still allocated 5,
+160 and 20,480 bytes for 1, 32 and 4,096 occupied groups. The saved
+order now also stores a direction flag outside the cursor.
+
+Another 445,580 combinations on three tracks varied the secondary
+entries independently. All 1,553,860 attempts reproduced the same
+progress and order on retry. These checks exercise cursor invariants.
+The visible reference is Chromium 156.0.8078.79 with Grid Lanes
+enabled, a 320 × 200 viewport, device scale 1 and hidden scrollbars.
+The Rust Page host received the whole input at once. On 108 pages
+and 366 frames, all 6,000 bounding and client rectangles agreed,
+up from 5,608. Image differences fell from 48,830 pixels in 138
+frames to 50 in two frames at this layout change. Both involved
+a half-pixel background starting at a half-pixel coordinate.
+
+Compared with `3ce4f24fe`, the stripped Linux test clients with Grid
+Lanes grew by 4,512 bytes in the smallest composition and 4,688
+bytes with all defaults. The base and both clients without Grid
+Lanes were unchanged. The six LayoutEngine methods are unchanged.
 
 ##### Comparing the first paint of a streamed grid
 

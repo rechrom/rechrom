@@ -100,6 +100,7 @@ impl LayoutAlgorithmImplementation for GridLanesLayoutAlgorithm {
                         &max.tracks,
                         start,
                         contribution.sizes.max_size + margins.InlineSum(),
+                        None,
                     );
                 }
                 sizes += positions.Size();
@@ -354,7 +355,11 @@ impl PlacementPhase<'_> {
                     fragment.InlineSize() + margins.InlineSum(),
                 )
             };
-            let (start, nested) = positions.Place(index, item, tracks, start, outer_size);
+            let nested = match &mut self {
+                Self::Fragment(_, placement) if axis == kForColumns => Some(&mut placement.nested),
+                _ => None,
+            };
+            let (start, entry) = positions.Place(index, item, tracks, start, outer_size, nested);
             let offset = || {
                 let grid = tracks.GetSetOffset(item.SetIndices(axis).begin)
                     + AlignmentOffset(
@@ -395,7 +400,7 @@ impl PlacementPhase<'_> {
                             LayoutUnit::default(),
                         );
                     }
-                    placement.Record(item, nested, offset);
+                    placement.Record(item, entry, offset);
                 }
                 Self::Layout {
                     base,

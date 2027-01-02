@@ -1,7 +1,11 @@
 //! Blink core/layout/grid_lanes/grid_lanes_layout_algorithm.cc:225-256,
 //! 310-377,423-436,832-1006 and grid_lanes_break_token_data.h:11-42.
 use crate::{
-    algorithm::Base, geometry::GridLanesGeometry, iteration::LaneOrder, sizing::SizedTracks,
+    algorithm::Base,
+    geometry::GridLanesGeometry,
+    iteration::LaneOrder,
+    lane_data::{LaneEntry, NestedLanes},
+    sizing::SizedTracks,
 };
 use foundation::{
     kIndefiniteSize, DowncastFrom, LayoutUnit, MakeGarbageCollected, Member, To, Traceable, Visitor,
@@ -81,6 +85,7 @@ impl Traceable for GridLanesBreakTokenData {
 pub(super) struct FragmentPlacement {
     pub offsets: Vec<LogicalOffset>,
     spans: Vec<Range<u32>>,
+    pub nested: NestedLanes,
     axis: GridTrackSizingDirection,
 }
 
@@ -89,20 +94,19 @@ impl FragmentPlacement {
         Self {
             offsets: Vec::with_capacity(size),
             spans: Vec::with_capacity(size),
+            nested: NestedLanes::default(),
             axis,
         }
     }
 
-    pub fn Record(&mut self, item: &GridItemData, nested: bool, offset: LogicalOffset) {
+    pub fn Record(&mut self, item: &GridItemData, entry: LaneEntry, offset: LogicalOffset) {
         self.offsets.push(offset);
         let span = item.Span(self.axis);
-        self.spans.push(if nested {
+        self.spans.push(match entry {
             // Keep the placement index for alignment without a direct start.
-            0..0
-        } else if self.axis == kForColumns {
-            span.StartLine()..span.EndLine()
-        } else {
-            span.StartLine()..span.StartLine() + 1
+            LaneEntry::Nested => 0..0,
+            LaneEntry::Direct if self.axis == kForColumns => span.StartLine()..span.EndLine(),
+            LaneEntry::Direct => span.StartLine()..span.StartLine() + 1,
         });
     }
 
@@ -118,7 +122,7 @@ impl FragmentPlacement {
         debug_assert_eq!(self.axis, sized.tracks.Direction());
         debug_assert_eq!(self.spans.len(), items.DirectItems().len());
         let reverse = self.axis == kForColumns && base.Style().IsReverseGridLanesFillDirection();
-        let lanes = LaneOrder::new(self.spans, reverse);
+        let lanes = LaneOrder::new(self.spans, reverse, self.nested);
         let next = if self.axis == kForColumns {
             LaneProgress::Columns(Vec::new())
         } else {
@@ -225,7 +229,7 @@ fn LayoutFragment(
             let mut cursor = plan.lanes.WalkColumns(next);
             continuing.for_each(|index| cursor.Block(index));
             cursor.PlaceColumns(|index| place(index, null()));
-            LaneProgress::Columns(cursor.Finish(&plan.items, &pending))
+            LaneProgress::Columns(cursor.Finish(&pending))
         }
         LaneProgress::Rows(next) => {
             let mut cursor = plan.lanes.WalkRows(*next);

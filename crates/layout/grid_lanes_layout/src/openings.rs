@@ -1,6 +1,7 @@
 //! Blink core/layout/grid_lanes/grid_lanes_running_positions.cc:167-323,362-712.
 //! Only dense packing and stacking-axis alignment need the skipped space.
 //! The unbounded last opening starts at the ordinary running position.
+use crate::lane_data::{LaneEntry, NestedLanes};
 use foundation::LayoutUnit;
 use grid_tracks::{items::GridItems, tracks::GridLayoutTrackCollection};
 use layout_style::style::grid_area::GridSpan;
@@ -40,13 +41,19 @@ impl Track {
 
     // Lines 595-678. Preserve the original predecessor above the item.
     // Any space below it now belongs to the newly inserted item.
-    fn Fill(&mut self, tail: &mut LayoutUnit, start: LayoutUnit, size: LayoutUnit, index: u32) {
+    fn Fill(
+        &mut self,
+        tail: &mut LayoutUnit,
+        start: LayoutUnit,
+        size: LayoutUnit,
+        index: u32,
+    ) -> LaneEntry {
         let slot = self.FirstPossible(start, size);
         let end = start + size;
         let Some(&gap) = self.gaps.get(slot) else {
             self.OccupyTail(*tail, start, index);
             *tail = end;
-            return;
+            return LaneEntry::Direct;
         };
         debug_assert!(gap.start <= start && end <= gap.end);
         let upper = Opening { end: start, ..gap };
@@ -66,6 +73,7 @@ impl Track {
                 self.gaps.remove(slot);
             }
         }
+        LaneEntry::Nested
     }
 }
 
@@ -156,7 +164,8 @@ impl Openings {
         placement: &Placement,
         reverse: bool,
         tolerance: LayoutUnit,
-    ) -> Option<(GridSpan, LayoutUnit, bool)> {
+        mut nested: Option<&mut NestedLanes>,
+    ) -> Option<(GridSpan, LayoutUnit, LaneEntry)> {
         if self.lines.is_empty() || !self.has_gaps {
             return None;
         }
@@ -198,17 +207,22 @@ impl Openings {
         }
         let limit = minimum + tolerance;
         let (line, start) = earlier.into_iter().find(|&(_, start)| start <= limit)?;
-        // grid_lanes_running_positions.cc:543-567. Only an opening
-        // above an existing item in the start lane creates a nested start.
-        let nested = start < ends[line];
-        let range = line..line + width;
-        for (track, tail) in self.tracks[range.clone()].iter_mut().zip(&mut ends[range]) {
-            track.Fill(tail, start, size, index);
+        // grid_lanes_running_positions.cc:572-617, grid_lane_data.cc:58-75.
+        // At an exact boundary a zero contribution can fit in the last
+        // bounded opening and the tail. Use the opening we actually filled.
+        let entry = self.tracks[line].Fill(&mut ends[line], start, size, index);
+        for i in line + 1..line + width {
+            let other = self.tracks[i].Fill(&mut ends[i], start, size, index);
+            if matches!((&entry, other), (LaneEntry::Direct, LaneEntry::Nested)) {
+                if let Some(lanes) = &mut nested {
+                    lanes.Record(index, i as u32);
+                }
+            }
         }
         Some((
             GridSpan::TranslatedDefiniteGridSpan(line as u32, (line + width) as u32),
             start,
-            nested,
+            entry,
         ))
     }
 

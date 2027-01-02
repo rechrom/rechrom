@@ -1,5 +1,6 @@
 //! Blink core/layout/grid_lanes/grid_lanes_running_positions.cc:19-236,738-772.
 //! Non-dense placement only needs the open end of each track.
+use crate::lane_data::{LaneEntry, NestedLanes};
 use crate::openings::{Openings, Placement};
 use foundation::LayoutUnit;
 use grid_tracks::{
@@ -118,7 +119,8 @@ impl RunningPositions {
         tracks: &GridLayoutTrackCollection,
         start: LayoutUnit,
         size: LayoutUnit,
-    ) -> (LayoutUnit, bool) {
+        nested: Option<&mut NestedLanes>,
+    ) -> (LayoutUnit, LaneEntry) {
         let axis = tracks.Direction();
         let span = *item.Span(axis);
         if let Some(openings) = &mut self.openings {
@@ -129,17 +131,21 @@ impl RunningPositions {
                 size: (size + self.gap).ClampNegativeToZero(),
                 index,
             };
-            if let Some((packed, offset, nested)) =
-                openings.Pack(&mut self.ends, &placement, self.reverse, self.tolerance)
-            {
+            if let Some((packed, offset, entry)) = openings.Pack(
+                &mut self.ends,
+                &placement,
+                self.reverse,
+                self.tolerance,
+                nested,
+            ) {
                 // The chosen span already uses translated track indices.
                 item.UpdateSpan(&packed, axis, 0, tracks);
-                return (offset, nested);
+                return (offset, entry);
             }
             openings.Record(&self.ends, &placement);
         }
         self.Advance(span, item.is_auto_placed, start, size);
-        (start, false)
+        (start, LaneEntry::Direct)
     }
 
     // grid_lanes_layout_algorithm.cc:1379-1393,1533-1567. Negative

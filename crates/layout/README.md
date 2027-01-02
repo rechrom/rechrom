@@ -1428,15 +1428,24 @@ sizes the tracks and assigns the items once. The [Grid Lanes break
 token](grid_lanes_layout/src/fragmentation.rs) keeps that placement,
 the identities of interrupted items and the progress for the selected
 axis. [LaneOrder](grid_lanes_layout/src/iteration.rs) retains each
-item's group span and the shared item sequences. Empty intervals have
-no cursor. As in Chromium 156, this path omits gap decorations and
-skips starts nested above a spanner even if the container fits in
-one column. Leaving the fragmentation context restores both.
+item's group span, the shared item sequences and their fill direction.
+Empty intervals have no cursor. The starting track reports whether
+[the selected opening](grid_lanes_layout/src/openings.rs) ends at
+another item. This keeps an exact fit nested even when its position
+equals the open end of the track. As in Chromium 156, fragmentation
+skips nested starts and omits gap decorations even if the container
+fits in one column. Leaving the fragmentation context restores both.
 
 Each attempt resumes interrupted children before starting siblings.
 `ColumnCursor` advances contiguous columns with the same item sequence
-together. A spanner waits for every group it occupies. The original
-span still determines whether an item crosses columns.
+together. A spanner waits for earlier starts in the groups it occupies.
+When a secondary track holds a nested entry, there is no direct
+wrapper to stop the walk there. The cursor visits the remaining
+starts on that track first.
+An unfinished group without a pending token can revisit its own starts
+from this attempt. When it reaches a shared item whose starting group
+has already advanced, the cursor passes that entry without laying out
+the item again. A finished group keeps its own position.
 
 `RowCursor` starts all siblings in a row together. The token stores the
 index of the next occupied row as a single `u32`. A resumed child in

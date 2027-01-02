@@ -801,6 +801,133 @@ fn grid_lanes_redraw_dense_gap_rules_after_leaving_multicol() {
 }
 
 #[test]
+fn grid_lanes_keep_a_zero_contribution_in_the_bounded_opening() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = dense_lanes_for_paint(
+            &context,
+            r#"<!doctype html><style>body{margin:0}
+            #wrap{column-gap:8px;column-fill:auto;width:310px}
+            #lanes{width:96px;grid-template-columns:25px 25px 25px;background:white}
+            </style><div id="wrap"><div id="lanes">
+            <div style="grid-column:2;height:20px"></div>
+            <div style="grid-column:1/3;height:0"></div>
+            <div style="grid-column:3;height:40px"></div>
+            <div style="grid-column:2/4;height:10px"></div>
+            <div style="grid-column:1/3;height:7px;margin-bottom:-7px;background:lime"></div>
+            </div></div>"#,
+        );
+        let sample = |page: &mut Page| paint_lanes(page)[22 * 320 + 5].to_ne_bytes();
+        assert_eq!(sample(&mut page), [0, 255, 0, 255]);
+        // The openings [0,20] and [20,40] meet at the tail of track 1.
+        // The last item fits above the first spanner. Fragmentation skips
+        // this nested entry even when the container fits in one column.
+        for style in ["column-count:3;height:120px", ""] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "wrap"),
+                name: "style".into(),
+                value: style.into(),
+                ..Default::default()
+            })
+            .unwrap();
+            let expected = if style.is_empty() {
+                [0, 255, 0, 255]
+            } else {
+                [255; 4]
+            };
+            assert_eq!(sample(&mut page), expected);
+        }
+    });
+}
+
+#[test]
+fn grid_lanes_wait_for_direct_starts_in_a_partly_nested_span() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = lanes_for_paint(
+            &context,
+            r#"<!doctype html><style>body{margin:0}
+            section{columns:3;column-gap:8px;column-fill:auto;width:310px;height:90px}
+            #lanes{width:96px;grid-template-columns:18px 18px 18px}
+            </style><section><div id="lanes">
+            <div style="grid-column:2;height:20px;background:blue"></div>
+            <div style="grid-column:1/3;height:4px;margin-bottom:-4px;background:red"></div>
+            <div style="grid-column:3;height:40px"></div>
+            <div style="grid-column:2/4;height:10px"></div>
+            <div style="grid-column:1/3;height:8px;margin-bottom:-7px;background:lime"></div>
+            </div></section>"#,
+            None,
+            Default::default(),
+            |builder| {
+                builder.SetGridLanesPack(style_values::EGridLanesPack::kDense);
+                builder.SetGridLanesDirectionOwned(GridLanesDirection::new(
+                    GridLanesOrientation::kColumn,
+                    true,
+                    false,
+                ));
+            },
+        );
+        // Lime starts in the open end of track 1 and fills a bounded gap
+        // in track 2. The iterator reaches blue before returning to lime.
+        let pixels = paint_lanes(&mut page);
+        let sample = |y: usize| pixels[y * 320 + 22].to_ne_bytes();
+        assert_eq!(sample(32), [255, 0, 0, 255]);
+        assert_eq!(sample(35), [0, 255, 0, 255]);
+        assert_eq!(sample(38), [0, 0, 255, 255]);
+    });
+}
+
+#[test]
+fn grid_lanes_revisit_unfinished_columns_across_spanner_wrappers() {
+    crate::test_thread::run(|| {
+        let context = crate::BrowserContext::with_script_provider(None);
+        let mut page = lanes_for_paint(
+            &context,
+            r#"<!doctype html><style>body{margin:0}
+            #wrap{columns:3;column-gap:8px;column-fill:auto;width:310px;height:72px}
+            #lanes{width:96px;grid-template-columns:25px 25px 25px}
+            </style><div id="wrap"><div id="lanes">
+            <div id="a" style="grid-column:2;height:18px"></div>
+            <div id="b" style="grid-column:1/3;height:8px"></div>
+            <div style="grid-column:3;height:44px"></div>
+            <div style="grid-column:2/4;height:7px"></div>
+            </div></div>"#,
+            None,
+            Default::default(),
+            |_| {},
+        );
+        page.Lifecycle().UpdateFrameIfNeeded().unwrap();
+        // The first column finishes b. The second column still has a
+        // start after its wrapper for b, so it revisits a alone.
+        for (height, a) in [(35, [131., -35.]), (72, [25., 0.])] {
+            page.ApplyDOMMutation(DOMMutation {
+                mutation_type: DOMMutationType::kSetAttribute,
+                target_node_id: id(&page.state, "wrap"),
+                name: "style".into(),
+                value: format!("height:{height}px").into(),
+                ..Default::default()
+            })
+            .unwrap();
+            page.Lifecycle().UpdateFrameIfNeeded().unwrap();
+            foundation::CollectLayoutHeapForTesting();
+            let owner = main_document(&page.state);
+            let layout = owner.Layout().borrow();
+            let query = layout.Query();
+            let output = query.Output().unwrap();
+            for (name, expected) in [("a", a), ("b", [0., 18.])] {
+                let rects = output
+                    .Node(id(&page.state, name))
+                    .unwrap()
+                    .HTMLClientRectsForDocument(1., true);
+                assert_eq!(rects.len(), 1);
+                assert_eq!([rects[0].x, rects[0].y], expected, "{height} {name}");
+            }
+        }
+    });
+}
+
+#[test]
 fn grid_lanes_keep_the_completed_items_paint_offset_on_column_reentry() {
     crate::test_thread::run(|| {
         let context = crate::BrowserContext::with_script_provider(None);

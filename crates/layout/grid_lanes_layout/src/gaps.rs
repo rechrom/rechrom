@@ -49,7 +49,12 @@ impl GridLanesGapAccumulator {
         let reverse = base.Style().IsReverseGridLanesFillDirection();
         let mut ranges = Vec::new();
         let dense = base.Style().IsGridLanesPackDense();
-        let mut lanes = LaneItems::new(&mut self.spans, reverse && !dense, Some(&mut ranges));
+        let mut lanes = LaneItems::new(
+            &mut self.spans,
+            reverse && !dense,
+            Some(&mut ranges),
+            &mut Default::default(),
+        );
         // Fragmentation retains remapped spans for resumption. Gap rules
         // only walk tracks, so release those spans before building geometry.
         drop(self.spans);
