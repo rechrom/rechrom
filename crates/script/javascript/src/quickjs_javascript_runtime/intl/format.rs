@@ -219,27 +219,41 @@ fn service(intl: &IntlProvider, ctx: &mut Context, args: &[Value]) -> JsResult<V
             return Ok(Value::Str(ctx.intern(&output)));
         }
         "supported" => return Ok(Value::Bool(intl.date_time.supports_locale(&tag))),
+        "currency-digits" => {
+            return Ok(match intl.number.currency_digits(&tag) {
+                Some(digits) => Value::Int(i32::from(digits)),
+                None => Value::Undefined,
+            });
+        }
         "number" => {
-            let parts = intl
-                .number
-                .format(NumberRequest {
-                    locale: &tag,
-                    value: number(args, 2),
-                    style: &text(ctx, args, 3)?,
-                    notation: &text(ctx, args, 4)?,
-                    compact_display: &text(ctx, args, 5)?,
-                    digits: DigitOptions {
-                        minimum_integer: number(args, 6) as i16,
-                        minimum_fraction: number(args, 7) as i16,
-                        maximum_fraction: number(args, 8) as i16,
-                        minimum_significant: number(args, 9) as i16,
-                        maximum_significant: number(args, 10) as i16,
-                    },
-                    compact_default: number(args, 11) != 0.0,
-                    grouping: &text(ctx, args, 12)?,
-                    sign_display: &text(ctx, args, 13)?,
-                })
-                .ok_or_else(|| ctx.range_error("Unsupported number format"))?;
+            let request = NumberRequest {
+                locale: &tag,
+                value: number(args, 2),
+                style: &text(ctx, args, 3)?,
+                notation: &text(ctx, args, 4)?,
+                compact_display: &text(ctx, args, 5)?,
+                digits: DigitOptions {
+                    minimum_integer: number(args, 6) as i16,
+                    minimum_fraction: number(args, 7) as i16,
+                    maximum_fraction: number(args, 8) as i16,
+                    minimum_significant: number(args, 9) as i16,
+                    maximum_significant: number(args, 10) as i16,
+                },
+                compact_default: number(args, 11) != 0.0,
+                grouping: &text(ctx, args, 12)?,
+                sign_display: &text(ctx, args, 13)?,
+            };
+            let parts = if request.style == "currency" {
+                intl.number.format_currency(
+                    request,
+                    &text(ctx, args, 15)?,
+                    &text(ctx, args, 16)?,
+                    &text(ctx, args, 17)?,
+                )
+            } else {
+                intl.number.format(request)
+            }
+            .ok_or_else(|| ctx.range_error("Unsupported number format"))?;
             (parts, want_parts(14))
         }
         "special-number" => {

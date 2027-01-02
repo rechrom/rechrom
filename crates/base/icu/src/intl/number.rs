@@ -95,6 +95,23 @@ pub struct NumberRequest<'a> {
 
 pub trait NumberProvider: Send + Sync {
     fn format(&self, request: NumberRequest<'_>) -> Option<Parts>;
+
+    /// V8 js-number-format.cc:315-326,1339-1359. A provider with currency
+    /// field data supplies both the default precision and the formatted
+    /// parts. Other providers keep reporting this style as unsupported.
+    fn currency_digits(&self, _code: &str) -> Option<u8> {
+        None
+    }
+
+    fn format_currency(
+        &self,
+        _request: NumberRequest<'_>,
+        _code: &str,
+        _display: &str,
+        _sign: &str,
+    ) -> Option<Parts> {
+        None
+    }
 }
 
 pub struct IcuNumberProvider;

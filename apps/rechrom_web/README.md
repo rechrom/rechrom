@@ -850,7 +850,7 @@ resolve a named zone even after alias lookup, formatting raises `RangeError`.
 | Collation and form type-ahead | `Intl.Collator` |
 | Likely subtags | `maximize()` and `minimize()` on an `Intl.Locale` for the base name |
 | Lists | `Intl.ListFormat` with `formatToParts()` |
-| Finite numbers, percentages and compact notation | `Intl.NumberFormat` with `formatToParts()` |
+| Numbers, currencies, percentages and compact notation | `Intl.NumberFormat` with `formatToParts()` |
 | Cardinal and ordinal rules | `Intl.PluralRules` with `select()` and `resolvedOptions()` |
 | Time zone offsets | Numeric day and clock fields from `Intl.DateTimeFormat.formatToParts` |
 | Date and time fields | `Intl.DateTimeFormat` with the selected offset |
@@ -862,6 +862,11 @@ Deploy the matching `intl.js` and `rechrom.wasm` together. QuickJS keeps
 locale extensions, input validation and construction of guest objects.
 The host receives the original list strings for context-sensitive patterns
 and returns element indices and literals. This preserves embedded NULs.
+
+The hosted number provider obtains currency precision from the host's
+`Intl.NumberFormat.resolvedOptions()`. It uses the same formatter cache
+for localized currency parts, including accounting signs. The standalone
+ICU4X presets currently leave currency style unsupported.
 
 Locale data and time zone rules can vary across hosts. To bundle ICU4X
 and Jiff's IANA database, run

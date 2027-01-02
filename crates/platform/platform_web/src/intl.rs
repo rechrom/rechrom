@@ -56,6 +56,7 @@ extern "C" {
         out: *mut u8,
         cap: usize,
     ) -> usize;
+    fn currency_digits(code: *const u8, n: usize) -> i32;
     fn format_number(
         tag: *const u8,
         n: usize,
@@ -72,6 +73,11 @@ extern "C" {
         min_significant: i16,
         max_significant: i16,
         compact_default: bool,
+        code: *const u8,
+        code_len: usize,
+        display: *const u8,
+        display_len: usize,
+        accounting: bool,
         out: *mut u8,
         cap: usize,
     ) -> usize;
@@ -178,6 +184,9 @@ fn parts(result: String) -> Option<Parts> {
         "minusSign",
         "plusSign",
         "percentSign",
+        "currency",
+        "nan",
+        "infinity",
         "compact",
         "element",
         "unknown",
@@ -260,6 +269,32 @@ impl ListProvider for WebIntl {
 
 impl NumberProvider for WebIntl {
     fn format(&self, r: NumberRequest<'_>) -> Option<Parts> {
+        self.number_parts(r, "", "", false)
+    }
+
+    fn currency_digits(&self, code: &str) -> Option<u8> {
+        u8::try_from(unsafe { currency_digits(code.as_ptr(), code.len()) }).ok()
+    }
+
+    fn format_currency(
+        &self,
+        r: NumberRequest<'_>,
+        code: &str,
+        display: &str,
+        sign: &str,
+    ) -> Option<Parts> {
+        self.number_parts(r, code, display, sign == "accounting")
+    }
+}
+
+impl WebIntl {
+    fn number_parts(
+        &self,
+        r: NumberRequest<'_>,
+        code: &str,
+        display: &str,
+        accounting: bool,
+    ) -> Option<Parts> {
         let compact = match (r.notation, r.compact_display) {
             ("compact", "long") => 2,
             ("compact", _) => 1,
@@ -283,6 +318,11 @@ impl NumberProvider for WebIntl {
                 d.minimum_significant,
                 d.maximum_significant,
                 r.compact_default,
+                code.as_ptr(),
+                code.len(),
+                display.as_ptr(),
+                display.len(),
+                accounting,
                 out,
                 cap,
             )

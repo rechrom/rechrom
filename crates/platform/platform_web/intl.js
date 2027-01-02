@@ -59,8 +59,16 @@ export function intlImports(memory) {
         return encodeParts(parts) || '-';
       });
     },
+    // CurrencyDigits is independent of the locale. Let the same ICU data
+    // drive resolvedOptions and formatToParts (js-number-format.cc:315-326).
+    currency_digits(code, n) {
+      const currency = read(code, n);
+      return formatter(Intl.NumberFormat, 'en', {style: 'currency', currency})
+        .resolvedOptions().minimumFractionDigits;
+    },
     format_number(p, n, value, percent, compact, group, g, sign, s,
-                  minInt, minFrac, maxFrac, minSig, maxSig, compactDefault, out, cap) {
+                  minInt, minFrac, maxFrac, minSig, maxSig, compactDefault,
+                  code, codeLen, display, displayLen, accounting, out, cap) {
       return write(out, cap, () => {
         const grouping = read(group, g);
         const options = {
@@ -69,6 +77,12 @@ export function intlImports(memory) {
           signDisplay: read(sign, s),
           minimumIntegerDigits: minInt,
         };
+        if (codeLen) {
+          options.style = 'currency';
+          options.currency = read(code, codeLen);
+          options.currencyDisplay = read(display, displayLen);
+          options.currencySign = accounting ? 'accounting' : 'standard';
+        }
         if (compact) {
           options.notation = 'compact';
           options.compactDisplay = compact === 2 ? 'long' : 'short';
